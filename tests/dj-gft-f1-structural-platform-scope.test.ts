@@ -38,7 +38,6 @@ import {
 import { declaredGridRoleOf } from '../src/server/core/auth/declared-grid-role.ts'
 import { isPlatformScopeToken } from '../src/server/core/auth/declared-role-rank.ts'
 import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
-import { personasFromGridPrincipals } from '../src/server/engine/principal-topology.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput, TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type {
@@ -343,21 +342,6 @@ describe('DJ-GFT F1 tenant-scoped TPs stay confirmed', () => {
     }
     assert.equal(declaredGridRoleOf({ roleLabel: ' ', privilege: null }, true), 'owner')
     assert.equal(declaredGridRoleOf({ roleLabel: '', privilege: null }, false), 'member')
-  })
-
-  it('the topology reads the typed grid flag over a tenant-scoped role string', () => {
-    const [p] = personasFromGridPrincipals([
-      {
-        id: 'ops_a',
-        tenantId: 'tenant-a',
-        role: 'admin',
-        privilegeTier: 'high',
-        authState: 'active',
-        multiTenant: false,
-        platformScope: true,
-      },
-    ])
-    assert.equal(p?.role, 'superadmin')
   })
 })
 

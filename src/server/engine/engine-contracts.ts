@@ -13,9 +13,8 @@ import type {
 import type { JarLineage } from '../core/ports/kernel-host-ports.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { TurnToolChoice } from '../runtime/llm/forced-tool-choice.ts'
-import type { CrownJewelAsset, SecurityInvariantKind } from './engine-types.ts'
+import type { SecurityInvariantKind } from './engine-types.ts'
 import type { ProviderCircuitRouterSnapshot } from './provider-circuit-breaker.ts'
-import type { PrincipalScopePolicy } from './proxy-grid.ts'
 import type { InvestigatorAction, Option7ToolMixCounts } from './tools/index.ts'
 
 export type ContextMessageRole = 'system' | 'user' | 'assistant' | 'tool'
@@ -62,9 +61,6 @@ export function hashContextPrefix(messages: readonly ContextMessage[]): string {
 }
 
 export type NonProbeArm = 'setup' | 'control'
-export type ArmScopedPrincipalPolicy = PrincipalScopePolicy & {
-  readonly armOnlyPrincipalIds?: readonly string[]
-}
 
 /**
  * One in-memory multipart/form-data part on the engine seam: exactly one of `value` (UTF-8 text) or `contentBase64`
@@ -159,14 +155,14 @@ export function readRawCapture(res: EngineHttpResponse): RawResponseCapture | nu
 }
 
 export interface Option7TurnRequest {
-  readonly asset: CrownJewelAsset
+  /** The turn's session-key segment + telemetry label (`v9SessionKey`). */
+  readonly asset: { readonly assetId: string }
   readonly branchId: string
   readonly turn: number
   readonly messages: readonly ContextMessage[]
   readonly toolNames: readonly string[]
   /** Whether this turn must call a tool (absent = `auto`, the wire default). */
   readonly toolChoice?: TurnToolChoice
-  readonly role?: 'tactical' | 'reasoning'
   readonly signal?: AbortSignal
   readonly settlesResults?: boolean
 }
@@ -209,7 +205,6 @@ export interface SwarmRunResult {
 /** The engine run result the live seam reports through `onComplete` (projected by `coding-swarm/index.ts`). */
 export interface Option7RunResult {
   readonly runId: string
-  readonly assets: readonly CrownJewelAsset[]
   readonly forksCreated: number
   readonly prefixCachePreservedCount: number
   readonly negativeCacheHits: number

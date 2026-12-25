@@ -36,7 +36,6 @@ import {
   credentialCustodySnapshotOf,
   recordFactCredentialCustody,
 } from '../verify/fact-credential-custody.ts'
-import type { ClosedWorldPageExclusivity } from './live-page-exclusivity.ts'
 import {
   createAttestedBrowserLedgerFeed,
   type BrowserLedgerSink,
@@ -50,7 +49,6 @@ export interface BrowserVisitRecorderDeps {
   readonly persist: (exchange: BrokerExchangeResult) => string
   /** The run's live role-denial ledger: attested visits record; a dropped visit cuts its origin's veto transcript. */
   readonly roleDenialLedger: BrowserLedgerSink
-  readonly pageExclusive: ClosedWorldPageExclusivity
   /** The run's seam counter sink (`dispatch_ledger.browser_dispatch_opened` per opened pre-send span). */
   readonly count: (name: SeamCounter) => void
 }
@@ -71,7 +69,7 @@ export interface BrowserVisitRecorder {
 }
 
 export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): BrowserVisitRecorder {
-  const { grant, factLog, pageExclusive } = deps
+  const { grant, factLog } = deps
   const feed = createAttestedBrowserLedgerFeed(deps.roleDenialLedger)
   const ledger = originDispatchLedgerOf(factLog)
   // The ledger dispatch behind each span the wire tap opened (it holds the span; only this recorder closes it).
@@ -144,7 +142,6 @@ export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): Brow
           responseHeaders: traceHeaders,
           responseBody: factBody,
           attestedAuthHeaders: custody.kind === 'attested' ? custody.vaultHeaderNames : [],
-          routeExclusiveVerified: pageExclusive(x.origin, x.method, x.pathAndQuery),
           sessionExpired: sessionExpiredOf(
             x,
             traceHeaders,

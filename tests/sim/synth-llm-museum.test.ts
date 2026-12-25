@@ -139,7 +139,7 @@ const EXHIBITS: readonly Exhibit[] = [
       file: TURN_DRIVER,
       find: 'const plan = [...ordered]\n    const tried = new Set<string>()',
       replace:
-        'const plan = [activePool[0]!, activePool[0]!]\n    const tried = new Set<string>(activePool.map(p => p.id))',
+        'const plan = [deps.pool[0]!, deps.pool[0]!]\n    const tried = new Set<string>(deps.pool.map(p => p.id))',
     },
     args: ['run', ...FAILOVER, '--timeout-ms', '4000'],
     expect: { caught: 'I4:failover_peer_unreached' },

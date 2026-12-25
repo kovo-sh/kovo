@@ -1,12 +1,11 @@
 /**
  * Live role-denial ledger host contracts: request-plane echo withdrawal of learned identities, `(credKey, generation)`
- * keyed `memberAlive` windows ordered by the host `factLogSeq`, the attested browser-visit feed, and closed-world page
- * exclusivity from the Phase-0 Next Server Action manifest (never crawl absence).
+ * keyed `memberAlive` windows ordered by the host `factLogSeq`, the attested browser-visit feed, and
+ * explicit-only page exclusivity.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { deriveClosedWorldPageExclusivity } from '../src/server/engine/live-page-exclusivity.ts'
 import {
   createAttestedBrowserLedgerFeed,
   type BrowserVisitEvidence,
@@ -19,8 +18,6 @@ import {
 
 const ORIGIN = 'http://app.local'
 const JSON_HDR = { 'content-type': 'application/json' }
-const ACTION_A = 'a'.repeat(40)
-const ACTION_B = 'b'.repeat(40)
 let n = 0
 const ex = (
   credKey: string,
@@ -154,55 +151,19 @@ test('browser visits feed the ledger only when wire-tap attested and fact-log st
   assert.equal(feed.dropped, 2)
 })
 
-test('closed-world page exclusivity: only a Next Server Action manifest bijection verifies a page', () => {
-  const excl = deriveClosedWorldPageExclusivity([
-    { origin: `${ORIGIN}/`, actionId: ACTION_A, pageRoute: '/settings' },
-    { origin: ORIGIN, actionId: ACTION_B, pageRoute: '/org/[id]/billing' },
-  ])
-  assert.equal(excl(ORIGIN, 'GET', '/settings?tab=1'), true)
-  assert.equal(excl(ORIGIN, 'GET', '/org/42/billing'), true)
-  assert.equal(excl(ORIGIN, 'POST', '/settings'), false)
-  assert.equal(
-    excl(ORIGIN, 'GET', '/reports'),
-    false,
-    'absent from the manifest is never exclusive',
-  )
-  assert.equal(excl('http://other.local', 'GET', '/settings'), false)
-  assert.equal(deriveClosedWorldPageExclusivity([])(ORIGIN, 'GET', '/settings'), false)
-  const shared = deriveClosedWorldPageExclusivity([
-    { origin: ORIGIN, actionId: ACTION_A, pageRoute: '/settings' },
-    { origin: ORIGIN, actionId: ACTION_A, pageRoute: '/admin' },
-    { origin: ORIGIN, actionId: ACTION_B, pageRoute: '/team' },
-    { origin: ORIGIN, actionId: 'c'.repeat(40), pageRoute: '/team' },
-  ])
-  assert.equal(shared(ORIGIN, 'GET', '/settings'), false, 'action registered on two pages')
-  assert.equal(shared(ORIGIN, 'GET', '/team'), false, 'page registering two actions')
-  const open = deriveClosedWorldPageExclusivity([
-    { origin: ORIGIN, actionId: ACTION_A, pageRoute: '/settings' },
-    { origin: ORIGIN, actionId: ACTION_B },
-  ])
-  assert.equal(open(ORIGIN, 'GET', '/settings'), false, 'an unrouted action leaves the world open')
-  const ambiguous = deriveClosedWorldPageExclusivity([
-    { origin: ORIGIN, actionId: ACTION_A, pageRoute: '/org/[id]' },
-    { origin: ORIGIN, actionId: ACTION_B, pageRoute: '/org/new' },
-  ])
-  assert.equal(ambiguous(ORIGIN, 'GET', '/org/new'), false, 'two route patterns match')
-
-  const ledger = vaultLedger()
+test('a page denial carries only an explicit routeExclusiveVerified fact (absent stays absent)', () => {
   const page = { pathAndQuery: '/settings', responseHeaders: { 'content-type': 'text/html' } }
-  const verified = excl(ORIGIN, 'GET', '/settings')
-  recordSequential(
-    ledger,
-    ex('owner', {
-      ...page,
-      responseBody: '<main>Settings</main>',
-      routeExclusiveVerified: verified,
-    }),
-  )
-  recordSequential(
-    ledger,
-    ex('viewer', { ...page, status: 403, responseBody: '', routeExclusiveVerified: verified }),
-  )
-  assert.equal(ledger.witnesses()[0]?.kind, 'page_denial')
-  assert.equal(ledger.witnesses()[0]?.routeExclusiveVerified, true)
+  const witnessOf = (route: Pick<SequentialDenialExchange, 'routeExclusiveVerified'>) => {
+    const ledger = vaultLedger()
+    recordSequential(
+      ledger,
+      ex('owner', { ...page, ...route, responseBody: '<main>Settings</main>' }),
+    )
+    recordSequential(ledger, ex('viewer', { ...page, ...route, status: 403, responseBody: '' }))
+    return ledger.witnesses()[0]
+  }
+  assert.equal(witnessOf({ routeExclusiveVerified: true })?.routeExclusiveVerified, true)
+  const unverified = witnessOf({})
+  assert.equal(unverified?.kind, 'page_denial')
+  assert.equal(unverified?.routeExclusiveVerified, undefined)
 })

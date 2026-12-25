@@ -97,8 +97,6 @@ export interface V9TurnDriverDeps {
   readonly signal: AbortSignal
   readonly run: Run
   readonly pool: readonly ResolvedModelProfile[]
-  /** Optional `'reasoning'` model pool for specialist auditors & Tier-2 `ProofSynthesizer` (falls back to `pool` if empty). */
-  readonly reasoningPool?: readonly ResolvedModelProfile[]
   readonly secrets: readonly NamedSecret[]
   readonly metrics: V9TurnDriverMetrics
   /** The run's ONE stall-credited horizon: the driver credits discarded provider waits onto it and reads it live. */
@@ -155,13 +153,12 @@ export function resolveV9TurnTimeouts(
   remainingMs: number,
   overrides?: V9TurnTimeoutOverrides,
   opts?: {
-    readonly isOneShotPlanner?: boolean; readonly role?: 'tactical' | 'reasoning'; readonly hasBackup?: boolean
+    readonly isOneShotPlanner?: boolean; readonly hasBackup?: boolean
     readonly uncachedPromptTokens?: number; readonly rollingLatencyP99Ms?: number | null
   },
 ): { firstEventTimeoutMs: number; idleTimeoutMs: number; totalTimeoutMs: number } {
   const isPlanner = opts?.isOneShotPlanner === true
-  const role = opts?.role ?? 'tactical'
-  const policy = resolveProviderRuntimePolicy(candidate, { role, purpose: isPlanner ? 'connection' : 'worker' })
+  const policy = resolveProviderRuntimePolicy(candidate, { role: 'tactical', purpose: isPlanner ? 'connection' : 'worker' })
   const watchdog = policy.noTokenWatchdogMs
   const slowTurnIdle = Math.max(policy.slowTurnThresholdMs, DEFAULT_NO_TOKEN_WATCHDOG_MS)
   const turnIdle = policy.reasoningCapable ? watchdog : Math.min(watchdog, slowTurnIdle)
@@ -269,9 +266,8 @@ async function runCandidateAttempt(
 ): Promise<CandidateAttemptOutcome> {
   const attemptStartMs = attempt.startedAtMs
   const oneShotPlanner = isOneShotPlannerRequest(req)
-  const effectiveRole = req.role === 'reasoning' ? 'reasoning' : 'tactical'
   const timeouts = resolveV9TurnTimeouts(candidate, remainingMs, deps.turnTimeouts, {
-    isOneShotPlanner: oneShotPlanner, role: effectiveRole, hasBackup, uncachedPromptTokens: prefill.uncachedPromptTokens,
+    isOneShotPlanner: oneShotPlanner, hasBackup, uncachedPromptTokens: prefill.uncachedPromptTokens,
     rollingLatencyP99Ms: prefill.rollingLatencyP99Ms,
   })
   let usage: ContextTurnUsage | undefined
@@ -300,7 +296,7 @@ async function runCandidateAttempt(
   let profileFailureRecorded = false
 
   try {
-    const { models, model } = providerPool([candidate], 'v9-option7', providerOptionsFor(deps.run.id, effectiveRole, 'worker', {
+    const { models, model } = providerPool([candidate], 'v9-option7', providerOptionsFor(deps.run.id, 'tactical', 'worker', {
       runtime: deps.runtime, signal: attemptSignal, secrets: deps.secrets, maxCalls: 2, maxTransportRetries: 0,
       // An aborted / preempted attempt bills this profile's warm served prefix at the cached rate, not the full prompt.
       ...(prefill.cachedPromptTokens > 0 ? { estimatedCachedInputTokens: prefill.cachedPromptTokens } : {}),
@@ -514,7 +510,6 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     const oneShotPlanner = isOneShotPlannerRequest(req)
     noteToolSurface(deps, req.toolNames)
     const sendReq = oneShotPlanner ? req : guardKvPrefix(req)
-    const activePool = req.role === 'reasoning' && deps.reasoningPool && deps.reasoningPool.length > 0 ? deps.reasoningPool : deps.pool
     const sessionKey = v9SessionKey(deps.run.id, req.asset.assetId, req.branchId)
     // Prefill-aware first-event window: only the tail appended since this conversation's last served prompt ON THE
     // SAME profile is uncached (resolved per candidate below; a cold failover backup prefills everything).
@@ -522,7 +517,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     // Turn boundary: the only place a slow / aged fallback pin is released (`v9.option7.provider_failback_released`);
     // mid-turn re-routes below pass no session, so the KV prefix never moves inside a turn.
     const { ordered, allOpenFallback, failbackDemoted, failbackReleased } = circuitRouter.orderCandidates(
-      hardFailed.route(activePool), oneShotPlanner ? undefined : { sessionId: sessionKey },
+      hardFailed.route(deps.pool), oneShotPlanner ? undefined : { sessionId: sessionKey },
     )
     noteFailbackDemotedLead(failback, req, failbackDemoted)
     noteFailbackPinReleased(failback, req, failbackReleased)
@@ -530,7 +525,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     // A lone-profile pool re-sends every transient failure to it, bounded only by the run horizon, aborts and backoff;
     // a multi-profile pool walks its routed hops, then waits (horizon-bounded) for any untried cooling sibling before
     // exhausting them throws the typed failure the engine isolates.
-    const single = activePool.length === 1
+    const single = deps.pool.length === 1
     const plan = [...ordered]
     const tried = new Set<string>()
     const failureSummaries: string[] = []
@@ -669,7 +664,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         tally.bump(LLM_COUNTERS.retryWaitMs, waitedMs)
       } else if (!nextCandidate && (transient || outcome.hard === true)) {
         // Routed hops exhausted while untried siblings cool: wait for the soonest recovery and re-route to it.
-        const wait = await awaitCoolingSibling({ ...deps, req, circuit: circuitRouter, hardFailed, pool: activePool, tried })
+        const wait = await awaitCoolingSibling({ ...deps, req, circuit: circuitRouter, hardFailed, pool: deps.pool, tried })
         if (wait) {
           tally.bump(LLM_COUNTERS.retryWaitMs, wait.waitedMs)
           if (deps.checkRunLimit() !== null || req.signal?.aborted || deps.signal.aborted) return terminated()
@@ -707,7 +702,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     }
     // Every profile failed: the latest recoverable typed failure (stall / failover status) outranks a later untyped one
     // or a partial overflow; it carries the pool's earliest circuit recovery so the caller waits exactly that long.
-    throw exhaustedTurnError(failure, exhaustion.surfaced, earliestPoolRecovery(activePool, circuitRouter, hardFailed, tried))
+    throw exhaustedTurnError(failure, exhaustion.surfaced, earliestPoolRecovery(deps.pool, circuitRouter, hardFailed, tried))
   }
   // Every exit (served, refused, or thrown) carries the turn's canonical LLM counters to its turn source.
   return async (req: Option7TurnRequest): Promise<readonly InvestigatorAction[]> => {

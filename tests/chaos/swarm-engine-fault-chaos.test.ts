@@ -149,7 +149,7 @@ test('429 + first-event stall storm on two profiles: the healthy third serves ev
       clean,
     ])
     const runId = chaosRunId('storm-recover')
-    const { llm, events } = seamLlm(runId, pool, TARGET, FAST_TURNS)
+    const { llm, events } = seamLlm(runId, pool, FAST_TURNS)
     let receipts = 0
     const { rt, c } = chaosRuntime({
       runId,
@@ -184,7 +184,7 @@ for (const [label, fault, kind] of [
     await withSynth(async server => {
       const { pool } = synthPool(server, proveThenFinish, [always(fault), always(fault)])
       const runId = chaosRunId(`storm-dead-${kind}`)
-      const { llm } = seamLlm(runId, pool, TARGET, FAST_TURNS)
+      const { llm } = seamLlm(runId, pool, FAST_TURNS)
       let proves = 0
       const { rt } = chaosRuntime({
         runId,
@@ -216,7 +216,7 @@ test('a storm after a confirmed verdict keeps the finding: partial-progress engi
       always(FIRST_EVENT_STALL),
     ])
     const runId = chaosRunId('storm-after-verdict')
-    const { llm } = seamLlm(runId, pool, TARGET, FAST_TURNS)
+    const { llm } = seamLlm(runId, pool, FAST_TURNS)
     const receipts: string[] = []
     const { rt } = chaosRuntime({
       runId,
@@ -258,7 +258,7 @@ test('target resets, 502s and a listener restart mid-run are retried transport r
       }
       const { pool } = synthPool(server, brain, [clean])
       const runId = chaosRunId('target-drop')
-      const { llm } = seamLlm(runId, pool, target.origin, FAST_TURNS)
+      const { llm } = seamLlm(runId, pool, FAST_TURNS)
       /** Fault armed before the n-th (1-based) kernel round sends its first hop. */
       const arm: Readonly<Record<number, () => Promise<void> | void>> = {
         2: () => target.drop(1),
@@ -374,7 +374,7 @@ async function stopMidSettlement(deadlineMs: number | undefined) {
   return withSynth(async server => {
     const { pool } = synthPool(server, brain, [clean])
     const runId = chaosRunId('stop-mid-settlement')
-    const { llm } = seamLlm(runId, pool, TARGET, FAST_TURNS)
+    const { llm } = seamLlm(runId, pool, FAST_TURNS)
     const receipts: string[] = []
     const aborted: string[] = []
     const { rt, c } = chaosRuntime({
@@ -493,7 +493,7 @@ async function cutoffMidSettlement(trip: 'deadline' | 'usd_budget', rounds: 'set
       return toolReply(`wait-${n}`, 'wait_for_workers', { waitSec: 0.05 })
     }
     const { pool } = synthPool(server, brain, [clean])
-    const { llm } = seamLlm(runId, pool, TARGET, FAST_TURNS)
+    const { llm } = seamLlm(runId, pool, FAST_TURNS)
     const { rt, c } = chaosRuntime({
       runId,
       target: TARGET,
@@ -644,7 +644,7 @@ test('a fork teardown fault is surfaced as dispose_retained and isolated: round 
       }
       const { pool } = synthPool(server, brain, [clean])
       const runId = chaosRunId('fork-teardown')
-      const { llm } = seamLlm(runId, pool, TARGET, FAST_TURNS)
+      const { llm } = seamLlm(runId, pool, FAST_TURNS)
       const rootRounds: string[] = []
       // Every fork the Root's FIRST explore round checks out fails its teardown (two retained artifacts).
       const forks = labForkSource(target.origin, (_n, forkId) =>
@@ -778,7 +778,7 @@ test('a host builtin that throws on the Root is an exit-3 result: the sibling pr
   await withSynth(async server => {
     const { pool } = synthPool(server, brain, [clean])
     const runId = chaosRunId('builtin-throw')
-    const { llm } = seamLlm(runId, pool, TARGET, FAST_TURNS)
+    const { llm } = seamLlm(runId, pool, FAST_TURNS)
     const { rt, c, counters } = chaosRuntime({
       runId,
       target: TARGET,

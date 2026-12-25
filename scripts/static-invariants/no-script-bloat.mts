@@ -72,7 +72,6 @@ const STANDALONE_CHECK_SCRIPTS: readonly string[] = [
   'scripts/check-pool-lease-held.mts',
   'scripts/check-port-optionality.mts',
   'scripts/check-post-merge-review.mts',
-  'scripts/check-principal-topology.ts',
   'scripts/check-prod-deps.ts',
   'scripts/check-prose-coaching-ratchet.mts',
   'scripts/check-provider-secrets.mts',

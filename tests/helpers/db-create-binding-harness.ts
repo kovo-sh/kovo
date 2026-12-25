@@ -477,7 +477,6 @@ function chromiumPort(
       return id
     },
     roleDenialLedger: new LiveRoleDenialLedger({ custodyOf: () => [] }),
-    pageExclusive: () => false,
     count: () => undefined,
   })
   const runtime = bindLiveSeamBrowser(scoped, run.grant, [run.origin], x => recorder.record(x))

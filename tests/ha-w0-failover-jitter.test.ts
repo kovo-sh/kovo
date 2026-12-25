@@ -96,13 +96,12 @@ describe('tier-aware failover windows', () => {
   test('a reasoning v9 worker turn with a backup is not clamped to the fast 10-18s window', () => {
     const reasoning = profile('high')
     const backup = resolveV9TurnTimeouts(reasoning, 600_000, undefined, {
-      role: 'reasoning',
       hasBackup: true,
     })
     assert.equal(backup.firstEventTimeoutMs, tiers.reasoning.firstEventSwitchMs)
     assert.ok(backup.firstEventTimeoutMs > tiers.fast.firstEventSwitchMs)
     assert.equal(backup.idleTimeoutMs, tiers.reasoning.idleSwitchMs)
-    const last = resolveV9TurnTimeouts(reasoning, 600_000, undefined, { role: 'reasoning' })
+    const last = resolveV9TurnTimeouts(reasoning, 600_000)
     assert.ok(
       backup.firstEventTimeoutMs < last.firstEventTimeoutMs,
       'a queued backup still switches sooner',

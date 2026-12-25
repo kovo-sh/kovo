@@ -78,7 +78,6 @@ function scriptedPort(turns: { text: string; stop?: TurnStopReason }[], seen: Co
         return turn.stop ? attachTurnStopReason(actions, turn.stop) : actions
       },
     },
-    [TARGET],
     () => {},
   )
 }

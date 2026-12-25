@@ -1,6 +1,6 @@
 /**
- * BL-UNIFY-NEXT-ACTION-ID-RE guard. Egress sites (the synthetic `#next-action:` wire-target splitter and the engine
- * `isHexActionId` gate) admit exactly the canonical `NEXT_ACTION_ID_RE`; every canonical id decodes at the codec
+ * BL-UNIFY-NEXT-ACTION-ID-RE guard. The egress site (the synthetic `#next-action:` wire-target splitter) admits
+ * exactly the canonical `NEXT_ACTION_ID_RE`; every canonical id decodes at the codec
  * (header + no-JS `$ACTION_ID_` field) to the same lowercased key the wire-target splits. The codec's *recognition*
  * grammar is deliberately broader: a non-canonical claimed id keeps its own `next-action:<id>` key, so two distinct
  * claimed actions on one URL never collapse into one REST operation (R3-05 fail-closed: no control/variant aliasing).
@@ -9,7 +9,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { NEXT_ACTION_ID_RE } from '../src/server/core/http/next-flight.ts'
-import { isHexActionId } from '../src/server/engine/probing-helpers.ts'
 import { decodeNextActionRequest } from '../src/server/protocol/codecs/next-action.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { stripSyntheticOperationFragment } from '../src/server/protocol/wire-target.ts'
@@ -54,12 +53,11 @@ function wireTargetAdmits(id: string): boolean {
   return true
 }
 
-test('egress sites agree on the canonical Next-Action id grammar (40/42-hex only)', () => {
+test('the egress wire-target splitter agrees on the canonical Next-Action id grammar (40/42-hex only)', () => {
   for (const [id, canonical] of ROWS) {
     const verdicts = {
       canonical: NEXT_ACTION_ID_RE.test(id),
       wireTarget: wireTargetAdmits(id),
-      engine: isHexActionId(id),
     }
     for (const [site, ok] of Object.entries(verdicts))
       assert.equal(ok, canonical, `${site} on ${id}`)

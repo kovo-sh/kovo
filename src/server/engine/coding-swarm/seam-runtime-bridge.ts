@@ -574,7 +574,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     ...seamWorkspaceFields(workspace, coverage),
     ...seamHostFactsOf(seam, contract.targetMode.liveBaseUrl),
     runScratchDir,
-    llm: seam.v9Llm ? createSeamLlmPort(seam.v9Llm, allowedOrigins, st.bump) : null,
+    llm: seam.v9Llm ? createSeamLlmPort(seam.v9Llm, st.bump) : null,
     transcript: transcript.port,
     telemetry: {
       recordCounter: (name, delta = 1) => st.bump(name, delta),

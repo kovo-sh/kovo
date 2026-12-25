@@ -5,7 +5,7 @@
  *   (b) the guard-anchor verifier treats roles as opaque constants under a dominating live deny exit: a custom
  *       `@Roles('maintainer')` verifies, while vacuous `if (false)` / non-dominating exits and per-owner / request
  *       entity-ID bindings reject;
- *   (c) the principal topology reads the ONE canonical `core/auth/persona-rank` order.
+ *   (c) declared ranks read the ONE canonical `core/auth/persona-rank` order.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -16,8 +16,6 @@ import {
   type PersonaDenialWitness,
   type TypedPersonaPrivilege,
 } from '../src/server/core/auth/persona-rank.ts'
-import { resolveMatrixSweepActors } from '../src/server/engine/principal-topology.ts'
-import type { GridPrincipal } from '../src/server/engine/proxy-grid.ts'
 
 /** Ascending declared rank of a configured persona (its canonical declared role on the ladder), else `-1`. */
 const declaredRankOf = (p: TypedPersonaPrivilege): number => rankRole(declaredPersonaRole(p))
@@ -112,38 +110,12 @@ describe('subtractive declared-rank persona lattice', () => {
 })
 
 describe('one canonical role order across host callers', () => {
-  const principal = (id: string, over: Partial<GridPrincipal>): GridPrincipal => ({
-    id,
-    tenantId: 'tenant-a',
-    role: '',
-    privilegeTier: 'low',
-    authState: 'active',
-    multiTenant: false,
-    ...over,
-  })
-  it('principal topology ranks the typed PersonaPrivilege + platformScope, never free-text role words', () => {
+  it('declared ranks read the typed PersonaPrivilege + platformScope, never free-text role words', () => {
     for (const role of ['viewer', 'member', 'editor', 'admin', 'owner', 'superadmin'])
       assert.equal(declaredRankOf({ role }), rankRole(role), role)
     assert.equal(declaredRankOf({ role: 'Tenant Admin' }), -1, 'a role word is never searched')
     assert.equal(declaredRankOf({ role: 'maintainer' }), -1, 'undeclared roles stay opaque')
     assert.equal(declaredRankOf({ role: 'Tenant Admin', privilege: 'admin' }), rankRole('admin'))
     assert.equal(declaredRankOf({ role: 'owner', platformScope: true }), rankRole('superadmin'))
-    const { byId } = resolveMatrixSweepActors([
-      principal('boss', { role: 'Tenant Admin', privilege: 'admin', privilegeTier: 'high' }),
-      principal('ops', {
-        role: 'owner',
-        privilege: 'owner',
-        platformScope: true,
-        privilegeTier: 'high',
-      }),
-      principal('crew', { role: 'Tenant Admin' }),
-    ])
-    assert.equal(byId.get('boss')?.rank, rankRole('admin'), 'typed privilege ranks an opaque label')
-    assert.equal(byId.get('ops')?.rank, rankRole('superadmin'), 'platform scope is superadmin')
-    assert.equal(
-      byId.get('crew')?.rank,
-      rankRole('member'),
-      'an opaque untyped label falls to its tier',
-    )
   })
 })

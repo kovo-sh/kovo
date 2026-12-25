@@ -66,7 +66,6 @@ test('rendered visits are host fact-log stamped and reach the role-denial ledger
     factLog,
     persist: () => `ex_${(n += 1)}`,
     roleDenialLedger: ledger,
-    pageExclusive: () => false,
   })
   // A broker probe already holds seq 1 of the run's ONE timeline.
   factLog.recordExchange({
@@ -97,7 +96,6 @@ test('a hop with an absent or clipped request-body projection is never a host fa
     factLog,
     persist: () => `ex_${(n += 1)}`,
     roleDenialLedger: ledger,
-    pageExclusive: () => false,
   })
   const absent = recorder.record(visit('viewer', 403, { reqBody: undefined }))
   const clipped = recorder.record(

@@ -21,7 +21,6 @@
  */
 import type { ContextMessage } from '../engine-contracts.ts'
 import { readTurnLlmCounters, type Option7SurfaceTurnRequest } from '../live-turn-driver.ts'
-import type { CrownJewelAsset } from '../engine-types.ts'
 import type { V9SeamLlm } from '../index.ts'
 import { isTextOnlySettle, readAssistantOutput } from '../live-transcript-writer.ts'
 import { rekeyTurnLlmCounters } from '../live-turn-output.ts'
@@ -117,23 +116,8 @@ function forwardTurnLlmCounters(outcome: unknown, sink: SeamLlmCounterSink): voi
 }
 
 /** Build the seam-backed `SwarmLlmPort` (one per run; every worker shares the run's driver + meters). */
-export function createSeamLlmPort(
-  llm: V9SeamLlm,
-  origins: readonly string[],
-  counters: SeamLlmCounterSink,
-): SwarmLlmPort {
-  const asset: CrownJewelAsset = {
-    assetId: CODING_SWARM_TURN_ASSET_ID,
-    category: 'coding_swarm',
-    title: 'Coding swarm worker',
-    origins: [...origins],
-    routes: [],
-    principals: [],
-    invariants: [],
-    crossServiceSecretFlows: [],
-    asymmetryCount: 0,
-    score: 0,
-  }
+export function createSeamLlmPort(llm: V9SeamLlm, counters: SeamLlmCounterSink): SwarmLlmPort {
+  const asset = { assetId: CODING_SWARM_TURN_ASSET_ID }
   let calls = 0
   let spendUsd = 0
   /** Run-scoped sequence for conversation-less one-shot requests (each gets its own fresh, replay-stable branch). */

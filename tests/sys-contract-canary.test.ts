@@ -174,7 +174,6 @@ import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prov
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { PROVE_WITNESS_KINDS } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
-import { armOnlyPrincipalIdsOf } from '../src/server/engine/prompt-views.ts'
 import { booleanPairCarrierRejection } from '../src/server/verify/coding-prove/boolean-carrier-guard.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -1671,16 +1670,6 @@ test('Check 8: All terminalVulnClass/vulnClass examples in agent-prompts resolve
   )
   // Floor of >= 1 validated class retired with assignment-brief.ts + multihop-chains.md (c17-p3); agent-prompts.ts is
   // still swept so any future terminalVulnClass example must resolve.
-})
-
-test('Check 9: armOnlyPrincipalIdsOf partitions arm-only principals', () => {
-  const principals = [
-    { id: 'anon', tenantId: 'public', role: 'unauthenticated', privilegeTier: 'anon' as const, authState: 'active' as const, multiTenant: false },
-    { id: 'org_a_owner', tenantId: 'org-a', role: 'owner', privilegeTier: 'high' as const, authState: 'active' as const, multiTenant: false },
-    { id: 'org_b_owner', tenantId: 'org-b', role: 'owner', privilegeTier: 'high' as const, authState: 'active' as const, multiTenant: false },
-  ]
-  const allowedPrincipalIds = ['anon', 'anonymous', 'org_b_owner']
-  assert.deepEqual(armOnlyPrincipalIdsOf(principals, allowedPrincipalIds), ['org_a_owner'])
 })
 
 test('Check 11: C38/C43 — the live driver offers CODING_SWARM_TOOLS + COORDINATOR_SWARM_TOOLS, verbatim per turn', () => {

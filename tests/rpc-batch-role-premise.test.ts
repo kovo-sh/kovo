@@ -181,7 +181,7 @@ function liveHost(origin: string, secretOf: Record<Who, string>) {
     deadlineMs: Date.now() + 60_000,
     breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
     factLog,
-    liveRoleDenial: { ledger, pageExclusive: () => false },
+    liveRoleDenial: { ledger },
   } as unknown as V9EgressCtx
   const st = {
     runId,

@@ -3,8 +3,8 @@
  *
  * `openRunSession(graph, run, source)` runs the exact same session bootstrap for every mode over the composition-root
  * `RunGraph` (`app/compose/compose-run.ts:composeRun`): worker assignment + live claim, persona sessions/clones +
- * principal custody, grid principals + arm scope, grant, prior-quarantine breaker seeding, wire
- * catalog world state, coverage ledger, the run's ONE `FindingSink`, Phase-0 runtime catalogs/routes, SDL operations
+ * principal custody, grid principals, grant, prior-quarantine breaker seeding, wire
+ * catalog world state, coverage ledger, the run's ONE `FindingSink`, Phase-0 routes, SDL operations
  * and the ONE `SessionStaticSurface` (`session-static-surface.ts`: workspace scope, route IR, policy
  * model, disk SDL operations, sink hypotheses). The mode is ONLY the `TurnSource`: `createLlmTurnSource` (live Option 7
  * engine) or `createNullTurnSource` (`$0`-LLM matrix sweep + host confirmation kernel). `RunSession.close` settles
@@ -30,9 +30,6 @@ import {
   bootstrapV9Routes,
   buildV9Grant,
   computeV9DeadlineMs,
-  loadPhase0RuntimeCatalogsFromStorage,
-  mergeGraphqlSdlOperations,
-  mergePhase0CatalogRoutes,
   projectV9Principals,
   resolveV9RepoDir,
   type LiveRunGraph,
@@ -53,7 +50,6 @@ import {
   LiveRoleDenialLedger,
   personaCustodyIdentifiers,
 } from '../engine/live-role-denial-ledger.ts'
-import { loadRuntimeServerActionsFromStorage } from '../engine/probing-helpers.ts'
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
 import { runPrimaryOriginOf, sealRunEgress } from './run-egress-seal.ts'
 import { openRunDisposableObjects } from './run-disposable-objects-seed.ts'
@@ -117,7 +113,6 @@ export interface TurnSource<R> {
 /** Structural, secret-free session fingerprint (`tests/mode-parity-run-session.test.ts` asserts mode equality). */
 interface RunSessionDigest {
   readonly principals: readonly string[]
-  readonly armOnlyPrincipalIds: readonly string[]
   readonly personas: readonly string[]
   readonly custodyPersonas: readonly string[]
   readonly approvedOrigins: readonly string[]
@@ -348,7 +343,7 @@ export function openRunSession(
     /* ignore if closed */
   }
   const { personas, secrets, disposeClones } = bootstrapSessionPersonas(graph, run, assignment.id)
-  const { principals, scopePolicy } = projectV9Principals(personas)
+  const { principals } = projectV9Principals(personas)
   trace.count('seam.session.personas', principals.length)
   const primaryOrigin = runPrimaryOriginOf(run)
   // `kovo.fork`: the run's booted / adopted lab, else (`--local-lab --origin`) the attached stack itself.
@@ -435,14 +430,7 @@ export function openRunSession(
     },
   })
   const repoDir = resolveV9RepoDir(storage, run.projectId)
-  const runtimeServerActions = loadRuntimeServerActionsFromStorage(storage, run.id)
-  // Seam parity: Phase-0 runtime GraphQL/OpenAPI/API-dependency catalogs feed routes + SDL operations in every mode.
-  const runtimeCatalogs = loadPhase0RuntimeCatalogsFromStorage(storage, run.id)
-  const routes = mergePhase0CatalogRoutes(
-    bootstrapV9Routes(storage, run),
-    runtimeCatalogs,
-    approvedOrigins,
-  )
+  const routes = bootstrapV9Routes(storage, run)
   // C21 W1-A: the ONE static white-box pass (workspace scope, route IR, policy, disk SDL).
   const statics = buildSessionStaticSurface({
     graph,
@@ -458,10 +446,6 @@ export function openRunSession(
     run.id,
     primaryOrigin,
     dbPrewarm.signal,
-  )
-  const sdlOperations = mergeGraphqlSdlOperations(
-    statics.diskSdlOperations,
-    runtimeCatalogs.sdlOperations,
   )
   let closed = false
   /** The close tail still running behind the Tier 2 Judged pass (`dispose` awaits it before draining the scope). */
@@ -502,7 +486,6 @@ export function openRunSession(
     deadlineMs,
     personas,
     principals,
-    scopePolicy,
     secrets,
     grant,
     disposableObjects,
@@ -522,14 +505,13 @@ export function openRunSession(
     labExtResolverMap,
     routes,
     repoDir,
-    runtimeServerActions,
     policyLeads: statics.policyLeads,
     hostRolePremises: statics.hostRolePremises,
     staticSurface: statics,
     intakeSnapshotParent: join(storage.directory, 'tmp', 'intake-pins'),
     confirmedOperations,
     liveRoleDenialLedger,
-    sdlOperations,
+    sdlOperations: statics.diskSdlOperations,
     turnSource: source.kind,
     preflight: classifyPreflightTargetHealth(approvedOrigins, priorQuarantine),
     prewarmSignal: dbPrewarm.signal,
@@ -565,7 +547,6 @@ function digestSession(session: RunSession): RunSessionDigest {
     principals: session.principals
       .map(p => `${p.id}:${p.privilegeTier}:${p.tenantId}:${p.role}:${p.authState}`)
       .sort(),
-    armOnlyPrincipalIds: [...(session.scopePolicy.armOnlyPrincipalIds ?? [])].sort(),
     personas: [...session.personas.keys()].sort(),
     custodyPersonas: [...session.personas.keys()]
       .filter(h => custody.getPrincipal(h) !== null)

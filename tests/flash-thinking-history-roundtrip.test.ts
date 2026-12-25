@@ -172,7 +172,6 @@ describe('multi-turn worker history -> responses wire body', () => {
           return extractActionsFromContent(script[contexts.length - 1]!, WIRE)
         },
       },
-      [TARGET],
       () => {},
     )
     const root = tempDir('flash-thinking-worker-')
@@ -253,7 +252,6 @@ describe('grouped turn encoding + replay scope', () => {
           return extractActionsFromContent([{ type: 'text', text: 'x' }], WIRE)
         },
       },
-      [TARGET],
       () => {},
     )
     await port.complete({

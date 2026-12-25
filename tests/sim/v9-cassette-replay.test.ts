@@ -7,7 +7,7 @@
  * end through the real `Execution` in `./recall-default-on-replay.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -37,18 +37,8 @@ async function replayTurn(baseUrl: string, input: unknown[]): Promise<Array<{ na
     .map(i => ({ name: String(i.name), args: JSON.parse(i.arguments ?? '{}') as Record<string, unknown> }))
 }
 
-/**
- * Turn-request asset shape derived structurally from the live `Option7TurnRequest` contract
- * (no direct import of the legacy v9 triage module, so v10 can retire it cleanly).
- */
-type StubTurnAsset = Option7TurnRequest['asset']
-
-function stubTurnReq(assetId: string, turn: number, branchId = 'root'): Option7TurnRequest {
-  const asset: StubTurnAsset = {
-    assetId, category: assetId.replace(/^asset_/, ''), title: assetId,
-    origins: [], routes: [], principals: [], invariants: [], crossServiceSecretFlows: [], asymmetryCount: 0, score: 1,
-  }
-  return { asset, branchId, turn, messages: [], toolNames: ['http_send', 'verify_finding', 'complete'] }
+function stubTurnReq(assetId: string, turn: number): Option7TurnRequest {
+  return { asset: { assetId }, branchId: 'root', turn, messages: [], toolNames: ['http_send', 'verify_finding', 'complete'] }
 }
 
 test('committed cassettes are non-empty, secret-free, and carry a valid manifest', () => {
@@ -91,7 +81,7 @@ test('cassette unit: record -> SSE-wire replay round-trip, origin port normaliza
       secrets: [{ value: namedSecret, placeholder: '[secret:persona]' }],
       manifest: { mode: 'v9-option7' },
     })
-    recorder.recordTurn(stubTurnReq('asset_whitebox_planner', 1, 'wb_plan_root'), [
+    recorder.recordTurn(stubTurnReq('asset_planner', 1), [
       { tool: 'complete', summary: JSON.stringify([{ title: 'Probe plan', routes: ['GET /items'], steps: ['1. call GET http://127.0.0.1:41001/items'] }]) },
     ], 'stop')
     recorder.recordTurn(stubTurnReq('asset_ledger', 1), [
@@ -117,6 +107,13 @@ test('cassette unit: record -> SSE-wire replay round-trip, origin port normaliza
     assert.equal(rawOnDisk.includes(syntheticApiKey), false, 'API key must be scrubbed before disk write')
     assert.equal(rawOnDisk.includes(syntheticJwt), false, 'JWT must be scrubbed before disk write')
     assert.equal(hasSecretLeak(rawOnDisk), false, 'recorded cassette file must pass fail-closed secret scan')
+
+    const legacyPath = join(scratchDir, 'legacy.cassette.jsonl')
+    writeFileSync(legacyPath, rawOnDisk.replace('"callKind":"turn"', '"callKind":"wb_plan"'))
+    assert.deepEqual(
+      [filePath, legacyPath].map(f => loadCassetteFile(f).entries[0]?.callKind), ['turn', 'wb_plan'],
+      'the recorder writes only `turn`; a legacy `wb_plan` entry still loads',
+    )
 
     const liveOrigins = ['http://127.0.0.1:59001', 'http://127.0.0.1:59002']
     const synth = await createSynthLlmServer()

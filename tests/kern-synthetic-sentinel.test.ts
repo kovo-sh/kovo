@@ -24,7 +24,6 @@ import {
 } from '../src/server/boundary/transport/request-admission.ts'
 import type { WireCredentialProvenance } from '../src/server/boundary/transport/broker.ts'
 import { isSyntheticProbeSentinelValue } from '../src/server/redact.ts'
-import { isSyntheticInvalidProbeAuthorization } from '../src/server/engine/broker-policy.ts'
 import {
   signHostRecord,
   verifyCompositeReceipt,
@@ -220,8 +219,8 @@ test('@kernel drift guard & strict predicate checks for synthetic probe sentinel
   assert.equal(KERNEL_SYNTHETIC_INVALID_BEARER_SENTINEL, SYNTHETIC_INVALID_BEARER_SENTINEL)
   assert.equal(KERNEL_SYNTHETIC_INVALID_BEARER_SENTINEL, 'kovo-invalid-probe')
 
-  // L3: Shared accept/reject matrix verified identically across ALL FOUR sentinel regex layers:
-  // kernel (`credential-provenance`), admission (`request-admission`), broker-policy, and redactor.
+  // L3: Shared accept/reject matrix verified identically across ALL THREE sentinel layers:
+  // kernel (`credential-provenance`), admission (`request-admission`), and redactor.
   const sharedAcceptValues = [
     'Bearer kovo-invalid-probe',
     'bearer kovo-invalid-probe',
@@ -232,14 +231,12 @@ test('@kernel drift guard & strict predicate checks for synthetic probe sentinel
   for (const val of sharedAcceptValues) {
     assert.equal(isSyntheticProbeSentinelHeader('Authorization', val), true, `kernel must accept ${JSON.stringify(val)}`)
     assert.equal(isSyntheticInvalidBearerHeader('Authorization', val), true, `request-admission must accept ${JSON.stringify(val)}`)
-    assert.equal(isSyntheticInvalidProbeAuthorization(val), true, `broker-policy must accept ${JSON.stringify(val)}`)
     assert.equal(isSyntheticProbeSentinelValue(val), true, `redact must accept ${JSON.stringify(val)}`)
   }
-  // Bare value without `Bearer ` is accepted ONLY by redactor (KV/JSON exemption) and rejected by all 3 Authorization header matchers.
+  // Bare value without `Bearer ` is accepted ONLY by redactor (KV/JSON exemption) and rejected by both Authorization header matchers.
   assert.equal(isSyntheticProbeSentinelValue('kovo-invalid-probe'), true)
   assert.equal(isSyntheticProbeSentinelHeader('Authorization', 'kovo-invalid-probe'), false)
   assert.equal(isSyntheticInvalidBearerHeader('Authorization', 'kovo-invalid-probe'), false)
-  assert.equal(isSyntheticInvalidProbeAuthorization('kovo-invalid-probe'), false)
 
   const sharedRejectValues = [
     'Bearer\u00a0kovo-invalid-probe',
@@ -261,7 +258,6 @@ test('@kernel drift guard & strict predicate checks for synthetic probe sentinel
   for (const val of sharedRejectValues) {
     assert.equal(isSyntheticProbeSentinelHeader('Authorization', val), false, `kernel must reject ${JSON.stringify(val)}`)
     assert.equal(isSyntheticInvalidBearerHeader('Authorization', val), false, `request-admission must reject ${JSON.stringify(val)}`)
-    assert.equal(isSyntheticInvalidProbeAuthorization(val), false, `broker-policy must reject ${JSON.stringify(val)}`)
     assert.equal(isSyntheticProbeSentinelValue(val), false, `redact must reject ${JSON.stringify(val)}`)
   }
 
