@@ -511,7 +511,7 @@ test('redaction: explore archives scrub every cookie pair, not only the first Co
   const second = 'kovo-second-sess-4c1d9e7a2b'
   const third = 'kovo-third-auth-8e2f6a0c3d'
   const summary = summarizeExploreExchange({
-    exchangeId: 'ex-2', actorPersona: 'alice', method: 'GET', pathAndQuery: '/me', status: 200,
+    exchangeId: 'ex-2', actorPersona: 'alice', method: 'GET', origin: 'http://app-a.test', pathAndQuery: '/me', status: 200,
     requestBody: undefined,
     requestHeaders: { cookie: `theme=dark; sid=${PCT_COOKIE}` },
     responseHeaders: {

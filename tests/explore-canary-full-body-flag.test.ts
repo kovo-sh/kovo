@@ -48,6 +48,7 @@ function exchange(overrides: Partial<ExploreRecordedExchange> = {}): ExploreReco
     exchangeId: 'x1',
     actorPersona: 'bob',
     method: 'GET',
+    origin: 'http://app-a.test',
     pathAndQuery: '/api/items',
     status: 200,
     requestBody: undefined,

@@ -140,6 +140,7 @@ describe('SwarmRouteLedger', () => {
       bodyDigest: 'sha256:spec',
       foreignCanaryHits: [],
       archive: {
+        origin: TARGET,
         artifact: '/kovo-scratch/exchanges/r1-e1.body',
         meta: '/kovo-scratch/exchanges/r1-e1.meta.json',
         contentType: 'application/json',

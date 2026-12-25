@@ -75,21 +75,18 @@ export function phase0ServedSpecsOf(
         unseeded.push({ reason: body.reason, path })
         continue
       }
-      const ir = servedSpecRoutesOf(body.text, new URL(path, served).href, served, approved)
+      const ir = servedSpecRoutesOf(
+        body.text,
+        new URL(path, served).href,
+        { served, target: primary },
+        approved,
+      )
       truncated.push(...ir.truncated)
       if (ir.rows.length === 0) unseeded.push({ reason: 'no_routes', path })
       const stamped = servedSpecDigestSchema.safeParse(spec)
       if (ir.rows.length > 0 && served === primaryOrigin && stamped.success)
         primaryDocuments.push({ bodyDigest: stamped.data.bodyDigest, mount: ir.mount })
-      for (const { row } of ir.rows) {
-        const absolute = row.pathTemplate.startsWith('/')
-          ? `${served}${row.pathTemplate}`
-          : row.pathTemplate
-        const pathTemplate = absolute.startsWith(`${primaryOrigin}/`)
-          ? absolute.slice(primaryOrigin.length)
-          : absolute
-        rows.push({ ...row, opKey: `http:${row.method} ${pathTemplate}`, pathTemplate })
-      }
+      rows.push(...ir.rows.map(r => r.row))
     }
   }
   if (truncated.length > 0 || unseeded.length > 0)
