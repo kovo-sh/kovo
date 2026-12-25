@@ -11,13 +11,7 @@ import {
   type UnprovedExploreLead,
 } from '../../../lead.ts'
 import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
-import type {
-  AttemptedLeadOperation,
-  ConfirmedLeadOperation,
-  ConfirmedOracleScope,
-  LeadOperation,
-} from './lead-admission.ts'
-import { assertNever } from '../../../shared/run-status.ts'
+import type { AttemptedLeadOperation, LeadOperation, LedgerOperation } from './lead-admission.ts'
 import { settlesReviewOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import { mayNameSameObject } from '../policy-corroboration/wire-facts.ts'
 import {
@@ -38,23 +32,12 @@ export const sameLeadOperation = (a: LeadOperation, b: LeadOperation): boolean =
   (leadOperationKeyCovers(a.operationKey, b.operationKey) ||
     leadOperationKeyCovers(b.operationKey, a.operationKey))
 
-const coversOracle = (scope: ConfirmedOracleScope, oracle: string): boolean => {
-  switch (scope.kind) {
-    case 'finding_class':
-      return settlesReviewOf(scope.vulnClass, oracle)
-    case 'oracle':
-      return scope.oracle === oracle
-    default:
-      return assertNever(scope, 'ConfirmedOracleScope')
-  }
-}
-
-/** The confirmation leaves nothing to argue for `oracle` on the operation: same operation, and its scope covers it. */
+/** The finding leaves nothing to argue for `oracle` on the operation: same operation, and its class settles the question. */
 export const confirmationCovers = (
-  c: ConfirmedLeadOperation,
+  c: LedgerOperation,
   operation: LeadOperation,
   oracle: string,
-): boolean => sameLeadOperation(c, operation) && coversOracle(c.scope, oracle)
+): boolean => sameLeadOperation(c, operation) && settlesReviewOf(c.vulnClass, oracle)
 
 /** The class and oracle of every explore lead: no route names it, so it asks the access-control question of any actor. */
 const EXPLORE_UNPROVED = 'explore_unproved'
@@ -74,7 +57,7 @@ export interface UnprovedExploreSelectionInput {
   readonly rows: Iterable<ExploreExchangeRow | RunWireSummary>
   /** Operations a sealed prove attempt already settled (`WireLeadAccumulator.attemptedOperations`). */
   readonly attempted: readonly AttemptedLeadOperation[]
-  readonly confirmed: readonly ConfirmedLeadOperation[]
+  readonly confirmed: readonly LedgerOperation[]
 }
 /** Why a served explore operation did not become a lead (finite, secret-free). */
 export type ExploreLeadDrop =

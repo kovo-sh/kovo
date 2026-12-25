@@ -7,9 +7,9 @@
  * A rejected row admits iff ALL hold:
  *   1. its sealed probe is a live authenticated 2xx, or a live authenticated Post-Redirect-Get `302`/`303` mutation
  *      (`isLivePrgProbe`), and its own lattice class is an admit class (fail closed);
- *   2. no Tier 1 finding (nor kernel-confirmed capsule) covers the operation (template-aware either way, opId-aware);
- *      a kernel-confirmed capsule covers only its own oracle, a Tier 1 finding the question its class settles,
- *      and any other reading, for the same contract, of the very probe exchange it proved;
+ *   2. no committed Tier 1 finding covers the operation (template-aware either way, opId-aware) for the question its class
+ *      settles, or proved the very probe exchange under another oracle of the same contract. A kernel-confirmed capsule is
+ *      one round of a proof, not a finding: alone it covers nothing;
  *   3. no row on the same (operation, persona, object: the path, plus the decoded arguments on a GraphQL / RPC endpoint)
  *      is kernel-refuted in the SAME oracle, nor integrity-failed or a
  *      write the kernel's Stage E wire-effect witness drops (e.g. the no-op decoy whose canary never persisted) in ANY
@@ -23,8 +23,9 @@
  *   5. first admissible row per (operation, oracle) only (dedupe); every later same-oracle admissible row that probed a
  *      distinct `(operation, persona, object)` rides that lead as an alternate witness (`alternateWitnesses`),
  *      so a distinct target object is never dropped as a duplicate.
- * Every admitted lead persists: no count cap exists here or in the post-loop review. A causal capsule's oracle identity is its causal family (`kisOracleIdentityOf`): one family's refutation or
- * confirmation never speaks for another family the same `causal_authz` capsule tag carries.
+ * Every admitted lead persists: no count cap exists here or in the post-loop review. A causal capsule's oracle identity
+ * is its causal family (`kisOracleIdentityOf`): one family's refutation never speaks for another family the same
+ * `causal_authz` capsule tag carries.
  * Never emits a finding, verdict, or receipt.
  */
 import {
@@ -83,25 +84,14 @@ export interface SealedKisRow {
   readonly id: string
   readonly snapshot: KernelInputSnapshotV1
 }
-/**
- * Which oracles a confirmation covers: a kernel-confirmed capsule its own oracle only; a Tier 1 finding every oracle whose
- * question its proved class settles (`settlesReviewOf`), never an unrelated contract on the operation.
- */
-export type ConfirmedOracleScope =
-  | { readonly kind: 'oracle'; readonly oracle: string }
-  | { readonly kind: 'finding_class'; readonly vulnClass: string }
 /** A canonical `(leadOrigin, canonicalLeadOperationKey)` operation identity. */
 export interface LeadOperation {
   readonly origin: string
   readonly operationKey: string
 }
-/** A canonical operation confirmed in the run, scoped by oracle. */
-export interface ConfirmedLeadOperation extends LeadOperation {
-  readonly scope: ConfirmedOracleScope
-}
-/** A ledger entry: the operation of a committed finding, scoped by the class it proved. */
+/** A ledger entry: an operation a committed finding proved, covered for the question its `vulnClass` settles alone. */
 export interface LedgerOperation extends LeadOperation {
-  readonly scope: Extract<ConfirmedOracleScope, { kind: 'finding_class' }>
+  readonly vulnClass: string
 }
 /** An operation a kernel oracle judged, and that oracle. */
 export interface AttemptedLeadOperation extends LeadOperation {
@@ -127,14 +117,14 @@ export function createConfirmedOperationLedger(
   prior: readonly LedgerOperation[] = [],
 ): ConfirmedOperationLedger {
   const keyOf = (o: LedgerOperation): string =>
-    JSON.stringify([o.origin, o.operationKey, o.scope.vulnClass])
+    JSON.stringify([o.origin, o.operationKey, o.vulnClass])
   const ops = new Map(prior.map(o => [keyOf(o), o]))
   return {
     observe(origin, method, path, opId, vulnClass) {
       const o: LedgerOperation = {
         origin: leadOrigin(origin),
         operationKey: canonicalLeadOperationKey(method, path, opId),
-        scope: { kind: 'finding_class', vulnClass },
+        vulnClass,
       }
       ops.set(keyOf(o), o)
     },
@@ -143,7 +133,7 @@ export function createConfirmedOperationLedger(
 }
 export interface WireLeadSelectionInput {
   readonly rows: readonly SealedKisRow[]
-  readonly confirmed: readonly ConfirmedLeadOperation[]
+  readonly confirmed: readonly LedgerOperation[]
 }
 /** Why a rejected row did not become a lead (finite, secret-free). */
 export type WireLeadDrop =
@@ -551,7 +541,7 @@ function refutationKeysOf(
  */
 export interface WireLeadAccumulator {
   add(row: SealedKisRow): void
-  select(confirmed: readonly ConfirmedLeadOperation[]): WireLeadSelection
+  select(confirmed: readonly LedgerOperation[]): WireLeadSelection
   /**
    * Every bound operation a sealed prove attempt settled (`judgedAttempt`), with the oracle that judged it: the explore
    * intake skips those an access-control oracle judged. An attempt
@@ -584,7 +574,7 @@ export function createWireLeadAccumulator(): WireLeadAccumulator {
 
 function selectFromSummaries(
   rows: readonly WireLeadRowSummary[],
-  confirmed: readonly ConfirmedLeadOperation[],
+  confirmed: readonly LedgerOperation[],
 ): WireLeadSelection {
   const drops = new Map<WireLeadDrop, number>()
   const count = (reason: WireLeadDrop): void => void drops.set(reason, (drops.get(reason) ?? 0) + 1)
@@ -603,16 +593,6 @@ function selectFromSummaries(
         !b.anonScopedOut.includes(serve.exchangeId) &&
         !(b.target.object.kind === 'args' && serve.withheld === b.target.object.key),
     )
-  const covering: readonly ConfirmedLeadOperation[] = [
-    ...confirmed,
-    ...live
-      .filter(({ r }) => r.outcome === 'confirmed')
-      .map(({ r, b }) => ({
-        origin: b.origin,
-        operationKey: b.operationKey,
-        scope: { kind: 'oracle', oracle: r.oracle } as const,
-      })),
-  ]
   // A proof evaluates its probe under sibling oracles too (a cross-tenant one under the role oracle), and their rejected
   // capsules re-read an exchange a committed finding proved. Same exchange and contract: no second violation. The finding
   // must cover the confirmed capsule: one confirmed round of an unfinished proof proves nothing.
@@ -625,7 +605,7 @@ function selectFromSummaries(
       .map(({ r, b }) => provedProbeKey(r.oracle, b)),
   )
   const isProved = (r: WireLeadRowSummary, b: BoundRowSummary): boolean =>
-    covering.some(c => confirmationCovers(c, b, r.oracle)) ||
+    confirmed.some(c => confirmationCovers(c, b, r.oracle)) ||
     provedProbes.has(provedProbeKey(r.oracle, b))
   // One lead per (operation, oracle); further admissible rows on it that probed a distinct `(persona, object)` ride along
   // as alternate witnesses (a replayed copy of an already kept object is a `duplicate_operation`, never an alternate).

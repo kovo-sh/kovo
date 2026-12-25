@@ -76,11 +76,7 @@ const decide = (oracles: readonly (string | null)[], source: Partial<SourceRevie
 const proved = (...classes: readonly string[]) => {
   const ledger = createConfirmedOperationLedger()
   for (const c of classes) ledger.observe(ORIGIN, 'GET', '/api/docs/7', undefined, c)
-  return ledger.operations().map(({ origin, operationKey, scope }) => ({
-    origin,
-    operationKey,
-    vulnClass: scope.vulnClass,
-  }))
+  return ledger.operations()
 }
 
 test('a. a lead of another contract on a settled operation is still reviewed', () => {

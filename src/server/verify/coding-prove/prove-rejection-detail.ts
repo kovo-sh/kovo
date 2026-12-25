@@ -5,7 +5,8 @@
  *     and the redeemer probe, each as `#step persona [roleTag] METHOD masked-path -> status carriers[...]`, where every
  *     token-shaped path segment / query value / request JSON string leaf renders only as `<opaque:length>`; a
  *     named grant outside the round (a run-wide / earlier-round grant) resolves off the run fact log as
- *     `run-wide <exchangeId> actor METHOD masked-path -> status` (the path only, never its query or body);
+ *     `run-wide <exchangeId> actor METHOD masked-path -> status` (the path only, never its query or body); a handle veto
+ *     adds `handle collision: ...` (the token's fingerprint, byte length and class);
  *   - `guard_anchor_*` binding stages: the probe operation's nearest host-VERIFIED route guard (`relPath:line`, symbol,
  *     required role) from a mounted guard-anchor port plus the live wire-premise route, else the resolver's unresolved
  *     reason (production mounts the port `unavailable`: no guard line);
@@ -22,6 +23,7 @@
  */
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import type { KernelHandleCollision } from '../../kernel/primitives/index.ts'
 import { redact } from '../../redact.ts'
 import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
 import {
@@ -143,6 +145,17 @@ function runWideGrantLines(
   })
 }
 
+/** The kernel's handle-veto collision (`handleCollision`): fingerprint, size and class of the token, never its text. */
+function handleCollisionLines(handle: KernelHandleCollision | undefined): string[] {
+  if (!handle) return []
+  const pair = `issuer=${handle.issuerExchangeId} redeemer=${handle.redeemerExchangeId}`
+  if (handle.kind === 'blind_redeemer') return [`handle collision: ${handle.kind} ${pair}`]
+  const { fingerprint, byteLength, tokenClass, plane } = handle.token
+  return [
+    `handle collision: ${handle.kind} ${pair} token=${fingerprint} bytes=${byteLength} class=${tokenClass} plane=${plane}`,
+  ]
+}
+
 function grantContaminationLines(input: ProveRejectionDetailInput): string[] {
   const { result, exchanges, evidence } = input
   // The kernel's typed grant citation (a FactGraph key `exchangeId#seq` names the same in-round hop as its exchange id).
@@ -161,6 +174,7 @@ function grantContaminationLines(input: ProveRejectionDetailInput): string[] {
   if (probe && !grants.some(g => g.ex === probe)) {
     lines.push(`redeemer hop (probe): ${hopSummaryOf(probe, exchanges.indexOf(probe) + 1)}`)
   }
+  lines.push(...handleCollisionLines(result.handleCollision))
   return lines
 }
 

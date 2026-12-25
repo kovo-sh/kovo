@@ -342,11 +342,7 @@ function sourceFactsOf(
     boardLeads,
     proved: [
       // A resumed run's earlier confirmations are in the ledger too (`priorConfirmedOperationsOf`), each under its class.
-      ...session.confirmedOperations.operations().map(({ origin, operationKey, scope }) => ({
-        origin,
-        operationKey,
-        vulnClass: scope.vulnClass,
-      })),
+      ...session.confirmedOperations.operations(),
     ],
     // An assessment names its lead, whose class is the contract that was argued. One whose lead was retracted names no
     // class, so it settles nothing: it must never silence the operation's other contracts.

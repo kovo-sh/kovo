@@ -118,10 +118,7 @@ describe('1b. a proof settles its own probe exchange for every oracle of its con
   const at = { origin: ORIGIN, operationKey: canonicalizeLeadOperationKey(`POST ${ROTATE}`) }
   const probesOf = (rejected: typeof role, ...classes: string[]) => {
     const rows = [tenancy, rejected].map((snapshot, i) => ({ id: `kis-${i}`, snapshot }))
-    const confirmed = classes.map(vulnClass => ({
-      ...at,
-      scope: { kind: 'finding_class', vulnClass } as const,
-    }))
+    const confirmed = classes.map(vulnClass => ({ ...at, vulnClass }))
     return selectWireLeads({ rows, confirmed }).leads.map(l => l.probeExchangeId)
   }
 
@@ -140,9 +137,7 @@ describe('1b. a proof settles its own probe exchange for every oracle of its con
 describe('2. an explore lead keeps its question and all its witnesses', () => {
   test('only an access-control attempt or finding on the operation drops it', () => {
     const on = { origin: ORIGIN, operationKey: DOCS }
-    const scoped = (vulnClass: string) => [
-      { ...on, scope: { kind: 'finding_class', vulnClass } as const },
-    ]
+    const scoped = (vulnClass: string) => [{ ...on, vulnClass }]
     assert.ok(exploreOf({ attempted: [{ ...on, oracle: 'query_differential' }] }).docs)
     assert.ok(exploreOf({ confirmed: scoped('sqli') }).docs)
     for (const oracle of ['tenancy_canary', 'access_control', 'intra_tenant_rbac']) {

@@ -34,6 +34,7 @@ import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { CausalPrimitiveMiss } from '../../kernel/causal/evaluator-helpers.ts'
 import type { TenancyCanaryVerdict } from '../../kernel/index.ts'
 import type { KernelCitations } from '../../kernel/support/kernel-citations.ts'
+import type { KernelHandleCollision } from '../../kernel/primitives/index.ts'
 import type { ObligationUnsat } from '../../kernel/primitives/index.ts'
 import type { HostMintedBooleanPair } from '../../kernel/support/boolean-pair.ts'
 import type {
@@ -564,6 +565,8 @@ export interface RoundExecutionResult {
   readonly tacticLoop?: RejectedTacticLoop | undefined
   /** C74 M2: the kernel verdict's typed exchange citation (read by the rejection facts / detail, never parsed from `hint`). */
   readonly citations?: KernelCitations | undefined
+  /** P48: the kernel's handle-veto collision telemetry (read by the rejection detail; never a verdict input). */
+  readonly handleCollision?: KernelHandleCollision | undefined
   /** C85-W1-K1: the kernel's frozen typed UNSAT diff of the obligation a reject rests on (the rejection facts' witness). */
   readonly obligationUnsat?: ObligationUnsat<string> | undefined
   /** The kernel's typed causal primitive miss a reject rests on when no obligation leaf reports it. */
@@ -689,6 +692,7 @@ export function tenancyVerdictResult(
       reasonCode: code,
       hint: verdict.reason,
       ...(verdict.citations ? { citations: verdict.citations } : {}),
+      ...(verdict.handleCollision ? { handleCollision: verdict.handleCollision } : {}),
       ...(verdict.obligationUnsat ? { obligationUnsat: verdict.obligationUnsat } : {}),
     }
   }

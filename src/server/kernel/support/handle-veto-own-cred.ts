@@ -15,6 +15,9 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
+import { createHash } from 'node:crypto'
+import type { KernelHandleToken } from '../primitives/index.ts'
+import { isValidBaselineObjectId } from './value-provenance.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import type { TenancyCanaryExchange } from './tenancy-types.ts'
@@ -201,3 +204,29 @@ export function sealProberCustody(
     },
   }
 }
+
+/*
+ * P48 handle-veto telemetry: describes the token a veto already rests on. Output only, nothing here feeds a verdict. The raw
+ * token is never emitted; its fingerprint correlates equal tokens and does not hide a guessable low-entropy value.
+ */
+const FINGERPRINT_HEX_CHARS = 16
+
+/** `handleGrade`: the veto's own `isHandleGradeToken` reading, so the class never restates that rule. */
+function tokenClassOf(t: string, handleGrade: boolean): KernelHandleToken['tokenClass'] {
+  if (!handleGrade) return 'sub_handle_grade'
+  const digits = [...t].filter(c => c >= '0' && c <= '9').length
+  if (digits === t.length) return 'decimal'
+  if (isValidBaselineObjectId(t)) return 'object_id'
+  return digits > 0 ? 'digit_bearing' : 'long_opaque'
+}
+
+export const handleTokenOf = (
+  t: string,
+  plane: KernelHandleToken['plane'],
+  handleGrade: boolean,
+): KernelHandleToken => ({
+  fingerprint: `sha256:${createHash('sha256').update(t, 'utf8').digest('hex').slice(0, FINGERPRINT_HEX_CHARS)}`,
+  byteLength: Buffer.byteLength(t, 'utf8'),
+  tokenClass: tokenClassOf(t, handleGrade),
+  plane,
+})

@@ -134,7 +134,7 @@ describe('TP: distinct operations on one endpoint stay distinct', () => {
     const same = run(WITNESSED, { attempted: [tried(LEAD_KEY)] })
     assert.equal(same.drops.get('operation_prove_attempted'), 1)
     const confirmed = run(WITNESSED, {
-      confirmed: [{ ...at(LEAD_KEY), scope: { kind: 'finding_class', vulnClass: 'bola' } }],
+      confirmed: [{ ...at(LEAD_KEY), vulnClass: 'bola' }],
     })
     assert.equal(confirmed.drops.get('operation_already_confirmed'), 1)
   })

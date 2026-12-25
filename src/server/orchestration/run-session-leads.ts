@@ -121,10 +121,7 @@ export function priorConfirmedOperationsOf(
             {
               origin: leadOrigin(origin),
               operationKey,
-              scope: {
-                kind: 'finding_class',
-                vulnClass: provedClassOf.get(supersededByFindingId) ?? vulnClass,
-              },
+              vulnClass: provedClassOf.get(supersededByFindingId) ?? vulnClass,
             },
           ],
     )

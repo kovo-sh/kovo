@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { decodedWireOf, namesObjectOf } from '../src/server/verify/leads/run-wire-rows.ts'
 import {
   defenseCaseDocOf,
@@ -214,6 +215,84 @@ describe('an anonymous protocol call vetoes only the object it was served', () =
       true,
       'the probed data itself was public',
     )
+  })
+
+  /** One `/graphql` exchange answering `answer` under `data`. */
+  const call = (query: string, answer: unknown): Partial<KisFact> => ({
+    ...doc('d-7'),
+    requestBody: JSON.stringify({ query }),
+    responseBody: JSON.stringify({ data: answer }),
+  })
+  /** The thin wire's public-object veto, and the lead selector's `operation_anon_2xx` drop, of one capsule. */
+  const vetoesOf = (mine: Partial<KisFact>, anon: Partial<KisFact>, mint?: string) => {
+    const own = fact('probe', 'member_a', mine)
+    const gap = gapOf('tenancy_canary', [own, fact('anon', 'anonymous', anon)], {}, mint)
+    // The same exchanges under a kernel rejection the selector admits (a host gap never reaches its public-object drop).
+    const reasonCode = 'missing_role_restriction_premise'
+    const { custody: _hostGap, ...sealed } = gap
+    const snapshot: KernelInputSnapshotV1 = {
+      ...sealed,
+      oracle: 'intra_tenant_rbac',
+      outcome: 'rejected',
+      reasonCode,
+      verdict: {
+        confirmed: false,
+        reasonCode,
+        rejectedBy: reasonCode,
+        reason: reasonCode,
+        missingFact: 'role_restriction_premise',
+      },
+    }
+    const { leads, drops } = selectWireLeads({ rows: [{ id: 'k', snapshot }], confirmed: [] })
+    return {
+      thinWire: probedObjectServedAnonymously(gap, own),
+      leads: leads.length,
+      leadDrop: drops.get('operation_anon_2xx') ?? 0,
+    }
+  }
+  const VETOED = { thinWire: true, leads: 0, leadDrop: 1 }
+
+  test('TP: a numeric id, or a view argument that differs too, still names another record', () => {
+    const read = (id: number, locale: string, body: string) =>
+      call(`{ doc(id: ${id}, locale: "${locale}") { id body } }`, { doc: { id, body } })
+    assert.deepEqual(vetoesOf(read(7, 'fr', MINT), read(1, 'en', 'text'), MINT), {
+      thinWire: false,
+      leads: 1,
+      leadDrop: 0,
+    })
+  })
+
+  test('clean twins: an anonymous write on the same object under another input is public', () => {
+    const write = (id: string, note: string) =>
+      call(`mutation { setNote(id: "${id}", note: "${note}") { id note } }`, {
+        setNote: { id, note },
+      })
+    assert.deepEqual(vetoesOf(write('d-7', 'aaa'), write('d-7', 'bbb')), VETOED)
+    assert.deepEqual(vetoesOf(write('d-7', 'aaa'), write('d-7', 'bbb'), MINT), VETOED)
+    const create = (title: string, body: string) =>
+      call(`mutation { addNote(title: "${title}") { title body } }`, { addNote: { title, body } })
+    assert.deepEqual(vetoesOf(create('aaa', MINT), create('bbb', 'x'), MINT), VETOED, 'open create')
+  })
+
+  test('clean twins: a read differing in a view argument on both sides stays public', () => {
+    const localized = (locale: string, body: string) =>
+      call(`{ doc(id: "d-7", locale: "${locale}") { locale body } }`, { doc: { locale, body } })
+    assert.deepEqual(vetoesOf(localized('fr', 'a'), localized('en', 'b')), VETOED)
+    assert.deepEqual(vetoesOf(localized('fr', MINT), localized('en', 'b'), MINT), VETOED)
+    const list = (page: number, body: string) =>
+      call(`{ docs(page: ${page}) { page rows { page body } } }`, {
+        docs: { page, rows: [{ page, body }] },
+      })
+    assert.deepEqual(vetoesOf(list(2, 'a'), list(1, 'b')), VETOED)
+    assert.deepEqual(vetoesOf(list(2, MINT), list(1, 'b'), MINT), VETOED, 'one open list, paged')
+  })
+
+  test('clean twins: a capsule with no mint, or another selector of one record, proves nothing', () => {
+    assert.deepEqual(vetoesOf(doc('d-7'), doc('d-1')), VETOED)
+    const bySlug = call('{ doc(slug: "intro") { title } }', { doc: { title: 'Intro' } })
+    assert.deepEqual(vetoesOf(probe, bySlug, MINT), VETOED)
+    const showsId = { responseBody: JSON.stringify({ data: { doc: { id: 'd-1', ref: 'd-7' } } }) }
+    assert.deepEqual(vetoesOf(probe, { ...doc('d-1'), ...showsId }, MINT), VETOED)
   })
 
   test('clean twin: a REST query argument may be a mere filter, so the path stays public', () => {

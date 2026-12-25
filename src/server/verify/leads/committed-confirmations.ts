@@ -36,6 +36,6 @@ export function committedOperationsOf(
   return [...keys].map(operationKey => ({
     origin,
     operationKey,
-    scope: { kind: 'finding_class', vulnClass: receipt.vulnClass },
+    vulnClass: receipt.vulnClass,
   }))
 }

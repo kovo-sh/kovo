@@ -63,6 +63,7 @@ import {
   classifyOwnCredOnly,
   type CustodyHop,
   type CustodyReads,
+  handleTokenOf,
   relAuthVals,
   sealProberCustody,
 } from '../support/handle-veto-own-cred.ts'
@@ -73,6 +74,7 @@ import {
   isRefusedCookielessSafeRead,
   sameCookieRefresh,
 } from '../support/handle-veto-cookie-jar.ts'
+import type { KernelHandleCollision } from '../primitives/index.ts'
 
 /** C60-1FILE-HANDLE-VETO: request / response bodies and timeline order come only from a sealed EvidenceView (`legacy_host_window`
  * custody over each timeline's fact graph). A plane the view cannot read (a body kept only pre-parsed, a cut response envelope, an
@@ -1258,7 +1260,7 @@ export function victimIssuedHandle(
   victimT: string,
   attackerP: string,
   bound: readonly string[],
-): string | null {
+): KernelHandleCollision | null {
   const probeFp = normStr(probe.credentialFingerprint)
   const side = (ex: TenancyCanaryExchange) =>
     !isAnonExchange(ex) &&
@@ -1837,7 +1839,8 @@ export function victimIssuedHandle(
       !respHdr(f, 'refresh').length
     )
   }
-  const hit = issued.find(i => {
+  // P48: the first vetoing (issuer, redeemer) pair in `issued` x `want` order, with the token it rests on (telemetry only).
+  const collisionsOf = (i: (typeof issued)[number]) => {
     const benign = benignReadIssuer(i.f),
       ex = exOf.get(i.f),
       roll = benignReadIssuer(i.f, true),
@@ -1850,11 +1853,25 @@ export function victimIssuedHandle(
           ...toks(v, false, true),
         ]),
       )).has(t)
-    return want.some(c => {
+    return (c: (typeof want)[number]): KernelHandleCollision | null => {
+      const pair = {
+          issuerExchangeId: i.f.exchangeId,
+          redeemerExchangeId: (c.at?.f ?? pf).exchangeId,
+        },
+        named = (kind: 'token' | 'blind_issuer', v: string | undefined, k: string | undefined) => {
+          const t = v ?? k
+          return t === undefined
+            ? null
+            : {
+                ...pair,
+                kind,
+                token: handleTokenOf(t, v === undefined ? 'key' : 'value', isHandleGradeToken(t)),
+              }
+        }
       const ownCred = (t: string) => c.at === null && runOk && own.has(t)
-      if (!mayFollow(cx, c.at, i.at)) return false
+      if (!mayFollow(cx, c.at, i.at)) return null
       // FIX-C10V11-HANDLE-VETO-BLIND-CARRIER: a blind issuer hides WHICH tokens it issued; it pairs only with a candidate carrier.
-      if (!c.t || !c.k) return true
+      if (!c.t || !c.k) return { ...pair, kind: 'blind_redeemer' }
       // FIX-C10V17-P0-4A (R3-05): an untied run-wide hop's key-only term (request schema) redeems from a benign victim safe READ
       // only when handle-grade (digit, baseline object id, long non-periodic token, random mixed-case key, or response-header
       // minted); any value-plane token (incl. bare valueless query tokens), and any victim write/redirect/cookie issue, stay full.
@@ -1864,8 +1881,14 @@ export function victimIssuedHandle(
         isHandleGradeToken(t) ||
         (c.planes?.hiK.has(t) ?? false) ||
         issuedInHdr(t)
-      if (!i.got || !i.data)
-        return [...c.t, ...c.k.filter(keyGraded)].some(t => !blindHeld(i.f, i.at, t))
+      if (!i.got || !i.data) {
+        const unheld = (t: string) => !blindHeld(i.f, i.at, t)
+        return named(
+          'blind_issuer',
+          c.t.find(unheld),
+          c.k.find(t => keyGraded(t) && unheld(t)),
+        )
+      }
       // FIX-C10V9-HANDLE-VETO-READONLY-EMPTY / FIX-C10V15-P0-2B: a replay-safe hop redeems nothing a victim plain READ only listed
       // (`listedOnly`, per token); a handle a victim write / non-plain hop / response header issued, and every blind pair, still veto.
       const listed = c.replaySafe ? listedOnly(i.f, c.replaySafe === 'credless') : null
@@ -1874,11 +1897,19 @@ export function victimIssuedHandle(
         !listed?.(t) &&
         !(c.staticHop && (staticIssuer.has(i.f) || pubOf().tok(t))) &&
         !(c.credlessPub && c.at !== null && pubOf().tok(t) && pubOf().url(c.at.f))
-      return (
-        c.t.some(t => i.got!.has(t) && free(t)) ||
-        c.k.some(t => i.data!.has(t) && keyGraded(t) && free(t))
+      return named(
+        'token',
+        c.t.find(t => i.got!.has(t) && free(t)),
+        c.k.find(t => i.data!.has(t) && keyGraded(t) && free(t)),
       )
-    })
-  })
-  return hit ? hit.f.exchangeId : null
+    }
+  }
+  for (const i of issued) {
+    const collisionOf = collisionsOf(i)
+    for (const c of want) {
+      const hit = collisionOf(c)
+      if (hit) return hit
+    }
+  }
+  return null
 }
