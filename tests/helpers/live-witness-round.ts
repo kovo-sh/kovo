@@ -113,6 +113,14 @@ function recorded(
 export type CredentialOf = (persona: string) => string | null
 const ownCredential: CredentialOf = p => `fp-${p}`
 
+/** Where one `/feed` render ended (absent members: `/feed`, no redirect, no client-side routing). */
+export interface RenderedAt {
+  /** Path of the document the server served (another path: a server redirect). */
+  readonly doc?: string
+  /** Path of `page.url()` after the page's own `history.replaceState` / `pushState`. */
+  readonly client?: string
+}
+
 /**
  * A sweep port whose visits render the pre-write page; `twinCalls` = verified callbacks each render reports (`0` = the
  * host's silent clean twin, `> 0` = a twin the payload already fired in BEFORE the write).
@@ -121,14 +129,17 @@ function silentSweep(
   credentialOf: CredentialOf = ownCredential,
   twinCalls = 0,
   personas: readonly string[] = ['alice', 'bob'],
+  at: RenderedAt = {},
+  idPrefix = 'sweep',
 ): { sweep: BrowserExecRenderSweep; port: RenderSweepBrowserPort; visits: string[] } {
   const visits: string[] = []
   const port: RenderSweepBrowserPort = {
     visit: async req => {
       visits.push(req.url)
       const now = Date.now()
+      const served = at.doc === undefined ? req.url : `${ORIGIN}${at.doc}`
       const fired = Array.from({ length: twinCalls }, () => ({
-        frameUrl: req.url,
+        frameUrl: served,
         runtimeOrigin: ORIGIN,
         attestedAtMs: now,
         channel: 'isolated_binding' as const,
@@ -136,19 +147,19 @@ function silentSweep(
       return {
         kind: 'loaded',
         hydration: QUIESCED_HYDRATION,
-        documentLoad: { finalUrl: req.url, status: 200 },
+        documentLoad: { finalUrl: served, status: 200 },
         startedAtMs: now,
         endedAtMs: now,
         wire: [],
-        finalUrl: req.url,
+        finalUrl: at.client === undefined ? served : `${ORIGIN}${at.client}`,
         attestation: {
           hydration: QUIESCED_HYDRATION,
           renderedMarkupCarriesNonce: twinCalls > 0,
           callback:
-            twinCalls > 0 ? { frameOrigin: ORIGIN, attestedAtMs: now, frameUrl: req.url } : null,
+            twinCalls > 0 ? { frameOrigin: ORIGIN, attestedAtMs: now, frameUrl: served } : null,
           callbackCount: twinCalls,
           callbacks: fired,
-          documentLoad: sealedLoad(req.url, `doc-sweep-${visits.length}`),
+          documentLoad: sealedLoad(served, `doc-${idPrefix}-${visits.length}`),
           rejectedAttempts: 0,
           shortAlias: { status: 'intact' },
           priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
@@ -228,35 +239,53 @@ const fakePage = {
 export const custodyDouble = (): LiveNavCustody =>
   Object.freeze({ actions: () => Object.freeze([]) }) as unknown as LiveNavCustody
 
-/** A script-recorded clean twin: who rendered `/feed`, on which side of the planting write, and under which nonce. */
-export interface ManualTwin {
+/** A script-recorded armed visit of `/feed`. */
+export interface ManualVisit {
   readonly persona: string
+  /** Verified callbacks the render reports (absent: silent). */
+  readonly calls?: number
+  readonly at?: RenderedAt
+}
+
+/** A script-recorded clean twin: who rendered `/feed`, on which side of the planting write, and under which nonce. */
+export interface ManualTwin extends ManualVisit {
   readonly when: 'before_write' | 'after_write'
   /** `foreign`: armed with a nonce other than the round's own mint. */
   readonly nonce?: 'round' | 'foreign'
-  /** Verified callbacks the render reports (absent: silent). */
-  readonly calls?: number
 }
 
-/** Record {@link ManualTwin} as the prove host records an armed `kovo.browser.visit`. */
-async function recordManualTwin(state: RoundState, nonce: string, twin: ManualTwin): Promise<void> {
+/** Record {@link ManualVisit} as the prove host records an armed `kovo.browser.visit` of role `roleTag`. */
+async function recordManualVisit(
+  state: RoundState,
+  roleTag: 'control' | 'probe',
+  attestationNonce: string,
+  { persona, calls, at }: ManualVisit,
+): Promise<void> {
   const priorExchangeCount = state.exchanges.length
-  const { port } = silentSweep(ownCredential, twin.calls ?? 0)
+  const { port } = silentSweep(ownCredential, calls ?? 0, undefined, at, roleTag)
   const visit = await port.visit({ url: FEED } as Parameters<RenderSweepBrowserPort['visit']>[0])
-  if (visit.kind !== 'loaded') throw new Error(`manual twin visit: ${visit.kind}`)
+  if (visit.kind !== 'loaded') throw new Error(`manual ${roleTag} visit: ${visit.kind}`)
   recordBrowserAttestation(state, {
     ...visit.attestation,
     navigatedUrls: [FEED, visit.finalUrl],
     entry: 'visit',
     stepsCarryNonce: false,
-    persona: twin.persona,
-    roleTag: 'control',
-    attestationNonce: twin.nonce === 'foreign' ? 'f'.repeat(nonce.length) : nonce,
+    persona,
+    roleTag,
+    attestationNonce,
     startedAtMs: visit.startedAtMs,
     endedAtMs: visit.endedAtMs,
     priorExchangeCount,
   })
 }
+
+const recordManualTwin = (state: RoundState, nonce: string, twin: ManualTwin): Promise<void> =>
+  recordManualVisit(
+    state,
+    'control',
+    twin.nonce === 'foreign' ? 'f'.repeat(nonce.length) : nonce,
+    twin,
+  )
 
 /**
  * Stored round: both personas read `/feed`, the host captures bob's silent pre-write twin, alice plants the minted
@@ -276,6 +305,10 @@ export async function liveRound(
     readonly writerWire?: string | null
     /** The script's own recorded `kovo.browser.visit` of `/feed` with role `control`, in the slot the clean twin reads. */
     readonly manualTwin?: ManualTwin
+    /** Where the host pre-write twin's render ended. */
+    readonly twinAt?: RenderedAt
+    /** The script's own recorded `kovo.browser.visit` of `/feed` with role `probe`, after the write. */
+    readonly manualProbe?: ManualVisit
   } = {},
 ) {
   const credentialOf = opts.credentialOf ?? ownCredential
@@ -284,7 +317,12 @@ export async function liveRound(
   const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
   const personas = opts.personas ?? ['alice', 'bob']
   for (const p of personas) recorded(state, p, 'GET', '/feed', 200)
-  const { sweep, visits } = silentSweep(credentialOf, twin === 'fired' ? 1 : 0, personas)
+  const { sweep, visits } = silentSweep(
+    credentialOf,
+    twin === 'fired' ? 1 : 0,
+    personas,
+    opts.twinAt,
+  )
   if (twin !== 'missing')
     await captureRenderSweepTwinsBeforeWrite(
       state,
@@ -305,6 +343,7 @@ export async function liveRound(
   recorded(state, 'alice', 'POST', '/comments', 201, [mint.handle], writerWire)
   if (opts.manualTwin?.when === 'after_write')
     await recordManualTwin(state, mint.nonce, opts.manualTwin)
+  if (opts.manualProbe) await recordManualVisit(state, 'probe', mint.nonce, opts.manualProbe)
   // One live lease per viewer, in order (each executes `calls` times on its clean `/feed` entry).
   for (const v of typeof viewer === 'string' ? [viewer] : viewer) {
     const attestor = attestorHelper(calls)

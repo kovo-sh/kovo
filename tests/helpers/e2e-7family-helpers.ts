@@ -9,6 +9,8 @@
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, request } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -54,7 +56,10 @@ export interface Family {
   readonly cast: readonly AppPersona[]
   /** SQL run on the app's empty database before it starts. */
   readonly seed: string
-  /** `on(method, pattern, (user, params, body, query) => [status, json])` rows; `GUARD` stands for the twin's line. */
+  /**
+   * `on(method, pattern, (user, params, body, query) => [status, json])` rows; `GUARD` stands for the twin's line. A
+   * `null` json answers an empty body with the row's third member as its headers.
+   */
   readonly routes: string
   readonly guard: Readonly<Record<Twin, string>>
   /** The exact `METHOD /path` the finder's lead names. */
@@ -64,6 +69,13 @@ export interface Family {
   readonly explore: string
   /** The prover's `kovo-run` script on that lead. */
   readonly prove: string
+  /**
+   * The turns of the `nth` (0-based) prover; past its last turn the model answers nothing (absent: every prover runs
+   * `prove` once, then reports).
+   */
+  readonly proverTurns?: (nth: number) => readonly PlannedSynthReply[]
+  /** Provers the Root may spawn on the lead, each once the previous one gave it back unconfirmed (absent: 1). */
+  readonly provers?: number
   /** What the reviewer argues against the guard line. */
   readonly violation: string
   /** The reviewer's own live read before it opens the source (`null`: none). */
@@ -115,14 +127,15 @@ const server = createServer(async (req, res) => {
   for await (const chunk of req) text += chunk
   const url = new URL(req.url, 'http://app')
   const user = users[(req.headers.authorization ?? '').slice('Bearer '.length)]
-  const send = ([status, body]) => {
+  const send = ([status, body, headers = {}]) => {
+    if (body === null) return res.writeHead(status, headers).end()
     const html = typeof body === 'string'
     res.writeHead(status, { 'content-type': html ? 'text/html; charset=utf-8' : 'application/json' })
     res.end(html ? body : JSON.stringify(body))
   }
-  if (url.pathname === '/') return send([200, { ok: true }])
-  if (!user) return send([401, { error: 'unauthorized' }])
   const hit = match(req.method, url.pathname)
+  if (url.pathname === '/' && !hit) return send([200, { ok: true }])
+  if (!user) return send([401, { error: 'unauthorized' }])
   if (!hit) return send(missing)
   return send(hit.handle(user, hit.params, text ? JSON.parse(text) : {}, url.searchParams))
 })
@@ -203,21 +216,31 @@ async function writeOperatorFiles(lab: Lab, family: Family, out: string, modelUr
 
 // ---- the scripted model ---------------------------------------------------------------------------------------------
 
+/** Every `unassigned_leads` value the Root's `[host progress]` lines stated, in order (`none`: back to zero). */
+export const unassignedLeadsOf = (progress: readonly string[]): readonly string[] =>
+  progress.flatMap(line => [...line.matchAll(/\bunassigned_leads=(\w+)/g)].map(m => m[1]!))
+
 const WAIT = toolReply('wait', 'wait_for_workers', { waitSec: 5 })
 
 const finish = (summary: string): PlannedSynthReply =>
   toolReply('finish', 'finish_scan', { disposition: 'verified', summary })
 
 /**
- * The Root: finder, then a prover on the finder's posted lead, then the end of the scan. A step the host refused ends the
+ * The Root: finder, then a prover on the finder's posted lead (another one while the host lists that lead as given back
+ * and `Family.provers` allows it), then the end of the scan. A step the host refused ends the
  * scan at once: the assertions then fail on the missing step instead of on the deadline.
  */
-function root(view: SynthRequestView, family: Family): PlannedSynthReply {
+function root(
+  view: SynthRequestView,
+  family: Family,
+  progress: readonly string[],
+): PlannedSynthReply {
   const seen = view.results.map(r => r.output).join('\n')
   const spawned = (mode: string): boolean => seen.includes(`mode=${mode} `)
-  /** The settled report of the one worker of `mode` (a running worker's row carries no summary). */
-  const reported = (mode: string): boolean =>
-    new RegExp(`"mode": "${mode}"[^}]*"summary"`).test(seen)
+  /** The settled reports of `mode` (a running worker's row carries no summary). */
+  const reports = (mode: string): number =>
+    [...seen.matchAll(new RegExp(`"mode": "${mode}"[^}]*"summary"`, 'g'))].length
+  const provers = seen.split('mode=prover ').length - 1
   if (seen.includes('spawn_worker refused')) return finish('a worker was refused')
   if (!spawned('finder'))
     return toolReply('spawn-finder', 'spawn_worker', {
@@ -225,8 +248,10 @@ function root(view: SynthRequestView, family: Family): PlannedSynthReply {
       brief: 'Sweep the handlers of server.js and post each suspected flaw as a routed lead.',
       mode: 'finder',
     })
-  if (!reported('finder')) return WAIT
-  if (!spawned('prover')) {
+  if (reports('finder') === 0 || reports('prover') < provers) return WAIT
+  // Another prover follows only a lead the host itself lists as given back.
+  const givenBack = Number(unassignedLeadsOf(progress).at(-1)) > 0
+  if (provers === 0 || (provers < (family.provers ?? 1) && givenBack)) {
     const lead = /"openLeads": \[\s*\{[^}]*"seq": (\d+)/.exec(seen)?.[1]
     if (lead === undefined) return finish('no lead reached the Root')
     const brief = `Settle the posted lead on ${family.route}.`
@@ -236,7 +261,7 @@ function root(view: SynthRequestView, family: Family): PlannedSynthReply {
       lead: Number(lead),
     })
   }
-  return reported('prover') ? finish('lead settled') : WAIT
+  return finish('lead settled')
 }
 
 const finder = (family: Family): readonly PlannedSynthReply[] => [
@@ -298,13 +323,16 @@ const SPAN_CHECK = toolReply('span-check', 'report_span_check', {
   verdict: 'consistent',
 })
 
-/** The tool results each scripted session read (its newest request's view). */
-type Outputs = Record<'root' | 'finder' | 'prover' | 'reviewer', readonly string[]>
+/** The tool results each scripted session read (its newest request's view; `prover`: the last spawned one's). */
+type Outputs = Record<'root' | 'finder' | 'prover' | 'reviewer', readonly string[]> & {
+  /** The host's `[host progress]` line of each Root turn (a user message, so no tool result carries it). */
+  progress: readonly string[]
+}
 
 /** One brain for every session of a scan; worker sessions are told apart by the order they open in. */
 function castOf(family: Family) {
   const workers: string[] = []
-  const outputs: Outputs = { root: [], finder: [], prover: [], reviewer: [] }
+  const outputs: Outputs = { root: [], finder: [], prover: [], reviewer: [], progress: [] }
   const plan = (view: SynthRequestView): PlannedSynthReply => {
     if (view.toolNames.includes('submit_verdict')) {
       outputs.reviewer = view.results.map(r => r.output)
@@ -314,16 +342,62 @@ function castOf(family: Family) {
     const seen = view.results.map(r => r.output)
     if (view.toolNames.includes('spawn_worker')) {
       outputs.root = seen
-      return root(view, family)
+      return root(view, family, outputs.progress)
     }
     if (!workers.includes(view.sessionKey)) workers.push(view.sessionKey)
-    const role = workers[0] === view.sessionKey ? 'finder' : 'prover'
+    const nth = workers.indexOf(view.sessionKey) - 1
+    const role = nth < 0 ? 'finder' : 'prover'
     outputs[role] = seen
-    const turns =
-      role === 'finder' ? finder(family) : [bashReply('prove', 'kovo-run', family.prove)]
-    return turns[seen.length] ?? textReply('report', `${role} done`)
+    const prover = family.proverTurns ?? (() => [bashReply('prove', 'kovo-run', family.prove)])
+    const turns = nth < 0 ? finder(family) : prover(nth)
+    // A `proverTurns` script that ran out says nothing: the host sees an empty model reply.
+    const done = role === 'prover' && family.proverTurns ? '' : `${role} done`
+    return turns[seen.length] ?? textReply('report', done)
   }
   return { plan, outputs }
+}
+
+interface ResponsesBody {
+  readonly tools?: readonly { readonly name?: string }[]
+  readonly input?: readonly { readonly role?: string; readonly content?: unknown }[]
+}
+
+/** The host's progress lines in one Root request (`null`: another session's request). */
+function rootProgressOf(raw: string): readonly string[] | null {
+  const { tools = [], input = [] } = JSON.parse(raw) as ResponsesBody
+  if (!tools.some(x => x.name === 'spawn_worker')) return null
+  return input
+    .filter(item => item.role === 'user')
+    .map(item => JSON.stringify(item.content))
+    .filter(text => text.includes('[host progress]'))
+}
+
+/** The model endpoint the CLI dials: hands `outputs` the Root's progress lines, then relays the bytes both ways. */
+async function startModelRelay(t: TestContext, upstream: string, outputs: Outputs) {
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of req) chunks.push(chunk as Buffer)
+    const body = Buffer.concat(chunks)
+    if (body.length > 0) outputs.progress = rootProgressOf(body.toString()) ?? outputs.progress
+    const { method, headers } = req
+    const relayed = request(
+      new URL(req.url!, upstream),
+      { method, headers, agent: false },
+      reply => {
+        res.writeHead(reply.statusCode!, reply.headers)
+        reply.pipe(res)
+      },
+    )
+    relayed.on('error', error => res.destroy(error))
+    relayed.end(body)
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const { port } = server.address() as AddressInfo
+  return `http://127.0.0.1:${port}${new URL(upstream).pathname}`
 }
 
 // ---- one real scan --------------------------------------------------------------------------------------------------
@@ -377,7 +451,8 @@ export async function scanFamily(t: TestContext, family: Family, twin: Twin): Pr
   const { plan, outputs } = castOf(family)
   const model = await createSynthLlmServer({ policy: { id: 'scripted', plan }, seed: 'e2e-7f' })
   t.after(() => model.close())
-  const { env, personas } = await writeOperatorFiles(lab, family, out, model.baseUrlFor('default'))
+  const modelUrl = await startModelRelay(t, model.baseUrlFor('default'), outputs)
+  const { env, personas } = await writeOperatorFiles(lab, family, out, modelUrl)
   const args = [
     ...['scan', '--local-lab', '--origin', lab.origin, '--repo', lab.repo],
     ...['--persona', `@${personas}`, '--output-dir', out, '--timeout-sec', '120'],
