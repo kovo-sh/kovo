@@ -228,6 +228,73 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
     assert.equal(preExisting.evidence?.rejectedBy, 'no_persisted_resource')
   })
 
+  test('4D-09 TP: a document-store create minting distinct bare `_id`s under a guarded namespace -> CONFIRMED', () => {
+    const v = verdict([
+      guard(),
+      witness(),
+      owner('ex-ctl', 201, '{"_id":"65a1f0c2e4b0a1b2c3d4e5f1","name":"a.pdf"}'),
+      anon('ex-prb', 201, '{"_id":"65a1f0c2e4b0a1b2c3d4e5f2","name":"a.pdf"}'),
+    ])
+    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.evidence?.mintedIdKey, '_id')
+  })
+
+  test('4D-09 clean twins: static, null, echoed, prior-seen or unguarded `_id` mints -> REJECTED', () => {
+    const doc = (id: string) => `{"_id":${JSON.stringify(id)},"name":"a.pdf"}`
+    const CTL = '65a1f0c2e4b0a1b2c3d4e5f1',
+      PRB = '65a1f0c2e4b0a1b2c3d4e5f2'
+    const cases: [string, Ex[], string][] = [
+      ['static', [guard(), owner('ex-ctl', 201, doc(PRB)), anon('ex-prb', 201, doc(PRB))], ''],
+      ['zero', [guard(), owner('ex-ctl', 201, doc('0')), anon('ex-prb', 201, doc('0'))], ''],
+      ['null', [guard(), owner('ex-ctl', 201, doc('null')), anon('ex-prb', 201, doc(''))], ''],
+      [
+        'echoed',
+        [
+          guard(),
+          owner('ex-ctl', 201, doc(CTL)),
+          anon('ex-prb', 201, doc(PRB), { requestBody: `{"_id":"${PRB}"}` }),
+        ],
+        '',
+      ],
+      [
+        'prior-seen',
+        [
+          anon('ex-list', 200, `{"items":[{"_id":"${PRB}"}]}`, {
+            method: 'GET',
+            pathAndQuery: '/api/files',
+          }),
+          guard(),
+          owner('ex-ctl', 201, doc(CTL)),
+          anon('ex-prb', 201, doc(PRB)),
+        ],
+        '',
+      ],
+      [
+        'unguarded',
+        [
+          owner('ex-ctl', 201, doc(CTL), { pathAndQuery: '/api/contact' }),
+          anon('ex-prb', 201, doc(PRB), { pathAndQuery: '/api/contact' }),
+        ],
+        'missing_non_public_premise',
+      ],
+      // Non-id noise keys stay outside the vocabulary: `__id` / `_ids` / `id_` never mint.
+      [
+        'noise-key',
+        [
+          guard(),
+          owner('ex-ctl', 201, `{"__id":"${CTL}","_ids":"${CTL}","id_":"${CTL}"}`),
+          anon('ex-prb', 201, `{"__id":"${PRB}","_ids":"${PRB}","id_":"${PRB}"}`),
+        ],
+        '',
+      ],
+    ]
+    for (const [name, exchanges, code] of cases) {
+      const v = verdict(exchanges)
+      assert.equal(v.confirmed, false, name)
+      assert.equal(v.evidence?.rejectedBy, code || 'no_persisted_resource', name)
+    }
+  })
+
   test('probe carrying a credential header or persona -> REJECTED (not anonymous)', () => {
     const v = verdict([
       guard(),

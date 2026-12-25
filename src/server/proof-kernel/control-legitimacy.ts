@@ -185,19 +185,6 @@ function queryTail(pathAndQuery: string | null | undefined): string {
   return qIdx < 0 ? '' : (pathAndQuery.slice(qIdx + 1).split('#')[0] ?? '')
 }
 
-function extractRawQueryKeys(pathAndQuery: string | null | undefined): Set<string> {
-  const keys = new Set<string>()
-  const raw = queryTail(pathAndQuery)
-  if (!raw) return keys
-  for (const pair of raw.split('&')) {
-    if (!pair) continue
-    const eq = pair.indexOf('=')
-    const rawKey = (eq >= 0 ? pair.slice(0, eq) : pair).trim().toLowerCase()
-    if (rawKey) keys.add(rawKey)
-  }
-  return keys
-}
-
 function extractTopLevelBodyKeys(requestJson: unknown): { hasBody: boolean; keys: Set<string> } {
   if (requestJson === undefined || requestJson === null || requestJson === '')
     return { hasBody: false, keys: new Set() }
@@ -1305,9 +1292,11 @@ function checkControlContractParity(
       allEntries,
       SERVED_READER,
     )
-  const prbQueryKeys = extractRawQueryKeys(probe.pathAndQuery ?? probe.route)
-  const extraQueryKeys = [...extractRawQueryKeys(control.pathAndQuery ?? control.route)].filter(
-    k => !prbQueryKeys.has(k) && !admits(k, sealedRequest(control).query),
+  // 4D-14: both arms' query keys and the custody lookup read the one decoded plane (`filter%5Bid%5D` is `filter[id]`).
+  const ctlQuery = sealedRequest(control).query
+  const prbQueryKeys = new Set(sealedRequest(probe).query.map(([k]) => k))
+  const extraQueryKeys = [...new Set(ctlQuery.map(([k]) => k))].filter(
+    k => k !== '' && !prbQueryKeys.has(k) && !admits(k, ctlQuery),
   )
   if (extraQueryKeys.length > 0) {
     return r317(
