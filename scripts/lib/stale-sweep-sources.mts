@@ -3,14 +3,14 @@
  *
  *   repo     the committed `main` tree (never the working tree, so a dirty checkout cannot hide a caller), and the
  *            first-parent history of `main` for the beacon clock
- *   system   systemd user units, `crontab -l` and ~/.local/bin, or the injected `--system-dir`s
+ *   system   systemd user units, `crontab -l` and ~/.local/bin, or the injected `--system-dir`s; symlinks are followed
  *   ledger   `script-usage.jsonl` of this host and of every pool registry node, over ssh
  *
  * An unreadable system source or ledger is returned as a problem, never as "nothing found": the planner deletes
  * nothing while one is present.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { readFileSync, readdirSync, readlinkSync } from 'node:fs'
+import { readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { remoteDirExpr, remoteLayoutDir } from './kovo-paths.mts'
@@ -124,25 +124,60 @@ export interface SystemSources {
 
 const errorCode = (err: unknown): string => String((err as NodeJS.ErrnoException)?.code ?? err)
 
-function walkSystemDir(dir: string, texts: SystemText[], problems: string[]): void {
+/** One `readSystem` run. `seen` holds the real paths already read, so a link cycle ends. */
+interface SystemWalk {
+  readonly texts: SystemText[]
+  readonly problems: string[]
+  readonly seen: Set<string>
+}
+
+/** Whether this is the first visit to what `path` really is. */
+function firstVisit(path: string, { seen }: SystemWalk): boolean {
+  const real = realpathSync(path)
+  if (seen.has(real)) return false
+  seen.add(real)
+  return true
+}
+
+function readSystemFile(path: string, walk: SystemWalk): void {
+  if (!firstVisit(path, walk)) return
+  const body = readFileSync(path)
+  if (!body.includes(0)) walk.texts.push({ path, text: body.toString('utf8') })
+}
+
+/** The target path is a mention of its own; what it points to is read like any other entry. */
+function readSystemLink(path: string, walk: SystemWalk): void {
+  walk.texts.push({ path, text: readlinkSync(path) })
+  let target
+  try {
+    target = statSync(path)
+  } catch (err) {
+    if (errorCode(err) === 'ENOENT') return // dangling: nothing there to call a script
+    throw err
+  }
+  // Through a chain of links, only the last one may name the script.
+  walk.texts.push({ path, text: realpathSync(path) })
+  if (target.isDirectory()) walkSystemDir(path, walk)
+  else if (target.isFile()) readSystemFile(path, walk) // a masked unit is /dev/null, a device
+}
+
+function walkSystemDir(dir: string, walk: SystemWalk): void {
   let entries
   try {
+    if (!firstVisit(dir, walk)) return
     entries = readdirSync(dir, { withFileTypes: true })
   } catch (err) {
-    if (errorCode(err) !== 'ENOENT') problems.push(`${dir}: ${errorCode(err)}`)
+    if (errorCode(err) !== 'ENOENT') walk.problems.push(`${dir}: ${errorCode(err)}`)
     return
   }
   for (const entry of entries) {
     const path = join(dir, entry.name)
     try {
-      if (entry.isDirectory()) walkSystemDir(path, texts, problems)
-      else if (entry.isSymbolicLink()) texts.push({ path, text: readlinkSync(path) })
-      else if (entry.isFile()) {
-        const body = readFileSync(path)
-        if (!body.includes(0)) texts.push({ path, text: body.toString('utf8') })
-      }
+      if (entry.isDirectory()) walkSystemDir(path, walk)
+      else if (entry.isSymbolicLink()) readSystemLink(path, walk)
+      else if (entry.isFile()) readSystemFile(path, walk)
     } catch (err) {
-      problems.push(`${path}: ${errorCode(err)}`)
+      walk.problems.push(`${path}: ${errorCode(err)}`)
     }
   }
 }
@@ -153,7 +188,8 @@ export function readSystem(dirs: readonly string[], env: Env): SystemSources {
   const problems: string[] = []
   const home = env.HOME || homedir()
   const live = [join(home, '.config', 'systemd', 'user'), join(home, '.local', 'bin')]
-  for (const dir of dirs.length ? dirs : live) walkSystemDir(resolve(dir), texts, problems)
+  const walk: SystemWalk = { texts, problems, seen: new Set() }
+  for (const dir of dirs.length ? dirs : live) walkSystemDir(resolve(dir), walk)
   if (dirs.length === 0) {
     const cron = spawnSync('crontab', ['-l'], { encoding: 'utf8', env })
     if (cron.status === 0) texts.push({ path: 'crontab', text: cron.stdout })
