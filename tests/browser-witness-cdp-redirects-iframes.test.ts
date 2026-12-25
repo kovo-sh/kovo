@@ -446,8 +446,7 @@ describe('readers of a wire log with a hole', () => {
     const select = (log: CrossSiteWireLog) =>
       selectCrossSiteRequest(pageOf('ctx', true, log).session, TARGET, CANARY)
     assert.equal(select(whole)?.url, `${TARGET}/transfer`)
-    for (const hole of [popupHole, ...datedHoles(Infinity)])
-      assert.equal(select(hole(whole)), null)
+    for (const hole of [popupHole, ...datedHoles(Infinity)]) assert.equal(select(hole(whole)), null)
   })
 
   test('sso_login_csrf confirms on a whole victim log and never on one that could hide a pre-callback cookie', () => {

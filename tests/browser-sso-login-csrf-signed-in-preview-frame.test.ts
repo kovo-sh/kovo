@@ -158,7 +158,10 @@ async function prove(stateBound: boolean) {
           status: res.status,
           headers: Object.fromEntries(res.headers.entries()),
           body: await res.text(),
-          headerCustody: { locationCount: res.headers.has('location') ? 1 : 0, headerTruncated: false },
+          headerCustody: {
+            locationCount: res.headers.has('location') ? 1 : 0,
+            headerTruncated: false,
+          },
         }
       },
     })

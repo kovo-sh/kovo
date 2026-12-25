@@ -248,9 +248,7 @@ export class CdpWireLedger {
 
   /** The requests past the ceiling and when the first was dropped (`null`: none was). */
   overflow(): { readonly omitted: number; readonly since: number } | null {
-    return this.overflowedAt === null
-      ? null
-      : { omitted: this.omitted(), since: this.overflowedAt }
+    return this.overflowedAt === null ? null : { omitted: this.omitted(), since: this.overflowedAt }
   }
 
   originOf(frameId: string | null): string {
