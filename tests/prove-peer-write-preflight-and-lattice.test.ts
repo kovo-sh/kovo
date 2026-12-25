@@ -5,6 +5,7 @@
  *   S-N2 `actor_not_attacker` / `same_tenant_not_cross_tenant` are never `refuted` (never suppress a lead operation);
  *   S-N4 the vault's auto-appended login email is no `v9.seed_marker.dropped` alarm; a malformed marker still is.
  */
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
@@ -57,6 +58,7 @@ const lint = (personas: Persona[], oracle: string, mode?: string) =>
       routesOracle: () => true,
       oracleCapabilityStatus: () => ({ available: true as const }),
       tenantCount: tenantCountOf(personas),
+      personas: UNBOUND_PERSONAS,
       peerPairTenantCount: peerPairTenantCountOf(personas),
     },
   )

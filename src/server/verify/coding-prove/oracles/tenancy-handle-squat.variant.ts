@@ -4,7 +4,6 @@
  * `prove-tenancy-settlement.ts` `settleHandleSquatRound`), never the canary claim.
  */
 import type { RouteSettlementContext } from '../oracle-module-contract.ts'
-import { HANDLE_SQUAT_ORACLE } from '../prove-handle-squat-settlement.ts'
 import type { JudgeBuffer } from '../projector/judge-buffer.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import { settleHandleSquatRound } from '../prove-tenancy-settlement.ts'
@@ -14,7 +13,7 @@ export async function settleHandleSquatVariant(
   buffer: JudgeBuffer,
   ctx: RouteSettlementContext,
 ): Promise<RoundExecutionResult | null> {
-  if (ctx.plan.route.canonical !== HANDLE_SQUAT_ORACLE) return null
+  if (ctx.plan.route.canonical !== 'tenancy_handle_squat') return null
   const { core, state, input } = ctx
   return settleHandleSquatRound(buffer, core, state, input)
 }

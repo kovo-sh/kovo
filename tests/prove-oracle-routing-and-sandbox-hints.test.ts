@@ -26,7 +26,7 @@ describe('kovo.http response view fails fast on missing members', () => {
   const run = (script: string) => host.runProofScript({ oracle: 'tenancy_canary', script })
 
   it('an absent helper is sandbox_api_misuse naming the real fields and methods', async () => {
-    const out = await run(`const r = await kovo.http('alice', '/api/x')\nr.header('x-a')`)
+    const out = await run(`const r = await kovo.http('alice', '/api/x')\nr['header']('x-a')`)
     assert.equal(out.reasonCode, 'sandbox_api_misuse')
     assert.match(out.hint ?? '', /no member "header"/)
     assert.match(out.hint ?? '', /r\.status, r\.ok, r\.url, r\.headers, r\.trailers/)

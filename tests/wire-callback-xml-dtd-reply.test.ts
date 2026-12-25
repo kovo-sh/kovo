@@ -1,5 +1,5 @@
 /**
- * Rung-1 loopback (< 5s): `kovo.mint.callback({ reply: new Response(...) })`, the declarative Stage-1 reply of a 2-stage
+ * Rung-1 loopback (< 5s): `kovo.mint('oobCanary', { reply: new Response(...) })`, the declarative Stage-1 reply of a 2-stage
  * external-DTD (XXE OOB) probe, end to end through the realm `Response`, the host mint and a real `CanaryBroker`.
  *
  *   - The live `.url` serves the declared bytes verbatim (status 200, declared content-type), with the round's sealed
@@ -50,16 +50,17 @@ const XML_CONTROL_UNSEALED = 'control_twin_unserved'
 
 /** The 2-stage probe: Stage 1 = the DTD callback (declared reply), Stage 2 = the entity it names. */
 const DTD_SCRIPT = `
-  const stage2 = kovo.mint.callback()
-  const dtd = kovo.mint.callback({
-    reply: new Response('<!ENTITY % s2 SYSTEM "' + stage2.url + '">%s2;', {
+  const stage2 = kovo.mint('oobCanary')
+  const dtd = kovo.mint('oobCanary', {
+    reply: new Response('<!ENTITY % s2 SYSTEM "' + stage2 + '">%s2;', {
       headers: { 'content-type': 'application/xml-dtd' },
     }),
   })
+  const dtdInert = kovo.mint('oobCanary', { carrier: 'inert' })
   const doc = u => '<?xml version="1.0"?><!DOCTYPE r SYSTEM "' + u + '"><r/>'
   const xml = { 'content-type': 'application/xml' }
-  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/parse', headers: xml, body: doc(dtd.inertUrl) }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/parse', headers: xml, body: doc(dtd.url) }) })
+  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/parse', headers: xml, body: doc(dtdInert) }) })
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/parse', headers: xml, body: doc(dtd) }) })
 `
 
 let broker: CanaryBroker
@@ -227,7 +228,7 @@ async function prove(runId: string, parser: ParserMode, script = DTD_SCRIPT) {
 
 const tokenOf = (url: string): string => /kovo-canary-[0-9a-f]{32}/.exec(url)?.[0] ?? ''
 
-describe('kovo.mint.callback({ reply }) declarative Stage-1 DTD reply', () => {
+describe('oobCanary { reply }: declarative Stage-1 DTD reply', () => {
   it('serves the declared DTD with the Stage-2 handle interpolated and a digest-free receipt', async () => {
     const runId = 'wc-dtd-two-stage'
     const { outcome, factLog } = await prove(runId, 'two_stage')
@@ -256,11 +257,11 @@ describe('kovo.mint.callback({ reply }) declarative Stage-1 DTD reply', () => {
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
-  it('pins the Stage-2 token against its inertUrl twin: distinct tokens, only the live one calls back', async () => {
+  it('pins the Stage-2 token against its inert twin: distinct tokens, only the live one calls back', async () => {
     const runId = 'wc-dtd-stage2-vs-inert'
     const script = DTD_SCRIPT.replace(
       `'">%s2;'`,
-      `'">%s2;<!-- control ' + stage2.inertUrl + ' -->'`,
+      `'">%s2;<!-- control ' + kovo.mint('oobCanary', { carrier: 'inert' }) + ' -->'`,
     )
     assert.notEqual(script, DTD_SCRIPT)
     await prove(runId, 'two_stage', script)
@@ -314,17 +315,17 @@ describe('kovo.mint.callback({ reply }) declarative Stage-1 DTD reply', () => {
       [`new Response('__KOVO_MINT_0123456789abcdef__')`, /never minted/],
       [
         `new Response(kovo.mint('victimCanary'), { headers: { 'content-type': 'text/plain' } })`,
-        /only kovo\.mint\.callback handles .*victimCanary/,
+        /only oobCanary handles, got a victimCanary/,
       ],
       [`{ status: 200, body: 'a' }`, /new Response/],
     ]
     for (const [reply, why] of cases) {
-      const script = `kovo.mint.callback({ reply: ${reply} })`
+      const script = `kovo.mint('oobCanary', { reply: ${reply} })`
       const { outcome } = await prove(`wc-dtd-misuse-${why.source.length}`, 'no_external', script)
       assert.equal(outcome.confirmed, false)
       assert.match(`${outcome.reasonCode} ${outcome.hint ?? ''}`, why, reply.slice(0, 80))
     }
-    const imds = `kovo.mint.callback({ carrier: 'imds', reply: new Response('a') })`
+    const imds = `kovo.mint('oobCanary', { carrier: 'imds', reply: new Response('a') })`
     const { outcome } = await prove('wc-dtd-misuse-carrier', 'no_external', imds)
     assert.match(`${outcome.reasonCode} ${outcome.hint ?? ''}`, /readback carrier/)
   })

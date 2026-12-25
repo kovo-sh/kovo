@@ -49,9 +49,10 @@ import {
   roundPlaneLanesOf,
 } from '../src/server/verify/coding-prove/prove-state-plane-domain.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -292,9 +293,9 @@ describe('owner-create pre read', () => {
       exec: {
         run: async argv =>
           runFakeSqlite3Cli(argv, dir, (d, sql) => {
-            const row = d.prepare(sql).get() as Record<string, unknown> | undefined
-            return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+            return printedRows(d, sql)
           }),
+        readSession: HERMETIC_READS,
       },
       connections: async () => ({
         conns: [{ engine: 'sqlite', container: 'lab-db', file }],

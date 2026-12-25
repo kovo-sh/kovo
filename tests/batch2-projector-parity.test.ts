@@ -23,10 +23,7 @@ import {
 } from '../src/server/core/http/auth-custody-facts.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  GENERATED_PROJECTOR_SETTLEMENTS,
-  GENERATED_ROUTE_SETTLEMENTS,
-} from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
+import { GENERATED_PROJECTOR_SETTLEMENTS } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -485,10 +482,9 @@ describe('recorded rounds through settleRound', () => {
 describe('projector settlement structure', () => {
   const ARMS = ['auth_state_machine', 'field_scope_rls', 'timing_dose'] as const
 
-  it('the three arms left the route settlement index and settle synchronously', () => {
+  it('the three arms settle synchronously', () => {
     const core = testProveHostCore()
     for (const arm of ARMS) {
-      assert.equal(Object.hasOwn(GENERATED_ROUTE_SETTLEMENTS, arm), false, arm)
       const state = {
         hostClock: newRoundOrderClock(),
         ...{ round: 1, mints: new Map(), exchanges: [], canaries: [], seq: 1 },

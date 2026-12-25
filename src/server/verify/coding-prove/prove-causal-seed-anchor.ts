@@ -129,6 +129,12 @@ export interface BoundProbeEntity {
   readonly carrier: HostAddressCarrier
 }
 
+/** Why the probe's owner entity binds at no unique create position. */
+export type BoundEntityMiss =
+  | 'entity_path_request_undecodable'
+  | 'entity_path_unbound'
+  | 'entity_path_ambiguous'
+
 /**
  * The UNIQUE (probe handle, create position) the owner entity binds at, held by every owner read. The probe's handles
  * are its decoded path segments and isolated map keys (`addressedHandlesOf`). DJ-3 S4: the round's sibling reads of the
@@ -141,7 +147,7 @@ export function boundProbeEntityOf(
   createDoc: CodecDocument,
   reads: readonly CodecDocument[],
   scope: SiblingScope,
-): BoundProbeEntity | string {
+): BoundProbeEntity | BoundEntityMiss {
   const handles = addressedHandlesOf(probe)
   if (handles === 'request_undecodable') return 'entity_path_request_undecodable'
   const bound = handles.flatMap(({ handle, carrier }) => {

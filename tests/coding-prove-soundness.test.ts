@@ -795,7 +795,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
           `const req = { method: 'GET' }; await kovo.http('anonymous', req);`,
           /url must be a non-empty string/,
         ],
-        [`kovo.mint('nope');`, /kind one of: \[.*victimCanary/],
+        [`const kind = 'no' + 'pe'; kovo.mint(kind);`, /kind one of: \[.*victimCanary/],
         [
           `const fn = 'x'; afterEach(fn);`,
           /afterEach requires a function\. Usage: afterEach\(async/,

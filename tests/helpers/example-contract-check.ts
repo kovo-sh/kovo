@@ -17,7 +17,6 @@ import {
   premiseMintAlternatives,
 } from '../../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { roleTagsWithSynonyms } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import { typedMintCallOf } from './typed-mint-call-scan.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
 
 /** Literal role tags / mint kinds an example provably carries, and whether any of them is computed. */
@@ -128,17 +127,6 @@ function exampleFactsOf(script: string): ExampleFacts {
     if (ts.isCallExpression(node)) {
       const member = kovoMemberCalled(node)
       if (member !== null) noteKovoCall(node, member, facts)
-    }
-    // Typed `kovo.mint.<method>(...)`: the keyed kind it plants, read through the production method -> kind table.
-    if (
-      ts.isPropertyAccessExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === 'kovo' &&
-      node.name.text === 'mint'
-    ) {
-      const typed = typedMintCallOf(node)
-      if (typed?.kind === 'typed') facts.mintKinds.add(typed.mint)
-      else if (typed?.kind === 'dynamic') facts.mintsDynamic = true
     }
     if (ts.isObjectLiteralExpression(node))
       for (const prop of node.properties) noteRoleProperty(prop, facts)

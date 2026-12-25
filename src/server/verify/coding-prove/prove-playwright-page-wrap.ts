@@ -2,6 +2,7 @@
  * Shared Playwright `KovoPage` / `KovoLocator` sandbox wrapper (`layer: verify`, extracted from
  * `prove-playwright-page.ts` so `user.newPage()` and `kovo.crossSite().newPage()` share ONE wrapper without dual paths).
  */
+import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { NO_LIVE_LEASE } from '../../boundary/browser/scoped-browser-live-attest.ts'
 import { createHash } from 'node:crypto'
 import { isRegExp } from 'node:util/types'
@@ -142,7 +143,11 @@ export function crossSiteActionCustody(): LiveNavCustody {
   })
 }
 
-export const misuse = (problem: string, usage = PAGE_USAGE, code = 'sandbox_api_misuse'): never => {
+export const misuse = (
+  problem: string,
+  usage = PAGE_USAGE,
+  code: ProveSandboxMisuseCode = 'sandbox_api_misuse',
+): never => {
   throw new ProveSandboxApiMisuseError(`live page: ${problem}`, usage, code)
 }
 

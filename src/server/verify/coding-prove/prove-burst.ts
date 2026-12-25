@@ -12,6 +12,7 @@
  * a host-attested barrier (never a model claim). Two arms never carry one persona's valid step-up code: it is good
  * for one request, so the second arm would have to leave a time step later.
  */
+import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { TARGET_LOAD_POLICY_HARD_CEILINGS } from '../../run-safety-budgets.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { releaseRoundQuiesce, roundQuiesceLeaseOf } from './prove-round-origin-lease.ts'
@@ -27,6 +28,7 @@ import { roundHopQuiesceOf, type ProveHopQuiesce } from './prove-round-quiesce.t
 import { roundPlaneLanesOf } from './prove-state-plane-domain.ts'
 import { UNPLANTED_HOP, type HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RoundState } from './prove-round-state.ts'
+import type { FetchRedirectMode } from './prove-fetch-init.ts'
 import { ProveSandboxApiMisuseError, type ProveHttpRequest } from './prove-sandbox-api.ts'
 import { proveSendFailureOf } from './prove-transport-error.ts'
 
@@ -43,10 +45,10 @@ export const BURST_ARM_CEILING = TARGET_LOAD_POLICY_HARD_CEILINGS.loopbackOrigin
 export interface ProveBurstArm {
   readonly persona: string
   readonly req: ProveHttpRequest
-  readonly followRedirects: boolean
+  readonly redirect: FetchRedirectMode
 }
 
-const syncFailure = (problem: string, code: string) =>
+const syncFailure = (problem: string, code: ProveSandboxMisuseCode) =>
   new ProveSandboxApiMisuseError(`kovo.sync: ${problem}`, KOVO_SYNC_BARRIER_USAGE, code)
 
 /** Per-round ordinal of explore bursts (each holds its own quiesce lease key). */

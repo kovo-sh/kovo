@@ -49,16 +49,17 @@
  * veto optional on the typed-delta arm (it was veto-only). Unbound: `causal_write_unarmed` (`entity_tenant_unbound`).
  */
 import { isBodilessReadMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import type { TenancyCanaryInput } from '../../kernel/index.ts'
+import { causalMissRejection, evaluateCausalProofWithKis } from './causal/producer-kit.ts'
+import { settleCanarylessCausalRead } from './prove-canaryless-read-settlement.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import { completeTenancyCausalArms } from './tactics/causal-refuters.ts'
 import {
   armCausalTenancyDelta,
   bodyKeyControlUncitable,
-  evaluateCausalProofWithKis,
   probeDeltaMint,
 } from './prove-causal-authz-settlement.ts'
 import { seededCreateOf } from './prove-causal-seed-anchor.ts'
-import { causalMissRejection } from './prove-causal-veto.ts'
 import { armDbRowDiffRequest, buildDbRowDiffBracket } from './prove-db-row-bracket.ts'
 import { anonControlOf } from './support/cross-tenant-controls.ts'
 import { causalTransitionGapOf } from './prove-custody-gap-facts.ts'
@@ -71,7 +72,7 @@ import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import type { JudgeBuffer } from './projector/judge-buffer.ts'
 import type { JudgePort } from './projector/kernel-kis-judge.ts'
 import { carriesMutationCanary } from './support/prove-exchange-custody-leaves.ts'
-import { selectOwnerReadbacks } from './support/settlement-probe.ts'
+import { selectOwnerReadbacks, type SettlementProbeSelection } from './support/settlement-probe.ts'
 import { isServedOrPrg, isWireOk, isWireRefusedWrite } from './support/wire-reading.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
@@ -423,6 +424,44 @@ function plantedAnchorOf(
     default: {
       const unreachable: never = planted
       throw new TypeError(`unknown planted write anchor ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
+
+/**
+ * PGT5-K6 / R2: routes an unbound tenancy round (no owner mint, no adopted baseline) tagging ONE probe by mode, before
+ * the settlement's missing-canary exit; every other mode keeps the legacy diagnostic (`not_applicable`).
+ */
+export async function dispatchCanarylessRound(
+  buffer: JudgeBuffer,
+  core: ProveHostCore,
+  state: RoundState,
+  call: AnonControlCall,
+  mode: TenancyCanaryInput['mode'],
+  selected: SettlementProbeSelection<RecordedProveExchange>,
+  pathTemplate: string | undefined,
+): Promise<CanarylessWriteSettlement> {
+  if (selected.kind !== 'probe') return { kind: 'not_applicable' }
+  switch (mode) {
+    case 'write':
+    case 'delete':
+      return settleCanarylessCausalWrite(
+        buffer,
+        core,
+        state,
+        call,
+        selected.probe,
+        pathTemplate,
+        mode,
+      )
+    case 'read':
+      return settleCanarylessCausalRead(buffer, core, state, call, selected.probe, pathTemplate)
+    case 'secondary_fk_write':
+    case 'derived_copy':
+      return { kind: 'not_applicable' }
+    default: {
+      const unreachable: never = mode
+      throw new TypeError(`unknown tenancy mode ${JSON.stringify(unreachable)}`)
     }
   }
 }

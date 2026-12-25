@@ -18,7 +18,6 @@ import { STORED_SCHEDULE_PAIR_FLOOR } from '../src/server/kernel/causal/effects/
 import {
   GENERATED_ARM_PREPARATIONS,
   GENERATED_PROJECTOR_SETTLEMENTS,
-  GENERATED_ROUTE_SETTLEMENTS,
 } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
 import {
   createCodingProveHost,
@@ -290,7 +289,6 @@ describe('projector settlement structure', () => {
       bindings: { explicit: false, adopted: [], cliArgs: {}, params: new Map() },
     } as unknown as RoundState
     for (const arm of ARMS) {
-      assert.equal(Object.hasOwn(GENERATED_ROUTE_SETTLEMENTS, arm), false, arm)
       assert.equal(typeof GENERATED_ARM_PREPARATIONS[arm], 'function', arm)
     }
     // An empty round names its own gap synchronously: nothing to replay, nothing on the wire.

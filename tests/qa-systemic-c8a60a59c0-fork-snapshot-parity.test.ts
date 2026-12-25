@@ -11,13 +11,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { resolveMysqlFamilyBin } from '../src/server/runtime/lab/lab-db-mysql-client.ts'
+import { resolveMysqlFamilyBin } from '../src/server/runtime/lab/db-engine/mysql-mariadb.ts'
 import { clonePgServerArgs, pgCtlOptions } from '../src/server/runtime/lab/lab-fork-pg-flags.ts'
 import {
   createTargetLogReader,
   type TargetLogEngine,
 } from '../src/server/runtime/lab/target-log-reader.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const LOG_STATE_DIR = mkdtempSync(join(tmpdir(), 'kovo-log-arms-'))
 after(() => rmSync(LOG_STATE_DIR, { recursive: true, force: true }))
@@ -182,6 +183,7 @@ describe('resolveMysqlFamilyBin abort ownership', () => {
           signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true }),
         )
       },
+      readSession: HERMETIC_READS,
     }
     const [a, b] = [new AbortController(), new AbortController()]
     const first = resolveMysqlFamilyBin(exec, 'db-my', 'mysql', 'client', a.signal)

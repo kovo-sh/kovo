@@ -1,10 +1,39 @@
 /** The `forced_session_invalidation` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
-import { FORCED_SESSION_INVALIDATION_ROW } from '../oracle-spec-session-lifecycle-rows.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
 
 export const spec: RouteRow = {
-  ...FORCED_SESSION_INVALIDATION_ROW,
+  personas: 'any',
+  route: ['forced_session_invalidation', 'protocol_state', 'auth_bypass'],
+  summary:
+    "A non-elevated actor's request ends another principal's live session; a bystander session survives.",
+  defaultMode: 'isolated_generation_target',
+  note:
+    "C104a session lifecycle: a third persona's `controlAliveBefore` read, the victim's `victimAliveBefore` " +
+    "read (2xx), the actor's `probe` (any non-elevated persona or anonymous; never the victim's credential), " +
+    "the victim's byte-identical `victimAfter` replay 401/403, then the bystander's `controlAfter` replay " +
+    '2xx. Only the actor may act inside the victim window (optional same-target `actorBaselineDenied`).',
+  modes: [
+    {
+      spec:
+        'forced_session_invalidation_isolated_generation_target isolated_generation_target | +witness | ' +
+        'controlAliveBefore > victimAliveBefore > probe > victimAfter > controlAfter ? actorBaselineDenied',
+      // Tag-free `kovo.diff`: `control` = the bystander's alive read, `observe` = the victim's reads around the probe.
+      aliases: {
+        controlAliveBefore: ['control'],
+        victimAliveBefore: ['beforeRead'],
+        victimAfter: ['afterRead'],
+      },
+      hostRoles: ['controlAfter'],
+      ex: `const c = kovo.personas.find(p => p.authenticated && p.id !== a.id && p.id !== b.id)
+kovo.bind({ controlAliveBefore: await kovo.http(c.id, '/fixture-a/me') })
+kovo.bind({ victimAliveBefore: await kovo.http(a.id, '/fixture-a/me') })
+kovo.bind({ actorBaselineDenied: await kovo.http(b.id, '/fixture-a/logout') })
+await kovo.diff({ probe: () => kovo.http(b.id, '/fixture-a/logout', { query: { hint: 'r-7c1a9e2' } }) })
+kovo.bind({ victimAfter: await kovo.http(a.id, '/fixture-a/me') })
+kovo.bind({ controlAfter: await kovo.http(c.id, '/fixture-a/me') })`,
+    },
+  ],
   menuRank: 190,
   isolation: { kind: 'plant_scoped' },
   nonAuthz: true,

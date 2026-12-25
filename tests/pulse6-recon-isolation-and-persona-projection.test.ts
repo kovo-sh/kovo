@@ -100,13 +100,15 @@ async function explore(grant: readonly ResolvedPersona[], direct: string) {
   })
   const out = await host.runExploreScript({
     timeoutMs: 4_000,
+    args: { direct },
     script: `
       const views = kovo.personas.map(p => [p.id, p.custody, p.exploreSendable])
       for (const p of kovo.personas.filter(p => p.authenticated)) await kovo.http(p.id, '/api/me')
       let http = 'sent'
-      try { await kovo.http('${direct}', '/api/me') } catch (e) { http = e.reasonCode ?? e.message }
+      const direct = kovo.args.direct
+      try { await kovo.http(direct, '/api/me') } catch (e) { http = e.reasonCode ?? e.message }
       let user = { code: 'returned', message: '' }
-      try { kovo.user('${direct}') } catch (e) { user = { code: e.reasonCode, message: e.message } }
+      try { kovo.user(direct) } catch (e) { user = { code: e.reasonCode, message: e.message } }
       return { views, http, user, admin: String(kovo.users.admin?.id), owner: kovo.users.owner?.id }`,
   })
   assert.equal(out.ok, true, JSON.stringify(out.error))

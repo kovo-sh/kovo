@@ -310,6 +310,7 @@ describe('C93 M4 fresh-proof peer tenancy retarget', () => {
     facts: {
       kind: 'role_premise_gap',
       probeMethod: 'PUT',
+      probeIsReadOperation: false,
       probePath: SETTINGS,
       probePersona: 'alice',
       denialWitnessCount: 1,

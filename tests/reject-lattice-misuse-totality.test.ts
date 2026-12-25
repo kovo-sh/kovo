@@ -87,7 +87,7 @@ test('the real prove host emits registered misuse codes as script_error rejectio
   })
   const prove = (script: string) =>
     host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
-  const persona = await prove(`await kovo.http('nobody', '/api/x')`)
+  const persona = await prove(`const id = ['no', 'body'].join(''); await kovo.http(id, '/api/x')`)
   assert.equal(persona.reasonCode, 'unknown_persona', JSON.stringify(persona))
   assert.equal(persona.errorClass, 'script_error')
   assert.equal(sent.length, 0, 'an unknown persona never reaches the wire')

@@ -8,8 +8,8 @@ import { createKernel } from '../src/server/kernel/index.ts'
 import {
   causalMissRejection,
   type CausalProofMiss,
-  mixedOpRaceCausalVeto,
-} from '../src/server/verify/coding-prove/prove-causal-veto.ts'
+} from '../src/server/verify/coding-prove/causal/producer-kit.ts'
+import { mixedOpRaceCausalVeto } from '../src/server/verify/coding-prove/prove-causal-race-producer.ts'
 import { singleWinnerRound } from '../src/server/verify/coding-prove/prove-protocol-race-settlement.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {

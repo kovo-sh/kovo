@@ -1,5 +1,5 @@
 /** The `cross_tenant_read` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
-import { AUTHZ_ROUTE_ROWS } from '../oracle-spec-authz-rows.ts'
+import { TENANCY_SEED } from '../oracle-spec-recipe-copy.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
 import {
@@ -12,7 +12,17 @@ import {
 } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
-  ...AUTHZ_ROUTE_ROWS.cross_tenant_read,
+  personas: 'cross_tenant',
+  route: ['cross_tenant_read', 'tenancy', 'bola'],
+  aliases: ['tenancy_canary', 'bola', 'idor'],
+  summary: "An attacker reads a victim-tenant object carrying the victim's minted canary.",
+  defaultMode: 'read',
+  modes: [
+    {
+      spec: 'tenancy_read read | victimCanary +anon | victimSetup > probe ? attackerBaseline control',
+      ex: `${TENANCY_SEED}\nawait kovo.diff({ probe: () => kovo.http(a.id, '/fixture-a/items/' + id) })`,
+    },
+  ],
   menuRank: 10,
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
   nonAuthz: false,

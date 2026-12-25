@@ -47,10 +47,11 @@ import type {
   ProveForkUniverse,
   ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { FORK_ALIVE, NO_WARM_RESET, pooledLaunch } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const ORIGIN = 'http://127.0.0.1:4021'
 const PERSONAS = attestedPersonas([
@@ -141,9 +142,9 @@ function lab(t: TestContext, portOf: PortOf, isAlive: ProveForkUniverse['isAlive
         const exec = {
           run: async (argv: readonly string[]) =>
             runFakeSqlite3Cli(argv, dir, (db, sql) => {
-              const row = db.prepare(sql).get() as Record<string, unknown> | undefined
-              return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+              return printedRows(db, sql)
             }),
+          readSession: HERMETIC_READS,
         }
         const connections = async () => ({
           conns: [{ engine: 'sqlite' as const, container: 'fork-db', file }],
@@ -491,7 +492,7 @@ describe('openForkWarmReset: the production port of a cloned server', () => {
       calls.push([...argv])
       return argv.join(' ').includes('general_log') ? JOURNAL : replay(signal)
     }
-    return { calls, exec: { run } }
+    return { calls, exec: { run, readSession: HERMETIC_READS } }
   }
 
   it('dumps nothing: a reset replays the S_0 file staged in the clone, never the live server', async () => {

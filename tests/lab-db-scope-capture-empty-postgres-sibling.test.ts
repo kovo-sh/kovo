@@ -15,26 +15,15 @@ import { after, test } from 'node:test'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { catalogAnswer, rowLines, sqliteOfPostgres } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const signal = new AbortController().signal
 const root = mkdtempSync(join(tmpdir(), 'kovo-scope-empty-sibling-'))
 after(() => rmSync(root, { recursive: true, force: true }))
-
-/** Postgres-dialect SQL over node:sqlite. */
-const sqliteOfPostgres = (sql: string): string =>
-  sql
-    .replace(/convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g, "CAST(X'$1' AS TEXT)")
-    .replace(/\b(FROM|UPDATE) ONLY /g, '$1 ')
-    .replaceAll('json_agg((json_build_object(', 'json_agg(json_build_object(')
-    .replaceAll(')::jsonb || json_build_object(', ', ')
-    .replaceAll(')::jsonb)::json)', '))')
-    .replaceAll('COALESCE(json_agg(', 'COALESCE(json_group_array(')
-    .replaceAll('json_build_object(', 'json_object(')
-    .replaceAll("'[]'::json", "'[]'")
-    .replaceAll(' COLLATE "C"', ' COLLATE BINARY')
-    .replaceAll(' COLLATE "default"', '')
 
 let servers = 0
 
@@ -58,6 +47,14 @@ function server(
   return files
 }
 
+const NOTES = {
+  columns: [
+    { t: 'notes', c: 'id', ty: 'bigint', cls: 'signed_int', fill: 'engine_filled' },
+    { t: 'notes', c: 'body', ty: 'text', cls: 'text', fill: 'nullable' },
+  ],
+  primaryKeys: [{ t: 'notes', c: 'id', seq: 1 }],
+}
+
 function pgExec(
   files: ReadonlyMap<string, string>,
   withTables: ReadonlySet<string>,
@@ -67,36 +64,18 @@ function pgExec(
       assertSandboxRuleArgv(argv, 'lab')
       const database = argv.find(a => a.startsWith('--dbname='))!.slice('--dbname='.length)
       const sql = argv.at(-1)!.replace(/^--command=/, '')
-      const has = withTables.has(database)
       if (sql.includes('pg_catalog.pg_database'))
-        return JSON.stringify([...files.keys()].filter(n => n !== database).map(n => ({ n })))
-      if (sql.includes('pg_index')) return '[]'
-      if (sql.includes("contype = 'f'")) return '[]'
-      if (sql.includes("contype = 'p'"))
-        return JSON.stringify(has ? [{ t: 'notes', c: 'id', seq: 1 }] : [])
-      if (sql.includes('attisdropped'))
-        return JSON.stringify(
-          has
-            ? [
-                {
-                  t: 'notes',
-                  c: 'id',
-                  ty: 'bigint',
-                  len: null,
-                  cls: 'signed_int',
-                  fill: 'engine_filled',
-                },
-                { t: 'notes', c: 'body', ty: 'text', len: null, cls: 'text', fill: 'nullable' },
-              ]
-            : [],
-        )
+        return rowLines([...files.keys()].filter(n => n !== database).map(n => ({ n })))
+      const scripted = catalogAnswer('postgres', sql, withTables.has(database) ? NOTES : {})
+      if (scripted !== null) return scripted
       const db = new DatabaseSync(files.get(database)!)
       try {
-        return String(Object.values(db.prepare(sqliteOfPostgres(sql)).get() ?? {})[0] ?? '')
+        return printedRows(db, sqliteOfPostgres(sql))
       } finally {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 

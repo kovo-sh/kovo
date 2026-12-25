@@ -28,6 +28,7 @@ import {
   resolveSqliteClient,
 } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const signal = new AbortController().signal
 const dir = mkdtempSync(join(tmpdir(), 'kovo-sqlite-ladder-'))
@@ -86,6 +87,7 @@ function engine(present: ReadonlySet<Client>, log: string[][]): DbPlantExecutor 
       }
       return spawnClient(cmd === 'node' ? process.execPath : cmd!, args, envPairs(argv, 1))
     },
+    readSession: HERMETIC_READS,
   }
 }
 

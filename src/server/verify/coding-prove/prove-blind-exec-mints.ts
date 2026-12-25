@@ -123,10 +123,6 @@ function templateOf(
     throw misuse(
       `opts.template must contain each operand slot exactly once (bad: ${bad.join(', ')})`,
     )
-  if (opts?.control !== undefined)
-    throw misuse(
-      'opts.control is not accepted: the host mints the inert control literal (send the returned .control handle)',
-    )
   return template
 }
 

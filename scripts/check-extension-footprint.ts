@@ -10,8 +10,8 @@
  *       Validate `layer-map.json` structure: `version === 1`, layers (globs, ranks, flags), the
  *       `allow` matrix (known layers, own-layer value edge, strictly-decreasing ranks => DAG,
  *       isolated layers admit no cross-layer edges), `legacyAssign`, `workerProtocol`, `fileCaps`,
- *       `maxFlatServerFiles`, and the five required extension seams
- *       (`auth`, `discovery`, `verification`, `sandbox`, `provider`): non-empty `files` globs,
+ *       `maxFlatServerFiles`, and the four required extension seams
+ *       (`discovery`, `verification`, `sandbox`, `provider`): non-empty `files` globs,
  *       non-empty `registry` path, positive-integer `maxRegistryLines`.
  *
  *   --seam <id> --base <ref> [--head <ref>]
@@ -24,7 +24,7 @@
  *
  * Usage:
  *   node scripts/check-extension-footprint.ts --self-check [--root <dir>] [--json]
- *   node scripts/check-extension-footprint.ts --seam auth --base main [--head HEAD] [--root <dir>] [--json]
+ *   node scripts/check-extension-footprint.ts --seam provider --base main [--head HEAD] [--root <dir>] [--json]
  */
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'

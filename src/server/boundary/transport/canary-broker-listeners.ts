@@ -313,7 +313,7 @@ export abstract class CanaryBrokerListenerBase {
     }
   }
 
-  /** `kovo.mint.callback({ reply })`: swap a fresh live readback token to its declared reply (fail closed). */
+  /** `kovo.mint('oobCanary', { reply })`: swap a fresh live readback token to its declared reply (fail closed). */
   declareReadbackReply(token: string, runId: string, reply: DeclaredReadbackReply): boolean {
     return declareReadbackReplyIn(this.responsePlans, token, runId, reply)
   }

@@ -12,7 +12,7 @@
  *     then `root@localhost` set to its live authentication, or dropped, as the last statement).
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { authEnv } from './db-plant-read-session.ts'
+import { passwordEnv } from './db-engine/stream.ts'
 import type { ClonedServerLive } from './lab-fork-cloned-server.ts'
 
 /** A live MySQL-family connection (the server's admitted client identity). */
@@ -94,7 +94,7 @@ export async function query(
   sql: string,
 ): Promise<string[][]> {
   const argv = [
-    ...['exec', ...authEnv(login.auth, 'MYSQL_PWD'), login.container, clientBin],
+    ...['exec', ...passwordEnv(login.auth, 'MYSQL_PWD'), login.container, clientBin],
     ...['--batch', '--raw', '--skip-column-names', `--user=${login.user}`, `--execute=${sql}`],
   ]
   const out = await run(argv)

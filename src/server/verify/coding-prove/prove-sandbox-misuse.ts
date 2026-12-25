@@ -2,6 +2,7 @@
  * `ProveSandboxApiMisuseError` (`layer: verify`): the `kovo.*` call-shape error, plus the host-error mirror registry that
  * lets host `instanceof` see through realm mirrors (`prove-sandbox-realm-membrane.ts`). Re-exported by `prove-sandbox-api.ts`.
  */
+import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 
 /** Mirrors of host errors handed into the VM realm (mirror -> original). `instanceof` on a host error class sees
  *  through its mirror, so host classification of a script-thrown/rejected host error survives the realm membrane. */
@@ -18,8 +19,12 @@ export class ProveSandboxApiMisuseError extends TypeError {
   static override [Symbol.hasInstance](value: unknown): boolean {
     return seeThroughHasInstance.call(this, value)
   }
-  readonly reasonCode: string
-  constructor(problem: string, usage: string, reasonCode = 'sandbox_api_misuse') {
+  readonly reasonCode: ProveSandboxMisuseCode
+  constructor(
+    problem: string,
+    usage: string,
+    reasonCode: ProveSandboxMisuseCode = 'sandbox_api_misuse',
+  ) {
     super(`${problem}. Usage: ${usage}`)
     this.name = 'ProveSandboxApiMisuseError'
     this.reasonCode = reasonCode

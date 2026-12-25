@@ -10,6 +10,7 @@
  * An arm is one run-level step under its own deadline: a read that gives up waiting never leaves it half known.
  */
 import { TARGET_LOG_READ_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-lab.ts'
+import { DRIVERS } from './db-engine/driver.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
   inspectContainerMeta,
@@ -18,7 +19,6 @@ import {
   serverConnection,
   shortId,
 } from './lab-db-anchor.ts'
-import { resolveMysqlFamilyBin } from './lab-db-mysql-client.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import {
   adoptSqlLogArm,
@@ -76,49 +76,22 @@ const run = (
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-function authEnv(conn: SqlServerConn, envName: string): string[] {
-  return conn.auth.kind === 'password_env' ? ['--env', `${envName}=${conn.auth.password}`] : []
-}
-
-/** `psql` running `command`; its first command silences this session's own statement log. */
-function psqlArgv(conn: SqlServerConn, command: string): string[] {
-  return [
-    ...['exec', ...authEnv(conn, 'PGPASSWORD'), '--env', 'PGAPPNAME=kovo', conn.container],
-    ...['psql', '--no-psqlrc', '--quiet', '--tuples-only', '--no-align', '--set=ON_ERROR_STOP=1'],
-    ...[`--username=${conn.user}`, `--dbname=${conn.database}`],
-    ...["--command=SET log_statement = 'none'", `--command=${command}`],
-  ]
-}
-
-/**
- * The MySQL / MariaDB client (`resolveMysqlFamilyBin`: the binary the container ships) running `sql` with this session's
- * general log off (Kovo's own reads never log).
- */
-export async function mysqlArgv(
+/** `conn`'s own client running `sql` with this session's statement log off (Kovo's own reads never log). */
+export async function unloggedArgv(
   exec: DbPlantExecutor,
   conn: SqlServerConn,
   sql: string,
   signal: AbortSignal,
 ): Promise<string[]> {
-  const family = conn.engine === 'mariadb' ? 'mariadb' : 'mysql'
-  return [
-    ...['exec', ...authEnv(conn, 'MYSQL_PWD'), conn.container],
-    await resolveMysqlFamilyBin(exec, conn.container, family, 'client', signal),
-    ...['--batch', '--raw', '--skip-column-names'],
-    ...[`--user=${conn.user}`, `--database=${conn.database}`],
-    `--execute=SET SESSION sql_log_off = 1; ${sql}`,
-  ]
+  const { wire } = DRIVERS[conn.engine]
+  return wire.argv(conn, await wire.resolve(conn, exec, signal), { kind: 'unlogged', sql })
 }
 
 /** One server's statements, each run through its own client as `conn`. */
 const sqlOf =
   (exec: DbPlantExecutor, conn: SqlServerConn, signal: AbortSignal) =>
   async (sql: string): Promise<string> =>
-    run(
-      exec,
-      conn.engine === 'postgres' ? psqlArgv(conn, sql) : await mysqlArgv(exec, conn, sql, signal),
-      signal,
-    )
+    run(exec, await unloggedArgv(exec, conn, sql, signal), signal)
 
 /** The owed restore of `conn`'s server as it is now, or why it must not be armed. */
 async function readPrior(

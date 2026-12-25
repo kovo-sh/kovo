@@ -30,11 +30,11 @@ import {
   runCommand,
 } from '../src/domain.ts'
 import { detectSessionExpiry } from '../src/server/boundary/auth/session-liveness.ts'
+import { scanJwtCandidatesLinear } from '../src/server/boundary/auth/credential-transport.ts'
 import {
   PersonaAuthError,
   PersonaAuthManager,
   PersonaSessionPool,
-  scanJwtCandidatesLinear,
 } from '../src/server/boundary/auth/persona-auth.ts'
 import {
   buildPersonaHeader,

@@ -18,6 +18,7 @@ import type {
 } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const signal = new AbortController().signal
 const root = mkdtempSync(join(tmpdir(), 'kovo-universe-pool-'))
@@ -62,6 +63,7 @@ function sqliteEngine(): DbPlantExecutor & { readonly calls: string[][] } {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 
@@ -222,6 +224,7 @@ function postgresEngine(failOn: (sql: string) => boolean = () => false) {
         throw new Error(`psql: ERROR: source database "app" is being accessed by other users`)
       return ''
     },
+    readSession: HERMETIC_READS,
   }
   const sqls = () => calls.map(argv => argv.at(-1)!.replace(/^--command=/, ''))
   return { calls, executor, sqls }

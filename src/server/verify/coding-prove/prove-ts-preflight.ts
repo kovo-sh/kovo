@@ -1,10 +1,14 @@
 /**
  * The `--prove` SDK-surface preflight (`layer: verify`): ONE cached `tsc --strict` pass of a proof script, wrapped like
- * the round's async IIFE, against the run's generated `kovo.d.ts` (`renderKovoSdkDts()`), the ES2022 lib and the
+ * the round's async IIFE, against the generated `kovo.d.ts` (`renderKovoSdkBaseDts()` plus the run's own persona ids,
+ * `sdk-persona-ids.ts`), the ES2022 lib and the
  * realm-exact global declaration (`prove-realm-dts.ts`: the values the sandbox really exposes, never all of the DOM).
  * It hard-refuses ONLY what the compiler proves, resolved through the compiler's own symbols (never a name match):
- *   - an unguarded member the SDK global `kovo` does not declare (TS2339 / TS2551, `kovo.htttp`); a `typeof` /
- *     optional-chain feature probe (`typeof kovo.x`, `kovo.x?.()`) can never throw, so it stays a warning;
+ *   - an unguarded member no SDK type of the receiver declares (TS2339 / TS2551: `kovo.htttp`, `res.data`,
+ *     `owner?.fetchh`); a `typeof` / optional-chain feature probe (`typeof kovo.x`, `kovo.x?.()`) can never throw, and a
+ *     member some constituent of an un-narrowed union has is a real read, so both stay warnings;
+ *   - an unknown key of an object literal an SDK type describes (TS2353: `user.fetch(url, { role })`);
+ *   - a string literal an SDK call does not take (TS2345 / TS2559 / TS2769: an unknown persona id or mint kind);
  *   - a call of an SDK-declared function missing an argument every declared signature requires (TS2554 / TS2555 /
  *     TS2575, `kovo.mint()`);
  *   - a call / `new` rooted at a name the realm does not define (`setTimeout(...)`, `new AbortController()`,
@@ -12,19 +16,21 @@
  *     fails the round. A name the script probes (`typeof x`, `x?.()`, `globalThis.x`) or assigns itself, and a call
  *     that may never run (a branch, an uncalled function, a callback) or whose throw a `catch` / `.catch()` absorbs,
  *     stays a warning.
- * A missing member of a value the SDK returns, or an excess argument, is advisory: the round's realm membrane and the
- * checking callees already refuse those at run time with their own structured `sandbox_api_misuse` usage line.
+ * An excess argument, or a non-literal argument of the wrong type, is advisory: the checking callees refuse those at run
+ * time with their own structured `sandbox_api_misuse` usage line.
  * Every other strict diagnostic (strictNullChecks, implicit any, a lib-typed mismatch) is a non-blocking advisory
  * warning: incidental TS strictness never kills a runnable script.
  * Only the script file's own diagnostics are read; the lib files, the SDK and the realm declaration are fixed for the
- * process and parsed once (`openPreflightHost`), and the previous program is handed to `ts.createProgram`, so each call
- * re-checks one small file.
+ * process and parsed once (`openPreflightHost`; none of them carries a persona), and the previous program is handed to
+ * `ts.createProgram`, so each call re-checks one small file.
  */
 import { dirname, join } from 'node:path'
 import ts from 'typescript-v6'
-import { renderKovoSdkDts } from './kovo-sdk-dts.ts'
+import { renderKovoSdkBaseDts } from './kovo-sdk-dts.ts'
 import { renderProveRealmDts } from './prove-realm-dts.ts'
 import type { ScriptPoint } from './prove-ts-typecheck.ts'
+import { expressionSourceOf } from './prove-round-source.ts'
+import { type KovoPersonaBinding, personaIdDeclaration } from './sdk-persona-ids.ts'
 
 /** One script-file diagnostic at its 1-based script position (the script as written, not the IIFE wrapper). */
 export interface TsPreflightFinding {
@@ -56,9 +62,16 @@ export type TsPreflightResult =
 
 const SDK_FILE = '/kovo.d.ts'
 const REALM_FILE = '/kovo-realm.d.ts'
+/** The run's `KovoPersonaId`, apart from `SDK_FILE` so the cached SDK and realm files are shared by every run. */
+const PERSONA_FILE = '/kovo-personas.d.ts'
 const SCRIPT_FILE = '/script.ts'
-/** The round compiles the script as an async function body: one header line above it, columns unchanged. */
-const asRound = (script: string): string => `void (async () => {\n${script}\n})()\n`
+/** How the round compiles the script (`compileProveScript`): an async function body, or an explore one-liner's value. */
+export type ScriptForm = 'body' | 'expression'
+/** The script as the round wraps it: one header line above it, lines and columns unchanged. */
+const asRound = (script: string, form: ScriptForm): string =>
+  form === 'body'
+    ? `void (async () => {\n${script}\n})()\n`
+    : `void (async () => (\n${expressionSourceOf(script)}\n))()\n`
 
 const ES_LIB = 'lib.es2022.d.ts'
 const OPTIONS: ts.CompilerOptions = {
@@ -75,19 +88,23 @@ const OPTIONS: ts.CompilerOptions = {
 const UNKNOWN_MEMBER_CODES: ReadonlySet<number> = new Set([2339, 2551])
 /** Argument count mismatch (`Expected N arguments`, `at least N`, `No overload expects N`). */
 const ARITY_CODES: ReadonlySet<number> = new Set([2554, 2555, 2575])
+/** Excess object-literal key (`Object literal may only specify known properties`). */
+const EXCESS_KEY_CODE = 2353
+/** An argument no signature takes (`not assignable to parameter`, no property in common, no overload matches). */
+const ARGUMENT_CODES: ReadonlySet<number> = new Set([2345, 2559, 2769])
 /** `Cannot find name 'x'. Did you mean 'y'?` */
 const SPELLING_SUGGESTION_CODE = 2552
 
-/** The files every program shares and the compiler host serving them; only the script file changes between programs. */
+/** The files every program shares and the compiler host serving them; only the persona and script files change. */
 interface PreflightHost {
   readonly host: ts.CompilerHost
-  /** Serve `script` as the script file of the next program. */
-  readonly load: (script: string) => void
+  /** Serve `personaDts` and the wrapped script `round` as the next program's own files. */
+  readonly load: (personaDts: string, round: string) => void
 }
 let shared: PreflightHost | null = null
 let previous: ts.Program | undefined
 /** The last verdict (one entry): a `--dry-run` then the real call, or a retried proof, re-checks nothing. */
-let last: { readonly source: string; readonly result: TsPreflightResult } | null = null
+let last: { readonly key: string; readonly result: TsPreflightResult } | null = null
 
 /** One bundled TypeScript lib file, parsed for its declarations only (never bound into a program). */
 function bundledLib(name: string): ts.SourceFile {
@@ -99,7 +116,7 @@ function bundledLib(name: string): ts.SourceFile {
 
 /** The SDK and realm declarations (both fixed for the process) and the lib files, each parsed once. */
 function openPreflightHost(): PreflightHost {
-  const sdk = ts.createSourceFile(SDK_FILE, renderKovoSdkDts(), ts.ScriptTarget.ES2022)
+  const sdk = ts.createSourceFile(SDK_FILE, renderKovoSdkBaseDts(), ts.ScriptTarget.ES2022)
   const realmText = renderProveRealmDts(ES_LIB, sdk, bundledLib)
   const files = new Map<string, ts.SourceFile | undefined>([
     [SDK_FILE, sdk],
@@ -113,19 +130,20 @@ function openPreflightHost(): PreflightHost {
     return files.get(name)
   }
   host.fileExists = name => files.get(name) !== undefined || baseExists(name)
-  const load = (script: string): void => {
-    files.set(
-      SCRIPT_FILE,
-      ts.createSourceFile(SCRIPT_FILE, asRound(script), ts.ScriptTarget.ES2022),
-    )
+  const load = (personaDts: string, round: string): void => {
+    // One run keeps its persona file object, so the next program reuses it like the fixed files.
+    if (files.get(PERSONA_FILE)?.text !== personaDts)
+      files.set(PERSONA_FILE, ts.createSourceFile(PERSONA_FILE, personaDts, ts.ScriptTarget.ES2022))
+    files.set(SCRIPT_FILE, ts.createSourceFile(SCRIPT_FILE, round, ts.ScriptTarget.ES2022))
   }
   return { host, load }
 }
 
-function programOf(script: string): ts.Program {
+function programOf(personaDts: string, round: string): ts.Program {
   const { host, load } = (shared ??= openPreflightHost())
-  load(script)
-  previous = ts.createProgram([REALM_FILE, SDK_FILE, SCRIPT_FILE], OPTIONS, host, previous)
+  load(personaDts, round)
+  const roots = [REALM_FILE, SDK_FILE, PERSONA_FILE, SCRIPT_FILE]
+  previous = ts.createProgram(roots, OPTIONS, host, previous)
   return previous
 }
 
@@ -139,6 +157,15 @@ function nodesAt(sf: ts.SourceFile, pos: number): ts.Node[] {
   }
   return chain
 }
+
+/** A proven SDK misuse; `note` names what the SDK does take there. */
+interface SdkMisuse {
+  readonly note: string
+}
+
+/** The name a call's callee resolves through (`kovo.http` -> `http`). */
+const calleeNameOf = (call: ts.CallExpression | ts.NewExpression): ts.Expression | ts.MemberName =>
+  ts.isPropertyAccessExpression(call.expression) ? call.expression.name : call.expression
 
 const declaredInSdk = (symbol: ts.Symbol | undefined): boolean =>
   symbol?.declarations?.some(d => d.getSourceFile().fileName === SDK_FILE) ?? false
@@ -159,22 +186,105 @@ function isGuardedRead(n: ts.PropertyAccessExpression): boolean {
   )
 }
 
+/** `t` is a type `kovo.d.ts` declares (a named one, or a literal shape written in it; an intersection by any part). */
+const sdkType = (t: ts.Type): boolean =>
+  declaredInSdk(t.aliasSymbol) ||
+  declaredInSdk(t.getSymbol()) ||
+  (t.isIntersection() && t.types.some(sdkType))
+
+/** The constituents of `t` without `undefined` / `null` when the SDK declares every one of them; else `[]`. */
+function sdkConstituents(t: ts.Type): readonly ts.Type[] {
+  if (declaredInSdk(t.aliasSymbol) && !t.isUnion()) return [t]
+  const nullish = ts.TypeFlags.Undefined | ts.TypeFlags.Null
+  const parts = (t.isUnion() ? t.types : [t]).filter(p => (p.flags & nullish) === 0)
+  return parts.every(sdkType) ? parts : []
+}
+
+/** `symbol` is declared by the SDK or the realm-exact globals (`Response`), never only by the ES2022 lib. */
+const declaredForRealm = (symbol: ts.Symbol): boolean =>
+  symbol.declarations?.some(d => [SDK_FILE, REALM_FILE].includes(d.getSourceFile().fileName)) ??
+  false
+
 /**
- * An unguarded `kovo.<name>` reported at `pos`, where `kovo` resolves to the SDK global `kovo.d.ts` declares (a shadowing
- * local never does). A missing member of a value the SDK returns (a response, a user, a mint record) stays advisory: the
- * round's realm membrane already refuses such a read with its own structured `sandbox_api_misuse` and member list.
+ * The SDK / realm declarations are the whole of `t`. A type extending a lib one (`KovoIterableList`) inherits the ES2022
+ * view of it, which the realm's V8 may outgrow (`entries().toArray()`), so a member it lacks proves nothing.
+ */
+const declaresEveryMember = (t: ts.Type): boolean => t.getProperties().every(declaredForRealm)
+
+/** The declared member names of an SDK receiver, as the refusal lists them. */
+const membersOf = (parts: readonly ts.Type[]): string =>
+  [...new Set(parts.flatMap(p => p.getProperties().map(s => s.getName())))].join(', ')
+
+/**
+ * An unguarded `<receiver>.<name>` reported at `pos` whose receiver is an SDK value (`kovo`, a user, a response, a mint
+ * record; a shadowing local never is) none of whose constituents has `name`: its note, listing what the receiver has.
  */
 function sdkUnknownMember(
   checker: ts.TypeChecker,
   chain: readonly ts.Node[],
   pos: number,
   sf: ts.SourceFile,
-): boolean {
-  return chain.some(n => {
-    if (!ts.isPropertyAccessExpression(n) || n.name.getStart(sf) !== pos || isGuardedRead(n))
-      return false
-    return ts.isIdentifier(n.expression) && declaredInSdk(checker.getSymbolAtLocation(n.expression))
-  })
+): SdkMisuse | null {
+  const read = chain.find(
+    (n): n is ts.PropertyAccessExpression =>
+      ts.isPropertyAccessExpression(n) && n.name.getStart(sf) === pos && !isGuardedRead(n),
+  )
+  if (read === undefined) return null
+  const parts = sdkConstituents(checker.getTypeAtLocation(read.expression))
+  if (parts.length === 0 || !parts.every(declaresEveryMember)) return null
+  if (parts.some(p => p.getProperty(read.name.text) !== undefined)) return null
+  return { note: `members: ${membersOf(parts)}` }
+}
+
+/** An unknown key at `pos` of an object literal whose whole contextual type is SDK-declared (never a DOM / lib type). */
+function sdkExcessKey(
+  checker: ts.TypeChecker,
+  chain: readonly ts.Node[],
+  pos: number,
+  sf: ts.SourceFile,
+): SdkMisuse | null {
+  const literal = chain.findLast(
+    (n): n is ts.ObjectLiteralExpression =>
+      ts.isObjectLiteralExpression(n) && n.properties.some(p => p.name?.getStart(sf) === pos),
+  )
+  const target = literal && checker.getContextualType(literal)
+  const parts = target === undefined ? [] : sdkConstituents(target)
+  return parts.length === 0 ? null : { note: `keys: ${membersOf(parts)}` }
+}
+
+/** The string literals a parameter type admits, as TypeScript spells them (template patterns are not listed). */
+const stringValuesOf = (checker: ts.TypeChecker, t: ts.Type): readonly string[] => {
+  const base = checker.getBaseConstraintOfType(t) ?? t
+  return (base.isUnion() ? base.types : [base])
+    .filter(p => (p.flags & ts.TypeFlags.StringLiteral) !== 0)
+    .map(p => checker.typeToString(p))
+}
+
+/** A string literal at `pos` that is an argument of an SDK-declared function which takes no such value there. */
+function sdkRefusedLiteral(
+  checker: ts.TypeChecker,
+  chain: readonly ts.Node[],
+  pos: number,
+  sf: ts.SourceFile,
+): SdkMisuse | null {
+  for (const arg of chain) {
+    if (!ts.isStringLiteralLike(arg) || arg.getStart(sf) !== pos) continue
+    const call = arg.parent
+    if (!ts.isCallExpression(call) || !call.arguments.includes(arg)) continue
+    if (!declaredInSdk(checker.getSymbolAtLocation(calleeNameOf(call)))) continue
+    const at = call.arguments.indexOf(arg)
+    const params = checker
+      .getTypeAtLocation(call.expression)
+      .getCallSignatures()
+      .flatMap(sig => sig.getParameters()[at] ?? [])
+    const values = new Set(
+      params.flatMap(p => stringValuesOf(checker, checker.getTypeOfSymbolAtLocation(p, call))),
+    )
+    const taken =
+      values.size === 0 ? 'no string is taken here' : `values: ${[...values].join(', ')}`
+    return { note: `got ${JSON.stringify(arg.text)}; ${taken}` }
+  }
+  return null
 }
 
 /** Arguments a declared signature cannot run without (no `?`, no default, no rest); `null`: no declaration to read. */
@@ -200,10 +310,10 @@ function sdkMissingArgument(
   chain: readonly ts.Node[],
   pos: number,
   sf: ts.SourceFile,
-): boolean {
-  return chain.some(n => {
+): SdkMisuse | null {
+  const omits = chain.some(n => {
     if (!ts.isCallExpression(n) && !ts.isNewExpression(n)) return false
-    const callee = ts.isPropertyAccessExpression(n.expression) ? n.expression.name : n.expression
+    const callee = calleeNameOf(n)
     const args = n.arguments ?? []
     const anchored =
       n.getStart(sf) === pos ||
@@ -216,6 +326,7 @@ function sdkMissingArgument(
     const required = sigs.map(requiredArgCountOf)
     return required.length > 0 && required.every(r => r !== null && args.length < r)
   })
+  return omits ? { note: 'a required argument is missing' } : null
 }
 
 /** The identifier at `pos` when it is a value read no declaration (script, SDK, realm) resolves; else `null`. */
@@ -314,10 +425,7 @@ function sdkCallTaking(checker: ts.TypeChecker, arg: ts.Node): ts.CallExpression
   const call = a.parent
   if (!ts.isCallExpression(call) || call.questionDotToken !== undefined) return null
   if (!call.arguments.some(x => x === a)) return null
-  const callee = ts.isPropertyAccessExpression(call.expression)
-    ? call.expression.name
-    : call.expression
-  return declaredInSdk(checker.getSymbolAtLocation(callee)) ? call : null
+  return declaredInSdk(checker.getSymbolAtLocation(calleeNameOf(call))) ? call : null
 }
 
 /**
@@ -393,13 +501,23 @@ function scriptProbesOrDefines(sf: ts.SourceFile, name: string): boolean {
   return visit(sf)
 }
 
-function isSdkMisuse(checker: ts.TypeChecker, sf: ts.SourceFile, d: ts.Diagnostic): boolean {
-  if (d.start === undefined) return false
-  if (UNKNOWN_MEMBER_CODES.has(d.code))
-    return sdkUnknownMember(checker, nodesAt(sf, d.start), d.start, sf)
-  if (ARITY_CODES.has(d.code)) return sdkMissingArgument(checker, nodesAt(sf, d.start), d.start, sf)
-  return false
+/** The SDK misuse `d` proves, or `null` (then it is advisory, or an undefined global). */
+function sdkMisuseOf(
+  checker: ts.TypeChecker,
+  sf: ts.SourceFile,
+  d: ts.Diagnostic,
+): SdkMisuse | null {
+  if (d.start === undefined) return null
+  const chain = nodesAt(sf, d.start)
+  if (UNKNOWN_MEMBER_CODES.has(d.code)) return sdkUnknownMember(checker, chain, d.start, sf)
+  if (ARITY_CODES.has(d.code)) return sdkMissingArgument(checker, chain, d.start, sf)
+  if (ARGUMENT_CODES.has(d.code)) return sdkRefusedLiteral(checker, chain, d.start, sf)
+  return d.code === EXCESS_KEY_CODE ? sdkExcessKey(checker, chain, d.start, sf) : null
 }
+
+/** The first sentence of a diagnostic: an overload error repeats every candidate signature below it. */
+const headOf = (d: ts.Diagnostic): string =>
+  typeof d.messageText === 'string' ? d.messageText : d.messageText.messageText
 
 function findingOf(sf: ts.SourceFile, d: ts.Diagnostic): TsPreflightFinding {
   const { line, character } = sf.getLineAndCharacterOfPosition(d.start ?? 0)
@@ -418,7 +536,9 @@ function classify(
   d: ts.Diagnostic,
 ): { readonly hard: TsPreflightHardError } | { readonly warning: TsPreflightFinding } {
   const finding = findingOf(sf, d)
-  if (isSdkMisuse(checker, sf, d)) return { hard: { ...finding, kind: 'sdk_misuse' } }
+  const misuse = sdkMisuseOf(checker, sf, d)
+  if (misuse !== null)
+    return { hard: { ...finding, message: `${headOf(d)} (${misuse.note})`, kind: 'sdk_misuse' } }
   const id =
     d.start === undefined ? null : undefinedValueAt(checker, nodesAt(sf, d.start), d.start, sf)
   if (id === null) return { warning: finding }
@@ -437,13 +557,21 @@ export const tsPreflightLineOf = (f: TsPreflightFinding): string =>
   `script:${f.at.line}:${f.at.column} TS${f.code} ${f.message}`
 
 /**
- * `tsc --strict` of `source` against `kovo.d.ts` and the realm's globals: `ok: false` only on SDK misuse (an unknown
- * `kovo` member or a missing required SDK call argument) or an unguarded call of a name the realm does not define; every
+ * `tsc --strict` of `source` against `kovo.d.ts`, the `personas` of its run and the realm's globals: `ok: false` only on
+ * SDK misuse (an unknown member or key, a refused string literal, a missing required argument) or an unguarded
+ * call of a name the realm does not define; every
  * other diagnostic is an advisory warning. Deterministic in its input (process-level parse caches and a one-entry memo).
  */
-export function preflightProofTypeScript(source: string): TsPreflightResult {
-  if (last !== null && last.source === source) return last.result
-  const program = programOf(source)
+export function preflightProofTypeScript(
+  source: string,
+  form: ScriptForm,
+  personas: KovoPersonaBinding,
+): TsPreflightResult {
+  const personaDts = `export {}\ndeclare global {\n${personaIdDeclaration(personas)}\n}\n`
+  const round = asRound(source, form)
+  const key = `${personaDts}${round}`
+  if (last !== null && last.key === key) return last.result
+  const program = programOf(personaDts, round)
   const sf = program.getSourceFile(SCRIPT_FILE)!
   const checker = program.getTypeChecker()
   const hard: TsPreflightHardError[] = []
@@ -458,6 +586,6 @@ export function preflightProofTypeScript(source: string): TsPreflightResult {
     first === undefined
       ? { ok: true, hardErrors: [], warnings }
       : { ok: false, hardErrors: [first, ...rest], warnings }
-  last = { source, result }
+  last = { key, result }
   return result
 }

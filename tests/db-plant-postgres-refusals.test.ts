@@ -26,6 +26,9 @@ import {
 import { runLabDbPlantStartup } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { catalogAnswer, sqliteOfPostgres } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -120,18 +123,6 @@ function pgCatalog(ownerOfOrg: boolean) {
   }
 }
 
-/** Postgres-dialect DML / SELECT the port emits, rewritten to node:sqlite (hex text literals, JSON aggregates). */
-function sqliteOfPostgres(sql: string): string {
-  return sql
-    .replace(/convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g, "CAST(X'$1' AS TEXT)")
-    .replace(/\b(FROM|UPDATE) ONLY /g, '$1 ')
-    .replaceAll('COALESCE(json_agg(', 'COALESCE(json_group_array(')
-    .replaceAll('json_build_object(', 'json_object(')
-    .replaceAll("'[]'::json", "'[]'")
-    .replaceAll(' COLLATE "C"', ' COLLATE BINARY')
-    .replaceAll(' COLLATE "default"', '')
-}
-
 interface PgLab {
   readonly exec: DbPlantExecutor
   readonly argvLog: string[][]
@@ -154,16 +145,14 @@ function pgLab(file: string, ownerOfOrg: boolean): PgLab {
       }
       assert.ok(argv.includes('psql'), JSON.stringify(argv))
       const sql = argv.at(-1)!.replace(/^--command=/, '')
-      if (sql.includes('pg_index')) return '[]'
       for (const [what, needle] of [
         ['foreignKeys', "contype = 'f'"],
         ['primaryKeys', "contype = 'p'"],
         ['columns', 'attisdropped'],
-      ] as const) {
-        if (!sql.includes(needle)) continue
-        catalogSql.set(what, sql)
-        return JSON.stringify(catalog[what])
-      }
+      ] as const)
+        if (sql.includes(needle)) catalogSql.set(what, sql)
+      const scripted = catalogAnswer('postgres', sql, catalog)
+      if (scripted !== null) return scripted
       const db = new DatabaseSync(file)
       try {
         const lite = sqliteOfPostgres(sql)
@@ -171,11 +160,12 @@ function pgLab(file: string, ownerOfOrg: boolean): PgLab {
           db.exec(lite)
           return ''
         }
-        return String(Object.values(db.prepare(lite).get() ?? {})[0] ?? '')
+        return printedRows(db, lite)
       } finally {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
   return { exec, argvLog, catalogSql }
 }
@@ -203,10 +193,17 @@ describe('DbPlant Postgres catalog (pg_constraint by table OID)', () => {
     const lab = pgLab(file, false)
     const graph = await createDbPlant(PG, lab.exec).introspect(signal)
     for (const table of ['projects', 'ledgers', 'tasks'])
-      assert.deepEqual(graph.tables.get(table)?.compositeForeignKeys, [], table)
+      assert.ok(
+        graph.tables.get(table)!.foreignKeys.every(f => f.columns.length === 1),
+        table,
+      )
     assert.deepEqual(graph.tables.get('projects')?.foreignKeys, [
-      { column: 'organization_id', target: 'in_graph', refTable: 'organizations', refColumn: 'id' },
-      { column: 'user_id', target: 'in_graph', refTable: 'users', refColumn: 'id' },
+      {
+        target: 'in_graph',
+        refTable: 'organizations',
+        columns: [{ column: 'organization_id', refColumn: 'id' }],
+      },
+      { target: 'in_graph', refTable: 'users', columns: [{ column: 'user_id', refColumn: 'id' }] },
     ])
     assert.equal(graph.tables.get('users')?.columns.get('created_at')?.valueClass, 'temporal')
     const fkSql = lab.catalogSql.get('foreignKeys')!
@@ -219,8 +216,10 @@ describe('DbPlant Postgres catalog (pg_constraint by table OID)', () => {
         'no constraint-name join over information_schema',
       )
     }
-    const qualified = "quote_ident(rns.nspname) || '.' || quote_ident(rcl.relname)"
-    assert.ok(fkSql.includes(qualified), 'foreign-schema parents qualify')
+    assert.ok(
+      fkSql.includes("CASE WHEN CAST(rns.nspname AS text) = 'public'"),
+      'parents outside public qualify',
+    )
     assert.ok(fkSql.includes('pc.conrelid = con.conrelid'), 'partition FK clones are skipped')
   })
 })
@@ -327,7 +326,7 @@ if (argv[0] === 'inspect') { process.stdout.write(JSON.stringify(['/lab-app-1', 
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3') process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)
-if (sql.startsWith('SELECT')) process.stdout.write(String(Object.values(db.prepare(sql).get() || {})[0] ?? ''))
+if (sql.startsWith('SELECT')) for (const row of db.prepare(sql).all()) console.log(Object.values(row)[0] ?? '')
 else db.exec(sql)
 db.close()
 `,

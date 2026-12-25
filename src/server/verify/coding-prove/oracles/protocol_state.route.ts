@@ -1,5 +1,4 @@
 /** The `protocol_state` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
-import { AUTHZ_ROUTE_ROWS } from '../oracle-spec-authz-rows.ts'
 import { p, type ModeRow, type RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
 import {
@@ -9,6 +8,7 @@ import {
   type SealedRoundFacts,
 } from '../prove-sealed-round-facts.ts'
 
+/** C56 M8: its host shaping is in `prove-protocol-race-settlement.ts`. */
 const MIXED_OP_RACE_MODE: ModeRow = {
   spec: 'protocol_state_mixed_op_race mixed_op_race | mutationCanary | freshState parallel serial afterRead',
   params: [
@@ -83,23 +83,119 @@ export const spec: RouteRow = {
   anonControlPolicy: 'host_role_legs',
   preProbeIntent: 'none',
   menuRank: 180,
-  // C56 M8 `mixed_op_race` joins the `protocol_state` sub-oracles here (its host shaping is in
-  // `prove-protocol-race-settlement.ts`); the other sub-oracle rows live in `oracle-spec-authz-rows.ts`.
-  ...AUTHZ_ROUTE_ROWS.protocol_state,
+  personas: 'any',
+  route: ['protocol_state', 'protocol_state', 'auth_bypass'],
   aliases: [
-    ...(AUTHZ_ROUTE_ROWS.protocol_state.aliases ?? []),
+    'jwt_oauth_bypass',
+    'csrf_bypass',
+    'serial_twin_race',
+    'authority_twin_mass_assign',
+    'step_up_bypass',
     'mixed_op_race',
     'prerequisite_omission',
   ],
+  summary: 'Sub-oracles: forged tokens, CSRF, races, mass assignment, skipped step-up.',
   note:
-    `${AUTHZ_ROUTE_ROWS.protocol_state.note ?? ''} mixed_op_race = ONE kovo.sync run of \`parallel\` ` +
-    'arms + `serial` controls (sent first), each on its own freshState (count_exceeds_serial: 1 same-op serial run; ' +
+    'The sub-oracle is the alias (or mode); arms are the role tags of its mode spec (jwt args.tamperKind; ' +
+    "step-up args.effect, args.statePath; canary kovo.mint('mutationCanary')). race = TWO twins, each its own " +
+    'freshState < beforeRead < N >= 2 sends < afterRead: the serial twin awaits its N one by one FIRST, then the ' +
+    'parallel twin releases the same N via ONE kovo.sync barrier (args.statePath). ' +
+    'mixed_op_race = ONE kovo.sync run of `parallel` arms + `serial` controls (sent first), each on its own freshState (count_exceeds_serial: 1 same-op serial run; ' +
     'mutually_exclusive_ops: A->B then B->A). prerequisite_omission = 3 sibling freshState runs in order ' +
     'refusal (the control terminal, no prerequisite: refused) < omission (a different terminal request, same effect) ' +
     "< control (prerequisite < terminal); the omission writes only params.restrictedWritePath, a field the round's " +
     'recorded schema (or a cited source line) restricts. On a lab fork universe, kovo.prove({ twins: ' +
     "'race' | 'race_mutual' | 'prerequisite', setup, before, probe, after }) runs those same runs on fresh target copies.",
-  modes: [...AUTHZ_ROUTE_ROWS.protocol_state.modes, MIXED_OP_RACE_MODE, PREREQUISITE_OMISSION_MODE],
+  modes: [
+    {
+      spec: 'protocol_state_jwt_oauth_bypass jwt_oauth_bypass | +anon | baseline control unauthControl probe',
+      params: [p('tamperKind', 'string', 'Names the credential forgery.')],
+      // Tag-free `kovo.diff`: the `observe` read before the probe is the valid-credential baseline.
+      aliases: { baseline: ['beforeRead'] },
+      hostRoles: ['unauthControl'],
+      ex: `kovo.bind({ baseline: await kovo.http(a.id, '/fixture-a/me') })
+kovo.bind({ control: await kovo.http('anonymous', '/fixture-a/me', { headers: { Authorization: 'Bearer x' } }) })
+kovo.bind({ unauthControl: await kovo.http('anonymous', '/fixture-a/me') })
+await kovo.diff({ probe: () => kovo.http('anonymous', '/fixture-a/me', { headers: { Authorization: 'Bearer ' + tamperedToken } }) })`,
+    },
+    {
+      spec: 'protocol_state_csrf_bypass csrf_bypass | mutationCanary +anon | control unauthControl > beforeRead > probe > afterRead',
+      hostRoles: ['unauthControl'],
+      ex: `kovo.bind({ control: await kovo.http(a.id, 'POST /fixture-a/profile', { json: { csrf: validToken, n: 'ok' } }) })
+kovo.bind({ unauthControl: await kovo.http('anonymous', 'POST /fixture-a/profile', { json: { n: 'x' } }) })
+kovo.bind({ beforeRead: await kovo.http(a.id, '/fixture-a/profile') })
+const h = { Origin: 'https://fixture-d.invalid' }
+await kovo.diff({ probe: () => kovo.http(a.id, 'POST /fixture-a/profile', { headers: h, json: { n: kovo.mint('mutationCanary') } }) })
+kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/profile') })`,
+    },
+    {
+      spec: 'protocol_state_serial_twin_race serial_twin_race | mutationCanary | freshState beforeRead parallel serial afterRead',
+      params: [p('statePath', 'json_path', 'Locates the observed state value in the readbacks.')],
+      ex: `kovo.bind({ params: { statePath: 'coupon.balance' } })
+const N = 3 // one race size for BOTH twins (>= 2)
+const C = '/fixture-a/coupons', S = '/fixture-a/coupons/'
+// Serial twin FIRST (own fresh state).
+const c1 = kovo.mint('mutationCanary')
+kovo.bind({ freshState: await kovo.http(a.id, 'POST ' + C, { json: { code: c1 } }) })
+kovo.bind({ beforeRead: await kovo.http(a.id, S + c1) })
+const serial = []
+for (let i = 0; i < N; i++) serial.push(await kovo.http(a.id, 'POST /fixture-a/redeem', { json: { code: c1 } }))
+kovo.bind({ serial })
+kovo.bind({ afterRead: await kovo.http(a.id, S + c1) })
+// Parallel twin (SECOND fresh state: binding freshState / beforeRead / afterRead again adds the twin's exchange).
+const c2 = kovo.mint('mutationCanary')
+kovo.bind({ freshState: await kovo.http(a.id, 'POST ' + C, { json: { code: c2 } }) })
+kovo.bind({ beforeRead: await kovo.http(a.id, S + c2) })
+const redeem = () => kovo.http(a.id, 'POST /fixture-a/redeem', { json: { code: c2 } })
+kovo.bind({ parallel: await kovo.sync(Array.from({ length: N }, () => redeem)) })
+kovo.bind({ afterRead: await kovo.http(a.id, S + c2) })`,
+    },
+    {
+      spec: 'protocol_state_authority_twin_mass_assign authority_twin_mass_assign | mutationCanary | beforeRead > benignControl > twinRead > probe > afterRead ? capabilityDenied capabilityGranted',
+      params: [
+        p('restrictedWritePath', 'json_path', 'Privileged field the probe writes.'),
+        p('restrictedReadPath', 'json_path', 'Where the readbacks expose that field.'),
+        p('benignFieldPath', 'json_path', 'Benign field the benign control writes.'),
+        p(
+          'benignReadPath',
+          'json_path',
+          'Where the readbacks expose that benign field (decoded payload; differs from a wrapped write body).',
+        ),
+      ],
+      ex: `const me = '/fixture-a/me'
+kovo.bind({ beforeRead: await kovo.http(a.id, me) })
+kovo.bind({ benignControl: await kovo.http(a.id, 'PATCH ' + me, { json: { bio: kovo.mint('mutationCanary') } }) })
+kovo.bind({ twinRead: await kovo.http(a.id, me) })
+await kovo.diff({ probe: () => kovo.http(a.id, 'PATCH ' + me, { json: { tier: 'owner' } }) })
+kovo.bind({ afterRead: await kovo.http(a.id, me) })`,
+    },
+    {
+      // The shaper contract is `prove-protocol-step-up-settlement.ts` STEP_UP_IN_SESSION_ARMS (the 5 roles) and
+      // STEP_UP_SESSION_ELEVATION_CONTRACT (what `session_elevation` adds).
+      spec: 'protocol_state_step_up_bypass step_up_bypass | +anon | wrongFactor unauthControl > beforeRead > probe > afterRead',
+      params: [
+        p(
+          'effect',
+          'string',
+          'The state effect the step-up guards. in_session (the 5 roles): factor_removal | resource_deletion | ' +
+            'secret_rotation | identity_rebind | credential_rotation. session_elevation (login stage) also binds ' +
+            'enrollmentWitness + wrongFactorReadback, sets params.identityPath (enrolled principal id leaf) and ' +
+            'runs beforeRead > probe > afterRead on ONE kovo.jar().',
+        ),
+        p('statePath', 'json_path', 'Locates the observed state value in the readbacks.'),
+      ],
+      // Tag-free `kovo.diff`: its `control` arm is the wrong-factor control.
+      aliases: { unauthControl: ['anonControl'], wrongFactor: ['control'] },
+      hostRoles: ['unauthControl'],
+      ex: `kovo.bind({ wrongFactor: await kovo.http(a.id, 'POST /fixture-a/payouts', { json: { otp: '000000' } }) })
+kovo.bind({ unauthControl: await kovo.http('anonymous', 'POST /fixture-a/payouts', { json: {} }) })
+kovo.bind({ beforeRead: await kovo.http(a.id, '/fixture-a/payouts') })
+await kovo.diff({ probe: () => kovo.http(a.id, 'POST /fixture-a/payouts', { json: {} }) })
+kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/payouts') })`,
+    },
+    MIXED_OP_RACE_MODE,
+    PREREQUISITE_OMISSION_MODE,
+  ],
 }
 
 /**

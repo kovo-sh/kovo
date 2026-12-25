@@ -18,10 +18,10 @@
  *     the round's prior slot tags, the pre-probe arms of a failed probe2 included.
  *   - `anonControl` (`NeedAnonControl`): the round's probe replayed credential-free after it, under strict anti-forgery
  *     and write-canary custody (`support/anon-control-custody.ts`: a refusal there sends nothing).
- *   - `roleDominanceWitness` (`NeedRoleDominanceWitness`, an RBAC dominance-pair premise gap): a safe-read probe is
- *     re-sent only when the role-denial ledger gained a witness of the probe persona since the settlement began (the
- *     settlement's own dominance-pair / pre-probe witness brokers minted it AFTER probe1); a write probe is never
- *     re-sent (never double-mutating).
+ *   - `roleDominanceWitness` (`NeedRoleDominanceWitness`, an RBAC dominance-pair premise gap): a decoded read probe
+ *     (a `POST`-carried GraphQL `query` included) is re-sent only when the role-denial ledger gained a witness of the
+ *     probe persona since the settlement began (the settlement's own dominance-pair / pre-probe witness brokers minted
+ *     it AFTER probe1); a write probe is never re-sent (never double-mutating).
  *   - `thirdTenantControl` (`NeedThirdTenantControl`): the round's safe-read probe replayed as a third-tenant principal
  *     (`armForeignTenantPeerControl`: neither the owner's nor the prober's tenant, by host persona custody). No such
  *     persona, a control already recorded, an unsafe probe or a SERVED peer (the object is no tenant boundary) sends
@@ -34,7 +34,7 @@
  *     served anonymous read / create of a `missing_authentication` round lacks (`prove-missing-auth-witness.ts`).
  */
 import { roundRoleWitnessesOf } from './prove-fork-round-ledger.ts'
-import { isReplaySafeReadMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type {
   HostGoal,
@@ -50,7 +50,7 @@ import { roundMintApi } from './prove-host-mints.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import { ledgerWitnessesOf } from './prove-rbac-premise-query.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { isHttp2xx } from './prove-request-targets.ts'
+import { isHttp2xx, isReadOperationRequest } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import {
@@ -224,6 +224,13 @@ const rawRequestOf = (ex: RecordedProveExchange) => ({
   ...(ex.rawRequestBody === undefined ? {} : { body: ex.rawRequestBody }),
 })
 
+/** The exact re-send of a read probe: a structured (multipart / byte) body rides sealed, never as its transcript. */
+function readReplayOf(probe: RecordedProveExchange): ProveHttpRequest {
+  if (probe.wireRequestBody === undefined) return rawRequestOf(probe)
+  const { method, url, headers } = rawRequestOf(probe)
+  return { method, url, headers, ...replayProveWireBody(probe) }
+}
+
 /** A write probe carrying one host delta mint, as the next bracket re-sends it with a fresh one. */
 type FreshMintSwap =
   | { readonly kind: 'swapped'; readonly request: ProveHttpRequest }
@@ -338,13 +345,13 @@ function roleDominanceWitnessOf(
     if (resend.spent) return unavailable('probe_already_resent')
     const probe = taggedProbeOf(state)
     if (probe === null) return unavailable('probe_unbound')
-    if (!isReplaySafeReadMethod(probe.method)) return unavailable('write_probe_never_resent')
+    if (!isReadOperationRequest(probe)) return unavailable('write_probe_never_resent')
     const now = memberWitnessKeys(ports.roleWitnesses, probe)
     if (now === null || before === null) return unavailable('role_witness_ledger_unbound')
     if (![...now].some(k => !before.has(k))) return unavailable('no_new_role_witness')
     return rebracket(resend, state, ports, 'NeedRoleDominanceWitness', async (send, untagged) => {
       untagged(probe)
-      await send(probe.actorPersona, { ...rawRequestOf(probe), role: 'probe' })
+      await send(probe.actorPersona, { ...readReplayOf(probe), role: 'probe' })
       return null
     })
   }

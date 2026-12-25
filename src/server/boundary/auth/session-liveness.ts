@@ -20,9 +20,16 @@ import { semanticHttpStatus } from '../../protocol/investigator-status.ts'
 import type { DecodedRequest, DecodedResponse, ProtocolResponseInput } from '../../protocol/operation-ir.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import type { AuthLivenessCalibration } from './spi.ts'
 import type { SessionLivenessEvidence } from './session-liveness-refusal.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+
+/** Response evidence from the same protected route before expiry and without a session. */
+interface AuthLivenessCalibration extends Partial<Omit<BrowserLivenessCalibration, 'url' | 'bodySource'>> {
+  requestOrigin?: string | undefined
+  loginUrl?: string | null | undefined
+  /** A saved DOM fingerprint needs recapture before it can establish liveness on this route. */
+  requiresWireCalibration?: true
+}
 
 export interface AuthLivenessSignature extends AuthLivenessCalibration {
   verifyMethod: string

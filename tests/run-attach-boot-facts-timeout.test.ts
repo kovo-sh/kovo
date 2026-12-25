@@ -10,6 +10,7 @@ import { describe, it } from 'node:test'
 import { originBootFactsOf } from '../src/server/boundary/transport/origin-recovery-probe.ts'
 import { seedAttachBootFacts } from '../src/server/orchestration/run-attach-boot-facts.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS } from '../src/server/run-safety-budgets.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 /** A container CLI that never answers: every call settles only by rejecting when its signal aborts. */
 function wedgedEngine(argvs: string[][]) {
@@ -20,6 +21,7 @@ function wedgedEngine(argvs: string[][]) {
         signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true })
       })
     },
+    readSession: HERMETIC_READS,
   }
 }
 

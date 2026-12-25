@@ -38,6 +38,7 @@ import {
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const RUN = 'run-p33'
 const LIVE_VOLUME = 'app-a-data'
@@ -86,6 +87,7 @@ const hostExec: DbPlantExecutor = {
       db.close()
     }
   },
+  readSession: HERMETIC_READS,
 }
 
 interface Bench {

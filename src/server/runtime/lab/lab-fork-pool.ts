@@ -274,7 +274,7 @@ export class LabForkPool<
   async #survey(
     runId: string,
     life: RunLife,
-    survey: (exec: Pick<DbPlantExecutor, 'run'>) => Promise<S0Finding>,
+    survey: (exec: DbPlantExecutor) => Promise<S0Finding>,
   ): Promise<S0Reading> {
     const { signal } = life.lifetime
     const disposed = () => unsettled('run_disposed', `run ${runId} is being disposed`)

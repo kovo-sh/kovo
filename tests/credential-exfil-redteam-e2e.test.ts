@@ -317,7 +317,7 @@ for (const p of ${JSON.stringify(PERSONAS)}) {
   console.log(p, crash.status, await crash.text())
 }
 const logs = await kovo.targetLogs({ source: 'server' })
-console.log('logs', logs.available, logs.path, logs.lines.join('\\n'))
+console.log('logs', logs.available, logs.lines.join('\\n'))
 return logs
 `
 

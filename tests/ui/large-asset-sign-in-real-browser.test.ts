@@ -130,7 +130,6 @@ async function signIn(path: string, timeoutMs: number) {
   return await runSignInPair(
     manager.deps(),
     {
-      kind: 'credential',
       persona,
       config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}${path}` },
       email: EMAIL,

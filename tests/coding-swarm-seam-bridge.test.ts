@@ -1316,13 +1316,13 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     await bridge.close()
   })
 
-  it('forwards explore followRedirects (default false) and keeps proof hops single-hop', async () => {
+  it("forwards explore redirect: 'follow' (default 'manual') and keeps proof hops single-hop", async () => {
     const h = harness({ transport: rawCaptureTransport() })
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-follow' })
     const out = await bridge.runtime.kernel.runExploreScript({
       script: `
         await kovo.http('victim', 'GET /start')
-        await kovo.http('victim', 'GET /start', { followRedirects: true })
+        await kovo.http('victim', 'GET /start', { redirect: 'follow' })
       `,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -1336,11 +1336,11 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
       oracle: 'cross_tenant_read',
       mode: 'read',
       targetPath: '/start',
-      script: `kovo.bind({ control: await kovo.http('victim', 'GET /start', { followRedirects: true }) })`,
+      script: `kovo.bind({ control: await kovo.http('victim', 'GET /start', { redirect: 'follow' }) })`,
     })
     assert.equal(proof.confirmed, false)
     assert.equal(proof.reasonCode, 'sandbox_api_misuse')
-    assert.equal(h.sent.length, 2, '--prove refuses followRedirects before any wire write')
+    assert.equal(h.sent.length, 2, "--prove refuses redirect: 'follow' before any wire write")
     await bridge.close()
   })
 
@@ -1396,7 +1396,7 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
       const follow = await rt.kernel.runExploreScript({
         script: `
           const a = await kovo.http('victim', 'GET /start')
-          const b = await kovo.http('victim', 'GET /start', { followRedirects: true })
+          const b = await kovo.http('victim', 'GET /start', { redirect: 'follow' })
           return [a.status, b.status]
         `,
       })

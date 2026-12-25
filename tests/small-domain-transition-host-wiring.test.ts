@@ -10,10 +10,8 @@ import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import { describe, test } from 'node:test'
 import type { CausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import { createKernel, type CausalProofFacadeResult } from '../src/server/kernel/index.ts'
-import {
-  armCausalTenancyDelta,
-  evaluateCausalProofWithKis,
-} from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
+import { armCausalTenancyDelta } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
+import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import { toCodecDocument } from '../src/server/verify/coding-prove/prove-causal-codec-paths.ts'
 import { selectMultiLeafJsonTarget } from '../src/server/verify/coding-prove/prove-transition-target-derivation.ts'
 import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'

@@ -3,6 +3,7 @@
  * fence / empty replies fail closed BEFORE grading; `ts-typecheck` runs the host's real proof-script preflight and a
  * `--strict` tsc pass against the run's `kovo.d.ts` (`renderKovoSdkDts()`).
  */
+import { UNBOUND_PERSONAS } from '../../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import ts from 'typescript-v6'
 import { renderKovoSdkDts } from '../../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { compileProveScript } from '../../src/server/verify/coding-prove/prove-explore.ts'
@@ -244,6 +245,7 @@ export const PREFLIGHT_ORACLES: ProvePreflightOracles = {
   routesOracle: oracle => isRoutableOracle(PREFLIGHT_KERNEL, oracle, resolveOracleRoute(oracle)),
   oracleCapabilityStatus: () => ({ available: true }),
   tenantCount: 2,
+  personas: UNBOUND_PERSONAS,
   peerPairTenantCount: 1,
 }
 
@@ -300,7 +302,7 @@ export function sdkDeclarationDiagnostics(text: string): readonly string[] {
  * and every global diagnostic (`sdkDeclarationDiagnostics`; the preflight's `skipLibCheck` never sees those).
  */
 export function strictTypeDiagnostics(script: string): string[] {
-  const { hardErrors, warnings } = preflightProofTypeScript(script)
+  const { hardErrors, warnings } = preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS)
   return [
     ...sdkDeclarationDiagnostics(renderKovoSdkDts()),
     ...[...hardErrors, ...warnings]

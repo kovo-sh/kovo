@@ -37,7 +37,12 @@ const cases: readonly (readonly [string, Readonly<Record<string, string>>, RegEx
   ],
   [
     'an adapter under another file name',
-    { [`${PROVE}/oracles/fresh.adapter.ts`]: 'export const settle: RouteSettle = c => c\n' },
+    { [`${PROVE}/oracles/fresh.adapter.ts`]: 'export const settle = c => c\n' },
+    /is an async oracle settlement adapter/,
+  ],
+  [
+    'an exported settle function under another file name',
+    { [`${PROVE}/oracles/fresh.adapter.ts`]: 'export async function settle() {}\n' },
     /is an async oracle settlement adapter/,
   ],
   [
@@ -69,8 +74,8 @@ const cases: readonly (readonly [string, Readonly<Record<string, string>>, RegEx
   ...['tenancy.settle.ts', 'intra-tenant-rbac.settle.ts'].map(
     file =>
       [
-        `the retired ${file} (no adapter debt is left to excuse it)`,
-        { [`${PROVE}/oracles/${file}`]: 'export const settle: RouteSettle = async c => c\n' },
+        `the retired ${file}`,
+        { [`${PROVE}/oracles/${file}`]: 'export const settle = async c => c\n' },
         /is an async oracle settlement adapter/,
       ] as const,
   ),

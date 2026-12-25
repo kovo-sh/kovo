@@ -256,7 +256,7 @@ describe('user.newPage(): live Playwright pages bound to a kovo.users persona', 
         const popup = await page.waitForEvent('popup')
         const popped = await nextPage
         let bad = ''
-        try { await owner.waitForEvent('popup') } catch (e) { bad = e.message }
+        try { await owner.waitForEvent(['pop', 'up'].join('')) } catch (e) { bad = e.message }
         return [first === page, popped === popup, owner.pages().length, outsider.pages().length,
           owner.pages()[0] === page, other === page, /'page' only/.test(bad)].join('|')`,
     })
@@ -445,7 +445,7 @@ describe('user.newPage(): live Playwright pages bound to a kovo.users persona', 
         await page.close()
         const same = (await closed) === page
         let bad = ''
-        try { await page.waitForEvent('load') } catch (e) { bad = e.reasonCode }
+        try { await page.waitForEvent(['lo', 'ad'].join('')) } catch (e) { bad = e.reasonCode }
         return { tested, method: req.method(), url: req.url(), postData: req.postData(), same, bad, c }`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))

@@ -2,10 +2,8 @@
  * Shared types and closed vocabularies of the `kovo.*` SDK surface spec (`layer: verify`): the leaf module under
  * `sdk-surface-spec.ts` and the per-member `sdk-*-spec.ts` files.
  */
-import type { TypedMintMethod } from './prove-mint-namespace.ts'
 import type { ProveMintKind } from './prove-round-state.ts'
 import type { ProveWitnessKind } from './prove-sealed-round-facts.ts'
-import type { SdkTypedMintSpec } from './sdk-typed-mints-spec.ts'
 
 /** One `kovo.mint(kind)`: TypeScript of its `opts` / return value (rendered verbatim) and its doc line. */
 export interface SdkMintSpec {
@@ -26,8 +24,6 @@ export interface SdkMemberSpec {
 
 export interface KovoSdkSurfaceSpec {
   readonly mints: Readonly<Record<ProveMintKind, SdkMintSpec>>
-  /** Typed `kovo.mint.<method>` spellings of the keyed mints (`prove-mint-namespace.ts`). */
-  readonly typedMints: Readonly<Record<TypedMintMethod, SdkTypedMintSpec>>
   readonly members: Readonly<Record<string, SdkMemberSpec>>
   readonly exchangeRoles: Readonly<Record<string, string>>
   /** The universal `kovo.prove` marker's typed witness kinds (`KovoProveWitness`, the swarm preamble's witness list). */

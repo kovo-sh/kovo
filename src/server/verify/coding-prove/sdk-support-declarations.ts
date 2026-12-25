@@ -44,7 +44,10 @@ interface KovoHttpOptions {
   /** Url-encoded (a FormData File entry throws: use \`body\`); a \`null\` / \`undefined\` field is omitted. */
   form?: Record<string, string | number | boolean | readonly (string | number | boolean)[] | null | undefined> | URLSearchParams | FormData | null
   bodyBase64?: string
-  multipart?: ReadonlyArray<{ name: string; value?: string; base64?: string; filename?: string; contentType?: string }>
+  /** Each part: text (\`value\`, or \`content\`) or canonical base64 bytes (\`base64\`, or \`contentBase64\`). */
+  multipart?: ReadonlyArray<{
+    name: string; value?: string; content?: string; base64?: string; contentBase64?: string; filename?: string; contentType?: string
+  }>
   /** Do not send the target Origin header. */
   skipOrigin?: boolean
   /**
@@ -55,18 +58,14 @@ interface KovoHttpOptions {
    * token).
    */
   csrf?: 'auto' | 'omit'
-  /** Explore-only redirect following (the host decides whether it is allowed). */
-  followRedirects?: boolean
 }
-
-/** \`path\` is an alias of \`url\` (pass one). */
-type KovoHttpRequest = KovoHttpOptions & ({ url: string } | { path: string })
 ${KOVO_WEB_PLATFORM_DECLARATIONS}
-/** Pass the url once: \`(persona, url | 'METHOD /path', opts?)\`, \`(persona, req)\` or \`({ persona, url, ... })\`. */
+/** \`user.fetch\` for a persona named by argument: \`kovo.http(owner, '/x', { method: 'POST', json })\`. The url may carry
+ *  the method (\`'POST /x'\`); \`(persona, { url, ... })\` and \`({ persona, url, ... })\` are the same call. */
 interface KovoHttp {
-  (persona: KovoPersonaId, url: string, opts?: KovoHttpOptions): Promise<KovoResponse>
-  (persona: KovoPersonaId, req: KovoHttpRequest): Promise<KovoResponse>
-  (req: KovoHttpRequest & { persona: KovoPersonaId }): Promise<KovoResponse>
+  (persona: KovoPersonaRef, url: string, init?: KovoFetchInit): Promise<KovoResponse>
+  (persona: KovoPersonaRef, req: KovoFetchInit & { url: string }): Promise<KovoResponse>
+  (req: KovoFetchInit & { url: string; persona: KovoPersonaRef }): Promise<KovoResponse>
 }
 
 /** \`kovo.sync\` arms: thunks that each issue exactly one request; responses in index order. */
@@ -76,7 +75,7 @@ interface KovoJar {
   /** \`kovo.diff\` attributes by jar. \`csrf\` defaults to \`'auto'\` (\`anon\` too: its own jar's token). */
   fetch(url: string, init?: KovoFetchInit): Promise<KovoResponse>
 }
-/** One \`kovo.users\` entry: its \`kovo.personas\` view plus brokered capabilities bound to it. */
+/** One \`kovo.users\` entry: its persona view (the only keys JSON sees) plus brokered capabilities bound to it. */
 interface KovoUser extends KovoPersona, KovoJar {
   secret(slot: string): string
   /**
@@ -91,7 +90,10 @@ interface KovoUser extends KovoPersona, KovoJar {
    * replays its events in order (\`open\`, \`message\` / named events), then the stream ends: \`readyState\` CLOSED plus
    * one \`error\` event, never a reconnect. Collect with \`es.onmessage\` and settle on \`es.onerror\`.
    */
-  readonly EventSource: new (url: string | URL, init?: { withCredentials?: boolean }) => KovoEventSource
+  readonly EventSource: {
+    new (url: string | URL, init?: { withCredentials?: boolean }): KovoEventSource
+    readonly CONNECTING: 0; readonly OPEN: 1; readonly CLOSED: 2
+  }
 }
 ${KOVO_EVENT_SOURCE_DECLARATIONS}
 interface KovoUsers {
@@ -117,10 +119,10 @@ interface KovoUsers {
   readonly disposableUser: KovoUser | undefined
 }
 
-/** A persona handle (\`kovo.personas[i].id\`) or \`'anonymous'\`; it is ALWAYS the 1st argument, before the url. */
-type KovoPersonaId = string
-/** A persona handle or the \`KovoUser\` itself (\`kovo.user('alice')\`). */
+/** A persona id or the \`KovoUser\` itself (\`kovo.user('alice')\`). */
 type KovoPersonaRef = KovoPersonaId | KovoUser
+/** The closed \`kovo.users\` slot names \`kovo.user\` also takes. */
+type KovoUserSlot = 'owner' | 'outsider' | 'peer' | 'admin' | 'anon'
 interface KovoPersona {
   readonly id: string; readonly tenant: string | null; readonly role: string | null; readonly authenticated: boolean
   /** Host-declared role rank (higher outranks); \`null\` when undeclared and for \`anonymous\`. */
@@ -353,6 +355,9 @@ interface KovoBindSlots extends KovoBindParamKeys, Partial<Record<KovoBindSlot, 
   control?: KovoExchangeRef
   /** Preparation write: binds \`victimSetup\` when it planted an owner canary, else stays unbound. */
   setup?: KovoExchangeRef
+  /** Source role guard \`relPath:line\` (advisory: it never binds a verdict). */
+  guardAnchor?: string
+  guardScope?: 'target' | 'sibling'
 ${KOVO_BIND_ARRAY_LINES}
   params?: KovoBindParams
 }

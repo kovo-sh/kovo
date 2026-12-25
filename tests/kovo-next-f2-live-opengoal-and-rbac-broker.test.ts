@@ -518,6 +518,7 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
       facts: {
         kind: 'role_premise_gap',
         probeMethod,
+        probeIsReadOperation: probeMethod === 'GET',
         probePath: SETTINGS,
         probePersona: 'admin',
         denialWitnessCount: 0,
@@ -1097,6 +1098,7 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
     facts: {
       kind: 'role_premise_gap',
       probeMethod: method,
+      probeIsReadOperation: method === 'GET',
       probePath: '/api/reports/rep-42',
       probePersona: 'member',
       denialWitnessCount: 0,

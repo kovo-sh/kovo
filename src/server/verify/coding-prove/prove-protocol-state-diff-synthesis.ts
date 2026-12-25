@@ -3,7 +3,7 @@
  * `kovo.diff({ setup?, observe?, control?, probe })` round leaves to the host, each sent only when the round binds no
  * exchange to its role (nor to a registry synonym of it). A `kovo.diff` phase binds its generic slot (`control`,
  * `beforeRead`, `probe`, `afterRead`); each sub-oracle's registry role synonyms read those slots as its own roles
- * (`oracle-spec-authz-rows.ts`, `oracle-spec-session-lifecycle-rows.ts`), so the variant's causal role receipts resolve
+ * (`oracles/<canonical>.route.ts`), so the variant's causal role receipts resolve
  * through the one `causalRoleReceipts` path. The legs (each sub-oracle's row in `preparations/protocol-state.ts`):
  *
  *  - Hook 1 (`afterControl`, in round after the `control` phase, before the first `observe` and the probe):

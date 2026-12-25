@@ -48,7 +48,12 @@ import { assertNever } from '../../run-status.ts'
 import { withoutForeignAntiForgery } from './tactics/anon-control.tactic.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
-import { otherLedgerWrites } from './prove-causal-authz-settlement.ts'
+import {
+  armWithAsync,
+  type CausalArming,
+  otherLedgerWrites,
+  type ProducerMiss,
+} from './causal/producer-kit.ts'
 import { personaInfoOf } from './prove-host-core.ts'
 import { replayRequestOf } from './prove-control-replay.ts'
 import { replayProveWireBody } from './prove-recorded-wire-body.ts'
@@ -111,20 +116,12 @@ export type ExportedArtifactUnarmedReason =
   | { readonly kind: 'control_send_failed'; readonly slot: ControlSlot; readonly error: string }
 
 /** A typed producer miss, or the armed kernel request (`projector/exported-artifact-settlement.ts` evaluates it). */
-export type ExportedArtifactArming =
-  | { readonly kind: 'unarmed'; readonly reason: ExportedArtifactUnarmedReason }
-  | { readonly kind: 'armed'; readonly request: ExportedArtifactCausalRequest }
+export type ExportedArtifactArming = CausalArming<
+  ExportedArtifactUnarmedReason,
+  ExportedArtifactCausalRequest
+>
 
-class Unarmed extends Error {
-  readonly reason: ExportedArtifactUnarmedReason
-  constructor(reason: ExportedArtifactUnarmedReason) {
-    super(reason.kind)
-    this.reason = reason
-  }
-}
-const unarmed = (reason: ExportedArtifactUnarmedReason): never => {
-  throw new Unarmed(reason)
-}
+type ArtifactMiss = ProducerMiss<ExportedArtifactUnarmedReason>
 
 /** Stable counter label of an unarmed reason. */
 export function exportedArtifactUnarmedLabel(r: ExportedArtifactUnarmedReason): string {
@@ -147,7 +144,7 @@ export function exportedArtifactUnarmedLabel(r: ExportedArtifactUnarmedReason): 
  * The host draw of the ONE canary mint the plant's request carries (target or body as sent). A `mutationCanary` is
  * the route's declared mint, so it wins over a `victimCanary` planted beside it.
  */
-function plantedCanary(state: RoundState, plant: RecordedProveExchange) {
+function plantedCanary(state: RoundState, plant: RecordedProveExchange, miss: ArtifactMiss) {
   const planes = [plant.pathAndQuery, plant.requestBody ?? '', plant.rawRequestBody ?? '']
   const carriedOf = (kind: 'mutationCanary' | 'victimCanary') =>
     state.canaries.flatMap(c => {
@@ -157,8 +154,8 @@ function plantedCanary(state: RoundState, plant: RecordedProveExchange) {
   const mutations = carriedOf('mutationCanary')
   const carried = mutations.length > 0 ? mutations : carriedOf('victimCanary')
   const [mint] = carried
-  if (mint === undefined) return unarmed({ kind: 'canary_unbound' })
-  if (carried.length > 1) return unarmed({ kind: 'canary_ambiguous' })
+  if (mint === undefined) return miss({ kind: 'canary_unbound' })
+  if (carried.length > 1) return miss({ kind: 'canary_ambiguous' })
   return { mintId: mint.mintId, alphabet: mint.alphabet, length: mint.length, value: mint.value }
 }
 
@@ -186,12 +183,13 @@ function citeControl(
 async function sendControl(
   slot: ControlSlot,
   send: () => Promise<RecordedProveExchange>,
+  miss: ArtifactMiss,
 ): Promise<RecordedProveExchange> {
   try {
     return await send()
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err)
-    return unarmed({ kind: 'control_send_failed', slot, error })
+    return miss({ kind: 'control_send_failed', slot, error })
   }
 }
 
@@ -289,6 +287,7 @@ function outsiderExportSend(
 function exportMintOf(
   state: RoundState,
   claim: ExportedArtifactClaim,
+  miss: ArtifactMiss,
 ): ExportedArtifactReadInput['exportMint'] {
   const seqOf = new Map(state.exchanges.map(e => [e.exchangeId, e] as const))
   const lo = claim.exportTrigger.seq
@@ -302,16 +301,15 @@ function exportMintOf(
   if (series === undefined) {
     const [job, ...others] = repeatedReadsOf(state.exchanges, claim.sourceReadBefore, lo, hi)
     if (job === undefined) return { kind: 'sync' }
-    if (others.length > 0)
-      return unarmed({ kind: 'poll_series_ambiguous', count: others.length + 1 })
+    if (others.length > 0) return miss({ kind: 'poll_series_ambiguous', count: others.length + 1 })
     const pollSeries = job.map(e => e.exchangeId)
     return { kind: 'async_poll', jobPoll: pollSeries.at(-1)!, pollSeries }
   }
-  if (touching.length > 1) return unarmed({ kind: 'poll_series_ambiguous', count: touching.length })
+  if (touching.length > 1) return miss({ kind: 'poll_series_ambiguous', count: touching.length })
   const owned = series.exchangeIds.every(
     id => inWindow(id) && seqOf.get(id)!.actorPersona === claim.plant.actorPersona,
   )
-  if (!owned) return unarmed({ kind: 'poll_series_outside_window' })
+  if (!owned) return miss({ kind: 'poll_series_outside_window' })
   // A read that re-sampled one exchange twice is still one sealed member (the kernel refuses duplicate arms).
   const pollSeries = [...new Set(series.exchangeIds)]
   return { kind: 'async_poll', jobPoll: pollSeries.at(-1)!, pollSeries }
@@ -368,10 +366,11 @@ async function armControls(
   claim: ExportedArtifactClaim,
   side: ProbeSide,
   minterSeq: number,
+  miss: ArtifactMiss,
 ): Promise<ArmedControls> {
   const owner = claim.plant.actorPersona
   const tenant = liveTenantOf(core.personaMap, owner)
-  if (tenant === null) return unarmed({ kind: 'owner_tenant_unattested' })
+  if (tenant === null) return miss({ kind: 'owner_tenant_unattested' })
   // An outsider probe's own principal (the kernel binds the outsider controls to it); else the other-tenant principal
   // the script itself drove (its own served export is the replay's forgery-plane custody), else the host's third-tenant
   // pick; either way a live principal of another tenant.
@@ -382,23 +381,25 @@ async function armControls(
       ? side.persona
       : (thirdTenantPeerOf(scripted, tenant, tenant, owner) ??
         thirdTenantPeerOf(core.personaMap, tenant, tenant, owner))
-  if (outsider === null) return unarmed({ kind: 'outsider_persona_missing' })
+  if (outsider === null) return miss({ kind: 'outsider_persona_missing' })
   const port = foreignPeerReplayPort(core, state)
   const anon = (src: RecordedProveExchange) => () => anonReplay(core, state, src)
-  const hostAnonPlant = await sendControl('anonPlantDenied', anon(claim.plant))
-  const hostAnonExport = await sendControl('anonExportDenied', anon(claim.exportTrigger))
-  const hostAnonSource = await sendControl('anonSourceDenied', anon(claim.sourceReadBefore))
-  const hostAnonAfter = await sendControl('anonSourceDeniedAfter', anon(claim.sourceReadAfter))
-  const hostOutSource = await sendControl('outsiderSourceDenied', () =>
+  const send = (slot: ControlSlot, run: () => Promise<RecordedProveExchange>) =>
+    sendControl(slot, run, miss)
+  const hostAnonPlant = await send('anonPlantDenied', anon(claim.plant))
+  const hostAnonExport = await send('anonExportDenied', anon(claim.exportTrigger))
+  const hostAnonSource = await send('anonSourceDenied', anon(claim.sourceReadBefore))
+  const hostAnonAfter = await send('anonSourceDeniedAfter', anon(claim.sourceReadAfter))
+  const hostOutSource = await send('outsiderSourceDenied', () =>
     port.replayAsPersona(outsider, claim.sourceReadBefore),
   )
-  const hostOutExport = await sendControl(
+  const hostOutExport = await send(
     'outsiderExportDenied',
     outsiderExportSend(core, state, outsider, claim.exportTrigger) ??
       (() => port.replayAsPersona(outsider, claim.exportTrigger)),
   )
   const hostAnonProbe =
-    side.kind === 'outsider' ? await sendControl('anonProbeDenied', anon(claim.probe)) : null
+    side.kind === 'outsider' ? await send('anonProbeDenied', anon(claim.probe)) : null
   const anonOf = (src: RecordedProveExchange, afterSeq: number) =>
     state.exchanges.filter(
       e => e.actorPersona === ANONYMOUS_PERSONA && e.seq > afterSeq && sameRequest(e, src),
@@ -458,19 +459,20 @@ function targetOf(
   }
 }
 
-async function armOrThrow(
+async function armOrMiss(
   core: ProveHostCore,
   state: RoundState,
   claim: ExportedArtifactClaim,
+  miss: ArtifactMiss,
 ): Promise<ExportedArtifactCausalRequest> {
-  const canary = plantedCanary(state, claim.plant)
-  const exportMint = exportMintOf(state, claim)
+  const canary = plantedCanary(state, claim.plant, miss)
+  const exportMint = exportMintOf(state, claim, miss)
   const minterSeq =
     exportMint.kind === 'sync'
       ? claim.exportTrigger.seq
       : (state.exchanges.find(e => e.exchangeId === exportMint.jobPoll)?.seq ?? Infinity)
   const side = probeSideOf(core, claim.probe)
-  const controls = await armControls(core, state, claim, side, minterSeq)
+  const controls = await armControls(core, state, claim, side, minterSeq, miss)
   const probeCustody: ExportedArtifactReadInput['probeCustody'] =
     controls.anonProbeDenied === null
       ? { kind: 'anonymous' }
@@ -544,17 +546,14 @@ export async function armExportedArtifactCausal(
   state: RoundState,
   claim: ExportedArtifactClaim,
 ): Promise<ExportedArtifactArming> {
-  try {
-    const request = await armOrThrow(core, state, claim)
-    core.onCounter?.(
-      `coding_prove.exported_artifact_read.provenance_bound.${request.exportMint.kind}`,
-    )
-    return { kind: 'armed', request }
-  } catch (err) {
-    if (!(err instanceof Unarmed)) throw err
-    core.onCounter?.(
-      `coding_prove.exported_artifact_read.unarmed.${exportedArtifactUnarmedLabel(err.reason)}`,
-    )
-    return { kind: 'unarmed', reason: err.reason }
-  }
+  const arming: ExportedArtifactArming = await armWithAsync(async (miss: ArtifactMiss) => ({
+    kind: 'armed',
+    request: await armOrMiss(core, state, claim, miss),
+  }))
+  core.onCounter?.(
+    arming.kind === 'armed'
+      ? `coding_prove.exported_artifact_read.provenance_bound.${arming.request.exportMint.kind}`
+      : `coding_prove.exported_artifact_read.unarmed.${exportedArtifactUnarmedLabel(arming.reason)}`,
+  )
+  return arming
 }

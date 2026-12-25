@@ -24,8 +24,9 @@ import { bindLabDbSnapshotPort } from '../../src/server/runtime/lab/lab-db-snaps
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './disposable.ts'
-import { runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
+import { HERMETIC_READS } from './hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -157,11 +158,9 @@ function sqliteExecutor(): DbPlantExecutor {
   return {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
-      return runFakeSqlite3Cli(argv, dir, (db, sql) => {
-        const row = db.prepare(sql).get() as Record<string, unknown> | undefined
-        return row === undefined ? '' : String(Object.values(row)[0] ?? '')
-      })
+      return runFakeSqlite3Cli(argv, dir, printedRows)
     },
+    readSession: HERMETIC_READS,
   }
 }
 

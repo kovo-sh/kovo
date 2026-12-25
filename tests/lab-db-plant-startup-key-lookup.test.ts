@@ -17,6 +17,9 @@ import {
 } from '../src/server/runtime/lab/db-plant.ts'
 import { runLabDbPlantStartup } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -51,11 +54,12 @@ function sqliteExec(argvLog: string[][]): DbPlantExecutor {
           db.exec(sql)
           return ''
         }
-        return String(Object.values(db.prepare(sql).get() ?? {})[0] ?? '')
+        return printedRows(db, sql)
       } finally {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 
@@ -115,12 +119,11 @@ describe('DbPlant.lookupKeys (the startup plant attribution primitive)', () => {
         assertSandboxRuleArgv(argv, 'lab')
         argvLog.push([...argv])
         const sql = argv.at(-1)!
-        if (sql.includes("contype = 'f'")) return '[]'
-        if (sql.includes('pg_index')) return '[]'
-        if (sql.includes("contype = 'p'")) return JSON.stringify(catalog.primaryKeys)
-        if (sql.includes('attisdropped')) return JSON.stringify(catalog.columns)
-        return JSON.stringify([{ q: 0, c0: '7' }])
+        const scripted = catalogAnswer('postgres', sql.replace(/^--command=/, ''), catalog)
+        if (scripted !== null) return scripted
+        return rowLines([{ q: 0, c0: '7' }])
       },
+      readSession: HERMETIC_READS,
     })
     assert.deepEqual(
       await plant.lookupKeys(
@@ -149,6 +152,7 @@ describe('runLabDbPlantStartup attributes rows through the port lookup', () => {
           return JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${file}`], '/'])
         return db.run(argv, s)
       },
+      readSession: HERMETIC_READS,
     }
     const outcome = await runLabDbPlantStartup({
       exec,
@@ -185,6 +189,7 @@ describe('runLabDbPlantStartup attributes rows through the port lookup', () => {
             return JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${file}`], '/'])
           return db.run(argv, s)
         },
+        readSession: HERMETIC_READS,
       },
       scope: { kind: 'compose_project', project: 'lab', runtime: 'docker' },
       personas: [{ handle: 'bob', tenant: null, identities: ['bob@lab.test'] }],

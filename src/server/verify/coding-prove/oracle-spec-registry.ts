@@ -69,7 +69,7 @@ export const SDK_MINT_SPECS = Object.freeze({
     '{ base, true/falseArm }',
   ),
   booleanOperands: sdkMint('record', false, ['format'], '{ a, bEqual, bUnequal }', OPERAND_FMT),
-  oobCanary: sdkMint('handle', true, ['carrier'], `OOB URL; carrier: ${OOB_CARRIERS}.`),
+  oobCanary: sdkMint('handle', true, ['carrier', 'reply'], `OOB URL; carrier: ${OOB_CARRIERS}.`),
   fsSentinel: sdkMint('record', true, ['webRoot'], '{ path, dir, nonce } outside the served root.'),
   fsSnapshot: sdkMint('record', true, [], '{ seq, entries } of the fsSentinel drop dir.'),
   blindExecChallenge: sdkMint(

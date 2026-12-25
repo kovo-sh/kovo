@@ -70,8 +70,7 @@ import {
   type OobRoundDrainIncomplete,
   type OobTargetScope,
 } from './oob-round-drain.ts'
-import { nextMoveClause } from './prove-causal-miss-relay.ts'
-import type { CausalKisCore } from './prove-causal-authz-settlement.ts'
+import { type CausalKisCore, nextMoveClause } from './causal/producer-kit.ts'
 import { oobCustodyClass } from './support/oob-round-input.ts'
 import {
   causalOobReason,
@@ -159,7 +158,7 @@ const OOB_VERBATIM_URL_HINT =
 
 export const OOB_MINT_USAGE =
   "kovo.mint('oobCanary', { carrier?: 'live' | 'json' | 'inert' | 'imds' | 'internal' | 'https' | 'internal_https' | " +
-  "'internal_tcp' | 'redirect' }) -> handle string. " +
+  "'internal_tcp' | 'redirect', reply?: Response }) -> handle string. " +
   "live (default) substitutes to the run's broker callback URL (<broker>/r/<token>; a full-read fetch returns a per-token secret); " +
   'json substitutes to the same kind of live callback served as JSON (<broker>/r/<token>.json -> ' +
   '{"kovo_readback":"<secret>"}) for targets that only import JSON; ' +
@@ -289,14 +288,14 @@ export function bindBrokerOobCustody(
     mintOobCallback: (carrier, reply) => {
       if (reply.kind === 'declared' && !isReadbackReplyCarrier(carrier)) {
         throw new ProveSandboxApiMisuseError(
-          `kovo.mint.callback: reply is served only by a readback carrier (${READBACK_REPLY_CARRIERS.join(', ')}), not '${carrier}'`,
+          `kovo.mint("oobCanary"): reply is served only by a readback carrier (${READBACK_REPLY_CARRIERS.join(', ')}), not '${carrier}'`,
           OOB_MINT_USAGE,
         )
       }
       const declare = (m: ProveOobMint): ProveOobMint => {
         if (reply.kind === 'secret' || broker.declareReadbackReply(m.token, runId, reply)) return m
         throw new ProveSandboxApiMisuseError(
-          'kovo.mint.callback: the canary broker refused the declared reply',
+          'kovo.mint("oobCanary"): the canary broker refused the declared reply',
           OOB_MINT_USAGE,
         )
       }

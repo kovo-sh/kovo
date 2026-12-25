@@ -22,6 +22,8 @@ import { createDbPlant, type DbPlantExecutor } from '../src/server/runtime/lab/d
 import { loadPersonaBundleFile } from '../src/server/runtime/lab/persona-bundle.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -67,11 +69,12 @@ const sqliteExecutor = (file: string): DbPlantExecutor => ({
     assertSandboxRuleArgv(argv, 'lab')
     const db = new DatabaseSync(file)
     try {
-      return String(Object.values(db.prepare(argv.at(-1)!).get() ?? {})[0] ?? '')
+      return printedRows(db, argv.at(-1)!)
     } finally {
       db.close()
     }
   },
+  readSession: HERMETIC_READS,
 })
 
 describe('SQLite declared ORM types classify by their declared type name', () => {
@@ -134,7 +137,7 @@ if (argv[0] === 'inspect') {
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3' || argv.at(-2) !== ${JSON.stringify(CONTAINER_DB_FILE)}) process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)
-if (sql.startsWith('SELECT')) process.stdout.write(String(Object.values(db.prepare(sql).get() || {})[0] ?? ''))
+if (sql.startsWith('SELECT')) for (const row of db.prepare(sql).all()) console.log(Object.values(row)[0] ?? '')
 else db.exec(sql)
 db.close()
 `,

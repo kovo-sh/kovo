@@ -52,6 +52,7 @@ import {
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 /** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
 const inspectPgServerSpec = (
@@ -104,7 +105,10 @@ test('scripted: the isolation topology is one-way by construction and stop leave
   }
   const ingress = withForkIngress(fromTest(t), engineCli, CANNED_OK)
   const { docker } = ingress
-  const exec = { run: async (argv: readonly string[]) => engine.answer(argv) ?? '' }
+  const exec = {
+    run: async (argv: readonly string[]) => engine.answer(argv) ?? '',
+    readSession: HERMETIC_READS,
+  }
   const stateDir = scratchDir(t, 'kfpi-')
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const io: ForkIo = { docker, exec, supervisor }
@@ -292,7 +296,10 @@ test(
 
     const stateDir = scratchDir(t, 'kfpi-live-')
     const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-    const exec = { run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s) }
+    const exec = {
+      run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s),
+      readSession: HERMETIC_READS,
+    }
     const io: ForkIo = { docker, exec, supervisor }
     const live: PgLiveConnection = {
       engine: 'postgres',

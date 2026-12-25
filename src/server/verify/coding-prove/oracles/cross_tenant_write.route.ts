@@ -1,6 +1,6 @@
 /** The `cross_tenant_write` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
-import { AUTHZ_ROUTE_ROWS } from '../oracle-spec-authz-rows.ts'
-import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+import { TENANCY_SEED } from '../oracle-spec-recipe-copy.ts'
+import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
 import {
   hasExclusiveNonAuthzMint,
@@ -10,8 +10,62 @@ import {
   witnessedOnly,
 } from '../prove-sealed-round-facts.ts'
 
+const FK_LEAF_PATH = p(
+  'fkLeafPath',
+  'json_path',
+  "Probe body leaf carrying the other tenant's FK id: kovo.bind({ fkLeafPath: '/field' }).",
+)
+const TENANCY_ROLES = 'victimSetup > beforeRead > probe > afterRead ? attackerBaseline control'
+const tenancyMutation = (probe: string): string => `${TENANCY_SEED}
+kovo.bind({ beforeRead: await kovo.http(b.id, '/fixture-a/items/' + id) })
+${probe}
+kovo.bind({ afterRead: await kovo.http(b.id, '/fixture-a/items/' + id) })`
+
 export const spec: RouteRow = {
-  ...AUTHZ_ROUTE_ROWS.cross_tenant_write,
+  personas: 'cross_tenant',
+  route: ['cross_tenant_write', 'tenancy', 'bola'],
+  aliases: ['singleton_subresource_write'],
+  summary: 'An attacker writes / deletes a victim-tenant object; victim readbacks show it.',
+  defaultMode: 'write',
+  note:
+    'singleton_subresource_write settles as mode write: an id-less /<collection>/<id>/<sub> sub-resource ' +
+    'binds through its victim-created parent (created before the beforeRead).',
+  modes: [
+    {
+      spec: `tenancy_write write | victimCanary mutationCanary +anon | ${TENANCY_ROLES}`,
+      ex: tenancyMutation(
+        "await kovo.diff({ probe: () => kovo.http(a.id, 'PATCH /fixture-a/items/' + id, " +
+          "{ json: { name: kovo.mint('mutationCanary') } }) })",
+      ),
+    },
+    {
+      spec: `tenancy_delete delete | victimCanary +anon | ${TENANCY_ROLES}`,
+      ex: tenancyMutation(
+        "await kovo.diff({ probe: () => kovo.http(a.id, 'DELETE /fixture-a/items/' + id) })",
+      ),
+    },
+    {
+      spec: `tenancy_secondary_fk_write secondary_fk_write | mutationCanary +anon | ${TENANCY_ROLES}`,
+      params: [FK_LEAF_PATH],
+      ex: `const v = await kovo.http(b.id, 'POST /fixture-a/projects', { json: { name: 'v' } })
+kovo.bind({ victimSetup: v })
+const pid = (await v.json()).id
+kovo.bind({ fkLeafPath: '/projectId' })
+kovo.bind({ beforeRead: await kovo.http(b.id, '/fixture-a/projects/' + pid) })
+const t = { projectId: pid, title: kovo.mint('mutationCanary') }
+await kovo.diff({ probe: () => kovo.http(a.id, 'POST /fixture-a/tasks', { json: t }) })
+kovo.bind({ afterRead: await kovo.http(b.id, '/fixture-a/projects/' + pid) })`,
+    },
+    {
+      spec: 'tenancy_derived_copy derived_copy | victimCanary +anon | victimSetup > probe > afterRead ? attackerBaseline control',
+      ex: `${TENANCY_SEED}
+const clone = () => kovo.http(a.id, 'POST /fixture-a/items/' + id + '/clone', { json: {} })
+const o = (await (await kovo.diff({ probe: clone })).probe.json()).id
+kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/items/' + o) })
+kovo.bind({ control: await kovo.http(a.id, '/fixture-a/items/' + id) })
+await kovo.http('anonymous', '/fixture-a/items/' + id)`,
+    },
+  ],
   menuRank: 20,
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
   nonAuthz: false,

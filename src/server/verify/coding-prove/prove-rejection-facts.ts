@@ -23,7 +23,7 @@ import type {
   ObligationNextMove,
 } from '../../kernel/primitives/index.ts'
 import { redact } from '../../redact.ts'
-import { type WorkerCausalMove, workerMoveOf } from './prove-causal-miss-relay.ts'
+import { type WorkerCausalMove, workerMoveOf } from './causal/producer-kit.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { type RoleSlotEvidence, roleSlotMissing } from './prove-rejection-browser-checklist.ts'
 import { rejectFactsWithLeaves } from './prove-reject-facts-types.ts'

@@ -11,8 +11,9 @@
  * records (merge-train-red-revert attempt keys).
  *
  * Clear: `clearRedLockById` compare-and-clears on the token only; `clearOwnedRedLock` is the operator waiver's exact
- * snapshot compare (BH20-02: `--clear-red-lock` waives only the inode + bytes it observed). Both take the lock with
- * one atomic rename, judge the taken file, and put back a lock they do not own — never a read-then-unlink race.
+ * snapshot compare (BH20-02: `--clear-red-lock` waives only the inode + bytes it observed). Both judge the lock in
+ * place under file-lock.mts's reclaim guard (`removeLockIf` / `replaceLockIf`), as does every rewrite: a lock its
+ * caller does not own is never moved, so no reader sees a red main as green, and a crash at any point leaves it there.
  *
  * Every write or delete of a main-red lock under scripts/ (JS/TS and shell) goes through this module (static guards:
  * tests/main-red-lock-delete-guard.test.ts; tests/main-red-lock-takeover-guard.test.ts — no script stamps `replace`
@@ -26,19 +27,10 @@
  *   node scripts/lib/main-red-lock-ownership.mts clear --file <lock> --exact <inode>:<sha256>
  */
 import { createHash, randomBytes } from 'node:crypto'
-import {
-  existsSync,
-  linkSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { createLockFile, type LockFileView, removeLockIf, replaceLockIf } from './file-lock.mts'
 
 /** A red lock's identity: the stamped `lockId=` line, or (pre-id / malformed id) the sha256 of its exact text. */
 export type RedLockIdentity =
@@ -148,60 +140,21 @@ export function readRedLock(lockFile: string): RedLock | null {
   }
 }
 
-const sideFile = (lockFile: string, tag: string) =>
-  `${lockFile}.${tag}.${process.pid}.${randomBytes(4).toString('hex')}`
-
-/** Create-only link of `from` as the lock (false: a lock exists). */
-function linkAsLock(from: string, lockFile: string): boolean {
-  try {
-    linkSync(from, lockFile)
-    return true
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') return false
-    throw err
-  }
-}
-
-/**
- * Atomic compare-and-swap: take the lock with one rename, judge the taken file with `owns`, then either retire it
- * (`next` null: clear; else create-only link `next` as the new lock) or put it back. A lock stamped by another writer
- * while this one held the taken file wins over both (reported on stderr). Returns whether `owns` accepted the lock.
- */
-function swapRedLock(
-  lockFile: string,
-  owns: (cur: RedLock) => boolean,
-  next: string | null,
-): boolean {
-  const taken = sideFile(lockFile, 'take')
-  try {
-    renameSync(lockFile, taken)
-  } catch (err) {
-    if (isEnoent(err)) return false
-    throw err
-  }
-  try {
-    const st = statSync(taken, { bigint: true })
-    const cur = parseRedLock(st.ino.toString(), readFileSync(taken, 'utf8'))
-    const ok = owns(cur)
-    const replacement = ok ? next : taken
-    if (replacement !== null && !linkAsLock(replacement, lockFile))
-      process.stderr.write(
-        `MAIN_RED_LOCK_SUPERSEDED file=${lockFile} token=${cur.token} reason=stamped_during_swap\n`,
-      )
-    return ok
-  } finally {
-    rmSync(taken, { force: true })
-  }
-}
+/** `owns` on the lock as file-lock reads it under the reclaim guard (its path cannot change while the guard is held). */
+const judged =
+  (lockFile: string, owns: (cur: RedLock) => boolean) =>
+  (view: LockFileView): boolean =>
+    owns(parseRedLock(statSync(lockFile, { bigint: true }).ino.toString(), view.text))
 
 /** Remove the lock only when `owns` accepts it as it is on disk (operator waiver: exact snapshot compare). */
 export function clearOwnedRedLock(lockFile: string, owns: (cur: RedLock) => boolean): boolean {
-  return swapRedLock(lockFile, owns, null)
+  if (readRedLock(lockFile) === null) return false // no lock (or no state dir): nothing to guard
+  return removeLockIf(lockFile, judged(lockFile, owns)) !== null
 }
 
 /** Compare-and-clear on the lock id: remove the lock only while its token is `token`; any other lock stays. */
 export function clearRedLockById(lockFile: string, token: string): boolean {
-  return swapRedLock(lockFile, cur => cur.token === token, null)
+  return clearOwnedRedLock(lockFile, cur => cur.token === token)
 }
 
 /**
@@ -225,23 +178,15 @@ export function stampRedLock(
     if (cur && mode === 'refresh-own' && !sameWriter) return { outcome: 'kept', lock: cur }
     const keep = sameWriter && cur.identity.kind === 'stamped' ? cur.identity.lockId : null
     const lockId = keep ?? fresh
-    const tmp = sideFile(lockFile, 'tmp')
-    try {
-      writeFileSync(tmp, `${head}lockId=${lockId}\n`, { mode: 0o644 })
-      if (!cur) {
-        if (linkAsLock(tmp, lockFile)) return { outcome: 'created', lockId }
-        continue // stamped between the read and the link: judge that lock
-      }
-      if (mode === 'replace' && !sameWriter) {
-        renameSync(tmp, lockFile)
-        return { outcome: 'replaced', lockId }
-      }
-      // Same-writer rewrite: only while the lock is still the one just read (else re-judge the newcomer).
-      if (swapRedLock(lockFile, d => d.ino === cur.ino && d.text === cur.text, tmp))
-        return { outcome: 'rewritten', lockId }
-    } finally {
-      rmSync(tmp, { force: true })
+    const text = `${head}lockId=${lockId}\n`
+    if (!cur) {
+      if (createLockFile(lockFile, text)) return { outcome: 'created', lockId }
+      continue // stamped between the read and the create: judge that lock
     }
+    // Only while the lock is still the one just read (else re-judge the newcomer).
+    const unchanged = judged(lockFile, d => d.ino === cur.ino && d.text === cur.text)
+    if (replaceLockIf(lockFile, unchanged, text))
+      return { outcome: sameWriter ? 'rewritten' : 'replaced', lockId }
   }
 }
 

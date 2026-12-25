@@ -22,6 +22,7 @@ import type {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -120,6 +121,7 @@ function attachedEngine(origin: string, test: readonly string[], argvs: string[]
       const ports = { '8080/tcp': [{ HostIp: '127.0.0.1', HostPort: port }] }
       return JSON.stringify(['c-app-a', ports, { 'com.docker.compose.project': 'app-a' }]) + '\n'
     },
+    readSession: HERMETIC_READS,
   }
 }
 

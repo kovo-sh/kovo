@@ -16,6 +16,8 @@ import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { grantClosureOf } from '../src/server/verify/coding-prove/prove-db-grant-closure.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const INVOICE = '5e0b7c21-d9a4-4b6e-8c3f-1a2b3c4d5e6f'
 const OWNER = '2e7a6d5c-3b58-4fa4-9d7a-9c8eaf1b2c3d'
@@ -29,12 +31,12 @@ const executor: DbPlantExecutor = {
     assertSandboxRuleArgv(argv, 'lab')
     const db = new DatabaseSync(argv.at(-2)!, { readOnly: true })
     try {
-      const row = db.prepare(argv.at(-1)!).get() as Record<string, unknown> | undefined
-      return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+      return printedRows(db, argv.at(-1)!)
     } finally {
       db.close()
     }
   },
+  readSession: HERMETIC_READS,
 }
 
 let seq = 0

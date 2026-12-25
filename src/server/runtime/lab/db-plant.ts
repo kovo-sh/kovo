@@ -1,7 +1,7 @@
 /**
  * Lab DB plant host port (`layer: runtime`, sandbox-lab only): schema / FK introspection and canary planting for the
  * three SQL engines lab compose stacks ship (`postgres` via `psql`, `mysql` / `mariadb` via the client binary the
- * container ships (`lab-db-mysql-client.ts`), `sqlite` via
+ * container ships (`db-engine/mysql-mariadb.ts`), `sqlite` via
  * the client ladder of `db-plant-sqlite-client.ts`: `sqlite3`, else `python3` / `node`, else a hardened helper
  * container sharing the app's volumes): `insertOwned` adds a fresh owner row the plant itself inserts; `plant` UPDATEs an operator-named cell.
  *
@@ -29,8 +29,19 @@
  *   - Every value literal (row keys, the canary) is hex-encoded into the SQL, and every identifier is one the catalog
  *     returned, quoted per engine, so no caller string is ever spliced into SQL text.
  */
-import { dialectOf } from './db-plant-dialects.ts'
-import type { DbReadSessionSpawner, SqlClient } from './db-plant-read-session.ts'
+import { type DbCatalogReads, DRIVERS } from './db-engine/driver.ts'
+import {
+  DbPlantProtocolError,
+  decodeStreamQuery,
+  mapNonEmpty,
+  type NonEmpty,
+  textOf,
+} from './db-engine/stream.ts'
+import {
+  createSqlClient,
+  type DbReadSessionSpawner,
+  type SqlClient,
+} from './db-plant-read-session.ts'
 import {
   canaryCellSql,
   canaryFormatOf,
@@ -41,25 +52,22 @@ import {
 import {
   type CellMode,
   columnSql,
-  DbPlantProtocolError,
   existingRoots,
-  type JsonRow,
+  keyedSpec,
+  type QueryRows,
   readFrom,
   keyBoundsReader,
   type ReadMany,
   readSelectMany,
   rowKey,
-  rowsOf,
   scopeVerdict,
   type SelectSpec,
   singlePkOf as singlePk,
-  str,
   tableScanSpec,
   walkClosures,
 } from './db-plant-reads.ts'
 import { buildSchemaGraph } from './db-plant-schema-graph.ts'
 import { raiseSequenceFloors, type SequenceFloorReport } from './db-plant-sequence-floor.ts'
-import { createSqlClient } from './db-plant-sql-client.ts'
 
 export type DbEngine = 'postgres' | 'mysql' | 'mariadb' | 'sqlite'
 
@@ -85,33 +93,41 @@ export type DbConnection =
  */
 export interface DbPlantExecutor {
   run(argv: readonly string[], signal: AbortSignal): Promise<string>
-  /** Persistent read sessions (`db-plant-read-session.ts`); absent -> every read is a one-shot `run`. */
-  readonly readSession?: DbReadSessionSpawner
+  /** How its reads travel (`db-plant-read-session.ts`): every executor says so, none falls back in silence. */
+  readonly readSession: DbReadSessionSpawner
 }
 
 /**
- * Where a foreign key points: a table of the graph, or none of it (`outside_graph`: another database's table, one the
- * session may not read, a partition, a missing one). Its `refTable` then only names the target, and no walk follows it.
+ * One declared foreign key of any width. Every engine's keys follow SQL `MATCH SIMPLE` (MySQL and SQLite report `NONE`
+ * and mean it; a Postgres `MATCH FULL` refuses the partly NULL rows on which the two differ): a row with ANY NULL
+ * component references nothing, and with every component non-NULL the whole tuple names one parent row.
  */
-export type DbFkScope = 'in_graph' | 'outside_graph'
+export type DbForeignKey = DbGraphForeignKey | DbUnresolvedForeignKey
 
-export interface DbForeignKey {
+/** One component of a foreign key: the referencing column and the parent column it names. */
+export interface DbFkColumn {
   readonly column: string
-  readonly target: DbFkScope
-  /** The referenced table's graph key; outside the graph, a name no table of it has. */
-  readonly refTable: string
   /** Referenced column (sqlite's implicit parent-primary-key reference resolved to the parent PK column). */
   readonly refColumn: string
 }
 
-/**
- * A multi-column foreign key, its components in key order. SQL `MATCH SIMPLE`: a row with ANY NULL component references
- * nothing (the engine never checks the others); with every component non-NULL the whole tuple names one parent row.
- */
-export interface DbCompositeForeignKey {
-  readonly target: DbFkScope
+/** A foreign key to a table of the graph, its one or more components in key order. */
+export interface DbGraphForeignKey {
+  readonly target: 'in_graph'
+  /** The referenced table's graph key. */
   readonly refTable: string
-  readonly columns: readonly { readonly column: string; readonly refColumn: string }[]
+  readonly columns: NonEmpty<DbFkColumn>
+}
+
+/**
+ * A foreign key no walk follows: its parent is no table of the graph (`outside_graph`: another database's table, one the
+ * session may not read, a partition, a missing one; `refTable` is then a name no table of the graph has), or it names no column and the parent's primary key does not match it component by component (`key_unresolved`).
+ */
+export interface DbUnresolvedForeignKey {
+  readonly target: 'outside_graph' | 'key_unresolved'
+  readonly refTable: string
+  /** `refColumn` null: the declaration names none. */
+  readonly columns: NonEmpty<{ readonly column: string; readonly refColumn: string | null }>
 }
 
 /**
@@ -127,10 +143,7 @@ export interface DbTableSchema {
   readonly columns: ReadonlyMap<string, DbColumnSchema>
   /** Primary-key columns in key order (empty: no declared primary key). */
   readonly primaryKey: readonly string[]
-  /** Single-column foreign keys. */
   readonly foreignKeys: readonly DbForeignKey[]
-  /** Multi-column foreign keys, never flattened into `foreignKeys` (`rowFksOf` projects the walkable ones). */
-  readonly compositeForeignKeys: readonly DbCompositeForeignKey[]
   /** Key columns (in key order) of every non-primary UNIQUE index / constraint over plain columns. */
   readonly uniqueKeys: readonly (readonly string[])[]
   /** The `DbSchemaGraph.unreadableTables` a foreign key of which references this table: rows no read can see. */
@@ -178,7 +191,7 @@ export type DbColumnFill = 'required' | 'nullable' | 'engine_filled'
 
 export interface DbSchemaGraph {
   readonly engine: DbEngine
-  /** By graph key: the table's name, or `schema.table` outside the Postgres session's own schema. */
+  /** By graph key: the table's name, or `schema.table` outside Postgres's `public`. */
   readonly tables: ReadonlyMap<string, DbTableSchema>
   /**
    * Graph keys of the tables the catalog names but the session may not read whole, never in `tables`: a read of named
@@ -268,11 +281,13 @@ export type DbKeyLookupOutcome =
       >
     }
 
-/** Exact row select over the catalog: text values of `columns` on every row of `table` whose `keyColumn` equals `key`. */
+/** The `[column, value]` cells a row is selected by: it matches when every one of them is equal (binary-exact). */
+export type DbRowKey = NonEmpty<readonly [column: string, value: string]>
+
+/** Exact row select over the catalog: text values of `columns` on every row of `table` holding `key`. */
 export interface DbRowSelect {
   readonly table: string
-  readonly keyColumn: string
-  readonly key: string
+  readonly key: DbRowKey
   readonly columns: readonly [string, ...string[]]
 }
 
@@ -317,7 +332,7 @@ export interface DbPlant {
   scanRows(reqs: readonly DbTableScan[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
   /**
    * `scanRows` for hashing alone (`db-row-digest-stream.ts`): each cell tells its storage class and exact bytes apart
-   * (`Dialect.digestCell`), so it is no key, canary or value any other read would match.
+   * (`DbEngineSql.digestCell`), so it is no key, canary or value any other read would match.
    */
   scanDigestRows(reqs: readonly DbTableScan[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
   /**
@@ -364,28 +379,23 @@ interface PlantState {
 }
 
 function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): DbPlant {
-  const d = dialectOf(conn.engine)
+  const d = DRIVERS[conn.engine].sql
   const { planted } = state
   const runSql = client.run
-  const query = async (sql: string, what: string, signal: AbortSignal): Promise<JsonRow[]> =>
-    rowsOf(await runSql(sql, 'read', signal), what)
+  const query: QueryRows = async (q, what, signal) =>
+    decodeStreamQuery(q, await runSql(q.sql, 'read', signal), what)
 
   /** Every read of the port: any number of `SelectSpec`s in as few engine execs as the ceilings allow. */
   const read: ReadMany = async (specs, signal) =>
     readSelectMany(d, state.schema ?? (await introspect(signal)), specs, query, signal, 'text')
 
   /** The catalog reads this engine release runs. */
-  const catalogReads = async (signal: AbortSignal): Promise<typeof d.introspection> => {
-    if (d.olderCatalog === null) return d.introspection
-    const [row] = await query(d.olderCatalog.probe, 'catalog_version', signal)
+  const catalogReads = async (signal: AbortSignal): Promise<DbCatalogReads> => {
+    const { reads } = DRIVERS[conn.engine].catalog
+    if (reads.kind === 'any_release') return reads.reads
+    const [row] = await query(reads.probe, 'catalog_version', signal)
     if (row === undefined) throw new DbPlantProtocolError('catalog_version: expected one row')
-    const version = str(row, 'version', 'catalog_version')
-    const [major, minor] = version.split('.').map(Number)
-    if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor))
-      throw new DbPlantProtocolError(`catalog_version: ${JSON.stringify(version)} is no version`)
-    const [sinceMajor, sinceMinor] = d.olderCatalog.currentSince
-    const current = major! > sinceMajor || (major === sinceMajor && minor! >= sinceMinor)
-    return current ? d.introspection : d.olderCatalog.introspection
+    return reads.readsOf(textOf(row, 'version', 'catalog_version'))
   }
 
   const introspect = async (signal: AbortSignal): Promise<DbSchemaGraph> => {
@@ -397,7 +407,12 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
       query(q.foreignKeys, 'foreignKeys', signal),
       query(q.uniqueKeys, 'uniqueKeys', signal),
     ])
-    const graph = buildSchemaGraph(conn.engine, columns, primaryKeys, foreignKeys, uniqueKeys)
+    const graph = buildSchemaGraph(conn.engine, {
+      columns,
+      primaryKeys,
+      foreignKeys,
+      uniqueKeys,
+    })
     state.schema = graph
     return graph
   }
@@ -407,13 +422,7 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     const pk = singlePk(graph, cell.table)
     if (pk === null || !graph.tables.get(cell.table)?.columns.has(cell.column))
       return { kind: 'row_absent' }
-    const spec = {
-      table: cell.table,
-      keyColumns: [pk],
-      keys: [cell.pk],
-      columns: [cell.column],
-    } as const
-    const [rows] = await read([{ ...spec, match: 'exact' }], signal)
+    const [rows] = await read([keyedSpec(cell.table, [[pk, cell.pk]], [cell.column])], signal)
     return rows!.length === 1 ? { kind: 'value', value: rows![0]![0]! } : { kind: 'row_absent' }
   }
 
@@ -481,7 +490,7 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
   /** Every request's matched primary keys in ONE batched read; catalog refusals are decided without a read. */
   const keyLookups = async (
     reqs: readonly DbKeyLookup[],
-    match: SelectSpec['match'],
+    match: 'exact' | 'contains',
     signal: AbortSignal,
   ): Promise<DbKeyLookupOutcome[]> => {
     const graph = state.schema ?? (await introspect(signal))
@@ -494,13 +503,12 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
       if (pk === null) return { kind: 'refused', reason: 'no_single_primary_key' }
       const [first, ...rest] = req.columns
       if (first === undefined) return { kind: 'keys', keys: [] }
-      return {
-        table: req.table,
-        keyColumns: [first, ...rest],
-        keys: req.values,
-        columns: [pk],
-        match,
-      }
+      const from = { table: req.table, columns: [pk] }
+      const keyColumns = [first, ...rest] as const
+      if (match === 'contains') return { ...from, match, keyColumns, keys: req.values }
+      const alone = (cell: string): NonEmpty<string> => [cell]
+      const tuples = mapNonEmpty(req.values, alone)
+      return { ...from, match, on: mapNonEmpty(keyColumns, alone), tuples }
     })
     const specs = staged.filter((s): s is SelectSpec => !('kind' in s))
     const rows = await read(specs, signal)
@@ -524,10 +532,9 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     const staged = reqs.map((req): DbRowSelectOutcome | SelectSpec => {
       const table = graph.tables.get(req.table)
       if (!table) return { kind: 'refused', reason: 'table_unknown' }
-      if (![req.keyColumn, ...req.columns].every(c => table.columns.has(c)))
+      if (![...req.key.map(([column]) => column), ...req.columns].every(c => table.columns.has(c)))
         return { kind: 'refused', reason: 'column_unknown' }
-      const { keyColumn, key, columns } = req
-      return { table: req.table, keyColumns: [keyColumn], keys: [key], columns, match: 'exact' }
+      return keyedSpec(req.table, req.key, req.columns)
     })
     return selected(graph, staged, 'text', signal)
   }
@@ -582,36 +589,40 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
       }),
     raiseSequenceFloors: async (floorBase, signal) => {
       const graph = state.schema ?? (await introspect(signal))
-      return raiseSequenceFloors({ engine: conn.engine, d, graph, query, write }, floorBase, signal)
+      const io = {
+        engine: conn.engine,
+        graph,
+        catalog: async (s: AbortSignal) => (await catalogReads(s)).sequences,
+        read: (sql: string, s: AbortSignal) => runSql(sql, 'read', s),
+        write,
+      }
+      return raiseSequenceFloors(io, floorBase, signal)
     },
     deletePlantedRows: async (rows, signal) => {
       if (rows.length === 0) return
       const graph = state.schema ?? (await introspect(signal))
-      const specs = rows.map((r): SelectSpec => {
+      const keyed = rows.map((r): readonly [string, string] => {
         const pk = singlePk(graph, r.table)
         if (pk === null || !graph.tables.get(r.table)?.columns.has(r.column))
           throw new DbPlantProtocolError(
             `rollback ${r.table}: not a single-key table holding ${r.column}`,
           )
-        return {
-          table: r.table,
-          keyColumns: [pk],
-          keys: [r.pk],
-          columns: [r.column],
-          match: 'exact',
-        }
+        return [pk, r.pk]
       })
       await write(
         rows.map((r, at) => {
-          const cell = (column: string): string => columnSql(d, graph, r.table, column)
-          const where = `${d.equals(cell(specs[at]!.keyColumns[0]!), r.pk)} AND ${d.equals(cell(r.column), r.plaintext)}`
+          const cell = (column: string) => columnSql(d, graph, r.table, column)
+          const where = `${d.equals(cell(keyed[at]![0]), r.pk)} AND ${d.equals(cell(r.column), r.plaintext)}`
           return `DELETE FROM ${readFrom(d, graph, r.table)} WHERE ${where}`
         }),
         signal,
       )
       // Fail closed unless the primary key itself is gone: a row whose marker no longer holds the canary (the delete
       // matched nothing) is a survivor too, never a silent success.
-      const left = await read(specs, signal)
+      const left = await read(
+        rows.map((r, at) => keyedSpec(r.table, [keyed[at]!], [r.column])),
+        signal,
+      )
       const kept = rows.filter((_, at) => left[at]!.length > 0)
       if (kept.length > 0)
         throw new DbPlantProtocolError(

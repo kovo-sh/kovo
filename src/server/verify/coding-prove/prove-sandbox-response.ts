@@ -5,7 +5,7 @@
  *
  * Compiled INSIDE the realm over the realm `Blob` (`prove-sandbox-binary.ts`): the body bytes are the Blob's host
  * snapshot, and the constructor pushes `{ status, content-type, other header names, body }` to the host on the
- * script's own stack, so a host capability (`kovo.mint.callback({ reply })`) reads a sealed, synchronous snapshot
+ * script's own stack, so a host capability (`kovo.mint('oobCanary', { reply })`) reads a sealed, synchronous snapshot
  * (`realmResponseSnapshotOf`) and never runs script code or awaits a realm promise.
  */
 import { type Context, Script } from 'node:vm'

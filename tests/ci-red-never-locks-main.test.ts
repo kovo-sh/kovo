@@ -15,7 +15,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { readRedLock, stampRedLock } from '../scripts/lib/main-red-lock-ownership.mts'
+import {
+  clearOwnedRedLock,
+  clearRedLockById,
+  readRedLock,
+  stampRedLock,
+} from '../scripts/lib/main-red-lock-ownership.mts'
 import { MAIN_RED_LOCK_SOURCE } from '../scripts/lib/merge-batch-main-red.mts'
 import {
   CI_HEAL_LOG_TAIL_BYTES,
@@ -538,5 +543,60 @@ describe('readCiRedStatus: the --status view of the ci-heal ledger', () => {
       '  ci_lock_retired:     rl-x source=ci_check at=t3',
       '  ci_heal_log:         truncated=true unparsable=1',
     ])
+  })
+})
+
+describe('a red lock is judged in place', () => {
+  const held = (t: TestContext) => {
+    const dir = mkdtempSync(join(tmpdir(), 'red-lock-in-place-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const file = join(dir, 'main-red.lock')
+    stampRedLock(file, `source=${MAIN_RED_LOCK_SOURCE}\nsha=${'a'.repeat(40)}\n`, 'create')
+    return { file, lock: readRedLock(file)! }
+  }
+
+  it('a clear that does not own the lock never takes it away, not even while judging it', t => {
+    const { file, lock } = held(t)
+    let whileJudged: unknown
+    const refused = clearOwnedRedLock(file, () => {
+      whileJudged = readRedLock(file)
+      return false
+    })
+    assert.equal(refused, false)
+    assert.deepEqual(whileJudged, lock, 'main stays visibly red during the ownership check')
+    assert.deepEqual(readRedLock(file), lock, 'the same file: never moved and put back')
+    assert.equal(clearRedLockById(file, `rl-${'0'.repeat(24)}`), false)
+    assert.deepEqual(readRedLock(file), lock)
+    assert.equal(clearRedLockById(file, lock.token), true)
+    assert.equal(existsSync(file), false)
+  })
+
+  it('a clear that dies while judging leaves the lock', t => {
+    const { file, lock } = held(t)
+    assert.throws(() =>
+      clearOwnedRedLock(file, () => {
+        throw new Error('died mid-judgment')
+      }),
+    )
+    assert.deepEqual(readRedLock(file), lock)
+  })
+
+  it('a rewrite keeps the id, an operator hold replaces it, and neither overwrites a newcomer', t => {
+    const { file, lock } = held(t)
+    const again = stampRedLock(
+      file,
+      `source=${MAIN_RED_LOCK_SOURCE}\nreason=again\n`,
+      'refresh-own',
+    )
+    assert.deepEqual(again, { outcome: 'rewritten', lockId: lock.token })
+    const hold = stampRedLock(file, 'reason=operator\n', 'replace')
+    assert.equal(hold.outcome, 'replaced')
+    assert.notEqual(readRedLock(file)?.token, lock.token)
+    assert.equal(
+      clearRedLockById(file, lock.token),
+      false,
+      'the hold is not the old writer’s to clear',
+    )
+    assert.equal(stampRedLock(file, 'source=other\n', 'refresh-own').outcome, 'kept')
   })
 })

@@ -43,7 +43,11 @@ import type {
   RuntimeResponseBinaryCustody,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { formatProveValue } from './prove-console.ts'
-import { PROVE_SCRIPT_LINE_OFFSET, stripRoundScriptTypes } from './prove-round-source.ts'
+import {
+  expressionSourceOf,
+  PROVE_SCRIPT_LINE_OFFSET,
+  stripRoundScriptTypes,
+} from './prove-round-source.ts'
 import { scrubbedCustodyBytes, writeRoundHarArtifact } from './prove-devtools-har.ts'
 import { bodyDigestOf } from './prove-http-body.ts'
 import { exploreWirePathOf } from './prove-explore-path.ts'
@@ -77,7 +81,6 @@ import {
   type ProveBrowserApi,
 } from './prove-browser.ts'
 import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
-import { type PersonaMetadata, personaMetadataView } from './prove-persona-metadata-view.ts'
 import {
   createProveSnapshotState,
   openExploreState,
@@ -136,8 +139,8 @@ export function compileProveScript(
   allowExpression: boolean,
 ): CompiledProveScript {
   if (allowExpression) {
-    const expr = source.trim().replace(/;\s*$/, '')
-    if (expr.length > 0) {
+    const expr = expressionSourceOf(source)
+    if (expr.trim().length > 0) {
       try {
         return {
           script: new Script(stripRoundScriptTypes(`(async () => (\n${expr}\n))()`), { filename }),
@@ -786,17 +789,4 @@ export function roundStateApi(
 ): { readonly state?: KovoExploreState } {
   if (round !== 0) return { state: createProveSnapshotState(proof.snapshot, proof) }
   return io.state ? { state: io.state } : {}
-}
-
-/** Read-only, secret-free scope metadata exposed as `kovo.origin` / `kovo.origins` / `kovo.personas`. */
-export function sandboxScopeMetadataOf(
-  origin: string,
-  origins: Iterable<string>,
-  personas: Iterable<PersonaMetadata>,
-) {
-  return {
-    origin,
-    origins: Object.freeze([...origins]),
-    personas: Object.freeze([...personas].map(personaMetadataView)),
-  }
 }

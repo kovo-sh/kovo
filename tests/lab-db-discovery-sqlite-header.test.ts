@@ -22,6 +22,7 @@ import {
   runLabDbPlantStartup,
 } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'kovo-lab-db-header-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -79,6 +80,7 @@ function labContainer(opts: { readonly failSqlite: ReadonlySet<string> }) {
       }
       throw new Error(`unexpected ${argv.join(' ')}`)
     },
+    readSession: HERMETIC_READS,
   }
   return { exec, log }
 }
@@ -135,6 +137,7 @@ describe('SQLite 16-byte header and dependency-tree pruning', () => {
         if (argv[2] === 'od') throw new Error('exec: "od": executable file not found in $PATH')
         return exec.run(argv, s)
       },
+      readSession: HERMETIC_READS,
     }
     const found = await labDbConnections(
       noOd,

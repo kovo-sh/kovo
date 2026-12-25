@@ -27,7 +27,7 @@ import type {
   RowOwnerCustody,
 } from '../../host-db-snapshot-log.ts'
 import type { DbPlant, DbRowRef, DbRowSelect, DbSchemaGraph, DbTableSchema } from './db-plant.ts'
-import { fkValueOf, singlePkOf, walkableFksOf } from './db-plant-reads.ts'
+import { fkParentPk, singlePkOf, walkableFksOf } from './db-plant-reads.ts'
 import {
   fkDominantRoot,
   resolveIdentities,
@@ -319,9 +319,10 @@ export function fkEdgesOf(
 ): PlantedFkEdge[] {
   const edges = new Map<string, PlantedFkEdge>()
   for (const fk of walkableFksOf(graph, t)) {
-    const parentPk = fkValueOf(fk, c => cells.get(c) ?? null)
+    const parentPk = fkParentPk(fk, c => cells.get(c) ?? null)
     if (parentPk === null) continue
-    const edge = { fkCol: fk.column, parentTable: fk.refTable, parentPkCol: fk.refColumn, parentPk }
+    const { column: fkCol, refColumn: parentPkCol } = fk.key
+    const edge = { fkCol, parentTable: fk.refTable, parentPkCol, parentPk }
     edges.set(JSON.stringify(edge), edge)
   }
   return [...edges.values()]
@@ -566,7 +567,8 @@ export async function resolveLiveRowOwnership(
     const keyColumn = singlePkOf(graph, h.ref.table)
     if (t === undefined || keyColumn === null)
       throw new Error(`row ownership: identity row of ${h.ref.table} is not whole-readable`)
-    return { t, req: { table: h.ref.table, keyColumn, key: h.ref.pk, columns: wholeRowColumns(t) } }
+    const key = [[keyColumn, h.ref.pk]] as const
+    return { t, req: { table: h.ref.table, key, columns: wholeRowColumns(t) } }
   })
   const rows = await selectWhole(
     plant,
@@ -607,9 +609,8 @@ export interface OwnedRowTarget {
 
 /** The catalog declares no FK out of `table` and none into it: no owner FK can exist (a shared / public row). */
 function hasNoOwnerFk(graph: DbSchemaGraph, table: string, t: DbTableSchema): boolean {
-  const declared = (o: DbTableSchema) => [...o.foreignKeys, ...o.compositeForeignKeys]
-  if (declared(t).length > 0 || t.unreadableReferrers.length > 0) return false
-  return ![...graph.tables.values()].some(o => declared(o).some(f => f.refTable === table))
+  if (t.foreignKeys.length > 0 || t.unreadableReferrers.length > 0) return false
+  return ![...graph.tables.values()].some(o => o.foreignKeys.some(f => f.refTable === table))
 }
 
 /**

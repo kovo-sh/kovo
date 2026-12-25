@@ -30,6 +30,7 @@ import {
   LabSensorsHandoffError,
 } from '../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -135,6 +136,7 @@ function engine(...ctrs: readonly Ctr[]): DbPlantExecutor {
       if (verb === 'exec' && argv[2] === 'find') return '' // no SQLite file in any container
       throw new Error(`no such command: ${argv.join(' ')}`)
     },
+    readSession: HERMETIC_READS,
   }
 }
 

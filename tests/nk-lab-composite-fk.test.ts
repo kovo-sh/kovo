@@ -23,7 +23,8 @@ import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-sta
 import { classifyRowWithFrontier } from '../src/server/runtime/lab/lab-db-row-frontier.ts'
 import { resolveLiveRowOwnership } from '../src/server/runtime/lab/lab-db-row-ownership.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const signal = new AbortController().signal
 const dir = mkdtempSync(join(tmpdir(), 'r5-composite-fk-'))
@@ -37,9 +38,10 @@ const executor: DbPlantExecutor = {
         db.exec(sql)
         return ''
       }
-      return String(Object.values(db.prepare(sql).get() ?? {})[0] ?? '')
+      return printedRows(db, sql)
     })
   },
+  readSession: HERMETIC_READS,
 }
 
 const SCHEMA = `
@@ -97,8 +99,7 @@ describe('the catalog keeps composite FKs structured', () => {
       CREATE TABLE cells (x INTEGER, y INTEGER, PRIMARY KEY (x, y));
       CREATE TABLE marks (id INTEGER PRIMARY KEY, a INTEGER, b INTEGER, FOREIGN KEY (a, b) REFERENCES cells);`)
     const { tables } = await plant.introspect(signal)
-    assert.deepEqual(tables.get('tasks')!.foreignKeys, [])
-    assert.deepEqual(tables.get('tasks')!.compositeForeignKeys, [
+    assert.deepEqual(tables.get('tasks')!.foreignKeys, [
       {
         target: 'in_graph',
         refTable: 'projects',
@@ -108,7 +109,7 @@ describe('the catalog keeps composite FKs structured', () => {
         ],
       },
     ])
-    assert.deepEqual(tables.get('marks')!.compositeForeignKeys, [
+    assert.deepEqual(tables.get('marks')!.foreignKeys, [
       {
         target: 'in_graph',
         refTable: 'cells',

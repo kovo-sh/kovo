@@ -7,6 +7,7 @@
  *   3. a script annotated with the DOM fetch / event types (`Response`, `RequestInit`, `Headers`, `EventListener`) and
  *      using the realm `Headers` global passes the `--prove` preflight (annotations erased before the V8 compile).
  */
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createContext } from 'node:vm'
@@ -87,6 +88,7 @@ describe('the --prove preflight compiles the erased script text', () => {
     routesOracle: () => true,
     oracleCapabilityStatus: () => ({ available: true as const }),
     tenantCount: 3,
+    personas: UNBOUND_PERSONAS,
     peerPairTenantCount: 0,
   }
   const lint = (script: string) =>

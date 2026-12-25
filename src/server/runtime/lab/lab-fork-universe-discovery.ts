@@ -7,7 +7,7 @@ import { assertInvariant } from '../../core/fx/assert-invariant.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { discoverKovoLabDbConnections } from './lab-db-scope-kovo.ts'
 import type { KovoLabDbScope } from './lab-db-scope-kovo.ts'
-import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
+import { expandServerSiblingDatabases } from './lab-db-anchor.ts'
 import type { LabForkDbPair } from './lab-fork-db-env.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
 

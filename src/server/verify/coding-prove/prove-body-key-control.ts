@@ -51,12 +51,13 @@ export interface BodyKeyControlInputs {
   readonly ownerPersona: string
 }
 
+export type BodyKeyAddressControlMiss =
+  | 'body_address_control_missing'
+  | 'body_address_control_ambiguous'
+
 export type BodyKeyControlResult =
   | { readonly ok: true; readonly control: CitedBodyKeyAddressControl }
-  | {
-      readonly ok: false
-      readonly reason: 'body_address_control_missing' | 'body_address_control_ambiguous'
-    }
+  | { readonly ok: false; readonly reason: BodyKeyAddressControlMiss }
 
 const missing = { ok: false, reason: 'body_address_control_missing' } as const
 const ambiguous = { ok: false, reason: 'body_address_control_ambiguous' } as const

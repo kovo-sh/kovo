@@ -37,7 +37,6 @@ import {
   isRefreshRequestAllowed,
 } from '../src/server/boundary/auth/observed-custody-manifest.ts'
 import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import { defaultAuthAdapterRegistry } from '../src/server/boundary/auth/registry.ts'
 import { createProjectPersona, updateProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
@@ -97,9 +96,8 @@ function project(t: TestContext, origin: string) {
   return { storage, projectId, persona }
 }
 
-test('registry holds exactly the three universal adapters; persisted legacy ids map deterministically', () => {
-  assert.deepEqual(defaultAuthAdapterRegistry.ids(), ['browser_session', 'json', 'imported'])
-  assert.deepEqual([...personaLoginAdapters].sort(), defaultAuthAdapterRegistry.ids().sort())
+test('there are exactly three universal adapters; persisted legacy ids map deterministically', () => {
+  assert.deepEqual([...personaLoginAdapters].sort(), ['browser_session', 'imported', 'json'])
   const legacy: Record<string, string> = {
     auto: 'browser_session',
     form: 'browser_session',

@@ -36,7 +36,7 @@ import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts
 import { createKernel, type TemporalRevocationCausalRequest } from '../src/server/kernel/index.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
 import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
-import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
+import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'

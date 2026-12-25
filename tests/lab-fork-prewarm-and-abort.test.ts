@@ -40,6 +40,7 @@ import {
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const RUN = 'run-fork-a'
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
@@ -133,6 +134,7 @@ function sqliteExec(
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 
@@ -237,12 +239,14 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
             execCalls.push([...argv]),
             pg.answer(argv) ?? assert.fail(argv.join(' '))
           ),
+          readSession: HERMETIC_READS,
         }
       : {
           run: async (argv, signal) =>
             argv[0] === 'exec'
               ? sqlite.run(argv, signal)
               : (execCalls.push([...argv]), bare.answer(argv) ?? assert.fail(argv.join(' '))),
+          readSession: HERMETIC_READS,
         }
   let template: LabForkTemplate =
     engineKind === 'postgres'
@@ -646,7 +650,7 @@ function attachEngine(
     return ''
   }
   const { docker } = withForkIngress(fromTest(t), run as DockerRunner, loopbackApp(forkHostPort))
-  return { calls, docker, exec: { run } satisfies DbPlantExecutor }
+  return { calls, docker, exec: { run, readSession: HERMETIC_READS } satisfies DbPlantExecutor }
 }
 
 test('attach SQLite: prewarm + fork share one start; disposeRun mid standby launch leaks nothing; resume forks', async t => {

@@ -9,6 +9,7 @@
  *       its typed-parameter clean twin never does (0 FP);
  *   (c) `visibilityLeafOf` reads XML-typed request / response bodies (element text leaves).
  */
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
 import { after, before, describe, test } from 'node:test'
@@ -26,6 +27,7 @@ const ROUTES = {
   routesOracle: () => true,
   oracleCapabilityStatus: () => ({ available: true as const }),
   peerPairTenantCount: 0,
+  personas: UNBOUND_PERSONAS,
 }
 const lint = (oracle: string, tenantCount: number, mode?: string) =>
   lintProofScriptBeforeRun(
@@ -61,7 +63,7 @@ describe('(a) 1-tenant topology preflight refusal', () => {
       for (const tenants of [0, 1]) {
         const out = lint(oracle, tenants, mode)
         assert.ok(out, `${oracle}/${mode} at ${tenants} tenants`)
-        assert.equal(out.scriptError, false)
+        assert.equal(out.kind, 'call_shape')
         assert.equal(out.diagnostic.code, 'topology_incompatible_oracle')
         assert.match(out.diagnostic.observed, /no request sent/)
         const fix = out.diagnostic.fix.join('\n')

@@ -67,7 +67,7 @@ import {
   type CausalDeltaClaim,
   type RbacSmallDomainK6,
 } from './prove-causal-authz-settlement.ts'
-import { causalMissRejection } from './prove-causal-veto.ts'
+import { causalMissRejection } from './causal/producer-kit.ts'
 import {
   refusalFactOf,
   refusedBesideProbe,
@@ -648,6 +648,7 @@ export async function settleProveIntraTenantRbac(
         ? {
             kind: 'role_premise_gap',
             probeMethod: probe.method,
+            probeIsReadOperation: probeOp.isReadOperation,
             probePath: resolvedPath,
             probePersona: probe.actorPersona,
             denialWitnessCount,

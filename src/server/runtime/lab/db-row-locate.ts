@@ -16,8 +16,13 @@ import type {
   DbRowObservation,
   DbRowValueClass,
 } from '../../host-db-snapshot-log.ts'
-import type { DbForeignKey, DbPlant, DbRowRef, DbSchemaGraph } from './db-plant.ts'
-import { singlePkOf, unreadableTablesOf, walkableFksOf } from './db-plant-reads.ts'
+import type { DbPlant, DbRowRef, DbSchemaGraph } from './db-plant.ts'
+import {
+  type DbKeyedForeignKey,
+  singlePkOf,
+  unreadableTablesOf,
+  walkableFksOf,
+} from './db-plant-reads.ts'
 import type { CreatePlant } from './db-row-create-scan.ts'
 import {
   readTableRows,
@@ -78,8 +83,8 @@ async function addressedIn(
     if (more.length > 0) return { kind: 'ambiguous', cause: 'multiple_rows' }
     const schema = graph.tables.get(ref.table)!
     const columns = wholeRowColumns(schema)
-    const keyColumn = singlePkOf(graph, ref.table)!
-    const req = { table: ref.table, keyColumn, key: ref.pk, columns }
+    const key = [[singlePkOf(graph, ref.table)!, ref.pk]] as const
+    const req = { table: ref.table, key, columns }
     const [found] = await selectWhole(view, [req], signal)
     const [values, ...copies] = found!
     if (values === undefined) return { kind: 'absent' }
@@ -216,9 +221,9 @@ function unwalkableKeyless(
 /** One declared FK `from` of table `via`, walked from the row it references to the rows of `via` holding it. */
 interface Descent {
   readonly via: string
-  readonly from: DbForeignKey
+  readonly from: DbKeyedForeignKey
   /** `via`'s other FKs whose parents the custody walk reaches through a `via` row, not only from it. */
-  readonly across: readonly DbForeignKey[]
+  readonly across: readonly DbKeyedForeignKey[]
 }
 
 /**
@@ -240,7 +245,7 @@ function descentsTo(graph: DbSchemaGraph, table: string): Map<string, readonly D
   const all = [...graph.tables].flatMap(([via, t]) => {
     const pk = singlePkOf(graph, via)
     const fks = walkableFksOf(graph, t)
-    const member = pk === null || fks.some(f => f.column === pk)
+    const member = pk === null || fks.some(f => f.key.column === pk)
     return fks.map((from): Descent => {
       const across = fks.filter(f => f !== from && (member || f.refTable === table))
       return { via, from, across }
@@ -289,10 +294,10 @@ export async function locateOwnedRowKeys(
       const steps = level.flatMap(r => (descents.get(r.table) ?? []).map(d => ({ r, d })))
       const reqs = steps.map(({ r, d }) => {
         const entry = entryKeyOf(graph, table, d.via)
-        const [first, ...rest] = [...new Set([...entry, ...d.across.map(f => f.column)])]
+        const [first, ...rest] = [...new Set([...entry, ...d.across.map(f => f.key.column)])]
         // A useful descent enters the `via` row by its key or one of its other parents, so a column is always read.
-        const columns = [first ?? d.from.column, ...rest] as const
-        return { table: d.via, keyColumn: d.from.column, key: r.pk, columns }
+        const columns = [first ?? d.from.key.column, ...rest] as const
+        return { table: d.via, key: [[d.from.key.column, r.pk]] as const, columns }
       })
       const found = await selectWhole(view, reqs, signal)
       const next: DbRowRef[] = []
@@ -303,7 +308,7 @@ export async function locateOwnedRowKeys(
           const entered = entryKeyOf(graph, table, d.via).length > 0
           const reached = [
             ...(entered ? [{ table: d.via, pk: readRowKey(graph, d.via, columns, values) }] : []),
-            ...d.across.map(f => ({ table: f.refTable, pk: cell(f.column) })),
+            ...d.across.map(f => ({ table: f.refTable, pk: cell(f.key.column) })),
           ]
           for (const ref of reached) {
             if (ref.pk === null) continue

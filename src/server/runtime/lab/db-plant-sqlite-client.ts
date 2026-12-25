@@ -13,7 +13,7 @@
  * of a fixed script (the same argv channel and byte ceiling as the CLI's SQL positional), with no shell anywhere. Every rung keeps the CLI's semantics: a `read` opens the file read-only
  * and refuses an absent file (never creates one); a `write` runs every statement fail-stop (`-bail`), and stdout is
  * the CLI's list mode (one line per row, cells joined by `|`, NULL as the empty string; rungs 2-4 print a BLOB as
- * lowercase hex, as the dialect's `sqliteText` does).
+ * lowercase hex, as the driver's `asText` does).
  *
  * {@link sqliteSessionArgv} is the same ladder as one long-lived read-only client over stdin, so every rung can hold a
  * snapshot transaction open across statements. Rungs 2-4 take one JSON line per statement ({@link sqliteScriptFrame}).

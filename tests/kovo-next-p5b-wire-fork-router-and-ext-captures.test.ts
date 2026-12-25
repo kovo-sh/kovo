@@ -77,6 +77,7 @@ import {
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const LIVE_PG = {
   engine: 'postgres',
@@ -421,6 +422,7 @@ async function routerHarness(
         calls.push([...argv])
         return engine.answer(argv) ?? assert.fail(argv.join(' '))
       },
+      readSession: HERMETIC_READS,
     },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
     supervisor,

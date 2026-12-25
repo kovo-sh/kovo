@@ -14,6 +14,7 @@ import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
 import type { DockerRunner } from '../../src/server/runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
 import { spawnAsync } from './spawn-async.ts'
+import { HERMETIC_READS } from './hermetic-db-reads.ts'
 
 /** A DB image's run contract: its server's numeric non-root `uid:gid`, env, and a readiness probe. */
 export type DbImage = {
@@ -153,7 +154,10 @@ export function engineRun(t: TestContext, engine: EngineProbe) {
       throw new Error(`${bin} ${args.join(' ')} exited ${out.code}: ${out.stderr.trim()}`)
     return out.stdout
   }
-  const exec: DbPlantExecutor = { run: (argv, signal) => docker([...argv], signal) }
+  const exec: DbPlantExecutor = {
+    run: (argv, signal) => docker([...argv], signal),
+    readSession: HERMETIC_READS,
+  }
   const labelled = (kind: 'container' | 'volume' | 'network'): string[] => {
     const all = kind === 'container' ? ['-a'] : []
     const args = [kind, 'ls', ...all, '-q', '--filter', `label=${runLabel}`]

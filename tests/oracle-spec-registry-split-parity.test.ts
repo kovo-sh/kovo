@@ -1,5 +1,5 @@
 /**
- * Oracle spec registry split parity: the AuthZ route rows live in `oracle-spec-authz-rows.ts`, and every
+ * Oracle spec registry split parity: every route row is its own `oracles/<canonical>.route.ts`, and every
  * resolved `ORACLE_SPEC_REGISTRY` spec stays byte-identical to the pre-split registry (pinned sha256 digests of
  * each spec's JSON, in routing-table order). An intentional row edit re-pins its digest here (main's
  * tenancy_derived_copy mode re-pinned cross_tenant_write; the resource_scoped_rbac persona pairing re-pinned
@@ -26,7 +26,7 @@
  * every spec; the W0-econ state_delta_conservation row generated from the kernel's ECON_ROLES re-pinned
  * economic_conservation; the PROVE-DX W1 field_scope_rls 2-role contract (`baseline > probe`, the settlement's own
  * slots; victimSetup / beforeRead / afterRead optional) re-pinned field_scope_rls); the PRIM-T2B membership mode row
- * (`kovo.mint.membershipDecoy` ABBA arms, moved into the AuthZ rows) re-pinned field_scope_rls; the GEN10-W2 optional
+ * (`membershipDecoy` mint ABBA arms, moved into the AuthZ rows) re-pinned field_scope_rls; the GEN10-W2 optional
  * freshLoginGranted / freshLoginDenied roles re-pinned temporal_revocation; the coaching-prose trim re-pinned it again,
  * and the same_surface_reuse role-layout comment trim re-pinned it once more; the ABN-W0 live witness
  * (pre-write same-URL control, no `?plain=1`) re-pinned xss_stored; the CSO-GAP2 Mode 2 `browser_csrf` route
@@ -69,16 +69,20 @@
  * Dropping the PRG owner two-read recipe from the tenancy notes re-pinned cross_tenant_read and cross_tenant_write.
  * The field_scope_rls `control` synonym of `baseline`, its objectId / fieldPath params and the one-call `kovo.prove`
  * examples re-pinned field_scope_rls and compute_expr.
+ * The keyed `kovo.mint(kind, opts)` spelling of its membership example re-pinned field_scope_rls.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
-import { AUTHZ_ROUTE_ROWS } from '../src/server/verify/coding-prove/oracle-spec-authz-rows.ts'
 import { personaPreamble } from '../src/server/verify/coding-prove/oracle-spec-persona-preamble.ts'
 import {
   ORACLE_SPEC_REGISTRY,
   ROUTE_ORACLE_SPECS,
 } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
+import {
+  IDENTITY_BINDING_MODE,
+  IDENTITY_BINDING_ORACLE_NAMES,
+} from '../src/server/verify/coding-prove/prove-identity-binding-settlement.ts'
 import { MINT_CONTRACT } from '../src/server/verify/coding-prove/prove-mint-contract.ts'
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -89,7 +93,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:cross_tenant_write', '4b9ab10adfef6a2e'],
   ['route:tenancy_handle_squat', '41e84dbba68522c0'],
   ['route:intra_tenant_rbac', '572818f7cf134618'],
-  ['route:field_scope_rls', 'aed5a97b323cb366'],
+  ['route:field_scope_rls', 'cd10298c8e52af4c'],
   ['route:sensitive_disclosure', 'eaf6e96cc675e178'],
   ['route:query_differential', '44742f0154a01fa6'],
   ['route:compute_expr', '36bc2aee02a99757'],
@@ -122,9 +126,9 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'd27c541d7556c2da70e29dbdfcba0595b9ecd9ab5504c3ad9d7f9c9e2ac99564'
+const PRE_SPLIT_REGISTRY_SHA256 = 'f5036e4cf248ebf4e14bc5539326c4eca69b238d9ce2ec5469da8fb45d4bc5dc'
 
-describe('oracle-spec-registry AuthZ row split: byte parity', () => {
+describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
     const got = ORACLE_SPEC_REGISTRY.map(
       s => [`${s.kind}:${s.canonicalName}`, sha256(JSON.stringify(s)).slice(0, 16)] as const,
@@ -133,16 +137,10 @@ describe('oracle-spec-registry AuthZ row split: byte parity', () => {
     assert.equal(sha256(JSON.stringify(ORACLE_SPEC_REGISTRY)), PRE_SPLIT_REGISTRY_SHA256)
   })
 
-  it('every AUTHZ_ROUTE_ROWS key names its own route and resolves to exactly one route spec', () => {
-    const routeNames = ROUTE_ORACLE_SPECS.map(s => s.canonicalName)
-    for (const [key, row] of Object.entries(AUTHZ_ROUTE_ROWS)) {
-      assert.equal(
-        row.route[0],
-        key,
-        `AUTHZ_ROUTE_ROWS.${key} heads route "${row.route.join(' ')}"`,
-      )
-      assert.equal(routeNames.filter(n => n === key).length, 1, `${key} compiled once`)
-    }
+  it('the auth_state_machine row declares the identity-binding settlement mode and its selecting aliases', () => {
+    const row = ROUTE_ORACLE_SPECS.find(s => s.canonicalName === 'auth_state_machine')
+    assert.deepEqual(row?.aliases, IDENTITY_BINDING_ORACLE_NAMES)
+    assert.equal(row.modes.filter(m => m.mode === IDENTITY_BINDING_MODE).length, 1)
   })
 })
 

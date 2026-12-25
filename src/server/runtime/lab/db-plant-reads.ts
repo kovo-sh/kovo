@@ -1,127 +1,82 @@
 /**
  * Batched catalog-row reads of the lab DB plant (`layer: runtime`, `db-plant.ts` sibling). Every read the plant issues
  * is a `SelectSpec` (rows of one table where any key column matches any of its keys); any number of specs ride as few
- * engine `exec`s as the engine's physical limits allow, each a single statement (`Dialect.jsonRows`) over a `UNION ALL` of
+ * engine `exec`s as the engine's physical limits allow, each a single statement (`DbEngineSql.streamRows`) over a `UNION ALL` of
  * tagged branches (at most `DB_PLANT_READ_MAX_COMPOUND_TERMS` branches and `DB_PLANT_READ_SQL_MAX_BYTES` of SQL, the
  * one argv string the client receives), so a large schema costs a handful of container spawns instead of one per query. FK-closure walks advance level by level across every start
  * row at once (one batch per level) with the exact first-refusal order of a FIFO walk; the scope verdict over a walked
- * closure is pure. Identifiers are catalog names quoted per engine and every value is hex-encoded by the dialect.
+ * closure is pure. Identifiers are catalog names quoted per engine and every value is hex-encoded by the driver.
  */
 import {
   DB_PLANT_READ_MAX_COMPOUND_TERMS,
   DB_PLANT_READ_SQL_MAX_BYTES,
 } from '../../core/budgets/run-safety-budgets-lab.ts'
-import { type dialectOf, ROW_COUNT_KEY } from './db-plant-dialects.ts'
+import { type DbEngineSql, DRIVERS, type SqlOperand } from './db-engine/driver.ts'
+import {
+  DbPlantProtocolError,
+  integerOf,
+  mapNonEmpty,
+  type NonEmpty,
+  type StreamQuery,
+  streamQuery,
+  type StreamRecord,
+} from './db-engine/stream.ts'
 import type {
-  DbCompositeForeignKey,
+  DbFkColumn,
   DbForeignKey,
+  DbGraphForeignKey,
   DbPlantRefusal,
   DbPlantScope,
+  DbRowKey,
   DbRowRef,
   DbRowSelectOutcome,
   DbSchemaGraph,
   DbTableScan,
   DbTableSchema,
 } from './db-plant.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
-
-type Dialect = ReturnType<typeof dialectOf>
-
-/** The DB client answered with something other than the JSON rows the query shapes. */
-export class DbPlantProtocolError extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'DbPlantProtocolError')
-  }
-
-  constructor(detail: string) {
-    super(`DbPlant protocol error: ${detail}`)
-    this.name = 'DbPlantProtocolError'
-  }
-}
-
-export type JsonRow = Readonly<Record<string, unknown>>
 
 /**
- * The rows of one read's stdout, in either framing a dialect shapes (`Dialect.jsonRows`): one JSON-array cell, whose
- * closing bracket ends it, or a row stream (`mysqlRowStream`): one JSON object per line, whose one `ROW_COUNT_KEY` row
- * (anywhere, `UNION ALL` promises no order) must hold the number of the others. Output cut anywhere throws.
+ * Text values of `columns` on every row of `table` a match admits. Several keys ride ONE branch (one table scan), so a
+ * many-value probe of a table costs one compound term.
  */
-export function rowsOf(stdout: string, what: string): JsonRow[] {
-  const body = stdout.trim()
-  if (!body.startsWith('[')) return streamedRows(body, what)
-  const cell = jsonOf(body, what)
-  if (!Array.isArray(cell)) throw new DbPlantProtocolError(`${what}: expected a JSON array`)
-  return cell.map(row => jsonRow(row, what))
-}
+export type SelectSpec = { readonly table: string; readonly columns: readonly string[] } & (
+  | {
+      /** The cells of any one column list of `on` equal, binary-exact and component by component, any of `tuples`. */
+      readonly match: 'exact'
+      readonly on: NonEmpty<NonEmpty<string>>
+      readonly tuples: NonEmpty<NonEmpty<string>>
+    }
+  | {
+      /** The text form of any of `keyColumns` holds any of `keys` (binary). */
+      readonly match: 'contains'
+      readonly keyColumns: NonEmpty<string>
+      readonly keys: NonEmpty<string>
+    }
+  | { readonly match: 'all' }
+)
 
-function streamedRows(body: string, what: string): JsonRow[] {
-  const rows: JsonRow[] = []
-  const counts: number[] = []
-  for (const line of body === '' ? [] : body.split('\n')) {
-    const row = jsonRow(jsonOf(line, what), what)
-    if (Object.hasOwn(row, ROW_COUNT_KEY)) counts.push(num(row, ROW_COUNT_KEY, what))
-    else rows.push(row)
-  }
-  const [count, ...more] = counts
-  if (count === undefined || more.length > 0)
-    throw new DbPlantProtocolError(`${what}: expected one row count, got ${counts.length}`)
-  if (count !== rows.length)
-    throw new DbPlantProtocolError(`${what}: read ${rows.length} of ${count} rows`)
-  return rows
-}
-
-function jsonOf(text: string, what: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch (err) {
-    throw new DbPlantProtocolError(`${what}: not JSON (${(err as Error).message})`)
-  }
-}
-
-function jsonRow(row: unknown, what: string): JsonRow {
-  if (typeof row !== 'object' || row === null || Array.isArray(row))
-    throw new DbPlantProtocolError(`${what}: expected JSON object rows`)
-  return row as JsonRow
-}
-
-export function str(row: JsonRow, key: string, what: string): string {
-  const v = row[key]
-  if (typeof v !== 'string') throw new DbPlantProtocolError(`${what}.${key}: expected a string`)
-  return v
-}
-
-export function nullableStr(row: JsonRow, key: string, what: string): string | null {
-  return row[key] === null ? null : str(row, key, what)
-}
-
-export function num(row: JsonRow, key: string, what: string): number {
-  const v = row[key]
-  if (typeof v !== 'number' || !Number.isSafeInteger(v))
-    throw new DbPlantProtocolError(`${what}.${key}: expected an integer`)
-  return v
-}
-
-/**
- * Text values of `columns` on every row of `table` where any of `keyColumns` matches any of `keys` (`exact`: binary
- * equality; `contains`: binary containment of a key in the cell's text form; `all`: every row, the keys unread). Several keys ride ONE branch (one table scan), so a many-value probe of a table costs one compound term.
- */
-export interface SelectSpec {
-  readonly table: string
-  readonly keyColumns: readonly [string, ...string[]]
-  readonly keys: readonly [string, ...string[]]
-  readonly columns: readonly string[]
-  readonly match: 'exact' | 'contains' | 'all'
-}
+/** `columns` of the rows of `table` holding every cell of `key`. */
+export const keyedSpec = (
+  table: string,
+  key: DbRowKey,
+  columns: readonly string[],
+): SelectSpec => ({
+  table,
+  columns,
+  match: 'exact',
+  on: [mapNonEmpty(key, ([column]) => column)],
+  tuples: [mapNonEmpty(key, ([, value]) => value)],
+})
 
 export type SelectedRows = (string | null)[][]
 
 /**
  * How a batch renders its selected cells: `text` (the form keys and readbacks carry), or `digest`, whose cells are only
- * ever hashed and tell every storage class apart (`Dialect.digestCell`). Keys match on their text form in both.
+ * ever hashed and tell every storage class apart (`DbEngineSql.digestCell`). Keys match on their text form in both.
  */
 export type CellMode = 'text' | 'digest'
 
-function cellRendererOf(d: Dialect, mode: CellMode): (operand: string) => string {
+function cellRendererOf(d: DbEngineSql, mode: CellMode): (op: SqlOperand) => string {
   switch (mode) {
     case 'text':
       return d.asText
@@ -138,8 +93,12 @@ export type ReadMany = (
   signal: AbortSignal,
 ) => Promise<SelectedRows[]>
 
-/** Runs ONE read statement inside the DB container and resolves its validated JSON rows. */
-export type QueryRows = (sql: string, what: string, signal: AbortSignal) => Promise<JsonRow[]>
+/** Runs ONE read statement inside the DB container and resolves its rows, each by the query's cell names. */
+export type QueryRows = <K extends string>(
+  query: StreamQuery<K>,
+  what: string,
+  signal: AbortSignal,
+) => Promise<StreamRecord<K>[]>
 
 /**
  * Every spec of a batch read in order through consecutive engine reads, each packed up to both physical ceilings
@@ -148,7 +107,7 @@ export type QueryRows = (sql: string, what: string, signal: AbortSignal) => Prom
  * whose select alone is over the byte ceiling cannot be split and fails fast before any exec.
  */
 export async function readSelectMany(
-  d: Dialect,
+  d: DbEngineSql,
   graph: DbSchemaGraph,
   specs: readonly SelectSpec[],
   query: QueryRows,
@@ -159,32 +118,26 @@ export async function readSelectMany(
   const out: SelectedRows[] = specs.map(() => [])
   const width = Math.max(1, ...specs.map(s => s.columns.length))
   const branch = (s: SelectSpec, q: number, cells: readonly string[]): string => {
-    const matches = matcherOf(d, s.match)
     const values = cells.map((alias, i) => {
       const column = s.columns[i]
       const cell =
-        column === undefined ? d.asText('NULL') : cellSql(columnSql(d, graph, s.table, column))
+        column === undefined
+          ? d.asText(d.nullOperand())
+          : cellSql(columnSql(d, graph, s.table, column))
       return `${cell} AS ${alias}`
     })
-    const keyCells = s.keyColumns.map(k => columnSql(d, graph, s.table, k))
-    const [only, ...more] = s.keys
-    // A multi-key exact match is one binary `IN (...)` per key column (same semantics as `equals` OR-ed per key).
-    const where = (
-      s.match === 'exact' && more.length > 0
-        ? keyCells.map(k => d.inValues(k, [only, ...more]))
-        : keyCells.flatMap(k => s.keys.map(key => matches(k, key)))
-    ).join(' OR ')
+    const where = whereOf(d, s, column => columnSql(d, graph, s.table, column))
     return `SELECT ${q} AS ${d.ident('q')}, ${values.join(', ')} FROM ${readFrom(d, graph, s.table)} WHERE ${where}`
   }
-  const { cells, wrap } = selectShape(d, width)
+  const shape = selectShape(d, graph, width)
   const fits = (s: SelectSpec): boolean =>
-    sqlBytes(wrap([branch(s, 0, cells)])) <= DB_PLANT_READ_SQL_MAX_BYTES
+    sqlBytes(shape.wrap([branch(s, 0, shape.cells)]).sql) <= DB_PLANT_READ_SQL_MAX_BYTES
   const parts = keyParts(specs, fits)
-  const chunks = branchChunks(d, parts, width, (p, q, c) => branch(p.spec, q, c))
+  const chunks = branchChunks(shape, parts, (p, q, c) => branch(p.spec, q, c))
   // Read in chunk order, so the rows of a split spec concatenate in order.
   for (const chunk of chunks) {
-    const read = await query(chunk.sql, 'select', signal)
-    for (const [at, r] of parseTagged(read, chunk.items, width, 'select').entries()) {
+    const read = await query(chunk.query, 'select', signal)
+    for (const [at, r] of parseTagged(read, chunk.items, shape.cellKeys, 'select').entries()) {
       const { spec, of } = chunk.items[at]!
       out[of]!.push(...fitRows(r, spec))
     }
@@ -193,10 +146,10 @@ export async function readSelectMany(
 }
 
 /**
- * Every spec as the parts its one select reads (`of`: the spec's index): a multi-key spec whose single select is over
- * the byte ceiling is halved by keys until each part fits (lossless: the parts' rows are concatenated back, so a row
- * two parts' keys both match comes back once per part; key lookups deduplicate). A one-key part over the ceiling stays
- * whole and fails fast in `branchChunks`.
+ * Every spec as the parts its one select reads (`of`: the spec's index): a spec of several keys whose single select is
+ * over the byte ceiling is halved by whole key tuples until each part fits (lossless: the parts' rows are concatenated
+ * back, so a row two parts' keys both match comes back once per part; key lookups deduplicate). A one-key part over the
+ * ceiling stays whole and fails fast in `branchChunks`.
  */
 function keyParts(
   specs: readonly SelectSpec[],
@@ -204,36 +157,64 @@ function keyParts(
 ): { readonly table: string; readonly spec: SelectSpec; readonly of: number }[] {
   const parts: { table: string; spec: SelectSpec; of: number }[] = []
   const visit = (spec: SelectSpec, of: number): void => {
-    const [first, ...rest] = spec.keys
-    if (rest.length === 0 || fits(spec)) {
-      parts.push({ table: spec.table, spec, of })
-      return
-    }
-    const mid = Math.ceil(spec.keys.length / 2)
-    visit({ ...spec, keys: [first, ...rest.slice(0, mid - 1)] }, of)
-    visit({ ...spec, keys: [rest[mid - 1]!, ...rest.slice(mid)] }, of)
+    const halves = fits(spec) ? null : halvesOf(spec)
+    if (halves === null) parts.push({ table: spec.table, spec, of })
+    else for (const half of halves) visit(half, of)
   }
   for (const [of, spec] of specs.entries()) visit(spec, of)
   return parts
 }
 
-/** The dialect predicate of one select match mode. */
-function matcherOf(
-  d: Dialect,
-  match: SelectSpec['match'],
-): (column: string, value: string) => string {
-  switch (match) {
+/** `spec` over each half of its keys, or null when it has fewer than two. */
+function halvesOf(spec: SelectSpec): SelectSpec[] | null {
+  switch (spec.match) {
     case 'exact':
-      return d.equals
+      return halved(spec.tuples)?.map(tuples => ({ ...spec, tuples })) ?? null
     case 'contains':
-      return d.contains
+      return halved(spec.keys)?.map(keys => ({ ...spec, keys })) ?? null
     case 'all':
-      return () => '1 = 1'
+      return null
     default:
-      throw new DbPlantProtocolError(
-        `unhandled select match ${JSON.stringify(match satisfies never)}`,
-      )
+      return unhandledMatch(spec)
   }
+}
+
+function halved<T>(items: NonEmpty<T>): NonEmpty<T>[] | null {
+  const mid = Math.ceil(items.length / 2)
+  const [first, ...left] = items.slice(0, mid)
+  const [second, ...right] = items.slice(mid)
+  if (first === undefined || second === undefined) return null
+  return [
+    [first, ...left],
+    [second, ...right],
+  ]
+}
+
+/** The predicate of one select, its columns lowered by `operand`. */
+function whereOf(d: DbEngineSql, s: SelectSpec, operand: (column: string) => SqlOperand): string {
+  switch (s.match) {
+    case 'exact': {
+      const [only, ...more] = s.tuples
+      return s.on
+        .map(columns => {
+          const ops = mapNonEmpty(columns, operand)
+          return ops.length === 1 && more.length === 0
+            ? d.equals(ops[0], only[0])
+            : d.inTuples(ops, s.tuples)
+        })
+        .join(' OR ')
+    }
+    case 'contains':
+      return s.keyColumns.flatMap(c => s.keys.map(key => d.contains(operand(c), key))).join(' OR ')
+    case 'all':
+      return '1 = 1'
+    default:
+      return unhandledMatch(s)
+  }
+}
+
+function unhandledMatch(spec: never): never {
+  throw new DbPlantProtocolError(`unhandled select match ${JSON.stringify(spec)}`)
 }
 
 /** KU-3: one whole-table scan as a keyless `all` select (`DbPlant.scanRows`), or the catalog's refusal. */
@@ -246,7 +227,7 @@ export function tableScanSpec(
   if (!req.columns.every(c => table.columns.has(c)))
     return { kind: 'refused', reason: 'column_unknown' }
   const { columns } = req
-  return { table: req.table, keyColumns: [columns[0]], keys: [''], columns, match: 'all' }
+  return { table: req.table, columns, match: 'all' }
 }
 
 /** Each selected row cut back to its own spec's columns (the batch pads every branch to the widest spec). */
@@ -267,17 +248,18 @@ export type KeyBoundsRead = (
 
 /** `MIN` / `MAX` over every row of each table, packed like `readSelectMany` under both engine ceilings. */
 export const keyBoundsReader =
-  (d: Dialect, graph: DbSchemaGraph, query: QueryRows): KeyBoundsRead =>
+  (d: DbEngineSql, graph: DbSchemaGraph, query: QueryRows): KeyBoundsRead =>
   async (specs, signal) => {
     const out: KeyBounds[] = []
-    const chunks = branchChunks(d, specs, 2, ({ table, column }, q, [lo, hi]) => {
+    const shape = selectShape(d, graph, 2)
+    const chunks = branchChunks(shape, specs, ({ table, column }, q, [lo, hi]) => {
       const key = d.asText(columnSql(d, graph, table, column))
       const cells = `${q} AS ${d.ident('q')}, MIN(${key}) AS ${lo}, MAX(${key}) AS ${hi}`
       return `SELECT ${cells} FROM ${readFrom(d, graph, table)}`
     })
     for (const chunk of chunks) {
-      const read = await query(chunk.sql, 'keyBounds', signal)
-      for (const [row, ...more] of parseTagged(read, chunk.items, 2, 'keyBounds')) {
+      const read = await query(chunk.query, 'keyBounds', signal)
+      for (const [row, ...more] of parseTagged(read, chunk.items, shape.cellKeys, 'keyBounds')) {
         if (row === undefined || more.length > 0)
           throw new DbPlantProtocolError('keyBounds: expected one row per table')
         out.push({ lo: row[0]!, hi: row[1]! })
@@ -289,49 +271,47 @@ export const keyBoundsReader =
 const UNION = ' UNION ALL '
 const sqlBytes = (sql: string): number => Buffer.byteLength(sql, 'utf8')
 
-/** How often `wrap`'s statement spells its source text: each byte of a branch costs that many bytes of SQL. */
-export const sourceCopies = (wrap: (branches: readonly string[]) => string): number =>
-  sqlBytes(wrap(['x'])) - sqlBytes(wrap([]))
+/** The `width` tagged cells of a batch select (`cells`: their quoted aliases) and its stream over `UNION ALL` branches. */
+interface SelectShape {
+  readonly cellKeys: readonly string[]
+  readonly cells: readonly string[]
+  readonly wrap: (branches: readonly string[]) => StreamQuery<string>
+}
 
-/** The `width` tagged cell aliases of a batch select and its `jsonRows` wrapper over `UNION ALL` branches. */
-function selectShape(
-  d: Dialect,
-  width: number,
-): { readonly cells: readonly string[]; readonly wrap: (branches: readonly string[]) => string } {
-  const cells = Array.from({ length: width }, (_, i) => d.ident(`c${i}`))
-  const pairs = [
-    ['q', `b.${d.ident('q')}`] as const,
-    ...cells.map((alias, i) => [`c${i}`, `b.${alias}`] as const),
-  ]
-  return { cells, wrap: branches => d.jsonRows(pairs, `(${branches.join(UNION)}) AS b`) }
+function selectShape(d: DbEngineSql, graph: DbSchemaGraph, width: number): SelectShape {
+  const { streamRows } = DRIVERS[graph.engine].sql
+  const cellKeys = Array.from({ length: width }, (_, i) => `c${i}`)
+  const row = Object.fromEntries(['q', ...cellKeys].map(key => [key, `b.${d.ident(key)}`]))
+  return {
+    cellKeys,
+    cells: cellKeys.map(d.ident),
+    wrap: branches => streamQuery(streamRows, row, `(${branches.join(UNION)}) AS b`),
+  }
 }
 
 /**
- * The batch as consecutive `jsonRows` reads: every item is a `UNION ALL` branch tagged with its index `q`
+ * The batch as consecutive streamed reads: every item is a `UNION ALL` branch tagged with its index `q`
  * in its own select, exactly `width` text cells wide so the branches stay union-compatible on every engine. Items are
  * packed greedily in order under both ceilings.
  */
 function branchChunks<T extends { readonly table: string }>(
-  d: Dialect,
+  { cells, wrap }: SelectShape,
   items: readonly T[],
-  width: number,
   branch: (item: T, q: number, cells: readonly string[]) => string,
-): { readonly sql: string; readonly items: readonly T[] }[] {
-  const { cells, wrap } = selectShape(d, width)
-  const overhead = sqlBytes(wrap([]))
-  const copies = sourceCopies(wrap)
-  const cost = (sql: string): number => copies * (sqlBytes(UNION) + sqlBytes(sql))
-  const chunks: { sql: string; items: T[] }[] = []
+): { readonly query: StreamQuery<string>; readonly items: readonly T[] }[] {
+  const overhead = sqlBytes(wrap([]).sql)
+  const cost = (sql: string): number => sqlBytes(UNION) + sqlBytes(sql)
+  const chunks: { query: StreamQuery<string>; items: T[] }[] = []
   let open: { items: T[]; branches: string[]; bytes: number } | null = null
   const close = (): void => {
     if (open === null) return
-    const sql = wrap(open.branches)
-    if (sqlBytes(sql) > DB_PLANT_READ_SQL_MAX_BYTES)
+    const query = wrap(open.branches)
+    if (sqlBytes(query.sql) > DB_PLANT_READ_SQL_MAX_BYTES)
       throw new Error(
-        `lab db plant: one select of ${open.items[0]!.table} is ${sqlBytes(sql)} bytes, over the ` +
+        `lab db plant: one select of ${open.items[0]!.table} is ${sqlBytes(query.sql)} bytes, over the ` +
           `${DB_PLANT_READ_SQL_MAX_BYTES}-byte engine argv ceiling (DB_PLANT_READ_SQL_MAX_BYTES)`,
       )
-    chunks.push({ sql, items: open.items })
+    chunks.push({ query, items: open.items })
     open = null
   }
   for (const s of items) {
@@ -355,17 +335,17 @@ function branchChunks<T extends { readonly table: string }>(
 
 /** Split the tagged rows of one select back per item (a row tagged outside the select is a protocol error). */
 function parseTagged(
-  rows: readonly JsonRow[],
+  rows: readonly StreamRecord<string>[],
   items: readonly unknown[],
-  width: number,
+  cellKeys: readonly string[],
   what: string,
 ): SelectedRows[] {
   const out: SelectedRows[] = items.map(() => [])
   for (const r of rows) {
-    const q = num(r, 'q', what)
+    const q = Number(integerOf(r, 'q', what))
     if (items[q] === undefined)
       throw new DbPlantProtocolError(`${what}.q: ${q} is outside the batch`)
-    out[q]!.push(Array.from({ length: width }, (_, i) => nullableStr(r, `c${i}`, what)))
+    out[q]!.push(cellKeys.map(key => r[key]!))
   }
   return out
 }
@@ -377,7 +357,7 @@ class SpecBatch {
   private results: SelectedRows[] = []
 
   add(spec: SelectSpec): string {
-    const key = JSON.stringify([spec.table, spec.keyColumns, spec.keys, spec.columns, spec.match])
+    const key = JSON.stringify(spec)
     if (!this.index.has(key)) {
       this.index.set(key, this.specs.length)
       this.specs.push(spec)
@@ -402,80 +382,64 @@ export const singlePkOf = (graph: DbSchemaGraph, table: string): string | null =
   return pk.length === 1 ? pk[0]! : null
 }
 
-/**
- * One declared FK whose parent row the one cell `column` names: a single-column FK (no `companions`), or a composite FK
- * projected onto its component referencing the parent's single primary key. `companions` are the other components: under
- * `MATCH SIMPLE` the row references its parent only while every one of them is non-NULL (`fkValueOf`).
- */
-export interface DbRowFk extends DbForeignKey {
-  readonly companions: DbCompositeForeignKey['columns']
+/** A foreign key naming its parent by the parent's own single primary key, which its component `key` holds. */
+export interface DbKeyedForeignKey extends DbGraphForeignKey {
+  readonly key: DbFkColumn
 }
 
-/** `fk` projected onto its parent's single primary key, else null (no component references that key alone). */
-function projected(graph: DbSchemaGraph, fk: DbCompositeForeignKey): DbRowFk | null {
-  if (fk.target === 'outside_graph') return null
+function keyedFk(graph: DbSchemaGraph, fk: DbForeignKey): DbKeyedForeignKey | null {
+  if (fk.target !== 'in_graph') return null
   const parentPk = singlePkOf(graph, fk.refTable)
   const key = fk.columns.find(c => c.refColumn === parentPk)
-  if (key === undefined) return null
-  return {
-    ...key,
-    target: fk.target,
-    refTable: fk.refTable,
-    companions: fk.columns.filter(c => c !== key),
-  }
+  return key === undefined ? null : { ...fk, key }
 }
-
-/** Every FK of `t` one cell names the parent of: its single-column FKs, then its projectable composite ones. */
-export const rowFksOf = (graph: DbSchemaGraph, t: DbTableSchema): DbRowFk[] => [
-  ...t.foreignKeys.map(f => ({ ...f, companions: [] })),
-  ...t.compositeForeignKeys.flatMap(f => projected(graph, f) ?? []),
-]
-
-/** Whether `fk` references the single primary key of a table of the graph (never a same-named table outside it). */
-const namesParentKey = (graph: DbSchemaGraph, fk: DbForeignKey): boolean =>
-  fk.target === 'in_graph' && fk.refColumn === singlePkOf(graph, fk.refTable)
 
 /**
  * The FKs of `t` a walk follows: each to its parent's own single primary key. A composite FK whose key column is also a
- * single-column FK to the same parent adds no edge (the single one holds whatever the companions are).
+ * single-column FK to the same parent adds no edge (the single one holds whatever the other components are).
  */
-export function walkableFksOf(graph: DbSchemaGraph, t: DbTableSchema): DbRowFk[] {
-  const fks = rowFksOf(graph, t).filter(f => namesParentKey(graph, f))
-  const subsumes = (s: DbRowFk, f: DbRowFk): boolean =>
-    s.companions.length === 0 && s.column === f.column && s.refTable === f.refTable
-  return fks.filter(f => f.companions.length === 0 || !fks.some(s => subsumes(s, f)))
+export function walkableFksOf(graph: DbSchemaGraph, t: DbTableSchema): DbKeyedForeignKey[] {
+  const fks = t.foreignKeys.flatMap(f => keyedFk(graph, f) ?? [])
+  const subsumes = (s: DbKeyedForeignKey, f: DbKeyedForeignKey): boolean =>
+    s.columns.length === 1 && s.key.column === f.key.column && s.refTable === f.refTable
+  return fks.filter(f => f.columns.length === 1 || !fks.some(s => subsumes(s, f)))
 }
 
 /** The FKs of `t` no walk can follow (they reference something other than a parent's single primary key). */
-export const unwalkableFksOf = (
-  graph: DbSchemaGraph,
-  t: DbTableSchema,
-): DbCompositeForeignKey[] => [
-  ...t.foreignKeys
-    .filter(f => !namesParentKey(graph, f))
-    .map(f => ({ target: f.target, refTable: f.refTable, columns: [f] })),
-  ...t.compositeForeignKeys.filter(f => projected(graph, f) === null),
+export const unwalkableFksOf = (graph: DbSchemaGraph, t: DbTableSchema): DbForeignKey[] =>
+  t.foreignKeys.filter(f => keyedFk(graph, f) === null)
+
+/** The FKs of `t` to the graph's table `parent`. */
+export const fksTo = (t: DbTableSchema, parent: string): DbGraphForeignKey[] =>
+  t.foreignKeys.flatMap(f => (f.target === 'in_graph' && f.refTable === parent ? [f] : []))
+
+/** A one-column foreign key to a table of the graph. */
+export interface DbSingleForeignKey extends DbFkColumn {
+  readonly refTable: string
+}
+
+/** The one-column FKs of `t` to tables of the graph: the only ones an identity or tenant-root hop follows. */
+export const singleFksOf = (t: DbTableSchema | undefined): DbSingleForeignKey[] =>
+  (t?.foreignKeys ?? []).flatMap(f =>
+    f.target === 'in_graph' && f.columns.length === 1
+      ? [{ refTable: f.refTable, ...f.columns[0] }]
+      : [],
+  )
+
+/** Every column of some FK of `fks`: what a read needs to follow them from a row. */
+export const fkColumnsOf = (fks: readonly DbForeignKey[]): string[] => [
+  ...new Set(fks.flatMap(f => f.columns.map(c => c.column))),
 ]
 
-/** Every column of `t` some declared FK, single or composite, holds. */
-export const fkColumnsOf = (t: DbTableSchema): string[] => [
-  ...new Set(
-    [...t.foreignKeys, ...t.compositeForeignKeys.flatMap(f => f.columns)].map(c => c.column),
-  ),
-]
+/** Whether a row references a parent through `fk` at all (`MATCH SIMPLE`: no component is NULL). */
+export const fkHeld = (fk: DbForeignKey, cell: (column: string) => string | null): boolean =>
+  fk.columns.every(c => cell(c.column) !== null)
 
-/** The columns a read needs to follow `fks` from a row. */
-export const readColumnsOf = (fks: readonly DbRowFk[]): string[] => [
-  ...new Set(fks.flatMap(f => [f.column, ...f.companions.map(c => c.column)])),
-]
-
-/** Whether a row whose `fk.column` is non-NULL references its parent (`MATCH SIMPLE`: no companion is NULL). */
-export const companionsHeld = (fk: DbRowFk, cell: (column: string) => string | null): boolean =>
-  fk.companions.every(c => cell(c.column) !== null)
-
-/** The value of `fk.refColumn` naming the row's parent, or null when the row references none. */
-export const fkValueOf = (fk: DbRowFk, cell: (column: string) => string | null): string | null =>
-  companionsHeld(fk, cell) ? cell(fk.column) : null
+/** The primary key of the parent row `fk` references, or null when the row references none. */
+export const fkParentPk = (
+  fk: DbKeyedForeignKey,
+  cell: (column: string) => string | null,
+): string | null => (fkHeld(fk, cell) ? cell(fk.key.column) : null)
 
 /** One read row's cells by column (a column outside `columns` reads as NULL). */
 export const cellReader =
@@ -483,9 +447,18 @@ export const cellReader =
   (column: string): string | null =>
     row[columns.indexOf(column)] ?? null
 
-/** Whether `t` holds a composite FK naming no parent row by one cell: closures and owned inserts refuse it. */
-export const holdsUnprojectable = (graph: DbSchemaGraph, t: DbTableSchema): boolean =>
-  t.compositeForeignKeys.some(f => projected(graph, f) === null)
+/** The single primary key `fk`'s whole tuple can look its parent row up for, or null. */
+function parentPkOf(graph: DbSchemaGraph, fk: DbGraphForeignKey): string | null {
+  const parent = graph.tables.get(fk.refTable)
+  const named = fk.columns.every(c => parent?.columns.has(c.refColumn))
+  return named ? singlePkOf(graph, fk.refTable) : null
+}
+
+/** Whether `t` holds a composite FK whose parent rows no single key names: owned inserts refuse it. */
+export const holdsUnkeyedComposite = (graph: DbSchemaGraph, t: DbTableSchema): boolean =>
+  t.foreignKeys.some(
+    f => f.columns.length > 1 && (f.target !== 'in_graph' || parentPkOf(graph, f) === null),
+  )
 
 function tableSchemaOf(graph: DbSchemaGraph, table: string): DbTableSchema {
   const schema = graph.tables.get(table)
@@ -494,12 +467,12 @@ function tableSchemaOf(graph: DbSchemaGraph, table: string): DbTableSchema {
   return schema
 }
 
-/** The graph's table `table` as SQL reads, updates or deletes from it (`Dialect.readFrom`). */
-export const readFrom = (d: Dialect, graph: DbSchemaGraph, table: string): string =>
+/** The graph's table `table` as SQL reads, updates or deletes from it (`DbEngineSql.readFrom`). */
+export const readFrom = (d: DbEngineSql, graph: DbSchemaGraph, table: string): string =>
   d.readFrom(tableSchemaOf(graph, table).relation)
 
-/** The graph's table `table` as SQL inserts into it (`Dialect.insertInto`). */
-export const insertInto = (d: Dialect, graph: DbSchemaGraph, table: string): string =>
+/** The graph's table `table` as SQL inserts into it (`DbEngineSql.insertInto`). */
+export const insertInto = (d: DbEngineSql, graph: DbSchemaGraph, table: string): string =>
   d.insertInto(tableSchemaOf(graph, table).relation)
 
 /** Why a read claiming EVERY row of the database covers less (tables the session may not read), or null. */
@@ -508,12 +481,17 @@ export const unreadableTablesOf = (graph: DbSchemaGraph): string | null =>
     ? null
     : `unreadable_tables:${[...graph.unreadableTables].sort().join(',')}`
 
-/** `column` of `table` as the operand the dialect's text forms and comparisons take (`DbColumnSchema.form`). */
-export function columnSql(d: Dialect, graph: DbSchemaGraph, table: string, column: string): string {
+/** `column` of `table` as the operand the driver's text forms and comparisons take (`DbColumnSchema.form`). */
+export function columnSql(
+  d: DbEngineSql,
+  graph: DbSchemaGraph,
+  table: string,
+  column: string,
+): SqlOperand {
   const schema = tableSchemaOf(graph, table).columns.get(column)
   if (schema === undefined)
     throw new Error(`lab db plant: ${JSON.stringify([table, column])} is no column of the graph`)
-  return d.operand(d.ident(column), schema.form)
+  return d.column(column, schema.form)
 }
 
 export const rowKey = (row: DbRowRef): string => JSON.stringify([row.table, row.pk])
@@ -530,11 +508,43 @@ interface Walk {
   done: Closure | null
 }
 
+/** The one read of every FK cell of `row`, or null when its table has no single key or no FK. */
+function fkCellsSpec(graph: DbSchemaGraph, row: DbRowRef): SelectSpec | null {
+  const pk = singlePkOf(graph, row.table)
+  const columns = fkColumnsOf(graph.tables.get(row.table)?.foreignKeys ?? [])
+  return pk === null || columns.length === 0 ? null : keyedSpec(row.table, [[pk, row.pk]], columns)
+}
+
+/** The parent row one FK of a read row names: none, its key itself, the read answering its key, or a refusal. */
+type FkParent =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'key'; readonly pk: string }
+  | { readonly kind: 'lookup'; readonly spec: SelectSpec }
+  | { readonly kind: 'refused'; readonly reason: DbPlantRefusal }
+
+function parentOf(
+  graph: DbSchemaGraph,
+  fk: DbForeignKey,
+  cell: (column: string) => string | null,
+): FkParent {
+  if (!fkHeld(fk, cell)) return { kind: 'none' }
+  const keyed = keyedFk(graph, fk)
+  if (keyed !== null) return { kind: 'key', pk: cell(keyed.key.column)! }
+  const parentPk = fk.target === 'in_graph' ? parentPkOf(graph, fk) : null
+  if (fk.target !== 'in_graph' || parentPk === null) {
+    const reason = fk.columns.length === 1 ? 'no_single_primary_key' : 'composite_foreign_key'
+    return { kind: 'refused', reason }
+  }
+  const tuple = mapNonEmpty(fk.columns, c => [c.refColumn, cell(c.column)!] as const)
+  return { kind: 'lookup', spec: keyedSpec(fk.refTable, tuple, [parentPk]) }
+}
+
 /**
  * The outbound FK closure of every distinct start row (keyed by `rowKey`), walked in lockstep: each level costs one
- * batched read of the frontier rows' FK cells plus one of the parents referenced by a non-key column. Per walk the
- * rows are visited in FIFO order, so the first refusal is the one a row-at-a-time walk returns: a composite foreign
- * key no component of which is the parent's single primary key (`projected`), or an FK value that does not resolve to exactly one parent row, fails that walk closed.
+ * batched read of the frontier rows' FK cells plus one of the parents a tuple other than their primary key names. Per
+ * walk the rows are visited in FIFO order, so the first refusal is the one a row-at-a-time walk returns: a non-NULL
+ * foreign key to a table with no single primary key, or one that does not resolve to exactly one parent row, fails that
+ * walk closed.
  */
 export async function walkClosures(
   graph: DbSchemaGraph,
@@ -555,57 +565,20 @@ export async function walkClosures(
     }
     if (level.length === 0) break
     const cells = new SpecBatch()
-    for (const { rows } of level)
-      for (const row of rows) {
-        const t = graph.tables.get(row.table)
-        const pk = singlePkOf(graph, row.table)
-        if (t === undefined || pk === null || holdsUnprojectable(graph, t)) continue
-        const columns = readColumnsOf(rowFksOf(graph, t))
-        if (columns.length === 0) continue
-        cells.add({ table: row.table, keyColumns: [pk], keys: [row.pk], columns, match: 'exact' })
-      }
-    await cells.run(read, signal)
-    const fkCells = (row: DbRowRef): SelectedRows => {
-      const t = graph.tables.get(row.table)!
-      const pk = singlePkOf(graph, row.table)!
-      const columns = readColumnsOf(rowFksOf(graph, t))
-      return cells.rows(
-        cells.add({ table: row.table, keyColumns: [pk], keys: [row.pk], columns, match: 'exact' }),
-      )
-    }
     const parents = new SpecBatch()
-    const parentSpec = (refTable: string, refColumn: string, value: string, parentPk: string) =>
-      ({
-        table: refTable,
-        keyColumns: [refColumn],
-        keys: [value],
-        columns: [parentPk],
-        match: 'exact',
-      }) as const
-    for (const { rows } of level)
-      for (const row of rows) {
-        const t = graph.tables.get(row.table)
-        const pk = singlePkOf(graph, row.table)
-        if (t === undefined || pk === null || holdsUnprojectable(graph, t)) continue
-        const fks = rowFksOf(graph, t)
-        if (fks.length === 0) continue
-        const found = fkCells(row)
-        if (found.length !== 1) continue
-        const cell = cellReader(readColumnsOf(fks), found[0]!)
-        for (const fk of fks) {
-          const value = fkValueOf(fk, cell)
-          const parentPk = singlePkOf(graph, fk.refTable)
-          if (value === null || parentPk === null) continue
-          if (fk.refColumn !== parentPk)
-            parents.add(parentSpec(fk.refTable, fk.refColumn, value, parentPk))
-        }
+    const specs = level.flatMap(({ rows }) => rows.flatMap(row => fkCellsSpec(graph, row) ?? []))
+    for (const spec of specs) cells.add(spec)
+    await cells.run(read, signal)
+    for (const spec of specs) {
+      const [found, ...more] = cells.rows(cells.add(spec))
+      if (found === undefined || more.length > 0) continue
+      for (const fk of graph.tables.get(spec.table)!.foreignKeys) {
+        const parent = parentOf(graph, fk, cellReader(spec.columns, found))
+        if (parent.kind === 'lookup') parents.add(parent.spec)
       }
-    await parents.run(read, signal)
-    for (const { walk, rows } of level) {
-      walk.done = advance(graph, walk, rows, fkCells, (refTable, refColumn, value, parentPk) =>
-        parents.rows(parents.add(parentSpec(refTable, refColumn, value, parentPk))),
-      )
     }
+    await parents.run(read, signal)
+    for (const { walk, rows } of level) walk.done = advance(graph, walk, rows, cells, parents)
   }
   return new Map([...walks].map(([key, walk]) => [key, walk.done!]))
 }
@@ -615,38 +588,38 @@ function advance(
   graph: DbSchemaGraph,
   walk: Walk,
   rows: readonly DbRowRef[],
-  fkCells: (row: DbRowRef) => SelectedRows,
-  parentRows: (
-    refTable: string,
-    refColumn: string,
-    value: string,
-    parentPk: string,
-  ) => SelectedRows,
+  cells: SpecBatch,
+  parents: SpecBatch,
 ): Closure | null {
   const next: DbRowRef[] = []
   for (const row of rows) {
     walk.rows.push(row)
-    const t = graph.tables.get(row.table)
-    if (t === undefined || singlePkOf(graph, row.table) === null)
+    if (singlePkOf(graph, row.table) === null)
       return { kind: 'refused', reason: 'no_single_primary_key' }
-    if (holdsUnprojectable(graph, t)) return { kind: 'refused', reason: 'composite_foreign_key' }
-    const fks = rowFksOf(graph, t)
-    if (fks.length === 0) continue
-    const cells = fkCells(row)
-    if (cells.length !== 1) return { kind: 'refused', reason: 'row_absent' }
-    const cell = cellReader(readColumnsOf(fks), cells[0]!)
-    for (const fk of fks) {
-      const value = fkValueOf(fk, cell)
-      if (value === null) continue
-      const parentPk = singlePkOf(graph, fk.refTable)
-      if (parentPk === null) return { kind: 'refused', reason: 'no_single_primary_key' }
-      const parents =
-        fk.refColumn === parentPk
-          ? [[value]]
-          : parentRows(fk.refTable, fk.refColumn, value, parentPk)
-      const parent = parents.length === 1 ? parents[0]![0] : null
-      if (parent === null || parent === undefined) return { kind: 'refused', reason: 'row_absent' }
-      next.push({ table: fk.refTable, pk: parent })
+    const spec = fkCellsSpec(graph, row)
+    if (spec === null) continue
+    const [found, ...copies] = cells.rows(cells.add(spec))
+    if (found === undefined || copies.length > 0) return { kind: 'refused', reason: 'row_absent' }
+    for (const fk of graph.tables.get(row.table)!.foreignKeys) {
+      const parent = parentOf(graph, fk, cellReader(spec.columns, found))
+      switch (parent.kind) {
+        case 'none':
+          break
+        case 'refused':
+          return parent
+        case 'key':
+          next.push({ table: fk.refTable, pk: parent.pk })
+          break
+        case 'lookup': {
+          const [only, ...more] = parents.rows(parents.add(parent.spec))
+          const pk = more.length === 0 ? only?.[0] : null
+          if (pk === null || pk === undefined) return { kind: 'refused', reason: 'row_absent' }
+          next.push({ table: fk.refTable, pk })
+          break
+        }
+        default:
+          return assertNever(parent)
+      }
     }
   }
   walk.frontier = next
@@ -667,8 +640,7 @@ export async function existingRoots(
     const root = scope.tenantRoot
     const pk = singlePkOf(graph, root.table)
     if (pk === null) continue
-    const spec = { table: root.table, keyColumns: [pk], keys: [root.pk], columns: [pk] } as const
-    roots.set(rowKey(root), batch.add({ ...spec, match: 'exact' }))
+    roots.set(rowKey(root), batch.add(keyedSpec(root.table, [[pk, root.pk]], [pk])))
   }
   await batch.run(read, signal)
   return new Set([...roots].filter(([, spec]) => batch.rows(spec).length === 1).map(([k]) => k))
@@ -706,5 +678,5 @@ export function scopeVerdict(
 }
 
 function assertNever(value: never): never {
-  throw new Error(`Unhandled DbPlant scope ${JSON.stringify(value)}`)
+  throw new Error(`Unhandled DbPlant variant ${JSON.stringify(value)}`)
 }

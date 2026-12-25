@@ -46,6 +46,7 @@ import {
 import { copyIntoLabVolumeClone } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-base.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const execFileAsync = promisify(execFile)
 const PRIMARY = 'kovo-lab-primary-sqlite'
@@ -96,6 +97,7 @@ const primaryExec: DbPlantExecutor = {
     assert.ok(cmd !== undefined, 'exec argv names a command')
     return (await execFileAsync(cmd, args, { signal, maxBuffer: 64 * 1024 * 1024 })).stdout
   },
+  readSession: HERMETIC_READS,
 }
 
 const VALUE_FLAGS = new Set([

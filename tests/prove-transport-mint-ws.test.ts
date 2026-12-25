@@ -1,22 +1,15 @@
 /**
- * SDK v2 Hop 1a (typed mint slice): `kovo.mint.*` typed methods over the ONE keyed round mint closure.
+ * The one keyed `kovo.mint(kind, opts)` inside a real proof round (loopback, <5s).
  *
- * - The realm membrane carries the callable `kovo.mint` namespace's methods into proof scripts.
- * - A typed `kovo.mint.boolean` confirms the vulnerable loopback twin and never the inert clean twin (0% FP pin).
- * - `kovo.mint.canary` lays out the same host secrets as `kovo.mint('victimCanary' | 'mutationCanary', { format })`.
- * - `kovo.mint.callback` returns the `{ url, inertUrl }` pair as a coercion-guarded record.
- * - Option misuse fails fast as `sandbox_api_misuse`; the example-contract scan resolves typed calls to exact kinds.
+ * - A `booleanPair` confirms the vulnerable loopback twin and never the inert clean twin (0% FP pin).
+ * - The canary kinds lay out the strict-field shapes on the wire; a record-returning kind is coercion-guarded.
+ * - A non-literal option typo, which the TypeChecker preflight cannot prove, still fails closed at run time.
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
-import ts from 'typescript-v6'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import { typedMintCallOf } from './helpers/typed-mint-call-scan.ts'
-import { withTypedMintMethods } from '../src/server/verify/coding-prove/prove-mint-namespace.ts'
-import type { ProveMintKind } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { consoleTextOf } from './helpers/console-notes.ts'
@@ -47,7 +40,7 @@ async function loopback(evaluates: boolean): Promise<string> {
 }
 
 const BOOLEAN_SCRIPT = `
-  const bp = kovo.mint.boolean({ baseValue: '1', style: 'numeric' });
+  const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
   kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) }) });
   await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
   await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
@@ -59,28 +52,18 @@ async function proveBoolean(origin: string, script = BOOLEAN_SCRIPT) {
   return rt.kernel.runProofScript({ oracle: 'query_differential', mode: 'sqli_boolean', script })
 }
 
-/** A recording keyed mint: what each typed method delegated to. */
-function recordingMint() {
-  const calls: Array<{ kind: ProveMintKind; opts: Record<string, unknown> | undefined }> = []
-  const mint = withTypedMintMethods((kind: ProveMintKind, opts?: Record<string, unknown>) => {
-    calls.push({ kind, opts })
-    return `h_${kind}_${calls.length}`
-  })
-  return { mint, calls }
-}
-
-describe('kovo.mint.* typed methods (one keyed mint path)', () => {
-  it('confirms the vulnerable twin through kovo.mint.boolean inside the realm', async () => {
+describe('kovo.mint(kind, opts) in a round', () => {
+  it('confirms the vulnerable twin through a booleanPair mint inside the realm', async () => {
     const res = await proveBoolean(await loopback(true))
     assert.equal(res.confirmed, true, JSON.stringify(res))
   })
 
-  it('0% FP: never confirms the inert clean twin with the same typed mint', async () => {
+  it('0% FP: never confirms the inert clean twin with the same mint', async () => {
     const res = await proveBoolean(await loopback(false))
     assert.equal(res.confirmed, false, JSON.stringify(res))
   })
 
-  it('canary lays out the keyed strict-field shapes; callback is a coercion-guarded pair', async () => {
+  it('canary kinds lay out the strict-field shapes; a record mint is coercion-guarded', async () => {
     const sent: string[] = []
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
@@ -97,12 +80,12 @@ describe('kovo.mint.* typed methods (one keyed mint path)', () => {
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
       script: `
-        const m = kovo.mint.canary({ kind: 'mutation', format: 'slug' })
-        const o = kovo.mint.canary({ kind: 'owner', format: 'uuid' })
-        const cb = kovo.mint.callback()
-        console.log('pair', [typeof cb.url, typeof cb.inertUrl, cb.url !== cb.inertUrl].join('/'))
+        const m = kovo.mint('mutationCanary', { format: 'slug' })
+        const o = kovo.mint('victimCanary', { format: 'uuid' })
+        const bp = kovo.mint('booleanPair', { baseValue: '1' })
+        console.log('pair', [typeof bp.trueArm, typeof bp.falseArm, bp.trueArm !== bp.falseArm].join('/'))
         await kovo.http('alice', { method: 'POST', url: '/api/x', json: { m, o } })
-        String(cb)
+        String(bp)
       `,
     })
     const body = JSON.parse(sent[0] ?? '{}') as { m?: string; o?: string }
@@ -113,89 +96,40 @@ describe('kovo.mint.* typed methods (one keyed mint path)', () => {
       sent[0],
     )
     assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
-    assert.match(String(out.hint), /kovo\.mint\.callback\(\) returned a record/)
+    assert.match(String(out.hint), /kovo\.mint\("booleanPair"\) returned a record/)
     assert.match(consoleTextOf(out), /^pair string\/string\/true$/m)
   })
 
-  it('maps each method onto exactly one keyed kind with its own options', () => {
-    const { mint, calls } = recordingMint()
-    mint.canary({ kind: 'mutation' })
-    mint.canary({ kind: 'owner', format: 'uuid' })
-    mint.canary({ kind: 'victimCanary' })
-    mint.origin()
-    mint.redirect()
-    mint.password('alice')
-    mint.file({ webRoot: '/srv/www' })
-    mint.expr({ template: '{a}*{b}' })
-    mint.boolean({ baseValue: '7', style: 'numeric' })
-    assert.deepEqual(calls, [
-      { kind: 'mutationCanary', opts: {} },
-      { kind: 'victimCanary', opts: { format: 'uuid' } },
-      { kind: 'victimCanary', opts: {} },
-      { kind: 'corsCanaryOrigin', opts: undefined },
-      { kind: 'redirectCanary', opts: undefined },
-      { kind: 'passwordCanary', opts: { persona: 'alice' } },
-      { kind: 'fsSentinel', opts: { webRoot: '/srv/www' } },
-      { kind: 'mathChallenge', opts: { template: '{a}*{b}' } },
-      { kind: 'booleanPair', opts: { baseValue: '7', style: 'numeric' } },
-    ])
-    const cb = mint.callback({ carrier: 'json' }) as { url: string; inertUrl: string }
-    assert.deepEqual(calls.slice(-2), [
-      { kind: 'oobCanary', opts: { carrier: 'json' } },
-      { kind: 'oobCanary', opts: { carrier: 'inert' } },
-    ])
-    assert.deepEqual({ ...cb }, { url: 'h_oobCanary_10', inertUrl: 'h_oobCanary_11' })
-    assert.throws(() => `${cb as unknown as string}`, ProveSandboxApiMisuseError)
-    assert.ok(Object.isFrozen(mint))
-  })
-
-  it('fails fast (no mint) on misused options', () => {
-    const { mint, calls } = recordingMint()
-    for (const misuse of [
-      () => mint.canary({ kind: 'admin' }),
-      () => mint.canary(),
-      () => mint.canary({ format: 'slug' }),
-      () => mint.canary({ kind: 'mutation', format: 'slug', extra: 1 }),
-      () => mint.origin('https://x.test'),
-      () => mint.redirect({ format: 'path' }),
-      () => mint.password(42),
-      () => mint.callback({ carrier: 'inert' }),
-      () => mint.file('/srv/www'),
-      () => mint.file(),
-      () => mint.boolean(),
-      () => mint.expr({ blindDir: '/tmp' }),
-    ]) {
-      assert.throws(misuse, ProveSandboxApiMisuseError, String(misuse))
+  it('refuses an option key the kind does not take, with no send', async () => {
+    const sent: string[] = []
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: 'keyed-mint-misuse',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: attestedPersonas([
+        { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
+      ]),
+      send: async (_persona, req) => {
+        sent.push(req.url)
+        return { status: 200, headers: {}, body: '{}' }
+      },
+    })
+    // Untyped option bags: the preflight admits them, the mint itself refuses.
+    for (const [kind, key] of [
+      ['victimCanary', 'kind'],
+      ['redirectCanary', 'format'],
+      ['corsCanaryOrigin', 'format'],
+      ['mathChallenge', 'blindDir'],
+    ] as const) {
+      const out = await host.runProofScript({
+        oracle: 'tenancy_canary',
+        script: `const opts = JSON.parse('{"${key}":"x"}')
+await kovo.http('alice', { method: 'POST', url: '/x', json: { v: kovo.mint('${kind}', opts) } })`,
+      })
+      assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
+      assert.notEqual(out.preflightRefused, true, kind)
+      assert.match(String(out.hint), new RegExp(`"${kind}"\\): unsupported option\\(s\\) ${key}`))
     }
-    assert.deepEqual(calls, [])
-  })
-
-  it('the example-contract scan resolves typed calls to exact kinds (literal canary kind), else dynamic', () => {
-    const cases: Array<[string, ReturnType<typeof typedMintCallOf>]> = [
-      ['kovo.mint.boolean({ baseValue: "1" })', { kind: 'typed', mint: 'booleanPair' }],
-      ['kovo.mint.canary()', { kind: 'dynamic' }],
-      ['kovo.mint.canary({ kind: "mutation" })', { kind: 'typed', mint: 'mutationCanary' }],
-      [
-        'kovo.mint.canary({ kind: "owner", format: "slug" })',
-        { kind: 'typed', mint: 'victimCanary' },
-      ],
-      ['kovo.mint.password("alice")', { kind: 'typed', mint: 'passwordCanary' }],
-      ['kovo.mint.canary({ kind })', { kind: 'dynamic' }],
-      ['kovo.mint.canary({ ...o })', { kind: 'dynamic' }],
-      ['kovo.mint.notAMethod()', { kind: 'dynamic' }],
-      ['const f = kovo.mint.canary', { kind: 'dynamic' }],
-      ['kovo.mint("victimCanary")', null],
-    ]
-    for (const [src, want] of cases) {
-      const sf = ts.createSourceFile('s.ts', src, ts.ScriptTarget.Latest, true)
-      let got: ReturnType<typeof typedMintCallOf> | undefined
-      const visit = (n: ts.Node): void => {
-        if (ts.isPropertyAccessExpression(n) && n.name.text === 'mint' && got === undefined)
-          got = typedMintCallOf(n)
-        ts.forEachChild(n, visit)
-      }
-      visit(sf)
-      assert.deepEqual(got, want, src)
-    }
+    assert.deepEqual(sent, [])
   })
 })

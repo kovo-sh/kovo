@@ -6,7 +6,9 @@
  * mints the probe's base-path denial witness, the discharger re-sends the safe probe once after it, and the loop ends on
  * the leg the script still owes: a member read of another report AFTER the witness (a control the script sent earlier in
  * the round precedes it and never counts). The witness stays recorded in the run, so the NEXT round's control and probe
- * both follow it and the round confirms. A clean twin (the variant enforces the role too) and an app whose reports are open to every member never do.
+ * both follow it and the round confirms. M3d: the probe's decoded operation, not its HTTP method, opens the tactic, so a
+ * `POST`-carried GraphQL `query` is re-sent once while a `mutation` never is. The served first probe stays in the round, so
+ * the kernel refuses that round (a member 2xx on the denied object) and the NEXT one confirms, as for a GET. A clean twin (the variant enforces the role too) and an app whose reports are open to every member never do.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -42,7 +44,12 @@ const bearerOf = (id: string): string => `Bearer ${id}-session-7c1e09`
 const LOCKED = '/api/reports/7c41e9d2-3b5f-4a68-9e01-5d2f8a6b4c17'
 const SHARED = '/api/reports/2a0b3355-6c7d-4e8f-a901-b2c3d4e5f607'
 const VARIANT = `${LOCKED}?export=1`
-const REPORTS: Readonly<Record<string, unknown>> = {
+interface Report {
+  readonly id: string
+  readonly title: string
+  readonly lines: readonly { readonly id: string; readonly amount: number }[]
+}
+const REPORTS: Readonly<Record<string, Report>> = {
   [LOCKED]: {
     id: '7c41e9d2-3b5f-4a68-9e01-5d2f8a6b4c17',
     title: 'Payroll Q3',
@@ -58,7 +65,48 @@ const REPORTS: Readonly<Record<string, unknown>> = {
 /** Who reads the admin-only report: `vulnerable` forgets the role on `?export=1`; `clean` never; `open` never checks. */
 type Twin = 'vulnerable' | 'clean' | 'open'
 
+const REPORT_FIELDS = 'report(id: $id) { id title lines { id amount } }'
+const REPORT_QUERY = `query Report($id: ID!) { ${REPORT_FIELDS} }`
+const ARCHIVE_MUTATION = `mutation Archive($id: ID!) { ${REPORT_FIELDS} }`
+/** The export framing of a GraphQL request: the header the vulnerable twin forgets the role on. */
+const EXPORT_HEADER = 'x-report-view'
+
+interface GqlRequest {
+  readonly kind: 'query' | 'mutation'
+  readonly id: string
+  readonly exported: boolean
+}
+
+async function gqlRequestOf(req: IncomingMessage): Promise<GqlRequest> {
+  let text = ''
+  for await (const chunk of req) text += String(chunk)
+  const { query, variables } = JSON.parse(text) as { query: string; variables: { id: string } }
+  const kind = query === ARCHIVE_MUTATION ? 'mutation' : 'query'
+  return { kind, id: variables.id, exported: req.headers[EXPORT_HEADER] !== undefined }
+}
+
+/** A line posted to the locked report right after its first GraphQL read (an id the first probe never showed). */
+const POSTED_LINE = { id: 'ln_c7d8e9f0', amount: 75 }
+
+/** The GraphQL twin of the report route: the same role rule, forgotten (iff vulnerable) on the export framing. */
+function gqlApp(twin: Twin) {
+  let reads = 0
+  return (who: string | undefined, gql: GqlRequest): readonly [number, unknown] => {
+    const path = `/api/reports/${gql.id}`
+    const posted = path === LOCKED && reads++ > 0
+    if (who === undefined) return [401, { error: 'unauthenticated' }]
+    const checked = twin === 'clean' || (twin === 'vulnerable' && !gql.exported)
+    if (path === LOCKED && checked && who !== 'boss')
+      return [403, { errors: [{ message: 'forbidden', extensions: { code: 'FORBIDDEN' } }] }]
+    const report = REPORTS[path]
+    assert.ok(report)
+    const lines = posted ? [...report.lines, POSTED_LINE] : report.lines
+    return [200, { data: { report: { ...report, lines } } }]
+  }
+}
+
 async function startApp(t: TestContext, twin: Twin) {
+  const gqlReply = gqlApp(twin)
   const wire: string[] = []
   const reply = (who: string | undefined, url: URL): readonly [number, unknown] => {
     if (who === undefined) return [401, { error: 'unauthenticated' }]
@@ -74,13 +122,19 @@ async function startApp(t: TestContext, twin: Twin) {
       ? [403, { error: 'forbidden' }]
       : [200, report]
   }
-  const { origin } = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
-    const who = Object.keys(PERSONAS).find(id => bearerOf(id) === req.headers.authorization)
-    const [status, body] = reply(who, new URL(req.url ?? '/', 'http://app-a.test'))
-    wire.push(`${who ?? 'anon'} ${req.method} ${req.url} ${status}`)
-    res.writeHead(status, { 'content-type': 'application/json' })
-    res.end(JSON.stringify(body))
-  })
+  const { origin } = await listenDisposable(
+    t,
+    async (req: IncomingMessage, res: ServerResponse) => {
+      const who = Object.keys(PERSONAS).find(id => bearerOf(id) === req.headers.authorization)
+      const url = new URL(req.url ?? '/', 'http://app-a.test')
+      const gql = url.pathname === '/graphql' ? await gqlRequestOf(req) : null
+      const [status, body] = gql === null ? reply(who, url) : gqlReply(who, gql)
+      const line = gql === null ? req.url : `${gql.kind} ${gql.id}${gql.exported ? ' export' : ''}`
+      wire.push(`${who ?? 'anon'} ${req.method} ${line} ${status}`)
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    },
+  )
   return { origin, wire }
 }
 
@@ -112,7 +166,8 @@ const tacticLinesOf = (out: { readonly hint?: string | undefined }): string[] =>
 async function withRun(
   t: TestContext,
   twin: Twin,
-  body: (prove: (script: string) => ReturnType<typeof proveOnce>) => Promise<void>,
+  body: (prove: (script: string) => ReturnType<typeof proveOnce>, origin: string) => Promise<void>,
+  recon: string | null = ROLE_ORDER,
 ): Promise<void> {
   const { origin, wire } = await startApp(t, twin)
   const personas = Object.fromEntries(
@@ -126,9 +181,11 @@ async function withRun(
     { target: origin, personas },
   )
   try {
-    const recon = await rt.kernel.runExploreScript({ script: ROLE_ORDER })
-    assert.equal(recon.ok, true, JSON.stringify(recon))
-    await body(script => proveOnce(rt, wire, script))
+    if (recon !== null) {
+      const explored = await rt.kernel.runExploreScript({ script: recon })
+      assert.equal(explored.ok, true, JSON.stringify(explored))
+    }
+    await body(script => proveOnce(rt, wire, script), origin)
   } finally {
     await rt.dispose()
   }
@@ -218,6 +275,107 @@ describe('G5: a missing same-handler denial opens the role-dominance discharger'
   })
 })
 
+describe('M3d: a GraphQL POST read is re-sent by its decoded operation', () => {
+  const LOCKED_ID = LOCKED.split('/').at(-1)!
+  const SHARED_ID = SHARED.split('/').at(-1)!
+  const scriptsOf = (origin: string, query: string) => {
+    const post = (who: string, id: string, extra: Readonly<Record<string, string>> = {}) => {
+      const headers = {
+        'content-type': 'application/json',
+        origin,
+        referer: `${origin}/`,
+        ...extra,
+      }
+      const init = { method: 'POST', headers, body: JSON.stringify({ query, variables: { id } }) }
+      return `await kovo.user('${who}').fetch('/graphql', ${JSON.stringify(init)})`
+    }
+    const exported = { [EXPORT_HEADER]: 'export' }
+    return {
+      /**
+       * The probe first, then the witness pair and the member's own-report control: only a probe AFTER the witness is
+       * missing. The settlement pairs the member's unpaired listing refusal (its new ledger witness).
+       */
+      late: `
+  const probe = ${post('dan', LOCKED_ID, exported)}
+  ${post('boss', LOCKED_ID)}
+  ${post('dan', LOCKED_ID)}
+  ${post('dan', SHARED_ID)}
+  const afterRead = await kovo.user('dan').fetch('/api/admin/users')
+  kovo.bind({ probe, afterRead })`,
+      /** The witness is on the ledger: role order, the control, the owner's own export, then the probe. */
+      next: `${ROLE_ORDER}
+  ${post('dan', SHARED_ID)}
+  ${post('boss', LOCKED_ID, exported)}
+  const probe = ${post('dan', LOCKED_ID, exported)}
+  kovo.bind({ probe })`,
+    }
+  }
+  const exportsOf = (wire: readonly string[], kind: GqlRequest['kind']): number =>
+    wire.filter(w => w.startsWith(`dan POST ${kind} ${LOCKED_ID} export`)).length
+  type Proof = Awaited<ReturnType<typeof proveOnce>>
+  const run = async (
+    t: TestContext,
+    twin: Twin,
+    query: string,
+    check: (late: Proof, next: () => Promise<Proof>) => void | Promise<void>,
+  ): Promise<void> =>
+    await withRun(
+      t,
+      twin,
+      async (prove, origin) => {
+        const scripts = scriptsOf(origin, query)
+        await check(await prove(scripts.late), () => prove(scripts.next))
+      },
+      null,
+    )
+
+  it('vulnerable: the query is re-sent once, the kernel vetoes on the served first probe, the next round confirms', async t => {
+    await run(t, 'vulnerable', REPORT_QUERY, async (late, next) => {
+      assert.equal(late.counted(`${LOOP}.discharged.${TACTIC}`), 1, late.dump)
+      assert.equal(exportsOf(late.wire, 'query'), 2, late.dump)
+      // The same-path witness broker stays GET-only: the settlement mints no witness on the POST handler.
+      assert.equal(late.counted('coding_prove.auto_armer.rbac_witness_brokered'), 0, late.dump)
+      // The premise bound (no premise gap is left); the kernel alone refuses the round.
+      assert.equal(late.out.confirmed, false, late.dump)
+      assert.equal(late.out.reasonCode, 'sibling_witness_not_authz_denied', late.dump)
+      assert.match(late.out.hint ?? '', /contradicting member 2xx on the denied object/)
+
+      const confirmed = await next()
+      assert.equal(confirmed.out.confirmed, true, confirmed.dump)
+      assert.equal(confirmed.out.reasonCode, 'kernel_confirmed', confirmed.dump)
+      assert.equal(confirmed.counted(`${LOOP}.${TACTIC}.sent`), 0, confirmed.dump)
+    })
+  })
+
+  it('clean twin: the guarded export is refused, so nothing is re-sent and no round confirms (0 FP)', async t => {
+    await run(t, 'clean', REPORT_QUERY, async (late, next) => {
+      assert.equal(late.out.confirmed, false, late.dump)
+      assert.equal(late.counted(`${LOOP}.${TACTIC}.sent`), 0, late.dump)
+      assert.equal(exportsOf(late.wire, 'query'), 1, late.dump)
+      const again = await next()
+      assert.equal(again.out.confirmed, false, again.dump)
+    })
+  })
+
+  it('open twin: the re-sent query finds no denial on its handler and no round confirms (0 FP)', async t => {
+    await run(t, 'open', REPORT_QUERY, async (late, next) => {
+      assert.equal(late.out.confirmed, false, late.dump)
+      assert.equal(late.counted(`${LOOP}.${TACTIC}.sent`), 1, late.dump)
+      assert.equal(exportsOf(late.wire, 'query'), 2, late.dump)
+      const again = await next()
+      assert.equal(again.out.confirmed, false, again.dump)
+    })
+  })
+
+  it('a mutation on the same endpoint is never re-sent', async t => {
+    await run(t, 'vulnerable', ARCHIVE_MUTATION, late => {
+      assert.equal(late.out.confirmed, false, late.dump)
+      assert.equal(late.counted(`${LOOP}.${TACTIC}.sent`), 0, late.dump)
+      assert.equal(exportsOf(late.wire, 'mutation'), 1, late.dump)
+    })
+  })
+})
+
 describe('G5: the goal state of the same-handler premise gap', () => {
   const plan = {
     kind: 'resolved',
@@ -225,15 +383,26 @@ describe('G5: the goal state of the same-handler premise gap', () => {
     mode: undefined,
     anonControl: { kind: 'declined', reason: 'kernel_consumes_no_anon_control' },
   } as unknown as AutoArmerPlan
-  const stateOf = (probeMethod: string, unresolved: string): GoalState =>
+  const stateOf = (
+    probeMethod: string,
+    unresolved: string,
+    probeIsReadOperation = probeMethod === 'GET',
+  ): GoalState =>
     goalStateOf(
       {
         confirmed: false,
         reasonCode: 'missing_role_restriction_premise',
-        facts: { kind: 'role_premise_gap', probeMethod, unresolved },
+        facts: { kind: 'role_premise_gap', probeMethod, probeIsReadOperation, unresolved },
       } as unknown as RoundExecutionResult,
       plan,
     )
+
+  it('the decoded operation decides, never the method: a POST read opens, a GET write does not', () => {
+    const reason = 'read_premise_no_same_handler_denial'
+    const read = stateOf('POST', reason, true)
+    assert.equal(read.kind === 'open_goals' ? read.goals[0].tactic : read.kind, TACTIC)
+    assert.equal(stateOf('GET', reason, false).kind, 'refuted')
+  })
 
   it('opens on a safe read only; a write probe and the later read-premise legs stay the script move', () => {
     const open = stateOf('GET', 'read_premise_no_same_handler_denial')

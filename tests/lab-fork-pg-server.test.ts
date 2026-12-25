@@ -80,6 +80,7 @@ import {
   pgForkEngine,
 } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost, PgForkEnginePrimary } from './helpers/pg-fork-server-engine.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 /** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
 const inspectPgServerSpec = (
@@ -149,6 +150,7 @@ function harness(
       calls.push([...argv])
       return opts.answer?.(argv) ?? engine.answer(argv) ?? assert.fail(argv.join(' '))
     },
+    readSession: HERMETIC_READS,
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   return { io: { docker, exec, supervisor }, engine, calls, stateDir }
@@ -200,6 +202,7 @@ test('inspectPgServerSpec fails closed on a root data dir owner, a foreign netwo
   const rootExec = {
     run: async (argv: readonly string[]) =>
       argv.includes('%u:%g') ? '0:0\n' : (root.engine.answer(argv) ?? ''),
+    readSession: HERMETIC_READS,
   }
   const input = { live: LIVE, networkName: LIVE_NET, fronts: () => [], signal: signal() }
   await assert.rejects(inspectPgServerSpec(rootExec, input), /non-root/)
@@ -212,7 +215,10 @@ test('inspectPgServerSpec fails closed on a root data dir owner, a foreign netwo
     network: LIVE_NET,
     servers: [{ container: LIVE.container, aliases: ['db:5432'] }],
   })
-  const badExec = { run: async (argv: readonly string[]) => bad.answer(argv) ?? '' }
+  const badExec = {
+    run: async (argv: readonly string[]) => bad.answer(argv) ?? '',
+    readSession: HERMETIC_READS,
+  }
   await assert.rejects(inspectPgServerSpec(badExec, input), /no fork can alias/)
 })
 
@@ -754,6 +760,7 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
       inspected.push(argv.at(-1) ?? '')
       return engine.answer(argv) ?? assert.fail(argv.join(' '))
     },
+    readSession: HERMETIC_READS,
   }
   const live: AttachMount[] = [
     { kind: 'volume', name: 'pgdata', target: '/var/lib/postgresql/data', readOnly: false },
@@ -833,6 +840,7 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
   const failing = {
     run: async (argv: readonly string[]) =>
       argv[0] === 'info' ? exec.run(argv) : assert.fail('volume inspect failed'),
+    readSession: HERMETIC_READS,
   }
   const uninspected = await hasSharedPgMount(failing, {
     primaryMounts: [vol('uploads', '/app/uploads')],
@@ -861,6 +869,7 @@ test('hasSharedPgMount allows only mutually read-only shared mounts; a writable 
       assertSandboxRuleArgv(argv, 'lab')
       return engine.answer(argv) ?? assert.fail(argv.join(' '))
     },
+    readSession: HERMETIC_READS,
   }
   const vol = (name: string, target: string, readOnly: boolean): AttachMount => ({
     kind: 'volume',
@@ -1087,6 +1096,7 @@ test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even
     })
     const exec = {
       run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')),
+      readSession: HERMETIC_READS,
     }
     const input = { runId: 'run-iso', networkName: LIVE_NET, primary: PRIMARY, servers: [s0] }
     return attestPgForkPeers(exec, {

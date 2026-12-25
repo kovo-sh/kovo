@@ -62,8 +62,8 @@
  * but those tagged hops and its readbacks (`prove-cross-site-window.ts`): a script request sent from a cross-site arm
  * (or any other round exchange overlapping its window) fails its record closed.
  *
- * Owner canary setup: when exactly one `setup` exchange carries a `victimCanary` handle (`kovo.mint.canary({ kind:
- * 'owner' })`) and the owner sent it (the control's own persona; without a control, the planting persona itself),
+ * Owner canary setup: when exactly one `setup` exchange carries a `victimCanary` handle
+ * (`kovo.mint('victimCanary')`) and the owner sent it (the control's own persona; without a control, the planting persona itself),
  * that exchange is bound as `victimSetup` (the owner's planting write a tenancy settlement anchors on); any other
  * setup stays unbound preparation. Every completed call is recorded (`DiffCallRecord`) for the host's post-round
  * auto-settlement reading (`prove-auto-settle.ts`).

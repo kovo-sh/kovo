@@ -28,11 +28,10 @@ import {
   type BlindExecCausalPair,
   type BlindExecObserverWatchClose,
 } from '../../prove-causal-blind-exec-producer.ts'
-import { causalMissRejection } from '../../prove-causal-veto.ts'
+import { causalMissRejection, clockSpanOf } from '../../causal/producer-kit.ts'
 import { roundFactExchanges } from '../../prove-fact-exchange-views.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { nonAuthzMintLedgerOf, type FsSentinelRecord } from '../../prove-host-mints-nonauthz.ts'
-import { roundHostNsSpan } from '../../prove-host-order.ts'
 import { evidenceFactLog, FS_SENTINEL_UNAVAILABLE } from '../../prove-host-ports.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 import {
@@ -205,7 +204,7 @@ function armerOf(
     }
     case 'host_exec_observer': {
       if (watch.kind !== 'exec_closed') throw mismatch()
-      const nsSpanOf = (id: string) => roundHostNsSpan(ctx.state, id)
+      const nsSpanOf = (id: string) => clockSpanOf.sensor_ns(ctx.state, id)
       return {
         mode: 'expression_eval_exec',
         arm: pair =>

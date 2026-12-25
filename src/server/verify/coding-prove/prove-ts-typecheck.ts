@@ -18,6 +18,7 @@ import type {
   ProofScriptTypeError,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
+import type { ProvePreflightRejection } from './prove-script-preflight.ts'
 import { diagTextSanitizerOf } from './unsat-diagnostic-ir.ts'
 
 /** A 1-based script position (line and column of the script as the worker wrote it). */
@@ -71,11 +72,10 @@ export const scriptAtOf = (at: ScriptPoint): string => `script:${at.line}:${at.c
  */
 export function preflightScriptFactsOf(
   script: string,
-  d: ProveDiagnostic,
-  scriptError: boolean,
+  { kind, diagnostic: d }: ProvePreflightRejection,
   onCounter: ((name: string) => void) | undefined,
 ): Pick<ProofScriptOutcome, 'errorClass' | 'errorLine' | 'typeError'> {
-  if (!scriptError) return {}
+  if (kind === 'call_shape') return {}
   if (d.errorLine === undefined) return { errorClass: 'script_error' }
   const at = d.errorColumn === undefined ? null : { line: d.errorLine, column: d.errorColumn }
   if (at === null) return { errorClass: 'script_error', errorLine: d.errorLine }

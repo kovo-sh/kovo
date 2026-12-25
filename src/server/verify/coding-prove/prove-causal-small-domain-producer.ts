@@ -57,22 +57,32 @@ import type {
   PlantedCrossTenantSmallDomainRequest,
 } from '../../kernel/causal/adapters/intra-tenant-causal-sealer.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
+import { type CausalUnarmed, unarmed } from './causal/producer-kit.ts'
+import {
+  derivePersonaTenancy,
+  type TenancyCustodyMiss,
+} from './support/prove-exchange-custody-leaves.ts'
 import type { ThirdTenantControlPlan } from './support/cross-tenant-controls.ts'
 import {
   selectMultiLeafJsonTarget,
   type CommandCalibrationOracle,
   type SmallDomainFieldTarget,
+  type SmallDomainTargetReason,
   type SmallDomainTargetResult,
 } from './prove-transition-target-derivation.ts'
 import { latestRecorded } from './prove-causal-disclosure-producer.ts'
 import { commandCycleAdmits, commandCycleOf } from './prove-causal-command-calibration.ts'
 import {
   probeIntentCustodyOf,
+  type CalibrationCustodyRefusal,
   type ProbeIntentCustody,
 } from './prove-causal-calibration-custody.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import { deriveRehomeTarget, type RehomeTarget } from './prove-causal-rehome-producer.ts'
+import {
+  deriveRehomeTarget,
+  type RehomeProducerMiss,
+  type RehomeTarget,
+} from './prove-causal-rehome-producer.ts'
 import { assertNever } from '../../run-status.ts'
 import { settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -111,9 +121,24 @@ export interface SmallDomainPlan {
     | { readonly kind: 'cross_tenant' }
 }
 
+/** Why no K6 field, W1c rehome move or probe intent custody names the round's target. */
+type SmallDomainTargetMiss =
+  | `rehome_${RehomeProducerMiss}`
+  | `target_${SmallDomainTargetReason}`
+  | CalibrationCustodyRefusal
+
+/** Why a small-domain round plans no transition. */
+export type SmallDomainUnarmedReason =
+  | SmallDomainTargetMiss
+  | `tenancy_${TenancyCustodyMiss}`
+  | 'owner_not_outranking_actor'
+  | 'outranked_peer_denial_missing'
+  | 'stability_re_read_missing'
+  | 'actor_scope_twin_missing'
+
 export type SmallDomainPlanResult =
   | { readonly kind: 'not_applicable' }
-  | { readonly kind: 'unarmed'; readonly reason: string }
+  | CausalUnarmed<SmallDomainUnarmedReason>
   | { readonly kind: 'planned'; readonly plan: SmallDomainPlan }
 
 /** Live counter: an HTML action-button probe's owner calibration custody held (cited to the kernel bridge). */
@@ -125,8 +150,6 @@ const CALIBRATED_COMMAND_CUSTODY_COUNTER = 'coding_prove.small_domain.calibrated
 const TERMINAL_COMMAND_CUSTODY_COUNTER = 'coding_prove.small_domain.terminal_command_custody'
 /** Live counter: a round with no K6 field flip planned a W1c rehome target (`prove-causal-rehome-producer.ts`). */
 const REHOME_TARGET_COUNTER = 'coding_prove.small_domain.rehome_target'
-
-const unarmed = (reason: string): SmallDomainPlanResult => ({ kind: 'unarmed', reason })
 
 const sameRequest = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
   a.origin === b.origin &&
@@ -186,7 +209,7 @@ export function planSmallDomainTransition(
   if (reRead === undefined) return unarmed('stability_re_read_missing')
   const readback = decode(claim.readback)
   const planned = plannedTargetOf(exchanges, { ...claim, reRead }, decode, readback)
-  if (planned.kind === 'unarmed') return unarmed(planned.reason)
+  if (planned.kind === 'unarmed') return planned
   let custody: SmallDomainPlan['custody'] = { kind: 'cross_tenant' }
   if (peer !== undefined) {
     const scopeTwin = latestRecorded(
@@ -221,7 +244,7 @@ type PlannedTarget =
       readonly intent: Exclude<ProbeIntentCustody, { readonly kind: 'refused' }>
     }
   | { readonly kind: 'rehome'; readonly target: RehomeTarget }
-  | { readonly kind: 'unarmed'; readonly reason: string }
+  | CausalUnarmed<SmallDomainTargetMiss>
 
 function plannedTargetOf(
   exchanges: readonly RecordedProveExchange[],
@@ -250,9 +273,9 @@ function plannedTargetOf(
       case 'derived':
         return { kind: 'rehome', target: rehome.target }
       case 'unarmed':
-        return { kind: 'unarmed', reason: `rehome_${rehome.reason}` }
+        return unarmed(`rehome_${rehome.reason}`)
       case 'not_applicable':
-        return { kind: 'unarmed', reason: `target_${derived.reason}` }
+        return unarmed(`target_${derived.reason}`)
       default:
         return assertNever(rehome, 'RehomeTargetResult')
     }
@@ -260,7 +283,7 @@ function plannedTargetOf(
   // Move 6: an HTML action-button probe cites the owner's calibration cycle (`calibratedProbeFieldOf`); the kernel's
   // `probeIntent` builds `calibrated_form_submitter` from those arms and judges the whole cycle.
   const intent = probeIntentCustodyOf(exchanges, claim, derived.target, decode)
-  if (intent.kind === 'refused') return { kind: 'unarmed', reason: intent.reason }
+  if (intent.kind === 'refused') return unarmed(intent.reason)
   return { kind: 'field', target: derived.target, intent }
 }
 

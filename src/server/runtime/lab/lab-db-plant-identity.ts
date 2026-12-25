@@ -31,7 +31,6 @@
  * `no_declared_fk_graph` before any read.
  */
 import type {
-  DbForeignKey,
   DbKeyLookup,
   DbKeyLookupOutcome,
   DbPlant,
@@ -41,7 +40,7 @@ import type {
   DbSchemaGraph,
   DbTableSchema,
 } from './db-plant.ts'
-import { singlePkOf } from './db-plant-reads.ts'
+import { type DbSingleForeignKey, singleFksOf, singlePkOf } from './db-plant-reads.ts'
 import type {
   LabPlantIdentityRefusal,
   LabPlantIdentityRefusalReason,
@@ -158,8 +157,8 @@ type StagedOutcome = IdentityRow | IdentityRefusal
  * and alone a UNIQUE key of `t`: a 1:1 companion edge (catalog metadata only). A non-UNIQUE FK column is a shared,
  * multi-row edge (many children, one parent) and never qualifies.
  */
-function oneToOneFks(graph: DbSchemaGraph, t: DbTableSchema, to: string): DbForeignKey[] {
-  return t.foreignKeys.filter(
+function oneToOneFks(graph: DbSchemaGraph, t: DbTableSchema, to: string): DbSingleForeignKey[] {
+  return singleFksOf(t).filter(
     fk =>
       fk.refTable === to &&
       singlePkOf(graph, to) === fk.refColumn &&
@@ -218,8 +217,7 @@ async function exactHits(
       : await plant.selectRows(
           matched.map(m => ({
             table: m.req.table,
-            keyColumn: m.pk,
-            key: m.key,
+            key: [[m.pk, m.key]],
             columns: m.req.columns,
           })),
           signal,
@@ -348,7 +346,7 @@ async function settleFacets(
   sets: readonly (readonly DbRowRef[])[],
   signal: AbortSignal,
 ): Promise<(DbRowRef | null)[]> {
-  const oneToOne = (t: DbTableSchema, to: string): DbForeignKey[] => oneToOneFks(graph, t, to)
+  const oneToOne = (t: DbTableSchema, to: string): DbSingleForeignKey[] => oneToOneFks(graph, t, to)
   const selects: { at: number; row: DbRowRef; req: DbRowSelect }[] = []
   for (const [at, rows] of sets.entries())
     for (const row of rows) {
@@ -362,7 +360,7 @@ async function settleFacets(
       selects.push({
         at,
         row,
-        req: { table: row.table, keyColumn, key: row.pk, columns: [first, ...rest] },
+        req: { table: row.table, key: [[keyColumn, row.pk]], columns: [first, ...rest] },
       })
     }
   const selected =
@@ -431,7 +429,7 @@ async function disambiguate(
   disputed: readonly Disputed[],
   signal: AbortSignal,
 ): Promise<(Settled | null)[]> {
-  const fksAmong = (child: DbRowRef, hits: readonly DbRowRef[]): DbForeignKey[] => {
+  const fksAmong = (child: DbRowRef, hits: readonly DbRowRef[]): DbSingleForeignKey[] => {
     const t = graph.tables.get(child.table)
     if (t === undefined) return []
     const parents = new Set(hits.flatMap(h => (h === child ? [] : [h.table])))
@@ -451,7 +449,7 @@ async function disambiguate(
       selects.push({
         at,
         row,
-        req: { table: row.table, keyColumn, key: row.pk, columns: [first, ...rest] },
+        req: { table: row.table, key: [[keyColumn, row.pk]], columns: [first, ...rest] },
       })
     }
   const selected =
@@ -636,7 +634,11 @@ export async function resolveIdentities(
   signal: AbortSignal,
 ): Promise<IdentityOutcome[]> {
   const principals = [
-    ...new Set([...graph.tables.values()].flatMap(t => t.foreignKeys.map(f => f.refTable))),
+    ...new Set(
+      [...graph.tables.values()].flatMap(t =>
+        t.foreignKeys.flatMap(f => (f.columns.length === 1 ? [f.refTable] : [])),
+      ),
+    ),
   ].sort()
   // No declared FK anywhere: no table is a principal, so nothing is attributable (never a soft-FK guess on key shapes).
   if (principals.length === 0)

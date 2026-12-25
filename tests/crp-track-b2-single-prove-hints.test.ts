@@ -1,6 +1,6 @@
 /**
  * CRP Track B2 (<5s, `$0`): settlement hints teach one proof API.
- *   - no string a listed settlement module can render names `kovo.bind` / `kovo.diff` / `kovo.http` / `kovo.mint.canary`;
+ *   - no string a listed settlement module can render names `kovo.bind` / `kovo.diff` / `kovo.http` / `kovo.mint`;
  *   - every `/kovo-sdk/oracles/<oracle>.md` pointer they render is a generated doc;
  *   - every witness the proof preamble advertises is a `kovo.prove` witness kind some live route admits;
  *   - two differing (retired) guard anchors have no conflict path in the RBAC settlement.

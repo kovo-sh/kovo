@@ -128,12 +128,7 @@ export interface ForkPoolEngine<
   /** The executor the `S_0` survey reads the engine through. */
   readonly exec: Pick<DbPlantExecutor, 'run'>
   /** Whether the started universe can be forked, read through `exec` alone (no container is started). */
-  survey(
-    runId: string,
-    started: S,
-    exec: Pick<DbPlantExecutor, 'run'>,
-    signal: AbortSignal,
-  ): Promise<S0Finding>
+  survey(runId: string, started: S, exec: DbPlantExecutor, signal: AbortSignal): Promise<S0Finding>
   /** The run's current launch template key, or `undefined` while it has no target. */
   keyOf(runId: string): K | undefined
   /** Memory of one fork's whole container set on `key`'s template: bounds the standbys. */

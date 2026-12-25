@@ -3,7 +3,7 @@
  * (`prove-protocol-race-settlement.ts`) over host-timed arms; a kernel confirmation of a single-winner round must still
  * meet the causal `single_winner` obligation (`mixedOpRaceCausalVeto`, PGT-E5).
  */
-import { mixedOpRaceCausalVeto } from '../../prove-causal-veto.ts'
+import { mixedOpRaceCausalVeto } from '../../prove-causal-race-producer.ts'
 import { shapeMixedOpRace } from '../../prove-protocol-race-settlement.ts'
 import {
   type ProtocolVariant,

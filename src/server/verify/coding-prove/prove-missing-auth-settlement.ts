@@ -18,7 +18,7 @@ import type { ImpactStep } from '../../oracle-invariants.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProjectorSettlementContext } from './oracle-module-contract.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import { causalMissRejection } from './prove-causal-veto.ts'
+import { causalMissRejection } from './causal/producer-kit.ts'
 import {
   armDbInsertBracket,
   judgeDbInsertBracket,

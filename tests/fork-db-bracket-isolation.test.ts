@@ -22,7 +22,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { checkoutFork } from '../src/server/verify/coding-prove/prove-fork-checkout.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
-import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import {
   loopbackProveHost,
@@ -32,6 +32,7 @@ import {
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
 import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -156,10 +157,10 @@ async function prove(t: TestContext, on: 'live' | 'auto' | 'fork', proof: Proof,
         liveDbQueries += 1
         assertSandboxRuleArgv(argv, 'lab')
         return runFakeSqlite3Cli(argv, dir, (db, sql) => {
-          const row = db.prepare(sql).get() as Record<string, unknown> | undefined
-          return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+          return printedRows(db, sql)
         })
       },
+      readSession: HERMETIC_READS,
     },
     connections: async () => ({
       conns: [{ engine: 'sqlite', container: 'lab-db', file: live.file }],

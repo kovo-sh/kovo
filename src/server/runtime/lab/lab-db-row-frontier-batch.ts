@@ -49,8 +49,7 @@ export type Classified = {
 }
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
-const selectKey = (r: DbRowSelect): string =>
-  JSON.stringify([r.table, r.keyColumn, r.key, r.columns])
+const selectKey = (r: DbRowSelect): string => JSON.stringify([r.table, r.key, r.columns])
 
 interface Waiting {
   readonly req: DbRowSelect
@@ -137,7 +136,8 @@ function seedsOf(
   for (const l of located) {
     const keyColumn = singlePkOf(graph, l.target.table)
     if (keyColumn === null) continue
-    const req = { table: l.target.table, keyColumn, key: l.target.pk, columns: l.columns }
+    const key = [[keyColumn, l.target.pk]] as const
+    const req = { table: l.target.table, key, columns: l.columns }
     seeds.set(selectKey(req), { kind: 'rows', rows: l.values === null ? [] : [l.values] })
   }
   return seeds

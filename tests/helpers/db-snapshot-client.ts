@@ -43,10 +43,9 @@ function handle(line) {
 function run(s) {
   fs.appendFileSync(log, JSON.stringify([process.pid, s]) + '\n')
   if (!s.startsWith('SELECT')) { inTxn = s !== 'COMMIT' && s !== 'ROLLBACK'; if (db) db.exec(s); return }
-  if (!db) return void process.stdout.write('[]\n')
+  if (!db) return
   try {
-    const row = db.prepare(s).get()
-    if (row) process.stdout.write(String(Object.values(row)[0] ?? '') + '\n')
+    for (const row of db.prepare(s).all()) process.stdout.write(String(Object.values(row)[0] ?? '') + '\n')
   } catch (err) { process.stderr.write(String(err) + '\n'); process.exit(1) }
   const write = inTxn ? fs.readFileSync(writeFile, 'utf8') : ''
   if (write === '') return

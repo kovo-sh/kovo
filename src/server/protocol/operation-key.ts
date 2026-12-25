@@ -28,9 +28,11 @@ import { operationKeySuffixOf, serializeOperationKey, type CanonicalOperationKey
 export type { CanonicalOperationKey }
 
 // Protocol opId shapes carried as a `#<opId>` route suffix (Operation IR opIds; REST `METHOD path` opIds never match).
-// Socket.IO: `ns:<ns>|<kind>[:<event>]` (namespaces exclude `|` and `,`), `engineio:<op>`, `batch:ns:...`.
-const PROTOCOL_OP_ID_RE =
-  /^(?:(?:gql|trpc|next-action|jsonrpc|msg):[^\s#?]+|ns:\/[^\s#?|,]*\|[^\s#?|,]+|engineio:[a-z]+|batch:ns:\/[^\s#?]+|oversized_body)$/
+// Socket.IO: `ns:<ns>|<kind>[:<event>]` (namespaces exclude `|` and `,`), `engineio:<op>[,+overflow]`, `batch:ns:...`.
+const PROTOCOL_OP_ID_RE = /^(?:(?:gql|trpc|next-action|jsonrpc|msg):[^\s#?]+|oversized_body)$/
+const SOCKETIO_PROTOCOL_OP_ID_RE =
+  /^(?:ns:\/[^\s#?|,]*\|[^\s#?|,]+|engineio:[a-z]+(?:,\+overflow)?|batch:ns:\/[^\s#?]+)$/
+const isProtocolOpId = (s: string): boolean => PROTOCOL_OP_ID_RE.test(s) || SOCKETIO_PROTOCOL_OP_ID_RE.test(s)
 /** One `#<opId>` candidate segment (up to the next `#`, `?`, or whitespace). */
 const OP_ID_SEGMENT_RE = /^[^\s#?]*/
 /** Socket.IO opId families: their canonical key carries the `socketio:` transport prefix. */
@@ -56,7 +58,7 @@ export interface MintOperationKeyOptions {
 /** The protocol opId when `opId` is multiplexed-protocol shaped (`gql:…`, `next-action:…`), else `''` (REST opIds). */
 export function protocolOpIdOf(opId: string | null | undefined): string {
   const trimmed = typeof opId === 'string' ? opId.trim() : ''
-  return PROTOCOL_OP_ID_RE.test(trimmed) ? trimmed : ''
+  return isProtocolOpId(trimmed) ? trimmed : ''
 }
 
 /**
@@ -68,7 +70,7 @@ export function splitOperationSuffix(endpoint: string | null | undefined): { pat
   const hIdx = raw.indexOf('#')
   for (let i = hIdx; i >= 0; i = raw.indexOf('#', i + 1)) {
     const opId = OP_ID_SEGMENT_RE.exec(raw.slice(i + 1))?.[0] ?? ''
-    if (PROTOCOL_OP_ID_RE.test(opId)) return { path: raw.slice(0, i), opId }
+    if (isProtocolOpId(opId)) return { path: raw.slice(0, i), opId }
   }
   return { path: hIdx >= 0 ? raw.slice(0, hIdx) : raw, opId: '' }
 }

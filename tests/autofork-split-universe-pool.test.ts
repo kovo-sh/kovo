@@ -31,6 +31,7 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET, pooledLaunch } from './helpers/fork-db-ports.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const SIGNAL = (): AbortSignal => AbortSignal.timeout(4_000)
@@ -205,6 +206,7 @@ function sqliteLab(t: TestContext) {
       }
       return ''
     },
+    readSession: HERMETIC_READS,
   }
   const universe = createLabUniversePort({ standby: 1 })
   t.after(async () => {
@@ -370,6 +372,7 @@ describe('otherContainerMounts: this run’s own cloned fork servers never refus
                   Mounts: [{ Type: 'volume', Name: '', Destination: '/data', RW: true }],
                 },
               ]),
+        readSession: HERMETIC_READS,
       },
       {
         ...{ runId: RUN, primary: PRIMARY, ownForkRoles: new Set(['fork-pg']) },

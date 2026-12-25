@@ -1,12 +1,13 @@
 /**
- * MySQL-family client binary ladder (`lab-db-mysql-client.ts`): the cached in-flight `--version` probe is shared by
+ * MySQL-family client binary ladder (`db-engine/mysql-mariadb.ts`): the cached in-flight `--version` probe is shared by
  * every concurrent caller on one `(executor, container, kind, engine)`. One caller aborting its own signal must not
  * reject a second caller whose signal is still live; that caller must still resolve the binary. Synthetic names only.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { resolveMysqlFamilyBin } from '../src/server/runtime/lab/lab-db-mysql-client.ts'
+import { resolveMysqlFamilyBin } from '../src/server/runtime/lab/db-engine/mysql-mariadb.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const CTR = 'kovo-lab-db-00aa11bb22'
 
@@ -28,6 +29,7 @@ function gatedExec(): { exec: DbPlantExecutor; release: () => void } {
         })
       })
     },
+    readSession: HERMETIC_READS,
   }
   return { exec, release }
 }
