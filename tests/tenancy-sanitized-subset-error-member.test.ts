@@ -190,14 +190,7 @@ test('derived clone: an owner read served beside an error never proves a field i
         { id: 'tpl_a1', name: setup.name, description: CANARY },
         post(LIST, setup),
       ),
-      ex(
-        'prb',
-        5,
-        MEMBER,
-        201,
-        { id: 'tpl_a9', ...setup, ...cloned },
-        post(`${PATH}/clone`, {}),
-      ),
+      ex('prb', 5, MEMBER, 201, { id: 'tpl_a9', ...setup, ...cloned }, post(`${PATH}/clone`, {})),
       [ex('owner_read', 3, OWNER, 200, { id: 'tpl_a1', ...setup, ...echo })],
     )
   for (const blank of [null, '']) {
@@ -206,6 +199,9 @@ test('derived clone: an owner read served beside an error never proves a field i
         derived({ region: blank }, { region: null, [key]: LOG }),
         `${key}: the owner's field failed to resolve`,
       )
-    confirmed(derived({ region: blank }, { region: null }), 'a clean owner read serves the same blank')
+    confirmed(
+      derived({ region: blank }, { region: null }),
+      'a clean owner read serves the same blank',
+    )
   }
 })
