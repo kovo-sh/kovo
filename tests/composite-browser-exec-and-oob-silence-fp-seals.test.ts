@@ -32,9 +32,7 @@ import {
   directInternalControlOf,
   type DirectInternalRoundCarrier,
 } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
-import type {
-  HostOobCarrierCustody,
-} from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import type { HostOobCarrierCustody } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
   PAYLOAD,

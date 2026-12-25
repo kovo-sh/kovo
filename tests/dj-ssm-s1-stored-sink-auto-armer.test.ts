@@ -53,9 +53,7 @@ import type {
   InternalSentinelPort,
   ProveOobMint,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import type {
-  ProveOobRoundAttestation,
-} from '../src/server/verify/coding-prove/oob/custody-session.ts'
+import type { ProveOobRoundAttestation } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import {
   attestOobRoundWithHostArms,
   type OobHostArmPort,

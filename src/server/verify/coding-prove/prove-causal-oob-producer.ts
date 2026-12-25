@@ -26,7 +26,11 @@ import type {
 } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { CausalProofFacadeResult, OobCustodyCausalRequest } from '../../kernel/index.ts'
-import { type OobBoundaryReceipt, type OobCustodyInput, writerPrivilegeOf } from './oob/causal-assembly.ts'
+import {
+  type OobBoundaryReceipt,
+  type OobCustodyInput,
+  writerPrivilegeOf,
+} from './oob/causal-assembly.ts'
 import {
   attestOobAddressClass,
   type OobAddressClassAttestation,

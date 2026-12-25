@@ -53,9 +53,6 @@
     ],
     "duplicate-catalog-owner": [
       "src/server/verify/coding-prove/oracle-spec-registry.ts#SDK_MINT_SPECS/SdkMintKind",
-      "src/server/verify/coding-prove/oob/carrier-mint.ts#OOB_CARRIERS/ProveOobCarrier",
-      "src/server/verify/coding-prove/oob/carrier-mint.ts#OOB_CARRIERS/ProveOobCarrier",
-      "src/server/verify/coding-prove/oob/carrier-mint.ts#OOB_CARRIERS/ProveOobCarrier",
       "src/server/verify/coding-prove/sdk-surface-spec.ts#MINTS/SdkMintKind",
       "src/server/verify/coding-prove/sdk-surface-spec.ts#OOB_CARRIER_DOCS/ProveOobCarrier"
     ],

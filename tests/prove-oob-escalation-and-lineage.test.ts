@@ -45,9 +45,7 @@ import {
 } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import {
-  assembleOobCustodyFromTrace,
-} from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
   type HostOobCarrierCustody,
   type HostOobCollectorCustody,

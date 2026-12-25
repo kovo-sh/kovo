@@ -57,7 +57,11 @@ import { wireAuthCustodyPlane } from '../prove-prior-run-custody.ts'
 import { replayProveWireBody } from '../prove-recorded-wire-body.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { type ProveHttpRequest, ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
-import { NonAuthzLeafDepthExceededError, scalarLeaves, tryParseJson } from '../support/json-leaves.ts'
+import {
+  NonAuthzLeafDepthExceededError,
+  scalarLeaves,
+  tryParseJson,
+} from '../support/json-leaves.ts'
 import { OOB_MINT_USAGE, OOB_VERBATIM_URL_HINT, planOobEscalation } from './carrier-mint.ts'
 import {
   assembleOobCustodyFromTrace,
@@ -134,8 +138,8 @@ export interface OobDrainWindow {
 /**
  * One settling round's OOB drain window: one clock anchor (read once; every deadline and `remainingMs` read the same
  * clock) and one round signal shared by the callback await and every in-window control-watch wait: no settlement
- * re-derives its own deadline. Production awaits callbacks for the whole registered window; only a test's `PROVE_OOB_DRAIN_WINDOW.narrowForTests` shortens the await, never the
- * control watch.
+ * re-derives its own deadline. Production awaits callbacks for the whole registered window; only a test's
+ * `PROVE_OOB_DRAIN_WINDOW.narrowForTests` shortens the await, never the control watch.
  */
 export function openOobDrainWindow(roundSignal: AbortSignal): OobDrainWindow {
   const anchorMs = Date.now()
@@ -374,7 +378,8 @@ export type OobCarrierRung =
  * Attest an OOB-rule round: drain the broker, settle the round's recorded exchanges through the causal `oob_custody`
  * kernel (`settleRoundOobCausal`) and, ONLY on a confirmed `oob_callback` discharge, record the carrier's first
  * post-send broker callback into the fact log with the kernel-derived boundary tier. An `oob_custody` round that minted
- * no live canary rejects with `oob_missing_live_mint` (+ mint usage); any other OOB-rule oracle yields `none` (its own receipt rule settles it).
+ * no live canary rejects with `oob_missing_live_mint` (+ mint usage); any other OOB-rule oracle yields
+ * `none` (its own receipt rule settles it).
  */
 export async function attestRoundOobCustody(args: {
   readonly port: ProveOobCustodyPort

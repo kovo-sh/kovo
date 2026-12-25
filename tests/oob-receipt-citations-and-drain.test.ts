@@ -49,9 +49,7 @@ import {
   settleTerminalOracle,
   type TerminalEvidenceExchange,
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
-import {
-  assembleOobCustodyFromTrace,
-} from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
   hostOobCollectorFromBroker,
   type HostOobBrokerView,
@@ -464,20 +462,26 @@ describe('round-close OOB drain', () => {
     assert.equal(code, 'oob_callback_base_unroutable')
     assert.match(hint, /127\.0\.0\.1:7001.*app-a\.lab\.test:3000.*KOVO_CANARY_PUBLIC_URL/)
     assert.equal(fake.drains.length, 1, 'one bounded arm drain; the verdict reads the snapshot')
-    assert.notEqual(fake.drains[0]?.deadlineMs, 0, 'the whole registered window is waited out first')
+    assert.notEqual(
+      fake.drains[0]?.deadlineMs,
+      0,
+      'the whole registered window is waited out first',
+    )
     assert.equal(captures, 1)
   })
 
   it('a host-local target by LAN IP or *.localhost with an async callback fake.drains it (no zero-wait verdict)', async () => {
     for (const origin of ['http://192.168.1.20:3000', 'http://app.localhost:3000']) {
       // The callback lands only once the bounded drain waits: a zero-wait read would see nothing.
-      const fake = fakePort(tokens =>
-        fake.drains.length === 0 ? [] : tokens.map(t => cb(t, 9)),
-      )
+      const fake = fakePort(tokens => (fake.drains.length === 0 ? [] : tokens.map(t => cb(t, 9))))
       const { out, captures } = await drainWith(fake, LOOPBACK_ARMS, origin)
       assert.equal(out.kind, 'drained', origin)
       assert.ok(out.kind === 'drained' && out.callbacks.length >= 1, origin)
-      assert.notEqual(fake.drains[0]?.deadlineMs, 0, `${origin}: the first read is the bounded drain`)
+      assert.notEqual(
+        fake.drains[0]?.deadlineMs,
+        0,
+        `${origin}: the first read is the bounded drain`,
+      )
       assert.equal(captures, 1)
     }
   })
@@ -565,8 +569,10 @@ describe('round-close OOB drain: lab scope and the one re-settle loop', () => {
       let runs = 0
       const out = await drainOobRound({
         ...{ port, armMints: LOOPBACK_ARMS },
-        ...{ probeOrigin: 'http://127.0.0.1:3000', 
-          capture: () => ({ callbacks: callbacksOn(['tok-p', 'tok-c']) }) },
+        ...{
+          probeOrigin: 'http://127.0.0.1:3000',
+          capture: () => ({ callbacks: callbacksOn(['tok-p', 'tok-c']) }),
+        },
         drain: openOobDrainWindow(AbortSignal.timeout(5_000)),
         settle: { run: () => ++runs, pendingMs },
       })

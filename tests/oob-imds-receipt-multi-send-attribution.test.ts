@@ -9,9 +9,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  assembleOobCustodyFromTrace,
-} from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
   type HostOobCarrierCustody,
   type HostOobCollectorCustody,

@@ -94,7 +94,9 @@ export function buildOobDrainCoverageGap(errors: readonly OobDrainError[]): stri
   const first = errors[0]
   const codeSuffix = first?.code ? ` [${first.code}]` : ''
   const detail = first?.message ? `: ${first.message}` : ''
-  return `OOB callback drain degraded (${errors.length} relay/storage error${errors.length === 1 ? '' : 's'} during ${phases}${codeSuffix})${detail}; late async OOB callbacks could not be verified before finalizing.`
+  const count = `${errors.length} relay/storage error${errors.length === 1 ? '' : 's'}`
+  return `OOB callback drain degraded (${count} during ${phases}${codeSuffix})${detail}; ` +
+    'late async OOB callbacks could not be verified before finalizing.'
 }
 
 /** Promote late callbacks within a bounded grace window (cut short by `signal`) and report the drained metrics. */
@@ -358,7 +360,8 @@ export function commitFinalReport(host: FinalizeHost, run: Run): void {
         : ''
       const summary = partial
         ? (failureGaps.length > 0
-            ? `Verification finished with ${failureGaps.length} failed verification worker${failureGaps.length === 1 ? '' : 's'}. A partial report is ready.${drainNote}${degradedNote}`
+            ? `Verification finished with ${failureGaps.length} failed verification worker` +
+              `${failureGaps.length === 1 ? '' : 's'}. A partial report is ready.${drainNote}${degradedNote}`
             : `Verification finished with an OOB drain coverage gap. A partial report is ready.${drainNote}${degradedNote}`)
         : `Verification finished. The complete report is ready.${drainNote}`
       host.storage.message(current.id, current.coordinatorId, 'kovo', summary)

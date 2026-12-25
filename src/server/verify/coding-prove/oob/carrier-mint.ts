@@ -25,6 +25,7 @@ import type {
   ProveOobCustodyPort,
   ProveOobMint,
 } from '../prove-host-ports.ts'
+import { MINT_CONTRACT } from '../prove-mint-contract.ts'
 import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
 import { realmResponseSnapshotOf } from '../prove-sandbox-response.ts'
 import {
@@ -236,13 +237,8 @@ const isReadbackReplyCarrier = (
 ): c is (typeof READBACK_REPLY_CARRIERS)[number] =>
   (READBACK_REPLY_CARRIERS as readonly string[]).includes(c)
 
-/** Every `kovo.mint('oobCanary')` carrier (exhaustive over `ProveOobCarrier`). */
-const OOB_CARRIERS: Readonly<Record<ProveOobCarrier, true>> = {
-  ...{ live: true, json: true, inert: true, imds: true, internal: true },
-  ...{ https: true, internal_https: true, internal_tcp: true, redirect: true },
-}
 const isOobCarrier = (v: unknown): v is ProveOobCarrier =>
-  typeof v === 'string' && Object.hasOwn(OOB_CARRIERS, v)
+  (MINT_CONTRACT.oobCarriers as readonly unknown[]).includes(v)
 
 /** The `carrier` option of `kovo.mint('oobCanary', opts?)` (unknown keys / values fail fast as API misuse). */
 export function oobMintCarrierOf(mintOpts: Record<string, unknown> | undefined): ProveOobCarrier {

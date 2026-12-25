@@ -330,9 +330,7 @@ export async function awaitBrokerCallbacks(
         callbackHits(broker.checkCanary(token, { runId }).hits).map(h => ({ token, ...h })),
       ),
     done: seen =>
-      tokens.every(t =>
-        seen.some(c => c.token === t && OOB_CONFIRMING_PROTOCOLS.has(c.protocol)),
-      ),
+      tokens.every(t => seen.some(c => c.token === t && OOB_CONFIRMING_PROTOCOLS.has(c.protocol))),
     intervalMs: BROKER_POLL_INTERVAL_MS,
     ...bound,
     clock: SYSTEM_POLL_CLOCK,

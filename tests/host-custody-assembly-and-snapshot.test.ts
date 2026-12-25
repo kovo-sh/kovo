@@ -16,9 +16,7 @@ import { after, before, describe, it } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import '../src/server/storage/oob-relay.ts'
-import {
-  assembleOobCustodyFromTrace,
-} from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import {
   openOobDrainWindow,

@@ -26,10 +26,12 @@ function drainEgressArms(
     capture: () => {
       const custody = port.snapshot(roundTokens, facts)
       const watch = custody.custodyOf(probe.token)
-      return watch && {
-        observedUntilMs: watch.observedUntilMs,
-        callbacks: custody.callbacksOn(roundTokens),
-      }
+      return (
+        watch && {
+          observedUntilMs: watch.observedUntilMs,
+          callbacks: custody.callbacksOn(roundTokens),
+        }
+      )
     },
     settle: { run: () => null, pendingMs: () => null },
   })

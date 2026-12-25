@@ -21,9 +21,7 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 import { addressClassTier } from '../src/server/kernel/support/oob-custody-trigger.ts'
-import {
-  assembleOobCustodyFromTrace,
-} from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
   type HostOobCarrierCustody,
   type HostOobCollectorCustody,

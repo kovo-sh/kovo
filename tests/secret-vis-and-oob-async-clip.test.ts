@@ -23,9 +23,7 @@ import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { redactWithCrossPersonaWitness } from '../src/server/boundary/transport/broker-cross-persona-witness.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { redact } from '../src/server/redact.ts'
-import {
-  assembleOobCustodyFromTrace,
-} from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
   type HostOobCarrierCustody,
   type HostOobCollectorCustody,
