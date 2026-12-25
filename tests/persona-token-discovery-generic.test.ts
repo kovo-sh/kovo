@@ -346,3 +346,44 @@ test('a lone UUID-shaped login field is replayed like any candidate and fails cl
   assert.ok(calls[1] && calls[1] !== traceId, 'decoy precedes the candidate')
   assert.equal(calls[2], traceId)
 })
+
+test('a denial body that rotates a request id keeps the valid bearer: the status alone tells them apart', async () => {
+  const discovery = discoverLoginTokenCandidates({ x: OPAQUE_A, y: OPAQUE_B })
+  let n = 0
+  const verdict = await selectLoginToken(discovery, {
+    hasCookieSession: false,
+    probe: async bearer => {
+      n += 1
+      return bearer === OPAQUE_B
+        ? { status: 200, body: `{"me":"member","requestId":"req-${n}"}` }
+        : { status: 401, body: `{"error":"denied","requestId":"req-${n}"}` }
+    },
+  })
+  assert.equal(verdict.verdict, 'confirmed')
+  assert.equal(verdict.token?.value, OPAQUE_B)
+})
+
+test('a 200 page that rotates only its nonce confirms the bearer that changes the page, and no other', async () => {
+  const page = (who: string) => ({
+    status: 200,
+    body: `<script nonce="${randomUUID()}">boot()</script><p>${who}</p><!-- ${randomUUID()} -->`,
+  })
+  const select = (valid: string | null) =>
+    selectLoginToken(discoverLoginTokenCandidates({ x: OPAQUE_A, y: OPAQUE_B }), {
+      hasCookieSession: false,
+      probe: async bearer => page(bearer !== null && bearer === valid ? 'member' : 'guest'),
+    })
+  assert.equal((await select(OPAQUE_B)).token?.value, OPAQUE_B)
+  assert.equal((await select(null)).verdict, 'ambiguous')
+})
+
+test('a status that drifts across the candidate replay window never confirms a candidate', async () => {
+  let call = 0
+  const verdict = await selectLoginToken(discoverLoginTokenCandidates({ x: OPAQUE_A }), {
+    hasCookieSession: false,
+    // The target recovers right as the candidate is replayed: baseline and first decoy 503, then 200 for anyone.
+    probe: async () => ({ status: call++ < 2 ? 503 : 200, body: 'public' }),
+  })
+  assert.equal(verdict.token, null)
+  assert.match(verdict.verdict === 'confirmed' ? '' : verdict.reason, /drifted/)
+})

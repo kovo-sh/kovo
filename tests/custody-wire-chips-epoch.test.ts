@@ -33,6 +33,8 @@ import {
 } from '../src/server/boundary/transport/broker-jar-cookies.ts'
 import type { JarCookieEntry } from '../src/server/boundary/transport/broker-jar-types.ts'
 import { cookieSlotDomain } from '../src/server/core/http/cookie-scope.ts'
+import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
 
 const APP = new URL('https://app.example.test/login')
 const ORIGIN = APP.origin
@@ -119,6 +121,47 @@ describe('CHIPS Partitioned', () => {
       assert.deepEqual(seeds, [])
       assert.deepEqual(dropped, [{ name: 'sid', reason: 'partitioned' }])
     }
+  })
+
+  test('a refresh seeds an own-site cookie first-party, and leaves an embedded or plain one as it was', async () => {
+    const cookie = (name: string, partitionKey?: string) => ({
+      ...{ name, value: `${name}-session-0123456789`, domain: APP.hostname, path: '/', expires: -1 },
+      ...{ httpOnly: true, secure: true, sameSite: 'None' as const },
+      ...(partitionKey !== undefined && { partitionKey }),
+    })
+    let seeded: unknown
+    const stop = new Error('seed captured')
+    const cookies = [
+      cookie('own', 'https://example.test'),
+      { ...cookie('shared', 'https://example.test'), domain: `.${APP.hostname}` },
+      cookie('embedded', 'https://embedder.example'),
+      cookie('plain'),
+    ]
+    await assert.rejects(
+      refreshBrowserSessionForTest({
+        ...{ storageState: { cookies, origins: [] }, targetOrigin: ORIGIN, verifyPath: '/me' },
+        resolveHost: async () => ['93.184.216.34'],
+        launchBrowser: async () =>
+          asAuthBrowserDriver({
+            newContext: async options => {
+              seeded = options?.['storageState']
+              throw stop
+            },
+            close: async () => undefined,
+          }),
+      }),
+      stop,
+    )
+    const seeds = (seeded as { cookies: Record<string, unknown>[] }).cookies
+    assert.deepEqual(
+      seeds.map(c => [c['name'], c['partitionKey'], c['_crHasCrossSiteAncestor']]),
+      [
+        ['own', 'https://example.test', false],
+        ['shared', 'https://example.test', false],
+        ['embedded', 'https://embedder.example', undefined],
+        ['plain', undefined, undefined],
+      ],
+    )
   })
 
   test('a clear without Partitioned keeps the partitioned cookie in both jars; the matching clear removes it', () => {

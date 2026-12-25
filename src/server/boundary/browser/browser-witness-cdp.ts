@@ -19,7 +19,6 @@ import {
   type CrossSiteWireLog,
 } from '../../core/ports/browser-witness.ts'
 import {
-  CROSS_SITE_CDP_MAX_RECORDS,
   CdpWireLedger,
   cdpNum,
   cdpObj,
@@ -87,7 +86,7 @@ export interface CdpWitnessBus {
   /** Every witnessed hop in issue order, sealed iff complete and lossless. */
   hops(): readonly CdpWitnessedHop[]
   wireLog(): CrossSiteWireLog
-  /** Requests and OOPIFs past {@link CROSS_SITE_CDP_MAX_RECORDS} (counted, never kept). */
+  /** Requests past the ledger's retention ceiling (counted, never kept). */
   omitted(): number
   /** Every OOPIF attached so far finished its instrumentation and was resumed. */
   attachesSettled(signal: AbortSignal): Promise<void>
@@ -163,7 +162,6 @@ export async function attachCdpWitnessBus(
   const attaches = new Set<Promise<void>>()
   const waiters = new Set<() => void>()
   const gaps: BrowserWitnessGap[] = []
-  let omittedTargets = 0
   let seq = 0
   let preexisting = true
   const wake = (): void => {
@@ -281,15 +279,10 @@ export async function attachCdpWitnessBus(
         void listeners.set(event, [...(listeners.get(event) ?? []), listener]),
     }
     const child: ChildSession = { session, listeners, pending, joined: new Set() }
-    const kept = children.size < CROSS_SITE_CDP_MAX_RECORDS
     children.set(sessionId, child)
     const running = params.waitingForDebugger === false
     const late = running && !preexisting
     const instrumented = async (): Promise<void> => {
-      if (!kept) {
-        omittedTargets += 1
-        throw new Error('past the witnessed target ceiling')
-      }
       const url = await enable(session)
       if (running && session.frameId !== null) ledger.loadUnobserved(session.frameId)
       // Chromium started the frame on its own (a sandboxed `srcdoc`), so its first requests went unseen; the error page
@@ -313,7 +306,6 @@ export async function attachCdpWitnessBus(
       )
       .finally(() => {
         attaches.delete(task)
-        if (!kept) children.delete(sessionId)
         wake()
       })
     attaches.add(task)
@@ -368,7 +360,7 @@ export async function attachCdpWitnessBus(
         { kind: 'incomplete', exchanges: [], gaps: [first, ...rest] },
       ])
     },
-    omitted: () => ledger.omitted() + omittedTargets,
+    omitted: () => ledger.omitted(),
     attachesSettled: signal => waitUntil(signal, () => attaches.size === 0),
     drain: async (signal, also) => {
       const settled = () => attaches.size === 0 && ledger.settled() && also()

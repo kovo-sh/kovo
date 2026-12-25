@@ -14,6 +14,7 @@ import {
   scopeToPersona,
 } from '../custody/vault.ts'
 import type { PlaywrightStorageState } from '../custody/vault.ts'
+import { schemefulSite } from '../../public-suffix.ts'
 import { readContextStorageState, seedContextSessionStorage } from './context-storage-state.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import { canonicalPathAndQuery, normalizeScopeOrigin } from '../../core/scope/policy.ts'
@@ -158,6 +159,26 @@ export function admitRefreshTarget(candidate: RefreshTargetCandidate): AdmittedR
   return target
 }
 
+/** A refresh seed cookie; `_crHasCrossSiteAncestor` is Playwright's spelling of the CHIPS key's ancestor bit. */
+type RefreshSeedCookie = PlaywrightStorageState['cookies'][number] & {
+  readonly _crHasCrossSiteAncestor?: false
+}
+
+/**
+ * `cookie` as the refresh context is seeded with it. A CHIPS cookie keyed to its own site was set first-party, and
+ * Playwright defaults the ancestor bit to `true`: a partition the top-level verify page never reads, so the session would
+ * look signed out. One keyed to another (embedding) site keeps that default.
+ */
+function refreshSeedCookie(cookie: PlaywrightStorageState['cookies'][number]): RefreshSeedCookie {
+  const site = cookie.partitionKey === undefined ? null : URL.parse(cookie.partitionKey)
+  if (site === null) return cookie
+  const own = schemefulSite({
+    protocol: site.protocol,
+    hostname: cookie.domain.replace(/^\./, '').toLowerCase(),
+  })
+  return own === cookie.partitionKey ? { ...cookie, _crHasCrossSiteAncestor: false } : cookie
+}
+
 /**
  * Load a persisted Playwright `storageState` into a fresh headless Chromium context routed
  * through `EgressGateway.createLoopbackProxy`, navigate to the admitted verify URL, wait until the app's own JS SDK has
@@ -224,7 +245,12 @@ export async function refreshBrowserSession(
         return guard
       },
       ...{ policy: egressPolicy, extraHosts: [], observer, timers: options.timers, signal },
-      contextOptions: { storageState: filteredInputStorageState },
+      contextOptions: {
+        storageState: {
+          ...filteredInputStorageState,
+          cookies: filteredInputStorageState.cookies.map(refreshSeedCookie),
+        },
+      },
     })
     const { context, page, activity } = browserSession
     const verifyPage = page

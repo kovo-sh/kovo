@@ -17,7 +17,6 @@
  *   through a world-scoped CDP binding with Chromium's own `e.isTrusted`; a script-dispatched event is `isTrusted: false`.
  */
 import {
-  CROSS_SITE_CDP_MAX_RECORDS,
   cdpList as list,
   cdpNum as num,
   cdpObj as obj,
@@ -29,9 +28,9 @@ import {
   type CdpWitnessTarget,
 } from './browser-witness-wire-ledger.ts'
 import type { CdpWitnessBus } from './browser-witness-cdp.ts'
+import { WitnessRetention } from './witness-retention.ts'
 import type { HostExecutionAttestor } from './scoped-browser-types.ts'
 
-export { CROSS_SITE_CDP_MAX_RECORDS } from './browser-witness-wire-ledger.ts'
 export type { CdpWitnessTarget } from './browser-witness-wire-ledger.ts'
 
 // kovo-cap: physical:CROSS_SITE_POST_MESSAGE_BYTES — per-message payload retained from the isolated-world listener (over-ceiling = null).
@@ -104,7 +103,7 @@ export interface CrossSitePostMessage {
 /**
  * The receiving frame of one witnessed message, bound host-side: the reporting isolated-world context's CDP frame id
  * and security origin (`Runtime.executionContextCreated`), the listener's own `self.origin` and `window.name` at the
- * event. `unbound`: the context was never reported (or past the record ceiling), so the receiver is unattested.
+ * event. `unbound`: the context was never reported (or past the retention ceiling), so the receiver is unattested.
  */
 export type CrossSiteMessageReceiver =
   | {
@@ -181,7 +180,7 @@ export interface CrossSiteCdpWitness {
   requests(): readonly CdpExtraInfoRequest[]
   oopifTargets(): readonly CdpOopifTarget[]
   postMessages(): readonly CrossSitePostMessage[]
-  /** Records past {@link CROSS_SITE_CDP_MAX_RECORDS} (counted, never kept). */
+  /** Records past the retention ceiling (counted, never kept). */
   omitted(): number
   /** Two-stage hit-test of the viewport point through the iframe owning a witnessed OOPIF. */
   hitTest(point: { readonly x: number; readonly y: number }): Promise<CrossSiteHitTest>
@@ -323,6 +322,7 @@ export async function attachCrossSiteCdpWitness(
   /** Witness-world execution contexts: `<session>:<contextId>` -> frame id (and its CDP security origin). */
   const contextFrames = new Map<string, string>()
   const contextOrigins = new Map<string, string>()
+  const retention = new WitnessRetention('cross-site frame witness')
   let omitted = 0
   let dialogEvents = 0
   let embedderTopLevelNavs = 0
@@ -332,8 +332,8 @@ export async function attachCrossSiteCdpWitness(
   }
 
   const keep = <T>(items: T[], item: T): void => {
-    if (items.length >= CROSS_SITE_CDP_MAX_RECORDS) omitted += 1
-    else items.push(item)
+    if (retention.admit(JSON.stringify(item))) items.push(item)
+    else omitted += 1
   }
   /** One witnessed CDP event from the page or an OOPIF. */
   const onEvent = ({ target, key: session }: CdpWitnessSession, method: string, params: Json) => {
@@ -361,10 +361,10 @@ export async function attachCrossSiteCdpWitness(
       const frameId = str(obj(context.auxData).frameId)
       const key = cdpIdKey(session, num(context.id))
       if (frameId === null || key === null || context.name !== WITNESS_WORLD) return
-      if (contextFrames.size >= CROSS_SITE_CDP_MAX_RECORDS) omitted += 1
+      const origin = str(context.origin)
+      if (!retention.admit(key, frameId, origin ?? '')) omitted += 1
       else {
         contextFrames.set(key, frameId)
-        const origin = str(context.origin)
         if (origin !== null) contextOrigins.set(key, origin)
       }
     } else if (method === 'Page.javascriptDialogOpening') {

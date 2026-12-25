@@ -14,6 +14,7 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { cookieCodec } from '../../src/server/boundary/auth/auth-credential-codec.ts'
+import { SessionLivenessError } from '../../src/server/boundary/auth/session-liveness.ts'
 import {
   crossSiteSeedCookies,
   openCrossSiteLiveOrigin,
@@ -26,6 +27,7 @@ import type { PersonaCookieRecord } from '../../src/server/boundary/custody/vaul
 import type { Grant } from '../../src/server/boundary/transport/broker.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/index.ts'
 import type { ProveBrowserBinding } from '../../src/server/verify/coding-prove/prove-host-core.ts'
+import { refreshBrowserSessionForTest } from '../helpers/browser-session-test-factory.ts'
 import { attestedPersonas, proveHostTestPorts } from '../helpers/prove-host-test-ports.ts'
 
 const SESSION = 'principal-a-session-0123456789abcdef'
@@ -227,6 +229,34 @@ describe('browser_csrf on a CHIPS Partitioned session (real Chromium)', () => {
       assert.deepEqual(await seeded.cookies(), stored)
     } finally {
       await browser.close()
+    }
+  })
+
+  test('a session refresh stays signed in on a first-party Partitioned session, and not on an embedded one', async () => {
+    const app = await startApp('none')
+    try {
+      const refresh = (partitionKey: string) =>
+        refreshBrowserSessionForTest({
+          storageState: {
+            cookies: [
+              {
+                ...{ name: 'sid', value: SESSION, domain: '127.0.0.1', path: '/', expires: -1 },
+                ...{ httpOnly: true, secure: true, sameSite: 'None', partitionKey },
+              },
+            ],
+            origins: [],
+          },
+          ...{ targetOrigin: app.origin, verifyPath: '/api/me', allowLocalLab: true },
+          ...{ settleMs: 200, resolveHost: async () => ['127.0.0.1'] },
+        })
+      const { capture } = await refresh('http://127.0.0.1')
+      assert.deepEqual(
+        capture.cookies.map(c => [c.name, c.value]),
+        [['sid', SESSION]],
+      )
+      await assert.rejects(refresh('https://embedder.example'), SessionLivenessError)
+    } finally {
+      await app.close()
     }
   })
 
