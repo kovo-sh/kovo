@@ -132,11 +132,6 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
     kernel: {
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {}, // no durable run board in this harness
-      prove: async input => ({
-        confirmed: false,
-        oracle: input.oracle,
-        reasonCode: 'insufficient',
-      }),
       listOracles: () => ['cross_tenant_read'],
       runProofScript: async (input: ProofScriptInput) => ({
         confirmed: false,

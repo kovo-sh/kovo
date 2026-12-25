@@ -8,7 +8,6 @@ import {
 import type {
   CoverageObligationSignature,
   ProofScriptOutcome,
-  RuntimeProveResult,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 
 const rejected = (
@@ -22,13 +21,6 @@ const rejected = (
 
 describe('classifyProveOutcome — the five settled classes', () => {
   test('confirmed requires a host-minted receipt id', () => {
-    const result: RuntimeProveResult = {
-      confirmed: true,
-      oracle: 'o',
-      reasonCode: 'ok',
-      receiptId: 'run:a+b',
-    }
-    assert.equal(classifyProveOutcome(result), 'confirmed')
     const script: ProofScriptOutcome = {
       confirmed: true,
       oracle: 'o',

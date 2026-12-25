@@ -166,7 +166,6 @@ function workerRuntime(
     kernel: {
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {}, // no durable run board in this harness
-      prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'no_diff' }),
       listOracles: () => ['bola'],
       runExploreScript: async () => ({
         ok: true,
@@ -312,6 +311,7 @@ describe('worker sandbox that never starts', () => {
 function bridgeSeam(pool: unknown, turns: number[]) {
   const seam = {
     hostRuntime: liveHostRuntime,
+    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
     storage: {
       event: () => undefined,
       listEndpoints: () => [],

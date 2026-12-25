@@ -32,20 +32,18 @@ import {
  * Root Agent topology (operator ceiling `workerConcurrencyOverride` / CLI `--worker-concurrency`, else
  * `KOVO_WORKER_CONCURRENCY` -> `explicitOverride`, which pins the width and disables burn-rate re-sizing; absent =>
  * budget-scaled and burn-rate re-sized) and the prove-round custody on the run broker (exclusive quiesce leases + round
- * session-jar disposal) under the session assignment the seam transport sends as, and the run's FS sentinel binding
- * (its lab mount, `RunSession.fsSentinel`). Both turn sources resolve the env ceiling identically (mode parity).
+ * session-jar disposal) under the session assignment the seam transport sends as. Both turn sources resolve the env ceiling identically (mode parity).
  */
 export function sessionSeamRunFields(
-  session: Pick<RunSession, 'graph' | 'assignment' | 'fsSentinel'>,
+  session: Pick<RunSession, 'graph' | 'assignment'>,
   concurrency: ScaleRunWorkerConcurrencyInput | undefined,
-): Pick<V9Option7ExecutionSeam, 'concurrencyTopology' | 'v9ProveRoundBroker' | 'v9FsSentinel'> {
+): Pick<V9Option7ExecutionSeam, 'concurrencyTopology' | 'v9ProveRoundBroker'> {
   // An absent `env` reads the operator target-load env through the policy parser's own default (one env reader).
   const explicitOverride =
     concurrency?.explicitOverride ?? parseEnvPhaseBConcurrencyOverride(concurrency?.env)
   return {
     concurrencyTopology: explicitOverride !== undefined ? { explicitOverride } : {},
     v9ProveRoundBroker: { workerId: session.assignment.id, broker: session.graph.broker },
-    v9FsSentinel: session.fsSentinel,
   }
 }
 

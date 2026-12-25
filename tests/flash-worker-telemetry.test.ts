@@ -118,7 +118,6 @@ async function runStoppedWorker(): Promise<Run> {
     personas: [],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: testKernelPort({
-      prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'no_diff' }),
       listOracles: () => [],
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

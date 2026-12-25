@@ -166,6 +166,7 @@ function harness(runId: string, opts: { readonly vault: boolean; readonly mintDe
     void counters.set(name, (counters.get(name) ?? 0) + delta)
   const seam = {
     hostRuntime: liveHostRuntime,
+    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
     v9Transport,
     browser: null,
     storage: { event() {}, run: (id: string) => ({ id, approvedPersonaIds: ['persona-alice'] }) },

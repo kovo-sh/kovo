@@ -123,7 +123,6 @@ function proofRuntime() {
     kernel: {
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {},
-      prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'unused' }),
       listOracles: () => ['cross_tenant_read'],
       runProofScript: async () => {
         started.resolve()

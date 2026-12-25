@@ -2,7 +2,7 @@
  * `PassiveRunFactsLedger` (C43 W0, edge `C43-E8`): a pure passive observer of raw host run facts. It never steers a run
  * (no route bucketing, no obligation queue, no quiescence gate): it only counts what already happened.
  *
- *   - `proveCalls`      — every confirmation-kernel request (`kernel.prove` + `kernel.runProofScript`), observed through
+ *   - `proveCalls`      — every confirmation-kernel request (`kernel.runProofScript`), observed through
  *                         a forwarding decorator on the runtime's kernel port (`observeRuntime`);
  *   - `workersSpawned`  — `lifecycle/spawned` events, and `confirmedCount` — `confirmed` events, both drained from the
  *                         run's append-only board by cursor (`observeBoard`; the board already dedups by kernel receipt);
@@ -93,10 +93,6 @@ export class PassiveRunFactsLedger {
     const k = rt.kernel
     const kernel: KovoScanRuntime['kernel'] = {
       ...k,
-      prove: input => {
-        this.proveCalls += 1
-        return k.prove(input)
-      },
       runProofScript: input => {
         this.proveCalls += 1
         return k.runProofScript(input)

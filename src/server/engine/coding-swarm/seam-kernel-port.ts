@@ -1,11 +1,7 @@
 /**
- * The seam bridge's `kernel` port (extracted from `seam-runtime-bridge.ts`, C38 W3 S8c). Every `CodingProveHost` /
- * kernel confirmation settles ONCE and persists via `FindingSink` (`persistHostConfirmedReceipt`), never re-settled:
+ * The seam bridge's `kernel` port (extracted from `seam-runtime-bridge.ts`, C38 W3 S8c). Every `CodingProveHost`
+ * confirmation settles ONCE and persists via `FindingSink` (`persistHostConfirmedReceipt`), never re-settled:
  *
- *   - `prove`          -> the shared single-hop primitive (`settleSingleHopProve`, hosted runtime parity) over the seam
- *                         fact log and the port's bound confirmation kernel; a kernel confirmation persists as a
- *                         `single_hop` host receipt. No fact log => `seam_fact_log_absent`; an unbound sink or a
- *                         receipt the sink refuses downgrades the verdict (fail closed, never a silent confirm).
  *   - `runProofScript` -> `CodingProveHost` over the seam's single-hop broker send. Host-minted boolean pairs and
  *                         expression challenges carry per-exchange custody stamps into the run fact log; a 2-round
  *                         confirmation persists as a `two_round` host receipt (with its `--parent-receipt` lineage)
@@ -22,7 +18,7 @@
  *                         runtime or a refused write is counted + evented (`coding_swarm.source_lead.*`), never silent.
  *   - KIS              -> every host RBAC kernel evaluation persists its Kernel-Input Snapshot (`liveKisSink`, the
  *                         secret-free capsule): the lead tap's `premise_gap` admission replays it.
- *   - Verdict events   -> every final `prove` / `runProofScript` verdict emits ONE `v9.option7.verify_result` event
+ *   - Verdict events   -> every final `runProofScript` verdict emits ONE `v9.option7.verify_result` event
  *                         + its `VerifyResultLinkage` record (decisive probe -> KIS capsule id, or a pre-kernel stage).
  *   - `kovo.ws`        -> the seam's brokered WebSocket transport (`seam.v9WebSocketTransport`); a seam without one
  *                         leaves `kovo.ws` failing closed (`coding_prove.ws.unavailable`).
@@ -45,8 +41,6 @@ import type {
   ProofScriptOutcome,
   ProveHopRequest,
   RuntimeHttpResponse,
-  RuntimeProveInput,
-  RuntimeProveResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   createCodingProveHost,
@@ -58,10 +52,8 @@ import {
   buildPersistedProveArtifact,
   type PersistedProveArtifact,
 } from '../../verify/coding-prove/prove-artifact.ts'
-import { settleSingleHopProve } from '../../verify/coding-prove/prove-single-hop.ts'
 import { receiptExchangeIdsOf } from '../../verify/coding-prove/prove-receipt-probe.ts'
 import { seamCredentialVaultPort } from './seam-credential-vault.ts'
-import { personaPrivilegeLookup } from '../../verify/coding-prove/prove-persona-privilege.ts'
 import {
   bindRecordedEvidence,
   createProveHostKernel,
@@ -113,22 +105,18 @@ export type SeamFsSentinelBinding =
 declare module '../index.ts' {
   interface V9Option7ExecutionSeam {
     /**
-     * The run's declared FS sentinel binding (live sessions: the run's lab mount; in-process cells: theirs). A seam
-     * that declares none fails closed `unavailable` (`seam_fs_sentinel_undeclared`), never a host temp dir.
+     * The run's declared FS sentinel binding (live sessions: the run's lab mount, else its `unavailable` port;
+     * in-process cells: theirs).
      */
-    readonly v9FsSentinel?: SeamFsSentinelBinding
+    readonly v9FsSentinel: SeamFsSentinelBinding
   }
 }
 
-/** The prove host's sentinel port for the seam's declared binding (undeclared: counted + `unavailable`, fail closed). */
+/** The prove host's sentinel port for the seam's declared binding. */
 export function seamFsSentinelPort(
-  binding: SeamFsSentinelBinding | undefined,
+  binding: SeamFsSentinelBinding,
   bump: (name: string) => void,
 ): ProveFsSentinelPort {
-  if (binding === undefined) {
-    bump('kernel.fs_sentinel_undeclared')
-    return { kind: 'unavailable', reason: 'seam_fs_sentinel_undeclared' }
-  }
   switch (binding.kind) {
     case 'mounted_lab':
       bump(`kernel.fs_sentinel_${binding.port.kind}`)
@@ -157,60 +145,18 @@ declare module '../index.ts' {
   }
 }
 
-/** The prove host's DB snapshot port for the seam's declared one (undeclared: counted + `unavailable`, fail closed). */
-function seamDbSnapshotPort(
-  seam: Pick<V9Option7ExecutionSeam, 'v9DbSnapshot'>,
+/**
+ * The prove host's port for one declared seam port, counted by kind. A required member: only an untyped (cast) seam
+ * omits it, which fails closed `unavailable` (`seam_<name>_undeclared`) like `seamLogsPort`.
+ */
+function declaredSeamPort<P extends { readonly kind: string }>(
+  name: 'db_snapshot' | 'plane_captures' | 'statement_journal' | 'fork_universe',
+  port: P | undefined,
   bump: (name: string) => void,
-): ProveDbSnapshotPort {
-  // A required member: only an untyped (cast) seam omits it, which fails closed like `seamLogsPort`.
-  const port: ProveDbSnapshotPort | undefined = seam.v9DbSnapshot
-  if (port === undefined) {
-    bump('kernel.db_snapshot_undeclared')
-    return { kind: 'unavailable', reason: 'seam_db_snapshot_undeclared' }
-  }
-  bump(`kernel.db_snapshot_${port.kind}`)
-  return port
+): P | { readonly kind: 'unavailable'; readonly reason: string } {
+  bump(`kernel.${name}_${port?.kind ?? 'undeclared'}`)
+  return port ?? { kind: 'unavailable', reason: `seam_${name}_undeclared` }
 }
-
-/** The prove host's plane capture port for the seam's declared one (undeclared: counted + `unavailable`, fail closed). */
-function seamPlaneCapturePort(
-  seam: Pick<V9Option7ExecutionSeam, 'v9PlaneCaptures'>,
-  bump: (name: string) => void,
-): ProvePlaneCapturePort {
-  const port: ProvePlaneCapturePort | undefined = seam.v9PlaneCaptures
-  if (port === undefined) bump('kernel.plane_captures_undeclared')
-  else bump(`kernel.plane_captures_${port.kind}`)
-  return port ?? { kind: 'unavailable', reason: 'seam_plane_captures_undeclared' }
-}
-
-/** The prove host's statement journals for the seam's declared ones (undeclared: counted + `unavailable`, fail closed). */
-function seamStatementJournalPort(
-  seam: Pick<V9Option7ExecutionSeam, 'v9StatementJournal'>,
-  bump: (name: string) => void,
-): ProveStatementJournalPort {
-  const port: ProveStatementJournalPort | undefined = seam.v9StatementJournal
-  bump(
-    port === undefined
-      ? 'kernel.statement_journal_undeclared'
-      : `kernel.statement_journal_${port.kind}`,
-  )
-  return port ?? { kind: 'unavailable', reason: 'seam_statement_journal_undeclared' }
-}
-
-/** The prove host's fork universe for the seam's declared one (undeclared: counted + `unavailable`, fail closed). */
-function seamForkUniversePort(
-  seam: Pick<V9Option7ExecutionSeam, 'v9ForkUniverse'>,
-  bump: (name: string) => void,
-) {
-  const port: ProveForkUniversePort | undefined = seam.v9ForkUniverse
-  bump(port === undefined ? 'kernel.fork_universe_undeclared' : `kernel.fork_universe_${port.kind}`)
-  return port ?? ({ kind: 'unavailable', reason: 'seam_fork_universe_undeclared' } as const)
-}
-
-/** A live read of the bridge's counter sink: `live` while the bridge state carries one, else the named absence. */
-export type SeamLiveCounters =
-  | { readonly kind: 'live'; readonly counters: Readonly<Record<string, number>> }
-  | { readonly kind: 'unavailable'; readonly reason: 'seam_kernel_state_counters_unbound' }
 
 /** Prove-host send: single-hop + the round's abort signal + the exchange's host custody stamper + its held lease. */
 export type SeamProveSend = (
@@ -223,7 +169,7 @@ export type SeamProveSend = (
 
 export type SeamKernelPort = KovoScanRuntime['kernel'] & {
   /** Read-only live view of the bridge's counters (`kernel.*`, `llm.*`, `broker.*`, `coverage.*`) mid-run. */
-  liveCounters(): SeamLiveCounters
+  liveCounters(): Readonly<Record<string, number>>
   /** Bridge close: refuse new rounds, then await every in-flight one, explore or proof (no confirm lands after the report). */
   drainProofs(): Promise<void>
 }
@@ -232,8 +178,8 @@ export type SeamKernelPort = KovoScanRuntime['kernel'] & {
 export interface SeamKernelState {
   readonly runId: string
   readonly seam: V9Option7ExecutionSeam
-  /** The bridge's counter map (`SeamBridgeState.counters`); absent => `liveCounters()` reports `unavailable`. */
-  readonly counters?: ReadonlyMap<string, number>
+  /** The bridge's counter map (`SeamBridgeState.counters`), read live by `liveCounters()`. */
+  readonly counters: ReadonlyMap<string, number>
   bump(name: string, delta?: number): void
 }
 
@@ -314,7 +260,7 @@ export function createSeamKernelPort(
         evidence: { kind: 'unbound', reason: 'seam_fact_log_absent' },
         websocket: port => port,
       }
-  // The port's one bound confirmation kernel (prove-host rounds and single-hop `prove` settle on it).
+  // The port's one bound confirmation kernel (every prove-host round settles on it).
   const kernel = createProveHostKernel()
   const kis = seamKernelSnapshotPort(
     st.seam,
@@ -355,12 +301,14 @@ export function createSeamKernelPort(
     fsSentinels: seamFsSentinelPort(st.seam.v9FsSentinel, name => st.bump(name)),
     credentialVault: seamCredentialVaultPort(st.seam, st.runId, allowedOrigins, n => st.bump(n)),
     targetLogs: seamLogsPort(st.seam, name => st.bump(name)),
-    dbSnapshots: seamDbSnapshotPort(st.seam, name => st.bump(name)),
-    planeCaptures: seamPlaneCapturePort(st.seam, name => st.bump(name)),
-    statementJournal: seamStatementJournalPort(st.seam, name => st.bump(name)),
+    dbSnapshots: declaredSeamPort('db_snapshot', st.seam.v9DbSnapshot, n => st.bump(n)),
+    planeCaptures: declaredSeamPort('plane_captures', st.seam.v9PlaneCaptures, n => st.bump(n)),
+    statementJournal: declaredSeamPort('statement_journal', st.seam.v9StatementJournal, n =>
+      st.bump(n),
+    ),
     // Every checkout outcome is recorded against the universe: a refused explore write's lead reads it (`forkFactOf`).
     forkUniverse: recordingForkUniverse(
-      seamForkUniversePort(st.seam, name => st.bump(name)),
+      declaredSeamPort('fork_universe', st.seam.v9ForkUniverse, n => st.bump(n)),
       reason =>
         recordSeamEvent(st, 'fork_checkout.unavailable', 'Fork universe checkout unavailable.', {
           reason,
@@ -389,10 +337,7 @@ export function createSeamKernelPort(
     // No host-side `onOutcome`: the coverage tap fires on the FINAL verdict, after `FindingSink` persistence.
   })
   return {
-    liveCounters: () =>
-      st.counters
-        ? { kind: 'live', counters: Object.fromEntries(st.counters) }
-        : { kind: 'unavailable', reason: 'seam_kernel_state_counters_unbound' },
+    liveCounters: () => Object.fromEntries(st.counters),
     listOracles: () => proveHost.listOracles(),
     runExploreScript: async input => {
       if (!draining) return tracked(runTrackedExplore(input))
@@ -407,35 +352,6 @@ export function createSeamKernelPort(
     postSourceLead: lead => persistSourceLead(st, lead),
     // Zero-send premise query: no round, lease, verdict event or tap.
     queryRbacPremise: query => proveHost.queryRbacPremise(query),
-    async prove(input: RuntimeProveInput): Promise<RuntimeProveResult> {
-      st.bump('kernel.prove_calls')
-      const result = settleProve(input)
-      st.bump(result.confirmed ? 'kernel.confirmed' : `kernel.rejected.${result.reasonCode}`)
-      // Single-hop `kernel.prove` is a host differential over cited exchanges, never an agent's channel.
-      const verdict = {
-        confirmed: result.confirmed,
-        oracle: result.oracle,
-        reasonCode: result.reasonCode ?? null,
-        failedStage: 'kernel_prove',
-        findingId: result.receiptId ?? null,
-        witnessKind: null,
-      }
-      // Single-hop settles on the bound kernel directly (no KIS family tap): linked only via a pre-kernel refusal.
-      reportSeamVerdict(
-        verdicts,
-        'single_hop',
-        'floor',
-        verdict,
-        factLog
-          ? { kind: 'kernel', probeExchangeId: null }
-          : { kind: 'pre_kernel', stage: 'seam_fact_log_absent' },
-        verdictTargetRouteOf(factLog, {
-          kind: 'single_hop',
-          evidenceRefs: Array.isArray(input?.evidenceRefs) ? input.evidenceRefs : [],
-        }),
-      )
-      return result
-    },
     async drainProofs() {
       const first = !draining
       draining = true
@@ -502,12 +418,8 @@ export function createSeamKernelPort(
       unroutable
         ? { kind: 'pre_kernel', stage: 'oracle_unroutable' }
         : { kind: 'kernel', probeExchangeId: probeExchangeId ?? null },
-      verdictTargetRouteOf(factLog, {
-        kind: 'two_round',
-        probeExchangeId: probeExchangeId ?? null,
-      }),
+      verdictTargetRouteOf(factLog, probeExchangeId ?? null),
     )
-    // The host settles directly (skipping `prove`), so only the final script verdict is counted here.
     st.bump(
       settled.confirmed
         ? 'kernel.confirmed'
@@ -515,48 +427,6 @@ export function createSeamKernelPort(
     )
     onOutcome?.(settled, probeExchangeId)
     return settled
-  }
-
-  /**
-   * Single-hop `kernel.prove`: the shared primitive relays the kernel's verdict over the seam fact log; a confirmation
-   * persists as a `single_hop` host receipt through the run FindingSink (its finding id is the receipt id). No fact
-   * log, an unbound sink or a refused receipt fails closed (downgrade), never a bridge-minted confirmation.
-   */
-  function settleProve(input: RuntimeProveInput): RuntimeProveResult {
-    if (!factLog) {
-      return { confirmed: false, oracle: String(input?.oracle), reasonCode: 'seam_fact_log_absent' }
-    }
-    const settled = settleSingleHopProve(
-      {
-        runId: st.runId,
-        origin: allowedOrigins[0]!,
-        factLog,
-        kernel,
-        personaPrivilegeOf: personaPrivilegeLookup(personas),
-        isRecorded: id => factLog.getExchange(id) != null,
-      },
-      input,
-    )
-    if (settled.kind === 'rejected') return settled.result
-    const { result } = settled
-    const persisted = persistReceipt({
-      oracle: result.oracle,
-      vulnClass: settled.vulnClass,
-      confirmed: result.confirmed,
-      reasonCode: result.reasonCode,
-      exchangeIds: settled.exchangeIds,
-      oobEventIds: [], // a single-hop `kernel.prove` receipt cites no OOB event (buildSingleHopProof)
-      // The host-armed decisive probe names the finding (its fact-log tenant seals a floor cross-tenant crossing).
-      target: hostReceiptTargetOf(null, settled.probeExchangeId),
-      ...(input.hypothesis ? { hypothesis: input.hypothesis } : {}),
-      settlement: 'single_hop',
-    })
-    if (persisted.kind === 'refused') {
-      st.bump(`kernel.prove_sink_rejected.${persisted.reasonCode}`)
-      return { confirmed: false, oracle: result.oracle, reasonCode: persisted.reasonCode }
-    }
-    st.bump('kernel.prove_host_receipt_persisted')
-    return { ...result, receiptId: persisted.ref.findingId }
   }
 
   /** Hand one kernel-confirmed receipt to the run's FindingSink (the one persistence authority); promote a composite. */

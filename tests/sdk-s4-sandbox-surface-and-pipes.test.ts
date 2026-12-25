@@ -116,11 +116,6 @@ async function runSteps(
     kernel: {
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {}, // no durable run board in this harness
-      prove: async i => ({
-        confirmed: false,
-        oracle: i.oracle,
-        reasonCode: 'insufficient_evidence',
-      }),
       listOracles: () => ['bola'],
       runProofScript: async i => ({ confirmed: false, oracle: i.oracle, round: 1 as const }),
       runExploreScript: async () => assert.fail('unexpected explore round'),

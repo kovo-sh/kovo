@@ -115,11 +115,6 @@ async function rootTurn0(): Promise<{ opening: string; counters: Map<string, num
     kernel: {
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {},
-      prove: async (input: { oracle: string }) => ({
-        confirmed: false,
-        oracle: input.oracle,
-        reasonCode: 'insufficient',
-      }),
       listOracles: () => ['cross_tenant_read'],
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

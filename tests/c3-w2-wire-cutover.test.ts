@@ -186,7 +186,6 @@ function runEngine(t: TestContext) {
     openWorkspace: (workerId, signal) => sandbox.openWorkspace(workerId, signal),
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
-      prove: async () => assert.fail('no prove expected'),
       listOracles: () => [],
       runProofScript: async () => assert.fail('no proof round expected'),
       runExploreScript: async () => assert.fail('no explore round expected'),

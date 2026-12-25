@@ -261,6 +261,7 @@ async function fileBoundarySeam(
           }),
         },
       },
+      counters,
       bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     },
     loopbackBrokerSend(t, listener.origin, PERSONAS, factLog),
@@ -340,7 +341,9 @@ test('the run horizon signal aborts a running seam proof round as run_aborted (n
         deadlineMs: Date.now() + 60_000,
         signal: run.signal,
         storage: { event: () => {}, run: (id: string) => ({ id, approvedPersonaIds: [] }) },
+        v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
       },
+      counters: new Map(),
       bump: () => {},
     } as unknown as Parameters<typeof createSeamKernelPort>[0],
     async (_persona, req, signal) => {

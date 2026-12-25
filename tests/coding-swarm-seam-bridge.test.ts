@@ -165,6 +165,7 @@ function harness(opts: HarnessOptions = {}): Harness {
   }
   const seam = {
     hostRuntime: liveHostRuntime,
+    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
     storage: {
       event: (
         _runId: string | null,
@@ -449,138 +450,38 @@ describe('coding swarm seam bridge: broker port', () => {
   })
 })
 
-const ADMIN_PATH = '/api/v1/admin/settings'
-
-/** Anonymous control 401 + forged-token probe on one admin path, recorded as host facts (`vulnerable`: probe reads). */
-function recordAuthBypass(log: HostFactLog, vulnerable: boolean, ids = ['sh-ctl', 'sh-prb']): void {
-  const base = {
-    method: 'GET',
-    origin: ORIGIN,
-    pathAndQuery: ADMIN_PATH,
-    cleanSession: true,
-    actor: 'anonymous',
-  }
-  log.recordExchange({
-    ...base,
-    exchangeId: ids[0]!,
-    status: 401,
-    rawResponseBody: '{"error":"unauthorized"}',
-    timestampMs: 1000,
-  })
-  log.recordExchange({
-    ...base,
-    exchangeId: ids[1]!,
-    status: vulnerable ? 200 : 401,
-    requestHeaders: {
-      authorization: 'Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbiJ9.',
-    },
-    rawResponseBody: vulnerable
-      ? '{"admin":true,"email":"root@tenant.example","apiKeys":["k_01"]}'
-      : '{"error":"unauthorized"}',
-    timestampMs: 1100,
-  })
+/** A 2-round cross-tenant read `recordStoreTransport()` confirms. */
+const recordRead = {
+  oracle: 'tenancy_canary',
+  mode: 'read',
+  targetPath: '/api/records/101',
+  script: `
+    const canary = kovo.mint('victimCanary');
+    const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary } }); kovo.bind({ victimSetup: created });
+    const rec = (await created.json());
+    kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
+    await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
+  `,
 }
 
 describe('coding swarm seam bridge: kernel port', () => {
-  it('settles kernel.prove single-hop through the kernel into the FindingSink and fails closed on rejection', async () => {
-    const h = harness()
-    recordAuthBypass(h.log, true)
-    recordAuthBypass(h.log, false, ['twin-ctl', 'twin-prb'])
-    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
-    const ok = await bridge.runtime.kernel.prove({
-      oracle: 'auth_state_machine',
-      hypothesis: 'forged token reads admin settings',
-      evidenceRefs: ['sh-ctl', 'sh-prb'],
-    })
-    assert.equal(ok.confirmed, true, ok.reasonCode)
-    assert.equal(ok.oracle, 'auth_state_machine')
-    assert.equal(ok.receiptId, 'finding-1')
-    assert.equal(h.sunk.length, 1)
-    assert.equal(h.sunk[0]!.vulnClass, 'auth_bypass')
-    assert.deepEqual(h.sunk[0]!.finding.exchangeIds, ['sh-ctl', 'sh-prb'])
-    // Clean twin: the kernel rejects the denied probe and nothing reaches the FindingSink (0 FP).
-    const no = await bridge.runtime.kernel.prove({
-      oracle: 'auth_state_machine',
-      hypothesis: 'h',
-      evidenceRefs: ['twin-ctl', 'twin-prb'],
-    })
-    assert.equal(no.confirmed, false)
-    assert.equal(no.receiptId, undefined)
-    assert.equal(h.sunk.length, 1)
-    const counters = bridge.snapshot().counters
-    assert.equal(counters['kernel.confirmed'], 1)
-    assert.equal(counters[`kernel.rejected.${no.reasonCode}`], 1)
-    assert.ok(bridge.runtime.kernel.listOracles().includes('cross_tenant_read'))
-    await bridge.close()
-  })
-
-  it('reordered evidence settles to one persisted identity; unrecorded evidence never reaches the sink', async () => {
-    const h = harness()
-    recordAuthBypass(h.log, true)
-    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
-    const prove = (evidenceRefs: string[]) =>
-      bridge.runtime.kernel.prove({ oracle: 'auth_state_machine', hypothesis: 'h', evidenceRefs })
-    assert.equal((await prove(['sh-prb', 'sh-ctl'])).confirmed, true)
-    assert.equal((await prove(['sh-ctl', 'sh-prb', 'sh-ctl'])).confirmed, true)
-    assert.deepEqual(h.sunk[0]!.finding.exchangeIds, h.sunk[1]!.finding.exchangeIds)
-    assert.deepEqual(h.sunk[0]!.artifact.payload, h.sunk[1]!.artifact.payload)
-    const forged = await prove(['sh-ctl', 'sh-prb', 'ex-forged'])
-    assert.deepEqual(forged, {
-      confirmed: false,
-      oracle: 'auth_state_machine',
-      reasonCode: 'evidence_not_in_fact_log',
-    })
-    assert.equal(h.sunk.length, 2)
-    await bridge.close()
-
-    // No run sink bound: the kernel confirmation is downgraded, never a bridge-minted receipt.
-    const unbound = harness({ bindSink: false })
-    recordAuthBypass(unbound.log, true)
-    const unboundBridge = buildCodingSwarmRuntimeFromSeam(unbound.seam, { id: 'run-2' })
-    const refused = await unboundBridge.runtime.kernel.prove({
-      oracle: 'auth_state_machine',
-      hypothesis: 'h',
-      evidenceRefs: ['sh-ctl', 'sh-prb'],
-    })
-    assert.deepEqual(refused, {
-      confirmed: false,
-      oracle: 'auth_state_machine',
-      reasonCode: 'host_receipt_sink_unbound',
-    })
-    await unboundBridge.close()
-  })
-
-  it('routes prove oracle names through the shared single-hop primitive under canonical ids', async () => {
+  it('persists every advertised tenancy oracle name under its canonical route; an unroutable name is refused', async () => {
     const h = harness({ transport: recordStoreTransport() })
-    recordAuthBypass(h.log, true)
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
-    const refs = ['sh-ctl', 'sh-prb']
-    const cases: [string, string, string][] = [
-      ['auth_state_machine', 'auth_state_machine', 'confirmed'],
-      [' AUTH_STATE_MACHINE ', 'auth_state_machine', 'confirmed'],
-      ['not_an_oracle', 'not_an_oracle', 'oracle_not_routable'],
-      ['', '', 'invalid_args'],
-    ]
-    for (const [oracle, canonical, verdict] of cases) {
-      const out = await bridge.runtime.kernel.prove({ oracle, hypothesis: 'h', evidenceRefs: refs })
-      assert.equal(out.oracle, canonical, oracle)
-      assert.equal(out.confirmed ? 'confirmed' : out.reasonCode, verdict, oracle)
-    }
+    const unroutable = await bridge.runtime.kernel.runProofScript({
+      ...recordRead,
+      oracle: 'not_an_oracle',
+    })
+    assert.equal(unroutable.confirmed, false)
+    assert.equal(unroutable.reasonCode, 'oracle_not_routable')
+    assert.equal(h.sunk.length, 0)
+    assert.ok(bridge.runtime.kernel.listOracles().includes('cross_tenant_read'))
     // Every advertised tenancy oracle name persists its 2-round confirmation once, under the canonical route.
-    const script = `
-      const canary = kovo.mint('victimCanary');
-      const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary } }); kovo.bind({ victimSetup: created });
-      const rec = (await created.json());
-      kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
-      await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
-    `
     for (const oracle of ['cross_tenant_read', 'tenancy_canary']) {
-      const before = h.sunk.length
+      const before: number = h.sunk.length
       const out = await bridge.runtime.kernel.runProofScript({
+        ...recordRead,
         oracle,
-        mode: 'read',
-        targetPath: '/api/records/101',
-        script,
       })
       assert.equal(out.confirmed, true, `${oracle}: ${JSON.stringify(out)}`)
       assert.equal(h.sunk.length, before + 1)
@@ -813,7 +714,6 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
           role: 'assistant',
           content: 'probe',
         })
-        await rt.kernel.prove({ oracle: 'tenancy_canary', hypothesis: 'h', evidenceRefs: ['ex-1'] })
       }),
     )
     assert.equal(ok, true)
@@ -1559,17 +1459,6 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
     oracleFamily: 'cross_tenant_read',
     paramOrBodyShapeHash: paramShapeHash([]),
   })
-  /** A run fact log holding a kernel-confirmable single-hop auth bypass (`sh-ctl` / `sh-prb`). */
-  const proveLog = (): HostFactLog => {
-    const log = new HostFactLog()
-    recordAuthBypass(log, true)
-    return log
-  }
-  const directProve = {
-    oracle: 'auth_state_machine',
-    hypothesis: 'h',
-    evidenceRefs: ['sh-ctl', 'sh-prb'],
-  }
   const frontierDb = (): string => {
     const dir = mkdtempSync(join(tmpdir(), 'seam-coverage-'))
     dirs.push(dir)
@@ -1591,18 +1480,21 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
     }
   }
 
-  it('exposes rt.coverage + rt.getCoverageSummary fed by broker hops and kernel.prove verdicts', async () => {
+  it('exposes rt.coverage + rt.getCoverageSummary fed by broker hops and proof-script verdicts', async () => {
+    const store = recordStoreTransport()
     const h = harness({
-      factLog: proveLog(),
-      transport: async (_req, n) => ({
-        status: 200,
-        exchangeId: `ex-${n}`,
-        headers: {
-          'content-type': 'text/html',
-          link: '</api/orders>; rel="a", </api/invoices>; rel="b"',
-        },
-        bodyText: '<html></html>',
-      }),
+      transport: async (req, n) =>
+        req.path === '/'
+          ? {
+              status: 200,
+              exchangeId: `ex-${n}`,
+              headers: {
+                'content-type': 'text/html',
+                link: '</api/orders>; rel="a", </api/invoices>; rel="b"',
+              },
+              bodyText: '<html></html>',
+            }
+          : store(req, n),
     })
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
     const rt = bridge.runtime
@@ -1613,8 +1505,8 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
       round: { kind: 'no_round', reason: 'test' },
     })
     assert.ok((bridge.snapshot().counters['coverage.blackbox.discovery_edges'] ?? 0) > 0)
-    const ok = await rt.kernel.prove(directProve)
-    assert.equal(ok.confirmed, true, ok.reasonCode)
+    const ok = await rt.kernel.runProofScript(recordRead)
+    assert.equal(ok.confirmed, true, JSON.stringify(ok))
     assert.equal(h.sunk.length, 1, 'the confirmation persisted through the run FindingSink')
     const summary = rt.getCoverageSummary()
     assert.equal(summary.byOutcome.confirmed, 1)
@@ -1629,17 +1521,9 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
   })
 
   it('taps coverage on the FINAL settled proof-script verdict: a FindingSink rejection never counts confirmed', async () => {
-    const script = `
-      const canary = kovo.mint('victimCanary');
-      const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary } }); kovo.bind({ victimSetup: created });
-      const rec = (await created.json());
-      kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
-      await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
-    `
-    const input = { oracle: 'tenancy_canary', mode: 'read', targetPath: '/api/records/101', script }
     const unbound = harness({ transport: recordStoreTransport(), bindSink: false })
     const refused = buildCodingSwarmRuntimeFromSeam(unbound.seam, { id: 'run-1' })
-    const rejected = await refused.runtime.kernel.runProofScript(input)
+    const rejected = await refused.runtime.kernel.runProofScript(recordRead)
     assert.equal(rejected.failedStage, 'finding_sink_settlement', JSON.stringify(rejected))
     assert.equal(rejected.reasonCode, 'host_receipt_sink_unbound')
     assert.equal(
@@ -1652,7 +1536,7 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
     await refused.close()
     const h = harness({ transport: recordStoreTransport() })
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-2' })
-    const ok = await bridge.runtime.kernel.runProofScript(input)
+    const ok = await bridge.runtime.kernel.runProofScript(recordRead)
     assert.equal(ok.confirmed, true, JSON.stringify(ok))
     assert.equal(bridge.runtime.getCoverageSummary().byOutcome.confirmed, 1)
     await bridge.close()
@@ -1660,9 +1544,9 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
 
   it('mirrors the ledger onto the durable frontier the run report summarizes, and resumes its open rows', async () => {
     const db = frontierDb()
-    const h1 = harness({ factLog: proveLog(), frontierStore: { db, runId: 'run-1' } })
+    const h1 = harness({ transport: recordStoreTransport(), frontierStore: { db, runId: 'run-1' } })
     const first = buildCodingSwarmRuntimeFromSeam(h1.seam, { id: 'run-1' })
-    await first.runtime.kernel.prove(directProve)
+    await first.runtime.kernel.runProofScript(recordRead)
     const open = first.runtime.coverage.register(signature('/api/never-linked'), 2)
     const ledger = first.runtime.getCoverageSummary()
     assert.equal(ledger.byOutcome.confirmed, 1)
@@ -1687,7 +1571,7 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
     } finally {
       next.close()
     }
-    const h2 = harness({ factLog: proveLog(), frontierStore: { db, runId: 'run-2' } })
+    const h2 = harness({ frontierStore: { db, runId: 'run-2' } })
     const resumed = buildCodingSwarmRuntimeFromSeam(h2.seam, { id: 'run-2' })
     const pending = resumed.runtime.coverage.frontier().pending
     assert.equal(pending.length, ledger.byOutcome.open)
@@ -1705,7 +1589,7 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
   it('resumes transient_error + blocked_missing_prereq rows with their attempts and never counts them settled', async () => {
     const db = frontierDb()
     const first = buildCodingSwarmRuntimeFromSeam(
-      harness({ factLog: proveLog(), frontierStore: { db, runId: 'run-1' } }).seam,
+      harness({ frontierStore: { db, runId: 'run-1' } }).seam,
       { id: 'run-1' },
     )
     const cov = first.runtime.coverage
@@ -1737,7 +1621,7 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
       next.close()
     }
     const resumed = buildCodingSwarmRuntimeFromSeam(
-      harness({ factLog: proveLog(), frontierStore: { db, runId: 'run-2' } }).seam,
+      harness({ frontierStore: { db, runId: 'run-2' } }).seam,
       { id: 'run-2' },
     )
     const frontier = resumed.runtime.coverage.frontier()
@@ -1755,7 +1639,7 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
 
   it('reports ledger counts on v9.option7.completed and persists them before seam.onComplete', async () => {
     const db = frontierDb()
-    const h = harness({ factLog: proveLog(), frontierStore: { db, runId: 'run-1' } })
+    const h = harness({ frontierStore: { db, runId: 'run-1' } })
     const ok = await runCodingSwarmOnSeam(
       h.seam,
       { id: 'run-1' },

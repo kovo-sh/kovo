@@ -8,7 +8,7 @@
  * Opens every retained `kovo.sqlite` and its sibling `agent-sessions/*.sqlite` durable transcripts READ-ONLY and
  * projects a compact, secret-free per-run trajectory: Root vs worker turns, `spawn_worker` launches,
  * `kovo-run` / `kovo-run --prove` calls with the kernel verdict code, `kovo-board` subcommands and their non-zero exits,
- * `finish_scan` dispositions, the host stop summary, host kernel settlements per `source` (`floor` differential vs
+ * `finish_scan` dispositions, the host stop summary, host kernel settlements per `source` (the
  * `agent_prove` proof script, reconciled against `--prove` commands in `settlementCensus`) and confirmed findings.
  * It writes owner-only `<out-dir>/overview.json` and one chronological `<app>-timeline.md` per app.
  *

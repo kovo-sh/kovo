@@ -41,7 +41,6 @@ export const unwiredPremiseQuery: KernelPort['queryRbacPremise'] = () =>
 
 export function testKernelPort(overrides: Partial<KernelPort> = {}): KernelPort {
   return {
-    prove: async () => unwired('prove')(),
     listOracles: () => [],
     runProofScript: async () => unwired('runProofScript')(),
     runExploreScript: async () => UNWIRED_EXPLORE_ROUND,

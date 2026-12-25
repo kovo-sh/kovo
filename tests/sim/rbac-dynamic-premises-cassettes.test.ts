@@ -11,7 +11,6 @@
  *      `kernel.intra_tenant_rbac.dynamic_premise_evaluated > 0`, `rbac.cam_guard_anchor.host_verified > 0`) fire
  *      through real production entrypoints.
  */
-import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -22,7 +21,7 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { composeRun } from '../../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
-import type { BrokerHttpRequest } from '../../src/server/boundary/transport/broker.ts'
+import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../../src/server/boundary/transport/canary-broker.ts'
 import type { KovoEngine } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { LIVE_DENIAL_LEDGER_PAIRS_RECORDED } from '../../src/server/engine/live-role-denial-ledger.ts'
@@ -31,7 +30,7 @@ import { createNullTurnSource } from '../../src/server/orchestration/run-session
 import { disposeRunScope } from '../../src/server/run-disposers.ts'
 import { Store } from '../../src/server/store.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
-import { brokerQuiesceLeaseMethods } from '../helpers/verify-quiesce-custody.ts'
+import { withEnv } from '../helpers/with-env.ts'
 
 /** Run-graph event kind the live dynamic-premise evaluation emits (`src/server/core/ports/run-graph.ts`). */
 const DYNAMIC_PREMISE_EVALUATED_COUNTER_KIND = 'kernel.intra_tenant_rbac.dynamic_premise_evaluated'
@@ -74,52 +73,6 @@ async function startLoopbackApp(
   return `http://127.0.0.1:${port}`
 }
 
-/** Real loopback HTTP broker forwarding persona bearer tokens without mocking wire I/O. */
-function loopbackBroker(tokens: Readonly<Record<string, string>>) {
-  return {
-    runtime: liveHostRuntime,
-    bindRunEgressSeal: () => undefined, // the session seals its run before the first hop
-    ...brokerQuiesceLeaseMethods(), // Plane-1 verify windows hold origins on the run quiesce seam
-    executeHttp: async (req: BrokerHttpRequest) => {
-      const headers: Record<string, string> = { ...(req.headers ?? {}) }
-      if (req.persona && tokens[req.persona]) {
-        headers.authorization = `Bearer ${tokens[req.persona]}`
-      }
-      const response = await fetch(`${req.origin}${req.pathAndQuery}`, {
-        method: req.method,
-        headers,
-        ...(req.body !== undefined && req.method !== 'GET' && req.method !== 'HEAD'
-          ? { body: req.body }
-          : {}),
-        redirect: 'manual',
-      })
-      const body = await response.text()
-      const respHeaders: Record<string, string> = {}
-      response.headers.forEach((v, k) => {
-        respHeaders[k.toLowerCase()] = v
-      })
-      const reqHeaders: Record<string, string> = {}
-      for (const [k, v] of Object.entries(req.headers ?? {})) {
-        if (k.toLowerCase() !== 'authorization' && k.toLowerCase() !== 'cookie') reqHeaders[k] = v
-      }
-      return {
-        origin: req.origin,
-        finalOrigin: req.origin,
-        redirectOrigins: [],
-        method: req.method,
-        pathAndQuery: req.pathAndQuery,
-        personaHandle: req.persona ?? null,
-        status: response.status,
-        mediaType: respHeaders['content-type'] ?? 'application/json',
-        reqHeaders,
-        respHeaders,
-        body,
-        durationMs: 1,
-      }
-    },
-  }
-}
-
 /**
  * The scripted turn source of these cassettes: every observed parameter-free `GET` is sent as each persona, and each one
  * two personas could read is put to the kernel, so a clean twin is judged on real live traffic.
@@ -143,8 +96,15 @@ const DIFFERENTIAL_ENGINE: KovoEngine = {
         if (res.status === 200 && id !== undefined) ok.push(id)
       }
       if (ok.length >= 2)
-        await rt.kernel.prove({
-          ...{ oracle: 'bola', opId: `GET ${path}`, evidenceRefs: ok },
+        await rt.kernel.runProofScript({
+          oracle: 'bola',
+          mode: 'read',
+          targetPath: path,
+          args: { path },
+          script: `
+            kovo.bind({ control: await kovo.http('org_a_owner', kovo.args.path) })
+            await kovo.diff({ probe: () => kovo.http('org_a_member', kovo.args.path) })
+          `,
           hypothesis: `two personas read GET ${path}`,
         })
     }
@@ -206,10 +166,20 @@ async function runLoopbackSession(
     storage.close()
     rmSync(dir, { recursive: true, force: true })
   })
+  // The real broker: the session seals the run, and the persona vault injects each bearer token.
+  const broker = new RequestBroker({
+    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    storage,
+  })
+  const labEnv = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  t.after(() => {
+    broker.closeTransport()
+    labEnv[Symbol.dispose]()
+  })
   const graph = composeRun(
     {
       storage,
-      broker: loopbackBroker({ org_a_owner: OWNER_TOKEN, org_a_member: MEMBER_TOKEN }) as never,
+      broker,
       personaAuth: new PersonaAuthManager(),
       canaryBroker: new CanaryBroker({ storage }),
       profiles: [],
@@ -235,6 +205,12 @@ async function runLoopbackSession(
   })
   await runRunSession(graph, storage.run(runId), createNullTurnSource(DIFFERENTIAL_ENGINE))
   const events = storage.eventsAfter(runId, 0)
+  // Never vacuous: the engine finished, and every differential it ran reached a host verdict.
+  assert.deepEqual(
+    events.filter(e => e.kind === 'v9.option7.failed').map(e => e.message),
+    [],
+  )
+  assert.ok(events.some(e => e.kind === 'v9.option7.verify_result'))
   const findings = storage.queryFindings(runId, {})
   return {
     summary: { confirmedPersisted: findings.filter(f => f.status === 'confirmed').length },

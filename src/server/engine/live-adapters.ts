@@ -386,6 +386,7 @@ export function buildV9LiveSeam(
     v9DbSnapshot: session.dbSnapshot, // DJ-DBDIFF: the run's lab DB row snapshot port (`kovo_lab` / attach / env map)
     v9PlaneCaptures: session.planeCaptures, // P8B-1: the run's lab ext SMTP / HTTP-sink capture planes
     v9StatementJournal: session.statementJournal, // Council 2 M2: the run's DB statement journals (SQL containment)
+    v9FsSentinel: session.fsSentinel, // where `kovo.mint('fsSentinel')` plants: the run's lab mount
     v9ForkUniverse: session.forkUniverse, // P5C: the run's lab fork universe (`kovo.fork` / `kovo.prove({ twins })`)
     // Real rendered visits (the prove host's `kovo.browser`); each visit exchange persists through the run's canonical exchange recorder.
     browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins], browserVisits.record),

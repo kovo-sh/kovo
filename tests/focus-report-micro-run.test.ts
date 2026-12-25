@@ -168,11 +168,6 @@ function harness() {
     kernel: {
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {},
-      prove: async input => ({
-        confirmed: false,
-        oracle: input.oracle,
-        reasonCode: 'insufficient',
-      }),
       listOracles: () => ['cross_tenant_read'],
       runProofScript: async input => ({
         confirmed: false,

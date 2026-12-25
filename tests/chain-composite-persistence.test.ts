@@ -196,6 +196,7 @@ async function proveAndPersist(
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
+        v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
         storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
         swarmRuntime: {
           persistSwarmLead: () => {},
@@ -208,6 +209,7 @@ async function proveAndPersist(
           }),
         },
       },
+      counters: new Map(),
       bump: name => counters.push(name),
     },
     recordingSend(factLog),

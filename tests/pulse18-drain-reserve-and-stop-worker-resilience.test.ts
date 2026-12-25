@@ -256,7 +256,6 @@ function settlementPool(deadlineMs: () => number | null) {
     kernel: {
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {},
-      prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'unused' }),
       listOracles: () => ['cross_tenant_read'],
       runProofScript,
       runExploreScript: async () => ({

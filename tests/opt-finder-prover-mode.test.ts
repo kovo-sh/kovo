@@ -92,7 +92,6 @@ async function runEngine(script: Script) {
     kernel: {
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {},
-      prove: async i => ({ confirmed: false, oracle: i.oracle, reasonCode: 'insufficient' }),
       listOracles: () => ['cross_tenant_read'],
       runProofScript: async i => {
         proofScripts.push(i.script)

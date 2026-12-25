@@ -20,18 +20,16 @@ import {
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from './swarm-proof-api-preamble.ts'
 
-/** Host broker exchange-id response header (the fact-log id `rt.kernel.prove` accepts as an evidence ref). */
+/** Host broker exchange-id response header (the fact-log id of the recorded hop). */
 export const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 /**
- * Who asked the host to settle a verdict, tagged as `source` on every `v9.option7.verify_result` event: `floor` = a
- * single-hop `rt.kernel.prove` differential (rows of runs recorded before the pre-LLM floor was retired),
- * `agent_prove` = an agent's `kovo-run --prove` proof script (`kernel.runProofScript`). Floor rejections never count as
- * agent settlements.
+ * Who asked the host to settle a verdict, tagged as `source` on every `v9.option7.verify_result` event: `agent_prove` =
+ * an agent's proof script (`kernel.runProofScript`).
  */
-export const VERIFY_SETTLEMENT_SOURCES = ['floor', 'agent_prove'] as const
+export const VERIFY_SETTLEMENT_SOURCES = ['agent_prove'] as const
 export type VerifySettlementSource = (typeof VERIFY_SETTLEMENT_SOURCES)[number]
 
-/** A verify-result event's `source` tag; `untagged` for a row written before the tag (never inferred from `mode`). */
+/** A verify-result event's `source` tag; `untagged` for a row without a live tag (never inferred from `mode`). */
 export function verifySettlementSourceOf(
   detail: Readonly<Record<string, unknown>>,
 ): VerifySettlementSource | 'untagged' {

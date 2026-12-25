@@ -79,7 +79,6 @@ function fakeRuntime(c: Capabilities) {
       : {}),
     kernel: {
       listOracles: () => ORACLES,
-      prove: async () => ({ confirmed: false, oracle: 'bola', reasonCode: 'x' }),
       runProofScript: async () => ({ confirmed: false }),
     },
   }

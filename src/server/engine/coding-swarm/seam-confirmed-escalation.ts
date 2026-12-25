@@ -2,7 +2,7 @@
  * Post-confirm escalation facts + `--parent-receipt` preflight (C82 W1-E / W1-F; Harness Law 3: raw host facts, never
  * a cage or a verdict). Wraps the seam `kernel` port exactly like `seam-confirmed-duplicates.ts`:
  *
- *   - every confirmed `prove` / `runProofScript` receipt id of THIS run is remembered (one entry per confirmed receipt,
+ *   - every confirmed `runProofScript` receipt id of THIS run is remembered (one entry per confirmed receipt,
  *     released by `dispose()` at bridge close);
  *   - a real (non `--dry-run`) proof naming a `--parent-receipt` id this run never confirmed is refused BEFORE any round
  *     (`invalid_parent_receipt`, zero requests, `kovo-run` exit 2). The run FindingSink re-resolves every id against
@@ -23,8 +23,6 @@ import type {
   ObligationTier,
   ProofScriptInput,
   ProofScriptOutcome,
-  RuntimeProveInput,
-  RuntimeProveResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type {
   ProofConfirmEscalation,
@@ -41,7 +39,6 @@ import {
 } from './shared-plane-readme.ts'
 
 interface EscalationKernel {
-  prove(input: RuntimeProveInput): Promise<RuntimeProveResult>
   runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome>
 }
 
@@ -91,9 +88,6 @@ function citedExchangeIdsOf(outcome: ProofScriptOutcome): string[] {
 export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): ConfirmedEscalation {
   // kovo-cap: physical: one entry per confirmed receipt of the run, cleared at bridge close.
   const confirmed = new Set<string>()
-  const remember = (ok: boolean, receiptId: string | undefined): void => {
-    if (ok && receiptId !== undefined && receiptId.length > 0) confirmed.add(receiptId)
-  }
   const refuseParents = (input: ProofScriptInput): ProofScriptOutcome | null => {
     const parents = input.parentReceiptIds ?? []
     if (input.dryRun === true || parents.length === 0) return null
@@ -146,7 +140,7 @@ export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): Confir
   const settle = (input: ProofScriptInput, outcome: ProofScriptOutcome): ProofScriptOutcome => {
     const receiptId = outcome.receiptId
     if (!outcome.confirmed || receiptId === undefined || receiptId.length === 0) return outcome
-    remember(true, receiptId)
+    confirmed.add(receiptId)
     if ((input.parentReceiptIds ?? []).length > 0) deps.bump('finding.chain_promoted')
     deps.bump('coding_prove.confirm_escalation_attached')
     return { ...outcome, escalation: escalationOf(outcome, receiptId) }
@@ -156,11 +150,6 @@ export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): Confir
     observeKernel(kernel) {
       return {
         ...kernel,
-        async prove(input: RuntimeProveInput): Promise<RuntimeProveResult> {
-          const result = await kernel.prove(input)
-          remember(result.confirmed, result.receiptId)
-          return result
-        },
         async runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome> {
           const refused = refuseParents(input)
           if (refused !== null) return refused
