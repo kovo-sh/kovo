@@ -13,9 +13,7 @@
 
 /** ASCII hex digit (`0-9`, `A-F`, `a-f`). */
 function isHex(code: number): boolean {
-  return (
-    (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102)
-  )
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102)
 }
 
 /** `text[at]` opens a `%XX` escape (`%` then two hex digits). */

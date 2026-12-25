@@ -244,7 +244,8 @@ function responseShows<A extends WithheldArm>(
   needle: string,
 ): boolean {
   const body = port.responseText(arm)
-  if (body.kind === 'unobserved' || textCarriesPercentDecoded(body.text, needle) !== false) return true
+  if (body.kind === 'unobserved' || textCarriesPercentDecoded(body.text, needle) !== false)
+    return true
   for (const [key, { leaf }] of scalarLeaves(rootOf(port.document(arm))))
     if (key.includes(needle) || leafText(leaf).includes(needle)) return true
   return (

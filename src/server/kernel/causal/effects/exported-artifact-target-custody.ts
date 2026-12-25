@@ -349,7 +349,11 @@ function handsOutCredential(
   { forms, custody }: SenderAtom,
 ): boolean {
   const values = planeHeaderValues(p, issuer, 'response')
-  if (values === null || values.some(v => forms.some(f => textCarriesPercentDecoded(v, f) !== false))) return true
+  if (
+    values === null ||
+    values.some(v => forms.some(f => textCarriesPercentDecoded(v, f) !== false))
+  )
+    return true
   if (forms.some(f => responseShows(p, issuer, f))) return true
   if (mintedAtom(issuer, custody)) return true
   if (credentialAtomContrast(credentialAtomsOf(issuer), sender) === 'same') return false
@@ -363,7 +367,9 @@ function handedOut(p: FactEvidenceProjection, arm: CustodyArm, run: string): boo
   const values = planeHeaderValues(p, arm, 'response')
   if (values === null || values.some(v => textCarriesPercentDecoded(v, run) !== false)) return true
   if (responseShows(p, arm, run)) return true
-  return credentialHeaderEntries(arm.fact).some(([, v]) => textCarriesPercentDecoded(v, run) !== false)
+  return credentialHeaderEntries(arm.fact).some(
+    ([, v]) => textCarriesPercentDecoded(v, run) !== false,
+  )
 }
 
 /** A refused credential-free control was shown `run` (header or body, positively) and never sent it: it is public. */

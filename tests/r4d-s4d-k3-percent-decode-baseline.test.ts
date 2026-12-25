@@ -46,14 +46,28 @@ describe('textCarriesPercentDecoded: the shared run-level decoder', () => {
   })
 
   test('an invalid UTF-8 `%XX` run or a legacy `%uHHHH` escape fails closed (`null`)', () => {
-    for (const text of ['%FF%C3%A9', '%C0%AF', '%E2%82', '10% off %FF then %73ecret', '%u0073ecret'])
+    for (const text of [
+      '%FF%C3%A9',
+      '%C0%AF',
+      '%E2%82',
+      '10% off %FF then %73ecret',
+      '%u0073ecret',
+    ])
       assert.equal(textCarriesPercentDecoded(text, 'secret'), null, text)
     assert.equal(textCarriesPercentDecoded('%FF%C3%A9', 'é'), null)
     assert.equal(textCarriesPercentDecoded('%U0073ecret', 'secret'), null)
   })
 
   test('it agrees with whole-text `decodeURIComponent` whenever that one succeeds', () => {
-    const texts = ['plain', '%73ecret', 'a%20b%2Fc', 'caf%C3%A9', '%E2%82%AC5', '%25%37%33', 'x%41y%42z']
+    const texts = [
+      'plain',
+      '%73ecret',
+      'a%20b%2Fc',
+      'caf%C3%A9',
+      '%E2%82%AC5',
+      '%25%37%33',
+      'x%41y%42z',
+    ]
     for (const text of texts)
       for (const needle of ['secret', 'a b/c', 'café', '€5', '%73', 'AyB', 'zz'])
         assert.equal(
@@ -183,7 +197,10 @@ describe(`4D-02 R3-05: ${CASE} corpus pin (@kernel)`, () => {
     for (const f of LEASED) assert.ok(PIN.covers.files.includes(f), f)
     const baseline = PIN.exchanges.find(ex => ex.id === PIN.readDisclosurePin.lowBefore)
     assert.ok(baseline?.body.includes('10% off') && baseline.body.includes('width:100%'))
-    assert.ok(!baseline.body.includes(SECRET), 'the baseline spells the secret only percent-encoded')
+    assert.ok(
+      !baseline.body.includes(SECRET),
+      'the baseline spells the secret only percent-encoded',
+    )
   })
 
   test('FP: a percent-encoded secret in the baseline beside a bare `%` rejects (secret_in_baseline)', () => {
@@ -192,7 +209,12 @@ describe(`4D-02 R3-05: ${CASE} corpus pin (@kernel)`, () => {
   })
 
   test('FP: an invalid UTF-8 `%XX` run or a legacy `%uHHHH` escape in the baseline fails closed', () => {
-    for (const share of ['/r?k=%FF%C3%A9', '/r?k=%C0%AF', '/r?k=%E2%82', `/r?k=%u0034${SECRET.slice(1)}`])
+    for (const share of [
+      '/r?k=%FF%C3%A9',
+      '/r?k=%C0%AF',
+      '/r?k=%E2%82',
+      `/r?k=%u0034${SECRET.slice(1)}`,
+    ])
       rejects(replay(baselineShare(share)), 'secret_in_baseline')
   })
 
@@ -204,9 +226,18 @@ describe(`4D-02 R3-05: ${CASE} corpus pin (@kernel)`, () => {
 
   test('TP: a bare `%` on the viewer request plane is no poisoning; the encoded secret on it is', () => {
     const clean = (ex: PinExchange): PinExchange => baselineShare(null)(ex)
-    assert.deepEqual(replay(ex => viewerHeader('10% off')(clean(ex))), CONFIRMED)
+    assert.deepEqual(
+      replay(ex => viewerHeader('10% off')(clean(ex))),
+      CONFIRMED,
+    )
     const encoded = [...SECRET].map(c => `%${c.charCodeAt(0).toString(16)}`).join('')
-    rejects(replay(ex => viewerHeader(`10% off; k=${encoded}`)(clean(ex))), 'secret_poisoned')
-    rejects(replay(ex => viewerHeader('10% off; k=%FF%C3%A9')(clean(ex))), 'secret_poisoned')
+    rejects(
+      replay(ex => viewerHeader(`10% off; k=${encoded}`)(clean(ex))),
+      'secret_poisoned',
+    )
+    rejects(
+      replay(ex => viewerHeader('10% off; k=%FF%C3%A9')(clean(ex))),
+      'secret_poisoned',
+    )
   })
 })
