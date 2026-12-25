@@ -148,6 +148,7 @@ describe('static workspace snapshot', () => {
       "const app = require('express')(); app.get('/from-node-modules', () => {});\n",
     )
     writeFileSync(join(repoRoot, '.git', 'config'), '[core]\n\trepositoryformatversion = 0\n')
+    writeFileSync(join(repoRoot, '.gitignore'), 'dist/\nbuild/\nvendor/\n')
     writeFileSync(join(repoRoot, 'dist', 'bundle.js'), "app.get('/from-dist', () => {});\n")
     writeFileSync(join(repoRoot, 'build', 'out.js'), "app.get('/from-build', () => {});\n")
     writeFileSync(

@@ -1,8 +1,13 @@
 /**
- * Framework route discovery: canonical operation route identity (GraphQL / metadata plane / Next-Action).
+ * Framework route discovery: canonical operation route identity (GraphQL / metadata plane / Next-Action), and committed
+ * source under a directory named like build output or vendored code stays in the repo topology.
  */
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { walkRepoTopology } from '../src/server/discovery/repo-topology.ts'
 import { parseGraphqlSdlOperations } from '../src/server/discovery/route-ir/graphql-sdl.ts'
 import type { StaticExtractedRoute } from '../src/server/discovery/providers/phase0/types.ts'
 import { mintOperationKey } from '../src/server/protocol/operation-key.ts'
@@ -49,4 +54,38 @@ test('canonical operation identity: distinct GraphQL ops (incl. metadata plane) 
       { type: 'Mutation', field: 'rotateKey', line: 8 },
     ],
   )
+})
+
+test('repo topology lists committed vendor / dist / build / out / coverage files; gitignored output and dependencies stay out', t => {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-walker-prune-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const committed = [
+    'build/tasks.ts',
+    'coverage/policy.ts',
+    'dist/openapi.yaml',
+    'out/export.ts',
+    'src/api/vendor/payouts.ts',
+  ]
+  const skipped = [
+    '.git/config',
+    'node_modules/dep/index.js',
+    'packages/web/build/bundle.js',
+    'packages/web/dist/bundle.js',
+    'src/__pycache__/a.py',
+    'venv/lib/site.py',
+  ]
+  for (const rel of [...committed, ...skipped]) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true })
+    writeFileSync(join(root, rel), 'x\n')
+  }
+  writeFileSync(join(root, 'packages/web/.gitignore'), 'dist/\nbuild/\n')
+  const { digest } = walkRepoTopology(root)
+  assert.deepEqual(digest.repoFiles.trim().split('\n'), [
+    'build/tasks.ts',
+    'coverage/policy.ts',
+    'dist/openapi.yaml',
+    'out/export.ts',
+    'packages/web/.gitignore',
+    'src/api/vendor/payouts.ts',
+  ])
 })

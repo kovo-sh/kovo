@@ -7,10 +7,19 @@
  */
 
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { normalizeEndpointTemplate } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { declaredSpecDocumentOperations } from '../src/server/discovery/graph/world-graph-openapi.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
+import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
+import {
+  readRouteIRPaths,
+  selectRouteIRFiles,
+  walkRouteIRFiles,
+} from '../src/server/discovery/route-ir/walker.ts'
 
 // Consolidated from tests/v4-m7-heldout2.test.ts.
 describe('v4-m7 held-out2: path normalization', () => {
@@ -107,5 +116,63 @@ components:
       const parsed = parseJsonOrYaml('a:\n  - b: 1\n    c: two\n  - plain\nd:\n  - "quoted # not a comment"\n')
       assert.deepEqual(parsed, { a: [{ b: 1, c: 'two' }, 'plain'], d: ['quoted # not a comment'] })
     })
+  })
+})
+
+describe('declared specs committed under a build-output or vendor directory name', () => {
+  const specFor = (path: string): string =>
+    `openapi: 3.0.3\npaths:\n  ${path}:\n    get:\n      responses: {}\n`
+  const repo = (
+    t: { after: (fn: () => void) => void },
+    files: Readonly<Record<string, string>>,
+  ): string => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-committed-spec-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    for (const [rel, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, rel)), { recursive: true })
+      writeFileSync(join(root, rel), content)
+    }
+    return root
+  }
+
+  test('a committed dist/openapi.yaml is read by the disk walk, the listed read and the in-memory selection', t => {
+    const files = {
+      'dist/openapi.yaml': specFor('/orders'),
+      'node_modules/dep/openapi.yaml': specFor('/dep'),
+      'src/api/vendor/openapi.yaml': specFor('/payouts'),
+    }
+    const root = repo(t, files)
+    const expected = ['dist/openapi.yaml', 'src/api/vendor/openapi.yaml']
+    const memory = Object.entries(files).map(([path, content]) => ({ path, content }))
+    for (const walk of [
+      walkRouteIRFiles(root),
+      readRouteIRPaths(root, Object.keys(files)),
+      selectRouteIRFiles(memory),
+    ]) {
+      assert.deepEqual(
+        walk.files.map(f => f.path),
+        expected,
+      )
+    }
+    const { records } = extractDeclaredRouteIR({ source: { kind: 'root', root }, signal: null })
+    assert.deepEqual(records.map(r => r.sourceFile).sort(), expected)
+  })
+
+  test('clean twin: gitignored build output, node_modules and .git specs stay skipped', t => {
+    const root = repo(t, {
+      '.gitignore': 'dist/\n/build\nout/\ncoverage/\nvendor/\n',
+      '.git/openapi.yaml': specFor('/git'),
+      'api/openapi.yaml': specFor('/orders'),
+      'build/openapi.yaml': specFor('/build'),
+      'coverage/openapi.yaml': specFor('/coverage'),
+      'node_modules/dep/openapi.yaml': specFor('/dep'),
+      'out/openapi.yaml': specFor('/out'),
+      'packages/web/dist/openapi.yaml': specFor('/dist'),
+      'vendor/openapi.yaml': specFor('/vendor'),
+    })
+    assert.deepEqual(
+      walkRouteIRFiles(root).files.map(f => f.path),
+      ['api/openapi.yaml'],
+    )
   })
 })

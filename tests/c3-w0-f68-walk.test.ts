@@ -60,8 +60,8 @@ describe('code graph walk and overview', () => {
       'src/OrderTest.java': 'class OrderTest {}\n',
       'src/Contest.php': '<?php class Contest {}\n',
       'src/OrderTest.php': '<?php class OrderTest {}\n',
-      'vendor/lib/a.php': '<?php class A {}\n',
-      'web/dist/b.ts': 'export const b = 1\n',
+      'node_modules/lib/a.php': '<?php class A {}\n',
+      'web/.next/b.ts': 'export const b = 1\n',
     })
     assert.deepEqual(g.paths, ['src/Contest.php', 'src/Latest.java'])
     assert.equal(g.gaps, 0)
@@ -78,13 +78,18 @@ describe('code graph walk and overview', () => {
 describe('repo-tree.md name-pruned directories', () => {
   test('lists every skipped tree without admitting its files', () => {
     const digest = buildRepoTopologyDigest(
-      repo({ 'app/a.ts': '1\n', 'vendor/v.php': '1\n', 'web/dist/b.js': '1\n', 'web/c.ts': '1\n' }),
+      repo({
+        'app/a.ts': '1\n',
+        'node_modules/v.js': '1\n',
+        'web/.next/b.js': '1\n',
+        'web/c.ts': '1\n',
+      }),
     )
     assert.equal(digest.repoFiles, 'app/a.ts\nweb/c.ts\n')
     const section = digest.repoTree.split('## Not walked: 2 ')[1] ?? ''
     assert.deepEqual(
       section.split('\n').filter(l => l.startsWith('- ')),
-      ['- `vendor/`', '- `web/dist/`'],
+      ['- `node_modules/`', '- `web/.next/`'],
     )
     assert.equal(digest.telemetry.truncated, 0)
     const clean = buildRepoTopologyDigest(repo({ 'app/a.ts': '1\n' }))
@@ -93,10 +98,10 @@ describe('repo-tree.md name-pruned directories', () => {
 
   test('skipped rows share the byte budget: source rows at the same depth come first, omissions are counted', () => {
     const pruned = Array.from({ length: 6000 }, (_, n) => `packages/p${n}/node_modules/`)
-    const tree = renderRepoTree(['app/a.ts'], { files: 1, truncated: 0 }, ['vendor/', ...pruned])
+    const tree = renderRepoTree(['app/a.ts'], { files: 1, truncated: 0 }, ['.git/', ...pruned])
     assert.ok(Buffer.byteLength(tree) <= REPO_TOPOLOGY_TREE_MAX_BYTES)
     assert.ok(tree.includes('- `app/` files=1'))
-    assert.ok(tree.includes('- `vendor/`\n'))
+    assert.ok(tree.includes('- `.git/`\n'))
     const shown = tree.split('\n').filter(l => l.endsWith('node_modules/`')).length
     assert.ok(shown > 0)
     assert.ok(tree.includes(`_${6000 - shown} skipped directory row(s) omitted`))

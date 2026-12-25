@@ -111,10 +111,11 @@ describe('repo topology digest: OpenAPI-less repos', () => {
       'pom.xml': '<project/>\n',
       'src/main/java/a/Ctl.java': 'class Ctl {}\n',
       'src/main/resources/application.yml': 'server:\n  port: 8080\n',
+      '.gitignore': 'build/\n',
       'build/classes/a/Ctl.class': 'x',
     })
     const d = buildRepoTopologyDigest(root)
-    assert.equal(d.telemetry.files, 3)
+    assert.equal(d.telemetry.files, 4)
     assert.equal(d.repoFiles.trim().split('\n').length, d.telemetry.files)
     assert.match(d.repoTree, /`src\/main\/java\/a\/` files=1 · \.java×1/)
   })

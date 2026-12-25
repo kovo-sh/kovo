@@ -11,9 +11,9 @@
  *
  * Ceilings: the shared route-IR walk ceilings (`DEFAULT_ROUTE_IR_BUDGET` files / depth) plus the registered digest
  * guards (`core/budgets/run-safety-budgets-repo-topology.ts`). Every dropped entry (file ceiling, depth ceiling,
- * unlistable directory, unreadable file) is counted in `truncated`; nothing is dropped silently. Pruned vendored /
- * build trees, gitignored paths, symlinks, binaries (NUL byte in the sniff window) and `isSensitiveRepoPath` paths
- * are excluded from both docs by design, not truncation. The declared-spec candidates among the sensitive paths go to
+ * unlistable directory, unreadable file) is counted in `truncated`; nothing is dropped silently. Pruned dependency /
+ * VCS / tool-cache trees, gitignored paths (build output included), symlinks, binaries (NUL byte in the sniff window)
+ * and `isSensitiveRepoPath` paths are excluded from both docs by design, not truncation. The declared-spec candidates among the sensitive paths go to
  * the host's spec readers only (`withheldSpecPaths`, `withheldSdlPaths`). The pruned trees are listed in `repo-tree.md`, because their name
  * table (`PRUNED_DIRS` / `NOISE_DIRS`) is a Residual Heuristic (Debt) that can hide first-party source. An unreadable
  * repository root fails fast.
