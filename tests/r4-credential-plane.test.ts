@@ -317,7 +317,7 @@ describe('R4-H-17: Inbound provider stream sanitizer preserves protocol structur
       sanitizeProviderStream(streamFromText(responsesWire), providerKey, 'responses', adversarialSecrets),
     ).text()
     const parsedResp = parseSseFrames(sanitizedRespWire)
-    assert.equal(parsedResp.length, responsesFrames.length + 1)
+    assert.equal(parsedResp.length, responsesFrames.length, 'the stream closes at the terminal frame, before `[DONE]`')
     for (let i = 0; i < responsesFrames.length; i++) {
       assert.equal(parsedResp[i]!.eventLine, `event: ${responsesFrames[i]!.type}`, 'SSE event: line must remain intact')
       const data = parsedResp[i]!.data as Record<string, unknown>

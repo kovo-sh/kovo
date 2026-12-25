@@ -1,35 +1,6 @@
 import type { ProviderSettings } from '../../../domain.ts'
+import { decodeSseDeltas } from './provider-stream-inbound.ts'
 import { fields } from './provider-stream-scrub.ts'
-
-// ---------------------------------------------------------------------------
-// Chat Completions SSE observers & session affinity headers
-// ---------------------------------------------------------------------------
-
-function collectChatCompletionsDeltaChars(data: Record<string, unknown>): number {
-  if (!Array.isArray(data.choices) || data.choices.length === 0) return 0
-  const choice = fields(data.choices[0])
-  const delta = fields(choice?.delta)
-  if (!delta) return 0
-  let total = 0
-  if (typeof delta.content === 'string') total += delta.content.length
-  for (const rField of ['reasoning_content', 'reasoning', 'reasoning_text'] as const) {
-    const val = delta[rField]
-    if (typeof val === 'string' && val.length > 0) {
-      total += val.length
-      break
-    }
-  }
-  if (Array.isArray(delta.tool_calls)) {
-    for (const rawTc of delta.tool_calls) {
-      const tc = fields(rawTc)
-      const fn = fields(tc?.function)
-      if (typeof fn?.arguments === 'string') total += fn.arguments.length
-      const custom = fields(tc?.custom)
-      if (typeof custom?.input === 'string') total += custom.input.length
-    }
-  }
-  return total
-}
 
 export interface ChatCompletionsToolCallDelta {
   index?: number
@@ -65,21 +36,6 @@ export function extractChatCompletionsToolCallDeltas(data: Record<string, unknow
   return { truncatedByLength, toolCalls }
 }
 
-/** Responses-protocol delta events whose `delta` string counts toward streamed output text. */
-function isTextDeltaEventType(type: string): boolean {
-  switch (type) {
-    case 'response.output_text.delta':
-    case 'response.refusal.delta':
-    case 'response.reasoning_text.delta':
-    case 'response.reasoning_summary_text.delta':
-    case 'response.function_call_arguments.delta':
-    case 'response.custom_tool_call_input.delta':
-      return true
-    default:
-      return false
-  }
-}
-
 function readFiniteNonNegativeNumber(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value
   if (typeof value === 'string' && value.trim()) {
@@ -111,19 +67,9 @@ export class SseUsageAccumulator {
 
   feedData(data: Record<string, unknown> | '[DONE]' | undefined): void {
     if (!data || data === '[DONE]') return
-    const type = typeof data.type === 'string' ? data.type : ''
-    if (Array.isArray(data.choices)) {
-      this.streamedDeltaChars += collectChatCompletionsDeltaChars(data)
-    } else if (isTextDeltaEventType(type) && typeof data.delta === 'string') {
-      this.streamedDeltaChars += data.delta.length
-    } else if (type === 'content_block_delta') {
-      const delta = fields(data.delta)
-      if (delta) {
-        if (typeof delta.text === 'string') this.streamedDeltaChars += delta.text.length
-        if (typeof delta.thinking === 'string') this.streamedDeltaChars += delta.thinking.length
-        if (typeof delta.partial_json === 'string')
-          this.streamedDeltaChars += delta.partial_json.length
-      }
+    for (const { channel, mirrored, part } of decodeSseDeltas(data)) {
+      // Signatures are not billed output text; mirrored reasoning is the same text under a second field name.
+      if (channel !== 'signature' && !mirrored) this.streamedDeltaChars += part.text.length
     }
 
     const responseObj = fields(data.response)
