@@ -415,7 +415,7 @@ export async function stageAppRepo(
 ): Promise<PinnedRepo> {
   const dir = mkdtempSync(join(scratch, `${app}-`))
   cpSync(join(root, 'apps', app), dir, { recursive: true })
-  gitIn(dir, 'init', '-q')
+  gitIn(dir, 'init', '-q', '--template=') // no sample hooks: nothing in a staged repo runs or reads them
   gitIn(dir, 'add', '.')
   gitIn(dir, 'commit', '-qm', 'intake')
   const pin = await pinRepoIntake(

@@ -211,26 +211,13 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
 
   workerList(runId: string) {
     this.assertTenantRun(runId)
-    return this.session.db
-      .select()
-      .from(tables.assignments)
-      .where(eq(tables.assignments.runId, runId))
-      .orderBy(asc(tables.assignments.createdAt), asc(tables.assignments.title))
-      .all()
+    return this.runLists.assignments().all({ runId })
   }
 
   runnable() {
-    const rows = this.session.db
-      .select()
-      .from(tables.runs)
-      .where(
-        and(
-          eq(tables.runs.workspaceId, this.session.workspace.id),
-          eq(tables.runs.status, 'running'),
-        ),
-      )
-      .orderBy(asc(tables.runs.createdAt))
-      .all()
+    const rows = this.runLists
+      .runningRuns()
+      .all({ workspaceId: this.session.workspace.id })
       .map(row => ({ ...row, allowWebSearch: row.allowWebSearch ?? true }))
     if (!this.session.tenantId) return rows
     return rows.filter(

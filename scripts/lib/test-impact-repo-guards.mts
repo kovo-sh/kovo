@@ -164,6 +164,7 @@ class GuardScan {
   private readonly active = new Set<FnLike>()
   private readonly scripts = new Map<string, { effects: Effects; deps: Map<string, string> }>()
   private readonly activeScripts = new Set<string>()
+  private readonly loads = new Map<string, { effects: Effects; deps: Map<string, string> }>()
 
   constructor(root: string) {
     this.folder = new TracingFolder(root)
@@ -188,18 +189,27 @@ class GuardScan {
       const sf = this.folder.source(test)
       if (!sf) throw new Error(`test-impact-repo-guards: cannot read ${test}`)
       this.walk(sf, new Map(), out, true)
-      for (const mod of this.importClosure(test, underTests)) {
-        const msf = this.folder.source(mod)
-        if (msf) this.walk(msf, new Map(), out, false)
-      }
+      for (const mod of this.importClosure(test, underTests))
+        mergeEffects(out, this.loadEffects(mod))
     } finally {
       this.folder.open.pop()
+      this.folder.release(test) // thousands of test files, each read for its own analysis alone
     }
     return {
       reasons: [...out.reasons].sort(),
       edges: [...out.edges].sort(),
       deps: Object.fromEntries(deps),
     }
+  }
+
+  /** What loading `mod` does (its module-level code alone): every test importing it shares one walk. */
+  private loadEffects(mod: string): Effects {
+    return this.trace(this.loads, mod, () => {
+      const out = effects()
+      const sf = this.folder.source(mod)
+      if (sf) this.walk(sf, new Map(), out, false)
+      return out
+    })
   }
 
   /** Modules whose top-level code runs when the entry is loaded. */
