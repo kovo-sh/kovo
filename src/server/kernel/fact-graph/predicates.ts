@@ -8,8 +8,10 @@ import {
   protocolOperationsOverlapForPublicVeto,
 } from '../../protocol/operation-ir.ts'
 import {
+  boundedIn,
   canonicalizeReflectionText,
   decodeBase64Ascii,
+  identChar,
   threeAlignmentBase64Cores,
 } from './text-codecs.ts'
 import type { ByteReading } from './text-codecs.ts'
@@ -37,6 +39,7 @@ import {
 import type { UnobservedFact } from '../evidence-view/types.ts'
 import { precedes } from '../support/host-window.ts'
 import { jsonRpcBatchVetoScopedOut } from './jsonrpc-batch-veto-scope.ts'
+import { dynSibling, softErrorVetoScopedOut } from './rest-veto-scope.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import {
   CANARY_REFLECTION_MIN_SECRET_CHARS,
@@ -294,7 +297,8 @@ function readingServes(f: FactExchange, status: number, json: unknown): boolean 
  * parses, may serve one, so it reads served (fail closed). Frame / event transports (WebSocket, Socket.IO, SSE, Server
  * Actions) have no such member grammar here and keep their own veto readers. A served refusal never credits a refusal
  * ({@link isRefusalOutcome}), never drops a public-access veto ({@link servedRecord}) and never closes a commit window.
- * WCC-05: so does a non-substantive reply whose untyped error member sits beside data ({@link dataBesideError}).
+ * WCC-05: so does a non-substantive reply whose untyped error member sits beside data ({@link dataBesideError}); one
+ * reply cannot tell a record scalar from a help link, so `hasPublicAccessVeto` scopes that veto over the graph.
  */
 export const servedBesideRefusal = (f: FactExchange): boolean => {
   if (!SERVED_READING_TRANSPORTS.has(f.transport)) return false
@@ -521,15 +525,6 @@ const parseJsonText = (s: string): { ok: true; value: unknown } | { ok: false } 
     if (err instanceof SyntaxError) return { ok: false }
     throw err
   }
-}
-/** ASCII letter / digit / `_` / `-`: a bounded token match needs a non-identifier character on each side. */
-const IDENT_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-'
-const identChar = (c: string | undefined): boolean => c !== undefined && IDENT_CHARS.includes(c)
-/** `t` occurs in `hay` with no identifier character directly before or after it. */
-function boundedIn(hay: string, t: string): boolean {
-  for (let i = hay.indexOf(t); i >= 0; i = hay.indexOf(t, i + 1))
-    if (!identChar(hay[i - 1]) && !identChar(hay[i + t.length])) return true
-  return false
 }
 /**
  * Key / value word-token pairs (`[a-z0-9_]` runs) of a lowercase string: adjacent tokens joined by `:` / `=` (quotes,
@@ -791,29 +786,6 @@ export const hasShareOrGrantInput = (input: {
   scanShareOrGrantPayload({ ...input, signals })
   return signals.size > 0
 }
-const restBase = (
-  f: FactExchange,
-  p = (f.pathAndQuery.split(/[?#]/, 1)[0] ?? '').replace(/;[^/]*/g, ''),
-): string | null => {
-  // BH4-05 review:
-  try {
-    return decodeURIComponent(p).replace(/\/+/g, '/').replace(/\/$/, '').toLowerCase()
-  } catch {
-    return null
-  }
-} // fold aliases; bad % fails closed
-const dynSibling = (
-  g: EvidenceFactGraph,
-  vetoId: string,
-  p: FactExchange,
-  a = restBase(g.exchangesById.get(vetoId) ?? p),
-  b = restBase(p),
-): boolean =>
-  p.transport === 'rest' &&
-  /\/(?::|\{|\[|\*(?:\/|$))/.test(p.pathTemplate) &&
-  a !== null &&
-  b !== null &&
-  a !== b // BH4-05: dynamic `:id` public sibling
 type OverlapArgs = Parameters<typeof protocolOperationsOverlapForPublicVeto>
 const wireReq = (x: FactExchange): OverlapArgs[0] => ({
   origin: x.origin,
@@ -858,7 +830,9 @@ export function hasPublicAccessVeto(
     if (
       vEx &&
       !veto.linksTruncated &&
-      jsonRpcBatchVetoScopedOut(vEx, probe, wantObj, graph.mintedCanaries)
+      (jsonRpcBatchVetoScopedOut(vEx, probe, wantObj, graph.mintedCanaries) ||
+        // recall-53d3ebc908: an untyped anonymous refusal whose own scalars show nothing of the record.
+        softErrorVetoScopedOut(graph, vEx, probe, isObjectIdKey))
     )
       continue
     if (wantObj && (veto.objectIds.includes(wantObj) || veto.linksTruncated))
