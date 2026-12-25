@@ -56,9 +56,9 @@ export interface TransientCooldownPolicy {
 }
 
 /**
- * Persisted `stall` quarantine: a profile that stalled (no substantive token inside its switch window) is `open`
- * from the FIRST strike, so `selectProfilePool` routes concurrent / subsequent cells straight to the next profile in
- * `priority DESC` instead of re-probing the stalling one. Strike N uses `escalationMs[min(N, length) - 1]`.
+ * Persisted `stall` quarantine: one slow turn (no substantive token inside its switch window) only demotes the profile
+ * to `half_open` like any first soft failure, so it stays selectable. From the SECOND consecutive strike it is `open`,
+ * so `selectProfilePool` routes later cells to the next profile. Strike N >= 2 uses `escalationMs[min(N - 1, length) - 1]`.
  */
 export interface StallCooldownPolicy {
   readonly escalationMs: readonly number[]
@@ -164,9 +164,9 @@ export interface ProfileCooldownDecision {
 
 /**
  * Persisted per-profile circuit decision (`recordProfileFailure`): hard -> long open circuit;
- * rate-limited / burst-exhausted -> bounded open cooldown honoring handed-off hints; stall -> open
- * from the first strike (`cooldown.stall` escalation); other soft failures -> half-open first, then
- * exponential open backoff.
+ * rate-limited / burst-exhausted -> bounded open cooldown honoring handed-off hints; other soft
+ * failures -> half-open on the first strike, then open: stalls on the `cooldown.stall` escalation,
+ * the rest on exponential backoff.
  */
 export function decideProfileCooldown(input: ProfileCooldownInput, policy: FailurePolicy = FAILURE_POLICY): ProfileCooldownDecision {
   const { now } = input
@@ -180,14 +180,14 @@ export function decideProfileCooldown(input: ProfileCooldownInput, policy: Failu
       : now + clampRateLimitCooldownMs(input.retryAfterMs, policy)
     return { healthState: 'open', cooldownUntil: until, countsTowardStreak: true }
   }
-  if (input.kind === 'stall') {
-    const steps = policy.cooldown.stall.escalationMs
-    const stepMs = steps[Math.min(steps.length, Math.max(1, input.streak)) - 1] ?? policy.cooldown.transient.maxMs
-    return { healthState: 'open', cooldownUntil: now + stepMs, countsTowardStreak: true }
-  }
   const { firstFailureMs, baseMs, maxMs } = policy.cooldown.transient
   if (input.streak <= 1) {
     return { healthState: 'half_open', cooldownUntil: now + firstFailureMs, countsTowardStreak: true }
+  }
+  if (input.kind === 'stall') {
+    const steps = policy.cooldown.stall.escalationMs
+    const stepMs = steps[Math.min(steps.length, input.streak - 1) - 1] ?? maxMs
+    return { healthState: 'open', cooldownUntil: now + stepMs, countsTowardStreak: true }
   }
   return { healthState: 'open', cooldownUntil: now + Math.min(maxMs, baseMs * 2 ** (input.streak - 2)), countsTowardStreak: true }
 }

@@ -683,15 +683,6 @@
         ]
       }
     ],
-    "src/server/runtime/llm/model-settings-profile-failures.ts": [
-      {
-        "symbol": "sanitizeWorkspaceFailureMap",
-        "binding": "clean",
-        "uses": [
-          "clean[id] ="
-        ]
-      }
-    ],
     "src/server/runtime/llm/provider-transport-hooks.ts": [
       {
         "symbol": "normalizeBeforeRequest",

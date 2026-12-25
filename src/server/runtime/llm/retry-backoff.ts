@@ -7,9 +7,8 @@
  * reachable from a confirmation verdict root.
  *
  * Owns:
- *   1. Typed provider failure codes (`ProviderFailureCode`) and persisted profile failure
- *      metadata (`PersistedProviderFailureMeta`) so circuits switch on stored typed codes
- *      rather than re-classifying redacted/truncated `lastError` prose.
+ *   1. Typed provider failure codes (`ProviderFailureCode`), so circuits switch on typed codes rather than
+ *      re-classifying redacted/truncated `lastError` prose.
  *   2. Provider transport retry eligibility and backoff calculation.
  */
 import { LLM_POOL_COOLDOWN_WAIT_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
@@ -38,13 +37,6 @@ const PROVIDER_FAILURE_CODES: Readonly<Record<ProviderFailureCode, true>> = {
 
 export function isProviderFailureCode(value: unknown): value is ProviderFailureCode {
   return typeof value === 'string' && Object.hasOwn(PROVIDER_FAILURE_CODES, value)
-}
-
-export interface PersistedProviderFailureMeta {
-  readonly kind: ProviderFailureCode
-  readonly hard: boolean
-  readonly status: number | null
-  readonly recordedAt: number
 }
 
 // ---------------------------------------------------------------------------

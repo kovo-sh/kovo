@@ -29,7 +29,11 @@ import {
   resolveProviderRuntimePolicy,
   resolveTurnTimeouts,
 } from '../src/server/provider-runtime-policy.ts'
-import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { decideProfileCooldown, FAILURE_POLICY } from '../src/server/runtime/llm/failure-policy.ts'
+import {
+  selectProfilePool,
+  type ResolvedModelProfile,
+} from '../src/server/runtime/llm/model-settings.ts'
 import { providerPool } from '../src/server/runtime/llm/provider.ts'
 import {
   isReasoningUnsupported,
@@ -466,4 +470,61 @@ test('a cold failback gets the full uncached-prefill allowance, and the switch w
     REASONING_NO_TOKEN_WATCHDOG_MS,
     'a live turn never waits past its no-token watchdog',
   )
+})
+
+test('the idle switch window floors at rolling p99 on every tier, and never exceeds the policy idle window', () => {
+  const policies = [
+    resolveProviderRuntimePolicy(
+      { model: 'm', thinkingLevel: 'off', roleAffinity: 'fast' },
+      { env: {} },
+    ),
+    resolveProviderRuntimePolicy({ model: 'm', thinkingLevel: 'high' }, { env: {} }),
+  ]
+  for (const policy of policies) {
+    const { idleSwitchMs } = tiers[policy.timeoutTier]
+    const idle = (rollingLatencyP99Ms: number | null) =>
+      resolveTurnTimeouts(policy, { hasBackup: true, rollingLatencyP99Ms }).idleTimeoutMs
+    const slower = idleSwitchMs + 1_000
+    assert.ok(slower < policy.idleTimeoutMs, policy.timeoutTier)
+    assert.equal(idle(null), idleSwitchMs, 'no served turn yet: the tier window')
+    assert.equal(idle(1_000), idleSwitchMs, 'a quick profile keeps the tier window')
+    assert.equal(idle(slower), slower, 'a mid-turn pause within the rolling p99 is not a stall')
+    assert.equal(idle(10_000_000), policy.idleTimeoutMs, 'never above the policy idle window')
+  }
+})
+
+// ---------------------------------------------------------------------------------------------
+// 6. One slow turn demotes the persisted profile; only a repeated stall quarantines it
+// ---------------------------------------------------------------------------------------------
+
+test('a first stall stays selectable (half-open); consecutive stalls open on the escalation schedule', () => {
+  const now = 1_000_000
+  const stall = (streak: number) =>
+    decideProfileCooldown({
+      now,
+      hard: false,
+      kind: 'stall',
+      burstExhausted: false,
+      streak,
+      retryAfterMs: null,
+      cooldownUntilMs: null,
+    })
+  const { stall: policy, transient } = FAILURE_POLICY.cooldown
+  const first = stall(1)
+  assert.equal(first.healthState, 'half_open')
+  assert.equal(first.cooldownUntil, now + transient.firstFailureMs)
+  policy.escalationMs.forEach((stepMs, i) => {
+    const repeated = stall(i + 2)
+    assert.equal(repeated.healthState, 'open')
+    assert.equal(repeated.cooldownUntil, now + stepMs)
+  })
+  const last = policy.escalationMs[policy.escalationMs.length - 1]!
+  assert.equal(stall(policy.escalationMs.length + 5).cooldownUntil, now + last)
+
+  const pool = (d: ReturnType<typeof stall>) =>
+    selectProfilePool([
+      { ...flashProfile(), healthState: d.healthState, cooldownUntil: d.cooldownUntil },
+    ])
+  assert.equal(pool(first).length, 1, 'one slow turn never empties a single-profile pool')
+  assert.equal(pool(stall(2)).length, 0)
 })
