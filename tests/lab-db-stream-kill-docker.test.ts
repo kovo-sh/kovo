@@ -5,7 +5,8 @@
  * through the one-shot client, the read rejects and no row of it is ever answered as if whole. The clean twin, the same
  * statement left alone, answers every row, and the session serves the next read.
  *
- * Skips without a container engine or a cached image; `KOVO_REQUIRE_DOCKER_TESTS=1` fails closed. Containers run
+ * Opt-in (CI docker-smoke): runs only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing engine or image fails it;
+ * unset, every case is a named skip and no engine is probed, so a merge gate never starts a container. Containers run
  * hardened (non-root, no capabilities, `--network none`) and are reaped by label (`helpers/container-engines.ts`).
  */
 import assert from 'node:assert/strict'
@@ -23,7 +24,8 @@ import { DB_IMAGES, engineRun, probeEngines } from './helpers/container-engines.
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
-const docker = probeEngines()[0]!
+const docker = REQUIRE_DOCKER ? probeEngines()[0]! : null
+const OPT_IN_SKIP = 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run'
 
 const ROWS = 4000
 /** Rows sent before the statement stalls: several megabytes, far past every client and socket buffer. */
@@ -79,6 +81,7 @@ const FLAVORS: readonly Flavor[] = [
 
 async function killedMidStream(t: TestContext, flavor: Flavor): Promise<void> {
   const image = DB_IMAGES.find(db => db.image.startsWith(`${flavor.engine}:`))!
+  assert.ok(docker !== null, 'reached only under KOVO_REQUIRE_DOCKER_TESTS=1')
   const run = engineRun(t, docker)
   const conn: DbConnection = {
     engine: flavor.engine,
@@ -131,12 +134,9 @@ async function killedMidStream(t: TestContext, flavor: Flavor): Promise<void> {
 }
 
 for (const flavor of FLAVORS) {
-  const cached =
-    docker.kind === 'ready' && [...docker.images].some(i => i.startsWith(`${flavor.engine}:`))
-  const why = docker.kind === 'ready' ? `${flavor.engine} image not cached` : docker.reason
   test(
     `${flavor.engine}: a statement or connection killed mid-stream rejects, never a short answer`,
-    { skip: !cached && !REQUIRE_DOCKER ? why : false, timeout: 180_000 },
+    { skip: REQUIRE_DOCKER ? false : OPT_IN_SKIP, timeout: 180_000 },
     t => killedMidStream(t, flavor),
   )
 }
