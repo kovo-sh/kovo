@@ -324,6 +324,29 @@ export interface KernelCitations {
   readonly role: KernelCitationRole
 }
 
+/** One handle token as telemetry: its sha256 prefix, never its text. */
+export interface KernelHandleToken {
+  readonly fingerprint: string
+  readonly byteLength: number
+  readonly tokenClass:
+    | 'decimal'
+    | 'object_id'
+    | 'digit_bearing'
+    | 'long_opaque'
+    | 'sub_handle_grade'
+  /** The redeemer request plane that carried it: a value, or an argument / JSON key. */
+  readonly plane: 'value' | 'key'
+}
+/** The issuer -> redeemer pair a handle veto rests on (telemetry; never read by confirmation). A blind plane proves no collision: a blind issuer names the redeemer's first uncredited token. */
+export type KernelHandleCollision = {
+  readonly issuerExchangeId: string
+  readonly redeemerExchangeId: string
+} & (
+  | { readonly kind: 'token'; readonly token: KernelHandleToken }
+  | { readonly kind: 'blind_issuer'; readonly token: KernelHandleToken }
+  | { readonly kind: 'blind_redeemer' }
+)
+
 /** The node constructors a leaf failure can name: every `need` leaf kind and `quiet`. */
 export type ObligationLeafKind =
   | ObligationLeaf['kind']
