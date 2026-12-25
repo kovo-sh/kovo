@@ -145,7 +145,7 @@ describe('HAL templated links (RFC 6570)', () => {
     })
     try {
       const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
-      const res = await fetch(url, { headers: { connection: 'close' } })
+      const res = await fetch(url)
       binding.observeExchange({
         url,
         request: GET,
@@ -156,6 +156,7 @@ describe('HAL templated links (RFC 6570)', () => {
       return [...new Set(binding.port.frontier().pending.map(o => o.pathTemplate))].sort()
     } finally {
       binding.dispose()
+      server.closeAllConnections()
       server.close()
     }
   }
