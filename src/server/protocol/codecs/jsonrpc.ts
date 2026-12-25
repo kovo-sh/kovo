@@ -39,8 +39,10 @@ const brandOpId = (s: string): WireOpId => s as WireOpId
 const escToken = (t: string): string =>
   t.replaceAll('\\', '\\\\').replaceAll(':', '\\:').replaceAll(',', '\\,')
 /** The frame op ids no wire token names: an empty upgrade and an opaque frame. */
-const WS_SENTINELS: ReadonlySet<string> = new Set(['handshake', 'unknown'])
-const escWsToken = (t: string): string => (WS_SENTINELS.has(t) ? `\\${t}` : escToken(t))
+const WS_HANDSHAKE = 'handshake'
+const WS_UNKNOWN = 'unknown'
+const escWsToken = (t: string): string =>
+  t === WS_HANDSHAKE || t === WS_UNKNOWN ? `\\${t}` : escToken(t)
 /** One whole op id as a member of a `,`-joined list: batch / GraphQL op ids carry `,` themselves. */
 const escListMember = (opId: string): string => opId.replaceAll('\\', '\\\\').replaceAll(',', '\\,')
 /** Reserved batch members start with `+`, which no token grammar (`METHOD_RE`) admits and no escape produces. */

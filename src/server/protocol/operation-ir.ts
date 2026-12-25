@@ -54,6 +54,7 @@ import {
   denialKindOfReason,
   httpPreamble,
   isRecord,
+  worstFacts,
 } from './wire-error.ts'
 import { multiplexedEnvelopeHasPartialData } from './wire-outcome-control.ts'
 import { bodyTextOf, jsonReadingsOf, textRepeatsJsonKey, wireBodyOf } from './wire-payload.ts'
@@ -274,19 +275,54 @@ export function decodeProtocolResponse(
   const envelope = toResponseEnvelope(res)
   const views = toResponseViews(res, envelope)
   if (views.length === 1) return decodeReading(decoded, views[0]!, rawHeaders)
-  // Two readings of one body name no single answer: neither earns credit, and data in either keeps its veto. What the
-  // status line and headers alone decide (a 403, a login redirect) still stands.
-  const { status, headers } = envelope
-  const hasSubstantiveData = views.some(
-    v => decodeReading(decoded, v, rawHeaders).hasSubstantiveData,
+  return mergeReadings(
+    views.map(v => decodeReading(decoded, v, rawHeaders)),
+    decodeReading(decoded, { status: envelope.status, headers: envelope.headers }, rawHeaders),
+    httpPreamble(envelope) !== null,
   )
-  const dataState = hasSubstantiveData ? 'partial_beside_error' : 'none'
-  const wire = decodeReading(decoded, { status, headers }, rawHeaders)
-  if (httpPreamble({ status, headers }) !== null || wire.outcome === 'denied')
-    return { ...wire, hasSubstantiveData, dataState }
-  const { transport } = wire
-  return { transport, outcome: 'error', errorCause: 'duplicate_key', hasSubstantiveData, dataState }
 }
+
+/**
+ * The one decode of a reply whose repeated key leaves two readings (first-wins, then last-wins). What the status line
+ * and headers alone decide (a 403, a login redirect) stands, and so does an outcome both readings state. When they
+ * disagree no refusal is credited: a last-wins `ok` stays `ok`, because the kernel's publicness vetoes read `ok` as
+ * "may have been served" and an earlier shadowed error must never lift them; anything else is an `error`
+ * (`duplicate_key`). Data in either reading keeps its veto; there is never one clean typed refusal or one payload.
+ */
+function mergeReadings(
+  readings: readonly DecodedResponse[],
+  wire: DecodedResponse,
+  wireDecides: boolean,
+): DecodedResponse {
+  const { transport } = wire
+  const hasSubstantiveData = readings.some(r => r.hasSubstantiveData)
+  const besideError = hasSubstantiveData ? 'partial_beside_error' : 'none'
+  if (wireDecides || wire.outcome === 'denied')
+    return { ...wire, hasSubstantiveData, dataState: besideError }
+  const facts = worstFacts(readings)
+  const agree = readings.every(r => r.outcome === facts.outcome)
+  if (!agree && readings.at(-1)?.outcome === 'ok')
+    return { transport, outcome: 'ok', hasSubstantiveData, dataState: besideError }
+  if (!agree || facts.outcome === 'error')
+    return {
+      transport,
+      outcome: 'error',
+      errorCause: 'duplicate_key',
+      hasSubstantiveData,
+      dataState: besideError,
+    }
+  const has = (state: EnvelopeDataState): boolean => readings.some(r => r.dataState === state)
+  const dataState = DATA_STATES_BY_VETO.find(has) ?? 'none'
+  if (facts.outcome !== 'denied') return { ...facts, transport, hasSubstantiveData, dataState }
+  return { ...facts, transport, hasSubstantiveData, dataState, cleanTypedEnvelope: false }
+}
+
+/** Data states of several readings, the strongest veto first. */
+const DATA_STATES_BY_VETO = [
+  'served_beside_refusal',
+  'partial_beside_error',
+  'clean',
+] as const satisfies readonly EnvelopeDataState[]
 
 /** Decode one JSON reading of a reply against its operation. */
 function decodeReading(

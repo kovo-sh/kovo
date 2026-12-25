@@ -185,3 +185,15 @@ test('pmr-5c4bd2690fb1: an unread (repeated-key) anonymous listing of the owner 
   assert.equal(v.confirmed, false, v.reason)
   assert.equal(v.evidence?.rejectedBy, 'publicness')
 })
+
+test('cprot-w2: a shadowed first refusal beside the served listing never lifts the publicness veto', () => {
+  const data = `"data":${LISTING}`
+  for (const body of [
+    `{"error":{"code":"FORBIDDEN"},"error":null,${data}}`,
+    `{"errors":["auth required"],"errors":[],${data}}`,
+  ]) {
+    const v = verdict(anonRead({ body }))
+    assert.equal(v.confirmed, false, v.reason)
+    assert.equal(v.evidence?.rejectedBy, 'publicness')
+  }
+})

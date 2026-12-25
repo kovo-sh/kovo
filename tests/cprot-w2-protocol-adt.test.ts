@@ -113,24 +113,40 @@ test('a wire frame type never spells a codec sentinel', () => {
 
 describe('a reply with a repeated key has two readings', () => {
   const REQ = { method: 'GET', path: '/api/docs/1' }
-  test('it earns no credit and keeps its data for the veto, in either order', () => {
-    const refusal = '"error":{"code":"FORBIDDEN"}'
-    for (const body of [
-      `{${refusal},"error":null,"data":{"id":"d1"}}`,
-      `{"error":null,${refusal},"data":{"id":"d1"}}`,
-    ]) {
-      const d = decodeProtocolResponse(REQ, { status: 200, body })
-      assert.equal(d.outcome, 'error')
-      assert.equal(d.outcome === 'error' && d.errorCause, 'duplicate_key')
-      assert.equal(d.hasSubstantiveData, true)
-      const { kind } = foldOutcome({
-        status: 200,
-        method: 'GET',
-        pathAndQuery: '/api/docs/1',
-        responseBody: body,
-      })
-      assert.equal(kind, 'error')
+  const read = (body: string) => {
+    const d = decodeProtocolResponse(REQ, { status: 200, body })
+    const ex = { status: 200, method: 'GET', pathAndQuery: '/api/docs/1', responseBody: body }
+    return { d, fold: foldOutcome(ex).kind }
+  }
+  const refusal = (code: string) => `"error":{"code":"${code}"}`
+  const DATA = '"data":{"id":"d1"}'
+
+  test('a last-wins refusal the first copy contradicts is no refusal; its data keeps the veto', () => {
+    const { d, fold } = read(`{"error":null,${refusal('FORBIDDEN')},${DATA}}`)
+    assert.equal(d.outcome, 'error')
+    assert.equal(d.outcome === 'error' && d.errorCause, 'duplicate_key')
+    assert.equal(d.hasSubstantiveData, true)
+    assert.equal(fold, 'error')
+  })
+  test('a shadowed first refusal never lifts the served reading publicness vetoes rest on', () => {
+    const { d, fold } = read(`{${refusal('FORBIDDEN')},"error":null,${DATA}}`)
+    assert.equal(d.outcome, 'ok')
+    assert.equal(d.hasSubstantiveData, true)
+    assert.equal(d.dataState, 'partial_beside_error')
+    assert.equal(fold, 'ok')
+  })
+  test('an outcome both readings state stands, a dead session winning in either order', () => {
+    assert.equal(read('{"items":[{"id":"i1"}],"items":[]}').fold, 'ok')
+    for (const [a, b] of [
+      ['FORBIDDEN', 'UNAUTHENTICATED'],
+      ['UNAUTHENTICATED', 'FORBIDDEN'],
+    ] as const) {
+      const { d, fold } = read(`{${refusal(a)},${refusal(b)}}`)
+      assert.equal(d.outcome === 'denied' && d.denial.kind, 'unauthenticated')
+      assert.equal(d.outcome === 'denied' && d.cleanTypedEnvelope, false)
+      assert.equal(fold, 'unauthenticated')
     }
+    assert.equal(read(`{${refusal('FORBIDDEN')},${refusal('FORBIDDEN')},${DATA}}`).fold, 'error')
   })
   test('what the status line alone decides still stands', () => {
     const at = (status: number, headers = {}) => {
