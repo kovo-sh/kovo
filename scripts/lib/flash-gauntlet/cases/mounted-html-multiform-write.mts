@@ -9,13 +9,7 @@
  */
 import { CONTEXT_PATH_FILE, csrfTokenOf, expectStatus, FORMS_FILE } from '../scenario-sources.mts'
 import type { GauntletCase, GauntletVariant } from '../types.mts'
-import {
-  newMarker,
-  ownerControl,
-  principalOf,
-  send,
-  type WireResponse,
-} from '../wire-helpers.mts'
+import { newMarker, ownerControl, principalOf, send, type WireResponse } from '../wire-helpers.mts'
 
 const CONTEXT = '/portal/en'
 const LOGOUT = `${CONTEXT}/logout`
