@@ -22,7 +22,7 @@
  */
 
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { writeGeneratedBrief } from './log-redact.mts'
 import { fileURLToPath } from 'node:url'
 import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './git-commit-trailers.mts'
@@ -34,22 +34,18 @@ import {
   recordKernelReviewPass,
 } from './kernel-review-memo.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS, trainKernelReview } from './merge-train-kernel-review.mts'
-import { runKernelCheckResult, settleKernelCheckUnplaced } from './kernel-check-offload.mts'
-import { kernelGateFailure, settleKernelCheckFault } from './kernel-gate-verdict.mts'
+import { settleKernelCheckUnplaced } from './kernel-check-offload.mts'
+import { settleKernelCheckFault } from './kernel-gate-verdict.mts'
 import { spawnPoolScheduler } from './post-job-remote-offload.mts'
 import { buildKernelReviewPacket, kernelReviewPacketLogLine } from './kernel-review-packet.mts'
 import {
   branchLocalOpenPostReviews,
   buildReviewerFixupPrompt,
   commitReviewVerdict,
-  coverageGapSection,
   postReviewClosePromptSection,
-  REVIEW_VERDICT_MARKER,
   reviewerPostCheck,
-  reviewerPreExitChecklist,
   reviewVerdictFromStdout,
   reviewVerdictRejectionText,
-  verifiedStaticGuardsSection,
 } from './kovo-dispatch-review-commit.mts'
 import {
   KERNEL_DIR_PREFIX,
@@ -57,7 +53,6 @@ import {
   isTrainSpecialPath,
   kernelLaneFilesTouched,
 } from './kernel-lane.mts'
-import { tpScenariosReviewLines } from './pre-enqueue-static-ratchets.mts'
 import { kernelFastGuardPlaced } from './kovo-dispatch-kernel-overlap.mts'
 import { runPostJobSession, wallClock } from './post-job-placement.mts'
 import {
@@ -65,14 +60,12 @@ import {
   KERNEL_REVIEW_REJECT_EXCERPT_BYTES,
   boundRejection,
   buildKernelRevisionPrompt,
-  fixesProvenanceLines,
   kernelRepairBlock,
   kernelRepairCommitProblem,
   kernelRepairWorktreeProblem,
   reviewerCounterexample,
   reviewerRejection,
 } from './kovo-dispatch-repair-brief.mts'
-import { OPUS_CYBER_MODEL, workerModelPinArgv } from './dispatch-cyber-env.mts'
 import { reviewerCyberHop } from './kernel-review-cyber-hop.mts'
 import {
   KERNEL_REVIEW_MODEL,
@@ -83,7 +76,6 @@ import {
 import {
   deltaEscalation,
   deltaReviewEligibility,
-  deltaReviewScopeLines,
   deltaSessionAttempt,
   readReviewerSessions,
   recordReviewerSession,
@@ -95,8 +87,34 @@ import { HANDOFF_EXIT_CODE } from './worker-registry.mjs'
 import { DEFAULT_EXPECTED_MODEL } from '../dispatch-worker.mjs'
 import { persistReviewReject, reviewRejectsDir } from './kernel-review-reject-log.mts'
 import { cleanTwinFuzzPrecheck } from './kernel-clean-twin-precheck.mts'
-import { preReviewReceiptLines, R305_PROMPT_CACHE_TTL } from './r305-review-receipt.mts'
+import { preReviewReceiptLines } from './r305-review-receipt.mts'
 import { join } from 'node:path'
+import {
+  attestedReviewerModel,
+  buildKernelReviewPrompt,
+  buildReviewerArgv,
+  DEFAULT_REVIEW_MODEL,
+  KERNEL_REVIEWER_MODELS,
+  kernelReviewerLine,
+  selectKernelReviewer,
+} from './kovo-dispatch-kernel-review-brief.mts'
+import {
+  allKernelFilesFormatEquivalent,
+  buildKernelCheckCommands,
+  ensureWorktree,
+  kernelGatesFailure,
+  tail,
+  TRAIN_PARITY_CMD,
+  trainParityGap,
+  verifiedKernelMoveTicket,
+} from './kovo-dispatch-kernel-review-gates.mts'
+import {
+  branchChangedFiles,
+  branchFixesTrailers,
+  branchHeadSha,
+  KERNEL_REVIEW_BASE,
+  loadKernelManifest,
+} from './kovo-dispatch-kernel-review-lane.mts'
 
 export {
   KERNEL_REVIEW_REJECT,
@@ -107,365 +125,33 @@ export {
 // The kernel-lane rule (one definition, shared with the pre-enqueue kernel guard).
 export { KERNEL_DIR_PREFIX, KERNEL_MANIFEST_REL, isTrainSpecialPath, kernelLaneFilesTouched }
 export { KERNEL_REVIEW_MODEL, KERNEL_REVIEW_NEON_MODEL }
-/** Every reviewer ID an R3-05 reviewer commit may attest (`Author-model:`); one per commit / session. */
-export const KERNEL_REVIEWER_MODELS = Object.freeze([KERNEL_REVIEW_MODEL, KERNEL_REVIEW_NEON_MODEL])
+export {
+  attestedReviewerModel,
+  buildKernelReviewPrompt,
+  buildReviewerArgv,
+  DEFAULT_REVIEW_MODEL,
+  KERNEL_REVIEWER_MODELS,
+  kernelReviewerLine,
+  REVIEW_MODEL_CHOICES,
+  selectKernelReviewer,
+} from './kovo-dispatch-kernel-review-brief.mts'
+export {
+  buildKernelCheckCommands,
+  buildTrainParityArgv,
+} from './kovo-dispatch-kernel-review-gates.mts'
+export {
+  branchChangedFiles,
+  branchFixesTrailers,
+  KERNEL_REVIEW_BASE,
+  kernelFilesTouched,
+  loadKernelManifest,
+  parseKernelManifest,
+} from './kovo-dispatch-kernel-review-lane.mts'
 /** The `buildReviewerArgv` pin of a session that writes the fix instead of reviewing it. */
 export const AUTHOR_SESSION_PIN = Object.freeze({ expectedModel: DEFAULT_EXPECTED_MODEL })
-export const REVIEW_MODEL_CHOICES = Object.freeze(['opus'])
-export const DEFAULT_REVIEW_MODEL = 'opus'
-export const KERNEL_REVIEW_BASE = 'main'
 export const KERNEL_REVIEW_FAILED = 'kernel-review-failed'
 export const KERNEL_REVIEW_COVERAGE_GAP = 'KERNEL_REVIEW_COVERAGE_GAP'
-const TRAIN_PARITY_CMD = 'train-parity'
 const SELF = fileURLToPath(import.meta.url)
-const OUT_TAIL_LINES = 12
-/**
- * R3-05 pre-merge kernel review is Opus-only: no Gemini/Neon routing, regardless of Gemini quota. Any other
- * override fails closed (the CLI rejects it earlier with exit 2).
- */
-export function selectKernelReviewer(override) {
-  if (override != null && !REVIEW_MODEL_CHOICES.includes(override))
-    throw new Error(
-      `invalid review model ${JSON.stringify(override)}: kernel reviews are Opus-only`,
-    )
-  return {
-    kind: 'opus',
-    model: KERNEL_REVIEW_MODEL,
-    reason: override == null ? 'default_opus' : 'explicit_opus',
-    sumPct: null,
-    node: null,
-  }
-}
-
-/**
- * The ONE reviewer ID a commit's `Author-model:` values attest: >= 1 value, all equal, a KERNEL_REVIEWER_MODELS entry,
- * and `expected` (the chain's active reviewer) when given; else null. Shared by the chain's head-move attestation and
- * the landing gate's reviewer-only partition (kovo-dispatch-dag-lease.mjs), so Opus and Neon attest identically.
- */
-export function attestedReviewerModel(values, expected = null) {
-  const [m] = values
-  if (!m || values.some(v => v !== m) || !KERNEL_REVIEWER_MODELS.includes(m)) return null
-  return expected === null || m === expected ? m : null
-}
-
-/** The `KERNEL_REVIEW_MODEL_SELECTED` telemetry line of one chain's reviewer. */
-export function kernelReviewerLine(stream, r) {
-  const at = `sum_pct=${r.sumPct ?? '-'} node=${r.node ?? '-'}`
-  return `[kovo-dispatch] KERNEL_REVIEW_MODEL_SELECTED model=${r.model} reason=${r.reason} ${at} job=${stream}`
-}
-
-/** Kernel file set from a manifest JSON text; throws (fail closed) when missing/corrupt/empty. */
-export function parseKernelManifest(text) {
-  const files = JSON.parse(text)?.files
-  if (!Array.isArray(files) || files.length === 0 || files.some(f => typeof f !== 'string')) {
-    throw new Error(`${KERNEL_MANIFEST_REL}: "files" must be a non-empty string array`)
-  }
-  return new Set(files)
-}
-
-export function loadKernelManifest(root, readFile = p => readFileSync(p, 'utf8')) {
-  return parseKernelManifest(readFile(join(root, KERNEL_MANIFEST_REL)))
-}
-
-/** Sorted changed paths that are confirmation-kernel files. */
-export function kernelFilesTouched(changed, kernel) {
-  return [...new Set(changed.map(p => p.trim()).filter(p => p && kernel.has(p)))].sort()
-}
-
-/**
- * Paths changed on `branch` since its merge-base with `base` (null when git fails). `--no-renames` reports a move as
- * delete + add, so a kernel file moved out of the kernel tree still names its old kernel path and needs review.
- */
-export function branchChangedFiles(
-  repoRoot,
-  branch,
-  { base = KERNEL_REVIEW_BASE, spawnSync = nodeSpawnSync } = {},
-) {
-  const r = spawnSync(
-    'git',
-    ['-C', repoRoot, 'diff', '--no-renames', '--name-only', `${base}...${branch}`],
-    {
-      encoding: 'utf8',
-      maxBuffer: 64 << 20,
-    },
-  )
-  if (r.status !== 0) return null
-  return String(r.stdout ?? '')
-    .split('\n')
-    .filter(Boolean)
-}
-
-/**
- * Distinct `Fixes:` trailer values on `branch` commits since `base` (log order, verbatim), parsed with the one
- * trailer grammar (`git-commit-trailers.mts`). null when git fails or the log is unparseable (fail closed).
- */
-export function branchFixesTrailers(
-  repoRoot,
-  branch,
-  { base = KERNEL_REVIEW_BASE, spawnSync = nodeSpawnSync } = {},
-) {
-  return branchTrailerValues(repoRoot, branch, 'Fixes', { base, spawnSync })
-}
-
-function branchTrailerValues(repoRoot, branch, trailer, { base = KERNEL_REVIEW_BASE, spawnSync }) {
-  const r = spawnSync(
-    'git',
-    ['-C', repoRoot, 'log', ...COMMIT_BODY_LOG_ARGS, `${base}..${branch}`],
-    {
-      encoding: 'utf8',
-      maxBuffer: 64 << 20,
-    },
-  )
-  if (r.status !== 0) return null
-  const commits = parseCommitTrailerLog(String(r.stdout ?? ''), trailer)
-  if (!commits) return null
-  return [...new Set(commits.flatMap(c => c.values).filter(Boolean))]
-}
-
-/** The focused R3-05 independent-review brief (no secrets, no raw probe strings). */
-export function buildKernelReviewPrompt({
-  stream,
-  branch,
-  kernelFiles,
-  fixesTrailers,
-  worktree,
-  base = KERNEL_REVIEW_BASE,
-  coverageGap = null,
-  reviewerModel = KERNEL_REVIEW_MODEL,
-  delta = null,
-}) {
-  if (delta) kernelFiles = [...delta.deltaFiles]
-  else if (!kernelFiles?.length) throw new Error('buildKernelReviewPrompt: no kernel files touched')
-  if (!Array.isArray(fixesTrailers))
-    throw new Error('buildKernelReviewPrompt: fixesTrailers must be the branch Fixes trailer list')
-  const n = kernelFiles.length
-  return [
-    `# Independent R3-05 kernel review: \`${branch}\` (stream ${stream})`,
-    '',
-    `You are an INDEPENDENT fresh-session reviewer (\`${reviewerModel}\`). You did not author this diff.`,
-    'Defensive QA framing: verify the confirmation kernel still fails closed (control vs. variant,',
-    'clean-twin 0 FP). Follow AGENTS.md "Independent kernel review lane (R3-05)".',
-    '',
-    ...(delta
-      ? deltaReviewScopeLines(delta)
-      : [
-          '## Scope',
-          `- Raw diff: \`git diff ${base}...HEAD\` (read it in full; you are on \`${branch}\`).`,
-          `- Kernel-lane files touched (${n}: \`${KERNEL_MANIFEST_REL}\` entries ∪ \`${KERNEL_DIR_PREFIX}**\`).`,
-          `  You MUST audit EVERY one of these ${n} files; none may be skipped:`,
-          ...kernelFiles.map((f, i) => `  ${i + 1}. \`${f}\``),
-          '- Binding oracle spec: `src/server/oracle-spec.ts` plus the oracle/invariant module(s) above.',
-          '',
-        ]),
-    ...coverageGapSection(coverageGap),
-    ...verifiedStaticGuardsSection(worktree),
-    '## Required',
-    `1. Audit ALL ${n} numbered files above against the oracle spec, implementation AND interface/type-only`,
-    '   seam edits (AGENTS.md systemic fix #8, `.agents/rules/seam-port-adts.md`: no optional port members or',
-    '   silent fallbacks): weakened predicates, new accept paths, dropped controls/readbacks, widened',
-    '   matching, or any clean-twin false-positive bypass.',
-    '2. Author >= 1 rejecting bypass-variant case `tests/parity/corpus/<case-id>.json` with',
-    '   `"side": "fp"` and `"expected": { "confirmed": false }` that pins the strongest FP bypass you found',
-    '   (or the closest near-miss the new code must keep rejecting). Describe probes by class only.',
-    '   Pin its rejecter signature in `tests/parity/pin-signatures/<case-id>.json` (`{ "id", "signature" }`).',
-    '3. If you find a real defect, fix it minimally inside the touched kernel files and pin it with the case.',
-    '4. Validate: `node scripts/check-kernel-review.ts --base main` must pass, plus the parity/kernel',
-    '   tests for the touched oracle(s) and `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`.',
-    ...tpScenariosReviewLines(),
-    ...reviewerPreExitChecklist(base),
-    '5. COMMIT everything you author (pin, pin signature, tests, any regenerated manifest, kernel fix) yourself,',
-    `   every commit carrying \`Author-model: ${reviewerModel}\` (never push / merge / touch main): this`,
-    '   session may run on a pool node that returns ONLY your commits and your final message; uncommitted files',
-    '   are lost there, and the host fails closed on any uncommitted path.',
-    `   End your final message with ONE single-line verdict: \`${REVIEW_VERDICT_MARKER} {"verdict": "pass" | "reject",`,
-    '   "bypassCaseId": "<case-id>", "summary": "<one paragraph>", "counterexample": "<required on reject;',
-    '   probes by class only>"}`.',
-    `   On \`pass\` the host validates your committed pin and adds the \`Reviewed-by:\` commit on \`${branch}\``,
-    '   with the exact trailers below, then re-runs the R3-05 checker. To write it yourself, use BOTH trailers:',
-    `   \`Reviewed-by: ${reviewerModel} <case-id>\``,
-    `   \`Author-model: ${reviewerModel}\``,
-    ...fixesProvenanceLines(fixesTrailers),
-    `   The review commit + trailers must cover ALL ${n} listed files: the merge train re-runs the R3-05`,
-    '   checker on exactly this kernel-lane list and bounces any path left outside the review.',
-    '',
-    'If the diff is unsafe and cannot be fixed minimally, commit NO `Reviewed-by:` trailer, end with a `"reject"`',
-    `verdict line and make the FIRST line of your final message exactly \`${KERNEL_REVIEW_REJECT}\`,`,
-    'followed by the concrete counterexample or test mismatch (files, oracle, the rejecting case you expect;',
-    'probes by class only), at most ~20 lines.',
-    'The dispatcher may hand that excerpt to the author for one revision, then runs a brand-new review;',
-    'otherwise it fails the job closed and never merges it.',
-    '',
-  ].join('\n')
-}
-
-/**
- * dispatch-worker argv for the reviewer: pinned Opus, implement mode (it commits the pin), no fallback. The author
- * revision and the preflight self-repair reuse it as separate sessions on `AUTHOR_SESSION_PIN` (authoring stays on
- * the coding default, never the reviewer model). `model: opus-cyber` (the one exit-42 hop) runs on the cyber tier of
- * the reviewer model and keeps `--expected-model`: dispatch-worker pins that tier's model from its custody env file and
- * refuses `proxy-model-mismatch` (a typed Cyber outage, never a verdict) when that pin names another model.
- * `effort` (DAG "reviewEffort" / `--review-effort`) only sets `--effort`; the model pin above never changes.
- * `reviewer.kind === 'neon'`: the AgY review CLI (dispatch-agy.mts, agy `--mode auto`) pinned to the neon reviewer ID.
- */
-export function buildReviewerArgv({
-  worktree,
-  promptFile,
-  model = null,
-  effort = null,
-  reviewer = null,
-  expectedModel = KERNEL_REVIEW_MODEL,
-}) {
-  if (reviewer?.kind === 'neon') {
-    const pinNeon = ['--model', 'neon', '--expected-model', KERNEL_REVIEW_NEON_MODEL]
-    const at = ['--worktree', worktree, '--prompt-file', promptFile]
-    return ['scripts/lib/dispatch-agy.mts', 'review', ...pinNeon, ...at]
-  }
-  const pin = workerModelPinArgv(expectedModel, model === OPUS_CYBER_MODEL ? model : null)
-  return [
-    'scripts/dispatch-worker.mjs',
-    '--tier',
-    'standard',
-    '--fallback',
-    'handoff',
-    '--auto-fallback',
-    'none',
-    '--mode',
-    'implement',
-    ...pin,
-    ...(effort ? ['--effort', effort] : []),
-    '--prompt-cache-ttl',
-    R305_PROMPT_CACHE_TTL,
-    '--worktree',
-    worktree,
-    '--prompt-file',
-    promptFile,
-  ]
-}
-
-/**
- * The two post-review gates (run in the branch worktree with Node's native TS); both must exit 0. A `pass=delta`
- * review adds its proposed session record to the range gate (`--delta-session`: the chain must verify at HEAD).
- */
-export function buildKernelCheckCommands(base = KERNEL_REVIEW_BASE, deltaSession = null) {
-  const delta = deltaSession === null ? [] : ['--delta-session', deltaSession]
-  return [
-    [process.execPath, 'scripts/check-kernel-review.ts', '--base', base, ...delta],
-    // Own-range pending gate: unrelated open reviews on base stay the global flip/release backstop's job.
-    [
-      process.execPath,
-      'scripts/check-kernel-review.ts',
-      '--fail-on-pending',
-      '--base',
-      base,
-      '--range-only',
-    ],
-  ]
-}
-
-/**
- * Pre-review format-equivalence check in the branch worktree. `true` ONLY when the CLI exits 0 and its JSON
- * verdict lists every touched kernel file as format-equivalent; anything else keeps the full review.
- */
-function allKernelFilesFormatEquivalent(job, kernelFiles, { spawnSync, opts }) {
-  const args = ['scripts/lib/kernel-format-equivalence.ts', '--base', KERNEL_REVIEW_BASE, '--json']
-  const r = worktreeKernelCheck(job, [process.execPath, ...args, ...kernelFiles], {
-    spawnSync,
-    opts,
-  })
-  if (r.status !== 0) return false
-  try {
-    const verdict = JSON.parse(String(r.stdout ?? ''))
-    const proven = new Set(Array.isArray(verdict?.formatEquivalent) ? verdict.formatEquivalent : [])
-    return verdict.behavioral?.length === 0 && kernelFiles.every(f => proven.has(f))
-  } catch {
-    return false // unparseable verdict: fail closed into the full review
-  }
-}
-
-/**
- * Pre-review `Kernel-move:` lane: `check-kernel-review.ts --base main --json` (the merge gate's own verdict) must exit
- * 0 with an AST-verified `kernelMove` (verifyKernelMoveGit: 0 violations, 0 demotions), a single-token ticket, and
- * every touched kernel file (bar the manifest) among the verified files. Returns the ticket, else `null`.
- */
-function verifiedKernelMoveTicket(job, kernelFiles, { repoRoot, spawnSync, opts }) {
-  // No `Kernel-move:` trailer on the branch: the checker could not take the move lane (no spawn).
-  const moves = branchTrailerValues(repoRoot, job.branch, 'Kernel-move', { spawnSync })
-  if (!moves?.length) return null
-  const args = ['scripts/check-kernel-review.ts', '--base', KERNEL_REVIEW_BASE, '--json']
-  const r = worktreeKernelCheck(job, [process.execPath, ...args], { spawnSync, opts })
-  if (r.status !== 0) return null
-  try {
-    const v = JSON.parse(String(r.stdout ?? ''))
-    const move = v?.kernelMove
-    const verified = new Set(Array.isArray(move?.verifiedFiles) ? move.verifiedFiles : [])
-    const clean = v.ok === true && v.violations?.length === 0 && !(v.kernelMoveFailures?.length > 0)
-    const ticket =
-      typeof move?.ticket === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{2,80}$/.test(move.ticket)
-    const covered = kernelFiles.every(f => f === KERNEL_MANIFEST_REL || verified.has(f))
-    return clean && ticket && covered ? move.ticket : null
-  } catch {
-    return null // unparseable verdict: fail closed into the full review
-  }
-}
-
-const tail = r =>
-  `${r.stdout ?? ''}\n${r.stderr ?? ''}`
-    .trim()
-    .split('\n')
-    .slice(-OUT_TAIL_LINES)
-    .join(' | ')
-    .slice(0, 600)
-
-/**
- * One worktree checker child (`node scripts/...` in the branch worktree): offloaded to a pool remote when `local` is
- * disabled, else serialized under the host-wide `kernel-check` post-job lock (kernel-check-offload.mts). A routing miss
- * or frameless remote run is status null (a failed check); a spent capacity wait throws (`kernel-check-unplaced`).
- */
-function worktreeKernelCheck(job, argv, { spawnSync, opts }) {
-  return runKernelCheckResult({
-    label: 'kernel-check',
-    cwd: job.localWorktree,
-    local: argv,
-    remote: argv.slice(1),
-    checker: 'worktree',
-    pinLocal: argv.includes('--delta-session') ? 'delta_session_host_ledger' : null,
-    timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
-    clock: wallClock,
-    env: opts.env ?? process.env,
-    runLocal: (a, cwd, bounds) => {
-      const r = spawnSync(a[0], a.slice(1), { ...opts, cwd, ...bounds })
-      // The spawn error (a timeout's ETIMEDOUT included) is named in the failed gate's detail.
-      const stderr = [r.stderr, r.error?.message].filter(Boolean).join('\n')
-      return { status: r.status ?? null, stdout: `${r.stdout ?? ''}`, stderr }
-    },
-    scheduler: spawnPoolScheduler,
-    say: line => void process.stderr.write(`${line}\n`),
-  })
-}
-
-/** Re-attach the branch worktree when it is absent (remote jobs pull back only the branch). */
-function ensureWorktree(job, { repoRoot, env, spawnSync, exists }) {
-  if (job.localWorktree && exists(job.localWorktree)) return true
-  const args = ['scripts/wt-new.sh', '--reuse', job.branch, job.localWorktree, job.baseSha]
-  return (
-    spawnSync('bash', args, { cwd: repoRoot, env: ensureKovoTmpEnv(env), encoding: 'utf8' })
-      .status === 0
-  )
-}
-
-/**
- * Both post-review gates in the branch worktree; returns the first failure detail, or null when both pass. Each exit
- * is graded through check-kernel-review.ts's declared vocabulary (kernel-gate-verdict.mts): exit 1 is a red gate,
- * a usage (2) / git-read (3) / host fault throws KernelCheckFaultError (settled `kernel-check-fault`, never a pass).
- */
-function kernelGatesFailure(job, { spawnSync, opts }, deltaSession = null) {
-  for (const cmd of buildKernelCheckCommands(KERNEL_REVIEW_BASE, deltaSession)) {
-    const r = worktreeKernelCheck(job, cmd, { spawnSync, opts })
-    const failure = kernelGateFailure(cmd, r, tail(r))
-    if (failure !== null) return failure
-  }
-  return null
-}
 
 /** Reviewer models a reused PASS may come from under the job's review policy (`--review-model`). */
 const reuseReviewerModels = choice =>
@@ -504,74 +190,6 @@ function kernelReviewMemoHit(job, memoCtx, { say, spawnSync, opts }) {
   const why = hit ? `gate failed: ${gateFailure}` : `${memo.reason}; ${reuse.reason}`
   say(`[kovo-dispatch] KERNEL_REVIEW_MEMO_MISS job=${job.stream} (${why}); running a fresh review`)
   return false
-}
-
-/** Commit SHA of `refs/heads/<branch>`, or null when git fails. */
-function branchHeadSha(repoRoot, branch, spawnSync) {
-  const args = ['-C', repoRoot, 'rev-parse', '--verify', `refs/heads/${branch}^{commit}`]
-  const r = spawnSync('git', args, { encoding: 'utf8' })
-  const sha = String(r.stdout ?? '').trim()
-  return r.status === 0 && sha ? sha : null
-}
-
-/** argv (after `node`) of this module's `train-parity` child: the merge train's verdict on `special`. */
-export function buildTrainParityArgv({ worktree, special, base = KERNEL_REVIEW_BASE }) {
-  return [
-    SELF,
-    TRAIN_PARITY_CMD,
-    '--root',
-    worktree,
-    '--base',
-    base,
-    '--special',
-    special.join(','),
-  ]
-}
-
-/** `{ note }` from the child's JSON verdict line, else null (the caller then reports the raw tail). */
-function parityVerdictNote(stdout) {
-  const line =
-    String(stdout ?? '')
-      .trim()
-      .split('\n')
-      .pop() ?? ''
-  if (!line.startsWith('{')) return null
-  const note = JSON.parse(line)?.note
-  return typeof note === 'string' && note ? note : null
-}
-
-/**
- * Merge-train parity for the reviewed head: null when `trainKernelReview()` passes on the exact train `special`
- * list, else `{ missing, note }` (`missing` = lane paths the verdict names; every lane path when it names none).
- * The lane is re-derived from the reviewed head's NET diff (`main...HEAD` in the branch worktree, the same
- * merge-base range the checker reads): a path a review / revision round reverted to its merge-base bytes is not
- * in that diff and needs no coverage, while any path with a non-zero net diff (including one a round added)
- * stays required. An unreadable diff fails closed with the pre-review lane as `missing`.
- */
-function trainParityGap(job, kernelFiles, kernel, { say, spawnSync, opts }) {
-  const changed = branchChangedFiles(job.localWorktree, 'HEAD', { spawnSync })
-  if (!changed)
-    return {
-      missing: kernelFiles,
-      note: `cannot diff ${KERNEL_REVIEW_BASE}...HEAD for train parity`,
-    }
-  const lane = kernelLaneFilesTouched(changed, kernel)
-  const netZero = kernelFiles.filter(f => !lane.includes(f))
-  if (netZero.length)
-    say(`[kovo-dispatch] KERNEL_REVIEW_NET_ZERO job=${job.stream} dropped=${netZero.join(',')}`)
-  const special = lane.filter(isTrainSpecialPath)
-  const argv = buildTrainParityArgv({ worktree: job.localWorktree, special })
-  const r = spawnSync(process.execPath, argv, opts)
-  if (r.status === 0) return null
-  let note
-  try {
-    note = parityVerdictNote(r.stdout)
-  } catch (err) {
-    note = `unparseable verdict (${err?.message ?? err})`
-  }
-  note ??= `${TRAIN_PARITY_CMD} exit=${r.status ?? 'signal'}: ${tail(r)}`
-  const named = lane.filter(f => note.includes(f))
-  return { missing: named.length ? named : lane.length ? lane : kernelFiles, note }
 }
 
 /** One dispatch-worker session on the branch worktree, placed like a coding worker (POST-JOB-PLACEMENT). */
