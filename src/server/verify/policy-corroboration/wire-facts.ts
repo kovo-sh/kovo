@@ -164,12 +164,26 @@ const isTypedForbiddenFact = (f: KisFact): boolean =>
   isTypedEnvelopeForbidden(f.status, f.responseBody, decodedRequestOf(f))
 
 /**
+ * A `2xx` whose recorded answer states neither data nor a refusal: a broker-cut, binary or unrecorded body, or a write
+ * answered with no content (it may have landed). A read answered with no content was served nothing.
+ */
+function isUnreadAnswer(f: KisFact): boolean {
+  if (carriesBrokerCutMark(f.responseHeaders) || f.responseBinary !== undefined) return true
+  const isWrite = !decodedRequestOf(f).isReadOperation
+  if (isNoContent(f.status)) return isWrite
+  if (f.responseJson !== undefined) return false
+  return f.responseBody === undefined || (isWrite && f.responseBody.trim() === '')
+}
+
+/**
  * The probe's own `2xx` is a protocol envelope that refused it or errored with no data: it was granted nothing, so no
- * refusal of a peer sets the actor apart. An untyped REST body stays served.
+ * refusal of a peer sets the actor apart. An untyped REST body stays served, and an unread answer (`isUnreadAnswer`)
+ * is no refusal.
  */
 export const isRefusedProbe = (probe: KisFact): boolean =>
   isServedStatus(probe.status) &&
   decodedRequestOf(probe).transport !== 'rest' &&
+  !isUnreadAnswer(probe) &&
   isDataFreeRefusal(probe)
 
 /**

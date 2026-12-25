@@ -205,6 +205,51 @@ describe('a typed 2xx refusal of the same object by an equal-rank peer', () => {
   })
 })
 
+describe('a served probe whose recorded answer is unread (pmr-717a7c1dcd54)', () => {
+  const CUT = { ...JSON_HEADERS, 'x-kovo-truncated': '1' }
+  const writes = [
+    {
+      name: 'GraphQL',
+      request: gql('mutation A($id: Int!) { archive(id: $id) { id } }', { id: 9 }),
+      refused: gqlRefusal('FORBIDDEN'),
+    },
+    {
+      name: 'JSON-RPC',
+      request: rpc('payroll.archive', { id: 9 }),
+      refused: rpcError(-32003, 'FORBIDDEN'),
+    },
+  ]
+  for (const { name, request, refused } of writes)
+    test(`${name}: a cut or no-content write keeps the wire 403 of its peer; a typed refusal does not`, () => {
+      const peer = send('member_b', request, {}, { status: 403 })
+      const { responseBody: _, ...unrecorded } = send('member_a', request, '')
+      const unread: Record<string, KisFact> = {
+        cut: send('member_a', request, '{"data":{"arch', { responseHeaders: CUT }),
+        noContent: send('member_a', request, '', { status: 204 }),
+        resetContent: send('member_a', request, '', { status: 205 }),
+        noContentUnrecorded: { ...unrecorded, status: 204 },
+        blank: send('member_a', request, ''),
+        unrecorded,
+      }
+      const csrf = { ...peer, requestHeaders: {} }
+      for (const [answer, probe] of Object.entries(unread)) {
+        assert.equal(denials(peer, probe), 1, answer)
+        assert.equal(denials(csrf, probe), 0, `${answer}: a 403 without the probe's custody`)
+        assert.equal(witness(peer, probe), null, `${answer}: an unread body discloses nothing`)
+      }
+      assert.equal(denials(peer, send('member_a', request, refused)), 0)
+    })
+
+  test('a cut read may have served data; a read answered with no content was served nothing', () => {
+    const peer = send('member_b', payroll(9), {}, { status: 403 })
+    const read = (body: string, over?: Partial<KisFact>) =>
+      denials(peer, send('member_a', payroll(9), body, over))
+    assert.equal(read('{"data":{"payroll":{"id":9', { responseHeaders: CUT }), 1)
+    assert.equal(read('', { status: 204 }), 0)
+    assert.equal(read(''), 0)
+  })
+})
+
 describe('the role line of an operation that names no object', () => {
   const audit = gql('query { auditLogs { id actor } }')
   const log = { data: { auditLogs: [{ id: 1, actor: 'Ines Okafor' }] } }
