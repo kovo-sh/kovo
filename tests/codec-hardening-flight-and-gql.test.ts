@@ -25,6 +25,7 @@ import {
 } from '../src/server/protocol/operation-ir.ts'
 import type { ProtocolRequestView } from '../src/server/protocol/operation-ir.ts'
 import { cpuTimed } from './helpers/cpu-time.ts'
+import { codecRequestView } from './helpers/codec-request-view.ts'
 
 const ORIGIN = 'http://127.0.0.1'
 const FLIGHT_HDRS = { 'content-type': 'text/x-component' }
@@ -405,14 +406,13 @@ test('graphql: GET + decoding, __proto__-safe variables/args, persisted-query en
   assert.equal(get.isReadOperation, true)
 
   const vars = JSON.parse('{"__proto__":{"isAdmin":true},"id":"1"}') as Record<string, unknown>
-  const view: ProtocolRequestView = {
+  const view = codecRequestView({
     origin: ORIGIN,
     method: 'POST',
     pathTemplate: '/graphql',
-    query: {},
     headers: { 'content-type': 'application/json' },
-    bodyJson: { query: 'query($id: ID) { rec(id: $id) { id } }', variables: vars },
-  }
+    body: { query: 'query($id: ID) { rec(id: $id) { id } }', variables: vars },
+  })
   const m = decodeGraphqlRequest(view)!
   assert.equal(Object.getPrototypeOf(m.args), Object.prototype)
   assert.equal(m.args.isAdmin, undefined)

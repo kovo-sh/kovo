@@ -5,7 +5,7 @@
  * on any other mount) read packets only here, so a namespace or an event never parses one way on one path and another
  * way on the other. Wire syntax only: no vocabulary. Pure, synchronous, zero I/O.
  */
-import { parseJsonLoose } from './rest.ts'
+import { bodyJsonOf, wireBodyOf } from '../wire-payload.ts'
 
 const MAX_ACK_ID_DIGITS = 16 // kovo-cap: physical:SOCKETIO_FRAME_DOS_GUARD
 const MAX_ATTACHMENT_DIGITS = 4 // kovo-cap: physical:SOCKETIO_FRAME_DOS_GUARD
@@ -35,6 +35,8 @@ export interface SocketIoPacket {
   readonly event: string | null
   readonly args: readonly unknown[]
   readonly payload: unknown
+  /** The payload text repeats an object key: `payload` is only its last-wins reading. */
+  readonly repeatsKey: boolean
 }
 
 /** Read up to `max` ASCII digits starting at `i`; returns the digit string and the next index. */
@@ -65,17 +67,27 @@ export function parseSocketIoPacket(data: string): SocketIoPacket | null {
   const ack = readDigits(data, i, MAX_ACK_ID_DIGITS)
   if (DIGIT_RE.test(data[ack.next] ?? '')) return null
   const rest = data.slice(ack.next)
-  const payload = rest.length > 0 ? parseJsonLoose(rest) : undefined
+  const reading = wireBodyOf(rest)
+  const payload = bodyJsonOf(reading)
+  const repeatsKey = reading.kind === 'json_duplicate_key'
   if (rest.length > 0 && payload === undefined) return null
   const ackId = ack.digits.length > 0 ? ack.digits : null
   if (kind === 'EVENT') {
     if (!Array.isArray(payload) || typeof payload[0] !== 'string' || payload[0].length === 0)
       return null
-    return { kind, namespace, ackId, event: payload[0], args: payload.slice(1), payload }
+    return {
+      kind,
+      namespace,
+      ackId,
+      event: payload[0],
+      args: payload.slice(1),
+      payload,
+      repeatsKey,
+    }
   }
   if (kind === 'ACK' && !Array.isArray(payload)) return null
   const args = Array.isArray(payload) ? payload : payload === undefined ? [] : [payload]
-  return { kind, namespace, ackId, event: null, args, payload }
+  return { kind, namespace, ackId, event: null, args, payload, repeatsKey }
 }
 
 /** A plain-text Socket.IO EVENT packet: its event name is always present. */

@@ -32,7 +32,10 @@ test('auth-sink module exports only the live wire-grammar classifier', () => {
 test('a stray authSinks member never widens REST / Socket.IO 3xx auth-redirect classification', () => {
   const res = { status: 302, headers: { location: '/welcome/gate' }, authSinks: STRAY_CUSTODY }
   assert.equal(decodeProtocolResponse(REQ, res).outcome, 'ok')
-  assert.notEqual(decodeSocketIoResponse(res, { isReadOperation: true }).outcome, 'denied')
+  assert.notEqual(
+    decodeSocketIoResponse(res, { isReadOperation: true, ackIds: [] }).outcome,
+    'denied',
+  )
 })
 
 test('a stray authSinks member never turns a Flight directive row into an auth redirect', () => {

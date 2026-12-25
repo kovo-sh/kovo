@@ -25,6 +25,7 @@ import {
 import { decodeGraphqlRequest } from '../src/server/protocol/codecs/graphql.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { codecRequestView } from './helpers/codec-request-view.ts'
 
 const ORIGIN = 'http://127.0.0.1'
 const FLIGHT_HDRS = { 'content-type': 'text/x-component' }
@@ -343,22 +344,22 @@ test('intra_tenant_rbac sibling lattice: non-self api_key_mint / mfa / role_chan
 })
 
 test('graphql codec: POST /metadata decodes identically to POST /graphql', () => {
-  const view = (path: string) => ({
-    origin: ORIGIN,
-    method: 'POST',
-    pathTemplate: path,
-    query: {},
-    headers: { 'content-type': 'application/json' },
-    bodyJson: { query: 'query Q { users { id } }', operationName: 'Q' },
-  })
+  const viewOf = (pathTemplate: string, body: unknown) =>
+    codecRequestView({
+      origin: ORIGIN,
+      method: 'POST',
+      pathTemplate,
+      headers: { 'content-type': 'application/json' },
+      body,
+    })
+  const view = (path: string) =>
+    viewOf(path, { query: 'query Q { users { id } }', operationName: 'Q' })
   const a = decodeGraphqlRequest(view('/v1/metadata')),
     b = decodeGraphqlRequest(view('/v1/graphql'))
   assert.ok(a && b)
   assert.deepEqual(a, b)
-  const pq = (path: string) => ({
-    ...view(path),
-    bodyJson: { extensions: { persistedQuery: { version: 1, sha256Hash: 'a'.repeat(64) } } },
-  })
+  const pq = (path: string) =>
+    viewOf(path, { extensions: { persistedQuery: { version: 1, sha256Hash: 'a'.repeat(64) } } })
   assert.deepEqual(
     decodeGraphqlRequest(pq('/v1/metadata')),
     decodeGraphqlRequest(pq('/v1/graphql')),

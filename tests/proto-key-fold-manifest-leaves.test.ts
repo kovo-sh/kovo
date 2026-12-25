@@ -17,6 +17,7 @@ import {
   toRequestView,
 } from '../src/server/protocol/operation-args.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
+import { queryPlaneOf } from '../src/server/protocol/wire-payload.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 
 const RESERVED = ['__proto__', 'constructor', 'toString'] as const
@@ -24,7 +25,7 @@ const ownKeys = (o: object): string[] => Object.keys(o).sort()
 const isPlain = (o: object): boolean => Object.getPrototypeOf(o) === Object.prototype
 
 test('protocol/codecs/rest decodeFormFields keeps reserved form keys own and never reads inherited prev', () => {
-  const { fields, dup } = decodeFormFields('__proto__=1&constructor=2&toString=3', {})
+  const { fields, dup } = decodeFormFields('__proto__=1&constructor=2&toString=3', null)
   assert.equal(dup, false, 'an unsent constructor / toString is no prior value')
   assert.ok(isPlain(fields))
   assert.deepEqual(ownKeys(fields), [...RESERVED].sort())
@@ -32,11 +33,11 @@ test('protocol/codecs/rest decodeFormFields keeps reserved form keys own and nev
   assert.equal(fields.constructor, '2')
   assert.equal(fields.toString, '3')
 
-  const repeated = decodeFormFields('__proto__=1&__proto__=2', {})
+  const repeated = decodeFormFields('__proto__=1&__proto__=2', null)
   assert.equal(repeated.dup, true)
   assert.deepEqual(Object.getOwnPropertyDescriptor(repeated.fields, '__proto__')?.value, ['1', '2'])
 
-  const shadow = decodeFormFields('constructor=b', JSON.parse('{"constructor":"a"}'))
+  const shadow = decodeFormFields('constructor=b', queryPlaneOf('exact', [['constructor', 'a']]))
   assert.equal(shadow.dup, true, 'a query arg named constructor is shadowed, not inherited')
   assert.deepEqual(shadow.fields.constructor, ['a', 'b'])
 })
@@ -51,13 +52,15 @@ test('protocol/operation-args lowerHeaders and toRequestView keep reserved names
   assert.equal(headers.constructor, 'b, c', 'case-variant duplicates comma-join (RFC 9110)')
 
   const view = toRequestView({ method: 'GET', path: '/x?__proto__=1&constructor=2&toString=3' })
-  assert.ok(isPlain(view.query))
-  assert.deepEqual(ownKeys(view.query), [...RESERVED].sort())
-  assert.equal(Object.getOwnPropertyDescriptor(view.query, '__proto__')?.value, '1')
-  assert.equal(view.hasDuplicateQueryKey, undefined, 'an unsent reserved name is no duplicate')
+  assert.deepEqual(view.query.pairs, [
+    ['__proto__', '1'],
+    ['constructor', '2'],
+    ['toString', '3'],
+  ])
+  assert.equal(view.query.hasRepeatedKey, false, 'an unsent reserved name is no duplicate')
 
   const dup = toRequestView({ method: 'GET', path: '/x?__proto__=1&__proto__=2' })
-  assert.equal(dup.hasDuplicateQueryKey, true)
+  assert.equal(dup.query.hasRepeatedKey, true)
 })
 
 test('protocol/operation-args decodeRequestArgsMeta folds GraphQL inline args with reserved names as own keys', () => {

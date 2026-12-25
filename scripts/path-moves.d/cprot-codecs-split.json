@@ -39,6 +39,14 @@
       "wave": "W5",
       "shimExpiresWave": "W5",
       "kind": "move"
+    },
+    {
+      "from": "src/server/protocol/typed-denial-envelope.ts",
+      "to": "src/server/protocol/wire-error.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "liveShimUntil": "cprot-w3c-shim-delete"
     }
   ]
 }

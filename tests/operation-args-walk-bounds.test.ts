@@ -81,11 +81,14 @@ describe('split IR surface', () => {
   })
 
   test('investigator views keep their semantics after the move', () => {
-    assert.equal(
-      semanticHttpStatus(200, { outcome: 'denied', denialReason: 'UNAUTHENTICATED' }),
-      401,
-    )
-    assert.equal(semanticHttpStatus(200, { outcome: 'denied', denialReason: 'FORBIDDEN' }), 403)
+    const denied = (kind: 'unauthenticated' | 'forbidden') =>
+      semanticHttpStatus(200, {
+        outcome: 'denied',
+        denial: { kind, basis: 'transport_envelope' },
+        denialReason: 'x',
+      })
+    assert.equal(denied('unauthenticated'), 401)
+    assert.equal(denied('forbidden'), 403)
     assert.equal(semanticHttpStatus(502, { outcome: 'ok' }), 502)
     assert.deepEqual(protocolRequestOfArm({ path: '/a', method: ' ' }), {
       origin: undefined,

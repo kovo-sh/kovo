@@ -12,16 +12,18 @@ import * as nextFlight from '../src/server/core/http/next-flight.ts'
 import * as requestCredentials from '../src/server/kernel/support/request-credentials.ts'
 import {
   DENIAL_CODES,
-  MAX_JSON_PARSE_CHARS,
   classifyErrorCode,
   decodeRestResponse,
   denialKindOfReason,
   headerCI,
   isAuthRedirect,
-  isOversizedJsonText,
-  parseJsonLoose,
 } from '../src/server/protocol/codecs/rest.ts'
 import { decodeWsResponse } from '../src/server/protocol/codecs/jsonrpc-ws.ts'
+import {
+  jsonValueOf,
+  MAX_JSON_PARSE_CHARS,
+  wireBodyOf,
+} from '../src/server/protocol/wire-payload.ts'
 import { decodeSocketIoResponse } from '../src/server/protocol/codecs/socketio.ts'
 import {
   decodeProtocolResponse,
@@ -30,6 +32,7 @@ import {
 import { foldOutcome, outcomeIsRefusalControl } from '../src/server/kernel/support/typed-outcome.ts'
 
 /** REST / Socket.IO response decodes read the request's operation kind (a read's 2xx answer is the resource). */
+const GENERIC = { kind: 'generic' } as const
 const READ = { isReadOperation: true } as const
 
 const UNAUTH = new Set([
@@ -195,7 +198,7 @@ describe('one denial-code table behind REST prose, WS frame types and envelope s
   const rest = (json: unknown) =>
     decodeRestResponse({ status: 200, headers: {}, json, bodyText: JSON.stringify(json) }, READ)
   const ws = (json: unknown) =>
-    decodeWsResponse({ status: 101, headers: {}, json, bodyText: JSON.stringify(json) }, {})
+    decodeWsResponse({ status: 101, headers: {}, json, bodyText: JSON.stringify(json) }, GENERIC)
 
   test('a 2xx whole-message table code reads its kind (401 vs. 403), never a flat forbidden', () => {
     for (const message of ['Session expired', 'Login required', 'Unauthenticated']) {
@@ -482,8 +485,8 @@ describe('one auth-redirect target + one denial-code table (BL-UNIFY-FLIGHT-REST
         `rest 3xx ${target}`,
       )
       for (const [name, d] of [
-        ['jsonrpc-ws', decodeWsResponse(res, {})],
-        ['socketio', decodeSocketIoResponse(res, READ)],
+        ['jsonrpc-ws', decodeWsResponse(res, GENERIC)],
+        ['socketio', decodeSocketIoResponse(res, { ...READ, ackIds: [] })],
       ] as const)
         assert.equal(d.denialReason === 'auth_redirect', want, `${name} ${target}`)
     }
@@ -540,8 +543,8 @@ describe('registered JSON parse window', () => {
   test('the run-safety registry lists the codec window; parse fails closed past it', () => {
     assert.equal(REGISTERED_JSON_PARSE_CHARS, MAX_JSON_PARSE_CHARS)
     const at = `"${'a'.repeat(MAX_JSON_PARSE_CHARS - 2)}"`
-    assert.equal(typeof parseJsonLoose(at), 'string')
-    assert.equal(parseJsonLoose(`[${at}]`), undefined)
-    assert.equal(isOversizedJsonText(`[${at}]`), true)
+    assert.equal(typeof jsonValueOf(at), 'string')
+    assert.equal(jsonValueOf(`[${at}]`), undefined)
+    assert.equal(wireBodyOf(`[${at}]`).kind, 'json_oversized')
   })
 })

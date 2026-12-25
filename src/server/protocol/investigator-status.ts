@@ -3,8 +3,8 @@
  * arm documents). Split from `operation-ir.ts` so the confirmation-kernel surface never carries the caller-trusting
  * status fold: kernel code re-folds raw exchanges via `kernel/support/typed-outcome.ts` (`tests/typed-outcome.test.ts`).
  */
-import { denialKindOfDecoded, isRecord } from './wire-error.ts'
-import { type DecodedResponse, type ProtocolRequestInput } from './operation-ir.ts'
+import { isRecord } from './wire-error.ts'
+import type { OutcomeFacts, ProtocolRequestInput } from './operation-types.ts'
 
 /** A normalized `ctx.prove` arm (`{ origin?, method?, path, headers?, body? }`, wire-text body) as a request input. */
 export function protocolRequestOfArm(arm: Readonly<Record<string, unknown>>): ProtocolRequestInput {
@@ -21,18 +21,15 @@ export function protocolRequestOfArm(arm: Readonly<Record<string, unknown>>): Pr
 
 /**
  * NON-KERNEL investigator status view (engine hints / negative cache only): a decoded `2xx` reads `denied` -> `403`
- * (`401` when {@link denialKindOfDecoded} is `unauthenticated`), `not_found` -> `404`, `invalid` -> `400`,
+ * (`401` when its denial kind is `unauthenticated`), `not_found` -> `404`, `invalid` -> `400`,
  * `error` -> `500`; else the wire status. Kernel code MUST NOT call this: it re-folds raw exchanges via `kernel/support/typed-outcome.ts`
  * (`tests/typed-outcome.test.ts` guards it).
  */
-export function semanticHttpStatus(
-  status: number,
-  decoded: Pick<DecodedResponse, 'outcome' | 'denialReason' | 'denialKind'>,
-): number {
+export function semanticHttpStatus(status: number, decoded: OutcomeFacts): number {
   if (status < 200 || status >= 300) return status
   switch (decoded.outcome) {
     case 'denied':
-      return denialKindOfDecoded(decoded) === 'unauthenticated' ? 401 : 403
+      return decoded.denial.kind === 'unauthenticated' ? 401 : 403
     case 'not_found':
       return 404
     case 'invalid':

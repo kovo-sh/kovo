@@ -11,23 +11,26 @@ import type {
   CodecResponseDecode,
   FailedCallInputScrub,
   ProtocolRequestView,
+  OutcomeFacts,
   ProtocolResponseView,
   SemanticOutcome,
 } from '../operation-types.ts'
 import {
+  authRedirectDecode,
   classifyErrorObject,
-  isMessageReason,
+  codeFacts,
+  hitFacts,
   isRecord,
-  isSubstantive,
-  outcomeFromHttpStatus,
-  parseJsonLoose,
-  slotsFromRecord,
-  valueTypeOf,
-  worstOutcome,
-} from './rest.ts'
+  statusFailureDecode,
+  statusFailureFacts,
+  statusFacts,
+  worstFacts,
+} from '../wire-error.ts'
+import { bodyJsonOf, jsonValueOf, PROTOCOL_DECODE_BUDGETS, queryValueOf } from '../wire-payload.ts'
+import { isSubstantive, slotsFromRecord, valueTypeOf } from './rest.ts'
 
 const PROC_RE = /^[A-Za-z_$][\w$-]*(?:\.[A-Za-z_$][\w$-]*)*$/
-const MAX_BATCH = 32
+const { maxBatchItems } = PROTOCOL_DECODE_BUDGETS
 /** tRPC's JSON-RPC-style numeric error codes -> outcome + tRPC code name (the denial reason: `-32001` is
  *  `UNAUTHORIZED`, so it folds unauthenticated / 401, never an authenticated 403 refusal). */
 const NUMERIC_CODES: ReadonlyMap<number, readonly [SemanticOutcome, string]> = new Map([
@@ -40,11 +43,14 @@ const NUMERIC_CODES: ReadonlyMap<number, readonly [SemanticOutcome, string]> = n
   [-32012, ['invalid', 'PRECONDITION_FAILED']],
 ])
 
-/** Strip a SuperJSON `{ json, meta? }` wrapper; any other value passes through. */
-function unwrapSuperJson(value: unknown): unknown {
+/**
+ * THE SuperJSON unwrap: a value is a frame only when it has an own `json` and at most an own `meta` (`{ json: null, meta }`
+ * is `null`). A record that merely has a `json` field (`{ json, title }`) is the data and passes through.
+ */
+export function unwrapSuperJson(value: unknown): unknown {
   if (
     isRecord(value) &&
-    'json' in value &&
+    Object.hasOwn(value, 'json') &&
     Object.keys(value).every(k => k === 'json' || k === 'meta')
   )
     return value.json
@@ -62,20 +68,27 @@ export function trpcProceduresOf(path: string): string[] | null {
   return procs.length > 0 && procs.every(p => PROC_RE.test(p)) ? procs : null
 }
 
+/** The request asks for tRPC batching (`batch=1|true`). */
+const asksBatch = (req: ProtocolRequestView): boolean => {
+  const batch = queryValueOf(req.query, 'batch')
+  return batch === '1' || batch === 'true'
+}
+
 /** Custom-mount tRPC by wire shape (only `batch` / `input` query keys): `batch=1|true` with an index-keyed input / body,
  *  or a GET `input` that is a SuperJSON `{ json, meta? }` document; the last segment is the procedure list. */
 function wireShapeProcedures(req: ProtocolRequestView): string[] | null {
   const procs = (req.pathTemplate.split('/').filter(Boolean).at(-1) ?? '').split(',')
   if (
-    procs.length > MAX_BATCH ||
+    procs.length > maxBatchItems ||
     !procs.every(p => PROC_RE.test(p)) ||
-    Object.keys(req.query).some(k => k !== 'batch' && k !== 'input')
+    req.query.pairs.some(([k]) => k !== 'batch' && k !== 'input')
   )
     return null
-  const input = req.method === 'GET' ? parseJsonLoose(req.query.input) : req.bodyJson
+  const input =
+    req.method === 'GET' ? jsonValueOf(queryValueOf(req.query, 'input')) : bodyJsonOf(req.body)
   if (!isRecord(input)) return null
   const keys = Object.keys(input)
-  if (req.query.batch === '1' || req.query.batch === 'true')
+  if (asksBatch(req))
     return keys.every(k => /^(?:0|[1-9]\d*)$/.test(k) && Number(k) < procs.length) ? procs : null
   return req.method === 'GET' &&
     keys.includes('json') &&
@@ -105,32 +118,22 @@ function decodeTrpcRoute(req: ProtocolRequestView): TrpcRoute | null {
   return procs ? { segs: req.pathTemplate.split('/').filter(Boolean), procs } : null
 }
 
-/** Router identity of a decoded tRPC request (`null` when the codec does not decode it): the codec's mount (`/api/trpc`,
- *  `/api/TRPC`, custom `/api/rpc`), case-folded like the codec's own `trpc` segment match, so a batch and a single call
- *  on one router share it whatever the procedure list; distinct mounts stay distinct. */
-export function trpcRouterMountOf(req: ProtocolRequestView): string | null {
-  const route = decodeTrpcRoute(req)
-  return route ? `/${route.segs.slice(0, -1).join('/')}`.toLowerCase() : null
-}
-
 /** Decode a tRPC request: a `trpc/<procedure[,procedure...]>` path, else a custom mount pinned by its wire shape. */
-export function decodeTrpcRequest(req: ProtocolRequestView): CodecRequestMatch | null {
+export function decodeTrpcRequest(req: ProtocolRequestView): CodecRequestMatch<'trpc'> | null {
   const route = decodeTrpcRoute(req)
   if (!route) return null
   const { segs, procs } = route
   const idx = segs.length - 2
-  const isBatch = procs.length > 1 || req.query.batch === '1' || req.query.batch === 'true'
+  const isBatch = procs.length > 1 || asksBatch(req)
   // Position-preserving batch pathTemplate & opId so slot-swapped batches never bind across different procedures.
   const pathTemplate = `/${[...segs.slice(0, idx + 1), procs.join(',')].join('/')}`
   const location: ArgSlot['location'] = req.method === 'GET' ? 'query' : 'body'
   // JSON input incl. bare primitives (`42`, `true`, `null`); `undefined` when absent / malformed.
   const rawInput =
-    req.method === 'GET'
-      ? parseJsonLoose(req.query.input)
-      : (req.bodyJson ?? parseJsonLoose(req.bodyText))
+    req.method === 'GET' ? jsonValueOf(queryValueOf(req.query, 'input')) : bodyJsonOf(req.body)
   // An oversized batch keeps its exact identity but exposes no arg slots (fail closed, never truncated).
   const inputs: unknown[] =
-    procs.length > MAX_BATCH
+    procs.length > maxBatchItems
       ? []
       : isBatch
         ? procs.map((_, i) =>
@@ -156,9 +159,19 @@ export function decodeTrpcRequest(req: ProtocolRequestView): CodecRequestMatch |
   })
   const subOperations = procs.map(p => `trpc:${p}`)
   return {
+    transport: 'trpc',
+    isBatch,
+    // The codec's own mount (`/api/trpc`, `/api/TRPC`, custom `/api/rpc`), case-folded like its `trpc` segment match, so
+    // a batch and a single call on one router share it whatever the procedure list; distinct mounts stay distinct.
+    routerMount: `/${segs.slice(0, -1).join('/')}`.toLowerCase(),
+    procedures: procs,
+    subOperations,
+    fidelity:
+      procs.length > maxBatchItems
+        ? { kind: 'opaque', reason: 'batch_overflow' }
+        : { kind: 'exact' },
     opId: isBatch ? `trpc:batch:${procs.join(',')}` : `trpc:${procs[0]}`,
     isReadOperation: req.method === 'GET',
-    ...(isBatch ? { isBatch: true, subOperations } : {}),
     // `fromEntries` creates own data properties: a wire `__proto__` key stays data, never a prototype mutation.
     args: Object.fromEntries(entries),
     argSlots,
@@ -167,16 +180,14 @@ export function decodeTrpcRequest(req: ProtocolRequestView): CodecRequestMatch |
 }
 
 interface OneDecode {
-  readonly outcome: SemanticOutcome
-  readonly reason?: string
+  readonly facts: OutcomeFacts
   readonly substantive: boolean
   readonly data?: unknown
 }
 
 function decodeOne(item: unknown, status: number): OneDecode {
-  const httpBase = outcomeFromHttpStatus(status)
-  if (!isRecord(item))
-    return { outcome: httpBase === 'ok' ? 'error' : httpBase, substantive: false }
+  const unserved: OneDecode = { facts: statusFailureFacts(status), substantive: false }
+  if (!isRecord(item)) return unserved
   if (item.error !== undefined && item.error !== null) {
     const err = unwrapSuperJson(item.error)
     // Precedence: structured codes / statuses, then tRPC's numeric code, English message text last (a `-32001`
@@ -184,26 +195,16 @@ function decodeOne(item: unknown, status: number): OneDecode {
     const hit = classifyErrorObject(err)
     const code = isRecord(err) ? err.code : undefined
     const numeric =
-      typeof code === 'number' && (!hit || isMessageReason(hit.reason))
+      typeof code === 'number' && (!hit || hit.basis === 'text')
         ? NUMERIC_CODES.get(code)
         : undefined
-    if (numeric) return { outcome: numeric[0], reason: `trpc_${numeric[1]}`, substantive: false }
-    if (hit) return { outcome: hit.outcome, reason: hit.reason, substantive: false }
-    return {
-      outcome: httpBase === 'ok' ? 'error' : httpBase,
-      reason: 'trpc_error',
-      substantive: false,
-    }
+    if (numeric)
+      return { facts: codeFacts(numeric[0], numeric[1], `trpc_${numeric[1]}`), substantive: false }
+    return hit ? { facts: hitFacts(hit), substantive: false } : unserved
   }
-  if (isRecord(item.result)) {
-    const data = unwrapSuperJson(item.result.data)
-    return { outcome: httpBase === 'ok' ? 'ok' : httpBase, substantive: isSubstantive(data), data }
-  }
-  return {
-    outcome: httpBase === 'ok' ? 'error' : httpBase,
-    reason: 'unrecognized_envelope',
-    substantive: false,
-  }
+  if (!isRecord(item.result)) return unserved
+  const data = unwrapSuperJson(item.result.data)
+  return { facts: statusFacts(status), substantive: isSubstantive(data), data }
 }
 
 /** Classify a tRPC response (single or batched, incl. `207` multi-status), fail-closed on unknown envelopes. */
@@ -211,18 +212,13 @@ export function decodeTrpcResponse(
   res: ProtocolResponseView,
   isBatch: boolean,
 ): CodecResponseDecode {
-  if (res.json === undefined) {
-    const base = outcomeFromHttpStatus(res.status)
-    return {
-      outcome: base === 'ok' ? 'error' : base,
-      ...(base === 'denied' ? { denialReason: `http_${res.status}` } : {}),
-      hasSubstantiveData: false,
-    }
-  }
+  const redirect = authRedirectDecode(res)
+  if (redirect) return redirect
+  if (res.json === undefined) return statusFailureDecode(res.status)
   // tRPC batches answer 207 Multi-Status; per-item envelopes carry the real outcome.
   const status = isBatch && res.status === 207 ? 200 : res.status
   // v10 streaming batches answer `{"0":..,"1":..}` (gaps are non-envelopes). Non-canonical (`00`) or mixed digit keys
-  // and > MAX_BATCH items fail closed: an element is never dropped or truncated.
+  // and > maxBatchItems items fail closed: an element is never dropped or truncated.
   const json = res.json as Record<string, unknown>,
     keys = isBatch && isRecord(json) ? Object.keys(json) : []
   const digits = keys.filter(k => /^\d+$/.test(k)),
@@ -230,21 +226,18 @@ export function decodeTrpcResponse(
   const items = Array.isArray(json)
     ? json
     : n > 0
-      ? Array.from({ length: Math.min(n, MAX_BATCH + 1) }, (_, i) => json[i])
+      ? Array.from({ length: Math.min(n, maxBatchItems + 1) }, (_, i) => json[i])
       : null
   if (
     (n > 0 && (digits.length < keys.length || digits.some(k => /^0\d/.test(k)))) ||
-    (items && items.length > MAX_BATCH)
+    (items && items.length > maxBatchItems)
   ) {
-    return { outcome: 'error', hasSubstantiveData: false }
+    return { outcome: 'error', errorCause: 'batch_arity', hasSubstantiveData: false }
   }
   const decoded = (items ?? [res.json]).map(it => decodeOne(it, status))
-  const outcome = worstOutcome(decoded.map(d => d.outcome))
-  const reason = decoded.find(d => d.outcome === outcome)?.reason
   const payload = items ? decoded.map(d => d.data ?? null) : decoded[0]?.data
   return {
-    outcome,
-    ...(outcome === 'denied' ? { denialReason: reason ?? `http_${res.status}` } : {}),
+    ...worstFacts(decoded.map(d => d.facts)),
     hasSubstantiveData: decoded.some(d => d.substantive),
     ...(payload !== undefined ? { dataPayload: payload } : {}),
   }

@@ -1,9 +1,10 @@
 /** SL2-04 SL2-04: the ONE GraphQL operation-kind view for the boundary and oracle planes (token parser, not regex). */
 import { parseGraphqlDocument } from './codecs/graphql.ts'
-import { isRecord, parseJsonLoose } from './codecs/rest.ts'
 import { decodeProtocolRequest, inspectGraphqlRequestSlots } from './operation-ir.ts'
 import { lowerHeaders } from './operation-args.ts'
 import type { ProtocolRequestInput, RequestStateEffect } from './operation-types.ts'
+import { isRecord } from './wire-error.ts'
+import { jsonReadingsOf, wireBodyOf } from './wire-payload.ts'
 
 /** Every operation parses as a `query`, and a named operation must exist. */
 function docIsRead(query: string, name: string | null): boolean {
@@ -31,14 +32,13 @@ function envIsRead(env: unknown): boolean {
 }
 
 /** Read-only envelope, non-empty batch, or raw document; opaque/malformed/oversized/persisted-only fails closed. */
-function isReadOnlyGraphqlPayload(payload: unknown): boolean {
-  let value = payload
-  if (typeof value === 'string') {
-    value = parseJsonLoose(value)
-    // A selection set never opens with a string or list token: such text is a malformed JSON envelope.
-    if (value === undefined)
-      return !/^\s*(?:\[|\{\s*")/.test(payload as string) && docIsRead(payload as string, null)
-  }
+function isReadOnlyGraphqlPayload(text: string): boolean {
+  const readings = jsonReadingsOf(wireBodyOf(text))
+  // A selection set never opens with a string or list token: such text is a malformed JSON envelope.
+  if (readings.length === 0) return !/^\s*(?:\[|\{\s*")/.test(text) && docIsRead(text, null)
+  // A repeated key has two readings, and a server may run either document: no single read-only one.
+  const [value] = readings
+  if (readings.length > 1) return false
   return Array.isArray(value) ? value.length > 0 && value.every(envIsRead) : envIsRead(value)
 }
 

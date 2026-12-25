@@ -143,7 +143,7 @@ describe('socket.io codec: request framing and canonical operation keys', () => 
       d.argSlots.map(s => `${s.name}:${s.location}:${s.valueType}`),
       ['docId:body:string', 'userId:body:string', 'permission:body:string'],
     )
-    assert.deepEqual(d.rpcIds, ['5'])
+    assert.deepEqual(d.transport === 'socketio' && d.ackIds, ['5'])
     assert.deepEqual(decodeProtocolRequest(post('42["move",3,"x",null]')).args, {
       $0: 3,
       $1: 'x',

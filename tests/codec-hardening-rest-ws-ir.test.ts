@@ -15,13 +15,13 @@ import {
   restResponseServesRecord,
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
+import { jsonValueOf } from '../src/server/protocol/wire-payload.ts'
 import { foldOutcome } from '../src/server/kernel/support/typed-outcome.ts'
 import {
   classifyErrorObject,
   classifyErrorText,
   isAuthRedirect,
   isSubstantive,
-  parseJsonLoose,
 } from '../src/server/protocol/codecs/rest.ts'
 
 const REST_GET: ProtocolRequestInput = { method: 'GET', path: '/api/requests/9' }
@@ -247,10 +247,10 @@ describe('REST codec: request args (RJ-06, RJ-07)', () => {
 
 describe('REST codec: JSON scalars, substantive data, oversized and nested envelopes (RJ-08, WD-07, RJ-09, RJ-11)', () => {
   test('JSON scalar literals parse and are not substantive at top level', () => {
-    assert.equal(parseJsonLoose('null'), null)
-    assert.equal(parseJsonLoose(' false '), false)
-    assert.equal(parseJsonLoose('0'), 0)
-    assert.equal(parseJsonLoose('not json'), undefined)
+    assert.equal(jsonValueOf('null'), null)
+    assert.equal(jsonValueOf(' false '), false)
+    assert.equal(jsonValueOf('0'), 0)
+    assert.equal(jsonValueOf('not json'), undefined)
     for (const body of ['null', 'false', '0']) {
       const res = decodeProtocolResponse(REST_GET, { status: 200, body })
       assert.equal(res.hasSubstantiveData, false, body)

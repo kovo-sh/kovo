@@ -12,6 +12,7 @@ import { NEXT_ACTION_ID_RE } from '../src/server/core/http/next-flight.ts'
 import { decodeNextActionRequest } from '../src/server/protocol/codecs/next-action.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { stripSyntheticOperationFragment } from '../src/server/protocol/wire-target.ts'
+import { codecRequestView } from './helpers/codec-request-view.ts'
 
 const hex = (n: number): string => '0123456789abcdef'.repeat(4).slice(0, n)
 const ROWS: ReadonlyArray<readonly [id: string, canonical: boolean]> = [
@@ -24,14 +25,8 @@ const ROWS: ReadonlyArray<readonly [id: string, canonical: boolean]> = [
   ['abc_def', false],
 ]
 
-const view = (headers: Record<string, string>, bodyText?: string) => ({
-  origin: 'http://127.0.0.1:1',
-  method: 'POST',
-  pathTemplate: '/settings',
-  query: {},
-  headers,
-  ...(bodyText !== undefined ? { bodyText } : {}),
-})
+const view = (headers: Record<string, string>, body?: string) =>
+  codecRequestView({ method: 'POST', pathTemplate: '/settings', headers, body })
 
 function noJsFormPost(id: string) {
   const b = 'kovoGrammarB1'

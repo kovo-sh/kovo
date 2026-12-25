@@ -1602,7 +1602,8 @@ describe('@kernel R3-05 review #3: probe dup-key body, REST form dup keys, REST 
       'readback_operation_mismatch',
     )
     const dupAfter = `{"query":${JSON.stringify(gqlQ2)},"query":${JSON.stringify(gqlQ1)},"variables":{"id":"u_mem_1"}}`
-    rejects(evaluateIntraTenantRbac(mkEnum(dupAfter)), 'readback_operation_mismatch')
+    // A repeated `query` key names no single document, so the after-read is no attested read at all.
+    rejects(evaluateIntraTenantRbac(mkEnum(dupAfter)), 'after_read_patch_not_benign')
   })
 })
 

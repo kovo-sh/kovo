@@ -5,7 +5,6 @@
  * Every walk bound fails closed (`null` / `false`), never a silently truncated prefix.
  * Pure, synchronous, zero I/O — importable by the confirmation kernel; `operation-ir.ts` is the public surface.
  */
-import { parseWireJsonText } from '../core/json/wire-json.ts'
 import { normalizePathTemplate } from '../core/url/path-shape.ts'
 import { inspectGraphqlRequestView, parseGraphqlOperationSelection } from './codecs/graphql.ts'
 import {
@@ -13,21 +12,31 @@ import {
   decodeMultipartEnvelope,
   hasMediaType,
   headerCI,
-  isOversizedJsonText,
   isRecord,
-  MAX_JSON_PARSE_CHARS,
   multipartJsonField,
-  parseJsonLoose,
   setArg,
 } from './codecs/rest.ts'
-import { jsonRpcArgsDecodable, wsJsonRpcArgsDecodable } from './codecs/jsonrpc-ws.ts'
+import { jsonRpcArgsDecodable } from './codecs/jsonrpc.ts'
+import { wsJsonRpcArgsDecodable } from './codecs/ws.ts'
 import { nextActionArgsDecodable } from './codecs/next-action.ts'
-import { isSocketIoDecodeFailure, isSocketIoOverflow } from './codecs/socketio.ts'
 import type {
   DecodedRequest,
   ProtocolRequestInput,
   ProtocolRequestView,
 } from './operation-types.ts'
+import {
+  bodyJsonOf,
+  bodyTextOf,
+  jsonValueOf,
+  lastQueryCopies,
+  MAX_JSON_PARSE_CHARS,
+  PROTOCOL_DECODE_BUDGETS,
+  queryIsAmbiguous,
+  queryPlaneOf,
+  queryValueOf,
+  textRepeatsJsonKey,
+  wireBodyOf,
+} from './wire-payload.ts'
 
 const hasOwn = Object.prototype.hasOwnProperty
 const ABSOLUTE_URL_PREFIX_RE = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i
@@ -57,55 +66,20 @@ export function lowerHeaders(
 export function toRequestView(req: ProtocolRequestInput): ProtocolRequestView {
   const hasTarget = typeof req.path === 'string'
   const rawPath = (hasTarget ? req.path : '/').replace(ABSOLUTE_URL_PREFIX_RE, '') || '/'
-  const qIdx = rawPath.indexOf('?'),
-    query = new Map<string, string>()
+  const qIdx = rawPath.indexOf('?')
+  const target = qIdx < 0 ? [] : [...new URLSearchParams(rawPath.slice(qIdx + 1).split('#')[0])]
+  const bag = Object.entries(req.query ?? {}).filter(([, v]) => typeof v === 'string')
   // c60-7b04425a97: a body-carrying request with no recorded target has an unseen URL query plane (a `?query=` /
   // `?extensions=` carrier may ride beside the body), so its query plane has no single reading: fail closed like a
   // repeated query key instead of reading the target as a bare `/`.
-  let dup = !hasTarget && req.body !== undefined && req.body !== null && req.body !== ''
-  const conflicting = new Set<string>()
-  // Every copy of each key in wire order: a codec judges each copy (first-wins servers run an earlier one).
-  const copies = new Map<string, string[]>()
-  const add = (k: string, v: string) => {
-    if (query.has(k) && query.get(k) !== v) conflicting.add(k)
-    const prior = copies.get(k)
-    if (prior) prior.push(v)
-    else copies.set(k, [v])
-    query.set(k, v)
-  }
-  if (qIdx >= 0) {
-    for (const [k, v] of new URLSearchParams(rawPath.slice(qIdx + 1).split('#')[0])) {
-      if (query.has(k)) dup = true
-      add(k, v)
-    }
-  }
-  for (const [k, v] of Object.entries(req.query ?? {})) {
-    if (typeof v !== 'string') continue
-    if (query.has(k) && query.get(k) !== v) dup = true
-    add(k, v)
-  }
-  const bodyText = typeof req.body === 'string' ? req.body : undefined
-  const bodyJson =
-    req.body !== undefined && req.body !== null && typeof req.body !== 'string'
-      ? req.body
-      : parseJsonLoose(bodyText)
+  const hasBody = req.body !== undefined && req.body !== null && req.body !== ''
   return {
     origin: normalizeOrigin(req.origin),
     method: (req.method ?? 'GET').trim().toUpperCase() || 'GET',
     pathTemplate: normalizePathTemplate(rawPath),
-    query: Object.fromEntries(query),
+    query: queryPlaneOf(!hasTarget && hasBody ? 'unseen_target' : 'exact', target, bag),
     headers: lowerHeaders(req.headers),
-    ...(dup ? { hasDuplicateQueryKey: true } : {}),
-    ...(conflicting.size > 0
-      ? {
-          conflictingQueryCopies: Object.fromEntries(
-            [...conflicting].sort().map(k => [k, copies.get(k) ?? []] as const),
-          ),
-        }
-      : {}),
-    ...(bodyJson === undefined && isOversizedJsonText(bodyText) ? { oversizedBody: true } : {}),
-    ...(bodyText !== undefined ? { bodyText } : {}),
-    ...(bodyJson !== undefined ? { bodyJson } : {}),
+    body: wireBodyOf(req.body),
   }
 }
 
@@ -122,7 +96,6 @@ const BAD_PERCENT_RE = /%(?![0-9a-fA-F]{2})/
 const MAX_IR_ARG_DEPTH = 6 // kovo-cap: physical:IR_ARG_WALK_DOS_GUARD
 const MAX_IR_ARG_LEAVES = 256 // kovo-cap: physical:IR_ARG_WALK_DOS_GUARD
 const MAX_IR_ARG_ARRAY_ITEMS = 64 // kovo-cap: physical:IR_ARG_WALK_DOS_GUARD
-const MAX_IR_BATCH_OPS = 32 // kovo-cap: physical:IR_ARG_WALK_DOS_GUARD
 const isActionKey = (k: string): boolean => k.trim().toLowerCase().startsWith('$action_id_')
 
 export function graphqlCollectionSelectionMatches(
@@ -164,44 +137,32 @@ export function graphqlCollectionSelectionMatches(
   return true
 }
 function rawGqlEnvs(v: ProtocolRequestView): unknown[] | null {
-  if (v.hasDuplicateQueryKey) return null
-  const qk = Object.keys(v.query)
-  if (qk.some(k => !GQL_ENV_ALLOWED.has(k))) return null
-  const hasB =
-    v.bodyJson !== undefined || Boolean(typeof v.bodyText === 'string' && v.bodyText.trim())
+  if (queryIsAmbiguous(v.query)) return null
+  const query = lastQueryCopies(v.query)
+  if ([...query.keys()].some(k => !GQL_ENV_ALLOWED.has(k))) return null
+  const bodyJson = bodyJsonOf(v.body),
+    bodyText = bodyTextOf(v.body) ?? ''
+  const hasB = bodyJson !== undefined || bodyText.trim() !== ''
   const qEnv = () =>
-    typeof v.query.query === 'string' || typeof v.query.extensions === 'string' ? [v.query] : []
+    query.has('query') || query.has('extensions') ? [Object.fromEntries(query)] : []
   if (v.method === 'GET') return hasB ? null : qEnv()
-  if (
-    hasMediaType(v.headers, 'application/graphql') &&
-    typeof v.bodyText === 'string' &&
-    v.bodyText.trim()
-  ) {
-    return hasOwn.call(v.query, 'query') ? null : [{ ...v.query, query: v.bodyText }]
+  if (hasMediaType(v.headers, 'application/graphql') && bodyText.trim()) {
+    return query.has('query') ? null : [{ ...Object.fromEntries(query), query: bodyText }]
   }
   if (!hasB) return qEnv()
-  const body = v.bodyJson ?? multipartJsonField(v, 'operations') // multipart `operations`
-  return qk.length
-    ? null
-    : Array.isArray(body)
-      ? body.length > MAX_IR_BATCH_OPS
-        ? null
-        : body
-      : isRecord(body)
-        ? [body]
-        : null
+  const body = bodyJson ?? multipartJsonField(v, 'operations') // multipart `operations`
+  if (query.size > 0) return null
+  if (Array.isArray(body)) return body.length > PROTOCOL_DECODE_BUDGETS.maxBatchItems ? null : body
+  return isRecord(body) ? [body] : null
 }
-/** Whether JSON wire text repeats an object key (lossless lexer); malformed text is left to the caller's own decode. */
-const repeatsWireJsonKey = (text: string): boolean =>
-  parseWireJsonText(text).kind === 'duplicate_key'
 /**
  * A REST `multipart/form-data` body decodes to the args `decodeRestRequest` reads only when its envelope is framed by the
  * header-declared boundary, within the parse bound, and carries >= 1 part, every one named, none repeated in the body or
  * shadowing a query arg (two readings, like a repeated form key). Anything else fails closed.
  */
 function multipartArgsDecodable(v: ProtocolRequestView): boolean {
-  const body = v.bodyText
-  if (typeof body !== 'string' || body.length > MAX_JSON_PARSE_CHARS) return false
+  const body = bodyTextOf(v.body)
+  if (body === undefined || body.length > MAX_JSON_PARSE_CHARS) return false
   const env = decodeMultipartEnvelope(headerCI(v.headers, 'content-type'), body)
   if (env?.boundarySource !== 'header' || env.parts.length === 0) return false
   const named = env.parts.flatMap(p => (p.name === null ? [] : [[p.name, p.rawBody]]))
@@ -214,12 +175,14 @@ export function decodeRequestArgsMeta(
   const v = toRequestView(req),
     raw = typeof req.body === 'string' ? req.body.trim() : ''
   const hasB = req.body != null && (typeof req.body !== 'string' || raw.length > 0),
+    bodyJson = bodyJsonOf(v.body),
     out: Record<string, unknown> = { ...decoded.args }
   const ret = (ok: boolean) => ({ args: Object.freeze(out), decodeSucceeded: ok })
   // A JSON body repeating an object key has two readings (first-wins / last-wins), like a repeated form or query key.
   if (
-    v.hasDuplicateQueryKey ||
-    (hasB && typeof req.body === 'string' && repeatsWireJsonKey(req.body)) ||
+    queryIsAmbiguous(v.query) ||
+    v.body.kind === 'json_duplicate_key' ||
+    v.body.kind === 'json_oversized' ||
     BAD_PERCENT_RE.test(typeof req.path === 'string' ? req.path : '') ||
     (hasB && headerCI(v.headers, 'content-encoding').length > 0)
   )
@@ -227,7 +190,7 @@ export function decodeRequestArgsMeta(
   if (decoded.transport === 'rest') {
     // A JSON body key shadowing a query arg decodes to both readings (`[query, body]`, `decodeRestRequest`): every value
     // stays on the selector plane, and the kernel address surface refuses the collision with its own `duplicate_key` gap.
-    if (!hasB || isRecord(v.bodyJson)) return ret(true)
+    if (!hasB || isRecord(bodyJson)) return ret(true)
     if (
       typeof req.body === 'string' &&
       hasMediaType(v.headers, 'application/x-www-form-urlencoded')
@@ -253,8 +216,8 @@ export function decodeRequestArgsMeta(
       if (env.variables != null && env.variables !== '') {
         const p = isRecord(env.variables)
           ? env.variables
-          : typeof env.variables === 'string' && !repeatsWireJsonKey(env.variables)
-            ? parseJsonLoose(env.variables)
+          : typeof env.variables === 'string' && !textRepeatsJsonKey(env.variables)
+            ? jsonValueOf(env.variables)
             : undefined
         if (!isRecord(p) || Object.keys(p).some(k => !GQL_VAR_NAME_RE.test(k))) return ret(false)
         pv = p
@@ -273,37 +236,38 @@ export function decodeRequestArgsMeta(
     return ret(true)
   }
   if (decoded.transport === 'trpc') {
-    if (Object.keys(v.query).some(k => !TRPC_QUERY_ALLOWED.has(k))) return ret(false)
+    if (v.query.pairs.some(([k]) => !TRPC_QUERY_ALLOWED.has(k))) return ret(false)
     const rawN = (v.pathTemplate.split('/').filter(Boolean).pop() ?? '')
       .split(',')
       .map(s => s.trim())
       .filter(Boolean).length
-    if (rawN === 0 || rawN > MAX_IR_BATCH_OPS) return ret(false)
+    if (rawN === 0 || rawN > PROTOCOL_DECODE_BUDGETS.maxBatchItems) return ret(false)
     const okBatch = (x: unknown): boolean =>
       isRecord(x) && Object.keys(x).every(k => /^(?:0|[1-9]\d*)$/.test(k) && Number(k) < rawN)
     if (v.method === 'GET') {
       if (hasB) return ret(false)
-      if (typeof v.query.input === 'string' && v.query.input.trim()) {
-        if (repeatsWireJsonKey(v.query.input)) return ret(false)
-        const p = parseJsonLoose(v.query.input)
+      const input = queryValueOf(v.query, 'input')
+      if (input?.trim()) {
+        if (textRepeatsJsonKey(input)) return ret(false)
+        const p = jsonValueOf(input)
         if (p === undefined || (decoded.isBatch && !okBatch(p))) return ret(false)
       }
       return ret(true)
     }
-    if (hasOwn.call(v.query, 'input')) return ret(false)
-    return ret(!hasB || (v.bodyJson !== undefined && (!decoded.isBatch || okBatch(v.bodyJson))))
+    if (queryValueOf(v.query, 'input') !== undefined) return ret(false)
+    return ret(!hasB || (bodyJson !== undefined && (!decoded.isBatch || okBatch(bodyJson))))
   }
   if (decoded.transport === 'next-action') return ret(!hasB || nextActionArgsDecodable(v))
   // Packet / call / positional-param overflow keeps only a decoded prefix: never a full (succeeded) argument decode.
   if (decoded.transport === 'socketio')
-    return ret(!isSocketIoDecodeFailure(decoded.opId) && !isSocketIoOverflow(decoded.opId))
+    return ret(decoded.fidelity.kind === 'exact' || decoded.fidelity.reason === 'socketio_binary')
   if (decoded.transport === 'jsonrpc') {
-    if (Object.keys(v.query).length || (hasB && v.bodyJson === undefined)) return ret(false)
-    return ret(jsonRpcArgsDecodable(v.bodyJson))
+    if (v.query.pairs.length > 0 || (hasB && bodyJson === undefined)) return ret(false)
+    return ret(jsonRpcArgsDecodable(bodyJson))
   }
   // WS JSON-RPC call frames (single or in a conversation) fail closed exactly as the same body over HTTP.
   if (decoded.transport === 'ws' && !wsJsonRpcArgsDecodable(v)) return ret(false)
-  return ret(decoded.opId !== 'msg:unknown' && (!hasB || isRecord(v.bodyJson)))
+  return ret(decoded.fidelity.kind === 'exact' && (!hasB || isRecord(bodyJson)))
 }
 /**
  * The selector planes of decoded args: every scalar leaf value and every object key (a request may carry a

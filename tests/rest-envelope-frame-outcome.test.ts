@@ -112,9 +112,16 @@ describe('rest-envelope: opaque_error stays distinct from typed authorization co
     const json = { success: false, code: 'FORBIDDEN', message: 'nope' }
     const o = decodeErrorEnvelope(json, 'envelope')
     assert.equal(o.kind, 'classified')
-    assert.deepEqual(envelopeFailureOf(o), { outcome: 'denied', denialReason: 'FORBIDDEN' })
+    const denial = {
+      kind: 'forbidden',
+      basis: 'structured_code',
+      canonicalCode: 'FORBIDDEN',
+      isTableCode: true,
+    }
+    assert.deepEqual(envelopeFailureOf(o), { outcome: 'denied', denial, denialReason: 'FORBIDDEN' })
     assert.deepEqual(classifyErrorEnvelope(json), {
       outcome: 'denied',
+      denial,
       reason: 'FORBIDDEN',
       basis: 'code',
     })
@@ -227,16 +234,20 @@ describe('frame source: the dedicated frame outcome source', () => {
     }
   })
 
-  test('a reason-less classified frame denial falls back to ws_error, an HTTP body one to envelope', () => {
+  test('a status hint in an envelope denies at either source, but is no table code', () => {
     const json = { success: false, status: 403 }
     assert.equal(decodeErrorEnvelope(json, 'frame').kind, 'classified')
-    assert.deepEqual(envelopeFailureOf(decodeErrorEnvelope(json, 'frame')), {
-      outcome: 'denied',
-      denialReason: 'status_403',
-    })
-    const reasonless = { kind: 'classified', hit: { outcome: 'denied', basis: 'code' } } as const
-    assert.equal(envelopeFailureOf({ ...reasonless, source: 'frame' })?.denialReason, 'ws_error')
-    assert.equal(envelopeFailureOf({ ...reasonless, source: 'envelope' })?.denialReason, 'envelope')
+    for (const source of ['frame', 'envelope'] as const)
+      assert.deepEqual(envelopeFailureOf(decodeErrorEnvelope(json, source)), {
+        outcome: 'denied',
+        denial: {
+          kind: 'forbidden',
+          basis: 'structured_code',
+          canonicalCode: 'status_403',
+          isTableCode: false,
+        },
+        denialReason: 'status_403',
+      })
   })
 
   test('tuple frames: envelope members fail the tuple, opaque_error never mints a denial', () => {

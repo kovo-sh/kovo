@@ -14,23 +14,17 @@
  * fold, {@link foldWsMemberOutcomes}).
  * Pure, synchronous, zero I/O.
  */
-import type { ArgSlot, SemanticOutcome } from '../operation-types.ts'
-import { isRecord, mergeDenialReasons, worstOutcome } from '../wire-error.ts'
+import type { ArgSlot, OutcomeFacts, SemanticOutcome } from '../operation-types.ts'
+import { isRecord, worstFacts } from '../wire-error.ts'
 import { envelopeFailureOf } from './rest-envelope.ts'
 import { decodeErrorEnvelope, isSubstantive, setArg, valueTypeOf } from './rest.ts'
-
-/** One frame's (or frame member's) semantic outcome: `denialReason` only on a classified `denied` reading. */
-export interface WsFrameEnvelope {
-  readonly outcome: SemanticOutcome
-  readonly denialReason?: string
-}
 
 /**
  * One frame's (or frame member's) reduced reading: its envelope outcome and whether an `ok` reading carries data. The
  * single per-frame reducer (`decodeWsFrameOutcome`, `ws.ts`) and {@link foldWsMemberOutcomes} speak it.
  */
 export interface WsMemberOutcome {
-  readonly envelope: WsFrameEnvelope
+  readonly envelope: OutcomeFacts
   /** Data-bearing: never `true` unless `envelope.outcome` is `ok`. */
   readonly substantive: boolean
 }
@@ -95,7 +89,7 @@ function containerMember(v: object, members: WsTupleMemberClassifiers): WsMember
 
 /**
  * THE fail-closed fold of several reduced frames / members (tuple members, multi-frame conversations, JSON-RPC batch
- * items): the worst outcome wins (no member -> `error`), its denied members' merged reason labels it ({@link mergeDenialReasons}), and the fold is
+ * items): the worst outcome wins (no member -> `error`), its denied members merge order-free ({@link worstFacts}), and the fold is
  * substantive only when it reads `ok` and a member carries data: an undecodable member reads `error`, so it fails the
  * whole fold and no sibling's data is credited. `any_member` substance (JSON-RPC batch items, each an independent reply,
  * like the tRPC / GraphQL batch codecs) reads data served by any member beside a failing sibling as substance for the
@@ -105,17 +99,11 @@ export function foldWsMemberOutcomes(
   decoded: readonly WsMemberOutcome[],
   substance: 'ok_fold' | 'any_member',
 ): WsMemberOutcome {
-  const outcome = worstOutcome(decoded.map(m => m.envelope.outcome))
-  const denialReason =
-    outcome === 'denied'
-      ? mergeDenialReasons(
-          decoded.filter(m => m.envelope.outcome === outcome).map(m => m.envelope.denialReason),
-        )
-      : undefined
+  const envelope = worstFacts(decoded.map(m => m.envelope))
   return {
-    envelope: denialReason === undefined ? { outcome } : { outcome, denialReason },
+    envelope,
     substantive:
-      (substance === 'any_member' || outcome === 'ok') && decoded.some(m => m.substantive),
+      (substance === 'any_member' || envelope.outcome === 'ok') && decoded.some(m => m.substantive),
   }
 }
 

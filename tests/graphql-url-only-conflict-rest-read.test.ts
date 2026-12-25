@@ -100,11 +100,11 @@ describe('P0 2aa44d85ac: a URL-only conflict needs a repeated GraphQL envelope k
 
   it('the request view names exactly the conflicting keys', () => {
     const view = toRequestView({ method: 'GET', path: `/api/docs?${SEARCH_PLANE}&page=2&page=2` })
-    assert.deepEqual(view.conflictingQueryCopies, { facet: ['title', 'owner'] })
-    assert.equal(view.hasDuplicateQueryKey, true)
+    assert.deepEqual([...view.query.conflictingKeys], [['facet', ['title', 'owner']]])
+    assert.equal(view.query.hasRepeatedKey, true)
     assert.equal(
-      toRequestView({ method: 'GET', path: '/api/docs?q=1' }).conflictingQueryCopies,
-      undefined,
+      toRequestView({ method: 'GET', path: '/api/docs?q=1' }).query.conflictingKeys.size,
+      0,
     )
   })
 

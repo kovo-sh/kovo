@@ -22,18 +22,21 @@ import type {
   ArgSlot,
   CodecRequestMatch,
   CodecResponseDecode,
+  OperationFidelity,
+  OutcomeFacts,
   ProtocolRequestView,
   ProtocolResponseView,
-  SemanticOutcome,
 } from '../operation-types.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import {
   classifyErrorObject,
+  hitFacts,
   httpPreamble,
   isRecord,
-  mergeDenialReasons,
-  worstOutcome,
+  transportDenial,
+  worstFacts,
 } from '../wire-error.ts'
+import { bodyJsonOf, bodyTextOf, queryValueOf } from '../wire-payload.ts'
 import {
   classifyErrorEnvelope,
   decodeRestResponse,
@@ -62,9 +65,6 @@ const SAFE_EVENT_RE = /^[\w.:/@$-]{1,128}$/
 const V3_FRAMING_RE = /^\d{1,9}:/
 /** Event names the Socket.IO client API reserves for error delivery (protocol grammar, not app vocabulary). */
 const RESERVED_ERROR_EVENTS: ReadonlySet<string> = new Set(['error', 'connect_error'])
-/** Engine.IO-level opIds that mean the payload could not be framed (fail closed: never a decoded operation). */
-const UNDECODED_OP_IDS: ReadonlySet<string> = new Set(['engineio:malformed', 'engineio:oversized'])
-
 type EnginePacketType =
   | 'open'
   | 'close'
@@ -108,22 +108,13 @@ type EnginePayload =
 function isEngineIoRequest(
   req: Pick<ProtocolRequestView, 'method' | 'pathTemplate' | 'query' | 'headers'>,
 ): boolean {
-  const { EIO, transport } = req.query
+  const EIO = queryValueOf(req.query, 'EIO'),
+    transport = queryValueOf(req.query, 'transport')
   if (transport !== undefined && !ENGINE_IO_TRANSPORTS.has(transport)) return false
   if (EIO !== undefined && !ENGINE_IO_VERSIONS.has(EIO)) return false
   if (EIO !== undefined && transport !== undefined) return true
   const ws = req.method === 'WS' || headerCI(req.headers, 'upgrade').toLowerCase() === 'websocket'
   return ws && req.pathTemplate.split('/').includes(SOCKET_IO_SEGMENT)
-}
-
-/** True when a decoded Socket.IO opId names a framing failure (malformed / oversized) rather than a decoded operation. */
-export function isSocketIoDecodeFailure(opId: string): boolean {
-  return UNDECODED_OP_IDS.has(opId)
-}
-
-/** True when a decoded Socket.IO opId carries the packet-count overflow marker (its args are a truncated prefix). */
-export function isSocketIoOverflow(opId: string): boolean {
-  return opId.endsWith(`,${OVERFLOW_MARKER}`)
 }
 
 /** Split an Engine.IO v3 `<len>:<packet>` polling payload (UTF-16 length units); `null` on broken framing. */
@@ -199,22 +190,17 @@ function decodeFrame(payload: EnginePayload): FrameDecode {
  * Payload text: raw body text, a recorder's JSON-string-encoded body (an Engine.IO payload never starts with `"`), or a
  * digits-only packet (`40`, `2`) a caller pre-parsed as a JSON number (non-negative safe integers round-trip exactly).
  */
-function payloadText(req: Pick<ProtocolRequestView, 'bodyText' | 'bodyJson'>): string {
-  if (typeof req.bodyJson === 'string') return req.bodyJson
-  if (
-    req.bodyText === undefined &&
-    typeof req.bodyJson === 'number' &&
-    Number.isSafeInteger(req.bodyJson) &&
-    req.bodyJson >= 0
-  ) {
-    return String(req.bodyJson)
-  }
-  return req.bodyText ?? ''
+function payloadText({ body }: Pick<ProtocolRequestView, 'body'>): string {
+  if (body.kind === 'json_unique' && typeof body.wire.value === 'string') return body.wire.value
+  if (body.kind !== 'pre_parsed_lossy') return bodyTextOf(body) ?? ''
+  if (typeof body.value === 'number' && Number.isSafeInteger(body.value) && body.value >= 0)
+    return String(body.value)
+  return ''
 }
 
 const isWsExchange = (req: Pick<ProtocolRequestView, 'method' | 'headers' | 'query'>): boolean =>
   req.method === 'WS' ||
-  req.query.transport === 'websocket' ||
+  queryValueOf(req.query, 'transport') === 'websocket' ||
   headerCI(req.headers, 'upgrade').toLowerCase() === 'websocket'
 
 /** Injective event token: safe names verbatim, others percent-encoded (`%` is never safe); over-long names never truncate. */
@@ -245,7 +231,23 @@ function eventArgs(p: SocketIoPacket, prefix: string, args: Record<string, unkno
   })
 }
 
-const engineOp = (opId: string, isRead = false): CodecRequestMatch => ({
+const EXACT: OperationFidelity = Object.freeze({ kind: 'exact' })
+const OVERFLOW: OperationFidelity = Object.freeze({ kind: 'opaque', reason: 'batch_overflow' })
+/** Engine.IO traffic that is no decoded operation (its opId stays a sentinel). */
+const opaqueEngineOp = (state: 'malformed' | 'oversized' | 'binary') =>
+  engineOp(state, { kind: 'opaque', reason: `socketio_${state}` })
+
+const engineOp = (
+  opId: string,
+  fidelity: OperationFidelity = EXACT,
+  isRead = false,
+): CodecRequestMatch<'socketio'> => ({
+  transport: 'socketio',
+  isBatch: false,
+  subOperations: [`engineio:${opId}`],
+  ackIds: [],
+  overflow: fidelity === OVERFLOW,
+  fidelity,
   opId: `engineio:${opId}`,
   isReadOperation: isRead,
   args: {},
@@ -260,30 +262,35 @@ const engineOp = (opId: string, isRead = false): CodecRequestMatch => ({
  * position-preserving batch. Malformed or oversized payloads fail closed as non-read `engineio:malformed` /
  * `engineio:oversized` operations.
  */
-export function decodeSocketIoRequest(req: ProtocolRequestView): CodecRequestMatch | null {
+export function decodeSocketIoRequest(
+  req: ProtocolRequestView,
+): CodecRequestMatch<'socketio'> | null {
   if (!isEngineIoRequest(req)) return null
   const ws = isWsExchange(req)
-  const frames = ws ? wsTextFramesOf(req.bodyJson) : null
+  const frames = ws ? wsTextFramesOf(bodyJsonOf(req.body)) : null
   const text = payloadText(req)
   if (frames === null && text.length === 0) {
     if (ws) return engineOp('upgrade')
     return req.method === 'GET'
-      ? engineOp(req.query.sid === undefined ? 'handshake' : 'poll', true)
-      : engineOp('malformed')
+      ? engineOp(queryValueOf(req.query, 'sid') === undefined ? 'handshake' : 'poll', EXACT, true)
+      : opaqueEngineOp('malformed')
   }
   const frame = decodeFrame(
-    ws ? wsPayload(frames, text) : { transport: 'polling', text, version: req.query.EIO },
+    ws
+      ? wsPayload(frames, text)
+      : { transport: 'polling', text, version: queryValueOf(req.query, 'EIO') },
   )
-  if (!frame.ok) return engineOp(frame.oversized ? 'oversized' : 'malformed')
+  if (!frame.ok) return opaqueEngineOp(frame.oversized ? 'oversized' : 'malformed')
   const sockets = frame.packets.flatMap(p => (p.type === 'message' ? [p.socket] : []))
   // A control-only decoded prefix keeps the `+overflow` marker (c60-8cc1a83ec1): a message packet past the bound is
   // unknown, so the opId must stay an overflow (overlap / arg-decode fail closed), never a plain `engineio:control`.
   if (sockets.length === 0) {
     const kind = frame.packets.some(p => p.type === 'binary') ? 'binary' : 'control'
-    return engineOp(frame.overflow ? `${kind},${OVERFLOW_MARKER}` : kind)
+    if (frame.overflow) return engineOp(`${kind},${OVERFLOW_MARKER}`, OVERFLOW)
+    return kind === 'binary' ? opaqueEngineOp(kind) : engineOp(kind)
   }
   const opIds = sockets.map(socketOpId)
-  if (opIds.some(op => op === null)) return engineOp('malformed')
+  if (opIds.some(op => op === null)) return opaqueEngineOp('malformed')
   const isBatch = sockets.length > 1 || frame.overflow
   const args: Record<string, unknown> = {}
   const argSlots = sockets.flatMap((p, i) =>
@@ -291,42 +298,40 @@ export function decodeSocketIoRequest(req: ProtocolRequestView): CodecRequestMat
   )
   const ackIds = sockets.map(p => p.ackId ?? '')
   const subOperations = opIds as string[]
-  if (!isBatch)
-    return {
-      opId: subOperations[0]!,
-      isReadOperation: false,
-      args,
-      argSlots,
-      rpcIds: ackIds,
-      method: sockets[0]!.kind,
-    }
-  const opId = `batch:${subOperations.join(',')}${frame.overflow ? `,${OVERFLOW_MARKER}` : ''}`
+  const fidelity: OperationFidelity = frame.overflow
+    ? OVERFLOW
+    : sockets.some(p => p.repeatsKey)
+      ? { kind: 'opaque', reason: 'json_duplicate_key' }
+      : EXACT
   return {
-    opId,
-    isReadOperation: false,
-    isBatch: true,
+    transport: 'socketio',
+    isBatch,
     subOperations,
+    ackIds,
+    overflow: frame.overflow,
+    fidelity,
+    opId: isBatch
+      ? `batch:${subOperations.join(',')}${frame.overflow ? `,${OVERFLOW_MARKER}` : ''}`
+      : subOperations[0]!,
+    isReadOperation: false,
     args,
     argSlots,
-    rpcIds: ackIds,
-    method: 'BATCH',
+    method: isBatch ? 'BATCH' : sockets[0]!.kind,
   }
 }
 
 interface PacketOutcome {
-  readonly outcome: SemanticOutcome
-  readonly reason?: string
+  readonly facts: OutcomeFacts
   readonly data?: unknown
   readonly substantive?: boolean
 }
+const ERROR_PACKET: PacketOutcome = Object.freeze({ facts: Object.freeze({ outcome: 'error' }) })
 
 /** Error-shaped Socket.IO argument: a REST-style error envelope (`{ ok: false }`, `{ error }`, `{ status: 'error' }`). */
-function argsErrorHit(
-  args: readonly unknown[],
-): { outcome: SemanticOutcome; reason?: string } | null {
+function argsErrorFacts(args: readonly unknown[]): OutcomeFacts | null {
   for (const a of args) {
     const hit = classifyErrorEnvelope(a)
-    if (hit) return hit
+    if (hit) return hitFacts(hit)
   }
   return null
 }
@@ -334,14 +339,14 @@ function argsErrorHit(
 function classifySocketPacket(p: SocketIoPacket): PacketOutcome {
   switch (p.kind) {
     case 'CONNECT':
-      return { outcome: 'ok' }
+      return { facts: { outcome: 'ok' } }
     case 'DISCONNECT':
-      return { outcome: 'error', reason: 'socketio_disconnect' }
+      return ERROR_PACKET
     case 'CONNECT_ERROR': {
       const hit = classifyErrorObject(p.payload)
       return {
-        outcome: 'denied',
-        reason: hit?.outcome === 'denied' ? hit.reason : 'socketio_connect_error',
+        facts:
+          hit?.outcome === 'denied' ? hitFacts(hit) : transportDenial('socketio_connect_error'),
       }
     }
     default:
@@ -349,22 +354,22 @@ function classifySocketPacket(p: SocketIoPacket): PacketOutcome {
   }
   if (p.kind === 'EVENT' && RESERVED_ERROR_EVENTS.has(p.event!)) {
     const hit = classifyErrorObject(p.args[0])
-    return { outcome: hit?.outcome ?? 'error', reason: hit?.reason ?? 'socketio_error_event' }
+    return hit ? { facts: hitFacts(hit) } : ERROR_PACKET
   }
-  const errHit = argsErrorHit(p.args)
-  if (errHit) return { outcome: errHit.outcome, reason: errHit.reason ?? 'socketio_error_payload' }
+  const failure = argsErrorFacts(p.args)
+  if (failure) return { facts: failure }
   const data = p.args.length === 1 ? p.args[0] : p.args
   const substantive = isSubstantive(data)
   return {
-    outcome: 'ok',
+    facts: { outcome: 'ok' },
     substantive,
     data: p.kind === 'EVENT' ? { event: p.event, namespace: p.namespace, data } : data,
   }
 }
 
-/** Request facts for ACK correlation: the request's ACK ids (`rpcIds`, `''` = no ACK requested; absent = uncorrelated poll). */
+/** Request facts for ACK correlation: each request packet's ACK id (`''` = none asked; empty = an uncorrelated poll). */
 interface SocketIoRequestFacts {
-  readonly rpcIds?: readonly string[]
+  readonly ackIds: readonly string[]
   /** A JSON body that is no Engine.IO payload keeps REST semantics, read vs. write included. */
   readonly isReadOperation: boolean
 }
@@ -397,30 +402,23 @@ export function decodeSocketIoResponse(
   )
   if (!frame.ok && frames === null && res.json !== undefined) return decodeRestResponse(res, req)
   if (!frame.ok || frame.overflow) return { outcome: 'error', hasSubstantiveData: false }
-  const askedAcks = req.rpcIds ? new Set(req.rpcIds.filter(id => id !== '')) : null
+  const askedAcks = req.ackIds.length > 0 ? new Set(req.ackIds.filter(id => id !== '')) : null
   const decoded: PacketOutcome[] = []
   for (const p of frame.packets) {
-    if (p.type === 'close') decoded.push({ outcome: 'error', reason: 'engineio_close' })
+    if (p.type === 'close') decoded.push(ERROR_PACKET)
     if (p.type !== 'message') continue
     const out = classifySocketPacket(p.socket)
     const unrelatedAck =
       p.socket.kind === 'ACK' && askedAcks !== null && !askedAcks.has(p.socket.ackId ?? '')
-    if (!unrelatedAck || out.outcome !== 'ok') decoded.push(out)
+    if (!unrelatedAck || out.facts.outcome !== 'ok') decoded.push(out)
   }
   if (decoded.length === 0) return { outcome: 'ok', hasSubstantiveData: false }
-  const outcome = worstOutcome(decoded.map(d => d.outcome))
-  if (outcome !== 'ok') {
-    const reason = mergeDenialReasons(decoded.filter(d => d.outcome === outcome).map(d => d.reason))
-    return {
-      outcome,
-      ...(outcome === 'denied' ? { denialReason: reason ?? 'socketio_error' } : {}),
-      hasSubstantiveData: false,
-    }
-  }
+  const facts = worstFacts(decoded.map(d => d.facts))
+  if (facts.outcome !== 'ok') return { ...facts, hasSubstantiveData: false }
   const data = decoded.filter(d => d.data !== undefined).map(d => d.data)
   const dataPayload = data.length === 1 ? data[0] : data
   return {
-    outcome,
+    ...facts,
     hasSubstantiveData: decoded.some(d => d.substantive === true),
     ...(data.length > 0 ? { dataPayload } : {}),
   }

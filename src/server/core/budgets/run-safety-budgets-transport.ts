@@ -107,13 +107,13 @@ export { MAX_OVERRIDE_BODY_SCAN_CHARS } from '../scope/policy-method-override.ts
 export { MAX_GRAPHQL_READONLY_BODY_CHARS } from '../scope/policy-graphql.ts'
 
 /**
- * Shared wire-codec JSON / multipart parse window, defined in the kernel-reachable REST codec (`protocol/codecs/rest.ts`,
- * surfaced through `protocol/operation-ir.ts`) and re-exported here so the run-safety registry lists it. Imported from the
- * codec leaf itself, never the `operation-ir.ts` facade (which would pull every protocol codec behind the registry). Fails
- * closed above the window (never truncates): an oversized JSON-looking body decodes as `error` (never `ok`) and an
- * oversized multipart body has no field set.
+ * Shared wire-codec bounds, defined in the kernel-reachable leaf `protocol/wire-payload.ts` (which may not import this
+ * registry) and re-exported here so the run-safety registry lists them. `MAX_JSON_PARSE_CHARS` fails closed above the
+ * window (never truncates): an oversized JSON-looking body decodes as `error` (never `ok`) and an oversized multipart
+ * body has no field set. `PROTOCOL_DECODE_BUDGETS` bounds the per-message fan-out: a batch past `maxBatchItems` is an
+ * `opaque` operation (`batch_overflow`) whose reply never credits.
  */
-export { MAX_JSON_PARSE_CHARS } from '../../protocol/codecs/rest.ts'
+export { MAX_JSON_PARSE_CHARS, PROTOCOL_DECODE_BUDGETS } from '../../protocol/wire-payload.ts'
 
 /**
  * Broker CSRF harvest from HTML responses (`boundary/transport/broker-exchange-stages.ts`): `<meta>` / `<input>` tags

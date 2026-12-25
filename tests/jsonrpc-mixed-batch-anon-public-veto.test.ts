@@ -65,7 +65,15 @@ const stage = (anonBody: string) =>
 const decode = (body: string) =>
   decodeJsonRpcResponse(
     { status: 200, headers: JSON_CT, bodyText: body, json: JSON.parse(body) as unknown },
-    { rpcIds: ['1', '2'] },
+    {
+      overflowTotal: null,
+      calls: ['1', '2'].map(rpcIdKey => ({
+        kind: 'call' as const,
+        method: 'm',
+        opId: 'jsonrpc:m',
+        rpcIdKey,
+      })),
+    },
   )
 
 describe('JSON-RPC mixed batch: a served member beside an error sibling is anonymous public substance', () => {

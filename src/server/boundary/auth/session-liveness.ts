@@ -238,10 +238,12 @@ function envelopeRequest(json: unknown): DecodedRequest | null {
     : items.every(it => asRecord(asRecord(it)?.error)) ? 'trpc' : null
   if (!transport) return null
   const key = { transport, origin: '', method: 'GET', pathTemplate: '/', opId: '' } as const
-  return {
-    transport, key, opId: key.opId, operationKey: formatOperationKey(key),
-    isBatch: Array.isArray(json), isReadOperation: false, args: {}, argSlots: [],
-  }
+  const base = {
+    key, opId: key.opId, operationKey: formatOperationKey(key), fidelity: { kind: 'exact' },
+    isBatch: Array.isArray(json), subOperations: [], isReadOperation: false, args: {}, argSlots: [],
+  } as const
+  return transport === 'graphql' ? { ...base, transport, overflow: false }
+    : { ...base, transport, routerMount: key.pathTemplate, procedures: [] }
 }
 
 function decodeAuthEnvelope(
@@ -367,8 +369,8 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
     // Infer a protocol from the envelope only when there is no captured request.
     const response = { status: status ?? 200, headers, ...(body !== undefined ? { body } : {}), json }
     const decoded = json ? decodeAuthEnvelope(response, input.request, base) : null
-    if (decoded?.denialReason !== 'auth_redirect' && decoded?.transport !== 'rest' &&
-        decoded?.outcome === 'denied' && !decoded.hasSubstantiveData && semanticHttpStatus(status ?? 200, decoded) === 401) {
+    if (decoded?.outcome === 'denied' && decoded.denial.basis !== 'auth_redirect' && decoded.transport !== 'rest' &&
+        !decoded.hasSubstantiveData && semanticHttpStatus(status ?? 200, decoded) === 401) {
       return { status: 'dead', reason: 'protocol_unauthenticated', ...(decoded.transport === 'graphql' ? { graphql: true } : {}) }
     }
   }

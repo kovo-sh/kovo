@@ -11,9 +11,11 @@ import {
   decodeProtocolResponse,
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
-import { denialKindOfDecoded, mergeDenialReasons } from '../src/server/protocol/wire-error.ts'
+import type { DenialReading, OutcomeFacts } from '../src/server/protocol/operation-types.ts'
+import { mergeDenials } from '../src/server/protocol/wire-error.ts'
 import { foldOutcome } from '../src/server/protocol/wire-outcome.ts'
 
+const denialKindOfDecoded = (d: OutcomeFacts) => (d.outcome === 'denied' ? d.denial.kind : null)
 const ORIGIN = 'https://app-a.test'
 const ACTION = 'a'.repeat(40)
 const FLIGHT = { 'content-type': 'text/x-component' }
@@ -102,7 +104,7 @@ describe('Flight denial kind: a dead session is never an authorization refusal',
   test('clean twins: served data and a login redirect keep their reading', () => {
     const ok = action('{"id":"doc-1","title":"t"}')
     assert.equal(ok.outcome, 'ok')
-    assert.equal(ok.denialKind, undefined)
+    assert.equal(denialKindOfDecoded(ok), null)
     const login = readNextActionResponse({
       status: 303,
       headers: { 'x-action-redirect': '/en-US/login;replace' },
@@ -181,8 +183,12 @@ describe('several denials merge whatever their wire order', () => {
   })
 
   test('all-refusal sets keep the first reason (clean refusal control)', () => {
-    assert.equal(mergeDenialReasons(['ACCESS_DENIED', 'FORBIDDEN']), 'ACCESS_DENIED')
-    assert.equal(mergeDenialReasons([undefined, 'FORBIDDEN']), undefined)
+    const refusal = (denialReason: string): DenialReading => ({
+      denial: { kind: 'forbidden', basis: 'transport_envelope' },
+      denialReason,
+    })
+    const [first, second] = [refusal('ACCESS_DENIED'), refusal('FORBIDDEN')]
+    assert.equal(mergeDenials([first, second]), first)
   })
 })
 

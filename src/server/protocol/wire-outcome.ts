@@ -22,15 +22,12 @@
  */
 import { headerCI } from '../core/http/header-read.ts'
 import { isCanonicalPathMove, normRedirectPath } from '../core/http/canonical-path-redirect.ts'
-import { OVERSIZED_OP_ID } from './operation-key-serializer.ts'
 import {
   decodeProtocolRequest,
   decodeProtocolResponse,
-  restResponseServesRecord,
   type DecodedRequest,
   type ProtocolRequestInput,
 } from './operation-ir.ts'
-import { denialKindOfDecoded } from './wire-error.ts'
 
 export type RefusalKind = 'conflict' | 'precondition' | 'validation'
 export type RedirectKind = 'auth_sink' | 'canonical' | 'other'
@@ -204,7 +201,8 @@ export function foldOutcome(ex: OutcomeExchange, ctx: FoldContext = {}): TypedOu
   )
     return wire
   const req = ctx.decodedRequest ?? decodeProtocolRequest(toRequestInput(ex))
-  if (refusal && (req.transport !== 'rest' || req.opId === OVERSIZED_OP_ID)) return wire
+  const oversized = req.fidelity.kind === 'opaque' && req.fidelity.reason === 'oversized_body'
+  if (refusal && (req.transport !== 'rest' || oversized)) return wire
   const res = {
     status: status!,
     ...(ex.responseHeaders ? { headers: ex.responseHeaders } : {}),
@@ -219,11 +217,11 @@ export function foldOutcome(ex: OutcomeExchange, ctx: FoldContext = {}): TypedOu
   // decoded as `servedRefusal` so every veto (a session boundary included) still reads it.
   if (
     (decoded.outcome === 'denied' || decoded.outcome === 'not_found') &&
-    restResponseServesRecord(req, res)
+    decoded.dataState === 'served_beside_refusal'
   )
     return {
       kind: 'error',
-      servedRefusal: decoded.outcome === 'not_found' ? 'not_found' : denialKindOfDecoded(decoded),
+      servedRefusal: decoded.outcome === 'not_found' ? 'not_found' : decoded.denial.kind,
       status,
       source: 'envelope',
     }
@@ -232,7 +230,7 @@ export function foldOutcome(ex: OutcomeExchange, ctx: FoldContext = {}): TypedOu
       return { kind: 'ok', substantive: decoded.hasSubstantiveData, status, source: 'wire' }
     case 'denied':
       return {
-        kind: denialKindOfDecoded(decoded),
+        kind: decoded.denial.kind,
         status,
         source: 'envelope',
       }
@@ -246,7 +244,7 @@ export function foldOutcome(ex: OutcomeExchange, ctx: FoldContext = {}): TypedOu
         status,
         source: 'envelope',
       }
-    default:
+    case 'error':
       return { kind: 'error', servedRefusal: 'none', status, source: 'envelope' }
   }
 }

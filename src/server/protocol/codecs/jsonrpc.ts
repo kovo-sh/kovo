@@ -18,13 +18,14 @@ import type {
   CodecRequestMatch,
   CodecResponseDecode,
   FailedCallInputScrub,
+  JsonRpcDecodedCall,
   ProtocolRequestView,
 } from '../operation-types.ts'
-import { classifyTypedDenialEnvelope } from '../typed-denial-envelope.ts'
-import { isRecord } from '../wire-error.ts'
+import { classifyTypedDenialEnvelope, isRecord } from '../wire-error.ts'
+import { bodyJsonOf, PROTOCOL_DECODE_BUDGETS } from '../wire-payload.ts'
 import { setArg, slotsFromRecord, valueTypeOf } from './rest.ts'
 
-export const MAX_BATCH = 32
+const { maxBatchItems } = PROTOCOL_DECODE_BUDGETS
 /** Method / frame-type / event token grammar of an op id. */
 export const METHOD_RE = /^[A-Za-z_][\w.:/-]{0,127}$/
 /** Declared JSON-RPC media type (`application/json-rpc`, parameters ignored). */
@@ -37,6 +38,9 @@ const brandOpId = (s: string): WireOpId => s as WireOpId
 /** One wire-supplied op-id token (method, frame type, Socket.IO namespace / event): `\`, `:` and `,` escaped. */
 const escToken = (t: string): string =>
   t.replaceAll('\\', '\\\\').replaceAll(':', '\\:').replaceAll(',', '\\,')
+/** The frame op ids no wire token names: an empty upgrade and an opaque frame. */
+const WS_SENTINELS: ReadonlySet<string> = new Set(['handshake', 'unknown'])
+const escWsToken = (t: string): string => (WS_SENTINELS.has(t) ? `\\${t}` : escToken(t))
 /** One whole op id as a member of a `,`-joined list: batch / GraphQL op ids carry `,` themselves. */
 const escListMember = (opId: string): string => opId.replaceAll('\\', '\\\\').replaceAll(',', '\\,')
 /** Reserved batch members start with `+`, which no token grammar (`METHOD_RE`) admits and no escape produces. */
@@ -61,39 +65,16 @@ export const wireOpId = Object.freeze({
   },
   rpcInvalidMember: brandOpId(`${RPC_CALL_PREFIX}${INVALID_MEMBER}`),
   inWs: (opId: WireOpId): WireOpId => brandOpId(`msg:${opId}`),
-  wsTyped: (type: string): WireOpId => brandOpId(`msg:${escToken(type)}`),
+  /** A wire type spelling a codec sentinel (`handshake`, `unknown`) takes a leading `\`, which no other token yields. */
+  wsTyped: (type: string): WireOpId => brandOpId(`msg:${escWsToken(type)}`),
   wsGraphql: (typed: WireOpId, gqlOpId: string): WireOpId => brandOpId(`${typed}|${gqlOpId}`),
   socketIo: (ns: string | null, event: string): WireOpId =>
-    brandOpId(`msg:${ns === null ? '' : `${escToken(ns)}:`}${escToken(event)}`),
+    brandOpId(`msg:${ns === null ? escWsToken(event) : `${escToken(ns)}:${escToken(event)}`}`),
   conversation: (subs: readonly string[]): WireOpId =>
     brandOpId(`msg:[${subs.map(escListMember).join(',')}]`),
   handshake: brandOpId('msg:handshake'),
   unknown: brandOpId('msg:unknown'),
 })
-
-/** The request batch op id carries a refusal member (`+invalid` / `+overflow:<n>`): its response fails closed. */
-export function rpcBatchRefused(opId: string): boolean {
-  if (!opId.startsWith(RPC_BATCH_PREFIX)) return false
-  return splitEscapedList(opId.slice(RPC_BATCH_PREFIX.length)).some(m =>
-    m.startsWith(REFUSAL_SIGIL),
-  )
-}
-
-/** Members of a `,`-joined op-id list, each unescaped (inverse of {@link escListMember} / `escToken` joins). */
-export function splitEscapedList(text: string): string[] {
-  const out: string[] = []
-  let cur = ''
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text[i]!
-    if (c === '\\') cur += text[++i] ?? ''
-    else if (c === ',') {
-      out.push(cur)
-      cur = ''
-    } else cur += c
-  }
-  out.push(cur)
-  return out
-}
 
 interface RpcCall {
   readonly method: string
@@ -127,7 +108,7 @@ export function paramSlots(
     return slotsFromRecord(params, 'body', prefix)
   }
   if (!Array.isArray(params)) return []
-  return params.slice(0, MAX_BATCH).map((v, i) => {
+  return params.slice(0, maxBatchItems).map((v, i) => {
     setArg(args, `${prefix}${i}`, v)
     return { name: `${prefix}${i}`, location: 'body' as const, valueType: valueTypeOf(v) }
   })
@@ -141,13 +122,13 @@ export function paramSlots(
 export function jsonRpcArgsDecodable(bodyJson: unknown): boolean {
   const calls = Array.isArray(bodyJson) ? bodyJson : [bodyJson]
   return (
-    calls.length <= MAX_BATCH &&
+    calls.length <= maxBatchItems &&
     calls.every(
       c =>
         isRecord(c) &&
         (c.params == null ||
           isRecord(c.params) ||
-          (Array.isArray(c.params) && c.params.length <= MAX_BATCH)),
+          (Array.isArray(c.params) && c.params.length <= maxBatchItems)),
     )
   )
 }
@@ -156,33 +137,56 @@ export function jsonRpcArgsDecodable(bodyJson: unknown): boolean {
  * Decode a JSON-RPC 2.0 request (single or batch); `null` when no member is explicitly JSON-RPC framed. Never a read:
  * a body-carried procedure is opaque — neither its NAME nor a replay-safe HTTP method (`GET` + body) makes it a
  * readback. Fail closed, never a REST fallback: once one batch member is framed, the array is a JSON-RPC batch, an
- * undecodable member keeps its position as `+invalid`, and a batch over MAX_BATCH carries an overflow marker; both make
- * the response an `error` ({@link rpcBatchRefused}).
+ * undecodable member keeps its position as `+invalid`, and a batch over maxBatchItems carries an overflow marker; both make
+ * the operation `opaque` and its response an `error`.
  */
-export function decodeJsonRpcRequest(req: ProtocolRequestView): CodecRequestMatch | null {
-  const isBatch = Array.isArray(req.bodyJson)
-  const all = isBatch ? (req.bodyJson as unknown[]) : [req.bodyJson]
+export function decodeJsonRpcRequest(
+  req: ProtocolRequestView,
+): CodecRequestMatch<'jsonrpc'> | null {
+  const bodyJson = bodyJsonOf(req.body)
+  const isBatch = Array.isArray(bodyJson)
+  const all: readonly unknown[] = isBatch ? bodyJson : [bodyJson]
   const declared = declaresJsonRpc(req)
   const framed = all.map(v => asRpcCall(v, declared))
   if (!framed.some(c => c !== null)) return null
-  const calls = framed.slice(0, MAX_BATCH)
+  const calls = framed.slice(0, maxBatchItems)
   const args: Record<string, unknown> = {}
   const argSlots = calls.flatMap((c, i) =>
     c === null ? [] : paramSlots(c.params, isBatch ? `${i}.` : '', args),
   )
-  const subOperations = calls.map(c =>
-    c === null ? wireOpId.rpcInvalidMember : wireOpId.rpcCall(c.method),
-  )
+  const decoded = calls.map((c, i): JsonRpcDecodedCall => {
+    const id = rpcIdKey(all[i])
+    return c === null
+      ? { kind: 'invalid_member', rpcIdKey: id }
+      : { kind: 'call', method: c.method, rpcIdKey: id, opId: wireOpId.rpcCall(c.method) }
+  })
+  const overflows = all.length > calls.length
   return {
+    transport: 'jsonrpc',
+    isBatch,
+    calls: decoded,
+    overflowTotal: overflows ? all.length : null,
+    fidelity: overflows
+      ? { kind: 'opaque', reason: 'batch_overflow' }
+      : calls.includes(null)
+        ? { kind: 'opaque', reason: 'invalid_batch_member' }
+        : { kind: 'exact' },
     // Position-preserving batch opId so slot swaps never collide on operationKey.
-    opId: isBatch ? wireOpId.rpcBatch(calls, all.length) : subOperations[0]!,
+    opId: isBatch ? wireOpId.rpcBatch(calls, all.length) : rpcCallOpId(decoded[0]!),
     isReadOperation: false,
-    ...(isBatch ? { isBatch: true, subOperations } : {}),
     args,
     argSlots,
-    rpcIds: calls.map((_, i) => rpcIdKey(all[i])),
   }
 }
+
+/** The sub-operation id of one decoded call (`jsonrpc:+invalid` for an undecodable member). */
+export const rpcCallOpId = (c: JsonRpcDecodedCall): string =>
+  c.kind === 'call' ? c.opId : wireOpId.rpcInvalidMember
+
+/** A batch that keeps no exact member list refuses its whole reply. */
+export const rpcBatchRefused = (
+  op: Pick<CodecRequestMatch<'jsonrpc'>, 'calls' | 'overflowTotal'>,
+): boolean => op.overflowTotal !== null || op.calls.some(c => c.kind === 'invalid_member')
 
 /** Inverse of `escToken`: a `\` escapes the next character. */
 function unescToken(token: string): string {
@@ -192,8 +196,8 @@ function unescToken(token: string): string {
 }
 
 /**
- * Methods of decoded JSON-RPC call op ids (unescaped, in order) — the one reader of the op-id grammar outside its
- * constructor. `null` when any op is not one decodable call: another transport, a batch op id, or a `+invalid` member.
+ * Methods of decoded JSON-RPC call op ids (unescaped, in order) — read by the approval-lease scanner until it
+ * takes `DecodedOperation.calls` (liveShimUntil cprot-w3c-shim-delete). `null` when any op is not one decodable call: another transport, a batch op id, or a `+invalid` member.
  */
 export function jsonRpcCallMethods(ops: readonly string[]): string[] | null {
   const methods: string[] = []
@@ -289,17 +293,17 @@ export function wsRpcReplyItems(frames: readonly unknown[]): RpcReplyItems {
  * `hasSubstantiveData` so an id-mismatched anon reply still feeds the public-route veto.
  */
 export function reconcileRpcReplyIds(
-  rpcIds: readonly string[] | undefined,
+  calls: readonly JsonRpcDecodedCall[],
   reply: RpcReplyItems,
   body: CodecResponseDecode,
 ): CodecResponseDecode {
-  if (rpcIds === undefined || rpcIds.length === 0) return body
+  if (calls.length === 0) return body
   if (!reply.idShaped && body.outcome !== 'ok') return body
-  const want = rpcIds.filter(id => id !== '').sort()
+  const want = calls.flatMap(c => (c.rpcIdKey === '' ? [] : [c.rpcIdKey])).sort()
   const got = reply.items.map(rpcIdKey).sort()
   return want.length === got.length && want.every((id, i) => id === got[i])
     ? body
-    : { outcome: 'error', hasSubstantiveData: body.hasSubstantiveData }
+    : { outcome: 'error', errorCause: 'batch_arity', hasSubstantiveData: body.hasSubstantiveData }
 }
 
 /**

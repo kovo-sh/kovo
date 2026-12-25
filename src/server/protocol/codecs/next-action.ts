@@ -16,7 +16,8 @@ import type {
   ProtocolRequestView,
   ProtocolResponseView,
 } from '../operation-types.ts'
-import { isRecord, statusFailureDecode } from '../wire-error.ts'
+import { flightDenialDecode, isRecord, statusFailureDecode } from '../wire-error.ts'
+import { bodyJsonOf, PROTOCOL_DECODE_BUDGETS } from '../wire-payload.ts'
 import {
   assignArgs,
   isSubstantive,
@@ -26,7 +27,7 @@ import {
   valueTypeOf,
 } from './rest.ts'
 
-const MAX_ACTION_ARGS = 32
+const { maxActionArgs, maxNestedActionArgs } = PROTOCOL_DECODE_BUDGETS
 /**
  * Recognition grammar for a *claimed* action id (identity, not egress): broader than the canonical egress
  * `NEXT_ACTION_ID_RE` on purpose, so a non-canonical claimed id keeps its own `next-action:<id>` key and two distinct
@@ -35,23 +36,24 @@ const MAX_ACTION_ARGS = 32
 const CLAIMED_ACTION_ID_RE = /^[0-9a-z_-]{1,128}$/i
 const NO_JS_ACTION_ID_RE = /^[0-9a-f]{8,128}$/i
 const NO_JS_ACTION_FIELD_RE = /^\$ACTION_ID_(.*)$/is
-const NESTED_ARG_MAX = 64
 const NESTED_ARG_DEPTH = 8
 
 function nestedArgSlots(v: unknown, p: string, out: ArgSlot[], d = 0): void {
-  if (out.length >= NESTED_ARG_MAX || d >= NESTED_ARG_DEPTH) return
+  if (out.length >= maxNestedActionArgs || d >= NESTED_ARG_DEPTH) return
   const push = (x: unknown, name: string): void => {
     out.push({ name, location: 'body', valueType: valueTypeOf(x) })
     nestedArgSlots(x, name, out, d + 1)
   }
   if (Array.isArray(v))
-    for (let i = 0; i < Math.min(v.length, MAX_ACTION_ARGS); i += 1) push(v[i], `${p}[${i}]`)
+    for (let i = 0; i < Math.min(v.length, maxActionArgs); i += 1) push(v[i], `${p}[${i}]`)
   else if (isRecord(v))
     for (const [k, x] of Object.entries(v))
-      if (!RESERVED_PROTO_KEYS.has(k) && out.length < NESTED_ARG_MAX) push(x, `${p}.${k}`)
+      if (!RESERVED_PROTO_KEYS.has(k) && out.length < maxNestedActionArgs) push(x, `${p}.${k}`)
 }
 
-export function decodeNextActionRequest(req: ProtocolRequestView): CodecRequestMatch | null {
+export function decodeNextActionRequest(
+  req: ProtocolRequestView,
+): CodecRequestMatch<'next-action'> | null {
   const fields = parseMultipartFields(req)
   // Every `$ACTION_ID_` field counts toward ambiguity (the server resolves last-wins); grammar is checked after.
   const formIds = new Set(
@@ -71,16 +73,17 @@ export function decodeNextActionRequest(req: ProtocolRequestView): CodecRequestM
   if (actionId === null || !CLAIMED_ACTION_ID_RE.test(actionId)) return null
   const args: Record<string, unknown> = {}
   const argSlots: ArgSlot[] = []
-  if (Array.isArray(req.bodyJson)) {
-    req.bodyJson.slice(0, MAX_ACTION_ARGS).forEach((v, i) => {
+  const bodyJson = bodyJsonOf(req.body)
+  if (Array.isArray(bodyJson)) {
+    bodyJson.slice(0, maxActionArgs).forEach((v, i) => {
       setArg(args, `$${i}`, v)
       argSlots.push({ name: `$${i}`, location: 'body', valueType: valueTypeOf(v) })
       nestedArgSlots(v, `$${i}`, argSlots)
     })
-  } else if (isRecord(req.bodyJson)) {
-    assignArgs(args, req.bodyJson)
-    argSlots.push(...slotsFromRecord(req.bodyJson, 'body'))
-    for (const [k, v] of Object.entries(req.bodyJson)) nestedArgSlots(v, k, argSlots)
+  } else if (isRecord(bodyJson)) {
+    assignArgs(args, bodyJson)
+    argSlots.push(...slotsFromRecord(bodyJson, 'body'))
+    for (const [k, v] of Object.entries(bodyJson)) nestedArgSlots(v, k, argSlots)
   } else if (fields) {
     for (const [k, v] of fields) {
       if (Object.hasOwn(args, k)) continue
@@ -88,26 +91,44 @@ export function decodeNextActionRequest(req: ProtocolRequestView): CodecRequestM
       argSlots.push({ name: k, location: 'body', valueType: 'string' })
     }
   }
-  return { opId: `next-action:${actionId.toLowerCase()}`, isReadOperation: false, args, argSlots }
+  const id = actionId.toLowerCase()
+  return {
+    transport: 'next-action',
+    actionId: id,
+    actionSource: header === null ? 'form_field' : 'header',
+    fidelity: { kind: 'exact' },
+    opId: `next-action:${id}`,
+    isReadOperation: false,
+    args,
+    argSlots,
+  }
 }
 
 /**
  * Whether a Server Action body decodes to the full args `decodeNextActionRequest` reads: a JSON argument array within
- * `MAX_ACTION_ARGS` (the decoder keeps only the `$0..$31` prefix of a longer one) or a multipart body whose field names
+ * `maxActionArgs` (the decoder keeps only the `$0..$31` prefix of a longer one) or a multipart body whose field names
  * are all distinct (the decoder keeps the first of a repeated name; the server may read another, like a REST form).
  * Anything else fails closed, never a silently truncated or first-wins reading.
  */
 export function nextActionArgsDecodable(
-  req: Pick<ProtocolRequestView, 'headers' | 'bodyText' | 'bodyJson'>,
+  req: Pick<ProtocolRequestView, 'headers' | 'body'>,
 ): boolean {
-  if (Array.isArray(req.bodyJson)) return req.bodyJson.length <= MAX_ACTION_ARGS
-  if (req.bodyJson !== undefined) return true
+  const bodyJson = bodyJsonOf(req.body)
+  if (Array.isArray(bodyJson)) return bodyJson.length <= maxActionArgs
+  if (bodyJson !== undefined) return true
   const fields = parseMultipartFields(req)
   return fields !== null && new Set(fields.map(([k]) => k)).size === fields.length
 }
 
+/** Request facts the Flight classifier reads; the decoded action id outranks whatever header `headers` carries. */
+interface NextActionRequestFacts {
+  readonly actionId: string
+  readonly origin: string
+  readonly headers: Readonly<Record<string, string>>
+}
+
 export function decodeNextActionResponse(
-  req: ProtocolRequestView,
+  req: NextActionRequestFacts,
   res: ProtocolResponseView,
 ): CodecResponseDecode {
   if (headerCI(res.headers, 'x-nextjs-action-not-found'))
@@ -116,11 +137,10 @@ export function decodeNextActionResponse(
     status: res.status,
     headers: res.headers,
     body: res.bodyText ?? null,
-    requestHeaders: req.headers,
+    requestHeaders: { ...req.headers, 'next-action': req.actionId },
     ...(req.origin ? { requestOrigin: req.origin } : {}),
   })
-  if (denialKind !== null)
-    return { outcome: 'denied', denialReason: cls, denialKind, hasSubstantiveData: false }
+  if (denialKind !== null) return flightDenialDecode(cls, denialKind)
   if (cls === 'success') {
     const data = decodeNextFlightPayload(
       res.bodyText ?? '',

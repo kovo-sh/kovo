@@ -25,7 +25,7 @@ import {
 import { encodeWsFramesJson, wsTextFramesOf } from '../src/server/protocol/codecs/jsonrpc-ws.ts'
 import { nextActionArgsDecodable } from '../src/server/protocol/codecs/next-action.ts'
 import { decodeMultipartEnvelope } from '../src/server/protocol/codecs/multipart-envelope.ts'
-import { hasMediaType, parseJsonLoose } from '../src/server/protocol/codecs/rest.ts'
+import { hasMediaType } from '../src/server/protocol/codecs/rest.ts'
 import { parseSocketIoPacket } from '../src/server/protocol/codecs/socketio-packet.ts'
 import { wsArrayFrameArgs } from '../src/server/protocol/codecs/ws-array-frame.ts'
 import { decodeRequestArgsMeta } from '../src/server/protocol/operation-args.ts'
@@ -33,6 +33,8 @@ import {
   decodeProtocolRequest,
   decodeProtocolResponse,
 } from '../src/server/protocol/operation-ir.ts'
+import { jsonValueOf, wireBodyOf } from '../src/server/protocol/wire-payload.ts'
+import { codecRequestView } from './helpers/codec-request-view.ts'
 import { createRng, type Rng } from './kernel-prop/generators.ts'
 
 const RUNS = 600
@@ -133,16 +135,16 @@ describe('codec differential fuzz: REST bodies and queries', () => {
         rng.pick([{ a: 1, b: [1, { c: null }] }, [1, 'x'], 's', -1.5e3]),
       )
       const text = mutate(rng, seedText, JSON_TOKENS)
-      const [ref, got] = [std(text), parseJsonLoose(text)]
+      const [ref, got] = [std(text), jsonValueOf(text)]
       assert.deepEqual(got, ref.ok ? ref.value : undefined, JSON.stringify(text))
       return got !== undefined
     }))
 
   test('leniency: JSON text drops a BOM (as Response.json does) and Unicode padding JSON.parse refuses', async () => {
-    assert.deepEqual(parseJsonLoose('\uFEFF{"id":1}'), await new Response('\uFEFF{"id":1}').json())
+    assert.deepEqual(jsonValueOf('\uFEFF{"id":1}'), await new Response('\uFEFF{"id":1}').json())
     for (const pad of ['\u00a0', '\u2028', '\v']) {
       assert.equal(std(`${pad}{"id":1}`).ok, false)
-      assert.deepEqual(parseJsonLoose(`${pad}{"id":1}`), { id: 1 })
+      assert.deepEqual(jsonValueOf(`${pad}{"id":1}`), { id: 1 })
     }
   })
 
@@ -404,7 +406,7 @@ describe('codec differential fuzz: RPC envelopes', () => {
       const wire = { method: 'POST', path: '/p', headers, body: await encoded.text() }
       return {
         ...decode(wire),
-        decodable: nextActionArgsDecodable({ headers, bodyText: wire.body }),
+        decodable: nextActionArgsDecodable({ headers, body: wireBodyOf(wire.body) }),
       }
     }
     await sweep(36, async rng => {
@@ -423,8 +425,8 @@ describe('codec differential fuzz: RPC envelopes', () => {
       return got.ok
     })
     const list = (n: number) => {
-      const bodyJson = Array.from({ length: n }, (_, i) => i)
-      return nextActionArgsDecodable({ headers: { 'next-action': id }, bodyJson })
+      const body = wireBodyOf(Array.from({ length: n }, (_, i) => i))
+      return nextActionArgsDecodable({ headers: { 'next-action': id }, body })
     }
     assert.deepEqual(
       [list(32), list(33)],
@@ -508,10 +510,9 @@ describe('codec differential fuzz: WebSocket and Socket.IO frames', () => {
         JSON.stringify({ id, type: 'subscribe', payload: { query: '{ rec { id } }' } }),
       )
       const request = encodeWsFramesJson(open)
-      const op = decodeGraphqlWsFrame({
-        ...{ origin: '', method: 'WS', pathTemplate: '/graphql', query: {}, headers: {} },
-        bodyJson: request,
-      })
+      const op = decodeGraphqlWsFrame(
+        codecRequestView({ method: 'WS', pathTemplate: '/graphql', body: request }),
+      )
       assert.deepEqual(op, { subprotocol: 'graphql-transport-ws', operationIds: ids })
       const next = answered.map(id =>
         JSON.stringify({ id, type: 'next', payload: { data: { rec: { id: '7' } } } }),

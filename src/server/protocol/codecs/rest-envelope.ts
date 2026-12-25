@@ -9,8 +9,8 @@
  * a denial reason. The transport owns the code / message / error-object classifiers ({@link EnvelopeClassifiers}), so
  * this module stays a leaf. Pure, synchronous, zero I/O.
  */
-import type { SemanticOutcome } from '../operation-types.ts'
-import type { EnvelopeHit } from '../wire-error.ts'
+import type { OutcomeFacts, SemanticOutcome } from '../operation-types.ts'
+import { type EnvelopeHit, hitFacts } from '../wire-error.ts'
 
 /** Where the envelope was read: an HTTP response body (`envelope`) or a WebSocket frame member (`frame`). */
 export type EnvelopeOutcomeSource = 'envelope' | 'frame'
@@ -250,32 +250,14 @@ export function envelopeHitOf(o: EnvelopeOutcome): EnvelopeHit | null {
   }
 }
 
-/** Fallback denial label of a reason-less classified denial, by where the envelope was read. */
-const SOURCE_DENIAL_REASON: Readonly<Record<EnvelopeOutcomeSource, string>> = Object.freeze({
-  envelope: 'envelope',
-  frame: 'ws_error',
-})
-
 /**
- * Codec failure of a decoded envelope (`null` for `none` / `prose_only`): `denialReason` is present only on a classified
- * `denied` hit; `opaque_error` is a plain `error` with no denial reason (never a standalone denial). A `mixed` envelope
- * keeps its refusal reading here (veto polarity); only {@link envelopeServesRecord} withholds its refusal credit.
+ * Codec failure of a decoded envelope (`null` for `none` / `prose_only`): a denial rides only on a classified `denied`
+ * hit; `opaque_error` is a plain `error` (never a standalone denial). A `mixed` envelope keeps its refusal reading here
+ * (veto polarity); only {@link envelopeServesRecord} withholds its refusal credit.
  */
-export function envelopeFailureOf(
-  o: EnvelopeOutcome,
-): { readonly outcome: SemanticOutcome; readonly denialReason?: string } | null {
-  switch (o.kind) {
-    case 'none':
-    case 'prose_only':
-      return null
-    case 'opaque_error':
-      return { outcome: 'error' }
-    case 'classified':
-    case 'mixed':
-      return o.hit.outcome === 'denied'
-        ? { outcome: 'denied', denialReason: o.hit.reason ?? SOURCE_DENIAL_REASON[o.source] }
-        : { outcome: o.hit.outcome }
-  }
+export function envelopeFailureOf(o: EnvelopeOutcome): OutcomeFacts | null {
+  const hit = envelopeHitOf(o)
+  return hit === null ? null : hitFacts(hit)
 }
 
 /** QA-5A51-A: the envelope is a refusal hit beside a served record (`mixed`): a refusal it may veto with, never credit. */

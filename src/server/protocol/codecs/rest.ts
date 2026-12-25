@@ -26,20 +26,33 @@ import type {
   ArgSlot,
   CodecRequestMatch,
   CodecResponseDecode,
-  DecodedRequest,
+  DecodedOperation,
   ProtocolRequestView,
   ProtocolResponseView,
 } from '../operation-types.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import {
+  bodyJsonOf,
+  bodyTextOf,
+  jsonValueOf,
+  lastQueryCopies,
+  MAX_JSON_PARSE_CHARS,
+  parseBoundedWireJson,
+  PROTOCOL_DECODE_BUDGETS,
+  type QueryPlane,
+} from '../wire-payload.ts'
 import {
   authRedirectDecode,
   classifyErrorCode,
   classifyErrorObject,
   classifyErrorText,
   DENIAL_CODES,
+  codeFacts,
   type EnvelopeHit,
+  flightDenialDecode,
   isRecord,
   outcomeFromHttpStatus,
+  statusFacts,
   worstErrorHit,
 } from '../wire-error.ts'
 import {
@@ -53,10 +66,7 @@ import {
   envelopeServesRecord,
 } from './rest-envelope.ts'
 
-// kovo-cap: physical:JSON_PARSE_DOS_GUARD (per-body parse ceiling; oversized JSON fails closed, never truncated)
-/** Body chars parsed as JSON / multipart per wire body (registered in `run-safety-budgets-transport.ts`). */
-export const MAX_JSON_PARSE_CHARS = 262_144
-const MAX_ARG_SLOTS = 64
+const { maxArgSlots } = PROTOCOL_DECODE_BUDGETS
 const MAX_SUBSTANTIVE_DEPTH = 8
 
 export { hasMediaType, headerCI }
@@ -74,30 +84,10 @@ export {
   DENIAL_CODES,
   denialKindOfReason,
   isAuthRedirect,
-  isMessageReason,
   isRecord,
   outcomeFromHttpStatus,
   worstOutcome,
 } from '../wire-error.ts'
-
-/** Bounded JSON parse (scalars too): `undefined` for blank, oversized, or malformed text (never throws). */
-export function parseJsonLoose(text: string | undefined): unknown {
-  if (typeof text !== 'string') return undefined
-  const t = text.trim()
-  if (t.length === 0 || t.length > MAX_JSON_PARSE_CHARS) return undefined
-  try {
-    return JSON.parse(t) as unknown
-  } catch {
-    return undefined
-  }
-}
-
-/** True for a JSON-looking body text too large for {@link parseJsonLoose} (callers fail closed instead of degrading). */
-export function isOversizedJsonText(text: string | undefined): boolean {
-  if (typeof text !== 'string' || text.length <= MAX_JSON_PARSE_CHARS) return false
-  const t = text.trim()
-  return t.length > MAX_JSON_PARSE_CHARS && (t.startsWith('{') || t.startsWith('['))
-}
 
 /** Own-data-property write: a `__proto__` / `constructor` key never mutates the target's prototype. */
 export function setArg(target: Record<string, unknown>, key: string, value: unknown): void {
@@ -145,7 +135,7 @@ export function slotsFromRecord(
   prefix = '',
 ): ArgSlot[] {
   return Object.entries(rec)
-    .slice(0, MAX_ARG_SLOTS)
+    .slice(0, maxArgSlots)
     .map(([name, v]) => ({ name: `${prefix}${name}`, location, valueType: valueTypeOf(v) }))
 }
 
@@ -154,10 +144,10 @@ export function slotsFromRecord(
  * bound, or unparseable). No part-count cap (the char bound is the bound): a dropped tail could hide an `$ACTION_ID_` field.
  */
 export function parseMultipartFields(
-  req: Pick<ProtocolRequestView, 'headers' | 'bodyText'>,
+  req: Pick<ProtocolRequestView, 'headers' | 'body'>,
   files?: Set<string>,
 ): Array<[string, string]> | null {
-  const body = req.bodyText
+  const body = bodyTextOf(req.body)
   if (
     !hasMediaType(req.headers, 'multipart/form-data') ||
     typeof body !== 'string' ||
@@ -177,23 +167,24 @@ export function parseMultipartFields(
 
 /** The sole multipart field `name` parsed as JSON (`undefined` when absent, repeated, or malformed). */
 export function multipartJsonField(
-  req: Pick<ProtocolRequestView, 'headers' | 'bodyText'>,
+  req: Pick<ProtocolRequestView, 'headers' | 'body'>,
   name: string,
 ): unknown {
   const hits = parseMultipartFields(req)?.filter(([k]) => k === name)
-  return hits?.length === 1 ? parseJsonLoose(hits[0]![1]) : undefined
+  return hits?.length === 1 ? jsonValueOf(hits[0]![1]) : undefined
 }
 
 /** URL-encoded form fields; a key repeated in the form (or shadowing a query arg) is kept as a value list, never overwritten. */
 export function decodeFormFields(
   text: string | string[][],
-  query: Readonly<Record<string, string>>,
+  query: QueryPlane | null,
 ): { fields: Record<string, unknown>; dup: boolean } {
   // A Map accumulator: a form key named `__proto__` / `constructor` stays an own key (Object.fromEntries).
   const fields = new Map<string, unknown>()
+  const shadowed = query === null ? null : lastQueryCopies(query)
   let dup = false
   for (const [k, v] of new URLSearchParams(text)) {
-    const prev = fields.has(k) ? fields.get(k) : Object.hasOwn(query, k) ? query[k] : undefined
+    const prev = fields.has(k) ? fields.get(k) : shadowed?.get(k)
     if (prev !== undefined) dup = true
     fields.set(k, prev === undefined ? v : [...(Array.isArray(prev) ? prev : [prev]), v])
   }
@@ -203,16 +194,15 @@ export function decodeFormFields(
 /** JSON body args; a key shadowing a query arg keeps both readings as `[query, body]`, never overwriting the query value. */
 function jsonBodyArgs(
   body: Readonly<Record<string, unknown>>,
-  query: Readonly<Record<string, string>>,
+  query: ReadonlyMap<string, string>,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(body))
-    setArg(out, k, Object.hasOwn(query, k) ? [query[k], v] : v)
+  for (const [k, v] of Object.entries(body)) setArg(out, k, query.has(k) ? [query.get(k), v] : v)
   return out
 }
 
 /** REST request: `METHOD /normalized/path`; args from query, path `:id` slots, and a JSON / form body. */
-export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch {
+export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch<'rest'> {
   const argSlots: ArgSlot[] = []
   const args: Record<string, unknown> = {}
   req.pathTemplate
@@ -222,16 +212,20 @@ export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch {
       if (seg === ':id')
         argSlots.push({ name: `path[${i}]`, location: 'path', valueType: 'string' })
     })
-  assignArgs(args, req.query)
-  argSlots.push(...slotsFromRecord(req.query, 'query'))
-  if (isRecord(req.bodyJson)) {
-    assignArgs(args, jsonBodyArgs(req.bodyJson, req.query))
-    argSlots.push(...slotsFromRecord(req.bodyJson, 'body'))
+  const query = lastQueryCopies(req.query),
+    queryArgs = Object.fromEntries(query)
+  assignArgs(args, queryArgs)
+  argSlots.push(...slotsFromRecord(queryArgs, 'query'))
+  const bodyJson = bodyJsonOf(req.body),
+    bodyText = bodyTextOf(req.body)
+  if (isRecord(bodyJson)) {
+    assignArgs(args, jsonBodyArgs(bodyJson, query))
+    argSlots.push(...slotsFromRecord(bodyJson, 'body'))
   } else if (
-    typeof req.bodyText === 'string' &&
+    bodyText !== undefined &&
     hasMediaType(req.headers, 'application/x-www-form-urlencoded')
   ) {
-    const { fields } = decodeFormFields(req.bodyText, req.query)
+    const { fields } = decodeFormFields(bodyText, req.query)
     assignArgs(args, fields)
     argSlots.push(...slotsFromRecord(fields, 'body'))
   } else {
@@ -248,10 +242,12 @@ export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch {
   }
   const isReadOperation = isReplaySafeReadMethod(req.method)
   return {
+    transport: 'rest',
+    fidelity: { kind: 'exact' },
     opId: `${req.method} ${req.pathTemplate}`,
     isReadOperation,
     args,
-    argSlots: argSlots.slice(0, MAX_ARG_SLOTS),
+    argSlots: argSlots.slice(0, maxArgSlots),
   }
 }
 
@@ -293,8 +289,7 @@ function decodeFlightOverRest(res: ProtocolResponseView): CodecResponseDecode {
     headers: res.headers,
     body: res.bodyText ?? null,
   })
-  if (denialKind !== null)
-    return { outcome: 'denied', denialReason: cls, denialKind, hasSubstantiveData: false }
+  if (denialKind !== null) return flightDenialDecode(cls, denialKind)
   if (cls !== 'success') return { outcome: 'error', hasSubstantiveData: false }
   const data = decodeNextFlightPayload(res.bodyText ?? '') // non-strict: `$L` refs stay raw
   return {
@@ -387,7 +382,7 @@ function structuredDenialCode(json: unknown): string | null {
 }
 
 /** Request facts the REST response decode reads: a read's 2xx answer is the resource itself. */
-type RestRequestFacts = Pick<DecodedRequest, 'isReadOperation'>
+type RestRequestFacts = Pick<DecodedOperation, 'isReadOperation'>
 
 /**
  * REST response: status mapping, auth-redirect 3xx / 2xx denial envelopes / 400-422 {@link structuredDenialCode} -> `denied`.
@@ -404,18 +399,13 @@ export function decodeRestResponse(
     return authRedirectDecode(res) ?? { outcome: 'ok', hasSubstantiveData: false }
   const json = res.json
   if (status < 200 || status >= 300) {
-    const base = outcomeFromHttpStatus(status)
-    const code = base === 'invalid' ? structuredDenialCode(json) : null
-    if (code) return { outcome: 'denied', denialReason: code, hasSubstantiveData: false }
-    return {
-      outcome: base,
-      ...(base === 'denied' ? { denialReason: `http_${status}` } : {}),
-      hasSubstantiveData: false,
-    }
+    const base = statusFacts(status)
+    const code = base.outcome === 'invalid' ? structuredDenialCode(json) : null
+    return { ...(code === null ? base : codeFacts('denied', code)), hasSubstantiveData: false }
   }
   if (isFlightMediaType(res.headers) && json === undefined) return decodeFlightOverRest(res) // JSON keeps REST envelope rules
-  if (json === undefined && isOversizedJsonText(res.bodyText))
-    return { outcome: 'error', hasSubstantiveData: false }
+  if (json === undefined && parseBoundedWireJson(res.bodyText ?? '').kind === 'json_oversized')
+    return { outcome: 'error', errorCause: 'oversized', hasSubstantiveData: false }
   const envelope = decodeErrorEnvelope(json, 'envelope')
   if (envelope.kind === 'prose_only' && req.isReadOperation)
     return { outcome: 'error', hasSubstantiveData: false }

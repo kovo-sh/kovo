@@ -1,8 +1,9 @@
 /**
  * THE wire error classifier (R3-05 confirmation kernel): one pure leaf every protocol codec reads a structured error
  * code, an HTTP status, an auth-redirect 3xx and a denial kind through. It owns the code tables' segment grammar, the
- * structured error-object reading, the worst-outcome fold, the order-free pick of several denial reasons
- * ({@link mergeDenialReasons}) and the HTTP preamble the frame transports share ({@link httpPreamble}).
+ * structured error-object reading, the {@link DenialEvidence} every denial is minted with, the worst-outcome fold with
+ * its order-free pick of several denials ({@link worstFacts}, {@link mergeDenials}), the clean typed-denial envelope
+ * reading and the HTTP preamble the frame transports share ({@link httpPreamble}).
  *
  * Fail closed: `unauthenticated` wins over `forbidden` wherever several signals meet (a dead session is never an
  * authorization refusal). Message text classifies only when the whole message is a table code: prose is never searched
@@ -23,8 +24,11 @@ import {
 } from '../core/http/next-flight.ts'
 import type {
   CodecResponseDecode,
-  DecodedResponse,
+  DenialEvidence,
+  DenialReading,
+  OutcomeFacts,
   ProtocolResponseView,
+  ProtocolTransport,
   SemanticOutcome,
 } from './operation-types.ts'
 
@@ -192,7 +196,8 @@ function spellsUnauthenticated(code: string): boolean {
 }
 
 /**
- * Structured kind of a codec `denialReason`, read off the reason grammar the codecs mint: an auth-redirect is
+ * Label reader of the kernel callers that still hold only a `denialReason` (liveShimUntil cprot-w3c-shim-delete);
+ * protocol code reads the minted {@link DenialEvidence}. Structured kind of a codec `denialReason`, read off the reason grammar the codecs mint: an auth-redirect is
  * `unauthenticated`; a status reason partitions on its HTTP status; an error code (tRPC-named, or a WS frame `type`
  * carried verbatim) is `unauthenticated` when its segments spell an unauthenticated key (camelCase-split or raw, so a
  * split never hides a whole raw token). The ambiguous RSC digest label, `message`, envelope labels, and unknown codes
@@ -208,24 +213,77 @@ export function denialKindOfReason(reason: string | null | undefined): AuthDenia
     ? 'unauthenticated'
     : 'forbidden'
 }
-/**
- * The one reason of several denied readings, whatever their wire order: an `unauthenticated` reason wins (a dead
- * session among refusals is never an authorization refusal), else the first reading's own (`undefined` = unlabelled).
- */
-export function mergeDenialReasons(reasons: readonly (string | undefined)[]): string | undefined {
-  return (
-    reasons.find(r => r !== undefined && denialKindOfReason(r) === 'unauthenticated') ?? reasons[0]
-  )
-}
 
 /**
- * Structured kind of one decoded denial: the kind its codec read off the wire (`denialKind`: a Flight denial, whose
- * reason label names no status), else the kind its reason spells ({@link denialKindOfReason}).
+ * The one denial of several, whatever their wire order: an `unauthenticated` one wins (a dead session among refusals is
+ * never an authorization refusal), else the first.
  */
-export function denialKindOfDecoded(
-  decoded: Pick<DecodedResponse, 'denialReason' | 'denialKind'>,
-): AuthDenialKind {
-  return decoded.denialKind ?? denialKindOfReason(decoded.denialReason)
+export function mergeDenials<D extends Pick<DenialReading, 'denial'>>(
+  denials: readonly [D, ...D[]],
+): D {
+  return denials.find(d => d.denial.kind === 'unauthenticated') ?? denials[0]
+}
+
+/** Denial of a structured code that maps onto one: a table code, or a bare HTTP status number (no table code). */
+function codeDenial(code: string | number, label?: string): DenialReading {
+  if (typeof code === 'number') return statusHintDenial(statusKind(code), `code_${code}`)
+  const canonicalCode = normalizeErrorCode(code)
+  const kind = AUTH_DENIAL_CODE_KINDS[canonicalCode] ?? 'forbidden'
+  return {
+    denial: { kind, basis: 'structured_code', canonicalCode, isTableCode: true },
+    denialReason: label ?? canonicalCode,
+  }
+}
+
+/** Denial of a status carried inside an error object: it names a kind but is no code-table entry. */
+const statusHintDenial = (kind: AuthDenialKind, label: string): DenialReading => ({
+  denial: { kind, basis: 'structured_code', canonicalCode: label, isTableCode: false },
+  denialReason: label,
+})
+const statusKind = (status: number): AuthDenialKind => httpAuthDenialKind(status) ?? 'forbidden'
+
+/** A failed outcome read off a structured code; `label` keeps a transport's own spelling of a denial. */
+export function codeFacts(
+  outcome: SemanticOutcome,
+  code: string | number,
+  label?: string,
+): OutcomeFacts {
+  switch (outcome) {
+    case 'denied':
+      return { outcome, ...codeDenial(code, label) }
+    case 'not_found':
+      return { outcome, basis: 'structured_code' }
+    case 'ok':
+    case 'invalid':
+    case 'error':
+      return { outcome }
+  }
+}
+
+/** A transport's own refusal signal that carries no code (a Socket.IO `CONNECT_ERROR`). */
+export const transportDenial = (label: string): OutcomeFacts => ({
+  outcome: 'denied',
+  denial: { kind: 'forbidden', basis: 'transport_envelope' },
+  denialReason: label,
+})
+
+/**
+ * Failure a WebSocket frame type spells as whole, adjacent segments (`null` when none). The one place a compound type is
+ * read: `auth:access_denied` is the table code it scopes, while `login_forbidden` names a dead session around a refusal
+ * code, so it stays an `unauthenticated` envelope (fail closed).
+ */
+export function frameTypeFacts(type: string): OutcomeFacts | null {
+  const outcome = codeOutcomeOfSegments(type)
+  if (outcome !== 'denied') return outcome === null ? null : codeFacts(outcome, type)
+  const key = denialCodeOfSegments(type)
+  const deadSession = [normalizeErrorCode(type), type.toUpperCase()].some(spellsUnauthenticated)
+  if (key === null || (deadSession && AUTH_DENIAL_CODE_KINDS[key] !== 'unauthenticated'))
+    return {
+      outcome,
+      denial: { kind: 'unauthenticated', basis: 'transport_envelope' },
+      denialReason: type,
+    }
+  return { outcome, ...codeDenial(key, type) }
 }
 
 /**
@@ -239,32 +297,59 @@ export function classifyErrorText(text: unknown): SemanticOutcome | null {
 /** Outcome basis: a structured code / status slot (`code`) or English message phrasing (`text`, veto-only). */
 export type EnvelopeOutcomeBasis = 'code' | 'text'
 
-/** One classified envelope hit (the worst recognized error object; `reason` absent when none is recognized). */
-export interface EnvelopeHit {
-  readonly outcome: SemanticOutcome
-  readonly reason?: string
-  readonly basis: EnvelopeOutcomeBasis
-}
+/** One classified envelope hit: the worst recognized error object, or an `error` nothing recognized (no `reason`). */
+export type EnvelopeHit =
+  | {
+      readonly outcome: 'denied'
+      readonly denial: DenialEvidence
+      readonly reason: string
+      readonly basis: EnvelopeOutcomeBasis
+    }
+  | {
+      readonly outcome: Exclude<SemanticOutcome, 'denied'>
+      readonly reason?: string
+      readonly basis: EnvelopeOutcomeBasis
+    }
 
 /** One recognized error object: an {@link EnvelopeHit} whose reason is always known. */
-type ErrorHit = EnvelopeHit & { readonly reason: string }
+export type ErrorHit = EnvelopeHit & { readonly reason: string }
+
+const deniedHit = (d: DenialReading, basis: EnvelopeOutcomeBasis): ErrorHit => ({
+  outcome: 'denied',
+  denial: d.denial,
+  reason: d.denialReason,
+  basis,
+})
 
 /** Message-coded hit: a denial message spelling a table key carries `message:<KEY>` (structural 401 vs. 403 kind). */
 function messageHit(text: unknown): ErrorHit | null {
   const outcome = classifyErrorText(text)
   if (outcome === null || typeof text !== 'string') return null
-  const reason =
-    outcome === 'denied'
-      ? `${MESSAGE_CODE_REASON_PREFIX}${normalizeErrorCode(text)}`
-      : MESSAGE_REASON
-  return { outcome, reason, basis: 'text' }
+  if (outcome !== 'denied') return { outcome, reason: MESSAGE_REASON, basis: 'text' }
+  const canonicalCode = normalizeErrorCode(text)
+  const kind = AUTH_DENIAL_CODE_KINDS[canonicalCode] ?? 'forbidden'
+  return deniedHit(
+    {
+      denial: { kind, basis: 'message_code', canonicalCode },
+      denialReason: `${MESSAGE_CODE_REASON_PREFIX}${canonicalCode}`,
+    },
+    'text',
+  )
 }
 
-/** True for a message-phrased reason (`message` / `message:<KEY>`), never a structured code or status reason. */
-export function isMessageReason(reason: string): boolean {
-  return reason === MESSAGE_REASON || reason.startsWith(MESSAGE_CODE_REASON_PREFIX)
+/** The outcome facts of a hit, without its label and basis. */
+export function hitFacts(hit: EnvelopeHit): OutcomeFacts {
+  switch (hit.outcome) {
+    case 'denied':
+      return { outcome: hit.outcome, denial: hit.denial, denialReason: hit.reason }
+    case 'not_found':
+      return { outcome: hit.outcome, basis: hit.basis === 'code' ? 'structured_code' : 'text' }
+    case 'ok':
+    case 'invalid':
+    case 'error':
+      return { outcome: hit.outcome }
+  }
 }
-
 const OUTCOME_PRIORITY: readonly SemanticOutcome[] = ['denied', 'not_found', 'invalid', 'error']
 
 /** Fail-closed batch aggregation: the worst sub-outcome wins (`denied` > `not_found` > `invalid` > `error` > `ok`). */
@@ -291,12 +376,10 @@ export function classifyErrorObject(input: unknown): ErrorHit | null {
   const data = isRecord(err.data) ? err.data : undefined
   for (const code of [ext?.code, ext?.classification, data?.code, err.code, err.type, err.error]) {
     const o = classifyErrorCode(code)
-    if (o)
-      return {
-        outcome: o,
-        reason: typeof code === 'string' ? normalizeErrorCode(code) : `code_${String(code)}`,
-        basis: 'code',
-      }
+    if (o === null || (typeof code !== 'string' && typeof code !== 'number')) continue
+    if (o === 'denied') return deniedHit(codeDenial(code), 'code')
+    const reason = typeof code === 'string' ? normalizeErrorCode(code) : `code_${code}`
+    return { outcome: o, reason, basis: 'code' }
   }
   for (const st of [
     data?.httpStatus,
@@ -305,8 +388,13 @@ export function classifyErrorObject(input: unknown): ErrorHit | null {
     err.status,
     err.statusCode,
   ]) {
-    const o = classifyErrorCode(typeof st === 'string' && /^\d{3}$/.test(st) ? Number(st) : st)
-    if (o) return { outcome: o, reason: `status_${String(st)}`, basis: 'code' }
+    const code = typeof st === 'string' && /^\d{3}$/.test(st) ? Number(st) : st
+    const o = classifyErrorCode(code)
+    if (o === null || (typeof code !== 'string' && typeof code !== 'number')) continue
+    const reason = `status_${String(st)}`
+    if (o !== 'denied') return { outcome: o, reason, basis: 'code' }
+    const kind = typeof code === 'number' ? statusKind(code) : codeDenial(code).denial.kind
+    return deniedHit(statusHintDenial(kind, reason), 'code')
   }
   return (
     messageHit(err.message) ??
@@ -337,27 +425,83 @@ export function worstErrorHit(errs: readonly unknown[]): EnvelopeHit {
   const hits = errs.map(e => classifyErrorObject(e)).filter((h): h is ErrorHit => h !== null)
   if (hits.length === 0) return { outcome: 'error', basis: 'text' }
   const outcome = worstOutcome(hits.map(h => h.outcome))
-  const worst = hits.filter(h => h.outcome === outcome)
-  const reason = outcome === 'denied' ? mergeDenialReasons(worst.map(h => h.reason)) : undefined
-  const hit = worst.find(h => h.reason === reason) ?? worst[0]!
-  return { outcome, reason: hit.reason, basis: hit.basis }
+  const denied = hits.filter(h => h.outcome === 'denied')
+  if (isNonEmpty(denied)) return mergeDenials(denied)
+  return hits.find(h => h.outcome === outcome)!
 }
+
+const isNonEmpty = <T>(xs: readonly T[]): xs is readonly [T, ...T[]] => xs.length > 0
+
+/**
+ * THE fail-closed fold of several replies / frames / items: the worst outcome wins ({@link worstOutcome}; none reads
+ * `error`), its denials merged order-free ({@link mergeDenials}).
+ */
+export function worstFacts(facts: readonly OutcomeFacts[]): OutcomeFacts {
+  const denied = facts.filter(f => f.outcome === 'denied')
+  if (isNonEmpty(denied)) {
+    const { denial, denialReason } = mergeDenials(denied)
+    return { outcome: 'denied', denial, denialReason }
+  }
+  const outcome = worstOutcome(facts.map(f => f.outcome))
+  const worst = facts.find(f => f.outcome === outcome)
+  return worst?.outcome === 'not_found'
+    ? { outcome: worst.outcome, basis: worst.basis }
+    : outcome === 'ok' || outcome === 'invalid'
+      ? { outcome }
+      : { outcome: 'error' }
+}
+
 /** 3xx to a login / IdP page -> `denied` (`auth_redirect`); `null` for every other response. */
 export function authRedirectDecode(res: ProtocolResponseView): CodecResponseDecode | null {
   if (res.status < 300 || res.status >= 400 || !isAuthRedirect(headerCI(res.headers, 'location')))
     return null
-  return { outcome: 'denied', denialReason: AUTH_REDIRECT_DENIAL_REASON, hasSubstantiveData: false }
-}
-
-/** A response whose status alone decides it, never `ok` (a status that maps `ok` answered nothing: `error`). */
-export function statusFailureDecode(status: number): CodecResponseDecode {
-  const base = outcomeFromHttpStatus(status)
   return {
-    outcome: base === 'ok' ? 'error' : base,
-    ...(base === 'denied' ? { denialReason: `http_${status}` } : {}),
+    outcome: 'denied',
+    denial: { kind: 'unauthenticated', basis: 'auth_redirect' },
+    denialReason: AUTH_REDIRECT_DENIAL_REASON,
     hasSubstantiveData: false,
   }
 }
+
+/** The outcome an HTTP status alone states (2xx / 3xx: `ok`). */
+export function statusFacts(status: number): OutcomeFacts {
+  const outcome = outcomeFromHttpStatus(status)
+  switch (outcome) {
+    case 'denied':
+      return {
+        outcome,
+        denial: { kind: statusKind(status), basis: 'http_status' },
+        denialReason: `http_${status}`,
+      }
+    case 'not_found':
+      return { outcome, basis: 'http_status' }
+    case 'ok':
+    case 'invalid':
+    case 'error':
+      return { outcome }
+  }
+}
+
+/** A response whose status alone decides it, never `ok` (a status that maps `ok` answered nothing: `error`). */
+export const statusFailureFacts = (status: number): OutcomeFacts => {
+  const facts = statusFacts(status)
+  return facts.outcome === 'ok' ? { outcome: 'error' } : facts
+}
+export const statusFailureDecode = (status: number): CodecResponseDecode => ({
+  ...statusFailureFacts(status),
+  hasSubstantiveData: false,
+})
+
+/** Decode of a Flight denial: its own 401 / 403 kind is read off the rows, which its class label never names. */
+export const flightDenialDecode = (cls: string, kind: AuthDenialKind): CodecResponseDecode => ({
+  outcome: 'denied',
+  denial:
+    cls === AUTH_REDIRECT_DENIAL_REASON
+      ? { kind: 'unauthenticated', basis: 'auth_redirect' }
+      : { kind, basis: 'rsc_auth_denial' },
+  denialReason: cls,
+  hasSubstantiveData: false,
+})
 
 /** RFC 9110 §15.2.2: the accepted upgrade a frame conversation rides on. */
 const HTTP_SWITCHING_PROTOCOLS = 101
@@ -372,4 +516,71 @@ export function httpPreamble(res: ProtocolResponseView): CodecResponseDecode | n
   return isHttp2xxStatus(res.status) || res.status === HTTP_SWITCHING_PROTOCOLS
     ? null
     : statusFailureDecode(res.status)
+}
+
+/**
+ * Gen10-W2 (R3-05): the `2xx` typed authorization-denial envelope of ONE GraphQL operation or ONE tRPC procedure, read
+ * as evidence over {@link classifyErrorObject}.
+ *
+ * A `200` is a clean typed denial only when the protocol envelope itself refuses and nothing survived:
+ *   - GraphQL: top-level members are only `data` / `errors` / `extensions`, `errors` is a non-empty array, and `data`
+ *     is `null` or absent (never `{}` or `{ field: null }`: partial surviving data reads `partial_data`);
+ *   - tRPC: the single-procedure body is exactly `{ error }` (any `result` beside it reads `partial_data`);
+ *   - JSON-RPC 2.0: the single-call reply is exactly `{ jsonrpc: "2.0", id?, error }` whose `error` record carries a
+ *     structured denial code (the codec's own reading: an HTTP-status `code` such as `403`, or a `data.code` such as
+ *     `FORBIDDEN`); a `result` beside it reads `partial_data`. A bare implementation-defined server code (`-32003`
+ *     alone: "transaction rejected" on some servers), `error: false` / `null`, a validation or parse code and any other
+ *     member stay `untyped`;
+ *   - EVERY error object carries a structured code / status slot ({@link classifyErrorObject} basis `code`) that folds
+ *     `denied`; one message-phrased, unknown, not-found or invalid error leaves the envelope `untyped`.
+ * Batches, other transports and any other member fail closed as `untyped`.
+ */
+export type TypedDenialEnvelope =
+  | { readonly kind: 'clean_denial'; readonly denial: AuthDenialKind }
+  | { readonly kind: 'partial_data' }
+  | { readonly kind: 'untyped' }
+
+const UNTYPED: TypedDenialEnvelope = Object.freeze({ kind: 'untyped' })
+const PARTIAL: TypedDenialEnvelope = Object.freeze({ kind: 'partial_data' })
+
+// @syntactic-regex: wire-grammar GraphQL spec §7.1 — GraphQL-over-HTTP response member names, not a semantic wordlist
+const GRAPHQL_MEMBERS: ReadonlySet<string> = new Set(['data', 'errors', 'extensions'])
+// @syntactic-regex: wire-grammar JSON-RPC 2.0 §5 — response object member names, not a semantic wordlist
+const JSONRPC_MEMBERS: ReadonlySet<string> = new Set(['jsonrpc', 'id', 'error'])
+
+/** Every error is a structured-code denial; `unauthenticated` wins over `forbidden` (a dead session never refuses). */
+function typedDenialOf(errors: readonly unknown[]): TypedDenialEnvelope {
+  if (errors.length === 0) return UNTYPED
+  let denial: AuthDenialKind = 'forbidden'
+  for (const err of errors) {
+    const hit = classifyErrorObject(err)
+    if (!hit || hit.basis !== 'code' || hit.outcome !== 'denied') return UNTYPED
+    if (hit.denial.kind === 'unauthenticated') denial = 'unauthenticated'
+  }
+  return Object.freeze({ kind: 'clean_denial', denial })
+}
+
+/** Classify one decoded `2xx` response body of a single GraphQL operation / tRPC procedure / JSON-RPC call. */
+export function classifyTypedDenialEnvelope(
+  transport: ProtocolTransport,
+  json: unknown,
+): TypedDenialEnvelope {
+  if (!isRecord(json)) return UNTYPED
+  const keys = Object.keys(json)
+  if (transport === 'graphql') {
+    if (!keys.every(k => GRAPHQL_MEMBERS.has(k)) || !Array.isArray(json.errors)) return UNTYPED
+    if (json.data !== undefined && json.data !== null) return PARTIAL
+    return typedDenialOf(json.errors)
+  }
+  if (transport === 'trpc') {
+    if (!keys.includes('error')) return UNTYPED
+    if (keys.includes('result')) return PARTIAL
+    return keys.length === 1 && isRecord(json.error) ? typedDenialOf([json.error]) : UNTYPED
+  }
+  if (transport === 'jsonrpc') {
+    if (keys.includes('result')) return PARTIAL
+    if (json.jsonrpc !== '2.0' || !keys.every(k => JSONRPC_MEMBERS.has(k))) return UNTYPED
+    return isRecord(json.error) ? typedDenialOf([json.error]) : UNTYPED
+  }
+  return UNTYPED
 }
