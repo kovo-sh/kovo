@@ -14,7 +14,7 @@
  *   judge    {@link judgeTwinCell}: reachability, bilateral `SubstrateLedger` non-vacuity (vuln: `flawServedProbe >= 1`
  *            and every wire axis fired; clean: `flawServedProbe === 0`, `deltaFired >= 1`, and every dispatched outbound
  *            fetch settled — awaited, never polled on a timer), the verdict (`active` vuln confirms; clean is a
- *            non-vacuous, non-structural kernel rejection; a `tdd_target` vuln stays shadowed: rejected), and the KIS
+ *            non-vacuous rejection the kernel itself judged; a `tdd_target` vuln stays shadowed: rejected), and the KIS
  *            round trip (`evaluateSnapshot(sanitizeKernelInputSnapshot(kis))` re-derives every live verdict).
  *
  * A scenario whose substrate shape has no app / plan here is `unsupported` with a closed reason (counted, never run as
@@ -32,6 +32,7 @@ import {
   LOOPBACK_ORIGIN_MAX_RPS_CAP,
   type RequestBroker,
 } from '../../../src/server/boundary/transport/broker.ts'
+import { proveGapKindOf } from '../../../src/server/core/coverage/prove-outcome-classifier.ts'
 import type {
   ProofScriptInput,
   ProofScriptOutcome,
@@ -55,7 +56,6 @@ import { liveKisSink } from '../../../src/server/verify/replay/live-kis-sink.ts'
 import { provePersonasOfGrant } from '../../../src/server/verify/replay/replay-prove-retest.ts'
 import { carriesInterimArm } from '../kis-interim-arm-identity.ts'
 import { proveHostTestPorts } from '../prove-host-test-ports.ts'
-import { isStructuralRejection } from '../quirk-kit/clean-stressors.ts'
 import { SCRIPT_FAILURE_CODES, scriptedProveEngine } from '../quirk-kit/matrix-runner.ts'
 import { ANONYMOUS_PERSONA } from '../quirk-kit/neutral-tokens.ts'
 import {
@@ -485,8 +485,10 @@ export function judgeTwinCell(
     throw new InvalidTwinCell(`${cellId}: unsound ledger ${JSON.stringify({ ledger, faults })}`)
   if (mode === 'clean') {
     assertNonVacuousCleanVerdict(outcome, { fixtureId: cellId, vulnerable: false })
-    if (isStructuralRejection(outcome.reasonCode))
-      throw new Error(`[STRUCTURAL-CLEAN] ${cellId}: ${outcome.reasonCode} is an input gate`)
+    if (proveGapKindOf(r.prove) !== 'kernel_open')
+      throw new Error(
+        `[UNJUDGED-CLEAN] ${cellId}: no kernel verdict at ${outcome.failedStage}/${outcome.reasonCode}`,
+      )
     if (r.confirmedPersisted !== null && r.confirmedPersisted > 0)
       throw new Error(`[FP] ${cellId}: FindingSink persisted ${r.confirmedPersisted}`)
   } else if (r.gate === 'gated' && !outcome.confirmed) {

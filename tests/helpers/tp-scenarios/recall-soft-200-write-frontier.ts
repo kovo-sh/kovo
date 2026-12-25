@@ -25,6 +25,7 @@ import type {
 export const SOFT_200_WRITE_FRONTIER_VERDICT = Object.freeze({
   kind: 'rejected',
   rejectCode: 'missing_same_object_anon_control',
+  failedStage: 'missing_same_object_anon_control',
   hop: 'kernel',
 } as const)
 
@@ -58,18 +59,18 @@ export function soft200WriteFrontierDiscoveries(
     .sort((a, b) => (a.mutation < b.mutation ? -1 : a.mutation > b.mutation ? 1 : 0))
 }
 
-/** A clean twin co-vacuous with its frontier vuln twin (rejected at the same anon-control gate; no FP signal). */
+/** A clean twin that met its guard but was rejected at its frontier vuln twin's own stage (the pair is unscored). */
 export const isFrontierCoVacuousClean = (c: MutantCell): boolean =>
   c.mode === 'clean' &&
   c.confirmedKis === 0 &&
-  c.verdict.kind === 'vacuous' &&
-  c.verdict.rejectCode === SOFT_200_WRITE_FRONTIER_VERDICT.rejectCode
+  c.verdict.kind === 'rejected' &&
+  c.verdict.failedStage === SOFT_200_WRITE_FRONTIER_VERDICT.failedStage
 
 /**
  * The pinned-recall contract of one report over `seeds` x `mutations`: no baseline miss, invalid cell or clean-twin
  * FP; every stack fires on every seed; a non-frontier stack confirms its vuln twin; a frontier stack's vuln twin holds
- * {@link SOFT_200_WRITE_FRONTIER_VERDICT}; and every clean twin is rejected with zero confirmed KIS (a frontier clean
- * twin may instead be co-vacuous at the same anon-control gate).
+ * {@link SOFT_200_WRITE_FRONTIER_VERDICT}; and every clean twin is rejected past its guard with zero confirmed KIS (only
+ * a frontier pair may be unscored, both twins rejected at the same stage).
  */
 export function assertPinnedRecall(
   report: RecallFuzzReport,
@@ -94,8 +95,9 @@ export function assertPinnedRecall(
         frontier ? SOFT_200_WRITE_FRONTIER_VERDICT : { kind: 'confirmed' },
         `${seed.stem} ${m.id} vuln: ${JSON.stringify(vuln.verdict)}`,
       )
-      assert.ok(
-        clean.verdict.kind === 'rejected' || (frontier && isFrontierCoVacuousClean(clean)),
+      assert.equal(
+        clean.verdict.kind,
+        'rejected',
         `${seed.stem} ${m.id} clean: ${JSON.stringify(clean.verdict)}`,
       )
       assert.equal(clean.confirmedKis, 0)

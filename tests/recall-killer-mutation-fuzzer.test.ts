@@ -213,30 +213,39 @@ describe('recall-killer mutators (unit)', () => {
     assert.equal(fired, 3)
   })
 
-  test('summarize groups fired vuln rejections by (mutation, rejectCode, hop), flags clean FPs, splits vacuous cells', () => {
+  test('summarize groups fired vuln rejections by (mutation, rejectCode, hop), flags clean FPs, splits same-stage twins', () => {
     const cell = (over: Partial<MutantCell>): MutantCell => ({
       seed: 's1',
       mutation: 'm1',
       mode: 'vuln',
       fired: 1,
-      verdict: { kind: 'rejected', rejectCode: 'r1', hop: 'kernel' },
+      verdict: { kind: 'rejected', rejectCode: 'r1', failedStage: 'r1', hop: 'kernel' },
       confirmedKis: 0,
       ...over,
     })
+    const gate = {
+      kind: 'rejected',
+      rejectCode: 'gate',
+      failedStage: 'gate',
+      hop: 'kernel',
+    } as const
+    const unreached = { kind: 'vacuous', rejectCode: 'gate', failedStage: 'gate' } as const
     const s = summarize([
       cell({}),
       cell({ seed: 's2' }),
       cell({ seed: 's2' }),
-      cell({ verdict: { kind: 'rejected', rejectCode: 'r2', hop: 'host' } }),
+      cell({ verdict: { kind: 'rejected', rejectCode: 'r2', failedStage: 'r2', hop: 'host' } }),
       cell({ seed: 's3', fired: 0 }),
       cell({ mode: 'clean' }),
       cell({ mode: 'clean', seed: 's4', verdict: { kind: 'confirmed' } }),
       cell({ mode: 'clean', seed: 's5', confirmedKis: 1 }),
       cell({ verdict: { kind: 'confirmed' } }),
       cell({ verdict: { kind: 'invalid', reason: 'unreached' } }),
-      cell({ seed: 's6', verdict: { kind: 'rejected', rejectCode: 'gate', hop: 'kernel' } }),
-      cell({ seed: 's6', mode: 'clean', verdict: { kind: 'vacuous', rejectCode: 'gate' } }),
-      cell({ seed: 's7', mode: 'clean', verdict: { kind: 'vacuous', rejectCode: 'gate' } }),
+      cell({ seed: 's6', verdict: gate }),
+      cell({ seed: 's6', mode: 'clean', verdict: unreached }),
+      cell({ seed: 's7', mode: 'clean', verdict: unreached }),
+      cell({ seed: 's8', verdict: { kind: 'confirmed' } }),
+      cell({ seed: 's8', mode: 'clean', verdict: gate }),
     ])
     assert.deepEqual(s.discoveries, [
       { mutation: 'm1', rejectCode: 'gate', hop: 'kernel', seeds: ['s6'] },
@@ -247,16 +256,17 @@ describe('recall-killer mutators (unit)', () => {
       s.cleanTwinFps.map(c => c.seed),
       ['s4', 's5'],
     )
-    // A vacuous clean cell is unscored only when its vuln twin hit the same gate; alone it stays invalid.
+    // A clean cell is unscored when its vuln twin was rejected at the same stage (s1, s6); a vacuous one alone is invalid
+    // (s7), and a clean rejection whose vuln twin confirmed is a scored pass whatever its code says (s8).
     assert.deepEqual(
       s.invalid.map(c => c.seed),
       ['s1', 's7'],
     )
     assert.deepEqual(
       s.unscored.map(c => c.seed),
-      ['s6'],
+      ['s1', 's6'],
     )
-    assert.equal(s.appliedCount, 12)
+    assert.equal(s.appliedCount, 14)
   })
 })
 
