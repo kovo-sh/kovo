@@ -8,7 +8,7 @@ import {
   servedRecord,
   shareStemText,
 } from '../fact-graph/predicates.ts'
-import { mayHaveLanded } from '../fact-graph/builder.ts'
+import { isRpcEventStream, mayHaveLanded, rpcStreamReplyOf } from '../fact-graph/builder.ts'
 import {
   buildOracleFactGraphWith,
   canonicalBodyText,
@@ -251,9 +251,20 @@ export function objectHasPublicShareIntent(node: unknown, _depth = 0, res?: Noun
     return Boolean(v) && typeof v === 'object' && Object.keys(v as object).length > 0 && strong
   })
 }
+/**
+ * WCC-03 (veto polarity): `f` with the one trusted reply of its JSON-RPC event stream as the response JSON, so a record
+ * declares its audience alike over a stream and a plain JSON body. `null`: a cut, flawed or unsealed stream (fail closed).
+ */
+function withStreamedReply(f: FactExchange): FactExchange | null {
+  if (!isRpcEventStream(f)) return f
+  const text = sealFactCustodyView([f])?.responseText(f) ?? null
+  if (text === '') return f
+  const reply = text === null ? null : rpcStreamReplyOf(f, text)
+  return reply && { ...f, responseJson: reply.json }
+}
 /** BH4-01/C29: victim/canary-bound scan; `scopes`: attested ids. */
 export function isShareOrGrantFact(
-  f0: FactExchange,
+  served: FactExchange,
   explicitFlag?: boolean,
   includeResponse = false,
   victimId: string | null = null,
@@ -261,6 +272,8 @@ export function isShareOrGrantFact(
   canary: string | null = null,
   scopes: readonly string[] = [],
 ): boolean {
+  const f0 = includeResponse ? withStreamedReply(served) : served
+  if (f0 === null) return true
   const strip = (k: string, v: unknown): boolean =>
     (isAudienceScalar(v) || isAudienceList(v)) &&
     !(typeof v === 'string' && v.startsWith('\u0001')) &&
