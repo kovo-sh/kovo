@@ -102,6 +102,8 @@ function framedDocumentBefore(
   click: CrossSiteDispatchedClick,
 ): SealedFramedDocument | null {
   const loads = session.exchanges().filter(({ exchange: ex }) => {
+    // The frame's own subresources and fetches carry its id too: only a document load displays anything.
+    if (ex.resourceType !== 'document') return false
     if (ex.frameId !== frameId || URL.parse(ex.url)?.origin !== targetOrigin) return false
     if (ex.status >= 300 && ex.status < 400) return false
     return ex.hostSpan.done < click.hostSpan.sent

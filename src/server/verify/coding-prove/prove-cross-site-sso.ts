@@ -439,16 +439,23 @@ export function judgeCrossSiteSso3A(
   return rejectionOf(leakVeto ?? firstRejection, rejectCodes)
 }
 
+/**
+ * The relying party's `Set-Cookie` lines the context received before the callback. The kernel reads their absence as
+ * "no login state was bound", so an unwitnessed or dropped request, or one whose URL or raw response lines are unknown,
+ * makes the count `truncated`.
+ */
 function preCallbackSetCookiesOf(
   session: CrossSiteOriginPageSession,
   rpOrigin: string,
   callbackSentAt: number,
 ): PreCallbackSetCookies {
+  const log = session.wireLog()
+  if (log.kind !== 'lossless') return { kind: 'truncated' }
   let count = 0
-  for (const entry of session.exchanges()) {
-    const ex = entry.exchange
+  for (const { exchange: ex } of log.exchanges) {
     const parsed = URL.parse(ex.url)
-    if (parsed === null || parsed.origin !== rpOrigin) continue
+    if (parsed === null) return { kind: 'truncated' }
+    if (parsed.origin !== rpOrigin) continue
     if (ex.hostSpan.sent >= callbackSentAt) continue
     if (ex.responseHeaders.kind !== 'lossless') return { kind: 'truncated' }
     count += headerValuesCI(ex.responseHeaders, 'set-cookie').length
