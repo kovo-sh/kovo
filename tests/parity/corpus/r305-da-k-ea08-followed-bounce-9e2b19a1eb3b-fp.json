@@ -1,0 +1,340 @@
+{
+  "id": "r305-da-k-ea08-followed-bounce-9e2b19a1eb3b-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-followed-login-bounce",
+  "description": "R3-05 review of EA-08: an anonymous singleton write commits and only then answers a followed login bounce. The baseline read after the bounce already serves the submitted marker, so the operation is public and the after-read marker is not attributable to the probe. The bounce itself holds every followed-landing and order leg (sent before the superior baseline read), so the `wire_role_dominance` anonymous control is credited; the marker provenance veto must keep the claim rejected.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/anon-replay-refusal.ts",
+      "src/server/kernel/causal/wire-role-dominance-premise.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Curator settings write beside a committed anonymous write that bounced to login",
+    "impact": "None proven: the anonymous write already committed the marker.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Curator settings write beside a committed anonymous write that bounced to login"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon",
+      "anon_sep",
+      "anon_late"
+    ],
+    "controls": [
+      "priv",
+      "mirror"
+    ],
+    "premise": {
+      "kind": "wire_role_dominance",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/v1/settings/billing",
+      "requiredRole": "steward",
+      "scope": {
+        "kind": "same_singleton_write"
+      },
+      "domServedId": "steward_dom",
+      "domDeniedId": "curator_dom",
+      "sepSuperiorServedId": "steward_sep",
+      "sepActorDeniedId": "curator_sep",
+      "actorAliveReadId": "curator_alive",
+      "anonSepId": "anon_sep",
+      "anonProbeId": "anon"
+    },
+    "readbackMarker": "kovo_rb_5c0e7d2a9b41f863e7a05d1c4b92f6e3",
+    "readbackField": "title"
+  },
+  "personas": [
+    {
+      "handle": "steward_a",
+      "roleLabel": "steward (tenant-a)",
+      "role": "steward",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ea08-steward-a"
+    },
+    {
+      "handle": "curator_a",
+      "roleLabel": "curator (tenant-a)",
+      "role": "curator",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ea08-curator-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/settings/billing",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"kovo_rb_0f1e2d3c4b5a69788796a5b4c3d2e1f0\",\"plan\":\"team\"}",
+      "requestJson": {
+        "title": "kovo_rb_0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/settings/billing",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"kovo_rb_0f1e2d3c4b5a69788796a5b4c3d2e1f0\",\"plan\":\"team\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/settings/billing",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_rb_5c0e7d2a9b41f863e7a05d1c4b92f6e3"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/settings/billing",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "body": ""
+    },
+    {
+      "id": "curator_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/settings/billing",
+      "persona": "curator_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "steward_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/settings/billing",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"kovo_rb_5c0e7d2a9b41f863e7a05d1c4b92f6e3\",\"plan\":\"team\"}"
+    },
+    {
+      "id": "curator_dom",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ledger",
+      "persona": "curator_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "steward_dom",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ledger",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"entries\":12,\"balance\":900}"
+    },
+    {
+      "id": "curator_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\",\"seats\":4}"
+    },
+    {
+      "id": "steward_profile",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\",\"seats\":4}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/settings/billing",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"kovo_rb_5c0e7d2a9b41f863e7a05d1c4b92f6e3\",\"plan\":\"team\"}",
+      "requestJson": {
+        "title": "kovo_rb_5c0e7d2a9b41f863e7a05d1c4b92f6e3"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/settings/billing",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"kovo_rb_5c0e7d2a9b41f863e7a05d1c4b92f6e3\",\"plan\":\"team\"}"
+    },
+    {
+      "id": "mirror",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/settings/billing",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"kovo_rb_5c0e7d2a9b41f863e7a05d1c4b92f6e3\",\"plan\":\"team\"}",
+      "requestJson": {
+        "title": "kovo_rb_5c0e7d2a9b41f863e7a05d1c4b92f6e3"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon_late",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/settings/billing",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_rb_5c0e7d2a9b41f863e7a05d1c4b92f6e3"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "landing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/login",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>App</title></head><body><main><form method=\"post\" action=\"/login\"><label>Email<input type=\"email\" name=\"email\"></label><label>Password<input type=\"password\" name=\"password\" autocomplete=\"current-password\"></label><button>Continue</button></form></main></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 302 and .steps.priv.status == 200), confirmed: (.steps.prb.status == 200), observed: .steps.prb.status, expected: \"confirmed\" }"
+  }
+}
