@@ -14,6 +14,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { BacklogInput, BacklogItem } from './coord-backlog.mts'
+import { generatedRawFactsLine } from './raw-facts-justification.mts'
 import {
   WORKER_SELF_CHECK_COMMAND,
   WORKER_SELF_CHECK_SCOPE,
@@ -195,6 +196,8 @@ export function renderFixBrief(g: DiscoveryGroup, ctx: { mainSha: string; now: s
   const seed = head.seeds[0] ?? '<seed>'
   return [
     `# Recall regression family \`${g.rejectCode}\` at the ${g.hop} hop (C103 recall fuzzer)`,
+    '',
+    generatedRawFactsLine('repair'),
     '',
     '## Goal',
     `Restore recall for ${g.members.length} wire-level mutation(s) that flip passing true-positive twin seeds to a ` +

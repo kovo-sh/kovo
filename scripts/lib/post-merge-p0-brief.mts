@@ -19,7 +19,7 @@ import {
   p0CorpusPinPattern,
   p0PinSignaturePattern,
 } from './post-merge-review-p0.mts'
-import { generatedRawFactsLine } from './raw-facts-justification.mts'
+import { generatedRawFactsLine, withGeneratedRawFactsLine } from './raw-facts-justification.mts'
 import {
   WORKER_SELF_CHECK_COMMAND,
   WORKER_SELF_CHECK_SCOPE,
@@ -371,5 +371,10 @@ export function buildWidenedP0Brief(
     '',
   ].join('\n')
   const quoted = ['added lease files:', ...added.map(p => `    ${p}`), ''].join('\n')
-  return { template, text: `${firstBrief.trimEnd()}\n${template}\n${quoted}` }
+  // A first brief written before the generated line existed must still pass the lint on its widened lease.
+  const text = withGeneratedRawFactsLine(
+    `${firstBrief.trimEnd()}\n${template}\n${quoted}`,
+    'repair',
+  )
+  return { template, text }
 }

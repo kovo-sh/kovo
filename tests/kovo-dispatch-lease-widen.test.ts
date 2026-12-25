@@ -284,7 +284,10 @@ describe('retryLeaseWiden', () => {
     assert.deepEqual(retried.lease, ['scripts/lib/a.mts', 'scripts/lib/b.mts'])
     assert.deepEqual(o.dag![1], f.opts.dag![1], 'other DAG nodes are untouched')
     const brief = readFileSync(o.jobs[0]!.promptFile, 'utf8')
-    assert.match(brief, /^Original brief\.\n\n## Lease-widened retry on stream `feat-a`/)
+    assert.match(
+      brief,
+      /^Original brief\.\n\nRaw-Facts \/ Subtraction: .+\n\n## Lease-widened retry on stream `feat-a`/,
+    )
     assert.match(brief, /- `scripts\/lib\/b\.mts`/)
     assert.deepEqual(f.lines, [
       '[kovo-dispatch] LEASE_WIDEN_RETRY job=feat-a added=scripts/lib/b.mts (1/1)',
