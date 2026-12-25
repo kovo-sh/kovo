@@ -1,8 +1,8 @@
 /**
  * KILL-TIMING-FLAKES-STRUCTURAL b / GATE-LIVE-CLAMP a: live-headroom clamp for auto-sized fast-test concurrency.
  *
- * Auto-sized jobs (worker-gate's headless pool-node / low-CPU / interactive plans, or run-fast-tests.mjs's adaptive
- * default) are sized from the core count alone, so a shard landing on a node already busy with coding workers and
+ * Auto-sized jobs (worker-gate's headless pool-node / low-CPU / interactive plans, or run-fast-tests.mjs's
+ * `liveSlotCeiling`) are sized from the core count alone, so a shard landing on a node already busy with coding workers and
  * warm-farm containers would spawn cores-minus-reserve test children into a saturated run queue. `planDynamicTestSlots`
  * clamps the auto plan to the cores the node has free: `min(requested, max(2, floor(cores - busyCores)))`. The floor of
  * 2 keeps a pool even on a saturated node (the host test-slot pool still meters it); the result never exceeds

@@ -2,7 +2,8 @@
 /**
  * Fast-test runner helpers (`scripts/run-fast-tests.sh`):
  *
- *   - load-aware default concurrency (`computeAdaptiveConcurrency`; CLI `--print-adaptive-concurrency`);
+ *   - core-based ceiling of auto-sized live runs (`liveSlotCeiling`; CLI `--print-live-ceiling`), and the load-aware
+ *     width of consumers without a live sizer (`computeAdaptiveConcurrency`; CLI `--print-adaptive-concurrency`);
  *   - contention-flake isolated retry (CI-FLAKE-RESILIENCE): `runIsolatedFlakeRetries` re-runs each file
  *     that failed while it overlapped another in-flight unit (`concurrency > 1`) exactly once, serially,
  *     after the parallel pool drains (zero concurrent neighbours). A second failure stays a hard FAIL; an
@@ -26,6 +27,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   createLiveSlotGovernor,
   hostCpuProbe,
+  hostTestSlotCount,
   hostTestSlots,
   TEST_SLOT_HEAVY_CORES,
 } from './lib/dynamic-test-slots.mts'
@@ -42,16 +44,31 @@ const normFile = f =>
     .replace(/\\/g, '/')
     .replace(/^\.\//, '')
 
+/** RAM one test job may use; `memoryJobs` bounds every auto-sized job count by it (floor 4). */
+export const MEM_BYTES_PER_JOB = 1.5 * 1024 ** 3
+const memoryJobs = totalMemBytes =>
+  Number.isFinite(totalMemBytes) && totalMemBytes > 0
+    ? Math.max(4, Math.floor(totalMemBytes / MEM_BYTES_PER_JOB))
+    : Number.POSITIVE_INFINITY
+
 /**
- * Load-aware default test concurrency for a shared host. `envConcurrency` (KOVO_TEST_CONCURRENCY) wins
+ * Ceiling of an auto-sized live run: the host slot pool's own size (`hostTestSlotCount`), at most one job per
+ * ~1.5 GiB RAM. No load reading: a load spike at start must not limit the whole run. `createLiveSlotSizer` and the
+ * host slot pool's live capacity set the slots really used. Pure.
+ */
+export function liveSlotCeiling({ nproc, envSlots, totalMemBytes }) {
+  return Math.min(hostTestSlotCount({ nproc, envSlots }), memoryJobs(totalMemBytes))
+}
+
+/**
+ * Load-aware fixed width for consumers that cannot re-size while they run (the preflight selection estimate, the
+ * oracle gate, repo-guard derivation); live fast-test runs use `liveSlotCeiling`. `envConcurrency` (KOVO_TEST_CONCURRENCY) wins
  * unchanged. Otherwise the base is 55% of cores clamped to [4, 16] (never 24/32 jobs on a shared box),
  * and when load1 already exceeds half the cores the default shrinks to 60% of the cores still free
  * (min 4), so two concurrent gates on a 32-core host cannot spike load1 into timing flakes. CI runners
  * are dedicated (their own load is the suite), so `isCi` keeps the base default. `totalMemBytes`
  * bounds the result at ~1.5 GiB RAM per job (floor 4), so small-RAM hosts never OOM.
  */
-export const MEM_BYTES_PER_JOB = 1.5 * 1024 ** 3
-
 export function computeAdaptiveConcurrency({
   nproc,
   load1 = 0,
@@ -71,8 +88,7 @@ export function computeAdaptiveConcurrency({
     isCi || load <= cores * 0.5
       ? base
       : Math.min(base, Math.max(4, Math.floor(Math.max(4, cores - load) * 0.6)))
-  if (!Number.isFinite(totalMemBytes) || totalMemBytes <= 0) return cpuJobs
-  return Math.max(4, Math.min(cpuJobs, Math.floor(totalMemBytes / MEM_BYTES_PER_JOB)))
+  return Math.min(cpuJobs, memoryJobs(totalMemBytes))
 }
 
 /**
@@ -80,20 +96,26 @@ export function computeAdaptiveConcurrency({
  * lookahead pull. `live` (auto-sized jobs: no `--jobs` / `KOVO_TEST_CONCURRENCY`, and `KOVO_FAST_TEST_JOBS` unset or
  * marked `KOVO_FAST_TEST_JOBS_AUTO=1`) clamps `ceiling` to the cores free right now: `createLiveSlotGovernor` over
  * `probe` (default: this host's /proc/stat busy-delta windows, EWMA + hysteresis), counting the pool's own `inflight`
- * units as busy only once. Without `live` the operator's budget is returned unchanged. Throws on bad input.
+ * units as busy only once. The first window opens at creation, so create the sizer before the run's setup work: a pool
+ * that starts after it closed never sizes from the load1 seed. Without `live` the operator's budget is returned
+ * unchanged. Throws on bad input.
  */
 export function createLiveSlotSizer({ ceiling, live, probe = hostCpuProbe() }) {
   if (!Number.isInteger(ceiling) || ceiling < 1)
     throw new RangeError(`ceiling must be >= 1, got ${ceiling}`)
   if (!live) return () => ceiling
   const governor = createLiveSlotGovernor(ceiling, probe)
+  governor(0)
   return inflight => governor(inflight).slots
 }
+
+const hostCores = () =>
+  typeof availableParallelism === 'function' ? availableParallelism() : cpus().length
 
 /** computeAdaptiveConcurrency for this host and environment. */
 export function hostAdaptiveConcurrency(env = process.env) {
   return computeAdaptiveConcurrency({
-    nproc: typeof availableParallelism === 'function' ? availableParallelism() : cpus().length,
+    nproc: hostCores(),
     load1: loadavg()[0],
     envConcurrency: env.KOVO_TEST_CONCURRENCY,
     isCi: /^(1|true)$/i.test(String(env.CI ?? '')),
@@ -573,7 +595,7 @@ export function formatTestSlotStats(stats) {
   )
 }
 
-export const USAGE = `Usage: node scripts/run-fast-tests.mjs --print-adaptive-concurrency
+export const USAGE = `Usage: node scripts/run-fast-tests.mjs (--print-live-ceiling | --print-adaptive-concurrency)
 `
 
 export function main(
@@ -590,6 +612,11 @@ export function main(
   }
   if (argv.length === 1 && argv[0] === '--print-adaptive-concurrency') {
     stdout(`${hostAdaptiveConcurrency(env)}\n`)
+    return 0
+  }
+  if (argv.length === 1 && argv[0] === '--print-live-ceiling') {
+    const envSlots = env.KOVO_TEST_SLOTS
+    stdout(`${liveSlotCeiling({ nproc: hostCores(), envSlots, totalMemBytes: totalmem() })}\n`)
     return 0
   }
   stderr(`unknown arguments: ${argv.join(' ') || '(none)'}\n${USAGE}`)
