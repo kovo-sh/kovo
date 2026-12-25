@@ -81,8 +81,8 @@ const sameOperation = (a: RecordedProveExchange, b: RecordedProveExchange): bool
 /**
  * The round's arms: a role tag always wins (several `probe` tags already rejected the round). Untagged, the probe is
  * the first anonymous served write (else the first that may have landed, else the first anonymous send, so a denial is
- * judged as one), and the control the authenticated served send of the probe's own operation (else the first authenticated served write, which the kernel
- * names `operation_mismatch`).
+ * judged as one), and the control the authenticated served send of the probe's own operation (else the first
+ * authenticated served write, which the kernel names `operation_mismatch`).
  */
 function armsOf(
   recorded: readonly RecordedProveExchange[],
