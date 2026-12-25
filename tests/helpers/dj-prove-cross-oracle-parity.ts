@@ -380,8 +380,7 @@ export function defineCrossOracleParityShard(shardFileUrl: string): void {
     })
     const rowsOf = new Map<Variant, RoundRow[]>(VARIANTS.map(v => [v, []]))
     before(async () => {
-      for (const fx of own)
-        for (const [v, rows] of rowsOf) rows.push(await replayRound(fx, v))
+      for (const fx of own) for (const [v, rows] of rowsOf) rows.push(await replayRound(fx, v))
     })
     for (const [v, rows] of rowsOf)
       test(`${variantName(v)}: 0 confirmed rounds, 0 confirming candidates`, t => {

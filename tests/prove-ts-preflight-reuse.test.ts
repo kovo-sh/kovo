@@ -8,7 +8,8 @@ import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prov
 
 type Preflight = typeof import('../src/server/verify/coding-prove/prove-ts-preflight.ts')
 
-const CLEAN = "const r = await kovo.http('alice', { method: 'GET', url: '/a' });\nawait kovo.prove({ probe: r });"
+const CLEAN =
+  "const r = await kovo.http('alice', { method: 'GET', url: '/a' });\nawait kovo.prove({ probe: r });"
 const SCRIPTS = {
   clean: CLEAN,
   /** The clean script changed by one member name: an SDK misuse. */
@@ -17,13 +18,16 @@ const SCRIPTS = {
   undefinedGlobal: 'setTimeout(() => 1, 5);',
   warningOnly: 'const f = x => x;\nconst n: number = "s";\nconsole.log(f(n));',
   /** Declares names the other scripts read off the SDK and the realm: must not leak into a later program. */
-  shadowing: 'const kovo: any = {};\nfunction setTimeout(f: unknown, n: number) {}\nsetTimeout(kovo.htttp, 1);',
+  shadowing:
+    'const kovo: any = {};\nfunction setTimeout(f: unknown, n: number) {}\nsetTimeout(kovo.htttp, 1);',
   syntaxError: 'const = 1;',
 } as const
 type Name = keyof typeof SCRIPTS
 
 /** The verdict of a module instance that has compiled nothing else (the URL query makes Node evaluate it anew). */
-async function freshVerdict(name: Name): Promise<ReturnType<Preflight['preflightProofTypeScript']>> {
+async function freshVerdict(
+  name: Name,
+): Promise<ReturnType<Preflight['preflightProofTypeScript']>> {
   const url = new URL('../src/server/verify/coding-prove/prove-ts-preflight.ts', import.meta.url)
   url.searchParams.set('fresh', name)
   const mod = (await import(url.href)) as Preflight
