@@ -4,7 +4,7 @@
  * Bounded strict walk over a request body that returns a discriminated result. Only `safe` is
  * lease-eligible: `destructive` (the caller's key visitor flagged a key/value), `ambiguous`
  * (strict-JSON rejection such as duplicate or unicode-escaped keys) and `unscannable` (size /
- * depth / walk budget exhausted, unparseable form body) all fail closed and escalate to the
+ * depth / walk budget exhausted, or a body that is in no format read here) all fail closed and escalate to the
  * Safety Judge / human operator.
  */
 import {
@@ -12,6 +12,7 @@ import {
   multipartBoundaryOf,
   type MultipartPart,
 } from '../../protocol/codecs/multipart-envelope.ts'
+import { parseWireJsonText } from '../json/wire-json.ts'
 import { parseStrictJson } from './policy-strict-json.ts'
 
 // Physical OOM/DoS ceilings for the walk, registered through the `run-safety-budgets.ts` facade
@@ -155,6 +156,21 @@ function scanMultipartParts(
   return SAFE
 }
 
+/**
+ * A form is declared by its media type. Without any `Content-Type`, key=value text counts only when it is already a
+ * valid URL query (the URL parser changes nothing), so markup and prose that merely contain `=` are not a form.
+ */
+function isFormBody(trimmed: string, contentType: string): boolean {
+  if (contentType.toLowerCase().includes('application/x-www-form-urlencoded')) return true
+  if (contentType.trim() !== '' || !trimmed.includes('=')) return false
+  return new URL(`form:/?${trimmed}`).search === `?${trimmed}`
+}
+
+/** A declared JSON scalar (`true`, `"text"`) is fully read and carries no key for the visitor. */
+function isJsonScalar(trimmed: string, contentType: string): boolean {
+  return contentType.toLowerCase().includes('json') && parseWireJsonText(trimmed).kind === 'unique'
+}
+
 /** Classify a request body for durable approval-lease eligibility; only `safe` may be lease-authorized. */
 export function scanLeaseBody(
   body: string | null | undefined,
@@ -178,11 +194,17 @@ export function scanLeaseBody(
     if (multipart.declared || fields.kind !== 'safe') return fields
   }
   if (trimmed[0] === '{' || trimmed[0] === '[') return scanJsonBody(trimmed, visitor)
-  if (
-    contentType.toLowerCase().includes('application/x-www-form-urlencoded') ||
-    trimmed.includes('=')
-  ) {
+  // An inferred multipart body is judged under its raw form reading too.
+  if (multipart.kind === 'parts' || isFormBody(trimmed, contentType)) {
     return scanFormBody(trimmed, visitor)
   }
-  return SAFE
+  if (isJsonScalar(trimmed, contentType)) return SAFE
+  // A raw GraphQL document is the `query` field of the JSON envelope; the GraphQL carrier classifier judges its operations.
+  if (contentType.split(';', 1)[0]!.trim().toLowerCase() === 'application/graphql') {
+    return visit(visitor, 'query', trimmed) ?? SAFE
+  }
+  return {
+    kind: 'unscannable',
+    reason: 'body is not JSON, multipart, a urlencoded form or a GraphQL document',
+  }
 }
