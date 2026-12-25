@@ -4,14 +4,14 @@
  * Only the LLM / pool boundary (`kovo-dispatch.mjs` starting workers) is a script shim.
  */
 import assert from 'node:assert/strict'
-import { execFile, execFileSync, spawn } from 'node:child_process'
-import { once } from 'node:events'
+import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const SCRIPTS = resolve(import.meta.dirname, '../scripts')
 const root = mkdtempSync(join(tmpdir(), 'auto-fn-hunt-'))
@@ -90,7 +90,7 @@ const DISPATCH_SHIM = `
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { recordAuditDeliveries } from '${join(SCRIPTS, 'lib/kovo-dispatch-signoff.mts')}'
 const argv = process.argv.slice(2)
-appendFileSync(process.env.SHIM_LOG, JSON.stringify([...argv, String(process.pid)]) + '\\n')
+appendFileSync(process.env.SHIM_LOG, JSON.stringify([...argv, String(process.ppid), String(process.pid)]) + '\\n')
 const flag = name => argv[argv.indexOf(name) + 1]
 if (process.env.SHIM_GRADES === 'hang') setInterval(() => {}, 1000)
 else if (argv.includes('--dag')) {
@@ -293,7 +293,7 @@ describe('auto fn-hunt pipeline', { concurrency: true }, () => {
     )
     assert.equal(next.outcome, 'yield', 'the pack waits for its decision')
 
-    const calls = w.calls().map(c => c.slice(0, -1))
+    const calls = w.calls().map(c => c.slice(0, -2))
     assert.equal(calls.length, 3)
     assert.ok(!calls.flat().includes('implement'), 'never starts coding work')
     const falsifier = calls.at(-1)!
@@ -369,12 +369,11 @@ describe('auto fn-hunt pipeline', { concurrency: true }, () => {
     const file = join(w.dir, 'task.json')
     writeFileSync(file, JSON.stringify(task))
     const argv = [join(SCRIPTS, 'lib/auto-fn-hunt-runner.mts'), '--task', file]
-    const runner = spawn(process.execPath, argv, { env: w.env, stdio: 'ignore' })
-    t.after(() => runner.kill('SIGTERM')) // a failed assertion never leaks the hanging pipeline
-    const exited = once(runner, 'close')
+    const opts = { cwd: w.repo, env: w.env, signal: t.signal }
+    const runner = spawnAsync(t, process.execPath, argv, opts)
     while (w.calls().length < 2) await sleep(25)
-    runner.kill('SIGTERM')
-    assert.deepEqual(await exited, [143, null])
+    process.kill(Number(w.calls()[0]!.at(-2)), 'SIGTERM') // the shim's parent is the runner
+    assert.equal((await runner).status, 143)
     for (const call of w.calls())
       assert.throws(() => process.kill(Number(call.at(-1)), 0), { code: 'ESRCH' })
     assert.ok(!existsSync(task.councilLedger))
