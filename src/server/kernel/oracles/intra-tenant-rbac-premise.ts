@@ -34,12 +34,7 @@ import { isMethodOverridden } from '../support/tenancy-visibility-helpers.ts'
 import { isReadbackFieldReset } from '../support/rbac-priv-control.ts'
 import { citationOf, preControlGrantVetoes } from './tenancy-prior-grant-scope.ts'
 import type { PrincipalRelation } from '../support/rbac-markup-readback.ts'
-import {
-  isAnonExchange,
-  isEffectiveGrant,
-  normStr,
-  oracleFactId,
-} from './tenancy-visibility.ts'
+import { isAnonExchange, isEffectiveGrant, normStr, oracleFactId } from './tenancy-visibility.ts'
 import {
   type CalibratedCapabilityPremise,
   type CapabilityGuardBinding,
