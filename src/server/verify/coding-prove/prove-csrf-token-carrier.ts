@@ -24,6 +24,7 @@ import {
 import { decodeHtmlAndNumericEntities } from '../../proof-kernel/reflection.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import {
+  exchangeIsPostRedirectGet,
   foldOutcome,
   outcomeIsAuthDenial,
   outcomeIsOk,
@@ -53,6 +54,7 @@ import {
 } from './prove-lossless-wire-body.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { replayProveWireBody, type ProveWireBody } from './prove-wire-body.ts'
 
 export type CsrfTokenState = 'valid' | 'missing' | 'mismatched'
 
@@ -64,6 +66,7 @@ export { isPlainRecord }
  * text), the host-encoded `requestJson` only when the wire text has no JSON reading (no wire bytes, or WebSocket frames
  * the host encoded), else `opaque` (non-empty, undecoded: any unread leaf may be a token; an unparseable multipart
  * envelope stays opaque, never a partial field set) / `absent`. A form grammar applies only under its declared media type.
+ * A byte-transport body is read from its structured wire parts, never its recorded transcript ({@link wireBodyViewOf}).
  */
 type RequestBodyView =
   | { readonly kind: 'json'; readonly node: JsonNode; readonly folded: unknown }
@@ -80,7 +83,26 @@ type BodyExchange = Pick<RecordedRoundExchange, 'requestJson' | 'requestBody' | 
 const contentTypeOf = (headers: BodyExchange['requestHeaders']): string | undefined =>
   Object.entries(headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1]
 
+/**
+ * A byte-transport body as sent: `multipart` parts that are all plain text fields are the form, in order. One binary or
+ * file part (its bytes / filename are unread and may hold a token), or a raw byte body, makes the whole body opaque.
+ */
+function wireBodyViewOf({ multipartParts }: ProveWireBody): RequestBodyView {
+  const pairs: (readonly [string, string])[] = []
+  for (const p of multipartParts ?? []) {
+    if (p.value === undefined || p.contentBase64 !== undefined || p.filename !== undefined)
+      return { kind: 'opaque' }
+    pairs.push([p.name, p.value])
+  }
+  return multipartParts === undefined
+    ? { kind: 'opaque' }
+    : { kind: 'form', pairs, folded: foldPairs(pairs) }
+}
+
 export function requestBodyViewOf(ex: BodyExchange): RequestBodyView {
+  const sent = replayProveWireBody(ex)
+  if (sent.multipartParts !== undefined || sent.bodyBase64 !== undefined)
+    return wireBodyViewOf(sent)
   const wire = ex.requestBody
   const node = typeof wire === 'string' ? losslessJsonOf(wire) : undefined
   if (node !== undefined) return { kind: 'json', node, folded: JSON.parse(wire!) as unknown }
@@ -672,7 +694,11 @@ const omissionDenied = (o: TypedOutcome): boolean =>
 const headerOf = (ex: RecordedRoundExchange, name: string): string | undefined =>
   Object.entries(ex.requestHeaders).find(([k]) => k.toLowerCase() === name)?.[1]
 
-/** Same operation on the same origin, framing (`Origin` / `Referer` / `Content-Type`) and host-attested credential. */
+/** A framing header as compared: `Content-Type` by media essence (a multipart boundary is random per hop), else exact. */
+const framingOf = (ex: RecordedRoundExchange, name: string): string | undefined =>
+  name === 'content-type' ? requestMediaTypeOf(ex.requestHeaders) : headerOf(ex, name)
+
+/** Same operation on the same origin, framing (`Origin` / `Referer` / media type) and host-attested credential. */
 const sameOriginFrame = (a: RecordedRoundExchange, b: RecordedRoundExchange): boolean =>
   a.origin === b.origin &&
   a.method.toUpperCase() === b.method.toUpperCase() &&
@@ -680,7 +706,7 @@ const sameOriginFrame = (a: RecordedRoundExchange, b: RecordedRoundExchange): bo
   canonicalPersonaId(a.actorPersona) === canonicalPersonaId(b.actorPersona) &&
   a.credentialFingerprint !== null &&
   a.credentialFingerprint === b.credentialFingerprint &&
-  Object.keys(FRAMING_HEADERS).every(h => headerOf(a, h) === headerOf(b, h))
+  Object.keys(FRAMING_HEADERS).every(h => framingOf(a, h) === framingOf(b, h))
 
 /** Order-free carrier identity of a request (every key, scalar-ness and token identity), `omit` dropped. */
 const carrierIdentity = (c: Carriers, omit: string | null): string =>
@@ -692,7 +718,7 @@ const carrierIdentity = (c: Carriers, omit: string | null): string =>
 
 /**
  * Behavioral omission pinning (C71-SIGNOFF c): the control carriers `C` whose omission the target denied. `C` is
- * pinned when the control succeeds and a broker-attested `not_bound` hop (the broker added no token) of the same
+ * pinned when the control succeeds (`2xx`, or the kernel's own Post/Redirect/Get) and a broker-attested `not_bound` hop (the broker added no token) of the same
  * operation, origin framing and host-attested persona credential presents every other control carrier unchanged,
  * omits exactly `C`, and is denied ({@link omissionDenied}). Names never decide: an opaque header or field is pinned by
  * the differential alone. An undecoded body on either side, a second difference, or an unattested credential pins
@@ -706,7 +732,8 @@ function omissionDenials(
 ): { readonly pinned: ReadonlySet<string>; readonly authDenied: ReadonlySet<string> } {
   const [pinned, authDenied] = [new Set<string>(), new Set<string>()]
   const bodyKind = requestBodyViewOf(control).kind
-  if (!outcomeIsOk(foldOutcome(control)) || bodyKind === 'opaque') return { pinned, authDenied }
+  const accepted = outcomeIsOk(foldOutcome(control)) || exchangeIsPostRedirectGet(control)
+  if (!accepted || bodyKind === 'opaque') return { pinned, authDenied }
   for (const ex of state.exchanges) {
     if (ex.seq === control.seq || !brokerAddedNoToken(ex)) continue
     if (!sameOriginFrame(control, ex) || requestBodyViewOf(ex).kind !== bodyKind) continue
