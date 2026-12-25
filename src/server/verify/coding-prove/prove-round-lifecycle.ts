@@ -11,7 +11,7 @@
  * post-`await` script loop is terminated at the deadline, never freezing the host) and is paused while the
  * round queues behind a foreign origin quiesce hold.
  */
-import { roundProbeAnchorOf } from './prove-round-probe.ts'
+import { roundProbeAnchorOf, type RoundProbeSource } from './prove-round-probe.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { type Context, Script } from 'node:vm'
@@ -349,28 +349,29 @@ function isRefusedSiblingWrite(e: ProbeOrderedExchange, probe: ProbeOrderedExcha
  * control / body-parity surface). A round with no probe anchor has no probe order to judge (`null`): the host
  * re-judges a tag-free round once its settlement adjudicated one (`adjudicatedProbeMutationRejectOf`). An explicitly
  * refused (401 / 403 / 404) write to a sibling's different concrete path is exempt (an exploratory write the server
- * rejected restores nothing); a same-path write, or any other status, stays fail-closed.
+ * rejected restores nothing); a same-path write, or any other status, stays fail-closed. A round that tagged several
+ * probes is judged against every one of them.
  */
 export function postProbeMutationOf<E extends ProbeOrderedExchange>(
-  exchanges: readonly E[],
+  round: RoundProbeSource<E>,
 ): E | null {
-  const anchor = roundProbeAnchorOf(exchanges)
+  const { exchanges } = round
+  const anchor = roundProbeAnchorOf(round)
   if (anchor.kind === 'none') return null
-  const probe = anchor.exchange
+  const probes =
+    anchor.kind === 'ambiguous' ? exchanges.filter(e => e.roleTag === 'probe') : [anchor.exchange]
   // An adjudicated slot is declared evidence exactly like a tagged one (the settlement bound it).
   const evidence = (e: E): boolean =>
     e.roleTag !== undefined || (anchor.kind === 'adjudicated' && anchor.slots.has(e.exchangeId))
-  const route = normalizePathTemplate(probe.path)
-  const lastTaggedSeq = exchanges.reduce(
-    (m, e) => (evidence(e) ? Math.max(m, e.seq) : m),
-    probe.seq,
-  )
+  const lastTaggedSeq = Math.max(...[...probes, ...exchanges.filter(evidence)].map(e => e.seq))
+  const restores = (e: E) => (probe: E) =>
+    e.origin === probe.origin &&
+    normalizePathTemplate(e.path) === normalizePathTemplate(probe.path) &&
+    !isRefusedSiblingWrite(e, probe)
   for (const e of exchanges) {
     if (e.seq <= lastTaggedSeq || evidence(e) || !isCrudMutationMethod(e.method)) continue
     if (isUnauthenticatedPersonaId(e.actorPersona)) continue
-    if (e.origin !== probe.origin || normalizePathTemplate(e.path) !== route) continue
-    if (isRefusedSiblingWrite(e, probe)) continue
-    return e
+    if (probes.some(restores(e))) return e
   }
   return null
 }
@@ -381,11 +382,9 @@ export function postProbeMutationOf<E extends ProbeOrderedExchange>(
  * was already judged before settlement).
  */
 export function adjudicatedProbeMutationOf<E extends ProbeOrderedExchange>(
-  exchanges: readonly E[],
+  round: RoundProbeSource<E>,
 ): E | null {
-  return roundProbeAnchorOf(exchanges).kind === 'adjudicated'
-    ? postProbeMutationOf(exchanges)
-    : null
+  return roundProbeAnchorOf(round).kind === 'adjudicated' ? postProbeMutationOf(round) : null
 }
 
 const POST_PROBE_MUTATION_USAGE =

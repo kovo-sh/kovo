@@ -4,6 +4,7 @@
  * tolerated-rotation rule, the context-header digest, per-line `Set-Cookie` truncation and the raw jar-write gate.
  */
 import assert from 'node:assert/strict'
+import { custodyCookieOfRecord } from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -128,6 +129,12 @@ function epochOf(runKey: string, handle: string): number {
   return principalLineage.beginHop(runKey, handle).settle({ bumpEpoch: false })
     .principalEpochAtSettle
 }
+
+const cookieOf = (name: string, value: string, path: string) =>
+  custodyCookieOfRecord({
+    ...{ name, value, path, domain: 'app.lineage.example' },
+    ...{ secure: true, httpOnly: true, issuedSameSite: 'omitted' },
+  })
 
 describe('DJ-RCP S2 incarnation registry', () => {
   test('CE-6a: the run-global incarnation never repeats across jar teardown + recreate or run disposal', () => {
@@ -533,16 +540,9 @@ describe('DJ-RCP S2 pure lineage rules', () => {
       jar.cookies.set(key, {
         key,
         origin,
-        domain: 'app.lineage.example',
-        hostOnly: true,
-        name: 'tok',
-        value: STRONG_A,
-        path: '/',
-        secure: true,
-        httpOnly: true,
-        sameSite: null,
-        setAt: 0,
-      } as JarCookieEntry)
+        cookie: cookieOf('tok', STRONG_A, '/'),
+        ...{ setAt: 0, rotatedFromResponse: true, writeCount: 1 },
+      })
       return jar
     }
     const base = {
@@ -617,14 +617,7 @@ describe('DJ-RCP S2 pure lineage rules', () => {
     const entry = (value: string, path = '/'): JarCookieEntry => ({
       key: `host:${origin}\0${path}\0pref`,
       origin,
-      domain: 'app.lineage.example',
-      hostOnly: true,
-      name: 'pref',
-      value,
-      path,
-      secure: true,
-      httpOnly: true,
-      sameSite: null,
+      cookie: cookieOf('pref', value, path),
       setAt: 0,
       rotatedFromResponse: true,
       writeCount: 1,

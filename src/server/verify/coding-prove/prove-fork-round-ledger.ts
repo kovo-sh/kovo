@@ -18,7 +18,6 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
 import { newForkSentinelLedger, type ForkSentinelLedger } from './prove-fork-sentinel.ts'
-import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import type {
   ProveDbSnapshotPort,
   ProveForkRoleWitnesses,
@@ -30,10 +29,10 @@ import type {
 export type TwinForkRole = 'race_parallel' | 'race_serial' | 'twin_sibling'
 
 /**
- * What a fork-dialed exchange was: an auto-forked explore round hop, a probe-fork hop, a `kovo.prove({ twins })` twin
- * hop, or a chain ablation decoy on its sibling.
+ * What a fork-dialed exchange was: an auto-forked explore round hop, a probe-fork hop (its chain ablation decoys
+ * included), or a `kovo.prove({ twins })` twin hop.
  */
-export type ForkScopeRole = 'explore' | 'probe' | TwinForkRole | 'ablation'
+export type ForkScopeRole = 'explore' | 'probe' | TwinForkRole
 
 /** A hop dial that reaches one host-checked-out fork universe. */
 export interface ForkHopDial {
@@ -116,12 +115,6 @@ export interface ForkScopedExchange {
   readonly role: ForkScopeRole
 }
 
-/** One answered probe-fork hop: the verbatim prepared request a sibling replays and the status it must reproduce. */
-export interface ForkProbeSend {
-  readonly hop: PreparedExchange
-  readonly status: number
-}
-
 /**
  * The round's fork ledger (`RoundState.fork`): the universe its wire is committed to, and which recorded exchanges
  * dialed a fork. A round that enters a fork runs its WHOLE wire on forks: the entry must precede the round's first
@@ -132,8 +125,6 @@ export interface RoundForkLedger {
   /** The universe the round is committed to ({@link RoundUniverseState}). */
   universe: RoundUniverseState
   readonly scopes: ForkScopedExchange[]
-  /** The active probe fork's answered hops in record order (cleared when a fork scope closes). */
-  readonly probeSends: ForkProbeSend[]
   /** The round's auto-fork lifecycle ({@link ExploreForkState}). */
   explore: ExploreForkState
   /** A plane only the live target serves was refused because the host auto-forked this proof round. */
@@ -146,7 +137,6 @@ export interface RoundForkLedger {
 export const newRoundForkLedger = (explore: ExploreForkState): RoundForkLedger => ({
   universe: { kind: 'uncommitted' },
   scopes: [],
-  probeSends: [],
   explore,
   canonicalDemanded: false,
   sentinels: newForkSentinelLedger(),
@@ -207,7 +197,7 @@ export function forkScopeEntered({ universe }: Pick<RoundForkLedger, 'universe'>
  * The DB snapshot port of the universe the round's wire is committed to (CF-01: a fork round never reads the live lab
  * DB). `canonical`: the run's live port serves the round. `probe_fork`: the proof round's ONE fork (from its first
  * hop or `kovo.fork` entry through its settlement) serves it through the fork's own port. `none`: every other fork
- * universe (explore, twins, ablation siblings, a released fork), whose rows no bracket may pair with its wire.
+ * universe (explore, twins, a released fork), whose rows no bracket may pair with its wire.
  */
 export type RoundDbUniverse =
   | { readonly kind: 'canonical' }

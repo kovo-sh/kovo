@@ -137,6 +137,7 @@ function tenancyTap(): { port: ProveKernelSnapshotPort; tapped: Tapped[] } {
       onProjectorSettled: unexpected('projector'),
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: unexpected('scenario'),
+      onDirectKernelEvaluated: () => undefined,
     },
   }
 }

@@ -8,6 +8,8 @@ export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
   nonAuthz: true,
   effectPlane: 'response',
+  anonControlPolicy: 'none',
+  preProbeIntent: 'none',
   menuRank: 90,
   personas: 'any',
   route: ['compute_expr', 'compute_expr', 'ssti'],

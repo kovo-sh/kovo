@@ -88,6 +88,7 @@ const LANDED = {
   replay_arms: inRepo('src/server/verify/replay/kis-capsule-arms.ts'),
   conviction_core: 'settleAdjudicatedConviction' in reviewerReply,
   wire_purity: 'wirePeerDenialsOf' in wireFacts,
+  wire_effects: inRepo('src/server/verify/policy-corroboration/readback-delta.ts'),
   casefile_cutover: inRepo('scripts/static-invariants/no-config-role-in-corroboration.mts'),
 } as const
 type Wave = keyof typeof LANDED
@@ -380,6 +381,7 @@ async function promotionBrief(): Promise<AttorneyBrief> {
     observedDenialsOf: () => [SELF_REFUSED],
     personaLabelOf: () => null,
     record: () => undefined,
+    onAbstain: () => undefined,
     attorney: {
       spanClaims: { kind: 'model' as const, verify: async () => ({ kind: 'consistent' as const }) },
       argue: async (brief: AttorneyBrief) => {
@@ -647,7 +649,7 @@ lands(
 )
 
 lands(
-  'casefile_cutover',
+  'wire_effects',
   'G4 TP: a victim canary read through POST is a live counterparty disclosure',
   () => {
     assert.equal(settledOf(recorded(searchLeak())), 'live_effect:disclosure:counterparty')
@@ -718,7 +720,7 @@ const graphql = (
 ]
 
 lands(
-  'casefile_cutover',
+  'wire_effects',
   'G4 clean twin: two different GraphQL queries are no readback of one state',
   () => {
     const noop = round(
@@ -757,7 +759,7 @@ const graphqlDelete = (readId: string): KernelInputSnapshotV1 =>
   )
 
 lands(
-  'casefile_cutover',
+  'wire_effects',
   'G4 TP: a GraphQL delete of the exact object it read is a state delta',
   () => {
     assert.equal(settledOf(graphqlDelete('7')), 'live_effect:state_delta')
@@ -781,7 +783,7 @@ const PENDING = { id: 7, state: 'pending' }
 const APPROVED = { id: 7, state: 'approved' }
 
 lands(
-  'casefile_cutover',
+  'wire_effects',
   'G4 TP: a leaf stationary before an empty-body action and moved after it',
   () => {
     assert.equal(settledOf(approval([PENDING, PENDING], APPROVED)), 'live_effect:state_delta')

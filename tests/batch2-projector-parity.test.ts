@@ -40,6 +40,7 @@ import {
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime, type SeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
 
 type Twin = 'vuln' | 'clean'
 type Json = Readonly<Record<string, unknown>>
@@ -505,7 +506,13 @@ describe('projector settlement structure', () => {
       } as unknown as RoundState
       const settle = GENERATED_PROJECTOR_SETTLEMENTS[arm]
       const input = { oracle: arm, script: '' }
-      const out = settle({ core, state, input, prepared: PREPARED[arm] })
+      const out = settle({
+        envelope: sealRoundEnvelope(core, state),
+        core,
+        state,
+        input,
+        prepared: PREPARED[arm],
+      })
       assert.equal(out instanceof Promise, false)
       assert.equal(out.confirmed, false, 'an empty round proves nothing')
     }
@@ -516,12 +523,15 @@ describe('projector settlement structure', () => {
       hostClock: newRoundOrderClock(),
       round: 1,
       exchanges: [],
+      canaries: [],
       seq: 1,
     } as unknown as RoundState
+    const core = testProveHostCore()
     assert.throws(
       () =>
         GENERATED_PROJECTOR_SETTLEMENTS.timing_dose({
-          core: testProveHostCore(),
+          envelope: sealRoundEnvelope(core, state),
+          core,
           state,
           input: { oracle: 'timing_dose', script: '' },
           prepared: { kind: 'transcript' },

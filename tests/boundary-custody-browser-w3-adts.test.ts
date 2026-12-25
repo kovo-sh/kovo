@@ -20,9 +20,10 @@ import {
   resolvePostLoginHeaders,
 } from '../src/server/boundary/custody/vault-login-headers.ts'
 import {
-  buildSessionFromBrowserBundle,
-  extractBrowserBundleSecrets,
-  normalizeBrowserStorageBundle,
+  scopeToPersona,
+  captureSecrets,
+  captureDocumentOf,
+  decodeCapture,
   type CreateBrowserSessionPersonaInput,
   type UpdateBrowserSessionPersonaInput,
 } from '../src/server/boundary/custody/vault.ts'
@@ -124,7 +125,7 @@ const pairs = (count: number) =>
 test('every cookie, storage key and origin of a large browser profile reaches the frame', () => {
   const origins = Array.from({ length: 70 }, (_, i) => `https://o${i + 1}.custody-w3.example`)
   const last = origins.at(-1)!
-  const bundle = normalizeBrowserStorageBundle(
+  const bundle = decodeCapture(
     {
       cookies: Array.from({ length: 300 }, (_, i) =>
         stateCookie(`c${i + 1}`, `v${i + 1}`, '.custody-w3.example'),
@@ -133,7 +134,7 @@ test('every cookie, storage key and origin of a large browser profile reaches th
     },
     last,
   )
-  const frame = frameForSessionOrigin(buildSessionFromBrowserBundle(bundle, origins), origins, last)
+  const frame = frameForSessionOrigin(scopeToPersona(bundle, origins), origins, last)
   assert.equal(frame?.cookies.length, 300)
   assert.match(frame?.headers.Cookie ?? '', /; c300=v300$/)
   assert.equal(Object.keys(frame?.storage?.localStorage ?? {}).length, 300)
@@ -144,7 +145,7 @@ test('large storage values frame whole, and only on their own origin', () => {
   const sibling = 'https://other.custody-w3.example'
   const token = 'tok-'.padEnd(12_000, 'x')
   const longKey = 'oidc.'.padEnd(400, 'k')
-  const bundle = normalizeBrowserStorageBundle(
+  const bundle = decodeCapture(
     {
       cookies: [],
       origins: [
@@ -154,7 +155,7 @@ test('large storage values frame whole, and only on their own origin', () => {
     },
     APP,
   )
-  const session = buildSessionFromBrowserBundle(bundle, [APP, sibling])
+  const session = scopeToPersona(bundle, [APP, sibling])
   const storageOn = (origin: string) =>
     frameForSessionOrigin(session, [APP, sibling], origin)?.storage
   assert.deepEqual(storageOn(APP), { localStorage: { [longKey]: token } })
@@ -163,13 +164,12 @@ test('large storage values frame whole, and only on their own origin', () => {
     headerType: 'cookie',
     value: '',
     adapterUsed: 'test',
-    bundle: { v: 2, storage: { sessionStorage: { oidc: token } } },
+    bundle: { v: 2, storageByOrigin: { [APP]: { sessionStorage: { oidc: token } } } },
   }
   assert.equal(frameForSessionOrigin(inSession, [APP], APP)?.storage?.sessionStorage?.oidc, token)
 })
 
-test('IndexedDB is stored verbatim, redacts its JWTs, and is named where probes cannot carry it', t => {
-  const warn = t.mock.method(console, 'warn', () => {})
+test('IndexedDB is stored verbatim, redacts its JWTs, and alone makes a session a page can use', () => {
   const segment = (claims: object) => Buffer.from(JSON.stringify(claims)).toString('base64url')
   const jwt = `${segment({ alg: 'HS256', typ: 'JWT' })}.${segment({ sub: 'user-1' })}.c2lnbmF0dXJl`
   const rowId = '7f3c1a52-9d0e-4b8a-b1f4-2c6e8d5a9f10'
@@ -191,19 +191,25 @@ test('IndexedDB is stored verbatim, redacts its JWTs, and is named where probes 
     cookies,
     origins: [{ origin: APP, localStorage: [], indexedDB }],
   })
-  const stored = normalizeBrowserStorageBundle(state([stateCookie('sid', 'abc')]), APP)
-  const reread = normalizeBrowserStorageBundle(JSON.stringify(stored))
-  assert.deepEqual(reread.storageState.origins[0]?.indexedDB, indexedDB)
-  const secrets = extractBrowserBundleSecrets(reread)
+  const stored = decodeCapture(state([stateCookie('sid', 'abc')]), APP)
+  const reread = decodeCapture(JSON.stringify(captureDocumentOf(stored)))
+  assert.deepEqual(reread.origins[APP]?.indexedDB, indexedDB)
+  const secrets = captureSecrets(reread)
   assert.ok(secrets.includes(jwt))
   assert.ok(!secrets.includes(rowId), 'cached app data stays readable in evidence')
 
-  const session = buildSessionFromBrowserBundle(reread, [APP])
+  const session = scopeToPersona(reread, [APP])
   assert.equal(frameForSessionOrigin(session, [APP], APP)?.headers.Cookie, 'sid=abc')
-  assert.match(String(warn.mock.calls[0]?.arguments[0]), /custody\.indexeddb\.refresh_only/)
 
-  const only = normalizeBrowserStorageBundle(state([]), APP)
-  assert.throws(() => buildSessionFromBrowserBundle(only, [APP]), /only state is IndexedDB/)
+  const only = decodeCapture(state([]), APP)
+  const held = scopeToPersona(only, [APP])
+  assert.equal(held.value, '', 'no request can carry it')
+  assert.deepEqual(frameForSessionOrigin(held, [APP], APP), {
+    headers: {},
+    cookies: [],
+    storage: { indexedDB },
+  })
+  assert.throws(() => scopeToPersona(only, ['https://other.custody-w3.example']), /no usable/)
   const malformed = { cookies: [], origins: [{ origin: APP, localStorage: [], indexedDB: 'x' }] }
-  assert.throws(() => normalizeBrowserStorageBundle(malformed, APP), /indexedDB for .* must be/)
+  assert.throws(() => decodeCapture(malformed, APP), /indexedDB for .* must be/)
 })

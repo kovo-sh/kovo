@@ -142,7 +142,7 @@ const NO_REVIEWER: ScriptedReviewer = () => assert.fail('nothing is reviewable')
 // ---------------------------------------------------------------------------------------------------------------------
 
 const post = (id: string, route: string, oracle: string, text: string): BoardLeadPost => ({
-  ...{ id, route, oracle, text },
+  ...{ id, route, routePath: null, oracle, text },
   area: 'src/billing',
 })
 

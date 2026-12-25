@@ -44,11 +44,7 @@ export type AblationNotSentReason =
   | 'egress_refused'
   | 'deadline_exceeded'
   | 'handle_unresolved'
-  /** P5C: inside `kovo.fork`, no sibling fork of `S_0` could be checked out for the decoy. */
-  | 'fork_sibling_unavailable'
-  /** P5C: a sibling replay of an earlier probe-fork hop answered another status (the sibling never reached its state). */
-  | 'fork_replay_diverged'
-  /** P5C: a chain value consumer inside a `kovo.prove({ twins })` twin (no sibling replay there). */
+  /** P5C: a chain value consumer inside a `kovo.prove({ twins })` twin on a fork (a decoy is no arm of that twin). */
   | 'fork_scope_unsupported'
 
 /** Ablation control that reached the wire: the consumer request re-sent with `ablatedWith` in place of the value. */

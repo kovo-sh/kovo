@@ -29,11 +29,8 @@ import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
-import {
-  mapProveWireBodyText,
-  proveWireBodyRequestText,
-  type ProveWireBody,
-} from './prove-wire-body.ts'
+import type { ProveWireBody } from './prove-http-body.ts'
+import { mapProveWireBodyText, proveWireBodyRequestText } from './prove-recorded-wire-body.ts'
 
 /** Live counter: a decoy-first chain ablation control reached the wire before its real request. */
 const CHAIN_ABLATION_SENT_COUNTER = 'coding_prove.chain_ablation_sent'
@@ -104,7 +101,7 @@ interface ChainDecoyWire extends ChainDecoySource, ResolvedProveWire {
   readonly ledgerActor: string
 }
 
-/** A decoy the host declined to send in its hop's universe (`prove-fork-universe.ts`): its ablation is `not_sent`. */
+/** A decoy the host declined to send in its hop's universe (`prove-host-dispatch.ts`): its ablation is `not_sent`. */
 export class ChainAblationNotSent extends Error {
   readonly reason: AblationNotSentReason
   constructor(reason: AblationNotSentReason) {
@@ -166,7 +163,7 @@ const swapHandles = (text: string, swaps: ReadonlyMap<string, string>): string =
  * hop carrying no chain value handle). The sent decoy's only record is its wire fact (`ablation_control` stamp, its
  * own exchange id, decoy `usedHandles`); an unsent one is counted by reason. No module-side outcome ledger is kept:
  * chain settlement reads ablation arms from the round's recorded exchanges, never from an unattested side table.
- * Only a transport failure of the decoy, or a fork universe that cannot isolate it (`ChainAblationNotSent`), is absorbed
+ * Only a transport failure of the decoy, or a fork twin that takes none (`ChainAblationNotSent`), is absorbed
  * (as `not_sent`); the real request still goes out after it.
  */
 export async function sendChainDecoyFirst(

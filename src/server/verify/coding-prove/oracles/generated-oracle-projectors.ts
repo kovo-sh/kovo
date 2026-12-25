@@ -2,90 +2,52 @@
 // Regenerate: node scripts/gen-oracle-module-index.mts --write
 /** Every universal fact projector `oracles/<family>.projector.ts`, keyed by family (sorted). */
 import { projector as anti_abuse_parity_projector } from './anti_abuse_parity.projector.ts'
-import { projector as app_stated_limits_projector } from './app_stated_limits.projector.ts'
 import { projector as auth_state_machine_projector } from './auth_state_machine.projector.ts'
 import { projector as blind_exec_projector } from './blind_exec.projector.ts'
-import { projector as browser_clickjacking_projector } from './browser_clickjacking.projector.ts'
-import { projector as browser_csrf_projector } from './browser_csrf.projector.ts'
-import { projector as browser_cswsh_projector } from './browser_cswsh.projector.ts'
 import { projector as browser_exec_projector } from './browser_exec.projector.ts'
-import { projector as browser_sso_projector } from './browser_sso.projector.ts'
 import { projector as compute_expr_projector } from './compute_expr.projector.ts'
-import { projector as cross_tenant_causal_projector } from './cross_tenant_causal.projector.ts'
-import { projector as economic_conservation_projector } from './economic_conservation.projector.ts'
 import { projector as egress_exfil_projector } from './egress_exfil.projector.ts'
 import { projector as exported_artifact_read_projector } from './exported_artifact_read.projector.ts'
 import { projector as field_scope_rls_projector } from './field_scope_rls.projector.ts'
 import { projector as file_boundary_projector } from './file_boundary.projector.ts'
-import { projector as flow_canary_projector } from './flow_canary.projector.ts'
 import { projector as header_contract_projector } from './header_contract.projector.ts'
 import { projector as identity_binding_projector } from './identity_binding.projector.ts'
 import { projector as intra_tenant_rbac_projector } from './intra_tenant_rbac.projector.ts'
-import { projector as intra_tenant_role_causal_projector } from './intra_tenant_role_causal.projector.ts'
-import { projector as jwt_oauth_bypass_projector } from './jwt_oauth_bypass.projector.ts'
 import { projector as missing_authentication_projector } from './missing_authentication.projector.ts'
-import { projector as mixed_op_race_projector } from './mixed_op_race.projector.ts'
-import { projector as oob_custody_projector } from './oob_custody.projector.ts'
 import { projector as protocol_state_projector } from './protocol_state.projector.ts'
 import { projector as query_differential_projector } from './query_differential.projector.ts'
-import { projector as resource_scoped_rbac_projector } from './resource_scoped_rbac.projector.ts'
-import { projector as same_tenant_refused_then_done_projector } from './same_tenant_refused_then_done.projector.ts'
-import { projector as self_role_grant_projector } from './self_role_grant.projector.ts'
 import { projector as sensitive_disclosure_projector } from './sensitive_disclosure.projector.ts'
 import { projector as signed_url_upload_policy_projector } from './signed_url_upload_policy.projector.ts'
-import { projector as small_domain_transition_projector } from './small_domain_transition.projector.ts'
-import { projector as stream_wire_event_projector } from './stream_wire_event.projector.ts'
-import { projector as temporal_revocation_projector } from './temporal_revocation.projector.ts'
 import { projector as tenancy_canary_projector } from './tenancy_canary.projector.ts'
 import { projector as tenancy_handle_squat_projector } from './tenancy_handle_squat.projector.ts'
 import { projector as terminal_projector } from './terminal.projector.ts'
 import { projector as timing_dose_projector } from './timing_dose.projector.ts'
-import { projector as xff_ratelimit_bypass_projector } from './xff_ratelimit_bypass.projector.ts'
 
 const ORACLE_PROJECTORS = {
   anti_abuse_parity: anti_abuse_parity_projector,
-  app_stated_limits: app_stated_limits_projector,
   auth_state_machine: auth_state_machine_projector,
   blind_exec: blind_exec_projector,
-  browser_clickjacking: browser_clickjacking_projector,
-  browser_csrf: browser_csrf_projector,
-  browser_cswsh: browser_cswsh_projector,
   browser_exec: browser_exec_projector,
-  browser_sso: browser_sso_projector,
   compute_expr: compute_expr_projector,
-  cross_tenant_causal: cross_tenant_causal_projector,
-  economic_conservation: economic_conservation_projector,
   egress_exfil: egress_exfil_projector,
   exported_artifact_read: exported_artifact_read_projector,
   field_scope_rls: field_scope_rls_projector,
   file_boundary: file_boundary_projector,
-  flow_canary: flow_canary_projector,
   header_contract: header_contract_projector,
   identity_binding: identity_binding_projector,
   intra_tenant_rbac: intra_tenant_rbac_projector,
-  intra_tenant_role_causal: intra_tenant_role_causal_projector,
-  jwt_oauth_bypass: jwt_oauth_bypass_projector,
   missing_authentication: missing_authentication_projector,
-  mixed_op_race: mixed_op_race_projector,
-  oob_custody: oob_custody_projector,
   protocol_state: protocol_state_projector,
   query_differential: query_differential_projector,
-  resource_scoped_rbac: resource_scoped_rbac_projector,
-  same_tenant_refused_then_done: same_tenant_refused_then_done_projector,
-  self_role_grant: self_role_grant_projector,
   sensitive_disclosure: sensitive_disclosure_projector,
   signed_url_upload_policy: signed_url_upload_policy_projector,
-  small_domain_transition: small_domain_transition_projector,
-  stream_wire_event: stream_wire_event_projector,
-  temporal_revocation: temporal_revocation_projector,
   tenancy_canary: tenancy_canary_projector,
   tenancy_handle_squat: tenancy_handle_squat_projector,
   terminal: terminal_projector,
   timing_dose: timing_dose_projector,
-  xff_ratelimit_bypass: xff_ratelimit_bypass_projector,
 }
 
-/** The auto-discovered projectors `sdk-minimal-surface.ts` settles a `kovo.prove` round through. */
+/** The auto-discovered projectors the live builders settle a `kovo.prove` round through. */
 export const GENERATED_ORACLE_PROJECTORS = Object.freeze(ORACLE_PROJECTORS)
 
 /** Every oracle family a projector settles (derived from the discovered files, never hand-edited). */

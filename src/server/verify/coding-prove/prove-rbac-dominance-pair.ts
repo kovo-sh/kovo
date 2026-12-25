@@ -71,6 +71,14 @@ export function dominancePairScopeOf(
   }
 }
 
+/**
+ * The resolver misses a role-denial witness recorded before the probe can close: every dominance-pair miss, and a read
+ * probe's missing same-handler denial. That witness is `ensurePreProbeRoleWitness`'s to mint (the probe's own path, which
+ * this module never replays), so it has no candidate scope here: {@link brokerDominancePair} sends nothing for it.
+ */
+export const roleWitnessCloses = (r: DynamicPremiseUnresolvedReason | null): boolean =>
+  r === 'read_premise_no_same_handler_denial' || dominancePairScopeOf(r) !== null
+
 /** `sib` is a strict ancestor path prefix of `probe` (the REST sibling tiers' structural precondition). */
 export const isStrictAncestorPrefix = (sib: readonly string[], probe: readonly string[]): boolean =>
   sib.length > 0 && sib.length < probe.length && sib.every((s, i) => s === probe[i])

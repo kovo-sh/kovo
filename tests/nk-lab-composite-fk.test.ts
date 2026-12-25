@@ -100,6 +100,7 @@ describe('the catalog keeps composite FKs structured', () => {
     assert.deepEqual(tables.get('tasks')!.foreignKeys, [])
     assert.deepEqual(tables.get('tasks')!.compositeForeignKeys, [
       {
+        target: 'in_graph',
         refTable: 'projects',
         columns: [
           { column: 'tenant_id', refColumn: 'tenant_id' },
@@ -109,6 +110,7 @@ describe('the catalog keeps composite FKs structured', () => {
     ])
     assert.deepEqual(tables.get('marks')!.compositeForeignKeys, [
       {
+        target: 'in_graph',
         refTable: 'cells',
         columns: [
           { column: 'a', refColumn: 'x' },

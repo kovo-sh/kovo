@@ -14,9 +14,11 @@ import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { bodyPreviewLimit } from './wire-helpers.ts'
 import {
   brokerTrailerProjection,
+  capturedBodyText,
   emitBinaryCustodyEvents,
   headersExceedCeiling,
   projectResponseBodyCustody,
+  readCompleteBrokerBody,
   responseBodyCaptureProjection,
 } from './broker-response-custody.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
@@ -38,7 +40,6 @@ import {
   normalizeRunKey,
 } from './broker-types.ts'
 import { captureJarCookiesAndCsrf, type JarCaptureOpts } from './broker-exchange-cookie-stage.ts'
-import { capturedBodyText, readCompleteBrokerBody } from './broker-captured-body.ts'
 import type { Grant } from './broker.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { JarLineage, WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
@@ -74,8 +75,9 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     if (s.response.setCookieLineTruncated === true) s.lineage.gap('header_truncated')
     if (s.includePersona && s.personaHandle) {
       const issued = parseSetCookieHeaderEntries(s.response.headers, s.url).map(i => ({
-        ...i.entry,
-        value: i.action === 'delete' ? '' : i.entry.value,
+        name: i.entry.cookie.name,
+        value: i.action === 'delete' ? '' : i.entry.cookie.value,
+        sameSite: i.entry.cookie.sameSite,
       }))
       const records = grant.personas?.get(s.personaHandle)?.session?.bundle?.cookies
       this.vaultCookieReissues.note(s.telemetryRunId ?? 'default', s.personaHandle, records, issued)
@@ -145,7 +147,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       records: personaHandle
         ? grant.personas?.get(personaHandle)?.session?.bundle?.cookies
         : undefined,
-      jarCookies: s.jar?.cookies.values(),
+      jarCookies: [...(s.jar?.cookies.values() ?? [])].map(entry => entry.cookie),
       reissued: personaHandle
         ? this.vaultCookieReissues.reissued(s.telemetryRunId ?? 'default', personaHandle)
         : new Set(),

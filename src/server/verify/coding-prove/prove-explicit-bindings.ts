@@ -32,7 +32,7 @@ import {
 import { CONFIGURE_PARAM_KINDS } from './prove-bind-param-kinds.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
-import { retagRecordedExchange } from './prove-wire-body.ts'
+import { retagRecordedExchange } from './prove-recorded-wire-body.ts'
 
 export { ARRAY_SLOTS, SINGLE_SLOTS } from './prove-explicit-binding-keys.ts'
 

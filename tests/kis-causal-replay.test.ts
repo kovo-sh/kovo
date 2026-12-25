@@ -164,7 +164,11 @@ async function recordRound(
 ) {
   const store = memoryStore()
   const taps = liveKernelKisTaps(() => ({ store, runId: 'run-causal' }), new Map())
-  const kernelSnapshots: ProveKernelSnapshotPort = { kind: 'bound', ...taps }
+  const kernelSnapshots: ProveKernelSnapshotPort = {
+    kind: 'bound',
+    ...taps,
+    onDirectKernelEvaluated: () => undefined,
+  }
   const core = {
     personaMap: new Map(PERSONAS.map(p => [p.id, p])),
     evidence: { kind: 'unbound' },

@@ -28,6 +28,8 @@ const LONG_RUN_RE = /[A-Za-z0-9+/_-]{48,}={0,2}/g
 const PATH_WORD_RE = /^(?:.{0,8}|(?:[a-z]{0,20}(?:[A-Z][a-z]{1,20})*|[A-Z]{1,20})\d{0,16})$/
 /** A content hash or lower-case id inside a file name or finding id (`kernel-<slug>-<sha12>-p0-<hash>`). */
 const ID_WORD_RE = /^(?:[0-9a-f]{0,16}|[0-9a-z]{0,12})$/
+/** A compact ISO time in an artifact name (`20260102T030405`, optional milliseconds and `Z`): digits only, never a credential. */
+const STAMP_WORD_RE = /^20\d{6}T\d{6}(?:\d{3})?Z?$/
 /** A letters-only lower-case word beyond hex: with none, joined ids (UUID pairs) stay opaque. */
 const PLAIN_WORD_RE = /^[a-z]*[g-z][a-z]*$/
 /** Paths and slugs are words joined by separators; random text of this length holds an unreadable piece. */
@@ -35,7 +37,8 @@ const isReadablePath = (run: string): boolean => {
   const words = run.split(/[+/_-]/)
   const named = words.some(w => PLAIN_WORD_RE.test(w))
   return (
-    !run.endsWith('=') && words.every(w => PATH_WORD_RE.test(w) || (named && ID_WORD_RE.test(w)))
+    !run.endsWith('=') &&
+    words.every(w => PATH_WORD_RE.test(w) || STAMP_WORD_RE.test(w) || (named && ID_WORD_RE.test(w)))
   )
 }
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g

@@ -6,7 +6,7 @@ import type { BrokerExchangeResult, BrokerHttpRequest } from '../boundary/transp
 import type { SeamCounter } from '../core/ports/run-graph.ts'
 import type { CredentialCustodySnapshot, ExchangeOriginKind } from '../evidence-provenance.ts'
 import { hostWireAuthCustodyOf } from '../boundary/transport/wire-auth-atoms.ts'
-import { detectSessionExpiry } from '../boundary/auth/persona-auth.ts'
+import { detectSessionExpiry } from '../boundary/auth/session-liveness.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { HostExchangeFact, HostExchangeFactInput } from '../host-fact-log.ts'
 import { personaHopWireProvenance } from '../core/ports/kernel-host-ports.ts'

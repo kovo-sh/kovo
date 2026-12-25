@@ -6,6 +6,8 @@ export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
   effectPlane: 'state',
+  anonControlPolicy: 'none',
+  preProbeIntent: 'none',
   menuRank: 250,
   personas: 'any',
   route: ['app_stated_limits', 'missing_authentication', 'auth_bypass'],

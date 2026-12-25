@@ -86,7 +86,7 @@ function assertForkLedgerTruth(s: SimScan, forks: SimForks): void {
     'stored terminal event',
   )
   const counters = end.detail['engineCounters'] as Readonly<Record<string, number>>
-  const counted = ['explore_checked_out', 'checked_out', 'sibling_checked_out']
+  const counted = ['explore_checked_out', 'checked_out']
     .map(name => counters[`coding_prove.fork.${name}`] ?? 0)
     .reduce((a, b) => a + b, 0)
   const checkedOut = forks.events.filter(e => e.kind === 'checked_out').map(e => e.forkId)

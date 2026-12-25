@@ -101,11 +101,13 @@ function hostRound(steps: readonly Step[]) {
       kind: 'bound',
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: () => undefined,
+      onDirectKernelEvaluated: () => undefined,
     },
     onCounter: (name: string) => counters.push(name),
   } as unknown as ProveHostCore
   const state = {
     exchanges: steps.map((s, i) => recorded(s, i + 1)),
+    canaries: [],
     ...newRoundExecLedgers(),
   } as unknown as RoundState
   return { core, state, counters }

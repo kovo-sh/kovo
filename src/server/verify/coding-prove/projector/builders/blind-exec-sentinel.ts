@@ -2,7 +2,7 @@
  * `blind_exec_sentinel` custody builder (`layer: verify`, synchronous, zero sends): binds the round's
  * `kovo.mint('blindExecChallenge')` control / probe exchanges by the host handles they carried (each exactly once) and
  * settles each host operand pair over the drop-tree watch the host already closed
- * (`preparations/blind-exec-sentinel.ts`): `prove-causal-blind-exec-producer.ts` -> the `blind_exec` projector ->
+ * (`preparations/blind-exec-sentinel.ts`): `prove-causal-blind-exec-producer.ts` -> `judgeKernelWithKis` ->
  * `kernel.evaluateCausalProof`. The round confirms only when the kernel confirms BOTH pairs; the first kernel miss is
  * relayed verbatim. The mount is host-attested from the sentinel port + the planted record (never the script); the
  * script's return value is never consulted. A mountless challenge (`host_exec_observer`, no sentinel) settles each pair
@@ -15,7 +15,6 @@ import type { RawFactExchangeInput } from '../../../../kernel/fact-graph/types.t
 import type { BlindExecCausalRequest } from '../../../../kernel/index.ts'
 import { assertNever } from '../../../../run-status.ts'
 import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
-import { GENERATED_ORACLE_PROJECTORS } from '../../oracles/generated-oracle-projectors.ts'
 import {
   blindExecChallengesOf,
   type BlindExecObserverWatch,
@@ -42,8 +41,7 @@ import {
   type RoundState,
 } from '../../prove-round-state.ts'
 import { confirmedSettlement, rejectedSettlement } from '../../prove-terminal-evidence.ts'
-import { evaluateIdSlotRequest } from '../live-settlement.ts'
-import { slotFactsOf } from '../live-slot-facts.ts'
+import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
 /**
  * The host's closed watch: its closing listing of the drop tree, why the tree could not be listed, or (mountless) the
@@ -116,7 +114,7 @@ export function blindExecRoundOf({
   state,
   input,
 }: ProjectorSettlementContext): BlindExecRound {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const gap = (code: string, why: string, path = pathTemplate): BlindExecRound => ({
     kind: 'gap',
     code,
@@ -162,15 +160,17 @@ export function blindExecRoundOf({
   }
 }
 
-/** Evaluate one armed pair as the `blind_exec` projector assembles it. */
-function evaluatePair(core: ProveHostCore, request: BlindExecCausalRequest) {
-  const { ledger, probe, literalControl, ...custody } = request
-  const { blind_exec: projector } = GENERATED_ORACLE_PROJECTORS
-  const rowOf = (id: string) => ledger.find(r => r.exchangeId === id)
-  const placed = { probe: rowOf(probe), literalControl: rowOf(literalControl) }
-  const facts = slotFactsOf(projector.intentKeys, placed, ledger)
-  return evaluateIdSlotRequest(core, projector, facts, custody).result
-}
+/** The kernel's verdict on one armed pair, captured (confirmed AND rejected) by the causal KIS codec. */
+const evaluatePair = (core: ProveHostCore, request: BlindExecCausalRequest) =>
+  judgeKernelWithKis(core, {
+    family: 'blind_exec',
+    evaluate: () => core.kernel.evaluateCausalProof(request),
+    veto: () => null,
+    capture: ({ verdict }) => ({
+      kind: 'codec',
+      seal: port => port.onCausalProofEvaluated(request, verdict),
+    }),
+  }).verdict
 
 /** Which builder arms each pair for the round's custody, or the round's rejection when its watch never closed. */
 function armerOf(

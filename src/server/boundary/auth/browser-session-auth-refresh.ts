@@ -8,13 +8,14 @@
  * proxy, context guards, Chromium launcher, and the hardened refresher context).
  */
 import {
-  buildSessionFromBrowserBundle,
-  normalizeBrowserStorageBundle,
+  commitCapturedSession,
+  captureSecrets,
+  decodeCapture,
   normalizePlaywrightStorageState,
-  writeBrowserSessionCredentialFile,
+  scopeToPersona,
 } from '../custody/vault.ts'
 import type { PlaywrightStorageState } from '../custody/vault.ts'
-import { readContextStorageState } from './context-storage-state.ts'
+import { readContextStorageState, seedContextSessionStorage } from './context-storage-state.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import { canonicalPathAndQuery, normalizeScopeOrigin } from '../../core/scope/policy.ts'
@@ -238,6 +239,7 @@ export async function refreshBrowserSessionWith(
     context = await newRefreshBrowserContext(browser, filteredInputStorageState, proxy)
     throwIfRefreshAborted(signal, 'during context setup')
     await installAuthContextGuards(context, cell)
+    await seedContextSessionStorage(context, filteredInputStorageState)
     page = await context.newPage()
     throwIfRefreshAborted(signal, 'during page setup')
     observer.attach(page)
@@ -286,7 +288,7 @@ export async function refreshBrowserSessionWith(
       },
     })
 
-    const rawFreshState = await readContextStorageState(context)
+    const rawFreshState = await readContextStorageState(context, page)
     throwIfRefreshAborted(signal, 'while reading storage state')
     // A post-liveness same-document history update on the verified origin + pathname (an SDK stripping handshake
     // query params via `replaceState`) keeps the verified document; any new document or route change refuses.
@@ -368,7 +370,7 @@ export async function refreshBrowserSessionWith(
             },
           }
         : options.custodyManifest
-    const updatedBundle = normalizeBrowserStorageBundle(
+    const capture = decodeCapture(
       {
         v: 1,
         kind: 'browser_session',
@@ -383,22 +385,33 @@ export async function refreshBrowserSessionWith(
       targetUrl.origin,
     )
 
-    // Collect old + new cookie values for scrubbing after rotation.
-    const priorSecrets = inputStorageState.cookies.map(c => c.value).filter(v => v.length >= 4)
-    const session = buildSessionFromBrowserBundle(
-      updatedBundle,
-      [...egressPolicy.personaOrigins],
-      priorSecrets,
+    // The state this refresh replaced is retired whole: every plane's secrets stay needles after the rotation.
+    const replaced = decodeCapture(
+      {
+        kind: 'browser_session',
+        targetOrigin: targetUrl.origin,
+        storageState: inputStorageState,
+        observedHeaders: options.priorObservedHeaders,
+        observedHeadersByOrigin: options.priorObservedHeadersByOrigin,
+      },
+      targetUrl.origin,
     )
-
-    if (options.persistBundlePath) {
-      writeBrowserSessionCredentialFile(options.persistBundlePath, updatedBundle)
-    }
+    const priorSecrets = inputStorageState.cookies.map(c => c.value).filter(v => v.length >= 4)
+    const minted = scopeToPersona(
+      capture,
+      [...egressPolicy.personaOrigins],
+      [...priorSecrets, ...captureSecrets(replaced)],
+    )
+    // Synchronous, after Chromium's last read: a run stop aborts before the rotated state is stored or after, never in it.
+    const session =
+      options.persistCredentialPath === undefined
+        ? minted
+        : commitCapturedSession(options.persistCredentialPath, { capture, session: minted })
 
     return {
       session,
-      bundle: updatedBundle,
-      cookiesCount: updatedBundle.storageState.cookies.length,
+      capture,
+      cookiesCount: capture.cookies.length,
       observedHeaders: mergedHeaders,
       ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
     }

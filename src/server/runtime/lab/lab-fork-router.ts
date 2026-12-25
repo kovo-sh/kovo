@@ -44,7 +44,7 @@ import type { Server as TcpServer } from 'node:net'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { StandingUnforkableReason } from '../../core/ports/target-forkability.ts'
 import { canonicalJson } from '../../core/scope/policy-manifest.ts'
-import { readLabRunRecord, writeLabRunRecord } from '../sandbox/container-supervisor.ts'
+import { readLabRunRecord } from '../sandbox/container-supervisor.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import {
   closeForwarderBounded,
@@ -254,22 +254,15 @@ export function buildLabForkRunArgs(
   return [verb, detach, '--label', `${LAB_LABELS.role}=fork`, ...rest]
 }
 
-/** Name a post-boot fork container in the run's write-ahead record (owned by this process) before `docker run`. */
+/** Claim a post-boot fork container in the run's ledger before `docker run`; a run without a record is not live. */
 function writeAheadForkContainer(
-  supervisor: Pick<ContainerSupervisor, 'stateDir' | 'ownerPid'>,
+  supervisor: Pick<ContainerSupervisor, 'stateDir' | 'claimArtifact'>,
   runId: string,
   containerName: string,
 ): void {
-  const record = readLabRunRecord(supervisor.stateDir, runId)
-  if (record === null || record.pid !== supervisor.ownerPid)
-    throw new Error(
-      `lab fork: run ${runId} write-ahead record is missing or not owned by pid ${supervisor.ownerPid}`,
-    )
-  writeLabRunRecord(supervisor.stateDir, {
-    ...record,
-    containerNames: [...record.containerNames, containerName],
-    updatedAt: Date.now(),
-  })
+  if (readLabRunRecord(supervisor.stateDir, runId) === null)
+    throw new Error(`lab fork: run ${runId} has no write-ahead record`)
+  supervisor.claimArtifact(runId, { kind: 'container', name: containerName, scope: 'fork' })
 }
 
 interface ReadyStart {
@@ -669,7 +662,11 @@ export class LabForkRouter {
         if (gone) await step(() => stopForkPgIsolation(this.#io, ledger))
         if (forkVolume && gone) {
           const volume = forkVolume
-          await step(() => removeForkVolume(docker, volume, TEARDOWN_SIGNAL))
+          await step(async () => {
+            await removeForkVolume(docker, volume, TEARDOWN_SIGNAL)
+            const claim = { kind: 'volume', name: volume.volumeName, scope: 'fork' } as const
+            supervisor.releaseArtifact(runId, claim, 'removed')
+          })
         }
         if (gone) await reapForkClones(this.#io, runId, clones, step, TEARDOWN_SIGNAL)
         if (sentinelDir !== null && gone) {

@@ -1019,7 +1019,11 @@ export async function reviewProtocolRow(
     const out = await rt.kernel.runProofScript(reviewProof(row, seededId))
     const servedByProof = served()
     const trace = createSeamTrace()
-    settleRunSessionLeads({ storage, trace }, run, createConfirmedOperationLedger())
+    const { leads } = settleRunSessionLeads(
+      { storage, trace },
+      run,
+      createConfirmedOperationLedger(),
+    )
     const session: Tier2JudgedSession = {
       run: storage.run(run.id),
       assignment: { id: 'protocol-matrix-review' } as Tier2JudgedSession['assignment'],
@@ -1056,7 +1060,7 @@ export async function reviewProtocolRow(
         close: async () => undefined,
         spendUsd: () => 0,
       }))
-    await startPostLoopReview(session, pass, livePhase2Signal())
+    await startPostLoopReview(session, leads, pass, livePhase2Signal())
     return {
       ...ledger(),
       label: `review ${twin} ${labelOf(row)}`,

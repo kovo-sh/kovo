@@ -10,12 +10,14 @@
  * - egress: an exact-origin loopback proxy admitting ONLY the target origin plus the virtual upstream;
  * - TLS: contexts keep `ignoreHTTPSErrors: false`; only the session CA's key is trusted, and only for the virtual host;
  * - cookies: only the persona's OWN issued cookies for the target are seeded, attributes as recorded (`HttpOnly` kept;
- *   an omitted `SameSite` is seeded as explicit `Lax`; an invalid `SameSite=None` without `Secure` and any `Partitioned`
- *   cookie are dropped, never repaired); credential values never leave this module;
+ *   an omitted `SameSite` is seeded as explicit `Lax`; a `Partitioned` cookie stays in the target's own top-level
+ *   partition; an invalid `SameSite=None` without `Secure` and a cookie keyed to another site are dropped, never
+ *   repaired); credential values never leave this module;
  * - wire facts: the CDP witness (`cross-site-cdp-witness.ts`) records the cookie names Chromium itself attached.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
 import { CANONICAL_LOGIN } from '../../broker-session-isolation.ts'
+import { registrableDomain } from '../../public-suffix.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
@@ -52,9 +54,10 @@ import {
 } from './launch.ts'
 import type { ChromiumPlaywrightLauncher, PlaywrightBrowser, PlaywrightLivePage } from './launch.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
-import { scopedContextOptions } from './scoped-browser-isolated-visit.ts'
+import { scopedContextOptions } from './session-seed.ts'
 import { assertBrowserTierEnabled } from './scoped-browser-visit-validation.ts'
-import { filterCookiesForOrigin, toPlaywrightSeedCookie } from './session-seed.ts'
+import { custodyCookieOfRecord } from '../custody/session-snapshot-codec.ts'
+import { filterCookiesForOrigin, pageCookieOf } from './session-seed.ts'
 import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.ts'
 
 export type { CrossSiteOriginPageSession, CrossSiteSessionCookie }
@@ -71,25 +74,45 @@ export type CrossSiteLauncher = ChromiumPlaywrightLauncher<PlaywrightBrowser>['l
 
 export type CrossSiteCookieDropReason = 'samesite_none_without_secure' | 'partitioned' | 'expired'
 
+/** A Mode 2 seed: unpartitioned, or in the partition Chromium uses while the target itself is the top-level document. */
+type CrossSiteSeed = BrowserSeedCookie & {
+  /**
+   * Playwright's spelling of the CHIPS key's ancestor bit. Always set beside `partitionKey`: Playwright defaults it to
+   * `true`, a partition no top-level request to the target ever reads.
+   */
+  readonly _crHasCrossSiteAncestor?: false
+}
+
 export interface CrossSiteCookieSeed {
-  readonly seeds: readonly BrowserSeedCookie[]
+  readonly seeds: readonly CrossSiteSeed[]
   readonly dropped: readonly { readonly name: string; readonly reason: CrossSiteCookieDropReason }[]
 }
+
+/** `url`'s schemeful site as Chromium serializes a CHIPS top-level site (no port). */
+const topLevelSiteOf = (url: URL): string =>
+  `${url.protocol}//${registrableDomain(url.hostname) ?? url.hostname}`
 
 /**
  * Strict Mode 2 seeding of the persona's cookies for `target`: domain / path scope only (whether a `Secure` /
  * `SameSite` cookie rides a cross-site request is Chromium's own send-time decision); `HttpOnly` preserved; an omitted
- * `SameSite` becomes explicit `Lax` (Chromium's default, never `None`); an invalid `SameSite=None` without `Secure` and
- * a `Partitioned` (CHIPS) cookie, keyed to a top-level site the host never recorded, are dropped (fail closed).
+ * `SameSite` becomes explicit `Lax` (Chromium's default, never `None`); an invalid `SameSite=None` without `Secure` is
+ * dropped (fail closed).
+ *
+ * A `Partitioned` (CHIPS) cookie is seeded under the target's OWN top-level site, so Chromium attaches it to a cross-site
+ * navigation or form POST that lands on the target, never to a subresource or frame of the cross-site page. One a browser
+ * reported keyed to another site, or one without `Secure` (Chromium refuses it), is dropped.
  */
 export function crossSiteSeedCookies(
   cookies: readonly BrowserSeedCookie[],
   target: URL,
 ): CrossSiteCookieSeed {
-  const seeds: BrowserSeedCookie[] = []
+  const seeds: CrossSiteSeed[] = []
+  const site = topLevelSiteOf(target)
   const dropped: { name: string; reason: CrossSiteCookieDropReason }[] = []
   for (const cookie of filterCookiesForOrigin(cookies, `https://${target.host}`)) {
-    if (cookie.partitioned === true) {
+    const { partition } = custodyCookieOfRecord(cookie)
+    const foreign = partition.kind === 'keyed' && partition.topLevelSite !== site
+    if (foreign || (partition.kind !== 'none' && cookie.secure !== true)) {
       dropped.push({ name: cookie.name, reason: 'partitioned' })
       continue
     }
@@ -97,12 +120,10 @@ export function crossSiteSeedCookies(
       dropped.push({ name: cookie.name, reason: 'samesite_none_without_secure' })
       continue
     }
-    const seed = toPlaywrightSeedCookie(
-      { ...cookie, sameSite: cookie.sameSite ?? 'Lax' },
-      target.origin,
-    )
+    const seed = pageCookieOf(custodyCookieOfRecord(cookie), target.origin)
     if (seed === null) dropped.push({ name: cookie.name, reason: 'expired' })
-    else seeds.push(seed)
+    else if (partition.kind === 'none') seeds.push(seed)
+    else seeds.push({ ...seed, partitionKey: site, _crHasCrossSiteAncestor: false })
   }
   return { seeds, dropped }
 }

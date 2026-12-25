@@ -32,8 +32,7 @@ import { DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS } from '../egress/gatewa
 import { globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import { canonicalPersonaLoginAdapter, isLocalLabEnvEnabled } from '../../../domain.ts'
-import { classifyAuthState, reauthSucceeded } from './session-liveness.ts'
-import type { SessionExpiryResponseInput, SessionExpirySignal } from './session-liveness.ts'
+import { reauthSucceeded } from './session-liveness.ts'
 import type { ScopeEvaluator } from '../../core/scope/spi.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
@@ -188,16 +187,6 @@ export function scanJwtCandidatesLinear(text: string): string[] {
 export { fingerprintLoginShell } from './session-liveness.ts'
 export { reauthSucceeded }
 export type { ReauthOutcome, SessionExpiryReason, SessionExpiryResponseInput, SessionExpirySignal } from './session-liveness.ts'
-
-/** Report actionable expiry from the same response classifier used during browser refresh. */
-export function detectSessionExpiry(input: SessionExpiryResponseInput): SessionExpirySignal {
-  const verdict = classifyAuthState(input)
-  if (verdict.status === 'blocked') return { expired: false, reason: null, blocked: verdict.reason }
-  if (verdict.status === 'inconclusive') return { expired: false, reason: null, inconclusive: verdict.reason }
-  if (verdict.status !== 'dead') return { expired: false, reason: null }
-  const { reason, redirectTarget } = verdict
-  return { expired: true, reason, ...(redirectTarget !== undefined ? { redirectTarget } : {}) }
-}
 
 const LOGIN_ADAPTER_LABELS: Readonly<Record<AuthenticateResult['adapterUsed'], string>> = Object.freeze({
   browser_session: 'Browser Session',

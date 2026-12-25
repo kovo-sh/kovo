@@ -23,6 +23,7 @@ import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard } from '..
 import type { OperationDisposition } from '../../core/discovery/operation-ledger-types.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { brokerRoundIdOf } from '../../broker-session-isolation.ts'
+import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import type { HopCustody, RuntimeForkDial, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
@@ -46,11 +47,10 @@ import {
   brokerBodyFieldsOf, browserForwardedHeaders, isImmutableCacheControl, isStaticResourceType, tappedBodyOf, tappedBodyText,
   variesOnCredentials, type TappedBody, type TappedBodySource,
 } from './wire-tap-resource-types.ts'
-import { toPlaywrightSeedCookie } from './session-seed.ts'
+import { jarMirrorSecrets, mirrorJarDelta, spendsPersonaRefresh } from './session-seed.ts'
 import {
   admitCutResponse, admitVisitSecrets, BrowserResponseTruncated, pageResponseOf, type PageResponse, type RawUpstreamResponse,
 } from './wire-tap-page-response.ts'
-import { bindVisitRawCustody } from './wire-tap-raw-custody.ts'
 import { openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
 import { bindDocumentNavigation, tappedNavigationOf, type NavigationRequestFacts, type TappedNavigation } from './wire-tap-document-load.ts'
 import {
@@ -88,8 +88,8 @@ export interface WireTapContext {
   addInitScript(script: string): Promise<void>
   route(url: string, handler: (route: WireTapRoute) => Promise<void> | void): Promise<void>
   addCookies?(cookies: BrowserSeedCookie[]): Promise<void>
-  /** Playwright `BrowserContext.clearCookies`: by name (jar-deleted cookie) or all (persona auth epoch rotated). */
-  clearCookies?(filter?: { name: string }): Promise<void>
+  /** Playwright `BrowserContext.clearCookies`: one exact slot (jar-cleared cookie) or all (persona auth epoch rotated). */
+  clearCookies?(filter?: { name: string; domain: string; path: string }): Promise<void>
 }
 
 /** Canonical classifier + persona resolver, injected by `scoped-browser.ts` (keeps the import graph acyclic). */
@@ -266,7 +266,11 @@ export interface WireTapSite {
   readonly frameBudget?: { chars: number }
   /** Every request the host refused or answered itself (scope, guard, broker failure, synthetic fulfill), in full. */
   readonly onDenied: (denied: DeniedRequest) => void
-  readonly onRecord: (record: WireTapRecord, event: WireTapEvent) => void
+  /**
+   * `raw`: the broker's pre-redaction capture of `event.exchange`, for host custody only (`null`: none was delivered, or
+   * the hop is asset hydration). It never rides the event or the record, which LLM-facing surfaces read.
+   */
+  readonly onRecord: (record: WireTapRecord, event: WireTapEvent, raw: RawUpstreamResponse | null) => void
 }
 
 export function isXhrRecord(record: Pick<WireTapRecord, 'resourceType'>): boolean {
@@ -319,24 +323,12 @@ function assetScopedGrant(grant: Grant, assetOrigin: string): Grant {
 }
 
 /**
- * Non-HttpOnly cookie names the response's `Set-Cookie` touched that the broker jar no longer mirrors for this origin
- * (RFC 6265 deletion: `Max-Age<=0` / past `Expires`, as applied by `broker-jar.ts`). The page must stop observing them.
- */
-export function jarDeletedMirrorCookieNames(
-  touched: readonly { readonly name: string; readonly httpOnly: boolean }[],
-  mirrored: readonly { readonly name: string }[],
-): string[] {
-  const live = new Set(mirrored.map(cookie => cookie.name))
-  return [...new Set(touched.filter(c => !c.httpOnly && !live.has(c.name)).map(c => c.name))]
-}
-
-/**
  * Mirror non-HttpOnly session-jar cookies into the Playwright context so SPA JS (`document.cookie`, Axios XSRF
  * double-submit) observes the same values the broker sends on the wire, and clear the ones the jar just deleted (a
  * logout / auth rotation never leaves a stale cookie behind in the page). Values never leave the browser process.
  */
 async function mirrorJarCookies(
-  context: WireTapContext, site: WireTapSite, persona: string | undefined, origin: string, exchange: BrokerExchangeResult,
+  context: WireTapContext, site: WireTapSite, persona: string | undefined, origin: string,
   lease: { readonly assignmentId?: string },
 ): Promise<void> {
   const { session, runId, sessionGroupRole, forkFromRound, forkDial } = site.brokerScope
@@ -344,15 +336,9 @@ async function mirrorJarCookies(
   const assignmentId = lease.assignmentId ?? site.brokerScope.assignmentId
   try {
     const scope = { ...(persona ? { persona } : {}), session, runId, assignmentId, sessionGroupRole, forkFromRound, forkDial }
-    const cookies = site.broker.sessionCookiesForBrowser(scope, origin)
-    if (context.clearCookies) {
-      for (const name of jarDeletedMirrorCookieNames(exchange.setCookies ?? [], cookies)) await context.clearCookies({ name })
-    }
-    if (cookies.length === 0 || !context.addCookies) return
-    const mirrored = cookies.filter(c => c.value && c.value.length >= 6)
-    admitVisitSecrets(site.secrets, mirrored.map(c => ({ value: c.value, placeholder: `[redacted:cookie:${c.name}]` })))
-    const seeded = cookies.flatMap(cookie => toPlaywrightSeedCookie({ ...cookie, httpOnly: false }, origin) ?? [])
-    if (seeded.length) await context.addCookies(seeded)
+    const delta = site.broker.jarRotationDeltaForBrowser(scope, origin)
+    admitVisitSecrets(site.secrets, jarMirrorSecrets(delta))
+    await mirrorJarDelta(context, delta, origin)
   } catch {
     // Best-effort mirroring: a cookie that Playwright rejects must never fail a visit.
   }
@@ -601,7 +587,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   const cacheKey = staticChunkKey(site, req, assetHydration, persona)
   if (await serveCachedStaticChunk(route, site, req, cacheKey)) return
   const capture: { raw: RawUpstreamResponse | null } = { raw: null }
-  const hop = openBrowserHopDispatch({ grant: site.grant, url, method, assetHydration })
+  const hop = openBrowserHopDispatch({ grant: site.grant, url, method, assetHydration, universe: egressUniverseOf(scope.forkDial) })
   try {
     // A proof round's page re-enters the round's own exclusive hold on the origin instead of queueing behind it.
     admission = await site.quiesceOf(url.origin)
@@ -641,7 +627,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror; a guarded
     // visit's hop bound no jar (`brokerScopeOf`), so there is none to mirror (never the persona's live jar).
     if (!assetHydration && site.requestGuard.kind !== 'guarded' && rotatesJar(exchange)) {
-      await mirrorJarCookies(context, site, persona, url.origin, exchange, lease)
+      await mirrorJarCookies(context, site, persona, url.origin, lease)
     }
     if (responseBodyCeilingCut(exchange)) admitCutResponse(req.resourceType, req.url.origin, exchange, capture.raw)
     tap?.('sent', persona)
@@ -658,15 +644,14 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
         try { site.onCapturedFrame(frame) } catch { /* sink failures never break the page */ }
       }
     }
-    // Host fact-log custody only (never on the event): the recorder stamps the wire's bytes, not the redacted view.
-    if (!assetHydration) { bindVisitRawCustody(exchange, capture.raw); hop.bind(exchange) } // the recorder closes `hop`
+    if (!assetHydration) hop.bind(exchange) // the recorder closes `hop`
     bindDocumentNavigation(exchange, req.navigation, url, redirectTarget ?? null)
     site.onRecord({
       ...base,
       url: redact(url.href, site.secrets),
       status: exchange.status,
       ...(isXhrRecord(req) ? captureXhrJsonBody(exchange, previewEligible, site.secrets, site.xhrBodyBudget) : {}),
-    }, { url, exchange, assetHydration, hop: { ...facts, admission }, ...(frame ? { frame } : {}) })
+    }, { url, exchange, assetHydration, hop: { ...facts, admission }, ...(frame ? { frame } : {}) }, assetHydration ? null : capture.raw)
     if (await redirectedWriteRefused(site.requestGuard, method, exchange.status, redirectTarget)) {
       site.onDenied(deniedRequestOf(redirectTarget!.href, req.navigation, { kind: 'request_guard', code: 'request_guard_refused' }))
       await route.abort('blockedbyclient').catch(() => undefined)
@@ -684,7 +669,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'broker_failed', code: failure.reason }))
     site.onRecord({ ...base, url: redact(url.href, site.secrets), status: null }, {
       url, exchange: null, assetHydration, error: err, hop: { ...facts, admission },
-    })
+    }, null)
     await route.abort('blockedbyclient').catch(() => undefined)
   } finally { hop.settle() } // EP-W0 pre-send span: unadmitted = no trace; admitted, never recorded = abandoned span
 }
@@ -751,6 +736,7 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
       readOperation: decision.readOnlyGraphql || (req.method === 'POST' && isReadOnlyIntent(req)),
     }).reason
   }
+  if (!denyReason && persona && spendsPersonaRefresh(grant.personas?.get(persona), req)) denyReason = 'persona_refresh_custody'
   if (denyReason) {
     deny({ kind: 'policy', code: denyReason, offGrant: !grant.canRead(url.origin) })
     grant.audit('denied', url.origin)
@@ -778,7 +764,7 @@ function withContextProvenance(site: WireTapSite | null, wireTapContextId: strin
   if (!site) return null
   const stamp = (rec: WireTapRecord): WireTapRecord =>
     isXhrRecord(rec) && rec.origin === site.pageOrigin ? { ...rec, wireTapContextId } : rec
-  return { ...site, onRecord: (rec, ev) => site.onRecord(stamp(rec), ev) }
+  return { ...site, onRecord: (rec, ev, raw) => site.onRecord(stamp(rec), ev, raw) }
 }
 
 /**

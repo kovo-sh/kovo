@@ -19,7 +19,7 @@
  *      object): a public object never admits. A non-authz capsule (header contract, browser execution, OOB custody,
  *      protocol state, ...) is never vetoed by an anonymous 2xx;
  *   5. first admissible row per (operation, oracle) only (dedupe); every later same-oracle admissible row that probed a
- *      distinct `(operation, persona, object)` rides that lead as an alternate witness (`alternateKisSnapshotIds`),
+ *      distinct `(operation, persona, object)` rides that lead as an alternate witness (`alternateWitnesses`),
  *      so a distinct target object is never dropped as a duplicate.
  * Every admitted lead persists: no count cap exists here or in the post-loop review. A causal capsule's oracle identity is its causal family (`kisOracleIdentityOf`): one family's refutation or
  * confirmation never speaks for another family the same `causal_authz` capsule tag carries.
@@ -30,6 +30,7 @@ import {
   type KernelRejectLead,
   type LeadAdmitClass,
   type LeadRejectClass,
+  type SealedWitnessRef,
 } from '../../../lead.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -71,8 +72,10 @@ import {
   servesAnonymously,
   servesProbeAnonymously,
   type AnonVetoScope,
+  type ExactTarget,
   type ProbedObject,
 } from '../policy-corroboration/wire-facts.ts'
+import { wireEffectOf } from '../policy-corroboration/thin-wire-effect.ts'
 import { leadOrigin, sameLeadOperation } from './explore-lead-admission.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
@@ -118,8 +121,13 @@ export interface ConfirmedOperationLedger {
   ): void
   operations(): readonly LedgerOperation[]
 }
-export function createConfirmedOperationLedger(): ConfirmedOperationLedger {
-  const ops = new Map<string, LedgerOperation>()
+/** `prior`: what earlier sessions of a resumed run confirmed (`priorConfirmedOperationsOf`). */
+export function createConfirmedOperationLedger(
+  prior: readonly LedgerOperation[] = [],
+): ConfirmedOperationLedger {
+  const keyOf = (o: LedgerOperation): string =>
+    JSON.stringify([o.origin, o.operationKey, o.vulnClass])
+  const ops = new Map(prior.map(o => [keyOf(o), o]))
   return {
     observe(origin, method, path, opId, vulnClass) {
       const o: LedgerOperation = {
@@ -128,7 +136,7 @@ export function createConfirmedOperationLedger(): ConfirmedOperationLedger {
         scope: { kind: 'any_oracle' },
         vulnClass,
       }
-      ops.set(JSON.stringify([o.origin, o.operationKey, vulnClass]), o)
+      ops.set(keyOf(o), o)
     },
     operations: () => [...ops.values()],
   }
@@ -146,9 +154,13 @@ export type WireLeadDrop =
   | 'operation_kernel_refuted'
   | 'operation_anon_2xx'
   | 'duplicate_operation'
-/** An operation the recorded wire refuted for one oracle (`vulnClass`: the class a lead of that oracle carries). */
+/**
+ * One object of an operation the recorded wire refuted for one oracle (`vulnClass`: the class a lead of that oracle
+ * carries). It says nothing about another object of the same route template.
+ */
 export interface WireVetoedOperation extends LeadOperation {
   readonly vulnClass: string
+  readonly target: ExactTarget
 }
 export interface WireLeadSelection {
   readonly leads: readonly KernelRejectLead[]
@@ -156,7 +168,7 @@ export interface WireLeadSelection {
   /** Rejected capsules whose refutation / integrity failure suppresses their operation (any family). */
   readonly refutingCapsules: number
   /**
-   * Every (operation, oracle) dropped as `operation_kernel_refuted` / `operation_anon_2xx` that left no lead of its own:
+   * Every object of an (operation, oracle) dropped as `operation_kernel_refuted` / `operation_anon_2xx` that left no lead of its own:
    * the post-loop review never argues a source-only claim of that question there. A setup gap, an unserved probe or an
    * inadmissible reject class is no veto.
    */
@@ -189,6 +201,24 @@ function operationOf(f: KisFact, s: KernelInputSnapshotV1): string | null {
   const opId = factOpId(f)
   if (opId === null) return null
   return `${leadOrigin(f.origin)} ${canonicalLeadOperationKey(f.method, f.path, opId || s.opId)}`
+}
+
+/**
+ * The operation a kernel-confirmed capsule proved, its protocol opId kept (a `findings` row has none). It covers its own
+ * oracle only. `null`: the capsule confirmed nothing, or its probe names no operation.
+ */
+export function confirmedOperationOfCapsule(s: KernelInputSnapshotV1): LedgerOperation | null {
+  const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
+  const op = s.outcome === 'confirmed' && probe ? operationOf(probe, s) : null
+  if (op === null) return null
+  const space = op.indexOf(' ')
+  const oracle = kisOracleIdentityOf(s)
+  return {
+    origin: op.slice(0, space),
+    operationKey: op.slice(space + 1),
+    scope: { kind: 'oracle', oracle },
+    vulnClass: oracle,
+  }
 }
 
 /**
@@ -374,16 +404,32 @@ function redirectTargetOf(f: KisFact): string | null {
 }
 
 /**
- * A live authenticated Post-Redirect-Get mutation: a same-origin `302`/`303` that is neither a login sink nor a
- * canonical path move (`exchangeIsPostRedirectGet`) answering an authenticated non-read probe, while an anonymous fact on the same operation is refused (401/403 or a redirect), and the probe's
- * redirect target differs from every anonymous redirect target (an auth bounce sends both to the same place). Without
- * a refused anonymous control, or with an anonymous redirect whose target is unreadable, there is no wire evidence the
- * redirect is not an auth bounce: fail closed.
+ * A `302` / `303` write that committed: a Post-Redirect-Get bounce (`exchangeIsPostRedirectGet`: same-origin, neither a
+ * login sink nor a canonical path move), or any other non-login `302` / `303` whose effect a sealed readback proves
+ * (`wireEffectOf`, the thin wire's own reading): an app may redirect a landed write to another origin or to a prefixed
+ * path. Without that delta such a redirect proves nothing (the server may have answered before routing).
  */
-function isLivePrgProbe(probe: KisFact, anon: readonly KisFact[]): boolean {
+function isCommittedRedirect(s: KernelInputSnapshotV1, probe: KisFact): boolean {
+  if (exchangeIsPostRedirectGet(outcomeExchangeOf(probe))) return true
+  if (probe.status !== 302 && probe.status !== 303) return false
+  return wireEffectOf(s, probe)?.kind === 'state_delta'
+}
+
+/**
+ * A live authenticated Post-Redirect-Get mutation: a committed `302`/`303` (`isCommittedRedirect`) answering an
+ * authenticated non-read probe, while an anonymous fact on the same operation is refused (401/403 or a redirect), and
+ * the probe's redirect target differs from every anonymous redirect target (an auth bounce sends both to the same
+ * place). Without a refused anonymous control, or with an anonymous redirect whose target is unreadable, there is no
+ * wire evidence the redirect is not an auth bounce: fail closed.
+ */
+function isLivePrgProbe(
+  s: KernelInputSnapshotV1,
+  probe: KisFact,
+  anon: readonly KisFact[],
+): boolean {
   // `anon` carries the probe itself when it was sent without a host credential.
   if (anon.includes(probe) || isReplaySafeReadMethod(probe.method)) return false
-  if (!exchangeIsPostRedirectGet(outcomeExchangeOf(probe))) return false
+  if (!isCommittedRedirect(s, probe)) return false
   const target = redirectTargetOf(probe)
   if (target === null) return false
   const denied = anon.filter(f => outcomeIsAuthDenial(foldStatus(f.status)))
@@ -441,7 +487,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     sameOpExchangeIds: sameOp.map(f => f.exchangeId),
     cls,
     refutes: refutationOf(s, cls),
-    probeLivePrg: isLivePrgProbe(probe, anon),
+    probeLivePrg: isLivePrgProbe(s, probe, anon),
     probeTarget: exactTargetKey(op, probe.path),
     // Any sealed anonymous serve in the capsule marks its own exact target public, whichever operation it probed.
     anonServedTargets: s.facts.flatMap(f => {
@@ -607,11 +653,11 @@ function selectFromSummaries(
     r: WireLeadRowSummary
     b: BoundRowSummary
     cls: LeadAdmitClass
-    alternates: string[]
+    alternates: SealedWitnessRef[]
   }[] = []
   const byClaim = new Map<string, (typeof picks)[number]>()
   const objects = new Set<string>()
-  const vetoed = new Map<string, WireVetoedOperation>()
+  const vetoed = new Map<string, { readonly claim: string; readonly veto: WireVetoedOperation }>()
   for (const r of rows) {
     if (r.outcome !== 'rejected') continue
     const b = r.bound
@@ -625,7 +671,11 @@ function selectFromSummaries(
     const object = witnessObjectKey(r.oracle, b)
     const veto = (reason: 'operation_kernel_refuted' | 'operation_anon_2xx'): void => {
       count(reason)
-      vetoed.set(claim, { origin: b.origin, operationKey: b.operationKey, vulnClass: r.oracle })
+      const target = { path: b.probePath, object: b.probeObject }
+      vetoed.set(JSON.stringify([claim, target]), {
+        claim,
+        veto: { origin: b.origin, operationKey: b.operationKey, vulnClass: r.oracle, target },
+      })
     }
     if ((!outcomeIsOk(foldStatus(b.probeStatus)) && !b.probeLivePrg) || b.probeIsAnon)
       count('probe_not_live_authenticated_2xx')
@@ -637,7 +687,13 @@ function selectFromSummaries(
     else if (pick !== undefined && objects.has(object)) count('duplicate_operation')
     else if (pick !== undefined) {
       objects.add(object)
-      pick.alternates.push(r.id)
+      pick.alternates.push({
+        kind: 'sealed',
+        kisSnapshotId: r.id,
+        admitClass: cls as LeadAdmitClass,
+        rejectCode: r.reasonCode,
+        missingFact: r.missingFact,
+      })
     } else {
       objects.add(object)
       const fresh = { r, b, cls: cls as LeadAdmitClass, alternates: [] }
@@ -658,12 +714,12 @@ function selectFromSummaries(
         { kind: 'wire_probe_2xx', exchangeIds: [b.probeExchangeId, ...b.sameOpExchangeIds] },
       ],
       kisSnapshotId: r.id,
-      alternateKisSnapshotIds: alternates,
+      alternateWitnesses: alternates,
       missingFact: r.missingFact,
     }),
   )
   // An admitted attempt on another object or persona keeps the claim open: only a claim with no lead left is vetoed.
-  const wireVetoes = [...vetoed].flatMap(([claim, v]) => (byClaim.has(claim) ? [] : [v]))
+  const wireVetoes = [...vetoed.values()].flatMap(v => (byClaim.has(v.claim) ? [] : [v.veto]))
   return { leads, drops, refutingCapsules: refuting.length, wireVetoes }
 }
 

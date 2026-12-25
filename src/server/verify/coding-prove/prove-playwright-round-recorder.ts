@@ -78,7 +78,7 @@ import { bodyTruncatedMark } from './prove-web-response.ts'
 import {
   capturedBodyText,
   readCompleteBrokerBody,
-} from '../../boundary/transport/broker-captured-body.ts'
+} from '../../boundary/transport/broker-response-custody.ts'
 
 /** Counter: a round-bound page hop carried a non-UTF-8 request body and was kept out of the round ledger. */
 const LIVE_ROUND_BYTES_BODY_UNRECORDED = 'coding_prove.live_round.bytes_body_unrecorded'

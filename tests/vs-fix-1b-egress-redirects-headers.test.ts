@@ -383,8 +383,9 @@ test('session-refresh retry reuses the admitted request: consuming admission run
   const app = createServer((req, res) => {
     wireHits += 1
     const fresh = reauthCalls > 0 && req.headers.authorization === `Bearer ${token}`
-    res.writeHead(fresh ? 200 : 403, { 'content-type': 'application/json' })
-    res.end(fresh ? '{"ok":true}' : '{"error":"token_expired"}')
+    const challenge = fresh ? {} : { 'www-authenticate': 'Bearer error="invalid_token"' }
+    res.writeHead(fresh ? 200 : 403, { 'content-type': 'application/json', ...challenge })
+    res.end(fresh ? '{"ok":true}' : '{"error":"forbidden"}')
   })
   app.listen(0, '127.0.0.1')
   await once(app, 'listening')

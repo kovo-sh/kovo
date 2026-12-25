@@ -142,7 +142,6 @@ test('exchangeSessionEnd: caller revocation, else none', () => {
 
 test('sessionExpiryTrigger suppresses only a signed-out answer the exchange ended itself', () => {
   assert.equal(sessionExpiryTrigger('login_redirect', 'caller_revocation'), null)
-  assert.equal(sessionExpiryTrigger('clerk_signed_out', 'caller_revocation'), null)
   assert.equal(sessionExpiryTrigger('login_redirect', 'none'), 'status')
   assert.equal(sessionExpiryTrigger('http_401', 'none'), 'status')
   assert.equal(sessionExpiryTrigger('http_401', 'caller_revocation'), 'status')

@@ -14,6 +14,10 @@
  * query, header and body values) is never its identity: a learned leaf echoing it is withdrawn (`conflicted`), and a
  * principal whose request plane outgrows the key budget learns nothing more. A walk past the registered `VERIFY_PAYLOAD_MAX_LEAF_DEPTH` learns nothing from
  * that request and is telemetered. Budgets: `LIVE_ROLE_DENIAL_LEDGER_BUDGETS`.
+ *
+ * A proof fork starts as a copy of the live target, so its identities start as a copy of the canonical ones: learned
+ * ids with everything that withdraws them (request planes, conflicts, foreign vault custody), never the reads
+ * themselves, so no live exchange is ever a self read on the fork.
  */
 import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budgets-witness.ts'
 import { decodeURIComponentSafe } from '../core/url/decode-uri-component.ts'
@@ -116,16 +120,34 @@ export class PersonaLoginIdentities<T> {
   private readonly planeOverflow = new Set<string>()
   private readonly custodyOf: (credKey: string) => readonly string[]
   private readonly truncated: () => void
+  /** The run's canonical identities a proof fork's ones were copied from (`null`: these are the canonical ones). */
+  private readonly canonical: PersonaLoginIdentities<T> | null
 
-  constructor(custodyOf: (credKey: string) => readonly string[], truncated: () => void) {
+  constructor(
+    custodyOf: (credKey: string) => readonly string[],
+    truncated: () => void,
+    canonical: PersonaLoginIdentities<T> | null,
+  ) {
     this.custodyOf = custodyOf
     this.truncated = truncated
+    this.canonical = canonical
+    if (!canonical) return
+    for (const [k, ids] of canonical.vault) this.vault.set(k, ids)
+    for (const [k, ids] of canonical.learned) this.learned.set(k, new Set(ids))
+    for (const [k, sent] of canonical.planes) this.planes.set(k, new Set(sent))
+    for (const v of canonical.conflicted) this.conflicted.add(v)
+    for (const k of canonical.planeOverflow) this.planeOverflow.add(k)
   }
 
-  /** C50 custody of `credKey`: its vault identifiers plus learned ids no other principal's vault custody holds. */
+  /**
+   * C50 custody of `credKey`: its vault identifiers plus learned ids no other principal's vault custody holds. An id the
+   * canonical identities withdraw after a fork copied them is withdrawn on the fork too.
+   */
   custodyFor(credKey: string): readonly string[] {
     const vault = this.vaultCustodyFor(credKey)
-    const learned = [...(this.learned.get(credKey) ?? [])]
+    const learned = [...(this.learned.get(credKey) ?? [])].filter(
+      v => !this.canonical?.conflicted.has(v),
+    )
     if (learned.length === 0) return vault
     const foreign = new Set<string>()
     for (const [k, ids] of this.vault) if (k !== credKey) for (const v of ids) foreign.add(norm(v))

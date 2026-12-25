@@ -733,7 +733,7 @@ export const boardMessages = sqliteTable('board_messages', {
   sourceOrigins: text('source_origins', { mode: 'json' }).$type<string[]>().notNull(),
   tainted: integer('tainted', { mode: 'boolean' }).default(false).notNull(),
   createdAt: integer('created_at').notNull(),
-  // The structured source-lead columns (`source`, `area`, `route`, `oracle`, `raw_body`) are lazy runtime columns
+  // The structured source-lead columns (`source`, `area`, `route`, `route_path`, `oracle`, `raw_body`) are lazy runtime columns
   // (`store-facade-migrations-core.ts#BOARD_MESSAGE_SOURCE_LEAD_COLUMNS`), deliberately not declared here: a Drizzle
   // select names every declared column, so declaring them would break reads of a read-only pre-upgrade store.
 }, table => [

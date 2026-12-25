@@ -223,6 +223,7 @@ describe('ProveRejectionDiff v1: witness, contract gaps and no category cage', (
     const out = rejectedProofOutcome({
       round: 1,
       round1: {
+        probeAdjudication: null,
         exchanges,
         mintKinds: [],
         browserRoleTags: [],

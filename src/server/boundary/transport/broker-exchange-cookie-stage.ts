@@ -9,7 +9,11 @@
 import type { NamedSecret } from '../../redact.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import { sessionScopeOf } from '../../core/auth/principal-binding.ts'
-import { cookiePathMatches, storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
+import { BROKER_SESSION_JAR_CUSTODY_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
+import { cookiePathMatches } from '../../core/http/cookie-scope.ts'
+import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
+import { recordedDomainOf } from '../custody/session-snapshot-codec.ts'
+import { cookieExpired, jarredCookieAdmits } from './broker-hop-cookies.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import {
   CSRF_RESPONSE_HEADER_NAMES,
@@ -85,6 +89,24 @@ export function setCookieLinesOf(response: Pick<RawHttpResponse, 'headers'>): re
 }
 
 /**
+ * Remember a slot the server cleared, so a page open on this jar drops it too. Bounded like the jar's own cookies: past
+ * the ceiling the oldest slot is forgotten (an open page then keeps observing that one stale cookie) and reported.
+ */
+function noteClearedSlot(jar: SessionJar, { key, cookie }: JarCookieEntry, opts: JarCaptureOpts) {
+  jar.cleared.delete(key)
+  jar.cleared.set(key, { name: cookie.name, domain: recordedDomainOf(cookie), path: cookie.path })
+  const [oldest] = jar.cleared.keys()
+  if (jar.cleared.size <= BROKER_SESSION_JAR_CUSTODY_BUDGETS.maxEntriesPerJar || !oldest) return
+  jar.cleared.delete(oldest)
+  opts.storage?.event(
+    runOf(jar),
+    'broker.session_jar.cleared_slot_evicted',
+    'Session jar cleared-cookie record reached its ceiling.',
+    { maxEntriesPerJar: BROKER_SESSION_JAR_CUSTODY_BUDGETS.maxEntriesPerJar },
+  )
+}
+
+/**
  * Settle a response's `Set-Cookie` writes and CSRF carriers into `jar` (retired / transient values land in `opts`). A
  * `frozen_jar` session (`roundReadbackJarSessionKey`) absorbs nothing: its sends keep presenting their first-use
  * snapshot however the server rotates its cookies. Every absorbed write moves the jar incarnation unless the whole
@@ -115,19 +137,20 @@ export function captureJarCookiesAndCsrf(
     if (item.action === 'delete') {
       host.releaseSlot(jar, cookieSlot, opts.retiredSecrets)
       writeJarCookies(host.lineage, jar, [{ kind: 'delete', key: item.entry.key }], 'bump')
+      noteClearedSlot(jar, item.entry, opts)
       continue
     }
     const existing = jar.cookies.get(item.entry.key)
     host.makeCookieRoom(jar, item.entry.key, opts)
     // Register/replace secret BEFORE persisting cookie so a redaction-cap overflow fails closed.
-    const label = `jar:${jar.session}:${item.entry.name}`
-    if (!host.bindSlot(jar, cookieSlot, label, item.entry.value, opts)) continue
+    const label = `jar:${jar.session}:${item.entry.cookie.name}`
+    if (!host.bindSlot(jar, cookieSlot, label, item.entry.cookie.value, opts)) continue
     item.entry.writeCount = (existing?.writeCount ?? 0) + 1
     item.entry.rotatedFromResponse = true
-    item.entry.vaultValueAtWrite = vaultCookiesAtRequest?.get(item.entry.name)
+    item.entry.vaultValueAtWrite = vaultCookiesAtRequest?.get(item.entry.cookie.name)
     const write = { kind: 'set', key: item.entry.key, entry: item.entry } as const
     writeJarCookies(host.lineage, jar, [write], tolerated ? 'tolerated_rotation' : 'bump')
-    const token = doubleSubmitTokenOf(jar, url, item.entry, host.decodeToken)
+    const token = doubleSubmitTokenOf(jar, url, item.entry.cookie, host.decodeToken)
     if (token) host.writeCsrf(jar, csrfMapKey, token, opts)
   }
 
@@ -136,7 +159,7 @@ export function captureJarCookiesAndCsrf(
   // anti-forgery token binds to no session that jar holds: it stays raw, unredacted response evidence the caller copies
   // onto its own write. Session-labelled round jars (and every cookie-session jar) keep harvesting it.
   const ridesUrl = (c: JarCookieEntry) =>
-    storedCookieHostAdmits(c, url) && cookiePathMatches(url.pathname, c.path)
+    jarredCookieAdmits(c, url) && cookiePathMatches(url.pathname, c.cookie.path)
   const cookieSession =
     (vaultCookiesAtRequest?.size ?? 0) > 0 || [...jar.cookies.values()].some(ridesUrl)
   if (jar.csrfWorkers !== null && !cookieSession) return
@@ -179,14 +202,14 @@ export function captureJarCookiesAndCsrf(
 function doubleSubmitTokenOf(
   jar: SessionJar,
   url: URL,
-  entry: JarCookieEntry,
+  cookie: CustodyCookie,
   decode: (raw: string) => string,
 ): JarCsrfWrite | null {
-  if (!entry.value || entry.httpOnly) return null
-  const echoed = jar.browserEchoedCsrfValues.get(echoKeyOf(url.origin, entry.name))
-  if (echoed) return { value: decode(entry.value), sourceKind: 'header', detectedName: echoed }
-  if (!csrfCookieNameRegex.test(entry.name)) return null
-  return { value: decode(entry.value), sourceKind: 'cookie', detectedName: entry.name }
+  if (!cookie.value || cookie.httpOnly) return null
+  const echoed = jar.browserEchoedCsrfValues.get(echoKeyOf(url.origin, cookie.name))
+  if (echoed) return { value: decode(cookie.value), sourceKind: 'header', detectedName: echoed }
+  if (!csrfCookieNameRegex.test(cookie.name)) return null
+  return { value: decode(cookie.value), sourceKind: 'cookie', detectedName: cookie.name }
 }
 
 /** One outbound request as the app-JS echo learner sees it. */
@@ -219,14 +242,13 @@ export function learnBrowserEchoedCsrf(
   const { jar, url } = hop
   if (!hop.initiator || hop.crossOrigin || SAFE_METHODS.has(hop.method.toUpperCase())) return 0
   const now = Date.now()
-  const readable = [...jar.cookies.values()].filter(
-    c =>
-      !c.httpOnly &&
-      c.value &&
-      storedCookieHostAdmits(c, url) &&
-      cookiePathMatches(url.pathname, c.path) &&
-      !(c.expiresAt !== undefined && c.expiresAt <= now),
-  )
+  const readable = [...jar.cookies.values()]
+    .filter(entry => jarredCookieAdmits(entry, url))
+    .map(({ cookie }) => cookie)
+    .filter(
+      c =>
+        !c.httpOnly && c.value && cookiePathMatches(url.pathname, c.path) && !cookieExpired(c, now),
+    )
   let learned = 0
   for (const [name, raw] of Object.entries(hop.callerHeaders ?? {})) {
     const header = name.trim().toLowerCase()

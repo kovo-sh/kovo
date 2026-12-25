@@ -9,6 +9,7 @@ import {
   postProbeMutationError,
   postProbeMutationOf,
 } from '../src/server/verify/coding-prove/prove-round-lifecycle.ts'
+import { unadjudicated } from '../src/server/verify/coding-prove/prove-round-probe.ts'
 
 const ORIGIN = 'http://127.0.0.1:4200'
 
@@ -40,15 +41,21 @@ function roundWithTrailingWrite(method: string, path: string, status: number, pr
 }
 
 const reasonOf = (ex: ReturnType<typeof roundWithTrailingWrite>): string | null => {
-  const hit = postProbeMutationOf(ex)
+  const hit = postProbeMutationOf(unadjudicated(ex))
   return hit === null ? null : postProbeMutationError(hit).reasonCode
 }
 
 describe('P28-H1: refused exploratory sibling writes never launder the probe', () => {
   for (const status of [401, 403, 404]) {
     test(`a ${status} sibling write on a different concrete path is exempt`, () => {
-      assert.equal(postProbeMutationOf(roundWithTrailingWrite('PUT', '/items/2', status)), null)
-      assert.equal(postProbeMutationOf(roundWithTrailingWrite('DELETE', '/items/9', status)), null)
+      assert.equal(
+        postProbeMutationOf(unadjudicated(roundWithTrailingWrite('PUT', '/items/2', status))),
+        null,
+      )
+      assert.equal(
+        postProbeMutationOf(unadjudicated(roundWithTrailingWrite('DELETE', '/items/9', status))),
+        null,
+      )
     })
   }
 })
@@ -57,7 +64,7 @@ describe('P28-H1 negative controls: every other trailing write stays fail-closed
   for (const status of [200, 204, 302, 500, 0]) {
     test(`a ${status} sibling write on a different path is rejected`, () => {
       const ex = roundWithTrailingWrite('PUT', '/items/2', status)
-      assert.equal(postProbeMutationOf(ex)?.exchangeId, 'ex-4')
+      assert.equal(postProbeMutationOf(unadjudicated(ex))?.exchangeId, 'ex-4')
       assert.equal(reasonOf(ex), 'post_probe_mutation_before_settlement')
     })
   }
@@ -65,13 +72,13 @@ describe('P28-H1 negative controls: every other trailing write stays fail-closed
   for (const path of ['/items/1', '/items/1/', '//items/1', '/items//1']) {
     test(`a 403 write on the probed path itself (${path}) is rejected`, () => {
       const ex = roundWithTrailingWrite('PUT', path, 403)
-      assert.equal(postProbeMutationOf(ex)?.exchangeId, 'ex-4')
+      assert.equal(postProbeMutationOf(unadjudicated(ex))?.exchangeId, 'ex-4')
       assert.equal(reasonOf(ex), 'post_probe_mutation_before_settlement')
     })
   }
 
   test('an undecodable 404 sibling path is never provably distinct (fail closed)', () => {
     const ex = roundWithTrailingWrite('PUT', '/files/%/2', 404, '/files/%/1')
-    assert.equal(postProbeMutationOf(ex)?.exchangeId, 'ex-4')
+    assert.equal(postProbeMutationOf(unadjudicated(ex))?.exchangeId, 'ex-4')
   })
 })

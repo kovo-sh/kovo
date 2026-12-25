@@ -159,6 +159,7 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'c10-tp-tenancy-classic-missing-guard-write/before/prb',
     'cbind2c-disclosure-required-role-control-object-tp/ctl_admin/prb',
     'cross-tenant-bola-tp/entitled/prb',
+    'first-sight-create-veto-polarity-c3cf409102a7-tp/priv/prb',
     'objbind-csv-export-write-tp/before/prb',
     'objbind-html-table-query-pk-write-tp/before/prb',
     'objbind-prg-mount-scope-collection-show-read-tp/read1/prb',

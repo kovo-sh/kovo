@@ -318,7 +318,7 @@ export function sealBrowserExecRound(
   writerPrivilegeOf: StoredWriterPrivilegeOf = UNDECLARED_WRITERS,
 ): SealedBrowserExecRound {
   const reject = (code: BrowserExecSettlementRejectCode) =>
-    settledReject(inferPathTemplate(input, state.exchanges), code)
+    settledReject(inferPathTemplate(input, state), code)
   const probe = navigationTagged(state, PROBE_TAG)
   const twin = navigationTagged(state, CLEAN_TWIN_TAG)
   if (probe === 'ambiguous' || twin === 'ambiguous') return reject('browser_exec_ambiguous_role')
@@ -346,7 +346,7 @@ async function reflectedInertGate(
   const browser = sweep.kind === 'bound' ? sweep : { kind: 'unavailable' as const }
   const failed = inertControlReject(await reflectedInertControlOf(probe, mint.nonce, browser))
   if (failed === null) return null
-  return settledReject(inferPathTemplate(input, state.exchanges), failed.code, failed.hint)
+  return settledReject(inferPathTemplate(input, state), failed.code, failed.hint)
 }
 
 /** The judged pair of one round: its `probe` navigation and (optional) same-nonce clean twin. */
@@ -363,7 +363,7 @@ function sealBrowserExecNavigations(
   { probe, twin }: JudgedNavigations,
   writerPrivilegeOf: StoredWriterPrivilegeOf,
 ): SealedBrowserExecRound {
-  const fallbackPath = inferPathTemplate(input, state.exchanges)
+  const fallbackPath = inferPathTemplate(input, state)
   const reject = (code: BrowserExecSettlementRejectCode, path = fallbackPath, hint = '') =>
     settledReject(path, code, hint)
   if (state.browserExecNonces.length === 0) return reject('browser_exec_nonce_not_minted')
@@ -629,7 +629,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
     emitCounter,
   })
   if (live.kind === 'tainted') {
-    const path = inferPathTemplate(input, state.exchanges)
+    const path = inferPathTemplate(input, state)
     return settledReject(path, 'browser_exec_live_witness_self_tainted', live.hint)
   }
   if (live.kind === 'witnessed') {

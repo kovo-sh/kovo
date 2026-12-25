@@ -31,7 +31,7 @@ Recall councils are **data-triggered and data-grounded**, never vibe-scheduled.
 
 ### 1. Triggers
 
-Recall councils are seated only by the [`next-council`](../next-council/SKILL.md#step-2--branch-strictly-on-action) gate. Target the death-map's `RANKED_BOTTLENECK` (`#1` highest-leverage funnel cliff), not the latest anecdote.
+Recall councils are seated only by [`next-council`](../next-council/SKILL.md) (its event triggers or its Step 2 gate). Target the death-map's `RANKED_BOTTLENECK` (`#1` highest-leverage funnel cliff), not the latest anecdote.
 
 ### 2. Mandatory 60-Second `$0` Pre-Council Death-Map
 

@@ -59,14 +59,12 @@ import {
   StreamFault,
 } from './provider-stream-inbound.ts'
 import { runProviderResponseCooldownHooks } from './provider-transport-hooks.ts'
-import { forcedToolChoiceRetryBody, withForcedToolChoiceCapability } from './forced-tool-choice.ts'
-import { withParallelToolCalls } from './parallel-tool-calls.ts'
-import { reasoningUnsupportedRetryBody, withReasoningCapability } from './reasoning-capability.ts'
 import {
-  hasUnprovenGroupedToolReplay,
-  peekGroupedToolReplay,
-  withGroupedToolReplayCapability,
-} from './responses-grouped-tool-replay.ts'
+  prepareOutboundPayload,
+  withInterleavedToolReplay,
+  withoutRejectedKnob,
+} from './provider-wire-capabilities.ts'
+import { peekGroupedToolReplay } from './responses-grouped-tool-replay.ts'
 import type { ProviderUsageTelemetryOutcome } from './token-telemetry.ts'
 
 /**
@@ -214,22 +212,13 @@ export function makeFetch(
       )
     }
     const locallyMutated = scrubbedPayload !== payload
-    const outboundPayload = withParallelToolCalls(settings.protocol, scrubbedPayload) // tool-bearing -> parallel_tool_calls: true
-    // Known reasoning-unsupported `(endpoint, model)` pairs are stripped before egress (no repeat 400 round-trip).
-    const sendableRaw = outboundPayload !== payload ? JSON.stringify(outboundPayload) : raw
-    let outboundRaw = withForcedToolChoiceCapability(
-      settings,
-      withReasoningCapability(settings, sendableRaw),
-    )
-    const groupedReplayRaw = withGroupedToolReplayCapability(settings, outboundRaw) // pairs known to reject grouped replays
-    if (groupedReplayRaw !== outboundRaw) noteGroupedToolReplayInterleaved()
-    outboundRaw = groupedReplayRaw
-    const peekGroupedReplay = hasUnprovenGroupedToolReplay(settings, outboundPayload)
-    if (outboundRaw !== raw && Buffer.byteLength(outboundRaw) > maxRequestBytes)
+    let wire = prepareOutboundPayload(settings, { raw, payload }, scrubbedPayload)
+    if (wire.groupedReplay === 'interleaved') noteGroupedToolReplayInterleaved()
+    if (wire.body !== raw && Buffer.byteLength(wire.body) > maxRequestBytes)
       throw new Error('The model request exceeded Kovo’s size limit.')
     // Prompt spend of an attempt aborted before a usage frame; the session's served prefix bills at the cached rate.
     const abortUsage = estimateAbortUsage(
-      Buffer.byteLength(outboundRaw, 'utf8'),
+      Buffer.byteLength(wire.body, 'utf8'),
       options.estimatedCachedInputTokens,
     )
     const emitPreStreamAbortUsage = () => {
@@ -309,7 +298,7 @@ export function makeFetch(
           ? await seamFetch(targetUrl, {
               method: 'POST',
               headers,
-              body: outboundRaw,
+              body: wire.body,
               redirect: 'error',
               signal: fetchSignal,
             })
@@ -318,7 +307,7 @@ export function makeFetch(
               {
                 method: 'POST',
                 headers,
-                body: outboundRaw,
+                body: wire.body,
                 redirect: 'error',
                 signal: fetchSignal,
               },
@@ -356,11 +345,9 @@ export function makeFetch(
           clearFirstEventTimer()
           const errText = await response.text().catch(() => '')
           // Self-bounding: at most one retry per rejected request knob.
-          const strippedRaw =
-            reasoningUnsupportedRetryBody(settings, outboundRaw, response.status, errText) ??
-            forcedToolChoiceRetryBody(settings, outboundRaw, response.status, errText)
-          if (strippedRaw !== null) {
-            outboundRaw = strippedRaw
+          const strippedWire = withoutRejectedKnob(settings, wire, response.status, errText)
+          if (strippedWire !== null) {
+            wire = strippedWire
             continue
           }
           const hookCooldown429 =
@@ -407,12 +394,12 @@ export function makeFetch(
             headers: { 'content-type': 'application/json' },
           })
         }
-        if (peekGroupedReplay) {
+        if (wire.groupedReplay === 'unproven') {
           // in-stream `invalid_request_error` on a grouped tool replay -> one interleaved retry
-          const peeked = await peekGroupedToolReplay(settings, outboundRaw, response, responseLimit)
-          if (peeked.retryBody !== null) {
+          const peeked = await peekGroupedToolReplay(response, responseLimit)
+          if (peeked.rejected) {
             clearFirstEventTimer()
-            outboundRaw = peeked.retryBody
+            wire = withInterleavedToolReplay(settings, wire)
             noteGroupedToolReplayInterleaved()
             continue
           }

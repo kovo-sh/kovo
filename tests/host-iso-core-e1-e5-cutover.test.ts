@@ -154,7 +154,7 @@ async function recordedHop(
   exchangeId: string,
   body = '',
 ): Promise<{ readonly ex: RecordedProveExchange; readonly rows: string[] }> {
-  const d = originDispatchLedgerOf(log).dispatch(origin, method)
+  const d = originDispatchLedgerOf(log).dispatch(origin, method, { kind: 'canonical' })
   d.admitted()
   const text = await loopback(origin, method, '/rows', body)
   d.recorded(log.recordExchange({ exchangeId, method, origin, pathAndQuery: '/rows', status: 200 }))

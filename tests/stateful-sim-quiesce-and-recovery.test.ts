@@ -193,7 +193,7 @@ async function holderFact(
   path: string,
 ): Promise<RecordedProveExchange> {
   const id = `h-${++w.n}`
-  const d = w.ledger.dispatch(ORIGIN, method)
+  const d = w.ledger.dispatch(ORIGIN, method, { kind: 'canonical' })
   const hop = w.lease
     ? await barrierOf(w).enterHop({
         ...{ origin: ORIGIN, leaseToken: w.lease, workerId: 'w0', signal: null },
@@ -218,7 +218,7 @@ function closeSibling(w: QuiesceWorld, s: Sibling): void {
 /** The live egress's hop stage: open the dispatch at send, admit it only once the barrier grants the hop. */
 function siblingDispatch(w: QuiesceWorld, method: string, bypass: boolean): Sibling {
   const id = w.siblings.length + 1
-  const dispatch = w.ledger.dispatch(ORIGIN, method)
+  const dispatch = w.ledger.dispatch(ORIGIN, method, { kind: 'canonical' })
   // Planted bug: the hop stage marks the dispatch admitted at send time, before the barrier admits it.
   if (w.plant === 'pre_admission_mark' && !bypass) dispatch.admitted()
   const s: Sibling = {

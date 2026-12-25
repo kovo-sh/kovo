@@ -4,11 +4,12 @@
  * probes) and the host-side, egress-sanitized assembly of the {@link BrowserVisitFacts}. Execution attestation is
  * verified strictly on the host via the facade-owned `buildVerifiedTraceSinks`.
  */
+import { SEEDED_MARK } from '../custody/session-snapshot-codec.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker-types.ts'
 import { createEgressSanitizer } from '../egress/sanitizer.ts'
 import { DOM_SINK_TRACE_PREVIEW_CHARS } from './scoped-browser-launch-guards.ts'
-import { documentLoadOf } from './wire-tap-document-load.ts'
+import { documentLoadOf, followedRedirectOf } from './browser-session-hydration.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { InteractiveActionResults } from './scoped-browser-interactive.ts'
 import type {
@@ -390,7 +391,8 @@ export async function assembleProbeVisitResult(
   const redirectSummary: BrowserRedirectSummary = {
     initialUrl: initialRedactedUrl,
     finalUrl,
-    redirected: finalUrl !== initialRedactedUrl || redirectOrigins.length > 1,
+    // A server redirect only: script moving the page (`pushState`, a later navigation) is `finalUrl`, never a redirect.
+    redirected: exchanges.some(e => followedRedirectOf(e) !== null) || redirectOrigins.length > 1,
     finalOrigin,
     redirectOrigins,
     blockedRedirectAttempt: blockedOrigins.size > 0,
@@ -469,7 +471,7 @@ export async function assembleProbeVisitResult(
     },
     cookieNames: snapshot.cookieNames,
     localStorageKeys: snapshot.localStorageKeys,
-    sessionStorageKeys: snapshot.sessionStorageKeys,
+    sessionStorageKeys: snapshot.sessionStorageKeys.filter(key => key !== SEEDED_MARK),
     canaryCheck: {
       token: input.canaryToken,
       triggered: canaryTriggered,

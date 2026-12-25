@@ -34,7 +34,6 @@ import { screenedInputFilePayloads } from './scoped-browser-file-inputs.ts'
 import {
   installIsolatedContextGuards,
   recordDialogNonceSeen,
-  scopedContextOptions,
   type IsolatedBrowserHost,
 } from './scoped-browser-isolated-visit.ts'
 import {
@@ -77,9 +76,18 @@ import { admitVisitSecrets } from './wire-tap-page-response.ts'
 import { bindLabVendorSession } from './wire-tap-lab-vendor.ts'
 import type { LabVendorCustody } from './lab-vendor-relay.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
-import { toPlaywrightSeedCookie } from './session-seed.ts'
+import {
+  bindRootDocumentPage,
+  commitsDocument,
+  followedRedirectOf,
+  isTopLevelDocumentExchange,
+  jarMirrorSecrets,
+  mirrorJarDelta,
+  pageSeedOf,
+  scopedContextOptions,
+  seededContextOptions,
+} from './browser-session-hydration.ts'
 import { openCdpEventSession } from './subresource-initiator-tally.ts'
-import { bindRootDocumentPage, isTopLevelDocumentExchange } from './wire-tap-document-load.ts'
 import {
   deniesOrigin,
   isSubmitRequest,
@@ -170,11 +178,6 @@ function asLivePlaywrightContext(raw: unknown): BrowserContext {
     )
   }
   return context as BrowserContext
-}
-
-/** A brokered root-document response Chromium commits as a new document (never a 3xx hop or a 204 / 205). */
-function commitsDocument(status: number): boolean {
-  return !(status >= 300 && status < 400) && status !== 204 && status !== 205
 }
 
 /** The WireTap's context view; its route runs behind the lease's sealed entry (a `navigate` lease passes through). */
@@ -317,6 +320,7 @@ export async function openIsolatedLivePage(
     req.entry,
     () => navLedger.noteRootDocumentResponse(),
     () => navLedger.submitResponses(),
+    () => witness.witness(),
   )
   const jarRunId = host.broker.resolveJarKey(jarScope, grant).runId
   const lifetime = new AbortController()
@@ -376,16 +380,25 @@ export async function openIsolatedLivePage(
       },
       dispose: opened => opened.close(),
     })
+    const seed = pageSeedOf(host.broker, grant, {
+      ...{ persona: req.persona ?? undefined, scope: jarScope, requestGuard: req.requestGuard },
+    })
     // A launch / context failure lands in this `try`: `close()` releases the proxy and arm jar.
     const hardened = await acquireUnderSignal(signal, {
       acquire: () =>
-        host.newContext(scopedContextOptions(leaseProxy.proxyConfig, 'Kovo/3 scoped live page')),
+        host.newContext(
+          seededContextOptions(
+            scopedContextOptions(leaseProxy.proxyConfig, 'Kovo/3 scoped live page'),
+            seed,
+          ),
+        ),
       adopt: opened => {
         context = opened
       },
       dispose: opened => opened.close(),
     })
     const leaseContext = asLivePlaywrightContext(hardened)
+    if (seed.initScript !== null) await leaseContext.addInitScript(seed.initScript)
     await installIsolatedContextGuards(hardened, {
       grant,
       allowLocalLab,
@@ -417,7 +430,7 @@ export async function openIsolatedLivePage(
         if (deniesOrigin(denied)) blockedOrigins.add(denied.origin)
         entry.recordAttempt(navLedger.recordDenied(denied))
       },
-      onRecord: (record, event) => {
+      onRecord: (record, event, raw) => {
         const exchange = event.exchange
         if (event.assetHydration) return
         if (exchange === null) {
@@ -430,7 +443,7 @@ export async function openIsolatedLivePage(
             inOpener(() => round.onUnrecorded())
           return
         }
-        const exchangeRef = req.onExchange?.(exchange) ?? null
+        const exchangeRef = req.onExchange?.(exchange, raw) ?? null
         // Round ledger: operation-bearing hops only, stamped on the round's clock before Chromium is fulfilled.
         const sentOrder =
           event.hop.admission === null ? undefined : sentTicks.get(event.hop.admission)
@@ -456,10 +469,20 @@ export async function openIsolatedLivePage(
           if (committed !== null) entry.noteLeaseExchange(committed)
           if (committed !== null && chromium !== undefined) committedHops.set(chromium, committed)
         }
-        if (isTopLevelDocumentExchange(exchange) && commitsDocument(exchange.status)) {
-          witness.noteRootDocument(event.url.href, exchange.status, exchangeRef)
-          navLedger.noteRootDocumentResponse()
-          entry.noteBrokeredEntry(exchangeRef, exchange)
+        if (isTopLevelDocumentExchange(exchange)) {
+          const { status } = exchange
+          const redirect = followedRedirectOf(exchange)
+          witness.noteRootDocument({
+            url: event.url.href,
+            status,
+            exchangeRef,
+            redirect,
+            respondedAtMs: Date.now(),
+          })
+          if (commitsDocument(status)) {
+            navLedger.noteRootDocumentResponse()
+            entry.noteBrokeredEntry(exchangeRef, exchange)
+          }
         }
         // Recorded before the WireTap fulfills it: the page can only act on it at a later lease tick.
         if (isSubmitRequest(record.method, record.resourceType))
@@ -670,24 +693,20 @@ export async function openIsolatedLivePage(
       )
     if (round !== null) {
       const ctx = leaseContext
+      let mirroring = Promise.resolve()
       // A round `kovo.http` hop rotated the shared round jar: the page observes the same non-HttpOnly cookies.
       unsubscribeRound = round.onJarRotated(origin => {
         if (!hopOrigins.has(origin)) return
         // The page's own jar (`jarScope`): a `kovo.diff` fork re-mirrors its fork, never the round jar it forked.
-        const cookies = host.broker.sessionCookiesForBrowser(
+        const delta = host.broker.jarRotationDeltaForBrowser(
           { ...(req.persona !== null ? { persona: req.persona } : {}), ...jarScope },
           origin,
         )
-        admitVisitSecrets(
-          secrets,
-          cookies
-            .filter(c => c.value.length >= 6)
-            .map(c => ({ value: c.value, placeholder: `[redacted:cookie:${c.name}]` })),
-        )
-        const seeded = cookies.flatMap(
-          c => toPlaywrightSeedCookie({ ...c, httpOnly: false }, origin) ?? [],
-        )
-        if (seeded.length > 0) ctx.addCookies(seeded).catch((error: unknown) => latch.record(error))
+        admitVisitSecrets(secrets, jarMirrorSecrets(delta))
+        // One mirror at a time: a slower earlier delta never re-sets a cookie a later one cleared.
+        mirroring = mirroring
+          .then(() => mirrorJarDelta(ctx, delta, origin))
+          .catch((error: unknown) => latch.record(error))
       })
     }
     rootPage.on('framenavigated', frame => {
@@ -695,7 +714,6 @@ export async function openIsolatedLivePage(
       navLedger.noteRootFrameNavigated()
       witness.noteCommitted(frame.url())
     })
-    witness.register(entry.custody)
     return { page: wrap(rootPage, true), navCustody: entry.custody, closed }
   } catch (error) {
     await close()

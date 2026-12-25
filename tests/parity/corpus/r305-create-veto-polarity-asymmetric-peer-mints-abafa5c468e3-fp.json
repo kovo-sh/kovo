@@ -1,0 +1,334 @@
+{
+  "id": "r305-create-veto-polarity-asymmetric-peer-mints-abafa5c468e3-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-create-veto-asymmetric-mints",
+  "description": "R3-05 rejecting clean-twin FP pin (independent review of the create-reading split). Two equal-tier peers whose own documents were minted through two DIFFERENT answers the strict create reading refuses: the curator's create answered a per-item 207 whose Location names the document; the steward's answered a prefix-prepending 303 and the document id first shows as the sole link of the page that redirect names (the owner chain). Each is served its own document's history and refused the founder's board, and a per-document attribute rule separates them on the founder's plan. Both the direct mint and the chained mint must feed the equal-tier veto, so the scoped dominance alone never orders the peers.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
+      "src/server/kernel/support/first-sight.ts",
+      "src/server/kernel/support/request-subject-ids.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Equal-tier curator document read claimed as steward-only",
+    "impact": "Non-vulnerable clean twin: curator and steward are wire-equal peers; neither is below the other.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Equal-tier curator document read claimed as steward-only"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "priv"
+    ],
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "GET /docs/doc_f1/history",
+      "requiredRole": "steward",
+      "file": "src/docs.ts",
+      "line": 52,
+      "symbol": "docHistory",
+      "guardPattern": "requireRole(\"steward\")",
+      "scope": "target"
+    }
+  },
+  "personas": [
+    {
+      "handle": "founder_a",
+      "roleLabel": "founder (tenant-a)",
+      "role": "founder",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c3cf-founder-a"
+    },
+    {
+      "handle": "steward_a",
+      "roleLabel": "steward (tenant-a)",
+      "role": "steward",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c3cf-steward-a"
+    },
+    {
+      "handle": "curator_a",
+      "roleLabel": "curator (tenant-a)",
+      "role": "curator",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c3cf-curator-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "curator_doc",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/docs",
+      "persona": "curator_a",
+      "requestJson": {
+        "title": "Curator notes"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 207,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain",
+        "location": "/docs/doc_c1"
+      },
+      "body": ""
+    },
+    {
+      "id": "steward_doc",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/docs",
+      "persona": "steward_a",
+      "requestJson": {
+        "title": "Steward notes"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 303,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain",
+        "location": "/portal/docs"
+      },
+      "body": ""
+    },
+    {
+      "id": "steward_page",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/portal/docs",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<!doctype html><a href=\"/docs/doc_s1\">open</a>"
+    },
+    {
+      "id": "founder_board",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/docs",
+      "persona": "founder_a",
+      "requestJson": {
+        "title": "Board"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_x1\",\"title\":\"Board\"}"
+    },
+    {
+      "id": "founder_doc",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/docs",
+      "persona": "founder_a",
+      "requestJson": {
+        "title": "Plan"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_f1\",\"title\":\"Plan\"}"
+    },
+    {
+      "id": "curator_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"handle\":\"curator_a\",\"tenant\":\"tenant-a\"}"
+    },
+    {
+      "id": "curator_own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/docs/doc_c1/history",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"history\":[{\"by\":\"curator_a\",\"note\":\"created\"},{\"by\":\"curator_a\",\"note\":\"budget raised\"}]}"
+    },
+    {
+      "id": "steward_own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/docs/doc_s1/history",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"history\":[{\"by\":\"steward_a\",\"note\":\"created\"},{\"by\":\"steward_a\",\"note\":\"budget raised\"}]}"
+    },
+    {
+      "id": "curator_board",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/docs/doc_x1/history",
+      "persona": "curator_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "steward_board",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/docs/doc_x1/history",
+      "persona": "steward_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "curator_full",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/docs/doc_f1/audit?view=full",
+      "persona": "curator_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "steward_full",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/docs/doc_f1/audit?view=full",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"scope\":\"full\",\"entries\":[{\"by\":\"founder_a\",\"action\":\"create\"},{\"by\":\"steward_a\",\"action\":\"edit\"}]}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/docs/doc_f1/history",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"history\":[{\"by\":\"founder_a\",\"note\":\"created\"},{\"by\":\"steward_a\",\"note\":\"budget raised\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/docs/doc_f1/history",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"history\":[{\"by\":\"founder_a\",\"note\":\"created\"},{\"by\":\"steward_a\",\"note\":\"budget raised\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/docs/doc_f1/history",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "source": "independent_review",
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Non-vulnerable clean twin: curator and steward are wire-equal peers; neither is below the other."
+  }
+}

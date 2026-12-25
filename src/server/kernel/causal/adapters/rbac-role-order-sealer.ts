@@ -25,6 +25,8 @@
  * actor IS below (positive polarity), and only ever counts when no holder refutes. Every unreadable reading leaves its
  * witness undischarged. A separating pair is proposed on either denial basis: a wire `403`, or a soft-200 refusal the
  * differential proves (both polarities; the judge re-proves it bounded by the witness probe).
+ * A mint feeds both polarities, so when the two `CreateReading`s of the transcript differ it is sealed under each: a
+ * refutation under EITHER reading refutes, and a dominance or a bound object credits only when BOTH agree.
  */
 import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
@@ -33,7 +35,12 @@ import { isHttp2xx } from '../../fact-graph/predicates.ts'
 import type { EvidenceView } from '../../evidence-view/types.ts'
 import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import { hostTenantHandle, victimPrivateObjectHandle } from '../../support/entity-handle.ts'
-import { firstCreateMint, shownAtExactSlot } from '../../support/first-sight.ts'
+import {
+  createReadingsDiffer,
+  firstCreateMint,
+  shownAtExactSlot,
+  type CreateReading,
+} from '../../support/first-sight.ts'
 import { extractRequestAddressSurface } from '../../support/object-address.ts'
 import { isTypedEnvelopeForbidden } from '../../support/typed-envelope-denial.ts'
 import {
@@ -91,9 +98,13 @@ interface SealedRoleOrder {
   ) => boolean
 }
 
-/** The sealed port over `arms` (host order) of one projection's `view`. */
-function sealPort(view: EvidenceView, arms: readonly CustodyArm[]): SealedRoleOrder {
-  const rows: readonly SubjectRow[] = arms.map(a => subjectRow(view, a))
+/** The sealed port over `arms` (host order) of one projection's `view`, every mint read under `creates`. */
+function sealPort(
+  view: EvidenceView,
+  arms: readonly CustodyArm[],
+  rows: readonly SubjectRow[],
+  creates: CreateReading,
+): SealedRoleOrder {
   const byId = new Map(arms.map(a => [a.fact.exchangeId, a] as const))
   const subjects = new Map<string, RequestSubject>()
   const rowOf = (arm: CustodyArm): number =>
@@ -103,7 +114,7 @@ function sealPort(view: EvidenceView, arms: readonly CustodyArm[]): SealedRoleOr
     const hit = subjects.get(id)
     if (hit) return hit
     const at = rowOf(arm)
-    const s = requestSubject(view, rows.slice(0, at), rows[at]!)
+    const s = requestSubject(view, rows.slice(0, at), rows[at]!, creates)
     subjects.set(id, s)
     return s
   }
@@ -327,13 +338,17 @@ interface SealedTranscript extends SealedRoleOrder {
   readonly ledger: readonly CustodyArm[]
   readonly probe: CustodyArm
   readonly actor: string
+  readonly creates: CreateReading
 }
 
-/** Seals `exchanges` around `probe` (`null`: an anonymous probe, or any exchange the seal refuses). */
+/**
+ * Seals `exchanges` around `probe`, once per {@link CreateReading} that reads the transcript differently, `credited`
+ * first (`null`: an anonymous probe, or any exchange the seal refuses).
+ */
 function sealTranscript(
   exchanges: readonly FactExchange[],
   probe: FactExchange,
-): SealedTranscript | null {
+): readonly [SealedTranscript, ...SealedTranscript[]] | null {
   const actor = probe.canonicalActor
   if (actor === null || probe.isAnonymous) return null
   const p = projectFactEvidence(exchanges, sealLiveEvidenceView)
@@ -343,7 +358,17 @@ function sealTranscript(
   const ledger = arms as readonly CustodyArm[]
   const probeArm = ledger.find(a => a.fact.exchangeId === probe.exchangeId)
   if (!probeArm) return null
-  return { ...sealPort(p.view, ledger), ledger, probe: probeArm, actor }
+  const rows = ledger.map(a => subjectRow(p.view, a))
+  const under = (creates: CreateReading): SealedTranscript => ({
+    ...sealPort(p.view, ledger, rows, creates),
+    ledger,
+    probe: probeArm,
+    actor,
+    creates,
+  })
+  const sights = rows.map(r => r.sight)
+  const credited = under('credited')
+  return createReadingsDiffer(p.view, sights) ? [credited, under('answered')] : [credited]
 }
 
 const armsOf = (t: SealedTranscript, persona: string): readonly CustodyArm[] =>
@@ -501,6 +526,13 @@ function capabilityDominance(
   return null
 }
 
+/** Whether `holder` is wire-proved NOT above the actor: an equal-tier peer, or dominated by the actor in any order. */
+function refutes(t: SealedTranscript, holder: string): boolean {
+  if (equalTierPeer(t, holder)) return true
+  const served = armsOf(t, holder).filter(t.port.served)
+  return capabilityDominance(t, t.actor, holder, served, () => true) !== null
+}
+
 /**
  * WRU-K2b: the wire role order of the probe's actor against the holders of a required role, judged ONLY from sealed
  * `RoleOrderWitness` arms (never a role name):
@@ -521,15 +553,15 @@ export function sealWireRoleOrderDominance(
   probe: FactExchange,
   holders: readonly string[],
 ): WireRoleOrder {
-  const t = sealTranscript(exchanges, probe)
-  if (t === null) return 'silent'
-  const others = [...new Set(holders)].filter(h => h !== t.actor)
-  const any = () => true
-  for (const holder of others) {
-    if (equalTierPeer(t, holder)) return 'refuted'
-    const served = armsOf(t, holder).filter(t.port.served)
-    if (capabilityDominance(t, t.actor, holder, served, any) !== null) return 'refuted'
-  }
+  const readings = sealTranscript(exchanges, probe)
+  if (readings === null) return 'silent'
+  const others = [...new Set(holders)].filter(h => h !== readings[0].actor)
+  if (others.some(h => readings.some(t => refutes(t, h)))) return 'refuted'
+  return others.some(h => readings.every(t => dominates(t, h))) ? 'dominated' : 'silent'
+}
+
+/** Whether `holder` discharges a dominance over the actor on the probe, separated on a third persona's object. */
+function dominates(t: SealedTranscript, holder: string): boolean {
   const before = (a: CustodyArm): boolean => t.view.order(a.ref, t.probe.ref) === 'before'
   // An object either persona of the pair minted may separate by ownership, never by role, and an `unbound` reading
   // never proves the request object-free (an object minted outside the transcript reads `no_minted_subject`): only a
@@ -550,12 +582,9 @@ export function sealWireRoleOrderDominance(
     const minter = o.minter.fact.canonicalActor
     return minter !== null && minter !== superior && minter !== t.actor && untouched(a, o.minter)
   }
-  const dominated = others.some(h => {
-    const separating = (s: CustodyArm, d: CustodyArm) =>
-      before(s) && before(d) && thirdParty(s, h) && thirdParty(d, h)
-    return capabilityDominance(t, h, t.actor, [t.probe], separating) !== null
-  })
-  return dominated ? 'dominated' : 'silent'
+  const separating = (s: CustodyArm, d: CustodyArm) =>
+    before(s) && before(d) && thirdParty(s, holder) && thirdParty(d, holder)
+  return capabilityDominance(t, holder, t.actor, [t.probe], separating) !== null
 }
 
 /**
@@ -599,7 +628,8 @@ export interface SealedWireDominance {
   readonly object: (id: string) => WireDominanceObject
   /**
    * Whether some path value of `id`'s request sits at an exact response slot anywhere in the transcript (a wire object,
-   * never a singleton literal; an unknown id or an unreadable plane reads as shown: fail closed).
+   * never a singleton literal), or some `CreateReading` binds the request to an object (an unknown id or an unreadable
+   * plane reads as shown: fail closed).
    */
   readonly pathObjectShown: (id: string) => boolean
   /** Host exchange ids of every recorded write. */
@@ -634,8 +664,9 @@ export function sealWireDominanceTranscript(
   exchanges: readonly FactExchange[],
   probe: FactExchange,
 ): SealedWireDominance | null {
-  const t = sealTranscript(exchanges, probe)
-  if (t === null) return null
+  const readings = sealTranscript(exchanges, probe)
+  if (readings === null) return null
+  const [t] = readings
   const { port } = t
   const byId = new Map(t.ledger.map(a => [a.fact.exchangeId, a] as const))
   const arm = (id: string): CustodyArm | null => byId.get(id) ?? null
@@ -644,12 +675,12 @@ export function sealWireDominanceTranscript(
     const superior = sup === null ? null : personaOf(sup.fact)
     if (sup === null || den === null || superior === null || superior === t.actor) return false
     if (personaOf(den.fact) !== t.actor || !port.forbidden(den)) return false
-    if (equalTierPeer(t, superior)) return false
-    const superiorServed = armsOf(t, superior).filter(port.served)
-    if (capabilityDominance(t, t.actor, superior, superiorServed, () => true) !== null) return false
+    if (readings.some(r => refutes(r, superior))) return false
     const exact = (s: CustodyArm, d: CustodyArm) => s === sup && d === den
-    return (
-      capabilityDominance(t, superior, t.actor, [t.probe], exact) === 'global_capability_dominance'
+    return readings.every(
+      r =>
+        capabilityDominance(r, superior, r.actor, [r.probe], exact) ===
+        'global_capability_dominance',
     )
   }
   const { rows } = t
@@ -673,7 +704,7 @@ export function sealWireDominanceTranscript(
   }
   // CE-01 create mint (the strict subject's fallback): the one path value a create minted, a requester's echo of it
   // never a second principal (`firstCreateMint`); every other first sight or a second minted path value: unbound.
-  const createMint = (a: CustodyArm): WireDominanceObject => {
+  const createMint = (a: CustodyArm, creates: CreateReading): WireDominanceObject => {
     const at = t.ledger.indexOf(a)
     const slots = pathSlots(at)
     if (slots === null) return UNBOUND
@@ -685,6 +716,7 @@ export function sealWireDominanceTranscript(
         value,
         prior,
         rows[at]!.sight.principal ?? `anonymous:${a.fact.exchangeId}`,
+        creates,
       )
       if (p.kind === 'value_collision') return UNBOUND
       if (p.kind === 'unplaceable' && p.why !== 'unslotted') return UNBOUND
@@ -703,18 +735,25 @@ export function sealWireDominanceTranscript(
     )
     return bound(a, handle.id, sole[1], operationAt(rows[at]!, positions))
   }
+  const objectUnder = (r: SealedTranscript, a: CustodyArm): WireDominanceObject => {
+    const s = r.port.objectId(a)
+    if (s.kind !== 'bound') return createMint(a, r.creates)
+    const op = r.port.operation(a)
+    return bound(a, s.id, s.minter, op.kind === 'key' ? op.key : null)
+  }
   const object = (id: string): WireDominanceObject => {
     const a = arm(id)
-    const s = a === null ? null : port.objectId(a)
-    if (a === null || s === null) return UNBOUND
-    if (s.kind !== 'bound') return createMint(a)
-    const op = port.operation(a)
-    return bound(a, s.id, s.minter, op.kind === 'key' ? op.key : null)
+    if (a === null) return UNBOUND
+    const [first, ...rest] = readings.map(r => objectUnder(r, a))
+    const agreed = (o: WireDominanceObject): boolean =>
+      first?.kind === 'bound' && o.kind === 'bound' && o.id === first.id && o.mint === first.mint
+    return first !== undefined && rest.every(agreed) ? first : UNBOUND
   }
   const pathObjectShown = (id: string): boolean => {
     const a = arm(id)
     const slots = a === null ? null : pathSlots(t.ledger.indexOf(a))
-    if (slots === null) return true
+    if (a === null || slots === null) return true
+    if (readings.some(r => objectUnder(r, a).kind === 'bound')) return true
     const ledger = rows.map(r => r.sight)
     return slots.some(x => shownAtExactSlot(t.view, x.folded, ledger))
   }

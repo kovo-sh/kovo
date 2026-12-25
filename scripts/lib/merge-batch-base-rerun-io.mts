@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { SCOPED_FILE_TIMEOUT_SEC } from './fast-test-hang-classifier.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
-import type { BaseRerun, FailedCases } from './merge-batch-main-red.mts'
+import type { BaseRerun } from './merge-batch-main-red.mts'
 import {
   type InfraVerdict,
   childVerdict,
@@ -22,6 +22,7 @@ import {
   inconclusive,
   spawnSyncExit,
 } from './merge-infra-verdict.mts'
+import type { FailedCases } from './scoped-rerun-verdict.mts'
 
 /** One `git` invocation as `spawnSync` reports it (tests inject faults through this seam). */
 export interface GitRunResult {

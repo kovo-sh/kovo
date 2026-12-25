@@ -77,8 +77,9 @@ async function startJsonPersonaRun(
   const exp = Math.floor(Date.now() / 1000) + 3600
   const counts = { login: 0, refresh: 0 }
   const failuresAtRelogin: number[] = []
+  const refreshBodies: string[] = []
   const manager = new PersonaAuthManager({
-    fetchImpl: async input => {
+    fetchImpl: async (input, init) => {
       const url = requestUrl(input)
       if (url.endsWith('/api/login')) {
         counts.login += 1
@@ -101,6 +102,7 @@ async function startJsonPersonaRun(
       }
       if (url.endsWith('/api/refresh')) {
         counts.refresh += 1
+        refreshBodies.push(String(init?.body))
         if (!refreshAccepts)
           return new Response('{"error":"invalid_grant"}', {
             status: 400,
@@ -125,19 +127,30 @@ async function startJsonPersonaRun(
     storage.flushNow()
     return storage.eventsAfter(runId, 0, 1_000).filter(e => e.kind === 'persona.refresh_failed')
   }
-  return { manager, runId, counts, currentBearer, refreshFailures, failuresAtRelogin }
+  return {
+    manager,
+    runId,
+    counts,
+    currentBearer,
+    refreshFailures,
+    failuresAtRelogin,
+    refreshBodies,
+  }
 }
 
 test('rejected JSON refresh grant falls back to a full credential login on reauth', async t => {
-  const { manager, runId, counts, currentBearer, refreshFailures } = await startJsonPersonaRun(
-    t,
-    false,
-  )
+  const { manager, runId, counts, currentBearer, refreshFailures, refreshBodies } =
+    await startJsonPersonaRun(t, false)
   const before = currentBearer()
 
   const outcome = await manager.requestReauthOutcome('bearer_member', undefined, runId)
 
   assert.equal(counts.refresh, 1, 'the refresh grant is attempted first')
+  assert.deepEqual(
+    refreshBodies,
+    ['{"refresh_token":"refresh_login_1_value"}'],
+    'the default grant is one JSON body, never re-sent in another format',
+  )
   assert.deepEqual(
     outcome,
     { kind: 'refreshed' },

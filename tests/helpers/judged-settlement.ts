@@ -27,9 +27,17 @@ import {
 import { settleHandleSquat as sealHandleSquat } from '../../src/server/verify/coding-prove/prove-handle-squat-settlement.ts'
 import type { ProveHostCore } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import {
+  kernelBodySourceOf,
+  kernelWireCoreOf,
+} from '../../src/server/verify/coding-prove/prove-exchange-views.ts'
+import type { ProofRoundEnvelope } from '../../src/server/verify/coding-prove/prove-round-envelope.ts'
+import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import {
+  type ProveRbacSettlementDeps,
   type ProveRbacSettlementResult,
   settleProveIntraTenantRbac as sealProveIntraTenantRbac,
 } from '../../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { sealRoundEnvelope } from '../../src/server/verify/coding-prove/prove-round-envelope.ts'
 import type {
   RoundExecutionResult,
   RoundState,
@@ -70,10 +78,40 @@ export const settleHandleSquat = (
 
 /** The tenant-wide RBAC verdict before its peer-tenancy retarget (`settleTenantWideRbac` seals it with that relay). */
 export async function settleProveIntraTenantRbac(
-  ...args: AfterPlan<typeof sealProveIntraTenantRbac>
+  ...[stubs, exchanges, ...rest]: RbacStubArgs
 ): Promise<ProveRbacSettlementResult> {
-  const judge = await sealProveIntraTenantRbac(newSettlementPlan(args[0]), ...args)
-  return judge(args[0])
+  const deps = { ...stubs, sealEnvelope: () => stubEnvelopeOf(stubs, exchanges) }
+  const judge = await sealProveIntraTenantRbac(newSettlementPlan(deps), deps, exchanges, ...rest)
+  return judge(deps)
+}
+
+type RbacStubs = Omit<ProveRbacSettlementDeps, 'sealEnvelope'>
+type RbacStubArgs =
+  AfterPlan<typeof sealProveIntraTenantRbac> extends [unknown, infer E, ...infer Rest]
+    ? [stubs: RbacStubs, exchanges: E, ...rest: Rest]
+    : never
+
+/** The envelope of a round with no `RoundState`: each hop's order, custody and arm identity are the test's own stubs. */
+function stubEnvelopeOf(
+  stubs: RbacStubs,
+  exchanges: readonly RecordedProveExchange[],
+): ProofRoundEnvelope {
+  return {
+    exchanges: [...exchanges],
+    probeAdjudication: null,
+    canaries: [],
+    mintedCanaries: [],
+    factExchanges: exchanges.map(ex => ({
+      ...kernelWireCoreOf(ex, kernelBodySourceOf(undefined)),
+      pathAndQuery: ex.pathAndQuery,
+      actorPersona: ex.actorPersona,
+      attestedAuthHeaders: ex.wireRequest?.hostAddedHeaders ?? null,
+      requestBody: ex.requestBody ?? null,
+      ...stubs.hostOrder(ex.exchangeId),
+      wireAuthCustody: stubs.wireAuthCustodyOf(ex.exchangeId),
+      armIdentity: stubs.armIdentityOf(ex.exchangeId),
+    })),
+  }
 }
 
 export async function settleSensitiveDisclosureCausal(
@@ -82,5 +120,5 @@ export async function settleSensitiveDisclosureCausal(
   spec: SensitiveDisclosureCausalSpec,
 ): Promise<SensitiveDisclosureCausalSettlement> {
   const bound = await bindSensitiveDisclosureSpec(core, state, spec)
-  return judgeDisclosure(core, sealDisclosure(core, state, bound))
+  return judgeDisclosure(core, sealDisclosure(sealRoundEnvelope(core, state), bound))
 }

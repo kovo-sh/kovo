@@ -46,6 +46,7 @@ import { createLabNetworkPeerAttestor } from './lab-proxy-egress-sink.ts'
 import type { LabNetworkPeerAttestation } from './lab-proxy-egress-sink.ts'
 import {
   LAB_LABELS,
+  SINKHOLE_SOCKET_FILE,
   assertSafeLabImageReference,
   assertValidNonRootNumericUser,
 } from './lab-proxy-spec.ts'
@@ -124,8 +125,8 @@ const SINKHOLE_TCP_PORTS: ReadonlyMap<number, SinkholeL7> = new Map([
 const PREAMBLE_BYTES = 9
 const TRANSPORT_UDP = 1
 const TRANSPORT_TCP = 2
-/** Short on purpose: the proxy handshake dir may sit under a long `TMPDIR` (`sun_path` is 108 bytes). */
-const SINKHOLE_SOCKET_FILE = 'sink.sock'
+// kovo-cap: physical: AF_UNIX `sun_path` minus its trailing NUL (108 bytes on Linux, 104 on macOS).
+const SUN_PATH_MAX_BYTES = process.platform === 'darwin' ? 103 : 107
 const SINKHOLE_SENSOR_MOUNT = '/kovo-proxy'
 
 /**
@@ -362,6 +363,13 @@ async function startNetSinkholeHost(input: {
   readonly docker: DockerRunner
   readonly onWitness: (witness: NetSinkholeWitness) => void
 }): Promise<{ close(): Promise<void> }> {
+  const socketBytes = Buffer.byteLength(input.socketPath)
+  if (socketBytes > SUN_PATH_MAX_BYTES) {
+    throw new Error(
+      `kovo-net-sinkhole socket path ${input.socketPath} is ${socketBytes} bytes; AF_UNIX sun_path allows ` +
+        `${SUN_PATH_MAX_BYTES}. Use a shorter sensor dir (createLabProxyDir keeps it within budget).`,
+    )
+  }
   const scope = new RunScope()
   const attestor = createLabNetworkPeerAttestor(input.docker, {
     runId: input.runId,

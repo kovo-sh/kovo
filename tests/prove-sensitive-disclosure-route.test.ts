@@ -120,12 +120,14 @@ function causalRound(
       kind: 'bound',
       onCausalProofEvaluated: (r: CausalProofRequest) => taps.push(r),
       onScenarioOracleEvaluated: () => undefined,
+      onDirectKernelEvaluated: () => undefined,
     },
     onCounter: (name: string) => counters.push(name),
   } as unknown as ProveHostCore
   const state = {
     exchanges: steps.map((s, i) => recorded(s, i + 1)),
     ...newRoundExecLedgers(),
+    canaries: [],
   } as unknown as RoundState
   state.deltaMints.set(SECRET_MINT.mintId, SECRET_MINT)
   return { core, state, counters, taps }

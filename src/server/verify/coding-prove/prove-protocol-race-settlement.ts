@@ -173,7 +173,8 @@ function precedesRound(
  * run dispatched but has not recorded (a sibling hop in flight at settlement, an abandoned hop, an evicted abandoned
  * span) overlapping the round's window has no sealed fact the veto could read, so the view fails closed (a typed
  * `witness_unbound` gap): the
- * veto reads the same window the quiesce credit reads (`unrecordedInWindow`), in-flight dispatches included.
+ * veto reads the same window the quiesce credit reads (`unrecordedInWindow`), in-flight dispatches included. A write on
+ * a universe no round exchange reached (a sibling fork) is in no window of the round.
  */
 function raceTranscriptOf(
   core: ProveHostCore,
@@ -190,10 +191,12 @@ function raceTranscriptOf(
     (a, { record }) => (a && a.seq <= record.seq ? a : record),
     null,
   )
-  const unrecorded = originDispatchLedgerOf(factLog).unrecordedInWindow({
-    anchorSeq: first?.seq ?? 0,
-    endSeq: Number.POSITIVE_INFINITY,
-  })
+  const dispatches = originDispatchLedgerOf(factLog)
+  const universes = dispatches.universesOf(exchanges)
+  const unrecorded = dispatches.unrecordedInWindow(
+    { anchorSeq: first?.seq ?? 0, endSeq: Number.POSITIVE_INFINITY },
+    universes,
+  )
   if (
     unrecorded.abandonedOverflowed ||
     unrecorded.spans.some(d => !isReplaySafeReadMethod(d.method))
@@ -201,7 +204,7 @@ function raceTranscriptOf(
     return { kind: 'witness_unbound', gap: UNRECORDED_WRITE_GAP }
   const foreign = factLog
     .orderedExchanges()
-    .filter(f => !roundIds.has(f.exchangeId))
+    .filter(f => !roundIds.has(f.exchangeId) && dispatches.mayReach(f, universes))
     .filter(f => !first || !precedesRound(f, first.seq, first.startedAt))
     .map(foreignEntryOf)
   const entries = [...round, ...foreign].sort((a, b) => a.record.seq - b.record.seq)

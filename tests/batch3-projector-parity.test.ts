@@ -54,6 +54,7 @@ import {
   proveHostTestPorts,
   testProveHostCore,
 } from './helpers/prove-host-test-ports.ts'
+import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
 
 type Twin = 'vuln' | 'clean'
 type Arm = 'blind_exec_sentinel' | 'browser_exec' | 'egress_exfil'
@@ -450,7 +451,13 @@ describe('projector settlement structure', () => {
     for (const arm of ['blind_exec_sentinel', 'egress_exfil'] as const) {
       const input = { oracle: arm, script: '' }
       const prepared = { kind: 'transcript' } as const
-      const out = GENERATED_PROJECTOR_SETTLEMENTS[arm]({ core, state, input, prepared })
+      const out = GENERATED_PROJECTOR_SETTLEMENTS[arm]({
+        envelope: sealRoundEnvelope(core, state),
+        core,
+        state,
+        input,
+        prepared,
+      })
       assert.equal(out instanceof Promise, false)
       assert.equal(out.confirmed, false, 'an empty round proves nothing')
     }
@@ -458,6 +465,7 @@ describe('projector settlement structure', () => {
     assert.throws(
       () =>
         GENERATED_PROJECTOR_SETTLEMENTS.browser_exec({
+          envelope: sealRoundEnvelope(core, state),
           ...{ core, state, input: { oracle: 'xss_stored', script: '' } },
           prepared: { kind: 'transcript' },
         }),

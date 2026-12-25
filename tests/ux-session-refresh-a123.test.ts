@@ -16,7 +16,7 @@ import {
   createProjectPersona,
   personaSecrets,
   resolveRunPersonas,
-  writePersonaSessionFile,
+  commitPersonaSessionSnapshot,
 } from '../src/server/boundary/custody/vault.ts'
 import type { MintedPersonaSession, ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
@@ -225,7 +225,7 @@ test('A1a: sessionPool.rotate() updates headers seen by an already-cloned worker
     value: 'sid=live_imported_cookie_v1_1111111111111111; uat=100',
     adapterUsed: 'imported',
   }
-  writePersonaSessionFile(resolved.sessionPath!, v1)
+  commitPersonaSessionSnapshot(resolved.sessionPath!, v1)
 
   const calls: Array<{ method: string; url: string; headers: Record<string, string> }> = []
   const execution = new Execution(storage, { broker: makeStubBroker(calls) })
@@ -341,7 +341,7 @@ test('A1b: Execution.createBroker() wires reauth so a persona-bound 401 refreshe
     value: 'sid=refreshed_jwt_token_999999999999',
     adapterUsed: 'imported',
   }
-  writePersonaSessionFile(resolved.sessionPath!, staleSession)
+  commitPersonaSessionSnapshot(resolved.sessionPath!, staleSession)
 
   // Construct Execution WITHOUT options.broker so createBroker() wires reauth automatically!
   const execution = new Execution(storage)
@@ -353,7 +353,7 @@ test('A1b: Execution.createBroker() wires reauth so a persona-bound 401 refreshe
     allowlist: [labOrigin],
     refresh: async () => {
       refreshCount += 1
-      writePersonaSessionFile(resolved.sessionPath!, freshSession)
+      commitPersonaSessionSnapshot(resolved.sessionPath!, freshSession)
       return freshSession
     },
   })

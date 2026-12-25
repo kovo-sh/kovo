@@ -21,6 +21,7 @@
  * fact-log custody, role-denial witnesses, kernel and session disposal are REQUIRED ports: an `unbound` evidence binding
  * settles terminal rounds as glue `fact_log_unbound` (inconclusive), never a refutation (false `fixed`).
  */
+import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -199,7 +200,7 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
     }
   })()
   return {
-    send: send.byteBodies === true ? Object.assign(tapped, { byteBodies: true }) : tapped,
+    send: tapped,
     websocket,
     openHorizons: (): readonly CutExtent[] => open,
     liveness: (): RetestPersonaLiveness => personaLivenessOf(hops),
@@ -320,6 +321,7 @@ export function brokerRetestWebsocketPort(input: {
     const timeoutMs = Math.max(1, Math.min(req.timeoutMs ?? B.defaultTimeoutMs, B.maxTimeoutMs))
     const custody = {
       factLog,
+      universe: egressUniverseOf(null), // a retest dials no fork
       exchangeId,
       actor,
       actorTenant: actor ? tenantOf(actor) : null,

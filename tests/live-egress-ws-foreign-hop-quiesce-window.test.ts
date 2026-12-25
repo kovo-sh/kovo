@@ -166,7 +166,7 @@ function member(f: Readonly<HostExchangeFact>): RecordedProveExchange {
 
 /** One worker-B live-egress HTTP hop through the run's dispatch ledger (as `sendEgressDispatch` records it). */
 function hop(log: HostFactLog, id: string, method: string): Readonly<HostExchangeFact> {
-  const dispatch = originDispatchLedgerOf(log).dispatch(ORIGIN, method)
+  const dispatch = originDispatchLedgerOf(log).dispatch(ORIGIN, method, { kind: 'canonical' })
   dispatch.admitted()
   const fact = log.recordExchange({
     exchangeId: id,

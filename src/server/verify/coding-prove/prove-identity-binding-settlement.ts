@@ -1,6 +1,6 @@
 /**
  * C55-K2 `identity_binding` settlement under the `auth_state_machine` route (`layer: verify`). The untouched kernel
- * `evaluateIdentityBindingOracle` decides through the `identity_binding` projector; this module only seals host facts: the round's recorded exchanges and the
+ * `evaluateIdentityBindingOracle` decides; this module only seals host facts: the round's recorded exchanges and the
  * host canary ledger (`mintedCanaries`: each `victimCanary` plaintext bound to the first round exchange that carried its
  * handle, under that exchange's persona) and the run's auth custody (`HostFactLog.authCustody()`: digests of the vault
  * login identifiers / observed JWT `sub`, the only principal identity the kernel lets displace R's self). C80: a call
@@ -37,8 +37,8 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
-import type { BoundKernel, IdentityBindingInput } from '../../kernel/index.ts'
-import { settleThroughProjector, type LiveCustody } from './projector/live-settlement.ts'
+import type { IdentityBindingInput } from '../../kernel/index.ts'
+import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'
 
 /** Host principal custody of a round: the run's login-custody digests, or the host gap that leaves none to attest. */
 type RoundPrincipalCustody =
@@ -116,15 +116,8 @@ export function settleIdentityBindingCall(
     probe: firstRoleArm(state.exchanges, contracts, 'probe'),
     afterRead: firstRoleArm(state.exchanges, contracts, 'afterRead'),
   }
-  const result = settleThroughProjector('identity_binding', () =>
-    identityBindingCustodyOf(
-      core,
-      state,
-      arms,
-      inferPathTemplate(input, state.exchanges),
-      idpIssuance,
-    ),
-  )({ core, state, input })
+  const pathTemplate = inferPathTemplate(input, state)
+  const result = settleIdentityBindingArms(core, state, arms, pathTemplate, idpIssuance)
   core.onCounter?.(
     `coding_prove.identity_binding.${result.confirmed ? 'confirmed' : result.reasonCode}`,
   )
@@ -141,13 +134,8 @@ const NO_FOREIGN_MINT_HINT =
   "afterRead self-read's: a canary the self-reading persona minted itself (an owner resetting or re-reading " +
   'their own account) binds no foreign identity.'
 
-type IdentityBindingCustody = LiveCustody<
-  IdentityBindingInput,
-  ReturnType<BoundKernel['evaluateIdentityBindingOracle']>
->
-
-/** The kernel input over the round's F / R arms, owner mint and login custody, and the relay of its verdict. */
-function identityBindingCustodyOf(
+/** Seal the round's F / R arms, owner mint and login custody into the kernel input, and relay the kernel's verdict. */
+function settleIdentityBindingArms(
   core: ProveHostCore,
   state: RoundState,
   arms: {
@@ -156,11 +144,9 @@ function identityBindingCustodyOf(
   },
   pathTemplate: string | undefined,
   idpIssuance: IdpIssuanceCapture,
-): IdentityBindingCustody {
-  const gap = (code: string, hint: string): IdentityBindingCustody => ({
-    kind: 'settled',
-    result: rejectedSettlement(pathTemplate, code, hint, 'auth_state_machine'),
-  })
+): RoundExecutionResult {
+  const gap = (code: string, hint: string): RoundExecutionResult =>
+    rejectedSettlement(pathTemplate, code, hint, 'auth_state_machine')
   const { probe, afterRead } = arms
   if (!probe || !afterRead || probe === afterRead)
     return gap('missing_identity_binding_steps', MISSING_STEPS_HINT)
@@ -169,7 +155,7 @@ function identityBindingCustodyOf(
   if (premise.kind === 'none') return gap('missing_identity_binding_steps', NO_FOREIGN_MINT_HINT)
   const principals = roundPrincipalCustody(core)
   if (principals.kind === 'gap') return gap(principals.code, principals.hint)
-  const custody: IdentityBindingInput = {
+  const kernelInput: IdentityBindingInput = {
     graph: buildEvidenceFactGraph({ exchanges: roundFactExchanges(core, state), mintedCanaries }),
     claim: {
       canary: premise.mint.value,
@@ -184,26 +170,25 @@ function identityBindingCustodyOf(
       idpIssuance,
     },
   }
+  const { verdict } = judgeKernelWithKis(core, {
+    family: 'identity_binding',
+    evaluate: () => core.kernel.evaluateIdentityBindingOracle(kernelInput),
+    veto: () => null,
+    capture: () => ({ kind: 'direct', probeIds: [probe.exchangeId] }),
+  })
   const resolvedPath = normalizePathTemplate(probe.path)
-  return {
-    kind: 'sealed',
-    custody,
-    relay: verdict => {
-      if (!verdict.confirmed) {
-        return rejectedSettlement(
-          resolvedPath,
-          machineCode('identity_binding_rejected', verdict.rejectedBy),
-          verdict.reason,
-          'auth_state_machine',
-        )
-      }
-      return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
-        oracle: verdict.oracleId,
-        mechanism: verdict.mechanism,
-        vulnClass: 'auth_bypass',
-        evidence: verdict.evidence,
-        exchangeIds: [premise.mint.mintExchangeId, probe.exchangeId, afterRead.exchangeId],
-      })
-    },
-  }
+  if (!verdict.confirmed)
+    return rejectedSettlement(
+      resolvedPath,
+      machineCode('identity_binding_rejected', verdict.rejectedBy),
+      verdict.reason,
+      'auth_state_machine',
+    )
+  return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
+    oracle: verdict.oracleId,
+    mechanism: verdict.mechanism,
+    vulnClass: 'auth_bypass',
+    evidence: verdict.evidence,
+    exchangeIds: [premise.mint.mintExchangeId, probe.exchangeId, afterRead.exchangeId],
+  })
 }

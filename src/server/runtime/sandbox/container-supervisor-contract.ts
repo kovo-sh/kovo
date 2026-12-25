@@ -45,10 +45,22 @@ export interface PersistedLabContainerRef {
   containerName: string
 }
 
+/**
+ * One resource a run owns beyond its live stack state, claimed in the run ledger BEFORE it is created. `scope` is
+ * `'base'` for the booting stack's own resources (a failed boot disowns them), else what holds it (a fork).
+ */
+export type RunArtifact =
+  | { readonly kind: 'container'; readonly name: string; readonly scope: string }
+  | { readonly kind: 'volume'; readonly name: string; readonly scope: string }
+  | { readonly kind: 'fork_network'; readonly name: string; readonly scope: string }
+  | { readonly kind: 'proxy_dir'; readonly path: string; readonly scope: string }
+
 export interface LabRunRecord {
   version: 1
   runId: string
   networkName: string
+  /** Fork bridges beside the run's own network. Absent in records that hold none (older records stay loadable). */
+  forkNetworks?: string[]
   containerNames: string[]
   containerIds: string[]
   proxyContainerName?: string
@@ -99,6 +111,8 @@ export type LabArtifactCleanup =
 export interface LabRunResidual {
   containerNames: string[]
   networkName: string
+  /** Networks beyond `networkName` (fork bridges) the engine still holds. */
+  forkNetworks: string[]
   volumes: string[]
   images: string[]
   /** A label listing / registry read failed, so completion is unprovable: the record is retained even if empty. */

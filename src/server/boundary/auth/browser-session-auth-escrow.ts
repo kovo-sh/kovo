@@ -1,16 +1,16 @@
 /**
  * Server-side capture escrow and the interactive capture registry (split from `browser-session-auth.ts`).
  *
- * Completed `BrowserStorageBundle` secrets stay in a process-local, TTL-bounded, single-use escrow so raw
+ * Completed `CaptureSnapshot` secrets stay in a process-local, TTL-bounded, single-use escrow so raw
  * cookies, localStorage values, and Authorization headers never leave the server during interactive login
  * capture. The facade keeps the exported TTL/size tunables, the constant-time token comparison, and the
  * guarded `startInteractiveLoginCapture` entry point, and binds them here once at load through
  * {@link bindCaptureEscrowHost}.
  */
 import { randomBytes } from 'node:crypto'
-import type { BrowserStorageBundle } from '../custody/vault.ts'
+import type { CaptureSnapshot } from '../custody/vault.ts'
 import type { StartInteractiveCaptureOptions } from './browser-session-auth.ts'
-import { summarizeBrowserStorageBundle } from './browser-session-auth-interactive.ts'
+import { summarizeCapture } from './browser-session-auth-interactive.ts'
 import type {
   EscrowedCapture,
   InteractiveCaptureMetadata,
@@ -48,7 +48,7 @@ function captureEscrowHost(): CaptureEscrowHost {
 
 interface CaptureEscrowRecord {
   readonly projectId: string
-  readonly bundle: BrowserStorageBundle
+  readonly bundle: CaptureSnapshot
   readonly metadata: InteractiveCaptureMetadata
   readonly createdAt: number
   readonly expiresAt: number
@@ -56,7 +56,7 @@ interface CaptureEscrowRecord {
 }
 
 /**
- * Process-local server-side escrow holding completed `BrowserStorageBundle` secrets so raw
+ * Process-local server-side escrow holding completed `CaptureSnapshot` secrets so raw
  * cookies, localStorage values, and Authorization headers NEVER leave the server during
  * interactive login capture.
  */
@@ -112,7 +112,7 @@ export class CaptureEscrowStore {
 
   store(params: {
     projectId: string
-    bundle: BrowserStorageBundle
+    bundle: CaptureSnapshot
     metadata?: Partial<InteractiveCaptureMetadata>
     ttlMs?: number
   }): EscrowedCapture {
@@ -140,7 +140,7 @@ export class CaptureEscrowStore {
     }, ttlMs)
     timer.unref?.()
 
-    const summary = summarizeBrowserStorageBundle(params.bundle, params.metadata)
+    const summary = summarizeCapture(params.bundle, params.metadata)
     const metadata: InteractiveCaptureMetadata = {
       verifyOrigin: summary.verifyOrigin,
       verifyPath: summary.verifyPath,
@@ -168,7 +168,7 @@ export class CaptureEscrowStore {
   redeemWithMetadata(
     captureToken: string,
     projectId: string,
-  ): { bundle: BrowserStorageBundle; metadata: InteractiveCaptureMetadata } {
+  ): { bundle: CaptureSnapshot; metadata: InteractiveCaptureMetadata } {
     const { constantTimeStringEqual } = captureEscrowHost()
     this.pruneExpired()
     const token = captureToken.trim()

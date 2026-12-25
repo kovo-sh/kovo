@@ -44,10 +44,10 @@ import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-a
 import { FakeCdpBrowserPage } from './helpers/scoped-browser-port-fake.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import { takeVisitRawCustody } from '../src/server/boundary/browser/wire-tap-raw-custody.ts'
 import { redact } from '../src/server/redact.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
+import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { assessEnvelopeCompleteness } from '../src/server/kernel/evidence-view/wire-completeness.ts'
 import type { LiveRoleDenialExchange } from '../src/server/engine/live-role-denial-ledger.ts'
@@ -107,6 +107,8 @@ async function visitHarness(
   const factLog = new HostFactLog()
   const persisted: BrokerExchangeResult[] = []
   const ledger: LiveRoleDenialExchange[] = []
+  const denials = new LiveRoleDenialLedger({ custodyOf: () => [] })
+  denials.recordExchange = ex => void ledger.push(ex)
   const records: WireTapRecord[] = []
   const recorder = createBrowserVisitRecorder({
     grant: { personas: new Map() },
@@ -116,7 +118,7 @@ async function visitHarness(
       persisted.push(x)
       return `ex_${persisted.length}`
     },
-    roleDenialLedger: { recordExchange: ex => ledger.push(ex), markOriginTruncated: () => {} },
+    liveRoleDenial: { ledger: denials },
   })
   const exchangeIds: string[] = []
   const site: WireTapSite = {
@@ -136,9 +138,9 @@ async function visitHarness(
     xhrBodyBudget: { chars: 0 },
     onDenied: () => undefined,
     // Mirrors `runIsolatedVisit`: every non-asset exchange reaches the run's `onExchange` (the live recorder).
-    onRecord: (rec, ev) => {
+    onRecord: (rec, ev, raw) => {
       records.push(rec)
-      if (ev.exchange && !ev.assetHydration) exchangeIds.push(recorder.record(ev.exchange))
+      if (ev.exchange && !ev.assetHydration) exchangeIds.push(recorder.record(ev.exchange, raw))
     },
   }
   const route: WireTapRoute = {
@@ -197,7 +199,7 @@ describe('rendered-visit host facts keep the wire body length', () => {
     assert.ok(!JSON.stringify(records).includes(TOKEN))
   })
 
-  it('the raw capture is taken once: a re-recorded exchange falls back to the redacted projection', async t => {
+  it('an exchange recorded without its raw capture falls back to the redacted projection', async t => {
     const { persisted, recorder } = await visitHarness(t, formPage(TOKEN))
     const factLog = new HostFactLog()
     const again = createBrowserVisitRecorder({
@@ -205,9 +207,9 @@ describe('rendered-visit host facts keep the wire body length', () => {
       count: () => undefined,
       factLog,
       persist: () => 'ex_again',
-      roleDenialLedger: { recordExchange: () => {}, markOriginTruncated: () => {} },
+      liveRoleDenial: { ledger: new LiveRoleDenialLedger({ custodyOf: () => [] }) },
     })
-    again.record(persisted[0]!)
+    again.record(persisted[0]!, null)
     assert.ok(!factLog.getExchange('ex_again')?.rawResponseBody?.includes(TOKEN))
     assert.equal(recorder.dropped, 0)
   })
@@ -374,9 +376,9 @@ async function isolatedVisit(subrequests: readonly CdpRequest[], cdp = true) {
     },
     allowedOrigins: [APP],
     maxConcurrent: 1,
-    // The live recorder still takes the raw capture after the gate peeked it (peek is non-consuming).
-    onExchange: x => {
-      taken.push(takeVisitRawCustody(x)?.body ?? '<none>')
+    // The live recorder is handed the same raw capture the initiator gate parsed.
+    onExchange: (_exchange, raw) => {
+      taken.push(raw?.body ?? '<none>')
       return `ex_${taken.length}`
     },
   })

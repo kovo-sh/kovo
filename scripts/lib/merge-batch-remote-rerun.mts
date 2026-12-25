@@ -6,19 +6,14 @@
  * The remote command prints `KOVO_BASE_RERUN_EXIT=<rc>` after the scoped runner and always exits 0, so a test
  * failure (runner rc 1) is told apart from a killed / timed-out run (no sentinel, or rc 124/137 from `timeout`):
  * only a completed run is conclusive, and a non-zero rc that names no per-file verdict for some file is not
- * (merge-infra-verdict.mts). An unreachable node (exit 75) hands the re-run to the next distinct picked node; no
+ * (scoped-rerun-verdict.mts; a leaked handle after an all-pass exit is a clean verdict, a wall-cap hang is none). An unreachable node (exit 75) hands the re-run to the next distinct picked node; no
  * eligible node / every one unreachable falls back to `local` (`rerunTestsOnBase`, which itself places the re-run on
  * a pool node, never this host, when the pool registry disables `local`); every other remote fault is inconclusive
  * (never memoized, never blame). A second-host confirmation (`scope.kind === 'other_than'`) skips the hosts that
  * ran the first N/N; each run that executed reports its host through `req.ranOn`.
  */
 import { SCOPED_FILE_TIMEOUT_SEC } from './fast-test-hang-classifier.mts'
-import {
-  type BaseRerun,
-  type FailedCases,
-  type RerunOnBase,
-  scopedRerunCases,
-} from './merge-batch-main-red.mts'
+import { type BaseRerun, type RerunOnBase, scopedRerunCases } from './merge-batch-main-red.mts'
 import {
   type InfraVerdict,
   childVerdict,
@@ -27,6 +22,7 @@ import {
   shellExit,
 } from './merge-infra-verdict.mts'
 import { shellQuote } from './pool-remote-run.mts'
+import type { FailedCases } from './scoped-rerun-verdict.mts'
 
 export const BASE_RERUN_SENTINEL = 'KOVO_BASE_RERUN_EXIT='
 const UNREACHABLE_EXIT = 75

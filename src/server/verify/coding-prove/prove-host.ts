@@ -225,7 +225,7 @@ async function runRoundScriptPhase(
     if (floating) {
       read = () => ({
         confirmed: false,
-        pathTemplate: inferPathTemplate(input, state.exchanges),
+        pathTemplate: inferPathTemplate(input, state),
         failedStage: 'script_execution',
         reasonCode: 'unhandled_script_rejection',
         errorClass: 'script_error',
@@ -238,7 +238,7 @@ async function runRoundScriptPhase(
     roundAbort.abort(new Error('verification script phase ended'))
   }
   // T2/T3: a script write to the probed route after its probe (a `finally` restore) fails closed before settlement.
-  const laundered = read === null ? postProbeMutationOf(state.exchanges) : null
+  const laundered = read === null ? postProbeMutationOf(state) : null
   if (laundered !== null) {
     core.onCounter?.(`coding_prove.round${round}.post_probe_mutation_before_settlement`)
     const err = postProbeMutationError(laundered)
@@ -254,7 +254,7 @@ async function runRoundScriptPhase(
     state.clock,
     timeoutMs,
     read,
-    () => inferPathTemplate(input, state.exchanges),
+    () => inferPathTemplate(input, state),
     core.onCounter,
   )
   if (unregisteredMisuse) core.onCounter?.('coding_prove.misuse_code_unregistered')
@@ -262,7 +262,7 @@ async function runRoundScriptPhase(
 
   /** Classification of a thrown script-phase value (runs only as a realm job, see `readRoundFailureInRealm`). */
   function scriptFailureOf(err: unknown): RoundExecutionResult {
-    const pathTemplate = inferPathTemplate(input, state.exchanges)
+    const pathTemplate = inferPathTemplate(input, state)
     const msg = `${err instanceof Error ? err.message : String(err)}${lineSuffixOf(err, filename)}`
     if (err instanceof ProveRoundCancelledError) {
       // The run's upstream cancellation aborted mid-round: never a verdict, never a script-quality signal.
@@ -669,11 +669,12 @@ export class CodingProveHost {
       rounds: RejectedProofRounds,
       hostGap: DecisiveSlot['hostGap'],
     ) => {
-      const { exchanges } = rounds.round === 2 ? rounds.round2 : rounds.round1
+      const recorded = rounds.round === 2 ? rounds.round2 : rounds.round1
+      const { exchanges, probeAdjudication } = recorded
       this.core.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
-      decisive.probe = probeExchange(exchanges)?.exchangeId ?? null
+      decisive.probe = probeExchange(recorded)?.exchangeId ?? null
       decisive.hostGap = hostGap
-      this.onRejected?.(roundRejection(input, rounds.round, r, exchanges))
+      this.onRejected?.(roundRejection(input, rounds.round, r, recorded))
       return rejectedProofOutcome({
         ...rounds,
         input,
@@ -682,7 +683,12 @@ export class CodingProveHost {
         onCounter: this.core.onCounter,
         detail: [
           ...preflightAdvisoriesOf(input.script, r.reasonCode),
-          ...proveRejectionDetailOf({ result: r, exchanges, evidence: this.core.evidence }),
+          ...proveRejectionDetailOf({
+            result: r,
+            exchanges,
+            probeAdjudication,
+            evidence: this.core.evidence,
+          }),
         ],
       })
     }
@@ -715,15 +721,15 @@ export class CodingProveHost {
       cancel,
     )
     const r2 = settledRoundTwo(input.oracle, r1, attempt2.result)
+    const round2 = roundRecordOf(attempt2.exchanges, attempt2.out)
     if (!r2.confirmed) {
-      const round2 = roundRecordOf(attempt2.exchanges, attempt2.out)
       return withCleanupWarnings(
         rejected(r2, attempt2.notes, { round: 2, round1, round2 }, attempt2.hostGap),
         cleanupRows(attempt1, attempt2),
       )
     }
     this.core.onCounter?.('coding_prove.confirmed')
-    decisive.probe = receiptProbeExchangeIdOf(attempt2.exchanges, r2.receipt)
+    decisive.probe = receiptProbeExchangeIdOf(round2, r2.receipt)
     const receiptProbe = attempt2.exchanges.find(e => e.exchangeId === decisive.probe)
     const resolvedPath = r2.pathTemplate ?? r1.pathTemplate
     // The hop tap's identity of the same sent request: the route ledger settles the operation it sighted.

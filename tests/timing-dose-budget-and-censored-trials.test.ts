@@ -24,7 +24,10 @@ import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   armSettlementClock,
   ProveSettlementPhaseEndedError,
@@ -42,6 +45,8 @@ import {
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
+import { boundKernelSnapshotTestPort } from './helpers/prove-host-test-ports.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'c13-fp-timing-abn-h1-plateau-censored-bare-scalar'
@@ -140,13 +145,20 @@ describe('prove-timing-dose-budget', () => {
 })
 
 const ORIGIN = 'http://127.0.0.1:4100'
+/** The probe ids of every direct kernel evaluation, in order. */
+const judged: (readonly string[])[] = []
 const core = {
+  kernelSnapshots: boundKernelSnapshotTestPort({
+    onDirectKernelEvaluated: ids => void judged.push(ids),
+  }),
   runId: 'run-timing-dose-abn-h1',
   catalog: DEFAULT_PROVE_DIALECTS_CATALOG,
+  evidence: { kind: 'unbound', reason: 'unit-test' },
 } as unknown as ProveHostCore
 
 function roundState(): RoundState {
   return {
+    ...newRoundExecLedgers(),
     ...{ round: 1, explore: true, mints: new Map(), canaries: [], mathChallenges: [] },
     ...{ booleanPairs: [], booleanOperands: [], exchanges: [], deferred: [], oobMints: [] },
     ...{ seq: 100, notes: new Map() },
@@ -189,6 +201,7 @@ function exchange(state: RoundState, q: string, usedHandles: string[] = []): Rec
 
 /** Mint + benign baseline + dosed request; `replayFor(seconds)` answers each host trial (never resolving = hung). */
 async function settle(budgetMs: number, replayFor: (seconds: number) => Promise<void> | null) {
+  judged.length = 0
   const state = roundState()
   const mint = roundMintApi(core, state, new Set(), 'mysql_sleep')
   const handle = mint('timingDose', { unitSeconds: 0.06 }) as string
@@ -215,12 +228,13 @@ async function settle(budgetMs: number, replayFor: (seconds: number) => Promise<
       undefined,
     )
     const out = settleTimingDose({
+      envelope: sealRoundEnvelope(core, state),
       core,
       state,
       input,
       prepared: { kind: 'timing_dose', collection },
     })
-    return { out, sent }
+    return { out, sent, carrier: state.exchanges[1]!.exchangeId }
   } finally {
     for (const cleanup of state.deferred) cleanup()
   }
@@ -234,13 +248,15 @@ describe('timing_dose settlement budget + censoring', () => {
     assert.equal(out.reasonCode, 'timing_dose_schedule_over_budget')
     assert.equal(classifyKernelRejectCode(out.reasonCode), 'flash_suppliable')
     assert.equal(sent, 0)
+    assert.deepEqual(judged, [], 'refused before the kernel: nothing to account for')
   })
 
   it('a hung dosed trial is censored at its deadline and ends the schedule (never a sample count)', async () => {
     const started = performance.now()
-    const { out, sent } = await settle(2_000, s => (s === 0 ? Promise.resolve() : null))
+    const { out, sent, carrier } = await settle(2_000, s => (s === 0 ? Promise.resolve() : null))
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'timing_dose_censored_trial', String(out.hint))
+    assert.deepEqual(judged, [[carrier]], 'a kernel reject is accounted for by its dose carrier')
     assert.ok(sent < 18, `schedule stopped at the censored trial (sent ${sent})`)
     checkPerfBudget({
       file: import.meta.filename,
@@ -252,9 +268,10 @@ describe('timing_dose settlement budget + censoring', () => {
 
   it('clean twin: a linear sink inside its deadlines confirms', async () => {
     const sleep = (s: number) => new Promise<void>(r => setTimeout(r, s * 1000))
-    const { out, sent } = await settle(5_000, sleep)
+    const { out, sent, carrier } = await settle(5_000, sleep)
     assert.equal(out.reasonCode, 'timing_dose_confirmed', String(out.hint))
     assert.equal(sent, 18)
+    assert.deepEqual(judged, [[carrier]])
   })
 })
 

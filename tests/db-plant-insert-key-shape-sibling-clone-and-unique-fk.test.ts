@@ -210,6 +210,7 @@ describe('insertOwned never adds a second row to a 1:1 owner table', () => {
 const sqliteOfPostgres = (sql: string): string =>
   sql
     .replace(/convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g, "CAST(X'$1' AS TEXT)")
+    .replace(/\b(FROM|UPDATE) ONLY /g, '$1 ')
     .replaceAll('COALESCE(json_agg(', 'COALESCE(json_group_array(')
     .replaceAll('json_build_object(', 'json_object(')
     .replaceAll("'[]'::json", "'[]'")
@@ -257,7 +258,7 @@ describe('Postgres: pg_index unique keys feed the 1:1 guard and the key shape', 
         }
         if (sql.includes("contype = 'f'")) return JSON.stringify(PG_CATALOG.foreignKeys)
         if (sql.includes("contype = 'p'")) return JSON.stringify(PG_CATALOG.primaryKeys)
-        if (sql.includes('information_schema.columns')) return JSON.stringify(PG_CATALOG.columns)
+        if (sql.includes('attisdropped')) return JSON.stringify(PG_CATALOG.columns)
         return runSqlite(file, sqliteOfPostgres(sql))
       },
     }

@@ -55,6 +55,7 @@ import {
   MULTIPART_CSRF_PIN_KEY,
   multipartCsrfSeedsOf,
 } from './clean-twin-corpus-multipart-csrf-seeds.mts'
+import { ROLE_ORDER_PIN_KEY, roleOrderSeedsOf } from './clean-twin-corpus-role-order-seeds.mts'
 import { PREREQUISITE_PIN_KEY, prerequisiteSeedsOf } from './clean-twin-corpus-prereq-seeds.mts'
 import { isRec, type FuzzSubject } from './clean-twin-subject.mts'
 
@@ -295,6 +296,8 @@ export interface CorpusSeeds {
   readonly sqlContainment: FuzzFixture[]
   /** Every confirming TP multipart `r6k2Pins` input (`clean-twin-corpus-multipart-csrf-seeds.mts`): Family AW's seeds. */
   readonly multipartCsrf: FuzzFixture[]
+  /** Every confirming TP inline `intraRbacPin` case (`clean-twin-corpus-role-order-seeds.mts`): Family AX's seeds. */
+  readonly roleOrder: FuzzFixture[]
   /** Every confirming TP Mode-2 `browser_exec` (`cross_origin_message`) sealer pin, as a causal capsule. */
   readonly browserExecMessage: FuzzFixture[]
   /**
@@ -341,6 +344,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const ownerDemotion: FuzzFixture[] = []
   const sqlContainment: FuzzFixture[] = []
   const multipartCsrf: FuzzFixture[] = []
+  const roleOrder: FuzzFixture[] = []
   const browserExecMessage: FuzzFixture[] = []
   const browserExecPeerDenied: FuzzFixture[] = []
   for (const file of readdirSync(dir)
@@ -363,6 +367,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       sqlContainment.push(...sqlContainmentSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(MULTIPART_CSRF_PIN_KEY))
       multipartCsrf.push(...multipartCsrfSeedsOf(file, JSON.parse(text) as unknown))
+    if (text.includes(ROLE_ORDER_PIN_KEY))
+      roleOrder.push(...roleOrderSeedsOf(file, JSON.parse(text) as unknown))
     if (!text.includes(PIN_KEY)) continue
     const parsed: unknown = JSON.parse(text)
     if (!isRec(parsed)) continue
@@ -400,6 +406,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     ownerDemotion,
     sqlContainment,
     multipartCsrf,
+    roleOrder,
     browserExecMessage,
     browserExecPeerDenied,
   }

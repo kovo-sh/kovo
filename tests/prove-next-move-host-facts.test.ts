@@ -48,7 +48,7 @@ const exchange = (over: Partial<RecordedProveExchange>): RecordedProveExchange =
 const unbound = { kind: 'unbound', reason: 'no run fact log' } as const
 
 const detailOf = (result: RejectedRoundResult, exchanges: readonly RecordedProveExchange[]) =>
-  proveRejectionDetailOf({ result, exchanges, evidence: unbound })
+  proveRejectionDetailOf({ probeAdjudication: null, result, exchanges, evidence: unbound })
 
 const GRANT = 'intervening_share_or_grant'
 const probe = exchange({
@@ -99,6 +99,7 @@ describe('intervening_share_or_grant: run-wide vs in-window grant facts', () => 
     const out = rejectedProofOutcome({
       round: 1,
       round1: {
+        probeAdjudication: null,
         exchanges,
         mintKinds: ['victimCanary'],
         browserRoleTags: [],

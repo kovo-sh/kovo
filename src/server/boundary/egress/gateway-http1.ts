@@ -41,30 +41,23 @@ import { withEgressFloor } from './wire-stream.ts'
 import type { WirePhase } from './wire-stream.ts'
 import type { EgressPolicy, EgressRawHttp1Options } from './gateway.ts'
 
-const RAW_WIRE_PATH_BY_URL = new WeakMap<URL, string>()
-
 /** Node `http.request` accepts only `\u0021-\u00ff` request-target bytes (else `ERR_UNESCAPED_CHARACTERS` on write). */
 const isValidRawWirePath = (rawPath: string): boolean =>
   rawPath.startsWith('/') && !rawPath.startsWith('//') && !/[^\u0021-\u00ff]/.test(rawPath)
 
 /**
- * Bind an admission-approved raw wire request-target to an ephemeral per-hop `URL` instance.
- * Consumed strictly by the pinned H1, proxied H1, and H2 wire writers (never leaks across `new URL` redirects).
+ * The origin-form request-target one hop is written with: its admission-approved verbatim `rawPath`, else the path of
+ * `url`. Every wire writer (pinned H1, proxied H1, H2) takes `rawPath` as an explicit option of that one hop, so a
+ * redirect never inherits it. An invalid one throws: it is never replaced by the normalized path.
  */
-export function bindRawWirePath(url: URL, rawPath: string): URL {
+export function originFormOf(url: URL, rawPath: string | undefined): string {
+  if (rawPath === undefined) return `${url.pathname}${url.search}`
   if (!isValidRawWirePath(rawPath)) {
     throw new Error(
       'Raw wire path must be a single-slash origin-form path of visible \\u0021-\\u00ff characters.',
     )
   }
-  RAW_WIRE_PATH_BY_URL.set(url, rawPath)
-  return url
-}
-
-/** Read the admission-bound raw wire request-target for `url`, or `undefined` when absent. */
-export function rawWirePathOf(url: URL): string | undefined {
-  const raw = RAW_WIRE_PATH_BY_URL.get(url)
-  return raw !== undefined && isValidRawWirePath(raw) ? raw : undefined
+  return rawPath
 }
 
 // ---------------------------------------------------------------------------
@@ -556,7 +549,7 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
             ...(family ? { family } : {}),
             port: urlDialPort(url),
           }),
-      path: rawWirePathOf(url) ?? `${url.pathname}${url.search}`,
+      path: originFormOf(url, options.rawPath),
       method,
       agent: false,
       signal,

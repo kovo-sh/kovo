@@ -2,6 +2,7 @@
  * Session-jar data shapes of the request broker (split out of `broker-jar.ts`, behavior-preserving; re-exported there)
  * and the one process-wide principal lineage registry every jar's incarnation cell is stamped from.
  */
+import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
 import {
   createPrincipalLineageRegistry,
   type JarLineageCell,
@@ -19,18 +20,9 @@ export const principalLineage: PrincipalLineageRegistry = createPrincipalLineage
 
 export interface JarCookieEntry {
   key: string
-  /** Origin that issued the cookie. Host-only cookies are scoped strictly to it. */
+  /** Origin that issued the cookie. Host-only cookies are scoped strictly to it (port included). */
   origin: string
-  /** RFC-6265 Domain scope (hostname). Equals the issuing hostname when host-only. */
-  domain: string
-  hostOnly: boolean
-  name: string
-  value: string
-  path: string
-  secure: boolean
-  httpOnly: boolean
-  sameSite: string | null
-  expiresAt?: number
+  readonly cookie: CustodyCookie
   /** Epoch ms of the most recent Set-Cookie write for this jar entry. */
   setAt: number
   /**
@@ -57,17 +49,19 @@ export interface StoredCsrfToken {
   pairStamp?: string
 }
 
-/** Browser-safe projection of a jar cookie, used to mirror non-HttpOnly cookies into Playwright. */
-export interface BrowserMirrorCookie {
-  name: string
-  value: string
-  domain: string
-  path: string
-  secure: boolean
-  httpOnly: boolean
-  sameSite: 'Strict' | 'Lax' | 'None'
-  /** Epoch ms, like every custody expiry; `toPlaywrightSeedCookie` alone converts to Playwright's seconds. */
-  expires?: number
+/** A cookie slot a server cleared, as Playwright's `clearCookies` filter spells it. */
+export interface ClearedCookieSlot {
+  readonly name: string
+  /** Leading dot for a `Domain` cookie, the bare host for a host-only one. */
+  readonly domain: string
+  readonly path: string
+}
+
+/** What a page open on the jar's session must change to observe the jar: slots to clear, then cookies to set. */
+export interface JarRotationDelta {
+  readonly cleared: readonly ClearedCookieSlot[]
+  /** The jar's live page-readable cookies. */
+  readonly live: readonly CustodyCookie[]
 }
 
 export interface SessionJar {
@@ -81,6 +75,8 @@ export interface SessionJar {
   persona?: string
   scopeRevision: number
   cookies: Map<string, JarCookieEntry>
+  /** Slots the server cleared, by jar key (a vault cookie the jar never held included); a page mirrors them. */
+  readonly cleared: Map<string, ClearedCookieSlot>
   /** CSRF tokens this jar handle writes (a run-scoped jar handle's own per-worker sub-map). */
   csrfTokens: Map<string, StoredCsrfToken>
   /**

@@ -8,12 +8,14 @@
  *     host attests as per-request (`isPerRequestLeaf`). Either it is of another known tenant (whether that record is meant
  *     to be shared is the reviewer's question; where an argument names the object, a selector the route may ignore, the
  *     actor's own baseline must lack some of the leaves, or two empty exports match), or the request names no object at
- *     all and the route draws a role line: a higher-ranked same-tenant principal was served it and another was refused;
+ *     all and the route draws a role line: a same-tenant principal the wire ranks above the actor (`dominatesOnWire`)
+ *     was served it and another was refused;
  *   - `counterparty_written_value`: the probe shows a value another principal wrote, which the actor never sent, which its
  *     own later read of the same operation does not show, and which no write on the actor's side (its own, a same-tenant
  *     or an anonymous one) since that read sent itself or may have produced as a server default (`statesField`);
- *   - `same_object_refused`: a same-tenant peer of equal or higher rank was refused that very object, so the route does
- *     read the selector and restricts it (`restrictingPeerDenials`).
+ *   - `same_object_refused`: a same-tenant peer the wire ranks above the actor, or an equal of an actor proven
+ *     restricted, was refused that very object, so the route does read the selector and restricts it
+ *     (`wirePeerDenialsOf`).
  */
 import { isDeepStrictEqual } from 'node:util'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
@@ -28,18 +30,18 @@ import { surelyBefore } from './state-pollution.ts'
 import {
   claimReferencedIds,
   decodedRequestOf,
+  dominatesOnWire,
   emptyJsonRootOf,
   isAnonymousKisFact,
+  isPolicyRefusalOf,
   isRefusedProbe,
   isSameOperation,
-  isTypedRefusalOfProbe,
+  namesNoObject,
   namesProbedObject,
-  objectArgsOf,
   principalOf,
-  rankRelationOf,
   requestTextOf,
   responseLeavesOf,
-  restrictingPeerDenials,
+  wirePeerDenialsOf,
 } from './wire-facts.ts'
 
 export type CounterpartyWitness =
@@ -72,7 +74,7 @@ const leavesHold = (leaves: Leaves, value: string): boolean =>
 const hasLetter = (text: string): boolean => text.toLowerCase() !== text.toUpperCase()
 
 /** The instant a leaf states as a date with a time of day, or `null`: a bare number or a dated label is no clock. */
-function clockOf(text: string | undefined): number | null {
+export function clockOf(text: string | undefined): number | null {
   if (text === undefined) return null
   const at = text.indexOf(':')
   const isDigit = (c: string | undefined): boolean => c !== undefined && c >= '0' && c <= '9'
@@ -143,7 +145,7 @@ export function counterpartyWitnessOf(
 ): CounterpartyWitness | null {
   const leaves = wholeLeavesOf(probe)
   if (leaves === null || isRefusedProbe(probe) || isAnonymousKisFact(snapshot, probe)) return null
-  if (restrictingPeerDenials(snapshot, probe).length > 0) return 'same_object_refused'
+  if (wirePeerDenialsOf(snapshot, probe).length > 0) return 'same_object_refused'
 
   const facts = snapshot.facts.filter(f => f !== probe && f.origin === probe.origin)
   const own = facts.filter(f => f.actorPersona === probe.actorPersona)
@@ -217,19 +219,13 @@ export function counterpartyWitnessOf(
     )
   }
 
-  const decoded = decodedRequestOf(probe)
-  const { argSlots } = decoded
-  const ignorableSelector = argSlots.some(slot => slot.location !== 'path')
-  // A GraphQL inline literal (`invoice(id: 1)`) names an object without an argument slot.
-  const objectArgs = objectArgsOf(probe, decoded)
-  const namesNoObject =
-    argSlots.length === 0 && objectArgs !== null && Object.keys(objectArgs).length === 0
-  // A lower role's `403` or typed `2xx` refusal of a request that names no object: the operation is restricted by role.
+  const ignorableSelector = decodedRequestOf(probe).argSlots.some(slot => slot.location !== 'path')
+  // Another principal's `403` or typed `2xx` refusal of a request that names no object: the operation is restricted by role.
   const drawsRoleLine =
-    namesNoObject &&
+    namesNoObject(probe) &&
     others.some(
       f =>
-        (foldStatus(f.status).kind === 'forbidden' || isTypedRefusalOfProbe(snapshot, f, probe)) &&
+        isPolicyRefusalOf(snapshot, f, probe) &&
         isSameOperation(f, probe, snapshot.opId) &&
         actor.tenant !== null &&
         principalOf(snapshot, f).tenant === actor.tenant &&
@@ -239,8 +235,7 @@ export function counterpartyWitnessOf(
     const them = principalOf(snapshot, f)
     if (actor.tenant === null || them.tenant === null) return false
     const isPeer = them.tenant === actor.tenant
-    if (isPeer && !(drawsRoleLine && rankRelationOf(them.role, actor.role) === 'higher'))
-      return false
+    if (isPeer && !(drawsRoleLine && dominatesOnWire(snapshot, them.handle, probe))) return false
     if (!isPeer && ignorableSelector && baselines.length === 0) return false
     if (!decodedRequestOf(f).isReadOperation || !namesProbedObject(snapshot, f, probe)) return false
     const served = wholeLeavesOf(f)

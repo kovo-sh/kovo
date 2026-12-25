@@ -10,6 +10,7 @@
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { LEGACY_ALTERNATE_WITNESSES_KEY } from '../src/lead.ts'
 import {
   thinWireEffectOf,
   type SealedEffectSource,
@@ -22,7 +23,6 @@ import {
 } from './helpers/review-offer.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
-  ALTERNATE_WITNESSES_EVIDENCE_KEY,
   runTier2JudgedPass,
   type AttorneyBrief,
   type AttorneyInvocation,
@@ -40,6 +40,7 @@ import type {
   KisCanary,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const ORIGIN = 'http://app-a.test'
 const SEARCH = '/api/v1/search/advance'
@@ -134,7 +135,7 @@ const lead = (
   witnessKind: 'wire_probe_2xx',
   kisSnapshotId,
   exchangeIds: ['p'],
-  evidence: alternates.length === 0 ? {} : { [ALTERNATE_WITNESSES_EVIDENCE_KEY]: alternates },
+  evidence: alternates.length === 0 ? {} : { [LEGACY_ALTERNATE_WITNESSES_KEY]: alternates },
   attemptCount: 1,
   supersededByFindingId: null,
   operatorDisposition: 'open',
@@ -165,6 +166,7 @@ async function passOf(
   const briefs: AttorneyBrief[] = []
   const recorded: string[] = []
   const summary = await runTier2JudgedPass({
+    onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     effects,
     lanes: 4,
@@ -229,6 +231,7 @@ describe('cross-route unrelated-denial decoy (POST search, authenticated-open wi
         fact('c', 'admin_a', 200),
         fact('c2', 'editor_a', 403),
         fact('anon', null, 401),
+        ...rankedAbove(fact('c2', 'editor_a', 403), fact('p', 'viewer_a', 200)),
       ],
     })
     assert.ok(caseFileOf(sameOpDenied, UNRELATED).includes('observed denials of OTHER objects'))

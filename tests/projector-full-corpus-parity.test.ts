@@ -7,7 +7,7 @@
  *     after, anon, controls, transcript and prior-run grants picked per pin), whose verdict is pinned to the case's
  *     `expected.confirmed` here too, so the reference cannot drift from the incumbent gate silently;
  *   - PROJECTOR: the same recorded exchanges in host order, each tagged only with the `kovo.prove` arm that sent it,
- *     settled end to end through `sdk-minimal-surface.ts` (`MINIMAL_KOVO_SDK.prove`) -> `projector/universal-fact-projector.ts` ->
+ *     settled end to end through `helpers/minimal-prove.ts` (`proveMinimal`) -> `projector/universal-fact-projector.ts` ->
  *     `oracles/<family>.projector.ts` (the transcript, the synthesized anon controls and every custody claim the pure
  *     fact sealer attributes -- owner / mutation canary, premise, target tenant -- are derived, never pinned).
  * The two snapshots must be byte-identical in the persisted tagged-JSON codec.
@@ -39,10 +39,7 @@ import {
   type KisPersona,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
-import {
-  MINIMAL_KOVO_SDK,
-  type MinimalProveRequest,
-} from '../src/server/verify/coding-prove/sdk-minimal-surface.ts'
+import { proveMinimal, type MinimalProveRequest } from './helpers/minimal-prove.ts'
 import { GENERATED_ORACLE_PROJECTORS } from '../src/server/verify/coding-prove/oracles/generated-oracle-projectors.ts'
 import {
   HOST_CUSTODY_ARM,
@@ -50,10 +47,6 @@ import {
   type ProveArm,
   type ProveFact,
 } from '../src/server/verify/coding-prove/projector/universal-fact-projector.ts'
-import {
-  proveArmSchedule,
-  proveArmScheduleLabel,
-} from '../src/server/verify/coding-prove/projector/universal-control-synthesizer.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 import {
@@ -467,7 +460,7 @@ function assertFamilyParity(cases: readonly Case[], pair: (c: Case) => ParityPai
       )
     // Deep-frozen facts and custody: a projection that wrote to the round would throw here.
     deepFreeze([request.facts, request.custody])
-    const out = MINIMAL_KOVO_SDK.prove(request)
+    const out = proveMinimal(request)
     if (out.kind !== 'projected') {
       drift.push(`${c.id}: refused ${JSON.stringify(out.refusal)}`)
       continue
@@ -511,13 +504,13 @@ describe('universal projector fails closed', () => {
     const observe = { key: 'observe', ordinal: 0 }
     const facts = request.facts.map((f, i) => (i === 0 ? { ...f, arms: [...f.arms, observe] } : f))
     assert.equal(
-      refusal(MINIMAL_KOVO_SDK.prove({ ...request, facts } as MinimalProveRequest)),
+      refusal(proveMinimal({ ...request, facts } as MinimalProveRequest)),
       'unknown_intent_key',
     )
     const transcript = [{ key: 'transcript', ordinal: 0 }]
     const transcriptArm = request.facts.map((f, i) => (i === 0 ? { ...f, arms: transcript } : f))
     assert.equal(
-      refusal(MINIMAL_KOVO_SDK.prove({ ...request, facts: transcriptArm } as MinimalProveRequest)),
+      refusal(proveMinimal({ ...request, facts: transcriptArm } as MinimalProveRequest)),
       'unknown_intent_key',
     )
   })
@@ -529,12 +522,12 @@ describe('universal projector fails closed', () => {
       arms: [...f.arms, { key: 'probe', ordinal: 0 }],
     }))
     assert.equal(
-      refusal(MINIMAL_KOVO_SDK.prove({ ...request, facts: twoProbes } as MinimalProveRequest)),
+      refusal(proveMinimal({ ...request, facts: twoProbes } as MinimalProveRequest)),
       'ambiguous_slot',
     )
     const noProbe = request.facts.map(f => ({ ...f, arms: f.arms.filter(a => a.key !== 'probe') }))
     assert.equal(
-      refusal(MINIMAL_KOVO_SDK.prove({ ...request, facts: noProbe } as MinimalProveRequest)),
+      refusal(proveMinimal({ ...request, facts: noProbe } as MinimalProveRequest)),
       'missing_slot',
     )
   })
@@ -542,29 +535,12 @@ describe('universal projector fails closed', () => {
   test('an unknown oracle is refused', () => {
     const { request } = sample()
     const bogus = { ...request, oracle: 'no_such_oracle' } as unknown as MinimalProveRequest
-    assert.equal(refusal(MINIMAL_KOVO_SDK.prove(bogus)), 'unknown_family')
+    assert.equal(refusal(proveMinimal(bogus)), 'unknown_family')
   })
 })
 
-describe('control synthesizer and minimal SDK surface', () => {
-  test('peer arms join the strict host order only on a lab with 3+ tenants', () => {
-    assert.equal(
-      proveArmScheduleLabel(proveArmSchedule(2)),
-      's0 -> anon_control -> s1 -> probe -> s2 -> s3',
-    )
-    assert.equal(
-      proveArmScheduleLabel(proveArmSchedule(3)),
-      's0 -> anon_control -> peer_control -> s1 -> probe -> s2 -> s3 -> peer_own_readback',
-    )
-  })
-
-  test('the 7-member kovo.d.ts is thunk-only: no oracle, no anonymous control, no unbacked chain', () => {
-    const dts = MINIMAL_KOVO_SDK.renderDts()
-    for (const member of ['origin', 'users', 'user', 'mint', 'prove', 'sync', 'settle'])
-      assert.ok(dts.includes(`  readonly ${member}:`) || dts.includes(`  ${member}(`), member)
-    for (const gone of ['oracle:', 'anonControl', 'chain('])
-      assert.ok(!dts.includes(gone), `${gone} is not part of the worker surface`)
-    assert.ok(dts.includes('  probe: KovoArm'), 'the probe is the one required arm')
+describe('generated projector index', () => {
+  test('every generated projector is keyed by its own family', () => {
     for (const [family, module] of Object.entries(GENERATED_ORACLE_PROJECTORS))
       assert.equal(module.family, family)
   })
@@ -584,15 +560,14 @@ describe('control synthesizer and minimal SDK surface', () => {
     )
   }
 
-  test('the generator keeps the projector index and the minimal kovo.d.ts fresh (real process)', () => {
+  test('the generator keeps the projector index fresh (real process)', () => {
     const r = gen(['--check'])
     assert.equal(r.status, 0, r.stderr)
     const families = Object.keys(GENERATED_ORACLE_PROJECTORS).sort().join(', ')
     assert.ok(r.stdout.includes(`projectors: ${families})`), r.stdout)
   })
 
-  // In-process `main()` for the temp-copy runs: a `--root` outside this checkout never loads the SDK surface, so each
-  // run skips a fresh Node + TypeScript boot; the real-process entry point stays covered by the `--check` run above.
+  // In-process `main()` for the temp-copy runs: each run skips a fresh Node + TypeScript boot; the real-process entry point stays covered by the `--check` run above.
   const genInProcess = async (args: readonly string[]) => {
     let stdout = ''
     let stderr = ''

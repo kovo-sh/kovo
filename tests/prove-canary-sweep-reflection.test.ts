@@ -102,6 +102,7 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
   it('surfaces the un-requested cross-tenant read and excludes the reflected echo', () => {
     const lines = sweepLines(
       proveRejectionDetailOf({
+        probeAdjudication: null,
         result,
         exchanges: [ownerSetup(), probe(404)],
         evidence: recorded(runLog()),
@@ -129,6 +130,7 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
     })
     assert.equal(log.getExchange('list-unrecorded')?.requestHeaders, null)
     const lines = proveRejectionDetailOf({
+      probeAdjudication: null,
       result,
       exchanges: [ownerSetup(), probe(404)],
       evidence: recorded(log),
@@ -149,6 +151,7 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
       rawResponseBody: JSON.stringify({ id: CANARY, found: false }),
     })
     const lines = proveRejectionDetailOf({
+      probeAdjudication: null,
       result,
       exchanges: [ownerSetup(), probe(403)],
       evidence: recorded(log),
@@ -160,6 +163,7 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
     const list = exchange({ exchangeId: 'list-a', seq: 2 })
     const lines = sweepLines(
       proveRejectionDetailOf({
+        probeAdjudication: null,
         result,
         exchanges: [ownerSetup(), list, probe(401)],
         evidence: recorded(runLog()),
@@ -172,6 +176,7 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
     const slug = 'acme-widget-7f3a9c41'
     const lines = sweepLines(
       proveRejectionDetailOf({
+        probeAdjudication: null,
         result,
         exchanges: [ownerSetup(slug, slug), probe(404)],
         evidence: recorded(runLog(slug)),
@@ -182,11 +187,13 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
 
   it('does not sweep when the probe was served, or no run fact log is bound', () => {
     const served = proveRejectionDetailOf({
+      probeAdjudication: null,
       result,
       exchanges: [ownerSetup(), probe(200)],
       evidence: recorded(runLog()),
     })
     const unbound = proveRejectionDetailOf({
+      probeAdjudication: null,
       result,
       exchanges: [ownerSetup(), probe(404)],
       evidence: { kind: 'unbound', reason: 'no_run_log' },
@@ -200,6 +207,7 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
       requestBody: JSON.stringify({ name: CANARY, note: 'x' }),
     })
     const lines = proveRejectionDetailOf({
+      probeAdjudication: null,
       result,
       exchanges: [setup, probe(404)],
       evidence: recorded(runLog()),

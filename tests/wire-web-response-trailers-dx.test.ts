@@ -30,7 +30,7 @@ import { collectH2Body, h2Headers } from '../src/server/boundary/transport/trans
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { RuntimeHttpResponse } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { ProveHttpBodyError } from '../src/server/verify/coding-prove/prove-http-body.ts'
-import { mapProveWireBodyText } from '../src/server/verify/coding-prove/prove-wire-body.ts'
+import { mapProveWireBodyText } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 import { findHandleSpans } from '../src/server/verify/coding-prove/prove-handle-subst.ts'
 import { mintHandle } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { assertNoForgedMintHandle } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
@@ -53,17 +53,14 @@ interface SentRequest {
 
 function stubHost(respond: (path: string) => RuntimeHttpResponse) {
   const sent: SentRequest[] = []
-  const send = Object.assign(
-    async (
-      _persona: string | null,
-      req: { method: string; url: string; body?: string; bodyBase64?: string },
-    ) => {
-      const path = new URL(req.url).pathname
-      sent.push({ method: req.method, path, body: req.body, bodyBase64: req.bodyBase64 })
-      return respond(path)
-    },
-    { byteBodies: true },
-  )
+  const send = async (
+    _persona: string | null,
+    req: { method: string; url: string; body?: string; bodyBase64?: string },
+  ) => {
+    const path = new URL(req.url).pathname
+    sent.push({ method: req.method, path, body: req.body, bodyBase64: req.bodyBase64 })
+    return respond(path)
+  }
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
     runId: 'web-response',

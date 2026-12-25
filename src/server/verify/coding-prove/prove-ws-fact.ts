@@ -31,6 +31,7 @@ import type { WsCredentialAttestation } from '../../boundary/transport/broker-ws
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeHeaders } from '../../boundary/transport/broker-types.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
+import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import { foldHeaderLines } from '../../boundary/transport/transport-websocket.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { joinWsFrameTexts } from '../../protocol/operation-ir.ts'
@@ -129,6 +130,8 @@ export function wsUnattestedCustodyOf(
 export interface WsConversationCustody {
   /** The run fact log (`null`: nothing to bound, the conversation is sent unrecorded). */
   readonly factLog: HostFactLog | null
+  /** The universe the upgrade dials (the broker request's host-stamped fork dial). */
+  readonly universe: EgressUniverse
   /** Host-minted fact-log id (the prove host's round exchange id). */
   readonly exchangeId: string
   readonly actor: string | null
@@ -160,7 +163,11 @@ export async function sendRecordedWsConversation(
   const { factLog } = custody
   const wire = custody.actor === null ? blankAnonymousCredentialFrames(custody, req) : req
   if (!factLog) return send(wire)
-  const dispatch = originDispatchLedgerOf(factLog).dispatch(req.origin, WS_EXCHANGE_METHOD)
+  const dispatch = originDispatchLedgerOf(factLog).dispatch(
+    req.origin,
+    WS_EXCHANGE_METHOD,
+    custody.universe,
+  )
   try {
     const sentAtMs = Date.now()
     let plane1: BrokerWsRawCapture | null = null

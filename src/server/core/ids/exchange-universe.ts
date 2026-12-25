@@ -14,5 +14,12 @@ export type EgressUniverse =
 /** The live target's id; a host-minted fork id always carries a random or counted suffix, so it never equals it. */
 export const CANONICAL_UNIVERSE = 'canonical'
 
+const CANONICAL_EGRESS: EgressUniverse = Object.freeze({ kind: 'canonical' })
+
+/** The universe a hop reaches: its host-stamped lab fork dial's, or the live target when it carries none. */
+export const egressUniverseOf = (
+  forkDial: { readonly forkId: string } | null | undefined,
+): EgressUniverse => (forkDial ? { kind: 'fork', forkId: forkDial.forkId } : CANONICAL_EGRESS)
+
 export const exchangeUniverseIdOf = (universe: EgressUniverse): string =>
   universe.kind === 'fork' ? universe.forkId : CANONICAL_UNIVERSE

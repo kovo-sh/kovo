@@ -28,7 +28,7 @@ Transport wrapper: `foundry/scripts/remote-lab-exec.sh --host <alias>` (`--check
 - **Reserves:** `local` keeps **40% cores + 16 GiB** for interactive desktop; headless nodes keep **15% + 6 GiB** (up to 85% utilization).
 - **Backpressure:** headroom below the job kind's admission floor (`22%` standard, `8%` for `merge-gate`/`worker-gate`/`preflight-review`; `pool-scheduler.mjs pick --min-headroom` overrides) or no fit → `POOL_WAIT` (re-probes every `--pool-poll-sec`); idle batch runs 1 job (`POOL_FLOOR`) to avoid thrashing; missing capability / all offline exits `69`. Offline nodes drop out of placement non-fatally; escalate a verified offline node on first sight ([`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md) #22; hygiene Playbook F also checks daily).
 - **Remote placement contract:** a job lands remotely via its `remoteCmd` (run locally with `KOVO_POOL_NODE`, `KOVO_POOL_HOST`, `KOVO_POOL_REMOTE`, `KOVO_POOL_JOB_KIND`; it owns transport) or via git-bundle SSH dispatch (`--remote-repo-dir` / `remoteBundle`); other jobs stay local.
-- **Cluster bar (`parallel-pulse.sh --json` `cluster`):** `jobsByNode`, `headlessSkew` (`(max − min) / max`), `queueWaitMs` p50/p95, `containersByNode`, PSI (from `pool-leases.json` + `pool-events.jsonl`). On `ACTION CLUSTER_SKEW` / `CLUSTER_QUEUE_WAIT` / `CONTAINERS_OVER_CAP` / `CONTAINERS_UNCAPPED` / `UNLEASED_PLACEMENTS`, fix routing — never add a static cap.
+- **Cluster bar (`parallel-pulse.sh --json` `cluster`):** `jobsByNode`, `headlessSkew` (`(max − min) / max`), `queueWaitMs` p50/p95, `containersByNode`, PSI (from `pool-leases.json` + `pool-events.jsonl`). On `ACTION CLUSTER_SKEW` / `CLUSTER_QUEUE_WAIT` / `CONTAINERS_OVER_CAP` / `CONTAINERS_UNCAPPED` / `UNLEASED_PLACEMENTS`, apply the fix the alert line names (`CONTAINERS_UNCAPPED`: set the node's `maxStandingContainers` in `warm-farm-topology.json`); never add a static concurrency cap.
 
 ### Transport & Security Invariant (non-negotiable)
 
@@ -46,7 +46,7 @@ Transport wrapper: `foundry/scripts/remote-lab-exec.sh --host <alias>` (`--check
 
 ## 3. Autonomous Opus Bug-Hunt & Forensics Factory
 
-- **3-angle research audits in parallel (`--mode research` Opus):** (a) wiring/flags/dual paths, (b) auth/canary/FactGraph plumbing, (c) prompts/reject-hints/runtime↔prompt drift → structural summaries (`file:line`, mechanism class, lease split).
+- **Research audits in parallel (`--mode research` Opus; lens count per [`audit-fanout.md`](../room-manager/rules/audit-fanout.md)), covering at least:** (a) wiring/flags/dual paths, (b) auth/canary/FactGraph plumbing, (c) prompts/reject-hints/runtime↔prompt drift → structural summaries (`file:line`, mechanism class, lease split).
 - **Forensics miners in parallel:** Opus workers run `node scripts/wave-forensics-summary.mjs --runs-dir <dir> --json` and read `topRejectedAttempts` (`{ oracle, vulnClass, failedStage, reasonCode, count }`) — zero raw bodies, logs, or probe strings.
 - **Convert, don't patch:** every mined cluster becomes a class-level host capability fix + clean-twin `0.0%` FP guard + `<5s` class guard on its own disjoint stream.
 
@@ -65,4 +65,4 @@ Transport wrapper: `foundry/scripts/remote-lab-exec.sh --host <alias>` (`--check
 | 4. Continuous QA                   | merge gates, kernel post-review, bug-hunt                       | existing feeder / pulse rules                                                        |
 
 - **Approval boundary:** auto-run `$0` / read-only work silently (Lanes 2–3, gate re-runs); keep 1-tap `<pino-action>` before any new coding DAG (Lane 1), kernel changes listed in [human-only-decisions.md](../room-manager/rules/human-only-decisions.md) (routine kernel fixes go through R3-05 review without a card), release cut, or live Flash spend outside the active objective ([`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md) #14).
-- **`ACTION CLUSTER_UNDERUTILIZED`** (`parallel-pulse.sh`: headless nodes `>= 60%` free, `< 6` jobs, idle Docker) → start Lane 3 shadow sweep on idle Docker nodes + `node scripts/next-council-gate.mjs --json` to fill Lane 2 (never auto-start a coding DAG from this alert alone).
+- **`ACTION CLUSTER_UNDERUTILIZED`** (`parallel-pulse.sh`: 2+ online headless nodes, all `>= 60%` free, `< 6` jobs, and idle Docker or `0` jobs) → start Lane 3 shadow sweep on idle Docker nodes + `node scripts/next-council-gate.mjs --json` to fill Lane 2 (never auto-start a coding DAG from this alert alone).

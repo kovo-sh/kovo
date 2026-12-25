@@ -46,7 +46,7 @@ import {
   thinWireEffectOf,
   type ThinWireSettlement,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import { restrictingPeerDenials } from '../src/server/verify/policy-corroboration/wire-facts.ts'
+import { wirePeerDenialsOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import {
   captureTenancyCanarySnapshot,
   saveKernelInputSnapshot,
@@ -62,6 +62,7 @@ import {
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { bodylessExchange } from './helpers/run-wire-summaries.ts'
+import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const ORIGIN = 'http://app-a.test'
 
@@ -289,6 +290,7 @@ async function passOf(
   assert.equal(leads.length, 1, `${item.id}: admitted`)
   let calls = 0
   const summary = await runTier2JudgedPass({
+    onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     effects: WIRE_ONLY,
     lanes: 4,
@@ -492,8 +494,10 @@ test('(6c) FC-9: a peer write refused without the probe request custody is no au
     const p = fact('p', 'POST', PATH, 'viewer', 200, { ok: true }, probe)
     const d = fact('d', 'POST', PATH, 'admin', 403, ACCESS_DENIED, peer)
     return (
-      restrictingPeerDenials(snapshotOf('access_control', [p, d], { controls: ['d'] }), p).length >
-      0
+      wirePeerDenialsOf(
+        snapshotOf('access_control', [p, d, ...rankedAbove(d, p)], { controls: ['d'] }),
+        p,
+      ).length > 0
     )
   }
   const own = { cookie: 'sid=1', 'x-csrf-token': token('1') }
@@ -561,6 +565,11 @@ test('(7) a real store and kernel: only a grant or handle that can reach an expl
     ['member_a', 'GET', '/api/projects/7', 200, { id: 7, name: 'x' }],
     ['member_a2', 'GET', '/api/projects/7', 403, { error: 'no' }],
   ]
+  /** The run's own reads that rank `member_a2` above `member_a`; no prove round saw them. */
+  const RANKING: readonly Hop[] = [
+    ['member_a2', 'GET', '/api/audit', 200, { entries: 3 }],
+    ['member_a', 'GET', '/api/audit', 403, { error: 'no' }],
+  ]
   const DOC = { id: 'doc_5Rk2mW9q', title: CANARY }
   const SEED: Hop = ['owner_b', 'POST', '/api/docs', 201, DOC, { title: CANARY }]
   const SHARE: Hop = [
@@ -579,7 +588,8 @@ test('(7) a real store and kernel: only a grant or handle that can reach an expl
   const tenantOf = (who: string | null) => (who === null ? null : who === 'owner_b' ? 't-b' : 't-a')
 
   /** Records the run in order, settles one real tenancy round over it, and gates the explore lead on the two reads. */
-  const judge = async (hops: readonly Hop[]): Promise<[kernelReason: string, gate: string]> => {
+  const judge = async (round: readonly Hop[]): Promise<[kernelReason: string, gate: string]> => {
+    const hops = [...RANKING, ...round]
     const { run } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
     const worker = randomUUID()
     storage.client
@@ -613,7 +623,7 @@ test('(7) a real store and kernel: only a grant or handle that can reach an expl
       }
     })
     const at = (hop: Hop): TenancyCanaryExchange => sent[hops.indexOf(hop)]!
-    const own: readonly Hop[] = [SEED, PROBE, ANON, ...READS]
+    const own: readonly Hop[] = [SEED, PROBE, ANON, ...READS, ...RANKING]
     const input: TenancyCanaryInput = {
       mode: 'read',
       victimCanary: CANARY,

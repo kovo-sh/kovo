@@ -64,8 +64,10 @@ import type { LabPlantPersona } from '../../runtime/lab/lab-db-plant-startup.ts'
 import { boundSnapshotPort } from './prove-db-universe-port.ts'
 import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { roundDbUniverseOf } from './prove-fork-round-ledger.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { nextHostTick, roundHostOrder, runAxisDbReadSpan } from './prove-host-order.ts'
+import { dbDispatchUniversesOf } from './prove-origin-dispatch-ledger.ts'
 import type { PreProbeHop } from './prove-pre-probe-arms.ts'
 import {
   proveCausalRunLedger,
@@ -600,6 +602,7 @@ export function originQuiesceOf(
       startSeq: cursor.startSeq,
       endSeq: factLogHighWater(log),
       anchorOrigin: cursor.anchorOrigin,
+      universes: dbDispatchUniversesOf(roundDbUniverseOf(state.fork)),
       opening: { kind: 'cursor', heldTokens: cursor.heldTokens },
     },
     roundQuiesceScopeOf(core, state.session),

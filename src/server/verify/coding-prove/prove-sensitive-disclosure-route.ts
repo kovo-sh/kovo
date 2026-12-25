@@ -188,7 +188,7 @@ export async function prepareSensitiveDisclosure({
     kind: 'settled',
     result,
   })
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const mode = input.mode ?? SECRET_MINT
   if (mode !== SECRET_MINT && mode !== PROJECTION)
     return settled(

@@ -23,6 +23,7 @@ import {
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import type { SeamCounter } from '../src/server/core/ports/run-graph.ts'
 import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
+import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { preRoundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
@@ -89,7 +90,7 @@ const windowOf = (log: HostFactLog) =>
 
 /** One probe hop through the run's dispatch ledger (as the live egress does). */
 function probeHop(log: HostFactLog, exchangeId: string, method: string, path: string): void {
-  const dispatch = originDispatchLedgerOf(log).dispatch(ORIGIN, method)
+  const dispatch = originDispatchLedgerOf(log).dispatch(ORIGIN, method, { kind: 'canonical' })
   dispatch.admitted()
   dispatch.recorded(
     log.recordExchange({ exchangeId, method, origin: ORIGIN, pathAndQuery: path, status: 200 }),
@@ -123,7 +124,7 @@ function browserRun() {
     count: name => counters.push(name),
     factLog: log,
     persist: () => `page_${(n += 1)}`,
-    roleDenialLedger: { recordExchange: () => {}, markOriginTruncated: () => {} },
+    liveRoleDenial: { ledger: new LiveRoleDenialLedger({ custodyOf: () => [] }) },
   })
   // A scoped-browser grant spreads the run grant: the hop carries the same scope object.
   const openHop = (grant: { readonly scopePolicy?: never } = { scopePolicy }): BrowserHopDispatch =>
@@ -132,6 +133,7 @@ function browserRun() {
       url: new URL(`${ORIGIN}/api/reset`),
       method: 'POST',
       assetHydration: false,
+      universe: { kind: 'canonical' },
     })
   return { log, recorder, counters, openHop }
 }
@@ -146,7 +148,7 @@ describe('browser pre-send dispatch spans on the run ledger', () => {
     // The page write lands AFTER the readback (fact seq 3) and is closed by the visit recorder.
     const x = pageWrite('/api/reset')
     hop.bind(x)
-    const exchangeId = run.recorder.record(x)
+    const exchangeId = run.recorder.record(x, null)
     hop.settle()
     const fact = run.log.getExchange(exchangeId)!
     assert.ok(fact.seq > 2, 'the page write completed after the readback')
@@ -166,7 +168,7 @@ describe('browser pre-send dispatch spans on the run ledger', () => {
     hop.onQuiesceAdmitted()
     const x = pageWrite('/api/reset')
     hop.bind(x)
-    run.recorder.record(x)
+    run.recorder.record(x, null)
     hop.settle()
     const proof = windowOf(run.log)
     assert.equal(proof.foreignMutationsInWindow, 0)
@@ -186,6 +188,7 @@ describe('browser pre-send dispatch spans on the run ledger', () => {
       url: new URL(`${ORIGIN}/main.js`),
       method: 'GET',
       assetHydration: true,
+      universe: { kind: 'canonical' },
     })
     asset.onQuiesceAdmitted()
     asset.settle()
@@ -200,8 +203,8 @@ describe('no fabricated completion-order mark under observed concurrency', () =>
     const ledger = originDispatchLedgerOf(log)
     probeHop(log, 'a1', 'POST', '/api/items') // anchor, seq 1
     // Two dispatches open at once: the ledger observes the overlap (mode flips, permanently).
-    const x = ledger.dispatch(ORIGIN, 'GET')
-    const y = ledger.dispatch(ORIGIN, 'GET')
+    const x = ledger.dispatch(ORIGIN, 'GET', { kind: 'canonical' })
+    const y = ledger.dispatch(ORIGIN, 'GET', { kind: 'canonical' })
     assert.equal(ledger.mode, 'concurrent_live')
     x.settle()
     y.settle()
@@ -250,14 +253,14 @@ describe('no fabricated completion-order mark under observed concurrency', () =>
 
   it('the observed mode is monotone: sequential dispatches after an overlap stay concurrent_live', () => {
     const ledger = new OriginDispatchLedger()
-    const a = ledger.dispatch(ORIGIN, 'GET')
+    const a = ledger.dispatch(ORIGIN, 'GET', { kind: 'canonical' })
     a.settle()
     assert.equal(ledger.mode, 'serial_retest')
-    const b = ledger.dispatch(ORIGIN, 'GET')
-    const c = ledger.dispatch(ORIGIN, 'GET')
+    const b = ledger.dispatch(ORIGIN, 'GET', { kind: 'canonical' })
+    const c = ledger.dispatch(ORIGIN, 'GET', { kind: 'canonical' })
     b.settle()
     c.settle()
-    ledger.dispatch(ORIGIN, 'GET').settle()
+    ledger.dispatch(ORIGIN, 'GET', { kind: 'canonical' }).settle()
     assert.equal(ledger.mode, 'concurrent_live')
   })
 })

@@ -5,7 +5,8 @@ import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
 import type { SignInHeaderCustody } from './custody-manifest-schema.ts'
 import { admitSessionSnapshot } from './persona-session-snapshot-budget.ts'
-import type { ObservedCustodyManifest } from './vault-types.ts'
+import { canonicalOrigin, normalizeOriginIndexedDb } from './persona-session-snapshot.ts'
+import type { ObservedCustodyManifest, PlaywrightIndexedDb } from './vault-types.ts'
 
 /**
  * W3C Secure Contexts "potentially trustworthy" origin for cookie `Secure` / `SameSite=None` semantics: `https:`, or
@@ -13,7 +14,7 @@ import type { ObservedCustodyManifest } from './vault-types.ts'
  * cookies and attaches `SameSite=None; Secure` cookies to cross-site requests. Non-loopback `http:` (RFC1918, DNS
  * names that merely resolve to loopback) is never trustworthy. The ONE predicate shared by cookie capture
  * (`cookieCodec.readSetCookie`), HTTP replay (`frameForSessionOrigin`) and browser seeding (`filterCookiesForOrigin`,
- * `toPlaywrightSeedCookie`), so a cookie the vault keeps is attached identically in HTTP and browser modes.
+ * `pageCookieOf`), so a cookie the vault keeps is attached identically in HTTP and browser modes.
  */
 export function isTrustworthyCookieOrigin(url: URL): boolean {
   if (url.protocol === 'https:') return true
@@ -37,8 +38,10 @@ export interface PersonaCookieRecord {
    * attachment value.
    */
   issuedSameSite?: 'Strict' | 'Lax' | 'None' | 'omitted'
-  /** CHIPS `Partitioned` cookie (keyed to a top-level site); Mode 2 cross-site seeding drops it, never repairs it. */
+  /** Issued with CHIPS `Partitioned`: a browser keys it to the top-level site it was set under. */
   partitioned?: boolean
+  /** That top-level site, when a browser jar reported it; absent when custody only saw the `Set-Cookie` line. */
+  partitionKey?: string
   /** Epoch milliseconds; omitted for session cookies. */
   expires?: number
 }
@@ -62,6 +65,7 @@ export interface PersonaOriginAttachment {
 export interface PersonaStorageSnapshot {
   localStorage?: Record<string, string>
   sessionStorage?: Record<string, string>
+  indexedDB?: readonly PlaywrightIndexedDb[]
 }
 
 /**
@@ -75,10 +79,7 @@ export interface PersonaCredentialBundle {
   /** Default headers for every attached origin; read-only once declared (frames copy, never alias). */
   headers?: HeaderBag
   attachments?: PersonaOriginAttachment[]
-  storage?: PersonaStorageSnapshot
-  /** Origins allowed to receive `storage` defaults when no attachment explicitly opts in. */
-  storageOrigins?: string[]
-  /** Q4: Per-origin storage snapshots so sibling origins never clobber same-named keys. */
+  /** Web storage per exact origin, so sibling origins never clobber same-named keys. */
   storageByOrigin?: Record<string, PersonaStorageSnapshot>
 }
 
@@ -241,6 +242,7 @@ function sanitizeCookieRecords(input: unknown): PersonaCookieRecord[] {
         : {}),
       ...(isIssuedSameSite(rec.issuedSameSite) ? { issuedSameSite: rec.issuedSameSite } : {}),
       ...(rec.partitioned === true ? { partitioned: true } : {}),
+      ...(typeof rec.partitionKey === 'string' ? { partitionKey: rec.partitionKey } : {}),
       ...(typeof rec.expires === 'number' && Number.isFinite(rec.expires) && rec.expires > 0
         ? { expires: Math.floor(rec.expires) }
         : {}),
@@ -290,7 +292,7 @@ export function sanitizeHeaders(input: unknown): CustodyHeaderMap {
   return custodyHeaderMap(out)
 }
 
-function sanitizeStorageSnapshot(input: unknown): PersonaStorageSnapshot | null {
+function sanitizeStorageSnapshot(input: unknown, origin: string): PersonaStorageSnapshot | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null
   const pick = (raw: unknown): Record<string, string> | undefined => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
@@ -302,10 +304,12 @@ function sanitizeStorageSnapshot(input: unknown): PersonaStorageSnapshot | null 
   }
   const localStorage = pick((input as PersonaStorageSnapshot).localStorage)
   const sessionStorage = pick((input as PersonaStorageSnapshot).sessionStorage)
-  if (!localStorage && !sessionStorage) return null
+  const indexedDB = normalizeOriginIndexedDb((input as PersonaStorageSnapshot).indexedDB, origin)
+  if (!localStorage && !sessionStorage && !indexedDB.length) return null
   return {
     ...(localStorage ? { localStorage } : {}),
     ...(sessionStorage ? { sessionStorage } : {}),
+    ...(indexedDB.length ? { indexedDB } : {}),
   }
 }
 
@@ -362,9 +366,9 @@ function sanitizeStorageByOrigin(input: unknown): Record<string, PersonaStorageS
   if (!input || typeof input !== 'object' || Array.isArray(input)) return {}
   const out: Record<string, PersonaStorageSnapshot> = {}
   for (const [rawOrigin, rawSnapshot] of Object.entries(input as Record<string, unknown>)) {
-    const origin = sanitizeOriginPattern(rawOrigin)
+    const origin = canonicalOrigin(rawOrigin)
     if (!origin) continue
-    const snapshot = sanitizeStorageSnapshot(rawSnapshot)
+    const snapshot = sanitizeStorageSnapshot(rawSnapshot, origin)
     if (!snapshot) continue
     out[origin] = snapshot
   }
@@ -401,27 +405,6 @@ function mergeHeadersCaseInsensitive(base: HeaderBag, override: HeaderBag): Reco
   return out
 }
 
-function matchingStorageByOrigin(
-  bundle: PersonaCredentialBundle,
-  origin: string,
-  target: URL,
-): PersonaStorageSnapshot | null {
-  const map = bundle.storageByOrigin
-  if (!map) return null
-  if (Object.prototype.hasOwnProperty.call(map, origin)) return map[origin] ?? null
-  let best: PersonaStorageSnapshot | null = null
-  let bestScore = -1
-  for (const [pattern, snapshot] of Object.entries(map)) {
-    if (!originMatchesAttachment(target, pattern)) continue
-    const score = pattern.includes('*') ? pattern.length : 10_000
-    if (score > bestScore) {
-      best = snapshot
-      bestScore = score
-    }
-  }
-  return best
-}
-
 /**
  * Normalize an untrusted bundle (operator import, persisted file, adapter output). Throws when the normalized bundle is
  * over the snapshot budget.
@@ -437,33 +420,15 @@ function sanitizePersonaBundle(input: unknown): PersonaCredentialBundle | undefi
   const cookies = sanitizeCookieRecords(rec.cookies)
   const headers = sanitizeHeaders(rec.headers)
   const attachments = sanitizeAttachments(rec.attachments)
-  const storage = sanitizeStorageSnapshot(rec.storage)
   const storageByOrigin = sanitizeStorageByOrigin(rec.storageByOrigin)
-  const storageOrigins = Array.isArray(rec.storageOrigins)
-    ? [
-        ...new Set(
-          rec.storageOrigins
-            .map(sanitizeOriginPattern)
-            .filter((origin): origin is string => Boolean(origin)),
-        ),
-      ]
-    : []
   const hasStorageByOrigin = Object.keys(storageByOrigin).length > 0
-  if (
-    !cookies.length &&
-    !Object.keys(headers).length &&
-    !attachments.length &&
-    !storage &&
-    !hasStorageByOrigin
-  )
+  if (!cookies.length && !Object.keys(headers).length && !attachments.length && !hasStorageByOrigin)
     return undefined
   return {
     v: 2,
     ...(cookies.length ? { cookies } : {}),
     ...(Object.keys(headers).length ? { headers } : {}),
     ...(attachments.length ? { attachments } : {}),
-    ...(storage ? { storage } : {}),
-    ...(storageOrigins.length ? { storageOrigins } : {}),
     ...(hasStorageByOrigin ? { storageByOrigin } : {}),
   }
 }
@@ -596,41 +561,18 @@ export function frameForSessionOrigin(
     headers.Cookie = cookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; ')
   }
 
-  const originStorage = matchingStorageByOrigin(bundle, origin, parsedOrigin)
-  const hasPerOriginStorageMap = Boolean(
-    bundle.storageByOrigin && Object.keys(bundle.storageByOrigin).length > 0,
-  )
-  const storageSource = originStorage ?? (hasPerOriginStorageMap ? null : (bundle.storage ?? null))
-  const storageMode =
-    attachment?.storage ??
-    (originStorage
-      ? 'both'
-      : bundle.storageOrigins?.length
-        ? bundle.storageOrigins.some(pattern => originMatchesAttachment(parsedOrigin, pattern))
-          ? 'both'
-          : false
-        : attachmentsDeclared
-          ? false
-          : 'both')
-  const storage =
-    storageSource && storageMode !== false
-      ? {
-          ...(storageMode !== 'session' && storageSource.localStorage
-            ? { localStorage: { ...storageSource.localStorage } }
-            : {}),
-          ...(storageMode !== 'local' && storageSource.sessionStorage
-            ? { sessionStorage: { ...storageSource.sessionStorage } }
-            : {}),
-        }
-      : null
+  const held = bundle.storageByOrigin?.[parsedOrigin.origin]
+  const mode = attachment?.storage ?? 'both'
+  const kept: PersonaStorageSnapshot = {
+    ...(mode !== 'session' && held?.localStorage ? { localStorage: { ...held.localStorage } } : {}),
+    ...(mode !== 'local' && held?.sessionStorage
+      ? { sessionStorage: { ...held.sessionStorage } }
+      : {}),
+    ...(mode !== 'session' && held?.indexedDB ? { indexedDB: held.indexedDB } : {}),
+  }
+  const storage = mode !== false && Object.keys(kept).length > 0 ? kept : null
 
-  if (!Object.keys(headers).length && !cookies.length) {
-    // Storage-only bundles still need a frame for browser hydration, but no HTTP attachment.
-    if (!storage || (!storage.localStorage && !storage.sessionStorage)) return null
-  }
-  return {
-    headers,
-    cookies,
-    storage: storage && (storage.localStorage || storage.sessionStorage) ? storage : null,
-  }
+  // A storage-only session still needs a frame (a page hydrates from it), but no HTTP attachment.
+  if (!Object.keys(headers).length && !cookies.length && !storage) return null
+  return { headers, cookies, storage }
 }

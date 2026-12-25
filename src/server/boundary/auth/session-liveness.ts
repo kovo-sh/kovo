@@ -3,8 +3,8 @@
  *
  * 1. `verifySessionLiveness(probeFn, signature)`: a refreshed browser session is only "refreshed" when
  *    the verify probe classifies it as alive. Login redirects, anonymous login shells, HTTP auth
- *    challenges and typed protocol denials produce a `dead` verdict. MFA / CAPTCHA / lockout
- *    interstitials are a typed `blocked` verdict. Neither may silently downgrade to anonymous.
+ *    challenges and typed protocol denials produce a `dead` verdict, which never silently downgrades to anonymous.
+ *    Body error codes and vendor headers of a live answer are the app's own evidence, never a session verdict.
  * 2. Wire-truth credential precedence (`selectWireTruthCredential` and the storage-token scan) lives in
  *    `session-wire-truth.ts`, re-exported here.
  */
@@ -35,7 +35,6 @@ export type SessionLivenessState =
       reason: 'redirect_login' | 'login_shell' | 'unauthorized_status'
         | 'graphql_unauthenticated' | 'protocol_unauthenticated' | 'revoked'
     }
-  | { status: 'blocked'; reason: 'mfa' | 'captcha' | 'lockout' }
   | { status: 'inconclusive'; reason: 'server_error' | 'unexpected_status' | 'incomplete_evidence' | 'privilege_drift' }
 type FailedLiveness = Exclude<SessionLivenessState, { status: 'alive' }>
 
@@ -57,28 +56,35 @@ export type LivenessProbeFn = (method: string, path: string) => Promise<Liveness
 /** Existing probe body limit, checked against the registered character budget. */
 export const LIVENESS_MAX_BODY_BYTES: typeof SESSION_LIVENESS_BUDGET.maxBodyChars = 262_144
 
-const WIRE_AUTH_ERROR = z.enum([
-  'session_revoked', 'token_revoked', 'session_expired', 'token_expired', 'jwt_expired', 'invalid_token',
+/**
+ * Residual Heuristic (Debt): the login-interstitial codes, read (with `423`) only from a credential response by
+ * {@link loginInterstitialOf}, never by a live session verdict. Delete once challenges are classified structurally.
+ */
+const LOGIN_INTERSTITIAL_CODE = z.enum([
   'needs_second_factor', 'mfa_required', 'totp_required', 'captcha_required', 'account_locked',
 ])
-type WireAuthError = z.infer<typeof WIRE_AUTH_ERROR>
-const WIRE_AUTH_ERROR_ENVELOPE = z.strictObject({
+const LOGIN_INTERSTITIAL_ENVELOPE = z.strictObject({
   ok: z.literal(false).optional(),
-  error: WIRE_AUTH_ERROR.optional(),
-  code: WIRE_AUTH_ERROR.optional(),
-  error_code: WIRE_AUTH_ERROR.optional(),
+  error: LOGIN_INTERSTITIAL_CODE.optional(),
+  code: LOGIN_INTERSTITIAL_CODE.optional(),
+  error_code: LOGIN_INTERSTITIAL_CODE.optional(),
   message: z.string().optional(),
   error_description: z.string().optional(),
 })
-const BLOCKED_AUTH_CODES = {
+export type LoginInterstitial = 'mfa' | 'captcha' | 'lockout'
+const LOGIN_INTERSTITIALS = {
   needs_second_factor: 'mfa', mfa_required: 'mfa', totp_required: 'mfa',
   captcha_required: 'captcha', account_locked: 'lockout',
-} as const satisfies Partial<Record<WireAuthError, 'mfa' | 'captcha' | 'lockout'>>
+} as const satisfies Record<z.infer<typeof LOGIN_INTERSTITIAL_CODE>, LoginInterstitial>
 const HTML_DOC_RE = /^\s*(?:<!doctype\s+html|<html[\s>])/i
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+/**
+ * Residual Heuristic (Debt): framework RPC redirect headers, a verdict only when the target is the configured login URL
+ * (`matchesLoginUrl`). Delete once the Flight codec exposes its redirect target.
+ */
 const RPC_REDIRECT_HEADERS = ['x-action-redirect', 'x-nextjs-redirect'] as const
 const PROBE_BASE = 'http://liveness.invalid'
-const AUTH_DEAD_REASONS = { 401: 'http_401', 407: 'http_407', 419: 'http_419', 440: 'http_440' } as const
+const AUTH_DEAD_REASONS = { 401: 'http_401', 419: 'http_419', 440: 'http_440' } as const
 
 export interface SessionExpiryRequestContext {
   method?: string
@@ -95,38 +101,31 @@ export interface SessionExpiryResponseInput extends LivenessProbeResult, AuthLiv
 
 export type SessionExpiryReason =
   | 'http_401'
-  | 'http_407'
   | 'http_419'
   | 'http_440'
   | 'http_403_session_expired'
   | 'login_redirect'
-  | 'clerk_signed_out'
   | 'protocol_unauthenticated'
   | 'spa_login_shell'
   | 'rpc_login_redirect'
   /** The persona's jar generation was killed by a wire-attested session end (`SessionEndTripwire`). */
   | 'session_end_wire'
 
-type BlockedReason = Extract<SessionLivenessState, { status: 'blocked' }>['reason']
 type InconclusiveReason = Extract<SessionLivenessState, { status: 'inconclusive' }>['reason']
 
 /**
  * Actionable expiry verdict, discriminated on `expired`: an expired session always names its reason and is never
- * also blocked / inconclusive; a live session is at most one of blocked or inconclusive. The `?: undefined` slots
- * keep `signal.blocked` / `signal.inconclusive` / `signal.redirectTarget` readable on every arm while making mixed
- * states a compile error.
+ * also inconclusive. The `?: undefined` slots keep `signal.inconclusive` / `signal.redirectTarget` readable on every
+ * arm while making mixed states a compile error.
  */
 export type SessionExpirySignal =
   | {
       readonly expired: true
       readonly reason: SessionExpiryReason
       readonly redirectTarget?: string
-      readonly blocked?: undefined
       readonly inconclusive?: undefined
     }
-  | (SessionNotExpired & { readonly blocked: BlockedReason; readonly inconclusive?: undefined })
-  | (SessionNotExpired & { readonly inconclusive: InconclusiveReason; readonly blocked?: undefined })
-  | (SessionNotExpired & { readonly blocked?: undefined; readonly inconclusive?: undefined })
+  | (SessionNotExpired & { readonly inconclusive?: InconclusiveReason })
 type SessionNotExpired = { readonly expired: false; readonly reason: null; readonly redirectTarget?: undefined }
 
 type AuthStateObservation = LivenessProbeResult & AuthLivenessCalibration & {
@@ -138,7 +137,6 @@ type AuthState = Exclude<SessionLivenessState, { status: 'dead' }> | {
   status: 'dead'
   reason: SessionExpiryReason
   redirectTarget?: string
-  revoked?: true
   graphql?: true
 }
 
@@ -259,14 +257,19 @@ function decodeAuthEnvelope(
   return envelope ? decodeProtocolResponse(envelope, response) : null
 }
 
-function readWireAuthError(json: unknown, status: number | undefined): WireAuthError | undefined {
-  if (status === undefined || status < 200 || (status >= 300 && status < 400) || status >= 500) return undefined
-  const envelope = WIRE_AUTH_ERROR_ENVELOPE.safeParse(json)
-  if (!envelope.success) return undefined
+const typedJson = (body: string | undefined): unknown =>
+  body && /^[[{]/.test(body.trimStart()) ? parseBody(body) : undefined
+
+/** MFA / CAPTCHA / lockout interstitial of a credential (sign-in or CSRF prefetch) response; `null` for any other answer. */
+export function loginInterstitialOf(status: number, text: string): LoginInterstitial | null {
+  if (status === 423) return 'lockout'
+  if (status < 200 || (status >= 300 && status < 400) || status >= 500) return null
+  const envelope = LOGIN_INTERSTITIAL_ENVELOPE.safeParse(typedJson(evidenceBody(text)))
+  if (!envelope.success) return null
   const { ok, error_code, code, error } = envelope.data
-  if (status < 300 && ok !== false) return undefined
-  const codes = new Set([error_code, code, error].filter(value => value !== undefined))
-  return codes.size === 1 ? codes.values().next().value : undefined
+  if (status < 300 && ok !== false) return null
+  const [only, ...others] = new Set([error_code, code, error].filter(value => value !== undefined))
+  return only !== undefined && others.length === 0 ? LOGIN_INTERSTITIALS[only] : null
 }
 
 function matchesAnonymousShell(input: AuthStateObservation, body: string | undefined): boolean {
@@ -319,30 +322,20 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
   }
 
   const body = input.bodyIncomplete ? undefined : evidenceBody(input.body)
-  const json = body && /^[[{]/.test(body.trimStart()) ? parseBody(body) : undefined
-  const code = readWireAuthError(json, status)
+  const json = typedJson(body)
   const onRequestedRoute = !final || !requested ||
     (final.pathname === requested.pathname && final.search === requested.search && final.hash === requested.hash)
-  const blocked = code && Object.hasOwn(BLOCKED_AUTH_CODES, code)
-    ? BLOCKED_AUTH_CODES[code as keyof typeof BLOCKED_AUTH_CODES] : undefined
-  if (blocked || status === 423) return { status: 'blocked', reason: blocked ?? 'lockout' }
-  if (headers['x-clerk-auth-status']?.trim().toLowerCase() === 'signed-out') {
-    return { status: 'dead', reason: 'clerk_signed_out' }
-  }
 
-  const challengeErrors = status === 401 || status === 403 ? bearerChallengeErrors(input.headers ?? {}) : null
-  const revoked = code === 'session_revoked' || code === 'token_revoked' ||
-    challengeErrors?.has('session_revoked') || challengeErrors?.has('token_revoked')
   if (status !== undefined && Object.hasOwn(AUTH_DEAD_REASONS, status)) {
-    const reason = AUTH_DEAD_REASONS[status as keyof typeof AUTH_DEAD_REASONS]
-    return { status: 'dead', reason, ...(revoked ? { revoked: true } : {}) }
+    return { status: 'dead', reason: AUTH_DEAD_REASONS[status as keyof typeof AUTH_DEAD_REASONS] }
   }
   if (status === 403) {
     const matchedAnonymous = input.expectedStatus !== undefined && input.expectedStatus >= 200 &&
       input.expectedStatus < 300 && input.anonymousStatus === status && onRequestedRoute
-    if (revoked || challengeErrors?.has('invalid_token') || code === 'invalid_token' ||
-        code === 'session_expired' || code === 'token_expired' || code === 'jwt_expired' || matchedAnonymous) {
-      return { status: 'dead', reason: 'http_403_session_expired', ...(revoked ? { revoked: true } : {}) }
+    // RFC 6750 §3.1: `invalid_token` in a Bearer challenge covers expired and revoked tokens. The same word in the
+    // body is an ordinary app denial (an invite or reset token) and proves nothing about the session.
+    if (matchedAnonymous || bearerChallengeErrors(input.headers ?? {}).has('invalid_token')) {
+      return { status: 'dead', reason: 'http_403_session_expired' }
     }
     const calibratedAllowed = input.expectedStatus !== undefined && input.expectedStatus >= 200 &&
       input.expectedStatus < 300 && onRequestedRoute
@@ -393,6 +386,20 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
   return { status: 'alive' }
 }
 
+/** Actionable expiry of one response, from the same {@link classifyAuthState} the browser refresh uses. */
+export function detectSessionExpiry(input: SessionExpiryResponseInput): SessionExpirySignal {
+  const verdict = classifyAuthState(input)
+  switch (verdict.status) {
+    case 'alive': return { expired: false, reason: null }
+    case 'inconclusive': return { expired: false, reason: null, inconclusive: verdict.reason }
+    case 'dead': {
+      const { reason, redirectTarget } = verdict
+      return { expired: true, reason, ...(redirectTarget !== undefined ? { redirectTarget } : {}) }
+    }
+    default: return assertNever(verdict)
+  }
+}
+
 /** Preserve the existing browser refresh verdict names over the shared classification. */
 export function classifyLivenessProbe(probe: LivenessProbeResult, signature: AuthLivenessSignature): SessionLivenessState {
   const verdict = classifyAuthState({
@@ -401,7 +408,6 @@ export function classifyLivenessProbe(probe: LivenessProbeResult, signature: Aut
     verificationPath: signature.verifyPath,
   })
   if (verdict.status !== 'dead') return verdict
-  if (verdict.revoked) return { status: 'dead', reason: 'revoked' }
   switch (verdict.reason) {
     case 'login_redirect':
     case 'rpc_login_redirect':
@@ -428,7 +434,7 @@ export async function verifySessionLiveness(
   return classifyLivenessProbe(probe, signature)
 }
 
-export type SessionLivenessFailureCode = 'SESSION_DEAD' | 'SESSION_BLOCKED' | 'SESSION_INCONCLUSIVE'
+export type SessionLivenessFailureCode = 'SESSION_DEAD' | 'SESSION_INCONCLUSIVE'
 
 /** Typed refusal: a refresh whose liveness probe was not `alive` never reports `refreshed`. */
 export class SessionLivenessError extends Error {
@@ -446,7 +452,7 @@ export class SessionLivenessError extends Error {
     this.name = 'SessionLivenessError'
     this.verdict = verdict
     this.evidence = evidence
-    this.code = verdict.status === 'dead' ? 'SESSION_DEAD' : verdict.status === 'blocked' ? 'SESSION_BLOCKED' : 'SESSION_INCONCLUSIVE'
+    this.code = verdict.status === 'dead' ? 'SESSION_DEAD' : 'SESSION_INCONCLUSIVE'
   }
 }
 

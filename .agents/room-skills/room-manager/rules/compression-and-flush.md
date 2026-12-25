@@ -28,7 +28,7 @@ Hard if/then operating triggers. Complements [`test-ladder.md`](../../../rules/t
 ## 5. Stream-First Auto-Diagnose & Fast-Failover Verification Economics
 
 - **If** a micro-app sweep or live SaaS run is in flight, **then**:
-  1. **Stream mid-run confirmations** as they occur instead of waiting for end-of-batch scorecards, and run continuous DeepSeek Flash SaaS sweeps across `w2`/`w3` without hoarding fixes.
+  1. **Stream mid-run confirmations** as they occur instead of waiting for end-of-batch scorecards, and run continuous DeepSeek Flash SaaS sweeps on the general pool nodes without hoarding fixes.
   2. **Early-exit seeded-defect (true-positive) twins on first confirm** (never burn extra turns/minutes after first confirmation).
   3. **Auto-diagnose the first completed `FN`** immediately via read-only forensics (`file:line` + failure class) without waiting for a wave barrier.
 - **If** selecting a model/provider tier for verification, **then** climb this order (preserving `0.0%` clean-twin FP, R3-05, Bitter-Lesson, and off-`local` benchmarks):
@@ -36,7 +36,7 @@ Hard if/then operating triggers. Complements [`test-ladder.md`](../../../rules/t
   2. Healthy free-tier priority pool (`Azure -> OpenScale -> ...`, DeepSeek Flash)
   3. Cheap OpenRouter DeepSeek Flash: on any stall or timeout, also mid-run, fail over at once (another healthy free endpoint, else this tier) with deadline credit, so stall wait never consumes execution budget
   4. Hold frontier/paid models (`ergo`) until DeepSeek is consistently confirming on the target class.
-- **If** launching micro-apps or benchmark sweeps, **then** **never run them on `local`** — always schedule off-`local` onto headless remote pool workers (`kovo-worker-1..3` via `scripts/run-micro-exercises.ts --remote auto` / `scripts/pool-scheduler.mjs`).
+- **If** launching micro-apps or benchmark sweeps, **then** **never run them on `local`** — always schedule off-`local` onto headless remote pool workers (via `scripts/run-micro-exercises.ts --remote auto` / `scripts/pool-scheduler.mjs`).
 
 ## 6. Spin Off Deep Design Debates Early
 

@@ -31,6 +31,7 @@
 import { createHash } from 'node:crypto'
 import type { NamedSecret } from '../../redact.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
+import { storedWitnessSnapshotIds } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { runBoundedParallel } from '../../core/budgets/run-safety-budgets-parallel.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
@@ -191,6 +192,8 @@ export interface Tier2JudgedPass {
   /** The host-sanitized operator `roleLabel` of a persona handle (`personaLabelOf`); `null` = none / withheld. */
   readonly personaLabelOf: (handle: string) => string | null
   readonly record: (lead: StoredVerificationLead, verdict: JudgedAssessment) => void
+  /** Told of every abstain as its case settles, so an acquittal outlives a crash later in the pass. */
+  readonly onAbstain: (abstained: AbstainedOutcome) => void
   readonly attorney: AttorneyPort
   readonly liveness: SourceLiveness
   readonly random: HostRandomSource
@@ -229,6 +232,9 @@ export type LeadJudgedOutcome =
   | { readonly kind: 'unsettled'; readonly reason: 'wall_exhausted' }
   | { readonly kind: 'faulted'; readonly reason: 'lead_fault' }
 
+/** A case that settled `abstain`, a sealed effect's or a source-only one's. */
+export type AbstainedOutcome = Extract<LeadJudgedOutcome, { kind: 'abstain' | 'source_abstain' }>
+
 export interface Tier2JudgedSummary {
   /** Every case the intake decided (stored leads and board leads). */
   readonly leads: number
@@ -262,13 +268,10 @@ const labelsOf = (draw: HostDraw): LabelPermutation => {
   return [a!, b!, c!]
 }
 
-/** The persisted evidence key of a kernel-reject lead's alternate distinct-object witnesses (`run-session-leads.ts`). */
-export const ALTERNATE_WITNESSES_EVIDENCE_KEY = 'alternateKisSnapshotIds'
-
-/** A lead's persisted alternate witness ids (`[]`: none, or evidence that is not a string array, fail closed). */
-export function alternateWitnessIdsOf(lead: StoredVerificationLead): readonly string[] {
-  const raw = lead.evidence[ALTERNATE_WITNESSES_EVIDENCE_KEY]
-  return Array.isArray(raw) && raw.every((id): id is string => typeof id === 'string') ? raw : []
+/** A stored lead's alternate witness ids, or `null` when its evidence is malformed (no witness set can be trusted). */
+export function alternateWitnessIdsOf(lead: StoredVerificationLead): readonly string[] | null {
+  const ids = storedWitnessSnapshotIds(lead.evidence)
+  return ids === null ? null : ids.filter(id => id !== lead.kisSnapshotId)
 }
 
 /** What this pass's acquittals are keyed on besides the case (an explore lead seals no capsule: its exchanges are). */
@@ -277,7 +280,7 @@ const acquittalScopeOf = ({ repo }: Tier2JudgedPass): AcquittalScope => ({
   witnessIdsOf: lead =>
     lead.kisSnapshotId === null
       ? lead.exchangeIds
-      : [lead.kisSnapshotId, ...alternateWitnessIdsOf(lead)],
+      : [lead.kisSnapshotId, ...(alternateWitnessIdsOf(lead) ?? [])],
 })
 
 /** The brief of one sealed case: a function of the case and the draw alone, so nothing withheld can reach it. */
@@ -353,8 +356,8 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
       leads: pass.leads,
       witnessesOf: (lead): LeadWitnesses => {
         const own = pass.snapshotOf(lead)
-        if (own === null) return { readable: [], complete: false }
         const ids = alternateWitnessIdsOf(lead)
+        if (own === null || ids === null) return { readable: [], complete: false }
         const alternates = ids.flatMap((kisSnapshotId): LeadWitness[] => {
           const snapshot = pass.snapshotOf({ ...lead, kisSnapshotId })
           return snapshot === null ? [] : [{ kisSnapshotId, snapshot }]
@@ -490,6 +493,11 @@ async function checkSpanClaims(
 
 type CountSpanClaim = (finding: SpanClaimFinding) => void
 
+function abstain(pass: Tier2JudgedPass, outcome: AbstainedOutcome): AbstainedOutcome {
+  pass.onAbstain(outcome)
+  return outcome
+}
+
 /** One conversation plus the check its mint requires; the check is asked only about a conviction nothing else refuses. */
 async function adjudicate(
   pass: Tier2JudgedPass,
@@ -534,7 +542,10 @@ async function judge(
         verdict.reason === 'label_intentionally_open'
           ? sealedAcquittalKeyOf(acquittalScopeOf(pass), lead, question)
           : null
-      return { kind: 'abstain', abstention: { lead, assessment: verdict, reply, acquittalKey } }
+      return abstain(pass, {
+        kind: 'abstain',
+        abstention: { lead, assessment: verdict, reply, acquittalKey },
+      })
     }
     case 'judged':
       pass.record(lead, verdict)
@@ -590,7 +601,10 @@ async function reviewSource(
         settlement.reason === 'label_intentionally_open'
           ? sourceAcquittalKeyOf(acquittalScopeOf(pass), sourceCase)
           : null
-      return { kind: 'source_abstain', abstention: { subject, settlement, reply, acquittalKey } }
+      return abstain(pass, {
+        kind: 'source_abstain',
+        abstention: { subject, settlement, reply, acquittalKey },
+      })
     }
     default:
       return assertNever(settlement, 'SourceEvidenceSettlement')
@@ -632,6 +646,7 @@ function sealedExclusionOf(settled: readonly LeadJudgedOutcome[]): SourceReviewE
 /** Argue every case, at most `lanes` at once (one fresh conversation per case, each settling on its own). */
 export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2JudgedSummary> {
   const { decided, briefed } = prepare(pass, hostDrawOf(pass.random))
+  for (const o of decided) if (o.kind === 'abstain') abstain(pass, o)
   let onAbort = (): void => undefined
   const aborted = new Promise<LeadJudgedOutcome>(resolve => {
     onAbort = () => resolve(WALL_EXHAUSTED)

@@ -24,8 +24,10 @@ export interface PlaywrightStorageCookie {
   httpOnly: boolean
   secure: boolean
   sameSite: 'Strict' | 'Lax' | 'None'
-  /** Set when Playwright reported a CHIPS `partitionKey` for the cookie. */
+  /** Issued with CHIPS `Partitioned`. */
   partitioned?: boolean
+  /** The top-level site Playwright reported the CHIPS cookie keyed to. */
+  partitionKey?: string
   /** Wire-attested issued `SameSite` (`PersonaCookieRecord.issuedSameSite`); only a host capture sets it. */
   issuedSameSite?: 'Strict' | 'Lax' | 'None' | 'omitted'
 }
@@ -39,6 +41,8 @@ export interface PlaywrightStorageOrigin {
   localStorage: Array<{ name: string; value: string }>
   /** Absent when the origin has no database. */
   indexedDB?: readonly PlaywrightIndexedDb[]
+  /** Kovo's own addition (Playwright's snapshot has no `sessionStorage`); absent when the origin has none. */
+  sessionStorage?: Array<{ name: string; value: string }>
 }
 
 /** Full Playwright `storageState` JSON payload (cookies across app + IdP domains + web storage). */
@@ -88,20 +92,19 @@ export interface ObservedCustodyManifest {
 }
 
 /**
- * Storable universal browser session bundle persisted ONLY in the persona's mode-0600
- * credential file on disk (never in SQLite or PublicPersona).
+ * The interchange form of a `capture_full` snapshot: Playwright `storageState` plus what a sign-in capture observed. It
+ * is what an operator imports, a persona file carries and the persona's 0600 credential file holds.
  */
-export interface BrowserStorageBundle {
+export interface CaptureDocument {
   v: 1
   kind: 'browser_session'
   targetOrigin: string
   capturedAt: number
   storageState: PlaywrightStorageState
   livenessCalibration?: BrowserLivenessCalibration
-  /** Optional Authorization / custom auth headers observed on target-origin requests. */
-  observedHeaders?: Record<string, string>
-  /** Q4: Optional per-origin observed auth headers when captured across sibling origins. */
-  observedHeadersByOrigin?: Record<string, Record<string, string>>
+  /** Authorization / custom auth headers observed on target-origin requests. */
+  observedHeaders?: Readonly<Record<string, string>>
+  observedHeadersByOrigin?: Readonly<Record<string, Readonly<Record<string, string>>>>
   /** Login-capture custody manifest: unattended-refresh minter allowlist + JWT `exp` refresh point. */
   custodyManifest?: ObservedCustodyManifest
 }
@@ -113,7 +116,7 @@ export type BrowserSessionLoginConfig = Omit<PersonaLoginConfig, 'adapter'> & {
 }
 
 /**
- * A captured browser-session persona (credential file = `BrowserStorageBundle`). A `browser_session` persona that
+ * A captured browser-session persona (credential file = `CaptureDocument`). A `browser_session` persona that
  * carries a login email is a browser credential login instead (credential file = email + password): captured
  * configs are written by the capture/vault paths without an email, and the login schema requires one.
  */

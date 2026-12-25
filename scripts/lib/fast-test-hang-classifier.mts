@@ -4,9 +4,11 @@
 // evaluateFileExecution, takes its wall-cap verdict from classifyFileRun too). A child killed from outside (no wall cap), a
 // spawn failure, or an exit without a TAP summary names no verdict: INCONCLUSIVE (merge-infra-verdict.mts), never
 // TEST_FAIL, so a base re-run can never count it as a reproduction. --test-force-exit alone would mask a leaked ref'd
-// timer/server/socket as a silent pass, so an exit probe records the ref'd resources still alive.
+// timer/server/socket as a silent pass, so an exit probe records the ref'd resources still alive. OPEN_HANDLE_HANG
+// therefore names two runs, told apart by parseOpenHandleHang: killed at the wall cap (no verdict on base), or exited
+// on its own after an all-pass summary with a leaked handle (its cases passed: conclusive on base).
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -18,6 +20,7 @@ import {
   prepareHermeticTestDir,
   type ParsedTapResult,
 } from '../runtime-profile.ts'
+import { removeTestSandboxDir } from './fast-test-sandbox-cleanup.mts'
 import {
   type ChildExit,
   childVerdict,
@@ -50,6 +53,20 @@ export type FileRunOutcome = { file: string; klass: FileRunClass; line: string }
 // can pin the event loop open after the test runner is done.
 export const liveHandles = (resources: readonly string[]): string[] =>
   resources.filter(r => !/^(?:PipeWrap|TTYWrap)$|Req/.test(r))
+
+/** Tail of an OPEN_HANDLE_HANG detail whose process exited on its own (`; live: <handles>)` follows). */
+const MASKED_LEAK = ' (masked by --test-force-exit; live: '
+
+/** Which run an `OPEN_HANDLE_HANG` line reports. */
+export type OpenHandleHang =
+  | { readonly kind: 'leaked_after_exit' }
+  | { readonly kind: 'killed_at_wall_cap' }
+
+/** An `OPEN_HANDLE_HANG` line's detail -> which run it reports; a cut-off line is never `leaked_after_exit`. Pure. */
+export function parseOpenHandleHang(detail: string): OpenHandleHang {
+  const leaked = detail.includes(MASKED_LEAK) && detail.endsWith(')')
+  return { kind: leaked ? 'leaked_after_exit' : 'killed_at_wall_cap' }
+}
 
 export function classifyFileRun(ev: FileRunEvidence): FileRunOutcome {
   const { file, timeoutSec, openHandles } = ev
@@ -87,10 +104,7 @@ export function classifyFileRun(ev: FileRunEvidence): FileRunOutcome {
     if (code !== 0 || s.cancelled > 0)
       return out('TEST_FAIL', `exit=${code} cancelled=${s.cancelled} (TAP summary complete)`)
     if (openHandles.length === 0 || s.pass === 0) return out('PASS', `${s.pass} test(s)`)
-    return out(
-      'OPEN_HANDLE_HANG',
-      `${hang} (masked by --test-force-exit; live: ${openHandles.join(',')})`,
-    )
+    return out('OPEN_HANDLE_HANG', `${hang}${MASKED_LEAK}${openHandles.join(',')})`)
   }
   return foldInfraVerdict(childVerdict(ev.exit, 'test process', exited), {
     conclusive: r => r,
@@ -151,7 +165,7 @@ export function runScopedFile(file: string, timeoutSec: number): Promise<FileRun
       if (pid !== undefined) liveGroups.delete(pid)
       const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : ''
       const probe = existsSync(probePath) ? readFileSync(probePath, 'utf8') : '[]'
-      rmSync(sandbox, { recursive: true, force: true })
+      removeTestSandboxDir(sandbox)
       const openHandles = liveHandles(JSON.parse(probe) as string[])
       res(classifyFileRun({ file, tapText, exit, openHandles, timeoutSec }))
     }

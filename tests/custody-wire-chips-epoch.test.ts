@@ -1,6 +1,6 @@
 /**
- * Persona and broker cookie custody keep what a browser keeps: the CHIPS `Partitioned` flag through both sign-ins (so a
- * cross-site probe never stages such a cookie), one jar slot per (name, host-only | `Domain` scope, path, partition),
+ * Persona and broker cookie custody keep what a browser keeps: the CHIPS `Partitioned` flag and top-level site through
+ * sign-in and disk (so a cross-site probe stages such a cookie in its own partition only), one jar slot per (name, host-only | `Domain` scope, path, partition),
  * comma-folded bracketed names, verbatim trailing-slash paths, epoch-ms expiries up to year 9999, IPv6 loopback hosts,
  * and long tokens / large web storage without a silent cut.
  */
@@ -19,11 +19,15 @@ import {
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import type { PlaywrightFormPage } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { crossSiteSeedCookies } from '../src/server/boundary/browser/cross-site-browser-session.ts'
-import { toPlaywrightSeedCookie } from '../src/server/boundary/browser/session-seed.ts'
+import { pageCookieOf } from '../src/server/boundary/browser/session-seed.ts'
+import { epochMs } from '../src/server/boundary/custody/persona-session-snapshot.ts'
+import { decodeCapture } from '../src/server/boundary/custody/session-snapshot-codec.ts'
+import { scopeToPersona } from '../src/server/boundary/custody/session-snapshot-scope.ts'
 import { custodySetCookieLines } from '../src/server/boundary/custody/set-cookie-lines.ts'
+import { normalizePersonaBundle } from '../src/server/boundary/custody/vault-bundle.ts'
 import { selectEligibleJarCookies } from '../src/server/boundary/transport/broker-hop-cookies.ts'
 import {
-  browserMirrorCookiesOf,
+  pageReadableCookiesOf,
   parseSetCookieHeaderEntries,
 } from '../src/server/boundary/transport/broker-jar-cookies.ts'
 import type { JarCookieEntry } from '../src/server/boundary/transport/broker-jar-types.ts'
@@ -58,11 +62,11 @@ const sentTo = (jar: Map<string, JarCookieEntry>, href: string): Record<string, 
         isCrossOriginHop: false,
         activeMethod: 'GET',
       }),
-    ].map(([name, entry]) => [name, entry.value]),
+    ].map(([name, entry]) => [name, entry.cookie.value]),
   )
 
 describe('CHIPS Partitioned', () => {
-  test('JSON and password sign-in both keep the flag, and Mode 2 drops only the partitioned cookie', () => {
+  test('JSON and password sign-in both keep the flag, and Mode 2 seeds the target-site partition', () => {
     const json = cookieCodec.readSetCookie(
       responseHeaders(
         'sid=json-session; Secure; SameSite=None; Path=/; Partitioned',
@@ -84,11 +88,35 @@ describe('CHIPS Partitioned', () => {
         ],
       )
       const { seeds, dropped } = crossSiteSeedCookies(records, APP)
-      assert.deepEqual(dropped, [{ name: 'sid', reason: 'partitioned' }])
+      assert.deepEqual(dropped, [])
       assert.deepEqual(
-        seeds.map(c => c.name),
-        ['plain'],
+        seeds.map(c => [c.name, c.partitionKey]),
+        [
+          ['sid', 'https://example.test'],
+          ['plain', undefined],
+        ],
       )
+    }
+  })
+
+  test('a cookie keyed to an embedding site keeps that site through sign-in and disk, and Mode 2 drops it', () => {
+    const site = 'https://embedder.example'
+    const embedded = {
+      ...{ name: 'sid', value: 'embedded-session-0123456789', domain: APP.hostname, path: '/' },
+      ...{ secure: true, httpOnly: true, sameSite: 'None' as const, partitionKey: site },
+    }
+    const signedIn = personaCookieRecords([embedded])
+    const captured = decodeCapture({ cookies: [{ ...embedded, expires: -1 }], origins: [] }, ORIGIN)
+    const stored = scopeToPersona(captured, [ORIGIN]).bundle?.cookies ?? []
+    const normalized = normalizePersonaBundle({ cookies: signedIn })?.cookies ?? []
+    for (const records of [signedIn, stored, normalized]) {
+      assert.deepEqual(
+        records.map(c => c.partitionKey),
+        [site],
+      )
+      const { seeds, dropped } = crossSiteSeedCookies(records, APP)
+      assert.deepEqual(seeds, [])
+      assert.deepEqual(dropped, [{ name: 'sid', reason: 'partitioned' }])
     }
   })
 
@@ -212,23 +240,23 @@ describe('epoch-ms expiry', () => {
       `Max-Age=${'9'.repeat(400)}`,
     ]) {
       const jar = jarOf(APP, `XSRF-TOKEN=token; Path=/; ${attribute}`)
-      const [mirrored] = browserMirrorCookiesOf(jar.values(), APP)
-      assert.equal(mirrored?.expires, YEAR_9999_S * 1000, attribute)
-      assert.equal(toPlaywrightSeedCookie(mirrored!, ORIGIN)?.expires, YEAR_9999_S, attribute)
+      const [mirrored] = pageReadableCookiesOf(jar.values(), APP)
+      assert.deepEqual(mirrored?.lifetime, { kind: 'until', at: YEAR_9999_S * 1000 }, attribute)
+      assert.equal(pageCookieOf(mirrored!, ORIGIN)?.expires, YEAR_9999_S, attribute)
     }
   })
 
   test('a near expiry keeps its second, and an expired cookie is never mirrored', () => {
     const jar = jarOf(APP, 'near=1; Path=/; Max-Age=3600')
-    const [near] = browserMirrorCookiesOf(jar.values(), APP)
+    const [near] = pageReadableCookiesOf(jar.values(), APP)
     const [entry] = jar.values()
-    assert.equal(near?.expires, entry!.expiresAt)
-    assert.equal(
-      toPlaywrightSeedCookie(near!, ORIGIN)?.expires,
-      Math.floor(entry!.expiresAt! / 1000),
-    )
-    entry!.expiresAt = Date.now() - 1
-    assert.deepEqual(browserMirrorCookiesOf(jar.values(), APP), [])
+    assert.deepEqual(near?.lifetime, entry!.cookie.lifetime)
+    const { lifetime } = entry!.cookie
+    assert.ok(lifetime.kind === 'until')
+    assert.equal(pageCookieOf(near!, ORIGIN)?.expires, Math.floor(lifetime.at / 1000))
+    const past = { kind: 'until', at: epochMs(Date.now() - 1)! } as const
+    const expired = { ...entry!, cookie: { ...entry!.cookie, lifetime: past } }
+    assert.deepEqual(pageReadableCookiesOf([expired], APP), [])
   })
 })
 

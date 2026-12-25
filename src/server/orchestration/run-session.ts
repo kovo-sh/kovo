@@ -62,6 +62,7 @@ import { borrowRunLabExt, type ReleaseRunLabExt } from './run-lab-ext.ts'
 import { bindRunLabSensors, type RunLabSensors } from './run-lab-sensors.ts'
 import { seedAttachBootFacts } from './run-attach-boot-facts.ts'
 import { createConfirmedOperationLedger } from '../verify/leads/lead-admission.ts'
+import { priorConfirmedOperationsOf } from './run-session-leads.ts'
 import { adoptV9RunWorldState } from '../engine/run-world-state.ts'
 import { phase0MountedRepos } from '../discovery/providers/phase0/repo-files.ts'
 import { projectReposDir } from '../remediation/github-connector.ts'
@@ -436,7 +437,10 @@ export function openRunSession(
   })
   const coverage = createV9CoverageLedger(graph, run, assignment.id)
   // Tier 2: committed Tier 1 confirmations suppress the pre-close wire selector's leads on their operation.
-  const confirmedOperations = createConfirmedOperationLedger()
+  // A resumed run's earlier sessions confirmed theirs too: read back from the durable capsules and superseded leads.
+  const priorConfirmed = priorConfirmedOperationsOf(storage, run.id)
+  trace.count('seam.lead.confirmed_observed', priorConfirmed.length)
+  const confirmedOperations = createConfirmedOperationLedger(priorConfirmed)
   const findingSink = graph.findingSink.bind({
     assignment,
     secrets,

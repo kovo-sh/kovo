@@ -424,7 +424,6 @@
     "src/server/v8-oracle-families.ts": "kernel",
     "src/server/v8-oracle-hydrate.ts": "kernel",
     "src/server/engine/coding-swarm/builtin-command-parser.ts": "runtime",
-    "src/server/engine/provider-failback-demotion.ts": "runtime",
     "src/server/verify-claims.ts": "kernel",
     "src/server/worker-session-reader.ts": "app",
     "src/step-status.ts": "shared",

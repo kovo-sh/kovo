@@ -15,6 +15,7 @@ import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { rejectingOracleOf } from './prove-rejection-diagnostics.ts'
+import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import { adjudicatedProbeMutationOf, postProbeMutationError } from './prove-round-lifecycle.ts'
 import {
   inferPathTemplate,
@@ -52,11 +53,11 @@ function adjudicatedLaunderingReject(
   input: ProofScriptInput,
   settled: RoundExecutionResult,
 ): RoundExecutionResult {
-  const laundered = adjudicatedProbeMutationOf(state.exchanges)
+  const laundered = adjudicatedProbeMutationOf(state)
   if (laundered === null) return settled
   core.onCounter?.(`coding_prove.round${state.round}.post_probe_mutation_before_settlement`)
   const err = postProbeMutationError(laundered)
-  const path = inferPathTemplate(input, state.exchanges)
+  const path = inferPathTemplate(input, state)
   const rejection = rejectedSettlement(path, err.reasonCode, `${err.reasonCode}: ${err.message}`)
   return { ...rejection, failedStage: 'sandbox_api_misuse', errorClass: 'script_error' }
 }
@@ -67,16 +68,18 @@ function hostGapOf(
   input: ProofScriptInput,
   result: RoundExecutionResult,
 ): HostGapRound | null {
-  const probe = roundProbeOf(state.exchanges)
+  // A diagnostic reading is no settlement: neither its envelope nor its kernel view bumps a settlement counter.
+  const round = sealRoundEnvelope({ ...core, onCounter: undefined }, state)
+  const { exchanges } = round
+  const probe = roundProbeOf(round)
   if (probe === undefined) return null
   const called = rejectingOracleOf(input.oracle, result)
-  // A diagnostic projection is no settlement: its view never bumps the tenancy round-view counters.
   const toKernel = roundKernelView(core.evidence, state, () => {})
   // The run's earlier exchanges ride along as the kernel's own capsules carry them: a grant that explains the access
   // must stay visible to the state-pollution scan.
-  const { priorRunGrants } = priorRunGrantsOf(core, state.exchanges)
+  const { priorRunGrants } = priorRunGrantsOf(core, exchanges)
   const slot = (roleTag: string): string | null =>
-    state.exchanges.find(e => e.roleTag === roleTag)?.exchangeId ?? null
+    exchanges.find(e => e.roleTag === roleTag)?.exchangeId ?? null
   return {
     // The identity the route's own kernel capsules carry: a gap under the route name would open a lead whose operation
     // that kernel already refuted.
@@ -84,7 +87,7 @@ function hostGapOf(
     reasonCode: result.reasonCode,
     reason: result.hint ?? result.reasonCode,
     missingFact: null,
-    facts: [...state.exchanges.map(toKernel), ...priorRunGrants].map(kisFactOf),
+    facts: [...exchanges.map(toKernel), ...priorRunGrants].map(kisFactOf),
     claims: {
       ...(input.mode === undefined ? {} : { mode: input.mode }),
       probe: probe.exchangeId,
@@ -92,14 +95,12 @@ function hostGapOf(
       before: slot('beforeRead'),
       after: slot('afterRead'),
       privilegedControl: slot('privilegedControl'),
-      anonControls: state.exchanges
-        .filter(e => e.actorPersona === 'anonymous')
-        .map(e => e.exchangeId),
-      controls: state.exchanges.filter(e => e.roleTag === 'control').map(e => e.exchangeId),
-      transcript: state.exchanges.map(e => e.exchangeId),
+      anonControls: exchanges.filter(e => e.actorPersona === 'anonymous').map(e => e.exchangeId),
+      controls: exchanges.filter(e => e.roleTag === 'control').map(e => e.exchangeId),
+      transcript: exchanges.map(e => e.exchangeId),
       priorRunGrants: priorRunGrants.map(e => e.exchangeId),
     },
-    canaries: kisCanariesOfLedger(hostMintLedgerOf(state.canaries, null)),
+    canaries: kisCanariesOfLedger(hostMintLedgerOf(round.canaries, null)),
   }
 }
 

@@ -13,7 +13,7 @@ import { runCommand } from '../src/domain.ts'
 import {
   createProjectPersona,
   resolveRunPersonas,
-  writePersonaSessionFile,
+  commitPersonaSessionSnapshot,
 } from '../src/server/boundary/custody/vault.ts'
 import { Execution } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
@@ -46,7 +46,7 @@ function createRunWithLoginPersona(store: Store, label: string): string {
     canaryMarkers: [],
   })
   const resolved = resolveRunPersonas(store, project.id, [persona.id]).get('member')!
-  writePersonaSessionFile(resolved.sessionPath!, {
+  commitPersonaSessionSnapshot(resolved.sessionPath!, {
     headerType: 'bearer',
     value: `tok_${label}_0000000000`,
     adapterUsed: 'json_login',

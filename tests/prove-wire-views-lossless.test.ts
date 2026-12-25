@@ -12,7 +12,7 @@ import {
   queryPairsOf,
   queryPairsOfPathAndQuery,
   queryRecordOf,
-  roundFactOf,
+  type RoundOrderAxis,
   toRbacExchange,
   toTenancyExchange,
 } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
@@ -135,6 +135,7 @@ describe('c60 H0a lossless wire views', () => {
     const stamps = { seq: 100, factLogSeq: 100, sentOrder: 399, doneOrder: 400 }
     assert.deepEqual(kernelOrderOf({ kind: 'run_axis', stamps }, 'x7'), stamps)
     // @ts-expect-error a run-wide stamp never enters a single-round fact view
-    assert.equal(roundFactOf(recorded(), { kind: 'run_axis', stamps }).doneOrder, 400)
+    const roundAxis: RoundOrderAxis = { kind: 'run_axis', stamps }
+    assert.deepEqual(kernelOrderOf(roundAxis, 'x7'), stamps)
   })
 })

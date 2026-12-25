@@ -284,7 +284,7 @@ function binaryClaimGapOf(
 /** Read one `field_scope_rls` round (host gaps are inconclusive, never a refutation). */
 function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): FieldScopeRound {
   const modes = oracleModeContractsOf(input.oracle, input.mode)
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   if (modes.length === 1 && modes[0]!.mode === MEMBERSHIP_MODE)
     return membershipRoundOf(core, state, modes, pathTemplate)
   const priv = firstRoleArm(state.exchanges, modes, 'baseline')

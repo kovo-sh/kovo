@@ -52,7 +52,7 @@ import {
   normalizeH2ResponseHeaders,
 } from './transport-h2.ts'
 import type { Http2PoolEntry } from './transport-h2.ts'
-import { exchangeHttp1, rawHeaderCustody, rawWirePathOf, urlDialPort } from '../egress/gateway-http1.ts'
+import { exchangeHttp1, originFormOf, rawHeaderCustody, urlDialPort } from '../egress/gateway-http1.ts'
 import type { ResponseWireCustody } from '../egress/gateway-types.ts'
 import {
   connectTcp,
@@ -211,6 +211,8 @@ export type HttpTransportOptions = {
   tenantId?: string | null
   /** H-2: Optional kill-switch instance. */
   killSwitch?: GlobalKillSwitch
+  /** The admission-approved verbatim request-target of this one hop; absent = the URL's own path. */
+  rawPath?: string
 }
 
 export type HttpTransport = Transport & { close: () => void }
@@ -232,10 +234,11 @@ export function http1RouteOf(
   url: URL,
   address: Pick<PublicAddress, 'address'>,
   config: Pick<TransportConfig, 'proxy' | 'mtls'>,
+  rawPath?: string,
 ): Http1Route {
   const { proxy } = config
   const isHttps = url.protocol === 'https:'
-  const originForm = rawWirePathOf(url) ?? `${url.pathname}${url.search}`
+  const originForm = originFormOf(url, rawPath)
   if (proxy === undefined && !(config.mtls && isHttps)) return { kind: 'direct' }
   if (proxy === undefined || isHttps || proxy.protocol === 'socks5:') {
     return { kind: 'wire_stream', requestPath: originForm }
@@ -452,7 +455,7 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
     const key = downgradeKeyOf(url, address)
     // An http: proxy carries plain-HTTP targets in absolute form, which has no h2 equivalent.
     if (!config.http2 || (config.proxy && url.protocol === 'http:') || !unavailable.admitsH2(key)) return null
-    const headers = h2Headers(url, method, finalizeRequestHead(config, options.headers))
+    const headers = h2Headers(url, method, finalizeRequestHead(config, options.headers), options.rawPath)
     try {
       const session = await getSession(url, address, signal, options.rejectUnauthorized ?? true)
       if (signal.aborted) throw wireAbortReason(signal, 'headers')
@@ -472,7 +475,7 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
     signal: AbortSignal,
     options: HttpTransportOptions,
   ): Promise<RawHttpResponse> => {
-    const route = http1RouteOf(url, address, config)
+    const route = http1RouteOf(url, address, config, options.rawPath)
     if (route.kind === 'direct') {
       return fallback(url, address, signal, { ...options, headers: applyHeaderProfile(config, options.headers) })
     }

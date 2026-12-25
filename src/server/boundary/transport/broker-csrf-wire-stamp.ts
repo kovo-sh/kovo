@@ -71,8 +71,8 @@ function mirroredJarCookie(i: CsrfWireStampInput): string | null {
     return null
   const equal = [...i.outgoingCookies].filter(([, raw]) => raw === i.headerValue)
   if (equal.length !== 1 || equal[0]![0] !== name || i.vaultCookies.has(name)) return null
-  const entries = [...i.jar.cookies.values()].filter(c => c.name === name)
-  return entries.length > 0 && entries.every(c => !c.httpOnly) ? name : null
+  const entries = [...i.jar.cookies.values()].filter(c => c.cookie.name === name)
+  return entries.length > 0 && entries.every(c => !c.cookie.httpOnly) ? name : null
 }
 
 /**

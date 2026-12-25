@@ -16,6 +16,8 @@ export const spec: RouteRow = {
   nonAuthz: true,
   // The write modes leave a file and answer a bare acknowledgement, which is no disclosure.
   effectPlane: 'state',
+  anonControlPolicy: 'none',
+  preProbeIntent: 'none',
   menuRank: 110,
   personas: 'any',
   route: ['file_boundary', 'file_boundary', 'path_traversal'],

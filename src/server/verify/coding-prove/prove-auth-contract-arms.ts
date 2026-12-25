@@ -27,17 +27,17 @@ import {
   validateCallerHeaders,
 } from '../../boundary/transport/request-admission-headers.ts'
 import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
-import { hasDuplicateJsonKey } from '../../core/ports/recorded-exchange.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { isNonTransportRequestHeader } from '../../proof-kernel/reflection.ts'
-import { tryParseJson } from './prove-handle-subst.ts'
+import { foldStatus, outcomeIsAuthDenial, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import { requestPayloadOf } from '../../protocol/wire-payload.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { replayProveWireBody } from './prove-wire-body.ts'
+import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 
 /** Auxiliary choreography tag: the kernel reads host arms in its window, never as the round's probe or control. */
 const HOST_ARM_ROLE_TAG = 'setup'
@@ -58,8 +58,8 @@ type ProbeCarrier =
   | { readonly plane: 'body'; readonly shape: 'form'; readonly key: string; readonly value: string }
 type Slots = Map<string, { readonly values: string[]; readonly paths: JsonPath[] }>
 
-const isAuthDenied = (status: number): boolean => status === 401 || status === 403
-const is2xx = (status: number): boolean => status >= 200 && status < 300
+const isAuthDenied = (status: number): boolean => outcomeIsAuthDenial(foldStatus(status))
+const is2xx = (status: number): boolean => outcomeIsOk(foldStatus(status))
 /** Same origin, method, path and decoded operation (multiplexed GraphQL / tRPC endpoints share one path). */
 const sameOperation = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
   a.method.toUpperCase() === b.method.toUpperCase() &&
@@ -102,7 +102,7 @@ function querySlots(e: RecordedProveExchange): Slots {
 
 /**
  * The probe's text body as the kernel's body plane reads it: a JSON object / array (`json`), any other text body
- * (`form`: its URL-encoded pairs), else `none` (empty, binary, a JSON string, or a repeated JSON key the kernel cannot
+ * (`form`: its URL-encoded pairs), else `none` (empty, binary, a JSON scalar, or a repeated JSON key the kernel cannot
  * read losslessly).
  */
 type BodyShape =
@@ -114,11 +114,19 @@ const NO_BODY: BodyShape = { kind: 'none' }
 function bodyShapeOf(e: RecordedProveExchange): BodyShape {
   const text = e.rawRequestBody ?? ''
   if (text.trim() === '' || Object.keys(replayProveWireBody(e)).length > 0) return NO_BODY
-  if (hasDuplicateJsonKey(text)) return NO_BODY
-  const v = tryParseJson(text)
-  if (v !== null && typeof v === 'object') return { kind: 'json', root: v }
-  // A JSON string is no form; any other JSON scalar reads as empty-valued pairs, which carry no carrier value.
-  return v === undefined ? { kind: 'form', text } : NO_BODY
+  const payload = requestPayloadOf(text)
+  switch (payload.kind) {
+    case 'json_unique': {
+      const root = payload.wire.value
+      return typeof root === 'object' && root !== null ? { kind: 'json', root } : NO_BODY
+    }
+    case 'json_duplicate_key':
+      return NO_BODY
+    case 'not_json':
+      return { kind: 'form', text }
+    default:
+      return assertNever(payload)
+  }
 }
 
 /** A form pair's key as the kernel reads it (URL-decoded, trimmed, lowercased); `null` for an empty segment. */

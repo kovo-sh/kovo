@@ -18,10 +18,7 @@ import {
   hostAnonControlGateOf,
   resolveAutoArmerPlan,
 } from '../src/server/verify/coding-prove/auto-armer/plan.ts'
-import {
-  HOST_ANON_REPLAY_ARMS,
-  type SettlementArm,
-} from '../src/server/verify/coding-prove/auto-armer/types.ts'
+import type { SettlementArm } from '../src/server/verify/coding-prove/auto-armer/types.ts'
 import { ANY_ANON_CONTROL } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
 import { HANDLE_SQUAT_ORACLE } from '../src/server/verify/coding-prove/prove-handle-squat-settlement.ts'
 import {
@@ -57,7 +54,12 @@ test('arm: every canonical route resolves to its own settlement kind (sub-routes
 })
 
 test('anon gate parity: armed iff a same-kernel +anon contract settles on a host anon-replay arm', () => {
-  const hostReplays: readonly string[] = HOST_ANON_REPLAY_ARMS
+  const hostReplays: readonly string[] = [
+    'tenancy',
+    'intra_tenant_rbac',
+    'field_scope_rls',
+    'header_contract',
+  ]
   for (const r of describeOracles()) {
     for (const mode of [undefined, ...explicitModesOf(r.canonical)]) {
       const plan = resolveAutoArmerPlan({ oracle: r.canonical, mode }, () => {})

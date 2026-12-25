@@ -29,6 +29,8 @@ import {
   emptyJsonRootOf,
   isAnonymousKisFact,
   isTypedForbiddenFact,
+  namesNoObject,
+  namesProbedObject,
   operationKeyOf,
   outcomeExchangeOf,
   probedObjectOf,
@@ -48,8 +50,10 @@ export interface WireTarget {
   readonly path: string
   /** The protocol calls the request carries; empty: REST, or a request naming no observed operation (the whole path). */
   readonly calls: readonly string[]
-  /** The object identity on the operation: the path plus `probedObjectOf`. */
+  /** The object identity on the operation: the path, its query arguments (in any order) and `probedObjectOf`. */
   readonly objectKey: string
+  /** The bodiless request the judged gate's object rule reads (`namesObjectOf`); `null`: a protocol call. */
+  readonly requestLine: KisFact | null
   /** Every scalar the decoded arguments name; `null`: no narrower object than the path. */
   readonly values: ReadonlySet<string> | null
   /** The GraphQL document(s) the request asked, token-exact; `null` on any other transport. */
@@ -95,6 +99,8 @@ export interface DecodedWire {
   readonly reading: WireReading
   /** A protocol read, never a verb: a GraphQL query over `POST` is a read, an undecodable `POST` is not. */
   readonly isReadOperation: boolean
+  /** No path id and no decoded argument: the operation is asked of the whole application, never of one object. */
+  readonly namesNoObject: boolean
   /** Sent without a host credential. */
   readonly isAnonymous: boolean
   readonly servesAnonymously: boolean
@@ -176,18 +182,38 @@ function callsOf(f: KisFact): Pick<WireTarget, 'calls' | 'document'> {
   }
 }
 
+/** The request alone, without its bodies: a REST read names its object in the path and the query. */
+const requestLineOf = ({ origin, method, path, query, status }: KisFact): KisFact => ({
+  ...{ exchangeId: '', seq: null, origin, method, path, status },
+  ...(query ? { query } : {}),
+  ...{ actorPersona: null, actorTenant: null },
+})
+
 function targetOf(f: KisFact): WireTarget {
   const { calls, document } = callsOf(f)
-  const object = calls.length === 0 ? { kind: 'path' as const } : probedObjectOf(NO_CAPSULE, f)
-  const objectKey = JSON.stringify([f.path, object])
-  if (object.kind === 'path') return { path: f.path, calls, objectKey, values: null, document }
+  const isCall = calls.length > 0
+  const object = isCall ? probedObjectOf(NO_CAPSULE, f) : { kind: 'path' as const }
+  const query = Object.entries(f.query ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))
+  const objectKey = JSON.stringify([f.path, query, object])
+  const base = { path: f.path, calls, objectKey, document }
+  const requestLine = isCall ? null : requestLineOf(f)
+  if (object.kind === 'path') return { ...base, requestLine, values: null }
   const values = new Set<string>()
   JSON.parse(object.key, (_key, v: unknown) => {
     if (v === null || typeof v !== 'object') values.add(String(v))
     return v
   })
-  return { path: f.path, calls, objectKey, values, document }
+  return { ...base, requestLine, values }
 }
+
+/**
+ * `refusal` names the object `probe` read, by the judged gate's own rule (`namesProbedObject`): a query argument only the
+ * probe carries is tolerated when the path names the id, and none is when the query alone can.
+ */
+export const namesObjectOf = (refusal: WireTarget, probe: WireTarget): boolean =>
+  refusal.requestLine === null || probe.requestLine === null
+    ? refusal.objectKey === probe.objectKey
+    : namesProbedObject(NO_CAPSULE, refusal.requestLine, probe.requestLine)
 
 function readingOf(f: KisFact, { calls }: WireTarget): WireReading {
   const denial = authDenialOf(foldOutcome(outcomeExchangeOf(f)))
@@ -227,6 +253,7 @@ export function decodedWireOf(row: WireRow): DecodedWire | null {
     target,
     reading: readingOf(fact, target),
     isReadOperation: decoded.isReadOperation,
+    namesNoObject: namesNoObject(fact),
     isAnonymous: fact.actorPersona === null || isAnonymousKisFact(NO_CAPSULE, fact),
     servesAnonymously: servesAnonymously(fact),
   }

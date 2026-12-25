@@ -407,8 +407,9 @@ test('counterfactual: replay drift is surfaced and a 300-capsule batch analyzes 
   assert.equal(stats.replayDrift, 60)
   assert.equal(stats.unexplained, 60)
   // Cost is pinned as deterministic work (kernel evaluations), not wall-clock: a ms ceiling flakes under gate CPU contention.
-  // Per capsule: 1 unchanged replay + <= 1 per single edit + <= 1 per pair, and only for edits that apply.
-  assert.equal(stats.kernelEvaluations, 1260)
+  // Per capsule: 1 unchanged replay + <= 1 per single edit + <= 1 per pair, and only for edits that apply. `stripCitedGrants`
+  // also spends the replays that read the kernel's grant citation (one per tenancy variant, two per RBAC variant).
+  assert.equal(stats.kernelEvaluations, 2340)
   const n = COUNTERFACTUAL_EDITS.length
   assert.ok(stats.kernelEvaluations <= batch.length * (1 + n + (n * (n - 1)) / 2))
   assert.ok(Number.isFinite(stats.elapsedMs) && stats.elapsedMs >= 0)

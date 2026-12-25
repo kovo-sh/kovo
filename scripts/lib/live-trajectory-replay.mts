@@ -467,6 +467,7 @@ async function judgeRun(
   m: ReplayMetrics,
 ): Promise<void> {
   const summary = await runTier2JudgedPass({
+    onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     repo: judge.repo,
     leads: leads.map(l => storedLeadOf(run.runId, l)),

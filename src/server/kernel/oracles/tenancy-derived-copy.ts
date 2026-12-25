@@ -142,13 +142,26 @@ const namesCompound = (hay: string, id: string): boolean =>
       ? endsInLetter(r.slice(0, at))
       : isStaticSegment(r.slice(end)) && namesHandle(r.slice(0, end), id)
   })
+/** `t` with every percent-of-percent chain read as one layer (`%252F`, `%25252F` -> `%2F`): one linear pass, any depth. */
+// @syntactic-regex: rfc RFC 3986 — a percent-encoding whose octet is `%` itself (section 2.4), repeated
+const onePercentLayer = (t: string): string => t.replace(/%(?:25)+/g, '%')
+/**
+ * R3-05 P0 dc0af9fa2411: {@link onePercentLayer} of `t` that leaves the `25` pairs the decimal `id` itself opens with. An
+ * encoded literal `%` before id `2542` (`%252542`, a contains filter) is one chain with the id's own digits, at any depth.
+ */
+const percentLayerBefore = (t: string, id: string): string => {
+  let own = 0
+  while (id.startsWith('25', own)) own += 2
+  // @syntactic-regex: rfc RFC 3986 — the {@link onePercentLayer} chain (section 2.4)
+  return t.replace(/%(?:25)+/g, c => (c.length - 1 > own ? `%${c.slice(1, 1 + own)}` : c))
+}
 /**
  * The texts the base64(url) / hex runs of `t` spell (`VGVtcGxhdGU6Nw==` -> `Template:7`), NULs dropped (UTF-16). A run is
  * alphanumeric, or also takes its alphabet's two symbols (`/nodes/<b64>`, `tpl_<b64>`). Only a run that is the canonical
  * encoding of UTF-8 text decodes, so prose and random tokens spell nothing; an all-digit run is a number, never hex.
  */
 const encodedTexts = (t: string): string[] => {
-  const runs = [t, ...(asciiDecodings(t) ?? [])].flatMap(d =>
+  const runs = [t, ...(asciiDecodings(onePercentLayer(t)) ?? [])].flatMap(d =>
     [alnumRuns, base64Runs, base64urlRuns].flatMap(runsOf => runsOf(d)),
   )
   return [...new Set(runs)]
@@ -168,7 +181,9 @@ const encodedTexts = (t: string): string[] => {
  * `19px`), `f`'s own host authority blanked (the origin plane names no object). R3-05 P0 e313416282: the handle is read
  * over every view the substring reading had: the shared canary byte view (escapes of any code point, semicolon-less
  * references, NFKC), the same without NULs (UTF-16) and that view of the {@link encodedTexts} (global node ids, an encoded
- * return URL: `gid%3A7`). A nested escape layer names it (`mentions`, fail closed). Any other id or plane: `bodyNamesId`.
+ * return URL: `gid%3A7`). recall-d6dc43c1ee: a URL percent-encoded any number of times is read through ({@link onePercentLayer}),
+ * so it names only the ids it spells, one opening with the octet's own `25` included ({@link percentLayerBefore}); any other nested escape layer names the id (`mentions`, fail closed). Any other id or
+ * plane: `bodyNamesId`.
  */
 function bodyNamesHandle(
   v: FactCustodyView,
@@ -179,8 +194,14 @@ function bodyNamesHandle(
   const p = responseBodyPlane(v, f)
   if (p.kind !== 'text' || !isDecimalIntKey(id)) return bodyNamesId(v, f, id, jsonNames)
   const bare = p.text.replaceAll('\0', ''),
-    views = [...new Set([p.text, bare, ...encodedTexts(bare)])].map(canaryByteView)
-  return mentions(views, id, namesCompound, exchangeAuthorities(f)) ? 'names' : 'absent'
+    texts = [...new Set([p.text, bare, ...encodedTexts(bare)])],
+    views = texts.map(t => canaryByteView(onePercentLayer(t))),
+    spelled = [...texts, ...texts.map(t => percentLayerBefore(t, id))],
+    own = exchangeAuthorities(f)
+  return mentions(spelled, id, namesCompound, own, 'no_mention') ||
+    mentions(views, id, namesCompound, own)
+    ? 'names'
+    : 'absent'
 }
 /** A static path word (`edit`: a letter, then letters, `_` or `-`; the `%`-free pathname is ASCII): never an id. */
 const isStaticSegment = (s: string): boolean =>

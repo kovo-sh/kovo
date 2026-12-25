@@ -1,7 +1,7 @@
 /**
  * The sign-in-by-hand `Secure`-cookie veto (`assertNoSessionLostToSecureCookie`) only refuses a capture that holds no
  * credential of the app. A session kept in an app origin's localStorage is a credential
- * (`buildSessionFromBrowserBundle` admits it), so an unrelated dropped `Secure` cookie must not discard it; the clean
+ * (`scopeToPersona` admits it), so an unrelated dropped `Secure` cookie must not discard it; the clean
  * twin (no cookie, no header, no app-origin storage) still gets the dropped-cookie reason.
  */
 import assert from 'node:assert/strict'
@@ -9,9 +9,10 @@ import { test } from 'node:test'
 import { assertNoSessionLostToSecureCookie } from '../src/server/boundary/auth/browser-session-auth-interactive.ts'
 import type { InteractiveCaptureMetadata } from '../src/server/boundary/auth/browser-session-auth-types.ts'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
-import type {
-  BrowserStorageBundle,
-  PlaywrightStorageOrigin,
+import {
+  type CaptureSnapshot,
+  decodeCapture,
+  type PlaywrightStorageOrigin,
 } from '../src/server/boundary/custody/vault.ts'
 import { interactivePolicy } from './helpers/auth-origin-policy-helpers.ts'
 
@@ -41,14 +42,8 @@ const policy = interactivePolicy({
   scopePolicy: undefined,
 })
 
-function bundleWith(origins: PlaywrightStorageOrigin[]): BrowserStorageBundle {
-  return {
-    v: 1,
-    kind: 'browser_session',
-    targetOrigin: APP,
-    capturedAt: 1,
-    storageState: { cookies: [], origins },
-  }
+function bundleWith(origins: PlaywrightStorageOrigin[]): CaptureSnapshot {
+  return decodeCapture({ cookies: [], origins }, APP)
 }
 
 test('a session held only in app-origin localStorage survives an unrelated dropped Secure cookie', () => {

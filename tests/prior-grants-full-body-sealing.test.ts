@@ -14,6 +14,7 @@ import { describe, it } from 'node:test'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import { bodyPreviewLimit } from '../src/server/boundary/transport/wire-helpers.ts'
 import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
+import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
@@ -86,9 +87,9 @@ function priorRunGrantsOf(hop: BrokerExchangeResult): readonly TenancyCanaryExch
     count: () => undefined,
     factLog,
     persist: () => 'warmup_root',
-    roleDenialLedger: { recordExchange: () => {}, markOriginTruncated: () => {} },
+    liveRoleDenial: { ledger: new LiveRoleDenialLedger({ custodyOf: () => [] }) },
   })
-  recorder.record(hop)
+  recorder.record(hop, null)
   const evidence = { kind: 'recorded', factLog, recordedIds: new Set<string>() } as const
   return provePriorRunGrantsWithCustody(evidence, [{ exchangeId: 'prb' }], dir).priorRunGrants
 }

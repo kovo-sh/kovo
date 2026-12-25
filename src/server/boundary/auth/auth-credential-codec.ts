@@ -38,7 +38,9 @@ import {
   setCookieExpiresAt,
   setCookiePrefixAdmits,
 } from '../../core/http/html-wire-codec.ts'
+import { decodeJwtClaims } from '../../core/http/jwt-claims.ts'
 import { redact } from '../../redact.ts'
+import { LAST_COOKIE_DATE_MS } from '../custody/persona-session-snapshot.ts'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Bearer + JWT
@@ -48,19 +50,7 @@ import { redact } from '../../redact.ts'
 export const bearerOf = (authorization: string | null | undefined): string | null =>
   typeof authorization === 'string' ? bearerToken68(authorization) : null
 
-/** The JSON object claims of a JWT's payload segment (base64url), or `null` when it is not a decodable object. */
-export function decodeJwtClaims(jwt: string): Record<string, unknown> | null {
-  const payloadSegment = jwt.split('.')[1]
-  if (payloadSegment === undefined) return null
-  try {
-    const parsed: unknown = JSON.parse(Buffer.from(payloadSegment, 'base64url').toString('utf8'))
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
-}
+export { decodeJwtClaims }
 
 /** Typed registered claims (`exp` / `iat` numeric, `sub` / `sid` string) of a JWT; absent or ill-typed claims dropped. */
 export function decodeJwtPayload(
@@ -296,9 +286,6 @@ function merge(
 function defaultPath(rawPath: string | undefined, requestPathname: string): string {
   return rawPath?.startsWith('/') ? rawPath : defaultCookiePath(requestPathname)
 }
-
-/** Last date a cookie-date can spell (RFC 6265 §5.1.1: four-digit year), and the last expiry browsers accept. */
-const LAST_COOKIE_DATE_MS = Date.UTC(9999, 11, 31, 23, 59, 59)
 
 function parseSetCookie(line: string, requestUrl: URL, now = Date.now()): ParsedSetCookie | null {
   const cookie = setCookieAttributes(line)

@@ -450,6 +450,7 @@ function tenancyTap(mode: Scenario['mode']): { port: ProveKernelSnapshotPort; ta
       onProjectorSettled: () => assert.fail('unexpected projector KIS tap'),
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: () => assert.fail('unexpected scenario KIS tap'),
+      onDirectKernelEvaluated: () => undefined,
     },
   }
 }
@@ -476,10 +477,10 @@ function chromiumPort(
       run.recordedIds.add(id)
       return id
     },
-    roleDenialLedger: new LiveRoleDenialLedger({ custodyOf: () => [] }),
+    liveRoleDenial: { ledger: new LiveRoleDenialLedger({ custodyOf: () => [] }) },
     count: () => undefined,
   })
-  const runtime = bindLiveSeamBrowser(scoped, run.grant, [run.origin], x => recorder.record(x))
+  const runtime = bindLiveSeamBrowser(scoped, run.grant, [run.origin], recorder.record)
   assert.ok(runtime !== null)
   const unavailable = { kind: 'unavailable', reason: 'test_no_cross_site' } as const
   return {

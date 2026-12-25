@@ -304,15 +304,14 @@ export interface HostPersonaHopCustody {
 /**
  * The run core's send: a host-held persona rides its own broker jar (masked); every other persona goes to the
  * transport unchanged. Each host-persona hop's recorded fact is attributed to the persona id + incarnation it rode
- * (`prove-host-persona-attribution.ts`), never left under the transport actor. The transport's `byteBodies` capability
- * is preserved.
+ * (`prove-host-persona-attribution.ts`), never left under the transport actor.
  */
 export function hostPersonaSessionSend(
   send: ProveSend,
   sessions: HostPersonaSessions,
   custody: HostPersonaHopCustody,
 ): ProveSend {
-  const routed: ProveSend = async (persona, req, signal, stamper) => {
+  return async (persona, req, signal, stamper) => {
     const session = sessions.get(persona)
     if (session === undefined) return send(persona, req, signal, stamper)
     if (session.kind === 'pending') {
@@ -348,5 +347,4 @@ export function hostPersonaSessionSend(
     }
     return attributed(await send(ANONYMOUS_PERSONA, hop, signal, stamper))
   }
-  return send.byteBodies === true ? Object.assign(routed, { byteBodies: true as const }) : routed
 }

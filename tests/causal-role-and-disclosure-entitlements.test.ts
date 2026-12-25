@@ -411,12 +411,14 @@ function round(steps: readonly Step[], roles: Readonly<Record<string, string>> =
       kind: 'bound',
       onCausalProofEvaluated: (r: CausalProofRequest) => taps.push(r),
       onScenarioOracleEvaluated: () => undefined,
+      onDirectKernelEvaluated: () => undefined,
     },
     onCounter: () => undefined,
   } as unknown as ProveHostCore
   const state = {
     exchanges: steps.map((s, i) => recorded(s, i + 1, roles[s.id])),
     ...newRoundExecLedgers(),
+    canaries: [],
     bindings: { explicit: true, adopted: [], cliArgs: {}, params: new Map() },
   } as unknown as RoundState
   state.deltaMints.set(MINT.mintId, { kind: 'string', ...MINT } satisfies HostDeltaMint)

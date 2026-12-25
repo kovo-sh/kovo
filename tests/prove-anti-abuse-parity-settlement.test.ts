@@ -33,6 +33,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { boundKernelSnapshotTestPort } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4307'
 const LOGIN = '/api/session'
@@ -144,10 +145,14 @@ function round(hops: readonly Hop[], opts: RoundOpts = {}) {
     }
   })
   const counters: string[] = []
+  const directProbes: string[] = []
   const core = {
     runId: 'run-anti-abuse-parity',
     targetOrigin: ORIGIN,
     kernel: createProveHostKernel(),
+    kernelSnapshots: boundKernelSnapshotTestPort({
+      onDirectKernelEvaluated: ids => void directProbes.push(...ids),
+    }),
     evidence:
       opts.bound === false
         ? { kind: 'unbound', reason: 'no_recording_transport' }
@@ -168,7 +173,7 @@ function round(hops: readonly Hop[], opts: RoundOpts = {}) {
     const o = h.order === undefined ? { sent: 2 * i + 1, done: 2 * i + 2 } : h.order
     if (o) recordHostOrder(state, exchanges[i]!.exchangeId, o.sent, o.done)
   })
-  return { core, state, factLog, exchanges, counters }
+  return { core, state, factLog, exchanges, counters, directProbes }
 }
 
 /** How the readback route answers one host replay (`fail`: the send throws). */
@@ -270,6 +275,20 @@ describe('anti_abuse_parity prove route -> host settlement -> untouched kernel',
     const r = await settle([...throttled, CONTROL])
     assert.equal(r.confirmed, false)
     assert.equal(r.reasonCode, 'anti_abuse_throttled_429', JSON.stringify(r))
+  })
+
+  test('a kernel-rejected round accounts for its judged arms; a round settled before the kernel names none', async () => {
+    const throttled = BURST.map((h, i) => (i < 5 ? h : guess(i, 429, { 'retry-after': '60' })))
+    const judged = await settleWithReplay([...throttled, CONTROL], {}, [])
+    assert.equal(judged.result.reasonCode, 'anti_abuse_throttled_429')
+    assert.deepEqual(
+      [...judged.directProbes].sort(),
+      judged.exchanges.map(e => e.exchangeId).sort(),
+    )
+    assert.ok(judged.counters.includes('kis.direct.anti_abuse_parity_evaluated'))
+    const unbound = await settleWithReplay([...BURST, CONTROL], { bound: false }, [])
+    assert.equal(unbound.result.confirmed, false)
+    assert.deepEqual(unbound.directProbes, [])
   })
 
   test('clean twin: the account locks, so the valid control is refused -> rejected (0 FP)', async () => {

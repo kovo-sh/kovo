@@ -86,6 +86,7 @@ describe('ASJ sign-off fix 4: rejection-DX and example bugs', () => {
       rejectedProofOutcome({
         round: 1,
         round1: {
+          probeAdjudication: null,
           exchanges: [],
           mintKinds: [],
           browserRoleTags: [],

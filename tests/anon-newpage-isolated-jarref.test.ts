@@ -11,6 +11,7 @@
  *  Parity:      a credentialed persona's page keeps riding the round jar itself; an anon page's own jar is released on
  *               the lease's teardown, a round jar never is.
  */
+import { NO_LIVE_LEASE } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -119,6 +120,7 @@ const custodyOf = (jarRef: string): LiveNavCustody =>
     { kind: 'navigate' },
     () => undefined,
     () => [],
+    () => NO_LIVE_LEASE,
   ).custody
 
 /** The kernel's arm binding over two lease custodies (bound to their own sealed variant / control entries). */

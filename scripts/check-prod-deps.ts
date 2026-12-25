@@ -11,8 +11,9 @@
  *   1. the runtime image entry points `scripts/serve.ts` (container CMD) and `scripts/cli.ts`, plus
  *      every non-test source file under `src/server/**` (tests, `test-*` / `*.test.*` / `__tests__`
  *      excluded) — catches the bug class 100% of the time even without a build;
- *   2. the transitive static local (value) import closure of all of the above (e.g. `src/domain.ts`,
- *      `worker/analyzers.ts`);
+ *   2. the transitive local (value) import closure of all of the above (e.g. `src/domain.ts`,
+ *      `worker/analyzers.ts`), through static imports and literal dynamic `import()` / `require()`
+ *      alike (`scripts/cli.ts` loads every command module with `await import('./lib/...')`);
  *   3. every `.js` / `.mjs` / `.cjs` file under `build/server/**` whenever that directory exists —
  *      catches bundler externals.
  *
@@ -21,8 +22,9 @@
  * `import type` / `export type`, `node:*` + Node `builtinModules`, relative / tsconfig-alias / absolute
  * paths, and `#subpath` imports are ignored. NOTE: an `import { type A } from 'm'` / `export { type A }
  * from 'm'` whose bindings are ALL inline type-only is NOT erased by Node's type stripping — it still
- * evaluates `m` (verbatimModuleSyntax semantics: `import {} from 'm'`), so it counts as a runtime edge. Dynamic `import()` / `require()` with literal specifiers
- * are guarded-optional by convention and only reported informationally (`--json`, source files
+ * evaluates `m` (verbatimModuleSyntax semantics: `import {} from 'm'`), so it counts as a runtime edge.
+ * Dynamic `import()` / `require()` of a bare package is guarded-optional by convention and only reported
+ * informationally (`--json`, source files
  * only). Bundled `build/server/**` JS is parsed with `ts.createSourceFile` but only its top-level
  * statements are visited (ESM static imports are always top-level), keeping the guard fast.
  *
@@ -302,15 +304,11 @@ export interface LocalImport {
   readonly syntax: ImportEdge['syntax']
 }
 
-function isStaticRuntimeEdge(edge: ImportEdge): boolean {
-  return !edge.isNodeBuiltin && edge.kind === 'value' && STATIC_SYNTAXES.has(edge.syntax)
-}
-
 /**
- * Transitive static local (value) import closure of `roots`, each file parsed exactly once (edges are
- * carried on the returned sources so `checkProdDeps` never re-parses them). `localImports` lists every
- * resolved repo-local edge out of the closure — static ones (which define the closure) and literal
- * dynamic `import()` / `require()` targets (which must exist in the runtime image too).
+ * Transitive local (value) import closure of `roots`, each file parsed exactly once (edges are carried
+ * on the returned sources so `checkProdDeps` never re-parses them). Static edges and literal dynamic
+ * `import()` / `require()` edges both extend the closure: a lazily loaded repo module still runs in the
+ * image, so its own imports must resolve there. `localImports` lists every resolved repo-local edge.
  */
 export function runtimeClosure(
   config: ResolverConfig,
@@ -330,13 +328,13 @@ export function runtimeClosure(
       const { resolved, isLocal } = resolveSpecifier(edge.specifier, rel, config)
       if (!isLocal || !resolved) continue
       localImports.push({ target: resolved, from: rel, line: edge.line, specifier: edge.specifier, syntax: edge.syntax })
-      if (isStaticRuntimeEdge(edge) && (SOURCE_RE.test(resolved) || BUILD_RE.test(resolved))) queue.push(resolved)
+      if (SOURCE_RE.test(resolved) || BUILD_RE.test(resolved)) queue.push(resolved)
     }
   }
   return { sources: [...seen.values()].sort((a, b) => a.rel.localeCompare(b.rel)), localImports }
 }
 
-/** `scripts/serve.ts` (or `entry`) + its transitive static local (value) import closure. */
+/** `scripts/serve.ts` (or `entry`) + its transitive local (value) import closure. */
 export function serveEntryClosure(config: ResolverConfig, entry = 'scripts/serve.ts'): SourceInput[] {
   return runtimeClosure(config, [entry]).sources
 }

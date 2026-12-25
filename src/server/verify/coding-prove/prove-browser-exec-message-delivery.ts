@@ -445,7 +445,7 @@ export function sealCrossSiteMessageDelivery(
   state: RoundState,
   input: ProofScriptInput,
 ): SealedBrowserExecRound | null {
-  const path = inferPathTemplate(input, state.exchanges)
+  const path = inferPathTemplate(input, state)
   switch (built.kind) {
     case 'none':
       return null

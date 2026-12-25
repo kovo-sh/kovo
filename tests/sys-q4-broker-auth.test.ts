@@ -1,15 +1,15 @@
 /**
  * Systemic Quality Move Q4 Regression Suite:
  *  1. Broker session-expiry auto-reauth via `detectSessionExpiry()` across HTTP 401,
- *     pre-redirect 3xx `/login` redirects, HTTP 403 session-expired bodies / WWW-Authenticate,
- *     and Clerk `X-Clerk-Auth-Status: signed-out` (both HTTP/1.1 and HTTP/2), bounded to
- *     prevent re-auth loops, without false-triggering on RBAC 403 or intentional `/logout`.
+ *     pre-redirect 3xx `/login` redirects and HTTP 403 `invalid_token` Bearer challenges (both
+ *     HTTP/1.1 and HTTP/2), bounded to prevent re-auth loops, without false-triggering on 403
+ *     bodies, vendor auth-status headers or intentional `/logout`.
  *  2. First-rotation `Set-Cookie` superseding stale Persona Vault cookies immediately on
  *     the VERY FIRST server-issued rotation (`writeCount === 1`) on HTTP/1.1 and HTTP/2,
  *     while untouched Vault cookies stay intact and post-reauth / fresher Vault refreshes
  *     immediately supersede older jar entries.
  *  3. Multi-origin `storageByOrigin` isolation & per-origin attachment resolution across
- *     `buildImportedBundle()` (imported-adapter primitive), `buildSessionFromBrowserBundle()`,
+ *     `buildImportedBundle()` (imported-adapter primitive), `scopeToPersona()`,
  *     `frameForSessionOrigin()` and `buildPersonaHeader()`
  *     (zero cross-origin key clobbering, zero `origins[0]` collapse, full secret scrubbing).
  *  4. Provenance-bound ephemeral credential channel: admits signed/opaque Bearer tokens whose
@@ -32,16 +32,16 @@ import { buildImportedBundle } from '../src/server/boundary/auth/persona-auth-co
 import { fingerprintLoginShell } from '../src/server/boundary/auth/session-liveness.ts'
 import {
   buildPersonaHeader,
-  buildSessionFromBrowserBundle,
+  scopeToPersona,
   bundleSecrets,
   createProjectPersona,
   frameForSessionOrigin,
-  normalizeBrowserStorageBundle,
+  decodeCapture,
   personaSecrets,
   resolveRunPersonas,
-  writePersonaSessionFile,
+  commitPersonaSessionSnapshot,
 } from '../src/server/boundary/custody/vault.ts'
-import type { BrowserStorageBundle, MintedPersonaSession, ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import type { CaptureSnapshot, MintedPersonaSession, ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { redact } from '../src/server/redact.ts'
 import { extractBearerTokenDigest, validateCallerHeaders } from '../src/server/boundary/transport/request-admission.ts'
 import { Store } from '../src/server/store.ts'
@@ -141,7 +141,7 @@ test('broker keeper records only complete calibrated success on the exact wire t
   assert.equal(broker.keeperStats().successes, 1)
 })
 
-test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 session-expired, Clerk signed-out, and stays bounded', async t => {
+test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect) and 403 invalid_token challenges, never on app bodies or vendor headers, and stays bounded', async t => {
   const seenPaths: string[] = []
   let activeToken = 'stale_tok_v1_abcdef1234'
   let reauthCalls = 0
@@ -244,14 +244,14 @@ test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 sessio
     persona.session = { headerType: 'bearer', value: activeToken, adapterUsed: 'json' }
   }
 
-  // 2. 403 with session_expired JSON body triggers reauth once
+  // 2. 403 with a session_expired JSON body is the app's own denial: no reauth
   resetStale()
   const expBody = await broker.executeHttp({
     hopCustody: 'host_choreography',
     egress: { plane: 'script_http', roundId: null },
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/expired-body', persona: 'member_a' }, grant, sig)
-  assert.equal(expBody.status, 200)
-  assert.equal(reauthCalls, 1)
+  assert.equal(expBody.status, 403)
+  assert.equal(reauthCalls, 0)
 
   // 3. 403 with WWW-Authenticate invalid_token triggers reauth once
   resetStale()
@@ -262,14 +262,14 @@ test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 sessio
   assert.equal(expWww.status, 200)
   assert.equal(reauthCalls, 1)
 
-  // 4. Clerk X-Clerk-Auth-Status: signed-out triggers reauth once
+  // 4. A vendor auth-status header on a 200 is no session verdict: no reauth
   resetStale()
   const clerk = await broker.executeHttp({
     hopCustody: 'host_choreography',
     egress: { plane: 'script_http', roundId: null },
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/clerk-signed-out', persona: 'member_a' }, grant, sig)
   assert.equal(clerk.status, 200)
-  assert.equal(reauthCalls, 1)
+  assert.equal(reauthCalls, 0)
 
   // 5. Normal RBAC 403 MUST NOT trigger reauth!
   resetStale()
@@ -422,7 +422,7 @@ test('Q4.2: first server-issued Set-Cookie rotation wins immediately while untou
 // 3. Multi-origin storageByOrigin isolation & per-origin header resolution
 // ============================================================================
 
-test('Q4.3: buildImportedBundle and buildSessionFromBrowserBundle isolate storageByOrigin & per-origin headers', async t => {
+test('Q4.3: buildImportedBundle and scopeToPersona isolate storageByOrigin & per-origin headers', async t => {
   // (a) Multi-origin imported state with colliding `token` & `access_token` keys
   const imported = buildImportedBundle({
     cookies: [
@@ -498,7 +498,7 @@ test('Q4.3: buildImportedBundle and buildSessionFromBrowserBundle isolate storag
     canaryMarkers: [],
   })
   const resolved = resolveRunPersonas(storage, projectId, [created.id]).get('multi_origin_user')!
-  writePersonaSessionFile(resolved.sessionPath!, har.session)
+  commitPersonaSessionSnapshot(resolved.sessionPath!, har.session)
 
   const appHdrs = buildPersonaHeader(resolved, APP_ORIGIN)
   const apiHdrs = buildPersonaHeader(resolved, API_ORIGIN)
@@ -510,8 +510,8 @@ test('Q4.3: buildImportedBundle and buildSessionFromBrowserBundle isolate storag
   })
   assert.equal(buildPersonaHeader(resolved, OTHER_ORIGIN), null)
 
-  // (c) Multi-origin BrowserStorageBundle preserves per-origin storageByOrigin & observedHeadersByOrigin
-  const browserBundle: BrowserStorageBundle = normalizeBrowserStorageBundle({
+  // (c) Multi-origin CaptureSnapshot preserves per-origin storageByOrigin & observedHeadersByOrigin
+  const browserBundle: CaptureSnapshot = decodeCapture({
     v: 1,
     kind: 'browser_session',
     targetOrigin: APP_ORIGIN,
@@ -531,8 +531,8 @@ test('Q4.3: buildImportedBundle and buildSessionFromBrowserBundle isolate storag
       [API_ORIGIN]: { Authorization: 'Bearer browser_api_bearer_333333', 'X-Org-Id': 'org-api' },
     },
   })
-  const browserSession: MintedPersonaSession = buildSessionFromBrowserBundle(browserBundle, [APP_ORIGIN, API_ORIGIN])
-  writePersonaSessionFile(resolved.sessionPath!, browserSession)
+  const browserSession: MintedPersonaSession = scopeToPersona(browserBundle, [APP_ORIGIN, API_ORIGIN])
+  commitPersonaSessionSnapshot(resolved.sessionPath!, browserSession)
 
   const allowlist = [APP_ORIGIN, API_ORIGIN, OTHER_ORIGIN]
   const appAttach = frameForSessionOrigin(browserSession, allowlist, APP_ORIGIN, resolved.headerName)

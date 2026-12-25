@@ -120,7 +120,7 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
       return Response.json({ access_token: jwt1, refresh_token: refresh1 })
     }
     if (url === `${targetOrigin}/api/auth/refresh` && method === 'POST') {
-      assert.equal(body.refresh_token, refresh1)
+      assert.deepEqual(body, { refresh_token: refresh1 })
       refreshCount += 1
       return Response.json({ access_token: jwt2, refresh_token: refresh2 })
     }
@@ -140,7 +140,7 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
   assert.ok(typeof authRes.refresh === 'function')
 
   // Companion .session file exists and is strictly 0600
-  const sessionPath = credPath + '.session'
+  const sessionPath = credPath + '.v3.session'
   assert.ok(existsSync(sessionPath))
   assert.equal(statSync(sessionPath).mode & 0o777, 0o600)
 

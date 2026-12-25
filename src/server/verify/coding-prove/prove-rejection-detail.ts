@@ -37,6 +37,7 @@ import {
   type RecordedProveExchange,
   type RejectedRoundResult,
 } from './prove-rejection-diagnostics.ts'
+import type { RoundProbeSource } from './prove-round-probe.ts'
 import { citedIdsOf } from './prove-rejection-facts.ts'
 import { isDigitCode, markupTextOf, someCode } from './prove-rejection-trace.ts'
 
@@ -47,10 +48,9 @@ const QUERY_DIFF_TRUE_DIVERGED_CODE = 'true_not_baseline_equivalent'
 /** The single-hop terminal kernel reject whose recorded probe / control arms do not show the oracle's differential. */
 const ORACLE_DISAGREEMENT_CODE = 'oracle_disagreement'
 
-export interface ProveRejectionDetailInput {
+/** The rejecting round (step numbers are 1-based indexes into its `exchanges`) and why it rejected. */
+export interface ProveRejectionDetailInput extends RoundProbeSource<RecordedProveExchange> {
   readonly result: RejectedRoundResult
-  /** The rejecting round's host-recorded exchanges (step numbers are 1-based indexes into this list). */
-  readonly exchanges: readonly RecordedProveExchange[]
   /** The run fact log binding: resolves a named grant recorded outside this round (`unbound`: none to resolve). */
   readonly evidence: ProveEvidenceBinding
 }
@@ -143,11 +143,8 @@ function runWideGrantLines(
   })
 }
 
-function grantContaminationLines(
-  result: RejectedRoundResult,
-  exchanges: readonly RecordedProveExchange[],
-  evidence: ProveEvidenceBinding,
-): string[] {
+function grantContaminationLines(input: ProveRejectionDetailInput): string[] {
+  const { result, exchanges, evidence } = input
   // The kernel's typed grant citation (a FactGraph key `exchangeId#seq` names the same in-round hop as its exchange id).
   const named = new Set(citedIdsOf(result.citations, 'grant'))
   const grants = exchanges.flatMap((ex, i) =>
@@ -160,7 +157,7 @@ function grantContaminationLines(
   if (lines.length === 0) {
     lines.push("grant hop: outside this round's transcript (a run-wide / earlier-round grant)")
   }
-  const probe = probeExchangeOf(exchanges)
+  const probe = probeExchangeOf(input)
   if (probe && !grants.some(g => g.ex === probe)) {
     lines.push(`redeemer hop (probe): ${hopSummaryOf(probe, exchanges.indexOf(probe) + 1)}`)
   }
@@ -271,8 +268,9 @@ function fileBoundaryArmLines(exchanges: readonly RecordedProveExchange[]): stri
 }
 
 /** Each recorded denied-control arm's status and route parity with the probe (none recorded: says so). */
-function controlArmLines(exchanges: readonly RecordedProveExchange[]): string[] {
-  const probe = probeExchangeOf(exchanges)
+function controlArmLines(round: RoundProbeSource<RecordedProveExchange>): string[] {
+  const { exchanges } = round
+  const probe = probeExchangeOf(round)
   const route = (ex: RecordedProveExchange) => `${ex.method} ${ex.path}`
   const lines = exchanges.flatMap((ex, i) => {
     if (ex.roleTag === undefined || !isControlTag(ex.roleTag)) return []
@@ -316,8 +314,9 @@ function requestDeltaOf(probe: RecordedProveExchange, control: RecordedProveExch
  * credential presence; the probe's status, media type, top-level JSON shape (empty collections as `key[0]` /
  * `rows=0`) and which request facts differ from the same-route (else first) control.
  */
-function terminalArmLines(exchanges: readonly RecordedProveExchange[]): string[] {
-  const probe = probeExchangeOf(exchanges)
+function terminalArmLines(round: RoundProbeSource<RecordedProveExchange>): string[] {
+  const { exchanges } = round
+  const probe = probeExchangeOf(round)
   if (probe === undefined) return []
   const route = (ex: RecordedProveExchange) => `${ex.method.toUpperCase()} ${ex.path}`
   const controls = exchanges.filter(ex => ex !== probe && ex.roleTag === 'control')
@@ -433,11 +432,9 @@ const responseCarried = (fact: Readonly<HostExchangeFact>, canary: string): bool
  * as `canary_seen_in=<exchangeId> #step METHOD masked-path -> status` (`#step` the round step, else `#run-seq:<seq>`
  * for a run-wide fact); the canary itself renders only as `<opaque:length>`. One line per canary.
  */
-function canarySweepLines(
-  exchanges: readonly RecordedProveExchange[],
-  evidence: ProveEvidenceBinding,
-): string[] {
-  const probe = probeExchangeOf(exchanges)
+function canarySweepLines(input: ProveRejectionDetailInput): string[] {
+  const { exchanges, evidence } = input
+  const probe = probeExchangeOf(input)
   const factLog = evidenceFactLog(evidence)
   if (!probe || !factLog || !DENIED_PROBE_STATUSES.has(probe.status)) return []
   const canaries = ownerCanariesOf(exchanges, probe)
@@ -473,16 +470,16 @@ function canarySweepLines(
 function stageDetailLines(input: ProveRejectionDetailInput): readonly string[] {
   const { result, exchanges } = input
   if (result.reasonCode === GRANT_CONTAMINATION_CODE) {
-    return grantContaminationLines(result, exchanges, input.evidence)
+    return grantContaminationLines(input)
   }
   if (result.reasonCode === QUERY_DIFF_TRUE_DIVERGED_CODE) return queryDiffShapeLines(exchanges)
   switch (result.failedStage) {
     case 'file_boundary':
       return fileBoundaryArmLines(exchanges)
     case 'control_legitimacy':
-      return controlArmLines(exchanges)
+      return controlArmLines(input)
     case 'terminal_oracle':
-      return result.reasonCode === ORACLE_DISAGREEMENT_CODE ? terminalArmLines(exchanges) : []
+      return result.reasonCode === ORACLE_DISAGREEMENT_CODE ? terminalArmLines(input) : []
     default:
       return []
   }
@@ -490,5 +487,5 @@ function stageDetailLines(input: ProveRejectionDetailInput): readonly string[] {
 
 /** The rejecting round's secret-free detail lines (empty when the reject carries no setup-level detail). */
 export function proveRejectionDetailOf(input: ProveRejectionDetailInput): readonly string[] {
-  return [...stageDetailLines(input), ...canarySweepLines(input.exchanges, input.evidence)]
+  return [...stageDetailLines(input), ...canarySweepLines(input)]
 }

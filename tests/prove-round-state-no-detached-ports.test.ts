@@ -36,6 +36,7 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     'jarRotationListeners',
     'jarSnapshots',
     'openWsSockets',
+    'probeAdjudication',
     'proveCalls',
     'secretCustody',
     'settleSeries',
@@ -60,7 +61,6 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
   assert.deepEqual(Object.keys(fork).sort(), [
     'canonicalDemanded',
     'explore',
-    'probeSends',
     'scopes',
     'sentinels',
     'universe',

@@ -28,7 +28,7 @@ import type {
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { DbPlant, DbRowRef, DbSchemaGraph } from './db-plant.ts'
-import { fkColumnsOf, singlePkOf } from './db-plant-reads.ts'
+import { fkColumnsOf, singlePkOf, unreadableTablesOf } from './db-plant-reads.ts'
 import type { LabPlantPersona } from './lab-db-plant-startup.ts'
 import { classifyLocated, type Located } from './lab-db-row-frontier-batch.ts'
 import { keyedRowSelect, readRowKey } from './lab-db-row-frontier.ts'
@@ -370,6 +370,8 @@ export async function readTableRows(
   tables: readonly string[],
   signal: AbortSignal,
 ): Promise<DbRowRead> {
+  const unreadable = unreadableTablesOf(graph)
+  if (unreadable !== null) return { kind: 'refused', reason: unreadable }
   const scans: { table: string; columns: [string, ...string[]] }[] = []
   for (const table of tables) {
     const [first, ...rest] = [...graph.tables.get(table)!.columns.keys()].sort(byText)

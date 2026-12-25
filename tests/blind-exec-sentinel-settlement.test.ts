@@ -32,7 +32,10 @@ import {
   roundMintApi,
 } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 
@@ -177,7 +180,10 @@ describe('blind_exec_sentinel loopback vulnerable vs clean twins (real runtime, 
   })
 
   it('clean twin storing the expression as data rejects (causal_effect_unwitnessed, never refuted)', async () => {
+    const captured = () => rt.counters()['kis.projector.blind_exec_captured'] ?? 0
+    const before = captured()
     const out = await prove('clean')
+    assert.equal(captured() - before, 2, 'both rejected pairs reach the causal KIS codec')
     assertRefuted(out, 'causal_effect_unwitnessed', 'primitive:blind_exec_not_observed')
     assert.notEqual(classifyKernelRejectCode(out.reasonCode ?? ''), 'refuted')
   })
@@ -217,6 +223,7 @@ function hostCore(port: ProveHostCore['fsSentinels']): ProveHostCore {
 
 function roundState(): RoundState {
   return {
+    ...newRoundExecLedgers(),
     ...{ round: 1, explore: true, mints: new Map(), canaries: [], mathChallenges: [] },
     ...{ booleanPairs: [], booleanOperands: [], exchanges: [], deferred: [], oobMints: [] },
     ...{ seq: 10, notes: new Map(), session: 'blind-exec-settlement' },

@@ -105,7 +105,7 @@ export type ComputeExprReplay =
 
 /** Reads the round's challenge arms (pure). */
 export function computeExprRoundOf({ state, input }: ProjectorSettlementContext): ComputeExprRound {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const vulnClass = settledKernelClass(input.oracle, input.mode, COMPUTE_EXPR_CLASSES)
   if (vulnClass === null)
     return { kind: 'gap', result: kernelClassUnresolved(input, pathTemplate, COMPUTE_EXPR_CLASSES) }

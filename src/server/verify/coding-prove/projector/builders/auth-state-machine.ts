@@ -11,9 +11,11 @@ import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import { buildEvidenceFactGraph } from '../../../../kernel/fact-graph/builder.ts'
 import type { evaluateAuthStateMachineOracle } from '../../../../kernel/index.ts'
 import type { AuthStateMachineInput } from '../../../../kernel/oracles/auth-state-machine.ts'
-import type { ProjectorSettlementContext } from '../../oracle-module-contract.ts'
+import type {
+  PreparedSettlementContext,
+  ProjectorSettlementContext,
+} from '../../oracle-module-contract.ts'
 import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
-import { roundFactExchanges, roundMintedCanaries } from '../../prove-fact-exchange-views.ts'
 import {
   isIdentityBindingCall,
   settleIdentityBindingCall,
@@ -35,7 +37,10 @@ type AuthStateMachineCustody = LiveCustody<
   ReturnType<typeof evaluateAuthStateMachineOracle>
 >
 
-export const settle = (ctx: ProjectorSettlementContext): RoundExecutionResult =>
+/** The finished round and its sealed envelope (this arm has no preparation of its own to read). */
+type AuthRoundContext = Omit<PreparedSettlementContext, 'prepared'>
+
+export const settle = (ctx: AuthRoundContext): RoundExecutionResult =>
   isIdentityBindingCall(ctx.input)
     ? settleIdentityBindingCall(ctx.core, ctx.state, ctx.input)
     : settleStateMachine(ctx)
@@ -76,8 +81,8 @@ export function isMultiStepAuthRound(
 }
 
 /** The kernel input over the four recorded steps, and the relay of its verdict. */
-function custodyOf({ core, state, input }: ProjectorSettlementContext): AuthStateMachineCustody {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+function custodyOf({ core, state, input, envelope }: AuthRoundContext): AuthStateMachineCustody {
+  const pathTemplate = inferPathTemplate(input, state)
   const { baseline, control, transition, readback, declared } = stepsOf({ state, input })
   if (
     !baseline ||
@@ -117,8 +122,8 @@ function custodyOf({ core, state, input }: ProjectorSettlementContext): AuthStat
   }
   const custody: AuthStateMachineInput = {
     graph: buildEvidenceFactGraph({
-      exchanges: roundFactExchanges(core, state),
-      mintedCanaries: roundMintedCanaries(state),
+      exchanges: envelope.factExchanges,
+      mintedCanaries: envelope.mintedCanaries,
     }),
     claim: {
       attackerPrincipal: baseline.actorPersona,

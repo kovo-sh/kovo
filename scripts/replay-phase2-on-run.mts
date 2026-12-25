@@ -504,6 +504,7 @@ export async function runPhase2Replay(
   const cursor = lastEventId(storage)
   await startPostLoopReview(
     session,
+    storage.listVerificationLeadsForRun(run.id).filter(l => l.operatorDisposition !== 'dismissed'),
     (s, plan, intake, wall) => startTier2JudgedPass(s, plan, intake, wall, binder),
     brandPhase2AbortSignal(signal),
   )

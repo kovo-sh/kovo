@@ -83,6 +83,27 @@ test('long repo-relative test paths and slugs stay readable', () => {
   }
 })
 
+test('artifact paths keep every timestamp form scripts/** writes, but never an opaque neighbour', () => {
+  const iso = '2026-01-02T03:04:05.678Z'
+  const compact = iso.replace(/[-:.]/g, '')
+  const stamps = [
+    compact, // run-babysitter, dispatch-worker
+    iso.replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z'), // run-batch, worker-memcap
+    iso.replace(/[-:]/g, '').replace(/\..*$/, ''), // recall-canary, DAG inbox
+    iso.replace(/\D/g, '').slice(0, 14), // velocity-watchdog
+    iso.replace(/[:.]/g, '-'), // merge-queue train log, kernel-review-loop
+  ]
+  for (const s of stamps) {
+    const p = `~/.cache/kovo/tmp/run-babysitter-kovo-run-app-a-widget-${s}-p648437/run.log`
+    assert.equal(redact(p), p)
+  }
+  for (const joint of ['-', ''])
+    assert.equal(
+      redact(`log artifacts/kovo/run-babysitter-app-a-${compact}${joint}${filler(24)} end`),
+      'log [redacted] end',
+    )
+})
+
 test('prose and type positions are not credentials', () => {
   for (const s of [
     'uses Bearer authentication and a token budget',

@@ -137,7 +137,7 @@ export async function settleTenancy(
   settledAfterRead: SettledAfterRead = RECORDED_AFTER_READ,
 ): Promise<RoundExecutionResult> {
   const read = (input.mode ?? 'read') === 'read'
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   // The round's ONE bound probe (a `kovo.bind` read no bracket opened around is replayed inside one).
   const probeOfRound = () => {
     const probes = state.exchanges.filter(e => e.roleTag === 'probe')
@@ -176,7 +176,7 @@ async function settleTenancyCanary(
   armPolicy: RejectionArmPolicy,
   settledAfterRead: SettledAfterRead,
 ): Promise<RoundExecutionResult> {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const mode = (input.mode ?? 'read') as TenancyCanaryInput['mode']
   if (mode === 'secondary_fk_write' || mode === 'derived_copy')
     return settleSecondaryFk(plan, core, state, pathTemplate, mode)
@@ -499,7 +499,7 @@ export function settleHandleSquatRound(
     originQuiesce: (window, mode) => roundQuiesceWindowOf(core, state, window, mode, 'tenancy', []),
     priorRunGrants: exchanges => priorRunGrantsOf(core, exchanges).priorRunGrants,
   }
-  return settleHandleSquat(plan, deps, state, input, inferPathTemplate(input, state.exchanges))
+  return settleHandleSquat(plan, deps, state, input, inferPathTemplate(input, state))
 }
 
 /** `secondary_fk_write` (`kovo.bind`) / `derived_copy` (role tags) bound, then the untouched kernel judges. */

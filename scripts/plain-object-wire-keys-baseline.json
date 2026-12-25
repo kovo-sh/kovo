@@ -34,28 +34,10 @@
     ],
     "src/server/boundary/auth/persona-auth-cookies.ts": [
       {
-        "symbol": "buildImportedBundle",
-        "binding": "storageByOrigin",
-        "uses": [
-          "storageByOrigin[origin] =",
-          "storageByOrigin[primaryOrigin]",
-          "storageByOrigin[storageOrigins[0]]"
-        ]
-      },
-      {
         "symbol": "captureStorageSnapshot.captured.read",
         "binding": "values",
         "uses": [
           "values[key] ="
-        ]
-      }
-    ],
-    "src/server/boundary/auth/persona-auth-probe.ts": [
-      {
-        "symbol": "lowercaseHeaders",
-        "binding": "out",
-        "uses": [
-          "out[k.toLowerCase()] ="
         ]
       }
     ],
@@ -114,18 +96,6 @@
         "uses": [
           "headers[name] =",
           "headers[primaryName] ="
-        ]
-      }
-    ],
-    "src/server/boundary/custody/vault-browser-session.ts": [
-      {
-        "symbol": "buildSessionFromBrowserBundle",
-        "binding": "storageByOrigin",
-        "uses": [
-          "storageByOrigin[originEntry.origin]",
-          "storageByOrigin[originEntry.origin] =",
-          "storageByOrigin[primaryOrigin.origin]",
-          "storageByOrigin[storageOrigins[0]]"
         ]
       }
     ],
@@ -255,18 +225,6 @@
         "binding": "structuralHeaders",
         "uses": [
           "structuralHeaders[lower] ="
-        ]
-      }
-    ],
-    "src/server/boundary/transport/broker-origin-remap.ts": [
-      {
-        "symbol": "GrantLoopbackOriginRemap.#requestHeaders",
-        "binding": "out",
-        "uses": [
-          "out[name] =",
-          "out[name] =",
-          "out[name] =",
-          "out[name] ="
         ]
       }
     ],

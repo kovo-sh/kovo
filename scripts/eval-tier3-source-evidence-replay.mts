@@ -376,6 +376,7 @@ async function runScenario(
             id: `board-${c.id}`,
             area: 'src',
             route: `${c.method} ${c.pathTemplate}`,
+            routePath: null,
             oracle: 'authz',
             text: 'The handler returns data without checking the caller.',
           }))
@@ -397,6 +398,7 @@ async function runScenario(
     }
     const settledOf = new Map<string, string>()
     const summary = await runTier2JudgedPass({
+      onAbstain: () => undefined,
       repo,
       leads,
       snapshotOf: lead => {

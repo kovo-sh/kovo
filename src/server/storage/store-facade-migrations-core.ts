@@ -525,7 +525,8 @@ export const POLICY_CORROBORATED_TIER_COLUMNS = Object.freeze([['exported_tier',
 
 /**
  * Structured source-lead columns on `board_messages`: the lead's `source` (`board_lead` / `final_reply` /
- * `wire_fact`), the emitting `area`, its declared `route` and `oracle`, and the redacted lead text before board display
+ * `wire_fact`), the emitting `area`, its declared `route` (ids folded),
+ * `route_path` (as posted) and `oracle`, and the redacted lead text before board display
  * encoding (`raw_body`). Additive + idempotent like the tables above (every writable open ensures them), all nullable
  * (pre-upgrade rows and non-lead posts carry none), and lazy runtime columns outside the Drizzle table
  * (`store-facade-schema.ts#ALLOWED_LAZY_RUNTIME_COLUMNS`), so a read-only pre-upgrade store still reads cleanly.
@@ -534,6 +535,7 @@ export const BOARD_MESSAGE_SOURCE_LEAD_COLUMNS = Object.freeze([
   ['source', 'TEXT'],
   ['area', 'TEXT'],
   ['route', 'TEXT'],
+  ['route_path', 'TEXT'],
   ['oracle', 'TEXT'],
   ['raw_body', 'TEXT'],
 ] as const)

@@ -13,6 +13,7 @@
  * Defensive QA verification only: in-process fixtures, no network.
  */
 import assert from 'node:assert/strict'
+import { custodyCookieOfRecord } from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import { describe, it } from 'node:test'
 
 import {
@@ -32,6 +33,7 @@ import { attestedCsrfModeOf } from '../src/server/verify/coding-prove/prove-cont
 import { csrfTokenStateOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
 import {
   OriginDispatchLedger,
+  ANY_UNIVERSE,
   originDispatchLedgerOf,
 } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import {
@@ -50,19 +52,19 @@ describe('origin dispatch ledger abandoned ceiling', () => {
   it('counts only unrecorded spans overlapping the window', () => {
     const ledger = new OriginDispatchLedger()
     const abandon = (): void => {
-      const d = ledger.dispatch(ORIGIN, 'POST')
+      const d = ledger.dispatch(ORIGIN, 'POST', { kind: 'canonical' })
       d.admitted()
       d.settle()
     }
     abandon() // span [0, 0]: settled before the window's anchor
     ledger.observe({ exchangeId: 'f5', seq: 5 })
     abandon() // span [5, 5]: inside the window
-    const inFlight = ledger.dispatch(ORIGIN, 'PUT')
+    const inFlight = ledger.dispatch(ORIGIN, 'PUT', { kind: 'canonical' })
     inFlight.admitted() // open at 5: overlaps any window ending after 5
     ledger.observe({ exchangeId: 'f20', seq: 20 })
     abandon() // span [20, 20]: dispatched after the window's readback
     assert.equal(ledger.unrecorded().length, 4)
-    const w = ledger.unrecordedInWindow({ anchorSeq: 3, endSeq: 10 })
+    const w = ledger.unrecordedInWindow({ anchorSeq: 3, endSeq: 10 }, ANY_UNIVERSE)
     assert.equal(w.abandonedOverflowed, false)
     assert.deepEqual(
       w.spans.map(s => [s.method, s.dispatchedAfterSeq, s.settledAfterSeq]),
@@ -77,15 +79,18 @@ describe('origin dispatch ledger abandoned ceiling', () => {
     const ledger = new OriginDispatchLedger()
     for (let seq = 1; seq <= ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES + 1; seq += 1) {
       ledger.observe({ exchangeId: `f${seq}`, seq })
-      const d = ledger.dispatch(ORIGIN, 'POST')
+      const d = ledger.dispatch(ORIGIN, 'POST', { kind: 'canonical' })
       d.admitted()
       d.settle()
     }
     assert.equal(ledger.unrecorded().length, ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES)
     // The evicted span is [1, 1]: a window around it can no longer see it, so it is flagged (fail closed).
-    assert.equal(ledger.unrecordedInWindow({ anchorSeq: 0, endSeq: 2 }).abandonedOverflowed, true)
+    assert.equal(
+      ledger.unrecordedInWindow({ anchorSeq: 0, endSeq: 2 }, ANY_UNIVERSE).abandonedOverflowed,
+      true,
+    )
     // A window entirely after the evicted hull stays exact (no recall loss on later windows).
-    const later = ledger.unrecordedInWindow({ anchorSeq: 2_000, endSeq: 2_010 })
+    const later = ledger.unrecordedInWindow({ anchorSeq: 2_000, endSeq: 2_010 }, ANY_UNIVERSE)
     assert.deepEqual(later, { spans: [], abandonedOverflowed: false })
   })
 
@@ -95,7 +100,7 @@ describe('origin dispatch ledger abandoned ceiling', () => {
     const member = (id: string, method: string): RecordedProveExchange =>
       ({ exchangeId: id, seq: 0, origin: ORIGIN, method, path: '/', pathAndQuery: '/' }) as never
     const fact = (exchangeId: string, method: string): void => {
-      const d = ledger.dispatch(ORIGIN, method)
+      const d = ledger.dispatch(ORIGIN, method, { kind: 'canonical' })
       d.admitted()
       d.recorded(
         log.recordExchange({ exchangeId, method, origin: ORIGIN, pathAndQuery: '/', status: 200 }),
@@ -104,13 +109,13 @@ describe('origin dispatch ledger abandoned ceiling', () => {
     fact('a1', 'POST')
     // A foreign mutation admitted inside the window and abandoned (transport failure), then a flood of abandoned
     // spans after the window evicts it past the ceiling.
-    const foreign = ledger.dispatch(ORIGIN, 'DELETE')
+    const foreign = ledger.dispatch(ORIGIN, 'DELETE', { kind: 'canonical' })
     foreign.admitted()
     fact('a2', 'GET')
     foreign.settle()
     for (let i = 0; i < ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES; i += 1) {
       fact(`g${i}`, 'GET')
-      const d = ledger.dispatch(ORIGIN, 'POST')
+      const d = ledger.dispatch(ORIGIN, 'POST', { kind: 'canonical' })
       d.admitted()
       d.settle()
     }
@@ -203,10 +208,13 @@ describe('broker CSRF carrier attestation', () => {
   it('binds a double-submit cookie value mirrored into the header', () => {
     const jar = makeJar()
     jar.cookies.set('XSRF-TOKEN', {
-      ...{ key: 'XSRF-TOKEN', origin: ORIGIN, name: 'XSRF-TOKEN', value: 'ds-cookie-3' },
-      ...{ domain: 'app.test', hostOnly: true, path: '/', secure: true, httpOnly: false },
-      ...{ sameSite: 'Lax', setAt: Date.now() },
-    } as never)
+      ...{ key: 'XSRF-TOKEN', origin: ORIGIN, setAt: Date.now() },
+      ...{ rotatedFromResponse: true, writeCount: 1 },
+      cookie: custodyCookieOfRecord({
+        ...{ name: 'XSRF-TOKEN', value: 'ds-cookie-3', domain: 'app.test', path: '/' },
+        ...{ secure: true, issuedSameSite: 'Lax' },
+      }),
+    })
     const bound = bindCsrfCarrier(
       hop(jar, {
         bind: { cookieName: 'XSRF-TOKEN' },

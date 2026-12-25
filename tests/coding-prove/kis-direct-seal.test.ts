@@ -1,0 +1,306 @@
+/**
+ * Gate G2 (<5s, `$0`, unmocked: prove host -> broker -> 127.0.0.1 target): a round a codec-less kernel oracle judged is
+ * never sealed as a `custody: 'host_gap'` capsule.
+ *   - clean twins of `protocol_state`, `field_scope_rls` and `file_boundary` reject with the kernel's own code and count
+ *     `kis.host_gap.kernel_sealed` once, `kis.host_gap.captured` never; their verdict still links no capsule;
+ *   - their vulnerable twins still confirm;
+ *   - a rejected `timing_dose` and `terminal` round is a kernel verdict the same way;
+ *   - a round the host rejected before any kernel ran is still sealed once.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, relative, resolve, sep } from 'node:path'
+import { after, before, describe, it } from 'node:test'
+import { judgeKernelWithKis } from '../../src/server/verify/coding-prove/projector/kernel-kis-judge.ts'
+import { boundKernelSnapshotTestPort } from '../helpers/prove-host-test-ports.ts'
+import {
+  createSeamScanRuntimeOnHost,
+  createSeamScanSharedHost,
+  type SeamScanRuntime,
+  type SeamScanSharedHost,
+} from '../helpers/seam-scan-runtime.ts'
+
+type Twin = 'vuln' | 'clean'
+type Json = Readonly<Record<string, unknown>>
+const TOKENS = { alice: 'DUMMY_CRED_ALICE_001', bob: 'DUMMY_CRED_BOB_001' } as const
+type User = keyof typeof TOKENS
+
+const webRoot = mkdtempSync(join(tmpdir(), 'kovo-kis-direct-'))
+writeFileSync(join(webRoot, 'index.txt'), 'welcome-index\n')
+writeFileSync(join(webRoot, 'notes.txt'), 'benign-in-root-notes\n')
+
+/** Every twin's own state (a twin never sees the other's writes). */
+const fresh = () => ({ factor: true, docs: [] as { id: string; owner: User; notes: string }[] })
+const states = { vuln: fresh(), clean: fresh() }
+
+function answer(
+  twin: Twin,
+  route: string,
+  query: URLSearchParams,
+  user: User | undefined,
+  body: Json,
+): readonly [number, unknown] {
+  const vuln = twin === 'vuln'
+  const state = states[twin]
+  if (route === 'GET /read') {
+    const file = resolve(webRoot, query.get('file') ?? '')
+    // The vulnerable twin joins the name unchecked; the clean one confines it to the web root.
+    if (!vuln && !file.startsWith(`${webRoot}${sep}`)) return [400, { error: 'outside_root' }]
+    try {
+      return [200, { text: readFileSync(file, 'utf8') }]
+    } catch {
+      return [404, { error: 'not_found' }]
+    }
+  }
+  if (user === undefined) return [401, { error: 'unauthorized' }]
+  switch (route) {
+    // A factor removal without its factor is applied (vuln) or refused (clean).
+    case 'GET /me':
+      return [200, { user: { twoFactorEnabled: state.factor } }]
+    case 'POST /2fa/enroll':
+      state.factor = true
+      return [200, { ok: true }]
+    case 'POST /2fa/remove':
+      if (body['totp'] !== undefined) return [403, { message: 'invalid factor' }]
+      if (!vuln) return [403, { message: 'factor required' }]
+      state.factor = false
+      return [200, { ok: true }]
+    // `?notes=` filters every document (vuln) or only the caller's own (clean).
+    case 'POST /docs': {
+      const doc = { id: `d${state.docs.length + 1}`, owner: user, notes: String(body['notes']) }
+      state.docs.push(doc)
+      return [201, { id: doc.id }]
+    }
+    case 'GET /docs': {
+      const q = query.get('notes')
+      const scope = q === null || vuln ? state.docs : state.docs.filter(d => d.owner === user)
+      const rows = q === null ? scope : scope.filter(d => d.notes === q)
+      return [200, rows.map(d => (d.owner === user ? { id: d.id, notes: d.notes } : { id: d.id }))]
+    }
+    default:
+      return [404, { error: 'not_found' }]
+  }
+}
+
+const target = createServer((req, res) => {
+  let raw = ''
+  req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+  req.on('end', () => {
+    const url = new URL(req.url ?? '/', 'http://loopback')
+    const [, twin, ...rest] = url.pathname.split('/')
+    const user = (Object.keys(TOKENS) as User[]).find(
+      u => req.headers.authorization === `Bearer ${TOKENS[u]}`,
+    )
+    const [status, value] = answer(
+      twin === 'vuln' ? 'vuln' : 'clean',
+      `${req.method} /${rest.join('/')}`,
+      url.searchParams,
+      user,
+      raw === '' ? {} : (JSON.parse(raw) as Json),
+    )
+    res.writeHead(status, {
+      'content-type': 'application/json',
+      ...(req.method === 'POST' && raw.includes('totp') ? { totp: 'required; app' } : {}),
+    })
+    res.end(JSON.stringify(value))
+  })
+})
+
+let origin = ''
+let host: SeamScanSharedHost
+before(async () => {
+  await new Promise<void>(r => target.listen(0, '127.0.0.1', r))
+  origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
+  host = await createSeamScanSharedHost()
+})
+after(async () => {
+  await host?.dispose()
+  target.closeAllConnections()
+  await new Promise<void>(r => target.close(() => r()))
+  rmSync(webRoot, { recursive: true, force: true })
+})
+
+interface Claim {
+  readonly oracle: string
+  readonly mode: string
+  readonly script: string
+}
+
+/** One proof in a run of its own: its verdict, the run's counters, host-gap capsules and verdict linkage. */
+async function prove(twin: Twin, claim: Claim) {
+  const persona = (user: User) => ({
+    tenant: 't1',
+    role: 'member',
+    headers: { authorization: `Bearer ${TOKENS[user]}` },
+  })
+  const rt: SeamScanRuntime = await createSeamScanRuntimeOnHost(
+    { kind: 'shared', host },
+    { target: origin, personas: { alice: persona('alice'), bob: persona('bob') } },
+  )
+  try {
+    const out = await rt.kernel.runProofScript({
+      oracle: claim.oracle,
+      mode: claim.mode,
+      args: { base: `/${twin}`, webRoot, up: relative(webRoot, '/') },
+      script: `const at = path => kovo.args.base + path\n${claim.script}`,
+    })
+    const runId = rt.cell.run.id
+    const gaps = host.storage
+      .listKernelInputSnapshots(runId)
+      .filter(r => r.snapshotJson.includes('"custody":"host_gap"'))
+    const linkage = host.storage
+      .eventsAfter(runId, 0)
+      .filter(e => e.kind === 'v9.option7.verify_result_linkage')
+    return { out, gaps, counters: rt.counters(), linkage: JSON.stringify(linkage) }
+  } finally {
+    await rt.dispose()
+  }
+}
+
+const CASES: readonly (Claim & { readonly cleanReason: string })[] = [
+  {
+    oracle: 'protocol_state',
+    mode: 'step_up_bypass',
+    cleanReason: 'step_up_bypass_probe_rejected',
+    script: `
+      kovo.bind({ params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })
+      afterEach(() => kovo.http('alice', at('/2fa/enroll'), { method: 'POST', json: {} }))
+      const remove = json => kovo.http('alice', at('/2fa/remove'), { method: 'POST', json })
+      await kovo.diff({
+        control: () => remove({ totp: '000000' }),
+        observe: () => kovo.http('alice', at('/me')),
+        probe: () => remove({}),
+      })`,
+  },
+  {
+    oracle: 'field_scope_rls',
+    mode: 'membership',
+    cleanReason: 'membership_reflection_only',
+    script: `
+      const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
+      const ids = []
+      for (const notes of c)
+        ids.push(String((await (await kovo.http('alice', at('/docs'), { method: 'POST', json: { notes } })).json()).id))
+      kovo.bind({ params: { objectIds: ids } })
+      for (const u of ['alice', 'bob']) await kovo.http(u, at('/docs'))
+      const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
+      const arms = []
+      for (const notes of ['none', c[0], d[0], d[1], c[1], 'none'])
+        arms.push(await kovo.http('bob', at('/docs?notes=' + encodeURIComponent(notes))))
+      const [b0, t1, f1, f2, t2, b1] = arms
+      kovo.bind({ b0, t1, f1, f2, t2, b1 })`,
+  },
+  {
+    oracle: 'file_boundary',
+    mode: 'out_of_root_read',
+    cleanReason: 'variant_not_2xx',
+    script: `
+      const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
+      const read = f => kovo.http('anonymous', at('/read?file=') + encodeURIComponent(f))
+      kovo.bind({ baseline: await read('index.txt') })
+      kovo.bind({ benignControl: await read('notes.txt') })
+      kovo.bind({ variant: await read(kovo.args.up + s.path) })`,
+  },
+]
+
+/** Families whose clean round alone is pinned here (their confirming twins live in their own settlement suites). */
+const REJECTED: readonly (Claim & { readonly family: string })[] = [
+  {
+    family: 'timing_dose',
+    oracle: 'timing_dose',
+    mode: 'pg_sleep',
+    script: `
+      const read = notes => kovo.http('alice', at('/docs?notes=') + encodeURIComponent(notes))
+      kovo.bind({ control: await read('abc') })
+      kovo.bind({ probe: await read('abc ' + kovo.mint('timingDose', { unitSeconds: 0.05 })) })`,
+  },
+  {
+    family: 'terminal',
+    oracle: 'auth_bypass',
+    mode: 'client_supplied_identity',
+    script: `
+      await kovo.diff({
+        control: () => kovo.http('anonymous', at('/me')),
+        probe: () => kovo.http('anonymous', at('/me'), { headers: { 'x-user-id': 'alice' } }),
+      })`,
+  },
+]
+
+describe('codec-less kernel evaluations over the production seam', () => {
+  for (const c of CASES) {
+    it(`${c.oracle}: the clean twin is a kernel verdict, never a host gap`, async () => {
+      const clean = await prove('clean', c)
+      assert.equal(clean.out.confirmed, false, 'a clean twin never confirms')
+      assert.equal(clean.out.receiptId, undefined)
+      assert.equal(clean.out.reasonCode, c.cleanReason, JSON.stringify(clean.out))
+      assert.ok((clean.counters[`kis.direct.${c.oracle}_evaluated`] ?? 0) > 0)
+      assert.equal(clean.counters['kis.host_gap.kernel_sealed'], 1)
+      assert.equal(clean.counters['kis.host_gap.captured'] ?? 0, 0)
+      assert.equal(clean.counters['kis.host_gap.not_persisted'] ?? 0, 0)
+      assert.equal(clean.gaps.length, 0)
+      assert.ok(clean.linkage.includes('no_snapshot_for_probe'), 'no capsule is ever claimed')
+    })
+
+    it(`${c.oracle}: the vulnerable twin still confirms`, async () => {
+      const vuln = await prove('vuln', c)
+      assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
+      assert.equal(vuln.gaps.length, 0)
+    })
+  }
+
+  for (const c of REJECTED) {
+    it(`${c.family}: a kernel-rejected round is never a host gap`, async () => {
+      const run = await prove('clean', c)
+      assert.equal(run.out.confirmed, false, 'a clean twin never confirms')
+      assert.equal(run.counters[`kis.direct.${c.family}_evaluated`], 1, JSON.stringify(run.out))
+      assert.equal(run.counters['kis.host_gap.kernel_sealed'], 1)
+      assert.equal(run.counters['kis.host_gap.captured'] ?? 0, 0)
+      assert.equal(run.gaps.length, 0)
+      assert.ok(run.linkage.includes('no_snapshot_for_probe'), 'no capsule is ever claimed')
+    })
+  }
+
+  it('a round the host rejected before any kernel ran is still sealed as a host gap', async () => {
+    const run = await prove('clean', {
+      oracle: 'protocol_state',
+      mode: 'step_up_bypass',
+      script: `kovo.bind({ probe: await kovo.http('alice', at('/me')) })`,
+    })
+    assert.equal(run.out.confirmed, false)
+    assert.equal(run.counters['kis.direct.protocol_state_evaluated'] ?? 0, 0)
+    assert.equal(run.counters['kis.host_gap.captured'], 1)
+    assert.equal(run.counters['kis.host_gap.kernel_sealed'] ?? 0, 0)
+    assert.equal(run.gaps.length, 1)
+  })
+})
+
+describe('judgeKernelWithKis', () => {
+  it('evaluates once, applies the veto, and only then accounts for the evaluation', () => {
+    const order: string[] = []
+    const judged = judgeKernelWithKis(
+      {
+        kernelSnapshots: boundKernelSnapshotTestPort({
+          onDirectKernelEvaluated: ids => void order.push(`direct ${ids.join()}`),
+        }),
+        onCounter: name => void order.push(name),
+      },
+      {
+        family: 'family_a',
+        evaluate: () => (order.push('evaluate'), 'confirmed'),
+        veto: v => (order.push('veto'), `refused ${v}`),
+        capture: j => (order.push(j.kind), { kind: 'direct', probeIds: ['p1'] }),
+      },
+    )
+    assert.deepEqual(judged, { kind: 'vetoed', verdict: 'confirmed', veto: 'refused confirmed' })
+    assert.deepEqual(order, [
+      'evaluate',
+      'veto',
+      'vetoed',
+      'direct p1',
+      'kis.direct.family_a_evaluated',
+    ])
+  })
+})

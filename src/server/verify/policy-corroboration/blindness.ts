@@ -17,7 +17,7 @@ import {
   type KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
-import { isAnonymousKisFact, priorRunExchangesOf, restrictingPeerDenials } from './wire-facts.ts'
+import { isAnonymousKisFact, priorRunExchangesOf, wirePeerDenialsOf } from './wire-facts.ts'
 
 /** What an earlier judge, or a worker (the explorer that raised it, the verifier that tried it), said about a lead. */
 type WithheldField =
@@ -91,7 +91,7 @@ export type ReviewerFacts = {
   readonly mode: string | null
   /** The run-wide state changes that touch the probed object or its actor: possible grants, by exchange id. */
   readonly priorRunGrants: readonly string[]
-  /** Whether the probe's own operation recorded a refusal that restricts its actor (`restrictingPeerDenials`). */
+  /** Whether the probe's own operation recorded a refusal that restricts its actor (`wirePeerDenialsOf`). */
   readonly peerRestricted: boolean
 } & WithholdsPriorJudgment
 
@@ -148,6 +148,6 @@ export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts 
     opId: snapshot.opId,
     mode: claims.mode ?? null,
     priorRunGrants: touching.map(f => f.exchangeId),
-    peerRestricted: probe !== undefined && restrictingPeerDenials(snapshot, probe).length > 0,
+    peerRestricted: probe !== undefined && wirePeerDenialsOf(snapshot, probe).length > 0,
   }
 }

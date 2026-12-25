@@ -39,7 +39,7 @@ import {
   type RoundExecutionResult,
   type RoundLedgerMintKind,
 } from './prove-round-state.ts'
-import { roundProbeAnchorOf } from './prove-round-probe.ts'
+import { roundProbeAnchorOf, type RoundProbeSource } from './prove-round-probe.ts'
 import type { ProveScriptNote } from './prove-sandbox-api.ts'
 import {
   proveWireDiffOf,
@@ -58,12 +58,16 @@ import {
   type RoleSlotEvidence,
 } from './prove-rejection-browser-checklist.ts'
 import { clipperOf, traceOf } from './prove-rejection-trace.ts'
+import type { HostHopCarrier } from './prove-host-hop.ts'
 
 /** Per-exchange trace lines (sibling module; re-exported for existing importers). */
 export { traceOf } from './prove-rejection-trace.ts'
 
-/** One host-recorded round exchange (raw script-authored request + resolved wire request + response). */
-export interface RecordedProveExchange {
+/**
+ * One host-recorded round exchange (raw script-authored request + resolved wire request + response), with the host-only
+ * plane its commit attached (`prove-host-hop.ts`).
+ */
+export interface RecordedProveExchange extends HostHopCarrier {
   readonly exchangeId: string
   readonly seq: number
   readonly origin: string
@@ -126,19 +130,22 @@ export type RejectedRoundResult = Omit<RoundExecutionResult, 'confirmed' | 'rece
 export const rejectingOracleOf = (called: string, r: RejectedRoundResult): string =>
   r.witness?.kind === 'unconfirmed' ? (r.witness.rejects[0]?.oracle ?? called) : called
 
-export const probeExchangeOf = (exchanges: readonly RecordedProveExchange[]) =>
-  roundProbeOf(exchanges)
+export const probeExchangeOf = (round: RoundProbeSource<RecordedProveExchange>) =>
+  roundProbeOf(round)
 
 /** The round's decisive probe as the rejected outcome carries it: its wire operation and how the host anchored it. */
-function decisiveProbeOf(exchanges: readonly RecordedProveExchange[]): ProofDecisiveProbe | null {
-  const probe = probeExchangeOf(exchanges)
-  if (probe === undefined) return null
+function decisiveProbeOf(
+  round: RoundProbeSource<RecordedProveExchange>,
+): ProofDecisiveProbe | null {
+  const probe = probeExchangeOf(round)
+  const anchor = roundProbeAnchorOf(round)
+  if (probe === undefined || anchor.kind === 'ambiguous') return null
   const { method, dispatch } = dispatchIdentityOf(probe)
   return {
     probeMethod: method,
     dispatch,
     wireRoute: wireRouteOf(probe),
-    probeAnchor: roundProbeAnchorOf(exchanges).kind,
+    probeAnchor: anchor.kind,
     persona: probe.actorPersona,
     protocolOp: protocolOpOf(probe),
   }
@@ -149,9 +156,9 @@ export function roundRejection(
   input: ProofScriptInput,
   round: 1 | 2,
   r: RejectedRoundResult,
-  exchanges: readonly RecordedProveExchange[],
+  recorded: RoundProbeSource<RecordedProveExchange>,
 ): CodingProveRejection {
-  const probe = probeExchangeOf(exchanges)
+  const probe = probeExchangeOf(recorded)
   return {
     oracle: rejectingOracleOf(input.oracle, r),
     mode: input.mode ?? null,
@@ -166,7 +173,7 @@ export function roundRejection(
           path: probe.pathAndQuery,
         }
       : null,
-    exchangeIds: exchanges.map(e => e.exchangeId),
+    exchangeIds: recorded.exchanges.map(e => e.exchangeId),
   }
 }
 
@@ -372,8 +379,7 @@ function scriptMintKindsOf(ledgerKinds: readonly string[]): readonly string[] {
 }
 
 /** One round's host-recorded facts the rejection diagnostics read. */
-export interface RejectedRoundRecord {
-  readonly exchanges: readonly RecordedProveExchange[]
+export interface RejectedRoundRecord extends RoundProbeSource<RecordedProveExchange> {
   /** Distinct kinds of the round's host mint ledger (kinds only, never handles or plaintexts). */
   readonly mintKinds: readonly string[]
   /** Slot tag of each attestation-armed `kovo.browser` navigation, in round order (`null` = untagged). */
@@ -541,7 +547,7 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     oracle: input.oracle,
     round: ctx.round,
     ...(r.pathTemplate ? { pathTemplate: r.pathTemplate } : {}),
-    decisive: { probe: decisiveProbeOf(rejecting.exchanges) },
+    decisive: { probe: decisiveProbeOf(rejecting) },
     ...(r.failedStage ? { failedStage: r.failedStage } : {}),
     reasonCode: r.reasonCode,
     ...(r.errorClass ? { errorClass: r.errorClass } : {}),

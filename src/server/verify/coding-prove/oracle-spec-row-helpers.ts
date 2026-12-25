@@ -68,6 +68,22 @@ export type IsolationClaim =
  */
 export type RouteEffectPlane = 'response' | 'state'
 
+/**
+ * Who sends the anonymous denied control a route's `+anon` mode contracts read:
+ * - `host_replay`: the settlement asks the negative-control planner for the host's anonymous replay of its probe.
+ * - `host_role_legs`: a `kovo.diff` round leaves registry host roles (`hostRoles`) of a `+anon` mode to the host, which
+ *   sends one leg per unbound role, never a same-operation replay.
+ * - `script_bound`: the kernel reads the control the script binds; the host never sends one.
+ * - `none`: no mode of the route reads an anonymous control.
+ */
+export type AnonControlPolicy = 'host_replay' | 'host_role_legs' | 'script_bound' | 'none'
+
+/**
+ * Which kernel's pre-probe arms the host may broker ahead of a probe of the route: the tenancy kernel's (a `read` /
+ * `write` / `delete` hop), the same-tenant RBAC kernel's, or `none` (the route's kernel orders its own hops).
+ */
+export type PreProbeIntent = 'tenancy' | 'intra_tenant_rbac' | 'none'
+
 /** One per-oracle route row: `route` = `[canonical, settlement, kernelVulnClass]`. */
 export interface RouteRow {
   /**
@@ -86,6 +102,10 @@ export interface RouteRow {
   readonly nonAuthz: boolean
   /** Where the effect the route claims shows (see {@link RouteEffectPlane}). */
   readonly effectPlane: RouteEffectPlane
+  /** Who sends the anonymous control the route's `+anon` modes read (see {@link AnonControlPolicy}). */
+  readonly anonControlPolicy: AnonControlPolicy
+  /** Which kernel's pre-probe arms the host may broker for the route (see {@link PreProbeIntent}). */
+  readonly preProbeIntent: PreProbeIntent
   /** The oracle name the route's kernel capsules are sealed under, when it is not the canonical one. */
   readonly sealedAs?: string
   readonly aliases?: readonly string[]
