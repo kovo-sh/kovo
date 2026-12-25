@@ -733,7 +733,7 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
       const hint = replayHint('open_read', i, seed)
       assert.deepEqual(r.doc.observedDenials, [], hint)
       if (r.gate.kind === 'live_effect') {
-        assert.ok(r.gate.effect.kind === 'disclosure' && r.gate.effect.mint === 'none', hint)
+        assert.ok(r.gate.effect.kind === 'disclosure' && r.gate.effect.bearing.mint === 'none', hint)
         const probe = parts.facts.find(f => f.exchangeId === 'p')!
         assert.ok(
           parts.facts.some(

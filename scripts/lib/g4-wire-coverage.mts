@@ -150,7 +150,12 @@ function settledVerdict(
     intakeCommitSha: repo.intakeHeadSha,
     thinWire: {
       kind: 'live_effect',
-      effect: { kind: 'disclosure', probeExchangeId: item.id, mint: 'none', leafCount: 1 },
+      effect: {
+        kind: 'disclosure',
+        probeExchangeId: item.id,
+        bearing: { kind: 'principal', mint: 'none' },
+        leafCount: 1,
+      },
       bearing: 'wire_only',
     },
   })

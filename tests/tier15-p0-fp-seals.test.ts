@@ -827,7 +827,8 @@ test('F12: a canary is counterparty data only when it is unreflected and in a de
       }),
       probe,
     )
-    return effect?.kind === 'disclosure' ? effect.mint : (effect?.kind ?? 'none_served')
+    if (effect?.kind !== 'disclosure') return effect?.kind ?? 'none_served'
+    return effect.bearing.kind === 'principal' ? effect.bearing.mint : effect.bearing.kind
   }
   assert.equal(search({ q: MINT }, { query: MINT, results: [] }), 'none', 'reflected')
   assert.equal(

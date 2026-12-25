@@ -7,7 +7,7 @@ import { unwitnessed, minted } from '../prove-sealed-round-facts.ts'
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
   nonAuthz: true,
-  effectPlane: 'response',
+  effectPlane: 'sink_boundary',
   anonControlPolicy: 'none',
   preProbeIntent: 'none',
   menuRank: 90,

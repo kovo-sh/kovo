@@ -8,7 +8,7 @@ const HEADER_ALIASES = { variant: ['probe'], control: ['benignControl'] }
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
   nonAuthz: true,
-  effectPlane: 'response',
+  effectPlane: 'sink_boundary',
   anonControlPolicy: 'host_replay',
   preProbeIntent: 'none',
   menuRank: 130,

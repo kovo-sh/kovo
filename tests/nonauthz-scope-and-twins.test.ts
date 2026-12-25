@@ -137,14 +137,27 @@ describe('thin wire: an ordinary 2xx proves no defect', () => {
       test(`${oracle}: a bare ${answer} 200 is source_only`, () => {
         assert.deepEqual(settle(oracle, answer), {
           kind: 'source_only',
-          witness: { kind: 'bare_answer', probeExchangeId: 'probe', status: 200 },
-          bearing: 'wire_only',
+          witness: { kind: 'served_only', probeExchangeId: 'probe', status: 200 },
+          bearing: 'fact_not_decisive',
         })
       })
 
-  test('TP: a write whose row change a sensor attested stays a live effect', () => {
-    const settled = settle('blind_exec_sentinel', 'json', 'POST', SENSOR_SAW_MUTATION)
+  test('a state-plane defect claim keeps its bare answer apart from a write that shows nothing', () => {
+    assert.deepEqual(settle('protocol_state', 'json'), {
+      kind: 'source_only',
+      witness: { kind: 'bare_answer', probeExchangeId: 'probe', status: 200 },
+      bearing: 'wire_only',
+    })
+  })
+
+  test('TP: a state-plane write whose row change a sensor attested stays a live effect', () => {
+    const settled = settle('protocol_state', 'json', 'POST', SENSOR_SAW_MUTATION)
     assert.ok(settled.kind === 'live_effect' && settled.effect.kind === 'state_delta')
+  })
+
+  test('clean twin: an attested row change beside a sink claim proves no defect', () => {
+    const settled = settle('blind_exec_sentinel', 'json', 'POST', SENSOR_SAW_MUTATION)
+    assert.equal(settled.kind, 'source_only')
   })
 
   test('TP: a disclosure stays live where the disclosure is itself the access-control claim', () => {

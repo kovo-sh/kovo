@@ -29,7 +29,12 @@ export const WIRE_ONLY: SealedEffectSource = { runId: 'run', port: { kind: 'wire
 /** A settled live effect (a whole served read). */
 export const LIVE_EFFECT: ThinWireSettlement = {
   kind: 'live_effect',
-  effect: { kind: 'disclosure', probeExchangeId: 'p', mint: 'none', leafCount: 1 },
+  effect: {
+    kind: 'disclosure',
+    probeExchangeId: 'p',
+    bearing: { kind: 'principal', mint: 'none' },
+    leafCount: 1,
+  },
   bearing: 'wire_only',
 }
 

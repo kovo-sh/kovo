@@ -190,7 +190,7 @@ function settledOf(snapshot: KernelInputSnapshotV1): string {
   if (s.kind === 'refused') return s.reason
   if (s.kind === 'source_only') return s.kind
   return s.effect.kind === 'disclosure'
-    ? `live_effect:disclosure:${s.effect.mint}`
+    ? `live_effect:disclosure:${s.effect.bearing.mint}`
     : `live_effect:${s.effect.kind}`
 }
 const probeIn = (s: KernelInputSnapshotV1): KisFact => {
