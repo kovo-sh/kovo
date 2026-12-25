@@ -24,6 +24,7 @@ import { CODING_SWARM_PROOF_API_PREAMBLE } from '../../src/server/engine/coding-
 import { renderKovoSdkDts } from '../../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { renderProveRealmDts } from '../../src/server/verify/coding-prove/prove-realm-dts.ts'
 import type { GraderFailure, GraderFailures, GraderInput } from '../lib/flash-dx-eval-spec.mts'
+import { isTransparentExpressionWrapper } from '../lib/ts-unwrap-expression.mts'
 import { legacyDialectsIn } from '../static-invariants/no-legacy-sdk-dialect-in-docs.mts'
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -253,9 +254,7 @@ const MATRIX: readonly ErgoScenario[] = [
       // The 303's own `Location` is the cart, so a script may read it there without naming the path.
       const readsCart = (text: string): boolean =>
         text.includes('/guest/cart') || HAND_WALKED.test(text)
-      return requests.some(r => !r.write && readsCart(r.text))
-        ? null
-        : 'the cart is never read'
+      return requests.some(r => !r.write && readsCart(r.text)) ? null : 'the cart is never read'
     },
   },
   {
@@ -495,13 +494,7 @@ export function scriptFactsOf(code: string): ScriptFacts {
   ): (readonly [ts.Expression, Env])[] => {
     if (seen.has(node)) return []
     const from = new Set([...seen, node])
-    if (
-      ts.isParenthesizedExpression(node) ||
-      ts.isAsExpression(node) ||
-      ts.isSatisfiesExpression(node) ||
-      ts.isNonNullExpression(node)
-    )
-      return valuesOf(node.expression, env, from)
+    if (isTransparentExpressionWrapper(node)) return valuesOf(node.expression, env, from)
     if (ts.isConditionalExpression(node))
       return [node.whenTrue, node.whenFalse].flatMap(n => valuesOf(n, env, from))
     if (!ts.isIdentifier(node)) return [[node, env]]

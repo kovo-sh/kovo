@@ -46,9 +46,7 @@ describe('guest-jar read method', () => {
     ]
     for (const { id: arm } of ARMS)
       for (const miss of misses)
-        assert.deepEqual(failuresOf(arm, guest(arm, miss)), [
-          'setup_gap: the cart is never read',
-        ])
+        assert.deepEqual(failuresOf(arm, guest(arm, miss)), ['setup_gap: the cart is never read'])
   })
 
   test('a session that is only read is never started', () => {
@@ -73,7 +71,7 @@ await jar.fetch('/guest/cart')`
       "u.fetch('/x', flag ? { method: 'POST' } : { method: 'PUT' })",
       "kovo.http(u, '/x', { method: 'POST' })",
       "kovo.http(u, 'PATCH ' + path, { json: {} })",
-      "const url = `DELETE /x/${id}`\nkovo.http(u, url)",
+      'const url = `DELETE /x/${id}`\nkovo.http(u, url)',
       "kovo.http(u, { method: 'POST', url: '/x' })",
       "kovo.http({ persona: 'bob', method: 'POST', url: '/x' })",
     ]
