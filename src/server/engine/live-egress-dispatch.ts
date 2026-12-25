@@ -13,6 +13,7 @@ import type {
   Grant,
 } from '../boundary/transport/broker.ts'
 import { egressUniverseOf } from '../core/ids/exchange-universe.ts'
+import type { RuntimeForkDial } from '../core/ports/kovo-scan-runtime-http.ts'
 import type { HostExchangeFact, HostFactLog } from '../host-fact-log.ts'
 import type { NamedSecret } from '../redact.ts'
 import {
@@ -96,11 +97,12 @@ export function wsConversationCustody(
   e: EgressDispatchScope & { readonly secrets: readonly NamedSecret[] },
   actor: string | null,
   exchangeId: string,
+  forkDial: RuntimeForkDial | null,
 ): WsConversationCustody {
   const pRec = actor ? e.grant.personas?.get(actor) : undefined
   return {
     factLog: e.factLog ?? null,
-    universe: egressUniverseOf(null), // `executeV9BrokerWebSocket` stamps no fork dial
+    universe: egressUniverseOf(forkDial), // the very dial `executeV9BrokerWebSocket` stamps
     exchangeId,
     actor,
     actorTenant: pRec?.tenantRef ?? null,

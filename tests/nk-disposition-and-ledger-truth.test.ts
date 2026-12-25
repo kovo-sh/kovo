@@ -52,6 +52,7 @@ describe('(b) the attested operation beats a named --op', () => {
     probeAnchor: 'tagged',
     persona: 'bob',
     protocolOp: null,
+    accessDecision: 'observed',
   }
   const rejected = { confirmed: false, reasonCode: 'no_differential', decisive: { probe } }
   const receipt = {

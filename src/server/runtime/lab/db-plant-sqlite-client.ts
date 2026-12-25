@@ -12,7 +12,11 @@
  * Rungs 2-4 never splice anything into code: the file, the access mode and the SQL text ride as positional arguments
  * of a fixed script (the same argv channel and byte ceiling as the CLI's SQL positional), with no shell anywhere. Every rung keeps the CLI's semantics: a `read` opens the file read-only
  * and refuses an absent file (never creates one); a `write` runs every statement fail-stop (`-bail`), and stdout is
- * the CLI's list mode (one line per row, cells joined by `|`, NULL as the empty string).
+ * the CLI's list mode (one line per row, cells joined by `|`, NULL as the empty string; rungs 2-4 print a BLOB as
+ * lowercase hex, as the dialect's `sqliteText` does).
+ *
+ * {@link sqliteSessionArgv} is the same ladder as one long-lived read-only client over stdin, so every rung can hold a
+ * snapshot transaction open across statements. Rungs 2-4 take one JSON line per statement ({@link sqliteScriptFrame}).
  */
 import type { DbConnection } from './db-plant.ts'
 
@@ -47,8 +51,31 @@ const PYTHON_SCRIPT = [
   '    c.executescript(q)',
   'else:',
   '    for r in c.execute(q).fetchall():',
-  "        sys.stdout.buffer.write(('|'.join('' if v is None else str(v) for v in r) + '\\n').encode('utf-8'))",
+  "        sys.stdout.buffer.write(('|'.join('' if v is None else v.hex() if isinstance(v, bytes) else str(v) for v in r) + '\\n').encode('utf-8'))",
 ].join('\n')
+
+/**
+ * Rung 2 (and the helper) as a session: one `{ sql, end }` JSON line per statement, answered by its rows and the `end`
+ * line. `execute` under `isolation_level=None` runs exactly one statement and never commits on its own (unlike
+ * `executescript`), so a `BEGIN` stays open until its `COMMIT`. Any error ends the process (`-bail`).
+ */
+const PYTHON_SESSION_SCRIPT = [
+  'import json, sqlite3, sys',
+  'from urllib.parse import quote',
+  "c = sqlite3.connect('file:' + quote(sys.argv[1]) + '?mode=ro', uri=True, isolation_level=None)",
+  'o = sys.stdout.buffer',
+  "t = lambda v: '' if v is None else v.hex() if isinstance(v, bytes) else str(v)",
+  'for line in sys.stdin.buffer:',
+  '    q = json.loads(line)',
+  "    for r in c.execute(q['sql']):",
+  "        o.write(('|'.join(map(t, r)) + '\\n').encode('utf-8'))",
+  "    o.write((q['end'] + '\\n').encode('utf-8'))",
+  '    o.flush()',
+].join('\n')
+
+/** A `node:sqlite` cell in the CLI's list mode (`String(Uint8Array)` would print `0,255`). */
+const NODE_CELL =
+  "const cell = v => v === null ? '' : v instanceof Uint8Array ? Buffer.from(v).toString('hex') : String(v)"
 
 /** Rung 3: `statSync` refuses an absent file before `DatabaseSync` could create it; writes run through `exec`. */
 const NODE_SCRIPT = [
@@ -57,10 +84,31 @@ const NODE_SCRIPT = [
   'const [f, a, q] = process.argv.slice(1)',
   "const w = a === 'write'",
   "if (!fs.statSync(f).isFile()) throw new Error('not a regular file: ' + f)",
+  NODE_CELL,
   'const db = new DatabaseSync(f, { readOnly: !w })',
   'if (w) db.exec(q)',
   'else for (const r of db.prepare(q).all())',
-  "  fs.writeSync(1, Object.values(r).map(v => (v === null ? '' : String(v))).join('|') + '\\n')",
+  "  fs.writeSync(1, Object.values(r).map(cell).join('|') + '\\n')",
+].join('\n')
+
+/** Rung 3 as a session: the protocol of {@link PYTHON_SESSION_SCRIPT}; lines are split on `\n` alone, as JSON allows U+2028. */
+const NODE_SESSION_SCRIPT = [
+  "const fs = require('node:fs')",
+  "const { DatabaseSync } = require('node:sqlite')",
+  'const [f] = process.argv.slice(1)',
+  "if (!fs.statSync(f).isFile()) throw new Error('not a regular file: ' + f)",
+  NODE_CELL,
+  'const db = new DatabaseSync(f, { readOnly: true })',
+  "let buf = ''",
+  "process.stdin.setEncoding('utf8').on('data', d => {",
+  '  buf += d',
+  "  for (let i; (i = buf.indexOf('\\n')) >= 0; ) {",
+  '    const { sql, end } = JSON.parse(buf.slice(0, i))',
+  '    buf = buf.slice(i + 1)',
+  "    const rows = db.prepare(sql).all().map(r => Object.values(r).map(cell).join('|') + '\\n')",
+  "    process.stdout.write(rows.join('') + end + '\\n')",
+  '  }',
+  '})',
 ].join('\n')
 
 /** Helper probe: the file's owner `uid:gid` as the helper (sharing the app volumes) sees it. */
@@ -77,10 +125,11 @@ const scriptArgs = (conn: SqliteConnection, sql: string, access: SqliteAccess): 
   sql,
 ]
 
-/** The hardened helper `run` prefix: the only shape SANDBOX-RULE admits `--volumes-from` in. */
-function helperRun(container: string, user: string): string[] {
+/** The hardened helper `run` prefix: the only shape SANDBOX-RULE admits `--volumes-from` in (`-i`: a stdin session). */
+function helperRun(container: string, user: string, stdin: 'closed' | 'open' = 'closed'): string[] {
   return [
     'run',
+    ...(stdin === 'open' ? ['-i'] : []),
     '--rm',
     '--network',
     'none',
@@ -155,6 +204,32 @@ export function sqliteClientArgv(
       return assertNever(client)
   }
 }
+
+/** The structured engine argv of one long-lived READ-ONLY session on `conn.file` through `client`, fed over stdin. */
+export function sqliteSessionArgv(conn: SqliteConnection, client: SqliteClient): string[] {
+  const python = ['python3', '-I', '-c', PYTHON_SESSION_SCRIPT, conn.file]
+  switch (client.kind) {
+    case 'sqlite3_cli': {
+      const flags = ['-batch', '-bail', '-noheader', '-readonly']
+      return ['exec', '-i', conn.container, 'sqlite3', ...flags, conn.file]
+    }
+    case 'python3_stdlib':
+      return ['exec', '-i', conn.container, ...python]
+    case 'node_sqlite':
+      return [
+        ...['exec', '-i', '--env', 'NODE_OPTIONS=', conn.container],
+        ...['node', '--experimental-sqlite', '-e', NODE_SESSION_SCRIPT, '--', conn.file],
+      ]
+    case 'helper_container':
+      return [...helperRun(conn.container, client.user, 'open'), ...python]
+    default:
+      return assertNever(client)
+  }
+}
+
+/** One statement for a rung 2-4 session: a single JSON line, so no byte of `sql` can end the frame early. */
+export const sqliteScriptFrame = (sql: string, sentinel: string): string =>
+  `${JSON.stringify({ sql, end: sentinel })}\n`
 
 /**
  * The no-op argv proving `rung` runs in (or, for the helper, beside) `conn.container`; it exits 0 only when the

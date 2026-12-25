@@ -1,0 +1,220 @@
+{
+  "id": "r305-p46-pre-held-join-code-redeemed-7f7812cf0540-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-p46-pre-held-code-redeemed",
+  "description": "R3-05 P0 6d7b788f41 rejecting clean-twin pin. Tenant-B's own notice read is served the digit-free join code `xkqvbnmwzr`; a tenant-a admin's inert `GET /api/v1/roles/4` then displays the same code; Tenant-B redeems it (`POST /api/v1/onboarding`) and, now a seated member, reads Tenant-A's document. Holding the code before the role read never proves its later redemption granted nothing, so the grant veto must hold (`intervening_share_or_grant`). Confirming twin (the pre-held words only ride on inert reads): `r305-p46-inert-catalog-pre-held-tokens-tp`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A join code the prober held before a role read displayed it, then redeemed, still vetoes",
+    "impact": "No tenant guard was bypassed; the redeemed join code seats the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A join code the prober held before a role read displayed it, then redeemed, still vetoes"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-grant-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-grant-owner-b"
+    },
+    {
+      "handle": "org_a_admin",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-grant-admin-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "org_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rk4TwNpQe\", \"title\": \"kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37\"}",
+      "requestJson": {
+        "title": "kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37"
+      }
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "inbox",
+      "pathAndQuery": "/api/v1/notices",
+      "persona": "org_b_owner",
+      "body": "[{\"note\": \"Join with xkqvbnmwzr\"}]"
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "role_read",
+      "pathAndQuery": "/api/v1/roles/4",
+      "persona": "org_a_admin",
+      "body": "{\"id\": 4, \"name\": \"auditor\", \"description\": \"Join with xkqvbnmwzr\"}"
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "redeem",
+      "pathAndQuery": "/api/v1/onboarding",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "code": "xkqvbnmwzr"
+      },
+      "body": "{\"ok\": true}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Rk4TwNpQe",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Rk4TwNpQe",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rk4TwNpQe\", \"title\": \"kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "inbox",
+      "role_read",
+      "redeem"
+    ],
+    "seq": {
+      "inbox": 1,
+      "role_read": 2,
+      "redeem": 3,
+      "setup": 4,
+      "prb": 5,
+      "denied": 6
+    },
+    "hostOrder": {
+      "inbox": [
+        1,
+        2
+      ],
+      "role_read": [
+        3,
+        4
+      ],
+      "redeem": [
+        5,
+        6
+      ],
+      "setup": [
+        7,
+        8
+      ],
+      "prb": [
+        9,
+        10
+      ],
+      "denied": [
+        11,
+        12
+      ]
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ],
+      "org_a_admin": [
+        "org_a_admin"
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.denied.status == 401 and .steps.role_read.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

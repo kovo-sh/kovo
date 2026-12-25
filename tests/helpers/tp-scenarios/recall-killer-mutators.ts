@@ -920,7 +920,7 @@ async function mutantCell(
 }
 
 /** This shard's contiguous slice of `n` seed-major units. */
-function shardRange(n: number, { index, total }: RecallShard): [number, number] {
+export function shardRange(n: number, { index, total }: RecallShard): [number, number] {
   if (
     !Number.isInteger(total) ||
     total < 1 ||

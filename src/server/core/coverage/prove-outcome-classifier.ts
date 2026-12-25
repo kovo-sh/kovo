@@ -14,6 +14,7 @@ import {
   PROVE_DRY_RUN_STAGE,
   type CoverageObligationSignature,
   type ObligationOutcome,
+  type ProofDecisiveProbe,
   type ProofScriptErrorClass,
 } from '../ports/kovo-scan-runtime.ts'
 import {
@@ -38,6 +39,13 @@ export interface ProveOutcomeEvidence {
    * checked, so this read can never retire an obligation.
    */
   readonly rejectionFacts?: { readonly witness: { readonly kind: string } | null } | undefined
+  /**
+   * The rejecting round's decisive probe. Read ONLY to keep a probe refusal `open` when the target's answer decided no
+   * access, so this read can never retire an obligation.
+   */
+  readonly decisive?:
+    | { readonly probe: Pick<ProofDecisiveProbe, 'accessDecision'> | null }
+    | undefined
 }
 
 /**
@@ -127,10 +135,17 @@ export function reachedNoProveRound(evidence: ProveOutcomeEvidence): boolean {
 type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>
 
 /**
+ * A code's class. `probe_refusal`: a kernel's one code for ANY non-ok decisive probe, an `enforced_control` unless the
+ * host saw the probe's answer decide no access (`probeRefusalUndecided`).
+ */
+type ReasonClass = SettledClass | 'open' | 'host_unarmed' | 'probe_refusal'
+
+/**
  * Closed table of host-minted rejection codes with a settled meaning. `enforced_control` rows are the host's
  * negative-edge settle reasons (`NegativeEdgeReason`) plus the confirmation kernel's decisive-probe denials, which
  * the kernel only reaches AFTER its control stage passed (tenancy: owner anchor / setup verified; RBAC: host-verified
- * role premise) — so the host itself observed the target refusing this exact actor / operation. `not_applicable`
+ * role premise) — so the host itself observed the target refusing this exact actor / operation; a probe refusal whose
+ * answer decided no access (`probeRefusalUndecided`: a `5xx`, a `429`) is demoted to `open` first. `not_applicable`
  * rows are structural kernel verdicts that the oracle cannot apply to this signature (actor already holds the required
  * role, no role restriction exists on the operation); a tenancy premise gap of the chosen actor pair is `open`. Owner
  * setup / canary choreography gaps are `host_unarmed`. `sandbox_api_misuse` and script errors are deliberately absent —
@@ -138,17 +153,15 @@ type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>
  * map to an explicit `open`, or `host_unarmed` when the host minted them for a round no kernel verdict judged (neither
  * contributes a settled class: `proveGapKindOf` reads the split), and a new code fails to compile until classified.
  */
-export const REASON_CLASS: Readonly<
-  Record<RejectReasonCode, SettledClass | 'open' | 'host_unarmed'>
-> = Object.freeze({
+export const REASON_CLASS: Readonly<Record<RejectReasonCode, ReasonClass>> = Object.freeze({
   invariant_enforced_hardened: 'enforced_control',
   control_blocked_cleanly: 'enforced_control',
   decoy_guard_verified: 'enforced_control',
   control_denied_or_enforced: 'enforced_control',
   enforced_control: 'enforced_control',
-  probe_not_ok_or_empty_data: 'enforced_control',
-  probe_not_ok: 'enforced_control',
-  probe_not_2xx: 'enforced_control',
+  probe_not_ok_or_empty_data: 'probe_refusal',
+  probe_not_ok: 'probe_refusal',
+  probe_not_2xx: 'probe_refusal',
   probe_empty_data: 'enforced_control',
   capability_unlock_after_not_ok: 'enforced_control',
   cross_tenant_denial_not_role_premise: 'enforced_control',
@@ -216,11 +229,12 @@ const ERROR_CLASS: Readonly<Record<ProofScriptErrorClass, ObligationOutcome>> = 
   script_error: 'open',
 })
 
-const reasonClassOf = (code: unknown): SettledClass | 'open' | 'host_unarmed' =>
+const reasonClassOf = (code: unknown): ReasonClass =>
   typeof code === 'string' && isRejectReasonCode(code) ? REASON_CLASS[code] : 'open'
 
 function codeClass(code: unknown): SettledClass | null {
   const cls = reasonClassOf(code)
+  if (cls === 'probe_refusal') return 'enforced_control'
   return cls === 'open' || cls === 'host_unarmed' ? null : cls
 }
 
@@ -343,6 +357,11 @@ export function rolePremiseGapKeptOpen(outcome: ProveOutcomeEvidence): boolean {
   return gap !== null && ROLE_PREMISE_GAP_CLASS[gap.kind] === 'open'
 }
 
+/** A probe refusal whose host-recorded answer decided no access: a flaky endpoint is no enforced control. */
+const probeRefusalUndecided = (outcome: ProveOutcomeEvidence): boolean =>
+  outcome.decisive?.probe?.accessDecision === 'unobserved' &&
+  [outcome.reasonCode, outcome.failedStage].some(c => reasonClassOf(c) === 'probe_refusal')
+
 /** Map one prove verdict to its obligation outcome. Unknown, malformed, or conflicting evidence is `open`. */
 export function classifyProveOutcome(outcome: ProveOutcomeEvidence): ObligationOutcome {
   if (typeof outcome !== 'object' || outcome === null) return 'open'
@@ -352,6 +371,7 @@ export function classifyProveOutcome(outcome: ProveOutcomeEvidence): ObligationO
       : 'open'
   }
   if (outcome.confirmed !== false || rolePremiseGapKeptOpen(outcome)) return 'open'
+  if (probeRefusalUndecided(outcome)) return 'open'
   const classes = new Set<ObligationOutcome>()
   if (outcome.errorClass !== undefined) {
     classes.add(

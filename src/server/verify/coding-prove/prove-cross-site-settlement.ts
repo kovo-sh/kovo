@@ -40,7 +40,7 @@ import {
   judgeCrossSiteSso3B,
   type SsoJudgedOutcome,
 } from './prove-cross-site-sso.ts'
-import { refusedCrossSiteHopOf } from './prove-fork-cross-site.ts'
+import { withheldPageWriteOf } from './prove-live-page-write-seal.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { crossSiteWindowBreach } from './prove-cross-site-window.ts'
 import { roundHostClockSpan } from './prove-host-order.ts'
@@ -148,7 +148,7 @@ export async function drainCrossSiteRound(
   state: RoundState,
   input: Pick<ProofScriptInput, 'oracle'>,
 ): Promise<void> {
-  if (refusedCrossSiteHopOf(state) === null) await settlerOf(input)?.drain(state)
+  if (withheldPageWriteOf(state) === null) await settlerOf(input)?.drain(state)
 }
 
 /** Settle a cross-site round through its route's kernel oracle (`CROSS_SITE_SETTLERS`; `browser_csrf` otherwise). */
@@ -157,7 +157,7 @@ export function settleCrossSiteRound(
   state: RoundState,
   input: ProofScriptInput,
 ): RoundExecutionResult {
-  const refused = refusedCrossSiteHopOf(state)
+  const refused = withheldPageWriteOf(state)
   if (refused !== null) {
     const path = inferPathTemplate(input, state)
     return rejectedSettlement(

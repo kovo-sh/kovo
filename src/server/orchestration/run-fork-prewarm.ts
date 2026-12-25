@@ -43,13 +43,15 @@ export type ForkDbSnapshotBinder = (
 
 /**
  * CF-01: each checked-out fork's snapshot port reads that fork's OWN clones (index-aligned with the live DBs they
- * redirect), never the live lab's; its read sessions and one-shot calls end with the fork, whose removal waits for them.
+ * redirect), never the live lab's; its read sessions and one-shot calls end with the fork, whose removal waits for them
+ * (whoever ends it: the drain is a teardown hook of the fork's own lifetime).
  */
-export const labForkDbSnapshots: ForkDbSnapshotBinder = (conns, lifetime) =>
-  bindLabDbSnapshotPort({
-    exec: forkBoundExecutor(createLabDbExecutor(runtimeConfigEnv(), lifetime.signal), lifetime),
-    connections: async () => conns,
-  })
+export const labForkDbSnapshots: ForkDbSnapshotBinder = (conns, lifetime) => {
+  const exec = forkBoundExecutor(createLabDbExecutor(runtimeConfigEnv(), lifetime.signal), lifetime)
+  const port = bindLabDbSnapshotPort({ exec, connections: async () => conns })
+  if (port.kind === 'bound') lifetime.onBeforeTeardown(() => port.drainSessions())
+  return port
+}
 
 /** A lab fork as the prove host checks it out: the lab's universe plus the snapshot port over its own databases. */
 type DbBoundFork = LabForkUniverse & { readonly dbSnapshots: ProveDbSnapshotPort }

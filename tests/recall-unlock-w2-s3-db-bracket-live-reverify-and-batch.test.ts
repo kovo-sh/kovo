@@ -301,6 +301,7 @@ describe('W2-3 (c): canary locate gating', () => {
       capture: () => Promise.reject(new Error('unused')),
       captureScope: () => Promise.reject(new Error('unused')),
       digestScope: () => Promise.reject(new Error('unused')),
+      drainSessions: () => Promise.reject(new Error('unused')),
       locateAddressedRows: () => Promise.reject(new Error('unused')),
       scanGrantRows: () => Promise.reject(new Error('unused')),
       locateOwnedRows: () => Promise.reject(new Error('unused')),

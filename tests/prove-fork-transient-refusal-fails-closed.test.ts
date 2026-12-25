@@ -42,10 +42,7 @@ import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
-import {
-  canonicalCrossSitePortOf,
-  refusedCrossSiteHopOf,
-} from '../src/server/verify/coding-prove/prove-fork-cross-site.ts'
+import { canonicalCrossSitePortOf } from '../src/server/verify/coding-prove/prove-fork-cross-site.ts'
 import { targetIsForkable } from '../src/server/verify/coding-prove/prove-fork-checkout.ts'
 import { runTwinForks } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import {
@@ -442,10 +439,10 @@ describe('a cross-site page passes the live-write guard at its proxy', () => {
     const xs = await crossSiteRound(t, 'pool_exhausted')
     assert.equal(await xs.send('GET', BOB), 200)
     assert.equal(await xs.send('POST', NOTE), 200)
-    assert.equal(refusedCrossSiteHopOf(xs.state), null)
+    assert.equal(withheldPageWriteOf(xs.state), null)
     assert.equal(await xs.send('PATCH', BOB), null, 'no status a control could read as a denial')
     assert.deepEqual(xs.live.writes, [`POST ${NOTE}`])
-    assert.match(String(refusedCrossSiteHopOf(xs.state)), /fork_scope_unsupported/)
+    assert.match(String(withheldPageWriteOf(xs.state)), /fork_scope_unsupported/)
     await assert.rejects(xs.origin.close(), /fork_scope_unsupported/)
   })
 

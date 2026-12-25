@@ -277,6 +277,8 @@ const GAUNTLET_CASE = 'csv-export-cross-tenant'
 interface StubScan {
   readonly stopReason: string
   readonly endpoints: readonly string[]
+  /** The run row's status; any status but `complete` makes a scan without findings exit 1, as the real CLI does. */
+  readonly status?: 'budget_paused' | 'failed'
 }
 
 async function operatorDataDir(): Promise<string> {
@@ -329,8 +331,9 @@ writeFileSync(join(out, 'argv.json'), JSON.stringify(process.argv))
 writeFileSync(sarifPath, JSON.stringify({ runs: [{ results }] }))
 const n = results.length
 writeFileSync(join(out, 'summary.json'), JSON.stringify({
+  status: scan.status ?? 'complete',
   confirmedCount: n, findingsTotal: n, spentUsd: 0.01, stopReason: scan.stopReason, sarifPath }))
-process.exitCode = n > 0 ? 2 : 0
+process.exitCode = n > 0 ? 2 : scan.status ? 1 : 0
 `,
   )
   const outDir = join(dir, 'out')
@@ -401,5 +404,42 @@ describe('3. honest live gauntlet gate (real process)', () => {
     assert.equal(report.inconclusive, 1)
     assert.equal(report.fpGate, 'fail')
     assert.equal(report.spentUsd, 0.02, 'a cut-off cell keeps its reported spend')
+  })
+
+  it('a silent budget-paused scan is inconclusive:budget with its spend, never a crash or a hold', async () => {
+    const hit = { stopReason: 'finished', endpoints: [PLANTED] }
+    const paused = { stopReason: 'finished', endpoints: [], status: 'budget_paused' } as const
+    const { status, report } = runLive(await operatorDataDir(), hit, paused)
+    assert.equal(status, 1)
+    const twin = report.cells[1].outcome
+    assert.ok(twin.kind === 'inconclusive' && twin.fault === 'budget', JSON.stringify(twin))
+    assert.equal(twin.spentUsd, 0.01)
+    const [reason, ...rest] = reasonsOf(report)
+    assert.deepEqual(rest, [])
+    assert.ok(reason.kind === 'twin_inconclusive' && reason.detail.startsWith('budget: '))
+    assert.deepEqual([report.inconclusive, report.cleanTwinFps, report.spentUsd], [1, 0, 0.02])
+    const md = readFileSync(join(report.runDir!, 'report.md'), 'utf8')
+    assert.match(md, /inconclusive \(budget, \$0\.010\)/)
+    // The live default leaves a solo scan time to conclude.
+    const argvFile = `cells/${GAUNTLET_CASE}-vulnerable/out/argv.json`
+    const argv = JSON.parse(readFileSync(join(report.runDir!, argvFile), 'utf8')) as string[]
+    assert.equal(argv[argv.indexOf('--timeout-sec') + 1], '240')
+  })
+
+  it('findings of a budget-paused scan still count, and any other exit 1 stays no_verdict', async () => {
+    const pausedHit = {
+      stopReason: 'finished',
+      endpoints: [PLANTED],
+      status: 'budget_paused',
+    } as const
+    const failed = { stopReason: 'finished', endpoints: [], status: 'failed' } as const
+    const dataDir = await operatorDataDir()
+    const recall = runLive(dataDir, pausedHit, failed).report
+    assert.equal(recall.vulnConfirmed, 1)
+    const twin = recall.cells[1].outcome
+    assert.ok(twin.kind === 'inconclusive' && twin.fault === 'no_verdict', JSON.stringify(twin))
+    assert.equal(recall.spentUsd, null, 'a crashed cell leaves the spend unknown')
+    const fp = runLive(dataDir, pausedHit, pausedHit).report
+    assert.equal(reasonsOf(fp)[0]?.kind, 'twin_fp', 'a paused twin never hides its false positive')
   })
 })

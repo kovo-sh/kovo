@@ -98,7 +98,7 @@ function page(context: string, authenticated: boolean, at: number): CrossSitePag
     authenticated,
     persona: authenticated ? 'owner' : null,
     sessionCookies: [COOKIE],
-    exchanges: () => [{ exchange, redirectFollowUp: false }],
+    wireLog: () => ({ kind: 'lossless', exchanges: [{ exchange, redirectFollowUp: false }] }),
   } as unknown as CrossSiteOriginPageSession
   const twinReplay = {
     routes: new Map(),

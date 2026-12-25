@@ -1,0 +1,319 @@
+/**
+ * The CDP witness bus of one Mode 2 page (`layer: boundary`): ONE host-held DevTools session per page, every
+ * out-of-process iframe (OOPIF) auto-attached under it, and one ledger of what Chromium itself put on the wire.
+ *
+ * - Targets: `Target.setAutoAttach` with `waitForDebuggerOnStart`, so an OOPIF is instrumented BEFORE it runs, then
+ *   resumed. Child sessions are routed over the page's own session (`flatten: false`, `Target.sendMessageToTarget`):
+ *   Playwright's connection drops traffic for flat child sessions it did not create, so a flat waiting target could
+ *   never be resumed. A frame nested in an OOPIF on yet another site is not attached.
+ * - Hops: every target's events reduce into one ledger (`browser-witness-wire-ledger.ts`).
+ * - Drain: waits for every started load and unanswered or unfinished chain in every frame, never on a timer; the
+ *   caller's signal bounds it.
+ */
+import {
+  mergeCrossSiteWireLogs,
+  type BrowserWitnessGap,
+  type CrossSiteWireLog,
+} from '../../core/ports/browser-witness.ts'
+import {
+  CROSS_SITE_CDP_MAX_RECORDS,
+  CdpWireLedger,
+  cdpNum,
+  cdpObj,
+  cdpStr,
+  type CdpJson,
+  type CdpSend,
+  type CdpWitnessSession,
+  type CdpWitnessedHop,
+} from './browser-witness-wire-ledger.ts'
+import type { PlaywrightBrowserContext, PlaywrightLivePage } from './launch.ts'
+
+const WITNESSED_EVENTS = [
+  'Network.requestWillBeSent',
+  'Network.requestWillBeSentExtraInfo',
+  'Network.responseReceived',
+  'Network.responseReceivedExtraInfo',
+  'Network.loadingFinished',
+  'Network.loadingFailed',
+  'Network.webSocketCreated',
+  'Network.webSocketWillSendHandshakeRequest',
+  'Network.webSocketHandshakeResponseReceived',
+  'Network.webSocketFrameSent',
+  'Network.webSocketFrameReceived',
+  'Network.webSocketFrameError',
+  'Network.webSocketClosed',
+  'Page.javascriptDialogOpening',
+  'Page.frameAttached',
+  'Page.frameDetached',
+  'Page.frameNavigated',
+  'Page.frameStartedLoading',
+  'Page.frameStoppedLoading',
+  'Runtime.executionContextCreated',
+  'Runtime.bindingCalled',
+] as const
+
+/** A reader of every target's events. */
+export interface CdpWitnessConsumer {
+  /** Runs on the page at join, and on every OOPIF before that frame's first script. */
+  instrument(session: CdpWitnessSession): Promise<void>
+  onEvent(session: CdpWitnessSession, method: string, params: CdpJson): void
+  onDetached(session: CdpWitnessSession): void
+}
+
+export interface CdpWitnessBus {
+  readonly page: CdpWitnessSession
+  /** Every OOPIF attached now. */
+  children(): readonly CdpWitnessSession[]
+  /** Instrument the page and every attached OOPIF for `consumer`, then feed it every later event. */
+  join(consumer: CdpWitnessConsumer): Promise<void>
+  /** Origin of the document committed in the page's main frame (`''`: unknown). */
+  mainFrameOrigin(): string
+  /** Every witnessed hop in issue order, sealed iff complete and lossless. */
+  hops(): readonly CdpWitnessedHop[]
+  wireLog(): CrossSiteWireLog
+  /** Requests and OOPIFs past {@link CROSS_SITE_CDP_MAX_RECORDS} (counted, never kept). */
+  omitted(): number
+  /** Every OOPIF attached so far finished its instrumentation and was resumed. */
+  attachesSettled(signal: AbortSignal): Promise<void>
+  /** Every started load and issued request settled in every frame, and `also()` holds; `signal` bounds the wait. */
+  drain(signal: AbortSignal, also: () => boolean): Promise<void>
+}
+
+interface MutableSession extends CdpWitnessSession {
+  frameId: string | null
+}
+
+interface ChildSession {
+  readonly session: MutableSession
+  readonly listeners: Map<string, ((params: unknown) => void)[]>
+  readonly pending: Map<number, { resolve: (v: CdpJson) => void; reject: (e: Error) => void }>
+  readonly joined: Set<CdpWitnessConsumer>
+}
+
+const errorOf = (err: unknown): Error => (err instanceof Error ? err : new Error(String(err)))
+
+/** Open the page's witness bus (call before the page navigates; a popup's is opened as soon as it is reported). */
+export async function attachCdpWitnessBus(
+  context: PlaywrightBrowserContext,
+  page: PlaywrightLivePage,
+  browserContextId: string,
+  hmac: (value: string) => string,
+): Promise<CdpWitnessBus> {
+  const children = new Map<string, ChildSession>()
+  const consumers: CdpWitnessConsumer[] = []
+  const attaches = new Set<Promise<void>>()
+  const waiters = new Set<() => void>()
+  const gaps: BrowserWitnessGap[] = []
+  let omittedTargets = 0
+  let seq = 0
+  let preexisting = true
+  const wake = (): void => {
+    for (const w of [...waiters]) w()
+  }
+  const ledger = new CdpWireLedger(browserContextId, hmac, wake)
+  const cdp = await context.newCDPSession(page)
+  // Untyped CDP passthrough over Playwright's generically typed session: every result / payload is narrowed here.
+  const send: CdpSend = async (method, params) =>
+    cdpObj(await Reflect.apply(cdp.send, cdp, [method, params]))
+  const on = (event: string, listener: (params: CdpJson) => void): void => {
+    Reflect.apply(cdp.on, cdp, [event, (payload: unknown) => listener(cdpObj(payload))])
+  }
+  const root: MutableSession = {
+    target: 'page',
+    key: 'page',
+    targetId: 'page',
+    url: '',
+    frameId: null,
+    send,
+    on,
+  }
+  const dispatch = (session: CdpWitnessSession, method: string, params: CdpJson): void => {
+    ledger.onEvent(session, method, params)
+    for (const consumer of consumers) consumer.onEvent(session, method, params)
+    wake()
+  }
+  /** Network + Page events on, and the target's own frame tree read; resolves to its document's URL. */
+  const enable = async (session: MutableSession): Promise<string> => {
+    await session.send('Network.enable')
+    await session.send('Page.enable')
+    const tree = cdpObj((await session.send('Page.getFrameTree')).frameTree)
+    session.frameId = ledger.seed(tree)
+    return cdpStr(cdpObj(tree.frame).url) ?? ''
+  }
+  const childSend =
+    (sessionId: string, pending: ChildSession['pending']): CdpSend =>
+    (method, params = {}) =>
+      new Promise<CdpJson>((resolve, reject) => {
+        const id = ++seq
+        pending.set(id, { resolve, reject })
+        const message = JSON.stringify({ id, method, params })
+        send('Target.sendMessageToTarget', { sessionId, message }).catch((err: unknown) => {
+          pending.delete(id)
+          reject(errorOf(err))
+        })
+      })
+  const instrumentOnce = async (
+    child: ChildSession,
+    consumer: CdpWitnessConsumer,
+  ): Promise<void> => {
+    if (child.joined.has(consumer)) return
+    child.joined.add(consumer)
+    await consumer.instrument(child.session)
+  }
+  const unwitnessed = (targetId: string, detail: string): void => {
+    gaps.push({ kind: 'attach_failed', target: 'oopif', detail })
+    process.emitWarning(`cross-site witness OOPIF ${targetId}: ${detail}`, {
+      code: 'KOVO_CROSS_SITE_OOPIF_WITNESS_GAP',
+    })
+  }
+
+  for (const event of WITNESSED_EVENTS) on(event, params => dispatch(root, event, params))
+  on('Target.receivedMessageFromTarget', params => {
+    const child = children.get(cdpStr(params.sessionId) ?? '')
+    if (child === undefined) return
+    const message = cdpObj(JSON.parse(cdpStr(params.message) ?? '{}'))
+    const id = cdpNum(message.id)
+    if (id !== null) {
+      const waiter = child.pending.get(id)
+      child.pending.delete(id)
+      if (message.error !== undefined) waiter?.reject(new Error(JSON.stringify(message.error)))
+      else waiter?.resolve(cdpObj(message.result))
+      return
+    }
+    const method = cdpStr(message.method)
+    if (method === null) return
+    dispatch(child.session, method, cdpObj(message.params))
+    for (const listener of child.listeners.get(method) ?? []) listener(cdpObj(message.params))
+  })
+  on('Target.detachedFromTarget', params => {
+    const sessionId = cdpStr(params.sessionId) ?? ''
+    const child = children.get(sessionId)
+    if (child === undefined) return
+    children.delete(sessionId)
+    ledger.detached(child.session)
+    for (const consumer of consumers) consumer.onDetached(child.session)
+    for (const waiter of child.pending.values())
+      waiter.reject(new Error('cross_site_oopif_detached'))
+    child.pending.clear()
+    wake()
+  })
+  on('Target.attachedToTarget', params => {
+    const sessionId = cdpStr(params.sessionId)
+    const info = cdpObj(params.targetInfo)
+    const targetId = cdpStr(info.targetId)
+    if (sessionId === null || targetId === null) return
+    const pending: ChildSession['pending'] = new Map()
+    const listeners: ChildSession['listeners'] = new Map()
+    const session: MutableSession = {
+      target: 'oopif',
+      key: `oopif:${sessionId}`,
+      targetId,
+      url: cdpStr(info.url) ?? '',
+      frameId: null,
+      send: childSend(sessionId, pending),
+      on: (event, listener) =>
+        void listeners.set(event, [...(listeners.get(event) ?? []), listener]),
+    }
+    const child: ChildSession = { session, listeners, pending, joined: new Set() }
+    const kept = children.size < CROSS_SITE_CDP_MAX_RECORDS
+    children.set(sessionId, child)
+    const running = params.waitingForDebugger === false
+    const late = running && !preexisting
+    const instrumented = async (): Promise<void> => {
+      if (!kept) {
+        omittedTargets += 1
+        throw new Error('past the witnessed target ceiling')
+      }
+      const url = await enable(session)
+      if (running && session.frameId !== null) ledger.loadUnobserved(session.frameId)
+      // Chromium started the frame on its own (a sandboxed `srcdoc`), so its first requests went unseen; the error page
+      // of a refused document sends none. A frame older than the bus is a late-reported popup's, whose own first
+      // requests are just as unseen.
+      if (late && !url.startsWith('chrome-error:'))
+        unwitnessed(targetId, 'the frame ran before it could be instrumented')
+      for (const consumer of consumers) await instrumentOnce(child, consumer)
+    }
+    // A failed instrumentation still resumes (recorded, never hung); a frame that detached first never ran unseen.
+    const task: Promise<void> = instrumented()
+      .catch((err: unknown) => {
+        if (children.has(sessionId)) unwitnessed(targetId, errorOf(err).message)
+      })
+      .then(() => session.send('Runtime.runIfWaitingForDebugger'))
+      .then(
+        () => undefined,
+        (err: unknown) => {
+          if (children.has(sessionId)) unwitnessed(targetId, errorOf(err).message)
+        },
+      )
+      .finally(() => {
+        attaches.delete(task)
+        if (!kept) children.delete(sessionId)
+        wake()
+      })
+    attaches.add(task)
+  })
+  await enable(root)
+  await send('Target.setAutoAttach', {
+    autoAttach: true,
+    waitForDebuggerOnStart: true,
+    flatten: false,
+    filter: [{ type: 'iframe', exclude: false }],
+  })
+  preexisting = false
+
+  const waitUntil = (signal: AbortSignal, settled: () => boolean): Promise<void> =>
+    new Promise<void>(resolve => {
+      const check = (): void => {
+        if (!signal.aborted && !settled()) return
+        waiters.delete(check)
+        signal.removeEventListener('abort', check)
+        resolve()
+      }
+      waiters.add(check)
+      signal.addEventListener('abort', check, { once: true })
+      check()
+    })
+  return {
+    page: root,
+    children: () => [...children.values()].map(c => c.session),
+    join: async consumer => {
+      consumers.push(consumer)
+      await consumer.instrument(root)
+      await Promise.all([...children.values()].map(c => instrumentOnce(c, consumer)))
+    },
+    mainFrameOrigin: () => ledger.originOf(root.frameId),
+    hops: () => ledger.hops(),
+    wireLog: () => {
+      const exchanges = ledger.hops().map(({ exchange, redirectFollowUp }) => ({
+        exchange,
+        redirectFollowUp,
+      }))
+      const omitted = ledger.omitted()
+      const [first, ...rest] = gaps
+      const seen: CrossSiteWireLog =
+        omitted > 0 ? { kind: 'overflow', exchanges, omitted } : { kind: 'lossless', exchanges }
+      if (first === undefined) return seen
+      return mergeCrossSiteWireLogs([
+        seen,
+        { kind: 'incomplete', exchanges: [], gaps: [first, ...rest] },
+      ])
+    },
+    omitted: () => ledger.omitted() + omittedTargets,
+    attachesSettled: signal => waitUntil(signal, () => attaches.size === 0),
+    drain: async (signal, also) => {
+      const settled = () => attaches.size === 0 && ledger.settled() && also()
+      await waitUntil(signal, settled)
+      if (signal.aborted || !ledger.bodiesOpen()) return
+      // One round trip through each renderer: a body the page was reading reports its end before the answer.
+      let answered = false
+      const sessions = [root, ...[...children.values()].map(c => c.session)]
+      void Promise.allSettled(
+        sessions.map(s => s.send('Runtime.evaluate', { expression: '0' })),
+      ).then(() => {
+        answered = true
+        wake()
+      })
+      await waitUntil(signal, () => answered && settled())
+    },
+  }
+}

@@ -1060,7 +1060,7 @@ describe('the seal of a multi-origin run', () => {
     if (deps.sendWebsocket.kind !== 'bound') return
     const conversation = { origin: app.origin, pathAndQuery: '/live', sendMessages: ['promote'] }
     await assert.rejects(
-      deps.sendWebsocket.send('admin', conversation, { kind: 'hop_lease' }, 'x1', 'r1:3'),
+      deps.sendWebsocket.send('admin', conversation, { kind: 'hop_lease' }, 'x1', 'r1:3', null),
       BrokerDenied,
     )
     assert.equal(latch('r1:3'), 'ws_frame_shared_principal')

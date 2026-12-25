@@ -1,0 +1,528 @@
+/**
+ * The wire ledger of one Mode 2 page (`layer: boundary`): reduces the CDP events of the page and its OOPIFs, as the
+ * witness bus (`browser-witness-cdp.ts`) feeds them, into one sealed record per HTTP hop.
+ *
+ * - Hops: CDP reuses one `requestId` for a whole redirect chain, and an iframe navigation's id continues from the parent
+ *   session into the OOPIF's, so the chain is keyed by `requestId` across sessions. `requestWillBeSent` /
+ *   `responseReceived` (renderer) and the two `...ExtraInfo` events (network service: the raw header lines) come over
+ *   different pipes, each in order. They are paired only once the chain's last hop was answered, failed or finished,
+ *   first in first out, and only when the counts and every status agree. `redirectResponse.headers` omits `Set-Cookie`,
+ *   so it never stands in for raw lines.
+ * - ExtraInfo announcements: only responses announce theirs (`redirectHasExtraInfo` / `hasExtraInfo`). Chromium reports
+ *   `false` for some fetches that did reach the network, so a hop whose request ExtraInfo arrived expects one too.
+ *
+ * Custody: cookie values are HMAC'd at receipt (`Cookie` / `Set-Cookie` lines keep names and attributes). The proxy
+ * hop's own `Proxy-*` lines never reach the target and are not recorded.
+ */
+import { createHmac } from 'node:crypto'
+import type {
+  CrossSiteHeaderLine,
+  CrossSiteRecordedBody,
+  CrossSiteWireExchange,
+} from '../../core/ports/browser-witness.ts'
+
+// kovo-cap: physical:CROSS_SITE_CDP_WITNESS_RECORDS — per-session CDP request / OOPIF / postMessage records (surplus counted).
+export const CROSS_SITE_CDP_MAX_RECORDS = 512
+// kovo-cap: physical:CROSS_SITE_WIRE_RESPONSE_BODY — per-exchange response entity retained (over-ceiling = truncated).
+const CROSS_SITE_WIRE_RESPONSE_MAX_BYTES = 256 * 1024
+
+export type CdpJson = Record<string, unknown>
+export type CdpSend = (method: string, params?: CdpJson) => Promise<CdpJson>
+export const cdpObj = (v: unknown): CdpJson =>
+  typeof v === 'object' && v !== null ? (v as CdpJson) : {}
+export const cdpStr = (v: unknown): string | null => (typeof v === 'string' ? v : null)
+export const cdpNum = (v: unknown): number | null => (typeof v === 'number' ? v : null)
+export const cdpList = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+
+/** The recording's cookie-value HMAC (recorder and custody share it, so equal values compare equal). */
+export const crossSiteCookieHmac = (sessionKey: Buffer, value: string): string =>
+  createHmac('sha256', sessionKey).update(value).digest('hex')
+
+/** Host clock (ms): one monotonic axis shared with every host readback stamp of the same process. */
+export const crossSiteHostNow = (): number => performance.timeOrigin + performance.now()
+
+export type CdpWitnessTarget = 'page' | 'oopif'
+
+/** One witnessed target's CDP session: the page itself, or one auto-attached OOPIF. */
+export interface CdpWitnessSession {
+  readonly target: CdpWitnessTarget
+  /** Unique per session of the bus (`page`, or `oopif:<sessionId>`). */
+  readonly key: string
+  readonly targetId: string
+  readonly url: string
+  /** The target's main frame id (`Page.getFrameTree`; the owning iframe element's frame for an OOPIF). */
+  readonly frameId: string | null
+  readonly send: CdpSend
+  on(event: string, listener: (params: unknown) => void): void
+}
+
+/** One hop as witnessed: its sealed exchange plus the cookie decisions Chromium reported for it. */
+export interface CdpWitnessedHop {
+  readonly requestId: string
+  readonly target: CdpWitnessTarget
+  readonly exchange: CrossSiteWireExchange
+  readonly redirectFollowUp: boolean
+  readonly blockedCookies: readonly { readonly name: string; readonly reasons: readonly string[] }[]
+}
+
+/** `name=<hmac>; ...` for a `Cookie` value (`Set-Cookie`: the first pair only, attributes kept). */
+function hmacCookiePairs(value: string, hmac: (v: string) => string, setCookie: boolean): string {
+  const [head = '', ...attributes] = setCookie ? value.split(';') : [value]
+  const pairs = (setCookie ? [head] : head.split(';')).map(piece => {
+    const raw = piece.trim()
+    const eq = raw.indexOf('=')
+    if (eq < 0) return raw
+    const val = raw.slice(eq + 1)
+    return val === '' ? raw : `${raw.slice(0, eq)}=${hmac(val)}`
+  })
+  return [pairs.join('; '), ...attributes.map(a => a.trim())].join('; ')
+}
+
+/** Every header line of a CDP `Headers` object (multi-value lines split), credential values HMAC'd. */
+export function cdpHeaderLines(raw: unknown, hmac: (v: string) => string): CrossSiteHeaderLine[] {
+  const out: CrossSiteHeaderLine[] = []
+  for (const [name, value] of Object.entries(cdpObj(raw))) {
+    const lower = name.toLowerCase()
+    // RFC 9110 `Proxy-*` fields ride only the hop to the loopback proxy, never the target's wire.
+    if (lower.startsWith('proxy-') || typeof value !== 'string') continue
+    const credential = lower === 'cookie' || lower === 'set-cookie'
+    for (const line of value.split('\n'))
+      out.push({
+        name,
+        value: credential ? hmacCookiePairs(line, hmac, lower === 'set-cookie') : line,
+      })
+  }
+  return out
+}
+
+const headerValue = (lines: readonly CrossSiteHeaderLine[], name: string): string =>
+  lines.find(l => l.name.toLowerCase() === name)?.value ?? ''
+
+interface RequestInfo {
+  readonly lines: readonly CrossSiteHeaderLine[]
+  readonly attached: readonly { readonly name: string; readonly valueHmac: string }[]
+  readonly blocked: readonly { readonly name: string; readonly reasons: readonly string[] }[]
+}
+
+interface ResponseInfo {
+  readonly lines: readonly CrossSiteHeaderLine[]
+  readonly status: number | null
+}
+
+interface Hop {
+  readonly url: string | null
+  readonly method: string | null
+  readonly frameId: string | null
+  readonly initiatorOrigin: string
+  readonly resourceType: string
+  readonly entity: CrossSiteRecordedBody
+  readonly redirectFollowUp: boolean
+  readonly sent: number
+  /** The renderer's view of the response: its status and whether CDP announced a response ExtraInfo for it. */
+  answer: { readonly status: number | null; readonly announced: boolean } | null
+  answeredAt: number | null
+  done: number | null
+  /** The delivered entity's text (`null`: a redirect hop's, unread, unreadable or over-ceiling). */
+  text: string | null
+}
+
+/** Every hop CDP reported under one `requestId`, and the ExtraInfo events of either kind in arrival order. */
+interface Chain {
+  readonly requestId: string
+  target: CdpWitnessTarget
+  sessionKey: string
+  readonly hops: Hop[]
+  readonly requestInfos: RequestInfo[]
+  readonly responseInfos: ResponseInfo[]
+  end: 'open' | 'finished' | 'failed'
+  /** The id was issued twice without a redirect: which ExtraInfo belongs to which request is unknowable. */
+  reissued: boolean
+  /** The frame or session that issued it is gone: nothing more is waited for (late events still apply). */
+  released: boolean
+}
+
+type HopInfo<T> =
+  | { readonly kind: 'raw'; readonly info: T }
+  | {
+      readonly kind: 'unproven'
+      readonly reason: 'pending' | 'not_announced' | 'count_mismatch' | 'status_mismatch'
+    }
+
+/**
+ * Pair a chain's ExtraInfo events with its hops: every hop has one, or exactly the hops whose response announced one do
+ * (a hop served from cache, or a last hop blocked before dispatch, has none). Any other count leaves the whole chain
+ * unproven, because a missing or surplus event could belong to any hop.
+ */
+function pairInfos<T>(
+  chain: Chain,
+  infos: readonly T[],
+  expected: number,
+  agrees: (hop: Hop, info: T) => boolean,
+): readonly HopInfo<T>[] {
+  const { hops } = chain
+  const unproven = (reason: 'pending' | 'count_mismatch' | 'status_mismatch') =>
+    hops.map(() => ({ kind: 'unproven' as const, reason }))
+  if (chain.reissued) return unproven('count_mismatch')
+  const closed = chain.end !== 'open' || (hops.at(-1)?.answer ?? null) !== null
+  if (!closed || infos.length < expected) return unproven('pending')
+  const carriers =
+    infos.length === hops.length ? hops : hops.filter(h => h.answer?.announced === true)
+  if (carriers.length !== infos.length) return unproven('count_mismatch')
+  if (!carriers.every((hop, i) => agrees(hop, infos[i]!))) return unproven('status_mismatch')
+  const infoOf = new Map(carriers.map((hop, i) => [hop, infos[i]!]))
+  return hops.map(hop => {
+    const info = infoOf.get(hop)
+    return info === undefined
+      ? { kind: 'unproven', reason: 'not_announced' }
+      : { kind: 'raw', info }
+  })
+}
+
+function pairChain(chain: Chain): {
+  readonly requests: readonly HopInfo<RequestInfo>[]
+  readonly responses: readonly HopInfo<ResponseInfo>[]
+} {
+  const announced = chain.hops.filter(h => h.answer?.announced === true).length
+  const requests = pairInfos(chain, chain.requestInfos, announced, () => true)
+  const answered = (hop: Hop) =>
+    hop.answer !== null || (chain.end === 'finished' && hop === chain.hops.at(-1))
+  const expected = chain.hops.filter(
+    (hop, i) => hop.answer?.announced === true || (requests[i]?.kind === 'raw' && answered(hop)),
+  ).length
+  const responses = pairInfos(chain, chain.responseInfos, expected, (hop, info) => {
+    if (hop.answer === null || hop.answer.status === info.status) return true
+    // A revalidated cache entry: the wire answered 304, the page reads the stored status.
+    return info.status === 304 && hop.answer.status !== null
+  })
+  return { requests, responses }
+}
+
+/**
+ * Answered, and its body may still arrive or never will: Chromium finishes a `fetch` only when the page reads its body
+ * to the end, and an event stream or media element may stay open for good (CDP `Network.ResourceType`).
+ */
+function openEnded(chain: Chain): boolean {
+  const last = chain.hops.at(-1)
+  if (chain.end !== 'open' || last === undefined || last.answer === null) return false
+  const type = last.resourceType
+  return type === 'fetch' || type === 'eventsource' || type === 'media'
+}
+
+/** Nothing more is expected for the chain. */
+function chainSettled(chain: Chain): boolean {
+  // Without a hop: ExtraInfo of a request issued before the witness attached, which CDP never reports.
+  if (chain.released || chain.hops.length === 0) return true
+  if (chain.end === 'open' && !openEnded(chain)) return false
+  const { requests, responses } = pairChain(chain)
+  return ![...requests, ...responses].some(p => p.kind === 'unproven' && p.reason === 'pending')
+}
+
+const isHttpUrl = (url: string | null): boolean =>
+  url !== null && (url.startsWith('http://') || url.startsWith('https://'))
+
+/** The witnessed wire of one page and its OOPIFs (`onEvent` is the reducer; no CDP call but the body read). */
+export class CdpWireLedger {
+  private readonly chains = new Map<string, Chain>()
+  private readonly issued: { readonly chain: Chain; readonly hop: Hop }[] = []
+  /** Origin of the document committed in each frame. */
+  private readonly committed = new Map<string, string>()
+  private readonly loading = new Set<string>()
+  private readonly bodyReads = new Set<Promise<void>>()
+  private overflowed = false
+  private omittedRequests = 0
+
+  private readonly browserContextId: string
+  private readonly hmac: (value: string) => string
+  private readonly wake: () => void
+
+  constructor(browserContextId: string, hmac: (value: string) => string, wake: () => void) {
+    this.browserContextId = browserContextId
+    this.hmac = hmac
+    this.wake = wake
+  }
+
+  omitted(): number {
+    return this.overflowed ? Math.max(this.omittedRequests, 1) : 0
+  }
+
+  originOf(frameId: string | null): string {
+    return (frameId === null ? undefined : this.committed.get(frameId)) ?? ''
+  }
+
+  /** Seed the committed documents of a `Page.getFrameTree` result; returns its main frame id. */
+  seed(tree: CdpJson): string | null {
+    this.commit(cdpObj(tree.frame))
+    for (const child of cdpList(tree.childFrames)) this.seed(cdpObj(child))
+    return cdpStr(cdpObj(tree.frame).id)
+  }
+
+  settled(): boolean {
+    return (
+      this.loading.size === 0 &&
+      this.bodyReads.size === 0 &&
+      [...this.chains.values()].every(chainSettled)
+    )
+  }
+
+  /** Whether an answered load's body may still be on its way. */
+  bodiesOpen(): boolean {
+    return [...this.chains.values()].some(c => !c.released && openEnded(c))
+  }
+
+  /** The frame's load began in another session, and its end may have gone unreported. */
+  loadUnobserved(frameId: string): void {
+    this.loading.delete(frameId)
+  }
+
+  detached(session: CdpWitnessSession): void {
+    // A document chain outlives the session: the frame it navigates reports its end from the next one.
+    this.release(c => c.sessionKey === session.key && c.hops.at(-1)?.resourceType !== 'document')
+  }
+
+  onEvent(session: CdpWitnessSession, method: string, p: CdpJson): void {
+    const id = cdpStr(p.requestId)
+    const frameId = cdpStr(p.frameId)
+    if (method === 'Network.requestWillBeSent' && id !== null) this.issue(session, id, p)
+    else if (method === 'Network.requestWillBeSentExtraInfo' && id !== null)
+      this.chainOf(session, id)?.requestInfos.push(this.requestInfoOf(p))
+    else if (method === 'Network.responseReceivedExtraInfo' && id !== null) {
+      const chain = this.chainOf(session, id)
+      chain?.responseInfos.push({
+        status: cdpNum(p.statusCode),
+        lines: cdpHeaderLines(p.headers, this.hmac),
+      })
+    } else if (method === 'Network.responseReceived' && id !== null) {
+      const hop = this.chains.get(id)?.hops.at(-1)
+      if (hop === undefined) return
+      hop.answer = { status: cdpNum(cdpObj(p.response).status), announced: p.hasExtraInfo === true }
+      hop.answeredAt ??= crossSiteHostNow()
+    } else if (method === 'Network.loadingFinished' && id !== null) this.finish(session, id)
+    else if (method === 'Network.loadingFailed' && id !== null) {
+      const chain = this.chains.get(id)
+      if (chain === undefined || chain.end !== 'open') return
+      chain.end = 'failed'
+      const hop = chain.hops.at(-1)
+      if (hop !== undefined) hop.done = crossSiteHostNow()
+    } else if (method === 'Page.frameStartedLoading' && frameId !== null) this.loading.add(frameId)
+    else if (method === 'Page.frameStoppedLoading' && frameId !== null) this.loading.delete(frameId)
+    else if (method === 'Page.frameAttached' && frameId !== null) {
+      // The initial empty document runs on its parent's origin, and Chromium never reports it as a navigation.
+      if (!this.committed.has(frameId))
+        this.committed.set(frameId, this.originOf(cdpStr(p.parentFrameId)))
+    } else if (method === 'Page.frameDetached' && frameId !== null) {
+      // `swap` on the page: the frame lives on as an OOPIF under the same id, and its new session ends its loads. A
+      // frame swapped out of an OOPIF is never attached, so nothing would.
+      if (p.reason === 'swap' && session.target === 'page') return
+      this.loading.delete(frameId)
+      this.release(c => c.hops.at(-1)?.frameId === frameId)
+    } else if (method === 'Page.frameNavigated') {
+      const frame = cdpObj(p.frame)
+      const loader = cdpStr(frame.loaderId)
+      this.commit(frame)
+      // The replaced document's answered loads may never report an end; the new document's own request id is its loader.
+      this.release(({ requestId, hops }) => {
+        const last = hops.at(-1)
+        if (last === undefined || last.answer === null || last.frameId !== frame.id) return false
+        return last.resourceType !== 'document' || (loader !== null && requestId !== loader)
+      })
+    }
+  }
+
+  hops(): readonly CdpWitnessedHop[] {
+    const sealed = new Map<Chain, ReturnType<typeof pairChain>>()
+    const issued = this.issued.map(({ chain, hop }) => {
+      const pairs = sealed.get(chain) ?? pairChain(chain)
+      sealed.set(chain, pairs)
+      const at = chain.hops.indexOf(hop)
+      return this.witnessed(chain, hop, pairs.requests[at], pairs.responses[at])
+    })
+    const unissued = [...this.chains.values()]
+      .filter(chain => chain.hops.length === 0)
+      .map(chain => this.witnessed(chain, null, undefined, undefined))
+    return [...issued.filter(h => h.exchange.url === '' || isHttpUrl(h.exchange.url)), ...unissued]
+  }
+
+  private commit(frame: CdpJson): void {
+    const id = cdpStr(frame.id)
+    // `securityOrigin` is the origin the document runs on (`about:blank` inherits; an opaque one does not parse).
+    const origin = cdpStr(frame.securityOrigin) ?? cdpStr(frame.url)
+    if (id !== null && origin !== null)
+      this.committed.set(id, URL.canParse(origin) ? new URL(origin).origin : 'null')
+  }
+
+  private release(gone: (chain: Chain) => boolean): void {
+    for (const chain of this.chains.values()) if (gone(chain)) chain.released = true
+  }
+
+  private requestInfoOf(p: CdpJson): RequestInfo {
+    const attached: { name: string; valueHmac: string }[] = []
+    const blocked: { name: string; reasons: readonly string[] }[] = []
+    for (const associated of cdpList(p.associatedCookies).map(cdpObj)) {
+      const cookie = cdpObj(associated.cookie)
+      const [name, value] = [cdpStr(cookie.name), cdpStr(cookie.value)]
+      if (name === null || value === null) continue
+      const reasons = cdpList(associated.blockedReasons).map(String)
+      if (reasons.length === 0) attached.push({ name, valueHmac: this.hmac(value) })
+      else blocked.push({ name, reasons })
+    }
+    return { lines: cdpHeaderLines(p.headers, this.hmac), attached, blocked }
+  }
+
+  private full(): boolean {
+    const unissued = [...this.chains.values()].filter(c => c.hops.length === 0).length
+    if (this.issued.length + unissued < CROSS_SITE_CDP_MAX_RECORDS) return false
+    this.overflowed = true
+    return true
+  }
+
+  private chainOf(session: CdpWitnessSession, requestId: string): Chain | null {
+    const known = this.chains.get(requestId)
+    if (known !== undefined) return known
+    if (this.full()) return null
+    const chain: Chain = {
+      requestId,
+      target: session.target,
+      sessionKey: session.key,
+      hops: [],
+      requestInfos: [],
+      responseInfos: [],
+      end: 'open',
+      reissued: false,
+      released: false,
+    }
+    this.chains.set(requestId, chain)
+    return chain
+  }
+
+  private issue(session: CdpWitnessSession, id: string, p: CdpJson): void {
+    const request = cdpObj(p.request)
+    const url = cdpStr(request.url)
+    const redirected = p.redirectResponse !== undefined
+    // `data:` / `blob:` loads never leave the browser: they are no part of any wire.
+    if (cdpStr(p.type) === 'WebSocket' || (!redirected && !isHttpUrl(url))) return
+    const chain = this.chainOf(session, id)
+    if (chain === null) return void (this.omittedRequests += 1)
+    const now = crossSiteHostNow()
+    const prior = chain.hops.at(-1)
+    if (prior !== undefined && redirected) {
+      const status = cdpNum(cdpObj(p.redirectResponse).status)
+      prior.answer = { status, announced: p.redirectHasExtraInfo === true }
+      prior.answeredAt ??= now
+      prior.done = now
+    } else if (prior !== undefined || redirected) chain.reissued = true
+    // A chain known only by its early ExtraInfo already holds the record its first hop takes.
+    if (prior !== undefined && this.full()) return void (this.omittedRequests += 1)
+    const frameId = cdpStr(p.frameId)
+    const postData = cdpStr(request.postData)
+    const mediaType = Object.entries(cdpObj(request.headers)).find(
+      ([name]) => name.toLowerCase() === 'content-type',
+    )?.[1]
+    const hop: Hop = {
+      url,
+      method: cdpStr(request.method),
+      frameId,
+      initiatorOrigin: this.originOf(frameId),
+      resourceType: (cdpStr(p.type) ?? '').toLowerCase(),
+      entity:
+        request.hasPostData === true && postData === null
+          ? { kind: 'truncated' }
+          : { kind: 'lossless', mediaType: cdpStr(mediaType) ?? '', text: postData ?? '' },
+      redirectFollowUp: redirected,
+      sent: now,
+      answer: null,
+      answeredAt: null,
+      done: null,
+      text: null,
+    }
+    chain.target = session.target
+    chain.sessionKey = session.key
+    chain.hops.push(hop)
+    this.issued.push({ chain, hop })
+  }
+
+  private finish(session: CdpWitnessSession, id: string): void {
+    const chain = this.chains.get(id)
+    // A failed navigation's error page reports its own `loadingFinished` under the same id.
+    if (chain === undefined || chain.end !== 'open') return
+    chain.end = 'finished'
+    const hop = chain.hops.at(-1)
+    if (hop === undefined) return
+    hop.done = crossSiteHostNow()
+    const read: Promise<void> = this.readBody(session, id, hop).finally(() => {
+      this.bodyReads.delete(read)
+      this.wake()
+    })
+    this.bodyReads.add(read)
+  }
+
+  /** The delivered entity, read from the session that finished the load; an unreadable one is never guessed. */
+  private async readBody(session: CdpWitnessSession, requestId: string, hop: Hop): Promise<void> {
+    try {
+      const res = await session.send('Network.getResponseBody', { requestId })
+      const raw = cdpStr(res.body)
+      if (raw === null) return
+      const bytes = Buffer.from(raw, res.base64Encoded === true ? 'base64' : 'utf8')
+      if (bytes.byteLength <= CROSS_SITE_WIRE_RESPONSE_MAX_BYTES) hop.text = bytes.toString('utf8')
+    } catch (err) {
+      // CDP keeps no body for some loads (e.g. a replaced navigation): the entity stays unread.
+      process.emitWarning(`cross-site wire witness: response body unread: ${String(err)}`, {
+        code: 'KOVO_CROSS_SITE_RESPONSE_BODY_UNREAD',
+      })
+    }
+  }
+
+  private witnessed(
+    chain: Chain,
+    hop: Hop | null,
+    request: HopInfo<RequestInfo> | undefined,
+    response: HopInfo<ResponseInfo> | undefined,
+  ): CdpWitnessedHop {
+    const [sentInfo, gotInfo] = [
+      request?.kind === 'raw' ? request.info : null,
+      response?.kind === 'raw' ? response.info : null,
+    ]
+    const doneAt = hop?.done ?? hop?.answeredAt ?? null
+    const failed = chain.end === 'failed' && hop === chain.hops.at(-1)
+    const complete =
+      !this.overflowed &&
+      !failed &&
+      hop !== null &&
+      hop.url !== null &&
+      hop.method !== null &&
+      sentInfo !== null &&
+      gotInfo !== null &&
+      gotInfo.status !== null &&
+      doneAt !== null
+    const text = hop?.text ?? null
+    return {
+      requestId: chain.requestId,
+      target: chain.target,
+      redirectFollowUp: hop?.redirectFollowUp ?? false,
+      blockedCookies: sentInfo?.blocked ?? [],
+      exchange: {
+        sealed: complete,
+        browserContextId: this.browserContextId,
+        frameId: hop?.frameId ?? null,
+        initiatorOrigin: hop?.initiatorOrigin ?? '',
+        resourceType: hop?.resourceType ?? '',
+        method: hop?.method ?? '',
+        url: hop?.url ?? '',
+        requestHeaders:
+          sentInfo === null ? { kind: 'truncated' } : { kind: 'lossless', lines: sentInfo.lines },
+        requestEntity: hop?.entity ?? { kind: 'truncated' },
+        attachedCookies:
+          sentInfo === null
+            ? { kind: 'truncated' }
+            : { kind: 'lossless', cookies: sentInfo.attached },
+        status: gotInfo?.status ?? hop?.answer?.status ?? 0,
+        responseHeaders:
+          gotInfo === null ? { kind: 'truncated' } : { kind: 'lossless', lines: gotInfo.lines },
+        responseEntity:
+          text === null || gotInfo === null
+            ? { kind: 'truncated' }
+            : { kind: 'lossless', mediaType: headerValue(gotInfo.lines, 'content-type'), text },
+        hostSpan: { sent: hop?.sent ?? Number.NaN, done: doneAt ?? Number.NaN },
+      },
+    }
+  }
+}
