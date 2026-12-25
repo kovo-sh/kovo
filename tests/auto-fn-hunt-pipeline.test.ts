@@ -359,7 +359,7 @@ describe('auto fn-hunt pipeline', { concurrency: true }, () => {
     assert.equal((await w.gate(60)).fnHunt.reason, 'undisposed_fn_hunt_pack')
   })
 
-  test('SIGTERM tears down both dispatches and records nothing', async () => {
+  test('SIGTERM tears down both dispatches and records nothing', async t => {
     const w = pipelineWorld('sigterm', 'hang')
     const task = {
       ...{ slug: 'council-a', trigger: 'post_council', sha: w.base, repoDir: w.repo },
@@ -370,6 +370,7 @@ describe('auto fn-hunt pipeline', { concurrency: true }, () => {
     writeFileSync(file, JSON.stringify(task))
     const argv = [join(SCRIPTS, 'lib/auto-fn-hunt-runner.mts'), '--task', file]
     const runner = spawn(process.execPath, argv, { env: w.env, stdio: 'ignore' })
+    t.after(() => runner.kill('SIGTERM')) // a failed assertion never leaks the hanging pipeline
     const exited = once(runner, 'close')
     while (w.calls().length < 2) await sleep(25)
     runner.kill('SIGTERM')
