@@ -16,7 +16,7 @@ import {
   type ProtocolRequestInput,
   type ProtocolTransport,
 } from '../src/server/protocol/operation-ir.ts'
-import { mintOperationKey } from '../src/server/protocol/operation-key.ts'
+import { mintOperationKey, protocolOpIdOf } from '../src/server/protocol/operation-key.ts'
 
 interface Golden {
   readonly name: string
@@ -231,6 +231,13 @@ const GOLDEN: Readonly<Record<ProtocolTransport, readonly Golden[]>> = {
   ],
 }
 
+/** Every opId a codec mints is recognised verbatim; a REST opId never is, except the oversized-body one. */
+function assertOpIdRecognised(req: ProtocolRequestInput): void {
+  const { transport, opId } = decodeProtocolRequest(req)
+  const minted = transport !== 'rest' || opId === 'oversized_body'
+  assert.equal(protocolOpIdOf(opId), minted ? opId : '', `${transport} ${opId}`)
+}
+
 describe('golden operation keys per transport', () => {
   for (const [transport, rows] of Object.entries(GOLDEN))
     for (const { name, req, key, batch, read } of rows)
@@ -241,6 +248,7 @@ describe('golden operation keys per transport', () => {
         assert.equal(decoded.isReadOperation, read === true)
         assert.equal(decoded.isBatch === true, batch !== undefined)
         assert.deepEqual(decoded.isBatch ? decoded.subOperations : undefined, batch)
+        assertOpIdRecognised(req)
       })
 
   test('a JSON-RPC batch past the call bound names its full size', () => {
@@ -311,6 +319,7 @@ test('recorded corpus traffic keeps its golden keys and one serialized identity'
     const decoded = decodeProtocolRequest(req)
     assert.equal(formatOperationKey(decoded.key), decoded.operationKey)
     assert.equal(mintOperationKey(decoded), decoded.operationKey)
+    assertOpIdRecognised(req)
     keys.add(decoded.operationKey)
     transports.add(decoded.transport)
   }

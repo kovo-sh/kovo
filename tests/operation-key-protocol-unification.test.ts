@@ -23,6 +23,7 @@ import {
   mintOperationKey,
   protocolOpIdOf,
   splitOperationSuffix,
+  withOperationSuffix,
 } from '../src/server/protocol/operation-key.ts'
 
 const SIO = '/socket.io/?EIO=4&transport=websocket'
@@ -36,6 +37,15 @@ const wsGql = (query: string): ProtocolRequestInput => ({
   path: '/graphql',
   body: JSON.stringify({ id: '1', type: 'subscribe', payload: { query } }),
 })
+
+const poll = (body: string): ProtocolRequestInput => ({
+  method: 'POST',
+  path: '/socket.io/?EIO=4&transport=polling&sid=s1',
+  body,
+})
+/** `first`, then enough Engine.IO pings to run past the codec's 32-packet bound. */
+const pastPacketBound = (first: string): string =>
+  [first, ...Array.from({ length: 32 }, () => '2')].join('\x1e')
 
 const CASES: ReadonlyArray<readonly [string, string, ProtocolRequestInput]> = [
   ['rest', 'rest', { method: 'GET', path: '/api/projects/42/members' }],
@@ -110,6 +120,17 @@ const CASES: ReadonlyArray<readonly [string, string, ProtocolRequestInput]> = [
     'socketio',
     { method: 'GET', path: '/socket.io/?EIO=4&transport=polling' },
   ],
+  [
+    'socketio-poll',
+    'socketio',
+    { method: 'GET', path: '/socket.io/?EIO=4&transport=polling&sid=s1' },
+  ],
+  ['socketio-upgrade', 'socketio', { method: 'WS', path: SIO }],
+  ['socketio-control', 'socketio', poll('2')],
+  ['socketio-binary', 'socketio', poll('bAQID')],
+  ['socketio-oversized', 'socketio', poll(`42["${'x'.repeat(262_144)}"]`)],
+  ['socketio-control-overflow', 'socketio', poll(pastPacketBound('2'))],
+  ['socketio-binary-overflow', 'socketio', poll(pastPacketBound('bAQID'))],
   ['socketio-malformed', 'socketio', sio('42/admin,["listUsers"')],
   [
     'oversized-body',
@@ -169,6 +190,37 @@ describe('C31-K1 Socket.IO opIds round-trip unambiguously through raw parts', ()
       const endpoint = `${d.key.pathTemplate}#${d.opId}`
       assert.deepEqual(splitOperationSuffix(endpoint), { path: d.key.pathTemplate, opId: d.opId })
       assert.equal(mintOperationKey({ method: d.key.method, endpoint }), d.operationKey)
+      assert.equal(withOperationSuffix(d.key.pathTemplate, d.opId), endpoint)
+    }
+  })
+
+  test('the cases reach every Engine.IO state the codec mints', () => {
+    const states = socketCases.map(d => d.opId).filter(id => id.startsWith('engineio:'))
+    assert.deepEqual(states.sort(), [
+      'engineio:binary',
+      'engineio:binary,+overflow',
+      'engineio:control',
+      'engineio:control,+overflow',
+      'engineio:handshake',
+      'engineio:malformed',
+      'engineio:oversized',
+      'engineio:poll',
+      'engineio:upgrade',
+    ])
+  })
+
+  test('only the exact overflow marker extends an Engine.IO opId', () => {
+    for (const tail of [
+      ',',
+      ',overflow',
+      ',+other',
+      ',+overflow,x',
+      ',+overflow:33',
+      '+overflow',
+    ]) {
+      const opId = `engineio:control${tail}`
+      assert.equal(protocolOpIdOf(opId), '', opId)
+      assert.deepEqual(splitOperationSuffix(`/docs#${opId}`), { path: '/docs', opId: '' })
     }
   })
 
