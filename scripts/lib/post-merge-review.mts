@@ -40,7 +40,12 @@ import { appendFileSync, closeSync, mkdirSync, openSync, realpathSync } from 'no
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AUTH_MISSING_EXIT_CODE, isClaudeLoginPrompt } from './dispatch-claude-auth.mts'
-import { CYBER_SHADOWING_ENV, cyberEnvPresent, cyberTierPinning, loadCyberEnv } from './dispatch-cyber-env.mts'
+import {
+  CYBER_SHADOWING_ENV,
+  cyberEnvPresent,
+  cyberTierPinning,
+  loadCyberEnv,
+} from './dispatch-cyber-env.mts'
 import { nextEscalationModel } from './kovo-dispatch-escalation.mts'
 import { parseOpusQuotaOutage } from './opus-quota-outage.mts'
 import { REVIEWER_OUTAGE_REASON, clearOutage, recordOutage } from './review-proxy-outage.mts'

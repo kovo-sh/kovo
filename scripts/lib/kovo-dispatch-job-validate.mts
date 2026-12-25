@@ -95,7 +95,8 @@ export function opus56LaneProblem(
   cli: KernelLaneFlags,
 ): string | null {
   for (const job of jobs) {
-    const lanes = job.model === OPUS56_MODEL && job.mode !== 'review' ? kernelOrReviewLanes(job, cli) : []
+    const lanes =
+      job.model === OPUS56_MODEL && job.mode !== 'review' ? kernelOrReviewLanes(job, cli) : []
     if (lanes.length === 0) continue
     return (
       `${OPUS56_LANE_REFUSED}: job ${job.stream} runs --model ${OPUS56_MODEL} (claude-opus-5-6) on ` +
