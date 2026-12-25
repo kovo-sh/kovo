@@ -619,7 +619,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
         : {}),
       ...scope,
       ...lease, hopCustody: admission.hopCustody, onQuiesceAdmitted: hop.onQuiesceAdmitted,
-      // Documents keep their 3xx so Chromium follows natively and SPA routers hydrate at the real URL.
+      // Documents keep their 3xx: Chromium follows, and the next hop is tapped again (`wire-tap-native-hops.ts`).
       followRedirects: resourceType !== 'document',
       egress: {
         plane: 'page_http',
@@ -710,7 +710,7 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   const headers = request.headers()
   const wireBody = tappedBodyOf(method, asRawCallerHeaders(headers), request)
   if (wireBody.kind === 'unavailable') {
-    // B5: a declared body Chromium does not expose (or only lossily) is never sent body-less (fail closed).
+    // B5: a declared body Chromium neither exposes nor attests empty is never sent body-less (fail closed).
     deny({ kind: 'policy', code: 'request_body_unavailable', offGrant: false })
     await route.abort('blockedbyclient').catch(() => undefined)
     return

@@ -10,7 +10,7 @@
  *    (an `x-api-key` the page learnt never rides a credential-free probe); `Origin` / `Referer` and every other page
  *    header pass through verbatim; a request body is sent as Chromium's exact bytes (`postDataBuffer`, base64 when the
  *    bytes are not lossless UTF-8, e.g. a binary multipart upload), and a body-bearing request whose body Chromium does
- *    not expose is refused (`request_body_unavailable`), never sent body-less.
+ *    not expose is refused (`request_body_unavailable`), never sent body-less, unless Chromium attests that it is empty.
  *  - RFC 9111 `Cache-Control` / `Vary` reads of the run's immutable static-chunk cache.
  */
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
@@ -122,9 +122,17 @@ function declaresBody(method: string, headers: RawCallerHeaders): boolean {
   return contentType
 }
 
+/** Requests Chromium itself said carry no body byte, by the identity of the Playwright request. */
+const attestedEmptyBodies = new WeakSet<TappedBodySource>()
+
+/** Chromium paused `request` with no body byte (`wire-tap-native-hops.ts`): a declared body is then empty, not hidden. */
+export function attestEmptyBody(request: TappedBodySource): void {
+  attestedEmptyBodies.add(request)
+}
+
 /**
  * Read the request body Chromium exposes, losslessly. `unavailable` (fail closed): the request declares a body that
- * Chromium does not expose (a streamed / blob upload), or only a lossy UTF-8 decode of non-UTF-8 bytes is readable.
+ * Chromium does not expose (a streamed upload) nor attests empty ({@link attestEmptyBody}), or only a lossy UTF-8 decode of non-UTF-8 bytes is readable.
  */
 export function tappedBodyOf(
   method: string,
@@ -143,6 +151,7 @@ export function tappedBodyOf(
     // Without the raw bytes a replacement character means Chromium's decode already lost them.
     return text.includes('\uFFFD') ? { kind: 'unavailable' } : { kind: 'text', text }
   }
+  if (attestedEmptyBodies.has(source)) return { kind: 'none' }
   return declaresBody(method, headers) ? { kind: 'unavailable' } : { kind: 'none' }
 }
 

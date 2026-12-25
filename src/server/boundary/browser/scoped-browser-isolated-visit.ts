@@ -60,6 +60,7 @@ import {
 } from './scoped-browser-request-policy.ts'
 import type { PassiveSubresourceReference } from './scoped-browser-request-policy.ts'
 import { runInteractiveActions } from './scoped-browser-interactive.ts'
+import { routeEveryHop } from './wire-tap-native-hops.ts'
 import { assembleProbeVisitResult, captureProbeSnapshot } from './scoped-browser-probe-snapshot.ts'
 import type { VerifiedTraceSinkBuilder } from './scoped-browser-probe-snapshot.ts'
 import {
@@ -302,7 +303,7 @@ class PassiveSubresourceGate {
     const { addCookies, clearCookies } = context as PlaywrightContext &
       Pick<WireTapContext, 'clearCookies'>
     return {
-      route: (url, handler) => context.route(url, route => this.intercept(route, handler)),
+      route: (url, handler) => routeEveryHop(context, url, route => this.intercept(route, handler)),
       ...(addCookies ? { addCookies: addCookies.bind(context) } : {}),
       ...(clearCookies ? { clearCookies: clearCookies.bind(context) } : {}),
     }

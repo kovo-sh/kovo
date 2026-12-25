@@ -235,8 +235,8 @@ describe('SPA routing over real Chromium (loopback app)', () => {
       assert.deepEqual(
         spa?.wire.hops.map(h => [h.url, h.status]),
         [
-          // Chromium followed the 302 itself: the document behind it is never claimed as witnessed.
           [`${origin}/old`, 302],
+          [`${origin}/spa`, 200],
         ],
       )
       assert.deepEqual(routesOf(spa), [`${origin}/spa/7`])

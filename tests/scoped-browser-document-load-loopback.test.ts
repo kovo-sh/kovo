@@ -10,8 +10,8 @@
  *
  * Positive: a top-level GET 200 document yields a 2xx `documentLoad` the browser_exec kernel accepts as the clean twin's
  * document. Negative (0 FP): a 403 document stays a 403 (kernel rejects); a page fetch plus an iframe load of the
- * requested URL that both answer 200 are never attested as the top-level document; and a 302 follow-up Chromium loads
- * natively (Playwright never routes redirected requests, so the hop bypasses the WireTap/broker) is never attested.
+ * requested URL that both answer 200 are never attested as the top-level document. A 302 follow-up is brokered like the
+ * first hop, so the load is attested at the page it landed on, and never credited to another page.
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -195,26 +195,33 @@ describe('ScopedBrowser documentLoad custody (real Chromium, loopback app)', () 
     assert.deepEqual(v, { confirmed: true })
   })
 
-  test('a 302 follow-up Chromium loads outside the WireTap is never attested: only brokered hops count (0 FP)', async t => {
+  test('a 302 follow-up is brokered: the load is attested at the page it landed on', async t => {
     if (gap) return t.skip(gap)
-    // Playwright continues every redirected request natively (never re-entering `context.route`), so the `/print/3`
-    // follow-up of a WireTap-fulfilled 302 reaches the app through the scope proxy, not the broker.
+    const landed = `${origin}/print/3`
     const r = await visit('/go')
-    assert.equal(r.finalUrl, `${origin}/print/3`, 'Chromium rendered the redirect target')
+    assert.equal(r.finalUrl, landed, 'Chromium rendered the redirect target')
     assert.deepEqual(
       recorded.map(e => [e.method, e.pathAndQuery, e.status]),
-      [['GET', '/go', 302]],
-      'only the declared hop was brokered',
+      [
+        ['GET', '/go', 302],
+        ['GET', '/print/3', 200],
+      ],
     )
     assert.deepEqual(r.documentLoad, {
       url: `${origin}/go`,
-      finalUrl: `${origin}/go`,
-      status: 302,
-      hops: [{ url: `${origin}/go`, status: 302, exchangeId: sealedIdOf('GET', '/go', 302) }],
+      finalUrl: landed,
+      status: 200,
+      hops: [
+        { url: `${origin}/go`, status: 302, exchangeId: sealedIdOf('GET', '/go', 302) },
+        { url: landed, status: 200, exchangeId: sealedIdOf('GET', '/print/3', 200) },
+      ],
     })
-    const v = twinVerdict(origin, `${origin}/print/3`, r.documentLoad)
-    // The twin's attested document (the brokered `/go` 302) is not the page it rendered: never armed, never credited.
-    assert.deepEqual(v, { confirmed: false, reasonCode: 'unarmed:twin_navigation_off_document' })
+    assert.deepEqual(twinVerdict(origin, landed, r.documentLoad), { confirmed: true })
+    // 0 FP: the load is no evidence about any page but the one it landed on.
+    assert.deepEqual(twinVerdict(origin, `${origin}/print/4/other`, r.documentLoad), {
+      confirmed: false,
+      reasonCode: 'unarmed:twin_navigation_off_document',
+    })
   })
 
   test('a 403 top-level document never attests a 2xx load: the clean twin is rejected (0 FP)', async t => {

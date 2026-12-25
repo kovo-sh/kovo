@@ -64,8 +64,8 @@ export function requestPageUrl(site: NavigationScope, req: NavigationRequest): s
 }
 
 /**
- * Document 3xx passthrough: the redirect target Chromium should follow natively (so `window.location` and the SPA
- * router hydrate at the real post-redirect URL). An unparseable, non-http(s) or out-of-grant target is reported as a
+ * Document 3xx passthrough: the redirect target Chromium should follow itself (so `window.location` and the SPA router
+ * hydrate at the real post-redirect URL); the followed request is brokered like the first (`wire-tap-native-hops.ts`). An unparseable, non-http(s) or out-of-grant target is reported as a
  * full `redirect_refused` {@link DeniedRequest} (a root-document redirect is a root navigation attempt) and never
  * passed on (`null`); `undefined` when the response is not a document redirect.
  */
