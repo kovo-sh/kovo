@@ -286,14 +286,18 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
 
     // Any non-5xx response from a route proves half-open recovery for that route only.
     if (status < 500 && meta?.routeTemplate) {
-      const route = this.routeCircuits.get(routeCircuitKey(requireCanonicalOrigin(origin), meta.routeTemplate))
+      const route = this.routeCircuits.get(
+        routeCircuitKey(requireCanonicalOrigin(origin), meta.routeTemplate),
+      )
       if (route) {
         route.failures = []
         route.halfOpen = false
         route.consecutiveOpens = 0
         route.openUntil = undefined
       }
-      const throttle = this.routeThrottles.get(routeCircuitKey(requireCanonicalOrigin(origin), meta.routeTemplate))
+      const throttle = this.routeThrottles.get(
+        routeCircuitKey(requireCanonicalOrigin(origin), meta.routeTemplate),
+      )
       if (throttle && now >= throttle.retryAfterUntil) throttle.consecutive = 0
     }
   }
@@ -449,7 +453,8 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
   ): number {
     const routeUntil =
       route !== undefined
-        ? (this.routeThrottles.get(routeCircuitKey(requireCanonicalOrigin(origin), route))?.retryAfterUntil ?? 0)
+        ? (this.routeThrottles.get(routeCircuitKey(requireCanonicalOrigin(origin), route))
+            ?.retryAfterUntil ?? 0)
         : 0
     return Math.max(0, Math.max(state.retryAfterUntil ?? 0, routeUntil) - now)
   }

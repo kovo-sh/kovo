@@ -386,8 +386,7 @@ const viaHostBreaker = async <T>(
   send: () => Promise<T>,
 ): Promise<T> => {
   const origin = toCanonicalOrigin(rawOrigin)
-  if (origin === null)
-    throw new HostQuarantinedError(rawOrigin, UNPARSABLE_ORIGIN_REASON, false)
+  if (origin === null) throw new HostQuarantinedError(rawOrigin, UNPARSABLE_ORIGIN_REASON, false)
   return sendThroughHostBreaker(e.breaker, origin, hostBreakerHooks(e), send)
 }
 

@@ -93,7 +93,13 @@ function connectTarget(hostname: string, host: string, rawPort: string): Connect
   if (!URL.canParse(`https://${hostHeader}`)) return null
   const secure = new URL(`https://${hostHeader}`)
   const plaintextOrigin = plaintextTwinOrigin(secure)
-  return { hostname, port, hostHeader, secureOrigin: requireCanonicalOrigin(secure.origin), plaintextOrigin }
+  return {
+    hostname,
+    port,
+    hostHeader,
+    secureOrigin: requireCanonicalOrigin(secure.origin),
+    plaintextOrigin,
+  }
 }
 
 /** Parse a CONNECT request target (RFC 9110 §9.3.6 `host:port`); `null` when it is none. */

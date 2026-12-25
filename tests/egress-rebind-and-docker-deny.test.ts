@@ -268,17 +268,34 @@ test('P2-4 asset scope: host-only patterns match port 443 only and never grant l
       '10.0.0.5:8080',
     ],
   }
-  assert.equal(isAssetOriginAllowed(requireCanonicalOrigin('https://cdn.example.test'), scope), true)
-  assert.equal(isAssetOriginAllowed(requireCanonicalOrigin('https://cdn.example.test:8443'), scope), false)
-  assert.equal(isAssetOriginAllowed(requireCanonicalOrigin('http://cdn.example.test'), scope), false)
-  assert.equal(isAssetOriginAllowed(requireCanonicalOrigin('https://a.static.example.test'), scope), true)
-  assert.equal(isAssetOriginAllowed(requireCanonicalOrigin('https://a.static.example.test:6379'), scope), false)
+  assert.equal(
+    isAssetOriginAllowed(requireCanonicalOrigin('https://cdn.example.test'), scope),
+    true,
+  )
+  assert.equal(
+    isAssetOriginAllowed(requireCanonicalOrigin('https://cdn.example.test:8443'), scope),
+    false,
+  )
+  assert.equal(
+    isAssetOriginAllowed(requireCanonicalOrigin('http://cdn.example.test'), scope),
+    false,
+  )
+  assert.equal(
+    isAssetOriginAllowed(requireCanonicalOrigin('https://a.static.example.test'), scope),
+    true,
+  )
+  assert.equal(
+    isAssetOriginAllowed(requireCanonicalOrigin('https://a.static.example.test:6379'), scope),
+    false,
+  )
   assert.equal(isAssetOriginAllowed(requireCanonicalOrigin('https://127.0.0.1'), scope), false)
   assert.equal(isAssetOriginAllowed(requireCanonicalOrigin('http://127.0.0.1:6379'), scope), false)
   assert.equal(isAssetOriginAllowed(requireCanonicalOrigin('https://localhost'), scope), false)
   assert.equal(isAssetOriginAllowed(requireCanonicalOrigin('http://10.0.0.5:8080'), scope), false)
   assert.equal(
-    isAssetOriginAllowed(requireCanonicalOrigin('https://cdn.example.test'), { origins: ['https://cdn.example.test'] }),
+    isAssetOriginAllowed(requireCanonicalOrigin('https://cdn.example.test'), {
+      origins: ['https://cdn.example.test'],
+    }),
     true,
   )
 })

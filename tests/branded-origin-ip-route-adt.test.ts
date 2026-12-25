@@ -104,8 +104,14 @@ test('breaker keys are canonical origins; unparsable origins fail closed', () =>
 })
 
 test('redirect containment admits lab ULA literals but never IPv6 IMDS', () => {
-  assert.equal(isLocalLabRedirectTargetOrigin(requireCanonicalOrigin('http://[fd00::42]:8080')), true)
-  assert.equal(isLocalLabRedirectTargetOrigin(requireCanonicalOrigin('http://[fd00:ec2::254]')), false)
+  assert.equal(
+    isLocalLabRedirectTargetOrigin(requireCanonicalOrigin('http://[fd00::42]:8080')),
+    true,
+  )
+  assert.equal(
+    isLocalLabRedirectTargetOrigin(requireCanonicalOrigin('http://[fd00:ec2::254]')),
+    false,
+  )
 })
 
 // Compile-time pins (tsc --noEmit): a raw string can never stand in for a branded value.

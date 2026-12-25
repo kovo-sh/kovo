@@ -367,8 +367,16 @@ describe('local-lab plaintext credentials (form_login + credential_fetch)', () =
       assert.deepEqual(egress(lab, 'POST', `${LAB}/login`), { allowed: true }, profile)
       assert.equal(isLabCredentialOrigin(lab, LAB), true, profile)
       // A sibling lab name or port that is not allowlisted never inherits the grant.
-      assert.equal(isLabCredentialOrigin(lab, requireCanonicalOrigin('http://app:4000')), false, profile)
-      assert.equal(isLabCredentialOrigin(lab, requireCanonicalOrigin('http://other:3000')), false, profile)
+      assert.equal(
+        isLabCredentialOrigin(lab, requireCanonicalOrigin('http://app:4000')),
+        false,
+        profile,
+      )
+      assert.equal(
+        isLabCredentialOrigin(lab, requireCanonicalOrigin('http://other:3000')),
+        false,
+        profile,
+      )
     }
   })
 

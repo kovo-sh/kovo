@@ -427,7 +427,11 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
    * later round clones start paired instead of token-less. A baseline token is never overwritten, the baseline key
    * carries the round's persona (no cross-persona flow), and sibling rounds are never written.
    */
-  private adoptRoundCsrfPair(round: SessionJar, origin: CanonicalOrigin, bindOpts: CsrfBindOpts): void {
+  private adoptRoundCsrfPair(
+    round: SessionJar,
+    origin: CanonicalOrigin,
+    bindOpts: CsrfBindOpts,
+  ): void {
     if (round.roundBaseKey === null || round.persona === undefined) return
     if (jarTeardownAtSettle(round, this.latestScopeRevisionByRun.get(round.runId) ?? 0) !== null)
       return

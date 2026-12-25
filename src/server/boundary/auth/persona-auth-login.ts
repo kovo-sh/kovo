@@ -595,9 +595,7 @@ export async function browserLoginStrategy(
       verifyUrl: config.verifyPath
         ? URL.parse(config.verifyPath, config.verifyOrigin ?? targetOrigin)
         : null,
-      pages: signedInGets(seen.exchanges).filter(url =>
-        receivesCredentials(new URL(url).origin),
-      ),
+      pages: signedInGets(seen.exchanges).filter(url => receivesCredentials(new URL(url).origin)),
       scope: { allowlist: persona.originAllowlist, plaintext },
       cookies: cookieRecords,
       declared: ext.headers ?? {},

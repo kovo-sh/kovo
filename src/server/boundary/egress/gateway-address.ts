@@ -282,7 +282,10 @@ function matchesHostList(host: string, entries: readonly string[] | undefined): 
   return false
 }
 
-export function matchesOriginList(origin: CanonicalOrigin, entries: readonly string[] | undefined): boolean {
+export function matchesOriginList(
+  origin: CanonicalOrigin,
+  entries: readonly string[] | undefined,
+): boolean {
   if (!entries || entries.length === 0) return false
   for (const entry of entries) {
     try {
@@ -312,7 +315,8 @@ export function isLoopbackOriginGranted(
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
   if (!isLoopbackLiteral(url.hostname)) return false
   return (
-    matchesOriginList(origin, policy.allowedOrigins) || policy.allowLoopbackOrigin?.(origin) === true
+    matchesOriginList(origin, policy.allowedOrigins) ||
+    policy.allowLoopbackOrigin?.(origin) === true
   )
 }
 
@@ -352,12 +356,7 @@ export async function resolveAndValidateHost(
   }
 
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    denyWithAudit(
-      policy,
-      url,
-      'scheme_blocked',
-      `Unsupported egress URL scheme ${url.protocol}.`,
-    )
+    denyWithAudit(policy, url, 'scheme_blocked', `Unsupported egress URL scheme ${url.protocol}.`)
   }
   if (url.username || url.password) {
     denyWithAudit(
@@ -370,12 +369,7 @@ export async function resolveAndValidateHost(
 
   const hostname = normalizeHostname(stripBracketsAndZone(url.hostname))
   if (!hostname) {
-    denyWithAudit(
-      policy,
-      url,
-      'invalid_url',
-      'Egress URL is missing a valid hostname.',
-    )
+    denyWithAudit(policy, url, 'invalid_url', 'Egress URL is missing a valid hostname.')
   }
 
   if (matchesHostList(hostname, policy.deniedHosts)) {

@@ -98,7 +98,10 @@ export function isOriginInScope(origin: CanonicalOrigin, allowlist: readonly str
 }
 
 /** True when some allowlist entry parses to exactly `origin` (scheme + host + port); malformed entries never match. */
-export function isExactAllowlistedOrigin(origin: CanonicalOrigin, allowlist: readonly string[]): boolean {
+export function isExactAllowlistedOrigin(
+  origin: CanonicalOrigin,
+  allowlist: readonly string[],
+): boolean {
   return allowlist.some(entry => {
     try {
       return new URL(entry).origin === origin

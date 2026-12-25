@@ -159,9 +159,7 @@ export function admitScopeHop(
       'Destination is outside the current assignment scope.',
     )
   }
-  const grantedLoopback = isGrantedLoopbackOrigin(origin, o =>
-    isOriginInGrantScope(grant, o),
-  )
+  const grantedLoopback = isGrantedLoopbackOrigin(origin, o => isOriginInGrantScope(grant, o))
   const safeUrl = allowRawWirePath
     ? isSafeAdmissionUrl(
         new URL('/', url.origin),

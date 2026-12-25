@@ -172,7 +172,10 @@ describe('login persona extra headers', () => {
       { headerType: 'cookie', value: 'sid=s', adapterUsed: 'json' },
       { 'X-Workspace-Id': 'ws' },
     )
-    assert.equal(buildPersonaHeader(persona, requireCanonicalOrigin('https://other.example.test')), null)
+    assert.equal(
+      buildPersonaHeader(persona, requireCanonicalOrigin('https://other.example.test')),
+      null,
+    )
     persona.session = null
     assert.equal(buildPersonaHeader(persona, ORIGIN), null)
   })

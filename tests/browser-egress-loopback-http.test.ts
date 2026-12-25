@@ -133,7 +133,10 @@ describe('browser egress: explicitly granted plaintext loopback origin', () => {
   test('shared browser rule + WireTap classifier agree on the granted port only', () => {
     const canRead = (o: string) => o === GRANTED
     assert.equal(isGrantedLoopbackOrigin(GRANTED, canRead), true)
-    assert.equal(isGrantedLoopbackOrigin(requireCanonicalOrigin('http://127.0.0.1:13502'), canRead), false)
+    assert.equal(
+      isGrantedLoopbackOrigin(requireCanonicalOrigin('http://127.0.0.1:13502'), canRead),
+      false,
+    )
     assert.equal(
       isGrantedLoopbackOrigin(requireCanonicalOrigin('http://example.com'), () => true),
       false,

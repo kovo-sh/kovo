@@ -135,7 +135,11 @@ test('every cookie, storage key and origin of a large browser profile reaches th
     },
     last,
   )
-  const frame = frameForSessionOrigin(scopeToPersona(bundle, origins), origins, requireCanonicalOrigin(last))
+  const frame = frameForSessionOrigin(
+    scopeToPersona(bundle, origins),
+    origins,
+    requireCanonicalOrigin(last),
+  )
   assert.equal(frame?.cookies.length, 300)
   assert.match(frame?.headers.Cookie ?? '', /; c300=v300$/)
   assert.equal(Object.keys(frame?.storage?.localStorage ?? {}).length, 300)

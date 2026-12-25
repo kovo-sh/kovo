@@ -205,7 +205,13 @@ export async function testPersonaAuth(
     const result = await probePersonaAuth(storage, broker, input, named, check, personaAuth)
     record(result.outcome, result.path, result.status, stillUndecided(result, check))
     if (result.outcome === 'ok' && check.save !== null)
-      saveCheckRequest(storage, input.projectId, input.personaId, requireCanonicalOrigin(result.origin), check.save)
+      saveCheckRequest(
+        storage,
+        input.projectId,
+        input.personaId,
+        requireCanonicalOrigin(result.origin),
+        check.save,
+      )
     return result
   } catch (err) {
     // A tripped kill switch says nothing about the account; any other error is a sign-in that did not work.

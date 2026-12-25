@@ -22,10 +22,7 @@ export function tunnelCargoOf(policy: EgressPolicy, secure: URL): TunnelCargoKin
   // Asked as a `GET`: a rule may admit an `https:` CONNECT on behalf of its `http:` twin.
   const grants = (url: URL): boolean => {
     const origin = requireCanonicalOrigin(url.origin)
-    if (
-      policy.allowedOrigins !== undefined &&
-      !matchesOriginList(origin, policy.allowedOrigins)
-    )
+    if (policy.allowedOrigins !== undefined && !matchesOriginList(origin, policy.allowedOrigins))
       return false
     const verdict = policy.allowOrigin?.(origin, 'GET', url) ?? true
     return typeof verdict === 'boolean' ? verdict : verdict.allowed

@@ -74,8 +74,7 @@ export function isBrowserConnectPortAllowed(params: {
   }
   const isAssetOrigin = whenCanonicalOrigin(o => isAssetOriginAllowed(o, assetScope))
   if (grant.canRead(httpsOrigin) || isAssetOrigin(httpsOrigin)) return true
-  if (allowLocalLab && (grant.canRead(httpOrigin) || isAssetOrigin(httpOrigin)))
-    return true
+  if (allowLocalLab && (grant.canRead(httpOrigin) || isAssetOrigin(httpOrigin))) return true
   return false
 }
 

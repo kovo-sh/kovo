@@ -87,7 +87,9 @@ test('a 9 KB bearer, a 9 KB cookie and 41 headers survive disk and reach the wir
     server.closeAllConnections()
     await new Promise(resolve => server.close(resolve))
   })
-  const origin = requireCanonicalOrigin(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)
+  const origin = requireCanonicalOrigin(
+    `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+  )
 
   commitPersonaSessionSnapshot(
     path,

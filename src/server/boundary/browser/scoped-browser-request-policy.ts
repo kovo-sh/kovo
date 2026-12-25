@@ -174,7 +174,10 @@ export function resolvePersonaForBrowserRequest(params: {
  * wildcard-all patterns, and non-HTTP origins never match. `*.example.com` matches subdomains,
  * never the apex unless the apex is listed separately.
  */
-export function isAssetOriginAllowed(origin: CanonicalOrigin, scope: AssetOriginScope | undefined): boolean {
+export function isAssetOriginAllowed(
+  origin: CanonicalOrigin,
+  scope: AssetOriginScope | undefined,
+): boolean {
   if (!scope) return false
   let parsed: URL
   try {

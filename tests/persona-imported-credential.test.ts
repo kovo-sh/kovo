@@ -239,11 +239,15 @@ test('imported paste formats authenticate against a local app, refresh from cust
   assert.equal(initialAuth.expiresAt, (nowSec + 600) * 1000)
   assert.equal(typeof initialAuth.refreshIntervalSec, 'number')
   assert.ok(typeof initialAuth.refresh === 'function')
-  assert.deepEqual(buildPersonaHeader(personaBefore, requireCanonicalOrigin(server.origin)), { Cookie: `sid=${jwt1}` })
+  assert.deepEqual(buildPersonaHeader(personaBefore, requireCanonicalOrigin(server.origin)), {
+    Cookie: `sid=${jwt1}`,
+  })
 
   // The exp-scheduled refresh re-mints from custody without contacting the app.
   await initialAuth.refresh!()
-  assert.deepEqual(buildPersonaHeader(personaBefore, requireCanonicalOrigin(server.origin)), { Cookie: `sid=${jwt1}` })
+  assert.deepEqual(buildPersonaHeader(personaBefore, requireCanonicalOrigin(server.origin)), {
+    Cookie: `sid=${jwt1}`,
+  })
 
   // An operator re-import rotates custody; the next authentication serves the re-imported credential.
   updateProjectPersona(storage, {
@@ -262,7 +266,9 @@ test('imported paste formats authenticate against a local app, refresh from cust
   const reimportedPersona = resolveRunPersonas(storage, project2, [primary.id]).get(
     'imported_user',
   )!
-  assert.deepEqual(buildPersonaHeader(reimportedPersona, requireCanonicalOrigin(server.origin)), { Cookie: `sid=${jwt2}` })
+  assert.deepEqual(buildPersonaHeader(reimportedPersona, requireCanonicalOrigin(server.origin)), {
+    Cookie: `sid=${jwt2}`,
+  })
   assert.equal(server.requests.length, 0)
 
   // A fresh Store read scrubs the current imported credential.

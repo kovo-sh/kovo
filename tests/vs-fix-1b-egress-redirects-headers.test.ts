@@ -9,7 +9,10 @@
  *   4. 301/302/303 method-to-GET rewrites drop stale entity headers, a body sent without one gets no invented
  *      `Content-Type`, and the CanaryBroker `/r/<token>(.json)` readback URL is an accepted JKU canary target.
  */
-import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import {
+  requireCanonicalOrigin,
+  whenCanonicalOrigin,
+} from '../src/server/core/ports/floor-and-load.ts'
 import { admitAnyForward } from './helpers/admit-any-forward.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -109,7 +112,10 @@ describe('granted loopback egress (exact origin, fail-closed siblings)', () => {
       allowedOrigins: [`http://lab.test:${port}`],
       resolveHost: loopbackResolve,
     }
-    assert.equal(isLoopbackOriginGranted(named, requireCanonicalOrigin(`http://lab.test:${port}`)), false)
+    assert.equal(
+      isLoopbackOriginGranted(named, requireCanonicalOrigin(`http://lab.test:${port}`)),
+      false,
+    )
     assert.notEqual(await denialCode(`http://lab.test:${port}/`, named), 'allowed')
     const priv: EgressPolicy = {
       allowedOrigins: ['http://10.0.0.5:8080'],
@@ -251,7 +257,7 @@ describe('local-lab redirect containment', () => {
       'http://8.8.8.8',
       'ftp://app.localhost',
     ]) {
-      assert.equal(isLocalLabRedirectTargetOrigin(requireCanonicalOrigin(escape)), false, escape)
+      assert.equal(whenCanonicalOrigin(isLocalLabRedirectTargetOrigin)(escape), false, escape)
     }
   })
 })

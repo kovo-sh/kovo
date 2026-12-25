@@ -224,7 +224,10 @@ test('captured headers are attested persona custody, redacted, and never reach a
   await get('/api/elsewhere', 'ada')
   assert.equal(app.other.length, 1, 'the redirect was followed')
   assert.equal(app.other[0]?.headers['access-token'], undefined)
-  assert.equal(buildPersonaHeader(personas.get('ada')!, requireCanonicalOrigin(app.otherOrigin)), null)
+  assert.equal(
+    buildPersonaHeader(personas.get('ada')!, requireCanonicalOrigin(app.otherOrigin)),
+    null,
+  )
 })
 
 const PROJECT = 'proj-9f8e7d6c5b4a3210'

@@ -576,7 +576,9 @@ export function isWireTimeout(err: unknown): boolean {
 }
 
 /** Broker seam: record a failed wire dial; only timeouts advance the origin's tarpit streak. */
-export function recordOriginWireFailure(runId: string | null | undefined, origin: CanonicalOrigin, err: unknown, emit: (event: OriginBudgetEvent) => void): void {
+export function recordOriginWireFailure(
+  runId: string | null | undefined, origin: CanonicalOrigin, err: unknown, emit: (event: OriginBudgetEvent) => void,
+): void {
   if (!isWireTimeout(err)) return
   const breaker = resolveRunOriginBudgetBreaker(runId)
   if (breaker) emitQuarantine(breaker.recordTimeout(origin), origin, emit)

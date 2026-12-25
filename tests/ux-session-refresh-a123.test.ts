@@ -120,7 +120,7 @@ function buildExecutionGrant(
   execution: Execution,
   storage: Store,
   runId: string,
-  origin = APP_ORIGIN,
+  origin: string = APP_ORIGIN,
 ): { grant: Grant; assignmentId: string; currentSecrets: () => Array<{ placeholder: string; value: string }> } {
   const run = storage.run(runId)
   const created = storage.makeWorker(run, 'investigation', run.candidates[0], 'A123 worker', 'Verify runtime contract', {
@@ -564,7 +564,7 @@ test('Grant propagation: project.sandboxWriteAllowlist and run.approvalPolicy pr
     approvalPolicy: 'auto_review',
   })
   approveScopeForRun(storage, emptyAllowlist.runId)
-  const { grant: labGrant } = buildExecutionGrant(execution, storage, emptyAllowlist.runId, requireCanonicalOrigin('http://127.0.0.1:41234'))
+  const { grant: labGrant } = buildExecutionGrant(execution, storage, emptyAllowlist.runId, 'http://127.0.0.1:41234')
   assert.equal(
     labGrant.sandboxWriteAllowlist,
     undefined,

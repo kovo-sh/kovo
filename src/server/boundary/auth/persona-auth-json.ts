@@ -166,7 +166,8 @@ function refreshGrantWire(
       }
     case 'cookie_only': {
       const cookies = (
-        frameForSessionOrigin(session, [url.origin], requireCanonicalOrigin(url.origin))?.cookies ?? []
+        frameForSessionOrigin(session, [url.origin], requireCanonicalOrigin(url.origin))?.cookies ??
+        []
       ).filter(cookie => cookiePathMatches(url.pathname, cookie.path))
       if (!cookies.length)
         throw new PersonaAuthError(

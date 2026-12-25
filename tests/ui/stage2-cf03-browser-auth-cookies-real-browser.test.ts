@@ -193,7 +193,9 @@ describe('browser sign-in in real Chromium', () => {
       assert.equal(byName(cookies, 'local')?.domain, 'app.apex-a.test')
 
       const replayed = (origin: string) =>
-        frameForSessionOrigin(session, [app, api], requireCanonicalOrigin(origin))?.cookies.map(c => c.name) ?? []
+        frameForSessionOrigin(session, [app, api], requireCanonicalOrigin(origin))?.cookies.map(
+          c => c.name,
+        ) ?? []
       assert.ok(replayed(app).includes('local') && replayed(app).includes('shared'))
       assert.deepEqual(replayed(api), ['shared'])
 

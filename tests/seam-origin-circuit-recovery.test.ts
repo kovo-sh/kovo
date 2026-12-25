@@ -116,11 +116,16 @@ describe('sendThroughOriginRecovery', () => {
     const timeout = () =>
       Promise.reject(Object.assign(new Error('timed out'), { name: 'TimeoutError' }))
     const quarantineOf = async (origin: string): Promise<HostQuarantinedError> => {
-      await assert.rejects(sendThroughHostBreaker(breaker, requireCanonicalOrigin(origin), hooks, timeout))
-      let caught: unknown
-      await sendThroughHostBreaker(breaker, requireCanonicalOrigin(origin), hooks, async () => 'unreached').catch(
-        err => (caught = err),
+      await assert.rejects(
+        sendThroughHostBreaker(breaker, requireCanonicalOrigin(origin), hooks, timeout),
       )
+      let caught: unknown
+      await sendThroughHostBreaker(
+        breaker,
+        requireCanonicalOrigin(origin),
+        hooks,
+        async () => 'unreached',
+      ).catch(err => (caught = err))
       assert.ok(caught instanceof HostQuarantinedError)
       return caught
     }

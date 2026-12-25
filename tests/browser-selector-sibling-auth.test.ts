@@ -22,7 +22,9 @@ describe('validateSafeSelector', () => {
   test('valid CSS (combinators, escaped React ids, attribute selectors) is admitted', () => {
     const { grant, audits } = auditGrant()
     for (const selector of ['form#c > textarea', '#\\:r0\\:', 'a[href^="/x"]', 'ul > li + li']) {
-      assert.doesNotThrow(() => validateSafeSelector(selector, requireCanonicalOrigin('https://app.example'), grant))
+      assert.doesNotThrow(() =>
+        validateSafeSelector(selector, requireCanonicalOrigin('https://app.example'), grant),
+      )
     }
     assert.deepEqual(audits, [])
   })
