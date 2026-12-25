@@ -84,7 +84,10 @@ describe('one multipart serializer', () => {
     ])
     const text = bytes.toString('latin1')
     assert.match(text, /name="title"\r\n\r\ndoc\r\n/)
-    assert.match(text, /name="file"; filename=""\r\nContent-Type: application\/octet-stream\r\n\r\n\r\n/)
+    assert.match(
+      text,
+      /name="file"; filename=""\r\nContent-Type: application\/octet-stream\r\n\r\n\r\n/,
+    )
   })
   it('an oversized body is refused, never cut', () => {
     const value = 'x'.repeat(1024 * 1024)
@@ -108,14 +111,19 @@ describe('live proof round', () => {
         pending.push(
           form.formData().then(async fd => {
             for (const [name, v] of fd)
-              got.set(name, typeof v === 'string' ? Buffer.from(v) : Buffer.from(await v.arrayBuffer()))
+              got.set(
+                name,
+                typeof v === 'string' ? Buffer.from(v) : Buffer.from(await v.arrayBuffer()),
+              )
           }),
         )
       })
     })
     const rt = await createSeamScanRuntime({
       target: app.origin,
-      personas: { alice: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer a-1' } } },
+      personas: {
+        alice: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer a-1' } },
+      },
     })
     t.after(() => rt.dispose())
     await rt.kernel.runProofScript({

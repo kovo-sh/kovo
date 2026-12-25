@@ -22,7 +22,10 @@ import {
   type RecordedBody,
 } from '../../core/http/body-observation.ts'
 import { isBinaryResource } from '../../core/http/binary-resource.ts'
-import type { RuntimeMultipartPart, RuntimeWireBody } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type {
+  RuntimeMultipartPart,
+  RuntimeWireBody,
+} from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { BinaryCarrierProjection } from '../../protocol/request-body-encoder.ts'
 import {
   buildMultipartBody,

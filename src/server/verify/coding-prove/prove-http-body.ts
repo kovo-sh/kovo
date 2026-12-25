@@ -198,10 +198,9 @@ function frameParts(parsed: readonly ParsedPart[]): {
       return { bytes, contentType: `multipart/form-data; boundary=${boundary}` }
     }
     case 'refused':
-      throw new ProveHttpBodyError(
-        framed.reason === 'request_body_too_large' ? framed.reason : 'invalid_multipart',
-        framed.detail,
-      )
+      if (framed.reason === 'request_body_too_large')
+        throw new ProveHttpBodyError('request_body_too_large', framed.detail)
+      throw new ProveHttpBodyError('invalid_multipart', framed.detail)
     default:
       return assertNever(framed, 'WireMultipartEncoding')
   }

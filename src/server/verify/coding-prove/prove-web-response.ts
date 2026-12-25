@@ -287,7 +287,9 @@ function buildProveWebResponse(raw: ProveRawResponse): ProveResponseView {
     redirected: false,
     bodyTruncated: carriesBodyTruncatedMark(headers),
     exchangeId: raw.exchangeId,
-    body: isBodilessResponse(raw.method, raw.status) ? null : new ProveResponseBody(() => raw.bytes()),
+    body: isBodilessResponse(raw.method, raw.status)
+      ? null
+      : new ProveResponseBody(() => raw.bytes()),
     bodyUsed: false,
     formData: (): Promise<ProveFormSnapshot> =>
       settle(() => raw.bytes()).then(b => proveFormSnapshotOf(b, headers.get('content-type'))),
