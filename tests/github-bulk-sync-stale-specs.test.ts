@@ -136,9 +136,13 @@ for (const mode of ['bulk', 'single'] as const) {
       fx.names(),
       paths.map(path => `acme/app-a:${path}`),
     )
-    const before = new Map(
-      fx.store.listProjectSpecs(fx.project.id).map(s => [s.name, s.content] as const),
-    )
+    const contents = () =>
+      new Map(
+        fx.store
+          .listProjectSpecs(fx.project.id)
+          .map(s => [s.name, fx.store.getProjectSpec(fx.project.id, s.id).content] as const),
+      )
+    const before = contents()
 
     fx.limits.maxFileBytes = 1024
     fx.git('rm', 'gone.yaml')
@@ -153,8 +157,8 @@ for (const mode of ['bulk', 'single'] as const) {
       fx.names(),
       [...kept, 'ok.yaml'].map(path => `acme/app-a:${path}`),
     )
-    for (const spec of fx.store.listProjectSpecs(fx.project.id))
-      assert.equal(spec.content, before.get(spec.name), `${spec.name} keeps its last good content`)
+    for (const [name, content] of contents())
+      assert.equal(content, before.get(name), `${name} keeps its last good content`)
     assert.deepEqual(
       result.warnings.filter(warning => warning.startsWith('Kept stored spec')),
       [
