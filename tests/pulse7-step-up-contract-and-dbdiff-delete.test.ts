@@ -1,6 +1,6 @@
 /**
  * PULSE7-P0 Stream 2 (`<5s`, `$0`, zero LLM):
- *   1. `step_up_bypass` arm contract has one source (`oracle-spec-authz-rows.ts`), and a `session_elevation` round
+ *   1. the `step_up_bypass` mode card (`oracles/protocol_state.route.ts`) states the shaper's arm contract, and a `session_elevation` round
  *      missing an arm / `params.identityPath` / the `kovo.jar()` transition gets a typed diagnostic naming each exact
  *      missing piece. A bound in-session arm with no sealed fact-log row is named, never collapsed. Nothing is
  *      ever a kernel request.
@@ -15,7 +15,7 @@ import { createKernel } from '../src/server/kernel/index.ts'
 import {
   STEP_UP_IN_SESSION_ARMS,
   STEP_UP_SESSION_ELEVATION_CONTRACT,
-} from '../src/server/verify/coding-prove/oracle-spec-authz-rows.ts'
+} from '../src/server/verify/coding-prove/prove-protocol-step-up-settlement.ts'
 import { settleProtocolState } from '../src/server/verify/coding-prove/projector/builders/protocol-state.ts'
 import { variant as stepUpVariant } from '../src/server/verify/coding-prove/oracles/protocol-state/step-up-contract.variant.ts'
 import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
@@ -124,7 +124,7 @@ function shapeElevation(steps: readonly Step[], params: Record<string, unknown>)
   return { out, exchanges, state }
 }
 
-describe('PULSE7 step_up_bypass: single-source contract and exact missing-arm diagnostics', () => {
+describe('PULSE7 step_up_bypass: contract parity and exact missing-arm diagnostics', () => {
   it('the registry contract is the shaper contract (5 in-session arms; 7 session_elevation arms)', () => {
     assert.deepEqual(
       [...contractOf('step_up_bypass').requiredRoles].sort(),

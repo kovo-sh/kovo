@@ -1,11 +1,34 @@
 /** The `missing_authentication` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
-import { AUTHZ_ROUTE_ROWS } from '../oracle-spec-authz-rows.ts'
+import { TENANCY_SEED } from '../oracle-spec-recipe-copy.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
 import { unwitnessed, singleProbe } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
-  ...AUTHZ_ROUTE_ROWS.missing_authentication,
+  personas: 'any',
+  route: ['missing_authentication', 'missing_authentication', 'auth_bypass'],
+  summary:
+    'A credential-free request creates state in an otherwise authenticated namespace, or reads a private owner object.',
+  note:
+    'CWE-306: an authenticated `control` 2xx and a credential-free anonymous `probe` 2xx on the same ' +
+    'mutating route minting a fresh id, plus an anonymous 401/403 on a sibling route in the same namespace. ' +
+    "--mode read: the owner's kovo.mint('victimCanary') create, an anonymous 401/403 on that create, an other-tenant " +
+    '`control` refused the object itself, then the anonymous `probe` read serving the canary (a public object never confirms).',
+  modes: [
+    {
+      spec: 'missing_authentication anonymous_state_creation | +anon | control probe',
+      ex: `kovo.bind({ control: await kovo.http(a.id, 'POST /fixture-a/tickets', { json: { t: 'x' } }) })
+await kovo.diff({ probe: () => kovo.http('anonymous', 'POST /fixture-a/tickets', { json: { t: 'y' } }) })`,
+    },
+    {
+      spec: 'missing_authentication_read read | victimCanary +anon +anonprobe | victimSetup > probe ? control',
+      personas: 'cross_tenant',
+      ex: `${TENANCY_SEED}
+await kovo.http('anonymous', 'POST /fixture-a/items', { json: { name: 'x' } })
+kovo.bind({ control: await kovo.http(a.id, '/fixture-a/items/' + id) })
+await kovo.diff({ probe: () => kovo.http('anonymous', '/fixture-a/items/' + id) })`,
+    },
+  ],
   menuRank: 140,
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,

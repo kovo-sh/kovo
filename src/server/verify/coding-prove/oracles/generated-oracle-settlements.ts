@@ -2,14 +2,12 @@
 // Regenerate: node scripts/gen-oracle-module-index.mts --write
 /**
  * Every settlement module, keyed by its snake_case settlement arm (sorted): the pure projector builders
- * `projector/builders/<name>.ts` (with the host preparations `preparations/<name>.ts`) and the flat route settlements
- * `oracles/<name>.settle.ts`.
+ * `projector/builders/<name>.ts` and the host preparations `preparations/<name>.ts`.
  */
 import type {
   ArmPreparationIndex,
   ArmSettlementTable,
   ProjectorSettlementIndex,
-  RouteSettlementIndex,
 } from '../oracle-module-contract.ts'
 import { prepare as auth_state_machine_prepare } from '../preparations/auth-state-machine.ts'
 import { prepare as blind_exec_sentinel_prepare } from '../preparations/blind-exec-sentinel.ts'
@@ -43,11 +41,6 @@ import { settle as signed_url_upload_policy_settle } from '../projector/builders
 import { settle as tenancy_settle } from '../projector/builders/tenancy.ts'
 import { settle as terminal_settle } from '../projector/builders/terminal.ts'
 import { settle as timing_dose_settle } from '../projector/builders/timing-dose.ts'
-
-const ROUTE_SETTLEMENTS = {} satisfies RouteSettlementIndex
-
-/** The arms still settled through a route settlement. */
-export const GENERATED_ROUTE_SETTLEMENTS = Object.freeze(ROUTE_SETTLEMENTS)
 
 const PROJECTOR_SETTLEMENTS = {
   auth_state_machine: auth_state_machine_settle,
@@ -94,7 +87,4 @@ const ARM_PREPARATIONS = {
 export const GENERATED_ARM_PREPARATIONS: ArmPreparationIndex = Object.freeze(ARM_PREPARATIONS)
 
 /** Every arm's one settlement, the table `prove-host-settlement.ts` dispatches (an unclaimed arm is a tsc error). */
-export const GENERATED_ARM_SETTLEMENTS: ArmSettlementTable = Object.freeze({
-  ...GENERATED_ROUTE_SETTLEMENTS,
-  ...GENERATED_PROJECTOR_SETTLEMENTS,
-})
+export const GENERATED_ARM_SETTLEMENTS: ArmSettlementTable = GENERATED_PROJECTOR_SETTLEMENTS

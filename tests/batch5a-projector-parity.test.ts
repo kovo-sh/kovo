@@ -18,10 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/no-async-oracle-adapters.mts'
 import { evaluateProtocolStateOracle } from '../src/server/kernel/index.ts'
-import {
-  GENERATED_ARM_PREPARATIONS,
-  GENERATED_ROUTE_SETTLEMENTS,
-} from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
+import { GENERATED_ARM_PREPARATIONS } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { createSeamScanRuntime, type SeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
@@ -290,15 +287,13 @@ describe('sealed race rounds', () => {
 })
 
 describe('projector settlement structure', () => {
-  it('the three arms left the route settlement index and prepare on the host', () => {
+  it('the three arms prepare on the host', () => {
     for (const arm of ARMS) {
-      assert.equal(Object.hasOwn(GENERATED_ROUTE_SETTLEMENTS, arm), false, arm)
       assert.equal(typeof GENERATED_ARM_PREPARATIONS[arm], 'function', arm)
     }
   })
 
   it('no arm settles through an async adapter', () => {
-    assert.deepEqual(Object.keys(GENERATED_ROUTE_SETTLEMENTS), [])
     const root = fileURLToPath(new URL('..', import.meta.url))
     assert.deepEqual(invariant.check(createRepoContext(root)), [])
   })

@@ -20,7 +20,6 @@ import {
 } from '../src/server/verify/coding-prove/auto-armer/plan.ts'
 import type { SettlementArm } from '../src/server/verify/coding-prove/auto-armer/types.ts'
 import { ANY_ANON_CONTROL } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
-import { HANDLE_SQUAT_ORACLE } from '../src/server/verify/coding-prove/prove-handle-squat-settlement.ts'
 import {
   newRoundOrderClock,
   nextHostTick,
@@ -175,7 +174,7 @@ test('plan + dispatch: resolved routes reach their arm, unknown oracles the unro
   const table = Object.fromEntries(
     [...arms, 'unrouted'].map(a => [a, () => a]),
   ) as unknown as ArmedSettlementTable<string>
-  const squat = resolveAutoArmerPlan({ oracle: HANDLE_SQUAT_ORACLE }, c.sink)
+  const squat = resolveAutoArmerPlan({ oracle: 'tenancy_handle_squat' }, c.sink)
   assert.equal(dispatchArmedSettlement(squat, table, c.sink), 'tenancy')
   const disclosure = resolveAutoArmerPlan({ oracle: SENSITIVE_DISCLOSURE_ORACLE }, c.sink)
   assert.equal(dispatchArmedSettlement(disclosure, table, c.sink), 'field_scope_rls')

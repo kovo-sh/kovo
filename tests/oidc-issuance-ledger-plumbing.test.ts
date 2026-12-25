@@ -19,7 +19,6 @@ import {
   LabRunExtServices,
   type LabExtHostPlaneCaptures,
 } from '../src/server/runtime/lab/lab-run-ext-services.ts'
-import { IDENTITY_BINDING_MODE } from '../src/server/verify/coding-prove/oracle-spec-authz-rows.ts'
 import { settleJwtOauthBypassCausal } from '../src/server/verify/coding-prove/prove-causal-jwt-producer.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import type { ProvePlaneCapturePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -207,7 +206,7 @@ function recorded(exchangeId: string, seq: number, headers: Record<string, strin
 function settleBoth(planeCaptures: ProvePlaneCapturePort): string[] {
   const counters: string[] = []
   const core = testProveHostCore({ planeCaptures, onCounter: name => counters.push(name) })
-  const input = { oracle: 'auth_state_machine', script: '', mode: IDENTITY_BINDING_MODE }
+  const input = { oracle: 'auth_state_machine', script: '', mode: 'identity_binding' }
   const { state } = openRoundSandbox(
     core,
     1,

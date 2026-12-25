@@ -21,7 +21,6 @@ import {
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assertNever } from '../../run-status.ts'
 import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
-import { IDENTITY_BINDING_MODE, IDENTITY_BINDING_ORACLE_NAMES } from './oracle-spec-authz-rows.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
   roundFactExchanges,
@@ -39,6 +38,18 @@ import {
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import type { IdentityBindingInput } from '../../kernel/index.ts'
 import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'
+
+/**
+ * The `auth_state_machine` mode the C55-K2 identity-binding kernel settles: after an owner persona's
+ * `kovo.mint('victimCanary')` write, a caller binding step (`probe`) makes the caller's own selector-free
+ * self-read (`afterRead`) return the owner's canary.
+ */
+export const IDENTITY_BINDING_MODE = 'identity_binding'
+/** Route aliases selecting {@link IDENTITY_BINDING_MODE} when a call names no `mode` (the only way into that kernel). */
+export const IDENTITY_BINDING_ORACLE_NAMES: readonly string[] = Object.freeze([
+  IDENTITY_BINDING_MODE,
+  'password_recovery',
+])
 
 /** Host principal custody of a round: the run's login-custody digests, or the host gap that leaves none to attest. */
 type RoundPrincipalCustody =

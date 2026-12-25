@@ -8,7 +8,6 @@
 import { assertNever } from '../../run-status.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
-import { HANDLE_SQUAT_ORACLE } from './prove-handle-squat-settlement.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
 
 /** A host counter sink (required on every arm plan: a brokered arm is never silent). */
@@ -115,9 +114,8 @@ export interface ArmPlan<A extends AnyCausalArm = CausalArm> {
 }
 
 /**
- * The round's settlement intent from its DECLARED proof call: an `intra_tenant_rbac`-settled oracle, or a
- * tenancy-settled oracle (never the handle-squat sub-route, whose kernel orders its own arms) with a resolved `read` /
- * `write` / `delete` mode (the settlement default is `read`). A flagless round (no oracle) is `universal`. Explore rounds never settle, so they never broker an arm.
+ * The round's settlement intent from its DECLARED proof call: the `preProbeIntent` its oracle's route row declares
+ * (`none` for a route whose kernel orders its own hops), a `tenancy` one only with a resolved `read` / `write` / `delete` mode (the settlement default is `read`). A flagless round (no oracle) is `universal`. Explore rounds never settle, so they never broker an arm.
  */
 export function roundSettlementIntentOf(
   round: 0 | 1 | 2,
@@ -125,10 +123,9 @@ export function roundSettlementIntentOf(
 ): RoundSettlementIntent {
   if (round === 0 || input.oracle === undefined) return { kind: 'none', reason: 'explore' }
   if (isUniversalProveOracle(input.oracle)) return { kind: 'universal' }
-  const route = resolveOracleRoute(settlementOracleName(input.oracle))
-  if (route?.settlement === 'intra_tenant_rbac') return { kind: 'intra_tenant_rbac' }
-  if (route?.settlement !== 'tenancy' || route.canonical === HANDLE_SQUAT_ORACLE)
-    return { kind: 'none', reason: 'non_tenancy_oracle' }
+  const intent = resolveOracleRoute(settlementOracleName(input.oracle))?.preProbeIntent ?? 'none'
+  if (intent === 'intra_tenant_rbac') return { kind: 'intra_tenant_rbac' }
+  if (intent === 'none') return { kind: 'none', reason: 'non_tenancy_oracle' }
   const mode = input.mode ?? 'read'
   switch (mode) {
     case 'read':

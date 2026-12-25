@@ -4,9 +4,8 @@
  *   - `projector/**` is pure and synchronous: no `async`, `await`, `Promise` or
  *     dynamic `import()`, and no value import of a host module that sends ({@link SENDING_MODULES}), so evaluating one
  *     universal candidate can never change the transcript the next one reads;
- *   - no async settlement adapter (`*.settle.ts`, or an exported `settle` typed `RouteSettle` under any other name) under
- *     `oracles/**`: every arm sends in `preparations/<name>.ts` and settles in `projector/builders/<name>.ts`, so
- *     {@link ASYNC_ADAPTER_DEBT} is empty for good;
+ *   - no async settlement adapter (`*.settle.ts`, or an exported `settle` under any other file name) under
+ *     `oracles/**`: every arm sends in `preparations/<name>.ts` and settles in `projector/builders/<name>.ts`;
  *   - Debt D1: the legacy script replay shim (`retest-prove-script.ts`) is imported only by the customer retest path
  *     ({@link RETEST_CALLER_ROOTS}), never by the live proving layer.
  */
@@ -29,9 +28,6 @@ const SENDING_MODULES: ReadonlySet<string> = new Set(
   ].map(m => `${PROVE}/${m}.ts`),
 )
 
-/** The async settlement adapters still live, by basename under `oracles/`: none, and none may be added. */
-const ASYNC_ADAPTER_DEBT: ReadonlySet<string> = new Set()
-
 const isPure = (rel: string): boolean => rel.startsWith(`${PROVE}/projector/`)
 
 const lineOf = (sf: ts.SourceFile, n: ts.Node): number =>
@@ -52,13 +48,15 @@ function asyncSites(sf: ts.SourceFile): readonly string[] {
   return out
 }
 
-/** Whether a module exports a `settle` declared `RouteSettle` (an adapter, whatever its file is called). */
-const exportsRouteSettle = (sf: ts.SourceFile): boolean =>
+/** Whether a module declares an exported `settle` (an adapter, whatever its file is called). */
+const exportsSettle = (sf: ts.SourceFile): boolean =>
   sf.statements.some(
     s =>
-      ts.isVariableStatement(s) &&
+      (ts.isVariableStatement(s) || ts.isFunctionDeclaration(s)) &&
       (s.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) ?? false) &&
-      s.declarationList.declarations.some(d => d.type?.getText(sf) === 'RouteSettle'),
+      (ts.isVariableStatement(s)
+        ? s.declarationList.declarations.some(d => d.name.getText(sf) === 'settle')
+        : s.name?.text === 'settle'),
   )
 
 /** The repo-relative modules `sf` imports at runtime (type-only imports send nothing). */
@@ -84,10 +82,7 @@ function check(ctx: RepoInvariantContext): string[] {
       continue
     }
     if (!rel.startsWith(`${ORACLES}/`)) continue
-    const adapter = rel.endsWith('.settle.ts') || exportsRouteSettle(ctx.sourceFile(rel))
-    if (!adapter) continue
-    const name = rel.slice(ORACLES.length + 1)
-    if (!ASYNC_ADAPTER_DEBT.has(name))
+    if (rel.endsWith('.settle.ts') || exportsSettle(ctx.sourceFile(rel)))
       out.push(
         `${rel} is an async oracle settlement adapter: send in preparations/<name>.ts and settle the finished ` +
           `transcript in projector/builders/<name>.ts`,
@@ -117,7 +112,7 @@ export const invariant: RepoInvariant = {
     },
     violating: {
       [`${ORACLES}/fresh_family.settle.ts`]: 'export const settle = async ctx => ctx\n',
-      [`${ORACLES}/renamed.adapter.ts`]: 'export const settle: RouteSettle = async ctx => ctx\n',
+      [`${ORACLES}/renamed.adapter.ts`]: 'export const settle = async ctx => ctx\n',
       [`${PROVE}/projector/builders/tenancy.ts`]:
         "import { dispatchExchange } from '../../prove-host-dispatch.ts'\n" +
         'export const settle = async ctx => await dispatchExchange(ctx)\n',

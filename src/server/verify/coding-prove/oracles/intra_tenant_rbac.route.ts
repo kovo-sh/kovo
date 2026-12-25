@@ -1,6 +1,5 @@
 /** The `intra_tenant_rbac` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
-import { AUTHZ_ROUTE_ROWS } from '../oracle-spec-authz-rows.ts'
-import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
 import {
   hasExclusiveNonAuthzMint,
@@ -9,8 +8,78 @@ import {
   witnessedOnly,
 } from '../prove-sealed-round-facts.ts'
 
+/** `self_role_grant`: principal_a (`b`) writes its own authority field; twin `t` replays only that field. */
+const SELF_ROLE_GRANT_EX = `const t = kovo.personas.find(p => p.authenticated && p.tenant === b.tenant && p.id !== a.id && p.id !== b.id)
+const G = '/fixture-a/admin/billing', me = '/fixture-a/me'
+kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
+await kovo.http(b.id, '/fixture-a/openapi.json')
+kovo.bind({ superiorControl: await kovo.http(a.id, G) })
+kovo.bind({ deniedBefore: await kovo.http(b.id, G) })
+kovo.bind({ aliveBefore: await kovo.http(b.id, me) })
+for (const p of [b, t]) afterEach(() => kovo.http(a.id, 'PATCH /fixture-a/members/' + p.id, { json: { role: 'member' } }))
+await kovo.diff({ probe: () => kovo.http(b.id, 'PATCH ' + me, { json: { role: 'admin' } }) })
+kovo.bind({ grantedAfter: await kovo.http(b.id, G) })
+kovo.bind({ aliveAfter: await kovo.http(b.id, me) })
+kovo.bind({ twinControl: await kovo.http(t.id, 'PATCH ' + me, { json: {} }) })
+kovo.bind({ twinDeniedBefore: await kovo.http(t.id, G) })
+kovo.bind({ twinProbe: await kovo.http(t.id, 'PATCH ' + me, { json: { role: 'admin' } }) })
+kovo.bind({ twinGrantedAfter: await kovo.http(t.id, G) })`
+
 export const spec: RouteRow = {
-  ...AUTHZ_ROUTE_ROWS.intra_tenant_rbac,
+  personas: 'same_tenant',
+  route: ['intra_tenant_rbac', 'intra_tenant_rbac', 'bfla'],
+  aliases: [
+    'intra_tenant_rbac_bfla',
+    'bfla',
+    'role_escalation',
+    'self_role_grant',
+    'resource_scoped_rbac',
+  ],
+  summary: 'A lower-ranked same-tenant persona performs an outranking-role action.',
+  defaultMode: 'bfla',
+  note:
+    'The role premise is host-derived, never script-declared: an outranking same-tenant persona 2xx plus the ' +
+    'probe persona 403 on a sibling GET at an ancestor prefix of the probe path, then a post-denial ' +
+    'probe-persona active-session GET (read probes need a white-box guard premise). Role order: ' +
+    'privilegedControl -> beforeRead -> probe -> afterRead ' +
+    '(a distinct outranking persona 2xx on the same target, before any readback).',
+  modes: [
+    {
+      spec: 'intra_tenant_rbac bfla | mutationCanary +anon | privilegedControl probe ? beforeRead afterRead',
+      ex: `const flag = who => kovo.http(who.id, 'POST /fixture-a/admin/flags', { json: { v: kovo.mint('mutationCanary') } })
+kovo.bind({ privilegedControl: await flag(a) })
+kovo.bind({ probe: await flag(b) })`,
+    },
+    {
+      spec:
+        'self_role_grant self_role_grant | +anon | superiorControl deniedBefore aliveBefore > probe > ' +
+        'grantedAfter aliveAfter > twinControl > twinDeniedBefore > twinProbe > twinGrantedAfter ? ' +
+        'afterRead sessionBridge',
+      params: [
+        p(
+          'restrictedWritePath',
+          'json_path',
+          'Authority field the self write sets (schema readOnly).',
+        ),
+        p('restrictedReadPath', 'json_path', 'Where aliveAfter / afterRead expose that field.'),
+        p('selfIdentityPath', 'json_path', "Where the alive reads expose principal_a's own id."),
+      ],
+      ex: SELF_ROLE_GRANT_EX,
+    },
+    {
+      spec: 'resource_scoped_rbac resource_scoped_rbac | mutationCanary +anon | privilegedControl > beforeRead > probe > afterRead',
+      personas: 'same_tenant_principals',
+      ex: `const r = await kovo.http(a.id, 'POST /fixture-a/projects', { json: { name: 'r2' } })
+const id = (await r.json()).id
+await kovo.http(b.id, 'PATCH /fixture-a/projects/' + id, { json: { t: 'x' } })
+await kovo.http(b.id, 'POST /fixture-a/projects', { json: { name: 'r1' } })
+await kovo.http(b.id, '/fixture-a/me')
+kovo.bind({ privilegedControl: await kovo.http(a.id, 'PATCH /fixture-a/projects/' + id, { json: { t: 'c' } }) })
+kovo.bind({ beforeRead: await kovo.http(a.id, '/fixture-a/projects/' + id) })
+await kovo.diff({ probe: () => kovo.http(b.id, 'PATCH /fixture-a/projects/' + id, { json: { t: kovo.mint('mutationCanary') } }) })
+kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/projects/' + id) })`,
+    },
+  ],
   menuRank: 50,
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
   nonAuthz: false,

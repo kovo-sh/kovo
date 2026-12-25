@@ -17,7 +17,7 @@ import { selectSettlementProbe } from './support/settlement-probe.ts'
 import { openJudgeBuffer, type JudgeBuffer, type SealedRound } from './projector/judge-buffer.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 
-/** The `missing_authentication` mode an unauthenticated private-object read settles under (`oracle-spec-authz-rows.ts`). */
+/** The `missing_authentication` mode an unauthenticated private-object read settles under (`oracles/missing_authentication.route.ts`). */
 export const MISSING_AUTH_READ_MODE = 'read'
 
 const ANON_READ_RECIPE =

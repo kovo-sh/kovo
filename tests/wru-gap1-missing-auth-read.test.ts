@@ -146,7 +146,7 @@ function brokeredProveHost(origin: string) {
   })
 }
 
-/** The `missing_authentication --mode read` recipe (`oracle-spec-authz-rows.ts`), `prober` sending the probe. */
+/** The `missing_authentication --mode read` recipe (`oracles/missing_authentication.route.ts`), `prober` sending the probe. */
 const readScript = (prober: 'anonymous' | 'peer'): string => `
 const c = kovo.mint('victimCanary')
 const r = await kovo.http('victim', 'POST /api/notes', { json: { body: c } })
