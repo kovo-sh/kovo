@@ -362,11 +362,12 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
     assert.equal(roundUniverseUseOf(state.fork), 'live')
   })
 
-  it('a held probe fork settles on its own dial and DB, then is spent: no hop reaches live again', async () => {
+  it('a proof fork settles on its own dial and DB, then is spent: no hop reaches live again', async () => {
     const state = { fork: newSharedRoundForkLedger() }
-    state.fork.universe = { kind: 'fork_held', fork, dial }
-    assert.equal(activeDialOf(state.fork).kind, 'canonical')
-    assert.throws(() => roundHopDialOf(state, 'http://127.0.0.1:4201'), /fork_scope_unsupported/)
+    const checkout = Promise.resolve({ kind: 'forked', fork } as const)
+    state.fork.explore = { kind: 'fork_on_first_hop', checkout }
+    state.fork.universe = { kind: 'prove_auto_fork', entry: 'auto', fork, dial }
+    assert.deepEqual(roundHopDialOf(state, 'http://127.0.0.1:4201'), dial)
     enterSettlementFork(state)
     assert.equal(state.fork.universe.kind, 'fork_settling')
     assert.deepEqual(activeDialOf(state.fork), dial)
@@ -385,9 +386,7 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
     const state = { fork: newSharedRoundForkLedger() }
     state.fork.universe = { kind: 'explore_fork', dial: { ...dial, role: 'explore' } }
     assert.deepEqual(roundDbUniverseOf(state.fork), { kind: 'none' })
-    state.fork.universe = { kind: 'fork_scope', dial, probe: null, life: 'open' }
-    assert.deepEqual(roundDbUniverseOf(state.fork), { kind: 'none' })
-    state.fork.universe = { kind: 'fork_scope', dial, probe: fork, life: 'released' }
+    state.fork.universe = { kind: 'fork_scope', dial }
     assert.deepEqual(roundDbUniverseOf(state.fork), { kind: 'none' })
   })
 })

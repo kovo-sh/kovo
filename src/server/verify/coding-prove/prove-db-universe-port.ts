@@ -2,7 +2,7 @@
  * Which lab DB snapshot port a round's DB brackets read (`layer: verify`; Seam Edge `E12` consumer side). CF-01 fork
  * isolation: a round's brackets read ONLY the universe its wire is committed to (`roundDbUniverseOf`): the run's live
  * lab DB for a canonical round, the probe fork's OWN databases (`ProveForkUniverse.dbSnapshots`, bound over the fork's
- * connections) for a `kovo.fork` proof round from its scope through its settlement, and nothing for any other fork
+ * connections) for a forked proof round from its first hop through its settlement, and nothing for any other fork
  * (explore, twins, ablation siblings, a released fork): no read ever pairs a fork's wire with the live DB, or one
  * fork's wire with another fork's rows. A fork bracket opening with no fork port is counted and opens nothing.
  */

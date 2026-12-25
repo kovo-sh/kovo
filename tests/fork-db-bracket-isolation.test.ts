@@ -122,8 +122,11 @@ async function serveUniverse(t: TestContext) {
 
 type Proof = Omit<ProofScriptInput, 'script'>
 
-/** One proof over a live universe with a lab DB port; `fork`: the whole script runs inside `kovo.fork`. */
-async function prove(t: TestContext, on: 'live' | 'fork', proof: Proof, body: string) {
+/**
+ * One proof over a target with a lab DB port. `live`: the run binds no fork universe; `auto`: the plain script on a
+ * forkable lab; `fork`: the same script inside `kovo.fork`.
+ */
+async function prove(t: TestContext, on: 'live' | 'auto' | 'fork', proof: Proof, body: string) {
   const live = await serveUniverse(t)
   const forkHops: string[][] = []
   const forkUniverse: ProveForkUniversePort = {
@@ -160,10 +163,10 @@ async function prove(t: TestContext, on: 'live' | 'fork', proof: Proof, body: st
     connections: async () => [{ engine: 'sqlite', container: 'lab-db', file: live.file }],
   })
   const { host, counters } = loopbackProveHost(t, live.origin, PERSONAS, {
-    forkUniverse,
+    forkUniverse: on === 'live' ? { kind: 'unavailable', reason: 'test_no_lab_fork' } : forkUniverse,
     dbSnapshots,
   })
-  const script = on === 'live' ? body : `await kovo.fork(async () => {${body}})`
+  const script = on !== 'fork' ? body : `await kovo.fork(async () => {${body}})`
   const out = await host.runProofScript({ ...proof, script })
   const count = (name: string): number => counters.get(`coding_prove.${name}`) ?? 0
   const dump = JSON.stringify([out, [...counters], live.hops, forkHops])
@@ -226,8 +229,8 @@ describe('DB brackets read only the universe their round dials', () => {
       assert.equal(r.count('db_bracket.fork_unbracketed'), 0, r.dump)
     })
 
-    it(`${name}: a forked round never queries the live DB`, async t => {
-      const r = await prove(t, 'fork', proof, body)
+    for (const on of ['auto', 'fork'] as const) it(`${name}: a forked round (${on}) never queries the live DB`, async t => {
+      const r = await prove(t, on, proof, body)
       assert.equal(r.liveDbQueries, 0, r.dump)
       for (const c of opened) assert.equal(r.count(c), 0, `${c}: ${r.dump}`)
       assert.ok(r.count('db_bracket.fork_unbracketed') >= 1, r.dump)

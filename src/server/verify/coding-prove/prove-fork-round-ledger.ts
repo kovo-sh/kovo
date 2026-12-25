@@ -1,15 +1,16 @@
 /**
  * The round fork ledger (`RoundState.fork`, `layer: verify`): ONE exhaustive {@link RoundUniverseState} for the universe
- * a round's wire is committed to, beside the explore auto-fork plan ({@link ExploreForkState}) and the round's recorded
- * fork scopes. The union replaces four loose mutable members (`entered`, `used`, `active`, `phase`) whose cross product
- * admitted states no transition ever reaches (a held probe fork while a scope is still entered, a live round on an
- * active fork dial, ...); every reader and transition switches on `kind` with `assertNever`.
+ * a round's wire is committed to, beside the round's auto-fork plan ({@link ExploreForkState}) and its recorded fork
+ * scopes. The union replaces four loose mutable members (`entered`, `used`, `active`, `phase`) whose cross product
+ * admitted states no transition ever reaches (a proof fork while a twins scope is entered, a live round on an active
+ * fork dial, ...); every reader and transition switches on `kind` with `assertNever`.
  *
- * Transitions (each in `prove-fork-universe.ts`, which owns the semantics):
+ * Transitions (in `prove-fork-universe.ts`; the proof round's auto-fork in `prove-auto-fork.ts`):
  *   uncommitted --live hop--> live
- *   uncommitted --kovo.fork / twins entry--> fork_scope --scope closed--> fork_held (proof round) | fork_spent
+ *   uncommitted --proof round's first hop / kovo.fork--> prove_auto_fork --settlement--> fork_settling
+ *   prove_auto_fork | fork_settling --round drained--> fork_spent
+ *   uncommitted --twins / explore kovo.fork entry--> fork_scope --scope closed--> fork_spent
  *   fork_scope (twins, attested unforkable target) --> twins_live --scope closed--> live
- *   fork_held --settlement--> fork_settling --round drained--> fork_spent
  *   uncommitted | live --explore checkout installed--> explore_fork --explore released--> fork_spent
  * A round once on a fork never dials the live target again (`fork_spent` is terminal for its wire).
  */
@@ -41,11 +42,27 @@ export type HopDial = { readonly kind: 'canonical' } | ForkHopDial
 
 export const CANONICAL_DIAL: HopDial = Object.freeze({ kind: 'canonical' })
 
+/** The dial of `fork` as `role`: its loopback forwarder, serving the canonical target origin. */
+export const forkHopDialOf = (
+  role: ForkScopeRole,
+  fork: Pick<ProveForkUniverse, 'forkId' | 'origin'>,
+  targetOrigin: string,
+): ForkHopDial => ({
+  kind: 'fork',
+  role,
+  fork: {
+    forkId: fork.forkId,
+    loopbackOrigin: fork.origin,
+    canonicalOrigin: new URL(targetOrigin).origin,
+  },
+})
+
 /**
- * The explore round's fork lifecycle (`RoundForkLedger.explore`). `shared_recon_readonly`: no fork universe (and every
- * proof round, which never reads it). `fork_on_first_hop`: the round's first canonical-origin `kovo.http` hop checks
- * one fork out, or takes its worker's idle one (memoized, so concurrent hops share it; `null` until then; a failed
- * checkout turns the round `shared_recon_readonly`); `fork_released`: the round drained and gave its fork up, so a
+ * The round's auto-fork lifecycle (`RoundForkLedger.explore`), of explore and proof rounds alike. `shared_recon_readonly`:
+ * the round rides the live target (no fork universe, or pinned there by a plane no fork serves).
+ * `fork_on_first_hop`: the round's first canonical-origin `kovo.http` hop checks one fork out (an explore round may take
+ * its worker's idle one), memoized, so concurrent hops share it (`null` until then). A failed checkout turns an explore
+ * round `shared_recon_readonly` and fails a proof round's hop closed; `fork_released`: the round drained and gave its fork up, so a
  * straggling hop fails closed instead of reaching the shared target as a reserved persona.
  */
 export type ExploreForkState =
@@ -53,39 +70,36 @@ export type ExploreForkState =
   | { readonly kind: 'fork_on_first_hop'; readonly checkout: Promise<ForkCheckout> | null }
   | { readonly kind: 'fork_released' }
 
-export const SHARED_EXPLORE_FORK: ExploreForkState = Object.freeze({
+/** The plan of a round that rides the live target: no hop of it ever checks a fork out. */
+export const CANONICAL_FORK_PLAN: ExploreForkState = Object.freeze({
   kind: 'shared_recon_readonly',
 })
-
-/** Whether the round already drained (`releaseRoundFork`): a scope that outlives it disposes its own fork. */
-export type RoundLife = 'open' | 'released'
 
 /**
  * The one universe a round's wire is committed to (module doc):
  *   - `uncommitted`: no hop dialed yet;
  *   - `live`: a hop captured the live dial (its response may still be in flight), so a later fork entry refuses;
- *   - `fork_scope`: inside the round's one `kovo.fork` / twins scope; `dial` is the scope's current fork (`null` while
+ *   - `prove_auto_fork`: a proof round's one fork is installed, every hop dials it and its DB brackets read it; `entry`
+ *     says whether the host (`auto`) or the script's own `kovo.fork` (`explicit`) put the round there;
+ *   - `fork_scope`: inside a twins scope, or an explore round's `kovo.fork`; `dial` is the scope's current fork (`null` while
  *     a checkout is pending or between two twins: a hop then refuses);
  *   - `twins_live`: a twins scope running on a target attested as never forkable;
  *   - `explore_fork`: an explore round's auto-fork is installed, every canonical-origin hop dials it;
- *   - `fork_held`: a proof round's probe scope closed, its fork kept for the host settlement (no hop dials it);
- *   - `fork_settling`: the settlement's controls and readbacks dial the held probe fork;
+ *   - `fork_settling`: the settlement's controls and readbacks dial the proof round's fork;
  *   - `fork_spent`: the round's fork scope is over (disposed or released): no later hop reaches any universe.
  */
 export type RoundUniverseState =
-  | { readonly kind: 'uncommitted'; readonly life: RoundLife }
+  | { readonly kind: 'uncommitted' }
   | { readonly kind: 'live' }
   | {
-      readonly kind: 'fork_scope'
-      readonly dial: ForkHopDial | null
-      /** The scope's probe fork (`null`: twins, whose forks the scope disposes itself, or no checkout yet). */
-      readonly probe: ProveForkUniverse | null
-      readonly life: RoundLife
+      readonly kind: 'prove_auto_fork' | 'fork_settling'
+      readonly entry: 'auto' | 'explicit'
+      readonly fork: ProveForkUniverse
+      readonly dial: ForkHopDial
     }
+  | { readonly kind: 'fork_scope'; readonly dial: ForkHopDial | null }
   | { readonly kind: 'twins_live' }
   | { readonly kind: 'explore_fork'; readonly dial: ForkHopDial }
-  | { readonly kind: 'fork_held'; readonly fork: ProveForkUniverse; readonly dial: ForkHopDial }
-  | { readonly kind: 'fork_settling'; readonly fork: ProveForkUniverse; readonly dial: ForkHopDial }
   | { readonly kind: 'fork_spent' }
 
 /** One recorded round exchange that dialed a fork. */
@@ -111,26 +125,29 @@ export interface RoundForkLedger {
   /** The universe the round is committed to ({@link RoundUniverseState}). */
   universe: RoundUniverseState
   readonly scopes: ForkScopedExchange[]
-  /** The active probe fork's answered hops in record order (cleared when the script's fork scope closes). */
+  /** The active probe fork's answered hops in record order (cleared when a fork scope closes). */
   readonly probeSends: ForkProbeSend[]
-  /** An explore round's auto-fork lifecycle ({@link ExploreForkState}); `shared_recon_readonly` in a proof round. */
+  /** The round's auto-fork lifecycle ({@link ExploreForkState}). */
   explore: ExploreForkState
+  /** A plane only the live target serves was refused because the host auto-forked this proof round. */
+  canonicalDemanded: boolean
   /** The round's planted FS sentinels and the universe their drop listings read (`prove-fork-sentinel.ts`). */
   readonly sentinels: ForkSentinelLedger
 }
 
 /** A fresh round fork ledger on the canonical dial, opening with `explore`. */
 export const newRoundForkLedger = (explore: ExploreForkState): RoundForkLedger => ({
-  universe: { kind: 'uncommitted', life: 'open' },
+  universe: { kind: 'uncommitted' },
   scopes: [],
   probeSends: [],
   explore,
+  canonicalDemanded: false,
   sentinels: newForkSentinelLedger(),
 })
 
 /** A ledger for a round state no fork universe backs (`newRoundExecLedgers`): shared recon custody. */
 export const newSharedRoundForkLedger = (): RoundForkLedger =>
-  newRoundForkLedger(SHARED_EXPLORE_FORK)
+  newRoundForkLedger(CANONICAL_FORK_PLAN)
 
 /** Where a new hop of the round dials now (the canonical dial unless a fork dial is active). */
 export function activeDialOf({ universe }: Pick<RoundForkLedger, 'universe'>): HopDial {
@@ -138,12 +155,12 @@ export function activeDialOf({ universe }: Pick<RoundForkLedger, 'universe'>): H
     case 'fork_scope':
       return universe.dial ?? CANONICAL_DIAL
     case 'explore_fork':
+    case 'prove_auto_fork':
     case 'fork_settling':
       return universe.dial
     case 'uncommitted':
     case 'live':
     case 'twins_live':
-    case 'fork_held':
     case 'fork_spent':
       return CANONICAL_DIAL
     default:
@@ -165,7 +182,7 @@ export function roundUniverseUseOf({
       return 'live'
     case 'fork_scope':
     case 'explore_fork':
-    case 'fork_held':
+    case 'prove_auto_fork':
     case 'fork_settling':
     case 'fork_spent':
       return 'fork'
@@ -174,15 +191,15 @@ export function roundUniverseUseOf({
   }
 }
 
-/** Whether the round is inside its one `kovo.fork` / twins scope (a nested entry refuses). */
+/** Whether the round is inside a twins scope, or an explore round's `kovo.fork` (a nested entry refuses). */
 export function forkScopeEntered({ universe }: Pick<RoundForkLedger, 'universe'>): boolean {
   return universe.kind === 'fork_scope' || universe.kind === 'twins_live'
 }
 
 /**
  * The DB snapshot port of the universe the round's wire is committed to (CF-01: a fork round never reads the live lab
- * DB). `canonical`: the run's live port serves the round. `probe_fork`: the round's ONE probe fork (`kovo.fork` in a
- * proof round, from its scope through its settlement) serves it through the fork's own port. `none`: every other fork
+ * DB). `canonical`: the run's live port serves the round. `probe_fork`: the proof round's ONE fork (from its first
+ * hop or `kovo.fork` entry through its settlement) serves it through the fork's own port. `none`: every other fork
  * universe (explore, twins, ablation siblings, a released fork), whose rows no bracket may pair with its wire.
  */
 export type RoundDbUniverse =
@@ -200,13 +217,10 @@ export function roundDbUniverseOf({
     case 'live':
     case 'twins_live':
       return { kind: 'canonical' }
-    case 'fork_scope':
-      return universe.probe === null || universe.life === 'released'
-        ? NO_DB_UNIVERSE
-        : { kind: 'probe_fork', forkId: universe.probe.forkId, port: universe.probe.dbSnapshots }
-    case 'fork_held':
+    case 'prove_auto_fork':
     case 'fork_settling':
       return { kind: 'probe_fork', forkId: universe.fork.forkId, port: universe.fork.dbSnapshots }
+    case 'fork_scope':
     case 'explore_fork':
     case 'fork_spent':
       return NO_DB_UNIVERSE

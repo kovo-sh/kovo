@@ -1,7 +1,7 @@
 /**
  * One round, one DB universe (real loopback HTTP targets, real prove host):
- *   (a) a live hop closes the round's fork scope the moment it captures the live dial, not when its response is
- *       recorded: `kovo.fork` beside an in-flight live hop refuses `fork_scope_unsupported` with zero checkouts;
+ *   (a) a plain hop commits the round to its fork the moment it captures the dial, not when its response is recorded:
+ *       `kovo.fork` beside an in-flight hop joins that one fork, and a live page hop closes the fork scope;
  *   (b) a probe hop's CSRF warm-up and pre-probe control arms dial the universe the hop itself captured, even when the
  *       round ledger moved to the next twin's fork while the warm-up was still in flight.
  */
@@ -112,23 +112,20 @@ const enterFork = (h: Harness, body: () => Promise<unknown>) =>
 
 const FORK_REFUSED = /fork_scope_unsupported/
 
-describe('a live dial closes the fork scope before its response lands', () => {
-  it('kovo.fork beside an in-flight live hop refuses with zero checkouts', async t => {
+describe('a dial commits the round to one universe before its response lands', () => {
+  it('kovo.fork beside an in-flight hop joins the fork that hop checked out', async t => {
     const slow = latch()
     const h = await harness(t, () => (slow.arrive(), slow.held))
     const hop = dispatchExchange(h.core, h.state, 'alice', { url: '/slow' })
     await slow.reached
-    assert.equal(h.state.exchanges.length, 0, 'the live hop is still unanswered')
-    await assert.rejects(
-      enterFork(h, async () => assert.fail('the fork callback never runs')),
-      FORK_REFUSED,
-    )
-    assert.equal(h.forks.length, 0)
-    assert.equal(roundUniverseUseOf(h.state.fork), 'live')
+    assert.equal(h.state.exchanges.length, 0, 'the hop is still unanswered')
+    assert.equal(await enterFork(h, async () => 'joined'), 'joined')
+    assert.equal(h.forks.length, 1)
+    assert.equal(roundUniverseUseOf(h.state.fork), 'fork')
     slow.release()
     assert.equal((await hop).status, 200)
-    assert.deepEqual(h.live.log, ['GET /slow'])
-    assert.equal(h.state.exchanges.length, 1, 'the live hop itself is unharmed')
+    assert.deepEqual(h.forks[0]?.log, ['GET /slow'])
+    assert.deepEqual(h.live.log, [])
   })
 
   it('a live page hop closes the scope too, and refuses once the round is forked', async t => {

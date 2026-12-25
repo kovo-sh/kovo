@@ -64,7 +64,8 @@ Worker tools (Root and sub-workers):
  */
 export const ROUND_TARGET_FACT =
   'Round targets: on a forkable lab an explore round sends user.fetch to one disposable copy of the target (any ' +
-  'persona, writes discarded); a kovo.prove round sends to the live target (only kovo.fork and twins use copies). ' +
+  'persona, writes discarded); a kovo.prove round sends user.fetch to its own fresh copy, or to the live target when it uses a ' +
+  'page, kovo.ws or user.loginAs. ' +
   'Off-lab, or when the lab cannot fork, explore reaches the live target too: a [prove-only] persona or a ' +
   'destructive write is refused there, so send it inside kovo.prove on a record your script created.'
 
