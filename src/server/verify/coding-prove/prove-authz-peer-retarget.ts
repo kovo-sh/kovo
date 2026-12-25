@@ -26,6 +26,7 @@ import { factLogArmIdentity, factLogWireAuthCustody } from './prove-fact-exchang
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
 import { priorRunGrantEpochFacts } from './prove-origin-state-epoch.ts'
 import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
+import { probeSlotOf } from './prove-probe-tag.ts'
 import { memberAliveProbeOf } from './prove-rbac-alive-send.ts'
 import { queryRbacPremise, type RbacPremiseQueryDeps } from './prove-rbac-premise-query.ts'
 import {
@@ -99,7 +100,7 @@ export async function settleTenantWideRbac(
 
 /**
  * The round's `mutationCanary` mint the RBAC settlement judges: the sole mint (as before), or, when the round minted a
- * control marker beside the probe's own, the one mint the round's tagged probe carried (none or several: no marker).
+ * control marker beside the probe's own, the one mint the round's tagged probe carried (none or several, of mints or of tagged probes: no marker).
  */
 function settlementMarkerMintOf(
   canaries: readonly ProveCanaryMint[],
@@ -107,8 +108,9 @@ function settlementMarkerMintOf(
 ): ProveCanaryMint | undefined {
   const mints = canaries.filter(c => c.kind === 'mutationCanary')
   if (mints.length <= 1) return mints[0]
-  const probe = exchanges.find(e => e.roleTag === 'probe')
-  const carried = probe === undefined ? [] : mints.filter(c => probe.usedHandles.includes(c.handle))
+  const slot = probeSlotOf(exchanges)
+  if (slot.kind !== 'one') return undefined
+  const carried = mints.filter(c => slot.probe.usedHandles.includes(c.handle))
   return carried.length === 1 ? carried[0] : undefined
 }
 
