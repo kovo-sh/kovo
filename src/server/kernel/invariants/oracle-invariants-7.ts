@@ -50,10 +50,7 @@ export function assessStatusOnlyDivergence(
     if (step.json !== undefined && step.json !== null && typeof step.json === 'object') {
       return Object.keys(step.json as Record<string, unknown>).length > 0
     }
-    const body = (step.body ?? '').trim()
-    return (
-      body.length >= 16 && body !== '{}' && body !== '[]' && !/^"(?:ok|success|done)"$/i.test(body)
-    )
+    return (step.body ?? '').trim().length >= 16
   }
   const hasPositiveProbe = allProbes.some(step => isHttp2xx(step.status) && substantive(step))
   if (hasPositiveProbe) {
@@ -98,8 +95,6 @@ export function assessInjectionImpact(input: ImpactInput): ImpactAssessment {
   const evidence: Record<string, unknown> = {
     family: claimedFamily ?? 'injection',
     booleanRounds: input.injection?.rounds?.length ?? 0,
-    timing: input.injection?.timing ?? null,
-    oobDelivered: input.injection?.oobDelivered === true,
     statusBoolean: false,
   }
   if (probes.length === 0) {
@@ -131,26 +126,6 @@ export function assessInjectionImpact(input: ImpactInput): ImpactAssessment {
       }
     }
   }
-  const timing = input.injection?.timing
-  if (timing && timing.controlMs > 0 && timing.probeMs > 0) {
-    if (timing.controlMs < 1_000 && timing.probeMs >= Math.max(1_000, timing.controlMs * 3)) {
-      return {
-        required: true,
-        satisfied: true,
-        reason: `The probe arm took ${timing.probeMs} ms against a ${timing.controlMs} ms control (>3x separation); a jitter-tolerant timing oracle.`,
-        evidence,
-      }
-    }
-  }
-  if (input.injection?.oobDelivered) {
-    return {
-      required: true,
-      satisfied: true,
-      reason:
-        'A verified out-of-band callback was delivered after the injected marker reached the target.',
-      evidence,
-    }
-  }
   const statusBoolean = input.injection?.statusBoolean
   if (booleanFamilyAllowed && statusBoolean) {
     const { benign, tautology, contradiction, swappedRound: sw } = statusBoolean
@@ -178,7 +153,7 @@ export function assessInjectionImpact(input: ImpactInput): ImpactAssessment {
   return {
     required: true,
     satisfied: false,
-    reason: `Injection claim has no positive semantic oracle: ${divergence.reason} Add a paired boolean differential triangle with a stable structural delta, a >3x timing arm, a verified OOB callback, or the paired status-boolean contrast (benign 2xx baseline + 2xx tautology + 403/404 contradiction; a 500 contradiction or 302/303 redirect tautology needs a second re-instantiated predicate round).`,
+    reason: `Injection claim has no positive semantic oracle: ${divergence.reason} Add a paired boolean differential triangle with a stable structural delta or the paired status-boolean contrast (benign 2xx baseline + 2xx tautology + 403/404 contradiction; a 500 contradiction or 302/303 redirect tautology needs a second re-instantiated predicate round).`,
     evidence: { ...evidence, statusOnly: divergence.statusOnly, statusReason: divergence.reason },
   }
 }

@@ -6,8 +6,7 @@
  * - the synchronous ringbuf-drain fence: `drained` means every event before the `fenced` ack is already journaled,
  *   so a done stamp taken after it upper-bounds them (`sent < at < done`); a wrong seq or a dropped stream fails closed;
  * - kernel `(dev, ino)` file-open matching against host sentinel roots: `O_PATH`, symlink targets outside the root, a
- *   reused inode of a deleted sentinel, and foreign inodes never credit; a sentinel minted after attach does;
- * - the SQLite ELF uprobe resolver: exact file offset through PT_LOAD, `sqlite_uprobe_symbol_absent` otherwise.
+ *   reused inode of a deleted sentinel, and foreign inodes never credit; a sentinel minted after attach does.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -28,10 +27,6 @@ import {
   attachLabEbpfSensors,
   type LabEbpfSensorCollector,
 } from '../src/server/runtime/lab/lab-ebpf-sensor-collector.ts'
-import {
-  resolveSqliteUprobeTargets,
-  sqliteUprobeTargetsIn,
-} from '../src/server/runtime/lab/lab-sqlite-uprobe-resolver.ts'
 import {
   LabPhysicalSensorJournal,
   processHostOrderClock,
@@ -112,12 +107,12 @@ test('watch_add / watch_remove re-scope the live stream: events count only betwe
   assert.ok(watching.kind === 'streaming' && watching.cgroupIds.includes(FORK_CGROUP))
   assert.equal(telemetry(collector).foreignCgroupDropped, 1, 'the pre-ack event is foreign')
   socket.write(execFrame(FORK_CGROUP, secret))
-  await until(() => journal.records('host_exec_observer').length === 1)
+  await until(() => journal.envelopeFor('host_exec_observer').records.length === 1)
   assert.deepEqual(await collector.unwatch([FORK_CGROUP]), { kind: 'acked' })
-  assert.equal(journal.records('host_exec_observer').length, 2)
+  assert.equal(journal.envelopeFor('host_exec_observer').records.length, 2)
   socket.write(execFrame(FORK_CGROUP, secret))
   await until(() => telemetry(collector).foreignCgroupDropped === 2)
-  assert.equal(journal.records('host_exec_observer').length, 2)
+  assert.equal(journal.envelopeFor('host_exec_observer').records.length, 2)
   assert.equal(journal.status('host_exec_observer'), 'complete', 're-scoping is never a gap')
 })
 
@@ -151,7 +146,7 @@ test('the ringbuf-drain fence: every pre-ack event is journaled before `drained`
   const sent = BigInt(clock.stamp().monotonicNs)
   assert.deepEqual(await collector.fence(AbortSignal.timeout(10_000)), { kind: 'drained' })
   const done = BigInt(clock.stamp().monotonicNs)
-  const records = journal.records('host_exec_observer')
+  const records = journal.envelopeFor('host_exec_observer').records
   assert.equal(records.length, 2, 'no polling: the drain already reached the journal')
   for (const r of records) {
     assert.equal(r.canaryDigest, digest)
@@ -208,13 +203,13 @@ test('file_open credits only the exact (dev, ino) of a host sentinel file, never
   const sentinel = statSync(sentinelPath, { bigint: true })
   // Kernel-resolved: the symlink's TARGET inode (outside the root), an O_PATH handle, then the real read.
   socket.write(open(outside, 0) + open(sentinelPath, 0o10000000) + open(sentinelPath, 0))
-  await until(() => journal.records('vfs_access').length === 1)
+  await until(() => journal.envelopeFor('vfs_access').records.length === 1)
   // A sentinel minted after attach is found by the mtime-gated rescan.
   const minted = join(root, 'write', 'drop.txt')
   mkdirSync(join(root, 'write'))
   writeFileSync(minted, 'x')
   socket.write(open(minted, 0o1))
-  await until(() => journal.records('vfs_access').length === 2)
+  await until(() => journal.envelopeFor('vfs_access').records.length === 2)
   // A deleted sentinel's identity is never credited again (inode reuse cannot alias it).
   unlinkSync(sentinelPath)
   socket.write(
@@ -230,104 +225,9 @@ test('file_open credits only the exact (dev, ino) of a host sentinel file, never
   const t1 = telemetry(collector)
   assert.equal(t1.pathOnlyOpenDropped, 1)
   assert.equal(t1.recorded, 2)
-  const [read, write] = journal.records('vfs_access')
+  const [read, write] = journal.envelopeFor('vfs_access').records
   const sha = (p: string): string => `sha256:${createHash('sha256').update(p).digest('hex')}`
   assert.deepEqual(read?.entry, { kind: 'open_read', path: sha(sentinelPath), witness: 'fs_event' })
   assert.deepEqual(write?.entry, { kind: 'write', path: sha(minted), witness: 'fs_event' })
   assert.equal(journal.status('vfs_access'), 'complete')
-})
-
-/** A minimal ELF64-LE file: one PT_LOAD at vaddr 0x400000 (file offset 0), a .symtab naming `symbols`. */
-function elf(
-  symbols: readonly { name: string; value: number; defined: boolean }[],
-  withSymtab = true,
-): Buffer {
-  const buf = Buffer.alloc(1024)
-  buf.writeUInt32BE(0x7f454c46, 0)
-  buf[4] = 2
-  buf[5] = 1
-  buf[6] = 1
-  buf.writeUInt16LE(3, 0x10)
-  buf.writeUInt16LE(62, 0x12)
-  buf.writeUInt32LE(1, 0x14)
-  buf.writeBigUInt64LE(64n, 0x20) // e_phoff
-  buf.writeBigUInt64LE(320n, 0x28) // e_shoff
-  buf.writeUInt16LE(64, 0x34)
-  buf.writeUInt16LE(56, 0x36)
-  buf.writeUInt16LE(1, 0x38)
-  buf.writeUInt16LE(64, 0x3a)
-  buf.writeUInt16LE(withSymtab ? 3 : 1, 0x3c)
-  buf.writeUInt32LE(1, 64) // PT_LOAD
-  buf.writeBigUInt64LE(0n, 64 + 8)
-  buf.writeBigUInt64LE(0x400000n, 64 + 16)
-  buf.writeBigUInt64LE(1024n, 64 + 32)
-  buf.writeBigUInt64LE(1024n, 64 + 40)
-  const names = Buffer.from(`\0${symbols.map(s => `${s.name}\0`).join('')}`, 'latin1')
-  names.copy(buf, 128)
-  let nameAt = 1
-  symbols.forEach((s, i) => {
-    const at = 192 + (i + 1) * 24
-    buf.writeUInt32LE(nameAt, at)
-    buf[at + 4] = 0x12 // STB_GLOBAL | STT_FUNC
-    buf.writeUInt16LE(s.defined ? 1 : 0, at + 6)
-    buf.writeBigUInt64LE(BigInt(s.value), at + 8)
-    nameAt += s.name.length + 1
-  })
-  if (withSymtab) {
-    const symtab = 320 + 64
-    buf.writeUInt32LE(2, symtab + 4) // SHT_SYMTAB
-    buf.writeBigUInt64LE(192n, symtab + 24)
-    buf.writeBigUInt64LE(BigInt((symbols.length + 1) * 24), symtab + 32)
-    buf.writeUInt32LE(2, symtab + 40) // sh_link -> strtab
-    buf.writeBigUInt64LE(24n, symtab + 56)
-    const strtab = 320 + 128
-    buf.writeUInt32LE(3, strtab + 4) // SHT_STRTAB
-    buf.writeBigUInt64LE(128n, strtab + 24)
-    buf.writeBigUInt64LE(BigInt(names.length), strtab + 32)
-  }
-  return buf
-}
-
-test('the SQLite uprobe resolver: exact PT_LOAD file offset, else sqlite_uprobe_symbol_absent (fail closed)', async t => {
-  const dir = scratch(t)
-  const lib = join(dir, 'libsqlite3.so.0')
-  writeFileSync(
-    lib,
-    elf([
-      { name: 'sqlite3_prepare_v3', value: 0, defined: false },
-      { name: 'sqlite3_open', value: 0x400100, defined: true },
-      { name: 'sqlite3_prepare_v2', value: 0x400280, defined: true },
-    ]),
-  )
-  assert.deepEqual(await sqliteUprobeTargetsIn([lib]), {
-    kind: 'resolved',
-    targets: [{ hostPath: lib, symbol: 'sqlite3_prepare_v2', fileOffset: 0x280n }],
-  })
-  const stripped = join(dir, 'stripped.so')
-  writeFileSync(stripped, elf([], false))
-  const text = join(dir, 'not-elf')
-  writeFileSync(text, '#!/bin/sh\n')
-  for (const paths of [[stripped], [text], [join(dir, 'missing')], []]) {
-    const r = await sqliteUprobeTargetsIn(paths)
-    assert.equal(r.kind === 'absent' ? r.reason : r.kind, 'sqlite_uprobe_symbol_absent')
-  }
-  const noCgroup = await resolveSqliteUprobeTargets('/kovo-no-such-cgroup')
-  assert.equal(
-    noCgroup.kind === 'absent' ? noCgroup.reason : noCgroup.kind,
-    'sqlite_uprobe_symbol_absent',
-  )
-
-  // Wired into the attach: the loopback cannot attach a uprobe, so the lab reports an explicit absence.
-  const { collector, requests } = await lab(t)
-  await until(() => {
-    const s = collector.status()
-    return 'sqliteUprobe' in s && s.sqliteUprobe.kind !== 'resolving'
-  })
-  const s = collector.status()
-  assert.ok('sqliteUprobe' in s && s.sqliteUprobe.kind === 'absent', JSON.stringify(s))
-  const asked = requests.some(r => r.op === 'uprobe_add')
-  assert.equal(
-    s.sqliteUprobe.reason,
-    asked ? 'sqlite_uprobe_attach_failed' : 'sqlite_uprobe_symbol_absent',
-  )
 })

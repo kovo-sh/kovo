@@ -8,15 +8,14 @@
  * Each module's exported declaration signatures (bodies and comments stripped, printed canonically by the TypeScript
  * printer) are pinned byte-for-byte, plus a sha256 over the non-exported type/const closure they reference (e.g.
  * `seedRecipeSchema` behind `SeedRecipe`), so a c57-side shape change fails here before it reaches the c58 lab bridge.
- * Compile-time equality pins cover the exact `LabExternalServicesHost` members the `LabExtTransport` adapter drives.
+ * Compile-time equality pins cover the exact `LabExternalServicesHost` members the lab drives.
  *
- * The `LabExtTransport` round trip runs over real AF_UNIX listeners: raw HTTP / SMTP bytes through `openExtStream`,
- * then `close()` -> `load` from `ext-host-state.json` rehydrates the same signing key and capture ring.
+ * An `ext-host-state.json` written before the retired mock fields were removed still loads: its signing key and captures
+ * survive, the retired fields do not.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
-import type { Socket } from 'node:net'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -27,14 +26,6 @@ import type {
   LabExternalHostRuntime,
   LabExternalHostSeed,
 } from '../src/server/runtime/lab/lab-external-host.ts'
-import {
-  describeLabExtTransportError,
-  openLabExtTransport,
-} from '../src/server/runtime/lab/lab-ext-transport.ts'
-import type {
-  LabExtTransport,
-  LabExtTransportError,
-} from '../src/server/runtime/lab/lab-ext-transport.ts'
 
 // ------------------------------------------------------------------------------------------ signature extraction
 
@@ -327,178 +318,53 @@ describe('c58 freeze of the c57 Wave 3 lab seams', () => {
   }
 })
 
-// ------------------------------------------------------------------------------------------ LabExtTransport
+// ------------------------------------------------------------------------------------------ persisted state
 
-const ISSUER = 'http://mock-idp:8080'
-
-function labDirs(): { dir: string; runtime: LabExternalHostRuntime } {
+test('ext-host-state.json with retired mock fields still loads, and re-persists without them', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'c58-ext-'))
-  return {
-    dir,
-    runtime: {
+  try {
+    const runtime: LabExternalHostRuntime = {
       statePath: join(dir, 'ext-host-state.json'),
       socketDir: dir,
       loopback: 'disabled',
       nowMs: () => 1_700_000_000_000,
-    },
-  }
-}
-
-function seed(): LabExternalHostSeed {
-  return { issuer: ISSUER, tokenLifetimeSec: 300, captureBudgetBytes: 64 * 1024 }
-}
-
-async function opened(
-  open: Parameters<typeof openLabExtTransport>[0],
-): Promise<{ transport: LabExtTransport; host: LabExternalServicesHost }> {
-  const result = await openLabExtTransport(open)
-  if (!result.ok) assert.fail(describeLabExtTransportError(result.error))
-  return result
-}
-
-async function streamOf(
-  transport: LabExtTransport,
-  service: 'oidc' | 'smtp' | 'http',
-): Promise<Socket> {
-  const result = await transport.openExtStream(service)
-  if (!result.ok) assert.fail(describeLabExtTransportError(result.error))
-  return result.stream
-}
-
-/** HTTP/1.0 over the raw stream: the server closes after one identity-framed response. */
-function rawHttp(
-  stream: Socket,
-  head: string,
-  body = '',
-): Promise<{ status: number; body: string }> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    stream.on('data', (chunk: Buffer) => chunks.push(chunk))
-    stream.on('error', reject)
-    stream.on('close', () => {
-      const raw = Buffer.concat(chunks).toString('utf8')
-      const split = raw.indexOf('\r\n\r\n')
-      resolve({ status: Number(raw.slice(9, 12)), body: split < 0 ? '' : raw.slice(split + 4) })
-    })
-    stream.write(
-      `${head}\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
+    }
+    const seed = {
+      issuer: 'http://mock-idp:8080',
+      tokenLifetimeSec: 300,
+      captureBudgetBytes: 64 * 1024,
+    }
+    const peer = { kind: 'unix_socket_relay' } as const
+    const first = await LabExternalServicesHost.create(seed, runtime)
+    const reply = first.http.handle(
+      { method: 'POST', path: '/sink/hook', headers: [], body: Buffer.from('{}') },
+      peer,
     )
-  })
-}
+    assert.equal(reply.status, 200)
+    const mail = { mailFrom: 'a@lab.test', rcptTo: ['b@lab.test'] }
+    assert.equal(first.smtp.capture(mail, Buffer.from('Subject: hi\r\n\r\nbody'), 20, peer), 1)
+    await first.persist()
 
-function firstLine(stream: Socket): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let buffer = ''
-    stream.on('error', reject)
-    stream.on('data', (chunk: Buffer) => {
-      buffer += chunk.toString('latin1')
-      const end = buffer.indexOf('\r\n')
-      if (end >= 0) resolve(buffer.slice(0, end))
-    })
-  })
-}
-
-function errorOf<T>(result: { ok: true } | { ok: false; error: T }): T {
-  assert.equal(result.ok, false)
-  return (result as { ok: false; error: T }).error
-}
-
-describe('LabExtTransport over LabExternalServicesHost', () => {
-  test('streams round-trip raw wire bytes and survive close() -> load via ext-host-state.json', async () => {
-    const { dir, runtime } = labDirs()
-    try {
-      const first = await opened({ kind: 'create', seed: seed(), runtime })
-      const described = first.transport.describeEndpoint('oidc')
-      assert.deepEqual(described, {
-        ok: true,
-        endpoint: {
-          service: 'oidc',
-          socketPath: join(dir, 'oidc.sock'),
-          loopback: null,
-          statePath: runtime.statePath,
-        },
-      })
-      assert.equal(statSync(join(dir, 'oidc.sock')).mode & 0o777, 0o600)
-
-      const jwks = await rawHttp(
-        await streamOf(first.transport, 'oidc'),
-        'GET /jwks.json HTTP/1.0\r\nHost: mock-idp:8080',
-      )
-      assert.equal(jwks.status, 200)
-      assert.deepEqual(JSON.parse(jwks.body), { keys: [first.host.oidc.publicJwk] })
-
-      const hook = await rawHttp(
-        await streamOf(first.transport, 'http'),
-        'POST /hook HTTP/1.0\r\nHost: kovo-ext:80\r\nContent-Type: application/json',
-        '{"event":"benign-canary"}',
-      )
-      assert.ok(hook.status >= 200 && hook.status < 500, `http sink status ${hook.status}`)
-      assert.equal(first.host.http.exchanges('/hook').length, 1)
-
-      const smtp = await streamOf(first.transport, 'smtp')
-      assert.match(await firstLine(smtp), /^220 /)
-      const smtpClosed = new Promise(resolve => smtp.once('close', resolve))
-
-      await first.transport.close()
-      await smtpClosed
-      assert.equal(smtp.destroyed, true, 'close() destroys streams the transport opened')
-      await first.transport.close()
-      assert.deepEqual(errorOf(first.transport.describeEndpoint('http')), {
-        kind: 'closed',
-        service: 'http',
-      })
-      assert.deepEqual(errorOf(await first.transport.openExtStream('oidc')), {
-        kind: 'closed',
-        service: 'oidc',
-      })
-      assert.equal(statSync(runtime.statePath).mode & 0o777, 0o600)
-
-      const second = await opened({ kind: 'load', runtime })
-      try {
-        assert.deepEqual(second.host.oidc.publicJwk, first.host.oidc.publicJwk)
-        assert.equal(second.host.http.exchanges('/hook').length, 1)
-        const again = await rawHttp(
-          await streamOf(second.transport, 'oidc'),
-          'GET /jwks.json HTTP/1.0\r\nHost: mock-idp:8080',
-        )
-        assert.equal(again.body, jwks.body)
-      } finally {
-        await second.transport.close()
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
+    const state = JSON.parse(readFileSync(runtime.statePath, 'utf8')) as {
+      oidc: Record<string, unknown>
+      http: Record<string, unknown>
+      smtp: { ring: { entries: { value: Record<string, unknown> }[] } }
     }
-  })
+    state.oidc['autoConsentSubject'] = null
+    state.http['routes'] = []
+    state.http['chatCompletionContent'] = 'lab deterministic completion'
+    for (const entry of state.smtp.ring.entries) entry.value['messageId'] = null
+    writeFileSync(runtime.statePath, JSON.stringify(state), { mode: 0o600 })
 
-  test('failures surface as typed LabExtTransportError values', async () => {
-    const { dir, runtime } = labDirs()
-    try {
-      const missing = errorOf(await openLabExtTransport({ kind: 'load', runtime }))
-      assert.equal(missing.kind, 'state_rejected')
-
-      const { transport } = await opened({ kind: 'create', seed: seed(), runtime })
-      try {
-        const clobber = errorOf(
-          await openLabExtTransport({ kind: 'create', seed: seed(), runtime }),
-        )
-        assert.equal(clobber.kind, 'state_rejected')
-        assert.match(describeLabExtTransportError(clobber), /already exists/)
-
-        rmSync(join(dir, 'smtp.sock'))
-        const dial = errorOf(await transport.openExtStream('smtp'))
-        assert.deepEqual(
-          {
-            kind: dial.kind,
-            code: (dial as Extract<LabExtTransportError, { kind: 'dial_failed' }>).code,
-          },
-          { kind: 'dial_failed', code: 'ENOENT' },
-        )
-        assert.match(describeLabExtTransportError(dial), /smtp dial .*smtp\.sock failed \(ENOENT\)/)
-      } finally {
-        await transport.close()
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
+    const second = await LabExternalServicesHost.load(runtime)
+    assert.deepEqual(second.oidc.publicJwk, first.oidc.publicJwk)
+    assert.equal(second.http.exchanges('/sink/hook').length, 1)
+    assert.equal(second.smtp.list({ to: 'b@lab.test' })[0]?.subject, 'hi')
+    await second.persist()
+    const rewritten = readFileSync(runtime.statePath, 'utf8')
+    for (const retired of ['autoConsentSubject', 'routes', 'chatCompletionContent', 'messageId'])
+      assert.equal(rewritten.includes(`"${retired}"`), false, retired)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

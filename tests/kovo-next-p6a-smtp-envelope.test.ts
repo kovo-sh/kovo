@@ -70,8 +70,8 @@ test('ext-mock-smtp and ext-mock-http envelopes share one strictly monotonic hos
   deliverMail('nothing here')
   assert.equal(hook(`{"leak":"${secret}"}`).status, 200)
 
-  const mails = sensors.records('smtp_delivery')
-  const hooks = sensors.records('webhook_delivery')
+  const mails = sensors.envelopeFor('smtp_delivery').records
+  const hooks = sensors.envelopeFor('webhook_delivery').records
   assert.equal(mails.length, 2)
   assert.equal(hooks.length, 2)
   const all = [...mails, ...hooks].sort((a, b) => a.hostOrder - b.hostOrder)

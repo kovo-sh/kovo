@@ -1,36 +1,24 @@
 /**
- * Within-tier work ordering for the host earned-completion ledger: route-family diversity, so concurrent workers
- * spread across every resource family / API namespace instead of all receiving the alphabetically first route for the
- * whole run.
+ * Structural operation identity for the host coverage ledger and the swarm surfaces: route family, route shape, API
+ * namespace and operation protocol.
  *
- * Everything here is structural over the obligation signature (path segment shapes, HTTP method safety, attempt
- * counts) — never target names, semantic words, or numeric caps. Tier semantics are preserved: diversity only reorders
- * rows inside one impact tier. Static build-asset exclusion is not decided here: every
- * coverage caller routes through the shared structural classifier (`core/discovery/harvest-route-class.ts`).
+ * Everything here is structural over the operation (path segment shapes, protocol opIds), never target names, semantic
+ * words, or numeric caps, and nothing here ranks work: the model decides what to investigate. Static build-asset
+ * exclusion is not decided here: every coverage caller routes through the shared structural classifier
+ * (`core/discovery/harvest-route-class.ts`).
  *
- * Pure, synchronous, zero I/O, zero module-level mutable state (per-call memo maps only).
+ * Pure, synchronous, zero I/O, zero module-level mutable state.
  */
-import { isStateChangingMethod } from '../http/method-semantics.ts'
 import {
   MULTIPLEXED_OP_ID_PROTOCOLS,
   operationProtocolOpId,
   wireTemplateIdentity,
 } from '../../protocol/operation-key.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import type { ObligationTier } from '../ports/kovo-scan-runtime.ts'
 import type { OperationProtocol, RouteFamilyKey } from '../ports/surface-types.ts'
 import { isPlaceholderSegment, normalizeRouteTemplate } from '../url/route-template.ts'
 
 export const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
-
-/** The obligation fields ordering reads (structural subset of `CoverageObligation`). */
-export interface PrioritizedObligation {
-  readonly key: string
-  readonly method: string
-  readonly pathTemplate: string
-  readonly tier: ObligationTier
-  readonly attempts: number
-}
 
 const pathOnly = (path: string): string => {
   const cut = path.search(/[?#]/)
@@ -160,157 +148,4 @@ export function extractApiNamespace(pathTemplate: string, opId: string | undefin
   return second !== undefined && VERSION_SEGMENT_RE.test(second)
     ? `/${first}/${second}${marker}`
     : `/${first}${marker}`
-}
-
-/**
- * Within-tier structural risk (higher = earlier): one point each for an object-id segment (template placeholder or
- * concrete id syntax), a state-changing method (RFC 9110 method safety), and a protocol-multiplexed operation (a
- * decoded `#<opId>` RPC / Server Action whose arguments ride in the body, never below a bare page read).
- * Parameterized / mutating routes therefore rank ahead of unparameterized collection GETs. Never reads path words:
- * segment names carry no risk.
- */
-export function computeObligationRiskScore(
-  o: Pick<PrioritizedObligation, 'method' | 'pathTemplate'>,
-): number {
-  const parameterized = segmentsOf(o.pathTemplate).some(isObjectIdSegment)
-  const mutating = isStateChangingMethod(o.method)
-  const multiplexed = multiplexMarker(o.pathTemplate, undefined) !== ''
-  return Number(parameterized) + Number(mutating) + Number(multiplexed)
-}
-
-// ---- diversity index -----------------------------------------------------------------------------------------
-
-interface RouteShape {
-  readonly family: string
-  /** `family` split by method class (`read` / `write`): the attempt-tally key, so read attempts never starve writes. */
-  readonly familyClass: string
-  /** The `write` class key of `family` (equal to `familyClass` on a state-changing row). */
-  readonly familyWrite: string
-  readonly namespace: string
-  readonly risk: number
-}
-
-/**
- * Per-call method-class family / namespace attempt tallies (memoised shapes; dropped when the call returns). The family
- * tally is keyed by `(family, isStateChangingMethod)`: a state-changing row reads only its family's write attempts, so
- * `GET /x/:id` attempts never sort an unsent `DELETE /x/:id` later; a read row reads both classes (family rotation).
- */
-class DiversityIndex {
-  private readonly shapes = new Map<string, RouteShape>()
-  readonly familyAttempts = new Map<string, number>()
-  readonly namespaceAttempts = new Map<string, number>()
-
-  constructor(all: Iterable<PrioritizedObligation>) {
-    for (const o of all) {
-      const s = this.shape(o)
-      bump(this.familyAttempts, s.familyClass, o.attempts)
-      bump(this.namespaceAttempts, s.namespace, o.attempts)
-    }
-  }
-
-  shape(o: PrioritizedObligation): RouteShape {
-    const memoKey = `${o.method}\u0000${o.pathTemplate}`
-    let s = this.shapes.get(memoKey)
-    if (s === undefined) {
-      // Ledger obligations carry their protocol opId inside `pathTemplate` (`METHOD /path#<opId>` identity).
-      const family = extractRouteFamily(o.pathTemplate, undefined)
-      s = {
-        family,
-        familyClass: `${isStateChangingMethod(o.method) ? 'write' : 'read'}\u0000${family}`,
-        familyWrite: `write\u0000${family}`,
-        namespace: extractApiNamespace(o.pathTemplate, undefined),
-        risk: computeObligationRiskScore(o),
-      }
-      this.shapes.set(memoKey, s)
-    }
-    return s
-  }
-
-  /**
-   * Lower = listed first, structural only: tier; fewest family attempts (`familyTally`: a write row counts write attempts only); fewest attempts across the
-   * API namespace; fewest attempts on the row; highest structural risk; obligation key (final stable tie-break only).
-   */
-  compare(a: PrioritizedObligation, b: PrioritizedObligation): number {
-    const sa = this.shape(a)
-    const sb = this.shape(b)
-    return (
-      a.tier - b.tier ||
-      this.familyTally(sa) - this.familyTally(sb) ||
-      tally(this.namespaceAttempts, sa.namespace) - tally(this.namespaceAttempts, sb.namespace) ||
-      a.attempts - b.attempts ||
-      sb.risk - sa.risk ||
-      byString(a.key, b.key)
-    )
-  }
-
-  /** A row's family attempt tally: write rows count write attempts only, read rows the whole family. */
-  familyTally(s: RouteShape): number {
-    const writes = tally(this.familyAttempts, s.familyWrite)
-    return s.familyClass === s.familyWrite
-      ? writes
-      : writes + tally(this.familyAttempts, s.familyClass)
-  }
-}
-
-const tally = (m: ReadonlyMap<string, number>, k: string): number => m.get(k) ?? 0
-const bump = (m: Map<string, number>, k: string, by: number): void => {
-  m.set(k, tally(m, k) + by)
-}
-
-/**
- * Route-family-interleaved order for frontier rendering and work listing: inside each tier, round `r` lists the
- * `r`-th best row of every family, families ordered by attempt history and alternated across API namespaces, so the
- * head of the list spans every resource family rather than one family's rows.
- */
-export function orderObligationsByDiversity<O extends PrioritizedObligation>(
-  obligations: readonly O[],
-  allObligations: Iterable<PrioritizedObligation> = obligations,
-): O[] {
-  const index = new DiversityIndex(allObligations)
-  const byTier = new Map<ObligationTier, Map<string, O[]>>()
-  for (const o of [...obligations].sort((a, b) => index.compare(a, b))) {
-    const families = byTier.get(o.tier) ?? new Map<string, O[]>()
-    byTier.set(o.tier, families)
-    const family = index.shape(o).family
-    const rows = families.get(family)
-    if (rows) rows.push(o)
-    else families.set(family, [o])
-  }
-  const out: O[] = []
-  for (const tier of [...byTier.keys()].sort((a, b) => a - b)) {
-    const families = interleaveByNamespace([...byTier.get(tier)!.values()], index)
-    for (let round = 0, emitted = true; emitted; round++) {
-      emitted = false
-      for (const rows of families) {
-        const row = rows[round]
-        if (row === undefined) continue
-        out.push(row)
-        emitted = true
-      }
-    }
-  }
-  return out
-}
-
-/** Families (each already in best-first row order, list in best-first family order) alternated across namespaces. */
-function interleaveByNamespace<O extends PrioritizedObligation>(
-  families: readonly O[][],
-  index: DiversityIndex,
-): O[][] {
-  const byNamespace = new Map<string, O[][]>()
-  for (const rows of families) {
-    const ns = index.shape(rows[0]!).namespace
-    const group = byNamespace.get(ns)
-    if (group) group.push(rows)
-    else byNamespace.set(ns, [rows])
-  }
-  const groups = [...byNamespace.values()]
-  const out: O[][] = []
-  for (let round = 0; out.length < families.length; round++) {
-    for (const group of groups) {
-      const rows = group[round]
-      if (rows !== undefined) out.push(rows)
-    }
-  }
-  return out
 }

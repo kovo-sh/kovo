@@ -78,9 +78,8 @@ function jwtPayload(token: string): Record<string, unknown> {
 }
 
 describe('mock OIDC one-time consent tickets', () => {
-  test('a ticket redeems once for its bound subject; replay is refused without auto-consent fallback', () => {
+  test('a ticket redeems once for its bound subject; replay is refused', () => {
     const idp = provider()
-    idp.setAutoConsentSubject('bob-sub')
     const ticket = idp.issueConsentTicket('alice', 'alice-sub')
     assert.ok(!JSON.stringify(idp.snapshot()).includes(ticket), 'only the ticket digest is stored')
     const first = authorize(idp, { login_hint: ticket })
@@ -120,18 +119,16 @@ describe('mock OIDC one-time consent tickets', () => {
     )
   })
 
-  test('raw registered login_hint still works but is stamped legacy_hint; no hint is auto_consent', () => {
+  test('raw registered login_hint still works but is stamped legacy_hint; no hint is login_required', () => {
     const idp = provider()
-    idp.setAutoConsentSubject('alice-sub')
     assert.ok(authorize(idp, { login_hint: 'bob-sub' }).searchParams.get('code') !== null)
-    assert.ok(authorize(idp, {}).searchParams.get('code') !== null)
+    const unhinted = authorize(idp, {})
+    assert.equal(unhinted.searchParams.get('error'), 'login_required')
+    assert.equal(unhinted.searchParams.get('code'), null)
     const codes = idp.snapshotIssuanceLedger().records.filter(r => r.kind === 'code')
     assert.deepEqual(
       codes.map(r => [r.sub, r.consent, r.consentPersona]),
-      [
-        ['bob-sub', 'legacy_hint', null],
-        ['alice-sub', 'auto_consent', null],
-      ],
+      [['bob-sub', 'legacy_hint', null]],
     )
   })
 })

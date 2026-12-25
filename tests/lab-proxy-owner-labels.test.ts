@@ -51,7 +51,6 @@ function proxyInput(runId: string, ownerLabels: Record<string, string>): LabProx
     user: '1000:1000',
     targetHost: `kovo-lab-app-${runId}`,
     targetPort: 8080,
-    socketMode: '600',
     ownerLabels,
   }
 }

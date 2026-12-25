@@ -1794,7 +1794,7 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
     )
     assert.equal(ok, true)
     const completed = h.events.find(e => e.kind === 'v9.option7.completed')!
-    const coverage = completed.detail['coverage'] as { obligations: number; yieldDecision: string }
+    const coverage = completed.detail['coverage'] as { obligations: number }
     assert.equal(coverage.obligations, 1)
     assert.equal(summaryOf(db, 'run-1').outcomes.open, 1)
   })

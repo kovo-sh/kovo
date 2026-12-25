@@ -137,12 +137,6 @@ export type ObligationOutcome =
   | 'transient_error'
   | 'open'
 
-export type YieldDecision =
-  | 'continue'
-  | 'park_quiescent'
-  | 'coverage_converged'
-  | 'blocked_fixed_point'
-
 /** The exact attempt signature an obligation is keyed on (see `coverageObligationKey`). */
 export interface CoverageObligationSignature {
   readonly origin: string
@@ -176,7 +170,6 @@ export interface RuntimeCoverageSummary {
   readonly obligations: number
   readonly byOutcome: Readonly<Record<ObligationOutcome, number>>
   readonly byTier: Readonly<Record<ObligationTier, Readonly<Record<ObligationOutcome, number>>>>
-  readonly yieldDecision: YieldDecision
   readonly frontier: OpenFrontierSnapshot
 }
 
@@ -210,7 +203,6 @@ export interface RuntimeCoveragePort {
     receiptId: string | null,
   ): CoverageObligation
   frontier(): OpenFrontierSnapshot
-  yieldDecision(): YieldDecision
 }
 
 export interface KovoScanRuntime {

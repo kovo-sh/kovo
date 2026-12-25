@@ -69,7 +69,7 @@ function pgExec(
       const has = withTables.has(database)
       if (sql.includes('pg_catalog.pg_database'))
         return JSON.stringify([...files.keys()].filter(n => n !== database).map(n => ({ n })))
-      if (sql.includes('pg_policies') || sql.includes('pg_index')) return '[]'
+      if (sql.includes('pg_index')) return '[]'
       if (sql.includes("contype = 'f'")) return '[]'
       if (sql.includes("contype = 'p'"))
         return JSON.stringify(has ? [{ t: 'notes', c: 'id', seq: 1 }] : [])
