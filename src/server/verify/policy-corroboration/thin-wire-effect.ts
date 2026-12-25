@@ -39,13 +39,14 @@ import {
   type SealedDbEffectPort,
   type SealedEffectWitness,
 } from '../../core/ports/sealed-effect-witness.ts'
-import { exchangeIsPostRedirectGet, foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { anchorNamesProber } from './prober-recipient.ts'
 import { readbackDeltaOf } from './readback-delta.ts'
+import { redirectAcknowledgesWrite } from './redirect-acknowledgement.ts'
 import {
   NO_RUN_AUTHORITY,
   statePollutionOf,
@@ -185,11 +186,11 @@ export function wireEffectOf(
 }
 
 /**
- * The status alone may stand for a landed probe: a `2xx`, or the same-origin Post-Redirect-Get of a form write. Any other
- * redirect (a cross-origin hop, a canonical-path move answered before routing) needs a delta or a sensor's mutation.
+ * The status alone may stand for a landed probe: a `2xx`, or the redirect of a landed form write (`redirectAcknowledgesWrite`).
+ * Any other redirect (a cross-origin hop, a canonical-path move answered before routing) needs a delta or a sensor's mutation.
  */
 const acknowledgesProbe = (probe: KisFact): boolean =>
-  outcomeIsOk(foldStatus(probe.status)) || exchangeIsPostRedirectGet(outcomeExchangeOf(probe))
+  outcomeIsOk(foldStatus(probe.status)) || redirectAcknowledgesWrite(probe)
 
 /** An `explore_unproved` read reaches a reviewer only beside a cited peer denial on the same object. */
 function exploreFloorHolds(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
