@@ -310,7 +310,12 @@ describe('declareSource under the served base prefix', () => {
       const stem = `r${++n}-e1`
       const servers = [{ url: server }]
       const info = { title: 'app-a', version: '1' }
-      const body = JSON.stringify({ openapi: '3.0.3', info, servers, paths: { [path]: { get: {} } } })
+      const body = JSON.stringify({
+        openapi: '3.0.3',
+        info,
+        servers,
+        paths: { [path]: { get: {} } },
+      })
       const bodyDigest = `digest-${n}`
       writeFileSync(join(dir, `${stem}.body`), body)
       const artifact = `/kovo-scratch/exchanges/${stem}.body`
@@ -360,7 +365,9 @@ describe('declareSource under the served base prefix', () => {
     h.serve('/ctx', '/bills')
     const live = { exchangeId: 'x1', persona: 'alice', url: `${TARGET}/health`, status: 200 }
     h.ledger.recordHop(tappedHop(live))
-    h.ledger.recordHop(tappedHop({ ...live, exchangeId: 'x2', url: `${TARGET}/users`, status: 404 }))
+    h.ledger.recordHop(
+      tappedHop({ ...live, exchangeId: 'x2', url: `${TARGET}/users`, status: 404 }),
+    )
     h.declare('GET', '/health')
     h.declare('GET', '/users')
     h.serve('/other', '/orders')

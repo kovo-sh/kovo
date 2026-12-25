@@ -54,7 +54,8 @@ export function servedSpecRoutesOf(
     signal: null,
   })
   const { truncated, diagnostics } = ir
-  if (ir.records.length === 0) return { rows: [], truncated, ...diagnostics, rebound: false, mount: null }
+  if (ir.records.length === 0)
+    return { rows: [], truncated, ...diagnostics, rebound: false, mount: null }
   // The codec admitted a structural spec document: read its default server's origin (the shared mount resolver). The
   // codec already mounted the server pathname on every record, so a rebind only drops the origin.
   const doc = parseJsonOrYaml(body)

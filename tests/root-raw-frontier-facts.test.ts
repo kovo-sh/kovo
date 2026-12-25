@@ -132,7 +132,7 @@ describe('C49 6A (a): [host progress] splits proves_run and confirmed by oracle 
       activeChildren: 2,
     })
     const expected =
-      'left=$1.50 (75%) / 500s active_children=2 idle_worker_slots=0 max_children=2 proves_run=7 (authz=4 non_authz=3) ' +
+      'left=$1.50 (75%) / 500s active_children=2 active_provers=0 idle_worker_slots=0 max_children=2 proves_run=7 (authz=4 non_authz=3) ' +
       'confirmed=3 (authz=1 non_authz=2) tier0_open=3 source_modules=1/4 dirs_touched=0/0 ' +
       'route_ledger=unbound live_routes=0 verbs_sent=unbound'
     assert.equal(root.hostFacts(), expected)
@@ -162,7 +162,7 @@ describe('C49 6A (b) / C87 M2: raw frontier facts ride the footer and the spill,
     const footer = h.root.hostFacts()
     assert.match(
       footer,
-      / active_children=0 idle_worker_slots=2 max_children=2 proves_run=3 \(authz=2 non_authz=1\) .* tier0_open=12 /,
+      / active_children=0 active_provers=0 idle_worker_slots=2 max_children=2 proves_run=3 \(authz=2 non_authz=1\) .* tier0_open=12 /,
     )
     assert.doesNotMatch(footer, EXIT_NUDGE)
     const spilled = await acceptAndSpill(h)
@@ -411,7 +411,7 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     )
     // The session's first footer is full; the next carries only changed facts (DJ-BL5 delta footer).
     const first = appended(seen, 1)
-    assert.match(first, / active_children=0 idle_worker_slots=0 max_children=0 proves_run=1 /)
+    assert.match(first, / active_children=0 active_provers=0 idle_worker_slots=0 max_children=0 proves_run=1 /)
     assert.match(first, / tier0_open=13 source_modules=2\/2/)
     const footer = appended(seen, 2)
     assert.match(footer, / proves_run=2 \(authz=1 non_authz=1\)/)
