@@ -33,10 +33,13 @@ const symbols: Cmd = (s, [target]) => {
   if (!target) return usage(s, 'symbols requires <name|Owner.name|dir/prefix|path:line|->')
   if (target === '-') {
     const seen = new Set<number>()
+    const unmapped = new Set<string>()
     for (const raw of s.opts.stdin.split('\n')) {
       const loc = parseGrepLine(raw)
       if (!loc) continue
-      for (const r of s.enclosing(loc.path, loc.line)) {
+      const enclosing = s.enclosing(loc.path, loc.line)
+      if (enclosing.length === 0) unmapped.add(`${loc.path}:${loc.line}`)
+      for (const r of enclosing) {
         if (seen.has(r.id)) continue
         seen.add(r.id)
         s.emit(
@@ -45,9 +48,13 @@ const symbols: Cmd = (s, [target]) => {
         )
       }
     }
-    if (seen.size > 0) return 0
-    s.err.push('kovo-graph: no enclosing defs for the path:line lines on stdin')
-    return 1
+    if (unmapped.size > 0) {
+      s.err.push(
+        `kovo-graph: no enclosing def (module scope or not indexed) for ${unmapped.size} stdin hit(s): ` +
+          [...unmapped].join(', '),
+      )
+    } else if (seen.size === 0) s.err.push('kovo-graph: no path:line lines on stdin')
+    return seen.size > 0 ? 0 : 1
   }
   const rows = s.resolveTarget(target)
   for (const r of rows) s.emit(r, s.defLine(r, r.qualname))
@@ -241,8 +248,8 @@ function externalCallSites(
   }
 }
 
-/** Module-scope call sites with a resolved edge (rank-filtered) into any of `targetIds`. */
-function moduleScopeCallers(s: QuerySession, targetIds: readonly number[], rank: number) {
+/** Module-scope call sites with a resolved edge (rank-filtered) into any def id of the `targetJson` array. */
+function moduleScopeCallers(s: QuerySession, targetJson: string, rank: number) {
   const stmt = s.db.prepare(
     `SELECT DISTINCT e.target_id AS target, e.tier, f.path, c.line,
             coalesce(c.receiver || '.', '') || c.callee AS callee
@@ -250,7 +257,7 @@ function moduleScopeCallers(s: QuerySession, targetIds: readonly number[], rank:
        WHERE e.caller_id IS NULL AND e.rank <= ? AND e.target_id IN (SELECT value FROM json_each(?))
        ORDER BY f.path, c.line, c.id`,
   )
-  return rowsOf(stmt.all(rank, JSON.stringify(targetIds)), {
+  return rowsOf(stmt.all(rank, targetJson), {
     target: 'int',
     tier: 'str',
     ...MODULE_SITE,
@@ -258,10 +265,11 @@ function moduleScopeCallers(s: QuerySession, targetIds: readonly number[], rank:
 }
 
 /**
- * Name every same-name call site the closure could not follow: ambiguous names (several defs), and unique names whose
- * receiver or import did not resolve. The latter carry one sample site, since stdout may hold nothing else.
+ * Name every same-name call site the walk could not follow from the defs it expanded (`expandedJson`): ambiguous names
+ * (several defs), and unique names whose receiver or import did not resolve. The latter carry one sample site, since
+ * stdout may hold nothing else.
  */
-function reportFrontier(s: QuerySession, up: boolean, seedJson: string): void {
+function reportFrontier(s: QuerySession, up: boolean, expandedJson: string): void {
   const stmt = up
     ? s.db.prepare(
         `SELECT d.name AS callee, u.cnt AS n, count(*) AS cnt, min(f.path || ':' || c.line) AS site
@@ -283,7 +291,7 @@ function reportFrontier(s: QuerySession, up: boolean, seedJson: string): void {
              AND NOT EXISTS (SELECT 1 FROM call_edges e WHERE e.call_id = c.id)
            GROUP BY c.callee, u.cnt`,
       )
-  const skipped = rowsOf(stmt.all(seedJson), {
+  const skipped = rowsOf(stmt.all(expandedJson), {
     callee: 'str',
     n: 'int',
     cnt: 'int',
@@ -345,6 +353,11 @@ const closure =
       }
       frontier = nextFrontier
     }
+    // Every def whose edges the walk followed. Defs at the hop limit are printed but not expanded, so neither their
+    // resolved nor their unresolved calls are part of this answer.
+    const expandedJson = JSON.stringify(
+      [...reached].filter(([, v]) => v.depth < limit).map(([id]) => id),
+    )
     const rows = [...reached]
       .filter(([, v]) => v.depth > 0)
       .map(([id, v]) => ({ ...s.defById(id), ...v }))
@@ -352,14 +365,14 @@ const closure =
         (a, b) => a.depth - b.depth || a.path.localeCompare(b.path) || a.name_line - b.name_line,
       )
     for (const r of rows) s.emit(r, s.defLine(r, `d=${r.depth} tier=${r.tier} def=${r.qualname}`))
-    let moduleSiteCount = 0
+    let siteCount = 0
     if (up) {
       // Module-scope sites have no enclosing def, so they are closure leaves reported at their call line.
       const sites = [
         ...externalModuleSites.map(m => ({ ...m, depth: 1, tier: 'external-site' })),
-        ...moduleScopeCallers(s, [...reached.keys()], rank).flatMap(m => {
+        ...moduleScopeCallers(s, expandedJson, rank).flatMap(m => {
           const from = reached.get(m.target)
-          return from && from.depth + 1 <= limit ? [{ ...m, depth: from.depth + 1 }] : []
+          return from ? [{ ...m, depth: from.depth + 1 }] : []
         }),
       ]
       for (const m of sites) {
@@ -369,23 +382,29 @@ const closure =
           `${m.path}:${m.line}: ${s.src(m.path, m.line)}  # ${facts}`,
         )
       }
-      moduleSiteCount = sites.length
-    }
-    const seedJson = JSON.stringify(seeds.map(x => x.id))
-    if (!up) {
+      siteCount = sites.length
+    } else {
       const extStmt = s.db.prepare(
-        `SELECT f.path, c.line, coalesce(c.receiver || '.', '') || c.callee AS callee
+        `SELECT c.caller_id, f.path, c.line, coalesce(c.receiver || '.', '') || c.callee AS callee
            FROM calls c JOIN files f ON f.id = c.file_id
            WHERE c.caller_id IN (SELECT value FROM json_each(?))
              AND NOT EXISTS (SELECT 1 FROM call_edges e WHERE e.call_id = c.id)
            ORDER BY f.path, c.line, c.id`,
       )
-      const ext = rowsOf(extStmt.all(seedJson), { path: 'str', line: 'int', callee: 'str' })
-      for (const e of ext)
-        s.emit({ ...e, external: true }, `${e.path}:${e.line}: ${e.callee}  # external`)
+      const ext = rowsOf(extStmt.all(expandedJson), { caller_id: 'int', ...MODULE_SITE })
+        .flatMap(({ caller_id, ...e }) => {
+          const from = reached.get(caller_id)
+          return from ? [{ ...e, depth: from.depth + 1 }] : []
+        })
+        .sort((a, b) => a.depth - b.depth)
+      for (const e of ext) {
+        const hop = e.depth > 1 ? ` d=${e.depth}` : ''
+        s.emit({ ...e, external: true }, `${e.path}:${e.line}: ${e.callee}  # external${hop}`)
+      }
+      siteCount = ext.length
     }
-    reportFrontier(s, up, seedJson)
-    return rows.length + moduleSiteCount > 0 ? 0 : 1
+    reportFrontier(s, up, expandedJson)
+    return rows.length + siteCount > 0 ? 0 : 1
   }
 
 const path: Cmd = (s, [fromT, toT]) => {
@@ -403,13 +422,12 @@ const path: Cmd = (s, [fromT, toT]) => {
   const limit = maxHops(s.opts.depth, Number.POSITIVE_INFINITY)
   const prev = new Map<number, number | null>(from.map(r => [r.id, null]))
   let hit = from.find(r => to.has(r.id))?.id ?? null
-  for (
-    let frontier = [...prev.keys()], d = 1;
-    hit === null && frontier.length > 0 && d <= limit;
-    d++
-  ) {
+  const expanded: number[] = []
+  let frontier = [...prev.keys()]
+  for (let d = 1; hit === null && frontier.length > 0 && d <= limit; d++) {
     const nextFrontier: number[] = []
     for (const id of frontier) {
+      expanded.push(id)
       for (const e of rowsOf(step.all(id, rank), { id: 'int' })) {
         if (prev.has(e.id)) continue
         prev.set(e.id, id)
@@ -421,6 +439,12 @@ const path: Cmd = (s, [fromT, toT]) => {
   }
   if (hit === null) {
     s.err.push(`kovo-graph: no call path from ${fromT} to ${toT} at tier ${s.opts.tier}`)
+    if (frontier.length > 0) {
+      s.err.push(
+        `kovo-graph: --depth ${limit} stopped the walk with ${frontier.length} def(s) not expanded`,
+      )
+    }
+    reportFrontier(s, false, JSON.stringify(expanded))
     return 1
   }
   const trail: number[] = []
