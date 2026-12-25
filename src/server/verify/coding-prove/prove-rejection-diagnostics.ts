@@ -48,6 +48,7 @@ import {
   visibilityLeafOf,
   wireRouteOf,
 } from './prove-wire-diff.ts'
+import { accessDecisionOf } from './prove-rbac-refusal-class.ts'
 import { rejectionFactsOf } from './prove-rejection-facts.ts'
 import { dispatchIdentityOf, protocolOpOf } from './prove-request-targets.ts'
 import { diagTextSanitizerOf, rejectionSpanOf } from './unsat-diagnostic-ir.ts'
@@ -148,6 +149,7 @@ function decisiveProbeOf(
     probeAnchor: anchor.kind,
     persona: probe.actorPersona,
     protocolOp: protocolOpOf(probe),
+    accessDecision: accessDecisionOf(probe, round.exchanges),
   }
 }
 

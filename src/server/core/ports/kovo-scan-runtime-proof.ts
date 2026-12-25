@@ -152,6 +152,11 @@ export interface ProofDecisiveProbe {
   readonly persona: string
   /** The protocol operation the probe's recorded request decodes to (`gql:query:x`); `null`: a plain REST request. */
   readonly protocolOp: string | null
+  /**
+   * Whether the probe's answer shows the target deciding this actor's access (`accessDecisionOf`). `unobserved`: a
+   * `5xx`, a throttle, a validation refusal or a dead-session `401`, which never settles as an enforced control.
+   */
+  readonly accessDecision: 'observed' | 'unobserved'
 }
 
 export interface ProofScriptOutcome {

@@ -5,6 +5,10 @@
  * denial: it stays an `open` coverage obligation (a flaky endpoint never reads as a verified denial).
  */
 import assert from 'node:assert/strict'
+import {
+  PROBE_REFUSAL_DECIDES_NOTHING,
+  PROBE_REFUSAL_IS_DENIAL,
+} from './helpers/probe-refusal-status-table.ts'
 import { stubRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { describe, test } from 'node:test'
 import { classifyProveOutcome } from '../src/server/core/coverage/prove-outcome-classifier.ts'
@@ -133,14 +137,15 @@ function settle(xs: RecordedProveExchange[]) {
 }
 
 describe('resource_scoped_rbac: a non-denial probe refusal never retires the obligation', () => {
-  test('a 403 probe behind a 2xx privileged control is the settled denial (enforced_control)', () => {
-    const out = settle(round(403))
-    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
-    assert.equal(out.failedStage, 'resource_scoped_rbac.probe_not_2xx')
-    assert.equal(classifyProveOutcome(out), 'enforced_control')
-  })
+  for (const status of PROBE_REFUSAL_IS_DENIAL)
+    test(`a ${status} probe behind a 2xx privileged control is the settled denial (enforced_control)`, () => {
+      const out = settle(round(status))
+      assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
+      assert.equal(out.failedStage, 'resource_scoped_rbac.probe_not_2xx')
+      assert.equal(classifyProveOutcome(out), 'enforced_control')
+    })
 
-  for (const status of [500, 502, 429, 422, 401]) {
+  for (const status of PROBE_REFUSAL_DECIDES_NOTHING) {
     test(`a ${status} probe is no denial: open, never enforced_control`, () => {
       const out = settle(round(status))
       assert.equal(out.reasonCode, 'intra_tenant_rbac_rejected')

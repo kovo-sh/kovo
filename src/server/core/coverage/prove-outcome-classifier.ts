@@ -14,6 +14,7 @@ import {
   PROVE_DRY_RUN_STAGE,
   type CoverageObligationSignature,
   type ObligationOutcome,
+  type ProofDecisiveProbe,
   type ProofScriptErrorClass,
 } from '../ports/kovo-scan-runtime.ts'
 import {
@@ -38,6 +39,13 @@ export interface ProveOutcomeEvidence {
    * checked, so this read can never retire an obligation.
    */
   readonly rejectionFacts?: { readonly witness: { readonly kind: string } | null } | undefined
+  /**
+   * The rejecting round's decisive probe. Read ONLY to keep a probe refusal `open` when the target's answer decided no
+   * access, so this read can never retire an obligation.
+   */
+  readonly decisive?:
+    | { readonly probe: Pick<ProofDecisiveProbe, 'accessDecision'> | null }
+    | undefined
 }
 
 /**
@@ -130,7 +138,8 @@ type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>
  * Closed table of host-minted rejection codes with a settled meaning. `enforced_control` rows are the host's
  * negative-edge settle reasons (`NegativeEdgeReason`) plus the confirmation kernel's decisive-probe denials, which
  * the kernel only reaches AFTER its control stage passed (tenancy: owner anchor / setup verified; RBAC: host-verified
- * role premise) — so the host itself observed the target refusing this exact actor / operation. `not_applicable`
+ * role premise) — so the host itself observed the target refusing this exact actor / operation; a probe refusal whose
+ * answer decided no access (`probeRefusalUndecided`: a `5xx`, a `429`) is demoted to `open` first. `not_applicable`
  * rows are structural kernel verdicts that the oracle cannot apply to this signature (actor already holds the required
  * role, no role restriction exists on the operation); a tenancy premise gap of the chosen actor pair is `open`. Owner
  * setup / canary choreography gaps are `host_unarmed`. `sandbox_api_misuse` and script errors are deliberately absent —
@@ -343,6 +352,18 @@ export function rolePremiseGapKeptOpen(outcome: ProveOutcomeEvidence): boolean {
   return gap !== null && ROLE_PREMISE_GAP_CLASS[gap.kind] === 'open'
 }
 
+/** The kernels' codes for ANY non-ok decisive probe: a `5xx` or a throttle rejects under them as a denial does. */
+const PROBE_REFUSAL_CODES: ReadonlySet<string | undefined> = new Set<RejectReasonCode>([
+  'probe_not_ok_or_empty_data',
+  'probe_not_ok',
+  'probe_not_2xx',
+])
+
+/** A probe refusal whose host-recorded answer decided no access: a flaky endpoint is no enforced control. */
+const probeRefusalUndecided = (outcome: ProveOutcomeEvidence): boolean =>
+  outcome.decisive?.probe?.accessDecision === 'unobserved' &&
+  (PROBE_REFUSAL_CODES.has(outcome.reasonCode) || PROBE_REFUSAL_CODES.has(outcome.failedStage))
+
 /** Map one prove verdict to its obligation outcome. Unknown, malformed, or conflicting evidence is `open`. */
 export function classifyProveOutcome(outcome: ProveOutcomeEvidence): ObligationOutcome {
   if (typeof outcome !== 'object' || outcome === null) return 'open'
@@ -352,6 +373,7 @@ export function classifyProveOutcome(outcome: ProveOutcomeEvidence): ObligationO
       : 'open'
   }
   if (outcome.confirmed !== false || rolePremiseGapKeptOpen(outcome)) return 'open'
+  if (probeRefusalUndecided(outcome)) return 'open'
   const classes = new Set<ObligationOutcome>()
   if (outcome.errorClass !== undefined) {
     classes.add(
