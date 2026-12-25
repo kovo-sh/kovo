@@ -29,7 +29,7 @@ node scripts/bug-hunt-gate.mjs --json
 
 All audit lenses run `--model opus-56 --mode research` at the default effort ([effort policy](../room-manager/rules/routing-ladder.md#opus-reasoning-effort-policy---effort-lowmediumhigh)). Research jobs never auto-escalate, so re-dispatch a lens that refuses (exit 42) with `--model opus-cyber`. Prosecutor seats (Step 3b) and proofs (Step 3c) run `--model opus`.
 
-Before Step 3c, one Gemini Neon High seat (`--model neon --mode research --allow-gemini-research`) checks every Opus 5.6 P1 row line by line against live code ([zero trust](../room-manager/rules/review-models.md)); only rows it confirms go to proofs. No other Gemini runs on the recurring cadence.
+Before Step 3c, one Gemini Neon High seat (`--model neon --mode research --allow-gemini-research`) checks every Opus 5.6 P1 row line by line against live code ([cross-family check](../room-manager/rules/review-models.md)); only rows it confirms go to proofs. No other Gemini runs on the recurring cadence.
 
 First precompute the delta files on the **host** (`--mode research` has no shell; [`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)):
 
