@@ -76,7 +76,6 @@ export const BASELINE_RAW_SQL_WRITES: Readonly<Record<string, number>> = Object.
   'src/server/discovery/providers/phase0-recon.ts': 1,
   'src/server/kill-switch.ts': 3,
   'src/server/lifecycle.ts': 22,
-  'src/server/run-snapshot.ts': 2,
   'src/server/runtime/sandbox/container-supervisor.ts': 1,
   'src/server/storage/artifact-ttl.ts': 1,
   'src/server/storage/storage-maintenance.ts': 1,
@@ -92,7 +91,6 @@ export const BASELINE_DYNAMIC_SQL_CALLS: Readonly<Record<string, number>> = Obje
   // `kovo-graph sql "<SELECT>"` passthrough (moved out of process from `query.ts`) on a `{ readOnly: true }` +
   // `PRAGMA query_only=1` handle (writes fail), SIGKILLed at the registered time / output ceilings.
   'src/server/discovery/code-graph/sql-child.ts': 1,
-  'src/server/run-snapshot.ts': 4,
   'src/server/storage/storage-maintenance.ts': 2,
 })
 

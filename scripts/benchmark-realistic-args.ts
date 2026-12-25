@@ -12,7 +12,6 @@ import {
   DEFAULT_AGENT_REQUEST_BUDGET,
   DEFAULT_FLOOR_REQUEST_BUDGET,
 } from '../src/server/execution.ts'
-import { DEFAULT_SNAPSHOT_MAX_AGE_MS } from '../src/server/run-snapshot.ts'
 import { DEFAULT_LEDGER_PATH, defaultExposedSeedsPath } from './bench-ledger.ts'
 import { assertSmokeDrawSeeds } from './lib/heldout-seed-exposure.ts'
 
@@ -180,15 +179,7 @@ export interface RealisticArgs {
   reuseReconDir?: string
   /** Ignore any existing snapshot and recapture it after a fresh Phase-0 pass. */
   refreshRecon: boolean
-  /** Capture a post-floor/planner-round checkpoint into this directory (v5.1 inner loop). */
-  snapshotAfterFloorDir?: string
-  /** Resume the product harness from a checkpoint instead of paying Phase-0/floor again. */
-  resumeSnapshotDir?: string
-  /** Reject checkpoints older than this (default 24 h). */
-  snapshotMaxAgeMs: number
-  /** Ignore an existing checkpoint and recapture it. */
-  snapshotRefresh: boolean
-  /** Explicitly allow reusing a salted held-out checkpoint (refused by default). */
+  /** Explicitly allow `--held-out --reuse-recon` to reuse a cached recon snapshot (refused by default). */
   allowHeldoutSnapshot: boolean
   /** Held-out exposure registry (`--exposed-seeds`); every executed held-out seed is recorded before cells run. */
   exposedSeedsPath?: string
@@ -285,20 +276,9 @@ Flags:
                           never skipped and scorecards always come from real probes.
   --refresh-recon         ignore any existing snapshot and recapture it after a
                           fresh Phase-0 pass (requires --reuse-recon)
-  --snapshot-after-floor <dir>
-                          capture a run checkpoint at the post-floor boundary (and
-                          each planner round) so the live-model iteration can resume
-                          in seconds. Directory/file modes are 0700/0600.
-  --resume-snapshot <dir>
-                          resume from a checkpoint: boot the seeded app fresh,
-                          rebind origins/ports, re-authenticate personas, and start
-                          agentic investigation directly (no Phase-0, no floor).
-  --snapshot-max-age-ms <n>
-                          refuse checkpoints older than n ms (default 24 h)
-  --snapshot-refresh      ignore an existing checkpoint and recapture it
   --allow-heldout-snapshot
-                          explicitly allow reusing a salted held-out checkpoint
-                          or --reuse-recon snapshot (refused by default)
+                          explicitly allow --held-out --reuse-recon to reuse a
+                          cached recon snapshot (refused by default)
   --ledger [path]         promote validated per-run ledger rows into committed ledger
                           (default: ${DEFAULT_LEDGER_PATH}; per-run rows are emitted by default)
   --no-ledger             disable default per-run ledger emission (ad-hoc scratch/dry-runs only)
@@ -337,20 +317,6 @@ Recon cache (v5.1 inner loop):
   honest. Snapshot files are owner-only (0600) and contain no cookies, bearer tokens,
   passwords or session values; a key mismatch/corrupt file falls back to fresh discovery.
   --refresh-recon ignores an existing snapshot and recaptures it after a fresh Phase-0.
-
-Snapshot resume (v5.1 primary inner loop):
-  --snapshot-after-floor <dir> captures <dir>/kovo.sqlite (VACUUM INTO),
-  snapshot.json (coordinator state + version stamps) and target.json (app/seed/mode +
-  mutating replay log) at the post-floor boundary and at each planner round (round
-  snapshots go to <dir>/planner-round-<n>/). --resume-snapshot <dir> copies that DB
-  into a fresh data dir, rebinds loopback origins/ports to the freshly booted app and
-  canary listener, recreates persona login credentials for fresh sessions, and starts
-  the normal agentic loop at 'investigation'. Phase-0 and the deterministic floor are
-  never re-run; meta.record has resumedFrom + snapshotSkippedMs. Checkpoints expire
-  after --snapshot-max-age-ms (24 h) and salted held-out checkpoints are refused unless
-  --allow-heldout-snapshot is passed. The resumed scorecard only counts oracle evidence
-  produced by requests in the resumed process; persisted engine evidence (findings,
-  facts, specs) is preserved exactly, and nothing is faked.
 
 Artifacts per cell:
   <out-dir>/<app>-seed<seed>-<mode>.json      Scorecard (benchmark grader schema)
@@ -479,10 +445,6 @@ export function parseRealisticArgs(
     'reuse-recon',
     'refresh-recon',
     'help',
-    'snapshot-after-floor',
-    'resume-snapshot',
-    'snapshot-max-age-ms',
-    'snapshot-refresh',
     'allow-heldout-snapshot',
     'ledger',
     'no-ledger',
@@ -525,8 +487,6 @@ export function parseRealisticArgs(
       verifier: 'auto',
       refreshRecon: a['refresh-recon'] === true,
       help: true,
-      snapshotMaxAgeMs: DEFAULT_SNAPSHOT_MAX_AGE_MS,
-      snapshotRefresh: false,
       allowHeldoutSnapshot: false,
       opaqueLabels: a['opaque-labels'] === true,
     }
@@ -537,25 +497,6 @@ export function parseRealisticArgs(
   const refreshRecon = a['refresh-recon'] === true
   if (refreshRecon && !reuseReconRaw)
     fail('--refresh-recon requires --reuse-recon <dir> (the snapshot directory to rewrite)')
-
-  const snapshotAfterFloorRaw = stringFlag(a, 'snapshot-after-floor')
-  if (a['snapshot-after-floor'] === true)
-    fail('--snapshot-after-floor requires a directory argument')
-  const resumeSnapshotRaw = stringFlag(a, 'resume-snapshot')
-  if (a['resume-snapshot'] === true) fail('--resume-snapshot requires a directory argument')
-  if (snapshotAfterFloorRaw && resumeSnapshotRaw) {
-    fail('use either --snapshot-after-floor or --resume-snapshot, not both')
-  }
-  if (resumeSnapshotRaw && reuseReconRaw)
-    fail('--resume-snapshot already carries Phase-0 state; drop --reuse-recon')
-  const snapshotRefresh = a['snapshot-refresh'] === true
-  if (snapshotRefresh && !snapshotAfterFloorRaw) {
-    fail('--snapshot-refresh requires --snapshot-after-floor <dir>')
-  }
-  const snapshotMaxAgeMs =
-    a['snapshot-max-age-ms'] === undefined
-      ? DEFAULT_SNAPSHOT_MAX_AGE_MS
-      : parsePositiveInt(stringFlag(a, 'snapshot-max-age-ms') ?? '', '--snapshot-max-age-ms')
 
   const modeRaw = stringFlag(a, 'mode') ?? 'grey-box'
   if (modeRaw !== 'black-box' && modeRaw !== 'grey-box' && modeRaw !== 'white-box') {
@@ -579,8 +520,7 @@ export function parseRealisticArgs(
       if (seed >= 1_000_000) fail(`dev seeds are 1..9999 (got ${seed}); add --held-out`)
     }
   }
-  // Same refusal as the run-snapshot path (SNAPSHOT_HELDOUT_REFUSED): a salted held-out cell never
-  // silently reuses a cached Phase-0 recon snapshot; the operator flag opts in (keys stay salt-bound).
+  // SNAPSHOT_HELDOUT_REFUSED: a salted held-out cell never silently reuses a cached Phase-0 recon snapshot; the operator flag opts in (keys stay salt-bound).
   if (heldOut && reuseReconRaw && a['allow-heldout-snapshot'] !== true) {
     fail(
       'SNAPSHOT_HELDOUT_REFUSED: --held-out --reuse-recon refuses cached Phase-0 recon snapshots ' +
@@ -665,9 +605,6 @@ export function parseRealisticArgs(
   const workerConcurrency = workerConcurrencyOverride ?? defaultWorkerConcurrency(noLlm)
   const outDirRaw = stringFlag(a, 'out-dir') ?? '.kovo/realistic-bench'
   const dataDirRaw = stringFlag(a, 'data-dir') ?? env.KOVO_DATA_DIR
-  if (resumeSnapshotRaw && noLlm) {
-    fail('--resume-snapshot requires the live agentic model; drop --no-llm')
-  }
   const synthRaw = stringFlag(a, 'synth')
   if (
     a.synth === true ||
@@ -675,8 +612,7 @@ export function parseRealisticArgs(
   ) {
     fail(`--synth must be one of ${SYNTH_BENCH_POLICIES.join(' | ')}`)
   }
-  if (synthRaw && (noLlm || resumeSnapshotRaw))
-    fail('--synth cannot be combined with --no-llm or --resume-snapshot')
+  if (synthRaw && noLlm) fail('--synth cannot be combined with --no-llm')
   if (synthRaw && a.ledger !== undefined)
     fail('--synth cannot be combined with --ledger: a scripted Synth-LLM cell is never promoted')
   if (a['synth-seed'] !== undefined && !synthRaw) fail('--synth-seed requires --synth <policy>')
@@ -712,22 +648,6 @@ export function parseRealisticArgs(
       ? { reuseReconDir: isAbsolute(reuseReconRaw) ? reuseReconRaw : resolve(reuseReconRaw) }
       : {}),
     refreshRecon,
-    ...(snapshotAfterFloorRaw
-      ? {
-          snapshotAfterFloorDir: isAbsolute(snapshotAfterFloorRaw)
-            ? snapshotAfterFloorRaw
-            : resolve(snapshotAfterFloorRaw),
-        }
-      : {}),
-    ...(resumeSnapshotRaw
-      ? {
-          resumeSnapshotDir: isAbsolute(resumeSnapshotRaw)
-            ? resumeSnapshotRaw
-            : resolve(resumeSnapshotRaw),
-        }
-      : {}),
-    snapshotMaxAgeMs,
-    snapshotRefresh,
     allowHeldoutSnapshot: a['allow-heldout-snapshot'] === true,
     ...(exposedSeedsRaw ? { exposedSeedsPath: exposedSeedsRaw } : {}),
     ...(heldoutSmokeDraw ? { heldoutSmokeDraw } : {}),

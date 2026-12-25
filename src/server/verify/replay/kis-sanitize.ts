@@ -71,17 +71,31 @@ function sanitizeFactBinary(
   return { bodyBase64: c.responseBodyBase64, truncated: c.responseBodyTruncated }
 }
 
-function sanitizeValue(v: unknown, canaries: readonly string[], depth = 0): unknown {
+/** Sanitizes every depth. `path` holds only the ancestors of `v`, so a shared (acyclic) reference is still sanitized. */
+function sanitizeValue(
+  v: unknown,
+  canaries: readonly string[],
+  path: WeakSet<object> = new WeakSet(),
+): unknown {
   if (typeof v === 'string') return redactKeepingCanaries(v, canaries)
-  if (depth > 32 || v === null || typeof v !== 'object') return v
+  if (v === null || typeof v !== 'object') return v
+  // A cycle has no sealable form: fail closed, never hand the raw (unredacted) ancestor back.
+  if (path.has(v)) throw new TypeError('KIS sanitize: cyclic value cannot be sealed')
+  path.add(v)
+  const sanitized = sanitizeObject(v, canaries, path)
+  path.delete(v)
+  return sanitized
+}
+
+function sanitizeObject(v: object, canaries: readonly string[], path: WeakSet<object>): unknown {
   const field = (k: unknown, x: unknown): unknown =>
     typeof x === 'string' && typeof k === 'string' && isKisCredentialKey(k) && !canaries.includes(x)
       ? fingerprint(x)
-      : sanitizeValue(x, canaries, depth + 1)
-  if (Array.isArray(v)) return v.map(x => sanitizeValue(x, canaries, depth + 1))
+      : sanitizeValue(x, canaries, path)
+  if (Array.isArray(v)) return v.map(x => sanitizeValue(x, canaries, path))
   // Map / Set / byte values are persisted by `recordKernelCall`, so they are sanitized like plain objects / text.
   if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, field(k, x)]))
-  if (v instanceof Set) return new Set([...v].map(x => sanitizeValue(x, canaries, depth + 1)))
+  if (v instanceof Set) return new Set([...v].map(x => sanitizeValue(x, canaries, path)))
   // Bytes are never rewritten (a redacted archive / PDF breaks its CRCs): secret-free bytes stay verbatim, else withheld.
   if (v instanceof Uint8Array) return kisBytesSecretFree(v, canaries) ? v : new Uint8Array(0)
   // `fromEntries` defines own properties: `out[k] = x` would run the `__proto__` setter and drop a recorded key.

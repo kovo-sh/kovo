@@ -58,7 +58,6 @@ export const ROUTE_BRANCH_DEBT: readonly RouteBranchDebt[] = [
   ['src/server/verify/coding-prove/prove-rejection-detail.ts', 'switch_case_arms', 2],
   ['src/server/verify/coding-prove/prove-script-preflight.ts', 'canonical_literal_branch', 2],
   ['src/server/verify/coding-prove/prove-single-hop.ts', 'canonical_literal_branch', 2],
-  ['src/server/verify/replay/composite-grant-helpers.ts', 'canonical_literal_branch', 1],
   ['src/server/verify/replay/kis-causal-capsule.ts', 'switch_case_arms', 17],
 ]
 
