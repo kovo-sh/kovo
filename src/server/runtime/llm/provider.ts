@@ -67,7 +67,7 @@ import {
   verifyOutboundProviderRequestIntegrity,
 } from './provider-stream.ts'
 import type { SecretSource } from './provider-stream.ts'
-import { SseResponseSignalTracker } from './provider-stream-inbound.ts'
+import { SseResponseSignalTracker, StreamFault } from './provider-stream-inbound.ts'
 import { runProviderResponseCooldownHooks } from './provider-transport-hooks.ts'
 import { createProviderStreamDeadline } from './provider-stream-deadline.ts'
 import { withParallelToolCalls } from './parallel-tool-calls.ts'
@@ -137,7 +137,7 @@ export function classifyProviderFailure(
   if (
     error instanceof BudgetExceededError
     || error instanceof EgressDeniedError
-    || error instanceof ProviderRequestMutationError
+    || error instanceof ProviderRequestMutationError || error instanceof StreamFault
   ) {
     return null
   }
@@ -509,16 +509,17 @@ function makeFetch(
               })
             }
             if (emitTelemetry) {
-              const truncatedToolCalls = internal.argTracker ? internal.argTracker.allDiagnostics().length : 0
               const isStalled = stalled !== null
               const isAborted = !isStalled && streamAborted
-              const isErrored = errored || (sawErrorFrame && retryTransientInFetch)
+              const isErrored = !isStalled && !isAborted && (errored || (sawErrorFrame && retryTransientInFetch))
+              // A failed stream cut its tool JSON short itself: that is the drop, never a truncated model reply.
+              const truncatedToolCalls = isErrored ? 0 : internal.argTracker?.allDiagnostics().length ?? 0
               const signals = responseSignals.snapshot()
               const notable = isStalled || truncatedToolCalls > 0 || isAborted || isErrored
                 || (signals !== null && (signals.refused || signals.empty || signals.finish === 'length'))
               if (shouldEmitUsage || reasoningTokens > 0 || notable) {
-                const outcome: ProviderUsageTelemetryOutcome = isStalled ? 'stalled' : truncatedToolCalls > 0 ? 'truncated'
-                  : isAborted ? 'aborted' : isErrored ? 'error' : 'ok'
+                const outcome: ProviderUsageTelemetryOutcome = isStalled ? 'stalled' : isErrored ? 'error'
+                  : truncatedToolCalls > 0 ? 'truncated' : isAborted ? 'aborted' : 'ok'
                 recordAttempt({
                   inputTokens: effectiveInputTokens,
                   cachedInputTokens: effectiveCachedInputTokens, ...cacheWriteTelemetry(usage),
@@ -672,6 +673,10 @@ function makeFetch(
         void sanitized.pipeTo(monitor.writable, { preventAbort: true }) // source errors become a typed drop via failStream
           .catch((pipeErr: unknown) => {
             if (!errored && !stalled && !streamAborted) {
+              if (pipeErr instanceof StreamFault) { // local refusal: untyped, so never re-sent
+                recordedParts.push('') // the HTTP exchange happened: record its status, body withheld
+                return failStream(pipeErr)
+              }
               const dropErr = pipeErr instanceof ProviderFailureError
                 ? withProviderFailureContext(pipeErr, { emitted: emittedAnyChunk, profileId })
                 : new ProviderFailureError(KOVO_MSG.streamDropped, {

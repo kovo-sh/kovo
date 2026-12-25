@@ -77,3 +77,18 @@ test('ordinary HTTP 400 validation / malformed / unauthenticated / repeated-key 
     assert.equal(l.pairsRecorded, 0, responseBody)
   }
 })
+
+test('a 2xx refusal envelope is a typed denial only when it serves no record beside the refusal', () => {
+  const soft = (body: unknown) => member({ status: 200, responseBody: JSON.stringify(body) })
+  const refusal = { error: { code: 'FORBIDDEN', message: 'nope' } }
+  const denied = ledger()
+  assert.equal(pairSequential(denied, owner(), soft(refusal)), true)
+  assert.equal(denied.pairs()[0]!.memberStatus, 200)
+  // Clean twin: the member was served the record, so the partial error is no denial of the operation.
+  const served = ledger()
+  assert.equal(
+    pairSequential(served, owner(), soft({ ...refusal, id: 3, name: 'renamed', owner: 'acme' })),
+    false,
+  )
+  assert.equal(served.pairsRecorded, 0)
+})

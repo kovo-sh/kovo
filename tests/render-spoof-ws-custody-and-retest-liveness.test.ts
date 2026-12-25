@@ -22,7 +22,7 @@ import type {
   ExploreScriptOutcome,
   RuntimeHttpResponse,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { renderExploreRun } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { renderExploreRun } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'

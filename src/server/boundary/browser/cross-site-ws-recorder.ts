@@ -12,6 +12,9 @@
  *   or a socket that closed with no refusal status on CDP or the wire (`blocked_by_browser`).
  * - Frames: every data frame (`webSocketFrameSent` / `...Received`, opcode 1 text or 2 base64 binary) in CDP order,
  *   its decoded payload bytes SHA-256'd at receipt; control frames (close / ping / pong) carry no data.
+ * - Close (`browser-ws-witness.ts`): `webSocketClosed` settles the socket without naming the side that closed it; one
+ *   still open when its page is torn down settles as `visit_teardown`. Only a handshake is ever waited on
+ *   (`pendingCount`), so a persistent socket never holds a drain.
  * - Host span: host clock (`crossSiteHostNow()`) at handshake send / response receipt and at each frame receipt.
  *
  * Custody: cookie values never leave this module (HMAC'd with the recording's session key, `crossSiteCookieHmac`).
@@ -21,6 +24,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { ObservedWsHandshake } from '../egress/ws-handshake-wire-observer.ts'
+import { BrowserWsCloseLedger, type WsCloseEnd } from './browser-ws-witness.ts'
 import { CROSS_SITE_CDP_MAX_RECORDS } from './cross-site-cdp-witness.ts'
 import type {
   CrossSiteAttachedCookies,
@@ -95,6 +99,8 @@ export interface CrossSiteWsCapture {
   readonly frames: readonly CapturedFrame[]
   /** Frames past the per-socket record ceiling (counted, never kept: the log is then truncated). */
   readonly omitted: number
+  /** How the socket ended (`open`: its page is still live, so `frames` may still grow). */
+  readonly end: WsCloseEnd
 }
 
 /** A recorded socket: settled, or still awaiting its handshake outcome (never sealed). */
@@ -108,10 +114,12 @@ export interface CrossSiteWsRecorder {
   ingest(method: string, params: Readonly<Record<string, unknown>>): void
   /** `requestId` names a WebSocket (its HTTP-side events belong to no HTTP exchange record). */
   isWebSocket(requestId: string): boolean
-  /** Sockets created but not yet settled. */
+  /** Sockets still awaiting their handshake outcome (an open or half-closed socket is not pending). */
   pendingCount(): number
   /** Every socket recorded so far, in creation order. */
   webSockets(): readonly CrossSiteWsRecord[]
+  /** The page is gone: every socket still open settles as `visit_teardown`. */
+  teardown(): void
 }
 
 type Json = Readonly<Record<string, unknown>>
@@ -128,11 +136,9 @@ interface MutableSocket {
   responseHeaders: Json | null
   status: number | null
   errorStatus: number | null
-  closed: boolean
   sent: number | null
   done: number | null
-  frames: CapturedFrame[]
-  omitted: number
+  readonly ledger: BrowserWsCloseLedger<CapturedFrame>
 }
 
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
@@ -221,7 +227,7 @@ function outcomeOf(
     }
   if (s.status !== null) return { kind: 'refused', status: s.status }
   if (s.errorStatus !== null) return { kind: 'refused', status: s.errorStatus }
-  if (!s.closed) return null
+  if (s.ledger.end.kind !== 'closed') return null
   // Chromium may close a refused socket without naming the status: the proxy read the server's own answer before
   // forwarding it. A wire `101` CDP never reported is Chromium failing the handshake itself, not a server refusal.
   if (wire?.response.kind === 'answered' && wire.response.status !== 101)
@@ -255,14 +261,14 @@ export function createCrossSiteWsRecorder(deps: {
     // Control frames (close 8 / ping 9 / pong 10) carry no application data.
     if (opcode === 8 || opcode === 9 || opcode === 10) return
     if (
-      s.frames.length >= CROSS_SITE_CDP_MAX_RECORDS ||
+      s.ledger.frames.length >= CROSS_SITE_CDP_MAX_RECORDS ||
       payload === null ||
       (opcode !== 1 && opcode !== 2)
     )
-      return void (s.omitted += 1)
+      return s.ledger.omit()
     const bytes = Buffer.from(payload, opcode === 2 ? 'base64' : 'utf8')
     const at = deps.hostNow()
-    s.frames.push({
+    s.ledger.retain({
       direction,
       opcode: opcode === 2 ? 'binary' : 'text',
       digest: sha256(bytes),
@@ -286,11 +292,9 @@ export function createCrossSiteWsRecorder(deps: {
         responseHeaders: null,
         status: null,
         errorStatus: null,
-        closed: false,
         sent: null,
         done: null,
-        frames: [],
-        omitted: 0,
+        ledger: new BrowserWsCloseLedger(),
       })
       return
     }
@@ -314,7 +318,7 @@ export function createCrossSiteWsRecorder(deps: {
       if (s.status === null) s.errorStatus ??= refusedStatusOf(str(p.errorMessage) ?? '')
       s.done ??= deps.hostNow()
     } else if (method === 'Network.webSocketClosed') {
-      s.closed = true
+      s.ledger.closeBoth('unattributed', null, null)
       s.done ??= deps.hostNow()
     }
   }
@@ -339,8 +343,9 @@ export function createCrossSiteWsRecorder(deps: {
             : (attachedOf(raw, deps.hmac) ?? wireAttachedOf(handshake, wire)),
         handshake,
         handshakeSpan: { sent: s.sent ?? s.done, done: s.done },
-        frames: [...s.frames],
-        omitted: s.omitted,
+        frames: [...s.ledger.frames],
+        omitted: s.ledger.omitted,
+        end: s.ledger.end,
       },
     }
   }
@@ -355,6 +360,7 @@ export function createCrossSiteWsRecorder(deps: {
       ...[...sockets.values()].map(recordOf),
       ...(omittedSockets > 0 ? [{ kind: 'overflow' as const, omitted: omittedSockets }] : []),
     ],
+    teardown: () => sockets.forEach(s => s.ledger.teardown()),
   }
 }
 

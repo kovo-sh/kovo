@@ -6,7 +6,8 @@
  * - Sanitized env: only the allowlisted path/locale keys below ever reach the shell (zero host secrets).
  * - Write-time disk spill: once combined stdout+stderr exceeds `maxInlineBytes`, the full raw output streams to
  *   `<scratch>/outputs/turn-<seq>.txt` and the response carries head + tail (cut at line boundaries),
- *   the exact `omitted` byte / line range, `outputPath` and `totalBytes`.
+ *   the exact `omitted` byte / line range, `outputPath` and `totalBytes`. A spill file is write-once: a runner over a
+ *   scratch dir that already holds spills (a replaced container) numbers past them, never over them.
  *
  * Executables stay on the immutable rootfs (`/usr/local/bin`); `/tmp` is mounted `noexec`.
  * Runtime imports are `node:*` only and protocol imports are type-only (Node type stripping in the image).
@@ -132,6 +133,21 @@ function snapToCodePoint(buf: Buffer, at: number, step: 1 | -1): number {
   return at
 }
 
+interface SpillFile {
+  readonly path: string
+  readonly fd: number
+}
+
+/** Create `path` exclusively (`O_EXCL`, which never follows a symlink either); null when the name is already taken. */
+function createSpillFile(path: string): SpillFile | null {
+  try {
+    return { path, fd: openSync(path, 'wx', 0o600) }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    return null
+  }
+}
+
 /** Interleaved stdout+stderr capture that switches to a disk spill once the inline budget is exceeded. */
 class OutputCapture {
   readonly chunks: Array<{ stream: 'stdout' | 'stderr'; data: Buffer }> = []
@@ -147,13 +163,13 @@ class OutputCapture {
   private newlines = 0
   private readonly sliceBytes: number
   private readonly maxInlineBytes: number
-  private readonly spillPath: () => string
+  private readonly openSpill: () => SpillFile
   outputPath: string | undefined
 
-  constructor(maxInlineBytes: number, spillPath: () => string) {
+  constructor(maxInlineBytes: number, openSpill: () => SpillFile) {
     this.maxInlineBytes = maxInlineBytes
     this.sliceBytes = Math.floor(maxInlineBytes / 2)
-    this.spillPath = spillPath
+    this.openSpill = openSpill
   }
 
   push(stream: 'stdout' | 'stderr', data: Buffer): void {
@@ -162,8 +178,9 @@ class OutputCapture {
       this.chunks.push({ stream, data })
       this.inlineBytes += data.length
       if (this.inlineBytes <= this.maxInlineBytes) return
-      this.outputPath = this.spillPath()
-      this.fd = openSync(this.outputPath, 'w', 0o600)
+      const spill = this.openSpill()
+      this.outputPath = spill.path
+      this.fd = spill.fd
       for (const chunk of this.chunks.splice(0)) this.spill(chunk.data)
       return
     }
@@ -268,7 +285,7 @@ export interface ShellExecRunnerOptions {
   scratchDir?: string
 }
 
-/** Session-scoped runner: `seq` numbers spill files per session (`turn-<seq>.txt`). */
+/** Session-scoped runner: `seq` numbers commands and their spill files (`turn-<seq>.txt`), skipping taken names. */
 export function createShellExecRunner(options: ShellExecRunnerOptions = {}) {
   const scratchDir = options.scratchDir ?? (process.env.KOVO_SCRATCH?.trim() || DEFAULT_SCRATCH)
   let seq = 0
@@ -295,10 +312,15 @@ export function createShellExecRunner(options: ShellExecRunnerOptions = {}) {
       LIMITS.maxInlineBytes,
     )
     seq += 1
-    const turn = seq
-    const capture = new OutputCapture(maxInlineBytes, () =>
-      join(scratchDir, 'outputs', `turn-${turn}.txt`),
-    )
+    let turn = seq
+    const capture = new OutputCapture(maxInlineBytes, () => {
+      for (;;) {
+        const spill = createSpillFile(join(scratchDir, 'outputs', `turn-${turn}.txt`))
+        if (spill !== null) return spill
+        seq += 1
+        turn = seq
+      }
+    })
     const startedAt = Date.now()
 
     return new Promise((resolve, reject) => {

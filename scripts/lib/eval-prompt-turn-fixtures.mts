@@ -24,10 +24,8 @@ import {
   renderRootBrief,
   renderRootWorkerBrief,
 } from '../../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import {
-  KOVO_SDK_DIR,
-  renderExploreRun,
-} from '../../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { KOVO_SDK_DIR } from '../../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { renderExploreRun } from '../../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import { ROOT_SESSION_TOOLS } from '../../src/server/engine/coding-swarm/root-session.ts'
 import type { RunSharedPlane } from '../../src/server/engine/coding-swarm/run-artifacts.ts'
 import { writeSharedPlaneReadme } from '../../src/server/engine/coding-swarm/shared-plane-readme.ts'

@@ -409,7 +409,7 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
             return
           }
           phase = 'body'
-          collectH2Body(stream, responseHeaders, cap, options.wholeBodyMaxBytes ?? null).then(result => {
+          collectH2Body(stream, { method: methodName, status }, responseHeaders, cap, options.wholeBodyMaxBytes ?? null).then(result => {
             if (settled) return
             settled = true
             signal.removeEventListener('abort', onAbort)

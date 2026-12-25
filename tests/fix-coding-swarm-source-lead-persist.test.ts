@@ -36,6 +36,7 @@ import type {
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
+import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const STORE_ORIGIN = 'https://source-lead-persist.example'
@@ -260,7 +261,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       workerId: 'w1',
       area: 'src/views',
       role: { kind: 'subworker', brief: 'read templates', coverage: null },
-      scratchDir: tmpdir(),
+      plane: hostOnlyPlaneOf(tmpdir()),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })
     const leadText =
@@ -395,7 +396,7 @@ describe('source-lead inert encoding keeps heuristic credential redaction custod
       workerId: 'w1',
       area: 'src/views',
       role: { kind: 'subworker', brief: 'read config', coverage: null },
-      scratchDir: tmpdir(),
+      plane: hostOnlyPlaneOf(tmpdir()),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })
     const json = 'fixturejsonvalueQ1'

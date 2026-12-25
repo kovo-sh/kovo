@@ -43,7 +43,7 @@ import type {
   RuntimeResponseBinaryCustody,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { formatProveValue } from './prove-console.ts'
-import { stripRoundScriptTypes } from './prove-round-source.ts'
+import { PROVE_SCRIPT_LINE_OFFSET, stripRoundScriptTypes } from './prove-round-source.ts'
 import { scrubbedCustodyBytes, writeRoundHarArtifact } from './prove-devtools-har.ts'
 import { bodyDigestOf } from './prove-http-body.ts'
 import { exploreWirePathOf } from './prove-explore-path.ts'
@@ -98,9 +98,6 @@ import {
 import { NO_AUTO_SETTLE } from '../../core/ports/explore-auto-settle.ts'
 import { refusedExploreOutcome } from './prove-explore-refused.ts'
 import type { ProveLogsPort } from './prove-logs.ts'
-
-/** Wrapper lines that precede the script's first line (`(async () => {` / `(async () => (`). */
-export const PROVE_SCRIPT_LINE_OFFSET = 1
 
 /** Explore-mode shapes are the runtime port's (`kernel.runExploreScript`); local aliases keep host call sites short. */
 export type ProveExploreInput = ExploreScriptInput

@@ -23,9 +23,8 @@ import type {
 import { premiseQueryOf } from '../src/server/engine/coding-swarm/kovo-run-premise.ts'
 import {
   isZeroEgressKovoRun,
-  parseKovoRunArgv,
+  parseKovoRunCommand,
   renderKovoRunUsage,
-  type KovoRunArgs,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
@@ -53,6 +52,8 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const MARK = 'kovo_rb_5e2a9c7f1d3b4a6c8e0f2d4b6a8c0e1f'
@@ -290,14 +291,8 @@ describe('premise query parity with settleProveIntraTenantRbac', () => {
 })
 
 describe('kovo-run --premise grammar', () => {
-  const parse = (argv: readonly string[]) => parseKovoRunArgv(argv)
-  const premiseArgs = (argv: readonly string[]) => {
-    const a = parse(argv)
-    assert.equal(typeof a, 'object', String(a))
-    const args = a as KovoRunArgs
-    assert.ok(args.premise !== undefined)
-    return { ...args, premise: args.premise }
-  }
+  const parse = (argv: readonly string[]) => parseKovoRunCommand(argv)
+  const premiseArgs = (argv: readonly string[]) => kovoRunCommandOf('premise', argv)
 
   it('parses to the typed host query; zero-egress for audit workers; listed in usage', () => {
     const argv = ['--premise', 'DELETE /api/users/1', '--as', 'member']
@@ -412,7 +407,7 @@ describe('worker loopback: --premise over the real hosted runtime sends 0 reques
         area: 'repo:svc',
         target,
         sessionId: 's-w1',
-        scratchDir: join(scratch, 'w1'),
+        ...hostOnlySession(join(scratch, 'w1')),
         signal: new AbortController().signal,
         admitTurn: () => true,
         contextWindow: 32_000,

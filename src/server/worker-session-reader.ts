@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { isAsciiDigit, isWordChar } from './core/text/ascii-chars.ts'
 import { parseSessionId } from './core/ids/custody-ids.ts'
 import { hasProveStep, parseCodingSwarmCommand, type ParsedCodingSwarmCommand } from './engine/coding-swarm/builtin-command-parser.ts'
+import { parseProveHeader } from './engine/coding-swarm/kovo-run-prove-text.ts'
 import { mountedRepoReaderPort } from './core/ports/storage-boundary-ports.ts'
 import { safeJsonParse } from './core/ports/store-primitives.ts'
 import { loadRunPersonaKeyring } from './boundary/custody/vault.ts'
@@ -234,17 +235,27 @@ function verificationConfirmed(resultText: string): boolean {
   return trimmed.startsWith('{') && confirmedDocument(safeJsonParse<unknown>(trimmed, null))
 }
 
+/** True when a `kovo-run --json` v2 verdict document's header is a confirmation. */
+function confirmedHeader(doc: unknown): boolean {
+  if (doc === null || typeof doc !== 'object' || !('header' in doc)) return false
+  return typeof doc.header === 'string' && parseProveHeader(doc.header)?.kind === 'confirmed'
+}
+
 /**
- * A prove body carries a confirmed verdict. A compound call prints every builtin's output in order, so the verdict is any
- * top-level JSON document at a line boundary: one compact `{...}` line, or a column-0 `{` ... `}` pretty block.
+ * A prove body carries a confirmed verdict: a plain-text `CONFIRMED <oracle>[/<mode>] r<N>` header line
+ * (`parseProveHeader`), the `--json` v2 document's `header`, or a historical `confirmed: true` document. A compound call
+ * prints every builtin's output in order, so a document is any top-level one at a line boundary: one compact `{...}`
+ * line, or a column-0 `{` ... `}` pretty block.
  */
 function proveBodyConfirmed(body: string): boolean {
   const lines = body.trim().split('\n')
   for (let i = 0; i < lines.length; i++) {
+    if (parseProveHeader(lines[i]!)?.kind === 'confirmed') return true
     if (!lines[i]!.startsWith('{')) continue
     const end = lines[i] === '{' ? lines.indexOf('}', i + 1) : i
     if (end < 0) continue
-    if (confirmedDocument(safeJsonParse<unknown>(lines.slice(i, end + 1).join('\n'), null))) return true
+    const doc = safeJsonParse<unknown>(lines.slice(i, end + 1).join('\n'), null)
+    if (confirmedDocument(doc) || confirmedHeader(doc)) return true
   }
   return false
 }
@@ -316,7 +327,7 @@ function previewToolCall(call: SessionToolCall, secrets: readonly NamedSecret[])
     tc.status = isErr || exit !== 0 ? 'error' : 'ok'
   } else if (call.name === CODING_SWARM_SHELL_TOOL) {
     // `kovo-run --prove` (historical: `kovo-prove`) exits 0 only on a kernel confirmation; its body (or, in a
-    // builtin `&&` chain, one step's output in it) is the kernel verdict JSON.
+    // builtin `&&` chain, one step's output in it) is the kernel verdict (`proveBodyConfirmed`).
     const { exit, body } = codingSwarmShellResult(result.text)
     if (exit !== undefined) tc.argsPreview = `${tc.argsPreview} → exit ${exit}`.trim()
     const proved = isCodingSwarmProveCall(call.arguments) && proveBodyConfirmed(body)

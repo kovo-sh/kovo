@@ -100,8 +100,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
         area: 'src',
         role: { kind: 'subworker', brief: 'verify leads', coverage: null },
         ledger: { sourceRoutes },
-        scratchDir: join(dir, workerId),
-        hostPlane,
+        plane: hostPlane,
       })
     emitters.set(workerId, emitter)
     return emitter.runBoardCommand(argv, undefined)

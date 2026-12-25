@@ -102,6 +102,8 @@ interface RoleSlotGapFacts {
   readonly kind: 'role_slot_gap'
   readonly origin: SlotOrigin
   readonly missing: readonly string[]
+  /** Slots holding more arms than the settlement can attribute (the host never picks one of them). */
+  readonly ambiguous: readonly string[]
   readonly present: readonly string[]
   /** Declared persona names a role slot carried verbatim (exact membership in the declared persona set). */
   readonly personaCollisions: readonly string[]
@@ -330,6 +332,31 @@ interface DeniedReadPairGapFacts {
   }
 }
 
+/** The custody arm a stored `compute_expr` round left open. */
+export type StoredRenderMissingArm =
+  | 'challenge_store'
+  | 'benign_store'
+  | 'baseline_read'
+  | 'control_render'
+  | 'challenge_render'
+
+/**
+ * A stored `compute_expr` round (`baseline read < benign store < control render < challenge store < challenge render`)
+ * with an open arm: the 1-based steps of the stores the round did record and of the reads that could have rendered them.
+ */
+export interface StoredRenderGapFacts {
+  readonly kind: 'stored_render_gap'
+  readonly missing: readonly StoredRenderMissingArm[]
+  /** `null`: the round recorded no request carrying the benign handle. */
+  readonly benignStoreStep: number | null
+  /** `null`: the round recorded no request carrying a challenge handle. */
+  readonly challengeStoreStep: number | null
+  /** 1-based steps of the reads bound `beforeRead` / `afterRead`. */
+  readonly boundReadSteps: readonly number[]
+  /** 1-based steps of the unbound exchanges carrying no host handle. */
+  readonly unboundReadSteps: readonly number[]
+}
+
 /** Closed sentinel: the settlement computed no structured witness (telemetry: `witness_kind.none`). */
 interface UnwitnessedFacts {
   readonly kind: 'unwitnessed'
@@ -353,6 +380,7 @@ export type RoundRejectFacts =
   | PublicVetoFacts
   | SeedCustodyFacts
   | DeniedReadPairGapFacts
+  | StoredRenderGapFacts
   | UnwitnessedFacts
 
 export type RoundRejectKind = RoundRejectFacts['kind']
@@ -429,6 +457,7 @@ export function rejectFactsWithLeaves(
     case 'private_read_custody_gap':
     case 'public_veto':
     case 'seed_custody_fact':
+    case 'stored_render_gap':
     case 'unwitnessed':
       return facts
     default:

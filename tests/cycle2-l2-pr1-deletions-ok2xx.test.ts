@@ -25,6 +25,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const newBoard = () => new SwarmBoard(() => assert.fail('no truncation expected'))
@@ -186,7 +187,7 @@ describe('one ok2xxOps writer', () => {
       area: 'src',
       target: `${TARGET}/`,
       sessionId: 'c2l2:w1',
-      scratchDir: join(dir, 'w1'),
+      ...hostOnlySession(join(dir, 'w1')),
       signal: new AbortController().signal,
       admitTurn: () => true,
       contextWindow: 200_000,

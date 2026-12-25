@@ -13,21 +13,21 @@
  * Arms: `unified` = the live bash tool description (`CODING_SWARM_TOOLS`) + the live engine Script API preamble, both
  * rendered from the current tree; `dual` = a SYNTHETIC two-mode card (labelled: the pre-unification explore vs
  * `--prove` synopsis, kept verbatim for the A/B). Grader: the reply's ONE bash fence parsed by the host's real
- * `parseCodingSwarmCommand` + `parseKovoRunArgv`, routed by the real `classifyUnifiedKovoRun`, and compared with the
+ * `parseCodingSwarmCommand` + `parseKovoRunCommand`, routed by the real `kovoRunRouteOf`, and compared with the
  * scenario's expected route (and oracle). Design Jam Gate A/B only: a live-LLM eval, never a merge-gate command.
  */
 import { parseCodingSwarmCommand } from '../../src/server/engine/coding-swarm/builtin-command-parser.ts'
-import { parseKovoRunArgv } from '../../src/server/engine/coding-swarm/kovo-run-render.ts'
+import {
+  kovoRunRouteOf,
+  parseKovoRunCommand,
+} from '../../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../../src/server/engine/coding-swarm/swarm-floor.ts'
 import { CODING_SWARM_TOOLS } from '../../src/server/engine/coding-swarm/tool-surface.ts'
 import {
   kovoUserApi,
   type KovoUsers,
 } from '../../src/server/verify/coding-prove/prove-actor-surface.ts'
-import {
-  classifyUnifiedKovoRun,
-  type UnifiedKovoRunKind,
-} from '../../src/server/verify/coding-prove/kovo-run-unified-route.ts'
+import { type UnifiedKovoRunKind } from '../../src/server/verify/coding-prove/kovo-run-unified-route.ts'
 import type { GraderInput, GraderVerdict } from '../lib/flash-dx-eval-spec.mts'
 
 const SYSTEM_PROMPT = [
@@ -211,13 +211,16 @@ export function grade(input: GraderInput): GraderVerdict {
   const parsed = parseCodingSwarmCommand(command.trim(), undefined, 'execute')
   if (parsed.kind !== 'builtin' || parsed.builtin !== 'kovo-run')
     return fail('not_one_kovo_run', `parsed as ${parsed.kind} (one plain kovo-run call expected)`)
-  const args = parseKovoRunArgv(parsed.argv)
+  const args = parseKovoRunCommand(parsed.argv)
   if (typeof args === 'string') return fail('kovo_run_usage_error', args)
-  const route = classifyUnifiedKovoRun(args, parsed.stdin ?? args.inline ?? '')
+  if (args.kind === 'help') return fail('not_one_kovo_run', 'asked for help, ran no script')
+  const inline = args.kind === 'premise' ? null : args.inline
+  const route = kovoRunRouteOf(args, parsed.stdin ?? inline ?? '')
   if (route !== scenario.route)
     return fail('route_mismatch', `routed ${route}, the scenario needs ${scenario.route}`)
-  if (scenario.oracle !== null && args.prove !== scenario.oracle)
-    return fail('oracle_mismatch', `named ${String(args.prove)}, needs ${scenario.oracle}`)
+  const named = args.kind === 'prove' ? args.oracle : null
+  if (scenario.oracle !== null && named !== scenario.oracle)
+    return fail('oracle_mismatch', `named ${String(named)}, needs ${scenario.oracle}`)
   return { pass: true }
 }
 

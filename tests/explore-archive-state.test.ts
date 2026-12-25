@@ -21,7 +21,7 @@ import { join } from 'node:path'
 import { createContext } from 'node:vm'
 import { after, before, describe, test } from 'node:test'
 
-import { renderExploreRun } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { renderExploreRun } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import {
   type ExploreRecordedExchange,
   type ExploreRoundIo,

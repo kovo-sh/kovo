@@ -66,7 +66,8 @@ describe('real processes', { concurrency: true }, () => {
       confirmedCount: 0,
       judgedCount: 0,
       sourceEvidencedCount: VIOLATIONS * report.controls.length,
-      internalInvestigationLeads: 0,
+      // The board-lead control never argues its run's own wire leads, so they stay internal; the other promotes them all.
+      internalInvestigationLeads: VIOLATIONS,
       strayResults: 0,
       exitCode: 0,
     })

@@ -17,7 +17,7 @@ import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 export type UnifiedKovoRunKind = 'explore' | 'prove_inline' | 'prove_oracle' | 'premise'
 
 /**
- * The routing view of the engine's parsed `kovo-run` argv (`KovoRunArgs` in `engine/coding-swarm/kovo-run-render.ts`):
+ * The routing view of the engine's parsed `kovo-run` argv (`KovoRunCommand` in `engine/coding-swarm/kovo-run-render.ts`):
  * declared here structurally so the verify layer never imports the engine.
  */
 interface KovoRunRouteArgs {

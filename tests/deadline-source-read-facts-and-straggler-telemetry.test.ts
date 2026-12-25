@@ -29,6 +29,7 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const ORIGIN = 'http://app.test'
 const NOW = 1_000_000
@@ -126,13 +127,12 @@ describe('P1-A: source reads are not live-probe progress', () => {
       area: 'repo:app',
       target: ORIGIN,
       sessionId: 's-w1',
-      scratchDir: join(scratch, 'w1'),
+      ...hostOnlySession(join(scratch, 'w1')),
       signal: new AbortController().signal,
       admitTurn: () => true,
       contextWindow: 64_000,
       toolOutputMaxBytes: 16_384,
-      budgetUsd: 0.35,
-      deadlineMs: () => NOW + 160_000,
+      runway: { kind: 'bounded', budgetUsd: 0.35, deadlineMs: () => NOW + 160_000 },
     })
     // Turn 4: a child's prose reply is warned once; turn 5's ends its session.
     assert.equal(r.turns, 5)

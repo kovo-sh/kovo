@@ -11,15 +11,14 @@
  *     host's `KOVO_RUN_EXIT` taxonomy (refusal / host error / filtered verdict) before `prove_result_unparsed` unless
  *     a settlement member (`"reasonCode": ...`) survived the filter, which keeps the actual code; a W1-format plain-text
  *     verdict or `--json` v2 document is read by its header (`parseProveHeader`, the one header grammar); a
- *     `--dry-run` (static preflight only) or a CLI usage refusal (the `usageError` document) never `settles`;
+ *     `--dry-run` (static preflight only) or a CLI usage refusal (its text line or `usageError` document) never `settles`;
  *   - `settlementSourceOf`: a verdict row's `source` tag, else its host settlement `mode` (rows written before the
  *     tag), so floor vs `agent_prove` attribution never collapses to `untagged` when the host recorded it.
  */
 import {
   isZeroEgressKovoRun,
   KOVO_RUN_EXIT,
-  kovoRunHelpOf,
-  parseKovoRunArgv,
+  parseKovoRunCommand,
 } from '../../src/server/engine/coding-swarm/kovo-run-render.ts'
 import {
   parseProveHeader,
@@ -248,9 +247,9 @@ export function classifyKovoRunCall(
   pipeArgv: readonly string[] | null,
   result: KovoRunResult | null,
 ): KovoRunCallClass {
-  if (kovoRunHelpOf(argv) !== null) return { kind: 'help' }
-  const args = parseKovoRunArgv(argv)
-  const prove = typeof args === 'string' ? argv.some(isProveFlag) : args.prove !== undefined
+  const args = parseKovoRunCommand(argv)
+  if (typeof args !== 'string' && args.kind === 'help') return { kind: 'help' }
+  const prove = typeof args === 'string' ? argv.some(isProveFlag) : args.kind === 'prove'
   if (!prove) return { kind: 'explore' }
   // Static preflight only, or refused by the CLI grammar before any host call: no settlement can follow.
   const cliSettles = typeof args !== 'string' && !isZeroEgressKovoRun(argv)
@@ -262,6 +261,8 @@ export function classifyKovoRunCall(
   const parsed = parseObject(body)
   const header = proveHeaderOf(parsed, body)
   if (header !== null) return headerProveCall(header, cliSettles)
+  if (KOVO_RUN_USAGE_RE.test(body))
+    return { kind: 'prove', confirmed: false, oracle: null, reasonCode: 'uncoded', settles: false }
   if (!parsed) {
     const members = settlementMembersOf(body, pipeArgv)
     return filteredProveCall(members, result.exit, pipeArgv !== null, cliSettles)
@@ -334,6 +335,9 @@ function filteredProveCall(
     settles,
   }
 }
+
+/** The one-line usage refusal of a `kovo-run` call (its `--json` twin is the `usageError` document). */
+export const KOVO_RUN_USAGE_RE = /^kovo-run: [\s\S]*Run: kovo-run --help\s*$/
 
 /** `--prove` / its `--oracle` alias (bare or `=value`): a prove command line even when the grammar refuses it. */
 const isProveFlag = (a: string): boolean =>

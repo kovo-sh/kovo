@@ -73,6 +73,11 @@ export type WitnessReplay = Pick<
   'actorPersona' | 'method' | 'origin' | 'pathAndQuery' | 'requestHeaders'
 > & { readonly requestBody?: string | undefined }
 
+/** What a witness replay answered: the whole recorded exchange (a login redirect shows only in its headers). */
+export type WitnessReplayOutcome =
+  | { readonly kind: 'sent'; readonly exchange: RecordedProveExchange }
+  | { readonly kind: 'refused'; readonly reason: 'anti_forgery_unarmed' }
+
 /** `ex` presents another principal's anti-forgery custody and the `control` jar holds no anonymous pair to replace it. */
 async function antiForgeryUnarmed(
   core: ProveHostCore,
@@ -99,10 +104,7 @@ export async function sendWitnessReplay(
   state: RoundState,
   persona: string,
   source: WitnessReplay,
-): Promise<
-  | { readonly kind: 'sent'; readonly status: number }
-  | { readonly kind: 'refused'; readonly reason: 'anti_forgery_unarmed' }
-> {
+): Promise<WitnessReplayOutcome> {
   if (persona === ANONYMOUS_PERSONA && (await antiForgeryUnarmed(core, state, source)))
     return { kind: 'refused', reason: 'anti_forgery_unarmed' }
   const url = `${source.origin}${source.pathAndQuery}`
@@ -125,7 +127,7 @@ export async function sendWitnessReplay(
     },
     demandKey: `${persona}\0${source.method}\0${url}`,
   })
-  return { kind: 'sent', status: sent.status }
+  return { kind: 'sent', exchange: sent }
 }
 
 /** Send the anonymous control of the round's `probe` after it for `call`, under the custody above. */

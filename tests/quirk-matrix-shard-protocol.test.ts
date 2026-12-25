@@ -52,6 +52,12 @@ const DEFECTS: readonly MatrixDefect[] = [
     id: 'open-redirect',
     defect: { oracle: 'header_contract', method: 'GET', transport: 'http', concurrent: false },
     app: edgeApp,
+    cleanGuard: {
+      kind: 'denies',
+      // An off-site `next` was asked for and replaced by the local landing page.
+      decided: ({ req, res }) =>
+        /^https?:/.test(queryOf(req).get('next') ?? '') && res.headers['location'] === '/home',
+    },
     inapplicable: {
       Q12: ['bom', 'deep-envelope', 'domain-error-field', 'flight-text', 'ndjson', 'sse', 'xssi'],
       Q16: [
@@ -84,6 +90,11 @@ const DEFECTS: readonly MatrixDefect[] = [
       concurrent: false,
     },
     app: edgeApp,
+    cleanGuard: {
+      kind: 'denies',
+      decided: ({ ctx, req, res }) =>
+        pathOf(req) === '/api/admin/records' && res.status === 401 && !bearerPersona(ctx, req),
+    },
     inapplicable: {
       Q16: ['308-trailing-slash', 'matrix-params', 'prg-303-create', 'put-302-get'],
       Q19: ['429-retry-after'],

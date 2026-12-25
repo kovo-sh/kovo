@@ -4,6 +4,7 @@
  * {@link exchangeMentions} / {@link exchangeShowsMention} scan an exchange's host-recorded planes for an id under the custody
  * matching documented on them (veto vs. credit reading). Pure, deterministic, zero I/O; never imports a k3 oracle.
  */
+import { sealedRequestPayload } from '../evidence-view/custody-view.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
@@ -13,8 +14,6 @@ import type { RecordedRequest } from './evidence-binding.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import { extractRequestAddressSurface, touchOf, type ObjectTouch } from './object-address.ts'
 import { foldRequestHeaders, type AddressRequest } from './object-address-planes.ts'
-import { readRequestWireBody, requestWireJson } from './typed-outcome.ts'
-import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 
 const CUSTODY_EPOCH = Object.freeze({ id: 'tenancy-fact-transcript' })
 /**
@@ -45,15 +44,9 @@ const NO_REQUEST_BODY: SealedRequestBody = Object.freeze({ text: '', json: undef
  * body repeating a JSON key, whose two readings no decoded plane carries).
  */
 export function sealedRequestBody(v: EvidenceView, f: FactExchange): SealedRequestBody | null {
-  const r = v.ref(f.exchangeId)
-  if ('kind' in r) return null
-  const t = v.rawBodyText(r, 'request')
-  if ('kind' in t) return t.suffix === 'envelope_absent' ? NO_REQUEST_BODY : null
-  const text = v.read(t)
-  const wire = readRequestWireBody(text, undefined)
-  if (wire.kind === 'raw_wire' && !wire.decoded.ok && wire.decoded.reason === 'json_duplicate_key')
-    return null
-  return { text, json: requestWireJson(wire, MAX_WIRE_BODY_CHARS) }
+  const body = sealedRequestPayload(v, f)
+  if (body.kind === 'wire') return { text: body.text, json: body.json }
+  return body.kind === 'none' ? NO_REQUEST_BODY : null
 }
 const LOSSY_REQUEST_BODY = Object.freeze({ kind: 'pre_parsed_lossy' } as const)
 /**

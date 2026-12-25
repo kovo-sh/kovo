@@ -5,7 +5,7 @@
  * persona's attested tenant / role), the ONE host-ledger `victimCanary` mint and the anonymous replay of the contract
  * violation (the kernel's public-data veto), which the host records before this builder runs
  * ({@link fieldScopeAnonProbeOf}, `preparations/field-scope-rls.ts`). The script names the `baseline` (privileged canonical
- * read) and `probe` arms and the claim's `objectId` / `fieldPath` (`--args`); the kernel itself derives every `p_low`
+ * read; `kovo.prove`'s `control` names the same arm) and `probe` arms and the claim's `objectId` / `fieldPath` (`--args`); the kernel itself derives every `p_low`
  * canonical-read mask from the transcript and binds `objectId` through the privileged read's own `c` at
  * `(objectId, fieldPath)`. Never decides a verdict; relays the kernel's verdict verbatim.
  *
@@ -112,18 +112,22 @@ type FieldScopeClaimParams =
   | { readonly kind: 'claim'; readonly objectId: string; readonly fieldPath: string }
   | { readonly kind: 'gap'; readonly hint: string }
 
+const CLAIM_SPELLING =
+  "kovo.prove({ params: id => ({ objectId: id, fieldPath: '<field>' }) }) (id: the setup thunk's value) or " +
+  `--args '{"objectId":"<id>","fieldPath":"<field>"}'`
+
 function claimParamsOf(args: Readonly<Record<string, unknown>>): FieldScopeClaimParams {
   const objectId = args['objectId']
   const rawPath = args['fieldPath']
   if (typeof objectId !== 'string' || objectId.trim() === '')
     return {
       kind: 'gap',
-      hint: `Name the object: --args '{"objectId":"<id>","fieldPath":"<field>"}'.`,
+      hint: `Name the object: ${CLAIM_SPELLING}.`,
     }
   if (typeof rawPath !== 'string' && !Array.isArray(rawPath))
     return {
       kind: 'gap',
-      hint: `Name the masked field: --args '{"objectId":"<id>","fieldPath":"<field>"}'.`,
+      hint: `Name the masked field: ${CLAIM_SPELLING}.`,
     }
   try {
     return {
@@ -292,8 +296,9 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
         gap(
           pathTemplate,
           'missing_witness_role',
-          `Record p_priv's canonical read as the baseline arm (${ORACLE_DOC} shows the runnable round), then mark ` +
-            "p_low's alternate op as the probe: await kovo.prove({ probe: () => low.fetch(altUrl, init) })",
+          `Record p_priv's canonical read as the baseline arm (the control of kovo.prove; ${ORACLE_DOC} shows the ` +
+            "runnable round) and mark p_low's alternate op as the probe: await kovo.prove({ probe: () => low.fetch(altUrl, init), " +
+            'control: () => owner.fetch(docUrl) })',
         ),
         roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', {
           baseline: priv,

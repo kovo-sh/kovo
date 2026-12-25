@@ -38,6 +38,7 @@ import { Store } from '../src/server/store.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const TARGET = 'http://app.test'
 const PREFIX = 'coding_swarm.worker_usage.w1.'
@@ -149,7 +150,7 @@ async function runStoppedWorker(): Promise<Run> {
     area: 'repo:svc',
     target: TARGET,
     sessionId: 's-w1',
-    scratchDir: join(root, 'w1'),
+    ...hostOnlySession(join(root, 'w1')),
     signal: ac.signal,
     admitTurn: () => true,
     contextWindow: 64_000,

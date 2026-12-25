@@ -28,6 +28,7 @@ import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-er
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -111,7 +112,7 @@ async function runWorker(
     area: 'src/api',
     target: TARGET,
     sessionId: 's-w1',
-    scratchDir: join(root, 'w1'),
+    ...hostOnlySession(join(root, 'w1')),
     signal: new AbortController().signal,
     admitTurn: () => true,
     contextWindow: 64_000,
@@ -141,7 +142,7 @@ describe('child prose-only reply', () => {
 describe('[host progress] line', () => {
   test('carries the run facts and no per-worker activity tail', async () => {
     const h = await runWorker(n => (n <= 2 ? reply('', [bash(`c${n}`, 'ls')]) : reply('done')), {
-      budgetUsd: 1,
+      runway: { kind: 'bounded', budgetUsd: 1, deadlineMs: () => null },
     })
     assert.equal(h.result.turns, 4)
     for (const n of [1, 2]) {

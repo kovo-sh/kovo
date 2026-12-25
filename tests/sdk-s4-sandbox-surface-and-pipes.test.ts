@@ -44,6 +44,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -142,7 +143,7 @@ async function runSteps(
     area: 'repo:svc',
     target: TARGET,
     sessionId: 's-w1',
-    scratchDir,
+    ...hostOnlySession(scratchDir),
     signal: new AbortController().signal,
     admitTurn: () => true,
     contextWindow: 32_000,

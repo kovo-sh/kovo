@@ -18,7 +18,7 @@
  *
  * Metamorphic law, flagless === flagged: each cell runs its ONE `kovo.prove`-marked script twice, as the agent would type
  * it: flagged (`kovo-run --oracle <o>`) and flagless (`kovo-run`), both parsed by the real argv grammar and routed by
- * `classifyUnifiedKovoRun`. Confirmation, settled oracle and reason code never depend on the flag; the cells where they
+ * `kovoRunRouteOf`. Confirmation, settled oracle and reason code never depend on the flag; the cells where they
  * still do are pinned in `FLAGLESS_GAPS`.
  *
  * Cells the production chain cannot settle yet are pinned in `RECALL_GAPS` with their typed fail-closed rejection
@@ -29,12 +29,14 @@ import { after, before, describe, it, type TestContext } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { attestHostVerifiedPremise } from '../src/server/core/host-verified-premise.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { parseKovoRunArgv } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import {
+  kovoRunRouteOf,
+  parseKovoRunCommand,
+} from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import type { BrowserSinkCustody } from '../src/server/kernel/causal/adapters/browser-exec-parity.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import '../src/server/storage/oob-relay.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
-import { classifyUnifiedKovoRun } from '../src/server/verify/coding-prove/kovo-run-unified-route.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
@@ -200,11 +202,13 @@ type Route = 'flagged' | 'flagless'
 
 /** The proof input the worker loop derives from one `kovo-run` command line (`worker-loop.ts`: argv, then route). */
 function kovoRunInput(argv: readonly string[], script: string) {
-  const args = parseKovoRunArgv(argv)
-  if (typeof args === 'string') return assert.fail(args)
-  const { mode, prove = UNIVERSAL_PROVE_ORACLE } = args
-  const input = { oracle: prove, script, ...(mode === undefined ? {} : { mode }) }
-  return { kind: classifyUnifiedKovoRun(args, script), input }
+  const command = parseKovoRunCommand(argv)
+  if (typeof command === 'string') return assert.fail(command)
+  if (command.kind !== 'prove' && command.kind !== 'script') return assert.fail(command.kind)
+  const oracle = command.kind === 'prove' ? command.oracle : UNIVERSAL_PROVE_ORACLE
+  const { mode } = command
+  const input = { oracle, script, ...(mode === null ? {} : { mode }) }
+  return { kind: kovoRunRouteOf(command, script), input }
 }
 
 async function proveCell(

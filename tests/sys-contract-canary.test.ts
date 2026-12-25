@@ -127,8 +127,8 @@ import {
 import {
   KOVO_SDK_DIR,
   KOVO_SDK_DTS_FILE,
-  kovoRunHelpOf,
-  parseKovoRunArgv,
+  renderKovoRunHelp,
+  parseKovoRunCommand,
   renderKovoRunDiscoveryLine,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { renderDiffSettle } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
@@ -175,6 +175,7 @@ import { PROVE_WITNESS_KINDS } from '../src/server/verify/coding-prove/prove-sea
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
 import { booleanPairCarrierRejection } from '../src/server/verify/coding-prove/boolean-carrier-guard.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -255,7 +256,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
   }
   // The explicit `--prove <oracle>` catalog is one on-demand registry render: every routable name and alias in
   // `kovo-run --help`, every dialect mode / id in its `/kovo-sdk/oracles/<oracle>.md` contract.
-  const help = kovoRunHelpOf(['--help'])!.text
+  const help = renderKovoRunHelp()
   for (const name of oracleNames) assert.ok(help.includes(name), `oracle ${name} in kovo-run --help`)
   for (const route of describeOracles())
     for (const alias of route.aliases)
@@ -336,19 +337,19 @@ test('rendered prompts, docs and tool schemas only reference mounted paths and v
         if (arg === '<mode>') return helpRoute.spec.modes[0]!.mode
         return arg
       })
-      const help = kovoRunHelpOf(helpArgs)
+      const asked = parseKovoRunCommand(helpArgs)
+      const isHelp = typeof asked !== 'string' && asked.kind === 'help'
       const scriptArgv =
-        help === null
+        !isHelp
           ? argv
           : argv
               .filter(arg => arg !== '--help' && arg !== '-h')
               .map(arg => (arg === '--oracle' ? '--prove' : arg))
-      const args = parseKovoRunArgv(scriptArgv)
+      const args = parseKovoRunCommand(scriptArgv)
       assert.ok(typeof args !== 'string', `kovo-run${syntax}: ${String(args)}`)
-      if (help !== null) {
-        assert.equal(help.exitCode, 0, help.text)
+      if (isHelp) {
         helpCalls += 1
-      } else if (args.prove !== undefined) {
+      } else if (args.kind === 'prove') {
         proveCalls += 1
       } else {
         exploreCalls += 1
@@ -375,10 +376,9 @@ test('kovo.diff settle commands parse back to the fitted (oracle, mode, op) and 
   commands.forEach((cmd, i) => {
     const argv = kovoRunArgvOf(cmd.replace(/^kovo-run /, ''))
     assert.ok(argv, cmd)
-    const args = parseKovoRunArgv(argv)
-    assert.ok(typeof args !== 'string', `${cmd}: ${String(args)}`)
+    const args = kovoRunCommandOf('prove', argv)
     const want = expected[i]!
-    assert.deepEqual([args.prove, args.mode, args.op, args.from], [want.oracle, want.mode, op, 'r7'])
+    assert.deepEqual([args.oracle, args.mode, args.op, args.from], [want.oracle, want.mode, op, 'r7'])
   })
   // No fitting registry mode: fail closed with no proof command at all (never a runnable guess or a placeholder).
   const fill = renderDiffSettle('r7', { kind: 'ambiguous', diffCalls: 1, matches: [match], candidates: [] })
@@ -478,7 +478,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
 })
 
 test('zero-account prompt and recovery hints advertise the denied control versus identity variant route', () => {
-  assert.ok(kovoRunHelpOf(['--help'])!.text.split('\n').some(l => l.startsWith('  auth_bypass: ')))
+  assert.ok(renderKovoRunHelp().split('\n').some(l => l.startsWith('  auth_bypass: ')))
   // The control-vs-identity-variant choreography is the registry route note, rendered into its per-oracle doc.
   const doc = KOVO_SDK_ORACLE_DOCS['oracles/auth_bypass.md']!()
   assert.ok(doc.includes('`control` the target denies anonymously (401/403, or a 3xx redirect'))

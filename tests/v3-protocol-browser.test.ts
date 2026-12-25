@@ -22,6 +22,7 @@ import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend
 import { withEnv } from './helpers/with-env.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
+import { REQUEST_BODY_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
@@ -352,7 +353,7 @@ test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain repl
 // 2. RequestBroker multipartParts upload + verifyReplaySpec (upload_probe)
 // ============================================================================
 
-test('v3 upload: Tier 3 gating, webshell & 256 KiB rejection, and upload_probe inline vs attachment control', async t => {
+test('v3 upload: Tier 3 gating, webshell & over-budget rejection, and upload_probe inline vs attachment control', async t => {
   const uploads = new Map<string, { contentType: string; body: string; attachment: boolean }>()
   let seq = 0
   let cleanupCalls = 0
@@ -483,7 +484,7 @@ test('v3 upload: Tier 3 gating, webshell & 256 KiB rejection, and upload_probe i
       )
     }
 
-    // 256 KiB cap enforced (256 KiB + 1 byte rejected)
+    // Registered request-body budget enforced
     await assert.rejects(
       broker.executeHttp(
         {
@@ -492,13 +493,15 @@ test('v3 upload: Tier 3 gating, webshell & 256 KiB rejection, and upload_probe i
           origin,
           method: 'POST',
           pathAndQuery: '/api/upload/inline',
-          multipartParts: [{ name: 'file', filename: 'oversize.txt', contentType: 'text/plain', content: 'A'.repeat(256 * 1024 + 1) }],
+          multipartParts: [
+            { name: 'file', filename: 'oversize.txt', contentType: 'text/plain', content: 'A'.repeat(REQUEST_BODY_MAX_BYTES) },
+          ],
         },
         makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         sig,
       ),
       BrokerDenied,
-      'upload exceeding 256 KiB must be rejected',
+      'an upload framed past the request-body budget must be rejected',
     )
 
     const makeUploadSpec = (uploadPath: string) => ({

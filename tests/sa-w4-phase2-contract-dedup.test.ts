@@ -2,8 +2,8 @@
  * Rung-1 (<5s, no network, no LLM): the post-loop review argues one operation once per CONTRACT.
  *   1. a sealed live effect that settled (`judged`, or acquitted `label_intentionally_open`) takes the source-only
  *      siblings of its own contract with it, and never one of another contract on the same operation;
- *   2. board posts on one operation are one case per contract: every access-control class (and an untagged post) is one
- *      review carrying every claim, any other class is its own;
+ *   2. board posts on one operation are one case per contract and actors, carrying every claim: a cross-tenant claim, a
+ *      same-tenant role claim and an untagged one are three cases, whichever comes first;
  *   3. a board lead takes its origin from the routes persisted DURING the run, not only the session-open ones.
  * The runner, intake, storage, git intake and span checks are the real ones; only the model behind `AttorneyPort` is
  * scripted.
@@ -190,7 +190,7 @@ test('a claim the sealed live effect does not answer is argued, whichever post c
     assert.deepEqual(outcomes, {
       'abstain.label_intentionally_open': 1,
       source_evidenced: 1,
-      'source_excluded.covered_by_live_effect': 1,
+      'source_excluded.covered_by_live_effect': 2,
     })
   }
   // Clean twin: every post answered by the sealed review opens nothing.
@@ -294,7 +294,7 @@ const boardIntake = (
     return [e.case.vulnClass, ...e.case.origin.claims]
   })
 
-test('F-10 B: board posts on one operation are one case per contract, carrying every claim', () => {
+test('F-10 B: board posts on one operation are one case per contract and actors, carrying every claim', () => {
   const posts = [
     post('a', null),
     post('b', 'bola', 'GET /api/docs/:docId'),
@@ -304,24 +304,32 @@ test('F-10 B: board posts on one operation are one case per contract, carrying e
     // An alias of the injection route's own oracle.
     post('f', 'sqli_boolean'),
     post('g', 'bola', 'DELETE /api/docs/{id}'),
+    post('h', 'idor'),
+    post('i', 'bfla'),
   ]
   assert.deepEqual(boardIntake(posts), [
-    // Labelled by the first class a post names, never by the untagged post before it.
-    ['bola', 'claim a', 'claim b', 'claim d'],
+    ['unspecified', 'claim a'],
+    ['bola', 'claim b', 'claim h'],
     ['query_differential', 'claim c', 'claim f'],
+    ['intra_tenant_rbac', 'claim d', 'claim i'],
     ['xss_stored', 'claim e'],
     ['bola', 'claim g'],
   ])
   assert.deepEqual(boardIntake([post('a', null)]), [['unspecified', 'claim a']])
 })
 
-test('F-10 B: an earlier close settles the contract, whichever of its classes labelled the row', () => {
+test('F-10 B: an earlier close settles its question, whichever of its classes labelled the row', () => {
   const reviewed = [
     { origin: ORIGIN, operationKey: 'GET /api/docs/:id', vulnClass: 'intra_tenant_rbac' },
   ]
-  assert.deepEqual(boardIntake([post('a', 'bola'), post('b', 'xss_stored')], { reviewed }), [
+  const posts = [post('a', 'bfla'), post('b', 'xss_stored'), post('c', 'bola'), post('d', null)]
+  assert.deepEqual(boardIntake(posts, { reviewed }), [
     'already_source_reviewed',
     ['xss_stored', 'claim b'],
+    // A same-tenant role review says nothing about a caller of another tenant.
+    ['bola', 'claim c'],
+    // Nor did it argue the untagged claim: a stored row settles the identical question only.
+    ['unspecified', 'claim d'],
   ])
 })
 

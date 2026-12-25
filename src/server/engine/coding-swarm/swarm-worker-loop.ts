@@ -615,11 +615,12 @@ export class SwarmWorkerPool {
         role: subworkerRoleOf(w.spec.mode, renderRootWorkerBrief(workerId, w.spec), o.coverage),
         sessionId: `${o.sessionPrefix}:${workerId}`,
         scratchDir,
-        ...(workspace ? { workspace } : { hostPlane: hostOnlyPlaneOf(o.scratchRoot) }),
+        executionPlane: workspace
+          ? { kind: 'workspace', workspace }
+          : { kind: 'host_only', hostPlane: hostOnlyPlaneOf(o.scratchRoot) },
         signal: w.signal,
         admitTurn: o.admitTurn,
-        budgetUsd: o.budgetUsd,
-        deadlineMs: o.deadlineMs,
+        runway: { kind: 'bounded', budgetUsd: o.budgetUsd, deadlineMs: o.deadlineMs },
         contextWindow: o.contextWindow,
         toolOutputMaxBytes: o.toolOutputMaxBytes,
       })

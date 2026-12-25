@@ -40,6 +40,7 @@ import {
 } from './helpers/seam-scan-runtime.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const PERSONAS = { alice: { headers: { 'x-persona': 'alice' }, tenant: 't1', role: 'member' } }
 const dir = mkdtempSync(join(tmpdir(), 'kovo-c2l2-pr3-'))
@@ -112,7 +113,7 @@ describe('run-wide <worker>:r<N> replay', () => {
       area: 'whole-target',
       target: live.origin,
       sessionId: `s-${workerId}`,
-      scratchDir: join(dir, workerId),
+      ...hostOnlySession(join(dir, workerId)),
       signal: new AbortController().signal,
       admitTurn: () => true,
       contextWindow: 200_000,

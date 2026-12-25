@@ -37,6 +37,7 @@ import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { discoveredOps } from './helpers/route-coverage.ts'
+import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 
 const TARGET = 'http://app-a.test'
 const VIEW = 'app/views/preview.py'
@@ -105,7 +106,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
     workerId: 'w1',
     area: 'app',
     role: { kind: 'subworker', brief: 'read handlers', coverage: null },
-    scratchDir: tmpdir(),
+    plane: hostOnlyPlaneOf(tmpdir()),
     ledger: { sourceRoutes },
   })
   return {

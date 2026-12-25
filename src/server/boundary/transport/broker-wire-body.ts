@@ -13,6 +13,7 @@ import {
 } from '../../core/http/header-planes.ts'
 import { headerCI, hasMediaType, type HeaderBag } from '../../core/http/header-read.ts'
 import type { RuntimeHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
+import { wireMultipartClose, wireMultipartHead } from '../../core/http/multipart-rfc2046.ts'
 import { multipartBoundaryOf } from '../../protocol/codecs/multipart-envelope.ts'
 import type { PersonaRoutingAttestation } from '../custody/vault-secret-needles.ts'
 import { factRequestHeadersWithDeclaredRouting } from './broker-request-send.ts'
@@ -100,7 +101,7 @@ function wireMultipartBoundary(wireHeaders: HeaderBag): string | null {
 
 /**
  * The recorded (fact-log / custody) request body: text bodies verbatim (a UTF-8 `bodyBase64` too, `observedBytesOf`).
- * Multipart parts are framed as the RFC 2046 envelope the broker sent (`encodeMultipartParts`: its part heads, under the
+ * Multipart parts are framed as the RFC 2046 envelope the broker sent (`wireMultipartHead`: its part heads, under the
  * boundary its outbound `content-type` declares), each binary file part's content kept only as a content digest, so
  * transcripts and previews never carry raw upload bytes. With no wire boundary declared, every part is recorded as a
  * digest only (hashed, never read: the kernel and the args decoder fail closed on it).
@@ -120,16 +121,13 @@ export function recordedRequestBody(req: BodyRequest, wireHeaders: HeaderBag): s
   }
   const chunks: string[] = []
   for (const p of req.multipartParts!.map(toBrokerPart)) {
-    const disposition = p.filename
-      ? `form-data; name="${p.name}"; filename="${p.filename}"`
-      : `form-data; name="${p.name}"`
     chunks.push(
-      `--${boundary}\r\nContent-Disposition: ${disposition}\r\nContent-Type: ${p.contentType}\r\n\r\n`,
+      wireMultipartHead(boundary, p),
       p.contentBase64 !== undefined ? digestOf(p.contentBase64) : (p.content ?? ''),
       '\r\n',
     )
   }
-  chunks.push(`--${boundary}--\r\n`)
+  chunks.push(wireMultipartClose(boundary))
   return chunks.join('')
 }
 

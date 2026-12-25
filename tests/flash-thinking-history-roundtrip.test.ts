@@ -40,6 +40,7 @@ import {
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -185,7 +186,7 @@ describe('multi-turn worker history -> responses wire body', () => {
       area: 'repo:svc',
       target: TARGET,
       sessionId: 's-w1',
-      scratchDir: join(root, 'w1'),
+      ...hostOnlySession(join(root, 'w1')),
       signal: new AbortController().signal,
       admitTurn: () => true,
       contextWindow: 128_000,

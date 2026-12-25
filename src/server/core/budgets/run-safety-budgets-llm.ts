@@ -154,7 +154,7 @@ export const TIER2_CITED_BLOB_MAX_BYTES = 8 * 1024 * 1024
 
 /**
  * Run-scoped failback demotion of a faulting provider profile: the `failback` stage of the run-shared circuit
- * (`RUN_SHARED_COOLDOWN_POLICY`, `engine/provider-circuit-breaker.ts`), the run's ONE failover/backoff state machine. Each
+ * (`RUN_SHARED_COOLDOWN_POLICY`, `runtime/llm/provider-circuit.ts`), the run's ONE failover/backoff state machine. Each
  * transient fault episode demotes the profile behind its healthy siblings for `floorMs * 2^(n-1)` (capped at `ceilingMs`), so turns
  * stop failing back to it every time its circuit cools down. At `stickyConsecutiveStalls` consecutive episodes (a
  * flapping profile) the demotion becomes the bounded sticky window `stickyCooldownMs`, so turns route straight to the
@@ -170,15 +170,13 @@ export const PROVIDER_FAILBACK_BACKOFF_BOUNDS = Object.freeze({
 } as const)
 
 /**
- * Turn-boundary failback of a fallback sticky pin (`engine/provider-circuit-breaker.ts` `orderCandidates`). A session
- * pinned to a lower-priority fallback after a transient primary fault would otherwise stay KV-pinned to it for the
- * whole continuous session. Once the higher-priority lead is `CLOSED` and undemoted again, the pin is released at the
- * next turn boundary (never mid-turn) when EITHER the fallback's rolling median served latency is at least
- * `slowFallbackLatencyRatio` times the lead's, OR the pin is `fallbackPinMaxMs` old. One cold prefill on the lead is
- * the bounded cost; the per-profile served-prefix tracking keeps a return to a warm profile cache-aware.
+ * Turn-boundary failback of a fallback sticky pin (`runtime/llm/provider-circuit.ts` `orderCandidates`). A session
+ * pinned to a lower-priority fallback after a transient primary fault stays KV-pinned to it while it serves well. Once
+ * the higher-priority lead is `CLOSED` and undemoted again, the pin is released at the next turn boundary (never
+ * mid-turn) only when the fallback's rolling median served latency is at least `slowFallbackLatencyRatio` times the
+ * lead's. Pin age never releases a pin: bouncing a healthy KV-warm session costs a full cold prefill for nothing.
  */
 export const PROVIDER_FALLBACK_PIN_BOUNDS = Object.freeze({
-  fallbackPinMaxMs: 120_000,
   slowFallbackLatencyRatio: 2,
 } as const)
 
@@ -216,7 +214,7 @@ export interface ProviderFailoverWindow {
  * and reasoning tiers think silently before the first substantive token, so the same window would abandon healthy
  * reasoning turns whenever a backup exists. Every window is a base: the profile's rolling served-latency p99 floors it
  * (under the tier's no-token watchdog) and the actual uncached-prompt prefill allowance is added on top, so a cold
- * failback prefill is never mistaken for a stall.
+ * failback prefill is never mistaken for a stall. The static bases are Residual Heuristic (Debt).
  * A one-shot planner (`connection` purpose, always the fast tier) switches at `plannerFirstEventSwitchMs`.
  */
 export const PROVIDER_FAILOVER_WINDOW_BOUNDS = Object.freeze({
@@ -236,6 +234,16 @@ export const PROVIDER_FAILOVER_WINDOW_BOUNDS = Object.freeze({
   } satisfies Record<ProviderFailoverTier, ProviderFailoverWindow>),
   plannerFirstEventSwitchMs: 20_000,
 } as const)
+
+/**
+ * Longest silence a healthy attempt can show inside its own switch windows (first-event wait plus one idle gap, widest
+ * tier). A stall shorter than this is an ordinary slow turn, so it never trips the run-shared circuit on its own.
+ */
+const LONGEST_TIER_SWITCH_SILENCE_MS = Math.max(
+  ...Object.values(PROVIDER_FAILOVER_WINDOW_BOUNDS.tiers).map(
+    w => w.firstEventSwitchMs + w.idleSwitchMs,
+  ),
+)
 
 /** Per-turn provider timeout overrides (structurally `V9TurnTimeoutOverrides`; absent fields keep the per-candidate policy). */
 export interface LlmTurnTimeoutBudgets {
@@ -283,18 +291,20 @@ export const LLM_CONCURRENCY_GOVERNOR_BOUNDS = Object.freeze({
  * every parallel hunter / planner / asset turn of a run (`engine/run-provider-circuit.ts`). Load-aware, so one slow
  * time-to-first-token under load never cools a healthy profile run-wide:
  *   - stalls trip only after `stallTripThreshold` independent stall attempts inside the circuit window (a success or a
- *     different failure kind resets the streak), or ONE stall that outlasted the profile's rolling served-latency p99;
+ *     different failure kind resets the streak), or ONE stall that outlasted both `stallTimeoutMs` (the widest tier's
+ *     switch windows, so a single reasoning pause only demotes) and the profile's rolling served-latency p99;
  *     a trip cools `stallCooldownMs`, doubling per undecayed strike up to `maxStallCooldownMs`;
  *   - `429`s are absorbed by the client-side AIMD governor first: a burst inside `rateLimitStrikeSpacingMs` (the
  *     governor's own decrease cooldown) is one strike, and only `rateLimitTripThreshold` strikes that outlast that many
  *     multiplicative decreases trip the circuit (for `rateLimitCooldownMs`, or `Retry-After`);
  *   - `serverErrorTripThreshold` consecutive 5xx trip;
  *   - `failback` (`PROVIDER_FAILBACK_BACKOFF_BOUNDS`) demotes a faulting profile behind healthy siblings without shedding it.
- *   - `fallbackPin` (`PROVIDER_FALLBACK_PIN_BOUNDS`) releases a slow or aged fallback sticky pin at a turn boundary.
+ *   - `fallbackPin` (`PROVIDER_FALLBACK_PIN_BOUNDS`) releases a slow fallback sticky pin at a turn boundary.
  */
 // kovo-cap: physical:RUN_SHARED_PROVIDER_CIRCUIT
 export const RUN_SHARED_COOLDOWN_POLICY = Object.freeze({
   stallTripThreshold: 2,
+  stallTimeoutMs: LONGEST_TIER_SWITCH_SILENCE_MS,
   stallCooldownMs: 120_000,
   maxStallCooldownMs: 600_000,
   stallStrikeDecayMs: 600_000,

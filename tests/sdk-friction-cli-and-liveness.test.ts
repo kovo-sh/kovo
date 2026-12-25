@@ -1,8 +1,8 @@
 /**
  * SDK-Friction #5 (<5s, $0, loopback only):
- *   - `kovo-run --prove` with an empty / whitespace stdin and no `--from` exits NON-zero (2) with ONE JSON document
- *     `{ ok: false, error: "empty_proof_script", hint }`, never the help text and never a round;
- *   - `--json` on a `--prove` line is an accepted no-op alias (the verdict is already JSON), never an exit-2 refusal;
+ *   - `kovo-run --prove` with an empty / whitespace stdin and no `--from` exits NON-zero (2) with one actionable text
+ *     line, or under `--json` ONE document `{ ok: false, error: "empty_proof_script", hint }`; never a round;
+ *   - `--json` on a `--prove` line prints the verdict as its JSON document, never an exit-2 refusal;
  *   - persistent `origin_down`: the REAL broker re-opens its origin breaker after the half-open probe against a
  *     127.0.0.1 origin that only answers 503 (`consecutiveOpens > 1` on the run-keyed load-event feed) while a single
  *     open followed by a healthy response stays a blip; a re-open makes the origin suspect and only a recovery probe
@@ -23,7 +23,7 @@ import { BrokerCircuitOpen } from '../src/server/boundary/transport/broker.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import { parseKovoRunArgv } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { parseKovoRunCommand } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import {
   OriginLivenessLostError,
   OriginLivenessMonitor,
@@ -45,6 +45,8 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -150,14 +152,15 @@ const firstTurnResults = (snapshots: readonly string[][], n: number): string[] =
 
 // ---- 1. CLI: empty stdin + --json alias ----
 
-describe('kovo-run --prove: empty stdin is a structured non-zero JSON error', () => {
+describe('kovo-run --prove: empty stdin is a non-zero usage error (JSON only under --json)', () => {
   it('empty and whitespace-only stdin exit 2 with { ok:false, error:"empty_proof_script" } and run no round', async () => {
     const llm = scriptedLlm(i =>
       i === 0
         ? reply([
+            bash('kovo-run --prove bola --json'),
+            bash('kovo-run --prove bola --json', ' \n\t\n'),
+            bash("kovo-run --prove bola --json <<'EOF'\nEOF"),
             bash('kovo-run --prove bola'),
-            bash('kovo-run --prove bola', ' \n\t\n'),
-            bash("kovo-run --prove bola <<'EOF'\nEOF"),
           ])
         : reply([]),
     )
@@ -171,16 +174,21 @@ describe('kovo-run --prove: empty stdin is a structured non-zero JSON error', ()
       area: 'repo:svc',
       target: TARGET,
       sessionId: 's-w1',
-      scratchDir: join(freshDir(), 'w1'),
+      ...hostOnlySession(join(freshDir(), 'w1')),
       signal: new AbortController().signal,
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
       role: { kind: 'subworker', brief: '', coverage: null },
     })
-    const outs = firstTurnResults(llm.snapshots, 3)
-    assert.equal(outs.length, 3)
-    for (const out of outs) {
+    const outs = firstTurnResults(llm.snapshots, 4)
+    assert.equal(outs.length, 4)
+    assert.equal(
+      outs[3],
+      "exit=2\nkovo-run: provide the proof script (<<'EOF' or stdin) or --from r<N>: stdin was empty. " +
+        'Run: kovo-run --help',
+    )
+    for (const out of outs.slice(0, 3)) {
       assert.ok(out.startsWith('exit=2\n{'), out)
       assert.ok(!out.includes('usage: kovo-run'), 'never the help text')
       const doc = JSON.parse(out.slice('exit=2\n'.length)) as Record<string, unknown>
@@ -191,7 +199,7 @@ describe('kovo-run --prove: empty stdin is a structured non-zero JSON error', ()
       assert.match(doc.hint as string, /<<'EOF'.*--from r<N>/)
     }
     assert.equal(f.proofScripts.length, 0, 'no round ran')
-    assert.equal(f.counters.get('coding_swarm_minimal.tool.invalid_args'), 3)
+    assert.equal(f.counters.get('coding_swarm_minimal.tool.invalid_args'), 4)
   })
 
   it('a script-less --dry-run (and its --oracle alias) reaches the host checklist, audit mode included', async () => {
@@ -210,7 +218,7 @@ describe('kovo-run --prove: empty stdin is a structured non-zero JSON error', ()
       area: 'repo:svc',
       target: TARGET,
       sessionId: 's-w1',
-      scratchDir: join(freshDir(), 'w1'),
+      ...hostOnlySession(join(freshDir(), 'w1')),
       signal: new AbortController().signal,
       admitTurn: () => true,
       contextWindow: 32_000,
@@ -228,21 +236,19 @@ describe('kovo-run --prove: empty stdin is a structured non-zero JSON error', ()
   })
 
   it('other --prove usage errors carry the same { ok:false, error:"usage_error" } shape', () => {
-    const doc = JSON.parse(parseKovoRunArgv(['--prove', 'bola', '--bogus']) as string) as Record<
-      string,
-      unknown
-    >
+    const doc = JSON.parse(
+      parseKovoRunCommand(['--prove', 'bola', '--bogus', '--json']) as string,
+    ) as Record<string, unknown>
     assert.equal(doc.ok, false)
     assert.equal(doc.error, 'usage_error')
   })
 })
 
-describe('kovo-run --prove --json is a no-op alias', () => {
+describe('kovo-run --prove --json prints the JSON verdict', () => {
   it('parses on --prove / --prove= lines (with --dry-run too) instead of exiting 2', () => {
-    const a = parseKovoRunArgv(['--prove', 'bola', '--json'])
-    assert.equal(typeof a, 'object')
-    assert.deepEqual(a, { prove: 'bola', dryRun: false, json: true, parentReceiptIds: [] })
-    assert.equal(typeof parseKovoRunArgv(['--prove=bola', '--dry-run', '--json']), 'object')
+    const a = kovoRunCommandOf('prove', ['--prove', 'bola', '--json'])
+    assert.deepEqual([a.oracle, a.json, a.dryRun], ['bola', true, false])
+    assert.equal(typeof parseKovoRunCommand(['--prove=bola', '--dry-run', '--json']), 'object')
   })
 
   it('a real worker session prints the --json v2 document of the same verdict it prints as plain text', async () => {
@@ -264,7 +270,7 @@ describe('kovo-run --prove --json is a no-op alias', () => {
       area: 'repo:svc',
       target: TARGET,
       sessionId: 's-w1',
-      scratchDir: join(freshDir(), 'w1'),
+      ...hostOnlySession(join(freshDir(), 'w1')),
       signal: new AbortController().signal,
       admitTurn: () => true,
       contextWindow: 32_000,

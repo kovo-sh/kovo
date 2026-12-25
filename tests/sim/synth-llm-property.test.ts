@@ -53,10 +53,8 @@ import type {
   SynthTelemetry,
 } from '../../scripts/lib/synth-llm/types.ts'
 import { parseCodingSwarmCommand } from '../../src/server/engine/coding-swarm/builtin-command-parser.ts'
-import {
-  parseKovoRunArgv,
-  renderExploreRun,
-} from '../../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { parseKovoRunCommand } from '../../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { renderExploreRun } from '../../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import { streamExportInLightWorker } from '../helpers/run-export-in-worker.ts'
 import { checkPerfBudget } from '../helpers/perf-budget.ts'
 import { NO_AUTO_SETTLE } from '../../src/server/core/ports/explore-auto-settle.ts'
@@ -307,7 +305,7 @@ test('shell codec: virtual calls encode to kovo-run explore / --prove and decode
   for (const p of parsed) {
     assert.ok(p.kind === 'builtin' && p.builtin === 'kovo-run', JSON.stringify(p))
     // ...and its argv passes the product's strict `kovo-run` grammar (no unsupported `--ref`).
-    assert.equal(typeof parseKovoRunArgv(p.argv), 'object', JSON.stringify(p))
+    assert.equal(typeof parseKovoRunCommand(p.argv), 'object', JSON.stringify(p))
   }
   assert.deepEqual(wire[0]!.command, 'kovo-run')
   assert.deepEqual(wire[1], {
@@ -459,7 +457,7 @@ test('shell manifest: legacy reproducer / exchange-citation claims prove --from 
     ])
     const { command, stdin } = call!.arguments as { command: string; stdin?: string }
     const p = parseCodingSwarmCommand(command, stdin)
-    assert.ok(p.kind === 'builtin' && typeof parseKovoRunArgv(p.argv) === 'object', command)
+    assert.ok(p.kind === 'builtin' && typeof parseKovoRunCommand(p.argv) === 'object', command)
     assert.equal(stdin, undefined)
   }
 })

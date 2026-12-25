@@ -31,6 +31,7 @@ import {
   runMinimalCodingWorker,
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -183,12 +184,12 @@ describe('worker explore round: route-observation spill, structural facts, no sc
       area: 'repo:svc',
       target: TARGET,
       sessionId: 's-w1',
-      scratchDir,
+      ...hostOnlySession(scratchDir),
       signal: new AbortController().signal,
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
-      budgetUsd: 50,
+      runway: { kind: 'bounded', budgetUsd: 50, deadlineMs: () => null },
     })
 
     // 1. No per-worker route-observations plane: the run-shared route ledger is the one raw route plane.
