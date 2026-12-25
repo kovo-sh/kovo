@@ -408,10 +408,7 @@ type WindowFacts =
   | { readonly kind: 'bounded'; readonly facts: readonly Readonly<HostExchangeFact>[] }
   | { readonly kind: 'unbounded' }
 
-function windowFacts(
-  factLog: HostFactLog,
-  members: readonly RecordedProveExchange[],
-): WindowFacts {
+function windowFacts(factLog: HostFactLog, members: readonly RecordedProveExchange[]): WindowFacts {
   const facts: Readonly<HostExchangeFact>[] = []
   for (const ex of members) {
     const match = matchedFact(factLog, ex)

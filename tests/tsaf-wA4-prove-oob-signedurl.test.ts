@@ -54,10 +54,7 @@ after(async () => {
   broker.closeOob()
 })
 
-function hop(
-  exchangeId: string,
-  over: Partial<RecordedProveExchange> = {},
-): RecordedProveExchange {
+function hop(exchangeId: string, over: Partial<RecordedProveExchange> = {}): RecordedProveExchange {
   return {
     exchangeId,
     seq: 1,
@@ -257,10 +254,7 @@ describe('prior-run and exchange views', () => {
     const binaryCustody = { bodyBase64: 'UEsDBA==', truncated: true }
     const view = toTenancyExchange(hop('zip', { binaryCustody }), { kind: 'unattested' })
     assert.deepEqual(view.responseBinary, binaryCustody)
-    assert.equal(
-      'responseBinary' in toTenancyExchange(hop('text'), { kind: 'unattested' }),
-      false,
-    )
+    assert.equal('responseBinary' in toTenancyExchange(hop('text'), { kind: 'unattested' }), false)
   })
 })
 

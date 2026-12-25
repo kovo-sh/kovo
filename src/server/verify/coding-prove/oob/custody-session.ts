@@ -768,11 +768,7 @@ export type OobArmMint =
   | { readonly kind: 'refused'; readonly why: string }
 
 /** Mint `carrier` on the run broker; a refusal is counted, any other failure throws. */
-function mintArm(
-  port: OobHostArmPort,
-  carrier: ProveOobCarrier,
-  counter: string,
-): OobArmMint {
+function mintArm(port: OobHostArmPort, carrier: ProveOobCarrier, counter: string): OobArmMint {
   try {
     return { kind: 'minted', mint: port.mint(carrier) }
   } catch (err) {
@@ -785,7 +781,10 @@ function mintArm(
 /** The probe's fresh live carrier after its brokered inert control, or the step that left the round unarmed. */
 type BrokeredControl =
   | { readonly kind: 'brokered'; readonly mint: ProveOobMint }
-  | { readonly kind: 'unarmed'; readonly reason: 'probe_not_replayable' | 'unminted' | 'not_carried' }
+  | {
+      readonly kind: 'unarmed'
+      readonly reason: 'probe_not_replayable' | 'unminted' | 'not_carried'
+    }
 
 const unarmedControl = (
   reason: Extract<BrokeredControl, { kind: 'unarmed' }>['reason'],
@@ -958,8 +957,7 @@ export async function attestOobRoundWithHostArms(
   let out = await port.attest({ kind: 'script' })
   if (out.kind === 'rejected' && out.reasonCode === 'oob_control_missing') {
     const control = await brokerInertControl(port, RECORDED_TRIGGER)
-    if (control.kind === 'brokered')
-      out = await port.attest({ kind: 'minted', mint: control.mint })
+    if (control.kind === 'brokered') out = await port.attest({ kind: 'minted', mint: control.mint })
   }
   if (out.kind === 'rejected') out = await retriggerAsPrincipalB(port, out)
   if (out.kind === 'rejected' && out.reasonCode === 'oob_external_blind_webhook_only')

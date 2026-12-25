@@ -122,7 +122,10 @@ type RoundArmsRead =
   | { readonly kind: 'plane_unrecorded'; readonly facts: readonly Fact[] }
   | { readonly kind: 'incomplete'; readonly why: string }
 
-function armGapText(role: string, read: Exclude<EgressArmRead, { readonly kind: 'bound' }>): string {
+function armGapText(
+  role: string,
+  read: Exclude<EgressArmRead, { readonly kind: 'bound' }>,
+): string {
   switch (read.kind) {
     case 'role_unbound':
       return `no ${role} arm`
@@ -140,7 +143,10 @@ function armGapText(role: string, read: Exclude<EgressArmRead, { readonly kind: 
 }
 
 /** The gap of a round whose arms did not bind; `needs` is the mode's own arm contract. */
-function armsGap(read: Exclude<RoundArmsRead, { readonly kind: 'bound' }>, needs: string): EgressRound {
+function armsGap(
+  read: Exclude<RoundArmsRead, { readonly kind: 'bound' }>,
+  needs: string,
+): EgressRound {
   switch (read.kind) {
     case 'plane_unrecorded':
       return unrecordedPlaneGap(read.facts)
@@ -167,9 +173,7 @@ type BoundPersona =
   | { readonly kind: 'persona'; readonly personaHandle: string }
   | { readonly kind: 'unattested'; readonly reason: 'custody_unprojected' | 'no_vault_credential' }
 
-function boundPersonaOf(
-  fact: Pick<HostExchangeFact, 'wireAuthCustody'> | undefined,
-): BoundPersona {
+function boundPersonaOf(fact: Pick<HostExchangeFact, 'wireAuthCustody'> | undefined): BoundPersona {
   const custody = fact?.wireAuthCustody
   if (!custody) return { kind: 'unattested', reason: 'custody_unprojected' }
   const binding = custody.hostPersonaBinding
@@ -216,8 +220,7 @@ export function egressRoundOf(ctx: ProjectorSettlementContext): EgressRound {
   const armsRead = (): RoundArmsRead => {
     if ([control, probe].some(a => a.kind === 'request_plane_unrecorded'))
       return { kind: 'plane_unrecorded', facts }
-    if (control.kind !== 'bound')
-      return { kind: 'incomplete', why: armGapText('control', control) }
+    if (control.kind !== 'bound') return { kind: 'incomplete', why: armGapText('control', control) }
     if (probe.kind !== 'bound') return { kind: 'incomplete', why: armGapText('probe', probe) }
     if (unrecorded.length > 0)
       return {
