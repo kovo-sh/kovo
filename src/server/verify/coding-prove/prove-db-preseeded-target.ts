@@ -3,7 +3,7 @@
  * itself: `prove-db-row-bracket.ts`), and the kernel's row-address judges read on a hop before it is sent.
  * Never branches on a route, table or column name.
  */
-import { keyPlaneNames, probeAddressSlot } from '../../kernel/causal/db-row-diff-request-values.ts'
+import { keyPlaneNames } from '../../kernel/causal/db-row-diff-request-values.ts'
 import { foldedId, type PartyIdentities } from '../../kernel/causal/db-row-diff-parties.ts'
 import { actorLinked, indexSnapshot } from '../../kernel/causal/db-row-ownership.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
@@ -15,7 +15,7 @@ import type {
 } from '../../runtime/lab/db-row-snapshot.ts'
 import { rowKey } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
-import { captureOn, liveOwnedRowsOf } from './prove-db-bracket-peer.ts'
+import { captureOn, liveOwnedRowsOf, writeSlotOf } from './prove-db-bracket-peer.ts'
 import {
   actorUnresolved,
   hopRequestValues,
@@ -36,14 +36,14 @@ export type AddressingHop = Pick<
   'persona' | 'method' | 'resolvedUrl' | 'resolvedHeaders' | 'resolvedBody'
 >
 
-/** Whether the hop addresses a row key, by the kernel's own row-address judges (`bracketTargetOf`). */
+/** Whether a write hop addresses a row key, by the kernel's own row-address judges (`bracketTargetOf`). */
 export function hopAddressesOf(
   hop: AddressingHop,
   values: NonNullable<ReturnType<typeof hopRequestValues>>,
 ): (pk: string) => boolean {
   return pk =>
     isValidBaselineObjectId(pk)
-      ? probeAddressSlot(values, pk) !== null
+      ? writeSlotOf(values, pk) !== null
       : // A small integer key is one decoded request-target leaf: any other key never seals a view of the hop.
         values.target.has(pk) && hopSmallIntAddresses(hop, pk)
 }
@@ -108,8 +108,9 @@ export async function preSeededTargetOf(
     core.onCounter?.(`coding_prove.db_row_bracket.preseeded_target.${outcome}`)
     return null
   }
-  // The only keys the judges above can address: a decoded target leaf, or a map key, each spelled verbatim.
-  const keys = [...new Set([...values.target, ...keyPlaneNames(values)])].filter(addressed)
+  // The only keys the judges above can address: a decoded target leaf, a map key or (Rule E) a body value leaf, verbatim.
+  const spelled = [...values.target, ...keyPlaneNames(values), ...values.carried]
+  const keys = [...new Set(spelled)].filter(addressed)
   if (keys.length === 0) return miss('unaddressed')
   const at = await port.locateAddressedRows(keys, signal)
   if (at.kind === 'absent') return miss('unaddressed')

@@ -1,15 +1,20 @@
 /**
- * The DB write bracket's third-tenant peer (`layer: verify`): the ONE persona `prove-db-row-bracket.ts` replays the probe
- * as, and the row of the judged table its own-row run addresses. The peer row is judged exactly as the kernel judges it
+ * A DB bracket's third-tenant peer (`layer: verify`): the ONE persona the write bracket (`prove-db-row-bracket.ts`) and
+ * the read bracket (`prove-db-read-bracket.ts`) replay the probe as, and the row of the judged table its own-row run addresses. The peer row is judged exactly as the kernel judges it
  * (`ownedKeys`, `db-row-diff-controls.ts`): any row the bracket's signed reads show present and LIVE-owned by the peer
  * (principal and tenant), addressable through the probe's own slot. Who inserted the row never matters: a host-planted,
  * an in-round created and a pre-existing seeded row all qualify. When no claimed row of the live scope gives any peer a
- * row, `discoverPeerRow` finds a seeded one before `s0`, so every bracket read covers it (a target created in-round never
- * asks: the peer's replay could overwrite the canary its create span re-reads).
+ * row, `discoverPeerRow` finds a seeded one before `s0`, so every bracket read covers it (a write on a target created
+ * in-round never asks: the peer's replay could overwrite the canary its create span re-reads).
  * Never branches on a route, table or column name; every refused or truncated read yields no peer row (fail closed).
  */
 import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
-import type { ProbeAddressSlot } from '../../kernel/causal/db-row-diff-request-values.ts'
+import {
+  bodyValueAddressSlot,
+  probeAddressSlot,
+  type ProbeRequestValues,
+  type WriteAddressSlot,
+} from '../../kernel/causal/db-row-diff-request-values.ts'
 import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-invariants-1.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import type {
@@ -26,11 +31,15 @@ import { boundSnapshotPort } from './prove-db-universe-port.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.ts'
 
-/** The row a write probe addresses and the request slot it addresses it through. */
+/** The row a probe addresses and the request slot it addresses it through (`body_value`, Rule E: a write only). */
 export interface BracketAddress {
   readonly target: DbRowTarget
-  readonly slot: ProbeAddressSlot['kind']
+  readonly slot: WriteAddressSlot['kind']
 }
+
+/** The slot a WRITE addresses the high-entropy key `pk` through, in the kernel write stage's own order. */
+export const writeSlotOf = (values: ProbeRequestValues, pk: string): WriteAddressSlot | null =>
+  probeAddressSlot(values, pk) ?? bodyValueAddressSlot(values, pk)
 
 /** One keyed read on the bracket's own database (`plant`). */
 export function captureOn(
@@ -65,7 +74,7 @@ const rankOf = (role: string | null) =>
 
 /**
  * Whether the peer's run can address `row` instead of the judged one (the kernel's `ownedKeys` key rule): another row of
- * the judged table, under any key on the request target but only a high-entropy one as a body map key.
+ * the judged table, under any key on the request target but only a high-entropy one in the body.
  */
 const swapsInto = (at: BracketAddress, row: { readonly table: string; readonly pk: string }) =>
   row.table === at.target.table &&

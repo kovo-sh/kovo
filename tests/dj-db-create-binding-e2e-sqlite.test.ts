@@ -11,7 +11,8 @@
  *   - TP-1: `POST /notes -> 302 Location: /notes` (no wire id), bob's blind write of the inferred next id: confirmed in
  *     both rounds on the kernel-attested span; with no lab DB the same write stays `victim_object_binding_missing`
  *     (non-vacuous), and each tapped input replays to the same verdict from its KIS capsule; TP-1r: the same create
- *     read cross-tenant (the span attests beside the disclosed canary);
+ *     read cross-tenant (the span attests beside the disclosed canary) while no third tenant live-owns a note; once
+ *     carol does, the host's read bracket replays the read as her, she is served it too, and it is refused as shared;
  *   - TP-2: `POST /t-a/items/new -> 302 Location: /t-a/items/edit/<id>/?lang=en` (a short id), bob reads it under his
  *     own tenant prefix: confirmed;
  *   - TP-3: dave (alice's equal-rank tenant peer, his own JSON collection the isolation witness) saves the inferred id
@@ -238,8 +239,27 @@ describe('DB-BINDING S2: the keyed owner-create DB span binds a silent create (t
   })
 
   it('TP-1r: the same silent create read cross-tenant: the span attests beside the disclosed canary', async t => {
-    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: silentCreate('read') })
+    // carol live-owns no note, so the read bracket finds no third-tenant peer and the canary claim stands on the span.
+    const r = await prove(t, {
+      mode: 'read',
+      twin: 'vulnerable',
+      script: silentCreate('read'),
+      seedSql: 'DELETE FROM notes WHERE owner_id = 103;',
+    })
     assertSpanConfirmed(r)
+  })
+
+  it('TP-1r with a live peer: carol owns a note and is served the same read, so it reads as shared: refused', async t => {
+    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: silentCreate('read') })
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'victim_anchor_public_or_shared', dump(r))
+    assert.ok((r.counters.get('coding_prove.db_row_bracket.peer_row_discovery.found') ?? 0) >= 1)
+    assert.ok(
+      (r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_read_universal') ?? 0) >= 1,
+    )
+    // The span still binds the created row: only the third tenant's own served read refuses the claim.
+    assert.ok(r.tapped.length >= 1, dump(r))
+    for (const x of r.tapped) assert.equal(spanVerdictOf(x.input), 'attested', dump(r))
   })
 
   it('TP-2: a short id behind a tenant-prefixed redirect, read under the actor tenant prefix, confirms', async t => {

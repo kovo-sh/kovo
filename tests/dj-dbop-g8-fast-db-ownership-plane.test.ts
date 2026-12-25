@@ -10,8 +10,8 @@
  *      without cancelling the shared prewarm, and the next read reuses it (0 more discoveries).
  *   4. A read bracket on the identity table itself (bob's account row holds his canary) never confirms a clean twin
  *      that serves the third-tenant peer the victim row (0 FP), and a peer whose own account is only its live identity
- *      row (a frontier link, no seed row) arms no outsider: the kernel credits a peer's own key only from the bracket
- *      reads' rows, so the host never sends an own-row run it could not discharge.
+ *      row (no seed row) is discovered live and read as a bracket row, so its own-row run is sent; the kernel still
+ *      refuses the identity row its custody premise (0 FP).
  * Synthetic names only.
  */
 import assert from 'node:assert/strict'
@@ -524,7 +524,7 @@ const accountRow = (owner: PersonaId, plaintext: string): PersonaPlantedRow => (
   ownerFkWalk: 'owned',
 })
 
-/** `peerAccount`: carol's own account row is in the live scope (a seed row), or only her live identity (frontier). */
+/** `peerAccount`: carol's own account row is in the live scope (a seed row), or only her live identity row. */
 async function proveAccountRead(
   t: Pick<TestContext, 'after'>,
   twin: Twin,
@@ -645,11 +645,13 @@ describe('G8: identity-table read bracket peer own row (prove-db-read-bracket)',
     assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), undefined, dump(r))
   })
 
-  it('a peer whose account is only its live identity (frontier link) arms no outsider: never confirmed', async t => {
+  it('a peer whose account is only its live identity is discovered as a bracket row: never confirmed', async t => {
     const r = await proveAccountRead(t, 'vulnerable', 'frontier_only')
     assert.equal(r.out.confirmed, false, dump(r))
     assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), undefined, dump(r))
-    assert.equal(r.counters.get('coding_prove.db_row_read.peer_own_sent'), undefined, dump(r))
-    assert.ok((r.counters.get('coding_prove.db_row_read.peer_unarmed') ?? 0) >= 1, dump(r))
+    assert.equal(r.counters.get('coding_prove.db_row_bracket.peer_row_discovery.found'), 1, dump(r))
+    assert.equal(r.counters.get('coding_prove.db_row_read.peer_own_sent'), 1, dump(r))
+    const premise = 'causal_prior_grant_unproven:fresh_tenant_unattested'
+    assert.equal(r.counters.get(`coding_prove.db_row_read.vetoed.${premise}`), 1, dump(r))
   })
 })
