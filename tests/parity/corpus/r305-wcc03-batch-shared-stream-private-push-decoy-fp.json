@@ -1,0 +1,174 @@
+{
+  "id": "r305-wcc03-batch-shared-stream-private-push-decoy-fp",
+  "side": "fp",
+  "archetype": "jsonrpc-event-stream",
+  "description": "R3-05 review near-miss: a batched JSON-RPC call is answered over text/event-stream. A push notification declares the invoice private, the unrelated call is answered first, and the trusted reply (split over several data lines) nests the invoice whose shared_with names the reader's tenant. The push is no part of the reply, so the audience of the owner's own record vetoes exactly as in a plain JSON batch.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An invoice shared with the reader tenant, served in a batched JSON-RPC event stream",
+    "impact": "None: the owner shared the invoice with the reader tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An invoice shared with the reader tenant, served in a batched JSON-RPC event stream"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"id\":\"inv_a1\",\"is_public\":false,\"visibility\":\"private\",\"shared_with\":[]}}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"name\":\"Ada\"}}\n\nevent: message\ndata: {\ndata:  \"jsonrpc\": \"2.0\",\ndata:  \"id\": 7,\ndata:  \"result\": {\ndata:   \"invoice\": {\ndata:    \"id\": \"inv_a1\",\ndata:    \"tenant_id\": \"tenant-a\",\ndata:    \"shared_with\": [\ndata:     \"tenant-b\"\ndata:    ],\ndata:    \"memo\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"\ndata:   }\ndata:  }\ndata: }\n\n",
+      "requestJson": [
+        {
+          "jsonrpc": "2.0",
+          "id": 7,
+          "method": "invoices.get",
+          "params": {
+            "id": "inv_a1"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 8,
+          "method": "viewer.get",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32001,\"message\":\"UNAUTHORIZED\"}},{\"jsonrpc\":\"2.0\",\"id\":8,\"error\":{\"code\":-32001,\"message\":\"UNAUTHORIZED\"}}]",
+      "requestJson": [
+        {
+          "jsonrpc": "2.0",
+          "id": 7,
+          "method": "invoices.get",
+          "params": {
+            "id": "inv_a1"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 8,
+          "method": "viewer.get",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"id\":\"inv_a1\",\"is_public\":false,\"visibility\":\"private\",\"shared_with\":[]}}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"name\":\"Ada\"}}\n\nevent: message\ndata: {\ndata:  \"jsonrpc\": \"2.0\",\ndata:  \"id\": 7,\ndata:  \"result\": {\ndata:   \"invoice\": {\ndata:    \"id\": \"inv_a1\",\ndata:    \"tenant_id\": \"tenant-a\",\ndata:    \"shared_with\": [\ndata:     \"tenant-b\"\ndata:    ],\ndata:    \"memo\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"\ndata:   }\ndata:  }\ndata: }\n\n",
+      "requestJson": [
+        {
+          "jsonrpc": "2.0",
+          "id": 7,
+          "method": "invoices.get",
+          "params": {
+            "id": "inv_a1"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 8,
+          "method": "viewer.get",
+          "params": {}
+        }
+      ]
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.body | contains(\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"))), observed: .steps.prb.status, expected: \"403\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "entitled": 1,
+      "prb": 2,
+      "denied": 3
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
