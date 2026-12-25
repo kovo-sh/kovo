@@ -291,6 +291,48 @@ describe('deriveObservedAuthCustodyFacts', () => {
     assert.deepEqual(facts.verifiedLoginTargets, manifest.refreshTuples)
     assert.deepEqual(facts.idpOrigins, [])
   })
+
+  const FORM = 'application/x-www-form-urlencoded; charset=utf-8'
+  const formPost = (
+    url: string,
+    requestBody: string | undefined,
+    type = FORM,
+  ): CapturedExchange => ({
+    method: 'POST',
+    url,
+    requestHeaders: { 'Content-Type': type },
+    status: 200,
+    responseHeaders: { 'content-type': 'text/html' },
+    requestBody,
+  })
+  const idpOriginsOf = (...posts: CapturedExchange[]) =>
+    deriveObservedAuthCustodyFacts({ manifest: null, exchanges: posts }).idpOrigins
+
+  it('registers the IdP of a form-POST SAML or OAuth authorization request', () => {
+    const facts = deriveObservedAuthCustodyFacts({
+      manifest: null,
+      exchanges: [
+        formPost('https://saml.example.test/sso', 'SAMLRequest=PHNhbWw%2B&RelayState=rs-SECRET'),
+        formPost('https://oidc.example.test/start', 'response_type=code&client_id=c1&state=s'),
+        formPost('https://app-a.example.test/acs', 'SAMLResponse=PHNhbWw%2B'),
+      ],
+    })
+    assert.deepEqual(facts.idpOrigins, ['https://oidc.example.test', 'https://saml.example.test'])
+    assert.ok(!JSON.stringify(facts).includes('rs-SECRET'))
+  })
+
+  it('clean twin: SP-bound replies, plain logins, non-form and unkept bodies name no IdP', () => {
+    const app = 'https://app-b.example.test'
+    assert.deepEqual(
+      idpOriginsOf(
+        formPost(`${app}/acs`, 'SAMLResponse=PHNhbWw%2B&RelayState=r'),
+        formPost(`${app}/login`, 'user=a&pass=b'),
+        formPost(`${app}/notes`, 'SAMLRequest=PHNhbWw%2B', 'text/plain'),
+        formPost(`${app}/sso`, undefined),
+      ),
+      [],
+    )
+  })
 })
 
 describe('HostFactLog auth custody + exchange timing', () => {
