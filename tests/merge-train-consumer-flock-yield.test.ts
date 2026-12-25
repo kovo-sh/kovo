@@ -85,7 +85,11 @@ test('a live fast-lane marker makes a --once drain yield without taking the floc
   assert.equal(r.summary.fastLane.pid, process.pid, r.ctx)
   assert.equal(r.status, 0, r.ctx)
   assert.match(r.stderr, /YIELD_FAST_LANE pid=\d+ branches=agents\/fast/, r.ctx)
-  assert.equal(existsSync(`${f.lockPath}.owner`), false, `the drain never took the flock:\n${r.ctx}`)
+  assert.equal(
+    existsSync(`${f.lockPath}.owner`),
+    false,
+    `the drain never took the flock:\n${r.ctx}`,
+  )
   const free = acquireQueueLock(f.lockPath, 0)
   assert.ok(free, 'the consumer flock is free for the fast lane')
   free.release()

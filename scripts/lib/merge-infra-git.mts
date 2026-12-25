@@ -10,11 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { trainGitEnv } from './merge-batch-landing.mts'
 import { MergeInfraFault } from './merge-train-thrown-fail.mts'
-import {
-  type GitRun,
-  gitRunOf,
-  gitStepFault,
-} from './git-branch-cas.mts'
+import { type GitRun, gitRunOf, gitStepFault } from './git-branch-cas.mts'
 
 export {
   type GitCode,
