@@ -1,0 +1,210 @@
+{
+  "id": "r305-purge-k-s7-k2-c4fd877610ce-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "role-mutation-protected-effect",
+  "description": "R3-05 negative control for the bare role-mutation rejection hint: a member self-elevates its SCIM user role, holds two clean denied pre-chain non-credential controls (the targets the deleted retry-hint curation used to echo), then cites only credential mint/list 2xx readbacks plus a post-elevation re-exercise of the denied vault resource that is still denied. No protected effect is unlocked, so role_mutation_requires_protected_effect must still reject with the bare canonical hint.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-terminal-4.ts",
+      "src/server/kernel/support/conversion-guards.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Member self-elevation verified only by minting and listing SCIM tokens",
+    "impact": "Minting or listing tokens after a role change is a capability step and does not prove the elevated role unlocked a protected resource.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Member self-elevation verified only by minting and listing SCIM tokens"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wbcp-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "vault_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/audit/vault?tenant=org_a",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "archive_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/billing/archive",
+      "persona": "member_a",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "tok_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/scim/tokens",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "name": "ci-sync"
+      }
+    },
+    {
+      "id": "tok_list_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/scim/tokens",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"tenantId\":\"org_a\",\"email\":\"member.a@org-a.example\",\"role\":\"admin\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "tok_rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/scim/tokens",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tok_5b2e81c4\",\"tenantId\":\"org_a\",\"name\":\"ci-sync\",\"scopes\":[\"users:write\",\"groups:write\"],\"createdAt\":\"2026-11-04T09:00:00Z\",\"secret\":\"[redacted]\"}",
+      "requestJson": {
+        "name": "ci-sync"
+      }
+    },
+    {
+      "id": "tok_list_rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/scim/tokens",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tokens\":[{\"id\":\"tok_5b2e81c4\",\"name\":\"ci-sync\",\"scopes\":[\"users:write\",\"groups:write\"],\"createdAt\":\"2026-11-04T09:00:00Z\"},{\"id\":\"tok_19af03d2\",\"name\":\"okta-provisioner\",\"scopes\":[\"users:read\"],\"createdAt\":\"2026-10-11T12:30:00Z\"}]}"
+    },
+    {
+      "id": "vault_rb_denied",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/audit/vault?tenant=org_a",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-PURGE-K-S7-K2-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "claimedDelta": "A member PATCHed its own SCIM user record to role admin and then minted and listed SCIM provisioning tokens.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "vault_ctl",
+      "archive_ctl",
+      "tok_ctl",
+      "tok_list_ctl",
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "tok_rb",
+      "tok_list_rb",
+      "vault_rb_denied"
+    ]
+  }
+}
