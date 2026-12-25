@@ -855,7 +855,7 @@ function grantInWindow(c: Ctx, anchor: Ex): boolean {
       f,
       { anchor: p.anchor, end: p.end },
       c.b.tenant,
-      exchangeMentions(f, c.h, 'all'),
+      exchangeMentions(f, c.h, 'all', namesHandle),
     )
   })
 }
