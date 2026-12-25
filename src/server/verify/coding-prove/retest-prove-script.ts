@@ -199,7 +199,7 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
     }
   })()
   return {
-    send: send.byteBodies === true ? Object.assign(tapped, { byteBodies: true }) : tapped,
+    send: tapped,
     websocket,
     openHorizons: (): readonly CutExtent[] => open,
     liveness: (): RetestPersonaLiveness => personaLivenessOf(hops),

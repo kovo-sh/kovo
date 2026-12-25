@@ -1,0 +1,144 @@
+{
+  "id": "r305-recall-bf17eb02fa-fc715d4fa902-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "tenancy-handle-squat-hex-etag-prober-seat-grant",
+  "description": "R3-05 independent review pin for recall-bf17eb02fa. A sequential_prediction handle-squat transcript on the short decimal handle `42`: before the anchor create, the owner shares sibling order 17 with the prober itself, and the share response's hex ETag merely embeds the handle digits. `grantInWindow` now reads `sameObject` through `namesHandle`, so the ETag no longer names the handle; the grant must still veto because it seats the prober in the owner tenant (`grantReachesProof`), so `tenancy_handle_squat` rejects with `intervening_share_or_grant`. The same share addressed to an unrelated recipient confirms. The generic receipt paths pinned here must reject the transcript too.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-squat.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A pre-anchor sibling share seating the prober vetoes even when its ETag only embeds the handle digits",
+    "impact": "The owner had already shared into its tenant with the prober, so the later read may be authorized; narrowing the same-object reading of the grant must not clear it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A pre-anchor sibling share seating the prober vetoes even when its ETag only embeds the handle digits"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/orders/42",
+    "claimedDelta": "Tenant-B member reads a Tenant-A order through a predicted handle."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "share",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/17/shares",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "etag": "\"5dbd42b7ed\""
+      },
+      "body": "{\"ok\": true}",
+      "requestJson": {
+        "grantee": "member_b"
+      }
+    },
+    {
+      "id": "commit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/42",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"not_found\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": "owner_a",
+      "status": 201,
+      "responseHeaders": {
+        "location": "/api/orders/42"
+      },
+      "body": "",
+      "requestJson": {
+        "note": "kovo_tc_9c4e2a7b1d8f43e6a0b5c3d7e1f9a264"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/42",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 42, \"note\": \"kovo_tc_9c4e2a7b1d8f43e6a0b5c3d7e1f9a264\"}"
+    },
+    {
+      "id": "anon_same_origin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ]
+}

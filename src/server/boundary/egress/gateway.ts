@@ -182,6 +182,8 @@ export interface EgressRawHttp1Options<TTls = unknown> {
   extractTls?: (socket: TLSSocket, hostname: string) => TTls
   /** Host-local IPC: dial this absolute Unix socket instead of the pinned IP (plain `http:` only). */
   socketPath?: string
+  /** The admission-approved verbatim request-target of this one hop (`originFormOf`); absent = the URL's own path. */
+  rawPath?: string
 }
 
 /**

@@ -359,10 +359,7 @@ export async function executeTwinCell(
       onWireBodyRecorded: () => undefined,
     })
   }
-  const recording = bindRecordedEvidence(
-    factLog,
-    Object.assign(send, { byteBodies: true as const }),
-  )
+  const recording = bindRecordedEvidence(factLog, send)
   let prove: ProofScriptOutcome
   try {
     const host = createCodingProveHost({

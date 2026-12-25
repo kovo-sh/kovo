@@ -1,8 +1,8 @@
 /**
  * The pure half of a `sensitive_disclosure` settlement (`layer: verify`, synchronous, zero sends): a citation the host
  * already bound to its custody (`prove-sensitive-disclosure-route.ts`, which sends the anonymous and third-tenant
- * controls) plus the round's raw ledger -> the `sensitive_disclosure` projector -> `kernel.evaluateCausalProof`, the
- * only verdict source, relayed verbatim. The host never judges a status or a body.
+ * controls) plus the round's raw ledger -> `kernel.evaluateCausalProof`, the only verdict source, relayed verbatim.
+ * The host never judges a status or a body.
  */
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import {
@@ -12,21 +12,19 @@ import {
 } from '../../../kernel/index.ts'
 import { assertNever } from '../../../run-status.ts'
 import type { PreparedSettlementContext } from '../oracle-module-contract.ts'
-import { GENERATED_ORACLE_PROJECTORS } from '../oracles/generated-oracle-projectors.ts'
 import {
   buildSensitiveDisclosureCausalRequest,
   type SensitiveDisclosureBindResult,
   type SensitiveDisclosureCausalSpec,
   type SensitiveDisclosureUnarmedReason,
 } from '../prove-causal-disclosure-producer.ts'
-import type { CausalKisCore } from '../prove-causal-authz-settlement.ts'
 import { causalMissRejection } from '../prove-causal-veto.ts'
 import { resolveOracleRoute } from '../prove-oracle-routing.ts'
 import { withRejectFacts, type RoundRejectFacts } from '../prove-reject-facts-types.ts'
 import type { ProofRoundEnvelope } from '../prove-round-envelope.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import { confirmedSettlement, rejectedSettlement } from '../prove-terminal-evidence.ts'
-import { evaluateIdSlotRequest } from './live-settlement.ts'
+import { judgeKernelWithKis, type JudgePort } from './kernel-kis-judge.ts'
 
 /** The route's canonical name (it rides the `field_scope_rls` settlement kind, dispatched by name). */
 export const SENSITIVE_DISCLOSURE_ORACLE = 'sensitive_disclosure'
@@ -163,7 +161,7 @@ export const sealDisclosure = (
 
 /** Evaluate a sealed disclosure citation (an unarmed one never reaches the kernel). */
 export function judgeDisclosure(
-  core: CausalKisCore,
+  core: JudgePort,
   sealed: SealedDisclosure,
 ): SensitiveDisclosureCausalSettlement {
   if (sealed.kind === 'unarmed') {
@@ -172,10 +170,16 @@ export function judgeDisclosure(
     )
     return sealed
   }
-  const { ledger, ...custody } = sealed.request
-  const { sensitive_disclosure: projector } = GENERATED_ORACLE_PROJECTORS
-  const facts = ledger.map(exchange => ({ exchange, arms: [] }))
-  const { request, result } = evaluateIdSlotRequest(core, projector, facts, custody)
+  const { request } = sealed
+  const { verdict: result } = judgeKernelWithKis(core, {
+    family: request.family,
+    evaluate: () => core.kernel.evaluateCausalProof(request),
+    veto: () => null,
+    capture: ({ verdict }) => ({
+      kind: 'codec',
+      seal: port => port.onCausalProofEvaluated(request, verdict),
+    }),
+  })
   core.onCounter?.(
     result.ok
       ? 'coding_prove.sensitive_disclosure.causal_confirmed'

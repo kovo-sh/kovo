@@ -32,7 +32,7 @@ import type { InternalSentinelPort, ProveOobCarrier, ProveOobMint } from './prov
 import type { ProveOobRoundAttestation } from './prove-oob-custody.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { type ProveHttpRequest, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
-import { replayProveWireBody } from './prove-wire-body.ts'
+import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 import { oobRoundDrainReject } from './oob-round-drain.ts'
 import {
   NonAuthzLeafDepthExceededError,

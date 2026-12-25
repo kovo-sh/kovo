@@ -56,7 +56,8 @@ import {
 } from './prove-lossless-wire-body.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { replayProveWireBody, type ProveWireBody } from './prove-wire-body.ts'
+import type { ProveWireBody } from './prove-http-body.ts'
+import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 
 export type CsrfTokenState = 'valid' | 'missing' | 'mismatched'
 

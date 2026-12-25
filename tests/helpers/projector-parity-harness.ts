@@ -4,7 +4,7 @@
  * Every helper takes a REFERENCE kernel input (built by the incumbent fixtures exactly as the host builds it today),
  * decomposes it into what a `kovo.prove` round carries -- host facts in host order, each tagged only with the arm
  * (intent key) that sent it, plus the sealed custody half -- and settles that request through the ONE public path
- * (`MINIMAL_KOVO_SDK.prove` -> `oracles/<family>.projector.ts` -> untouched kernel). The gates then compare the
+ * (`proveMinimal` -> `oracles/<family>.projector.ts` -> untouched kernel). The gates then compare the
  * projector's settlement with the reference kernel call: byte-identical KIS for codec-covered families, the exact
  * verdict (confirmed, reject code, receipt envelope) for direct families.
  */
@@ -15,10 +15,7 @@ import {
   type KernelInputSnapshotV1,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { GENERATED_ORACLE_PROJECTORS } from '../../src/server/verify/coding-prove/oracles/generated-oracle-projectors.ts'
-import {
-  MINIMAL_KOVO_SDK,
-  type MinimalProveRequest,
-} from '../../src/server/verify/coding-prove/sdk-minimal-surface.ts'
+import { proveMinimal, type MinimalProveRequest } from './minimal-prove.ts'
 import {
   HOST_CUSTODY_ARM,
   type ExchangeRef,
@@ -143,14 +140,14 @@ export function assertFailsClosedLike(
   req: MinimalProveRequest,
   refError: string,
 ): void {
-  const got = settled(() => MINIMAL_KOVO_SDK.prove(req))
+  const got = settled(() => proveMinimal(req))
   if (got.kind === 'threw') assert.equal(got.error, refError, `${label}: failure differs`)
   else assert.equal(got.value.kind, 'refused', `${label}: settled a case the incumbent refuses`)
 }
 
 /** The projector's settlement, or a failure naming the refusal. */
 export function prove(req: MinimalProveRequest) {
-  const out: ProjectionOutcome = MINIMAL_KOVO_SDK.prove(req)
+  const out: ProjectionOutcome = proveMinimal(req)
   assert.equal(out.kind, 'projected', JSON.stringify(out.kind === 'refused' ? out.refusal : null))
   assert.ok(out.kind === 'projected')
   return out.result
@@ -197,7 +194,7 @@ export function assertDirectParity(
 ): 'verdict' | 'pre_kernel_refusal' {
   const ref = reference as VerdictCore
   assert.equal(ref.confirmed, expected.confirmed, `${label}: reference drifted from its pin`)
-  const out = MINIMAL_KOVO_SDK.prove(req)
+  const out = proveMinimal(req)
   if (out.kind === 'refused') {
     const { refusal } = out
     assert.equal(refusal.code, 'missing_slot', `${label}: refused ${JSON.stringify(refusal)}`)

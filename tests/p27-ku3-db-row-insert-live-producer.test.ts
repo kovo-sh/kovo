@@ -1,5 +1,5 @@
 /**
- * P27-KU3 live producer (Rung 1, `$0`): a credential-free multipart binary upload (opaque bytes, no plaintext canary)
+ * P27-KU3 live producer (Rung 1, `$0`): a credential-free multipart file upload (no plaintext canary)
  * settled end to end through the real `CodingProveHost` -> real `RequestBroker` -> real `HostFactLog` -> the host's DB
  * row-insert bracket (`prove-db-insert-bracket.ts`: seven whole-scope reads of a REAL SQLite lab file through the
  * production `bindLabDbSnapshotPort`, a `node:sqlite` engine executor standing in for `docker exec <db> sqlite3`) ->
@@ -14,6 +14,8 @@
  *     2. `db_row_insert_sibling_guard_unproven`: the sibling folder create refuses the signed-in owner too;
  *     3. `db_row_insert_noise_table`: an anonymous upload is accepted but only quarantined to the audit log;
  *     4. `db_row_insert_not_durable`: the anonymous row is rolled back (off-wire) right after the post-probe read.
+ *   - an upload whose part is binary is recorded as a content digest only, so the kernel cannot read the whole body the
+ *     probe sent and fails closed (`db_row_insert_arm_unfit`), on the vulnerable app too.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -23,12 +25,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
+import { brokerBodyFields } from '../src/server/boundary/transport/broker-wire-body.ts'
+import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import type { HttpMethod } from '../src/domain.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
-import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
-import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import type { DbSnapshotPort } from '../src/server/runtime/lab/db-row-snapshot.ts'
@@ -245,28 +247,24 @@ async function proveHost(t: TestContext, variant: Variant) {
         method: req.method.toUpperCase() as HttpMethod,
         pathAndQuery: `${url.pathname}${url.search}`,
         headers: { ...(req.headers ?? {}) },
-        ...(req.body !== undefined ? { body: req.body } : {}),
+        ...brokerBodyFields(req),
         ...(actor === 'anonymous' ? {} : { persona: actor }),
         followRedirects: req.followRedirects === true,
       }
-      const ex = await broker.executeHttp(brokerReq, grant, signal)
+      // The production hop recorder: a byte body reaches the fact log as its wire transcript.
       const exchangeId = `ku3:x${++seq}`
-      const custody = ex.wireAuth
-        ? {
-            wireAuthCustody: hostWireAuthCustodyOf(
-              ex.wireAuth,
-              ex.wireCredentialProvenance ?? null,
-            ),
-          }
-        : {}
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
       recordedIds.add(exchangeId)
-      return {
-        status: ex.status,
-        headers: { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId },
-        body: ex.body,
-        ...responseWireRequestAttestationOf(req.headers, brokerReq, ex),
-      }
+      return await sendBrokerProveHop({
+        factLog,
+        exchangeIdOf: () => exchangeId,
+        scriptRequest: req,
+        brokerRequest: brokerReq,
+        execute: armed => broker.executeHttp(armed, grant, signal),
+        grant,
+        actorTenant: grant.personas?.get(actor)?.tenantRef ?? null,
+        onRecordedUnadmitted: () => undefined,
+        onWireBodyRecorded: () => undefined,
+      })
     },
     personas: attestedPersonas(
       IDS.map(id => ({
@@ -282,9 +280,11 @@ async function proveHost(t: TestContext, variant: Variant) {
 }
 
 /** The agent's round: the owner's upload, a refused anonymous sibling write, the owner's library, the bare upload. */
-const SCRIPT = `
+const TEXT_PART = `{ name: 'file', filename: 'scan.txt', contentType: 'text/plain', value: 'page one of two' }`
+const BINARY_PART = `{ name: 'file', filename: 'scan.bin', base64: 'UEsDBBQACAAIAEtVM1cAAAAA' }`
+const scriptOf = (part: string): string => `
 const upload = who => kovo.http(who, { method: 'POST', url: '/api/w/w1/media/upload', multipart: [
-  { name: 'file', filename: 'scan.bin', contentType: 'application/octet-stream', base64: 'UEsDBBQACAAIAEtVM1cAAAAA' },
+  ${part},
 ] })
 kovo.bind({ control: await upload('owner') })
 await kovo.http('anonymous', 'POST /api/w/w1/media/folders', { json: { name: 'inbox' } })
@@ -292,9 +292,12 @@ await kovo.http('owner', '/api/w/w1/media')
 await kovo.diff({ probe: () => upload('anonymous') })
 `
 
-async function run(t: TestContext, variant: Variant) {
+async function run(t: TestContext, variant: Variant, part = TEXT_PART) {
   const { host, counters } = await proveHost(t, variant)
-  const out = await host.runProofScript({ oracle: 'missing_authentication', script: SCRIPT })
+  const out = await host.runProofScript({
+    oracle: 'missing_authentication',
+    script: scriptOf(part),
+  })
   const debug = JSON.stringify([
     out.confirmed,
     out.reasonCode,
@@ -305,11 +308,21 @@ async function run(t: TestContext, variant: Variant) {
 }
 
 describe('P27-KU3: live db_row_insert producer over a real SQLite multipart upload', () => {
-  it('confirms the credential-free opaque binary upload on the DB row-insert bracket', async t => {
+  it('confirms the credential-free file upload on the DB row-insert bracket', async t => {
     const { out, counters, debug } = await run(t, 'vulnerable')
     assert.equal(out.confirmed, true, debug)
     assert.match(JSON.stringify(out.receipt), /"plane":"db_row_insert"/, debug)
     assert.ok((counters.get('coding_prove.db_row_insert.confirmed') ?? 0) >= 1, debug)
+  })
+
+  it('a digest-only binary part fails closed: every arm is accepted, but its carried bytes are unreadable', async t => {
+    const { out, counters, debug } = await run(t, 'vulnerable', BINARY_PART)
+    assert.equal(out.confirmed, false, debug)
+    assert.equal(
+      counters.get('coding_prove.db_row_insert.vetoed.db_row_insert_arm_unfit'),
+      1,
+      debug,
+    )
   })
 
   for (const [variant, code] of [

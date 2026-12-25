@@ -22,7 +22,6 @@ import {
   type FlowCanaryVerdict,
 } from '../src/server/kernel/oracles/flow-canary.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { MINIMAL_KOVO_SDK } from '../src/server/verify/coding-prove/sdk-minimal-surface.ts'
 import { proberIdentityAttestationOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import {
@@ -32,7 +31,6 @@ import {
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
-import { idSlotRequest } from './helpers/projector-parity-harness.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-bh-fe39-flow-canary-share-grant-probe-id-fp'
@@ -205,21 +203,19 @@ test('attested probeIdentifiers: a grant whose request or response bytes name th
   assert.equal(evaluateFlowCanary(toInput(twin, { factLog: third })).confirmed, true)
 })
 
-/** Settle one flow-canary round through the live `kovo.prove` projector with host custody `proberIdentity`. */
+/** Settle one flow-canary round through the kernel, `probeIdentifiers` attested by the run's prober identity custody. */
 function proveRound(input: FlowCanaryInput, factLog: HostFactLog | undefined): FlowCanaryVerdict {
   const { probeIdentifiers: _ids, ...rest } = input
   const persona = rest.factLog.find(f => f.exchangeId === rest.probeExchangeId)!.principalId
-  const proberIdentity = proberIdentityAttestationOf(factLog, persona)
-  const out = MINIMAL_KOVO_SDK.prove(
-    idSlotRequest('flow_canary', { ...rest, proberIdentity }, 'factLog'),
+  const identity = proberIdentityAttestationOf(factLog, persona)
+  return createKernel().evaluateFlowCanary(
+    identity.kind === 'attested' && identity.persona === persona
+      ? { ...rest, probeIdentifiers: [...identity.identities] }
+      : rest,
   )
-  assert.equal(out.kind, 'projected', JSON.stringify(out))
-  if (out.kind !== 'projected' || out.result.kind !== 'direct')
-    throw new Error('not a direct settlement')
-  return out.result.verdict as FlowCanaryVerdict
 }
 
-test("live producer: the projector feeds the kernel the probe persona's host-attested identities", () => {
+test("live producer: the identity custody feeds the kernel the probe persona's host-attested identities", () => {
   const thirdParty = toInput(twin, { factLog: grantTo('carol@c.test') })
   const toProber = toInput(twin, { factLog: grantTo('Mallory@B.test') })
   // Host custody: the run fact log's identity port attests the probe persona's login email.
@@ -228,7 +224,7 @@ test("live producer: the projector feeds the kernel the probe persona's host-att
   assert.equal(proveRound(thirdParty, bound).confirmed, true)
   const vetoed = proveRound(toProber, bound)
   assert.equal(vetoed.reasonCode, 'intervening_share_grant')
-  assert.deepEqual(vetoed, evaluateFlowCanary(toProber), 'projector parity with the attested input')
+  assert.deepEqual(vetoed, evaluateFlowCanary(toProber), 'custody parity with the attested input')
   // Unbound port / another persona's identities: unattested, so every owner share grant fails closed.
   const other = new HostFactLog({})
   bindProberIdentityPort(other, new Map([['alice', ['alice@a.test']]]))

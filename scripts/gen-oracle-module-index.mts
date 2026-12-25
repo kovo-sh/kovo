@@ -19,10 +19,8 @@
  *     and `GENERATED_ARM_PREPARATIONS`: every host preparation `preparations/<name>.ts` (`export const prepare: ArmPrepare`)
  *     of such an arm, the step that sends what its builder reads.
  *   - `oracles/generated-oracle-projectors.ts`: `GENERATED_ORACLE_PROJECTORS`, every DJBLH universal fact projector
- *     `oracles/<family>.projector.ts` keyed by family (sorted); `sdk-minimal-surface.ts` settles `kovo.prove` through it,
- *   - and, for this checkout only (never under another `--root`), `projector/generated-kovo-minimal.d.ts`: the
- *     7-member minimal `kovo.d.ts` rendered by `sdk-minimal-surface.ts` (loaded only once the projector index is fresh, so a stale index never breaks its
- *     own regeneration). `--check` and `checkGeneratedIndex` (the zero-contention kind contract) gate all four.
+ *     `oracles/<family>.projector.ts` keyed by family (sorted).
+ * `--check` and `checkGeneratedIndex` (the zero-contention kind contract) gate all three.
  * A new oracle is one new route row (+ its settlement) plus a regen; no settlement table or hub is hand-edited, so
  * parallel oracle lanes never contend (the merge train regenerates the outputs on a conflict).
  *
@@ -51,8 +49,8 @@
  * one claims is a tsc error.
  *
  * Usage:
- *   node scripts/gen-oracle-module-index.mts --check   # verify both committed outputs are fresh (default)
- *   node scripts/gen-oracle-module-index.mts --write   # regenerate both outputs
+ *   node scripts/gen-oracle-module-index.mts --check   # verify every committed output is fresh (default)
+ *   node scripts/gen-oracle-module-index.mts --write   # regenerate every output
  *   node scripts/gen-oracle-module-index.mts --root <repo dir> [--check|--write]
  * Exit 0 fresh / written, 1 stale, missing or invalid discovery, 2 usage error.
  */
@@ -72,7 +70,6 @@ const PROJECTORS_FILE = 'generated-oracle-projectors.ts'
 const SPECS_REL = `${ORACLES_DIR_REL}/${SPECS_FILE}`
 const SETTLEMENTS_REL = `${ORACLES_DIR_REL}/${SETTLEMENTS_FILE}`
 const PROJECTORS_REL = `${ORACLES_DIR_REL}/${PROJECTORS_FILE}`
-const MINIMAL_DTS_REL = 'src/server/verify/coding-prove/projector/generated-kovo-minimal.d.ts'
 const OWN_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const PROJECTOR_SUFFIX = '.projector.ts'
 const ROUTE_SPEC_SUFFIX = '.route.ts'
@@ -618,7 +615,7 @@ export function renderProjectorsIndex({ projectors }: DiscoveredOracleIndex): st
       projectors.flatMap(f => entryLines(f, `${f}_projector`)),
     ),
     '',
-    '/** The auto-discovered projectors `sdk-minimal-surface.ts` settles a `kovo.prove` round through. */',
+    '/** The auto-discovered projectors the live builders settle a `kovo.prove` round through. */',
     'export const GENERATED_ORACLE_PROJECTORS = Object.freeze(ORACLE_PROJECTORS)',
     '',
     '/** Every oracle family a projector settles (derived from the discovered files, never hand-edited). */',
@@ -646,38 +643,13 @@ function driftOf(rootDir: string, rendered: Rendered): GeneratedIndexDrift[] {
 }
 
 /**
- * The minimal `kovo.d.ts` this checkout's `sdk-minimal-surface.ts` renders (`not_shipped` under any other `--root`:
- * the surface is this checkout's, loaded through a string-literal import). Loaded lazily, after `--write` refreshed
- * the projector index, so a stale index never breaks its own regeneration; a load fault fails closed with its cause.
- */
-async function renderMinimalDts(
-  rootDir: string,
-): Promise<
-  | { readonly kind: 'not_shipped' }
-  | { readonly kind: 'rendered'; readonly text: string }
-  | { readonly kind: 'failed'; readonly error: string }
-> {
-  if (rootDir !== OWN_ROOT) return { kind: 'not_shipped' }
-  try {
-    const { MINIMAL_KOVO_SDK } =
-      await import('../src/server/verify/coding-prove/sdk-minimal-surface.ts')
-    return { kind: 'rendered', text: MINIMAL_KOVO_SDK.renderDts() }
-  } catch (err) {
-    return { kind: 'failed', error: `cannot render ${MINIMAL_DTS_REL}: ${String(err)}` }
-  }
-}
-
-/**
  * The zero-contention kind contract (`scripts/lib/zero-contention-kinds.mts`): freshness of every output the kind
- * declares, the three per-oracle indexes and the minimal `kovo.d.ts`.
+ * declares (the three per-oracle indexes).
  */
 export async function checkGeneratedIndex(rootDir: string): Promise<GeneratedIndexCheck> {
   const found = discoverOracleModules(rootDir)
   if (!found.ok) return { kind: 'invalid', errors: found.errors }
-  const dts = await renderMinimalDts(rootDir)
-  if (dts.kind === 'failed') return { kind: 'invalid', errors: [dts.error] }
-  const rendered = dts.kind === 'rendered' ? [{ path: MINIMAL_DTS_REL, text: dts.text }] : []
-  const drift = driftOf(rootDir, [...renderAll(found), ...rendered])
+  const drift = driftOf(rootDir, renderAll(found))
   return drift.length === 0 ? { kind: 'fresh' } : { kind: 'drift', drift }
 }
 
@@ -734,17 +706,8 @@ export async function main(argv: readonly string[], io: GeneratorIo = PROCESS_IO
     for (const r of rendered)
       if (drift.some(d => d.path === r.path))
         writeFileSync(join(args.rootDir, r.path), r.text, 'utf8')
-    const dts = await renderMinimalDts(args.rootDir)
-    if (dts.kind === 'failed') {
-      io.stderr(`oracle-module-index: FAIL (${dts.error})\n`)
-      return 1
-    }
-    if (dts.kind === 'rendered')
-      for (const d of driftOf(args.rootDir, [{ path: MINIMAL_DTS_REL, text: dts.text }]))
-        writeFileSync(join(args.rootDir, d.path), dts.text, 'utf8')
     io.stdout(
-      `oracle-module-index: WROTE ${SPECS_REL} + ${SETTLEMENTS_REL} + ${PROJECTORS_REL}` +
-        `${dts.kind === 'not_shipped' ? '' : ` + ${MINIMAL_DTS_REL}`} (${ids})\n`,
+      `oracle-module-index: WROTE ${SPECS_REL} + ${SETTLEMENTS_REL} + ${PROJECTORS_REL} (${ids})\n`,
     )
     return 0
   }

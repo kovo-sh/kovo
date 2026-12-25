@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "scripts/lib/kovo-dispatch-dag.mjs",
+      "to": "scripts/lib/kovo-dispatch-dag-red-main.mts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split"
+    }
+  ]
+}

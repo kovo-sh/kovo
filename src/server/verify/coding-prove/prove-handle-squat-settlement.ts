@@ -22,8 +22,8 @@ import { hostMintLedgerOf } from './support/prove-exchange-custody-leaves.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { roundRoleSlotGap } from './prove-role-arity.ts'
-import type { evaluateTenancyHandleSquat } from '../../kernel/index.ts'
-import { projectLive } from './projector/live-settlement.ts'
+import { evaluateTenancyHandleSquat } from '../../kernel/index.ts'
+import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'
 import { sealJudgment, type SettlementPlan } from './projector/sealed-settlement.ts'
 
 /** The route's canonical oracle name (equal to the kernel verdict's `oracleId`). */
@@ -196,14 +196,15 @@ export async function settleHandleSquat(
           victimReadExchange: kOf('victimRead'),
         }
   const exchanges = [...state.exchanges]
-  return sealJudgment(plan, port =>
-    relayHandleSquat(
-      projectLive(port, 'tenancy_handle_squat', kernelInput),
-      probe,
-      handle,
-      exchanges,
-    ),
-  )
+  return sealJudgment(plan, port => {
+    const { verdict } = judgeKernelWithKis(port, {
+      family: HANDLE_SQUAT_ORACLE,
+      evaluate: () => evaluateTenancyHandleSquat(kernelInput),
+      veto: () => null,
+      capture: () => ({ kind: 'direct', probeIds: [probe.exchangeId] }),
+    })
+    return relayHandleSquat(verdict, probe, handle, exchanges)
+  })
 }
 
 /** The kernel's handle-squat verdict on a sealed round, relayed as-is with the round facts its reject names. */

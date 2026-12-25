@@ -1,11 +1,9 @@
 /**
  * The pure half of an `exported_artifact_download` settlement (`layer: verify`, synchronous, zero sends): the request the
  * host already armed (`prove-causal-exported-artifact-producer.ts`, which sends the anonymous / other-tenant controls)
- * -> the `exported_artifact_read` projector -> `kernel.evaluateCausalProof`, the only verdict source, relayed verbatim.
+ * -> `kernel.evaluateCausalProof`, the only verdict source, relayed verbatim.
  */
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
-import { GENERATED_ORACLE_PROJECTORS } from '../oracles/generated-oracle-projectors.ts'
-import type { CausalKisCore } from '../prove-causal-authz-settlement.ts'
 import {
   exportedArtifactCitedArms,
   exportedArtifactUnarmedLabel,
@@ -16,8 +14,7 @@ import { causalMissRejection } from '../prove-causal-veto.ts'
 import { resolveOracleRoute } from '../prove-oracle-routing.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import { confirmedSettlement, rejectedSettlement } from '../prove-terminal-evidence.ts'
-import { evaluateIdSlotRequest } from './live-settlement.ts'
-import { citedLedgerFactsOf } from './live-slot-facts.ts'
+import { judgeKernelWithKis, type JudgePort } from './kernel-kis-judge.ts'
 
 /** Canonical `--prove` name of the route (route row `exported_artifact_download.route.ts`). */
 export const EXPORTED_ARTIFACT_DOWNLOAD_ORACLE = 'exported_artifact_download'
@@ -35,7 +32,7 @@ export type PreparedExportedArtifact =
 
 /** Relay a prepared round: its claim gap, its typed unarmed reason, or the kernel's verdict. */
 export function settlePreparedExportedArtifact(
-  core: CausalKisCore,
+  core: JudgePort,
   prepared: PreparedExportedArtifact,
 ): RoundExecutionResult {
   if (prepared.kind === 'settled') return prepared.result
@@ -51,10 +48,16 @@ export function settlePreparedExportedArtifact(
       `causal_exported_artifact_unarmed.${label}`,
     )
   }
-  const { ledger, ...custody } = arming.request
-  const { exported_artifact_read: projector } = GENERATED_ORACLE_PROJECTORS
-  const facts = citedLedgerFactsOf(projector.intentKeys, custody, ledger)
-  const { request, result } = evaluateIdSlotRequest(core, projector, facts, custody)
+  const { request } = arming
+  const { verdict: result } = judgeKernelWithKis(core, {
+    family: request.family,
+    evaluate: () => core.kernel.evaluateCausalProof(request),
+    veto: () => null,
+    capture: ({ verdict }) => ({
+      kind: 'codec',
+      seal: port => port.onCausalProofEvaluated(request, verdict),
+    }),
+  })
   core.onCounter?.(
     result.ok
       ? 'coding_prove.exported_artifact_read.causal_confirmed'

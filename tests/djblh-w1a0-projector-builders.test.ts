@@ -31,10 +31,7 @@ import {
   type SealableExchange,
 } from '../src/server/verify/coding-prove/projector/pure-fact-sealer.ts'
 import type { HostCanaryMintRecord, IntraTenantRolePremise } from '../src/server/kernel/index.ts'
-import {
-  MINIMAL_KOVO_SDK,
-  type MinimalProveRequest,
-} from '../src/server/verify/coding-prove/sdk-minimal-surface.ts'
+import { proveMinimal, type MinimalProveRequest } from './helpers/minimal-prove.ts'
 
 interface Ex {
   readonly exchangeId: string
@@ -434,27 +431,27 @@ describe('pure fact sealer', () => {
   })
 })
 
-describe('auto-discovered builder projectors through the minimal SDK', () => {
-  test('a graph family without its host fact graph and an id family without its probe fail closed', () => {
+describe('auto-discovered builder projectors through the minimal prove round', () => {
+  test('a graph family without its host fact graph and an id family without its control fail closed', () => {
     const graphRound = {
       oracle: 'field_scope_rls',
       ...base,
       custody: {},
       facts: [],
     } as unknown as MinimalProveRequest
-    assert.deepEqual(refusal(MINIMAL_KOVO_SDK.prove(graphRound)), {
+    assert.deepEqual(refusal(proveMinimal(graphRound)), {
       code: 'missing_slot',
       slot: 'graph',
     })
     const idRound = {
-      oracle: 'self_role_grant',
+      oracle: 'blind_exec',
       ...base,
       custody: {},
       facts: [{ exchange: { exchangeId: 'a' }, arms: [{ key: 'probe', ordinal: 0 }] }],
     } as unknown as MinimalProveRequest
-    assert.deepEqual(refusal(MINIMAL_KOVO_SDK.prove(idRound)), {
+    assert.deepEqual(refusal(proveMinimal(idRound)), {
       code: 'missing_slot',
-      slot: 'superiorControlGId',
+      slot: 'literalControl',
     })
   })
 

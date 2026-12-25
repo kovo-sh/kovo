@@ -11,7 +11,7 @@ import { z } from 'zod'
 
 export const ACTION_PACK_SCHEMA_VERSION = 'kovo.action-pack/v1'
 
-/** Same id grammar as `kovo-dispatch --dag` node ids (scripts/lib/kovo-dispatch-dag.mjs ID_RE). */
+/** Same id grammar as `kovo-dispatch --dag` node ids (scripts/lib/kovo-dispatch-dag-manifest.mts ID_RE). */
 const DISPATCH_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const BAD_PATH_RE = /[*?[\]{}!\\]|^\/|(^|\/)\.\.?(\/|$)|\/$/
 

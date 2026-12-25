@@ -8,7 +8,7 @@
 // therefore names two runs, told apart by parseOpenHandleHang: killed at the wall cap (no verdict on base), or exited
 // on its own after an all-pass summary with a leaked handle (its cases passed: conclusive on base).
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -20,6 +20,7 @@ import {
   prepareHermeticTestDir,
   type ParsedTapResult,
 } from '../runtime-profile.ts'
+import { removeTestSandboxDir } from './fast-test-sandbox-cleanup.mts'
 import {
   type ChildExit,
   childVerdict,
@@ -164,7 +165,7 @@ export function runScopedFile(file: string, timeoutSec: number): Promise<FileRun
       if (pid !== undefined) liveGroups.delete(pid)
       const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : ''
       const probe = existsSync(probePath) ? readFileSync(probePath, 'utf8') : '[]'
-      rmSync(sandbox, { recursive: true, force: true })
+      removeTestSandboxDir(sandbox)
       const openHandles = liveHandles(JSON.parse(probe) as string[])
       res(classifyFileRun({ file, tapText, exit, openHandles, timeoutSec }))
     }

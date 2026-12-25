@@ -22,7 +22,7 @@ import { armAnonReplayControl } from './auto-armer/families/auth-and-controls.ts
 import { ANY_ANON_CONTROL } from './prove-arm-plan.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { replayProveWireBody } from './prove-wire-body.ts'
+import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 
 /** The request surface two arms must share (the kernel's same-surface pairs): method, origin and path + query. */
 export const temporalSurfaceOf = (e: RecordedProveExchange): string =>
