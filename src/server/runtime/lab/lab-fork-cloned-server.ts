@@ -51,10 +51,7 @@ import {
   labVolumeCloneLabels,
   removeForkVolume,
 } from './lab-fork-volume-clone.ts'
-import {
-  createLabNetworkOnSubnetSlot,
-  labOwnerLabelArgs,
-} from './lab-proxy-container-args.ts'
+import { createLabNetworkOnSubnetSlot, labOwnerLabelArgs } from './lab-proxy-container-args.ts'
 import type { LabContainerResolver } from './lab-proxy-container-args.ts'
 import {
   LAB_LABELS,
@@ -85,11 +82,7 @@ export function isClonedServerEngine(conn: DbConnection): conn is ClonedServerLi
 /** What the cloned-server choreography needs from the run's supervisor: its write-ahead ledger, labels and reaper. */
 export type ForkSupervisor = Pick<
   ContainerSupervisor,
-  | 'stateDir'
-  | 'claimArtifact'
-  | 'releaseArtifact'
-  | 'ownerExtraLabels'
-  | 'removeContainerOutcome'
+  'stateDir' | 'claimArtifact' | 'releaseArtifact' | 'ownerExtraLabels' | 'removeContainerOutcome'
 >
 
 /** The engine and run handles every step runs through. */
