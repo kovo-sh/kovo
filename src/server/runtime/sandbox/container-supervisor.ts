@@ -39,8 +39,6 @@ import type {
 import { ContainerSupervisorReaper } from './container-supervisor-reaper.ts'
 import type { LabLabelKind } from './container-supervisor-reaper.ts'
 import { errorText, readLabRunRecord } from './container-supervisor-registry.ts'
-import { detachRunNetworkEndpoints, removeDockerArtifact } from './container-supervisor-proxy-denial.ts'
-import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
 import { dockerArgvBatches, labContainerRmArgs } from './sandbox-exit-hooks.ts'
 import { currentPidNamespace, isOwnerPidAlive, isOwnerReapable, readProcStartTicks } from './worker-backend-owner.ts'
 import {
@@ -63,6 +61,7 @@ export type {
   LabRecoveryResult,
   LabRunRecord,
   PersistedLabContainerRef,
+  RunArtifact,
   SupervisedTargetHandle,
   SupervisedTargetState,
 } from './container-supervisor-contract.ts'
@@ -200,6 +199,8 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       await this.stopRun(runId)
     }
     const record = readLabRunRecord(this.stateDir, runId)
+    // Every claim is named in the record read above, so this pass reaps it; one made later stays the claimer's.
+    const claims = this.ownedArtifacts(runId)
     // A record file that exists but cannot be loaded (oversize, untrusted, corrupt) may name resources
     // this pass never sees: it is never deleted or overwritten here.
     const recordRefused = record === null && existsSync(labRunRecordPath(this.stateDir, runId))
@@ -254,21 +255,11 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
 
     const networkTargets = new Set<string>([
       ...(record?.networkName ? [record.networkName] : []),
+      ...(record?.forkNetworks ?? []),
       ...(await listOwned('network')),
     ])
-    const residualNetworks: string[] = []
-    for (const network of networkTargets) {
-      if (!DOCKER_OBJECT_NAME_RE.test(network)) continue
-      await detachRunNetworkEndpoints(this.docker, network, denied)
-      const outcome = await removeDockerArtifact(this.docker, ['network', 'rm', network], denied)
-      if (outcome === 'removed') result.networksRemoved += 1
-      if (outcome === 'retained') {
-        residualNetworks.push(network)
-        continue
-      }
-      // Only a gone network returns its `/28` subnet slot to the allocator pool.
-      releaseLabNetworkSubnet(network)
-    }
+    const networks = await this.drainNetworks([...networkTargets].filter(n => DOCKER_OBJECT_NAME_RE.test(n)), denied)
+    result.networksRemoved = networks.removed
 
     const volumeTargets = new Set<string>([...(record?.volumes ?? []), ...(await listOwned('volume'))])
     const drained = await this.drainVolumes(runId, [...volumeTargets].filter(v => DOCKER_OBJECT_NAME_RE.test(v)), denied)
@@ -291,13 +282,14 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       console.warn(`[container-supervisor] lab run ${runId} recovery record unreadable or untrusted; left in place`)
       return result
     }
-    // Extra networks beyond the record's one are label-discoverable; the record keeps the first for resumption.
-    const residualNetwork = residualNetworks[0] ?? ''
+    const [residualNetwork = '', ...forkNetworks] = networks.remaining
+    this.dropClaims(runId, claims)
     result.residual = this.settleRunRecord(
       runId,
       {
         containerNames: residualContainers,
         networkName: residualNetwork,
+        forkNetworks,
         volumes: drained.remaining,
         images: residualImages,
         listingIncomplete,
@@ -330,7 +322,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
   /**
    * Recover every orphaned run found in persisted crash records, Docker `dev.kovo.lab=1` label
    * scans (skipping containers owned by a different still-alive PID or foreign PID namespace
-   * within TTL or currently booting), labelled networks/volumes older than that TTL, and optional
+   * within TTL, currently booting, or holding live fork claims here), labelled networks/volumes older than that TTL, and optional
    * `LabContainerStore` / pre-collected persisted rows.
    */
   async recoverAll(
@@ -340,7 +332,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     const runIds = new Set<string>()
     const extraContainersByRun = new Map<string, string[]>()
     const liveOwnerRunIds = new Set<string>()
-    const isProtectedRun = (runId: string) => this.active.has(runId) || this.inFlightBootIds.has(runId)
+    const isProtectedRun = (runId: string) => this.active.has(runId) || this.inFlightBootIds.has(runId) || this.hasOwnedArtifacts(runId)
 
     // 0. Optional pre-collected persisted rows (e.g., returned by Store.recover() before row wipe)
     for (const ref of options.persistedContainers ?? []) {
