@@ -2,7 +2,11 @@
  * One prove round's mutable state (`layer: verify`): mint ledgers, recorded exchanges, deferred cleanups,
  * and the pure helpers that read it (custody mints, secret blanking / scrubbing, round results).
  */
-import { roundProbeAnchorOf } from './prove-round-probe.ts'
+import {
+  roundProbeAnchorOf,
+  type RoundProbeAdjudication,
+  type RoundProbeSource,
+} from './prove-round-probe.ts'
 import type {
   ProofScriptErrorClass,
   ProofScriptInput,
@@ -255,6 +259,8 @@ export interface RoundState {
   readonly booleanPairs: BooleanMintRecord[]
   readonly booleanOperands: BooleanOperandsMintRecord[]
   readonly exchanges: RecordedRoundExchange[]
+  /** The tag-free probe this round's settlement adjudicated last (`adjudicateRoundProbe`; `null`: none). */
+  probeAdjudication: RoundProbeAdjudication | null
   readonly deferred: Array<() => unknown>
   /** Real broker OOB canaries minted this proof round (explore rounds mint none). */
   readonly oobMints: ProveOobMint[]
@@ -382,6 +388,7 @@ export interface RoundDbSnapshotLedger {
 export const newRoundExecLedgers = (): Pick<
   RoundState,
   | 'hostClock'
+  | 'probeAdjudication'
   | 'jarRotationListeners'
   | 'secretCustody'
   | 'wsLedger'
@@ -397,6 +404,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'jarSnapshots'
 > => ({
   hostClock: newRoundOrderClock(),
+  probeAdjudication: null,
   jarRotationListeners: new Set(),
   secretCustody: [],
   wsLedger: { ordinal: 0, inputs: new Map() },
@@ -429,15 +437,16 @@ type SubRoundLedgers = Pick<
 
 /**
  * THE sub-round constructor: `parent` under its `own` ledgers. The causal clock, jar-rotation listeners, secret
- * custody and WebSocket ledger are the parent's objects, so the copy shares them; `seq` is a plain number that several channels increment in place, so it is
- * bridged to the parent's (a copied value would mint colliding `seq` / `x<seq>` ids).
+ * custody and WebSocket ledger are the parent's objects, so the copy shares them; `seq` is a plain number that several
+ * channels increment in place, so it is bridged to the parent's (a copied value would mint colliding `seq` / `x<seq>`
+ * ids). Its transcript is its own, so it opens with no adjudicated probe.
  */
 export function subRoundOf(
   parent: RoundState,
   own: SubRoundLedgers,
   onCounter: (name: string) => void,
 ): RoundState {
-  const sub: RoundState = { ...parent, ...own }
+  const sub: RoundState = { ...parent, ...own, probeAdjudication: null }
   Object.defineProperty(sub, 'seq', {
     get: () => parent.seq,
     set: (v: number) => {
@@ -641,17 +650,17 @@ export function tenancyVerdictResult(
  * first `parallel` race arm (the raced operation, never its `afterRead` readback), else the last recorded exchange.
  */
 export function roundProbeOf<E extends { readonly exchangeId: string; readonly roleTag?: string }>(
-  exchanges: readonly E[],
+  round: RoundProbeSource<E>,
 ): E | undefined {
-  const anchor = roundProbeAnchorOf(exchanges)
+  const anchor = roundProbeAnchorOf(round)
   if (anchor.kind !== 'none') return anchor.exchange
-  return exchanges.find(e => e.roleTag === 'parallel') ?? exchanges.at(-1)
+  return round.exchanges.find(e => e.roleTag === 'parallel') ?? round.exchanges.at(-1)
 }
 
 export function inferPathTemplate(
   input: ProofScriptInput,
-  exchanges: readonly RecordedRoundExchange[],
+  round: RoundProbeSource<RecordedRoundExchange>,
 ): string | undefined {
-  const raw = input.targetPath ?? roundProbeOf(exchanges)?.path
+  const raw = input.targetPath ?? roundProbeOf(round)?.path
   return raw ? normalizePathTemplate(raw) : undefined
 }

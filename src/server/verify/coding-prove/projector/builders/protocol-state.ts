@@ -48,6 +48,7 @@ import {
 } from '../../prove-reject-facts-types.ts'
 import { liveSerialTwinRace } from '../../prove-protocol-race-settlement.ts'
 import { roundTwinsOf, type ProveCallTwins } from '../../prove-sealed-round-facts.ts'
+import { unadjudicated } from '../../prove-round-probe.ts'
 import {
   inferPathTemplate,
   roundProbeOf,
@@ -144,7 +145,7 @@ function relayCausal(
   shaped: CausalSettled,
   pathTemplate: string | undefined,
 ): RoundExecutionResult {
-  const probe = roundProbeOf(shaped.cited)
+  const probe = roundProbeOf(unadjudicated(shaped.cited))
   const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
   const v = shaped.causal
   if (!v.ok) return causalMissRejection(resolvedPath, v, 'protocol_state')
@@ -163,7 +164,7 @@ export function settleProtocolState(
   state: RoundState,
   input: ProofScriptInput,
 ): RoundExecutionResult {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const oracle = protocolSubOracleOf(input, state)
   const reject = (reasonCode: string, hint: string, facts: RoundRejectFacts | null) =>
     withRejectFacts(rejectedSettlement(pathTemplate, reasonCode, hint, 'protocol_state'), facts)
@@ -207,7 +208,7 @@ export function settleProtocolState(
       null,
     )
   const cited = shaped.cited.filter((e): e is RecordedRoundExchange => e !== undefined)
-  const probe = roundProbeOf(cited)
+  const probe = roundProbeOf(unadjudicated(cited))
   const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
   const receipt = {
     mode: oracle,

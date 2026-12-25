@@ -279,6 +279,7 @@ describe('host consumers read only the typed fields (prose alone is inert)', () 
     const probe = recorded('gx-probe', 2, 'member_a', 'GET', 'probe')
     const detail = (result: RejectedRoundResult) =>
       proveRejectionDetailOf({
+        probeAdjudication: null,
         result,
         exchanges: [recorded('gx-share', 1, 'owner_b', 'POST'), probe],
         evidence: { kind: 'unbound', reason: 'no_fact_log' },

@@ -117,13 +117,7 @@ export function settleIdentityBindingCall(
     afterRead: firstRoleArm(state.exchanges, contracts, 'afterRead'),
   }
   const result = settleThroughProjector('identity_binding', () =>
-    identityBindingCustodyOf(
-      core,
-      state,
-      arms,
-      inferPathTemplate(input, state.exchanges),
-      idpIssuance,
-    ),
+    identityBindingCustodyOf(core, state, arms, inferPathTemplate(input, state), idpIssuance),
   )({ core, state, input })
   core.onCounter?.(
     `coding_prove.identity_binding.${result.confirmed ? 'confirmed' : result.reasonCode}`,

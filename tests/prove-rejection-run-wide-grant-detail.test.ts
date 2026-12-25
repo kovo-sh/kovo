@@ -67,6 +67,7 @@ const result = {
 describe('intervening_share_or_grant names a run-wide grant off the run fact log', () => {
   it('renders the vetoing exchange id, actor, method, masked path and status', () => {
     const lines = proveRejectionDetailOf({
+      probeAdjudication: null,
       result,
       exchanges: [probe],
       evidence: recorded(runLogWithGrant()),
@@ -84,6 +85,7 @@ describe('intervening_share_or_grant names a run-wide grant off the run fact log
 
   it('an unknown id or an unbound evidence binding keeps the outside-the-round line', () => {
     const unknown = proveRejectionDetailOf({
+      probeAdjudication: null,
       result: {
         ...result,
         hint: 'intervening_share_or_grant: run-wide grant never-recorded',
@@ -94,6 +96,7 @@ describe('intervening_share_or_grant names a run-wide grant off the run fact log
     })
     assert.match(unknown[0]!, /^grant hop: outside this round's transcript/)
     const unbound = proveRejectionDetailOf({
+      probeAdjudication: null,
       result,
       exchanges: [probe],
       evidence: { kind: 'unbound', reason: 'no run fact log' },
@@ -110,6 +113,7 @@ describe('intervening_share_or_grant names a run-wide grant off the run fact log
       actorPersona: 'owner',
     }
     const lines = proveRejectionDetailOf({
+      probeAdjudication: null,
       result,
       exchanges: [inRound, probe],
       evidence: recorded(log),

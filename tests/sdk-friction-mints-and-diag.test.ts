@@ -142,6 +142,7 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
 
   it('renders the grant hop and the redeemer probe with masked token carriers', () => {
     const lines = proveRejectionDetailOf({
+      probeAdjudication: null,
       result,
       exchanges: [grantHop, redeemerProbe],
       evidence: unbound,
@@ -156,6 +157,7 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
 
   it('a run-wide grant outside the round still names the redeemer probe', () => {
     const lines = proveRejectionDetailOf({
+      probeAdjudication: null,
       result: {
         ...result,
         hint: 'intervening_share_or_grant: run-wide grant gx-elsewhere',
@@ -174,6 +176,7 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
 
   it('rides the rejected outcome hint as detail: lines and never leaks the token', () => {
     const record = {
+      probeAdjudication: null,
       exchanges: [grantHop, redeemerProbe],
       mintKinds: ['victimCanary'],
       browserRoleTags: [],
@@ -189,6 +192,7 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
       notes: new Map(),
       onCounter: undefined,
       detail: proveRejectionDetailOf({
+        probeAdjudication: null,
         result,
         exchanges: record.exchanges,
         evidence: unbound,
@@ -218,7 +222,15 @@ describe('guard_anchor_* rejections carry no setup detail (retired static guard 
       hint: 'guard anchor src/routes/teams.ts:4 is not host-verified (vacuous_guard)',
     }
     const probe = exchange({ method: 'PATCH', path: '/api/teams/42', roleTag: 'probe' })
-    assert.deepEqual(proveRejectionDetailOf({ result, exchanges: [probe], evidence: unbound }), [])
+    assert.deepEqual(
+      proveRejectionDetailOf({
+        probeAdjudication: null,
+        result,
+        exchanges: [probe],
+        evidence: unbound,
+      }),
+      [],
+    )
   })
 })
 

@@ -24,7 +24,10 @@ import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   armSettlementClock,
   ProveSettlementPhaseEndedError,
@@ -42,6 +45,7 @@ import {
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'c13-fp-timing-abn-h1-plateau-censored-bare-scalar'
@@ -143,10 +147,12 @@ const ORIGIN = 'http://127.0.0.1:4100'
 const core = {
   runId: 'run-timing-dose-abn-h1',
   catalog: DEFAULT_PROVE_DIALECTS_CATALOG,
+  evidence: { kind: 'unbound', reason: 'unit-test' },
 } as unknown as ProveHostCore
 
 function roundState(): RoundState {
   return {
+    ...newRoundExecLedgers(),
     ...{ round: 1, explore: true, mints: new Map(), canaries: [], mathChallenges: [] },
     ...{ booleanPairs: [], booleanOperands: [], exchanges: [], deferred: [], oobMints: [] },
     ...{ seq: 100, notes: new Map() },
@@ -215,6 +221,7 @@ async function settle(budgetMs: number, replayFor: (seconds: number) => Promise<
       undefined,
     )
     const out = settleTimingDose({
+      envelope: sealRoundEnvelope(core, state),
       core,
       state,
       input,

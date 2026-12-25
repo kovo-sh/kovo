@@ -35,6 +35,7 @@ import {
   shapeSerialTwinRaceRun,
   type Hop,
 } from './helpers/serial-twin-race-run.ts'
+import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
 
 type Twin = 'vuln' | 'clean'
 type Json = Readonly<Record<string, unknown>>
@@ -313,6 +314,7 @@ describe('projector settlement structure', () => {
       assert.throws(
         () =>
           GENERATED_PROJECTOR_SETTLEMENTS[arm]({
+            envelope: sealRoundEnvelope(core, state),
             ...{ core, state, prepared },
             input: { oracle, script: '' },
           }),

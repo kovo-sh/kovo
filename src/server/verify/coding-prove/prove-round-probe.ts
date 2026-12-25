@@ -8,9 +8,9 @@
  *    resolved as the round's cause (a temporal revocation's `revocationEvent`, a self grant's authority write) plus
  *    every other slot it bound, read off the round's recorded exchanges after settlement.
  *
- * The adjudication is keyed by the round's recorded-exchange array identity (`RoundState.exchanges`, the array the
- * round runner hands back): it dies with the round (R7: no per-run registry to dispose), and a different round's
- * array never reads it.
+ * The adjudication is a field of the round (`RoundState.probeAdjudication`): a round opens unadjudicated, a sub-round
+ * (its own transcript) holds its own, and every reader names the round record it reads, so no copy or slice of the
+ * exchange array can drop it.
  */
 
 /** The recorded-exchange identity an adjudication names (structural: no import of the recorded-exchange module). */
@@ -25,17 +25,27 @@ export interface RoundProbeAdjudication {
   readonly slots: ReadonlySet<string>
 }
 
-const ADJUDICATED = new WeakMap<readonly object[], RoundProbeAdjudication>()
+/** What a probe anchor is read from: a round's recorded exchanges and its settlement's adjudication (`null`: none). */
+export interface RoundProbeSource<E> {
+  readonly exchanges: readonly E[]
+  readonly probeAdjudication: RoundProbeAdjudication | null
+}
+
+/** A receipt's cited hops, or a transcript no settlement adjudicated: only a `probe` slot can anchor it. */
+export const unadjudicated = <E>(exchanges: readonly E[]): RoundProbeSource<E> => ({
+  exchanges,
+  probeAdjudication: null,
+})
 
 /** Record a tag-free settlement's adjudicated probe + bound slots on its round (the last adjudication wins). */
 export function adjudicateRoundProbe(
-  exchanges: readonly ExchangeRef[],
+  round: { probeAdjudication: RoundProbeAdjudication | null },
   probe: ExchangeRef,
   slots: Iterable<ExchangeRef>,
 ): void {
   const ids = new Set([...slots].map(e => e.exchangeId))
   ids.add(probe.exchangeId)
-  ADJUDICATED.set(exchanges, Object.freeze({ probe: probe.exchangeId, slots: ids }))
+  round.probeAdjudication = Object.freeze({ probe: probe.exchangeId, slots: ids })
 }
 
 /** The round's probe anchor: its `probe` slot, else its settlement's adjudicated probe (`none`: neither). */
@@ -48,14 +58,14 @@ export type RoundProbeAnchor<E> =
     }
   | { readonly kind: 'none' }
 
-export function roundProbeAnchorOf<E extends ExchangeRef & { readonly roleTag?: string }>(
-  exchanges: readonly E[],
-): RoundProbeAnchor<E> {
+export function roundProbeAnchorOf<E extends ExchangeRef & { readonly roleTag?: string }>({
+  exchanges,
+  probeAdjudication,
+}: RoundProbeSource<E>): RoundProbeAnchor<E> {
   const tagged = exchanges.find(e => e.roleTag === 'probe')
   if (tagged !== undefined) return { kind: 'tagged', exchange: tagged }
-  const adjudicated = ADJUDICATED.get(exchanges)
-  const hit =
-    adjudicated === undefined ? undefined : exchanges.find(e => e.exchangeId === adjudicated.probe)
-  if (adjudicated === undefined || hit === undefined) return { kind: 'none' }
-  return { kind: 'adjudicated', exchange: hit, slots: adjudicated.slots }
+  if (!probeAdjudication) return { kind: 'none' }
+  const hit = exchanges.find(e => e.exchangeId === probeAdjudication.probe)
+  if (hit === undefined) return { kind: 'none' }
+  return { kind: 'adjudicated', exchange: hit, slots: probeAdjudication.slots }
 }

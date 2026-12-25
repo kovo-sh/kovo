@@ -94,7 +94,7 @@ function stringRecordOf(raw: unknown): Readonly<Record<string, string>> | undefi
 
 /** The kernel input over the white-box handler + recorded 2xx mint, and the relay of its verdict. */
 function custodyOf({ core, state, input }: ProjectorSettlementContext): SignedUrlCustody {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const probe = firstRoleArm(
     state.exchanges,
     oracleModeContractsOf(input.oracle, input.mode),

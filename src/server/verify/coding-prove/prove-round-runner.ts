@@ -70,6 +70,7 @@ import {
   round2TimeoutNoteDetailOf,
   round2TransientTimeoutOf,
 } from './prove-round2-timeout-retry.ts'
+import type { RoundProbeAdjudication } from './prove-round-probe.ts'
 import { replaysWithoutObserve } from './prove-read-observe.ts'
 
 /** The run-scoped host state a proof round reads (owned by `CodingProveHost`). */
@@ -134,6 +135,8 @@ export interface ProveRoundOut {
   cleanupWarnings: readonly ProofCleanupWarning[]
   /** A plane only the live target serves was refused because the host auto-forked the round (`prove-auto-fork.ts`). */
   canonicalDemanded: boolean
+  /** The tag-free probe the round's settlement adjudicated (`null`: none). */
+  probeAdjudication: RoundProbeAdjudication | null
   /** The settled round's firstSight summary (`prove-auto-infer.ts`); `null`: the round never reached settlement. */
   firstSight: RoundFirstSight | null
 }
@@ -158,6 +161,7 @@ const pendingRoundOut = (): ProveRoundOut => ({
   quietWindowRace: 'none',
   cleanupWarnings: [],
   canonicalDemanded: false,
+  probeAdjudication: null,
   firstSight: null,
   scrub: () => {
     throw new Error('prove round scrub read before its round opened')
@@ -169,6 +173,7 @@ export const roundRecordOf = (
   out: ProveRoundOut,
 ): RejectedRoundRecord => ({
   exchanges,
+  probeAdjudication: out.probeAdjudication,
   console: out.lines,
   mintKinds: out.mintKinds,
   browserRoleTags: out.browserRoleTags,
@@ -243,7 +248,7 @@ async function runIsolatedRound(
         return settleChainReceipt(core, state, closed.result, input.oracle)
       }),
     ).catch((err: unknown) =>
-      settlementTransportRejection(err, inferPathTemplate(input, state.exchanges), core.onCounter),
+      settlementTransportRejection(err, inferPathTemplate(input, state), core.onCounter),
     )
     // Every settled round (confirmed or rejected) records what the host's firstSight inference bound.
     roundOut.firstSight = roundFirstSightSummaryOf(core, state)
@@ -274,6 +279,7 @@ async function runIsolatedRound(
     if (dbRowQuiesceRacesOf(settlementTap).length > 0)
       core.onCounter?.('coding_prove.db_row_read.quiesce_race_settled')
     core.wire.endSession(state.session)
+    roundOut.probeAdjudication = state.probeAdjudication
     roundOut.lines = state.console.snapshot()
     roundOut.mintKinds = [...new Set([...state.mints.values()].map(m => m.kind))]
     roundOut.browserRoleTags = state.browserAttestations.map(r => r.roleTag)

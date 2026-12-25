@@ -46,7 +46,7 @@ export function settleTerminalFallback(
   oob: ProveOobRoundAttestation,
   evaluate: BoundKernel['evaluateTerminalOracle'],
 ): RoundExecutionResult {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   if (oob.kind === 'drain_rejected') {
     const [code, hint] = oobRoundDrainReject(oob.witness)
     const reasonCode = machineCode('oob_custody_rejected', code)

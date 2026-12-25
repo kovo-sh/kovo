@@ -72,7 +72,7 @@ export async function settleResourceScopedRound(
   if (!probe)
     return withRejectFacts(
       rejectedSettlement(
-        inferPathTemplate(input, state.exchanges),
+        inferPathTemplate(input, state),
         SLOT_GAP,
         "resource_scoped_rbac: send principal_a's request on the resource as the kovo.diff probe arm: " +
           'kovo.diff({ control, probe: () => user.fetch(url, init) })',

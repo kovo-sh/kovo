@@ -11,7 +11,7 @@
  * post-`await` script loop is terminated at the deadline, never freezing the host) and is paused while the
  * round queues behind a foreign origin quiesce hold.
  */
-import { roundProbeAnchorOf } from './prove-round-probe.ts'
+import { roundProbeAnchorOf, type RoundProbeSource } from './prove-round-probe.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { type Context, Script } from 'node:vm'
@@ -352,9 +352,10 @@ function isRefusedSiblingWrite(e: ProbeOrderedExchange, probe: ProbeOrderedExcha
  * rejected restores nothing); a same-path write, or any other status, stays fail-closed.
  */
 export function postProbeMutationOf<E extends ProbeOrderedExchange>(
-  exchanges: readonly E[],
+  round: RoundProbeSource<E>,
 ): E | null {
-  const anchor = roundProbeAnchorOf(exchanges)
+  const { exchanges } = round
+  const anchor = roundProbeAnchorOf(round)
   if (anchor.kind === 'none') return null
   const probe = anchor.exchange
   // An adjudicated slot is declared evidence exactly like a tagged one (the settlement bound it).
@@ -381,11 +382,9 @@ export function postProbeMutationOf<E extends ProbeOrderedExchange>(
  * was already judged before settlement).
  */
 export function adjudicatedProbeMutationOf<E extends ProbeOrderedExchange>(
-  exchanges: readonly E[],
+  round: RoundProbeSource<E>,
 ): E | null {
-  return roundProbeAnchorOf(exchanges).kind === 'adjudicated'
-    ? postProbeMutationOf(exchanges)
-    : null
+  return roundProbeAnchorOf(round).kind === 'adjudicated' ? postProbeMutationOf(round) : null
 }
 
 const POST_PROBE_MUTATION_USAGE =

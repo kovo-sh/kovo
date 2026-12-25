@@ -16,8 +16,14 @@ import {
   adjudicatedProbeMutationOf,
   postProbeMutationOf,
 } from '../src/server/verify/coding-prove/prove-round-lifecycle.ts'
-import { adjudicateRoundProbe } from '../src/server/verify/coding-prove/prove-round-probe.ts'
-import { roundProbeOf } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  adjudicateRoundProbe,
+  unadjudicated,
+} from '../src/server/verify/coding-prove/prove-round-probe.ts'
+import {
+  roundProbeOf,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   roundSessionLifecycleOf,
   sessionEndingAutoReauth,
@@ -42,53 +48,62 @@ function round(hops: readonly (readonly [string, string, string, string?])[]) {
   )
 }
 
+/** The same hops as the round record the settlement and the guards read. */
+const opened = (
+  hops: Parameters<typeof round>[0],
+): Pick<RoundState, 'exchanges' | 'probeAdjudication'> => ({
+  exchanges: round(hops),
+  probeAdjudication: null,
+})
+
 describe('ASJ-C1 P0: tag-free probe anchor (attribution + trailing-write guard)', () => {
   test('receipt attribution: the adjudicated probe, never the round tail', () => {
-    const ex = round([
+    const r = opened([
       ['GET', '/me', 'alice'],
       ['POST', '/logout', 'alice'],
       ['GET', '/me', 'anonymous'],
       ['GET', '/me', 'alice'],
     ])
-    assert.equal(roundProbeOf(ex)?.exchangeId, 'ex-4', 'unadjudicated: the legacy tail fallback')
-    adjudicateRoundProbe(ex, ex[1]!, ex)
-    assert.equal(roundProbeOf(ex)?.exchangeId, 'ex-2')
-    // Another round's array never reads this round's adjudication.
-    assert.equal(roundProbeOf([...ex])?.exchangeId, 'ex-4')
+    assert.equal(roundProbeOf(r)?.exchangeId, 'ex-4', 'unadjudicated: the legacy tail fallback')
+    adjudicateRoundProbe(r, r.exchanges[1]!, r.exchanges)
+    assert.equal(roundProbeOf(r)?.exchangeId, 'ex-2')
+    // A copy of the round record keeps the adjudication; a bare cited slice carries none.
+    assert.equal(roundProbeOf({ ...r, exchanges: [...r.exchanges] })?.exchangeId, 'ex-2')
+    assert.equal(roundProbeOf(unadjudicated(r.exchanges))?.exchangeId, 'ex-4')
   })
 
   test('a kovo.diff probe slot anchors both readers before any adjudication', () => {
-    const ex = round([
+    const r = opened([
       ['GET', '/items/1', 'alice', 'beforeRead'],
       ['PUT', '/items/1', 'bob', 'probe'],
       ['GET', '/items/1', 'alice', 'afterRead'],
       ['PUT', '/items/1', 'alice'],
     ])
-    assert.equal(roundProbeOf(ex)?.exchangeId, 'ex-2')
-    assert.equal(postProbeMutationOf(ex)?.exchangeId, 'ex-4', 'the restore after the readback')
+    assert.equal(roundProbeOf(r)?.exchangeId, 'ex-2')
+    assert.equal(postProbeMutationOf(r)?.exchangeId, 'ex-4', 'the restore after the readback')
   })
 
   test('trailing_write_tagless: a restore after every adjudicated slot fails closed', () => {
-    const ex = round([
+    const r = opened([
       ['GET', '/items/1', 'alice'],
       ['PUT', '/items/1', 'bob'],
       ['GET', '/items/1', 'alice'],
       ['PUT', '/items/1', 'alice'],
     ])
-    assert.equal(postProbeMutationOf(ex), null, 'no probe order before settlement')
-    adjudicateRoundProbe(ex, ex[1]!, [ex[0]!, ex[2]!])
-    assert.equal(adjudicatedProbeMutationOf(ex)?.exchangeId, 'ex-4')
+    assert.equal(postProbeMutationOf(r), null, 'no probe order before settlement')
+    adjudicateRoundProbe(r, r.exchanges[1]!, [r.exchanges[0]!, r.exchanges[2]!])
+    assert.equal(adjudicatedProbeMutationOf(r)?.exchangeId, 'ex-4')
   })
 
   test('an adjudicated slot write (a twin authority write) is evidence, never a laundering write', () => {
-    const ex = round([
+    const r = opened([
       ['PATCH', '/me', 'alice'],
       ['GET', '/admin', 'alice'],
       ['PATCH', '/me', 'pat'],
       ['GET', '/admin', 'pat'],
     ])
-    adjudicateRoundProbe(ex, ex[0]!, ex)
-    assert.equal(adjudicatedProbeMutationOf(ex), null)
+    adjudicateRoundProbe(r, r.exchanges[0]!, r.exchanges)
+    assert.equal(adjudicatedProbeMutationOf(r), null)
   })
 })
 

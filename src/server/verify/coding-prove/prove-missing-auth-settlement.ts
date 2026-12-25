@@ -93,7 +93,7 @@ function anonymousCreateClaimOf({
   state,
   input,
 }: ProjectorSettlementContext): AnonymousCreateClaim {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const gap = (code: string, hint: string): AnonymousCreateClaim => ({
     kind: 'settled',
     result: rejectedSettlement(pathTemplate, code, hint, code),

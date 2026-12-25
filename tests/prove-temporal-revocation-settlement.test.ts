@@ -17,6 +17,7 @@ import {
   settlesTemporalSameSurface,
   settleTemporalSameSurface,
 } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
+import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const PRIVATE_BODY =
@@ -294,6 +295,7 @@ describe('temporal_revocation same_surface_reuse settles through the untouched k
     const { core, state } = round(arms)
     state.bindings.params.set('flawedParameter', 'keep')
     const r = settleAuthStateMachine({
+      envelope: sealRoundEnvelope(core, state),
       core,
       state,
       input: {

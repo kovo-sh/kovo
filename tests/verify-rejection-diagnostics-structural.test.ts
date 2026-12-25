@@ -64,6 +64,7 @@ const redeemerProbe = exchange({
 
 describe('rejection detail path masking is structural', () => {
   const lines = proveRejectionDetailOf({
+    probeAdjudication: null,
     result: {
       reasonCode: 'intervening_share_or_grant',
       failedStage: 'intervening_share_or_grant',

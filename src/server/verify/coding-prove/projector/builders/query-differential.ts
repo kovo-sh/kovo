@@ -302,11 +302,7 @@ const citedIdsOf = (round: QueryDiffRound): readonly string[] =>
 export const settle: ProjectorSettle = ({ core, state, input, prepared }) => {
   const vulnClass = queryDiffClassOf(input)
   if (vulnClass === null)
-    return kernelClassUnresolved(
-      input,
-      inferPathTemplate(input, state.exchanges),
-      QUERY_DIFF_CLASSES,
-    )
+    return kernelClassUnresolved(input, inferPathTemplate(input, state), QUERY_DIFF_CLASSES)
   if (prepared.kind !== 'query_differential')
     throw new Error(`query_differential settled without its host windows (${prepared.kind})`)
   const { replay } = prepared

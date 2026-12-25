@@ -1,7 +1,8 @@
 /**
  * Settles one resolved arm (`layer: verify`): the host's preparation step (`preparations/<name>.ts`, discovered into
  * `GENERATED_ARM_PREPARATIONS`) puts every request the arm's kernel input still needs on the wire, then its custody
- * builder (`projector/builders/<name>.ts`) reads one finished transcript and can neither send nor wait. A preparation may
+ * builder (`projector/builders/<name>.ts`) reads one finished transcript, sealed after the last of those sends
+ * (`prove-round-envelope.ts`), and can neither send nor wait. A preparation may
  * instead name the arm that judges the round: the terminal one ({@link settleTerminalArm}), or the tenancy read kernel.
  */
 import type { SettlementArm } from './auto-armer/types.ts'
@@ -15,13 +16,15 @@ import { prepare as prepareTerminal } from './preparations/terminal.ts'
 import { settle as settleTerminal } from './projector/builders/terminal.ts'
 import { prepareMissingAuthenticationRead } from './prove-missing-auth-read-settlement.ts'
 import { judgeSealedRound } from './projector/sealed-settlement.ts'
+import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
 
 /** Prepare and settle a terminal round: an unrouted oracle's, or one its own arm does not judge. */
 export async function settleTerminalArm(
   ctx: ProjectorSettlementContext,
 ): Promise<RoundExecutionResult> {
-  return settleTerminal({ ...ctx, prepared: await prepareTerminal(ctx) })
+  const prepared = await prepareTerminal(ctx)
+  return settleTerminal({ ...ctx, prepared, envelope: sealRoundEnvelope(ctx.core, ctx.state) })
 }
 
 /** Prepare a resolved arm's round on the wire, then settle it through the arm's one settlement. */
@@ -38,6 +41,6 @@ export async function settlePreparedArm(
     case 'tenancy_read':
       return judgeSealedRound(ctx.core, await prepareMissingAuthenticationRead(ctx))
     default:
-      return settle({ ...ctx, prepared })
+      return settle({ ...ctx, prepared, envelope: sealRoundEnvelope(ctx.core, ctx.state) })
   }
 }

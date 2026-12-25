@@ -12,7 +12,10 @@ import { newSettlementPlan } from '../src/server/verify/coding-prove/projector/s
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const LEGACY = /role\s*:\s*'(probe|baseline|victimSetup)'|kovo\.matrix/
@@ -57,6 +60,7 @@ const ex = (seq: number, persona: string, roleTag?: string): RecordedProveExchan
 
 const roundOf = (exchanges: RecordedProveExchange[], args: Record<string, unknown> = {}) =>
   ({
+    ...newRoundExecLedgers(),
     round: 1,
     explore: false,
     mints: new Map(),
