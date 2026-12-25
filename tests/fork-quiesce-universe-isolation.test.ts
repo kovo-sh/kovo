@@ -229,7 +229,9 @@ function windowOf(log: HostFactLog, origin: string, ids: readonly string[]) {
     const { method, seq, pathAndQuery: path } = log.getExchange(exchangeId)!
     return { exchangeId, method, origin, path, seq }
   }) as unknown as RecordedProveExchange[]
-  const recording = bindRecordedEvidence(log, async () => assert.fail('no live send in this window'))
+  const recording = bindRecordedEvidence(log, async () =>
+    assert.fail('no live send in this window'),
+  )
   const core = buildProveHostCore({
     ...proveHostTestPorts({ kind: 'recorded', factLog: log, recordedIds: new Set(ids) }),
     runId: 'uq-window',
