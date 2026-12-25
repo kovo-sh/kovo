@@ -102,10 +102,9 @@ export const findingFingerprintWordsMigration = ({
       const found =
         own.length > 0
           ? own
-          : decodeRows(
-              exchangeCodec,
-              exchangesOf.all(row.runId, row.exchangeIds ?? '[]'),
-            ).flatMap(exchange => rekeyed(exchange.path, exchange.method))
+          : decodeRows(exchangeCodec, exchangesOf.all(row.runId, row.exchangeIds ?? '[]')).flatMap(
+              exchange => rekeyed(exchange.path, exchange.method),
+            )
       const [first] = found
       if (first === undefined || new Set(found.map(f => f.hash)).size !== 1) continue
       update.run(first.hash, first.hash, first.hash, first.template, row.id)
