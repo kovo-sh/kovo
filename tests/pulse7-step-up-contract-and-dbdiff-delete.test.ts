@@ -7,7 +7,6 @@
  *   2. A bracketed `DELETE` or write round whose script minted a `mutationCanary` the probe never carried still reaches
  *      the DB row-diff plane (`dbRowDiff()`); an unbracketed one names its missing causal arm, and a probe that carried
  *      the mint keeps the legacy exit. No branch confirms on its own (0 FP: the kernel's db_row_diff controls are untouched).
- *   3. `deleteSeedPairLine` never demands a mutationCanary for a bodiless DELETE.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -29,7 +28,6 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import {
   boundKernelSnapshotTestPort,
@@ -316,18 +314,5 @@ describe('PULSE7 bracketed DELETE: an unused mutationCanary never pre-empts dbRo
     )
     const carried = await settleDelete({ mode: 'write', bracket: true, probeCarriesMint: true })
     assert.equal(carried.settled.kind, 'not_applicable')
-  })
-})
-
-describe('PULSE7 deleteSeedPairLine: a bodiless DELETE is never asked for a mutationCanary', () => {
-  it('a mutation-only mint is directed to the canary-less collection_removal / DB row-diff claim', () => {
-    const mints: ProveCanaryMint[] = [
-      { handle: 'h-mut', kind: 'mutationCanary', plaintext: 'kovo_tc_x' },
-    ]
-    const out = missingOwnerCanaryDiagnostic(mints, recorded(DELETE_ROUND), 'delete')
-    assert.doesNotMatch(out.hint, /requires BOTH|\(sent in the probe\)/)
-    assert.match(out.hint, /collection_removal/)
-    assert.match(out.hint, /DB row-diff bracket/)
-    assert.match(out.hint, /a bodiless DELETE needs no mutationCanary/)
   })
 })

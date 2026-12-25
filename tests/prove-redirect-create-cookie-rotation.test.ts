@@ -327,7 +327,7 @@ describe('session-jar lineage (pure)', () => {
     const silent = { ...setup, responseHeaders: { location: '/items/42' } }
     const out = [silent, ...reads({ responseHeaders: {} })]
     assert.equal(redirectCreatedSetupOf(out, mint), undefined)
-    const diag = missingOwnerCanaryDiagnostic(seed, out, 'write')
+    const diag = missingOwnerCanaryDiagnostic(seed, out)
     assert.equal(diag.reasonCode, 'setup_rejected_non2xx')
     assert.match(diag.hint, /rode a different credential than the setup/)
     assert.doesNotMatch(diag.hint, /2xx API\/REST\/AJAX/)

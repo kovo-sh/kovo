@@ -33,8 +33,6 @@ import {
   bindOwnerCanary,
   formattedOwnerBinding,
   readSeedOf,
-  strayMutationCanaryNote,
-  taintedCanaryReuseNote,
 } from './support/owner-canary-binding.ts'
 import {
   missingProbeTagHint,
@@ -47,7 +45,6 @@ import {
 import { replayProbeOnBaselineJar, type JarReplayOutcome } from './prove-jar-snapshot-replay.ts'
 import { missingOwnerCanaryDiagnostic } from './prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
-import { TENANCY_ANCHOR_DIAG_COUNTERS, tenancyAnchorFactsNote } from './prove-request-targets.ts'
 import {
   judgeTenancyCanary,
   sealTenancyCanary,
@@ -69,11 +66,7 @@ import { isSeedVictimMint } from './prove-mint-formats.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { rejectedSettlement, withObligationUnsat } from './prove-terminal-evidence.ts'
-import {
-  canaryReflectedNote,
-  isProtocolReadOverWriteMethod,
-  secondaryFkModeNote,
-} from './prove-request-targets.ts'
+import { isProtocolReadOverWriteMethod } from './prove-request-targets.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import {
   planned,
@@ -259,7 +252,7 @@ async function settleTenancyCanary(
   // baseline settles inconclusive naming the refusing rule, masked shape and anchor step.
   if (!seedMint && baseline && !isValidBaselineObjectId(baseline.canary)) {
     if (!boundSeed && state.canaries.some(isSeedVictimMint)) {
-      const missing = missingOwnerCanaryDiagnostic(state.canaries, state.exchanges, mode)
+      const missing = missingOwnerCanaryDiagnostic(state.canaries, state.exchanges)
       return rejectedSettlement(pathTemplate, missing.reasonCode, missing.hint)
     }
     const step = `#${state.exchanges.indexOf(baseline.anchor) + 1} ${baseline.ownerPersona}`
@@ -297,7 +290,7 @@ async function settleTenancyCanary(
     // `adoptRecordedValue` binds only against the ONE tagged probe: name that gap rather than a missing mint.
     if (selected.kind !== 'probe' && mode === 'read' && adopted.length > 0)
       return rejectProbe(selected)
-    const missing = missingOwnerCanaryDiagnostic(state.canaries, state.exchanges, mode)
+    const missing = missingOwnerCanaryDiagnostic(state.canaries, state.exchanges)
     // PGT5-K6 / R2: a canary-less write's or read's causal claim settles on the causal kernel before the missing-canary exit.
     // R3: a blocked unattested seed yields only to a kernel confirmation of the round's canary-less causal read.
     const causal = await dispatchCanarylessRound(
@@ -425,10 +418,7 @@ async function settleTenancyCanary(
     baseline,
   }
   const extras = { grantSeed, mutationMint, beforeRead, afterRead }
-  const { input: kernelInput, kernelAnchor } = tenancyKernelInputOf(core, state, {
-    ...bound,
-    ...extras,
-  })
+  const kernelInput = tenancyKernelInputOf(core, state, { ...bound, ...extras })
   const sealed = sealTenancyCanary(core, kernelInput)
   const verdict = planned(plan, muted => judgeTenancyCanary(muted, sealed))
 
@@ -487,7 +477,6 @@ async function settleTenancyCanary(
     mutationMint,
     victimTenant: ownerTenant,
     citations: verdict.citations,
-    mintPlaintexts: [...state.mints.values()].map(m => m.plaintext),
   }
   const resettle = (s: RoundState, p: FreshReanchorPolicy, a: SettledAfterRead) =>
     settleTenancy(plan, core, s, input, p, a)
@@ -505,44 +494,14 @@ async function settleTenancyCanary(
     const db = await settleBracketedDbRowDiff(plan, core, state, probe, pathTemplate, mode)
     if (db?.kind === 'settled') return db.result
   }
-  // A refused read round whose prober earlier wrote an owner-returned id gets the write-operation FK steer. A protocol
-  // read over POST (a GraphQL `query`) is a read round by the decoder, never a write the FK steer misroutes.
+  // A protocol read over POST (a GraphQL `query`) is a read round by the decoder, never by its HTTP method.
   if (!result.confirmed && mode === 'read' && isProtocolReadOverWriteMethod(probe))
     core.onCounter?.('coding_prove.tenancy.protocol_read_round')
-  const stray =
-    result.confirmed || mutationMint
-      ? ''
-      : mode === 'read'
-        ? secondaryFkModeNote(state.exchanges, probe)
-        : strayMutationCanaryNote(state.canaries, state.exchanges, probe, ownerTenant)
-  const anchorDiag = verdict.rejectedBy
-    ? TENANCY_ANCHOR_DIAG_COUNTERS.get(verdict.rejectedBy)
-    : undefined
-  if (anchorDiag) core.onCounter?.(anchorDiag)
-  // `victim_object_binding_missing` has no prose note: its typed `object_binding_gap` witness + card carry it.
-  const note =
-    verdict.rejectedBy === 'canary_provenance_tainted'
-      ? taintedCanaryReuseNote(state.exchanges, ownerMint, probe)
-      : verdict.rejectedBy === 'canary_reflected_from_request'
-        ? canaryReflectedNote(state.exchanges, probe, victimCanary)
-        : anchorDiag
-          ? tenancyAnchorFactsNote(
-              state.exchanges,
-              kernelAnchor,
-              probe,
-              victimCanary,
-              baseline?.canary ?? null,
-              verdict.rejectedBy!,
-            )
-          : ''
-  const extra = `${stray}${note}${armed.note}`
   const runWide = (id: string) => runWideGrantPrincipalOf(core, id)
   const facts = hostGap
     ? null
     : tenancyRejectFactsOf(state.exchanges, rejection, victimCanary, runWide)
-  return sealRelay(plan, result, r =>
-    withRejectFacts(extra ? { ...r, hint: `${r.hint ?? ''}${extra}` } : r, facts),
-  )
+  return sealRelay(plan, result, r => withRejectFacts(r, facts))
 }
 
 /** `tenancy_handle_squat`: the round's host ports bound onto the sibling settlement (kernel verdict relayed as-is). */

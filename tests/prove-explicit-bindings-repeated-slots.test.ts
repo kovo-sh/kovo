@@ -213,14 +213,14 @@ describe('missing-owner diagnostic with several victimCanary mints', () => {
 
   it('an unused spare mint never masks the rejected setup, in either mint order', () => {
     for (const canaries of [mints, [...mints].reverse()]) {
-      const out = missingOwnerCanaryDiagnostic(canaries, [setup(['sent'], 422)], 'read')
+      const out = missingOwnerCanaryDiagnostic(canaries, [setup(['sent'], 422)])
       assert.equal(out.reasonCode, 'setup_rejected_non2xx', out.hint)
       assert.doesNotMatch(out.hint, /never reached the wire/)
     }
   })
 
   it('clean twin: no mint on the wire still names the untransmitted handle', () => {
-    const out = missingOwnerCanaryDiagnostic(mints, [setup([], 201)], 'read')
+    const out = missingOwnerCanaryDiagnostic(mints, [setup([], 201)])
     assert.equal(out.reasonCode, 'victim_canary_handle_not_transmitted')
   })
 
@@ -229,7 +229,6 @@ describe('missing-owner diagnostic with several victimCanary mints', () => {
     const out = missingOwnerCanaryDiagnostic(
       [mint('spare'), below],
       [setup(['below'], 201)],
-      'read',
     )
     assert.equal(out.reasonCode, 'victim_canary_handle_not_transmitted')
   })

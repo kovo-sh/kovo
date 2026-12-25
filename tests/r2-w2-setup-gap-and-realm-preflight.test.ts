@@ -1,8 +1,7 @@
 /**
  * Rung-1 guard (<5s, $0, no network) for pre-kernel setup gaps and the realm-exact preflight:
  *   1. every pre-kernel `glue` host code reads `host_unarmed`, never a kernel verdict that wins attribution;
- *   2. an unset path id behind a canary-less setup the app refused is `setup_rejected_non2xx` citing that step, while a
- *      2xx create read off the wrong property stays the script's `sandbox_api_misuse`;
+ *   2. an unset path id reaches the wire like any `fetch()` URL, and the trace records both the setup and that request;
  *   3. the documented canary widths are the widths a real round sends;
  *   4. a bare `kovo.mint.canary()` is refused before any send;
  *   5. the preflight's globals are exactly the sandbox realm's, and a call of any other name is refused before any send.
@@ -73,41 +72,28 @@ describe('1. pre-kernel glue is never a kernel verdict', () => {
   })
 })
 
-describe('2. an unset path id behind a refused canary-less setup', () => {
+describe('2. an unset path id is sent verbatim', () => {
   const SCRIPT = `
     const res = await kovo.http('alice', 'POST /items', { json: { name: 'x' } })
     const { id } = await res.json()
     await kovo.diff({ probe: () => kovo.http('bob', 'PATCH /items/' + id, { json: { name: 'y' } }) })`
 
-  it('a 422 create is setup_rejected_non2xx citing the method, path, status and error', async () => {
-    const { prove, sent } = hostOf(method =>
-      method === 'POST' ? [422, { error: 'sku is required' }] : [200, {}],
-    )
-    const out = await prove(SCRIPT)
-    assert.equal(out.reasonCode, 'setup_rejected_non2xx', JSON.stringify(out))
-    assert.match(out.hint ?? '', /POST \/items -> 422 .*sku is required/)
-    assert.match(out.hint ?? '', /literal `undefined` segment/)
-    assert.equal(out.confirmed, false)
-    assert.ok(!sent.some(r => r.path.includes('undefined')))
-  })
-
-  it('a 201 create whose id sits under another property stays sandbox_api_misuse', async () => {
-    const { prove } = hostOf(() => [201, { item: { uid: 'i-1' } }])
-    const out = await prove(SCRIPT)
-    assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
-  })
-
-  it('a refused create retried to a 2xx, or a round with no setup at all, stays sandbox_api_misuse', async () => {
-    let posts = 0
-    const retried = hostOf(method =>
-      method === 'POST' && ++posts % 2 === 1 ? [422, { error: 'no' }] : [201, { uid: 'i-1' }],
-    )
-    const again = `await kovo.http('alice', 'POST /items', { json: {} })${SCRIPT}`
-    assert.equal((await retried.prove(again)).reasonCode, 'sandbox_api_misuse')
-    const readOnly = hostOf(() => [404, { error: 'none' }])
-    const read = `const r = await kovo.http('alice', 'GET /items')
-      await kovo.http('alice', 'GET /items/' + (await r.json()).id)`
-    assert.equal((await readOnly.prove(read)).reasonCode, 'sandbox_api_misuse')
+  it('behind a 422 or a 201 create, the round settles on the recorded trace, never sandbox_api_misuse', async () => {
+    const creates: readonly Reply[] = [
+      [422, { error: 'sku is required' }],
+      [201, { item: { uid: 'i-1' } }],
+    ]
+    for (const create of creates) {
+      const { prove, sent } = hostOf(method =>
+        method === 'POST' ? create : [404, { error: 'none' }],
+      )
+      const out = await prove(SCRIPT)
+      assert.equal(out.confirmed, false)
+      assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
+      assert.ok(sent.some(r => r.method === 'PATCH' && r.path === '/items/undefined'))
+      assert.match(out.trace?.[0] ?? '', new RegExp(`POST /items -> ${create[0]} `))
+      assert.match(out.trace?.[1] ?? '', /PATCH \/items\/undefined -> 404 /)
+    }
   })
 })
 

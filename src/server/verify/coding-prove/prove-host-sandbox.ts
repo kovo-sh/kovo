@@ -136,7 +136,6 @@ import { withLiveWitnessEntry } from './prove-browser-exec-live-witness.ts'
 import { roundUserPages } from './prove-playwright-page.ts'
 import { openLivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import { openPlaywrightRoundRecorder } from './prove-playwright-round-recorder.ts'
-import { assertNoStringifiedPathSegment } from './prove-url-literal-segments.ts'
 import { appendChainHop, bindChainValueFromHop, declareRoundChain } from './prove-chain-ledger.ts'
 import { chainPlaneBindPortsOf } from './prove-chain-plane-capture.ts'
 import { assertCanonicalUniverse, exploreForkStateOf, runInFork } from './prove-fork-universe.ts'
@@ -302,11 +301,6 @@ export function openRoundSandbox(
   state.deferred.push(() => closeRoundSockets(state))
 
   const normalize = core.wire.byteBodies ? normalizeProveByteHttpCall : normalizeProveHttpCall
-  const normalizeScoped = (...args: unknown[]) => {
-    const call = normalize(...args)
-    assertNoStringifiedPathSegment(call.req.url, state.exchanges)
-    return call
-  }
   const scriptFile = proveScriptFilenameOf(round)
   // C96 M2: a `kovo.*` entry's call site, captured synchronously before the gate queues work (presentation only).
   const frameAt = (site: ScriptCallCapture) => (recorded: RecordedRoundExchange) => {
@@ -346,11 +340,11 @@ export function openRoundSandbox(
   const http = (...args: unknown[]) => {
     const framed = frameAt(captureScriptCall(http, scriptFile, 'kovo.http'))
     // Inside a `kovo.sync` thunk the request is captured (sent at the barrier release), never sent here.
-    const captured = captureSyncArm(() => normalizeScoped(...args))
+    const captured = captureSyncArm(() => normalize(...args))
     if (captured !== null) return captured
     const cleanup = inAfterEachCleanup()
     return callGate(async () => {
-      const call = normalizeScoped(...args)
+      const call = normalize(...args)
       assertNoPostSyncSerialTwin(state, call)
       await readBeforeFirstArm(state, call)
       const on = cleanup ? (afterEachRound ??= postVerdictSubRound(state)) : state
@@ -389,7 +383,7 @@ export function openRoundSandbox(
     core,
     state,
     scriptFile,
-    normalizeScoped,
+    normalizeScoped: normalize,
     frameAt,
     gate: op => callGate(op),
     cleanupWarnings,

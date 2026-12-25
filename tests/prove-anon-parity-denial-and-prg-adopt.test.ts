@@ -267,7 +267,7 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
         responseBody: '<h1>kovo_tc_1</h1>',
         ...over,
       })
-    const flash = missingOwnerCanaryDiagnostic(seed, [setup, read(2)], 'write')
+    const flash = missingOwnerCanaryDiagnostic(seed, [setup, read(2)])
     assert.equal(flash.reasonCode, 'setup_rejected_non2xx')
     assert.match(
       flash.hint,
@@ -276,11 +276,10 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
     const reflected = missingOwnerCanaryDiagnostic(
       seed,
       [setup, read(2, { pathAndQuery: '/projects/p-41?q=kovo_tc_1' })],
-      'write',
     )
     assert.match(reflected.hint, /its own request carries the canary/)
     // No echo at all keeps the pinned redirect line.
-    const none = missingOwnerCanaryDiagnostic(seed, [setup], 'write')
+    const none = missingOwnerCanaryDiagnostic(seed, [setup])
     assert.match(
       none.hint,
       /^org_a setup returned HTTP 303 \(PRG\/redirect; followRedirects is disabled/,

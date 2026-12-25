@@ -34,7 +34,6 @@ import { NO_ROLE_DENIAL_WITNESSES } from '../src/server/verify/coding-prove/prov
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
-import { type TenancyHintMode } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 import {
   ProveHttpTransportError,
   settlementTransportRejection,
@@ -589,18 +588,16 @@ test('every prove-host setup / canary-plumbing / transport settlement code is gl
   const slug: ProveCanaryMint[] = [
     { handle: uuid, kind: 'victimCanary', plaintext: uuid, format: 'uuid' },
   ]
-  const rows: ReadonlyArray<
-    readonly [ProveCanaryMint[], RecordedProveExchange[], TenancyHintMode]
-  > = [
-    [seed, [ex({ ...owner, roleTag: 'victimSetup', status: 503, usedHandles: ['h1'] })], 'read'],
-    [seed, [ex({ ...owner, roleTag: 'victimSetup', status: 429, usedHandles: ['h1'] })], 'write'],
-    [seed, [ex({})], 'read'],
-    [seed, [ex({ usedHandles: ['h1'] })], 'read'],
-    [seed, [ex({ actorPersona: 'svc', credentialFingerprint: 'fs', usedHandles: ['h1'] })], 'read'],
-    [slug, [ex({ ...owner, usedHandles: [uuid] })], 'write'],
-    [[], [ex({ ...owner })], 'read'],
+  const rows: ReadonlyArray<readonly [ProveCanaryMint[], RecordedProveExchange[]]> = [
+    [seed, [ex({ ...owner, roleTag: 'victimSetup', status: 503, usedHandles: ['h1'] })]],
+    [seed, [ex({ ...owner, roleTag: 'victimSetup', status: 429, usedHandles: ['h1'] })]],
+    [seed, [ex({})]],
+    [seed, [ex({ usedHandles: ['h1'] })]],
+    [seed, [ex({ actorPersona: 'svc', credentialFingerprint: 'fs', usedHandles: ['h1'] })]],
+    [slug, [ex({ ...owner, usedHandles: [uuid] })]],
+    [[], [ex({ ...owner })]],
   ]
-  const codes: string[] = rows.map(([c, e, m]) => missingOwnerCanaryDiagnostic(c, e, m).reasonCode)
+  const codes: string[] = rows.map(([c, e]) => missingOwnerCanaryDiagnostic(c, e).reasonCode)
   codes.push(
     settlementTransportRejection(
       new ProveHttpTransportError('reset', 'ECONNRESET'),

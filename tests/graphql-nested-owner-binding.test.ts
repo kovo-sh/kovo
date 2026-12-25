@@ -5,8 +5,7 @@
  *
  * Guards:
  *   - a `POST /graphql` `query` probe is a READ round (shared protocol decoder, `isReadOperation`): the host counts it
- *     (`coding_prove.tenancy.protocol_read_round`) and never steers it into `--mode secondary_fk_write` (whose
- *     settlement refuses `mutation_canary_missing_or_weak` on a read);
+ *     (`coding_prove.tenancy.protocol_read_round`);
  *   - strict 0 FP on the clean twin (the nested resolver keeps the parent tenant scope).
  *
  * FL-ANCHOR-ID: a NON-echoing GraphQL create (`{data:{createRecord:{id}}}`) names its created id under
@@ -60,7 +59,8 @@ after(async () => {
 async function startApp(t: Pick<TestContext, 'after'>, twin: Twin) {
   const workspaces = new Map<string, { id: string; tenant: string; name: string }>()
   const records = new Map<string, { id: string; workspaceId: string; body: string }>()
-  const newId = () => randomBytes(5).toString('hex')
+  // The letter prefix keeps an all-digit draw from reading as an ineligible numeric id.
+  const newId = () => `r${randomBytes(5).toString('hex')}`
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
     const session = String(req.headers['x-custom-session'] ?? '')
     const persona = IDS.find(id => PERSONAS[id].token === session)
@@ -226,15 +226,11 @@ async function prove(
   return { out, counters }
 }
 
-const SECONDARY_FK_STEER = 'secondary_fk_write_candidate'
-
 describe('nested GraphQL parent-scope read: read-round routing + clean-twin 0 FP', () => {
   for (const setup of ['create', 'read'] as const) {
     it(`vulnerable (${setup} anchor): the nested create id binds and the read round confirms`, async t => {
       const { out } = await prove(t, 'vulnerable', 'document', setup)
-      const hint = out.hint ?? ''
-      assert.ok(!hint.includes(SECONDARY_FK_STEER), hint)
-      assert.equal(out.confirmed, true, `${out.reasonCode}: ${hint}`)
+      assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
     })
     it(`clean twin (${setup} anchor): strict 0 FP`, async t => {
       const { out, counters } = await prove(t, 'clean', 'document', setup)

@@ -109,7 +109,7 @@ export function ownerPlantedMarkers(
 }
 
 /**
- * Non-secret planted-row visibility of `p` (`SandboxPersonaView.plantedRowCount`, the planted-anchor hint): how many
+ * Non-secret planted-row visibility of `p` (`SandboxPersonaView.plantedRowCount`): how many
  * owner-exclusive seed markers it holds under sealed host `db_plant_custody`. A count only: never a plaintext, table or pk.
  */
 export function plantedRowCountOf(

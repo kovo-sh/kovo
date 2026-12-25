@@ -3,7 +3,7 @@
  * RBAC privilege order, against a 127.0.0.1 projects/tasks app with vulnerable and clean twins:
  *   - secondary_fk_write settles ONLY from script bindings: vulnerable confirms, both clean twins reject (0 FP);
  *   - kovo.bind fails closed on unknown keys, unrecorded ids and slot conflicts, and rewrites the round's slot tags
- *     (trace, setup_rejected_non2xx and probe_already_denied diagnostics read the bound slots);
+ *     (trace and setup_rejected_non2xx diagnostics read the bound slots);
  *   - host `adoptRecordedValue` binds a victim baseline id from the exact recorded exchange and refuses non-2xx sources;
  *   - RBAC privilege is relative (declared order or a non-contradicted denial witness), never a role-name cutoff.
  */
@@ -196,7 +196,7 @@ describe('kovo.bind / adoptRecordedValue fail closed and drive the diagnostics',
     assert.match(conflict.hint ?? '', /already holds slot "victimSetup"/)
   })
 
-  it('a bound victimSetup keeps the R11 setup_rejected_non2xx and probe_already_denied signals', async () => {
+  it('a bound victimSetup keeps the R11 setup_rejected_non2xx signal', async () => {
     const { prove } = await harness()
     const out = await prove(
       `const c = kovo.mint('victimCanary');
@@ -207,7 +207,6 @@ describe('kovo.bind / adoptRecordedValue fail closed and drive the diagnostics',
     )
     assert.equal(out.reasonCode, 'setup_rejected_non2xx', JSON.stringify(out))
     assert.match(out.hint ?? '', /#1 \[victimSetup\] HTTP 422/)
-    assert.match(out.hint ?? '', /probe_already_denied: #2 \[probe\] HTTP 401/)
     assert.match(
       out.trace?.[0] ?? '',
       /\[victimSetup\] POST \/api\/tasks -> 422 .*body:\{error="project_required"/,

@@ -23,8 +23,6 @@
  *   ONCE with that replay in the readback slot; only a confirmed one replaces the round's verdict. The original
  *   `afterRead` stays on the transcript. Exactly one `coding_prove.tenancy.jar_replay.<outcome>` terminal counter.
  *
- * When no control re-settles it, the standing `collection_audience_unscoped` rejection carries the leaked child item's
- * exact identifier leaves as its next move (`child-id-chain.obligation.ts`): chain them into the single-item route.
  * Any other rejection, and every settlement under `SUB_ROUND_POLICY`, keeps the round's own verdict.
  */
 import { assertNever } from '../../../../run-status.ts'
@@ -52,7 +50,6 @@ import {
   isReplayableReadProbe,
   type ArmerCounterSink,
 } from '../../support/prove-armer-helpers.ts'
-import { listingChildIdNote } from './child-id-chain.obligation.ts'
 import { armThirdTenantDenialControl } from '../../auto-armer/families/auth-and-controls.ts'
 import {
   grantVetoReanchorPort,
@@ -75,8 +72,6 @@ export interface TenancyRejectionClaim extends FreshReanchorClaim {
   readonly probeJarReplay: JarReplayOutcome
   /** Host-custodied tenant of the bound resource owner (`null`: unattested, never armed). */
   readonly victimTenant: string | null
-  /** Every round mint plaintext (the child-ID note never echoes one). */
-  readonly mintPlaintexts: readonly string[]
 }
 
 /** The host ports the tenancy armers send and re-settle through (`tenancyAutoArmPorts` in production). */
@@ -99,15 +94,12 @@ export interface TenancyAutoArmPorts {
   readonly resettle: (afterRead: SettledAfterRead) => Promise<RoundExecutionResult>
 }
 
-/**
- * The armer's verdict: a replacement settlement, or the round keeps its own plus a next-move `note` appended to its
- * hint (`''`: none; a standing `collection_audience_unscoped` names the leaked child item, `listingChildIdNote`).
- */
+/** The armer's verdict: a replacement settlement, or the round keeps its own. */
 export type TenancyAutoArm =
   | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
-  | { readonly kind: 'kept'; readonly note: string }
+  | { readonly kind: 'kept' }
 
-const KEPT: TenancyAutoArm = Object.freeze({ kind: 'kept', note: '' })
+const KEPT: TenancyAutoArm = Object.freeze({ kind: 'kept' })
 
 /** Why no B10a control was brokered (the `ineligible` counter suffix). */
 type AudienceControlIneligible =
@@ -161,14 +153,7 @@ export async function autoArmTenancyRejection(
       const outcome = await audienceControlOutcome(claim, ports)
       const suffix = outcome.kind === 'ineligible' ? `ineligible.${outcome.reason}` : outcome.kind
       ports.onCounter(`${AUDIENCE_COUNTER_PREFIX}.${suffix}`)
-      if (outcome.kind === 'resettled') return { kind: 'settled', result: outcome.result }
-      const note = listingChildIdNote({
-        probe: claim.probe,
-        victimSetup: claim.victimSetup,
-        victimPlaintext: claim.victimMint?.plaintext,
-        mintPlaintexts: claim.mintPlaintexts,
-      })
-      return { kind: 'kept', note }
+      return outcome.kind === 'resettled' ? { kind: 'settled', result: outcome.result } : KEPT
     }
     case 'victim_object_binding_missing': {
       const witness = await ports.recordPrgWitness(claim, policy)

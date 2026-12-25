@@ -1,14 +1,14 @@
 {
   "schema": "kovo.bl-heuristic-baseline/v1",
   "root": "src/server",
-  "total": { "regexHits": 2988, "wordlistSets": 117 },
+  "total": { "regexHits": 2986, "wordlistSets": 117 },
   "debt": {
     "rejectedSyntacticTags": 54,
-    "V2_map_entries": 30,
+    "V2_map_entries": 29,
     "V3_split_literal": 95,
     "V4_probed_binding": 111,
     "V5_inline_probed_array": 63,
-    "lookup_record": 235
+    "lookup_record": 234
   },
   "subdirs": {
     "<root>": { "regexHits": 171, "wordlistSets": 10 },
@@ -26,7 +26,7 @@
     "runtime": { "regexHits": 198, "wordlistSets": 0 },
     "session-query": { "regexHits": 0, "wordlistSets": 0 },
     "storage": { "regexHits": 33, "wordlistSets": 0 },
-    "verify": { "regexHits": 97, "wordlistSets": 6 }
+    "verify": { "regexHits": 95, "wordlistSets": 6 }
   },
   "files": {
     "regexHits": {
@@ -266,7 +266,7 @@
       "verify/coding-prove/prove-request-targets.ts": 1, "verify/coding-prove/prove-sandbox-api.ts": 3,
       "verify/coding-prove/prove-secondary-fk-int-control.ts": 1,
       "verify/coding-prove/prove-stored-created-id-remap.ts": 1, "verify/coding-prove/prove-terminal-evidence.ts": 2,
-      "verify/coding-prove/prove-url-literal-segments.ts": 2, "verify/coding-prove/prove-wire-diff.ts": 1,
+      "verify/coding-prove/prove-wire-diff.ts": 1,
       "verify/coding-prove/support/binary-upload-attestation.ts": 1,
       "verify/coding-prove/support/host-tenancy-helpers.ts": 1, "verify/coding-prove/support/json-leaves.ts": 1,
       "verify/coding-prove/tactics/causal-refuters.ts": 3, "verify/cross-tenant-self-grant-guard.ts": 2,

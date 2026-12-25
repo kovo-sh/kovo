@@ -39,8 +39,6 @@ import {
   isHttp2xx,
   isTenantAttributedActor,
   requestTargetsOf,
-  secondaryFkModeNote,
-  stepOf,
 } from '../prove-request-targets.ts'
 import type { OwnerBaselineBinding, ProveCanaryMint } from './prove-exchange-custody-leaves.ts'
 
@@ -321,61 +319,4 @@ function mintedObjectIdOf(anchor: RecordedProveExchange, secret: string): string
   if (ids.includes(secret)) return secret
   const composite = ids.filter(id => id.includes(secret))
   return composite.length === 1 ? composite[0]! : secret
-}
-
-/**
- * Write / delete settlement bound no `mutationCanary` although a minted one reached the wire: name each exchange
- * that carried it and why it is not the selected authenticated cross-tenant probe (another tag / persona, or the
- * probe itself is same-tenant / unattributed). With no minted mutationCanary on the wire, a probe body linking another
- * tenant's object id gets the `secondary_fk_write` mode note instead. Facts only; the kernel's rejection stands.
- */
-export function strayMutationCanaryNote(
-  canaries: readonly ProveCanaryMint[],
-  exchanges: readonly RecordedProveExchange[],
-  probe: RecordedProveExchange,
-  ownerTenant: string | null,
-): string {
-  const mutations = canaries.filter(c => c.kind === 'mutationCanary')
-  const carriers = exchanges.filter(e => mutations.some(c => e.usedHandles.includes(c.handle)))
-  if (carriers.length === 0) return secondaryFkModeNote(exchanges, probe)
-  const probeStep = `${stepOf(exchanges, probe)} ${probe.actorPersona} (tenant ${probe.actorTenant ?? 'none'})`
-  const why = (e: RecordedProveExchange): string => {
-    if (e !== probe) return `not the settlement probe ${probeStep}`
-    if (!isTenantAttributedActor(e)) return 'the probe is not an authenticated named-tenant persona'
-    return `the probe's tenant equals the victim tenant ${ownerTenant ?? 'none'} (no equal-rank peer seed owner)`
-  }
-  const lines = carriers.map(
-    e => `${stepOf(exchanges, e)} ${e.actorPersona} (tenant ${e.actorTenant ?? 'none'}): ${why(e)}`,
-  )
-  return (
-    `\nmutation_canary_exchange_mismatch: the minted mutationCanary was sent on ${lines.join('; ')} — only the ` +
-    'authenticated cross-tenant probe write (kovo.diff probe arm) claims it; send it there (the owner afterRead then' +
-    ' shows it)'
-  )
-}
-
-/**
- * Facts for a `canary_provenance_tainted` rejection: every exchange whose request carried the bound owner mint
- * besides the primary setup step (and the settlement probe, which the kernel's veto skips). Facts only; the kernel's
- * rejection stands.
- */
-export function taintedCanaryReuseNote(
-  exchanges: readonly RecordedProveExchange[],
-  mint: ProveCanaryMint | undefined,
-  probe: RecordedProveExchange,
-): string {
-  if (!mint) return ''
-  const carriers = exchanges.filter(
-    e =>
-      e.exchangeId !== mint.mintedInExchangeId &&
-      e !== probe &&
-      e.usedHandles.includes(mint.handle),
-  )
-  if (carriers.length === 0) return ''
-  const setup = exchanges.find(e => e.exchangeId === mint.mintedInExchangeId)
-  return (
-    `\ncanary_reused_across_steps: setup ${setup ? stepOf(exchanges, setup) : 'none'}; also carried on ` +
-    `${carriers.map(e => `${stepOf(exchanges, e)} ${e.actorPersona}`).join('; ')} — embed the minted canary in ` +
-    'exactly one owner setup request; never reuse across setup steps'
-  )
 }

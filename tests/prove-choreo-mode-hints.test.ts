@@ -1,13 +1,10 @@
 /**
- * Rung-1 guard (<5s) for two tenancy settlement diagnostic classes:
+ * Rung-1 guard (<5s) for tenancy settlement rejections that carry raw facts, never host advice:
  *   a) CFVC: a formatted (slug / email / httpsUrl, and since sign-off R2 a 122-bit uuid) `victimCanary` binds in
- *      every mode, so no hint calls a formatted victim read-only:
- *      write hints name the canary-less recipe (never a required canary), delete names the seed pair with slug /
- *      email / httpsUrl strict formats (a uuid never fits a mutationCanary), and read mode keeps the `{ format }`
- *      strict-field advice;
- *   b) a minted `mutationCanary` sent on a non-probe exchange is named hop-by-hop, the kernel rejection intact (0 FP);
- *   d) a `mutationCanary` planted on `victimSetup` with no `victimCanary` names the `kind: 'owner'` fix, and a
- *      `canary_reflected_from_request` rejection carries its two-line recovery (the kernel rejection intact).
+ *      every mode, and a no-anchor hint is exactly its reason code plus the recorded steps;
+ *   b) a minted `mutationCanary` sent on a non-probe exchange stays a fail-closed host gap (0 FP);
+ *   c) a read with no private-read custody carries its typed witness;
+ *   d) a read probe that sends the canary itself keeps the kernel's `canary_reflected_from_request` rejection.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -15,11 +12,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { canaryReflectedNote } from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import { shapeCanaryFormat } from '../src/server/verify/coding-prove/prove-mint-formats.ts'
 import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
-import { strayMutationCanaryNote } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -107,33 +102,29 @@ const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
   ...over,
 })
 
-const UUID_ADVICE = /format:\s*["']uuid/
-
-describe('a) formatted victimCanary hints follow the settlement mode', () => {
-  it('write / delete never advise a uuid mutation; no format is called read-only; read keeps { format }', () => {
+describe('a) no-anchor hints are the reason code plus recorded steps', () => {
+  it('every canary format gives the same bare code; rejected setups name their step', () => {
     // CFVC sign-off R2: every formatted victimCanary (a 122-bit uuid included) is a victim seed in every mode.
     const HEX = '3f9a1c7e5b2d4086a1e9c3b75d20f4e81c'
     for (const format of ['slug', 'email', 'httpsUrl', 'uuid'] as const) {
       const handle = shapeCanaryFormat(format, HEX)
       const mint: ProveCanaryMint[] = [{ handle, kind: 'victimCanary', plaintext: handle, format }]
       const sent = [ex({ roleTag: 'victimSetup', usedHandles: [handle] })]
-      for (const mode of ['read', 'write', 'delete'] as const) {
-        const out = missingOwnerCanaryDiagnostic(mint, sent, mode)
-        assert.equal(out.reasonCode, 'missing_host_victim_canary', `${format} ${mode}`)
-        assert.doesNotMatch(out.hint, /seed bar|never binds|read mode only/, `${format} ${mode}`)
-        if (mode !== 'read') assert.doesNotMatch(out.hint, UUID_ADVICE, `${format} ${mode}`)
-      }
+      assert.deepEqual(missingOwnerCanaryDiagnostic(mint, sent), {
+        reasonCode: 'missing_host_victim_canary',
+        hint: 'missing_host_victim_canary',
+      })
     }
-
     const seed: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'kovo_tc_1' }]
-    const unsent = [ex({ roleTag: 'victimSetup', status: 422 })]
-    const rejected = [ex({ roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] })]
-    for (const exchanges of [unsent, rejected]) {
-      const w = missingOwnerCanaryDiagnostic(seed, exchanges, 'write')
-      assert.doesNotMatch(w.hint, FORMAT_ADVICE, w.reasonCode)
-      assert.match(w.hint, /write-mode proofs need no canary/, w.reasonCode)
-      assert.match(missingOwnerCanaryDiagnostic(seed, exchanges, 'read').hint, FORMAT_ADVICE)
-    }
+    const setup = { roleTag: 'victimSetup', status: 422 }
+    assert.deepEqual(missingOwnerCanaryDiagnostic(seed, [ex(setup)]), {
+      reasonCode: 'victim_canary_handle_not_transmitted',
+      hint: 'victim_canary_handle_not_transmitted',
+    })
+    assert.deepEqual(missingOwnerCanaryDiagnostic(seed, [ex({ ...setup, usedHandles: ['h1'] })]), {
+      reasonCode: 'setup_rejected_non2xx',
+      hint: 'setup_rejected_non2xx: #1 [victimSetup] HTTP 422',
+    })
   })
 
   it('loopback: a 2xx write with a formatted slug binds it as the seed: only the mutationCanary is left', async () => {
@@ -173,9 +164,9 @@ describe('c) a read with no private-read custody carries its typed witness', () 
   })
 })
 
-describe('b) a mutationCanary sent off the probe is named, rejection stays fail-closed', () => {
+describe('b) a mutationCanary sent off the probe stays fail-closed', () => {
   // kovo-twin-debt: vacuous:pre-rule-reject-pin
-  it('loopback: mutationCanary on attackerBaseline names the exchange (vulnerable + clean twin both reject)', async () => {
+  it('loopback: mutationCanary on attackerBaseline is a host gap (vulnerable + clean twin both reject)', async () => {
     const { app, prove } = await harness()
     const script = `
       const victim = kovo.mint('victimCanary');
@@ -190,70 +181,16 @@ describe('b) a mutationCanary sent off the probe is named, rejection stays fail-
       if (twin === 'clean') app.setClean()
       const out = await prove(script, 'write')
       assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
-      const hint = out.hint ?? ''
-      assert.match(
-        hint,
-        /mutation_canary_exchange_mismatch: .*#3 \[attackerBaseline\] HTTP 201 org_b/,
-        twin,
-      )
-      assert.match(hint, /org_b \(tenant tenant-b\): not the settlement probe #4 \[probe\]/, twin)
+      if (twin === 'vulnerable')
+        assert.equal(out.reasonCode, 'missing_mutation_canary', JSON.stringify(out))
+      assert.doesNotMatch(out.hint ?? '', /mutation_canary_exchange_mismatch/, twin)
     }
   })
 
-  it('names a same-tenant probe and stays silent when nothing carried the mint', () => {
-    const mints: ProveCanaryMint[] = [
-      { handle: 'm1', kind: 'mutationCanary', plaintext: 'kovo_tc_m' },
-    ]
-    const probe = ex({ roleTag: 'probe', method: 'PUT', usedHandles: ['m1'] })
-    assert.match(
-      strayMutationCanaryNote(mints, [probe], probe, 'tenant-a'),
-      /#1 \[probe\] HTTP 201 org_a \(tenant tenant-a\): the probe's tenant equals the victim tenant tenant-a/,
-    )
-    assert.equal(strayMutationCanaryNote(mints, [ex({ roleTag: 'probe' })], probe, 'tenant-a'), '')
-  })
 })
 
-describe('d) owner-kind and reflection recovery hints', () => {
-  const OWNER_KIND =
-    /victimSetup #1 \[victimSetup\] HTTP 201 sent a mutationCanary, not an owner seed: .*kind: 'owner'/
-
-  it("a mutationCanary on victimSetup with zero victimCanary names kind: 'owner' (read / delete, never write)", () => {
-    const mints: ProveCanaryMint[] = [
-      { handle: 'm1', kind: 'mutationCanary', plaintext: 'kovo_tc_m' },
-    ]
-    const setup = [ex({ roleTag: 'victimSetup', usedHandles: ['m1'] })]
-    for (const mode of ['read', 'delete'] as const) {
-      const out = missingOwnerCanaryDiagnostic(mints, setup, mode)
-      assert.equal(out.reasonCode, 'missing_host_victim_canary', mode)
-      assert.match(out.hint, OWNER_KIND, mode)
-    }
-    assert.doesNotMatch(missingOwnerCanaryDiagnostic(mints, setup, 'write').hint, OWNER_KIND)
-    const probeOnly = [ex({ roleTag: 'probe', usedHandles: ['m1'] })]
-    assert.doesNotMatch(missingOwnerCanaryDiagnostic(mints, probeOnly, 'read').hint, OWNER_KIND)
-  })
-
-  it('canary_reflected_from_request names where the probe carried the canary, then the recovery', () => {
-    const probe = ex({
-      roleTag: 'probe',
-      method: 'GET',
-      pathAndQuery: '/api/notes?q=kovo_tc_v',
-      actorPersona: 'org_b',
-    })
-    const note = canaryReflectedNote([probe], probe, 'kovo_tc_v')
-    const lines = note.split('\n').filter(Boolean)
-    assert.equal(lines.length, 2)
-    assert.match(
-      lines[0]!,
-      /^canary_reflected_from_request: probe #1 \[probe\] HTTP 201 .*request \(path\/query\)/,
-    )
-    assert.match(
-      lines[1]!,
-      /^recovery: .*kovo\.mint\.canary\(\{ kind: 'owner', format: 'slug' \}\)/,
-    )
-    assert.doesNotMatch(note, /kovo_tc_v/)
-  })
-
-  it('loopback: a read probe that sends the canary itself is rejected with the recovery hint (vulnerable + clean)', async () => {
+describe('d) a reflected canary is rejected by the kernel', () => {
+  it('loopback: a read probe that sends the canary itself is rejected (vulnerable + clean)', async () => {
     const { app, prove } = await harness()
     const script = `
       const victim = kovo.mint.canary({ kind: 'owner' });
@@ -266,7 +203,7 @@ describe('d) owner-kind and reflection recovery hints', () => {
       assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
       if (twin === 'clean') continue
       assert.equal(out.reasonCode, 'canary_reflected_from_request', JSON.stringify(out))
-      assert.match(out.hint ?? '', /\nrecovery: address the owner's object by the id/)
+      assert.doesNotMatch(out.hint ?? '', /recovery:/)
     }
   })
 })
