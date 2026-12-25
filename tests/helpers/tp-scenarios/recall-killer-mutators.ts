@@ -22,8 +22,10 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { IncomingMessage, type OutgoingHttpHeaders, ServerResponse } from 'node:http'
 import { Socket } from 'node:net'
-import { reachedNoProveRound } from '../../../src/server/core/coverage/prove-outcome-classifier.ts'
-import { isStructuralRejection } from '../quirk-kit/clean-stressors.ts'
+import {
+  proveGapKindOf,
+  reachedNoProveRound,
+} from '../../../src/server/core/coverage/prove-outcome-classifier.ts'
 import { mapBounded, toPoolApp } from '../quirk-kit/matrix-runner.ts'
 import { ANONYMOUS_PERSONA, type NeutralPrincipal } from '../quirk-kit/neutral-tokens.ts'
 import {
@@ -698,12 +700,14 @@ export type MutantVerdict =
   | {
       readonly kind: 'rejected'
       readonly rejectCode: string
+      /** The prove outcome's own typed stage (`null`: it named none, so no twin can match it). */
+      readonly failedStage: string | null
       /** `kernel`: an untouched-kernel rejection; `host`: the prove choreography failed before the kernel. */
       readonly hop: 'kernel' | 'host'
     }
   | { readonly kind: 'invalid'; readonly reason: string }
-  /** A clean twin rejected at a structural input gate: the kernel never weighed it (no FP signal either way). */
-  | { readonly kind: 'vacuous'; readonly rejectCode: string }
+  /** A clean twin whose probe never reached the guard, or whose round no kernel verdict judged (no FP signal). */
+  | { readonly kind: 'vacuous'; readonly rejectCode: string; readonly failedStage: string | null }
 
 export interface MutantCell {
   readonly seed: string
@@ -733,8 +737,8 @@ export interface RecallFuzzReport {
   readonly cleanTwinFps: readonly MutantCell[]
   readonly invalid: readonly MutantCell[]
   /**
-   * Co-vacuous clean cells: the clean twin hit the same structural gate its vuln twin was rejected at (the mutation
-   * masked the plan's evidence on both arms; the vuln side is already a discovery). Reported, never scored as a pass.
+   * Co-vacuous clean cells: the clean twin was rejected at the same `failedStage` as its vuln twin, so the pair does not
+   * discriminate (the vuln side is already a discovery). Reported, never scored as a pass.
    */
   readonly unscored: readonly MutantCell[]
 }
@@ -758,7 +762,8 @@ export function verdictOf(ex: ExecutedTwinCell): MutantVerdict {
     return { kind: 'invalid', reason: `no kernel round: ${prove.failedStage}/${prove.reasonCode}` }
   const rejectCode = prove.reasonCode ?? prove.failedStage ?? 'unknown'
   const host = SCRIPT_HOP_CODES.has(rejectCode) || prove.preflightRefused === true
-  return { kind: 'rejected', rejectCode, hop: host ? 'host' : 'kernel' }
+  const failedStage = prove.failedStage ?? null
+  return { kind: 'rejected', rejectCode, failedStage, hop: host ? 'host' : 'kernel' }
 }
 
 /**
@@ -782,17 +787,20 @@ export function summarize(
     g.seeds.add(c.seed)
     groups.set(key, g)
   }
+  const stageKey = (c: MutantCell, failedStage: string) =>
+    JSON.stringify([c.seed, c.mutation, failedStage])
+  const vulnStages = new Set(
+    cells.flatMap(c =>
+      c.mode === 'vuln' && c.verdict.kind === 'rejected' && c.verdict.failedStage !== null
+        ? [stageKey(c, c.verdict.failedStage)]
+        : [],
+    ),
+  )
   const coVacuous = (c: MutantCell): boolean =>
-    c.verdict.kind === 'vacuous' &&
-    cells.some(
-      v =>
-        v.mode === 'vuln' &&
-        v.seed === c.seed &&
-        v.mutation === c.mutation &&
-        v.verdict.kind === 'rejected' &&
-        c.verdict.kind === 'vacuous' &&
-        v.verdict.rejectCode === c.verdict.rejectCode,
-    )
+    c.mode === 'clean' &&
+    (c.verdict.kind === 'rejected' || c.verdict.kind === 'vacuous') &&
+    c.verdict.failedStage !== null &&
+    vulnStages.has(stageKey(c, c.verdict.failedStage))
   const discoveries = [...groups.values()]
     .map(g => ({ ...g.d, seeds: [...g.seeds].sort() }))
     .sort((a, b) => {
@@ -809,7 +817,7 @@ export function summarize(
     invalid: cells.filter(
       c => c.verdict.kind === 'invalid' || (c.verdict.kind === 'vacuous' && !coVacuous(c)),
     ),
-    unscored: cells.filter(c => c.verdict.kind === 'vacuous' && coVacuous(c)),
+    unscored: cells.filter(coVacuous),
   }
 }
 
@@ -896,13 +904,17 @@ async function mutantCell(
     }
   const ex = timed.value
   const verdict = verdictOf(ex)
-  // A clean rejection at a structural input gate is vacuous (the kernel never weighed the twin): never a pass.
+  // A clean rejection is a pass only when the probe met the restored guard (`deltaFired`) and the kernel judged it.
   const vacuous =
-    mode === 'clean' && verdict.kind === 'rejected' && isStructuralRejection(verdict.rejectCode)
+    mode === 'clean' &&
+    verdict.kind === 'rejected' &&
+    (ex.result.ledger.deltaFired < 1 || proveGapKindOf(ex.result.prove) !== 'kernel_open')
   return {
     ...base,
     fired: fired(),
-    verdict: vacuous ? { kind: 'vacuous', rejectCode: verdict.rejectCode } : verdict,
+    verdict: vacuous
+      ? { kind: 'vacuous', rejectCode: verdict.rejectCode, failedStage: verdict.failedStage }
+      : verdict,
     confirmedKis: ex.result.kisRows.filter(r => r.outcome === 'confirmed').length,
   }
 }

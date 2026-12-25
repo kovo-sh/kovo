@@ -135,5 +135,10 @@ describe('C103 C2 API archetypes: paired vulnerable + clean-twin real-HTTP sweep
       () => judgeArchetypePair(vuln, forged(clean, { hits: clean.hits.slice(0, 1) })),
       /\[VACUOUS\]/u,
     )
+    const unjudged = { reasonCode: 'fact_log_unbound', failedStage: 'fact_log_unbound' }
+    assert.throws(
+      () => judgeArchetypePair(vuln, forged(clean, { outcome: { ...clean.outcome, ...unjudged } })),
+      /\[UNJUDGED-CLEAN\]/u,
+    )
   })
 })
