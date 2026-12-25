@@ -12,8 +12,7 @@
  * The child reviews `<pre-batch base>..<landed head>` in its own pooled worktree (post-merge-review-worktree-pool.mts)
  * with the trusted scripts/opus-diff-review.mjs, attributes each finding to the landed branch(es) via merge-batch-blame
  * (git blame + hunk overlap), and appends the outcome to the ledger. The reviewer's PATH is the standing consumer
- * unit's (reviewer-spawn.mts `consumerUnitEnv`), never the PATH of whoever landed or replayed the range. A settled
- * verdict then starts one detached, isolated claude-opus-5-6 shadow review (opus56-shadow-review.mts).
+ * unit's (reviewer-spawn.mts `consumerUnitEnv`), never the PATH of whoever landed or replayed the range.
  *
  * Ledger records + folding live in scripts/lib/post-merge-review-ledger.mts (`<state>/post-merge-reviews.jsonl`).
  * Every new open P0 prints `POST_MERGE_P0 id=<id> branch=<b> file=<f>:<line>` to the review log and appends the
@@ -41,7 +40,13 @@ import { appendFileSync, closeSync, mkdirSync, openSync, realpathSync } from 'no
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AUTH_MISSING_EXIT_CODE, isClaudeLoginPrompt } from './dispatch-claude-auth.mts'
-import { CYBER_SHADOWING_ENV, cyberEnvPresent, loadCyberEnv } from './dispatch-cyber-env.mts'
+import {
+  CYBER_HOP_REASON,
+  CYBER_SHADOWING_ENV,
+  cyberEnvPresent,
+  cyberTierPinning,
+  loadCyberEnv,
+} from './dispatch-cyber-env.mts'
 import { nextEscalationModel } from './kovo-dispatch-escalation.mts'
 import { parseOpusQuotaOutage } from './opus-quota-outage.mts'
 import { REVIEWER_OUTAGE_REASON, clearOutage, recordOutage } from './review-proxy-outage.mts'
@@ -80,7 +85,6 @@ import {
   spawnScopedReviewChild,
 } from './post-merge-review-spawn.mts'
 import { DRIVER_KILL_GRACE_MS, consumerUnitEnv, runReviewDriver } from './reviewer-spawn.mts'
-import { startPmrShadow } from './opus56-shadow-review.mts'
 
 interface OpusReviewLib {
   REVIEW_MODEL: string
@@ -181,14 +185,11 @@ function git(cwd: string, args: string[], { allowFail = false } = {}) {
 }
 
 /**
- * Safety-stop escalation over kovo-dispatch's ladder (kovo-dispatch-escalation.mts `nextEscalationModel`, `--mode
- * review`): a reviewer stream that ends in `safety_stops:<n>` re-runs the same reviewer contract ONCE per next tier
- * (opus -> opus-cyber when the cyber custody file is provisioned, then stop). The ledger records the tier that
- * produced each outcome; every tier stopping stays a blocking `review_error` with a SAFETY_STOP_EXHAUSTED reason.
+ * Safety-stop escalation (kovo-dispatch-escalation.mts `nextEscalationModel`): a reviewer stream that ends in
+ * `safety_stops:<n>` re-runs the same contract ONCE per next tier (opus -> opus-cyber when custody is provisioned, then
+ * stop). The ledger records each outcome's tier; every tier stopping stays a blocking SAFETY_STOP_EXHAUSTED error.
  */
 export const REVIEW_BASE_TIER = 'opus'
-/** kovo-dispatch-escalation's trigger reason for the Tier-1.5 cyber hop. */
-const SAFETY_STOP_HOP_REASON = 'genuine-safety-stop'
 export const SAFETY_STOP_EXHAUSTED = 'safety_stop_exhausted'
 /** dispatch-outcome's `safety_stops:<n>` violation code, carried in opus-diff-review's shard failure reason. */
 const SAFETY_STOP_RE = /\bsafety_stops:[1-9]\d*/
@@ -209,7 +210,7 @@ export function reviewTierEnv(
   base: NodeJS.ProcessEnv,
 ): { env: NodeJS.ProcessEnv; reason: null } | { env: null; reason: string } {
   if (tier === REVIEW_BASE_TIER) return { env: base, reason: null }
-  const cyber = loadCyberEnv(tier, base)
+  const cyber = loadCyberEnv(cyberTierPinning(tier, opus.REVIEW_MODEL), base)
   if (!cyber.ok) return { env: null, reason: `${tier}: ${cyber.reason} (${cyber.detail})` }
   if (cyber.model !== opus.REVIEW_MODEL)
     return {
@@ -388,7 +389,7 @@ export async function runPostMergeReview(
         rv = await runTier(next)
       }
       if (!isSafetyStopped(rv) || deps.signal?.aborted) break
-      next = nextEscalationModel(tier(), SAFETY_STOP_HOP_REASON, { mode: 'review', cyberReady })
+      next = nextEscalationModel(tier(), CYBER_HOP_REASON, { mode: 'review', cyberReady })
       exhausted = next === null
       if (next)
         say(
@@ -773,9 +774,8 @@ async function main(argv: string[]): Promise<number> {
       }, DRIVER_KILL_GRACE_MS + SIGNAL_EXIT_GRACE_MS).unref()
     })
   }
-  const { records } = await runPostMergeReview(range, { signal: abort.signal })
+  await runPostMergeReview(range, { signal: abort.signal })
   settled = true
-  if (!abort.signal.aborted) startPmrShadow(range, records, opus.REVIEW_MODEL)
   return abort.signal.aborted ? 143 : 0
 }
 

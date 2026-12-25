@@ -104,7 +104,7 @@ export interface BoardLeadRow {
   readonly state: BoardLeadState
 }
 
-type LeadClaimResult =
+export type LeadClaimResult =
   | { readonly kind: 'claimed'; readonly row: BoardLeadRow; readonly wire: readonly LeadWireRow[] }
   | { readonly kind: 'refused'; readonly reason: string }
 
@@ -189,7 +189,7 @@ export class BoardLeadLifecycle {
   }
 
   /** Take an open lead (its holder's re-claim is a no-op that keeps the first claim's wire cursor). */
-  claim(seq: number, workerId: string, host: BoardLeadHost): LeadClaimResult {
+  claim(seq: number, workerId: string, host: Pick<BoardLeadHost, 'readWire'>): LeadClaimResult {
     const row = this.leads.get(seq)
     if (row === undefined) return this.notALead(seq)
     const { state } = row

@@ -22,6 +22,7 @@ import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtim
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
+import { UNTRACKED_COVERAGE_FACTS } from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import {
@@ -421,6 +422,7 @@ async function poolHarness(t: TestContext, openWorkspace: MinimalSwarmRuntime['o
     },
     board,
     refusedWrites: new RefusedWriteFrontier(),
+    coverage: UNTRACKED_COVERAGE_FACTS,
     ledger: createSwarmRunLedger(),
     target: 'http://127.0.0.1:9/',
     sessionPrefix: 'esa',

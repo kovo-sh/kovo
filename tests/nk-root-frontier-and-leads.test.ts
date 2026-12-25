@@ -1,8 +1,8 @@
 /**
  * The Root's two visibility facts, over real host state (`$0`, no LLM):
  *   (a) every pending obligation reaches the Root's frontier: a wire-seeded read (tier 2) too, a settled row never;
- *   (b) a lead is off `unassigned_leads` only while a worker spawned on it runs, or once its exact route and oracle
- *       is confirmed on the board. A worker that stops without that gives the lead back.
+ *   (b) a lead is off `unassigned_leads` only while a worker holds its claim, or once its exact route and oracle is
+ *       confirmed on the board. A holder that stops without that gives the lead back.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -109,10 +109,14 @@ function rootHarness() {
     const base = { kind: 'agentic', workerId: 'w1', receiptId, proof } as const
     assert.ok(board.markConfirmed({ ...base, oracle, operationKey: operationKey(op) }))
   }
-  return { board, spawn, unassigned, confirm, stop: (id: string) => running.delete(id) }
+  const stop = (id: string): void => {
+    running.delete(id)
+    board.recordWorkerLifecycle(id, { phase: 'stopped', reason: 'finished' })
+  }
+  return { board, spawn, unassigned, confirm, stop }
 }
 
-describe('(b) a lead is hidden by a running worker or its own confirmation only', () => {
+describe('(b) a lead is hidden by its holder or its own confirmation only', () => {
   test('a worker that stops unconfirmed gives its lead back', async () => {
     const h = rootHarness()
     h.board.postLead('w9', 'src/api', 'owner check skipped', ANCHOR)
@@ -138,7 +142,7 @@ describe('(b) a lead is hidden by a running worker or its own confirmation only'
     assert.equal(h.unassigned(), 0)
   })
 
-  test('pass@k: hidden while either worker runs, back once both stopped unconfirmed', async () => {
+  test('pass@k: the first sibling holds the lead, and it is back once that one stopped unconfirmed', async () => {
     const h = rootHarness()
     h.board.postLead('w9', 'src/api', 'owner check skipped', ANCHOR)
     const attempt = { group: 'g1', k: 2 }
@@ -146,7 +150,7 @@ describe('(b) a lead is hidden by a running worker or its own confirmation only'
     await h.spawn({ lead: 1, attempt })
     assert.equal(h.unassigned(), 0)
     h.stop('w2')
-    assert.equal(h.unassigned(), 0, 'w1 still runs')
+    assert.equal(h.unassigned(), 0, 'w1 still holds it')
     h.stop('w1')
     assert.equal(h.unassigned(), 1)
   })

@@ -16,11 +16,9 @@ import {
   reconCachePath,
 } from './benchmark-realistic-recon-cache.ts'
 import type {
-  CachedApiDependency,
   CachedEndpoint,
   CachedEndpointParam,
   CachedPersonaSessionHandle,
-  CachedResourceSample,
   ReconCacheFile,
   ReconCacheKeyInputs,
   ReconCacheMeta,
@@ -195,40 +193,6 @@ export function captureReconSnapshot(input: ReconCaptureInput): ReconCaptureResu
       createdAt: param.createdAt,
     })
   }
-  const idToRef = new Map(
-    endpointRows.map(row => [row.id, endpointRef(row.method, row.pathTemplate)]),
-  )
-  const apiDependencies: CachedApiDependency[] = []
-  for (const dep of input.storage.listApiDependencies(input.runId)) {
-    if (!included(dep.createdAt)) continue
-    const producerRef = idToRef.get(dep.producerEndpointId)
-    const consumerRef = idToRef.get(dep.consumerEndpointId)
-    if (!producerRef || !consumerRef) continue
-    apiDependencies.push({
-      producerRef,
-      consumerRef,
-      resourceKey: dep.resourceKey,
-      sampleResourceIdHash: dep.sampleResourceIdHash ?? null,
-      personaHandle: dep.personaHandle ?? null,
-      observedTransitions: [...dep.observedTransitions],
-      createdAt: dep.createdAt,
-    })
-  }
-  const resourceSamples: CachedResourceSample[] = []
-  for (const sample of input.storage.listResourceSamples(input.runId)) {
-    if (!included(sample.createdAt)) continue
-    resourceSamples.push({
-      ownerPersona: sample.ownerPersona,
-      resourceKey: sample.resourceKey,
-      resourceId: sample.resourceId,
-      origin: sample.origin,
-      endpoint: sample.endpoint,
-      method: sample.method,
-      mediaType: sample.mediaType ?? null,
-      authenticated: Boolean(sample.authenticated),
-      createdAt: sample.createdAt,
-    })
-  }
 
   const surfacePaths = collectPhase0SurfacePaths(input.storage, input.runId, boundary)
   const base = {
@@ -239,13 +203,13 @@ export function captureReconSnapshot(input: ReconCaptureInput): ReconCaptureResu
     gitSha: input.gitSha,
     sourceOrigin: input.sourceOrigin,
     phase0: { completedAt: boundary, observedDurationMs: input.observedDurationMs },
-    surface: { endpoints, endpointParams, apiDependencies, resourceSamples, surfacePaths },
+    surface: { endpoints, endpointParams, surfacePaths },
     auth: input.personaSessions.map(session => ({ ...session })),
     security: {
       secretsIncluded: false as const,
       sessionValuesIncluded: false as const,
       note:
-        'Phase-0 surface + redacted resource samples + persona session handles only; ' +
+        'Phase-0 surface + persona session handles only; ' +
         'no cookies, bearer tokens, passwords, exchanges, findings or verification state.',
     },
   }
@@ -262,8 +226,6 @@ export function captureReconSnapshot(input: ReconCaptureInput): ReconCaptureResu
     counts: {
       endpoints: endpoints.length,
       endpointParams: endpointParams.length,
-      apiDependencies: apiDependencies.length,
-      resourceSamples: resourceSamples.length,
       personaSessionHandles: snapshot.auth.length,
     },
   }
@@ -296,8 +258,6 @@ export interface ApplyReconInput {
 export interface ApplyReconResult {
   endpoints: number
   endpointParams: number
-  apiDependencies: number
-  resourceSamples: number
   phase0CompletedAt: number
 }
 
@@ -344,44 +304,11 @@ export function applyReconSnapshot(input: ApplyReconInput): ApplyReconResult {
     })
     endpointParams += 1
   }
-  let apiDependencies = 0
-  for (const dep of input.snapshot.surface.apiDependencies) {
-    const producerEndpointId = ids.get(dep.producerRef)
-    const consumerEndpointId = ids.get(dep.consumerRef)
-    if (!producerEndpointId || !consumerEndpointId) continue
-    input.storage.recordApiDependency({
-      runId: input.runId,
-      producerEndpointId,
-      consumerEndpointId,
-      resourceKey: dep.resourceKey,
-      sampleResourceIdHash: dep.sampleResourceIdHash,
-      personaHandle: dep.personaHandle,
-      observedTransitions: dep.observedTransitions,
-    })
-    apiDependencies += 1
-  }
-  let resourceSamples = 0
-  for (const sample of input.snapshot.surface.resourceSamples) {
-    const saved = input.storage.recordResourceSample({
-      runId: input.runId,
-      ownerPersona: sample.ownerPersona,
-      resourceKey: sample.resourceKey,
-      resourceId: sample.resourceId,
-      origin: mapOrigin(sample.origin),
-      endpoint: sample.endpoint,
-      method: sample.method,
-      mediaType: sample.mediaType,
-      authenticated: sample.authenticated,
-    })
-    if (saved) resourceSamples += 1
-  }
   const phase0CompletedAt = input.completedAt ?? nowMs()
   input.storage.updateRunPhase0Completed(input.runId, phase0CompletedAt)
   return {
     endpoints: ids.size,
     endpointParams,
-    apiDependencies,
-    resourceSamples,
     phase0CompletedAt,
   }
 }

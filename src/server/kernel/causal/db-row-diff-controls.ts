@@ -31,7 +31,6 @@ import type { DbRowObservation, HostDbRowSnapshotFact } from '../../host-db-snap
 import { sameKeyCarrier } from '../support/key-address-planes.ts'
 import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
-  exchangeIsPostRedirectGet,
   foldSealedOutcome,
   SERVED_2XX_ONLY,
   type CustodyArm,
@@ -59,6 +58,7 @@ import {
   type WriteAddressSlot,
 } from './db-row-diff-request-values.ts'
 import { ownRebaseOf, rebasedParity, scopeRebaseOf } from './db-row-scope-rebase.ts'
+import { writeAccepted } from './principal-echo.ts'
 import {
   armPlace,
   before,
@@ -78,9 +78,12 @@ export interface DischargeCandidate {
   readonly ids: ReadonlyMap<PartyRole, PartyIdentities>
 }
 
-/** Served: a sealed 2xx success, or a same-origin method-rewriting PRG (never a login bounce). */
+/**
+ * The stage's DB-witnessed acknowledgment of the probe or the peer's repeat (the bracket proves the effect): the ONE write
+ * acceptance (`writeAccepted` `db_witnessed`: any sealed whole `2xx` ack but a `202`, or a same-origin PRG).
+ */
 export const isServed = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
-  foldSealedOutcome(p.view, arm.ref).kind === 'ok' || exchangeIsPostRedirectGet(arm.fact)
+  writeAccepted(p, arm, 'db_witnessed')
 
 /** A tolerated denial: a clean client rejection of the probe's operation (it may cite, it never discharges alone). */
 export const deniedSameOperation = (
@@ -261,11 +264,12 @@ function peerOwnOf(
   const { p, probe } = frame
   const last = snapPlace(frame.last)
   const keys = ownedKeys([frame.first, frame.last], frame.targetTable, frame.targetPk, who, slot)
-  // A read discharge is a sealed 2xx own-row read; a write discharge a served (2xx / PRG) own-row write.
+  // A read discharge is a sealed 2xx own-row read; a write discharge an own-row write on the wire's ONE write acceptance
+  // (`writeAccepted` `capability_witness`: substantive 2xx, conforming `204` or same-origin PRG; never a `202`).
   const runsOp = (own: CustodyArm): boolean =>
     frame.mode === 'read'
       ? isDecodedRead(p, own) && foldSealedOutcome(p.view, own.ref).kind === 'ok'
-      : isDecodedWrite(p, own) && isServed(p, own)
+      : isDecodedWrite(p, own) && writeAccepted(p, own, 'capability_witness')
   for (const own of frame.round) {
     const f = own.fact
     if (f.exchangeId === ctrl.fact.exchangeId || f.exchangeId === probe.fact.exchangeId) continue

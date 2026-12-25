@@ -61,8 +61,6 @@ function fixture(t: TestContext) {
     KOVO_R305_POOL_SCHEDULER_BIN: FAKE_POOL,
     KOVO_REDBLUE_DISPATCH_BIN: standIn,
     KOVO_FAKE_POOL_LOG: join(dir, 'pool.jsonl'),
-    // A settled verdict would start the detached opus56 shadow review (its own suite covers it).
-    KOVO_OPUS56_SHADOW: '0',
   }
   // The node-side `node --test` fuzz must run as a top-level runner, not a child of this test's runner.
   delete env.NODE_TEST_CONTEXT

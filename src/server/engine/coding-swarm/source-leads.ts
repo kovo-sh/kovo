@@ -58,7 +58,11 @@ function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
 }
 
 /** The host-written route ledger rows past byte `cursor` (no file yet: no round has run). */
-function readLedgerRows(planeDir: string, cursor: number, onUnparsable: () => void): LeadWireRead {
+export function readLedgerRows(
+  planeDir: string,
+  cursor: number,
+  onUnparsable: () => void,
+): LeadWireRead {
   let bytes: Buffer
   try {
     bytes = readFrom(join(planeDir, ROUTE_LEDGER_FILE), cursor)
@@ -140,7 +144,7 @@ export class SourceLeadEmitter {
 
   /** A child's text-only reply (possibly its session's last word); a blank or repeated reply carries no new lead. */
   finalReply(text: string): void {
-    if (this.o.role.kind !== 'child' || !text.trim() || text === this.lastReply) return
+    if (this.o.role.kind === 'root' || !text.trim() || text === this.lastReply) return
     this.lastReply = text
     this.emit('final_reply', null, UNANCHORED_LEAD, text)
   }
@@ -155,7 +159,7 @@ export class SourceLeadEmitter {
     // Raw worker text: the persistence binding (`bindSwarmLeadPersistence`) redacts it, then encodes it as inert text.
     rt.kernel.postSourceLead({
       workerId,
-      mode: role.kind,
+      mode: role.kind === 'root' ? 'root' : 'child',
       area,
       targetArea,
       route,

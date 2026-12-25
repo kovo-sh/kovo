@@ -346,28 +346,6 @@ test('M1.1 Lossless v3->v4 (and v2->v4) SQLite auto-migration, idempotency, inde
   assert.equal(p1Updated.isCsrf, true)
   assert.equal(storage.listEndpointParams('run-1', ep1.id).length, 1)
 
-  // 6-7: recordApiDependency, listApiDependencies
-  const dep = storage.recordApiDependency({
-    runId: 'run-1',
-    producerEndpointId: ep2.id,
-    consumerEndpointId: ep1.id,
-    resourceKey: 'orderId',
-    sampleResourceIdHash: 'Bearer secret-token-should-redact-1234',
-    personaHandle: 'persona_a',
-    observedTransitions: ['draft->paid'],
-  })
-  assert.ok(!dep.sampleResourceIdHash?.includes('secret-token-should-redact'))
-  const dep2 = storage.recordApiDependency({
-    runId: 'run-1',
-    producerEndpointId: ep2.id,
-    consumerEndpointId: ep1.id,
-    resourceKey: 'orderId',
-    observedTransitions: ['paid->refunded'],
-  })
-  assert.equal(dep2.id, dep.id)
-  assert.deepEqual(dep2.observedTransitions.sort(), ['draft->paid', 'paid->refunded'])
-  assert.equal(storage.listApiDependencies('run-1').length, 1)
-
   // 9: insertSecondOrderCanary
   const canary = storage.insertSecondOrderCanary({
     runId: 'run-1', assignmentId: 'assign-1', marker: 'gn2o_deadbeefdeadbeefdeadbeefdeadbeef',

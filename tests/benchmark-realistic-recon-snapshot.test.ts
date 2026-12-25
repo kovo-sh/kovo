@@ -1,6 +1,6 @@
 /**
  * scripts/benchmark-realistic-recon-snapshot.ts: the warm-start snapshot carries only the Phase-0 surface. Probing
- * mutates endpoint `testedClasses` and dependency `testedBola` in place on Phase-0 rows (their
+ * mutates endpoint `testedClasses` in place on Phase-0 rows (their
  * `createdAt` stays before the boundary), so those fields are never captured and a rehydrated run starts them fresh.
  */
 import assert from 'node:assert/strict'
@@ -50,15 +50,8 @@ test('post-Phase-0 probing state on Phase-0 rows never enters the snapshot or th
       pathTemplate,
       source: 'surface_probe',
     })
-  const producer = endpoint('/api/items')
+  endpoint('/api/items')
   const consumer = endpoint('/api/items/{id}')
-  const dep = {
-    runId,
-    producerEndpointId: producer.id,
-    consumerEndpointId: consumer.id,
-    resourceKey: 'item',
-  }
-  storage.recordApiDependency(dep)
   const boundary = Date.now()
 
   // Post-boundary probing updates the Phase-0 rows in place.
@@ -70,7 +63,6 @@ test('post-Phase-0 probing state on Phase-0 rows never enters the snapshot or th
     source: 'surface_probe',
     testedClasses: ['bola'],
   })
-  storage.recordApiDependency({ ...dep, testedBola: true })
   assert.deepEqual(
     storage.listEndpoints(runId, { limit: 10 }).find(r => r.id === consumer.id)?.testedClasses,
     ['bola'],
@@ -94,19 +86,13 @@ test('post-Phase-0 probing state on Phase-0 rows never enters the snapshot or th
     gitSha: 'deadbeef',
   })
   assert.equal(snapshot.surface.endpoints.length, 2)
-  assert.equal(snapshot.surface.apiDependencies.length, 1)
   for (const ep of snapshot.surface.endpoints) {
     assert.equal('testedClasses' in ep, false)
   }
-  assert.equal('testedBola' in snapshot.surface.apiDependencies[0]!, false)
 
   const warmRunId = freshRun(storage)
   applyReconSnapshot({ storage, runId: warmRunId, origin: ORIGIN, snapshot })
   for (const row of storage.listEndpoints(warmRunId, { limit: 10 })) {
     assert.deepEqual(row.testedClasses, [])
   }
-  assert.deepEqual(
-    storage.listApiDependencies(warmRunId).map(d => d.testedBola),
-    [false],
-  )
 })

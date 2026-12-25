@@ -29,8 +29,9 @@
  *     label, recorded with the receipt-derived `hostVerified` and every raw list (unclipped) in
  *     `/kovo-shared/finish-facts.json` (`root-finish-telemetry.ts`) once the run plane is bound (`bindSharedPlane`).
  *   - `hostFacts()`: the raw per-turn `[host progress]` footer (`renderRootFooter`), appended to the Root's turn
- *     (never a prefix rewrite). `unassigned_leads` counts the unsettled leads no running worker follows
- *     (`RootLeadAssignment`, never forces a spawn).
+ *     (never a prefix rewrite). `unassigned_leads` counts the board's `open` leads (`BoardLeadLifecycle`: neither
+ *     claimed nor settled; never forces a spawn). A prover spawned on a lead holds its claim from the spawn on, and
+ *     every prover pulls further open leads itself (`verifier-lead-claims.ts`).
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
  */
 import {
@@ -61,7 +62,6 @@ import {
   writeFinishFacts,
   writeRouteCoverage,
   type FinishFacts,
-  type OpenBoardLead,
   type ForbiddenShare,
   type OracleClassSplit,
   type RejectClassCount,
@@ -89,7 +89,6 @@ import {
   type SwarmBoard,
   type SwarmBoardEvent,
 } from './swarm-board.ts'
-import { RootLeadAssignment } from './root-lead-assignment.ts'
 import {
   focusedWorkerBrief,
   parseSpawnFocus,
@@ -99,6 +98,7 @@ import {
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import type { RouteLedgerTally } from './swarm-route-ledger.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
+import { claimSpawnLead, spawnClaimFact, verifierBoardLines } from './verifier-lead-claims.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
 import { forkBranchFactor } from './worker-prefix-fork.ts'
 import type { WorkerMode, WorkerModeCounts } from './worker-mode.ts'
@@ -170,7 +170,7 @@ export type { OracleClassSplit } from './root-finish-telemetry.ts'
 export interface RootHostSummary {
   readonly activeChildren: number
   readonly maxChildren: number
-  /** Unsettled board leads no running worker follows. */
+  /** Board leads neither claimed nor settled. */
   readonly unassignedLeads: number
   /** `RouteCoverageFacts.liveRoutes` rows. */
   readonly liveRoutes: number
@@ -302,7 +302,6 @@ export class RootOrchestrator {
   private routeLedger: (() => RouteLedgerTally) | null = null
   /** Path of the latest `route-coverage.json` spill (`null` until the first one). */
   private routeCoverageFile: string | null = null
-  private readonly leadAssignment = new RootLeadAssignment()
 
   constructor(o: RootOrchestratorOptions) {
     this.o = o
@@ -395,8 +394,8 @@ export class RootOrchestrator {
     return renderRootFooter(this.footerFacts(this.o.board.readDeltaSince(0).events))
   }
 
-  private unassignedLeads(events: readonly SwarmBoardEvent[]): OpenBoardLead[] {
-    return this.leadAssignment.unassigned(events, id => this.o.host.isRunning(id))
+  private unassignedLeads(): number {
+    return this.o.board.leads.rows().filter(r => r.state.kind === 'open').length
   }
 
   /** A tool-less (narration-only) Root turn is never a finish: append the returned notice and keep looping. */
@@ -425,7 +424,7 @@ export class RootOrchestrator {
       secondsLeft: this.secondsLeft(),
       activeChildren: host.activeChildren(),
       activeModes: host.activeModes(),
-      unassignedLeads: this.unassignedLeads(events).length,
+      unassignedLeads: this.unassignedLeads(),
       maxChildren: this.liveMaxChildren().maxChildren,
       uncollectedReports: host.uncollectedReports(),
       provesRun: host.provesRun(),
@@ -447,11 +446,11 @@ export class RootOrchestrator {
 
   /** The raw facts a `wait_for_workers` result closes with. */
   private hostSummary(): RootHostSummary {
-    const { board, cfg, host } = this.o
+    const { cfg, host } = this.o
     return {
       activeChildren: host.activeChildren(),
       maxChildren: this.liveMaxChildren().maxChildren,
-      unassignedLeads: this.unassignedLeads(board.readDeltaSince(0).events).length,
+      unassignedLeads: this.unassignedLeads(),
       liveRoutes: host.routeCoverage().liveRoutes.length,
       routeCoverageFile: this.routeCoverageFile,
       spendUsd: host.spendUsd(),
@@ -479,13 +478,17 @@ export class RootOrchestrator {
     if (typeof lease === 'string') return lease
     this.spawned += 1
     board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
+    // A failed launch records `stopped`, which reopens the claim.
+    const claim = claimSpawnLead(board, workerId, focus, this.plane, n => host.counter(n))
     try {
       const lead: LeadAnchor =
         focus.lead === null
           ? UNANCHORED_LEAD
           : { route: focus.lead.route, oracle: focus.lead.oracle }
       const { mode } = focus
-      host.launch({ workerId, area, mode, brief: focusedWorkerBrief(focus, lease, brief), lead })
+      const opening = focusedWorkerBrief(focus, lease, brief)
+      const lines = [opening, ...verifierBoardLines(focus, claim)]
+      host.launch({ workerId, area, mode, brief: lines.join('\n'), lead })
     } catch (err) {
       board.releaseAttempt(workerId)
       board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: 'launch_failed' })
@@ -500,14 +503,11 @@ export class RootOrchestrator {
         ? ''
         : ` attempt_fork_room=${forkBranchFactor(focus.attempt.k, live, active)}`
     if (focus.attempt !== null) host.counter('root.spawn.attempt')
-    if (focus.lead !== null) {
-      this.leadAssignment.assign(focus.lead.seq, workerId)
-      host.counter('root.spawn.lead_followup')
-    }
+    if (focus.lead !== null) host.counter('root.spawn.lead_followup')
     if (focus.packet !== null) host.counter('root.spawn.anchor_packet_attached')
     return (
       `spawned ${workerId} area='${area}'${spawnFocusFacts(focus, lease)}; ` +
-      `mode=${focus.mode} active_children=${active + 1} max_children=${live.maxChildren}${forkRoom}`
+      `mode=${focus.mode} active_children=${active + 1} max_children=${live.maxChildren}${forkRoom}${spawnClaimFact(claim)}`
     )
   }
 

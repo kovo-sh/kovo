@@ -65,7 +65,7 @@ function seatProblem(job: SeatJob, cli: SeatCli): string | null {
 /**
  * OPUS56-REDTEAM-SEAT hard lock: EVERY job (a lone 1-job dispatch too) requesting `opus-cyber-56`
  * (`claude-opus-5-6`) is refused unless it runs `--mode research` with an explicit proactive-cyber opt-in and no
- * kernel / R3-05 lane. Tier 1, the exit-42 hop, post-merge and R3-05 reviews stay on `claude-opus-5-5`.
+ * kernel / R3-05 lane. Tier 1 and a job's exit-42 hop stay on `claude-opus-5-5`; code reviews pin their own model.
  */
 export function opusCyber56SeatRefusal(jobs: readonly SeatJob[], cli: SeatCli): string | null {
   const offenders = jobs.flatMap(j => {

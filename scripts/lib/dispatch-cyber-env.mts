@@ -3,7 +3,7 @@
  * reads the 0600 custody file (`anthropic-cyber.env` under the canonical state root, KOVO_CYBER_ENV_FILE in tests):
  * its ANTHROPIC_BASE_URL plus ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN reach the claude child env alone (never
  * argv, logs, or the dry-run plan). Each tier pins its model from the file (`KOVO_CYBER_OPUS_MODEL` /
- * `KOVO_CYBER_FABLE_MODEL`); regular `opus` / `fable` never touch this file.
+ * `KOVO_CYBER_OPUS56_MODEL` / `KOVO_CYBER_FABLE_MODEL`); regular `opus` / `fable` never touch this file.
  */
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -12,9 +12,11 @@ import { resolveKovoStateDir } from './kovo-state-dir.mts'
 export const OPUS_CYBER_MODEL = 'opus-cyber'
 export const FABLE_CYBER_MODEL = 'fable-cyber'
 /**
- * OPUS56-REDTEAM-SEAT: the research-only `claude-opus-5-6` red-team / audit seat. It proxies NO plain alias
- * (`base: null`), so the exit-42 hop (`cyberTierFor` / `cyberHopTier`) never reaches it, and dispatch admits it only
- * for `--mode research --allow-proactive-cyber` without kernel lanes (dispatch-proactive-cyber.mts).
+ * The `claude-opus-5-6` cyber tier. As a kovo-dispatch job model it is the research-only OPUS56-REDTEAM-SEAT: it
+ * proxies NO plain alias (`base: null`), so the exit-42 hop (`cyberTierFor` / `cyberHopTier`) never names it, and
+ * dispatch admits it only for `--mode research --allow-proactive-cyber` without kernel lanes
+ * (dispatch-proactive-cyber.mts). A code review's `opus-cyber` hop resolves to it (`cyberTierPinning`), because the
+ * reviewer is pinned to `claude-opus-5-6`.
  */
 export const OPUS_CYBER_56_MODEL = 'opus-cyber-56'
 export const CYBER_ENV_MISSING_REASON = 'cyber-env-missing'
@@ -30,14 +32,16 @@ export const CYBER_REFUSAL_REASONS: readonly string[] = Object.freeze([
 /**
  * The one dispatch-worker model pin every hop carries (coding worker, exit-42 escalation, R3-05 reviewer): a cyber
  * tier adds `--model <tier>`, and `--expected-model` always rides along so dispatch-worker refuses
- * `proxy-model-mismatch` when the custody file pins another model.
+ * `proxy-model-mismatch` when the custody file pins another model. The tier is the one that runs `expectedModel`
+ * (`cyberTierPinning`).
  */
 export function workerModelPinArgv(
   expectedModel: string,
   workerModel: string | null = null,
 ): string[] {
   if (!expectedModel) throw new TypeError('workerModelPinArgv: expectedModel is required')
-  return [...(workerModel ? ['--model', workerModel] : []), '--expected-model', expectedModel]
+  const tier = workerModel && cyberTierPinning(workerModel, expectedModel)
+  return [...(tier ? ['--model', tier] : []), '--expected-model', expectedModel]
 }
 
 /** `base`: the plain Claude alias the tier proxies (its exit-42 hop source), or null for an explicit-only seat. */
@@ -73,6 +77,15 @@ export const cyberBaseModel = (model: string): string | null =>
 /** The cyber tier proxying plain alias `model` (`fable` -> `fable-cyber`), else null. */
 export const cyberTierFor = (model: string): string | null =>
   CYBER_MODELS.find(m => CYBER_TIERS[m].base !== null && CYBER_TIERS[m].base === model) ?? null
+/**
+ * The cyber tier whose custody runs a session pinned to `expectedModel` when the hop named `tier`: `opus-cyber` for
+ * `claude-opus-5-5`, `opus-cyber-56` for `claude-opus-5-6` (the code reviewer). A model no tier defaults to keeps
+ * `tier`, so its custody pin still decides (`proxy-model-mismatch` on any other model).
+ */
+export const cyberTierPinning = (tier: string, expectedModel: string): string =>
+  isCyberModel(tier) && CYBER_TIERS[tier].defaultModel !== expectedModel
+    ? (CYBER_MODELS.find(m => CYBER_TIERS[m].defaultModel === expectedModel) ?? tier)
+    : tier
 /** The one exit-42 trigger (`classifySyntheticHandoff` verdict) that takes the Tier-1.5 hop. */
 export const CYBER_HOP_REASON = 'genuine-safety-stop'
 /**

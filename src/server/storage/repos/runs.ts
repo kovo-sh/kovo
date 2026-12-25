@@ -306,7 +306,6 @@ export class RunsRepository extends RunsScopeRepository {
             )).orderBy(asc(tables.endpointParams.createdAt), asc(tables.endpointParams.id)).all()
           : [])
       : this.findings.listEndpointParams(runId)
-    const apiDependencies = this.findings.listApiDependencies(runId)
     const openProofGaps = this.findings.listOpenProofGaps(runId, run.goalRevision)
     const patchProposals = this.findings.listPatchProposals(runId)
     const replaySpecs = this.findings.listReplaySpecs(runId)
@@ -367,7 +366,6 @@ export class RunsRepository extends RunsScopeRepository {
       coverageEntries,
       endpoints,
       endpointParams,
-      apiDependencies,
       openProofGaps,
       patchProposals,
       replaySpecs: replaySpecs as SerializableReplaySpecRow[],

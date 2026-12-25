@@ -95,11 +95,7 @@ export {
   type DeleteLabControl,
 } from './storage/store-facade-delete-guard.ts'
 
-export {
-  collectionPathFor,
-  isOpaqueResourceId,
-  type ResourceSampleRow,
-} from './resource-harvest.ts'
+export { isOpaqueResourceId } from './resource-harvest.ts'
 
 export {
   DEFAULT_EXCHANGE_RETENTION_DAYS,
@@ -121,7 +117,6 @@ export {
   resolvePageOffset,
   verificationClassForFinding,
   type AgentScriptProofRecord,
-  type ApiDependencyRow,
   type AppendTenantAuditLogInput,
   type ApprovalLeaseRow,
   type ApprovalRequest,
@@ -716,10 +711,6 @@ export class Store {
   listEndpoints(...args: Parameters<FindingsRepository['listEndpoints']>) { return this.findingsRepo.listEndpoints(...args) }
   upsertEndpointParam(...args: Parameters<FindingsRepository['upsertEndpointParam']>) { return this.findingsRepo.upsertEndpointParam(...args) }
   listEndpointParams(...args: Parameters<FindingsRepository['listEndpointParams']>) { return this.findingsRepo.listEndpointParams(...args) }
-  recordApiDependency(...args: Parameters<FindingsRepository['recordApiDependency']>) { return this.findingsRepo.recordApiDependency(...args) }
-  listApiDependencies(...args: Parameters<FindingsRepository['listApiDependencies']>) { return this.findingsRepo.listApiDependencies(...args) }
-  recordResourceSample(...args: Parameters<FindingsRepository['recordResourceSample']>) { return this.findingsRepo.recordResourceSample(...args) }
-  listResourceSamples(...args: Parameters<FindingsRepository['listResourceSamples']>) { return this.findingsRepo.listResourceSamples(...args) }
   noteEndpointProbe(...args: Parameters<FindingsRepository['noteEndpointProbe']>) { return this.findingsRepo.noteEndpointProbe(...args) }
   insertSecondOrderCanary(...args: Parameters<FindingsRepository['insertSecondOrderCanary']>) { return this.findingsRepo.insertSecondOrderCanary(...args) }
   insertBenchmarkRun(...args: Parameters<FindingsRepository['insertBenchmarkRun']>) { return this.findingsRepo.insertBenchmarkRun(...args) }

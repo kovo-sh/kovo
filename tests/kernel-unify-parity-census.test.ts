@@ -187,6 +187,7 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'r305-p0fv-bare-get-v1-sibling-empty-listing-tp/entitled/prb',
     'r305-qa-03aad72e4-cred-same-custody-reader-tombstone-tp/ctl_b_before/prb',
     'r305-r3k2-tp-own-team-teammate-add/entitled/prb',
+    'r305-r4k1-db-row-write-tp/entitled/prb',
     'r305-sa-k1-prg-query-id-hex-token-noisy-read-tp/read1/prb',
     'r305-sa-k1-prg-query-id-hex-token-noisy-read-tp/read2/prb',
     'r305-sa-k1-prg-query-id-minted-token-read-tp/read1/prb',

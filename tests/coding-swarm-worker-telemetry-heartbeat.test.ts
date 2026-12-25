@@ -14,6 +14,7 @@ import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { renderRootWorkerBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
+import { UNTRACKED_COVERAGE_FACTS } from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   buildWorkerSystemPrompt,
@@ -123,6 +124,7 @@ test(
       llm,
       board,
       refusedWrites: new RefusedWriteFrontier(),
+      coverage: UNTRACKED_COVERAGE_FACTS,
       ledger: createSwarmRunLedger(),
       target: 'http://127.0.0.1:9/',
       sessionPrefix: 'c44-test',
@@ -295,6 +297,7 @@ test(
       llm,
       board,
       refusedWrites: new RefusedWriteFrontier(),
+      coverage: UNTRACKED_COVERAGE_FACTS,
       ledger: createSwarmRunLedger(),
       target: `${ORIGIN}/`,
       sessionPrefix: 'run-p27-counters',

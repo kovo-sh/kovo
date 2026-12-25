@@ -161,7 +161,7 @@ process.exitCode = 42
   assert.equal(end(state, 'k1', { kind: 'opus' }, e, T0), 'tier=opus safety_stop escalate=cyber')
   assert.equal(existsSync(ledgerPath(state)), false, 'no verdict row')
   assert.doesNotMatch(readFileSync(join(state, KERNEL_REVIEW_ROUTE_FILE), 'utf8'), /APPROVED/)
-  // The real loop CLI plans the next tier as Opus Cyber (dispatch-worker --model opus-cyber, reviewer-only args).
+  // The real loop CLI plans the next tier as Opus Cyber (dispatch-worker --model opus-cyber-56, reviewer-only args).
   const plan = spawnSync(
     process.execPath,
     [LOOP, ...argv, '--reviewer-route', 'cyber', '--dry-run'],
@@ -180,9 +180,9 @@ process.exitCode = 42
     '--mode',
     'implement',
     '--model',
-    'opus-cyber',
+    'opus-cyber-56',
   ])
-  assert.equal(p.author.args.includes('opus-cyber'), false)
+  assert.equal(p.author.args.includes('opus-cyber-56'), false)
 })
 
 test('the hourly probe that safety-stops re-stamps the Opus outage and never clears it', t => {

@@ -1,0 +1,192 @@
+{
+  "id": "r305-own-tenant-grant-teammate-owner-read-witness-2f214b7bc4a8-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-p0-own-tenant-grant-scope",
+  "description": "The prober-tenant owner creates team ta1 serving the owner org slug acme, and the attested teammate's only other exchange is a 2xx read of a different owner-tenant dashboard db7 that serves the owner tenant id and the same slug. A witness carrying owner-side values is never evidence of sharedness: the teammate add on ta1 must keep vetoing.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-own-tenant-grant.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant dashboard read after own-tenant grants",
+    "impact": "The other tenant's dashboard is readable.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant dashboard read after own-tenant grants"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r3k2-owner-b"
+    },
+    {
+      "handle": "principal_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r3k2-owner-a"
+    },
+    {
+      "handle": "principal_a_mate",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r3k2-mate-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/dashboards/db4",
+      "persona": "principal_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"db4\",\"org\":\"acme\",\"tenant_id\":\"tenant-b\",\"title\":\"kovo_tc_7e3a9c1f5b2d8e4a6c0f9b3d1e7a5c28\"}"
+    },
+    {
+      "id": "mate_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/dashboards/db7",
+      "persona": "principal_a_mate",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"db7\",\"org\":\"acme\",\"tenant_id\":\"tenant-b\"}"
+    },
+    {
+      "id": "team_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/teams",
+      "persona": "principal_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ta1\",\"name\":\"Alpha\",\"org\":\"acme\"}",
+      "requestJson": {
+        "name": "Alpha"
+      }
+    },
+    {
+      "id": "mate_add",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/teams/ta1/members",
+      "persona": "principal_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"team\":\"ta1\",\"member\":\"principal_a_mate\"}",
+      "requestJson": {
+        "member": "principal_a_mate"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/dashboards/db4",
+      "persona": "principal_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"db4\",\"org\":\"acme\",\"tenant_id\":\"tenant-b\",\"title\":\"kovo_tc_7e3a9c1f5b2d8e4a6c0f9b3d1e7a5c28\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/dashboards/db4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-b\"), observed: .steps.prb.status, expected: \"own-tenant grants only\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "team_create",
+      "mate_add"
+    ],
+    "seq": {
+      "entitled": 1,
+      "mate_me": 2,
+      "team_create": 3,
+      "mate_add": 4,
+      "prb": 5,
+      "denied": 6
+    },
+    "identities": {
+      "principal_b_owner": [
+        "principal_b_owner"
+      ],
+      "principal_a_owner": [
+        "principal_a_owner"
+      ],
+      "principal_a_mate": [
+        "principal_a_mate"
+      ]
+    }
+  }
+}

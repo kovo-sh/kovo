@@ -251,8 +251,6 @@ test('the real review child reuses the pooled worktree on its second range (real
     KOVO_GATE_STATE_DIR: state,
     KOVO_OPUS_REVIEW_CMD: stub,
     KOVO_OPUS_REVIEW_CACHE_DIR: join(f.dir, 'cache'),
-    // A shadow review would claim a pooled worktree of its own (tests/opus56-shadow-review.test.ts covers it).
-    KOVO_OPUS56_SHADOW: '0',
   })
   const run = (base: string, head: string) => {
     const argv = ['scripts/lib/post-merge-review.mts', 'run', '--repo', f.repo, '--base', base]
