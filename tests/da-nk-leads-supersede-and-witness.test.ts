@@ -14,6 +14,8 @@ import {
   selectUnprovedExploreLeads,
   type ExploreExchangeRow,
 } from '../src/server/verify/leads/explore-lead-admission.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
+import { canonicalizeLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { sealedAcquittalKeyOf } from '../src/server/verify/policy-corroboration/acquittal-cache.ts'
 import {
@@ -101,6 +103,39 @@ const exploreOf = (over: Partial<Parameters<typeof selectUnprovedExploreLeads>[0
   })
   return { docs: leads.find(l => l.operationKey === DOCS), drops }
 }
+
+describe('1b. a proof settles its own probe exchange for every oracle of its contract', () => {
+  const role = stripped()
+  /** The cross-tenant evaluation that confirmed the probe the role oracle rejected. */
+  const tenancy = { ...role, oracle: 'tenancy_canary', outcome: 'confirmed' } as typeof role
+  const reprobed = {
+    ...role,
+    facts: role.facts.map(f =>
+      f.exchangeId === role.claims.probe ? { ...f, exchangeId: 'other-probe' } : f,
+    ),
+    claims: { ...role.claims, probe: 'other-probe' },
+  }
+  const at = { origin: ORIGIN, operationKey: canonicalizeLeadOperationKey(`POST ${ROTATE}`) }
+  const probesOf = (rejected: typeof role, ...classes: string[]) => {
+    const rows = [tenancy, rejected].map((snapshot, i) => ({ id: `kis-${i}`, snapshot }))
+    const confirmed = classes.map(vulnClass => ({
+      ...at,
+      scope: { kind: 'finding_class', vulnClass } as const,
+    }))
+    return selectWireLeads({ rows, confirmed }).leads.map(l => l.probeExchangeId)
+  }
+
+  test('CLEAN: the role reading of the proved exchange is no second lead', () => {
+    assert.deepEqual(probesOf(role, 'bola'), [])
+  })
+  test('TP: a role lead on another exchange of the operation stays open', () => {
+    assert.deepEqual(probesOf(reprobed, 'bola'), ['other-probe'])
+  })
+  test('TP: a confirmed round that no finding of its class committed settles nothing', () => {
+    assert.deepEqual(probesOf(role), [role.claims.probe])
+    assert.deepEqual(probesOf(role, 'sqli'), [role.claims.probe])
+  })
+})
 
 describe('2. an explore lead keeps its question and all its witnesses', () => {
   test('only an access-control attempt or finding on the operation drops it', () => {

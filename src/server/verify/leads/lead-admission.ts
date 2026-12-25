@@ -8,7 +8,8 @@
  *   1. its sealed probe is a live authenticated 2xx, or a live authenticated Post-Redirect-Get `302`/`303` mutation
  *      (`isLivePrgProbe`), and its own lattice class is an admit class (fail closed);
  *   2. no Tier 1 finding (nor kernel-confirmed capsule) covers the operation (template-aware either way, opId-aware);
- *      a kernel-confirmed capsule covers only its own oracle, a Tier 1 finding the question its class settles;
+ *      a kernel-confirmed capsule covers only its own oracle, a Tier 1 finding the question its class settles,
+ *      and any other reading, for the same contract, of the very probe exchange it proved;
  *   3. no row on the same (operation, persona, object: the path, plus the decoded arguments on a GraphQL / RPC endpoint)
  *      is kernel-refuted in the SAME oracle, nor integrity-failed or a
  *      write the kernel's Stage E wire-effect witness drops (e.g. the no-op decoy whose canary never persisted) in ANY
@@ -71,6 +72,7 @@ import {
 import { redirectAcknowledgesWrite } from '../policy-corroboration/redirect-acknowledgement.ts'
 import { exactTargetOf, type ExactTarget } from '../policy-corroboration/exact-target.ts'
 import { wireEffectOf } from '../policy-corroboration/thin-wire-effect.ts'
+import { reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import { confirmationCovers, leadOrigin } from './explore-lead-admission.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import { stageEReadingOf, type StageEReading } from './stage-e-reading.ts'
@@ -521,6 +523,10 @@ function isRefuted(refuted: ReadonlySet<string>, oracle: string, b: BoundRowSumm
 const witnessObjectKey = (oracle: string, b: BoundRowSummary): string =>
   JSON.stringify([oracle, b.op, b.probeActorPersona, b.target.path, b.target.object])
 
+/** One probe exchange read for one contract, whatever actors the oracle reads it for. */
+const provedProbeKey = (oracle: string, b: BoundRowSummary): string =>
+  JSON.stringify([b.op, b.probeExchangeId, reviewedContractOf(oracle)])
+
 /** The keys a row poisons at the given reach (`[]` at `none`). */
 function refutationKeysOf(
   r: WireLeadRowSummary,
@@ -607,6 +613,20 @@ function selectFromSummaries(
         scope: { kind: 'oracle', oracle: r.oracle } as const,
       })),
   ]
+  // A proof evaluates its probe under sibling oracles too (a cross-tenant one under the role oracle), and their rejected
+  // capsules re-read an exchange a committed finding proved. Same exchange and contract: no second violation. The finding
+  // must cover the confirmed capsule: one confirmed round of an unfinished proof proves nothing.
+  const provedProbes = new Set(
+    live
+      .filter(
+        ({ r, b }) =>
+          r.outcome === 'confirmed' && confirmed.some(c => confirmationCovers(c, b, r.oracle)),
+      )
+      .map(({ r, b }) => provedProbeKey(r.oracle, b)),
+  )
+  const isProved = (r: WireLeadRowSummary, b: BoundRowSummary): boolean =>
+    covering.some(c => confirmationCovers(c, b, r.oracle)) ||
+    provedProbes.has(provedProbeKey(r.oracle, b))
   // One lead per (operation, oracle); further admissible rows on it that probed a distinct `(persona, object)` ride along
   // as alternate witnesses (a replayed copy of an already kept object is a `duplicate_operation`, never an alternate).
   const picks: {
@@ -640,8 +660,7 @@ function selectFromSummaries(
     if ((!outcomeIsOk(foldStatus(b.probeStatus)) && !b.probeLivePrg) || b.probeIsAnon)
       count('probe_not_live_authenticated_2xx')
     else if (isHardDropRejectClass(cls)) count('reject_class_not_admissible')
-    else if (covering.some(c => confirmationCovers(c, b, r.oracle)))
-      count('operation_already_confirmed')
+    else if (isProved(r, b)) count('operation_already_confirmed')
     else if (isRefuted(refuted, r.oracle, b)) veto('operation_kernel_refuted')
     else if (b.anonVeto === 'access_control_or_tenancy' && servedAnonTo(b))
       veto('operation_anon_2xx')
