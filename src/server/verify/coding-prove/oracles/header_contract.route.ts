@@ -8,6 +8,7 @@ const HEADER_ALIASES = { variant: ['probe'], control: ['benignControl'] }
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
   nonAuthz: true,
+  effectPlane: 'response',
   menuRank: 130,
   personas: 'any',
   route: ['header_contract', 'header_contract', 'open_redirect'],

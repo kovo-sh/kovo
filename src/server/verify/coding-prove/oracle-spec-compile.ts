@@ -9,6 +9,7 @@ import type {
   ModeRow,
   OracleModeSyntax,
   OracleParamSpec,
+  RouteEffectPlane,
   RouteRow,
 } from './oracle-spec-row-helpers.ts'
 import type { V8KernelSubRule, V8ModeRow } from './oracle-spec-v8-rows.ts'
@@ -72,6 +73,8 @@ export interface RouteOracleSpec {
   readonly isolation: IsolationClaim
   /** Whether the route settles a non-AuthZ class (its row's declaration; `routeSettlesNonAuthz` reads it). */
   readonly nonAuthz: boolean
+  /** Where the effect the route claims shows (its row's declaration; `routeEffectPlaneOf` reads it). */
+  readonly effectPlane: RouteEffectPlane
   /** The oracle name the route's kernel capsules are sealed under (its row's `sealedAs`, else the canonical name). */
   readonly sealedAs: string
   /** Script-mode default when the caller omits `mode`. */

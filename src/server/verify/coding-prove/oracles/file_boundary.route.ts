@@ -14,6 +14,8 @@ kovo.mint('fsSnapshot')`
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
   nonAuthz: true,
+  // The write modes leave a file and answer a bare acknowledgement, which is no disclosure.
+  effectPlane: 'state',
   menuRank: 110,
   personas: 'any',
   route: ['file_boundary', 'file_boundary', 'path_traversal'],
