@@ -29,6 +29,7 @@ import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-h
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
 const ORIGIN = 'http://127.0.0.1:4307'
@@ -153,7 +154,10 @@ function round(hops: readonly Hop[], opts: RoundOpts = {}) {
     onCounter: (name: string) => counters.push(name),
   } as unknown as ProveHostCore
   const bindings = newProveRoundBindings({})
-  const state = { round: 1, exchanges, canaries: [], bindings, seq: 100 } as unknown as RoundState
+  const state = {
+    ...{ round: 1, exchanges, canaries: [], bindings, seq: 100 },
+    fork: newSharedRoundForkLedger(),
+  } as unknown as RoundState
   hops.forEach((h, i) => {
     const o = h.order === undefined ? { sent: 2 * i + 1, done: 2 * i + 2 } : h.order
     if (o) recordHostOrder(state, exchanges[i]!.exchangeId, o.sent, o.done)

@@ -17,6 +17,7 @@ import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-h
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
 const LIMIT = 6
@@ -168,7 +169,10 @@ async function liveRound(
     onCounter: undefined,
   } as unknown as ProveHostCore
   const bindings = newProveRoundBindings({})
-  const state = { round: 1, exchanges, canaries: [], bindings, seq: 100 } as unknown as RoundState
+  const state = {
+    ...{ round: 1, exchanges, canaries: [], bindings, seq: 100 },
+    fork: newSharedRoundForkLedger(),
+  } as unknown as RoundState
   exchanges.forEach((e, i) => recordHostOrder(state, e.exchangeId, 2 * i + 1, 2 * i + 2))
   return settleRound(
     core,
