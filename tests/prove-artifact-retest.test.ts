@@ -48,7 +48,7 @@ import {
 } from '../src/server/verify/leads/reject-lattice.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
-import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
+import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -167,6 +167,7 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
       bump,
       seam: {
         frontierStore: NO_FRONTIER_STORE,
+        getMetrics: ZERO_SEAM_METRICS,
         hostRuntime: liveHostRuntime,
         browser: null,
         v9CrossOriginRead: null,

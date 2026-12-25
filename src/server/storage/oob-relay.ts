@@ -13,7 +13,7 @@
  *    double-counts and a promotion can only claim a callback once.
  *  - Fail-closed public profile: loopback is the default. A public HTTP/HTTPS/DNS(/SMTP)
  *    profile activates only from explicit operator configuration and refuses to open
- *    public listeners when any required piece (ACME hook or cert files, authoritative
+ *    public listeners when any required piece (HTTPS cert files, authoritative
  *    DNS provider, public base URL) is missing.
  *
  * Module layout (this file is the backward-compatible facade; it re-exports every symbol):
@@ -47,8 +47,6 @@ export type {
   OobDnsAnswer,
   OobDnsQuery,
   OobDnsProvider,
-  OobAcmeHttpChallenge,
-  OobAcmeHooks,
   OobSmtpCallbackInput,
   OobSmtpProvider,
   OobPublicRelayConfig,
@@ -170,7 +168,6 @@ export function resolveOobRelayProfile(
     config.publicBaseUrl ?? env.KOVO_OOB_PUBLIC_URL ?? env.KOVO_CANARY_PUBLIC_URL,
   )
   const domain = normalizeDomain(config.dns?.domain ?? env.KOVO_OOB_DNS_DOMAIN ?? env.KOVO_CANARY_DNS_DOMAIN)
-  const acme = config.https?.acme ?? null
   const certPath = config.https?.certPath ?? env.KOVO_OOB_TLS_CERT ?? null
   const keyPath = config.https?.keyPath ?? env.KOVO_OOB_TLS_KEY ?? null
   const dnsProvider = config.dns?.provider ?? null
@@ -185,7 +182,7 @@ export function resolveOobRelayProfile(
       http: { host: '127.0.0.1', port: 0, enabled: true },
       https: {
         host: '127.0.0.1', port: 443, enabled: false, certificate: 'missing',
-        acme: null, certPath: null, keyPath: null,
+        certPath: null, keyPath: null,
       },
       dns: {
         domain: domain ?? normalizeDomain(env.KOVO_CANARY_DNS_DOMAIN) ?? defaultDnsDomain,
@@ -203,11 +200,11 @@ export function resolveOobRelayProfile(
 
   const problems: string[] = []
   const certificate: OobRelayProfile['https']['certificate'] =
-    acme ? 'acme-hook' : (certPath && keyPath ? 'files' : 'missing')
+    certPath && keyPath ? 'files' : 'missing'
 
   if (!publicBaseUrl) problems.push('public base URL is not configured (KOVO_OOB_PUBLIC_URL)')
   else if (!publicBaseUrl.startsWith('https://')) problems.push('public base URL must be https for external OOB callbacks')
-  if (certificate === 'missing') problems.push('HTTPS certificate source is missing: provide ACME hooks or cert/key files')
+  if (certificate === 'missing') problems.push('HTTPS certificate source is missing: provide cert/key files')
   if (!domain) problems.push('authoritative DNS domain is not configured (KOVO_OOB_DNS_DOMAIN)')
   if (!dnsProvider) problems.push('authoritative DNS provider hook is not configured')
   if (config.dns && config.dns.tcpPort === undefined && env.KOVO_OOB_DNS_TCP_PORT === undefined) {
@@ -228,7 +225,6 @@ export function resolveOobRelayProfile(
       port: config.https?.port ?? parsePort(env.KOVO_OOB_HTTPS_PORT, 443),
       enabled: true,
       certificate,
-      acme,
       certPath: certPath ?? null,
       keyPath: keyPath ?? null,
     },

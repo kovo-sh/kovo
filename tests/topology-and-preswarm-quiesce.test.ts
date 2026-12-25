@@ -33,7 +33,7 @@ import type { Run } from '../src/server/store.ts'
 import type { ProveExchangeStamper } from '../src/server/verify/coding-prove/prove-exchange-custody.ts'
 import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
+import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'https://app.topology-quiesce.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -111,6 +111,7 @@ test('SE-01: the seam topology reaches the engine config and is counted', async 
     hostRuntime: liveHostRuntime,
     v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
     frontierStore: NO_FRONTIER_STORE,
+    getMetrics: ZERO_SEAM_METRICS,
     storage: {
       event: () => {},
       run: (id: string) => ({ id, approvedPersonaIds: [], budgetUsd: 5, spentUsd: 0 }),
@@ -148,6 +149,7 @@ test('prove rounds hold + re-enter an exclusive lease; release closes it, endSes
     hostRuntime: liveHostRuntime,
     v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
     frontierStore: NO_FRONTIER_STORE,
+    getMetrics: ZERO_SEAM_METRICS,
     storage: { event: () => {} },
     v9Transport: async (req: V9EngineHttpRequest) => {
       const { brokerReq } = toBrokerRequest(egress, req, () => {})

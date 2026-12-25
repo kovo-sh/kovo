@@ -15,7 +15,7 @@ import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swa
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
-import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
+import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -37,6 +37,7 @@ describe('(a) seam bridge rt.vault.listConcreteGets', () => {
         run: (id: string) => ({ id, budgetUsd: 5, spentUsd: 0 }),
       },
       frontierStore: NO_FRONTIER_STORE,
+      getMetrics: ZERO_SEAM_METRICS,
       v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '{}' }),
       allowedOrigins: [ORIGIN],
       principals: [],

@@ -45,7 +45,7 @@ import {
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
-import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
+import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 
@@ -238,6 +238,7 @@ async function fileBoundarySeam(
       runId: 'run-esa',
       seam: {
         frontierStore: NO_FRONTIER_STORE,
+        getMetrics: ZERO_SEAM_METRICS,
         hostRuntime: liveHostRuntime,
         browser: null,
         v9CrossOriginRead: null,
@@ -403,8 +404,10 @@ test('a host-level null cancellation keeps the round timeout as the only bound',
   assert.equal(outcome.reasonCode, 'sandbox_timeout')
 })
 
-/** The swarm worker pool over a real in-process seam runtime; `openWorkspace` is the faked exec (container) boundary. */
-async function poolHarness(t: TestContext, openWorkspace: MinimalSwarmRuntime['openWorkspace']) {
+type SwarmWorkspaceProvision = Extract<MinimalSwarmRuntime['workspaces'], { kind: 'provisioned' }>
+
+/** The swarm worker pool over a real in-process seam runtime; `open` is the faked exec (container) boundary. */
+async function poolHarness(t: TestContext, open: SwarmWorkspaceProvision['open']) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-esa-pool-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const controller = new AbortController()
@@ -412,7 +415,7 @@ async function poolHarness(t: TestContext, openWorkspace: MinimalSwarmRuntime['o
   const failed: unknown[] = []
   const seam = await createSeamScanRuntime({ target: 'http://127.0.0.1:9' })
   t.after(() => seam.dispose())
-  const rt: MinimalSwarmRuntime = { ...seam, openWorkspace }
+  const rt: MinimalSwarmRuntime = { ...seam, workspaces: { kind: 'provisioned', open } }
   const board = new SwarmBoard(() => {})
   const pool = new SwarmWorkerPool({
     rt,

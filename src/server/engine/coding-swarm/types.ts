@@ -61,12 +61,6 @@ export function stopReasonOf(counters: Readonly<Record<string, number>>): string
   return hit.length === 1 ? hit[0]!.slice(STOP_REASON_COUNTER_PREFIX.length) : null
 }
 
-/**
- * Termination reason reported when the host has no attested metric for why a run ended. It is never `completed`:
- * fairness gates treat it as a non-budget stop, so an unexplained early exit cannot pass as a finished run.
- */
-export const UNKNOWN_TERMINATION_REASON = 'unknown_termination'
-
 /** Measured per-role usage of one run (every field always present; zero when the role served no turn). */
 export interface SwarmRoleBreakdown {
   readonly coordinatorUsd: number
@@ -244,7 +238,7 @@ export interface SwarmRunScope {
 }
 
 /**
- * Where one worker (Root or sub-worker) runs its shell: its dedicated host-provisioned sandbox (`openWorkspace`,
+ * Where one worker (Root or sub-worker) runs its shell: its dedicated host-provisioned sandbox (`workspaces`,
  * `/kovo-scratch` mounted) or, when the run provisions none, a private host scratch dir.
  */
 export type WorkerWorkspaceBinding =

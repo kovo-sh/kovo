@@ -21,7 +21,7 @@
  *                           every committed assistant turn also reaches `seam.onTurn` (live `turnsUsed`).
  *   - `sandbox`          -> `seam.swarmRuntime.workerShellPool` leases (`<assignmentId>-shell-<slot>` sessions),
  *                           `execBash` forwarded to the worker session's `shellExec` (`docker-proxy EXEC=0` safe);
- *                           `openWorkspace` runs each swarm worker over those leases and, once it needs private state, in ONE
+ *                           `workspaces` runs each swarm worker over those leases and, once it needs private state, in ONE
  *                           dedicated container with its scratch at `/kovo-scratch` (`seam-workspace.ts`).
  *   - `repo`             -> jailed `readSlice` / `listFiles` (`seam-repo-port.ts`).
  *   - `surface`          -> `seam-surface.ts`: live wire templates + role denials, and (white-box) the `$0` repo topology
@@ -108,8 +108,8 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime, SwarmHostFacts 
         listFiles(prefix?: string): Promise<readonly string[]>
       })
     | null
-  /** One workspace per swarm worker (absent iff the `RunWorkspacePort` is `unavailable`). */
-  readonly openWorkspace?: MinimalSwarmRuntime['openWorkspace']
+  /** One workspace per swarm worker (`host_only` iff the `RunWorkspacePort` is `unavailable`). */
+  readonly workspaces: MinimalSwarmRuntime['workspaces']
   /** The run's persistent scratch root (workspaces + host-only worker scratch land under it). */
   readonly runScratchDir: string | null
 }
@@ -442,7 +442,6 @@ export function buildCodingSwarmRuntimeFromSeam(
     },
   )
   const factLog = seam.swarmRuntime!.factLog!
-  const startedAtMs = seam.hostRuntime.wallNow()
   // A re-proof of an already-confirmed finding row carries the `duplicate_of_confirmed` host fact (never refused).
   const duplicates = createConfirmedDuplicateTracker(st.bump)
   // `--parent-receipt` preflight + raw post-confirm escalation facts on every confirmed proof (host reads only).
@@ -505,10 +504,8 @@ export function buildCodingSwarmRuntimeFromSeam(
           st.bump('telemetry.event_write_failed') // surfaced on the run counters, never thrown into the engine
         }
       },
-      spendUsd: () =>
-        Math.max(seam.getMetrics?.().costUsd ?? 0, seam.storage.run(run.id).spentUsd ?? 0),
-      elapsedSec: () =>
-        (seam.getMetrics?.().elapsedMs ?? seam.hostRuntime.wallNow() - startedAtMs) / 1000,
+      spendUsd: () => Math.max(seam.getMetrics().costUsd, seam.storage.run(run.id).spentUsd ?? 0),
+      elapsedSec: () => seam.getMetrics().elapsedMs / 1000,
     },
   }
   const snapshot = (): SeamBridgeSnapshot => {

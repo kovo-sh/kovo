@@ -28,6 +28,7 @@ import {
   createSwarmRunLedger,
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
 
 const roots: string[] = []
 after(() => {
@@ -66,6 +67,7 @@ function parkedPool(deadline: number | null) {
     surface: { read: () => null },
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
+    workspaces: HOST_ONLY_TEST_WORKSPACES,
   } as unknown as MinimalSwarmRuntime
   const board = new SwarmBoard(() => {})
   const counters: string[] = []

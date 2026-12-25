@@ -291,7 +291,11 @@ async function runSwarm(label: string, brain: RootBrain, fault: Fault) {
         }),
       },
     })
-    const wired = { ...rt, sandbox: l.sandbox.port, openWorkspace: l.sandbox.openWorkspace }
+    const wired = {
+      ...rt,
+      sandbox: l.sandbox.port,
+      workspaces: { kind: 'provisioned' as const, open: l.sandbox.openWorkspace },
+    }
     const run = await codingSwarmEngine
       .run(wired, { target: TARGET, budgetUsd: 1, signal: AbortSignal.timeout(8_000) })
       .then(

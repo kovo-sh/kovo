@@ -9,7 +9,10 @@ import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import {
+  inertScanRuntimePorts,
+  HOST_ONLY_TEST_WORKSPACES,
+} from './helpers/inert-scan-runtime-ports.ts'
 import {
   noForkBoot,
   noOpenRounds,
@@ -119,6 +122,7 @@ test(
       surface: { read: () => null },
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
+      workspaces: HOST_ONLY_TEST_WORKSPACES,
     } as unknown as MinimalSwarmRuntime
     const board = new SwarmBoard(() => {})
     const deadline = Date.now() + 180

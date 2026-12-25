@@ -180,13 +180,11 @@ export type RunCellTerminalMetrics =
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
-/** Snapshot the seam's metrics now (call before `cell.dispose()`); a missing port or a throwing read is `unavailable`. */
+/** Snapshot the seam's metrics now (call before `cell.dispose()`); a throwing read is `unavailable`. */
 export function snapshotTerminalMetrics(
   seam: Pick<V9Option7ExecutionSeam, 'getMetrics'>,
 ): RunCellTerminalMetrics {
-  if (seam.getMetrics === undefined)
-    return { kind: 'unavailable', reason: 'seam exposes no getMetrics port' }
-  let m: ReturnType<NonNullable<V9Option7ExecutionSeam['getMetrics']>>
+  let m: ReturnType<V9Option7ExecutionSeam['getMetrics']>
   try {
     m = seam.getMetrics()
   } catch (err) {

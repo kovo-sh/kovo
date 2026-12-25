@@ -28,6 +28,7 @@ import {
   type AppPreludeState,
 } from '../src/server/engine/coding-swarm/worker-prelude.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
+import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -68,6 +69,7 @@ function poolHarness(scratchRoot: string) {
     surface: { read: () => null },
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: { recordCounter: count, spendUsd: () => 0, elapsedSec: () => 0 },
+    workspaces: HOST_ONLY_TEST_WORKSPACES,
   } as unknown as MinimalSwarmRuntime
   const board = new SwarmBoard(() => {})
   const pool = new SwarmWorkerPool({

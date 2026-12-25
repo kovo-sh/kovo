@@ -11,8 +11,8 @@
  *     `settlement` of `run-failure-settlement.ts`) is emitted once; a failed run still reports the bridge's measured
  *     `brokerRefusals` / `engineCounters` (snapshotted before close);
  *   - both events carry the measured per-role LLM cost (`roleCost`, `types.ts`: Root vs sub-worker spend and cached
- *     input shares; all-zero without an LLM port), and a run with no attested termination metric reports
- *     `unknown_termination`, never `completed`; `v9.option7.completed` carries the typed `terminalDisposition`
+ *     input shares; all-zero without an LLM port) and the seam's required run metrics (`getMetrics`), whose
+ *     `terminationReason` is reported verbatim; `v9.option7.completed` carries the typed `terminalDisposition`
  *     (`TerminalDisposition`, `null` for an engine that reported none) and the run result its measured prefix-cache
  *     hit turns and peak live-agent concurrency; both events carry the structured measured `stopReason`
  *     (`coding_swarm.stop.<reason>`, `null` when the engine reported none) and live counters are checkpointed
@@ -38,7 +38,6 @@ import {
   stopReasonOf,
   swarmRoleCostOf,
   terminalDispositionOf,
-  UNKNOWN_TERMINATION_REASON,
   type SwarmRoleCost,
 } from './types.ts'
 
@@ -166,11 +165,10 @@ function emitCompleted(
   engine: KovoEngine,
   outcome: EngineRunOutcome,
   projected: SeamRunResult,
-  startedAt: number,
 ): void {
-  const m = seam.getMetrics?.()
+  const m = seam.getMetrics()
   const { result, snapshot } = outcome
-  const confirmedCount = m?.confirmedPersisted ?? result.confirmedCount
+  const confirmedCount = m.confirmedPersisted
   seam.storage.event(
     run.id,
     'v9.option7.completed',
@@ -178,16 +176,16 @@ function emitCompleted(
     {
       engineId: engine.id,
       assets: 0,
-      probes: m?.probesSent ?? 0,
+      probes: m.probesSent,
       confirmedCount,
       confirmedFindings: result.confirmedCount,
       nonAuthzConfirmedCount: result.nonAuthzConfirmedCount,
       confirmedByOracle: result.confirmedByOracle,
       distinct2xxOps: result.distinct2xxOps,
-      costUsd: m?.costUsd ?? result.spendUsd,
-      tokens: m?.tokens ?? 0,
-      elapsedMs: m?.elapsedMs ?? seam.hostRuntime.wallNow() - startedAt,
-      terminationReason: m?.terminationReason ?? UNKNOWN_TERMINATION_REASON,
+      costUsd: m.costUsd,
+      tokens: m.tokens,
+      elapsedMs: m.elapsedMs,
+      terminationReason: m.terminationReason,
       terminalDisposition: terminalDispositionOf(snapshot.counters),
       stopReason: stopReasonOf(snapshot.counters),
       turnsExecuted: projected.turnsExecuted,
@@ -213,7 +211,6 @@ export async function runCodingSwarmOnSeam(
   run: V9Option7RunRef,
   engine: KovoEngine = codingSwarmEngine,
 ): Promise<boolean> {
-  const startedAt = seam.hostRuntime.wallNow()
   const diag: EngineFailureDiagnostics = {
     snapshot: null,
     roleCost: swarmRoleCostOf(EMPTY_SWARM_ROLE_BREAKDOWN),
@@ -221,11 +218,11 @@ export async function runCodingSwarmOnSeam(
   try {
     const outcome = await runEngineBody(engine, seam, run, diag)
     const projected = projectSeamRunResult(run.id, engine, outcome)
-    emitCompleted(seam, run, engine, outcome, projected, startedAt)
+    emitCompleted(seam, run, engine, outcome, projected)
     seam.onComplete?.(projected)
     return true
   } catch (err) {
-    const m = seam.getMetrics?.()
+    const m = seam.getMetrics()
     const message = seamFailureMessage(err)
     seam.storage.event(
       run.id,
@@ -236,9 +233,9 @@ export async function runCodingSwarmOnSeam(
         errorName: err instanceof Error ? err.name : typeof err,
         error: message,
         settlement: swarmRunFailureSettlement(err),
-        elapsedMs: m?.elapsedMs ?? seam.hostRuntime.wallNow() - startedAt,
-        probes: m?.probesSent ?? 0,
-        confirmedCount: m?.confirmedPersisted ?? 0,
+        elapsedMs: m.elapsedMs,
+        probes: m.probesSent,
+        confirmedCount: m.confirmedPersisted,
         stopReason: diag.snapshot ? stopReasonOf(diag.snapshot.counters) : null,
         brokerRefusals: diag.snapshot?.brokerRefusals ?? {},
         engineCounters: diag.snapshot?.counters ?? {},

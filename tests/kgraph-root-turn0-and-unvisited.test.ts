@@ -107,11 +107,14 @@ async function runRoot(turns: readonly RootCall[]) {
     surface: surface.port,
     repo: { rootDir, readSlice: async () => assert.fail('no slice read expected') },
     sandbox: { execBash: async () => assert.fail('no sandbox shell expected') },
-    openWorkspace: async (id, signal) => {
-      const ws = await sandbox.openWorkspace(id, signal)
-      planeDir = ws.shared.hostDir
-      summary = readFileSync(join(planeDir, CODE_GRAPH_SUMMARY_FILE), 'utf8').trimEnd()
-      return ws
+    workspaces: {
+      kind: 'provisioned',
+      open: async (id, signal) => {
+        const ws = await sandbox.openWorkspace(id, signal)
+        planeDir = ws.shared.hostDir
+        summary = readFileSync(join(planeDir, CODE_GRAPH_SUMMARY_FILE), 'utf8').trimEnd()
+        return ws
+      },
     },
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {

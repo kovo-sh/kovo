@@ -9,8 +9,8 @@
  *     reports none is `unreported` (non-budget). A cell that ran its whole wall-clock horizon never stopped early.
  *     Nothing earns an early stop: no host fact proves a surface exhausted, so any other stop with budget unspent is
  *     premature even after a confirmation ("confirm one easy bug and stop" never wins). The host's raw surface counts
- *     (`HostSurfaceCounts`) are reported beside it, never a verdict. Unattested stops (`unreported`, the seam's
- *     `unknown_termination`) are non-budget stops: a missing termination reason never reads as `completed`.
+ *     (`HostSurfaceCounts`) are reported beside it, never a verdict. An unattested stop (`unreported`) is a
+ *     non-budget stop: a missing stop reason never reads as `completed`.
  *     The host's typed `RunCellStopReason` is classified by an exhaustive switch (`runCellStopFairnessClass`):
  *     `timed_out` (deadline) is a clock stop and `aborted` a host signal, so neither ever scores premature.
  *   - `TARGET_LIVENESS_LOST` — the target answered the pre-cell probe but not the post-cell probe, or the cell's

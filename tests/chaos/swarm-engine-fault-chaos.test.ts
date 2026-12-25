@@ -21,6 +21,7 @@
  * Every run carries an engine abort signal, so a hang surfaces as an aborted (failing) run, never a stuck suite;
  * every scenario also asserts it left no live timer behind.
  */
+import { openProvisioned } from '../helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -869,9 +870,9 @@ test('bridge close aborts a code-graph build in flight, after the run telemetry 
       abortedAt[kind] = bridge.snapshot().counters['surface.code_graph.build_aborted'] ?? 0
     },
   })
-  const { openWorkspace } = bridge.runtime
-  assert.ok(openWorkspace)
-  const opening = openWorkspace('root', new AbortController().signal).catch(String)
+  const opening = openProvisioned(bridge.runtime, 'root', new AbortController().signal).catch(
+    String,
+  )
   const started = performance.now()
   const { counters } = await bridge.close()
   budget('close-mid-graph-build', performance.now() - started)

@@ -50,7 +50,12 @@ import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
 import { isolatableOutageStatus } from '../live-turn-exhaustion.ts'
 import { workerSandboxStartupFailureOf } from '../../runtime/sandbox/worker-sandbox-startup-error.ts'
-import { errorSummary, hostOnlyPlaneOf, type SwarmWorkspace } from './run-artifacts.ts'
+import {
+  errorSummary,
+  hostOnlyPlaneOf,
+  openSwarmWorkspace,
+  type SwarmWorkspace,
+} from './run-artifacts.ts'
 import { renderRootWorkerBrief } from './coordinator-prompts.ts'
 import { WorkerSettlementGrace } from './worker-settlement-grace.ts'
 import { messagesPast } from './board-read-cursors.ts'
@@ -585,7 +590,7 @@ export class SwarmWorkerPool {
     try {
       if (abortedAtLaunch()) return
       // Opens no container: a white-box workspace runs over the shared pool until a command needs private state.
-      workspace = o.rt.openWorkspace ? await o.rt.openWorkspace(workerId, w.signal) : undefined
+      workspace = await openSwarmWorkspace(o.rt.workspaces, workerId, w.signal)
       if (abortedAtLaunch()) return
       const scratchDir = workspace?.scratchDir ?? join(o.scratchRoot, workerId)
       const result = await runMinimalCodingWorker({

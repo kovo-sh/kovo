@@ -244,15 +244,13 @@ describe('run cell terminal metrics ADT', () => {
       kind: 'measured',
       ...metrics,
     })
-    const absent = snapshotTerminalMetrics({})
-    assert.equal(absent.kind, 'unavailable')
-    assert.ok(!('probesSent' in absent), 'no numeric field to misread as a clean 0')
     const thrown = snapshotTerminalMetrics({
       getMetrics: () => {
         throw new Error('disposed')
       },
     })
     assert.equal(thrown.kind, 'unavailable')
+    assert.ok(!('probesSent' in thrown), 'no numeric field to misread as a clean 0')
     assert.match(thrown.kind === 'unavailable' ? thrown.reason : '', /getMetrics failed/)
   })
 })

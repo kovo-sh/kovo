@@ -75,6 +75,7 @@ import {
   WorkerScratch,
   type RunSharedPlane,
   type SwarmWorkspace,
+  type SwarmWorkspaceProvider,
 } from './run-artifacts.ts'
 import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
 import { SessionShell } from './session-shell.ts'
@@ -105,7 +106,8 @@ export type SwarmPersonaSummary = SwarmFloorPersona
 
 /** Structural extension of `KovoScanRuntime` satisfied by the hosted runtime without importing `app/`. */
 export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
-  readonly runId?: string
+  /** The run's id: keys its broker feeds, receipt plane and transcript sessions. */
+  readonly runId: string
   readonly llm?: SwarmLlmPort | null
   /** The run's role meter when `llm` already reports to it (`runCodingSwarmOnSeam`); absent = the engine meters `llm`. */
   readonly roleMeter?: SwarmRoleMeter
@@ -117,8 +119,8 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
         listFiles?(prefix?: string): Promise<readonly string[]>
       })
     | null
-  /** Host-provisioned per-worker workspace (dedicated container + `/kovo-scratch` mount); absent = host-only scratch. */
-  openWorkspace?(workerId: string, signal: AbortSignal): Promise<SwarmWorkspace>
+  /** Host-provisioned per-worker workspaces (dedicated container + `/kovo-scratch` mount), or named host-only scratch. */
+  readonly workspaces: SwarmWorkspaceProvider
   /** The run's persistent scratch root (`<dataDir>/scratch/<runId>`); absent/null = ephemeral temp host scratch. */
   readonly runScratchDir?: string | null
 }

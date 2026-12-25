@@ -171,7 +171,8 @@ export interface V9Option7ExecutionSeam {
     readonly sessionId: string
     readonly secrets?: readonly NamedSecret[]
   } | null
-  readonly getMetrics?: () => {
+  /** The run's live metered totals: the engine's spend / elapsed facts and the terminal event read them. */
+  readonly getMetrics: () => {
     readonly probesSent: number
     readonly costUsd: number
     readonly tokens: number

@@ -25,6 +25,16 @@ export const NO_FRONTIER_STORE: V9Option7ExecutionSeam['frontierStore'] = {
   reason: 'unit_test',
 }
 
+/** The `getMetrics` member of a seam whose test meters nothing (a run that spent and sent nothing). */
+export const ZERO_SEAM_METRICS: V9Option7ExecutionSeam['getMetrics'] = () => ({
+  probesSent: 0,
+  costUsd: 0,
+  tokens: 0,
+  confirmedPersisted: 0,
+  elapsedMs: 0,
+  terminationReason: 'completed',
+})
+
 export const TEST_LIVE_BASE_URL = 'http://127.0.0.1:9'
 
 export interface TestCodingSwarmSeam extends CodingSwarmSeamContract {
@@ -95,6 +105,7 @@ export function createTestExecutionSeam(
     storage: INERT_TEST_SEAM_STORAGE,
     hostRuntime: liveHostRuntime,
     frontierStore: NO_FRONTIER_STORE,
+    getMetrics: ZERO_SEAM_METRICS,
     browser: null,
     v9CrossOriginRead: null,
     v9CrossSiteOrigin: null,
