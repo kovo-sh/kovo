@@ -11,10 +11,8 @@ import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
 import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
-import {
-  armCausalTenancyDelta,
-  evaluateCausalProofWithKis,
-} from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
+import { armCausalTenancyDelta } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
+import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import type {
   CodingProvePersonaInfo,
   ProveHostCore,

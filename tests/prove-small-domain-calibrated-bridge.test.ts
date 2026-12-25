@@ -18,7 +18,7 @@ import { describe, test } from 'node:test'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import { otherLedgerWrites } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
+import { otherLedgerWrites } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import { sealedOf } from '../src/server/verify/coding-prove/prove-causal-seed-anchor.ts'
 import { toCodecDocument } from '../src/server/verify/coding-prove/prove-causal-codec-paths.ts'
 import {

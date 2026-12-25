@@ -15,7 +15,7 @@ import {
 } from '../../src/server/kernel/index.ts'
 import { openJudgeBuffer } from '../../src/server/verify/coding-prove/projector/judge-buffer.ts'
 import type { JudgePort } from '../../src/server/verify/coding-prove/projector/kernel-kis-judge.ts'
-import { BASELINE_CUSTODY_VETO_COUNTER } from '../../src/server/verify/coding-prove/prove-canaryless-causal-dispatch.ts'
+import { BASELINE_CUSTODY_VETO_COUNTER } from '../../src/server/verify/coding-prove/support/cross-tenant-controls.ts'
 import {
   openSettlementTap,
   tappedSettlementKernel,

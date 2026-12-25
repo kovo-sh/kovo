@@ -27,8 +27,13 @@ import type {
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { BrowserExecCausalRequest, CausalProofFacadeResult } from '../../kernel/index.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import {
+  type CausalArming,
+  causalMissRejection,
+  type CausalProofMiss,
+  unarmed,
+} from './causal/producer-kit.ts'
 import { hostMsLedger } from './prove-causal-blind-exec-producer.ts'
-import { causalMissRejection, type CausalProofMiss } from './prove-causal-veto.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
@@ -90,14 +95,10 @@ export type BrowserExecCausalUnarmedReason =
   | 'stored_write_unrecorded'
 
 /** The arming of one judged pair: a named producer miss, or the kernel request. */
-export type BrowserExecCausalArming =
-  | { readonly kind: 'unarmed'; readonly reason: BrowserExecCausalUnarmedReason }
-  | { readonly kind: 'armed'; readonly request: BrowserExecCausalRequest }
-
-const unarmed = (reason: BrowserExecCausalUnarmedReason): BrowserExecCausalArming => ({
-  kind: 'unarmed',
-  reason,
-})
+export type BrowserExecCausalArming = CausalArming<
+  BrowserExecCausalUnarmedReason,
+  BrowserExecCausalRequest
+>
 
 /**
  * C94 M1 quiesce breach: the navigation saw a call presenting another armed nonce of the run that was NOT settled

@@ -70,8 +70,7 @@ import {
   type OobRoundDrainIncomplete,
   type OobTargetScope,
 } from './oob-round-drain.ts'
-import { nextMoveClause } from './prove-causal-miss-relay.ts'
-import type { CausalKisCore } from './prove-causal-authz-settlement.ts'
+import { type CausalKisCore, nextMoveClause } from './causal/producer-kit.ts'
 import { oobCustodyClass } from './support/oob-round-input.ts'
 import {
   causalOobReason,

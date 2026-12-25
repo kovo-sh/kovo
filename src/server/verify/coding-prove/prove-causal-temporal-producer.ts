@@ -20,16 +20,22 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { scopeArmIds } from '../replay/kis-causal-temporal.ts'
 import {
-  evaluateCausalProofWithKis,
+  type CausalArming,
+  causalMissRejection,
+  type CausalUnarmed,
   otherLedgerWrites,
+  settleCausalArming,
+  unarmed,
+} from './causal/producer-kit.ts'
+import {
   probeDeltaMint,
+  type TypedDeltaPathMiss,
   typedDeltaPathsOf,
 } from './prove-causal-authz-settlement.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
-import { causalMissRejection } from './prove-causal-veto.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 
 /** The round's revocation arms (each a distinct recorded exchange of the round). */
@@ -51,10 +57,20 @@ export interface CausalDeltaEffectRound {
   readonly deltaMints: Iterable<HostDeltaMint>
 }
 
+/** Why a probe carrying a host delta mint arms no typed-delta effect. */
+export type TypedDeltaUnarmedReason =
+  | TypedDeltaPathMiss
+  | 'delta_mint_ambiguous'
+  | 'baseline_read_missing'
+  | 'readback_missing'
+  | 'create_missing'
+  | 'create_ambiguous'
+
 /** The causal arming of one revocation round: a named producer miss, or the kernel request. */
-export type TemporalCausalArming =
-  | { readonly kind: 'unarmed'; readonly reason: string }
-  | { readonly kind: 'armed'; readonly request: TemporalRevocationCausalRequest }
+export type TemporalCausalArming = CausalArming<
+  TypedDeltaUnarmedReason,
+  TemporalRevocationCausalRequest
+>
 
 /** A round's cited typed-delta effect. */
 export type CitedTypedDeltaEffect = Extract<
@@ -65,10 +81,8 @@ export type CitedTypedDeltaEffect = Extract<
 /** The typed-delta arming of one probe: no host mint (no bounded effect), a named producer miss, or the effect. */
 export type TypedDeltaEffectArming =
   | { readonly kind: 'not_applicable' }
-  | { readonly kind: 'unarmed'; readonly reason: string }
+  | CausalUnarmed<TypedDeltaUnarmedReason>
   | { readonly kind: 'armed'; readonly effect: CitedTypedDeltaEffect }
-
-const unarmed = (reason: string) => ({ kind: 'unarmed', reason }) as const
 
 const served = (ex: RecordedRoundExchange): boolean => ex.status >= 200 && ex.status < 300
 const isRead = (ex: RecordedRoundExchange): boolean => isBodilessReadMethod(ex.method.toUpperCase())
@@ -104,10 +118,10 @@ export function typedDeltaEffectOf(
     }))
   const hits = bound.filter(b => typeof b.paths !== 'string')
   const [only] = hits
-  if (only === undefined || typeof only.paths === 'string')
-    return unarmed(
-      typeof bound.at(-1)?.paths === 'string' ? `${bound.at(-1)!.paths}` : 'create_missing',
-    )
+  if (only === undefined || typeof only.paths === 'string') {
+    const last = bound.at(-1)?.paths
+    return unarmed(typeof last === 'string' ? last : 'create_missing')
+  }
   if (hits.length > 1) return unarmed('create_ambiguous')
   const effectNamed = new Set([
     ...named,
@@ -287,21 +301,20 @@ export function settleTemporalRevocationCausal(
     ledger: roundFactExchanges(core, state),
     deltaMints: state.deltaMints.values(),
   }
-  const arming = buildTemporalRevocationCausalRequest(round, arms)
-  if (arming.kind === 'unarmed') {
-    core.onCounter?.(`coding_prove.causal_temporal.unarmed.${arming.reason}`)
+  const settled = settleCausalArming(
+    core,
+    { scope: 'causal_temporal', refusal: 'rejected' },
+    buildTemporalRevocationCausalRequest(round, arms),
+  )
+  if (settled.kind === 'unarmed')
     return rejectedSettlement(
       pathTemplate,
       'temporal_revocation_causal_unarmed',
-      `the causal temporal_revocation request is unarmed (${arming.reason})`,
+      `the causal temporal_revocation request is unarmed (${settled.reason})`,
       'temporal_revocation',
     )
-  }
-  const verdict = evaluateCausalProofWithKis(core, arming.request)
-  if (verdict.ok) {
-    core.onCounter?.('coding_prove.causal_temporal.confirmed')
-    return confirmedSettlement(verdict.verdict, pathTemplate, 'confirmed', receipt)
-  }
-  core.onCounter?.(`coding_prove.causal_temporal.rejected.${verdict.rejectCode}`)
-  return causalMissRejection(pathTemplate, verdict, 'temporal_revocation')
+  const { result } = settled
+  return result.ok
+    ? confirmedSettlement(result.verdict, pathTemplate, 'confirmed', receipt)
+    : causalMissRejection(pathTemplate, result, 'temporal_revocation')
 }

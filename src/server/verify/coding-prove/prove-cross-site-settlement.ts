@@ -43,7 +43,7 @@ import {
 import { withheldPageWriteOf } from './prove-live-page-write-seal.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { crossSiteWindowBreach } from './prove-cross-site-window.ts'
-import { roundHostClockSpan } from './prove-host-order.ts'
+import { clockSpanOf } from './causal/producer-kit.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import {
   inferPathTemplate,
@@ -193,7 +193,7 @@ function settleCswshRound(
       cswshRoundTraffic(
         state.exchanges,
         [...roundCrossSitePagesOf(state), ...diff.twinPages, ...diff.ownerPages],
-        ex => exchangeHostSpanOf(ex) ?? roundHostClockSpan(state, ex.exchangeId),
+        ex => exchangeHostSpanOf(ex) ?? clockSpanOf.browser_ms(state, ex.exchangeId),
       ),
   })
   if (judged.kind === 'incomplete') {

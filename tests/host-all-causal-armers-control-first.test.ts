@@ -18,10 +18,8 @@ import {
   armForeignTenantPeerControl,
   type ForeignPeerReplayPort,
 } from '../src/server/verify/coding-prove/tactics/third-tenant-control.tactic.ts'
-import {
-  armCausalTenancyDelta,
-  evaluateCausalProofWithKis,
-} from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
+import { armCausalTenancyDelta } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
+import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import { postControlReReadMiss } from '../src/server/verify/coding-prove/prove-causal-small-domain-producer.ts'
 import type {
   CodingProvePersonaInfo,

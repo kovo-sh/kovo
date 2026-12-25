@@ -78,13 +78,11 @@ import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import { completeTenancyCausalArms } from './tactics/causal-refuters.ts'
 import { settleBracketedDbRowRead, settleOpenDbRowRead } from './prove-db-read-bracket.ts'
 import {
+  dispatchCanarylessRound,
   isCommandEnvelopeWriteMiss,
   settleBracketedDbRowDiff,
 } from './prove-canaryless-write-settlement.ts'
-import {
-  dispatchCanarylessRound,
-  vetoConfirmedTenancy,
-} from './prove-canaryless-causal-dispatch.ts'
+import { vetoConfirmedTenancy } from './support/cross-tenant-controls.ts'
 import type { RejectionArmPolicy } from './support/prove-armer-helpers.ts'
 import { drainPrgFlash } from './prove-prg-flash-drain.ts'
 import {

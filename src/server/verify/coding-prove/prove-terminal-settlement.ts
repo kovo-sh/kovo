@@ -7,7 +7,7 @@
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import { oobRoundDrainReject } from './oob-round-drain.ts'
-import { withCausalUnsat } from './prove-causal-miss-relay.ts'
+import { withCausalUnsat } from './causal/producer-kit.ts'
 import { kernelVulnClassOf, type ProveHostCore } from './prove-host-core.ts'
 import { OOB_MINT_USAGE, type ProveOobRoundAttestation } from './prove-oob-custody.ts'
 import { oracleModeContractsOf } from './prove-oracle-routing.ts'
