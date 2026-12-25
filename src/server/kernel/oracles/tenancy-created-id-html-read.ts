@@ -33,6 +33,7 @@ import {
   idSeenBefore,
   POST_CHILD_SCOPE,
   sealFactTranscript,
+  sealedAddressRequest,
   sealedRequestBody,
 } from './tenancy-location-id.ts'
 import { pathSegments, sameOwner, sameSegments } from './tenancy-peer-denial-witness.ts'
@@ -40,6 +41,8 @@ import type { WithRunGrantCustody } from '../causal/run-grant-custody-input.ts'
 import { PUBLIC_TENANTS, isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import { ambiguousTarget, requestContainsLiteral } from '../support/tenancy-visibility-helpers.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { isWireIdentityValue } from '../support/wire-identity-floor.ts'
+import { extractRequestAddressSurface } from '../support/object-address.ts'
 import {
   idTokens,
   isHtmlDocument,
@@ -256,7 +259,7 @@ function ownerAnchoredPageId(
  * reassignment: an audience change, so the prober may be entitled to the created object and no created-object leg binds
  * it): its tenant ref, persona, or one of the identity values the host attested for its persona ({@link
  * attestedProberIds}: a user id, login or email, `to=3`), except a value naming the owner's own persona / tenant (shared
- * scope). Veto polarity: one layer of URL / JSON / HTML escapes decoded, an unobservable request counts.
+ * scope); a sub-floor identity only in field context ({@link namesInField}). Veto polarity: one layer of URL / JSON / HTML escapes decoded, an unobservable request counts.
  */
 export function mintNamesProber(
   graph: EvidenceFactGraph,
@@ -268,9 +271,36 @@ export function mintNamesProber(
   if (!mf || !pf) return false
   const owner = new Set([mf.tenant, mf.actorPersona, mf.canonicalActor].map(normStr))
   const ids = [...attestedProberIds(w, pf)].filter(v => !owner.has(normStr(v)))
-  return [pf.tenant, pf.actorPersona, pf.canonicalActor, ...ids]
-    .map(normStr)
-    .some(t => !!t && exchangeMentions(mf, t, 'request', boundedContains))
+  const named = (t: string): boolean => exchangeMentions(mf, t, 'request', boundedContains)
+  return (
+    [pf.tenant, pf.actorPersona, pf.canonicalActor].map(normStr).some(t => !!t && named(t)) ||
+    ids.some(
+      v =>
+        !!normStr(v) && (isWireIdentityValue(v.trim()) ? named(normStr(v)) : namesInField(mf, v)),
+    )
+  )
+}
+/**
+ * recall-77ccf7b274: a sub-floor attested identity (below {@link isWireIdentityValue}: a short integer user id / JWT
+ * `sub` `3`, a bare login) names one principal only in field context: a whole decoded address slot of `mf`'s request (a
+ * path segment, a query / form / header value, a JSON leaf), trimmed, or one whole `,` / `;` element of one (`to=2,3`),
+ * never a token inside another value (`note=Batch 3`, `qty=13`, `q=0.3`, `v3`). Veto polarity: an unsealed exchange or
+ * an undecidable surface (lossy body, repeated header or key, unmodeled envelope) counts.
+ */
+function namesInField(mf: FactExchange, v: string): boolean {
+  const view = sealFactTranscript([mf]),
+    key = normStr(v)
+  const s = view && extractRequestAddressSurface(sealedAddressRequest(view, mf))
+  return (
+    !s ||
+    s.kind === 'undecidable' ||
+    s.slots.some(x =>
+      x.folded
+        .split(',')
+        .flatMap(e => e.split(';'))
+        .some(e => e.trim() === key),
+    )
+  )
 }
 /**
  * P44-P2: the identity values the host attested for prober `pf`'s persona, sealed beside the kernel input as the probe's
