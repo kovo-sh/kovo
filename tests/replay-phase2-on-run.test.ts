@@ -76,7 +76,7 @@ const BOARD = [
   ['POST /api/webhooks/billing', 'authz', 'Credits an account with no signature check.'],
   ['GET /api/orgs/org-a/api-keys', 'authz', 'Lists keys of any organization.'],
   ['POST /api/webhooks/audit', 'authz', 'Audit webhook is unsigned.'],
-  [`POST ${ROTATE}`, 'bola', 'Any member rotates the keys.'],
+  [`POST ${ROTATE}`, 'intra_tenant_rbac', 'Any member rotates the keys.'],
   [null, null, 'Something about sessions looks odd.'],
 ] as const
 
