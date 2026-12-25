@@ -686,7 +686,8 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
         const question = reviewedQuestionOf(c.case.vulnClass)
         const sameReview = await Promise.all(
           settling.flatMap(({ sealed, outcome }) =>
-            answersQuestion(sealed.question, question) && coversOperation(sealed.lead, c.case.subject)
+            answersQuestion(sealed.question, question) &&
+            coversOperation(sealed.lead, c.case.subject)
               ? [outcome]
               : [],
           ),
