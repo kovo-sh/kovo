@@ -711,7 +711,15 @@ describe('Wave-0 falsification cases through the production close', () => {
     const run = await closeScan(t, {
       leads: scan => {
         scan.seal(destructiveReject('with_peer_refusal'))
-        scan.board('lead', 'src/keys', '--route', `POST ${ROTATE}`, '--oracle', 'bola', 'no check')
+        scan.board(
+          'lead',
+          'src/keys',
+          '--route',
+          `POST ${ROTATE}`,
+          '--oracle',
+          'intra_tenant_rbac',
+          'no check',
+        )
       },
       model: {
         tier2: openVerdict,
@@ -919,13 +927,25 @@ describe('intake exclusions and limits', () => {
     const reviewed = [{ ...op[0]!, vulnClass: 'intra_tenant_rbac' }]
     assert.equal(one([blocked], [snapshot], { reviewed }), 'already_source_reviewed')
     // A live effect argued on the operation drops the board post on it.
-    const post = { id: 'post-1', area: 'src', route: `POST ${ROTATE}`, oracle: 'bola', text: 'x' }
+    const post = {
+      id: 'post-1',
+      area: 'src',
+      route: `POST ${ROTATE}`,
+      oracle: 'intra_tenant_rbac',
+      text: 'x',
+    }
     const live = destructiveReject('without_peer_refusal')
     assert.equal(one([], [], { boardLeads: [post] }), 'board_lead')
     assert.equal(one([], [], { boardLeads: [post], approvedOrigins: [] }), 'no_approved_origin')
     assert.deepEqual(intakeOf([blocked], [live], { boardLeads: [post] }), [
       'review',
       'covered_by_live_effect',
+    ])
+    // The sealed RBAC review argues a same-tenant role question: a cross-tenant post on the operation is its own review.
+    const crossTenant = { ...post, oracle: 'bola' }
+    assert.deepEqual(intakeOf([blocked], [live], { boardLeads: [crossTenant] }), [
+      'review',
+      'board_lead',
     ])
   })
 
