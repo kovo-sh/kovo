@@ -129,7 +129,7 @@ export const WIRE_SEMANTICS_FACTORIES = { answerProbeUnserved, answerWindowGrant
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
-  order: 100,
+  order: 49,
   variants: WIRE_SEMANTICS_VARIANTS,
   factories: WIRE_SEMANTICS_FACTORIES,
   families: {

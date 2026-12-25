@@ -14,6 +14,7 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const SERVER = 'src/server'
 const OUTCOME = `${SERVER}/protocol/wire-outcome.ts`
@@ -78,20 +79,8 @@ const ORDER: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.GreaterThanEqualsToken,
 ])
 
-/** `n` without parentheses, `!`, `as` and `satisfies`. */
-function bare(n: ts.Expression): ts.Expression {
-  let e = n
-  while (
-    ts.isParenthesizedExpression(e) ||
-    ts.isNonNullExpression(e) ||
-    ts.isAsExpression(e) ||
-    ts.isSatisfiesExpression(e)
-  )
-    e = e.expression
-  return e
-}
 function isStatus(n: ts.Expression): boolean {
-  const e = bare(n)
+  const e = unwrapExpression(n)
   const name = ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? e.name.text : ''
   if (ts.isIdentifier(e) && (name === 's' || name === 'st')) return true
   const lower = name.toLowerCase()
@@ -99,7 +88,7 @@ function isStatus(n: ts.Expression): boolean {
 }
 /** The HTTP status (or the `600` upper bound) a numeric literal spells, else `null`. */
 function statusLiteral(n: ts.Expression): number | null {
-  const e = bare(n)
+  const e = unwrapExpression(n)
   if (!ts.isNumericLiteral(e)) return null
   const v = Number(e.text)
   return Number.isInteger(v) && v >= 100 && v <= 600 ? v : null
@@ -137,7 +126,7 @@ function declaredFunction(n: ts.Node): string | null {
   if (ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n))
     return n.name !== undefined && ts.isIdentifier(n.name) ? n.name.text : null
   if (!ts.isVariableDeclaration(n) || !ts.isIdentifier(n.name) || !n.initializer) return null
-  const init = bare(n.initializer)
+  const init = unwrapExpression(n.initializer)
   return ts.isArrowFunction(init) || ts.isFunctionExpression(init) ? n.name.text : null
 }
 function calls(n: ts.Node, callee: string): boolean {

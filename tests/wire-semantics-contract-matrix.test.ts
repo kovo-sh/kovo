@@ -157,7 +157,10 @@ const MATRIX: Readonly<Record<string, readonly [Shape, Reading]>> = {
   '403': [{ status: 403 }, REFUSED('wire_status')],
   '404': [{ status: 404 }, REFUSED('not_denied')],
   '410': [UNSERVED.gone, REFUSED('not_denied')],
-  '422 validation': [{ status: 422, json: { errors: { name: 'required' } } }, REFUSED('not_denied')],
+  '422 validation': [
+    { status: 422, json: { errors: { name: 'required' } } },
+    REFUSED('not_denied'),
+  ],
   '400 typed denial': [
     { status: 400, json: TYPED_DENIAL },
     reading('not_accepted', 'envelope', 'veto_only', false),
