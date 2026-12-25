@@ -15,9 +15,10 @@ import {
   personaInfoOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
-import { nextHostTick, recordHostOrder } from './prove-host-order.ts'
+import { nextHostTick } from './prove-host-order.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { roundHopQuiesceOf, type ProveHopQuiesce } from './prove-round-quiesce.ts'
 import { UNPLANTED_HOP } from './prove-quiet-window.ts'
@@ -34,7 +35,6 @@ import {
   replaceHandlesRaw,
 } from './prove-sandbox-api.ts'
 import { holdsSecretPlaceholder, roundSecretCustodyOf } from './prove-secret-placeholders.ts'
-import { attributeCanaryMints } from './support/prove-exchange-custody-leaves.ts'
 import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
 import {
   KOVO_WS_USAGE,
@@ -122,7 +122,7 @@ export async function runProveWebsocket(
     { exchangeId, req, res, sentOrder },
     usedHandles,
   )
-  wsInputsOf(state).set(recorded.exchangeId, { ...input, persona })
+  state.wsLedger.inputs.set(recorded.exchangeId, { ...input, persona })
   return projectProveWebsocket(res, t => scrubMintedSecretsFromBody(t, state), recorded.exchangeId)
 }
 
@@ -131,9 +131,7 @@ export async function runProveWebsocket(
  * under it (dispatch-ordered, `prove-ws-fact.ts`), and the round exchange carries the same id.
  */
 function nextWsExchangeId(core: ProveHostCore, state: RoundState): string {
-  const ordinal = (wsOrdinalByRound.get(state) ?? 0) + 1
-  wsOrdinalByRound.set(state, ordinal)
-  return hostMintedExchangeId(core.runId, state, `ws${ordinal}`)
+  return hostMintedExchangeId(core.runId, state, `ws${++state.wsLedger.ordinal}`)
 }
 
 /** One settled `kovo.ws` conversation: its host-minted id, the planned request and the broker result. */
@@ -160,57 +158,55 @@ function recordWebsocketExchange(
   usedHandles: ReadonlySet<string>,
 ): RecordedRoundExchange {
   refuseUnattestedConversation(core, persona, res)
-  recordHostOrder(state, exchangeId, sentOrder, nextHostTick(state))
+  const doneOrder = nextHostTick(state)
   const [sentFrames, receivedFrames] = [wsFrameTexts(res, 'sent'), wsFrameTexts(res, 'received')]
   const [sent, received] = [joinWsFrameTexts(sentFrames), joinWsFrameTexts(receivedFrames)]
-  const seq = ++state.seq
   const pInfo = personaInfoOf(core, persona)
   const url = new URL(req.pathAndQuery, req.origin)
   const status = res.upgradeStatus ?? 0
-  // A 101 upgrade is the accepted conversation; a refused upgrade keeps its status (never owner-attributed).
-  attributeCanaryMints(state.canaries, usedHandles, {
-    ...pInfo,
-    persona,
-    exchangeId,
-    seq,
-    ...(res.connected ? {} : { status }),
-    ...(input.role ? { roleTag: input.role } : {}),
-  })
   // The upgrade response is target-authored: its `x-kovo-exchange-id` is never a host fact-log id (SL4-04), so the
   // id is always host-minted and the header is dropped from the recorded view.
   const rawHeaders = Object.entries(input.headers ?? {}).map(([k, v]) => [k, String(v)] as const)
-  const recorded: RecordedRoundExchange = {
+  return commitRoundExchange(core, state, {
+    channel: 'ws',
     exchangeId,
-    seq,
-    origin: req.origin,
-    method: WS_METHOD,
-    path: url.pathname,
-    pathAndQuery: req.pathAndQuery,
-    query: queryRecordOf(url),
-    rawRequestUrl: input.url,
-    // The script's upgrade headers (handles unresolved) and the headers the broker put on the wire (handles resolved,
-    // persona credentials redacted): never the planned request, which the egress and broker rewrite.
-    rawRequestHeaders: wsUpgradeRequestHeaders({
-      headers: Object.fromEntries(rawHeaders),
-      ...(req.originHeader ? { originHeader: req.originHeader } : {}),
+    persona,
+    usedHandles,
+    // A 101 upgrade is the accepted conversation; a refused upgrade keeps its status (never owner-attributed).
+    refusedStatus: res.connected ? null : status,
+    roleTag: input.role ? input.role : null,
+    sentOrder,
+    doneOrder,
+    build: stamp => ({
+      ...stamp,
+      origin: req.origin,
+      method: WS_METHOD,
+      path: url.pathname,
+      pathAndQuery: req.pathAndQuery,
+      query: queryRecordOf(url),
+      rawRequestUrl: input.url,
+      // The script's upgrade headers (handles unresolved) and the headers the broker put on the wire (handles resolved,
+      // persona credentials redacted): never the planned request, which the egress and broker rewrite.
+      rawRequestHeaders: wsUpgradeRequestHeaders({
+        headers: Object.fromEntries(rawHeaders),
+        ...(req.originHeader ? { originHeader: req.originHeader } : {}),
+      }),
+      rawRequestBody: sent || undefined,
+      requestHeaders: res.requestHeaders,
+      requestBody: sent || undefined,
+      requestJson: encodeWsFramesJson(sentFrames),
+      status,
+      responseHeaders: wsUpgradeResponseHeaders(res),
+      responseBody: received,
+      responseJson: encodeWsFramesJson(receivedFrames),
+      actorPersona: persona,
+      actorTenant: pInfo.tenant,
+      actorRole: pInfo.role,
+      credentialFingerprint: exchangeCredentialFingerprintOf(core, persona, { kind: 'ws' }),
+      ...(input.role ? { roleTag: input.role } : {}),
+      usedHandles: [...usedHandles],
     }),
-    rawRequestBody: sent || undefined,
-    requestHeaders: res.requestHeaders,
-    requestBody: sent || undefined,
-    requestJson: encodeWsFramesJson(sentFrames),
-    status,
-    responseHeaders: wsUpgradeResponseHeaders(res),
-    responseBody: received,
-    responseJson: encodeWsFramesJson(receivedFrames),
-    actorPersona: persona,
-    actorTenant: pInfo.tenant,
-    actorRole: pInfo.role,
-    credentialFingerprint: exchangeCredentialFingerprintOf(core, persona, { kind: 'ws' }),
-    ...(input.role ? { roleTag: input.role } : {}),
-    usedHandles: [...usedHandles],
-  }
-  state.exchanges.push(recorded)
-  return recorded
+  })
 }
 
 /**
@@ -249,7 +245,7 @@ export async function sendWsAnonReplay(
   probe: RecordedRoundExchange,
   plan: AnonControlPlan,
 ): Promise<void> {
-  const planned = wsInputsByRound.get(state)?.get(probe.exchangeId)
+  const planned = state.wsLedger.inputs.get(probe.exchangeId)
   if (planned === undefined) {
     core.onCounter?.('coding_prove.anon_control_failed.ws_unplanned')
     return
@@ -308,20 +304,6 @@ async function wsQuiesceOf(
     throw new ProveHttpTransportError(`round ${state.round} aborted`, 'round_aborted')
   }
   return roundHopQuiesceOf(core, state, origin, signal, UNPLANTED_HOP)
-}
-
-/** Each round's `kovo.ws` ordinal (dropped with the round): the host-minted id of its next conversation. */
-const wsOrdinalByRound = new WeakMap<RoundState, number>()
-
-/** Each round's `kovo.ws` inputs by recorded exchange id (dropped with the round): the anonymous control's plan. */
-const wsInputsByRound = new WeakMap<RoundState, Map<string, CodingProveWsInput>>()
-
-function wsInputsOf(state: RoundState): Map<string, CodingProveWsInput> {
-  const held = wsInputsByRound.get(state)
-  if (held) return held
-  const fresh = new Map<string, CodingProveWsInput>()
-  wsInputsByRound.set(state, fresh)
-  return fresh
 }
 
 /** The bound brokered WebSocket send; an `unavailable` port fails the call closed with its reason. */

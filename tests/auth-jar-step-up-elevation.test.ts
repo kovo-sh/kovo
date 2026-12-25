@@ -505,6 +505,26 @@ test('(e) kovo.jar().fetch refuses a user.secret placeholder in the URL (zero ho
   assert.deepEqual(rt.loginBodies, [])
 })
 
+test('(e) an afterEach kovo.http cleanup refuses a user.secret placeholder (zero hops)', async t => {
+  const rt = await loopbackRuntime(t, 'vulnerable_password')
+  const out = await rt.kernel.runExploreScript({
+    timeoutMs: 10_000,
+    script: `${OWNER}
+      const placeholder = alice.secret('secret')
+      afterEach(async () => {
+        const json = { account: 'alice', password: placeholder }
+        await kovo.http('anonymous', '/api/v1/session', { method: 'POST', json })
+          .then(r => console.log('SENT ' + r.status), e => console.log('REFUSED ' + e.message))
+      })`,
+  })
+  const text = JSON.stringify(out)
+  assert.ok(
+    out.consoleLines.some(l => l.startsWith('REFUSED ') && l.includes('placeholder')),
+    text,
+  )
+  assert.deepEqual(rt.loginBodies, [], 'the literal placeholder never reaches the wire')
+})
+
 test('(d) kovo.jar().fetch refuses forged manual Cookie or Authorization headers fail-closed', async t => {
   const rt = await loopbackRuntime(t, 'vulnerable')
   const out = await rt.kernel.runProofScript({

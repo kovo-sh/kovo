@@ -17,6 +17,7 @@ import type {
   BrokerWebsocketResult,
 } from '../src/server/boundary/transport/broker-ws.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { withSubRound } from '../src/server/verify/coding-prove/auto-armer/sub-round.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
@@ -30,6 +31,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { roundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { runProveWebsocket } from '../src/server/verify/coding-prove/prove-ws-dispatch.ts'
 import {
@@ -95,6 +97,7 @@ interface WsCall {
 function harness(opts: {
   readonly received?: (call: WsCall) => readonly string[]
   readonly http?: CodingProveHostOptions['send']
+  readonly result?: Partial<BrokerWebsocketResult>
 }) {
   const wsCalls: WsCall[] = []
   const httpCalls: { persona: string; url: string }[] = []
@@ -111,7 +114,7 @@ function harness(opts: {
     send: recordingWsSend(factLog, async (persona, req) => {
       const call = { persona, req }
       wsCalls.push(call)
-      return wsResult(req, opts.received?.(call) ?? ['{"type":"ack"}'])
+      return { ...wsResult(req, opts.received?.(call) ?? ['{"type":"ack"}']), ...opts.result }
     }),
   }
   const core = buildProveHostCore({
@@ -207,6 +210,58 @@ describe('kovo.ws anonymous control dedup is keyed on the ordered c2s operations
     })
     assert.equal(h.wsCalls.length, 3)
   })
+})
+
+describe('a sub-round shares the round WebSocket ledger', () => {
+  test('its conversations mint fresh ids, and a parent conversation still replays anonymously', async () => {
+    const h = harness({})
+    await runProveWebsocket(h.core, ['alice', { url: '/graphql', messages: [INIT] }], h.state)
+    const probe = h.state.exchanges[0]!
+    await withSubRound(
+      h.state,
+      h.state.exchanges,
+      () => {},
+      async sub => {
+        await runProveWebsocket(h.core, ['alice', { url: '/graphql', messages: [SUBSCRIBE] }], sub)
+        await ensureAnonControl(h.core, sub, probe, { placement: 'any', keepSecrets: [] })
+      },
+    )
+    assert.equal(h.counters.get('coding_prove.anon_control_failed.ws_unplanned'), undefined)
+    assert.deepEqual(
+      h.wsCalls.map(c => c.persona),
+      ['alice', 'alice', null],
+    )
+    const ids = h.state.exchanges.map(e => e.exchangeId)
+    assert.equal(new Set(ids).size, 3, ids.join())
+    assert.deepEqual(
+      h.state.exchanges.map(e => e.seq),
+      [1, 2, 3],
+    )
+  })
+})
+
+describe('a kovo.ws conversation owns the canary it planted', () => {
+  for (const [name, refusal, owner] of [
+    ['an accepted 101 upgrade is attributed', {}, 'alice'],
+    ['a refused 403 upgrade is not', { connected: false, upgradeStatus: 403 }, undefined],
+  ] as const)
+    test(name, async () => {
+      const h = harness({ result: refusal })
+      const canary = String(h.mint('victimCanary'))
+      await runProveWebsocket(
+        h.core,
+        ['alice', { url: '/graphql', messages: [{ note: canary }] }],
+        h.state,
+      )
+      const [ex] = h.state.exchanges
+      assert.equal(ex?.status, owner ? 101 : 403)
+      assert.deepEqual(ex?.usedHandles, [canary])
+      const [mint] = h.state.canaries
+      assert.equal(mint?.ownerPersona, owner)
+      assert.equal(mint?.mintedInExchangeId, owner && ex?.exchangeId)
+      const order = roundHostOrder(h.state, ex!.exchangeId)
+      assert.ok(order.sentOrder !== null && order.doneOrder! > order.sentOrder)
+    })
 })
 
 describe('anonymous conversations are blanked of attested credential bytes by byte match', () => {
