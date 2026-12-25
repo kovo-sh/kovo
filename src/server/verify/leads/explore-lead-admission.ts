@@ -2,28 +2,13 @@
  * Phase-1-close explore intake: live authenticated 2xx explore hits no prove round sealed -> open `verification_leads`
  * rows. Sibling of the wire selector (`lead-admission.ts`), which imports the
  * operation identity defined here (this module takes only types from it: no
- * runtime cycle). Every status is read through the canonical fold (`protocol/wire-outcome.ts`).
+ * runtime cycle). Every row is read as its decoded wire (`run-wire-rows.ts`).
  * Pure, synchronous, zero I/O over the run's recorded broker rows.
  */
 import { mintVerificationLead, type UnprovedExploreLead } from '../../../lead.ts'
-import { canonicalRouteKeyOf, leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
-import { isObservedOperation } from '../../kernel/support/observed-operation.ts'
-import { inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
-import { protocolOpIdOf } from '../../protocol/operation-key.ts'
-import { authDenialOf, foldOutcome, foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
-import { assertNever } from '../../../shared/run-status.ts'
-import {
-  decodedRequestOf,
-  emptyJsonRootOf,
-  isAnonymousKisFact,
-  isTypedForbiddenFact,
-  operationKeyOf,
-  outcomeExchangeOf,
-  probedObjectOf,
-  servesAnonymously,
-} from '../policy-corroboration/wire-facts.ts'
-import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
 import type { ConfirmedLeadOperation, LeadOperation } from './lead-admission.ts'
+import { decodedWireOf, type WireRow, type WireTarget } from './run-wire-rows.ts'
 
 /** Lead origin identity (trailing slashes dropped, lower-cased). */
 export const leadOrigin = (origin: string): string =>
@@ -36,21 +21,14 @@ export const sameLeadOperation = (a: LeadOperation, b: LeadOperation): boolean =
     leadOperationKeyCovers(b.operationKey, a.operationKey))
 
 /**
- * One recorded `broker_exchanges` row the explore intake reads (record order). `personaHandle` is the host-injected
+ * One recorded `broker_exchanges` row with its wire planes. `personaHandle` is the host-injected
  * persona (`null`: no host credential); `finalOrigin` the origin that answered. The recorded wire planes read as on a
  * sealed fact: an absent request body names no protocol operation, an absent response body counts as served data.
  */
-export interface ExploreExchangeRow extends Pick<
-  KisFact,
-  'requestHeaders' | 'requestBody' | 'responseHeaders' | 'responseBody'
-> {
+export interface ExploreExchangeRow extends WireRow {
   readonly id: string
-  readonly origin: string
   readonly finalOrigin: string | null
-  readonly method: string
-  readonly pathAndQuery: string
   readonly personaHandle: string | null
-  readonly status: number | null
 }
 export interface UnprovedExploreSelectionInput {
   /** Read once, in record order: the caller may hydrate each row's bodies lazily (none is retained). */
@@ -70,22 +48,10 @@ export interface UnprovedExploreSelection {
   readonly drops: ReadonlyMap<ExploreLeadDrop, number>
 }
 
-/** What one recorded request names: its concrete path and, on a multiplexed endpoint, its calls and their object. */
-interface ExploreTarget {
-  readonly path: string
-  /** The protocol calls the request carries; empty: REST, or a request naming no observed operation (the whole path). */
-  readonly calls: readonly string[]
-  /** The object identity on the operation: the path plus `probedObjectOf`. */
-  readonly objectKey: string
-  /** Every scalar the decoded arguments name; `null`: no narrower object than the path. */
-  readonly values: ReadonlySet<string> | null
-  /** The GraphQL document(s) the request asked, token-exact; `null` on any other transport. */
-  readonly document: string | null
-}
 /** A persona's first explore exchange of one kind (served / refused) on a concrete object of an operation. */
 interface ExploreHit {
   readonly id: string
-  readonly target: ExploreTarget
+  readonly target: WireTarget
   /**
    * What a refusal speaks for: the operation, or (a typed envelope inside a `2xx`) only the document it answered, since
    * one forbidden field refuses the whole GraphQL document. A served hit is always `operation`.
@@ -105,123 +71,24 @@ interface ExploreOperation extends LeadOperation {
   /** Every refused exchange per persona on a distinct concrete object (the judged gate credits only the probed one). */
   readonly refused: Map<string, ExploreHit[]>
   /** Anonymous serves on the operation's method and template, whichever protocol operation each one named. */
-  readonly anonServed: ExploreTarget[]
+  readonly anonServed: WireTarget[]
 }
 
 const originOrNull = (raw: string | null): string | null =>
   raw !== null && URL.canParse(raw) ? leadOrigin(new URL(raw).origin) : null
-
-/** Broker rows belong to no capsule: the shared wire facts read them beside no claim and no host mint. */
-const NO_CAPSULE: KernelInputSnapshotV1 = {
-  schemaVersion: 1,
-  oracle: 'explore_unproved',
-  opId: null,
-  outcome: 'rejected',
-  reasonCode: null,
-  failedStage: null,
-  facts: [],
-  personas: [],
-  claims: { probe: '', anonControls: [], controls: [], transcript: null },
-  canaries: [],
-  policyPremise: null,
-  verdict: { confirmed: false, reasonCode: null, rejectedBy: null, reason: 'explore_unproved' },
-}
-
-function factOf(row: ExploreExchangeRow, origin: string, status: number): KisFact {
-  const [target = ''] = row.pathAndQuery.split('#', 1)
-  const cut = target.indexOf('?')
-  return {
-    exchangeId: row.id,
-    seq: null,
-    origin,
-    method: row.method,
-    path: cut === -1 ? target : target.slice(0, cut),
-    ...(cut === -1 ? {} : { query: Object.fromEntries(new URLSearchParams(target.slice(cut))) }),
-    ...(row.requestHeaders ? { requestHeaders: row.requestHeaders } : {}),
-    requestBody: row.requestBody,
-    status,
-    ...(row.responseHeaders ? { responseHeaders: row.responseHeaders } : {}),
-    ...(row.responseBody === undefined ? {} : { responseBody: row.responseBody }),
-    actorPersona: row.personaHandle,
-    actorTenant: null,
-  }
-}
-
-/** The protocol calls of a request (GraphQL root fields, batch entries); none when it names no observed operation. */
-function callsOf(f: KisFact): Pick<ExploreTarget, 'calls' | 'document'> {
-  const none = { calls: [], document: null }
-  const decoded = decodedRequestOf(f)
-  if (protocolOpIdOf(decoded.opId) === '' || !isObservedOperation(decoded)) return none
-  const slots = inspectGraphqlRequestSlots({
-    origin: f.origin,
-    method: f.method,
-    path: f.path,
-    ...(f.query ? { query: f.query } : {}),
-    ...(f.requestHeaders ? { headers: f.requestHeaders } : {}),
-    body: f.requestBody,
-  })
-  if (slots === null) return { calls: decoded.subOperations ?? [decoded.opId], document: null }
-  if (slots.some(s => s.truncated)) return none
-  return {
-    calls: slots.flatMap(s =>
-      s.rootSelections.length === 0 ? [s.opId] : s.rootSelections.map(r => `${s.type}:${r.field}`),
-    ),
-    document: JSON.stringify(slots.map(s => s.canonicalSignature)),
-  }
-}
-
-function targetOf(f: KisFact): ExploreTarget {
-  const { calls, document } = callsOf(f)
-  const object = calls.length === 0 ? { kind: 'path' as const } : probedObjectOf(NO_CAPSULE, f)
-  const objectKey = JSON.stringify([f.path, object])
-  if (object.kind === 'path') return { path: f.path, calls, objectKey, values: null, document }
-  const values = new Set<string>()
-  JSON.parse(object.key, (_key, v: unknown) => {
-    if (v === null || typeof v !== 'object') values.add(String(v))
-    return v
-  })
-  return { path: f.path, calls, objectKey, values, document }
-}
 
 /**
  * The anonymous serve may have read the hit's object. Two requests on one path are different only when they share no
  * call, or when each names an argument value the other does not: one object spelled as an inline literal, a variable or
  * under an alias stays one object, and a request the host cannot decode stands for the whole path (fail closed).
  */
-function mayServeSameObject(anon: ExploreTarget, hit: ExploreTarget): boolean {
+function mayServeSameObject(anon: WireTarget, hit: WireTarget): boolean {
   if (anon.path !== hit.path) return false
   if (anon.calls.length > 0 && hit.calls.length > 0 && !anon.calls.some(c => hit.calls.includes(c)))
     return false
   const [a, h] = [anon.values, hit.values]
   if (a === null || h === null) return true
   return [...a].every(v => h.has(v)) || [...h].every(v => a.has(v))
-}
-
-/**
- * A 2xx that answered the persona. On a protocol call a `200` may carry the refusal in its envelope (GraphQL
- * `errors[]`): that is no serve. An empty collection is an answer.
- */
-const answersPersona = (f: KisFact, { calls }: ExploreTarget): boolean =>
-  calls.length === 0 || servesAnonymously(f) || emptyJsonRootOf(f) !== null
-
-/** What the recorded wire answered: `login`, a redirect to a login / SSO sink; `other`, nothing this intake reads. */
-type ExploreReading = 'served' | 'refused' | 'refused_document' | 'login' | 'other'
-function readingOf(f: KisFact): ExploreReading {
-  const denial = authDenialOf(foldOutcome(outcomeExchangeOf(f)))
-  if (denial.kind === 'denied')
-    switch (denial.basis) {
-      case 'wire_status':
-        return 'refused'
-      case 'auth_redirect':
-        return 'login'
-      case 'envelope':
-        // Only a clean typed code refuses: a denial read out of an untyped body stays the 2xx it was sent as.
-        if (isTypedForbiddenFact(f)) return 'refused_document'
-        break
-      default:
-        return assertNever(denial.basis, 'DenialBasis')
-    }
-  return outcomeIsOk(foldStatus(f.status)) ? 'served' : 'other'
 }
 
 /** The refusal speaks about what `served` asked. */
@@ -245,7 +112,7 @@ function keepHit(hits: Map<string, ExploreHit[]>, persona: string, hit: ExploreH
 
 function exploreOperationsOf(rows: Iterable<ExploreExchangeRow>): ExploreOperation[] {
   const ops = new Map<string, ExploreOperation>()
-  const anonServedOn = new Map<string, ExploreTarget[]>()
+  const anonServedOn = new Map<string, WireTarget[]>()
   const challenges: LoginChallenge[] = []
   // Per concrete object: whether an anonymous request was refused there, and when each persona was last served there.
   const anonRefused = new Set<string>()
@@ -254,29 +121,25 @@ function exploreOperationsOf(rows: Iterable<ExploreExchangeRow>): ExploreOperati
   for (const row of rows) {
     at += 1
     const origin = originOrNull(row.origin)
-    const status = row.status
-    if (origin === null || status === null) continue
+    if (origin === null) continue
     if (row.finalOrigin !== null && originOrNull(row.finalOrigin) !== origin) continue
-    const fact = factOf(row, origin, status)
-    const reading = readingOf(fact)
-    if (reading === 'other') continue
+    const wire = decodedWireOf(row)
+    if (wire === null) continue
+    const { reading, target, endpointKey, operationKey } = wire
+    if (reading === 'other' || reading === 'unanswered') continue
     const served = reading === 'served'
-    const target = targetOf(fact)
-    const endpointKey = canonicalRouteKeyOf(fact.method, fact.path, { kind: 'rest' })
     const endpoint = `${origin} ${endpointKey}`
     const anonServed = anonServedOn.get(endpoint) ?? []
     anonServedOn.set(endpoint, anonServed)
     const object = JSON.stringify([endpoint, target.objectKey])
     // An anonymous refusal proves authentication only, never per-principal authorization: no witness.
-    if (row.personaHandle === null || isAnonymousKisFact(NO_CAPSULE, fact)) {
+    if (row.personaHandle === null || wire.isAnonymous) {
       if (!served) anonRefused.add(object)
-      else if (servesAnonymously(fact)) anonServed.push(target)
+      else if (wire.servesAnonymously) anonServed.push(target)
       continue
     }
-    if (served && !answersPersona(fact, target)) continue
     // A refused document the host cannot name refuses nothing it could compare.
     if (reading === 'refused_document' && target.calls.length === 0) continue
-    const operationKey = target.calls.length === 0 ? endpointKey : operationKeyOf(fact, null)
     const op = `${origin} ${operationKey}`
     const o = ops.get(op) ?? {
       origin,
@@ -337,7 +200,7 @@ function isRefusedOnSibling(
  * app enforces per-principal authorization there), and the served persona itself was refused on a sibling operation
  * another persona was served (it is a restricted principal). An anonymous refusal alone proves authentication, never
  * authorization (an auth-gated self route served to every persona is no lead). A refusal is a 401/403, a clean typed
- * `forbidden` envelope of the same document, or a login redirect of a session proven live (`readingOf`). Operations a judged attempt or a Tier 1
+ * `forbidden` envelope of the same document, or a login redirect of a session proven live (`WireReading`). Operations a judged attempt or a Tier 1
  * confirmation already covers drop (template-aware). One lead per operation, probing the first qualifying hit whose own
  * concrete object another persona was refused (the object the judged gate credits), else the first qualifying hit;
  * every qualifying operation persists.

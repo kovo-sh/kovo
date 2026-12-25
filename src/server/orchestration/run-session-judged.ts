@@ -35,6 +35,7 @@ import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-li
 import { bootstrapV9Routes } from '../engine/live-bootstrap.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
 import { resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
+import { streamRunWireRows } from '../verify/leads/run-wire-rows.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
 import { LEAD_ACQUITTED_EVENT } from '../engine/coding-swarm/source-leads.ts'
 import { personaLabelOf } from '../engine/coding-swarm/seam-surface.ts'
@@ -452,7 +453,7 @@ export async function startTier2JudgedPass(
     const denialCounts = new Map<string, number>()
     const observedDenialsOf = (lead: StoredVerificationLead): readonly ObservedDenialFact[] => {
       const facts = (denialsOf ??= observedDenialIndexOf({
-        rows: session.graph.storage.findingsRepo.listRunBrokerOriginRows(session.run.id),
+        rows: streamRunWireRows(session.graph.storage, session.run.id, () => undefined),
         routes: judgedRoutesOf(session),
         personas: session.personas,
       }))(lead)

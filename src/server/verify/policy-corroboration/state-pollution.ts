@@ -20,13 +20,15 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import {
   canonicalLeadOperationKey,
+  concreteRequestKeyOf,
   splitLeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import { bareKernelRejectCode } from '../leads/reject-lattice.ts'
+import type { RunWireSummary } from '../leads/run-wire-rows.ts'
 import { mutationMayHaveCommitted } from '../../kernel/fact-graph/builder.ts'
 import { buildOracleFactGraph, isEffectiveGrant } from '../../kernel/oracles/tenancy-visibility.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
-import { foldStatus, outcomeIsOk, type TypedOutcome } from '../../protocol/wire-outcome.ts'
+import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import {
@@ -151,15 +153,18 @@ export const statePollutionOf = (snapshot: KernelInputSnapshotV1): string | null
   pollutionCodesOf(snapshot)[0] ?? grantWindowPollutionOf(snapshot)
 
 /** One recorded broker row, in broker record order. */
-export interface AuthorityRow {
-  readonly origin: string
-  readonly method: string
-  readonly pathAndQuery: string
-  readonly personaHandle?: string | null
-  readonly status: number | null
-  /** The universe the exchange ran against (`core/ids/exchange-universe.ts`); `null`: unattested. */
-  readonly forkId: string | null
-}
+export type AuthorityRow = Pick<
+  RunWireSummary,
+  | 'origin'
+  | 'method'
+  | 'pathAndQuery'
+  | 'personaHandle'
+  | 'status'
+  | 'forkId'
+  | 'opId'
+  | 'target'
+  | 'reading'
+>
 
 /** One persona's same request answered differently across a served write of the run. */
 export interface AuthorityFlip {
@@ -194,7 +199,7 @@ function inFlippedFamily(flipped: string, path: string): boolean {
 
 /**
  * A persona's authority over one resource family provably changed when its same request was answered `403` and `2xx` (either order) with a served
- * write of the run between the two. A `401` is a lapsed session, never a policy line (RFC 9110 §15.5.2), so it neither
+ * write of the run between the two (`concreteRequestKeyOf`: two calls of one `/rpc` endpoint are two requests). A `401` is a lapsed session, never a policy line (RFC 9110 §15.5.2), so it neither
  * opens nor closes a flip. A `404` may hide an object (RFC 9110 §15.5.5) or predate it, so `404 -> 2xx` across a write
  * speaks only for that persona on that target; `2xx -> 404` is an ordinary delete.
  *
@@ -221,9 +226,14 @@ export function authorityFlipsOf(rows: readonly AuthorityRow[]): readonly Author
   return [...timelines.values()].flatMap(t => t.flips)
 }
 
-/** What a bare recorded status says about a persona's authority over the target (the `authorityFlipsOf` rules). */
+/**
+ * What a recorded answer says about a persona's authority over the target (the `authorityFlipsOf` rules): a clean typed
+ * refusal inside a protocol `2xx` refuses like a `403`, else the status alone speaks.
+ */
 type AuthorityAnswer = 'served' | 'refused' | 'missing'
-function authorityAnswerOf(outcome: TypedOutcome): AuthorityAnswer | null {
+function authorityAnswerOf({ status, reading }: AuthorityRow): AuthorityAnswer | null {
+  if (reading === 'refused_document') return 'refused'
+  const outcome = foldStatus(status)
   if (outcomeIsOk(outcome)) return 'served'
   if (outcome.kind === 'forbidden') return 'refused'
   return outcome.kind === 'not_found' && !outcome.gone ? 'missing' : null
@@ -231,7 +241,8 @@ function authorityAnswerOf(outcome: TypedOutcome): AuthorityAnswer | null {
 
 interface PriorAnswer {
   readonly answer: AuthorityAnswer
-  readonly status: number
+  /** The raw status, as the flip's event shows it. */
+  readonly shown: string
   readonly writes: number
 }
 
@@ -258,11 +269,20 @@ class AuthorityTimeline {
     return new AuthorityTimeline(forkId, this.last, this.writes, this.flips)
   }
 
-  observe({ origin, method, pathAndQuery, personaHandle, status }: AuthorityRow): void {
-    if (status === null) return
-    const answer = authorityAnswerOf(foldStatus(status))
+  observe(row: AuthorityRow): void {
+    const { origin, method, pathAndQuery, personaHandle, status, opId, reading } = row
+    const { objectKey } = row.target
+    const answer = authorityAnswerOf(row)
+    const shown = reading === 'refused_document' ? `${status} with a typed refusal` : `${status}`
     if (personaHandle && answer !== null) {
-      const key = JSON.stringify([personaHandle, origin, method.toUpperCase(), pathAndQuery])
+      const key = concreteRequestKeyOf({
+        personaHandle,
+        origin,
+        method,
+        pathAndQuery,
+        opId,
+        objectKey,
+      })
       const prior = this.last.get(key)
       if (prior !== undefined && this.writes > prior.writes) {
         const lineMoved =
@@ -271,7 +291,7 @@ class AuthorityTimeline {
         if (lineMoved || (prior.answer === 'missing' && answer === 'served')) {
           const path = pathAndQuery.split('?', 1)[0] ?? ''
           const event =
-            `${method.toUpperCase()} ${path} answered one persona ${prior.status}, then ${status}, ` +
+            `${method.toUpperCase()} ${path} answered one persona ${prior.shown}, then ${shown}, ` +
             'across a served write'
           const reach = lineMoved ? 'resource_family' : 'exact_target'
           const { forkId } = this
@@ -279,7 +299,7 @@ class AuthorityTimeline {
         }
       }
       const ownWrite = answer === 'served' && !isSafeMethod(method) ? 1 : 0
-      this.last.set(key, { answer, status, writes: this.writes + ownWrite })
+      this.last.set(key, { answer, shown, writes: this.writes + ownWrite })
     }
     if (statusMayHaveLanded(status) && !isSafeMethod(method)) this.writes += 1
   }
