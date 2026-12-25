@@ -12,6 +12,7 @@ import { DEFAULT_MAX_TUNNEL_LIFETIME_MS } from '../../core/budgets/run-safety-bu
 import { CONNECTION_SPECIFIC, connectionNominated } from '../../core/http/hop-by-hop.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
+import type { LoopbackBind } from '../../core/ports/universe-dial.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import {
@@ -33,7 +34,6 @@ import {
   targetSocketOf,
   type LoopbackRoute,
 } from './gateway-target-dial.ts'
-import type { VirtualUpstream } from './gateway-virtual-upstream.ts'
 import type { EgressGatewayHost, LoopbackForwardHop, PinnedAddress } from './gateway-types.ts'
 import type { EgressPolicy, LoopbackProxyPolicy } from './gateway.ts'
 import { parseConnectAuthority, plaintextTwinOrigin } from './wire-target.ts'
@@ -197,8 +197,9 @@ function strippedForwardHeaders(rawHeaders: readonly string[]): Record<string, s
 }
 
 /** The fixed loopback dial of a virtual upstream or a fork's forwarder (no DNS, no caller-chosen port). */
-function fixedDialTarget(url: URL, upstream: Pick<VirtualUpstream, 'host'>): ValidatedDial {
-  return { url, hostname: url.hostname, addresses: [{ address: upstream.host, family: 4 }] }
+function fixedDialTarget(url: URL, { host }: { readonly host: LoopbackBind }): ValidatedDial {
+  const family = host === '::1' ? 6 : 4
+  return { url, hostname: url.hostname, addresses: [{ address: host, family }] }
 }
 
 /**
@@ -639,11 +640,12 @@ export async function handleLoopbackConnect(
 
   // Where a plaintext origin is granted, the tunnel may carry a `ws://` socket the gate must read.
   const cargo = tunnelCargoOf(policy, new URL(candidateOrigin))
-  // A fork's forwarder speaks no TLS: its tunnel is the gate's to read, and one with no plaintext grant is refused.
+  // A plaintext fork speaks no TLS: its tunnel is the gate's to read, and one with no plaintext grant is refused.
   const fork = targetSocketOf(state.targetDial)
-  if (fork !== null && cargo === 'opaque')
+  const plaintextFork = fork !== null && fork.scheme === 'http'
+  if (plaintextFork && cargo === 'opaque')
     return deny('scope_denied', `No plaintext socket is granted at ${parsed.hostHeader}.`)
-  const kind = fork === null ? cargo : 'plaintext_ws'
+  const kind = plaintextFork ? 'plaintext_ws' : cargo
   const hop = { kind: 'tunnel', url: validated.url } as const
   if (kind === 'opaque' && !(await forwardAdmitted(state, hop, validated, clientSocket))) return
   const tap = state.tapConnectTunnel?.(parsed.hostHeader) ?? null

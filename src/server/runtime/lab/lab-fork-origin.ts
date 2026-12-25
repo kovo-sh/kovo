@@ -3,8 +3,7 @@
  * origin's own scheme and host name (a TLS certificate, a cookie or a CORS rule names them) on the fork's port.
  */
 
-/** The loopback address a fork's port is bound on. */
-export type LoopbackBind = '127.0.0.1' | '::1'
+import { type LoopbackBind, loopbackBindOf } from '../../core/ports/universe-dial.ts'
 
 export interface ForkOriginBase {
   readonly scheme: 'http' | 'https'
@@ -16,9 +15,10 @@ export interface ForkOriginBase {
 export function forkOriginBase(liveOrigin: string): ForkOriginBase {
   const { protocol, hostname } = new URL(liveOrigin)
   const scheme = protocol === 'https:' ? 'https' : 'http'
-  if (hostname === '[::1]') return { scheme, host: hostname, bind: '::1' }
-  const host = hostname === 'localhost' ? hostname : '127.0.0.1'
-  return { scheme, host, bind: '127.0.0.1' }
+  const bind = loopbackBindOf(hostname)
+  return bind === null
+    ? { scheme, host: '127.0.0.1', bind: '127.0.0.1' }
+    : { scheme, host: hostname, bind }
 }
 
 export const forkOriginAt = (base: ForkOriginBase, port: number): string =>

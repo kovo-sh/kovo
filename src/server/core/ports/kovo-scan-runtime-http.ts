@@ -109,7 +109,7 @@ export interface RuntimeRouteStamp {
 }
 
 /**
- * One host-checked-out lab fork universe a hop dials: its host-minted id, its literal loopback forwarder origin, and the
+ * One host-checked-out lab fork universe a hop dials: its host-minted id, its loopback forwarder origin, and the
  * one canonical target origin that forwarder serves (the fork copies only the target's primary container): a hop to
  * any other origin never rides this dial.
  */
