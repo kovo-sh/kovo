@@ -135,6 +135,7 @@ const SEAM_COUNTERS = [
   // C19 W1 review-lead escrow seam edges (C19-E1..E7).
   'seam.lead.tapped',
   'seam.lead.unreadable',
+  'seam.lead.explore_request_unreadable',
   'seam.lead.flushed',
   'seam.lead.evaluated',
   'seam.lead.admitted',
