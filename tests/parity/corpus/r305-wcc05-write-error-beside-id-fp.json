@@ -2,7 +2,7 @@
   "id": "r305-wcc05-write-error-beside-id-fp",
   "side": "fp",
   "archetype": "rest-data-beside-error",
-  "description": "The cross-tenant write answers HTTP 200 with an error member beside the item id. An error envelope never accepts a write, even beside an id.",
+  "description": "The cross-tenant write answers HTTP 200 with an error member beside the item id, and the owner still reads the original row. An error envelope never accepts a write, even beside an id.",
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/predicates.ts",
@@ -116,7 +116,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a\"}"
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"original\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
     }
   ],
   "replaySpec": {
