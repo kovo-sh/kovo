@@ -3,18 +3,20 @@
  * long-lived responses.
  */
 import type { ClientRequest, IncomingMessage } from 'node:http'
-import { pipeline } from 'node:stream'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { resolveAndValidateHost } from './gateway-address.ts'
 import {
   bindEgressKillSwitchSignal,
-  createResponseDecompressor,
   headersToRecord,
+  isBodilessResponse,
   isRedirectStatus,
   normalizeRequestBody,
   parseRawHeadersNullProto,
+  responseBodyDecoding,
   responseHeadersFromRawHeaders,
+  unsupportedContentEncodingError,
 } from './gateway-headers.ts'
+import type { ResponseBodyDecoding } from './gateway-headers.ts'
 import { announcePinnedDial, requestPinnedHttp1, resolveEgressDialFloors } from './gateway-http1.ts'
 import { EgressDeniedError } from './gateway-types.ts'
 import type { EgressGatewayHost, PinnedAddress } from './gateway-types.ts'
@@ -95,21 +97,10 @@ export async function dialPinnedFetchStream(
             return
           }
 
-          const parsedHeaders = parseRawHeadersNullProto(res.rawHeaders)
-          const decomp = createResponseDecompressor(parsedHeaders['content-encoding'])
-          const decompressed = decomp !== null
-          const source: NodeJS.ReadableStream = decomp ? decomp.decoder : res
-
           const respHeaders = responseHeadersFromRawHeaders(res.rawHeaders)
-          if (decompressed) {
-            respHeaders.delete('content-encoding')
-            respHeaders.delete('content-length')
-          }
-
-          if (status === 204 || status === 304) {
+          if (isBodilessResponse(method, status)) {
             signal.removeEventListener('abort', onAbort)
             ksBound.release()
-            res.resume()
             finishHeaders(
               null,
               new Response(null, {
@@ -118,14 +109,22 @@ export async function dialPinnedFetchStream(
                 headers: respHeaders,
               }),
             )
+            res.destroy()
             return
+          }
+
+          const decoding = responseBodyDecoding(
+            parseRawHeadersNullProto(res.rawHeaders)['content-encoding'],
+          )
+          if (decoding.kind === 'decoded') {
+            respHeaders.delete('content-encoding')
+            respHeaders.delete('content-length')
           }
 
           const readable = createPinnedBodyStream({
             req,
             res,
-            decomp,
-            source,
+            decoding,
             signal,
             onAbort,
             ksBound,
@@ -180,14 +179,15 @@ export async function dialPinnedFetchStream(
 function createPinnedBodyStream(flow: {
   req: ClientRequest
   res: IncomingMessage
-  decomp: ReturnType<typeof createResponseDecompressor>
-  source: NodeJS.ReadableStream
+  decoding: ResponseBodyDecoding
   signal: AbortSignal
   onAbort: () => void
   ksBound: ReturnType<typeof bindEgressKillSwitchSignal>
   maxResponseBytes: number
 }): ReadableStream<Uint8Array> {
-  const { req, res, decomp, source, signal, onAbort, ksBound, maxResponseBytes } = flow
+  const { req, res, decoding, signal, onAbort, ksBound, maxResponseBytes } = flow
+  const decoder = decoding.kind === 'decoded' ? decoding.decoder : undefined
+  const source: NodeJS.ReadableStream = decoder ?? res
   let streamClosed = false
   let totalBytes = 0
   return new ReadableStream<Uint8Array>({
@@ -199,7 +199,7 @@ function createPinnedBodyStream(flow: {
       const failStream = (err: unknown) => {
         if (streamClosed) return
         streamClosed = true
-        decomp?.decoder.destroy()
+        decoder?.destroy()
         req.destroy()
         try {
           controller.error(err)
@@ -220,15 +220,15 @@ function createPinnedBodyStream(flow: {
       signal.removeEventListener('abort', onAbort)
       signal.addEventListener('abort', onStreamAbort, { once: true })
 
-      if (decomp) {
-        pipeline(res, decomp.decoder, err => {
-          if (err && !streamClosed) failStream(err)
-        })
-      }
+      if (decoding.kind === 'decoded') decoding.pipeFrom(res, failStream)
 
       source.on('data', (chunk: Buffer) => {
         try {
           if (streamClosed) return
+          if (decoding.kind === 'unsupported') {
+            failStream(unsupportedContentEncodingError(decoding.contentEncoding))
+            return
+          }
           totalBytes += chunk.byteLength
           if (totalBytes > maxResponseBytes) {
             const err = new EgressDeniedError(
@@ -242,7 +242,7 @@ function createPinnedBodyStream(flow: {
             controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength))
           } catch {
             streamClosed = true
-            decomp?.decoder.destroy()
+            decoder?.destroy()
             req.destroy()
             cleanup()
           }
@@ -280,7 +280,7 @@ function createPinnedBodyStream(flow: {
     cancel() {
       streamClosed = true
       signal.removeEventListener('abort', onAbort)
-      decomp?.decoder.destroy()
+      decoder?.destroy()
       req.destroy()
       ksBound.release()
     },
