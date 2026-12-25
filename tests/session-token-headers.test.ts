@@ -11,6 +11,7 @@
  *     the runtime natively and the RPC handlers from the SSR bundle);
  *   - a session the app still accepts is reused; one it no longer accepts is replaced by one new sign-in.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -172,7 +173,7 @@ test('an app that reads only its own token headers tests ok, and one pair of sig
   assert.equal(app.signIns(), 2, 'the held session still works: no second sign-in')
 
   const resolved = resolveRunPersonas(storage, projectId, [personaId])
-  const framed = buildPersonaHeader(resolved.get('ada')!, app.origin)!
+  const framed = buildPersonaHeader(resolved.get('ada')!, requireCanonicalOrigin(app.origin))!
   const token = app.token()
   assert.deepEqual(framed, { 'access-token': token })
   const secrets = personaSecrets(resolved).map(secret => secret.value)
@@ -223,7 +224,10 @@ test('captured headers are attested persona custody, redacted, and never reach a
   await get('/api/elsewhere', 'ada')
   assert.equal(app.other.length, 1, 'the redirect was followed')
   assert.equal(app.other[0]?.headers['access-token'], undefined)
-  assert.equal(buildPersonaHeader(personas.get('ada')!, app.otherOrigin), null)
+  assert.equal(
+    buildPersonaHeader(personas.get('ada')!, requireCanonicalOrigin(app.otherOrigin)),
+    null,
+  )
 })
 
 const PROJECT = 'proj-9f8e7d6c5b4a3210'

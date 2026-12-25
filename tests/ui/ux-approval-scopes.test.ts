@@ -1,3 +1,4 @@
+import { requireCanonicalOrigin } from '../../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -195,7 +196,7 @@ test('scope=once approves ONLY the exact card, mints NO lease and NO pattern, an
   const ledger = new StateChangeApprovalLedger()
   const fp = {
     runId,
-    origin: ORIGIN,
+    origin: requireCanonicalOrigin(ORIGIN),
     method: 'POST',
     pathAndQuery: '/_actions/redeemReferralAwardAction',
     scopeRevision: store.run(runId).scopeRevision,

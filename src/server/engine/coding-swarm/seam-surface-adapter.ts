@@ -49,6 +49,7 @@ import type { HostFactLog } from '../../host-fact-log.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
+import { CodeGraphFrontier, type CodeGraphIndexRead } from './code-graph-frontier.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
 import { attestedOperationOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
@@ -104,6 +105,10 @@ export interface SurfaceCoverage {
   readonly declared_spec_ops: number
   /** `RunSurfaceSnapshot.unanchoredSiblingFiles`: every path the footer's count stands for. */
   readonly unanchored_sibling_files: readonly string[]
+  /** Directories holding a file the code graph indexed and no file a verified anchor names (`null`: no graph). */
+  readonly unvisited_graph_dirs: readonly string[] | null
+  /** Files the code graph indexed that no verified anchor names (`null`: no graph). */
+  readonly unvisited_graph_files: readonly string[] | null
 }
 
 /** Raw surface counts (the footer's `route_ledger` through `unanchored_sibling_files`). */
@@ -122,6 +127,16 @@ export interface RouteLedgerTally {
   readonly declaredSpecOps: number
   /** Files beside a route's handler file that hold no registered route. */
   readonly unanchoredSiblingFiles: number
+  /** Unvisited over indexed code-graph directories and files (`null`: the run has no ready graph). */
+  readonly codeGraph: UnvisitedGraphTally | null
+}
+
+/** The counts behind `unvisited_graph_dirs` / `unvisited_graph_files`. */
+export interface UnvisitedGraphTally {
+  readonly unvisitedDirs: number
+  readonly indexedDirs: number
+  readonly unvisitedFiles: number
+  readonly indexedFiles: number
 }
 
 /** One cross-round differential on one exact operation; `sightings` in first-seen order. */
@@ -215,6 +230,7 @@ export class RunSurfaceAdapter {
   private wireIndexOffset = 0
   /** Every tapped hop by operation: what the run drew before a round (`RouteLedgerDelta.prior`). */
   private readonly priors: RoutePriorIndex
+  private readonly codeGraph = new CodeGraphFrontier()
   private readonly counter: (name: string, delta?: number) => void
   private readonly authenticated: ReadonlySet<string>
   private readonly onAnomaly: (anomaly: WireAnomaly) => void
@@ -275,6 +291,16 @@ export class RunSurfaceAdapter {
     } catch {
       this.counter('route_ledger.route_dir_unreadable')
     }
+  }
+
+  /** Record the file a followed lead's verified anchor names. */
+  recordLeadFile(file: string): void {
+    this.ledger.recordLeadFile(file)
+  }
+
+  /** Bind the reader of the plane's code graph, whose indexed files the unvisited lists start from. */
+  bindCodeGraph(read: () => CodeGraphIndexRead): void {
+    this.codeGraph.bind(read)
   }
 
   /**
@@ -420,6 +446,7 @@ export class RunSurfaceAdapter {
     const { operations, declaredSpecOps, unanchoredSiblingFiles } = this.ledger.snapshot()
     const count = (is: (o: SurfaceOperationRecord) => boolean): number =>
       operations.filter(is).length
+    const graph = this.codeGraph.unvisited(this.ledger.anchoredFiles())
     return {
       discovered: count(o => o.sources.length > 0),
       wireSent: count(wasSent),
@@ -428,12 +455,22 @@ export class RunSurfaceAdapter {
       verbsSent: Object.fromEntries(this.verbsSent),
       declaredSpecOps,
       unanchoredSiblingFiles: unanchoredSiblingFiles.length,
+      codeGraph:
+        graph === null
+          ? null
+          : {
+              unvisitedDirs: graph.dirs.length,
+              indexedDirs: graph.indexedDirs,
+              unvisitedFiles: graph.files.length,
+              indexedFiles: graph.indexedFiles,
+            },
     }
   }
 
   /** Every raw operation row, mount sighting and spec / file fact in one read (the `route-coverage.json` spill). */
   coverage(): SurfaceCoverage {
     const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = this.ledger.snapshot()
+    const graph = this.codeGraph.unvisited(this.ledger.anchoredFiles())
     return {
       operations: operations.map(o => ({
         op: o.identity.operation.key,
@@ -447,6 +484,8 @@ export class RunSurfaceAdapter {
       mounts,
       declared_spec_ops: declaredSpecOps,
       unanchored_sibling_files: unanchoredSiblingFiles,
+      unvisited_graph_dirs: graph?.dirs ?? null,
+      unvisited_graph_files: graph?.files ?? null,
     }
   }
 

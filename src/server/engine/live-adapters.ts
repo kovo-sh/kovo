@@ -537,21 +537,33 @@ function bindLiveTurnDriver(
  * Worker source leads (`kovo-board lead` posts, child final replies) -> the run's durable `board_messages` at emission
  * time: worker strings are redacted raw, then encoded as inert HTML text, then re-scrubbed by the storage's own custody
  * (`postBoardMessage(run, input, secrets)`) before the row is written. A system-authored `lead` post with no mentions
- * (worker text never pings roster handles).
+ * (worker text never pings roster handles). A `kovo-board attach` routes the unrouted lead's own row; one whose first
+ * write failed is inserted instead.
  */
 export function bindSwarmLeadPersistence(
-  storage: Pick<Store, 'postBoardMessage'>,
+  storage: Pick<Store, 'postBoardMessage' | 'routeBoardLead'>,
   run: Run,
   secrets: readonly NamedSecret[],
 ): (lead: RuntimeSourceLead) => void {
+  /** Board lead number -> its durable row (dies with the run's seam). */
+  const rowOf = new Map<number, string>()
   return lead => {
+    const attachedTo =
+      lead.source === 'board_lead' && lead.attachedFrom !== null
+        ? rowOf.get(lead.attachedFrom)
+        : undefined
+    if (lead.source === 'board_lead' && attachedTo !== undefined) {
+      storage.routeBoardLead(attachedTo, lead, secrets)
+      rowOf.set(lead.boardSeq, attachedTo)
+      return
+    }
     // Worker strings may quote markup excerpts (`<form>`, `<script>`): encode them as inert text so the board's raw-markup
     // rejection never drops a lead. Redact the RAW text first — the heuristic key/value credential shapes key on raw
     // quotes, which encoding turns into entities (`postBoardMessage` re-scrubs the encoded body).
     const inert = (value: string): string => encodeInertHtmlText(redact(value, secrets))
     const target = lead.targetArea === null ? '' : ` -> ${inert(lead.targetArea)}`
     const header = `[${lead.source} ${lead.workerId} (${lead.mode}) @ ${inert(lead.area)}${target}]`
-    storage.postBoardMessage(
+    const { id } = storage.postBoardMessage(
       run,
       {
         authorHandle: 'system',
@@ -571,6 +583,7 @@ export function bindSwarmLeadPersistence(
       },
       secrets,
     )
+    if (lead.source === 'board_lead') rowOf.set(lead.boardSeq, id)
   }
 }
 

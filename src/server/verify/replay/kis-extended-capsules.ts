@@ -46,11 +46,13 @@ import { causalCapsuleCanaries } from './kis-causal-canaries.ts'
 import {
   causalCapsuleClaimsOf,
   causalKisVerdictOf,
+  causalLeafReasonOf,
   KIS_CAUSAL_ORACLE,
   KIS_CAUSAL_SCHEMA_VERSION,
   type KisCausalProofInput,
 } from './kis-causal-capsule.ts'
 import {
+  queryDiffFactOf,
   queryDiffRoundParses,
   replayQueryDifferentialRound,
 } from './kis-query-differential-capsule.ts'
@@ -364,7 +366,7 @@ export function captureCausalProofSnapshot(
     opId: meta.opId ?? null,
     outcome: v.confirmed ? 'confirmed' : 'rejected',
     reasonCode: v.reasonCode,
-    failedStage: meta.failedStage ?? null,
+    failedStage: meta.failedStage ?? causalLeafReasonOf(result),
     facts: [],
     personas: [...personas.values()],
     claims: {
@@ -697,7 +699,7 @@ function wireExchangeFactOf(e: KisWireExchange, schema: ArmIdentitySchema): KisF
   }
 }
 
-/** One walked arm's fact (`null`: unprojectable, or a query-differential arm, which names no actor). */
+/** One walked arm's fact (`null`: unprojectable). */
 function factOfArm(a: KisArm, schema: ArmIdentitySchema): KisFact | null {
   switch (a.kind) {
     case 'fact':
@@ -707,7 +709,7 @@ function factOfArm(a: KisArm, schema: ArmIdentitySchema): KisFact | null {
     case 'wire':
       return wireExchangeFactOf(a.arm, schema)
     case 'query_diff':
-      return null
+      return queryDiffFactOf(a.arm, splitPathAndQuery(a.arm.pathAndQuery), schema)
     default:
       return assertNever(a, 'KisArm')
   }

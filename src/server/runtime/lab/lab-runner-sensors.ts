@@ -131,14 +131,6 @@ export class LabRunSensors {
       return this.#refuse(`${container}: ${resolved.reason}: ${resolved.detail}`)
     const ids: readonly LabCgroupV2Id[] = [resolved.cgroupId]
     const pending = collector.watch(ids)
-    const added = await untilAborted(pending, signal).catch((err: unknown) => {
-      // The launch was aborted mid-watch: leave the cgroup again once the daemon answers, then fail the launch.
-      void pending.then(late => (late.kind === 'acked' ? collector.unwatch(ids) : undefined))
-      throw err
-    })
-    if (added.kind !== 'acked') return this.#refuse(`${container}: ${added.detail}`)
-    this.#forks.watched += 1
-    let released: Promise<void> | null = null
     const release = async (): Promise<void> => {
       const answer = collector.unwatch(ids)
       if ((await settledWithin(answer, FORWARDER_CLOSE_GRACE_MS)) === 'expired') {
@@ -149,6 +141,19 @@ export class LabRunSensors {
       if (removed.kind === 'acked') this.#forks.unwatched += 1
       else this.#refuse(`${container}: watch_remove ${removed.detail}`)
     }
+    const added = await untilAborted(pending, signal).catch((err: unknown) => {
+      // The launch was aborted mid-watch: leave the cgroup again once the daemon answers (counted like any other
+      // watch), then fail the launch.
+      void pending.then(late => {
+        if (late.kind !== 'acked') return void this.#refuse(`${container}: ${late.detail}`)
+        this.#forks.watched += 1
+        return release()
+      })
+      throw err
+    })
+    if (added.kind !== 'acked') return this.#refuse(`${container}: ${added.detail}`)
+    this.#forks.watched += 1
+    let released: Promise<void> | null = null
     return () => (released ??= release())
   }
 

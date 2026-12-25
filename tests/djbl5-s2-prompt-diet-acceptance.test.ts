@@ -160,6 +160,7 @@ const fullFacts: RootFooterFacts = {
     verbsSent: { GET: 4, POST: 1 },
     declaredSpecOps: 2,
     unanchoredSiblingFiles: 1,
+    codeGraph: { unvisitedDirs: 1, indexedDirs: 2, unvisitedFiles: 3, indexedFiles: 4 },
   },
   routeCoverageFile: '/kovo-shared/route-coverage.json',
 }

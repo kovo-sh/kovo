@@ -10,6 +10,7 @@
  * - `decodeRecordedResponseJson`: record-time Next.js Server Action RSC Flight decode, so every downstream consumer
  *   (tenancy verifier, baseline-id registry, transcript adjudicator) reads the same structured `responseJson`.
  */
+import { toCanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import { extractNextActionFlightData } from '../core/http/next-flight.ts'
 import { RFC_REQUEST_CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
 import { buildPersonaHeader, type ResolvedPersona } from '../boundary/custody/vault.ts'
@@ -48,9 +49,10 @@ export function personaVaultHeaderNames(
   persona: ResolvedPersona | undefined,
   origin: string,
 ): readonly string[] {
-  if (!persona) return []
+  const target = toCanonicalOrigin(origin)
+  if (!persona || target === null) return []
   const routing = new Set(Object.keys(persona.routingHeaders ?? {}).map(k => k.toLowerCase()))
-  return Object.keys(buildPersonaHeader(persona, origin) ?? {})
+  return Object.keys(buildPersonaHeader(persona, target) ?? {})
     .map(k => k.toLowerCase())
     .filter(k => !routing.has(k))
 }

@@ -4,6 +4,7 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
+import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { createHash, createHmac, createPublicKey } from 'node:crypto'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { bearerToken68 } from '../../core/http/auth-credentials.ts'
@@ -104,7 +105,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       preAdmitted?: AdmissionDecision | undefined
     } = {},
   ): {
-    initialOrigin: string
+    initialOrigin: CanonicalOrigin
     url: URL
     rawPath?: string
     localLab: boolean
@@ -157,7 +158,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     ) {
       const pre = this.admissionEngine.admit(admissionReq, grant, { evaluateConsumingHooks: false })
       this.enforceAdmission(pre, auditCtx, grant)
-      const preOrigin = pre.normalizedOrigin
+      const preOrigin = requireCanonicalOrigin(pre.normalizedOrigin)
       const preUrl = pre.parsedUrl
       if (req.probeClass === 'cache_poison_deception' || req.probeClass === 'cache_differential') {
         this.validateCacheBuster(req, preUrl, preOrigin, personaHandle, grant)
@@ -172,7 +173,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     }
     this.enforceAdmission(decision, auditCtx, grant)
 
-    const initialOrigin = decision.normalizedOrigin
+    const initialOrigin = requireCanonicalOrigin(decision.normalizedOrigin)
     const url = decision.parsedUrl
     const rawPath = decision.rawPath
     const localLab = Boolean(decision.localLab)
@@ -346,7 +347,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
   protected resolvePersonaHeadersForRequest(
     req: Pick<BrokerHttpRequest, 'method' | 'pathAndQuery' | 'personaHeaders' | 'secrets'>,
     grant: Grant,
-    initialOrigin: string,
+    initialOrigin: CanonicalOrigin,
     personaHandle: string,
   ): Record<string, string> {
     const deny: (code: BrokerLocalDenialCode, reason: string) => never = (code, reason) => {
@@ -468,7 +469,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
   protected refreshPersonaHeadersForRetry(params: {
     req: BrokerHttpRequest
     grant: Grant
-    prepared: { initialOrigin: string; servedGeneration: CredentialGeneration }
+    prepared: { initialOrigin: CanonicalOrigin; servedGeneration: CredentialGeneration }
     urlOrigin: string
     personaHandle: string
     isolatedKey: string | null

@@ -123,6 +123,28 @@ export function toCanonicalOrigin(raw: string): CanonicalOrigin | null {
   return url.origin.toLowerCase() as CanonicalOrigin
 }
 
+/** Canonicalize an origin the host already parsed and admitted; throws (fail closed) when it has no canonical form. */
+export function requireCanonicalOrigin(raw: string): CanonicalOrigin {
+  const origin = toCanonicalOrigin(raw)
+  if (origin === null) throw new TypeError('Expected a URL origin with an http(s) or ws(s) scheme.')
+  return origin
+}
+
+/**
+ * Ask a branded-origin admission predicate about a raw string, fail closed: malformed input, an opaque origin, or a URL
+ * that carries userinfo is never admitted (canonicalizing would silently drop the userinfo).
+ */
+export function whenCanonicalOrigin(
+  admits: (origin: CanonicalOrigin) => boolean,
+): (raw: string) => boolean {
+  return raw => {
+    const url = URL.parse(raw)
+    if (url === null || url.username || url.password) return false
+    const origin = toCanonicalOrigin(url.origin)
+    return origin !== null && admits(origin)
+  }
+}
+
 /**
  * Zero-trust origin binding for local-lab auto-approval (invariant: a project labeled
  * `local-lab` must still never auto-approve probes against an external hostname).

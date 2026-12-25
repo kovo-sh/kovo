@@ -11,6 +11,7 @@
  *      `sandboxWriteAllowlist` / durable lease matching;
  *   d. Request budget & rate-limit admission hooks.
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ApprovalPolicy, ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
 import { containsDestructivePayload } from '../../../replay-spec.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -109,7 +110,7 @@ export interface AdmissionGrant {
     context?: LeaseMatchContext,
   ) => boolean
   isStateChangeApproved?: (
-    origin: string,
+    origin: CanonicalOrigin,
     method: string,
     pathAndQuery: string,
     context?: StateChangeApprovalContext,
@@ -138,7 +139,7 @@ export const STATE_CHANGE_APPROVED: StateChangeDecision = Object.freeze({ kind: 
 
 /** Fail-closed Tier-3 denial: the request needs an operator approval (lease, single-use grant, or yolo policy). */
 export function tier3ApprovalRequired(
-  origin: string,
+  origin: CanonicalOrigin,
   method: string,
   pathAndQuery: string,
   context?: StateChangeApprovalContext,

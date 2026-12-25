@@ -3,6 +3,7 @@
  * Phase A floor wall-clock sizing, tenant + kill-switch helpers, worker spawn rollback, tracked-active checks, and the
  * Tier 3 approval fact / decided-by builders. `run-actor.ts` re-exports every symbol here unchanged.
  */
+import type { CanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import {
   buildApprovalRequestFacts,
   computeHostApprovalRiskFloor,
@@ -147,7 +148,7 @@ export function isExecutionRunTrackedActive(
 export function buildWorkerApprovalRequestFacts(
   run: Pick<Run, 'environmentMode'>,
   input: {
-    origin: string
+    origin: CanonicalOrigin
     method: string
     pathAndQuery: string
     personaHandle?: string | null

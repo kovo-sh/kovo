@@ -26,6 +26,7 @@
  *  5. Static guard: 0 readers of `approvedEndpointPatterns` outside the lease module (`store-runs.ts`
  *     projection & `schema.ts` column definition).
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
@@ -53,7 +54,7 @@ import {
 import { Store } from '../src/server/store.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
-const ORIGIN = 'https://app.r3-03.example'
+const ORIGIN = requireCanonicalOrigin('https://app.r3-03.example')
 
 function makeStore(t: test.TestContext): { store: Store; dir: string } {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-r3-03-lease-auth-'))

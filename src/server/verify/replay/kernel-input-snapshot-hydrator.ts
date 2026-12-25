@@ -17,6 +17,7 @@ import type {
   TenancyCanaryMode,
 } from '../../kernel/index.ts'
 import { mintRecordDrawOf } from '../../kernel/support/formatted-canary-custody.ts'
+import type { HostUniverseStamp } from '../../kernel/support/tenancy-third-party-reach.ts'
 import type { WithRunGrantCustody } from '../../kernel/causal/run-grant-custody-input.ts'
 import { freezeJarLineage } from '../../core/ports/kernel-host-ports.ts'
 import type { RunGrantIsolationCustody } from '../coding-prove/prove-prior-run-custody.ts'
@@ -132,7 +133,10 @@ const absentFact = (exchangeId: string): KisFact => ({
   actorPersona: null,
   actorTenant: null,
 })
-export function toOracleExchange(f: KisFact): TenancyCanaryExchange & IntraTenantRbacExchange {
+/** One fact as a kernel hop. A legacy fact recorded no universe: it hydrates `unattested`, which isolates nothing. */
+export function toOracleExchange(
+  f: KisFact,
+): TenancyCanaryExchange & IntraTenantRbacExchange & HostUniverseStamp {
   return {
     exchangeId: f.exchangeId,
     ...(f.seq !== null ? { seq: f.seq } : {}),
@@ -163,6 +167,7 @@ export function toOracleExchange(f: KisFact): TenancyCanaryExchange & IntraTenan
     ...(typeof f.sentOrder === 'number' ? { sentOrder: f.sentOrder } : {}),
     ...(typeof f.doneOrder === 'number' ? { doneOrder: f.doneOrder } : {}),
     ...windowStamps(f),
+    stateUniverse: f.stateUniverse ?? { kind: 'unattested' },
   }
 }
 

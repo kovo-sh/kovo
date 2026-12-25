@@ -47,6 +47,7 @@ import {
   FINGERPRINT_PREFIX,
 } from './kis-credential-slot-seal.ts'
 import { sealKeepingStandIns } from './kis-digest-stand-ins.ts'
+import { redactFormText, redactUrlText } from './kis-param-pair-seal.ts'
 import { sanitizeCustodyPlane } from './kernel-input-custody-codec.ts'
 import type { KernelInputSnapshotV1, KisFact } from './kernel-input-snapshot.ts'
 
@@ -76,6 +77,12 @@ interface ValueShield {
 /** One named string field: a credential-keyed value -> its slot seal, any other -> canary-shielded `redact()`. */
 const sanitizeField = (k: string, v: string, shield: ValueShield): string =>
   isKisCredentialKey(k) ? shield.sealSlot(v) : redactKeepingCanaries(v, shield.canaries)
+
+/** One non-credential header value: a `Location` keeps its query pairs named, any other -> canary-shielded `redact()`. */
+const sanitizePlainHeader = (name: string, v: string, shield: ValueShield): string =>
+  name.toLowerCase() === 'location'
+    ? redactUrlText(v, shield)
+    : redactKeepingCanaries(v, shield.canaries)
 
 /** Sanitizes every depth. `path` holds only the ancestors of `v`, so a shared (acyclic) reference is still sanitized. */
 function sanitizeValue(
@@ -166,12 +173,13 @@ interface CapsuleShield extends ValueShield {
 function sanitizeHeaders(
   h: WireHeadersLike,
   attestedAuthHeaders: readonly string[],
-  { canaries, masked: kernelMaskedCredential, credentialValues }: CapsuleShield,
+  shield: CapsuleShield,
 ): Record<string, string> {
+  const { masked: kernelMaskedCredential, credentialValues } = shield
   const isPrincipalCredential = exchangeAuthHeaderPredicate({ attestedAuthHeaders })
   const one = (k: string, v: string): string =>
     !isCredentialHeader(k, isPrincipalCredential) && !credentialValues.has(v)
-      ? redactKeepingCanaries(v, canaries)
+      ? sanitizePlainHeader(k, v, shield)
       : kernelMaskedCredential(v)
         ? v
         : k.toLowerCase() === 'cookie'
@@ -272,9 +280,9 @@ function sanitizeWireCredential(name: string, v: string): string {
     ? `${v.slice(0, sp)} ${wireFingerprint(v.slice(sp + 1).trim())}`
     : wireFingerprint(v)
 }
-function sanitizeWireHeaders(h: WireHeadersLike, keep: readonly string[]): WireHeadersLike {
+function sanitizeWireHeaders(h: WireHeadersLike, shield: ValueShield): WireHeadersLike {
   const one = (k: string, v: string) =>
-    isSensitiveHttpHeaderName(k) ? sanitizeWireCredential(k, v) : redactKeepingCanaries(v, keep)
+    isSensitiveHttpHeaderName(k) ? sanitizeWireCredential(k, v) : sanitizePlainHeader(k, v, shield)
   return Object.fromEntries(
     Object.entries(h).map(([k, v]) => [
       k,
@@ -354,17 +362,24 @@ export function shortCredentialSealerOf(
   return (text, headers) => sealShortCredentials(text, headers, seal)
 }
 
-/** One recorded text body: short credential fields sealed in place, then canary-shielded `redact()`. */
+/**
+ * One recorded text body: short credential fields sealed in place, then canary-shielded `redact()` (a urlencoded form
+ * keeps every pair's name, so it decodes on replay as it did live).
+ */
 const sanitizeBodyText = (
   text: string,
   headers: WireHeadersLike | null | undefined,
   shield: ValueShield,
-): string =>
-  redactKeepingCanaries(sealShortCredentials(text, headers, shield.sealSlot), shield.canaries)
+): string => {
+  const sealed = sealShortCredentials(text, headers, shield.sealSlot)
+  return isFormBody(headers, text)
+    ? redactFormText(sealed, shield)
+    : redactKeepingCanaries(sealed, shield.canaries)
+}
 
 /**
  * The ONE exchange sanitizer, for every arm shape of every capsule family: bodies, paths and queries through
- * canary-shielded `redact()`, credential fields and the host credential fingerprint -> equality-preserving fingerprints,
+ * canary-shielded `redact()` (parameter names kept), credential fields and the host credential fingerprint -> equality-preserving fingerprints,
  * binary custody byte-exact or withheld, and each declared `Content-Length` re-derived from its sanitized body (the
  * seal's complete / cut reading never moves). `headers` is the arm shape's header spelling (the two kernels compare
  * credentials at different grains). Every other field (ids, order stamps, custody planes) is verbatim.
@@ -375,7 +390,7 @@ function sanitizeExchangePlanes<E extends ExchangePlanes>(
   headers: (h: WireHeadersLike) => WireHeadersLike,
 ): E {
   const { canaries } = shield
-  const str = (v: string) => redactKeepingCanaries(v, canaries)
+  const url = (v: string) => redactUrlText(v, shield)
   const { requestHeaders, responseHeaders, responseBinary: binary } = e
   const requestBody =
     typeof e.requestBody === 'string'
@@ -394,8 +409,8 @@ function sanitizeExchangePlanes<E extends ExchangePlanes>(
     : null
   return {
     ...e,
-    ...(typeof e.path === 'string' ? { path: str(e.path) } : {}),
-    ...(typeof e.pathAndQuery === 'string' ? { pathAndQuery: str(e.pathAndQuery) } : {}),
+    ...(typeof e.path === 'string' ? { path: url(e.path) } : {}),
+    ...(typeof e.pathAndQuery === 'string' ? { pathAndQuery: url(e.pathAndQuery) } : {}),
     ...(e.query ? { query: sanitizeValue(e.query, shield) } : {}),
     ...(e.queryPairs
       ? { queryPairs: e.queryPairs.map(([k, v]) => [k, sanitizeField(k, v, shield)]) }
@@ -539,7 +554,7 @@ export function sanitizeKernelInputSnapshotWith(
     fact: byPrincipal,
     raw: byPrincipal,
     queryDiff: byPrincipal,
-    wire: e => sanitizeExchangePlanes(e, shield, h => sanitizeWireHeaders(h, canaries)),
+    wire: e => sanitizeExchangePlanes(e, shield, h => sanitizeWireHeaders(h, shield)),
   })
   // OB-W1C: the sealed binding ledger's raw wire headers and credentials scrub exactly like its cited facts'.
   const authOf = new Map(s.facts.map(f => [f.exchangeId, f.attestedAuthHeaders ?? []]))

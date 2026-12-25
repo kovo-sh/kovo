@@ -455,7 +455,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '5cdca21bdbcc012a906c90edefe11b1a387fcc6e8c828c17f480516e7da0d41d',
+    root: '6166f4c39172368bc9344ae55292d1c8acf9925c9e2b1bf8023b044a1d537d7e',
     child_verify: 'a274822e4a7bec0b6b84d7d9e1a6fc3a1a774370dc91345d68355f97528de7a9',
   }
   const split = (prompt: string) => {
@@ -2134,7 +2134,7 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
     ),
   )
   // Neither user.fetch nor kovo.http takes a `role`: kovo.diff arms / kovo.bind attribute every slot.
-  assert.ok(dts.includes('fetch(url: string | KovoPageRequest, init?: KovoFetchInit)'))
+  assert.ok(dts.includes('fetch(url: string | URL | KovoPageRequest, init?: KovoFetchInit)'))
   assert.ok(dts.includes("type KovoFetchInit = Omit<KovoHttpOptions, 'body' | 'headers'>"))
   const httpOptions = /interface KovoHttpOptions \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
   assert.match(httpOptions, /csrf\?: 'auto' \| 'omit'/)

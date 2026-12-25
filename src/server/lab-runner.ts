@@ -664,7 +664,7 @@ export class LabRunner extends LabRunnerBase {
         const status = await this.docker(
           ['inspect', '-f', '{{.State.Status}} exit={{.State.ExitCode}}', proxyContainerName],
           AbortSignal.timeout(5_000),
-        ).catch(() => 'unavailable')
+        ).catch((e: unknown) => `inspect failed: ${e instanceof Error ? e.message : String(e)}`)
         throw new Error(`${err instanceof Error ? err.message : String(err)} (proxy container: ${status.trim()}).`)
       }
       const egress = await bindLabProxyEgressSink({

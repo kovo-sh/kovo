@@ -6,6 +6,7 @@
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
+import { requireCanonicalOrigin } from '../../src/server/core/ports/floor-and-load.ts'
 import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -143,7 +144,7 @@ test('a persona of an app that reads only its own token headers tests ok, twice,
   }
   const persona = resolveRunPersonas(storage, projectId, [personaId]).get('ada')!
   // The headers the page also sent, and the API answers without, are not part of the session.
-  assert.deepEqual(buildPersonaHeader(persona, origin), {
+  assert.deepEqual(buildPersonaHeader(persona, requireCanonicalOrigin(origin)), {
     'access-token': tokens(2)['access-token'],
     Cookie: 'theme=dark',
   })

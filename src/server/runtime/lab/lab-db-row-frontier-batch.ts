@@ -22,7 +22,7 @@ import {
   canonicalOmitted,
   capturedCustodyWalk,
   classifyRowWithFrontier,
-  type FrontierClassification,
+  type RowFrontierRead,
 } from './lab-db-row-frontier.ts'
 import type {
   LiveOwnershipProof,
@@ -188,7 +188,7 @@ export async function classifyLocated(
   const reads = coalescingPlant(plant, seedsOf(resolution.graph, located))
   const custodyOf = capturedCustodyWalk()
   const settled = await Promise.allSettled(
-    located.map((l): Promise<FrontierClassification | null> =>
+    located.map((l): Promise<RowFrontierRead | null> =>
       l.values === null
         ? Promise.resolve(null)
         : classifyRowWithFrontier(reads, l.target, resolution, signal, custodyOf),
@@ -202,6 +202,9 @@ export async function classifyLocated(
     if (s.status === 'rejected') throw s.reason
     const c = s.value
     if (c === null) continue
+    // The capture read this row present in the same snapshot: any other answer now is a host read breach.
+    if (c.kind !== 'classified')
+      throw new Error(`row ownership: ${located[at]!.target.table} located row re-read ${c.kind}`)
     custody[at] = c.custody.owner
     omitted.push(...c.omitted)
     if (c.custody.kind === 'owned') ownerProofs.set(rowKey(located[at]!.target), c.custody.proof)

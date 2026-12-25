@@ -8,6 +8,7 @@ import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { discoverKovoLabDbConnections } from './lab-db-scope-kovo.ts'
 import type { KovoLabDbScope } from './lab-db-scope-kovo.ts'
 import { expandServerSiblingDatabases } from './lab-db-anchor.ts'
+import { surveyDbCandidates } from './lab-db-server-candidates.ts'
 import type { LabForkDbPair } from './lab-fork-db-env.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
 
@@ -30,7 +31,9 @@ export type LabForkLiveDbDiscovery =
 /**
  * A fork's candidate live DBs in `scope`: a booted run's own lab DBs (`kovo_lab`: every container stamped
  * `dev.kovo.run=<runId>`) or an attached stack's (`attach_origin`), each DB server expanded to its sibling
- * databases (`expandServerSiblingDatabases`); any discovery or listing gap fails closed, before any sibling listing.
+ * databases (`expandServerSiblingDatabases`); any discovery gap fails closed before any sibling listing. A listing gap
+ * is a DB server's only: candidates of an app container that merely dials one are dropped (`surveyDbCandidates`), and
+ * any gap left, or no candidate left, fails closed.
  * `excludeContainerIds` (host-attested bridge sidecars) are never anchored as DBs, so they leave no discovery gap.
  */
 export async function discoverLabForkLiveDbs(
@@ -45,9 +48,15 @@ export async function discoverLabForkLiveDbs(
     return { kind: 'gaps', reason: 'db_discovery_incomplete', gaps }
   }
   const expanded = await expandServerSiblingDatabases(found.conns, exec, signal)
-  return expanded.gaps.length > 0
-    ? { kind: 'gaps', reason: 'db_sibling_discovery_gap', gaps: expanded.gaps }
-    : { kind: 'discovered', conns: expanded.conns }
+  if (expanded.gaps.length === 0) return { kind: 'discovered', conns: expanded.conns }
+  const reason = 'db_sibling_discovery_gap'
+  const candidates = await surveyDbCandidates(found.conns, exec, signal)
+  if (candidates.length === 0) return { kind: 'gaps', reason, gaps: expanded.gaps }
+  const conns = candidates.map(c => c.conn)
+  const served = await expandServerSiblingDatabases(conns, exec, signal)
+  return served.gaps.length > 0
+    ? { kind: 'gaps', reason, gaps: served.gaps }
+    : { kind: 'discovered', conns: served.conns }
 }
 
 /**

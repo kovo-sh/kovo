@@ -243,11 +243,8 @@ export interface RuntimeBrowserVisitResult {
   readonly har?: { readonly path: string; readonly frames: number; readonly wireIndex: string }
 }
 
-/**
- * One coding-swarm source lead (a worker's `kovo-board lead` post or a child's final text reply) handed to the host's
- * durable run board at emission time, so it outlives the in-memory `SwarmBoard` / worker pool teardown.
- */
-export interface RuntimeSourceLead {
+/** The facts every source lead carries. */
+interface SourceLeadFacts {
   readonly workerId: string
   /** The emitting session's role (`root` / `child`), or `host`. */
   readonly mode: string
@@ -262,6 +259,21 @@ export interface RuntimeSourceLead {
   /** The oracle id the lead names; `null` when it names none. */
   readonly oracle: string | null
   readonly text: string
-  /** `wire_fact`: a host-authored lead for one bound wire anomaly of the run's route ledger. */
-  readonly source: 'board_lead' | 'final_reply' | 'wire_fact'
 }
+
+/**
+ * One coding-swarm source lead (a worker's `kovo-board lead` post or a child's final text reply) handed to the host's
+ * durable run board at emission time, so it outlives the in-memory `SwarmBoard` / worker pool teardown.
+ */
+export type RuntimeSourceLead =
+  | (SourceLeadFacts & {
+      readonly source: 'board_lead'
+      /** The lead's number on the run's in-memory board. */
+      readonly boardSeq: number
+      /** The unrouted lead this one routes (`kovo-board attach`): its durable row takes the route. `null`: a new lead. */
+      readonly attachedFrom: number | null
+    })
+  | (SourceLeadFacts & {
+      /** `wire_fact`: a host-authored lead for one bound wire anomaly of the run's route ledger. */
+      readonly source: 'final_reply' | 'wire_fact'
+    })

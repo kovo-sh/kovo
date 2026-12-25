@@ -1,11 +1,10 @@
 /**
- * `custody: 'host_gap'` Kernel-Input Snapshot codec: a proof round the HOST rejected before any kernel oracle ran (an
- * unarmed write, a missing arm). It seals the round's recorded wire facts under the route's oracle name and the host's
- * own reject code, and carries no kernel input: `evaluateSnapshot` answers `null` for it and `check-kis-flips` counts it
- * apart, so a host gap can never read as a kernel veto shift. A codec-less kernel's rejection that can still carry a
- * review lead has no replayable input either and is sealed the same way (`seam-role-witness-port.ts`).
+ * The non-codec Kernel-Input Snapshot: a rejected proof round that left no replayable kernel input. It seals the round's
+ * recorded wire facts under the route's oracle name and the reject code, tagged with why no input exists
+ * ({@link NonCodecCustody}). `evaluateSnapshot` answers `null` for it and `check-kis-flips` counts each custody apart, so
+ * neither can read as a kernel veto shift.
  *
- * One constructor for both directions: the reader rebuilds a persisted row through {@link captureHostGapSnapshot}, so a
+ * One constructor for both directions: the reader rebuilds a persisted row through the capture's own `sealRound`, so a
  * row in any other shape (a confirmation, a kernel body beside the tag, an uncited probe) is refused, never coerced.
  */
 import { isDeepStrictEqual } from 'node:util'
@@ -18,11 +17,18 @@ import type {
   KisSnapshotEnvelope,
 } from './kernel-input-snapshot.ts'
 
-const KIS_HOST_GAP_CUSTODY = 'host_gap' as const
+/**
+ * Why a rejected round has no replayable kernel input:
+ *   - `host_gap`: the HOST rejected it before any kernel oracle ran (an unarmed write, a missing arm);
+ *   - `kernel_direct`: a kernel oracle with no capsule codec judged it.
+ */
+export type NonCodecCustody = 'host_gap' | 'kernel_direct'
+const isNonCodecCustody = (v: unknown): v is NonCodecCustody =>
+  v === 'host_gap' || v === 'kernel_direct'
 
-/** A rejected round with no kernel evaluation: never confirmed, never replayable, never carrying a kernel input. */
+/** A rejected round with no replayable input: never confirmed, never replayed, never carrying a kernel input. */
 export interface KisHostGapSnapshotV1 extends KisSnapshotEnvelope {
-  readonly custody: typeof KIS_HOST_GAP_CUSTODY
+  readonly custody: NonCodecCustody
   readonly outcome: 'rejected'
   readonly reasonCode: string
   readonly headerContract?: never
@@ -30,11 +36,11 @@ export interface KisHostGapSnapshotV1 extends KisSnapshotEnvelope {
   readonly scenario?: never
 }
 
-/** What the host holds of a rejected round that reached no kernel. */
+/** What the host holds of a rejected round that left no kernel capsule. */
 export interface HostGapRound {
   /** The prove route's oracle. */
   readonly oracle: string
-  /** The host's own reject code (`causal_write_unarmed`, ...). */
+  /** The reject code of the host (`causal_write_unarmed`, ...) or of the codec-less kernel. */
   readonly reasonCode: string
   readonly reason: string
   readonly missingFact: string | null
@@ -44,14 +50,27 @@ export interface HostGapRound {
   readonly canaries: readonly KisCanary[]
 }
 
-export function captureHostGapSnapshot(
+/** A round the host rejected before any kernel oracle ran. */
+export const captureHostGapSnapshot = (
   round: HostGapRound,
   meta: KisCaptureMeta = {},
+): KisHostGapSnapshotV1 => sealRound('host_gap', round, meta)
+
+/** A round a codec-less kernel oracle judged and rejected. */
+export const captureKernelDirectSnapshot = (
+  round: HostGapRound,
+  meta: KisCaptureMeta = {},
+): KisHostGapSnapshotV1 => sealRound('kernel_direct', round, meta)
+
+function sealRound(
+  custody: NonCodecCustody,
+  round: HostGapRound,
+  meta: KisCaptureMeta,
 ): KisHostGapSnapshotV1 {
   const { oracle, reasonCode, reason, missingFact, facts, claims, canaries } = round
   return {
     schemaVersion: 1,
-    custody: KIS_HOST_GAP_CUSTODY,
+    custody,
     oracle,
     opId: meta.opId ?? null,
     outcome: 'rejected',
@@ -76,11 +95,13 @@ const isClaims = (v: unknown): v is KisClaims =>
   Array.isArray(v.controls) &&
   (v.transcript === null || Array.isArray(v.transcript))
 
-/** A persisted `custody: 'host_gap'` row back as its capsule; `null` unless it is exactly what the constructor writes. */
+/** A persisted non-codec row back as its capsule; `null` unless it is exactly what the constructor writes. */
 export function parseHostGapCapsule(
   v: Readonly<Record<string, unknown>>,
 ): KisHostGapSnapshotV1 | null {
-  const { oracle, opId, reasonCode, failedStage, facts, personas, claims, canaries, verdict } = v
+  const { custody, oracle, opId, reasonCode, failedStage } = v
+  const { facts, personas, claims, canaries, verdict } = v
+  if (!isNonCodecCustody(custody)) return null
   if (!isText(oracle) || !isText(reasonCode)) return null
   if (!isNullableText(opId) || !isNullableText(failedStage)) return null
   if (!isRec(verdict) || typeof verdict.reason !== 'string') return null
@@ -88,7 +109,8 @@ export function parseHostGapCapsule(
   if (!isNullableText(missingFact)) return null
   if (!Array.isArray(facts) || !Array.isArray(personas) || !Array.isArray(canaries)) return null
   if (!isClaims(claims) || !facts.some(f => isRec(f) && f.exchangeId === claims.probe)) return null
-  const gap = captureHostGapSnapshot(
+  const gap = sealRound(
+    custody,
     { oracle, reasonCode, reason, missingFact, facts, claims, canaries },
     { opId, failedStage, personas },
   )

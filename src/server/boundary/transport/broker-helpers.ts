@@ -5,6 +5,7 @@
  *
  * Split out of `broker-http.ts` (behavior-preserving, verbatim moves).
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { randomBytes } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import { isIP } from 'node:net'
@@ -367,7 +368,7 @@ function sessionCookiePolicy(
 }
 
 export function observed(
-  origin: string,
+  origin: CanonicalOrigin,
   url: URL,
   response: RawHttpResponse,
   source: PublicObservation['source'],

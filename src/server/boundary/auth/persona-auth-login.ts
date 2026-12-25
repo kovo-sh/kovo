@@ -6,6 +6,7 @@
  * `PersonaAuthManager` through `PersonaAuthStrategyDeps`.
  */
 
+import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
 import type {
@@ -185,7 +186,7 @@ export async function browserLoginStrategy(
     const reason = droppedSecureCookieReason(
       `Browser login on ${validatedLoginUrl}`,
       exchanges,
-      origin => isLabCredentialOrigin(policy, origin),
+      whenCanonicalOrigin(origin => isLabCredentialOrigin(policy, origin)),
     )
     if (reason) throw new PersonaAuthError('AUTH_FAILED', reason)
   }
@@ -267,12 +268,15 @@ export async function browserLoginStrategy(
   const vendorSecrets = [password, totpSeed, ...Object.values(ext.headers ?? {})]
   let usedTotpStep: number | null = null
   // The app's own token headers, as its signed-in page sent them: candidates until the app's answers prove them.
+  const receivesCredentials = whenCanonicalOrigin(origin =>
+    isOriginInScope(origin, persona.originAllowlist),
+  )
   const candidatesIn = (exchanges: readonly CapturedExchange[]) =>
     issuedSessionHeaders({
       exchanges,
       typed,
       issuesSessions: origin => responderOf(origin) !== null,
-      receivesCredentials: origin => isOriginInScope(origin, persona.originAllowlist),
+      receivesCredentials,
     })
   // The mailed link works once and is itself a credential: it is no page to ask for again.
   const signedInGets = (exchanges: readonly CapturedExchange[]): string[] =>
@@ -437,7 +441,7 @@ export async function browserLoginStrategy(
       step = 'mail'
       mailed = await awaitMailedSecret({
         ...{ mail, email, sinceId, timeoutMs: deps.timeoutMs, timers: deps.signInTimers },
-        isLabOrigin: origin => isLabCredentialOrigin(policy, origin),
+        isLabOrigin: whenCanonicalOrigin(origin => isLabCredentialOrigin(policy, origin)),
         assertLive: providerSearch.assertLive,
       })
       if (mailed.kind === 'link') {
@@ -591,9 +595,7 @@ export async function browserLoginStrategy(
       verifyUrl: config.verifyPath
         ? URL.parse(config.verifyPath, config.verifyOrigin ?? targetOrigin)
         : null,
-      pages: signedInGets(seen.exchanges).filter(url =>
-        isOriginInScope(new URL(url).origin, persona.originAllowlist),
-      ),
+      pages: signedInGets(seen.exchanges).filter(url => receivesCredentials(new URL(url).origin)),
       scope: { allowlist: persona.originAllowlist, plaintext },
       cookies: cookieRecords,
       declared: ext.headers ?? {},

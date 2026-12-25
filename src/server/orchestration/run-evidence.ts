@@ -175,7 +175,7 @@ export function readRunEvidence(
           continue
         }
         if (read.snapshot.outcome === 'rejected') evaluated += 1
-        if (read.snapshot.custody !== undefined) hostGaps += 1
+        if (read.snapshot.custody === 'host_gap') hostGaps += 1
         accumulator.add({ id, snapshot: read.snapshot })
       }
     } finally {

@@ -220,10 +220,10 @@ describe('the plane states whether the graph is pending, failed or absent', () =
       new AbortController().signal,
     )
     assert.match((await ask(shared)).text, /still building; use rg now and retry on a later turn/)
-    assert.match(codeGraphOpeningLine(planeOf(shared), 'root'), /^Code graph: still building/)
+    assert.match(codeGraphOpeningLine(planeOf(shared)), /^Code graph: still building/)
     await build
     assert.equal((await ask(shared)).exitCode, 0)
-    assert.match(codeGraphOpeningLine(planeOf(shared), 'child_verify'), /coverage {4}PARTIAL/)
+    assert.match(codeGraphOpeningLine(planeOf(shared)), /coverage {4}PARTIAL/)
     assert.equal(counters['surface.code_graph.skipped.oversize'], 1)
   })
 
@@ -236,12 +236,12 @@ describe('the plane states whether the graph is pending, failed or absent', () =
     const r = await ask(shared)
     assert.equal(r.exitCode, 1)
     assert.match(r.text, /build failed: .*only\.ts: RangeError.*do not retry, use rg/)
-    assert.match(codeGraphOpeningLine(planeOf(shared), 'root'), /unavailable for this whole run/)
+    assert.match(codeGraphOpeningLine(planeOf(shared)), /unavailable for this whole run/)
   })
 
   it('a run without a repository has no graph to wait for', async () => {
     const shared = tmp()
     assert.match((await ask(shared)).text, /this run has no code graph .*do not retry/)
-    assert.equal(codeGraphOpeningLine(planeOf(shared), 'root'), '')
+    assert.equal(codeGraphOpeningLine(planeOf(shared)), '')
   })
 })

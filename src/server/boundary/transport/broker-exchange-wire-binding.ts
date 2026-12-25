@@ -6,7 +6,7 @@
 import { isGrantedLoopbackOrigin, isOriginInGrantScope } from './request-admission-scope.ts'
 import { egressDenied } from './broker-lifecycle-custody.ts'
 import type { BrokerHttpRequest, PublicAddress } from './broker-types.ts'
-import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
+import { isLoopbackLiteral, whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { BrokerExchangeStagesBase, type ExchangeHopState } from './broker-exchange-stages.ts'
 import { learnBrowserEchoedCsrf } from './broker-exchange-cookie-stage.ts'
@@ -31,7 +31,10 @@ export abstract class BrokerWireBindingBase extends BrokerExchangeStagesBase {
     },
   ): Promise<PublicAddress[]> {
     const grantedLoopback =
-      !s.localLab && isGrantedLoopbackOrigin(s.url.origin, o => isOriginInGrantScope(grant, o))
+      !s.localLab &&
+      whenCanonicalOrigin(origin =>
+        isGrantedLoopbackOrigin(origin, o => isOriginInGrantScope(grant, o)),
+      )(s.url.origin)
     const addresses = await this.resolveAndCheckAddresses(
       s.url.hostname,
       grant,

@@ -12,6 +12,7 @@ Key fields returned on `RUN_FULL`:
 
 - `headSha`, `range` (`<lastAuditedSha>..HEAD`, `null` on initial run), `nonTestCommits`, `nonTestChangedLoc`, `thresholds`.
 - `lenses`: every lens in `LENSES` (`scripts/bug-hunt-gate.mjs`), dispatched on `opus` ([SKILL.md Step 2](SKILL.md#step-2--wide-fan-out-cadence-dispatch-run_full)).
+- `adtDebtHotspots`: top clusters from the `scripts/check-adt-primitive-debt.mts` scan, also attached to the `golden-arch` entry in `lenses`; paste them into that lens prompt and into matching Step 3d briefs.
 - `deltaShards`, `hotspotLenses`, `siblingSweeps`: lens scopes per [SKILL.md Step 2](SKILL.md#step-2--wide-fan-out-cadence-dispatch-run_full).
 - `activeLeaseFiles` (+ `activeLeaseFilesTruncated`, `worktrees`): dirty files in non-main worktrees — never overlap.
 - `knownOpenFingerprints` (`open` | `in_flight`) and `knownFixedFingerprints` (`fixed` | `wont_fix`): paste into every lens prompt as "already tracked, do not re-report".

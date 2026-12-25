@@ -21,6 +21,7 @@
  *
  * Raw cookie values are never retained: the ledger keeps a truncated SHA-256 digest plus shape.
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { createHash } from 'node:crypto'
 import { shannonEntropyBitsPerChar } from '../../core/text/entropy.ts'
 
@@ -207,7 +208,7 @@ export function findPersonaSessionShares(
  */
 export function notePersonaCookieJar(
   ledger: PersonaCookieLedger,
-  input: { origin: string; persona: string; cookies: ReadonlyMap<string, string> },
+  input: { origin: CanonicalOrigin; persona: string; cookies: ReadonlyMap<string, string> },
 ): PersonaSessionShare[] {
   const registered = ledger.get(input.origin)
   const candidate = fingerprintCookieJar(input.cookies)

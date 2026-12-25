@@ -47,7 +47,7 @@ const KOVO_HTTP_REQ_FIELDS =
   'multipart?: [{ name, value? | base64?, filename?, contentType? }], ' +
   "skipOrigin?, csrf?: 'omit', redirect?: 'manual' | 'error' | 'follow'"
 const KOVO_HTTP_USAGE =
-  `kovo.http(persona, url | 'METHOD /path', { ${KOVO_HTTP_REQ_FIELDS} }) | ` +
+  `kovo.http(persona, url | URL | 'METHOD /path', { ${KOVO_HTTP_REQ_FIELDS} }) | ` +
   'kovo.http(persona, { url, ... }) | kovo.http({ persona, url, ... }); persona = a persona id or a KovoUser'
 
 export function kovoMintUsage(kinds: Iterable<string>): string {
@@ -205,7 +205,8 @@ function requestShapeOf(args: readonly unknown[]): {
   )
 }
 
-/** The one `kovo.http` normalizer: `(persona, url | 'METHOD /path', init?)`, `(persona, req)`, `({ persona, url, ... })`;
+/** The one `kovo.http` normalizer: `(persona, url | 'METHOD /path', init?)`, `(persona, req)`, `({ persona, url, ... })`
+ *  (the senders resolve a `URL` to its href at the call, `urlArgumentOf`);
  *  `persona` is an id or a `KovoUser`. Unknown keys, conflicting carriers, 4+ args: misuse. */
 export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpCall {
   return normalizeHttpArgs(args)

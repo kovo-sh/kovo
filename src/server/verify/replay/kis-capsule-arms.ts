@@ -191,6 +191,10 @@ export function kisArmsOf(s: KisArmHolder): readonly KisArm[] {
   return out
 }
 
+/** A derived fact whose capsule names no actor (a query-differential arm): neither authenticated nor anonymous. */
+export const isActorlessKisFact = (f: Pick<KisFact, 'anonServeEligibility'>): boolean =>
+  f.anonServeEligibility === 'actorless_capsule'
+
 // ---- recorded query plane ----
 
 /** The recorded query fields of a fact, or of any projection that copied them. */

@@ -1,3 +1,4 @@
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
 import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
@@ -24,8 +25,8 @@ import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { ADA, BEA, issuedHeaderLab } from './helpers/issued-header-lab.ts'
 
-const targetOrigin = 'https://app.northstar.example'
-const secondaryOrigin = 'https://docs.northstar.example'
+const targetOrigin = requireCanonicalOrigin('https://app.northstar.example')
+const secondaryOrigin = requireCanonicalOrigin('https://docs.northstar.example')
 const publicAddr = { address: '93.184.216.34', family: 4 as const }
 
 function makeFakeJwt(payload: Record<string, unknown>, sigSuffix: string): string {

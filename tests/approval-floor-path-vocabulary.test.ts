@@ -5,6 +5,7 @@
  * route honors the Safety Judge. Lease eligibility reads JSON-RPC through the one canonical admission
  * inspector, so a `get*` method name never proves a read for broad leases.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { evaluateLeaseEligibility } from '../src/server/approval-pattern.ts'
@@ -14,7 +15,7 @@ import {
 } from '../src/server/boundary/transport/approval-judge.ts'
 import { classifyRequestMutation } from '../src/server/boundary/transport/request-admission.ts'
 
-const ORIGIN = 'https://app.example.test'
+const ORIGIN = requireCanonicalOrigin('https://app.example.test')
 const JSON_HEADERS = { 'content-type': 'application/json' }
 const SAAS_ADMIN_PATHS = [
   '/api/roles',

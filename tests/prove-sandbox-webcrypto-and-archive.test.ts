@@ -9,6 +9,7 @@
  *   3. `archive.tar` writes a POSIX ustar header with the exact checksum (long paths split into prefix + name).
  *   4. An archive past the in-memory request body bound fails closed before allocation (`request_body_too_large`).
  *   5. A real proof round exposes both globals and an archive rides `kovo.http` as an uploaded file's bytes.
+ *   6. Realm `Buffer` search and fill return exactly what host Node `Buffer` returns for bytes, strings and encodings.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
@@ -294,6 +295,88 @@ describe('proof realm archive.zip / archive.tar', () => {
       `archive.zip([{ name: 'x', data: new Uint8Array(${max - 1024}) }]).length`,
     ).runInContext(ctx)
     assert.equal(fits, max - 1024 + 30 + 46 + 2 + 22)
+  })
+})
+
+describe('proof realm Buffer search and fill', () => {
+  /** Evaluate one expression in the realm and on host Node: the realm must agree with Node, including on throws. */
+  const sameAsNode = (exprs: readonly string[]) => {
+    const ctx = realm()
+    const outcome = (expr: string) =>
+      `(() => { try { const v = ${expr}; return JSON.stringify(v) } catch (e) { return 'throws ' + e.name } })()`
+    const diffs = exprs.flatMap(expr => {
+      const script = new Script(outcome(expr))
+      const [got, want] = [script.runInContext(ctx), script.runInThisContext()]
+      return got === want ? [] : [`${expr}: realm ${got}, node ${want}`]
+    })
+    assert.deepEqual(diffs, [])
+  }
+
+  it('TP: finds a canary by string, bytes and byte value, and fills repeating patterns', async () => {
+    const out = (await run(`
+      const canary = 'kovo-canary-\u00e9'
+      const body = Buffer.concat([Buffer.from([0, 255, 0x89]), Buffer.from(canary), Buffer.from([0]), Buffer.from(canary)])
+      return [
+        body.includes(canary), body.includes(Buffer.from(canary)), body.includes(new TextEncoder().encode(canary)),
+        body.includes(255), body.indexOf(canary), body.indexOf(canary, 4), body.lastIndexOf(canary),
+        body.indexOf('ff89', 'hex'), Buffer.alloc(5).fill('ab').toString(),
+        Buffer.alloc(4).fill('0aff', 'hex').toString('hex'), Buffer.alloc(4).fill(7, 1, 3).toString('hex'),
+      ]
+    `)) as unknown[]
+    assert.deepEqual(
+      [...out],
+      [true, true, true, true, 3, 18, 18, 1, 'ababa', '0aff0aff', '00070700'],
+    )
+  })
+
+  it('clean twin: absent, near-miss, past-offset and misaligned values never match', async () => {
+    const out = (await run(`
+      const body = Buffer.from('kovo-canarx kovo-canar')
+      return [
+        body.includes('kovo-canary'), body.indexOf('kovo-canary'), body.lastIndexOf('kovo-canary'),
+        body.includes(Buffer.from('kovo-canary')), body.includes(0), body.includes('kovo', 13),
+        Buffer.alloc(0).includes('k'), Buffer.from([0, 0x61, 0, 0]).includes('a', 0, 'utf16le'),
+      ]
+    `)) as unknown[]
+    assert.deepEqual([...out], [false, -1, -1, false, false, false, false, false])
+  })
+
+  it('matches host Node over offsets, encodings, needle kinds and invalid arguments', () => {
+    const hay = `Buffer.from('6100620061006200616261ff', 'hex')`
+    const needles = [
+      ...[`'ab'`, `'a'`, `''`, `'zz'`, '97', '353', '-1', '1.5'],
+      ...[`Buffer.from('ab')`, `new Uint8Array([98, 0, 97])`, 'new Uint8Array(0)', 'null', '{}'],
+    ]
+    const offsets = ['undefined', 'null', '{}', '0', '1', '3', '4.9', '11', '12', '99', 'Infinity']
+    offsets.push('-0.5', '-1', '-4', '-12', '-99', '-Infinity', `'utf16le'`, `'hex'`)
+    const encodings = ['undefined', `'latin1'`, `'UCS-2'`, `'hex'`, `'nope'`]
+    const exprs: string[] = []
+    for (const m of ['indexOf', 'lastIndexOf', 'includes'])
+      for (const n of needles)
+        for (const o of offsets)
+          for (const e of encodings) {
+            // Rounding of an odd UTF-16 offset is a Node version detail, not a contract.
+            if (e === `'UCS-2'` && ['1', '3', '11', '-1'].includes(o)) continue
+            exprs.push(`${hay}.${m}(${n}, ${o}, ${e})`)
+          }
+    const fills = [...needles, 'true', 'undefined', 'new Uint16Array([258, 772])']
+    for (const v of fills)
+      for (const o of ['undefined', '0', '2', '6', '9', '-1', 'NaN', `'hex'`, `'latin1'`])
+        for (const end of ['undefined', '0', '4', '6', '7', '-1', `'utf16le'`])
+          for (const e of ['undefined', `'latin1'`, `'nope'`])
+            exprs.push(`Buffer.alloc(6, 9).fill(${v}, ${o}, ${end}, ${e})`)
+    for (const v of fills) exprs.push(`Buffer.alloc(5, ${v})`)
+    exprs.push(`Buffer.alloc(5, '0aff', 'hex')`)
+    sameAsNode(exprs)
+  })
+
+  it('fill writes in place on a view and returns the same Buffer', async () => {
+    const out = (await run(`
+      const whole = Buffer.alloc(6)
+      const part = whole.subarray(2, 5)
+      return [part.fill('xy') === part, whole.toString('hex')]
+    `)) as unknown[]
+    assert.deepEqual([...out], [true, '000078797800'])
   })
 })
 

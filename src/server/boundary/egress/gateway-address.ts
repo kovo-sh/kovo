@@ -6,7 +6,12 @@ import { lookup as dnsLookup } from 'node:dns/promises'
 import ipaddr from 'ipaddr.js'
 import { resolveSafetyConfig } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
-import { isLoopbackLiteral, stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
+import {
+  isLoopbackLiteral,
+  stripBracketsAndZone,
+  type CanonicalOrigin,
+  requireCanonicalOrigin,
+} from '../../core/ports/floor-and-load.ts'
 import { isIpLiteralHost, normalizeHostname } from '../../public-suffix.ts'
 import { EgressDeniedError } from './gateway-types.ts'
 import type {
@@ -277,7 +282,10 @@ function matchesHostList(host: string, entries: readonly string[] | undefined): 
   return false
 }
 
-export function matchesOriginList(origin: string, entries: readonly string[] | undefined): boolean {
+export function matchesOriginList(
+  origin: CanonicalOrigin,
+  entries: readonly string[] | undefined,
+): boolean {
   if (!entries || entries.length === 0) return false
   for (const entry of entries) {
     try {
@@ -296,7 +304,7 @@ export function matchesOriginList(origin: string, entries: readonly string[] | u
  */
 export function isLoopbackOriginGranted(
   policy: Pick<EgressPolicy, 'allowedOrigins' | 'allowLoopbackOrigin'>,
-  origin: string,
+  origin: CanonicalOrigin,
 ): boolean {
   let url: URL
   try {
@@ -307,18 +315,21 @@ export function isLoopbackOriginGranted(
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
   if (!isLoopbackLiteral(url.hostname)) return false
   return (
-    matchesOriginList(url.origin, policy.allowedOrigins) ||
-    policy.allowLoopbackOrigin?.(url.origin) === true
+    matchesOriginList(origin, policy.allowedOrigins) ||
+    policy.allowLoopbackOrigin?.(origin) === true
   )
 }
 
 export function denyWithAudit(
   policy: EgressPolicy,
-  url: string,
-  origin: string,
+  destination: URL | { readonly unparsed: string },
   code: EgressDenyCode,
   reason: string,
 ): never {
+  const { url, origin } =
+    destination instanceof URL
+      ? { url: destination.href, origin: destination.origin }
+      : { url: destination.unparsed, origin: '' }
   policy.onDenied?.({ url, origin, code, reason })
   throw new EgressDeniedError(code, reason)
 }
@@ -338,27 +349,19 @@ export async function resolveAndValidateHost(
   } catch {
     denyWithAudit(
       policy,
-      String(urlInput),
-      '',
+      { unparsed: String(urlInput) },
       'invalid_url',
       'Egress destination is not a valid URL.',
     )
   }
 
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    denyWithAudit(
-      policy,
-      url.href,
-      url.origin,
-      'scheme_blocked',
-      `Unsupported egress URL scheme ${url.protocol}.`,
-    )
+    denyWithAudit(policy, url, 'scheme_blocked', `Unsupported egress URL scheme ${url.protocol}.`)
   }
   if (url.username || url.password) {
     denyWithAudit(
       policy,
-      url.href,
-      url.origin,
+      url,
       'userinfo_blocked',
       'Egress URL must not contain embedded credentials.',
     )
@@ -366,20 +369,13 @@ export async function resolveAndValidateHost(
 
   const hostname = normalizeHostname(stripBracketsAndZone(url.hostname))
   if (!hostname) {
-    denyWithAudit(
-      policy,
-      url.href,
-      url.origin,
-      'invalid_url',
-      'Egress URL is missing a valid hostname.',
-    )
+    denyWithAudit(policy, url, 'invalid_url', 'Egress URL is missing a valid hostname.')
   }
 
   if (matchesHostList(hostname, policy.deniedHosts)) {
     denyWithAudit(
       policy,
-      url.href,
-      url.origin,
+      url,
       'host_denied',
       `Egress destination host "${hostname}" is denied by policy.`,
     )
@@ -390,44 +386,43 @@ export async function resolveAndValidateHost(
   const denyDockerEndpoint = (endpoint: DockerControlEndpoint): never =>
     denyWithAudit(
       policy,
-      url.href,
-      url.origin,
+      url,
       'host_denied',
       `Egress destination "${hostname}:${port}" is a Docker control endpoint (${endpoint.host}:${endpoint.port}); never permitted.`,
     )
   const namedDockerHit = await hitsDockerControlEndpoint(hostname, port, null, policy)
   if (namedDockerHit) denyDockerEndpoint(namedDockerHit)
 
+  const origin = requireCanonicalOrigin(url.origin)
   const allowLocalLab = Boolean(policy.allowLocalLab)
   const privateHostAllowed = matchesHostList(hostname, policy.allowedPrivateHosts)
   const loopbackOnlyHostAllowed = matchesHostList(hostname, policy.allowedLoopbackOnlyHosts)
-  const exactOriginAllowed = matchesOriginList(url.origin, policy.allowedOrigins)
+  const exactOriginAllowed = matchesOriginList(origin, policy.allowedOrigins)
 
   // H10-egress: intersect `allowedOrigins` AND `allowOrigin` (never OR) when both are specified.
   if (policy.allowedOrigins !== undefined && !exactOriginAllowed) {
     denyWithAudit(
       policy,
-      url.href,
-      url.origin,
+      url,
       'scope_denied',
-      `Egress origin "${url.origin}" is outside the allowed origins.`,
+      `Egress origin "${origin}" is outside the allowed origins.`,
     )
   }
   if (policy.allowOrigin) {
-    const verdict = policy.allowOrigin(url.origin, method.toUpperCase(), url)
+    const verdict = policy.allowOrigin(origin, method.toUpperCase(), url)
     const allowed = typeof verdict === 'boolean' ? verdict : verdict.allowed
     if (!allowed) {
       const detail =
         typeof verdict === 'object' && verdict.reason
           ? verdict.reason
-          : `Egress origin "${url.origin}" is outside scope.`
-      denyWithAudit(policy, url.href, url.origin, 'scope_denied', detail)
+          : `Egress origin "${origin}" is outside scope.`
+      denyWithAudit(policy, url, 'scope_denied', detail)
     }
   }
 
   const loopbackHost = isLoopbackLiteral(hostname)
   // One exact-origin loopback grant for BOTH the plaintext gate and the resolved-address loop below.
-  const loopbackOriginGranted = isLoopbackOriginGranted(policy, url.origin)
+  const loopbackOriginGranted = isLoopbackOriginGranted(policy, origin)
   const httpPermitted =
     policy.allowHttp === true ||
     (policy.allowHttp !== false &&
@@ -437,8 +432,7 @@ export async function resolveAndValidateHost(
   if (url.protocol === 'http:' && !httpPermitted) {
     denyWithAudit(
       policy,
-      url.href,
-      url.origin,
+      url,
       'scheme_blocked',
       `Plaintext HTTP egress to "${hostname}" is not permitted; use HTTPS.`,
     )
@@ -451,7 +445,7 @@ export async function resolveAndValidateHost(
     (isIpLiteralHost(hostname) ||
       isLoopbackLiteral(hostname) ||
       exactOriginAllowed ||
-      policy.allowLocalLabOrigin?.(url.origin) === true)
+      policy.allowLocalLabOrigin?.(origin) === true)
 
   const rawAddresses =
     policy.pinnedAddresses && policy.pinnedAddresses.length > 0
@@ -461,8 +455,7 @@ export async function resolveAndValidateHost(
   if (pinned.length === 0) {
     denyWithAudit(
       policy,
-      url.href,
-      url.origin,
+      url,
       'dns_empty',
       `Egress host "${hostname}" did not resolve; refusing unpinned connection.`,
     )
@@ -476,8 +469,7 @@ export async function resolveAndValidateHost(
     if (kind === 'metadata_or_link_local') {
       denyWithAudit(
         policy,
-        url.href,
-        url.origin,
+        url,
         'metadata_blocked',
         `Egress host "${hostname}" resolved to link-local/cloud-metadata address (${entry.address}); never permitted.`,
       )
@@ -488,8 +480,7 @@ export async function resolveAndValidateHost(
         continue
       denyWithAudit(
         policy,
-        url.href,
-        url.origin,
+        url,
         'loopback_blocked',
         `Egress host "${hostname}" resolved to loopback address (${entry.address}) without local-lab or explicit loopback allowlist.`,
       )
@@ -498,16 +489,14 @@ export async function resolveAndValidateHost(
       if (localLabGranted || privateHostAllowed) continue
       denyWithAudit(
         policy,
-        url.href,
-        url.origin,
+        url,
         'private_ip_blocked',
         `Egress host "${hostname}" resolved to private/ULA address (${entry.address}); refused by SSRF policy.`,
       )
     }
     denyWithAudit(
       policy,
-      url.href,
-      url.origin,
+      url,
       'private_ip_blocked',
       `Egress host "${hostname}" resolved to non-public address (${entry.address}); refused by SSRF policy.`,
     )

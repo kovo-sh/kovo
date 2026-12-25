@@ -1,3 +1,4 @@
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
 import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
@@ -186,7 +187,7 @@ test('refreshBrowserSession & PersonaAuthManager perform 100% generic zero-IdP-c
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => new Promise<void>(resolveClose => server.close(() => resolveClose())))
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const origin = requireCanonicalOrigin(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)
 
   const dir = mkdtempSync(join(tmpdir(), 'kovo-browser-refresh-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -376,7 +377,7 @@ test('PersonaVault browser_session persists 0600 bundle, preserves state on meta
   assert.equal(statSync(resolved1.secretPath).mode & 0o777, 0o600)
   // Initial .session file should be immediately usable
   assert.deepEqual(
-    buildPersonaHeader(resolved1, 'https://app.vault-test.example'),
+    buildPersonaHeader(resolved1, requireCanonicalOrigin('https://app.vault-test.example')),
     { Cookie: '__session=vault_cookie_secret_v1_abcdef' },
   )
 
@@ -423,7 +424,7 @@ test('PersonaVault browser_session persists 0600 bundle, preserves state on meta
   assert.equal(existsSync(oldPath), false, 'Old credential file must be deleted on rotation')
   assert.equal(statSync(resolved3.secretPath!).mode & 0o777, 0o600)
   assert.deepEqual(
-    buildPersonaHeader(resolved3, 'https://app.vault-test.example'),
+    buildPersonaHeader(resolved3, requireCanonicalOrigin('https://app.vault-test.example')),
     { Cookie: '__session=vault_cookie_secret_v2_zyxwvu' },
   )
 })

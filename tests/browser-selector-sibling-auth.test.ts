@@ -3,6 +3,7 @@
  *   - selectors: any non-empty CSS selector up to 256 chars is admitted (no denylist regex);
  *   - sibling sites: PSL registrable-domain equality (`a.co.uk` vs `b.co.uk` are distinct sites).
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
@@ -21,7 +22,9 @@ describe('validateSafeSelector', () => {
   test('valid CSS (combinators, escaped React ids, attribute selectors) is admitted', () => {
     const { grant, audits } = auditGrant()
     for (const selector of ['form#c > textarea', '#\\:r0\\:', 'a[href^="/x"]', 'ul > li + li']) {
-      assert.doesNotThrow(() => validateSafeSelector(selector, 'https://app.example', grant))
+      assert.doesNotThrow(() =>
+        validateSafeSelector(selector, requireCanonicalOrigin('https://app.example'), grant),
+      )
     }
     assert.deepEqual(audits, [])
   })
@@ -30,7 +33,7 @@ describe('validateSafeSelector', () => {
     for (const selector of ['', '   ', 'a'.repeat(257)]) {
       const { grant, audits } = auditGrant()
       assert.throws(
-        () => validateSafeSelector(selector, 'https://app.example', grant),
+        () => validateSafeSelector(selector, requireCanonicalOrigin('https://app.example'), grant),
         BrokerDenied,
       )
       assert.deepEqual(audits, ['denied'])

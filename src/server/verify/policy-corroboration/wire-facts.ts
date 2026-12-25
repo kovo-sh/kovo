@@ -58,7 +58,12 @@ import {
 } from '../../protocol/wire-outcome.ts'
 import type { WireTarget } from '../leads/run-wire-rows.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
-import { kisLosslessPathOf, kisPayloadOf, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
+import {
+  isActorlessKisFact,
+  kisLosslessPathOf,
+  kisPayloadOf,
+  kisQueryPairsOf,
+} from '../replay/kis-capsule-arms.ts'
 import { decodeKisPlantedRow } from '../replay/kis-planted-row-codec.ts'
 import { sharesConfigRole } from '../replay/kis-config-roles.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
@@ -72,13 +77,15 @@ import { isKisScenarioFamily, type KisScenarioFamily } from '../replay/kis-exten
 
 /**
  * A fact sent without a host credential: flagged anonymous, sent under no persona or the reserved unauthenticated
- * persona id, or one of the capsule's host-sealed anonymous controls (`claims.anonControls`).
+ * persona id, or one of the capsule's host-sealed anonymous controls (`claims.anonControls`). A fact of a capsule that
+ * names no actor is not one: who sent it is unrecorded.
  */
 export function isAnonymousKisFact(snapshot: KernelInputSnapshotV1, f: KisFact): boolean {
   return (
-    f.isAnonymous === true ||
-    isUnauthenticatedPersonaId(f.actorPersona) ||
-    snapshot.claims.anonControls.includes(f.exchangeId)
+    !isActorlessKisFact(f) &&
+    (f.isAnonymous === true ||
+      isUnauthenticatedPersonaId(f.actorPersona) ||
+      snapshot.claims.anonControls.includes(f.exchangeId))
   )
 }
 

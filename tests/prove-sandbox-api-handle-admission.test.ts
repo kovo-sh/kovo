@@ -8,11 +8,13 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { normalizeProveHttpCall } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { urlArgumentOf } from '../src/server/verify/coding-prove/prove-realm-shim-bridge.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
 
 const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
+  { id: 'bob', tenant: 't-b', role: 'member', authenticated: true, routingHeaders: {} },
 ] as const
 
 interface Sent {
@@ -121,5 +123,100 @@ describe('kovo.http handle admission never runs script code on the host', () => 
     assert.match(sent[0]!.url, /[?&]q=1(?:&|$)/)
     const host = normalizeProveHttpCall('alice', '/x', { query: new URLSearchParams({ w: '9' }) })
     assert.match(host.req.url, /[?&]w=9(?:&|$)/)
+  })
+})
+
+const ORIGIN = 'http://127.0.0.1:9'
+
+describe('fetch takes a standard URL and the benign RequestInit fields', () => {
+  it('user.fetch / kovo.http / jar.fetch send the href of a realm URL', async () => {
+    const { notes, sent } = await runScript(`
+      const { outsider } = kovo.users
+      const res = await outsider.fetch(new URL('/api/x', kovo.origin), { credentials: 'include', cache: 'no-store' })
+      console.log('status', String(res.status))
+      const u = new URL('/api/y?a=1', kovo.origin)
+      u.searchParams.set('b', '2')
+      await kovo.http('alice', u, { mode: 'cors', keepalive: true, priority: 'high', credentials: 'same-origin' })
+      await kovo.jar().fetch(new URL('/api/z', kovo.origin), { credentials: 'include' })
+    `)
+    assert.equal(notes['status'], '200')
+    assert.deepEqual(
+      sent.map(s => s.url),
+      [`${ORIGIN}/api/x`, `${ORIGIN}/api/y?a=1&b=2`, `${ORIGIN}/api/z`],
+    )
+  })
+
+  it('the url is read at the call: a URL changed before the send is awaited keeps each request its own', async () => {
+    const { sent } = await runScript(`
+      const { owner } = kovo.users
+      const jar = kovo.jar()
+      const u = new URL('/api/1', kovo.origin)
+      const sends = [owner.fetch(u)]
+      u.pathname = '/api/2'
+      sends.push(jar.fetch(u))
+      u.pathname = '/api/3'
+      await Promise.all(sends)
+    `)
+    assert.deepEqual(sent.map(s => s.url).sort(), [`${ORIGIN}/api/1`, `${ORIGIN}/api/2`])
+  })
+
+  it('script accessors on a URL never run; a forged or Proxy URL is refused unsent', async () => {
+    const { notes, sent } = await runScript(`
+      const { owner } = kovo.users
+      let ran = 0
+      const spy = () => { ran++; return kovo.origin + '/patched' }
+      const u = new URL('/api/real', kovo.origin)
+      Object.defineProperty(u, 'href', { get: spy })
+      Object.defineProperty(URL.prototype, 'href', { get: spy })
+      URL.prototype.toString = spy
+      URL.prototype.toJSON = spy
+      await owner.fetch(u)
+      const refused = []
+      for (const forged of [Object.create(URL.prototype), new Proxy(u, {})]) {
+        try { await owner.fetch(forged); refused.push('sent') } catch (e) { refused.push(e.reasonCode) }
+      }
+      console.log('ran', String(ran))
+      console.log('refused', refused.join())
+    `)
+    assert.deepEqual(
+      sent.map(s => s.url),
+      [`${ORIGIN}/api/real`],
+    )
+    assert.equal(notes['ran'], '0')
+    assert.equal(notes['refused'], 'sandbox_api_misuse,sandbox_api_misuse')
+  })
+
+  it('control: options a brokered send cannot honor and forged mints stay refused, 0 requests sent', async () => {
+    const { notes, sent } = await runScript(`
+      const { owner } = kovo.users
+      const inits = {
+        omit: { credentials: 'omit' }, badCredentials: { credentials: 'bogus' }, signal: { signal: {} },
+        role: { role: 'probe' }, unknown: { bogus: 1 }, onlyIfCached: { cache: 'only-if-cached' },
+        noCors: { mode: 'no-cors' }, referrer: { referrer: '' }, integrity: { integrity: 'sha256-x' },
+      }
+      const senders = {
+        user: init => owner.fetch('/x', init),
+        http: init => kovo.http('alice', '/x', init),
+        jar: init => kovo.jar().fetch('/x', init),
+      }
+      for (const [s, send] of Object.entries(senders))
+        for (const [k, init] of Object.entries(inits)) {
+          try { await send(init); console.log(s + '.' + k, 'sent') } catch (e) { console.log(s + '.' + k, e.reasonCode) }
+        }
+      try {
+        await owner.fetch(new URL('/x?c=__KOVO_MINT_typed__', kovo.origin))
+        console.log('mint', 'sent')
+      } catch (e) { console.log('mint', e.reasonCode) }
+    `)
+    assert.equal(Object.keys(notes).length, 28)
+    for (const [k, v] of Object.entries(notes)) assert.equal(v, 'sandbox_api_misuse', k)
+    assert.deepEqual(sent, [])
+  })
+
+  it('a host URL resolves to its href; an object that only inherits URL.prototype stays unresolved', () => {
+    assert.equal(urlArgumentOf(new URL('/h', ORIGIN)), `${ORIGIN}/h`)
+    const forged = Object.create(URL.prototype) as object
+    assert.equal(urlArgumentOf(forged), forged)
+    assert.throws(() => normalizeProveHttpCall('alice', forged))
   })
 })

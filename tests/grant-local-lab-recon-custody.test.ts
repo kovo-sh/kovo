@@ -3,6 +3,7 @@
  * `hopCustody` on a local-lab project. A shared explore/recon hop's destructive write (DELETE, structural JSON-RPC
  * delete) is refused and audited; an isolated prove round and a benign shared-explore create stay approved.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -17,7 +18,7 @@ import type { StateChangeDecision } from '../src/server/boundary/transport/reque
 import { Store } from '../src/server/store.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-const LAB_ORIGIN = 'http://127.0.0.1:43117'
+const LAB_ORIGIN = requireCanonicalOrigin('http://127.0.0.1:43117')
 
 function labGrant(t: { after(fn: () => void): void }) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-v9-lab-custody-'))

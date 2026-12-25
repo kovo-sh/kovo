@@ -10,6 +10,8 @@
  *   - `inferred` — the record is a lead bound by structure (an SDL field resolved to a resolver member).
  */
 
+import type { OpenApiServerMount } from '../graph/world-graph-openapi.ts'
+
 export type RouteIRProtocol = 'http' | 'server_action' | 'trpc' | 'graphql' | 'socketio'
 
 export type RouteIRFramework = 'openapi' | 'graphql'
@@ -47,6 +49,10 @@ export interface RouteGuardIRRecord {
    * `/socket.io/#ns:<namespace>#event:<event>` for Socket.IO.
    */
   readonly pathTemplate: string
+  /** The `paths` key as declared, before any server prefix. */
+  readonly rawPath: string
+  /** Declared servers the operation is deployed on, default first (`pathTemplate` is under the default's prefix). */
+  readonly mounts: readonly OpenApiServerMount[]
   /** Repo-relative POSIX path of the declaring file. */
   readonly sourceFile: string
   readonly line: number

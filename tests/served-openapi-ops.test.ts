@@ -100,6 +100,20 @@ describe('servedSpecRoutesOf (one declared-spec codec)', () => {
     assert.equal(served.rows[0]!.op, 'PATCH http://127.0.0.2:8080/api/items/:id')
   })
 
+  it('an operation server names its own in-scope origin; the document mount is unchanged', () => {
+    const files = 'http://127.0.0.2:8080'
+    const doc = {
+      ...SPEC,
+      paths: { '/up': { get: {}, put: { servers: [{ url: `${files}/v2` }] } } },
+    }
+    const served = servedSpecRoutesOf(JSON.stringify(doc), ARTIFACT, AT, new Set([TARGET, files]))
+    assert.deepEqual(served.rows.map(r => r.op).sort(), ['GET /api/up', `PUT ${files}/v2/up`])
+    assert.equal(served.mount, '/api')
+    const blocked = servedSpecRoutesOf(JSON.stringify(doc), ARTIFACT, AT, new Set([TARGET]))
+    assert.deepEqual(blocked.rows.map(r => r.op).sort(), ['GET /api/up', 'PUT /v2/up'])
+    assert.equal(blocked.rebound, true)
+  })
+
   it('a body over the registered per-file ceiling is a truncation row, never parsed', () => {
     const pad = ' '.repeat(DECLARED_SPEC_MAX_FILE_BYTES)
     const served = servedSpecRoutesOf(`${JSON.stringify(SPEC)}${pad}`, ARTIFACT, AT)

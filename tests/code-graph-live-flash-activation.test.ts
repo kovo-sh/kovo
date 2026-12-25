@@ -148,7 +148,7 @@ describe('kovo-graph overview ranking', () => {
   })
 })
 
-describe('opening turn: children see the code graph inline, the Root keeps the pointer', () => {
+describe('opening turn: the Root and its children see the code graph inline', () => {
   const planeDir = mkdtempSync(join(tmpdir(), 'kovo-cg-g2-'))
   dirs.push(planeDir)
   const summary =
@@ -161,7 +161,7 @@ describe('opening turn: children see the code graph inline, the Root keeps the p
         area: 'a',
         workerId: 'w',
         checkpointHeader: '',
-        sharedPlaneFacts: codeGraphOpeningLine(plane, kind),
+        sharedPlaneFacts: codeGraphOpeningLine(plane),
         surface: '',
         kind,
         brief: '',
@@ -169,18 +169,13 @@ describe('opening turn: children see the code graph inline, the Root keeps the p
       [],
     )
 
-  it('child_verify opens with the pointer above the inline code-graph.md, no turn-1 imperative', () => {
-    const line = codeGraphOpeningLine(plane, 'child_verify')
-    assert.equal(line, `${codeGraphOpeningLine(plane, 'root')}\n${summary.trimEnd()}`)
-    assert.ok(turn('child_verify').includes(line))
+  it('both open with the pointer above the inline code-graph.md, no turn-1 imperative', () => {
+    const line = codeGraphOpeningLine(plane)
+    const [pointer, ...inline] = line.split('\n')
+    assert.match(pointer!, /^Code graph: kovo-graph overview .*\/kovo-shared\/code-graph\.md$/)
+    assert.equal(inline.join('\n'), summary.trimEnd())
+    for (const kind of ['root', 'child_verify'] as const) assert.ok(turn(kind).includes(line), kind)
     assert.doesNotMatch(line, /Start THIS turn|READY/)
-  })
-
-  it('the Root keeps the one-line pointer', () => {
-    const line = codeGraphOpeningLine(plane, 'root')
-    assert.equal(line.split('\n').length, 1)
-    assert.match(line, /^Code graph: kovo-graph overview .*\/kovo-shared\/code-graph\.md$/)
-    assert.ok(!turn('root').includes('# code graph ·'))
   })
 })
 

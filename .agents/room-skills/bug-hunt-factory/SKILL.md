@@ -51,7 +51,7 @@ Dispatch per the Pool column below ([`reference.md` §2](reference.md#2-batch-ma
 | D (soaks)            | `$0` CLI                     | 50-seed Synth-LLM soak (`chaos-fuzzer` + `adversarial-liar`, 25 seeds each)                                                        |
 
 - **False-negative rows** (Lens A `delta`): every delta also reports the recall it may lose: class `over-veto` (a new or tightened veto or reject path rejects a realistic true positive) or `recall-drop` (a silent fail-closed drop, a narrowed matcher, or a dropped header, signal or param), each with its TP twin and clean twin ([`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)); every such row goes to Step 3c.
-- **`golden-arch` lens** (in `LENSES`): audits the 9 [AGENTS.md](../../../AGENTS.md#golden-architecture) tenets; rows use class `golden-arch-t<N>-*` with an AST, `rg`, or failing-test repro; proven rows → coord-backlog `systemic`; recurring classes → Step 3d.
+- **`golden-arch` lens** (in `LENSES`): audits the 9 [AGENTS.md](../../../AGENTS.md#golden-architecture) tenets; rows use class `golden-arch-t<N>-*` with an AST, `rg`, or failing-test repro; the gate attaches `adtDebtHotspots` (the worst raw-string and loose-type clusters) as its starting points; proven rows → coord-backlog `systemic`; recurring classes → Step 3d.
 
 ```bash
 node scripts/synth-llm.ts soak --seeds 25 --policy chaos-fuzzer --out "$SCRATCH/soak-chaos.json"
@@ -62,7 +62,7 @@ Inspect soak output with a short `node -e` over `ok`, `invariantViolations`, and
 
 ## Step 3 — On-demand milestone sweep
 
-Only on explicit operator ask or post-council landing: run [dual-model-recall-audit](../dual-model-recall-audit/SKILL.md) (one `opus-cyber` false-negative hunt plus a Neon High falsifier) and a 100-seed soak (`--seeds 50` per policy).
+After an accepted recall council the drainer runs this sweep by itself ([proactive reflex #27](../room-manager/rules/proactive-reflexes.md)). Start it by hand only on explicit operator ask: run [dual-model-recall-audit](../dual-model-recall-audit/SKILL.md) (one `opus-cyber` false-negative hunt plus a Neon High falsifier) and a 100-seed soak (`--seeds 50` per policy) on a pool node (`--pool remote --mode ops`).
 
 ## Step 3b — Prosecutor pass
 
@@ -79,7 +79,7 @@ Every `over-veto` or `recall-drop` row gets a TP-twin proof; only a `CONFIRMED` 
 ## Step 3d — Recurring-class escalation
 
 - **Trigger:** the gate `--json` output lists the class in `structuralEscalations`, with reason `burst` (≥ 3 P1s within 24 h), `recurred_after_fix` (a guard leaked), or `consecutive_cycles`.
-- **Action:** open no new point-fix streams for that class. Write a brief at `scratch/structural/<class>.md` (ledger rows, existing primitives, which guards leaked, proposed structural move) and hand it to `@coordinator` (via `council-plan` when cross-cutting); for a 2nd-hit representation bug class, follow [seam-port-adts.md](../../rules/seam-port-adts.md) item 5. Record the findings as open with the brief path; the coordinator folds them into its slices.
+- **Action:** open no new point-fix streams for that class. Write a brief at `scratch/structural/<class>.md` (ledger rows, existing primitives, which guards leaked, proposed structural move) and hand it to `@coordinator` (via `council-plan` when cross-cutting); for a 2nd-hit representation bug class, follow [seam-port-adts.md](../../rules/seam-port-adts.md) items 5–6 and cite any matching `adtDebtHotspots` cluster. Record the findings as open with the brief path; the coordinator folds them into its slices.
 - **Exception:** a live clean-twin false positive (P0) still gets an immediate point fix.
 
 ## Step 4 — Triangulate, dedup & auto-fix guardrails

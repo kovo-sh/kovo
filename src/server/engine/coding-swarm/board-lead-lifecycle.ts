@@ -13,9 +13,12 @@
  * holder's own explore round sent to the route after the claim, and never a round whose proof the kernel judged and left
  * open (`observeProof`): that verdict refuted nothing.
  *
+ * An acquittal is `board_local`: it settles the lead for the live board's scheduling only. The lead's durable post stays,
+ * and the post-run blind review still checks it unless the wire refuted it.
+ *
  * An unrouted lead (`kovo-board lead --at` with no `--route`) names code only: a source basis closes it, a wire basis
- * needs its route attached first. The board is append-only, so `attach` posts the routed lead as its own event (stored,
- * delivered and settled like any other) and closes the unrouted one; a held claim moves along with its wire cursor.
+ * needs its route attached first. The board is append-only, so `attach` posts the routed lead as its own event (delivered
+ * and settled like any other; the durable row takes the route in place) and closes the unrouted one; a held claim moves along with its wire cursor.
  *
  * A spawned Verifier (`prover`) holds its spawn lead through the same claim, and its brief names the verbs that pull the
  * next one; an Explorer (`finder`) settles no lead, so it never holds one.
@@ -105,10 +108,8 @@ export interface LeadAcquittal {
   readonly route: CanonicalOperationKey | null
   readonly oracle: string | null
   readonly basis: LeadAcquittalBasis
-  /** The leads this acquittal retired: `seq` alone. */
-  readonly retiredSeqs: readonly number[]
-  /** The retired leads that have a durable `board_messages` row (the run close counts these against the stored posts). */
-  readonly storedSeqs: readonly number[]
+  /** Live board scheduling only: the post-run review reads every stored lead, acquitted or not. */
+  readonly scope: 'board_local'
 }
 
 /** The run facts the lead verbs read, and the durable acquittal record. */
@@ -228,8 +229,6 @@ function liveAnchorOf(
 /** Run-scoped (one per `SwarmBoard`, which feeds it every appended event and clears it on dispose). */
 export class BoardLeadLifecycle {
   private readonly leads = new Map<number, BoardLeadRow>()
-  /** Leads handed to the durable board; a refused-write lead waits there for its worker's next board command. */
-  private readonly stored = new Set<number>()
   private readonly confirmations: ConfirmedEvent[] = []
   /** `<worker>:<round>` of every round whose proof the kernel judged and left open. */
   private readonly rejectedRounds = new Set<string>()
@@ -267,19 +266,6 @@ export class BoardLeadLifecycle {
     const row = this.leads.get(seq)
     if (row === undefined) throw new Error(`BoardLeadLifecycle.bindWireFact: #${seq} is not a lead`)
     this.leads.set(seq, { ...row, origin: { kind: 'wire_fact', anomaly } })
-  }
-
-  /** Lead `seq` was handed to the durable board. */
-  markStored(seq: number): void {
-    this.stored.add(seq)
-  }
-
-  /**
-   * Whether lead `seq` still needs its durable row. One acquitted before it was stored never gets one: its acquittal
-   * event is its record, and a late row would read as a lead nobody ruled out.
-   */
-  awaitsStore(seq: number): boolean {
-    return !this.stored.has(seq) && this.leads.get(seq)?.state.kind !== 'acquitted'
   }
 
   /** Every lead of the run with its state, board order. */
@@ -366,9 +352,8 @@ export class BoardLeadLifecycle {
     }
     const { basis } = checked
     this.move(row, { kind: 'acquitted', workerId, basis: basis.kind })
-    const storedSeqs = this.stored.has(seq) ? [seq] : []
-    const retired = { retiredSeqs: [seq], storedSeqs }
-    const acquittal: LeadAcquittal = { seq, workerId, route, oracle, basis, ...retired }
+    const scope = 'board_local'
+    const acquittal: LeadAcquittal = { seq, workerId, route, oracle, basis, scope }
     this.count(`board.lead_acquitted_${basis.kind}`)
     host.recordAcquittal(acquittal)
     return { kind: 'acquitted', acquittal }
@@ -401,7 +386,6 @@ export class BoardLeadLifecycle {
 
   clear(): void {
     this.leads.clear()
-    this.stored.clear()
     this.confirmations.length = 0
     this.rejectedRounds.clear()
   }

@@ -8,6 +8,7 @@
  * - Mutating routes once caught by English path regexes still reach the Judge or a human: removing the
  *   regexes cannot widen auto-approval because only safe methods / verified read-only requests fast-path.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { evaluateTier3Approval } from '../src/server/boundary/transport/approval-judge.ts'
@@ -17,7 +18,7 @@ import {
   APPROVAL_JUDGE_PATH_PREVIEW_MAX_CHARS,
 } from '../src/server/run-safety-budgets.ts'
 
-const ORIGIN = 'https://app.example.com'
+const ORIGIN = requireCanonicalOrigin('https://app.example.com')
 const SECRET = 'Zq81vWm3NcTx47PdLsYe90Kj'
 const SECRETS = [{ value: SECRET, placeholder: '[REDACTED:probe_key]' }] as const
 

@@ -11,11 +11,11 @@ description: >-
 
 Raise live Critical+High recall at strict `0.0%` clean-twin FP by fixing whole classes of missed true positives, never single misses ([AGENTS.md tenet 1](../../../AGENTS.md#golden-architecture)).
 
-**When:** on operator ask, for the [bug-hunt-factory](../bug-hunt-factory/SKILL.md) Step 3 milestone sweep, or after 2 flat fix waves ([proactive reflex #2](../room-manager/rules/proactive-reflexes.md)).
+**When:** automatically after an accepted recall council or enough drift ([proactive reflex #27](../room-manager/rules/proactive-reflexes.md)). Run the steps below by hand on operator ask, or after 2 flat fix waves ([reflex #2](../room-manager/rules/proactive-reflexes.md)).
 
 ## Step 1 — Opus Cyber false-negative hunt (one call)
 
-- Dispatch one read-only job: `node scripts/kovo-dispatch.mjs --stream fn-hunt-<slug> --model opus-cyber --mode research --prompt-file <brief> --out <artifactDir>/fn-hunt.md`. A lone job needs no `--allow-proactive-cyber` ([routing-ladder.md](../room-manager/rules/routing-ladder.md)).
+- Dispatch one read-only job: `node scripts/kovo-dispatch.mjs --stream fn-hunt-<slug> --model opus-cyber --mode research --prompt-file <brief> --out <artifactDir>/fn-hunt.md`. A lone job needs no `--allow-proactive-cyber` ([routing-ladder.md](../room-manager/rules/routing-ladder.md)); the automatic runner sends one job per touched subdir instead.
 - The brief asks for classes of realistic true positives the whole pipeline (discovery, hunters, verify, kernel) silently drops, narrows, vetoes or never attempts. Each row cites `file:line`, its enclosing function, a TP twin and a clean twin.
 - Inline the active lease file list and exclude those files. Use neutral defensive-QA wording and zero OSS or benchmark app names ([writing-worker-briefs.md](../room-manager/rules/writing-worker-briefs.md)).
 
@@ -28,4 +28,4 @@ Raise live Critical+High recall at strict `0.0%` clean-twin FP by fixing whole c
 ## Step 3 — Verify and close
 
 - Hand the graded action pack to `@coordinator` in one hop ([cross-repo-delegation.md](../room-manager/rules/cross-repo-delegation.md)); its coding DAG uses a 1-tap card with `recommended` ([human-only-decisions.md](../room-manager/rules/human-only-decisions.md) item 5).
-- Kill the Neon subagent as soon as its file lands, and close a registered audit with `node scripts/pending-signoffs.mts verify-audit --stream <s> --report <path> --verifier <ref>`.
+- Kill the Neon subagent as soon as its file lands, and close a registered audit with `node scripts/pending-signoffs.mts verify-audit --stream <s> --report <path> --verifier <ref>`; an open `fn-hunt-*` audit holds the automatic hunt.

@@ -1,3 +1,4 @@
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ApprovalPolicy, ApprovedEndpointPattern } from '../../../domain.ts'
 import type { LlmJudgeProfile, UsageCallback } from '../../core/ports/llm-judge.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -89,7 +90,7 @@ export { createSafetyJudgeLlmCall } from './approval-judge-llm.ts'
 
 export interface Tier3ApprovalInput {
   policy: ApprovalPolicyMode
-  origin: string
+  origin: CanonicalOrigin
   method: string
   pathAndQuery: string
   scopeRevision?: number
@@ -148,7 +149,7 @@ export interface Tier3ApprovalInput {
  * `evaluateTier3Approval` caller (`R3-03`).
  */
 export function buildApprovalRequestFacts(input: {
-  origin: string
+  origin: CanonicalOrigin
   method: string
   pathAndQuery: string
   personaHandle?: string | null | undefined
@@ -261,7 +262,7 @@ function localLabCustodyRefusal(
  * never infers lab authorization from the origin alone.
  */
 export function authorizeStateChange(input: {
-  origin: string
+  origin: CanonicalOrigin
   method: string
   pathAndQuery: string
   runId?: string | undefined

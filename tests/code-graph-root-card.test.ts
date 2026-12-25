@@ -67,7 +67,7 @@ describe('Root turn 1 sees the code graph (real seam-surface -> openWorkspace pa
       assert.ok(statSync(join(planeDir, CODE_GRAPH_SUMMARY_FILE)).isFile())
       const repoTree = surface.port.read()?.repoTree ?? null
       assert.ok(repoTree !== null, 'white-box topology digest')
-      assert.match(codeGraphOpeningLine(ws.shared, 'root'), /^Code graph: kovo-graph overview/)
+      assert.match(codeGraphOpeningLine(ws.shared), /^Code graph: kovo-graph overview/)
       // A second workspace reuses the same seeded plane (no second build).
       const ws2 = await sandbox.openWorkspace('w2', ac.signal)
       assert.equal(ws2.shared.hostDir, planeDir)

@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { extractCodeRoutesDelta } from '../src/server/discovery/providers/code-routes.ts'
 import { extractStaticSdlRoutes } from '../src/server/discovery/providers/phase0/static-routes.ts'
+import { buildSurfaceTopology } from '../src/server/discovery/surface-topology.ts'
 import { parseGraphqlSdlOperations } from '../src/server/discovery/route-ir/graphql-sdl.ts'
 
 const rootOps = (sdl: string): Array<{ type: string; field: string; line: number }> =>
@@ -127,9 +128,84 @@ test('declared-spec provider does not re-project SDL operations (single SDL path
   const delta = extractCodeRoutesDelta(
     { root: writeRepo(t) },
     ['http://127.0.0.1:3000'],
+    { canRead: () => true },
     new AbortController().signal,
   )
   assert.ok(delta)
   assert.deepEqual(delta.endpoints, [])
   assert.deepEqual(delta.params, [])
+})
+
+const opNames = (sdl: string): string[] =>
+  parseGraphqlSdlOperations(sdl, 'schema.graphql').map(o => `${o.type}.${o.field}:${o.line}`)
+
+test('type-level directives with nested braces before the body never swallow the root fields', () => {
+  assert.deepEqual(
+    opNames('type Mutation @auth(rules:[{allow:owner}]) { deleteTenant(id: ID!): Boolean }'),
+    ['Mutation.deleteTenant:1'],
+  )
+  const multiline = [
+    'extend type Mutation',
+    '  @auth(',
+    '    rules: [{ allow: owner, on: { type: Query } }]',
+    '  )',
+    '  @extend {',
+    '  deleteTenant(id: ID!): Boolean @cost(by: { n: 1 })',
+    '  renameTenant: Tenant',
+    '}',
+    'type Tenant @key(fields: "id") @auth(rules: [{ allow: owner }]) { id: ID! }',
+  ].join('\n')
+  assert.deepEqual(opNames(multiline), ['Mutation.deleteTenant:6', 'Mutation.renameTenant:7'])
+})
+
+test('schema definition renames root types, before or after the types it names', () => {
+  const schema =
+    'schema @link(import: [{ name: "x" }]) { query: RootQuery, mutation: RootMutation }'
+  const types = [
+    'type RootQuery { tenant(id: ID!): Tenant }',
+    'type RootMutation @auth(rules:[{allow:owner}]) { deleteTenant(id: ID!): Boolean }',
+    'extend type RootMutation { renameTenant: Tenant }',
+  ].join('\n')
+  const expected = ['Query.tenant', 'Mutation.deleteTenant', 'Mutation.renameTenant']
+  const names = (sdl: string): string[] => opNames(sdl).map(o => o.split(':')[0]!)
+  assert.deepEqual(names(`${schema}\n${types}`), expected)
+  assert.deepEqual(names(`${types}\n${schema}`), expected)
+  // An extension adds a root and keeps the default names of the others.
+  assert.deepEqual(
+    names(
+      'extend schema { subscription: Events }\ntype Query { me: User }\ntype Events { onNote: Note }',
+    ),
+    ['Query.me', 'Subscription.onNote'],
+  )
+})
+
+test('clean twin: types that no schema definition references as a root emit nothing', () => {
+  assert.deepEqual(opNames('type RootMutation { deleteTenant: Boolean }'), [])
+  assert.deepEqual(opNames('schema { query: Q }\ntype Mutation { status: String }'), [])
+  assert.deepEqual(
+    opNames(
+      'schema { mutation: M }\ninput M { a: Int }\ninterface M { b: Int }\ntype Audit { query: M }',
+    ),
+    [],
+  )
+  assert.deepEqual(opNames('extend type Query @shareable\ntype Note { id: ID! }'), [])
+})
+
+test('SDL in a directory the digest withholds yields its operations; its path stays unpublished', t => {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-sdl-withheld-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const dir = join(root, 'services', 'credentials')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'schema.graphql'), 'type Mutation { rotateKey(id: ID!): Boolean }\n')
+  // Clean twin: a withheld document without a root operation adds no row, not even the transport one.
+  writeFileSync(join(dir, 'a.graphql'), 'type Key { id: ID! }\ntoken: CANARY\n')
+  const { digest } = buildSurfaceTopology(root, null)
+  assert.equal(digest.repoFiles, '')
+  assert.doesNotMatch(digest.repoTree, /credentials/)
+  const rows = extractStaticSdlRoutes(root).routes.map(r => [r.pathTemplate, r.codeLocation.file])
+  const file = 'services/credentials/schema.graphql'
+  assert.deepEqual(rows, [
+    ['/graphql', file],
+    ['/graphql#gql:mutation:rotateKey', file],
+  ])
 })

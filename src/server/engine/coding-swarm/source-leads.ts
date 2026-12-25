@@ -3,8 +3,9 @@
  * hand off leads via `kovo-board lead` and their final text reply; both otherwise live only in the in-memory
  * `SwarmBoard` / worker summary, which `pool.dispose()` / `board.dispose()` clear at run shutdown.
  *
- *   - `board_lead`  -> the worker's OWN lead events read back from the run's one board after a successful
- *                      `kovo-board` command (incremental cursor: each lead persists at most once; argv never re-parsed).
+ *   - `board_lead`  -> each lead the worker appends to the run's one board, inside the append itself
+ *                      (`SwarmBoard.observeOwnLeads`): a refused write's lead is durable before anyone can acquit it or its
+ *                      worker can exit. A `kovo-board attach` names the unrouted lead whose stored row takes the route.
  *   - `final_reply` -> a child session's text-only final reply, persisted before its session ends (the Root's
  *                      replies never end its session, so it has none).
  *   - `wire_fact`   -> a host-authored lead (`workerId: 'host'`) for one bound wire anomaly of the run's route ledger
@@ -14,6 +15,7 @@
  * the durable `coding_swarm.board.lead_acquitted` run event, which outlives `board.dispose()`.
  */
 import { join } from 'node:path'
+import type { RuntimeSourceLead } from '../../core/ports/kovo-scan-runtime.ts'
 import { redact } from '../../redact.ts'
 import type {
   BoardLeadHost,
@@ -22,12 +24,7 @@ import type {
   LeadWireRow,
 } from './board-lead-lifecycle.ts'
 import type { MinimalSwarmRuntime, MinimalWorkerOptions } from './worker-loop.ts'
-import {
-  ROOT_ONLY_LEAD_AREA,
-  UNANCHORED_LEAD,
-  type LeadAnchor,
-  type SwarmBoard,
-} from './swarm-board.ts'
+import { ROOT_ONLY_LEAD_AREA, UNANCHORED_LEAD, type SwarmBoard } from './swarm-board.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { ROUTE_LEDGER_FILE } from './seam-surface-adapter.ts'
 import { renderWireAnomaly, type WireAnomaly } from './seam-surface-anomaly.ts'
@@ -39,7 +36,7 @@ import type { SourceRouteSink } from './source-route-sink.ts'
 import { isMissingFile, readFrom } from './wire-index-tail.ts'
 
 /** The run event one acquittal persists as (`detail`: a {@link LeadAcquittal} with its text redacted). */
-export const LEAD_ACQUITTED_EVENT = 'coding_swarm.board.lead_acquitted'
+const LEAD_ACQUITTED_EVENT = 'coding_swarm.board.lead_acquitted'
 
 /** One `route-ledger.jsonl` line; `null` for a malformed row, one naming no origin included (it is no evidence on any route). */
 function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
@@ -98,15 +95,26 @@ export interface SourceLeadEmitterOptions {
   readonly ledger: { readonly sourceRoutes: SourceRouteSink }
 }
 
-/** One worker session's source-lead emitter (its board cursor is session-scoped; no per-run state outlives it). */
+/** What one emission adds to its session's identity. */
+type EmittedLead<L = RuntimeSourceLead> = L extends RuntimeSourceLead
+  ? Omit<L, 'workerId' | 'mode' | 'area'>
+  : never
+
+/** One worker session's source-lead emitter (`board.dispose()` drops its lead observer). */
 export class SourceLeadEmitter {
   private readonly o: SourceLeadEmitterOptions
-  private cursor = 0
   private lastReply = ''
   private readonly leadHost: BoardLeadHost
 
   constructor(o: SourceLeadEmitterOptions) {
     this.o = o
+    const { board, workerId } = o
+    board.observeOwnLeads(workerId, (lead, attachedFrom) => {
+      const { seq: boardSeq, targetArea, route, routePath, oracle } = lead
+      const text = board.uncutTextOf(lead)
+      const post = { source: 'board_lead', boardSeq, attachedFrom } as const
+      this.emit({ ...post, targetArea, route, routePath, oracle, text })
+    })
     this.leadHost = {
       repoRoot: () => o.rt.repo?.rootDir ?? null,
       readWire: cursor =>
@@ -122,58 +130,26 @@ export class SourceLeadEmitter {
     }
   }
 
-  /** One `kovo-board` command on the run's board; a successful one persists the worker's new lead posts. */
+  /** One `kovo-board` command on the run's board; each lead it posts persists as it is appended. */
   runBoardCommand(argv: readonly string[], stdin: string | undefined): CodingSwarmToolOutput {
     const { board, workerId, ledger } = this.o
     const { sourceRoutes } = ledger
-    const out = runKovoBoardCommand(board, workerId, argv, stdin, sourceRoutes, this.leadHost)
-    if (out.exitCode === 0) this.persistOwnLeads()
-    return out
-  }
-
-  /**
-   * Persist every lead this worker posted since the previous call, uncut (the board event is display-clipped). A
-   * refused-write lead a sibling already ruled out is skipped (`BoardLeadLifecycle.awaitsStore`).
-   */
-  private persistOwnLeads(): void {
-    const { board } = this.o
-    const { cursor, events } = board.readDeltaSince(this.cursor)
-    this.cursor = cursor
-    for (const e of events) {
-      if (e.kind !== 'note' || e.audience !== 'lead' || e.workerId !== this.o.workerId) continue
-      if (!board.leads.awaitsStore(e.seq)) continue
-      this.emit('board_lead', e.targetArea, e, e.routePath, board.uncutTextOf(e))
-      board.leads.markStored(e.seq)
-    }
+    return runKovoBoardCommand(board, workerId, argv, stdin, sourceRoutes, this.leadHost)
   }
 
   /** A child's text-only reply (possibly its session's last word); a blank or repeated reply carries no new lead. */
   finalReply(text: string): void {
     if (this.o.role.kind === 'root' || !text.trim() || text === this.lastReply) return
     this.lastReply = text
-    this.emit('final_reply', null, UNANCHORED_LEAD, null, text)
+    const { route, oracle } = UNANCHORED_LEAD
+    this.emit({ source: 'final_reply', targetArea: null, route, routePath: null, oracle, text })
   }
 
-  private emit(
-    source: 'board_lead' | 'final_reply',
-    targetArea: string | null,
-    { route, oracle }: LeadAnchor,
-    routePath: string | null,
-    text: string,
-  ): void {
+  private emit(post: EmittedLead): void {
     const { rt, workerId, area, role } = this.o
     // Raw worker text: the persistence binding (`bindSwarmLeadPersistence`) redacts it, then encodes it as inert text.
-    rt.kernel.postSourceLead({
-      workerId,
-      mode: role.kind === 'root' ? 'root' : 'child',
-      area,
-      targetArea,
-      route,
-      routePath,
-      oracle,
-      text,
-      source,
-    })
+    const mode = role.kind === 'root' ? 'root' : 'child'
+    rt.kernel.postSourceLead({ workerId, mode, area, ...post })
   }
 }
 
@@ -216,5 +192,4 @@ export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
     text,
     source: 'wire_fact',
   })
-  board.leads.markStored(post.event.seq)
 }

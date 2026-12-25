@@ -61,6 +61,7 @@ function hop(n: number, who: Who | null, path: string, json: unknown, o: Partial
     actorPersona: who,
     actorTenant: who ? WHO[who].tenant : null,
     actorRole: who ? WHO[who].role : null,
+    stateUniverse: { kind: 'unattested' },
     ...o,
     requestHeaders: {
       ...(who ? { authorization: `kovo-credential:persona:${who}` } : {}),

@@ -3,6 +3,7 @@
  * JSON-RPC framing is read by the one carrier reader approval leases use (`readJsonRpcCarrier`). `classifyRequestMutation`
  * is the sole mutation-kind source for admission AND the Tier-3 approval judge (leaf module: no cycle).
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   detectMethodOverride,
   isReadOnlyEgressRequest,
@@ -64,7 +65,7 @@ function carriesGraphqlOperation(input: {
 }
 
 export function classifyRequestMutation(input: {
-  origin?: string | undefined
+  origin?: CanonicalOrigin | undefined
   method: string
   pathAndQuery: string
   body?: string | null | undefined

@@ -53,6 +53,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import {
   classifyKernelRejectCode,
@@ -408,7 +409,8 @@ const exactTargetKey = (op: string, path: string): string => JSON.stringify([op,
 function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
   const op = probe ? operationOf(probe, s) : null
-  if (!probe || !op) return null
+  // A probe whose sender is unrecorded is neither a live authenticated serve nor an anonymous one.
+  if (!probe || !op || isActorlessKisFact(probe)) return null
   const sameOp = s.facts.filter(f => f !== probe && operationOf(f, s) === op)
   const anon = anonFactsOf(s, probe, sameOp)
   const witness: RejectCodeWitnessContext = {

@@ -1,3 +1,4 @@
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type {
@@ -15,7 +16,7 @@ const VALID =
 function judgeWith(raw: string) {
   return evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://api.example.com',
+    origin: requireCanonicalOrigin('https://api.example.com'),
     method: 'POST',
     pathAndQuery: '/api/profile/update',
     personaHandle: 'user_a',
@@ -76,7 +77,7 @@ test('C75-M13: provider call site requests a tool-less strict-JSON completion an
   const evaluate = () =>
     evaluateTier3Approval({
       policy: 'auto_review',
-      origin: 'https://api.example.com',
+      origin: requireCanonicalOrigin('https://api.example.com'),
       method: 'POST',
       pathAndQuery: '/api/profile/update',
       personaHandle: 'user_a',

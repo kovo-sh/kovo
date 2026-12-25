@@ -35,6 +35,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchPreparedExchange, prepareJarExchange } from './prove-host-dispatch.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { urlArgumentOf } from './prove-realm-shim-bridge.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { inAfterEachCleanup } from './prove-round-lifecycle.ts'
@@ -55,7 +56,7 @@ export const KOVO_AUTH_JAR_DECLARATIONS = [
   '/** Isolated host-custodied anonymous cookie jar for login / step-up transitions (no manual cookies or auth headers; user.secret(slot) placeholders resolve in headers / body on the wire only). */',
   'interface KovoAuthJar {',
   '  readonly id: string',
-  "  fetch(url: string, init?: Omit<KovoFetchInit, 'cookies' | 'redirect'> & { redirect?: 'manual' | 'error' }): Promise<KovoResponse>",
+  "  fetch(url: string | URL, init?: Omit<KovoFetchInit, 'cookies' | 'redirect'> & { redirect?: 'manual' | 'error' }): Promise<KovoResponse>",
   '}',
   '',
 ].join('\n')
@@ -197,7 +198,8 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
     ledger.jars.set(jarId, record)
     core.onCounter?.('coding_prove.auth_jar.opened')
 
-    const fetch = (url: unknown, init?: unknown): Promise<unknown> => {
+    const fetch = (input: unknown, init?: unknown): Promise<unknown> => {
+      const url = urlArgumentOf(input) // read at the call: the gate normalizes later
       const framed = frameAt(captureScriptCall(fetch, scriptFile, 'kovo.jar.fetch'))
       const cleanup = inAfterEachCleanup()
       return gate(async () => {

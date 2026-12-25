@@ -765,6 +765,12 @@ function assertNever(x: never): never {
   throw new TypeError(`kis: unknown causal capsule family ${JSON.stringify(x)}`)
 }
 
+/** The kernel's own leaf reason of a miss (its `:arm` suffix cut); `null`: confirmed, or an obligation-tree miss. */
+export function causalLeafReasonOf(r: CausalProofFacadeResult): string | null {
+  if (r.ok || 'cause' in r.unsat) return null
+  return r.unsat.reason.split(':', 1)[0] || null
+}
+
 /** The one verdict projection of a causal evaluation (capture and replay both key on it). */
 export function causalKisVerdictOf(r: CausalProofFacadeResult): {
   readonly confirmed: boolean

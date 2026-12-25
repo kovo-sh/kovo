@@ -5,6 +5,7 @@
  * `extraHeaders` value stays a fail-closed `primary_credential` needle, and a credential-bearing name declared as a
  * routing header fails closed at load time.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -35,7 +36,7 @@ import type { WireCredentialProvenance } from '../src/server/core/ports/kernel-h
 import { AUTH_OR_BYPASS_HEADER_RE } from '../src/server/proof-kernel/reflection.ts'
 import { Store } from '../src/server/store.ts'
 
-const ORIGIN = 'https://app.routing.example'
+const ORIGIN = requireCanonicalOrigin('https://app.routing.example')
 /** A shared platform tenant selector outside the kernel's anon-strip bypass grammar (`x-tenant-*` is stripped). */
 const TENANT_HEADER = 'Platform-TenantId'
 

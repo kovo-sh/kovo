@@ -5,6 +5,7 @@
  * finalize-time per-origin coverage facts, and pure-v9 Report/UI parity (OWASP coverage cells via a
  * host callback, seeded chain-step settlement, threat-model entries, Wave-2 round telemetry).
  */
+import type { CanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import { projectLabVendorRoutes } from '../boundary/custody/lab-vendor-routes.ts'
 import { authorizeStateChange, type StateChangeApprovalContext } from '../boundary/transport/approval-judge.ts'
@@ -59,7 +60,7 @@ function auditMetaDetail(meta: BrokerAuditMeta | undefined, secrets: readonly Na
 /** Public Tier-3 state change: active operator lease (shared `authorizeStateChange`, as v8), else Tier-3 `yolo` (never `prod_readonly`
  * or race/RCE/compressed/method-override shapes). Denials emit an explicit `state_change_requires_approval` event; never silent. */
 function authorizePublicStateChange(host: LiveRunGraph, f: Run, assignmentId: string, secrets: readonly NamedSecret[], denied: Set<string>,
-  origin: string, method: string, pathAndQuery: string, c?: StateChangeApprovalContext): StateChangeDecision {
+  origin: CanonicalOrigin, method: string, pathAndQuery: string, c?: StateChangeApprovalContext): StateChangeDecision {
   const leaseAuthorizes = host.storage.approvalLeaseAuthorizer(f.id)
   const leased = authorizeStateChange({
     runId: f.id, origin, method, pathAndQuery, scopeRevision: f.scopeRevision, context: c ?? null, leaseAuthorizes,
@@ -83,7 +84,7 @@ function authorizePublicStateChange(host: LiveRunGraph, f: Run, assignmentId: st
 /** Local-lab Tier-3 state change through the shared `authorizeStateChange` (as v8), so a shared explore/recon hop's
  * destructive write (`hopCustody: 'shared_explore'`) is refused and audited; an isolated prove round stays approved. */
 function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: string, secrets: readonly NamedSecret[],
-  reconAlternative: ReconIsolatedAlternative, disposableObjects: RunDisposableObjectPort, origin: string, method: string,
+  reconAlternative: ReconIsolatedAlternative, disposableObjects: RunDisposableObjectPort, origin: CanonicalOrigin, method: string,
   pathAndQuery: string, c?: StateChangeApprovalContext,
 ): StateChangeDecision {
   if (!isLocalLabAllowed() || f.capabilityTier < 3 || (f.approvalPolicy ?? 'auto_review') === 'strict')

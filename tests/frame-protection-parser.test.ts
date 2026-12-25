@@ -1,3 +1,4 @@
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import type { IncomingHttpHeaders } from 'node:http'
 import { test } from 'node:test'
@@ -6,7 +7,7 @@ import { observed } from '../src/server/boundary/transport/broker-helpers.ts'
 const url = new URL('https://app.test/')
 const frame = (headers: IncomingHttpHeaders) =>
   observed(
-    url.origin,
+    requireCanonicalOrigin(url.origin),
     url,
     { status: 200, headers: { 'content-type': 'text/html', ...headers } },
     'public response',

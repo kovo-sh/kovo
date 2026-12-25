@@ -1,3 +1,4 @@
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { accessSync, constants, readFileSync, type Stats, statSync } from 'node:fs'
 import {
   CUSTODY_MANIFEST,
@@ -320,7 +321,7 @@ export function refreshPersonaSession(persona: ResolvedPersona): MintedPersonaSe
 
 export function buildPersonaHeader(
   persona: ResolvedPersona,
-  origin: string,
+  origin: CanonicalOrigin,
 ): Record<string, string> | null {
   if (!persona.originAllowlist.includes(origin)) return null
   let frame: PersonaCredentialFrame | null = null

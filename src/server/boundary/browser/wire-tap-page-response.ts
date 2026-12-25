@@ -2,6 +2,7 @@
  * C-REDACT-DOM page-response custody for the scoped-browser wire tap: which bytes Chromium executes for one broker
  * exchange, and the visit-wide redaction union DOM egress re-redacts those bytes with.
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { BROWSER_FULFILL_BODY_MAX_BYTES } from '../../run-safety-budgets.ts'
@@ -113,7 +114,7 @@ export class BrowserResponseTruncated extends Error {
  */
 export function admitCutResponse(
   resourceType: string,
-  origin: string,
+  origin: CanonicalOrigin,
   exchange: BrokerExchangeResult,
   raw: RawUpstreamResponse | null,
 ): void {

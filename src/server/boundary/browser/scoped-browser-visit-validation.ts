@@ -5,7 +5,11 @@
  * `scoped-browser.ts` facade and is passed in.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import {
+  toCanonicalOrigin,
+  type CanonicalOrigin,
+  requireCanonicalOrigin,
+} from '../../core/ports/floor-and-load.ts'
 import { BrokerDenied } from '../transport/broker.ts'
 import type { Grant } from '../transport/broker.ts'
 import { validateSetInputFilesAction } from './scoped-browser-file-inputs.ts'
@@ -62,8 +66,8 @@ export function validateVisitTarget(
   req: Pick<BrowserVisitRequest, 'origin' | 'pathAndQuery'>,
   grant: Grant,
   hasDestructiveInput: DestructiveInputCheck,
-): { initialOrigin: string; targetUrl: URL } {
-  const initialOrigin = new URL(req.origin).origin
+): { initialOrigin: CanonicalOrigin; targetUrl: URL } {
+  const initialOrigin = requireCanonicalOrigin(new URL(req.origin).origin)
   if (isMalformedVisitPath(req.pathAndQuery)) {
     grant.audit('denied', initialOrigin)
     throw new BrokerDenied('Invalid browser visit path.')

@@ -2,6 +2,7 @@
  * Blindspot Audit #4 (P1-5, P2-1, P2-3, P2-4): local-lab DNS-rebind containment, pinned-IP proxy authorities,
  * real-port broker validation (Docker control endpoint deny), and port-443-only host asset patterns.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { egressVerdict, interactivePolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { once } from 'node:events'
@@ -267,17 +268,34 @@ test('P2-4 asset scope: host-only patterns match port 443 only and never grant l
       '10.0.0.5:8080',
     ],
   }
-  assert.equal(isAssetOriginAllowed('https://cdn.example.test', scope), true)
-  assert.equal(isAssetOriginAllowed('https://cdn.example.test:8443', scope), false)
-  assert.equal(isAssetOriginAllowed('http://cdn.example.test', scope), false)
-  assert.equal(isAssetOriginAllowed('https://a.static.example.test', scope), true)
-  assert.equal(isAssetOriginAllowed('https://a.static.example.test:6379', scope), false)
-  assert.equal(isAssetOriginAllowed('https://127.0.0.1', scope), false)
-  assert.equal(isAssetOriginAllowed('http://127.0.0.1:6379', scope), false)
-  assert.equal(isAssetOriginAllowed('https://localhost', scope), false)
-  assert.equal(isAssetOriginAllowed('http://10.0.0.5:8080', scope), false)
   assert.equal(
-    isAssetOriginAllowed('https://cdn.example.test', { origins: ['https://cdn.example.test'] }),
+    isAssetOriginAllowed(requireCanonicalOrigin('https://cdn.example.test'), scope),
+    true,
+  )
+  assert.equal(
+    isAssetOriginAllowed(requireCanonicalOrigin('https://cdn.example.test:8443'), scope),
+    false,
+  )
+  assert.equal(
+    isAssetOriginAllowed(requireCanonicalOrigin('http://cdn.example.test'), scope),
+    false,
+  )
+  assert.equal(
+    isAssetOriginAllowed(requireCanonicalOrigin('https://a.static.example.test'), scope),
+    true,
+  )
+  assert.equal(
+    isAssetOriginAllowed(requireCanonicalOrigin('https://a.static.example.test:6379'), scope),
+    false,
+  )
+  assert.equal(isAssetOriginAllowed(requireCanonicalOrigin('https://127.0.0.1'), scope), false)
+  assert.equal(isAssetOriginAllowed(requireCanonicalOrigin('http://127.0.0.1:6379'), scope), false)
+  assert.equal(isAssetOriginAllowed(requireCanonicalOrigin('https://localhost'), scope), false)
+  assert.equal(isAssetOriginAllowed(requireCanonicalOrigin('http://10.0.0.5:8080'), scope), false)
+  assert.equal(
+    isAssetOriginAllowed(requireCanonicalOrigin('https://cdn.example.test'), {
+      origins: ['https://cdn.example.test'],
+    }),
     true,
   )
 })

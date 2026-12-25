@@ -17,6 +17,8 @@ const DISCOVERY_TASK_WORKER_ENTRY =
 const SURFACE_PARSE_ROUTE: ComputeTaskRoute = Object.freeze({
   lane: 'thread',
   workerEntry: DISCOVERY_TASK_WORKER_ENTRY,
+  // The pool's standard body budget is below `DECLARED_SPEC_MAX_FILE_BYTES`, the ceiling the worker entry enforces.
+  payloadBudget: 'graph',
 })
 
 /** Parse untrusted JSON or YAML-like text (OpenAPI / route-map) inside the bounded worker pool. */

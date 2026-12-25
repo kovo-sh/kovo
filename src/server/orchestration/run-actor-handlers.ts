@@ -4,6 +4,7 @@
  * reconciliation. The concrete `RunTier3ApprovalCoordinator` (`run-actor.ts`) extends this base with
  * settled-worker reconciliation and the single direct approval-row write (`settlePendingApprovalRequest`).
  */
+import { toCanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import { and, eq } from 'drizzle-orm'
 import {
   evaluateTier3Approval,
@@ -57,8 +58,11 @@ export abstract class RunTier3ApprovalCoordinatorBase {
       }
     }
 
+    const origin = toCanonicalOrigin(input.origin)
+    if (origin === null)
+      return { approved: false, deniedReason: 'The request origin is not an http(s) URL origin.' }
     const facts = buildWorkerApprovalRequestFacts(run, {
-      origin: input.origin,
+      origin,
       method: input.method,
       pathAndQuery: input.pathAndQuery,
       personaHandle: input.personaHandle ?? null,
@@ -70,7 +74,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
     })
     const evaluation = await evaluateTier3Approval({
       policy: run.approvalPolicy ?? 'auto_review',
-      origin: input.origin,
+      origin,
       method: input.method,
       pathAndQuery: input.pathAndQuery,
       scopeRevision: run.scopeRevision,

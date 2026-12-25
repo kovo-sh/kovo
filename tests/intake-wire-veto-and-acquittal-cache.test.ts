@@ -289,6 +289,7 @@ async function liveRun(t: TestContext) {
   const claim = (route: string, oracle: string, text: string): void =>
     void board({
       ...{ source: 'board_lead', workerId: 'w1', area: 'src', targetArea: null, mode: 'child' },
+      ...{ boardSeq: 1, attachedFrom: null },
       ...{ route, routePath: null, oracle, text },
     })
   const close = async () => {

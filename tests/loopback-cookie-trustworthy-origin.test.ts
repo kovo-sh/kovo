@@ -10,6 +10,7 @@
  *   - the clean twin (no ACAO reflection) rejects on headers before Chromium launches.
  * Real-Chromium cases skip (with the launch error) only when this node has no Playwright Chromium; `$0`, loopback only.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { custodyCookieOfRecord } from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import { cookieCodec } from '../src/server/boundary/auth/auth-credential-codec.ts'
 import assert from 'node:assert/strict'
@@ -94,7 +95,7 @@ describe('trustworthy-origin cookie custody (unit)', () => {
 
   test('pageCookieOf: loopback keeps/repairs None as Secure, never upgrades Lax/Strict; off-loopback http downgrades', () => {
     const base = { name: 'sid', value: SESSION, domain: '127.0.0.1', path: '/' }
-    const loop = 'http://127.0.0.1:8000'
+    const loop = requireCanonicalOrigin('http://127.0.0.1:8000')
     const secureNone = pageCookieOf(
       custodyCookieOfRecord({ ...base, secure: true, sameSite: 'None' as const }),
       loop,
@@ -112,7 +113,7 @@ describe('trustworthy-origin cookie custody (unit)', () => {
     const internal = { ...base, domain: 'app.internal' }
     const offLoop = pageCookieOf(
       custodyCookieOfRecord({ ...internal, secure: false, sameSite: 'None' as const }),
-      'http://app.internal:8000',
+      requireCanonicalOrigin('http://app.internal:8000'),
     )!
     assert.deepEqual([offLoop.secure, offLoop.sameSite], [false, 'Lax'])
   })

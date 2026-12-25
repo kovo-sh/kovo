@@ -10,6 +10,6 @@ export {
 } from './argv.ts'
 export { buildCodeGraph } from './builder.ts'
 export { codeGraphFailureReason } from './failure-reason.ts'
-export { renderHeaderHeads } from './overview.ts'
+export { readIndexedFiles, renderHeaderHeads } from './overview.ts'
 export { runCodeGraphQuery } from './query.ts'
 export type { BuildStats, QueryOptions, QueryOutput, TierFilter, WalkDepth } from './types.ts'

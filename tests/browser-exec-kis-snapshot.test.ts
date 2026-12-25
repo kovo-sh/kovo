@@ -8,7 +8,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import { causalKisVerdictOf } from '../src/server/verify/replay/kis-causal-capsule.ts'
+import {
+  causalKisVerdictOf,
+  causalLeafReasonOf,
+} from '../src/server/verify/replay/kis-causal-capsule.ts'
 import {
   captureCausalProofSnapshot,
   kernelFamilyOf,
@@ -130,7 +133,10 @@ test('browser_exec capture persists a secret-free causal capsule that replays to
 test('clean-twin negative control replays as the same rejection', () => {
   const { facade, json } = persist(armed(true))
   assert.equal(facade.ok, false)
-  const replay = evaluateSnapshot(parseKernelInputSnapshot(json)!)
+  const parsed = parseKernelInputSnapshot(json)!
+  assert.ok(parsed.failedStage, 'the kernel leaf reason is kept')
+  assert.equal(parsed.failedStage, causalLeafReasonOf(facade))
+  const replay = evaluateSnapshot(parsed)
   assert.equal(replay?.confirmed, false)
   assert.deepEqual(
     { confirmed: replay?.confirmed, reasonCode: replay?.reasonCode, reason: replay?.reason },

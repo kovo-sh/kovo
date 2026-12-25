@@ -16,6 +16,7 @@
  *
  * The 64-bit {@link affordanceFingerprint} of the issuing UI state is the ledger `stateId`.
  */
+import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { randomUUID } from 'node:crypto'
 import type { CsrfBind } from '../../../replay-spec.ts'
 import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard } from '../../core/scope/policy.ts'
@@ -338,7 +339,7 @@ async function mirrorJarCookies(
     const scope = { ...(persona ? { persona } : {}), session, runId, assignmentId, sessionGroupRole, forkFromRound, forkDial }
     const delta = site.broker.jarRotationDeltaForBrowser(scope, origin)
     admitVisitSecrets(site.secrets, jarMirrorSecrets(delta))
-    await mirrorJarDelta(context, delta, origin)
+    await mirrorJarDelta(context, delta, requireCanonicalOrigin(origin))
   } catch {
     // Best-effort mirroring: a cookie that Playwright rejects must never fail a visit.
   }
@@ -642,7 +643,9 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     if (!assetHydration && site.requestGuard.kind !== 'guarded' && rotatesJar(exchange)) {
       await mirrorJarCookies(context, site, persona, url.origin, lease)
     }
-    if (responseBodyCeilingCut(exchange)) admitCutResponse(req.resourceType, req.url.origin, exchange, capture.raw)
+    if (responseBodyCeilingCut(exchange)) {
+      admitCutResponse(req.resourceType, requireCanonicalOrigin(req.url.origin), exchange, capture.raw)
+    }
     tap?.('sent', persona)
     const page = pageResponseOf(exchange, capture.raw)
     admitVisitSecrets(site.secrets, page.secrets)

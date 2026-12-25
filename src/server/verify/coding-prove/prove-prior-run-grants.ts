@@ -116,15 +116,17 @@ type RunAxisStamps = Pick<TenancyCanaryExchange, 'seq' | 'factLogSeq'> &
   HostOrderFields &
   HostUniverseStamp
 
-/** P46: the one universe the dispatch ledger attests `fact` reached (no stamp when no dispatch covered it). */
+const UNATTESTED: HostUniverseStamp = { stateUniverse: Object.freeze({ kind: 'unattested' }) }
+
+/** P46: the one universe the dispatch ledger attests `fact` reached (`unattested` when no single dispatch covers it). */
 function universeStampOf(
   factLog: HostFactLog,
   fact: Readonly<HostExchangeFact>,
 ): HostUniverseStamp {
   const universes = originDispatchLedgerOf(factLog).universesOf([fact])
-  if (universes.kind === 'any') return {}
+  if (universes.kind === 'any') return UNATTESTED
   const [id, ...others] = universes.ids
-  if (id === undefined || others.length > 0) return {}
+  if (id === undefined || others.length > 0) return UNATTESTED
   return {
     stateUniverse: id === CANONICAL_UNIVERSE ? { kind: 'canonical' } : { kind: 'fork', forkId: id },
   }
@@ -145,7 +147,7 @@ function runAxisStampsOf(factLog: HostFactLog, fact: Readonly<HostExchangeFact>)
   }
 }
 
-const UNSTAMPED_ROUND_HOP: HostOrderFields = Object.freeze({ sentOrder: null, doneOrder: null })
+const UNSTAMPED_ROUND_HOP = Object.freeze({ sentOrder: null, doneOrder: null, ...UNATTESTED })
 
 /**
  * The tenancy round view's order stamps: on a bound run log, the run-wide axis of the exchange's matching fact (an
@@ -156,9 +158,9 @@ export function roundRunAxisStamps(
   evidence: ProveEvidenceBinding,
   ex: Pick<RecordedProveExchange, 'exchangeId' | 'method' | 'origin' | 'path'>,
   roundOrder: HostOrderFields,
-): Partial<RunAxisStamps> {
+): HostUniverseStamp & Partial<RunAxisStamps> {
   const factLog = evidenceFactLog(evidence)
-  if (!factLog) return roundOrder
+  if (!factLog) return { ...roundOrder, ...UNATTESTED }
   const fact = matchedFact(factLog, ex)
   return fact ? runAxisStampsOf(factLog, fact) : UNSTAMPED_ROUND_HOP
 }
@@ -278,7 +280,7 @@ function toPriorRunGrant(
   dir: ProvePriorRunGrantPersonas,
   factLog: HostFactLog,
   custody: FactCredentialCustody,
-): TenancyCanaryExchange {
+): TenancyCanaryExchange & HostUniverseStamp {
   const fact = factLog.getExchange(ex.exchangeId)
   const url = new URL(ex.pathAndQuery, ex.origin)
   const { persona, fingerprint, jarLineage, ...info } = priorRunPersonaCustodyOf(
@@ -312,7 +314,7 @@ function toPriorRunGrant(
     credentialFingerprint: fingerprint,
     ...(jarLineage ? { jarLineage } : {}),
     // C10V16-P0-3: the proof pool's run-wide axis (`seq` included); a candidate with no fact keeps its index, unstamped.
-    ...(fact ? runAxisStampsOf(factLog, fact) : {}),
+    ...(fact ? runAxisStampsOf(factLog, fact) : UNATTESTED),
   }
 }
 
@@ -324,7 +326,7 @@ export function provePriorRunGrants(
   evidence: ProveEvidenceBinding,
   round: readonly { readonly exchangeId: string }[],
   dir: ProvePriorRunGrantPersonas,
-): { readonly priorRunGrants: readonly TenancyCanaryExchange[] } {
+): { readonly priorRunGrants: readonly (TenancyCanaryExchange & HostUniverseStamp)[] } {
   const factLog = evidenceFactLog(evidence)
   if (!factLog) return { priorRunGrants: [] }
   // Run-wide (every sibling worker and every earlier round of this proof): only the settling round's own ids drop.
@@ -340,7 +342,7 @@ export function provePriorRunGrants(
     if (linked) custody.tokenLinked += 1
     return linked
   }
-  const toGrant = (ex: RecordedRequestExchange, seq: number): TenancyCanaryExchange => {
+  const toGrant = (ex: RecordedRequestExchange, seq: number) => {
     const fact = factLog.getExchange(ex.exchangeId)
     const held = fact ? factCredentialCustodyOf(fact) : UNRECORDED_CUSTODY
     if (ex.persona) custody[held.kind === 'recorded' ? 'read' : 'unrecorded'] += 1

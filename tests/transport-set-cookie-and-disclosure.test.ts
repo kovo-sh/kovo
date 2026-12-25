@@ -1,3 +1,4 @@
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import type { IncomingHttpHeaders } from 'node:http'
 import { test } from 'node:test'
@@ -57,7 +58,7 @@ test('parseSetCookies: Secure=1 is Secure (RFC 6265 §5.2.5) and SameSite = Lax 
 
 const observe = (headers: IncomingHttpHeaders) =>
   observed(
-    'https://app.example',
+    requireCanonicalOrigin('https://app.example'),
     new URL('https://app.example/'),
     { status: 200, headers },
     'public response',

@@ -2,6 +2,7 @@
  * The Tier-3 approval judge derives JSON-RPC / GraphQL risk solely from the canonical admission
  * `classifyRequestMutation` kind (`request-admission-mutation.ts`); it carries no second regex classifier.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
@@ -15,7 +16,7 @@ import {
 } from '../src/server/boundary/transport/request-admission.ts'
 import * as requestShape from '../src/server/boundary/transport/approval-judge-request-shape.ts'
 
-const ORIGIN = 'https://app.example.test'
+const ORIGIN = requireCanonicalOrigin('https://app.example.test')
 const JSON_HEADERS = { 'content-type': 'application/json' }
 const rpc = (method: string): string =>
   JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: {} })

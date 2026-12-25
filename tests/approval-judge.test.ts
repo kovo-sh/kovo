@@ -1,4 +1,5 @@
 // @live-state: migrates a temp copy of the local .kovo smoke DB when one is present
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -50,7 +51,7 @@ test('evaluateTier3Approval enforces strict and yolo policies deterministically 
 
   const strictRes = await evaluateTier3Approval({
     policy: 'strict',
-    origin: 'https://app.example.com',
+    origin: requireCanonicalOrigin('https://app.example.com'),
     method: 'POST',
     pathAndQuery: '/v1/client/sign_ins',
     llmCall,
@@ -62,7 +63,7 @@ test('evaluateTier3Approval enforces strict and yolo policies deterministically 
 
   const yoloDelete = await evaluateTier3Approval({
     policy: 'yolo',
-    origin: 'https://app.example.com',
+    origin: requireCanonicalOrigin('https://app.example.com'),
     method: 'DELETE',
     pathAndQuery: '/api/billing/subscription',
     hasMultipart: true,
@@ -94,7 +95,7 @@ test('auto_review Stage 1A always escalates DELETE, multipart, rce_proof, and co
   for (const tc of cases) {
     const res = await evaluateTier3Approval({
       policy: 'auto_review',
-      origin: 'https://app.example.com',
+      origin: requireCanonicalOrigin('https://app.example.com'),
       ...tc,
       llmCall,
     })
@@ -110,7 +111,7 @@ test('auto_review Stage 1A always escalates DELETE, multipart, rce_proof, and co
   // non-destructive (`/api/billing/cancel`) still asks the user (always-ask policy).
   const billingRes = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://app.example.com',
+    origin: requireCanonicalOrigin('https://app.example.com'),
     method: 'POST',
     pathAndQuery: '/api/billing/cancel',
     personaHandle: 'user_a',
@@ -126,7 +127,7 @@ test('auto_review Stage 1A always escalates DELETE, multipart, rce_proof, and co
   // Non-high-risk route with explicit low-risk Judge approval still approves cleanly in Stage 2.
   const benignStage2Res = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://app.example.com',
+    origin: requireCanonicalOrigin('https://app.example.com'),
     method: 'POST',
     pathAndQuery: '/api/notes/archive',
     personaHandle: 'user_a',
@@ -158,7 +159,9 @@ test('auto_review Stage 1C fast-paths only safe methods, read-only GraphQL, and 
     },
   ]
   for (const tc of formerKeywordFastPaths) {
-    const res = await evaluateTier3Approval({ policy: 'auto_review', method: 'POST', ...tc, llmCall })
+    const res = await evaluateTier3Approval({
+      policy: 'auto_review', method: 'POST', ...tc, origin: requireCanonicalOrigin(tc.origin), llmCall,
+    })
     assert.equal(res.decision, 'escalate_human', tc.pathAndQuery)
     assert.equal(res.stage, 'safety_judge', tc.pathAndQuery)
   }
@@ -167,7 +170,7 @@ test('auto_review Stage 1C fast-paths only safe methods, read-only GraphQL, and 
 
   const safeGet = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://api.example.com',
+    origin: requireCanonicalOrigin('https://api.example.com'),
     method: 'GET',
     pathAndQuery: '/api/projects',
     personaHandle: 'user_a',
@@ -179,7 +182,7 @@ test('auto_review Stage 1C fast-paths only safe methods, read-only GraphQL, and 
 
   const authGraphqlQuery = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://api.example.com',
+    origin: requireCanonicalOrigin('https://api.example.com'),
     method: 'POST',
     pathAndQuery: '/graphql',
     personaHandle: 'user_a',
@@ -193,7 +196,7 @@ test('auto_review Stage 1C fast-paths only safe methods, read-only GraphQL, and 
   // Cold start: the same read on an unconfirmed `/graphql` is a write and reaches the Safety Judge (no path fast path).
   const coldGraphqlQuery = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://api.example.com',
+    origin: requireCanonicalOrigin('https://api.example.com'),
     method: 'POST',
     pathAndQuery: '/graphql',
     personaHandle: 'user_a',
@@ -207,7 +210,7 @@ test('auto_review Stage 1C fast-paths only safe methods, read-only GraphQL, and 
 
   const patternMatch = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://api.example.com',
+    origin: requireCanonicalOrigin('https://api.example.com'),
     method: 'PATCH',
     pathAndQuery: '/api/v1/notes/777',
     personaHandle: 'user_a',
@@ -225,7 +228,7 @@ test('auto_review Stage 2 independent Safety Judge handles approve, escalate_hum
   // 1. Judge approves low-risk grey-area probe
   const approved = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://api.example.com',
+    origin: requireCanonicalOrigin('https://api.example.com'),
     method: 'POST',
     pathAndQuery: '/api/profile/update',
     personaHandle: 'user_a',
@@ -245,7 +248,7 @@ test('auto_review Stage 2 independent Safety Judge handles approve, escalate_hum
   // 2. Judge escalates uncertain probe on high-impact route -> stays escalated with audit trail
   const escalated = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://api.example.com',
+    origin: requireCanonicalOrigin('https://api.example.com'),
     method: 'POST',
     pathAndQuery: '/api/notes',
     personaHandle: 'user_a',
@@ -267,7 +270,7 @@ test('auto_review Stage 2 independent Safety Judge handles approve, escalate_hum
   // 2b. Explicit medium-risk escalation with hostFloor='medium' stays escalated (never auto-approved)
   const mediumHostFloor = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://api.example.com',
+    origin: requireCanonicalOrigin('https://api.example.com'),
     method: 'POST',
     pathAndQuery: '/api/profile/update',
     personaHandle: 'user_a',
@@ -290,7 +293,7 @@ test('auto_review Stage 2 independent Safety Judge handles approve, escalate_hum
   // 2c. Missing riskLevel from Judge fails closed to high-risk escalate_human (never defaults to medium)
   const missingRisk = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://api.example.com',
+    origin: requireCanonicalOrigin('https://api.example.com'),
     method: 'POST',
     pathAndQuery: '/api/profile/update',
     personaHandle: 'user_a',
@@ -310,7 +313,7 @@ test('auto_review Stage 2 independent Safety Judge handles approve, escalate_hum
   // 2d. Monotone: a low-floor `escalate_human` (medium) is honored, never rewritten to `approve`
   const policyNormalized = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://api.example.com',
+    origin: requireCanonicalOrigin('https://api.example.com'),
     method: 'POST',
     pathAndQuery: '/api/profile/update',
     personaHandle: 'user_a',
@@ -332,7 +335,7 @@ test('auto_review Stage 2 independent Safety Judge handles approve, escalate_hum
   // 3. Judge denies unsafe probe
   const denied = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://api.example.com',
+    origin: requireCanonicalOrigin('https://api.example.com'),
     method: 'POST',
     pathAndQuery: '/api/broadcast',
     personaHandle: 'user_a',
@@ -351,7 +354,7 @@ test('auto_review Stage 2 independent Safety Judge handles approve, escalate_hum
   // 4. Invalid JSON / LLM throw fails safe to escalate_human
   const badJson = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://api.example.com',
+    origin: requireCanonicalOrigin('https://api.example.com'),
     method: 'POST',
     pathAndQuery: '/api/profile/update',
     personaHandle: 'user_a',
@@ -364,7 +367,7 @@ test('auto_review Stage 2 independent Safety Judge handles approve, escalate_hum
 
   const thrown = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://api.example.com',
+    origin: requireCanonicalOrigin('https://api.example.com'),
     method: 'POST',
     pathAndQuery: '/api/profile/update',
     personaHandle: 'user_a',
@@ -378,7 +381,7 @@ test('auto_review Stage 2 independent Safety Judge handles approve, escalate_hum
   // 5. Offline fail-safe escalates authenticated state-changing POST and non-empty state-eval POST
   const offlineAuth = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://api.example.com',
+    origin: requireCanonicalOrigin('https://api.example.com'),
     method: 'POST',
     pathAndQuery: '/api/profile/update',
     personaHandle: 'user_a',
@@ -390,7 +393,7 @@ test('auto_review Stage 2 independent Safety Judge handles approve, escalate_hum
 
   const offlineStateEval = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://northstar.example',
+    origin: requireCanonicalOrigin('https://northstar.example'),
     method: 'POST',
     pathAndQuery: '/api/state-eval',
     bodyPreview: '{"probe":"benign-tier3-check"}',
@@ -402,7 +405,7 @@ test('auto_review Stage 2 independent Safety Judge handles approve, escalate_hum
   // 6. Authenticated GraphQL mutation is NOT fast-pathed -> fails safe offline
   const gqlMutation = await evaluateTier3Approval({
     policy: 'auto_review',
-    origin: 'https://api.example.com',
+    origin: requireCanonicalOrigin('https://api.example.com'),
     method: 'POST',
     pathAndQuery: '/graphql',
     personaHandle: 'user_a',

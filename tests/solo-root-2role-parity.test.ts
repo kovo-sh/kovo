@@ -17,8 +17,9 @@ import { createSynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
 import type { PlannedSynthReply, SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
+import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { readSurfaceCheckpoint } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
-import { bashReply, finishReply, lastResult } from './helpers/engine-chaos-harness.ts'
+import { bashReply, finishReply, lastResult, toolReply } from './helpers/engine-chaos-harness.ts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { startProcessContainerEngine } from './helpers/process-container-engine.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -62,6 +63,19 @@ function soloRoot(view: SynthRequestView): PlannedSynthReply {
   }
 }
 
+/** The post-run reviewer, which still argues the lead the Root acquitted on the board: the org check holds. */
+const REVIEWER_ACQUITS = toolReply('verdict', 'submit_verdict', {
+  violationCase: 'The route could serve a bill of another org.',
+  steelmanDefense: 'The handler compares the bill org with the caller org.',
+  platformGlobalAuthority: 'none',
+  executedBranchData: 'tenant_private_or_state_change',
+  executedBranchPolicy: 'unspecified',
+  restrictionBasis: 'none',
+  requirementBasis: 'none_found',
+  label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+  citations: [{ path: 'src/billing/pay.js', startLine: 1, endLine: 1, role: 'unguarded_path' }],
+})
+
 it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV prefix', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-solo-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -86,6 +100,7 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
     policy: {
       id: 'scripted',
       plan: view => {
+        if (view.toolNames.includes('submit_verdict')) return REVIEWER_ACQUITS
         if (view.toolNames.includes('spawn_worker')) outputs = view.results.map(r => r.output)
         return soloRoot(view)
       },
@@ -95,12 +110,14 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
   t.after(() => model.close())
   // The model endpoint the CLI dials: keeps the newest request's `[host progress]` lines, then relays the bytes.
   let progress: readonly string[] = []
+  let opening = ''
   const upstream = model.baseUrlFor('default')
   const relay = createServer(async (req, res) => {
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(chunk as Buffer)
     const body = Buffer.concat(chunks).toString()
     const { input = [] } = JSON.parse(body) as { input?: { role?: string; content?: unknown }[] }
+    if (opening === '') opening = JSON.stringify(input)
     const lines = input
       .filter(item => item.role === 'user')
       .map(item => JSON.stringify(item.content))
@@ -184,11 +201,17 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
   assert.deepEqual([...new Set(facts)], ['anchored_dirs=1/unknown'], report)
   assert.match(progress[0] ?? '', / max_children=0 .* unsent_operations=[1-9]/, report)
   assert.match(progress[0] ?? '', / active_provers=0 /, report)
+  // The shipped scan's Root opens with the code graph inline; its lead anchored one of the three indexed files.
+  assert.match(opening, /# code graph · 3 files/, report)
+  assert.match(progress[0] ?? '', / unvisited_graph_dirs=2\/3 unvisited_graph_files=2\/3 /, report)
   assert.equal(model.getTelemetry('default').kvPrefixDriftCount, 0, report)
 
   const { runId } = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')) as { runId: string }
   const store = new Store(join(out, 'data'), { autoRecover: false })
   const done = store.eventsAfter(runId, 0).findLast(e => e.kind === 'v9.option7.completed')
+  const reviewed = store
+    .eventsAfter(runId, 0)
+    .filter(e => e.kind === TIER2_JUDGED_EVENT.leadAbstained)
   store.close() // the next scan needs the data directory
   const counters = done?.detail['engineCounters'] as Record<string, number>
   assert.deepEqual(
@@ -198,6 +221,11 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
     ],
     [1, 1],
     report,
+  )
+  assert.deepEqual(
+    reviewed.map(e => [e.detail['operation'], e.detail['reason']]),
+    [['GET /api/bills/:id', 'label_intentionally_open']],
+    'the board acquittal leaves the lead to the blind review, which settles it once',
   )
   // The surface the first scan checkpointed opens the second one, as the prior run's facts.
   const resumed = await scan('--resume-run', runId)

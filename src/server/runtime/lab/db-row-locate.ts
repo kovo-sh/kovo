@@ -282,7 +282,9 @@ export async function locateOwnedRowKeys(
     const live = await resolveLiveRowOwnership(view, ownership.personas, signal, graph)
     const persona = live.personas.find(p => p.handle.trim().toLowerCase() === owner)
     const anchors = persona === undefined ? undefined : live.anchorsOf.get(persona.handle)
-    if (anchors?.kind !== 'anchors') return { kind: 'complete', pks: [] }
+    // An owner the live plane cannot identify was never looked for: never the empty answer of one who owns no row.
+    if (anchors === undefined) return { kind: 'refused', reason: 'owner_persona_unknown' }
+    if (anchors.kind === 'refused') return { kind: 'refused', reason: anchors.refusal.reason }
     const seen = new Set(anchors.own)
     // `own` holds `rowKey`s: `[table, pk]`.
     let level = [...anchors.own].map((k): DbRowRef => {

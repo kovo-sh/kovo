@@ -4,6 +4,7 @@
  * the client's first byte tells them apart: a TLS record opens with `0x16`, an upgrade with `GET `. A plaintext socket is
  * therefore never relayed unread because its TLS twin is granted too.
  */
+import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isLoopbackOriginGranted, matchesOriginList } from './gateway-address.ts'
 import type { EgressPolicy } from './gateway.ts'
@@ -20,20 +21,19 @@ export type TunnelCargoKind = 'plaintext_ws' | 'opaque' | 'by_first_byte'
 export function tunnelCargoOf(policy: EgressPolicy, secure: URL): TunnelCargoKind {
   // Asked as a `GET`: a rule may admit an `https:` CONNECT on behalf of its `http:` twin.
   const grants = (url: URL): boolean => {
-    if (
-      policy.allowedOrigins !== undefined &&
-      !matchesOriginList(url.origin, policy.allowedOrigins)
-    )
+    const origin = requireCanonicalOrigin(url.origin)
+    if (policy.allowedOrigins !== undefined && !matchesOriginList(origin, policy.allowedOrigins))
       return false
-    const verdict = policy.allowOrigin?.(url.origin, 'GET', url) ?? true
+    const verdict = policy.allowOrigin?.(origin, 'GET', url) ?? true
     return typeof verdict === 'boolean' ? verdict : verdict.allowed
   }
   const plaintext = new URL(secure.href)
   plaintext.protocol = 'http:'
   // The twin is dialed at the tunnel's own port: an `https:` URL leaves 443 unsaid, an `http:` one would read that as 80.
   plaintext.port = secure.port || '443'
-  const loopback = isLoopbackOriginGranted(policy, plaintext.origin)
-  if (loopback && !isLoopbackOriginGranted(policy, secure.origin)) return 'plaintext_ws'
+  const loopback = isLoopbackOriginGranted(policy, requireCanonicalOrigin(plaintext.origin))
+  if (loopback && !isLoopbackOriginGranted(policy, requireCanonicalOrigin(secure.origin)))
+    return 'plaintext_ws'
   const listed = (policy.allowLocalLab === true || policy.allowHttp === true) && grants(plaintext)
   if (listed && !grants(secure)) return 'plaintext_ws'
   return loopback || listed ? 'by_first_byte' : 'opaque'

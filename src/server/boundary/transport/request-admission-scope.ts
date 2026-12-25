@@ -9,7 +9,7 @@ import { canonicalPathAndQuery, originRoleFor } from '../../core/scope/policy.ts
 import type { EnvironmentMode, ScopePolicy } from '../../core/scope/policy.ts'
 import { grantAllowsLocalLab, resolveSafetyConfig } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
-import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
+import { isLoopbackLiteral, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type {
   AdmissionTier,
   GrantApprovalContext,
@@ -91,8 +91,8 @@ export function isPortAllowed(
  * sibling port, a DNS name resolving to loopback, RFC1918/ULA, and metadata hosts stay refused.
  */
 export function isGrantedLoopbackOrigin(
-  origin: string,
-  canRead: (origin: string) => boolean,
+  origin: CanonicalOrigin,
+  canRead: (origin: CanonicalOrigin) => boolean,
 ): boolean {
   let parsed: URL
   try {
@@ -102,7 +102,7 @@ export function isGrantedLoopbackOrigin(
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
   if (parsed.username || parsed.password) return false
-  return isLoopbackLiteral(parsed.hostname) && canRead(parsed.origin)
+  return isLoopbackLiteral(parsed.hostname) && canRead(origin)
 }
 
 /** `grantedLoopback`: the URL's origin passed {@link isGrantedLoopbackOrigin} (plaintext + exact port admitted). */
@@ -125,7 +125,7 @@ export function isSafeAdmissionUrl(
 
 export function isOriginInGrantScope(
   grant: Pick<AdmissionGrant, 'canRead' | 'scopePolicy'>,
-  origin: string,
+  origin: CanonicalOrigin,
   effectiveScopePolicy?: ScopePolicy,
 ): boolean {
   const policy = effectiveScopePolicy ?? grant.scopePolicy
@@ -203,7 +203,7 @@ export function resolveGrantApprovalContext(
 }
 
 export function matchesSandboxWriteAllowlist(
-  origin: string,
+  origin: CanonicalOrigin,
   pathname: string,
   rawPathAndQuery: string,
   patterns: readonly ApprovedEndpointPattern[],

@@ -36,7 +36,6 @@ import { bootstrapV9Routes } from '../engine/live-bootstrap.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
 import { resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
-import { LEAD_ACQUITTED_EVENT } from '../engine/coding-swarm/source-leads.ts'
 import { observedDenialIndexOf } from './judged-observed-denials.ts'
 import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
@@ -179,48 +178,6 @@ function acquittedKeysOf(session: Tier2JudgedSession): ReadonlySet<string> {
 }
 
 /**
- * The run's board leads no Verifier ruled out, read from the durable `coding_swarm.board.lead_acquitted` events (the
- * board itself is gone by now). An acquittal retires leads of one exact `(route, oracle)` pair, and a stored post does not
- * carry its board number: the pair's posts are dropped only when the events retired as many stored leads as the run ever
- * stored on it (host-authored `wire_fact` leads included), so one lead still open keeps them all. A retired lead that was
- * never stored (a refused write's) is in no `storedSeqs`: it stands for no post here.
- */
-function openBoardLeadsOf({ graph, run }: Tier2JudgedSession): readonly BoardLeadPost[] {
-  const { storage, trace } = graph
-  const posts = storage.listBoardLeads(run.id)
-  if (posts.length === 0) return posts
-  const pairOf = (route: unknown, oracle: unknown): string => JSON.stringify([route, oracle])
-  const retired = new Map(
-    storage.client
-      .prepare(
-        `SELECT json_extract(detail, '$.route') AS route, json_extract(detail, '$.oracle') AS oracle,
-                SUM(json_array_length(detail, '$.storedSeqs')) AS leads
-         FROM events WHERE run_id = ? AND kind = ? GROUP BY 1, 2`,
-      )
-      .all(run.id, LEAD_ACQUITTED_EVENT)
-      .map(({ route, oracle, leads }) => [pairOf(route, oracle), Number(leads)]),
-  )
-  if (retired.size === 0) return posts
-  const stored = storage.client
-    .prepare(
-      `SELECT route, oracle, COUNT(*) AS leads FROM board_messages
-       WHERE run_id = ? AND kind = 'lead' AND source IN ('board_lead', 'wire_fact') GROUP BY 1, 2`,
-    )
-    .all(run.id)
-  const acquitted = new Set(
-    stored
-      .filter(({ route, oracle, leads }) => {
-        const count = retired.get(pairOf(route, oracle))
-        return route !== null && count !== undefined && count >= Number(leads)
-      })
-      .map(({ route, oracle }) => pairOf(route, oracle)),
-  )
-  const open = posts.filter(({ route, oracle }) => !acquitted.has(pairOf(route, oracle)))
-  trace.count('policy.review.excluded.verifier_acquitted', posts.length - open.length)
-  return open
-}
-
-/**
  * The pass's activation counters: what it argued and on which sealed effects, how many sandboxes were open at once, what
  * the span-claim check reported on would-be convictions, and the rows each tier persisted.
  */
@@ -279,7 +236,7 @@ export interface ReviewedRun {
   readonly evidence: RunEvidence
 }
 
-/** Everything one review pass decides on: the run's open leads and the board leads no Verifier acquitted. */
+/** Everything one review pass decides on: the run's open leads and every stored board lead (a `kovo-board acquit` is board-local). */
 export interface Tier2JudgedPlan extends ReviewedRun {
   readonly boardLeads: readonly BoardLeadPost[]
   /** The pass's one registered wall (`resolveTier2JudgedWallMs` over the run wall and every case; opened after the seal). */
@@ -298,7 +255,7 @@ const skipJudged = (
 
 /**
  * What the pass argues: the leads this close reconciled (`settleRunSessionLeads`, never a re-read of the store, which may
- * still hold a row the operator kept and newer evidence refuted) and the open board posts. `null` when there is nothing
+ * still hold a row the operator kept and newer evidence refuted) and every stored board post. `null` when there is nothing
  * to argue (the skip is recorded).
  */
 export function planTier2JudgedPass(
@@ -316,7 +273,7 @@ export function planTier2JudgedPass(
     ...reconciled.filter(l => l.kisSnapshotId !== null),
     ...reconciled.filter(l => l.kisSnapshotId === null && l.admitClass === 'explore_unproved'),
   ]
-  const boardLeads = openBoardLeadsOf(session)
+  const boardLeads = session.graph.storage.listBoardLeads(session.run.id)
   if (leads.length + boardLeads.length === 0) {
     skipJudged(session, 'no_open_leads')
     return null

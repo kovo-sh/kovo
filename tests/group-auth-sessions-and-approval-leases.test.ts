@@ -7,6 +7,7 @@
  *   - tests/r2-09-lease-bounds.test.ts
  *   - tests/r2-ws9-auth-sessions.test.ts
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -87,7 +88,7 @@ describe('R2-09 bounded scoped approval leases (formerly r2-09-lease-bounds)', (
    * - Server-side blast-radius preview computed over the run's real `endpoints` inventory
    */
 
-  const ORIGIN = 'https://app.r2-09.example'
+  const ORIGIN = requireCanonicalOrigin('https://app.r2-09.example')
   const OTHER_ORIGIN = 'https://other.r2-09.example'
 
   function makeStore(t: test.TestContext): { store: Store; dir: string; dbPath: string } {
@@ -803,7 +804,7 @@ describe('R2-09 bounded scoped approval leases (formerly r2-09-lease-bounds)', (
 })
 
 describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (formerly r2-ws9-auth-sessions)', () => {
-  const APP_ORIGIN = 'https://app.northstar.example'
+  const APP_ORIGIN = requireCanonicalOrigin('https://app.northstar.example')
 
   function makeFakeJwt(payload: Record<string, unknown>, sigSuffix = 'sig_998877665544'): string {
     const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url')

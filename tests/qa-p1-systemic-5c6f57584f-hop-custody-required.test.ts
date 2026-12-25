@@ -5,6 +5,7 @@
  * destructive local-lab write is refused (`local_lab_recon_refused`); a proof round's hop stays `isolated_prove`.
  * Hermetic in-memory wire, `$0`, <1s.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, it } from 'node:test'
@@ -49,7 +50,7 @@ function hostOver(round: 0 | 1) {
     send: async (_persona, req): Promise<RuntimeHttpResponse> => {
       const url = new URL(req.url)
       const verdict = authorizeStateChange({
-        origin: url.origin,
+        origin: requireCanonicalOrigin(url.origin),
         method: req.method,
         pathAndQuery: `${url.pathname}${url.search}`,
         context: { hopCustody: req.hopCustody },

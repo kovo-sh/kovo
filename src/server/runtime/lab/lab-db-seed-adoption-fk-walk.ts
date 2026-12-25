@@ -228,13 +228,18 @@ function inbound(
       const held = fkColumnsOf([from])
       if (jPk !== null) {
         // The referencing row itself is walked: an anchor (a foreign persona's row) ends the branch, else its parents.
-        const columns = [jPk, ...held] as const
+        // A row whose key cell is NULL cannot be entered: its other FK parents are, like a key-less row's.
+        const to = fks.filter(f => f !== from)
+        const columns = [jPk, ...new Set([...held, ...fkColumnsOf(to)])] as const
         out.push({
           req: { table: name, key: [[from.key.column, ref.pk]], columns },
           sink: rows => {
-            for (const r of rows)
-              if (r[0] != null && fkHeld(from, cellReader(columns, r)))
-                enter({ table: name, pk: r[0] })
+            for (const r of rows) {
+              const cell = cellReader(columns, r)
+              if (!fkHeld(from, cell)) continue
+              if (r[0] != null) enter({ table: name, pk: r[0] })
+              else for (const next of parentsOf(to, cell)) enter(next)
+            }
           },
         })
         continue
@@ -280,8 +285,9 @@ function continuations(
       req: { table: ref.table, key: [[singlePkOf(graph, ref.table)!, ref.pk]], columns },
       // Keyed by its primary key: no row (a dangling FK) names no parent.
       sink: rows => {
-        for (const r of rows.length === 1 ? rows : [])
-          for (const next of parentsOf(up, cellReader(columns, r))) enter(next)
+        if (rows.length > 1)
+          throw new Error(`seed adoption: ${ref.table} primary key is not unique`)
+        for (const r of rows) for (const next of parentsOf(up, cellReader(columns, r))) enter(next)
       },
     })
   }
@@ -335,7 +341,7 @@ function lineageTo(s: WalkState, key: string): DbRowRef[] {
   const chain: DbRowRef[] = []
   for (let at: string | null = key; at !== null;) {
     const v = s.visited.get(at)
-    if (v === undefined) break
+    if (v === undefined) throw new Error('seed adoption: owned walk lost a row of its lineage')
     chain.push(v.ref)
     at = v.from
   }

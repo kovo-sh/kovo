@@ -2,8 +2,7 @@
  * Gate G2 (<5s, `$0`, unmocked: prove host -> broker -> 127.0.0.1 target): a round a codec-less kernel oracle judged is
  * never sealed as a `custody: 'host_gap'` capsule.
  *   - clean twins of `protocol_state`, `field_scope_rls`, `file_boundary` and `auth_state_machine` reject with the
- *     kernel's own code and count `kis.host_gap.kernel_sealed` once, `kis.host_gap.captured` never; their verdict still
- *     links no capsule;
+ *     kernel's own code and are sealed once under `custody: 'kernel_direct'`; their verdict links that capsule;
  *   - the vulnerable twins of the first three still confirm;
  *   - a rejected `timing_dose` and `terminal` round is a kernel verdict the same way;
  *   - a round the host rejected before any kernel ran is still sealed once.
@@ -157,10 +156,13 @@ async function prove(twin: Twin, claim: Claim) {
     const gaps = host.storage
       .listKernelInputSnapshots(runId)
       .filter(r => r.snapshotJson.includes('"custody":"host_gap"'))
+    const directs = host.storage
+      .listKernelInputSnapshots(runId)
+      .filter(r => r.snapshotJson.includes('"custody":"kernel_direct"'))
     const linkage = host.storage
       .eventsAfter(runId, 0)
       .filter(e => e.kind === 'v9.option7.verify_result_linkage')
-    return { out, gaps, counters: rt.counters(), linkage: JSON.stringify(linkage) }
+    return { out, gaps, directs, counters: rt.counters(), linkage: JSON.stringify(linkage) }
   } finally {
     await rt.dispose()
   }
@@ -261,11 +263,12 @@ describe('codec-less kernel evaluations over the production seam', () => {
       assert.equal(clean.out.receiptId, undefined)
       assert.equal(clean.out.reasonCode, c.cleanReason, JSON.stringify(clean.out))
       assert.ok((clean.counters[`kis.direct.${c.oracle}_evaluated`] ?? 0) > 0)
-      assert.equal(clean.counters['kis.host_gap.kernel_sealed'], 1)
+      assert.equal(clean.counters['kis.kernel_direct.captured'], 1)
+      assert.equal(clean.directs.length, 1)
       assert.equal(clean.counters['kis.host_gap.captured'] ?? 0, 0)
-      assert.equal(clean.counters['kis.host_gap.not_persisted'] ?? 0, 0)
+      assert.equal(clean.counters['kis.kernel_direct.not_persisted'] ?? 0, 0)
       assert.equal(clean.gaps.length, 0)
-      assert.ok(clean.linkage.includes('no_snapshot_for_probe'), 'no capsule is ever claimed')
+      assert.ok(clean.linkage.includes('"kind":"linked"'), clean.linkage)
     })
 
   for (const c of CASES)
@@ -280,10 +283,11 @@ describe('codec-less kernel evaluations over the production seam', () => {
       const run = await prove('clean', c)
       assert.equal(run.out.confirmed, false, 'a clean twin never confirms')
       assert.equal(run.counters[`kis.direct.${c.family}_evaluated`], 1, JSON.stringify(run.out))
-      assert.equal(run.counters['kis.host_gap.kernel_sealed'], 1)
+      assert.equal(run.counters['kis.kernel_direct.captured'], 1)
+      assert.equal(run.directs.length, 1)
       assert.equal(run.counters['kis.host_gap.captured'] ?? 0, 0)
       assert.equal(run.gaps.length, 0)
-      assert.ok(run.linkage.includes('no_snapshot_for_probe'), 'no capsule is ever claimed')
+      assert.ok(run.linkage.includes('"kind":"linked"'), run.linkage)
     })
   }
 

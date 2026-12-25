@@ -72,6 +72,9 @@ export interface LabEbpfCollectorTelemetry {
   unwatchedDropped: number
   /** `file_open` of an inode that is not one of the lab's host fs sentinels. */
   unwatchedInodeDropped: number
+  /** `file_open` the host could not judge: a sentinel directory was unreadable (each also a `vfs_access` gap). */
+  sentinelUnreadable: number
+  lastSentinelFailure: string | null
   pathOnlyOpenDropped: number
   nonMetadataDropped: number
   malformedFrames: number
@@ -156,6 +159,8 @@ export class LabEbpfSensorCollector {
     foreignCgroupDropped: 0,
     unwatchedDropped: 0,
     unwatchedInodeDropped: 0,
+    sentinelUnreadable: 0,
+    lastSentinelFailure: null,
     pathOnlyOpenDropped: 0,
     nonMetadataDropped: 0,
     malformedFrames: 0,
@@ -338,9 +343,9 @@ export class LabEbpfSensorCollector {
     for (const pending of this.#requests.splice(0)) pending.settle({ kind: 'disconnected', detail })
   }
 
-  #gap(lost: number): void {
+  #gap(lost: number, kinds: readonly LabPhysicalSensorKind[] = EBPF_KINDS): void {
     this.#telemetry.gapObservations += lost
-    this.#journal.recordSensorGap(lost, EBPF_KINDS)
+    this.#journal.recordSensorGap(lost, kinds)
   }
 
   #disconnect(detail: string): void {
@@ -447,11 +452,20 @@ export class LabEbpfSensorCollector {
       return
     }
     const sentinel = this.#sentinels.lookup(BigInt(frame.dev), BigInt(frame.ino))
-    if (sentinel === null) {
-      this.#telemetry.unwatchedInodeDropped += 1
-      return
+    switch (sentinel.kind) {
+      case 'not_sentinel':
+        this.#telemetry.unwatchedInodeDropped += 1
+        return
+      case 'unreadable':
+        this.#telemetry.sentinelUnreadable += 1
+        this.#telemetry.lastSentinelFailure = sentinel.detail
+        return this.#gap(1, ['vfs_access'])
+      case 'sentinel':
+        break
+      default:
+        return sentinel satisfies never
     }
-    const path = Buffer.from(sentinel, 'utf8')
+    const path = Buffer.from(sentinel.path, 'utf8')
     const digestPath = `sha256:${createHash('sha256').update(path).digest('hex')}`
     const mode = frame.flags & O_ACCMODE
     const access = mode === O_WRONLY || mode === O_RDWR ? 'write' : 'open_read'

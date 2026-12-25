@@ -3,6 +3,7 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
+import { type CanonicalOrigin, requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { defaultMaxRpsPerOrigin, type HttpMethod } from '../../../domain.ts'
 import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { hasFieldValueCtl } from '../../core/http/field-syntax.ts'
@@ -445,7 +446,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
     const subprotocols =
       gqlPlan && gqlPlanValid ? [graphqlWsSubprotocol(gqlPlan.dialect)] : (req.subprotocols ?? [])
     let decision!: ReturnType<RequestAdmissionEngine['admit']>,
-      initialOrigin!: string,
+      initialOrigin!: CanonicalOrigin,
       url!: URL,
       localLab!: boolean
     let vaultHeaders: Record<string, string> | undefined,
@@ -499,7 +500,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           grant,
         )
 
-        initialOrigin = decision.normalizedOrigin
+        initialOrigin = requireCanonicalOrigin(decision.normalizedOrigin)
         url = decision.parsedUrl
         localLab = Boolean(decision.localLab)
         // Untrusted caller headers are validated BEFORE host-owned persona credentials are merged

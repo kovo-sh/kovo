@@ -66,6 +66,8 @@ export class RunSurfaceLedger {
   private readonly mounts = new Map<string, ObservedMountFact>()
   /** Repo-relative files holding at least one registered route. */
   private readonly routeFiles = new Set<string>()
+  /** Repo-relative files a followed lead's verified anchor names. */
+  private readonly leadFiles = new Set<string>()
   /** Every file (repo-relative) of each directory a route file sits in, listed once. */
   private readonly routeDirs = new Map<string, readonly string[]>()
   private readonly rejected: Record<SurfaceRejection, number> = {
@@ -132,6 +134,16 @@ export class RunSurfaceLedger {
     if (!this.routeDirs.has(dir)) this.routeDirs.set(dir, filesIn(dir))
   }
 
+  /** A lead's verified anchor names `file` (repo-relative). */
+  recordLeadFile(file: string): void {
+    this.leadFiles.add(file)
+  }
+
+  /** Every file a verified anchor of this session names: the route handlers and the leads. */
+  anchoredFiles(): ReadonlySet<string> {
+    return new Set([...this.routeFiles, ...this.leadFiles])
+  }
+
   /** Read checkpointed facts back (`restoredPhaseOf`); their concrete paths are not carried over. */
   restore(prior: Pick<RunSurfaceSnapshot, 'operations' | 'mounts'>): void {
     for (const { identity, sources, answers, proofs } of prior.operations) {
@@ -176,6 +188,7 @@ export class RunSurfaceLedger {
     this.operations.clear()
     this.mounts.clear()
     this.routeFiles.clear()
+    this.leadFiles.clear()
     this.routeDirs.clear()
   }
 

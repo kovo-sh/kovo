@@ -13,6 +13,7 @@
  *   6. `host-minted-oracle-stamps` (`verifyReceipt` + `HostMintedOracle`)
  *   7. `scripts/check-security-optional.ts` AST lint, test-helper import boundary, and removal-only baseline
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
 import type {
@@ -344,7 +345,7 @@ describe('R3-08 entry guard: approval-lease-authority', () => {
   test('production authorizeStateChange invokes leaseAuthorizes and refuses unbounded approvedPatterns without a valid lease', () => {
     const origin = 'https://app.northstar.example'
     const facts = buildApprovalRequestFacts({
-      origin,
+      origin: requireCanonicalOrigin(origin),
       method: 'POST',
       pathAndQuery: '/api/v1/orders',
       personaHandle: 'alice',
@@ -360,7 +361,7 @@ describe('R3-08 entry guard: approval-lease-authority', () => {
     }
 
     const denied = authorizeStateChange({
-      origin,
+      origin: requireCanonicalOrigin(origin),
       method: 'POST',
       pathAndQuery: '/api/v1/orders',
       runId: 'run-r3-08',
@@ -386,7 +387,7 @@ describe('R3-08 entry guard: approval-lease-authority', () => {
 
     // Missing leaseAuthorizes with only legacy approvedPatterns also fails closed!
     const missingLease = authorizeStateChange({
-      origin,
+      origin: requireCanonicalOrigin(origin),
       method: 'POST',
       pathAndQuery: '/api/v1/orders',
       runId: 'run-r3-08',

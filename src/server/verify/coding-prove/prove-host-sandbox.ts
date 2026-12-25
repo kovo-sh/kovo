@@ -54,6 +54,7 @@ import {
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
 import { refuseRedirectResponse } from './prove-fetch-init.ts'
+import { urlArgumentOf } from './prove-realm-shim-bridge.ts'
 import { frameProveHttpResponse } from './prove-web-response.ts'
 import {
   dispatchPersonaOf,
@@ -324,7 +325,9 @@ export function openRoundSandbox(
       status: recorded.status,
     })
   }
-  const http = (...args: unknown[]) => {
+  const http = (...scriptArgs: unknown[]) => {
+    // Read at the call, as Fetch does: the gate normalizes later, when the script may have changed its `URL`.
+    const args = scriptArgs.map((arg, i) => (i === 1 ? urlArgumentOf(arg) : arg))
     const framed = frameAt(captureScriptCall(http, scriptFile, 'kovo.http'))
     // Inside a `kovo.sync` thunk the request is captured (sent at the barrier release), never sent here.
     const captured = captureSyncArm(() => normalizeProveHttpCall(...args))

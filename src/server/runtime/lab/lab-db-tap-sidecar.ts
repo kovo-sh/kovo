@@ -179,7 +179,6 @@ async function startDbTapHost(input: DbTapHostInput): Promise<DbTapHost> {
   scope.defer(() => attestor.clear())
   let connSeq = 0
   const handle = (socket: Socket): void => {
-    socket.on('error', () => socket.destroy())
     const conn = (connSeq += 1)
     const decoder = createDbWireDecoder(input.protocol)
     const queue = new ByteQueue()
@@ -241,6 +240,13 @@ async function startDbTapHost(input: DbTapHostInput): Promise<DbTapHost> {
       }
     }
     const settled = () => touch(conn, !ended && !socket.destroyed && queue.length > 0)
+    // A failed host stream lost whatever the tee had left to mirror: sealed as `stream_truncated`, never a silent stop.
+    socket.on('error', () => {
+      socket.destroy()
+      hostEnded = true
+      settleEnd()
+      settled()
+    })
     socket.on('close', settled)
     socket.on('data', (chunk: Buffer) => {
       queue.push(chunk)
@@ -259,9 +265,11 @@ async function startDbTapHost(input: DbTapHostInput): Promise<DbTapHost> {
           settled()
           socket.resume()
         })
-        .catch((err: unknown) =>
-          socket.destroy(err instanceof Error ? err : new Error(String(err))),
-        )
+        .catch((err: unknown) => {
+          // `attest` answers every failure as `rejected`, so the witness sink itself threw: it takes no further seal.
+          ended = true
+          socket.destroy(err instanceof Error ? err : new Error(String(err)))
+        })
     })
     socket.on('end', () => {
       hostEnded = true

@@ -6,6 +6,7 @@
  * comparison replaces it. A check a fresh sign-in left `inconclusive` never signs in again for the same answer. Every
  * verdict is recorded on the persona (`PersonaSignInCheck`): account coverage counts only accounts whose last check was `ok`.
  */
+import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import type { PersonaAuthTestOutcome, PersonaVerifyRequest } from '../../../domain.ts'
 import type { RequestBroker } from '../transport/broker.ts'
@@ -128,7 +129,7 @@ interface CheckScope {
   readonly project: ReturnType<Store['project']>
   readonly resolved: ReturnType<typeof resolveRunPersonas>
   readonly persona: ResolvedPersona
-  readonly origin: string
+  readonly origin: CanonicalOrigin
   readonly request: PersonaCheckRequest
   /** Who chose `request`: the caller or the one saved with the persona, or nobody (the app root). */
   readonly checkPage: 'named' | 'default'
@@ -204,7 +205,13 @@ export async function testPersonaAuth(
     const result = await probePersonaAuth(storage, broker, input, named, check, personaAuth)
     record(result.outcome, result.path, result.status, stillUndecided(result, check))
     if (result.outcome === 'ok' && check.save !== null)
-      saveCheckRequest(storage, input.projectId, input.personaId, result.origin, check.save)
+      saveCheckRequest(
+        storage,
+        input.projectId,
+        input.personaId,
+        requireCanonicalOrigin(result.origin),
+        check.save,
+      )
     return result
   } catch (err) {
     // A tripped kill switch says nothing about the account; any other error is a sign-in that did not work.
@@ -242,11 +249,12 @@ async function probePersonaAuth(
   const persona = [...resolved.values()][0]
   if (!persona) throw new Error('Persona not found.')
 
-  const origin =
+  const checked =
     input.origin && persona.originAllowlist.includes(input.origin)
       ? input.origin
       : persona.originAllowlist[0]
-  if (!origin) throw new Error('Persona has no allowlisted origin configured.')
+  if (!checked) throw new Error('Persona has no allowlisted origin configured.')
+  const origin = requireCanonicalOrigin(checked)
 
   const chosen = named ?? storedCheckRequestOf(storage, project.id, persona.id, origin)
   const request = chosen ?? APP_ROOT

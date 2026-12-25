@@ -5,6 +5,7 @@
  * (recording -> jar -> admission -> http -> race -> ws). This module also re-exports every public symbol
  * that moved into those modules, so existing `./broker.ts` imports keep working unchanged.
  */
+import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import {
   type ApprovalPolicy, type ApprovedEndpointPattern, type CapabilityTier, type LabVendorRoutes,
@@ -162,7 +163,7 @@ export type Grant = {
    * or multipart/race/rce shape. Callers must not return `approved` without matching that fingerprint.
    */
   isStateChangeApproved?: (
-    origin: string,
+    origin: CanonicalOrigin,
     method: string,
     pathAndQuery: string,
     context?: StateChangeApprovalContext,
@@ -456,7 +457,9 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       // A live exclusive-holder burst rides token debt (still debited) so its arms reach the wire together, not 1/rps apart.
       if (admissible && (state.tokens >= 1 || this.claimHolderBurstDebt(groupRunKey, origin, state.tokens, inFlightCap))) {
         const emitBudget = this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage, targetClass)
-        const wire = acquireOriginWirePermit(telemetryRunId, origin, this.options.originBudgetBreaker, emitBudget, this.runtime)
+        const wire = acquireOriginWirePermit(
+          telemetryRunId, requireCanonicalOrigin(origin), this.options.originBudgetBreaker, emitBudget, this.runtime,
+        )
         if (!wire.ok) throw new BrokerCircuitOpen(origin, `pre-dial ${wire.reason}`, 'unsent')
         const settleHalfOpenProbe = this.claimHalfOpenProbe(state)
         state.tokens -= 1
@@ -771,7 +774,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     mint: IsolatedFreshMint,
   ): Promise<void> {
     const persona = grant.personas?.get(personaHandle)
-    const shared = persona ? buildPersonaHeader(persona, mint.origin) : null
+    const shared = persona ? buildPersonaHeader(persona, requireCanonicalOrigin(mint.origin)) : null
     await underDeadline(this.runtime, BROKER_REAUTH_DEADLINE_MS, deadline =>
       this.authCustody.probeSessionConcurrency(
         { runKey: this.resolveScopeRunKey(req, grant), handle: personaHandle, persona },

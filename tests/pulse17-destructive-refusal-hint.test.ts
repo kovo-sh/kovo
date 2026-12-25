@@ -4,6 +4,7 @@
  * `kovo.fork()` — never the misleading "Tier 3 operator approval required" prompt. An isolated prove round stays
  * approved, and a genuine non-lab Tier-3 destructive request still fails closed as `tier3_approval_required`.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
@@ -26,8 +27,8 @@ import type { ExecutionContext } from '../src/server/orchestration/execution-con
 import { grantStateChangeApprover } from '../src/server/orchestration/execution-grants.ts'
 import type { Run } from '../src/server/store.ts'
 
-const LAB_ORIGIN = 'http://127.0.0.1:4013'
-const PUBLIC_ORIGIN = 'https://app-a.example'
+const LAB_ORIGIN = requireCanonicalOrigin('http://127.0.0.1:4013')
+const PUBLIC_ORIGIN = requireCanonicalOrigin('https://app-a.example')
 
 function allowLocalLab(t: TestContext): void {
   const prior = process.env.KOVO_ALLOW_LOCAL_LAB

@@ -319,6 +319,9 @@ describe('kovo.d.ts proof-script SDK contract', () => {
           body: new Uint8Array([0, 0, 0, 0, 0]),
         }
         await kovo.users.anon.fetch('/rpc', init)
+        await kovo.users.anon.fetch(new URL('/rpc', kovo.origin), { credentials: 'include', cache: 'no-store' })
+        await kovo.http('anonymous', new URL('/rpc', kovo.origin), { mode: 'cors', keepalive: true })
+        await kovo.jar().fetch(new URL('/rpc', kovo.origin), { credentials: 'include' })
         const bytes: Uint8Array<ArrayBufferLike> = new Uint8Array(4)
         await kovo.users.anon.fetch('/rpc', { method: 'PUT', headers: new Headers([['x-a', '1']]), body: bytes })
         await kovo.users.anon.fetch('/rpc', { headers: [['x-a', '1']], redirect: 'error' })

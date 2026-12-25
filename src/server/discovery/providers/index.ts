@@ -20,7 +20,7 @@ type Phase0SurfaceStore = Pick<Store, 'upsertEndpoint' | 'upsertEndpointParam' |
 
 export interface Phase0SurfaceFinalizeInput {
   readonly runId: string
-  /** Approved in-scope origins; declared routes are attributed only when exactly one is approved. */
+  /** Approved in-scope origins; a declared route attaches to each unless its servers name a readable one. */
   readonly origins: readonly string[]
   readonly grant: Grant
   readonly signal: AbortSignal
@@ -159,7 +159,7 @@ function persistSurfaceDelta(
 
 /** Persist the declared-spec delta of a runtime-served OpenAPI / Swagger document (`runtime-spec-discovery.ts`). */
 export function persistRuntimeSpecSurface(input: SurfacePersistInput, delta: SurfaceDelta): SurfacePersistCounts {
-  // one served document, one origin: the per-origin split is the caller's origin
+  // the hit is keyed by the serving origin; rows may sit on another readable origin the document's servers name
   const { endpoints, params } = persistSurfaceDelta(input, delta, 'runtime_declared_spec')
   return { endpoints, params }
 }
@@ -189,7 +189,7 @@ function summarizeSurfaceTruncations(truncations: readonly Phase0TruncationRecor
  */
 export function finalizePhase0DiscoverySurface(input: Phase0SurfaceFinalizeInput): Phase0SurfacePersisted {
   const ledger = foldOperationLedgerIntoSurface(input)
-  const delta = input.repoRoot ? extractCodeRoutesDelta({ root: input.repoRoot }, input.origins, input.signal) : null
+  const delta = input.repoRoot ? extractCodeRoutesDelta({ root: input.repoRoot }, input.origins, input.grant, input.signal) : null
   const spi = delta ? persistSurfaceDelta(input, delta, 'repo_declared_spec') : { endpoints: 0, params: 0, endpointsByOrigin: {} }
   const persisted: Phase0SurfacePersisted = { ledger, spi }
   input.storage.event(input.runId, 'phase0.surface_fold', 'Phase-0 folded operation-ledger + declared RouteGuardIR surface into endpoints.', {

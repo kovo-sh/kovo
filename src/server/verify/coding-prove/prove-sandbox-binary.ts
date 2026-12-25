@@ -190,6 +190,59 @@ const REALM_BINARY_SOURCE = String.raw`'use strict';
     return n
   }
   const wrap = u8 => new Buffer(u8.buffer, u8.byteOffset, u8.byteLength)
+  // Node indexOf / lastIndexOf: a number is one byte, a string is encoded, a Uint8Array is a byte sequence. UTF-16
+  // searches only hit whole code units (even offsets), and an empty needle matches at the clamped offset.
+  const UTF16 = ['ucs2', 'ucs-2', 'utf16le', 'utf-16le']
+  const search = (buf, value, byteOffset, encoding, forward) => {
+    if (typeof byteOffset === 'string') { encoding = byteOffset; byteOffset = undefined }
+    let needle
+    if (typeof value === 'number') needle = U8.of(value & 255)
+    else if (typeof value === 'string') needle = bridge.bytesFrom(value, enc(encoding))
+    else if (value instanceof U8) needle = viewOf(value, 'value')
+    else throw new TypeError('Buffer search value must be a number, string, Buffer or Uint8Array')
+    const step = typeof value !== 'number' && UTF16.includes(enc(encoding).toLowerCase()) ? 2 : 1
+    const hay = viewOf(buf, 'buffer')
+    const len = hay.length
+    const n = needle.length
+    let at = Math.trunc(Number(byteOffset)) + 0
+    if (Number.isNaN(at)) at = forward ? 0 : len
+    if (at < 0) {
+      if (at + len >= 0) at += len
+      else if (forward || n === 0) at = 0
+      else return -1
+    } else if (at + n > len) {
+      if (n === 0) at = len
+      else if (forward) return -1
+      else at = len - 1
+    }
+    if (n === 0) return at
+    if (n > len || n < step || (forward && at + n > len)) return -1
+    const size = n - (n % step)
+    const last = len - (len % step) - size
+    const hit = i => {
+      if (i % step !== 0) return false
+      for (let j = 1; j < size; j++) if (hay[i + j] !== needle[j]) return false
+      return true
+    }
+    // Node 26 rounds an odd UTF-16 offset up for a forward string search and down otherwise.
+    at += forward && typeof value === 'string' ? at % step : -(at % step)
+    if (forward) {
+      for (let i = hay.indexOf(needle[0], at); i !== -1 && i <= last; i = hay.indexOf(needle[0], i + 1)) if (hit(i)) return i
+      return -1
+    }
+    // A negative fromIndex counts from the end, so stop at 0 instead of passing -1.
+    for (let i = hay.lastIndexOf(needle[0], Math.min(at, last)); i !== -1; i = i === 0 ? -1 : hay.lastIndexOf(needle[0], i - 1)) {
+      if (hit(i)) return i
+    }
+    return -1
+  }
+  const fillBound = (v, what, max) => {
+    if (typeof v !== 'number') throw new TypeError('Buffer.fill ' + what + ' must be a number')
+    if (!Number.isInteger(v) || v < 0 || v > max) {
+      throw new RangeError('Buffer.fill ' + what + ' must be an integer from 0 to ' + max + ', got ' + v)
+    }
+    return v
+  }
   class Buffer extends U8 {
     static from(value, encodingOrOffset, length) {
       if (typeof value === 'string') return wrap(bridge.bytesFrom(value, enc(encodingOrOffset)))
@@ -201,12 +254,7 @@ const REALM_BINARY_SOURCE = String.raw`'use strict';
     }
     static alloc(size, fill, encoding) {
       const b = new Buffer(sizeOf(size))
-      if (typeof fill === 'number') b.fill(fill)
-      else if (fill !== undefined) {
-        const pat = ArrayBuffer.isView(fill) ? copyView(fill) : Buffer.from(String(fill), encoding)
-        if (pat.length > 0) for (let i = 0; i < b.length; i++) b[i] = pat[i % pat.length]
-      }
-      return b
+      return fill === undefined ? b : b.fill(fill, 0, b.length, encoding)
     }
     static allocUnsafe(size) { return new Buffer(sizeOf(size)) }
     static concat(list, totalLength) {
@@ -242,6 +290,24 @@ const REALM_BINARY_SOURCE = String.raw`'use strict';
       return o.length === this.length && this.every((b, i) => b === o[i])
     }
     slice(start, end) { return this.subarray(start, end) }
+    indexOf(value, byteOffset, encoding) { return search(this, value, byteOffset, encoding, true) }
+    lastIndexOf(value, byteOffset, encoding) { return search(this, value, byteOffset, encoding, false) }
+    includes(value, byteOffset, encoding) { return search(this, value, byteOffset, encoding, true) !== -1 }
+    fill(value, offset, end, encoding) {
+      if (typeof value === 'string') {
+        if (offset === undefined || typeof offset === 'string') { encoding = offset; offset = undefined }
+        else if (typeof end === 'string') { encoding = end; end = undefined }
+      }
+      const pat = typeof value === 'string' ? bridge.bytesFrom(value, enc(encoding)) : ArrayBuffer.isView(value) ? copyView(value) : null
+      // Like Node, an omitted offset fills the whole buffer.
+      const from = offset === undefined ? 0 : fillBound(offset, 'offset', Number.MAX_SAFE_INTEGER)
+      const to = offset === undefined || end === undefined ? this.length : fillBound(end, 'end', this.length)
+      if (from >= to) return this
+      if (pat === null || value === '') return super.fill(value & 255, from, to)
+      if (pat.length === 0) throw new TypeError('Buffer.fill value has no bytes to fill with')
+      for (let i = from; i < to; i++) this[i] = pat[(i - from) % pat.length]
+      return this
+    }
   }
   const { keys: ownKeys, freeze } = Object
   const isArray = Array.isArray

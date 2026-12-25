@@ -7,6 +7,7 @@
  *  - H-14: Broker wireCredentialProvenance (names & sources only, zero secret leakage).
  *  - H-2: EgressGateway global & per-tenant GlobalKillSwitch enforcement.
  */
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { admitAnyForward } from './helpers/admit-any-forward.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
@@ -48,7 +49,7 @@ import type { BurstApprovalInstances } from '../src/server/tier3-approval.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
-const APP_ORIGIN = 'https://app.example.test'
+const APP_ORIGIN = requireCanonicalOrigin('https://app.example.test')
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 
 function makeScope(overrides: Partial<ScopePolicy> = {}): ScopePolicy {
