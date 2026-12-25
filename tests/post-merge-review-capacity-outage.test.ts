@@ -227,7 +227,7 @@ test('the safety-stop hop runs the claude-opus-5-6 reviewer on its own cyber cus
     writeFileSync(file, `ANTHROPIC_BASE_URL=${PROXY_URL}\nANTHROPIC_AUTH_TOKEN=test-token\n${pins}`)
     return reviewTierEnv('opus-cyber', { KOVO_CYBER_ENV_FILE: file })
   }
-  // No pin, and a pin for the non-review opus-cyber (5-5) callers only: both run the reviewer model.
+  // No pin, and a file still carrying only the retired 5-5 key: both run the reviewer model.
   for (const pins of ['', 'KOVO_CYBER_OPUS_MODEL=claude-opus-5-5\n']) {
     const r = tierEnv(pins)
     assert.equal(r.reason, null)

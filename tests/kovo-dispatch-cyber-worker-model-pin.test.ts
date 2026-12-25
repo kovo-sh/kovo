@@ -49,7 +49,7 @@ const { buildWorkerArgv, MODEL_MAP } = (await import(
 }
 
 const CUSTODY_KEY: Record<string, string> = {
-  'opus-cyber': 'KOVO_CYBER_OPUS_MODEL',
+  'opus-cyber': 'KOVO_CYBER_OPUS56_MODEL',
   'fable-cyber': 'KOVO_CYBER_FABLE_MODEL',
 }
 

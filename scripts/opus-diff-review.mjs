@@ -46,6 +46,7 @@ import {
   RUNAWAY_CEILING_SEC, SHARD_DIFF_BYTES, STALL_TIMEOUT_SEC, armReviewWatchdog, cutAtLine, findDeltaState, planDeltaShard, planDiffShards,
   readShardCache, resolveReviewCacheDir, reviewerIdentity, sha256, shardCacheKey, writeDeltaState, writeShardCache,
 } from './lib/opus-review-cache.mjs'
+import { CLAUDE_EFFORT_LEVELS, effortChoiceError } from './lib/dispatch-velocity-preamble.mts'
 import { AUTH_MISSING_EXIT_CODE, isClaudeAuthMissing } from './lib/dispatch-claude-auth.mts'
 import {
   AUTH_MISSING_REASON, LOCAL_REVIEW_ENV, createReviewRouter, noReviewerReason, reviewRouteEnv,
@@ -77,6 +78,8 @@ export const DEFAULT_TIMEOUT_SEC = RUNAWAY_CEILING_SEC
 export const DEFAULT_STALL_SEC = STALL_TIMEOUT_SEC
 /** The one code-review model. Independent of dispatch-worker's coding default (`DEFAULT_EXPECTED_MODEL`). */
 export const REVIEW_MODEL = 'claude-opus-5-6'
+/** Reviewer reasoning effort unless `--effort` names one; never inherit a host default. */
+const DEFAULT_REVIEW_EFFORT = 'medium'
 /** Parse one shard's reviewer stdout (scripts/lib/opus-review-verdict.mts) against the pinned reviewer model. */
 export const parseReviewOutput = (stdout, { cwd = '', expectedModel = REVIEW_MODEL } = {}) =>
   parseReviewerStdout(stdout, { cwd, expectedModel })
@@ -153,6 +156,7 @@ const QUEUE_LOCK_WAIT_SEC = 10
 
 export const USAGE = `Usage: node scripts/opus-diff-review.mjs --base <sha> [--head HEAD] [--cwd <dir>]
          [--timeout-sec ${DEFAULT_TIMEOUT_SEC}] [--stall-sec ${DEFAULT_STALL_SEC}] [--queue-file <path>] [--json] [--local]
+         [--effort ${CLAUDE_EFFORT_LEVELS.join('|')}]  (default ${DEFAULT_REVIEW_EFFORT})
 
 8-Rule Architecture & Seam Gate over <base>..<head> (pinned to ${REVIEW_MODEL}); --local skips remote pool reviewers.
 Exit 0 PASS / DEGRADED_ASYNC,
@@ -415,10 +419,10 @@ export function appendQueue(queueFile, entries) {
  * Read-only, pinned-model `claude --print` argv for the reviewer. No turn cap: liveness comes from the
  * `stream-json` frames (partial messages included) that feed the stall watchdog.
  */
-export function claudeReviewArgs() {
+export function claudeReviewArgs(effort = DEFAULT_REVIEW_EFFORT) {
   return [
     '-p', '--safe-mode', '--tools', REVIEW_TOOLS, '--no-session-persistence', '--model', REVIEW_MODEL,
-    '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+    '--effort', effort, '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
   ]
 }
 
@@ -614,7 +618,7 @@ async function reviewShard({ shard, i, shardCount, ctx }) {
 /** Full review over base..head. Never throws for reviewer failures (those degrade); git/usage errors do throw. */
 export async function runReview({
   base, head = 'HEAD', cwd = process.cwd(), timeoutSec = DEFAULT_TIMEOUT_SEC, stallSec = DEFAULT_STALL_SEC, queueFile = defaultQueueFile(),
-  env = process.env, now = Date.now,
+  env = process.env, now = Date.now, effort = DEFAULT_REVIEW_EFFORT,
 }) {
   const t0 = now()
   const baseSha = git(cwd, ['rev-parse', '--verify', `${base}^{commit}`]).trim()
@@ -628,12 +632,12 @@ export async function runReview({
   const tmp = mkdtempSync(join(tmpdir(), 'kovo-opus-review-'))
   try {
     const cacheDir = touchesKernelManifest(cwd, baseSha, headSha) ? '' : resolveReviewCacheDir(env)
-    const contract = { reviewer: reviewerIdentity(env, REVIEW_MODEL), contractVersion: REVIEW_CONTRACT_VERSION }
+    const contract = { reviewer: `${reviewerIdentity(env, REVIEW_MODEL)}:${effort}`, contractVersion: REVIEW_CONTRACT_VERSION }
     const delta = findDeltaState(cacheDir, { base: baseSha, head: headSha, ...contract, isAncestor: (a, b) => isAncestor(cwd, a, b) })
     const shards = collectDiffShards(cwd, baseSha, headSha, files)
     const diffStat = collectDiffStat(cwd, baseSha, headSha)
     const commitMessages = files.some(inFrameworkHeuristicScope) ? collectFrameworkHeuristicCommitMessages(cwd, baseSha, headSha) : ''
-    const router = createReviewRouter({ env, claudeArgs: claudeReviewArgs(), killSwitchEnv: CLAUDE_KILL_SWITCH_ENV,
+    const router = createReviewRouter({ env, claudeArgs: claudeReviewArgs(effort), killSwitchEnv: CLAUDE_KILL_SWITCH_ENV,
       reviewed: { repoDir: cwd, base: baseSha, sha: headSha } })
     const ctx = { cwd, baseSha, headSha, files, diffStat, commitMessages, tmp, cacheDir, contract, delta, stallSec, timeoutSec, env,
       router }
@@ -697,7 +701,7 @@ export async function runReview({
 export function parseArgs(argv) {
   const o = {
     base: '', head: 'HEAD', cwd: process.cwd(), timeoutSec: DEFAULT_TIMEOUT_SEC, stallSec: DEFAULT_STALL_SEC,
-    queueFile: '', json: false, local: false, help: false,
+    queueFile: '', json: false, local: false, help: false, effort: DEFAULT_REVIEW_EFFORT,
   }
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]
@@ -708,7 +712,11 @@ export function parseArgs(argv) {
     else if (flag === '--head') o.head = val()
     else if (flag === '--cwd') o.cwd = resolve(val())
     else if (flag === '--queue-file') o.queueFile = resolve(val())
-    else if (flag === '--timeout-sec') {
+    else if (flag === '--effort') {
+      o.effort = val()
+      const bad = effortChoiceError('--effort', o.effort)
+      if (bad) throw new Error(bad)
+    } else if (flag === '--timeout-sec') {
       o.timeoutSec = Number(val())
       if (!Number.isFinite(o.timeoutSec) || o.timeoutSec <= 0) throw new Error('--timeout-sec must be a positive number')
     } else if (flag === '--stall-sec') {
@@ -737,10 +745,10 @@ async function main(argv) {
   try { o = parseArgs(argv) } catch (e) { process.stderr.write(`opus-diff-review: ${e.message}\n${USAGE}`); return 2 }
   if (o.help) { process.stdout.write(USAGE); return 0 }
   let r
-  const { base, head, cwd, timeoutSec, stallSec } = o
+  const { base, head, cwd, timeoutSec, stallSec, effort } = o
   const env = o.local ? { ...process.env, [LOCAL_REVIEW_ENV]: '1' } : process.env
   try {
-    r = await runReview({ base, head, cwd, timeoutSec, stallSec, queueFile: o.queueFile || defaultQueueFile(), env })
+    r = await runReview({ base, head, cwd, timeoutSec, stallSec, effort, queueFile: o.queueFile || defaultQueueFile(), env })
   } catch (e) {
     process.stderr.write(`opus-diff-review: ${e.message}\n`)
     return 2

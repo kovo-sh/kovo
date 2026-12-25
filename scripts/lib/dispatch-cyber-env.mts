@@ -2,8 +2,9 @@
  * Tier-1.5 cyber-verified Claude proxy custody (`--model opus-cyber` / `--model fable-cyber`). ONLY a cyber tier
  * reads the 0600 custody file (`anthropic-cyber.env` under the canonical state root, KOVO_CYBER_ENV_FILE in tests):
  * its ANTHROPIC_BASE_URL plus ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN reach the claude child env alone (never
- * argv, logs, or the dry-run plan). Each tier pins its model from the file (`KOVO_CYBER_OPUS_MODEL` /
- * `KOVO_CYBER_OPUS56_MODEL` / `KOVO_CYBER_FABLE_MODEL`); regular `opus` / `fable` never touch this file.
+ * argv, logs, or the dry-run plan). Each tier pins its model from the file (`KOVO_CYBER_OPUS56_MODEL` for both
+ * Opus tiers, `KOVO_CYBER_FABLE_MODEL`); regular `opus` / `fable` never touch this file. The retired
+ * `KOVO_CYBER_OPUS_MODEL` key (the claude-opus-5-5 pin in provisioned files) is not read.
  */
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -12,11 +13,10 @@ import { resolveKovoStateDir } from './kovo-state-dir.mts'
 export const OPUS_CYBER_MODEL = 'opus-cyber'
 export const FABLE_CYBER_MODEL = 'fable-cyber'
 /**
- * The `claude-opus-5-6` cyber tier. As a kovo-dispatch job model it is the research-only OPUS56-REDTEAM-SEAT: it
+ * The research-only OPUS56-REDTEAM-SEAT, on the same model and custody pin as `opus-cyber`: it
  * proxies NO plain alias (`base: null`), so the exit-42 hop (`cyberTierFor` / `cyberHopTier`) never names it, and
  * dispatch admits it only for `--mode research --allow-proactive-cyber` without kernel lanes
- * (dispatch-proactive-cyber.mts). A code review's `opus-cyber` hop resolves to it (`cyberTierPinning`), because the
- * reviewer is pinned to `claude-opus-5-6`.
+ * (dispatch-proactive-cyber.mts).
  */
 export const OPUS_CYBER_56_MODEL = 'opus-cyber-56'
 export const CYBER_ENV_MISSING_REASON = 'cyber-env-missing'
@@ -54,8 +54,8 @@ type CyberTierSpec = {
 const CYBER_TIERS: Readonly<Record<string, CyberTierSpec>> = Object.freeze({
   [OPUS_CYBER_MODEL]: Object.freeze({
     base: 'opus',
-    modelKey: 'KOVO_CYBER_OPUS_MODEL',
-    defaultModel: 'claude-opus-5-5',
+    modelKey: 'KOVO_CYBER_OPUS56_MODEL',
+    defaultModel: 'claude-opus-5-6',
   }),
   [FABLE_CYBER_MODEL]: Object.freeze({
     base: 'fable',
@@ -78,9 +78,9 @@ export const cyberBaseModel = (model: string): string | null =>
 export const cyberTierFor = (model: string): string | null =>
   CYBER_MODELS.find(m => CYBER_TIERS[m].base !== null && CYBER_TIERS[m].base === model) ?? null
 /**
- * The cyber tier whose custody runs a session pinned to `expectedModel` when the hop named `tier`: `opus-cyber` for
- * `claude-opus-5-5`, `opus-cyber-56` for `claude-opus-5-6` (the code reviewer). A model no tier defaults to keeps
- * `tier`, so its custody pin still decides (`proxy-model-mismatch` on any other model).
+ * The cyber tier whose custody runs a session pinned to `expectedModel` when the hop named `tier`: `tier` itself
+ * when it defaults to that model (`opus-cyber` for `claude-opus-5-6`), else the tier that does. A model no tier
+ * defaults to keeps `tier`, so its custody pin still decides (`proxy-model-mismatch` on any other model).
  */
 export const cyberTierPinning = (tier: string, expectedModel: string): string =>
   isCyberModel(tier) && CYBER_TIERS[tier].defaultModel !== expectedModel

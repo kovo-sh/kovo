@@ -1,9 +1,8 @@
 /**
- * OPUS56-REDTEAM-SEAT: `--model opus-cyber-56` (claude-opus-5-6) is a research-only red-team seat. Every job asking
+ * OPUS56-REDTEAM-SEAT: `--model opus-cyber-56` is a research-only red-team seat. Every job asking
  * for it (a lone 1-job dispatch and a DAG node alike) is refused pre-spawn unless it runs `--mode research` with an
- * explicit proactive-cyber opt-in and no kernel / R3-05 lane, while plain `opus`, the exit-42 Tier-1.5 hop and its
- * custody default stay pinned to claude-opus-5-5. Only a session pinned to claude-opus-5-6 (the code reviewer's hop)
- * resolves to its custody tier (`cyberTierPinning`).
+ * explicit proactive-cyber opt-in and no kernel / R3-05 lane. Plain `opus`, the exit-42 Tier-1.5 `opus-cyber` hop and
+ * the seat all run claude-opus-5-6 on one custody pin (`KOVO_CYBER_OPUS56_MODEL`).
  *
  * Real chain: the shipped parseDispatchArgs / dispatch-cyber-env custody parser in process, plus the real
  * scripts/kovo-dispatch.mjs spawned end to end (`--dry-run` admits nothing past the plan).
@@ -57,7 +56,7 @@ const refused = (argv: string[], why: RegExp) =>
   )
 
 describe('opus-cyber-56 research-only seat', () => {
-  test('plain opus and its exit-42 hop stay on claude-opus-5-5', () => {
+  test('plain opus, its exit-42 hop and the seat all run claude-opus-5-6', () => {
     assert.equal(cyberTierFor('opus'), OPUS_CYBER_MODEL)
     assert.equal(
       cyberHopTier('opus', 'genuine-safety-stop', () => true),
@@ -66,9 +65,8 @@ describe('opus-cyber-56 research-only seat', () => {
     assert.ok(CYBER_MODELS.includes(OPUS_CYBER_56_MODEL))
     for (const m of ['opus', 'fable', OPUS_CYBER_MODEL, OPUS_CYBER_56_MODEL, 'claude-opus-5-6'])
       assert.notEqual(cyberTierFor(m), OPUS_CYBER_56_MODEL)
-    // Only the pinned expected model picks the seat's custody tier (the 5-6 code reviewer's hop); 5-5 callers never do.
-    assert.equal(cyberTierPinning(OPUS_CYBER_MODEL, 'claude-opus-5-5'), OPUS_CYBER_MODEL)
-    assert.equal(cyberTierPinning(OPUS_CYBER_MODEL, 'claude-opus-5-6'), OPUS_CYBER_56_MODEL)
+    // The opus-cyber hop keeps its own tier for every expected model: the seat is explicit-only.
+    assert.equal(cyberTierPinning(OPUS_CYBER_MODEL, 'claude-opus-5-6'), OPUS_CYBER_MODEL)
     assert.equal(cyberTierPinning(OPUS_CYBER_MODEL, 'claude-sonnet-5-5'), OPUS_CYBER_MODEL)
     const ready = () => true
     assert.equal(
@@ -78,20 +76,23 @@ describe('opus-cyber-56 research-only seat', () => {
       }),
       null,
     )
-    assert.equal(MODEL_MAP.opus.expectedModel, 'claude-opus-5-5')
-    assert.equal(MODEL_MAP[OPUS_CYBER_MODEL].expectedModel, 'claude-opus-5-5')
+    assert.equal(MODEL_MAP.opus.expectedModel, 'claude-opus-5-6')
+    assert.equal(MODEL_MAP[OPUS_CYBER_MODEL].expectedModel, 'claude-opus-5-6')
     assert.equal(MODEL_MAP[OPUS_CYBER_56_MODEL].expectedModel, 'claude-opus-5-6')
     assert.equal(MODEL_MAP[OPUS_CYBER_56_MODEL].workerModel, OPUS_CYBER_56_MODEL)
 
-    const custody = join(dir, 'anthropic-cyber.env') // no model keys: each tier falls back to its own default
-    writeFileSync(custody, 'ANTHROPIC_BASE_URL=http://127.0.0.1:9\nANTHROPIC_API_KEY=k\n')
+    const custody = join(dir, 'anthropic-cyber.env')
+    const auth = 'ANTHROPIC_BASE_URL=http://127.0.0.1:9\nANTHROPIC_API_KEY=k\n'
     const custodyEnv = { KOVO_CYBER_ENV_FILE: custody }
-    const opusCyber = loadCyberEnv(OPUS_CYBER_MODEL, custodyEnv)
-    assert.ok(opusCyber.ok)
-    assert.equal(opusCyber.model, 'claude-opus-5-5')
-    const seat = loadCyberEnv(OPUS_CYBER_56_MODEL, custodyEnv)
-    assert.ok(seat.ok)
-    assert.equal(seat.model, 'claude-opus-5-6')
+    // A provisioned file may still carry the retired claude-opus-5-5 pin: it never reaches a session.
+    for (const retired of ['', 'KOVO_CYBER_OPUS_MODEL=claude-opus-5-5\n']) {
+      writeFileSync(custody, auth + retired)
+      for (const tier of [OPUS_CYBER_MODEL, OPUS_CYBER_56_MODEL]) {
+        const loaded = loadCyberEnv(tier, custodyEnv)
+        assert.ok(loaded.ok)
+        assert.equal(loaded.model, 'claude-opus-5-6')
+      }
+    }
   })
 
   test('refuses every non-research mode, kernel lane, and a missing opt-in (1-job included)', () => {

@@ -8,18 +8,13 @@
  *      (`SYNC_KERNEL_REVIEW_REQUIRES_REASON`, exit 2) and every sync-lane job prints its `SYNC_KERNEL_REVIEW_OPT_IN`
  *      audit line;
  *   3. a Design-Jam brief declares its `originRoom` + `milestoneId` (`SIGNOFF_ORIGIN_MISSING`); an appended one
- *      inherits the live run's single pair instead;
- *   4. `opus-56` (claude-opus-5-6) reviews code (`--mode review`, R3-05 review lanes included) but never authors a
- *      kernel diff (`OPUS56_LANE_REFUSED`, exit 2): a non-review job with `--allow-kernel`, `--kernel-review` or
- *      `--sync-kernel-review` (CLI-wide on a launch, per job everywhere) stays on `opus` (claude-opus-5-5). The
- *      post-run kernel manifest guard stays the backstop.
+ *      inherits the live run's single pair instead.
  *
  * `scripts/static-invariants/dispatch-job-checks-single-validator.mts` flags these check functions called anywhere
  * else under `scripts/`.
  */
 import { assertAgentDocsDispatchLeases } from './agent-docs-dispatch.mts'
 import { isGeminiAgentDocsAuthor } from './dispatch-agy.mts'
-import { OPUS56_MODEL } from './kovo-dispatch-escalation.mts'
 import {
   admitAppendSignoffOrigin,
   assertJamSignoffOrigin,
@@ -50,76 +45,17 @@ export interface ValidatedJob {
   readonly milestoneId?: string
 }
 
-/** A launch's CLI-wide R3-05 lane flags (an append has none: its jobs carry their own keys). */
-export interface KernelLaneFlags {
-  readonly allowKernel: boolean | undefined
-  readonly kernelReview: boolean | undefined
-  readonly syncKernelReview: boolean | undefined
-}
-export const NO_CLI_KERNEL_LANE: KernelLaneFlags = Object.freeze({
-  allowKernel: undefined,
-  kernelReview: undefined,
-  syncKernelReview: undefined,
-})
-/** The CLI-wide kernel lane of parsed dispatcher `opts` (every job of the launch, appended nodes included). */
-export const cliKernelLaneOf = (opts: KernelLaneFlags): KernelLaneFlags => ({
-  allowKernel: opts.allowKernel,
-  kernelReview: opts.kernelReview,
-  syncKernelReview: opts.syncKernelReview,
-})
-
-export const OPUS56_LANE_REFUSED = 'OPUS56_LANE_REFUSED'
-type LaneJob = Pick<ValidatedJob, 'mode' | 'allowKernel' | 'kernelReview' | 'syncKernelReview'>
-const LANE_KEYS = ['allowKernel', 'kernelReview', 'syncKernelReview'] as const
-
-/** The R3-05 lanes (`allowKernel` / `kernelReview` / `syncKernelReview` / `mode=review`) `job` runs on. */
-function kernelOrReviewLanes(job: LaneJob, cli: KernelLaneFlags): string[] {
-  const lanes: string[] = LANE_KEYS.filter(k => job[k] === true || cli[k] === true)
-  return job.mode === 'review' ? [...lanes, 'mode=review'] : lanes
-}
-
 /**
- * OPUS56-NONCYBER-PHASE-IN: whether a job that names no model defaults to `opus-56` (claude-opus-5-6): a non-kernel
- * implement job (no kernel / R3-05 lane, per job or CLI-wide). Every other job keeps kovo-dispatch's DEFAULT_MODEL.
- */
-export function defaultsToOpus56(job: LaneJob, cli: KernelLaneFlags): boolean {
-  return job.mode === 'implement' && kernelOrReviewLanes(job, cli).length === 0
-}
-
-/**
- * The OPUS56_LANE_REFUSED message for the first `opus-56` job that could author a kernel diff, else null. A
- * `mode=review` job is read-only, so it is admitted whatever kernel lane flags it carries.
- */
-export function opus56LaneProblem(
-  jobs: readonly (LaneJob & Pick<ValidatedJob, 'stream' | 'model'>)[],
-  cli: KernelLaneFlags,
-): string | null {
-  for (const job of jobs) {
-    const lanes =
-      job.model === OPUS56_MODEL && job.mode !== 'review' ? kernelOrReviewLanes(job, cli) : []
-    if (lanes.length === 0) continue
-    return (
-      `${OPUS56_LANE_REFUSED}: job ${job.stream} runs --model ${OPUS56_MODEL} (claude-opus-5-6) on ` +
-      `${lanes.join(', ')}; kernel authoring stays on --model opus (claude-opus-5-5)`
-    )
-  }
-  return null
-}
-
-/**
- * Where the jobs enter: a launch carries the CLI-wide kernel-lane flags + sync-review reason; an append carries the
- * live run's nodes (their sign-off origin pairs), the launch's kernel lane its nodes inherit (runner pickup; the
- * appender passes NO_CLI_KERNEL_LANE) and only its jobs' own sync-review keys.
+ * Where the jobs enter: a launch carries the CLI-wide sync-review flag + reason; an append carries the live run's nodes
+ * (their sign-off origin pairs) and only its jobs' own sync-review keys.
  */
 export type DispatchJobOrigin =
   | {
       readonly kind: 'launch'
-      readonly allowKernel: boolean | undefined
-      readonly kernelReview: boolean | undefined
       readonly syncKernelReview: boolean | undefined
       readonly syncKernelReviewReason: string | undefined
     }
-  | ({ readonly kind: 'append'; readonly live: readonly LiveSignoffOrigin[] } & KernelLaneFlags)
+  | { readonly kind: 'append'; readonly live: readonly LiveSignoffOrigin[] }
 
 /**
  * Run every per-job check on `nodes` (DAG nodes, or `{ job }` wrappers for a single job). Throws the first problem
@@ -140,8 +76,6 @@ export function validateDispatchJobs<J extends ValidatedJob>(
   const leased = nodes.flatMap(n => (n.job ? [{ job: n.job, ...lease(n) }] : []))
   assertAgentDocsDispatchLeases(leased, leaseGlobsOverlap, UsageError, isGeminiAgentDocsAuthor)
   const jobs = nodes.flatMap(n => (n.job ? [n.job] : []))
-  const opus56 = opus56LaneProblem(jobs, origin) // OPUS56_LANE_REFUSED: per-job + the CLI-wide kernel lane
-  if (opus56) throw Object.assign(new UsageError(opus56), { code: OPUS56_LANE_REFUSED })
   const sync =
     origin.kind === 'launch'
       ? { ...origin, jobs }
