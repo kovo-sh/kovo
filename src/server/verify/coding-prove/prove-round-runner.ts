@@ -37,7 +37,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import type { ClosedRound } from './prove-host-gap.ts'
+import { closeSettledRound, type ClosedRound } from './prove-host-gap.ts'
 import { settleChainReceipt } from './prove-chain-settlement.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { pinRestoreVerificationSlot } from './prove-origin-state-epoch.ts'
@@ -81,13 +81,13 @@ export interface ProveRoundRunner {
   readonly nextSessionSeq: () => number
   /** The round's script phase (`prove-host.ts`): a rejecting result on script failure, else `null`. */
   readonly scriptPhase: ProveRoundScriptPhase
-  /** The host's round settlement through the untouched kernel, closed (`prove-host.ts` wires `settleRound`). */
+  /** The host's round settlement through the untouched kernel (`prove-host.ts` wires `settleRound`). */
   readonly settle: (
     core: ProveHostCore,
     state: RoundState,
     input: ProofScriptInput,
     usedPlaintexts: Set<string>,
-  ) => Promise<ClosedRound>
+  ) => Promise<RoundExecutionResult>
 }
 
 /**
@@ -250,19 +250,27 @@ async function runIsolatedRound(
     const clock = armSettlementClock({ runtime, timeoutMs, holds, cancel, onCounter })
     // Noted before the chain settles, so a chain transport failure keeps the closed round's facts.
     let hostGap: ClosedRound['hostGap'] = null
+    const close = (result: RoundExecutionResult): RoundExecutionResult => {
+      const closed = closeSettledRound(core, state, input, result)
+      hostGap = closed.hostGap
+      return settleChainReceipt(core, state, closed.result, input.oracle)
+    }
     const settled = await runHostSettlementPhase(clock, () =>
       tapSettlement(settlementTap, async () => {
         // A live page create still landing its DB reads settles only after they sealed (or voided) its span.
         await drainPageCreateLanding(state)
         // A forked round settles on the fork its probe ran in (disposed with the round, below).
         enterSettlementFork(state)
-        const closed = await runner.settle(core, state, input, usedPlaintexts)
-        hostGap = closed.hostGap
-        return settleChainReceipt(core, state, closed.result, input.oracle)
+        return close(await runner.settle(core, state, input, usedPlaintexts))
       }),
-    ).catch((err: unknown) =>
-      settlementTransportRejection(err, inferPathTemplate(input, state), core.onCounter),
-    )
+    ).catch(async (err: unknown): Promise<RoundExecutionResult> => {
+      const ended = settlementTransportRejection(err, inferPathTemplate(input, state), onCounter)
+      // Only the deadline leaves settled results standing: a cancelled run or a lost hold ends the whole round.
+      if (ended.reasonCode !== 'settlement_phase_ended' || ended.facts.gap.end !== 'deadline')
+        return ended
+      const standing = await state.standingSettlement?.(ended)
+      return standing ? tapSettlement(settlementTap, () => close(standing)) : ended
+    })
     // Every settled round (confirmed or rejected) records what the host's firstSight inference bound.
     roundOut.firstSight = roundFirstSightSummaryOf(core, state)
     const { inferred, precedence } = roundOut.firstSight

@@ -69,11 +69,11 @@ export function confirmedKernelIdentityOf(candidate: string, r: RoundExecutionRe
   return kernelIdentityKey(oracle, typeof mode === 'string' ? mode : undefined)
 }
 
-/** Whether a brokered-send failure ended the candidate's settlement before the kernel judged it. */
+/** Whether a brokered-send failure or the settlement deadline ended the candidate before the kernel judged it. */
 const isUnsettled = (r: Pick<RoundExecutionResult, 'reasonCode'>): boolean =>
-  r.reasonCode === 'settlement_transport_error'
+  r.reasonCode === 'settlement_transport_error' || r.reasonCode === 'settlement_phase_ended'
 
-/** The candidates of a universal round a send failure left unjudged, whether or not a sibling confirmed. */
+/** The candidates of a universal round left unjudged ({@link isUnsettled}), whether or not a sibling confirmed. */
 export function unsettledCandidatesOf(
   witness: RoundExecutionResult['witness'],
 ): readonly UniversalCandidateReject[] {
@@ -117,7 +117,7 @@ function ambiguousResult(
  * `{ oracle, citedExchangeIds }`; `0` returns the attributed candidate's raw rejection (its facts and `obligationUnsat`
  * verbatim; {@link attributedRejectOf}) with every candidate's reason prepended to the hint and every candidate's raw
  * facts on the `unconfirmed` witness (`rejects`: the attributed one first, then the rest in menu order; the verdict
- * renders the non-first ones too); a candidate a send failure left unjudged never voids a sibling's confirmation (the
+ * renders the non-first ones too); a candidate a send failure or the deadline left unjudged never voids a sibling's confirmation (the
  * `settled` witness names it, `unsettled`); no candidate (or no `kovo.prove` call) rejects
  * `universal_no_candidate` with the sealed facts.
  */

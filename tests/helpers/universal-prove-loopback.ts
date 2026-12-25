@@ -236,6 +236,8 @@ export interface LoopbackProveHostPorts {
   readonly statementJournal?: CodingProveHostOptions['statementJournal']
   /** `loopback_broker`: `kovo.ws` rides {@link loopbackWsSend}; `unavailable` otherwise. */
   readonly sendWebsocket?: 'loopback_broker'
+  /** The live runtime unless bound (`virtualHostRuntime`): the host's round and settlement clocks. */
+  readonly runtime?: CodingProveHostOptions['runtime']
   /** `recorded`: a proof hop keeps its own `3xx`, as `seam-runtime-bridge.ts` sends it; else the broker follows it. */
   readonly redirects?: 'followed' | 'recorded'
 }
