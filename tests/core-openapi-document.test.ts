@@ -61,5 +61,6 @@ test('walkClonedRepo indexes api/v1.yaml by structure and skips swagger-ui-confi
     [['api/v1.yaml', 'openapi']],
   )
   assert.equal(walked.schemaFiles[0]?.content, V1_YAML)
+  assert.deepEqual(walked.unreadableFiles, [{ path: 'broken.yaml', reason: 'unparseable' }])
   assert.deepEqual(warnings, [])
 })

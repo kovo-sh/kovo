@@ -92,10 +92,14 @@ const SKIPPED_DIR_TABLE: Readonly<Record<string, true>> = {
 }
 const skippedDirNames: ReadonlySet<string> = new Set(Object.keys(SKIPPED_DIR_TABLE))
 
+function repoSpecName(fullName: string, path: string): string {
+  return `${fullName}:${path}`.slice(0, 160)
+}
+
 /** One importable spec per API schema document found in the cloned tree. */
 function buildClonedRepoSpecs(fullName: string, schemaFiles: readonly SyncedRepoFile[]): SyncedRepoSpec[] {
   return schemaFiles.map(file => ({
-    name: `${fullName}:${file.path}`.slice(0, 160),
+    name: repoSpecName(fullName, file.path),
     kind: file.category,
     content: file.content.slice(0, 512 * 1024),
   }))
@@ -106,6 +110,7 @@ bindGithubRepoSyncHostPort({
   parsePositiveEnvBytes,
   gitProcessEnv: () => ({ PATH: process.env.PATH, HOME: process.env.HOME }),
   resolveFetch: fetchImpl => fetchImpl ?? fetch,
+  repoSpecName,
   buildClonedRepoSpecs,
   skippedDirNames,
 })
