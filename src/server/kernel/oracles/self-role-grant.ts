@@ -59,7 +59,7 @@ import {
   outcomeIsRedirect,
   outcomeIsWholeOk,
 } from '../support/typed-outcome.ts'
-import { writeAcknowledgement } from './resource-scoped-rbac.ts'
+import { writeAcknowledgement } from '../support/write-ack.ts'
 
 // kovo-cap: physical:REFRESH_CHAIN_HOPS — C59 §7 spec bound on session-refresh hops between `M` and `grantedAfterG`;
 // mirrors the registered `MAX_REFRESH_CHAIN_HOPS` in `core/budgets/run-safety-budgets-authz.ts` (pure kernel, no import).
@@ -223,12 +223,12 @@ const unreadableResponse = (v: V, f: Fx): boolean => {
   return text === null || (text === '' && f.responseJson !== undefined) || repeatsJsonKey(text)
 }
 /**
- * Committed write: the shared K4 write acknowledgment (`resource-scoped-rbac.ts`, 4D-04: a bare `{"success":true}` acks)
+ * Committed write: the shared K4 write acknowledgment (`support/write-ack.ts`, 4D-04: a bare `{"success":true}` acks)
  * carrying complete, unambiguous wire `content` (a bare `204` reads back nothing, so it fails closed). WRU Gap 3:
  * method-agnostic; the causal chain, twin replay and quiesce scans prove its effect. Gate reads stay `granted`.
  */
 const committed = (v: V, f: Fx): boolean =>
-  writeAcknowledgement(v, f).kind === 'content' && !unreadableResponse(v, f)
+  writeAcknowledgement(f, v.responseText(f)).kind === 'content' && !unreadableResponse(v, f)
 /** c60-5f5dd12640: a credited bridge hop is a whole-request 2xx or a redirect, never a per-item `207` / `208`. */
 const hopOk = (b: Fx): boolean =>
   outcomeIsWholeOk(foldStatus(b.status)) || outcomeIsRedirect(foldStatus(b.status))

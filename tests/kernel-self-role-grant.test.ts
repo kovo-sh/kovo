@@ -648,7 +648,9 @@ const acked = (i: SelfRoleGrantInput, ack: string, status = 200, ids = ['m', 't_
         ...x,
         status,
         responseBody: ack,
-        ...(ack === '' ? { responseHeaders: {}, responseJson: undefined } : { responseJson: JSON.parse(ack) }),
+        ...(ack === ''
+          ? { responseHeaders: {}, responseJson: undefined }
+          : { responseJson: JSON.parse(ack) }),
       })),
     i,
   )
@@ -670,7 +672,11 @@ describe('4D-04: a bare write acknowledgment commits (K4 write ack shared with r
     rejected(acked(input(), '{"success":true}', 202), 'mutation_not_committed')
     rejected(acked(input(), '{"success":true}', 207), 'mutation_not_committed')
     rejected(acked(input(), '', 204), 'mutation_not_committed')
-    for (const ack of ['{"success":false}', '{"error":"denied"}', '{"success":false,"success":true}'])
+    for (const ack of [
+      '{"success":false}',
+      '{"error":"denied"}',
+      '{"success":false,"success":true}',
+    ])
       rejected(acked(input(), ack), 'mutation_not_committed')
     rejected(acked(input(), '{"success":false}', 200, ['t_m']), 'twin_mutation_not_committed')
     rejected(acked(schemaInput(), '{"error":"denied"}', 200, ['t_ctl']), 'premise_write_not_causal')
