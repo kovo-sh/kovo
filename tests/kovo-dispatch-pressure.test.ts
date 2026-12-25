@@ -462,7 +462,7 @@ describe('kovo-dispatch.mjs real process', { concurrency: true }, () => {
       signal: t.signal,
     })
     assert.equal(r.status, 75, `${r.stdout}\n${r.stderr}`)
-    assert.match(r.stdout, /feat-p \| implement \| opus-56 \| - \| 75 \| pressure-park-timeout/) // non-kernel default
+    assert.match(r.stdout, /feat-p \| implement \| opus \| - \| 75 \| pressure-park-timeout/)
     assert.deepEqual(
       s.ledger().map(x => [x.kind, x.stream]),
       [

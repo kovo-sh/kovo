@@ -40,11 +40,7 @@ import { opusCyber56SeatRefusal, proactiveCyberRefusal } from './dispatch-proact
 import { recordDagAppendRejection, settleWrittenAppend } from './kovo-dispatch-dag-append-guard.mts'
 import { leaseOverlapIsDagExempt } from './dispatch-lease-overrun.mts'
 import { dagOwnerRoom, pickLatestLiveRun } from './kovo-dispatch-dag-room.mts'
-import {
-  NO_CLI_KERNEL_LANE,
-  validateDispatchJobs,
-  type KernelLaneFlags,
-} from './kovo-dispatch-job-validate.mts'
+import { validateDispatchJobs } from './kovo-dispatch-job-validate.mts'
 import { rejectAppendSignoffOrigin, type DispatchSignoffs } from './kovo-dispatch-signoff.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import { dagLeaseOf } from './raw-facts-brief-gate.mts'
@@ -203,8 +199,6 @@ function planAppend(
     autoChain: boolean
     allowDeepDagReason: string | null
     normalizeJob: NormalizeJob
-    /** The launch's CLI-wide kernel lane appended nodes inherit (the appender cannot see it: NO_CLI_KERNEL_LANE). */
-    cliKernelLane: KernelLaneFlags
     UsageError: UsageErrorCtor
     companion: CompanionCtx
     readFile: (path: string) => string
@@ -241,7 +235,7 @@ function planAppend(
   dag.validateDag([...stubs, ...nodes], UsageError)
   // The launch's one per-job validator (agent-docs leases, sync-review reason + audit, sign-off origin).
   const io = { readFile: o.readFile, UsageError, notice: o.companion.say }
-  validateDispatchJobs(nodes, { ...io, origin: { kind: 'append', live, ...o.cliKernelLane } })
+  validateDispatchJobs(nodes, { ...io, origin: { kind: 'append', live } })
   const ancestors = dag.orderingAncestors(new Map([...stubs, ...nodes].map(n => [n.id, n])))
   const busy = live.filter(n => n.lease && BUSY.has(n.status))
   const autoLeaseWait: Record<string, string[]> = {}
@@ -323,8 +317,6 @@ interface OpenDagRunOptions {
   waveTitle: string
   appendWindowSec: number
   normalizeJob: NormalizeJob
-  /** The launch's CLI-wide --allow-kernel / --kernel-review / --sync-kernel-review every appended node inherits. */
-  cliKernelLane: KernelLaneFlags
   UsageError: UsageErrorCtor
   say: (line: string) => void
   /** The launch's sign-off ledger wiring: an admitted append registers its inherited milestone branch. */
@@ -438,7 +430,6 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
         autoChain: rec.autoChain,
         allowDeepDagReason: rec.allowDeepDagReason,
         normalizeJob,
-        cliKernelLane: o.cliKernelLane,
         UsageError,
         companion: { repoRoot: o.repo, env: o.env, say },
         readFile: path => readFileSync(path, 'utf8'),
@@ -646,7 +637,6 @@ export function runDagAppend(argv: readonly string[], host: DagAppendHost): numb
       autoChain: args.autoChain,
       allowDeepDagReason: args.allowDeepDagReason,
       normalizeJob: host.normalizeJob,
-      cliKernelLane: NO_CLI_KERNEL_LANE, // the runner re-checks at pickup against the launch's own lane
       UsageError,
       companion: { repoRoot: ctx.repoRoot, env, say: line => stderr.write(`${line}\n`) },
       readFile,

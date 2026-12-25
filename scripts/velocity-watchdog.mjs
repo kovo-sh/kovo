@@ -505,7 +505,7 @@ export function defaultCodexProbe() {
 export function selectTriageModel({ codexSessionDir, codexProbe = defaultCodexProbe } = {}) {
   const sessions = codexSessionDir ?? join(homedir(), '.codex', 'sessions')
   const opus = (fallbackReason, usedPercent = null) => {
-    return { model: 'opus', modelId: 'claude-opus-5-5', fallbackReason, usedPercent }
+    return { model: 'opus', modelId: 'claude-opus-5-6', fallbackReason, usedPercent }
   }
   let usage
   try {

@@ -156,7 +156,6 @@ test('prune at openDagRun: the half-deleted dir and a leftover trash dir go, a l
       throw new Error('unused')
     },
     UsageError: Error,
-    cliKernelLane: { allowKernel: undefined, kernelReview: undefined, syncKernelReview: undefined },
     say: l => void lines.push(l),
     signoffs: { admit: () => {} },
   })
@@ -191,11 +190,6 @@ test('prune at openDagRun: a live run mid-settle (closed, closedTs null) is neve
         throw new Error('unused')
       },
       UsageError: Error,
-      cliKernelLane: {
-        allowKernel: undefined,
-        kernelReview: undefined,
-        syncKernelReview: undefined,
-      },
       say: l => void lines.push(l),
       signoffs: { admit: () => {} },
       now: () => clock,

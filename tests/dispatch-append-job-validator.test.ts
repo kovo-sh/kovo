@@ -162,11 +162,6 @@ describe('--append runs the launch job validator', () => {
       appendWindowSec: 3600,
       normalizeJob,
       UsageError: KovoDispatchUsageError,
-      cliKernelLane: {
-        allowKernel: undefined,
-        kernelReview: undefined,
-        syncKernelReview: undefined,
-      },
       say: line => void lines.push(line),
       signoffs: { admit: () => {} },
       pollMs: 3_600_000,

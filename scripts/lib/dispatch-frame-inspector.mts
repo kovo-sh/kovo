@@ -77,7 +77,7 @@ type Frame = Record<string, any>
 
 /**
  * True when `modelId` is the pinned model or a dated/variant suffix of it
- * (`claude-opus-5-5-20261101`, `claude-opus-5-5[1m]`). Any other version
+ * (`claude-opus-5-6-20261101`, `claude-opus-5-6[1m]`). Any other version
  * (`claude-opus-4-8`) or family (`sonnet`, `haiku`) is rejected.
  */
 export function isExpectedModel(modelId: unknown, expectedModel: unknown): boolean {

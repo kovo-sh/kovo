@@ -166,11 +166,6 @@ describe('--append enforces the design-jam sign-off origin', () => {
       appendWindowSec: 3600,
       normalizeJob,
       UsageError: KovoDispatchUsageError,
-      cliKernelLane: {
-        allowKernel: undefined,
-        kernelReview: undefined,
-        syncKernelReview: undefined,
-      },
       say,
       signoffs,
       pollMs: 3_600_000,

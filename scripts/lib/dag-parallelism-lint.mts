@@ -425,24 +425,3 @@ export function dagParallelismGate(
       `"${ALLOW_DEEP_DAG_REASON_KEY}" in the manifest object (>= ${ALLOW_DEEP_DAG_REASON_MIN_CHARS} chars, audited).`,
   }
 }
-
-/** DAG non-kernel Claude implement jobs default to this effort when neither the job nor the CLI names one. */
-export const DAG_NON_KERNEL_IMPLEMENT_EFFORT = 'medium'
-
-export interface DagEffortInput {
-  readonly inDag: boolean
-  readonly mode: string
-  readonly claude: boolean
-  readonly jobEffort: string | undefined
-  readonly cliEffort: string | undefined
-  readonly allowKernel: boolean
-  readonly kernelReview: boolean
-}
-
-/** The CLI-level effort a job plan sees: explicit job/CLI effort, kernel and codex/agy jobs keep the old resolution. */
-export function dagDefaultEffort(i: DagEffortInput): string | undefined {
-  if (i.cliEffort !== undefined || i.jobEffort !== undefined) return i.cliEffort
-  if (!i.inDag || i.mode !== 'implement' || !i.claude || i.allowKernel || i.kernelReview)
-    return i.cliEffort
-  return DAG_NON_KERNEL_IMPLEMENT_EFFORT
-}

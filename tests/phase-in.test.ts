@@ -1,49 +1,42 @@
 /**
- * OPUS56-NONCYBER-PHASE-IN: a non-kernel `implement` job that names no model runs on `opus-56` (claude-opus-5-6);
- * explicit `--model opus` and every model-less kernel / R3-05 / review job stay on `opus` (claude-opus-5-5). An
- * explicit `opus-56` may run `--mode review`; any other mode with `--allow-kernel`, `--kernel-review` or
- * `--sync-kernel-review` (kernel authoring) is refused pre-spawn with OPUS56_LANE_REFUSED (exit 2) by the one per-job validator, at launch and on `--append` (appender + runner pickup,
- * which also sees the launch's CLI-wide kernel lane). An exit-42 / quota stop on `opus-56` escalates to `opus`.
+ * One Opus generation: every Opus lane (model-less, `opus`, its `opus-56` synonym; any mode, kernel / R3-05 lanes
+ * included) runs claude-opus-5-6, at launch and on `--append`, and every mode defaults to `medium` effort while an
+ * explicit `--effort` / per-job `"effort"` / reviewer effort still wins.
  *
- * Real chain: the shipped parseDispatchArgs / validateDispatchJobs / openDagRun / escalation ladder in process, plus
- * the real scripts/kovo-dispatch.mjs spawned end to end (`--dry-run` admits nothing past the plan).
+ * Real chain: the shipped parseDispatchArgs / escalation ladder in process, plus the real scripts/kovo-dispatch.mjs,
+ * scripts/dispatch-worker.mjs and scripts/opus-diff-review.mjs spawned end to end.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { cyberTierFor } from '../scripts/lib/dispatch-cyber-env.mts'
 import { isClaudeDispatchModel } from '../scripts/lib/dispatch-model-choices.mts'
-import { openDagRun } from '../scripts/lib/kovo-dispatch-dag-inbox.mts'
 import {
   AUTO_ESCALATE_LADDER,
   OPUS56_MODEL,
   classifyEscalationTrigger,
   nextEscalationModel,
 } from '../scripts/lib/kovo-dispatch-escalation.mts'
-import {
-  NO_CLI_KERNEL_LANE,
-  OPUS56_LANE_REFUSED,
-} from '../scripts/lib/kovo-dispatch-job-validate.mts'
+import { escalateRepairTier } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
 import { runKovoDispatchCli } from './helpers/dispatch-cli.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 type Job = { stream: string; promptFile: string; model: string; mode: string; [k: string]: unknown }
 const REPO = resolve(import.meta.dirname, '..')
 const DISPATCH = join(REPO, 'scripts', 'kovo-dispatch.mjs')
-const { parseDispatchArgs, normalizeJob, resolveRepoContext, MODEL_MAP, KovoDispatchUsageError } =
-  (await import(pathToFileURL(DISPATCH).href)) as {
-    parseDispatchArgs(
-      argv: string[],
-      o: { env: Record<string, string>; cwd: string },
-    ): { jobs: Job[] }
-    normalizeJob(raw: Record<string, unknown>, at: { baseDir: string; where: string }): Job
-    resolveRepoContext(cwd: string): { mainRepo: string }
-    MODEL_MAP: Record<string, { expectedModel: string; workerModel?: string }>
-    KovoDispatchUsageError: new (message: string) => Error
-  }
+const { parseDispatchArgs, resolveRepoContext, MODEL_MAP } = (await import(
+  pathToFileURL(DISPATCH).href
+)) as {
+  parseDispatchArgs(
+    argv: string[],
+    o: { env: Record<string, string>; cwd: string },
+  ): { jobs: Job[] }
+  resolveRepoContext(cwd: string): { mainRepo: string }
+  MODEL_MAP: Record<string, { expectedModel: string; workerModel?: string }>
+}
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-opus56-phase-in-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -67,108 +60,56 @@ const dag = (job: Record<string, unknown>) => {
   writeFileSync(path, JSON.stringify([{ id: 'a', stream: 'p56-dag', promptFile: PROMPT, ...job }]))
   return path
 }
-const laneRefused = (fn: () => unknown, lane: RegExp) =>
-  assert.throws(fn, (err: Error & { code?: string }) => {
-    assert.ok(err instanceof KovoDispatchUsageError, String(err))
-    assert.equal(err.code, OPUS56_LANE_REFUSED)
-    assert.match(err.message, new RegExp(`^${OPUS56_LANE_REFUSED}: job \\S+ runs --model opus-56`))
-    assert.match(err.message, lane)
-    return true
-  })
+const { CLAUDE_EFFORT_BY_MODE, DEFAULT_EXPECTED_MODEL } = (await import(
+  pathToFileURL(join(REPO, 'scripts', 'dispatch-worker.mjs')).href
+)) as { CLAUDE_EFFORT_BY_MODE: Record<string, string>; DEFAULT_EXPECTED_MODEL: string }
+const MODES = ['implement', 'review', 'research', 'ops']
+const SYNC = ['--sync-kernel-review', '--sync-kernel-review-reason', REASON]
+const KERNEL_LANES = [['--allow-kernel'], ['--kernel-review'], SYNC]
+const flagOf = (args: string[], flag: string) => args[args.indexOf(flag) + 1]
 
-describe('opus-56 non-kernel implement default', () => {
-  test('a model-less non-kernel implement job defaults to opus-56 (claude-opus-5-6)', () => {
-    assert.equal(OPUS56_MODEL, 'opus-56')
-    assert.deepEqual(MODEL_MAP[OPUS56_MODEL], {
-      alias: 'opus-56',
-      expectedModel: 'claude-opus-5-6',
-    })
+describe('every Opus lane runs claude-opus-5-6', () => {
+  test('model-less jobs default to opus and both aliases pin claude-opus-5-6', () => {
+    assert.equal(DEFAULT_EXPECTED_MODEL, 'claude-opus-5-6')
+    for (const alias of ['opus', OPUS56_MODEL, 'opus-cyber', 'opus-cyber-56'])
+      assert.equal(MODEL_MAP[alias].expectedModel, 'claude-opus-5-6', alias)
     assert.ok(isClaudeDispatchModel(OPUS56_MODEL))
-    assert.deepEqual(modelOf(single()), [OPUS56_MODEL])
-    assert.deepEqual(modelOf(single('--mode', 'implement')), [OPUS56_MODEL])
-    assert.deepEqual(modelOf(['--dag', dag({})]), [OPUS56_MODEL])
-    assert.equal(
-      normalizeJob({ stream: 's', promptFile: PROMPT }, { baseDir: dir, where: 'job' }).model,
-      OPUS56_MODEL,
-    )
+    for (const mode of MODES) assert.deepEqual(modelOf(single('--mode', mode)), ['opus'], mode)
+    assert.deepEqual(modelOf(['--dag', dag({})]), ['opus'])
   })
 
-  test('explicit opus, kernel / R3-05 lanes and read-only modes stay on opus (claude-opus-5-5)', () => {
-    assert.equal(MODEL_MAP.opus.expectedModel, 'claude-opus-5-5')
-    assert.deepEqual(modelOf(single('--model', 'opus')), ['opus'])
-    assert.deepEqual(modelOf(['--dag', dag({ model: 'opus' })]), ['opus'])
-    for (const mode of ['research', 'review'])
-      assert.deepEqual(modelOf(single('--mode', mode)), ['opus'])
-    // CLI-wide kernel lane flags (single job and DAG alike) keep a model-less job on opus.
-    for (const flags of [
-      ['--allow-kernel'],
-      ['--kernel-review'],
-      ['--sync-kernel-review', '--sync-kernel-review-reason', REASON],
-    ]) {
-      assert.deepEqual(modelOf(single(...flags)), ['opus'], flags.join(' '))
-      assert.deepEqual(modelOf(['--dag', dag({}), ...flags]), ['opus'], `--dag ${flags.join(' ')}`)
+  test('both aliases are admitted on every kernel / R3-05 lane (CLI flags and per-job keys)', () => {
+    for (const model of ['opus', OPUS56_MODEL]) {
+      for (const flags of KERNEL_LANES)
+        assert.deepEqual(modelOf(single('--model', model, ...flags)), [model], flags.join(' '))
+      for (const lane of [
+        { allowKernel: true },
+        { kernelReview: true },
+        { syncKernelReview: true, syncKernelReviewReason: REASON },
+      ])
+        assert.deepEqual(modelOf(['--dag', dag({ model, ...lane })]), [model], JSON.stringify(lane))
     }
-    for (const lane of [
-      { allowKernel: true },
-      { kernelReview: true },
-      { syncKernelReview: true, syncKernelReviewReason: REASON },
-    ])
-      assert.deepEqual(modelOf(['--dag', dag(lane)]), ['opus'], JSON.stringify(lane))
-  })
-})
-
-describe('OPUS56_LANE_REFUSED', () => {
-  test('launch: opus-56 authoring on any kernel / R3-05 lane is refused, reviews are admitted (CLI flags and per-job keys)', () => {
-    laneRefused(() => parse(single('--model', OPUS56_MODEL, '--allow-kernel')), /allowKernel/)
-    laneRefused(() => parse(single('--model', OPUS56_MODEL, '--kernel-review')), /kernelReview/)
-    const sync = ['--sync-kernel-review', '--sync-kernel-review-reason', REASON]
-    laneRefused(() => parse(single('--model', OPUS56_MODEL, ...sync)), /syncKernelReview/)
-    const m = { model: OPUS56_MODEL }
-    laneRefused(() => parse(['--dag', dag({ ...m, allowKernel: true })]), /allowKernel/)
-    laneRefused(() => parse(['--dag', dag({ ...m, kernelReview: true })]), /kernelReview/)
-    laneRefused(
-      () => parse(['--dag', dag({ ...m, syncKernelReview: true, syncKernelReviewReason: REASON })]),
-      /syncKernelReview/,
-    )
-    laneRefused(() => parse(['--dag', dag(m), '--allow-kernel']), /allowKernel/)
-    // Clean twins: opus-56 on a review (R3-05 review lanes included) or a non-kernel job is admitted.
-    for (const flags of [[], ['--kernel-review'], sync])
-      assert.deepEqual(modelOf(single('--model', OPUS56_MODEL, '--mode', 'review', ...flags)), [
-        OPUS56_MODEL,
-      ])
-    assert.deepEqual(modelOf(['--dag', dag({ ...m, mode: 'review' })]), [OPUS56_MODEL])
-    assert.deepEqual(modelOf(single('--model', OPUS56_MODEL)), [OPUS56_MODEL])
-    assert.deepEqual(modelOf(single('--model', OPUS56_MODEL, '--mode', 'research')), [OPUS56_MODEL])
   })
 
-  test('the real dispatcher plans opus-56 by default, opus on request, and refuses a kernel lane (exit 2)', async t => {
-    const run = (args: string[]) =>
-      spawnAsync(t, process.execPath, [DISPATCH, ...args], { cwd: REPO, env, signal: t.signal })
-    const [byDefault, explicit, kernel] = await Promise.all([
-      run(single('--dry-run')),
-      run(single('--model', 'opus', '--dry-run')),
-      run(single('--model', OPUS56_MODEL, '--allow-kernel', '--dry-run')),
-    ])
-    const planOf = (stdout: string) =>
-      (JSON.parse(stdout) as { jobs: { model: string; expectedModel: string }[] }).jobs.map(j => [
-        j.model,
-        j.expectedModel,
-      ])
-    assert.equal(byDefault.status, 0, byDefault.stderr)
-    assert.deepEqual(planOf(byDefault.stdout), [[OPUS56_MODEL, 'claude-opus-5-6']])
-    assert.equal(explicit.status, 0, explicit.stderr)
-    assert.deepEqual(planOf(explicit.stdout), [['opus', 'claude-opus-5-5']])
-    assert.equal(kernel.status, 2, kernel.stderr)
-    assert.match(
-      kernel.stderr,
-      new RegExp(
-        `\\[kovo-dispatch\\] error: ${OPUS56_LANE_REFUSED}: job p56 runs --model opus-56 .*allowKernel`,
+  test('the real dispatcher plans claude-opus-5-6 for the default and an opus-56 kernel job', async t => {
+    const plans = await Promise.all(
+      [single(), single('--model', OPUS56_MODEL, '--allow-kernel')].map(args =>
+        spawnAsync(t, process.execPath, [DISPATCH, ...args, '--dry-run'], {
+          cwd: REPO,
+          env,
+          signal: t.signal,
+        }),
       ),
     )
+    const planned = plans.map(r => {
+      assert.equal(r.status, 0, r.stderr)
+      const { jobs } = JSON.parse(r.stdout) as { jobs: { model: string; expectedModel: string }[] }
+      return jobs.map(j => [j.model, j.expectedModel])
+    })
+    assert.deepEqual(planned, [[['opus', 'claude-opus-5-6']], [[OPUS56_MODEL, 'claude-opus-5-6']]])
   })
 
-  test('--append: the appender and the runner pickup refuse opus-56 kernel authoring', async t => {
-    const mainRepo = resolveRepoContext(REPO).mainRepo
+  test('--append admits an opus-56 kernel job', async () => {
     const runId = 'run-opus56'
     mkdirSync(join(stateDir, 'dag-runs', runId, 'inbox'), { recursive: true })
     const meta = {
@@ -176,7 +117,7 @@ describe('OPUS56_LANE_REFUSED', () => {
       runId,
       pid: process.pid,
       startTs: Date.now(),
-      repo: mainRepo,
+      repo: resolveRepoContext(REPO).mainRepo,
       ownerRoom: null,
       baseRef: '0123456789abcdef0123456789abcdef01234567',
       waveTitle: '',
@@ -186,127 +127,149 @@ describe('OPUS56_LANE_REFUSED', () => {
       nodes: [],
     }
     writeFileSync(join(stateDir, 'dag-runs', runId, 'meta.json'), JSON.stringify(meta))
-    const append = (...args: string[]) =>
-      runKovoDispatchCli(['--append', runId, ...args, '--dry-run'], { cwd: REPO, env })
-    const m = { model: OPUS56_MODEL, mode: 'implement' }
-    const cases: [string[], RegExp][] = [
-      [
-        single(
-          '--model',
-          OPUS56_MODEL,
-          '--sync-kernel-review',
-          '--sync-kernel-review-reason',
-          REASON,
-        ),
-        /syncKernelReview/,
-      ],
-      [['--dag', dag({ ...m, allowKernel: true })], /allowKernel/],
-      [['--dag', dag({ ...m, kernelReview: true })], /kernelReview/],
-    ]
-    const realArgs = [
-      DISPATCH,
-      '--append',
-      runId,
-      ...single('--model', OPUS56_MODEL, '--sync-kernel-review'),
-      '--sync-kernel-review-reason',
-      REASON,
-      '--dry-run',
-    ]
-    const [real, ok, review, ...refusals] = await Promise.all([
-      spawnAsync(t, process.execPath, realArgs, { cwd: REPO, env, signal: t.signal }),
-      append(...single('--model', OPUS56_MODEL)), // clean twin: non-kernel implement
-      append(...single('--model', OPUS56_MODEL, '--mode', 'review')), // clean twin: a code review
-      ...cases.map(([args]) => append(...args)),
-    ])
-    cases.forEach(([args, lane], i) => {
-      const r = refusals[i]
-      assert.equal(r.code, 2, `${args.join(' ')}: ${r.stderr}`)
-      assert.match(
-        r.stderr,
-        new RegExp(`^\\[kovo-dispatch\\] error: ${OPUS56_LANE_REFUSED}: .*${lane.source}`),
-      )
-    })
-    assert.equal(real.status, 2, real.stderr)
-    assert.match(real.stderr, new RegExp(`${OPUS56_LANE_REFUSED}: .*syncKernelReview`))
-    assert.equal(ok.code, 0, ok.stderr)
-    assert.equal(review.code, 0, review.stderr)
+    const manifest = dag({ model: OPUS56_MODEL, mode: 'implement', allowKernel: true })
+    const args = ['--append', runId, '--dag', manifest, '--dry-run']
+    const r = await runKovoDispatchCli(args, { cwd: REPO, env })
+    assert.equal(r.code, 0, r.stderr)
+  })
+})
 
-    // Runner pickup: an appended node inherits the launch's CLI-wide --allow-kernel, so opus-56 is refused there.
-    const lines: string[] = []
-    const run = openDagRun({
-      env,
-      repo: mainRepo,
-      baseRef: meta.baseRef,
-      waveTitle: '',
-      appendWindowSec: 3600,
-      normalizeJob,
-      cliKernelLane: { ...NO_CLI_KERNEL_LANE, allowKernel: true },
-      UsageError: KovoDispatchUsageError,
-      say: line => void lines.push(line),
-      signoffs: { admit: () => {} },
-      pollMs: 3_600_000,
-    })
-    try {
-      const nodes: unknown[] = []
-      run.start({
-        nodes,
-        started: new Set(),
-        results: new Map(),
-        pump: () => {},
-        isAborted: () => false,
-      } as never)
-      const entries = [{ id: 'p56-raw', stream: 'p56-raw', promptFile: PROMPT, ...m }]
-      const record = {
-        version: 1,
-        runId: run.runId,
-        appendedTs: Date.now(),
-        baseDir: dir,
-        autoChain: true,
-        allowDeepDagReason: null,
-        entries,
-      }
-      writeFileSync(join(run.dir, 'inbox', 'raw.json'), JSON.stringify(record))
-      assert.equal(run.settle(), false) // nothing admitted
-      assert.equal(nodes.length, 0)
-      assert.match(
-        lines.join('\n'),
-        new RegExp(
-          `DAG_APPEND_REJECTED run_id=\\S+ file=raw\\.json reason="${OPUS56_LANE_REFUSED}: job p56-raw .*allowKernel`,
-        ),
-      )
-    } finally {
-      run.close()
+describe('opus-56 escalates from the opus rung', () => {
+  test('exit 42 and quota stops never retry the same model under its other alias', () => {
+    assert.equal(AUTO_ESCALATE_LADDER[0], 'opus')
+    assert.ok(!AUTO_ESCALATE_LADDER.includes(OPUS56_MODEL))
+    const next = (model: string, reason: string, mode = 'implement') =>
+      nextEscalationModel(model, reason, { mode, cyberReady: () => true })
+    for (const model of ['opus', OPUS56_MODEL]) {
+      assert.equal(next(model, 'genuine-safety-stop'), 'opus-cyber')
+      assert.equal(next(model, 'genuine-safety-stop', 'review'), 'opus-cyber')
+      const row = { stream: 'p56', model, exit: 3, detail: 'quota-gated:red' }
+      const gated = classifyEscalationTrigger(row, {
+        handoffVerdict: () => 'none',
+        logText: () => '',
+      })
+      assert.deepEqual(gated, { kind: 'fall-forward', reason: 'quota-gated' })
+      assert.equal(next(model, 'quota-gated'), AUTO_ESCALATE_LADDER[1])
     }
   })
 })
 
-describe('opus-56 escalation', () => {
-  const ready = () => true
-  test('AUTO_ESCALATE_LADDER walks opus-56 -> opus on exit 42 and quota exhaustion', () => {
-    assert.deepEqual(AUTO_ESCALATE_LADDER.slice(0, 2), [OPUS56_MODEL, 'opus'])
-    assert.equal(cyberTierFor(OPUS56_MODEL), null) // no Tier-1.5 hop: a safety stop falls straight to opus
-    const logText = () => ''
-    const handoff = { stream: 'p56', model: OPUS56_MODEL, exit: 42 }
-    for (const verdict of ['genuine-safety-stop', 'fallback-credit']) {
-      const trigger = classifyEscalationTrigger(handoff, { handoffVerdict: () => verdict, logText })
-      assert.equal(trigger.kind, 'fall-forward')
-      if (trigger.kind !== 'fall-forward') continue
-      assert.equal(
-        nextEscalationModel(OPUS56_MODEL, trigger.reason, { mode: 'implement', cyberReady: ready }),
-        'opus',
+describe('medium default effort', () => {
+  test('every mode defaults to medium; --effort and per-job effort override it', async t => {
+    assert.deepEqual(CLAUDE_EFFORT_BY_MODE, Object.fromEntries(MODES.map(mode => [mode, 'medium'])))
+    const worker = (...extra: string[]) =>
+      spawnAsync(
+        t,
+        process.execPath,
+        [join(REPO, 'scripts', 'dispatch-worker.mjs'), '--prompt', 'p', '--dry-run', ...extra],
+        { cwd: REPO, env, signal: t.signal },
       )
+    const plan = (...args: string[]) =>
+      spawnAsync(t, process.execPath, [DISPATCH, ...args, '--dry-run', '--json'], {
+        cwd: REPO,
+        env,
+        signal: t.signal,
+      })
+    const [byDefault, high, cli, perJob] = await Promise.all([
+      worker(),
+      worker('--effort', 'high'),
+      plan(...single('--effort', 'high')),
+      plan('--dag', dag({ effort: 'low' }), '--effort', 'high'),
+    ])
+    for (const r of [byDefault, high, cli, perJob]) assert.equal(r.status, 0, r.stderr)
+    const workerEffort = (stdout: string) =>
+      flagOf((JSON.parse(stdout) as { args: string[] }).args, '--effort')
+    assert.equal(workerEffort(byDefault.stdout), 'medium')
+    assert.equal(workerEffort(high.stdout), 'high')
+    const jobEffort = (stdout: string) =>
+      flagOf(
+        (
+          JSON.parse(stdout) as {
+            jobs: { worker: { argv: string[] } }[]
+          }
+        ).jobs[0].worker.argv,
+        '--effort',
+      )
+    assert.equal(jobEffort(cli.stdout), 'high')
+    assert.equal(jobEffort(perJob.stdout), 'low')
+  })
+
+  test('a repair that repeats its failure at the default effort still escalates to high', () => {
+    const up = (model: string, effort: string | null) =>
+      escalateRepairTier({ model, effort }, () => false)
+    assert.deepEqual(up('opus', null), { model: 'opus', effort: 'high' })
+    assert.equal(up('opus', 'high'), null)
+    assert.equal(up('opencode', null), null) // no Claude effort to raise
+  })
+
+  test('the real opus-diff-review runs its reviewer at medium unless --effort names a level', () => {
+    const box = mkdtempSync(join(dir, 'review-'))
+    const repo = join(box, 'repo')
+    const bin = join(box, 'bin')
+    const log = join(box, 'calls.jsonl')
+    mkdirSync(join(repo, 'scripts'), { recursive: true })
+    mkdirSync(bin)
+    const shim = join(bin, 'claude')
+    writeFileSync(
+      shim,
+      `#!${process.execPath}
+const a = process.argv.slice(2)
+require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n')
+const model = a[a.indexOf('--model') + 1]
+const out = v => process.stdout.write(JSON.stringify(v) + '\\n')
+const result = '{"verdict":"PASS","findings":[]}'
+out({ type: 'system', subtype: 'init', model, session_id: 's1' })
+out({ type: 'assistant', message: { model, content: [{ type: 'text', text: result }] } })
+out({ type: 'result', subtype: 'success', is_error: false, result })
+`,
+    )
+    chmodSync(shim, 0o755)
+    const boxEnv = {
+      PATH: `${bin}:${process.env.PATH ?? ''}`,
+      HOME: box,
+      KOVO_STATE_DIR: join(box, 'state'),
+      ANTHROPIC_API_KEY: 'test-only',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
     }
-    const quota = { stream: 'p56', model: OPUS56_MODEL, exit: 3, detail: 'quota-gated:red' }
-    const gated = classifyEscalationTrigger(quota, { handoffVerdict: () => 'none', logText })
-    assert.deepEqual(gated, { kind: 'fall-forward', reason: 'quota-gated' })
-    assert.equal(
-      nextEscalationModel(OPUS56_MODEL, 'quota-gated', { mode: 'implement', cyberReady: ready }),
-      'opus',
+    const git = (...args: string[]) => {
+      const id = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+      const r = spawnSync('git', [...id, ...args], { cwd: repo, encoding: 'utf8', env: boxEnv })
+      assert.equal(r.status, 0, r.stderr)
+    }
+    git('init', '-q', '-b', 'main')
+    for (const v of [1, 2]) {
+      writeFileSync(join(repo, 'scripts', 'a.mjs'), `export const a = ${v}\n`)
+      git('add', '-A')
+      git('commit', '-q', '-m', `v${v}`)
+    }
+    const review = (...extra: string[]) =>
+      spawnSync(
+        process.execPath,
+        [
+          join(REPO, 'scripts', 'opus-diff-review.mjs'),
+          ...['--base', 'HEAD~1', '--cwd', repo, '--local', '--json', ...extra],
+        ],
+        { cwd: repo, encoding: 'utf8', env: boxEnv },
+      )
+    // Same diff twice: a verdict cached at the default effort never answers an explicit --effort.
+    for (const r of [review(), review('--effort', 'high')]) {
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal((JSON.parse(r.stdout) as { verdict: string }).verdict, 'PASS', r.stdout)
+    }
+    const calls = readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l) as string[])
+    assert.deepEqual(
+      calls.map(a => [flagOf(a, '--model'), flagOf(a, '--effort')]),
+      [
+        ['claude-opus-5-6', 'medium'],
+        ['claude-opus-5-6', 'high'],
+      ],
     )
-    // opus keeps its own Tier-1.5 hop and ladder rung.
-    assert.equal(
-      nextEscalationModel('opus', 'genuine-safety-stop', { mode: 'implement', cyberReady: ready }),
-      'opus-cyber',
-    )
+    const bad = review('--effort', 'bogus')
+    assert.equal(bad.status, 2)
+    assert.match(bad.stderr, /--effort must be one of/)
   })
 })
