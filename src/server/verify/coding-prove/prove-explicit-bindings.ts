@@ -40,7 +40,7 @@ import {
   SINGLE_SLOTS,
 } from './prove-explicit-binding-keys.ts'
 import { CONFIGURE_PARAM_KINDS } from './prove-bind-param-kinds.ts'
-import { jsonPointerMissFacts, maskedPreviewFacts } from './prove-adopt-miss-facts.ts'
+import { maskedPreviewFacts } from './prove-adopt-miss-facts.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { createdLocationDocument, type CreatedLocationDocument } from './prove-redirect-create.ts'
@@ -430,20 +430,15 @@ export function jsonRootKeys(json: unknown): { readonly where: string; readonly 
 }
 
 /**
- * Pointer-miss facts: the response root's actual keys, for a `/json/...` pointer the root-relative spelling, then the
- * deepest resolved prefix's keys and the adoptable scalar pointers (paths only, minted leaves skipped).
+ * Pointer-miss facts: the response root's actual keys, and for a `/json/...` pointer the root-relative
+ * spelling.
  */
-function pointerMissFacts(
-  json: unknown,
-  rawPointer: string,
-  segs: readonly string[],
-  carriesMintedSecret: (text: string) => boolean,
-): string {
+function pointerMissFacts(json: unknown, rawPointer: string): string {
   const { where, keys } = jsonRootKeys(json)
   const prefix = rawPointer.startsWith('/json/')
     ? `; omit "/json" prefix (e.g. "/${rawPointer.slice(6)}") — pointers are relative to the JSON response root`
     : ''
-  return `; ${where} keys: [${keys.join(', ')}]${prefix}${jsonPointerMissFacts(json, segs, carriesMintedSecret)}`
+  return `; ${where} keys: [${keys.join(', ')}]${prefix}`
 }
 
 /** The pointers a `Location` source exposes: `/location/path/<i>` per path segment, `/location/query/<name>`. */
@@ -483,10 +478,6 @@ function unusableResponseFacts(
     : `${head}${maskedPreviewFacts(body, maskMinted)}${tail}`
 }
 
-/** Where an HTML owner readback names the id: the script reads it with the standard DOM idiom. */
-const LISTING_PAGE_ADOPT_HINT =
-  "new DOMParser().parseFromString(await res.text(), 'text/html').querySelector('<row selector>') over that page"
-
 /** Whether the response carries a `Location` and whether `{ from: 'location' }` can adopt from it (value never echoed). */
 function locationFacts(ex: RecordedProveExchange): string {
   if (createdLocationDocument(ex) !== null)
@@ -499,7 +490,7 @@ function locationFacts(ex: RecordedProveExchange): string {
  * An `adoptRecordedValue` runtime content miss: a well-formed call whose recorded response does not carry the value
  * where the script looked (non-2xx, not JSON, a pointer / text span naming nothing or several values). It narrows to
  * `adopt_unusable_response`, never the call-shape `sandbox_api_misuse` bucket, and its message states the response
- * facts and the repair instead of re-printing the API signature.
+ * facts instead of re-printing the API signature.
  */
 export class ProveAdoptUnusableResponseError extends ProveSandboxApiMisuseError {
   constructor(problem: string) {
@@ -568,22 +559,11 @@ function adoptDocumentOf(
 }
 
 /**
- * `adoptRecordedValue` refusal guidance for a server-derived value carrying a minted handle (a slug the server built
- * from a minted title): passing the handle cannot name that object, so the next step is a mint-free slug source or the
- * id.
- */
-const MINTED_DERIVED_VALUE_HINT =
-  'server-derived value embeds a minted handle; keep mints out of slug-source fields (title/name) or bind /id'
-
-/**
  * `adoptRecordedValue(exchange, pointer, options)`: the scalar at `pointer` of a recorded authenticated,
  * tenant-attributed response of this round (its JSON body, or its created-object `Location` per
  * {@link adoptDocumentOf}). A value carrying a host-minted plaintext is refused (`carriesMintedSecret`), so adoption
- * never leaks a minted secret into the script realm. Both refusals say what to do next: a response the host could not
- * parse as structured JSON reports its actual `Content-Type` (and a `201` `Location` it could adopt instead), and a
- * minted value says to omit the bind for the bare handle, or, for a server-derived value such as a
- * `<id>-<slugified-title>` slug built from a minted title, to keep mints out of slug-source fields or bind the id
- * ({@link MINTED_DERIVED_VALUE_HINT}).
+ * never leaks a minted secret into the script realm. A response the host could not parse as structured JSON is refused
+ * with its recorded facts ({@link unusableResponseFacts}).
  */
 export function adoptRecordedValue(
   bindings: ProveRoundBindings,
@@ -617,26 +597,10 @@ export function adoptRecordedValue(
   const value =
     typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null
   if (located === null && ex.responseJson === undefined) {
-    const created = from === undefined ? createdLocationDocument(ex) : null
-    const hint =
-      created !== null
-        ? `; its ${ex.status} names a created Location: { pointer: '/location/path/<i>', from: 'location' }`
-        : ''
-    // An empty body (a 204, a header-only 201) names nothing to read as text: point at the Location or a readback.
-    if (ex.responseBody.trim().length === 0)
-      throw new ProveAdoptUnusableResponseError(
-        `adoptRecordedValue: ${id} response has an empty body (HTTP ${ex.status}, ${ex.responseBody.length} chars)` +
-          (hint ||
-            "; read the id from an owner readback GET (the object's listing / show response), or omit " +
-              'the bind (a minted handle or an id you already hold can name the object directly)') +
-          ` [${unusableResponseFacts(ex, maskMinted)}]`,
-      )
+    const problem =
+      ex.responseBody.trim().length === 0 ? 'response has an empty body' : 'response is not JSON'
     throw new ProveAdoptUnusableResponseError(
-      `adoptRecordedValue: ${id} response is not JSON (Content-Type: ${responseContentType(ex)}); a server-rendered ` +
-        `app names its object in HTML or a redirect, so read it there: ${LISTING_PAGE_ADOPT_HINT} (this 2xx body ` +
-        "or the owner's 2xx readback page), or { from: 'location' } on a 201 / PRG 302 / 303 create; or omit the bind " +
-        `(a minted handle or an id you already hold can name the object directly)${hint} ` +
-        `[${unusableResponseFacts(ex, maskMinted)}]`,
+      `adoptRecordedValue: ${id} ${problem} (${unusableResponseFacts(ex, maskMinted)})`,
     )
   }
   if (value === null || value.length === 0) {
@@ -644,7 +608,7 @@ export function adoptRecordedValue(
       `adoptRecordedValue: ${rawPointer || '""'} of ${id} is not a non-empty string or number ` +
       (located
         ? `(Location of HTTP ${ex.status}: ${locationPointerFacts(located)})`
-        : `(Content-Type: ${responseContentType(ex)})${pointerMissFacts(ex.responseJson, rawPointer, segs, carriesMintedSecret)}`)
+        : `(Content-Type: ${responseContentType(ex)})${pointerMissFacts(ex.responseJson, rawPointer)}`)
     // A `/json/...` pointer misreads the API (pointers are root-relative): a call-shape misuse, not a content miss.
     if (located === null && rawPointer.startsWith('/json/'))
       throw new ProveSandboxApiMisuseError(problem, KOVO_ADOPT_USAGE)
@@ -667,9 +631,7 @@ function refuseMintedAdopt(
 ): void {
   if (!carriesMintedSecret(value)) return
   throw new ProveSandboxApiMisuseError(
-    `adoptRecordedValue: ${String(rawPointer)} of ${id} reflects a host-minted value; omit the bind when it is the bare ` +
-      'minted handle (the minted handle already names this object and carries host custody). Otherwise it is a ' +
-      `${MINTED_DERIVED_VALUE_HINT}`,
+    `adoptRecordedValue: ${String(rawPointer)} of ${id} reflects a host-minted value (carriesMintedSecret=true)`,
     KOVO_ADOPT_USAGE,
   )
 }

@@ -216,8 +216,6 @@ export interface ProofScriptOutcome {
   readonly roundDiff?: ProofScriptRoundDiff
   /** Rejection only: settlement role tags the oracle needs vs the tags the rejecting round carried. */
   readonly expectedRoles?: ProofScriptExpectedRoles
-  /** Rejection only: hard-coded id-like path segments never seen in an earlier response of the same round. */
-  readonly literalIdLint?: readonly ProofScriptLiteralIdLint[]
   /** Rejection only: buffered (mint-scrubbed) `console.*` lines of each round that ran. */
   readonly console?: { readonly round1: readonly string[]; readonly round2: readonly string[] }
   /** Rejection only (`script_error`): 1-based script line of the error (the verdict's code frame points at it). */
@@ -332,12 +330,6 @@ export interface ProofScriptExpectedRoles {
   readonly required: readonly string[]
   readonly present: readonly string[]
   readonly missing: readonly string[]
-}
-
-export interface ProofScriptLiteralIdLint {
-  readonly step: number
-  readonly segment: string
-  readonly path: string
 }
 
 /** Explore mode (`kovo-run` without `--prove`): one isolated, zero-custody round that never settles. */

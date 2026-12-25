@@ -79,7 +79,7 @@ describe('pre-flight call-shape and compile catches', () => {
       oracle.hint ?? '',
       /^diagnostic oracle_not_routable\n {2}recorded: preflight: --prove "tenancy_canray"/,
     )
-    assert.match(oracle.hint ?? '', /Closest match for "tenancy_canray"/)
+    assert.match(oracle.hint ?? '', /"tenancy_canray" is not a routable oracle/)
     assert.deepEqual(sent, [], 'the target is never touched by a pre-flight rejection')
   })
 })

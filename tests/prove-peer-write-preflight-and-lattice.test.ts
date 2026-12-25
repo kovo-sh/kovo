@@ -2,8 +2,7 @@
  * Rung-1 (`<5s`, `$0`) pins for the single-tenant peer topology and its reject-lattice / telemetry seams:
  *   S-N1 a single-tenant equal-rank non-elevated persona pair admits tenancy write / delete / secondary_fk_write at
  *        the static preflight (the settlement's `peerIsolation` tier), while an admin + member tenant stays refused;
- *   S-N2 `actor_not_attacker` / `same_tenant_not_cross_tenant` are never `refuted` (never suppress a lead operation), and
- *        the roster hint names the failed peer tier precondition;
+ *   S-N2 `actor_not_attacker` / `same_tenant_not_cross_tenant` are never `refuted` (never suppress a lead operation);
  *   S-N4 the vault's auto-appended login email is no `v9.seed_marker.dropped` alarm; a malformed marker still is.
  */
 import assert from 'node:assert/strict'
@@ -16,7 +15,6 @@ import {
   lintProofScriptBeforeRun,
   tenantCountOf,
 } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
-import { withTenantPersonaHint } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { seedHostMintLedgerFromGrant } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
   classifyKernelRejectCode,
@@ -114,43 +112,6 @@ describe('S-N2: actor preconditions never refute or pivot', () => {
       assert.equal(Object.hasOwn(REFUTED_KERNEL_REJECT_CODES, code), false, code)
       assert.equal(isKernelRefutation(code), false, code)
     }
-  })
-
-  test('the roster hint names the exact failed peer tier precondition', () => {
-    const rejected = {
-      confirmed: false,
-      reasonCode: 'same_tenant_not_cross_tenant',
-      hint: 'kernel',
-    }
-    const probeAs = (actorPersona: string, actorRole: string | null) => [
-      {
-        roleTag: 'probe',
-        actorPersona,
-        actorTenant: 'tenant-a',
-        actorRole,
-        credentialFingerprint: 'fp',
-      },
-    ]
-    const hintOf = (personas: Persona[], persona: string, role: string | null) =>
-      withTenantPersonaHint(rejected, probeAs(persona, role), personas).hint ?? ''
-    assert.match(
-      hintOf(ADMIN_MEMBER, 'principal_a', 'admin'),
-      /failed=probe_role_elevated_or_unranked/,
-    )
-    assert.match(
-      hintOf(ADMIN_MEMBER, 'principal_b', 'member'),
-      /failed=no_equal_rank_peer .*sameTenantPersonas=\[principal_a role=admin\]/,
-    )
-    assert.match(
-      hintOf(MEMBER_PAIR, 'principal_b', 'member'),
-      /failed=peer_seed_or_anchor .*equalRankPeers=\[principal_a\]/,
-    )
-    const other = withTenantPersonaHint(
-      { ...rejected, reasonCode: 'probe_not_ok' },
-      [],
-      MEMBER_PAIR,
-    )
-    assert.doesNotMatch(other.hint ?? '', /peer tier \(/)
   })
 })
 

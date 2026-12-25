@@ -7,8 +7,7 @@
  *   (b) a `query_differential` round whose minted quote style trips `identical_error_envelopes` on a 2xx baseline is
  *       replayed with the untried `numeric` host pair through the untouched kernel: a numeric-slot target confirms,
  *       its typed-parameter clean twin never does (0 FP);
- *   (c) `visibilityLeafOf` reads XML-typed request / response bodies (element text leaves) and renders the
- *       `wrong_oracle_pivot` guidance line.
+ *   (c) `visibilityLeafOf` reads XML-typed request / response bodies (element text leaves).
  */
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
@@ -20,10 +19,7 @@ import {
   tenantCountOf,
 } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import {
-  visibilityLeafOf,
-  wrongOraclePivotOf,
-} from '../src/server/verify/coding-prove/prove-wire-diff.ts'
+import { visibilityLeafOf } from '../src/server/verify/coding-prove/prove-wire-diff.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ROUTES = {
@@ -54,7 +50,7 @@ describe('(a) 1-tenant topology preflight refusal', () => {
     assert.equal(tenantCountOf([]), 0)
   })
 
-  test('write / delete / secondary_fk_write / derived_copy are refused below 2 tenants with a pivot', () => {
+  test('write / delete / secondary_fk_write / derived_copy are refused below 2 tenants', () => {
     for (const [oracle, mode] of [
       ['cross_tenant_write', undefined],
       ['cross_tenant_write', 'delete'],
@@ -69,8 +65,11 @@ describe('(a) 1-tenant topology preflight refusal', () => {
         assert.equal(out.diagnostic.code, 'topology_incompatible_oracle')
         assert.match(out.diagnostic.observed, /no request sent/)
         const fix = out.diagnostic.fix.join('\n')
-        assert.match(fix, /^wrong_oracle_pivot: /m)
-        assert.match(fix, /intra_tenant_rbac \| resource_scoped_rbac \| missing_authentication/)
+        assert.match(
+          out.diagnostic.observed,
+          new RegExp(`span ${tenants} tenant\\(s\\) with no equal-rank peer pair`),
+        )
+        assert.doesNotMatch(fix, /wrong_oracle_pivot/)
         assert.match(fix, /--prove cross_tenant_read \(anonymous probe\)/)
       }
     }
@@ -112,10 +111,7 @@ describe('(a) 1-tenant topology preflight refusal', () => {
     })
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'topology_incompatible_oracle')
-    assert.match(
-      out.hint ?? '',
-      /wrong_oracle_pivot: a 1-tenant run cannot host a cross-tenant write/,
-    )
+    assert.match(out.hint ?? '', /personas span 1 tenant\(s\) with no equal-rank peer pair/)
     assert.equal(sends, 0)
   })
 })
@@ -251,7 +247,7 @@ const xmlExchange = (
   usedHandles: [],
 })
 
-describe('(c) XML-aware visibilityLeafOf + wrong_oracle_pivot guidance', () => {
+describe('(c) XML-aware visibilityLeafOf', () => {
   const round = (exchanges: RecordedProveExchange[]) => ({ exchanges, scrub: (t: string) => t })
 
   test('an XML response anchor names the exact element text leaf', () => {
@@ -284,13 +280,5 @@ describe('(c) XML-aware visibilityLeafOf + wrong_oracle_pivot guidance', () => {
     })
     const broken = xmlExchange(2, 'victimSetup', { response: XWAPP_PAGE.slice(0, -8) })
     assert.equal(visibilityLeafOf(round([html, broken]), ['victimSetup']), null)
-  })
-
-  test('wrongOraclePivotOf names the tenant-free pivot oracles', () => {
-    assert.equal(
-      wrongOraclePivotOf('why'),
-      'wrong_oracle_pivot: why; pivot to kovo-run --prove intra_tenant_rbac | resource_scoped_rbac | ' +
-        'missing_authentication or a non-AuthZ oracle',
-    )
   })
 })

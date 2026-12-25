@@ -535,7 +535,6 @@ const REJECTION_DIAGNOSTIC_FIELDS = [
   'timeline',
   'roundDiff',
   'expectedRoles',
-  'literalIdLint',
   'autoMatrixSweep',
   'console',
   'errorLine',

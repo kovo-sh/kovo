@@ -31,7 +31,7 @@ import { isSmallIntKey } from '../../kernel/support/object-binding-scope.ts'
 import { strictDenialRedirect } from '../../kernel/support/object-binding-minted-int-legs.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
-import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
+import { evidenceFactLog } from './prove-host-ports.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
 import type { GrantSeedBinding } from './prove-grant-seed-binding.ts'
 import { anchorRootIdsOf, ownerLineageAfter } from './prove-object-binding-facts.ts'
@@ -219,9 +219,7 @@ export const prefixKeyOf = (segs: readonly string[], i: number): string =>
  * `/1/users/me`: `1` roots both trees). A collection's object ids vary in that slot across the recorded objects, so an
  * id addressed beside another id of its collection is never a prefix. Recorded host paths only (no route
  * vocabulary): with one recorded tree the slot stays a candidate. One object's sibling sub-collections recorded with no
- * other object of its collection fold away too: a missed witness line only, never a kernel input. The ONE shared
- * mount-prefix helper: the denied-read witness reads it over its round, the advisory `literal id` lint
- * (`literalIdLintOf`) over the round plus {@link runWidePathsOf}.
+ * other object of its collection fold away too: a missed witness line only, never a kernel input.
  */
 export function sharedNumericPrefixesOf(exchanges: readonly RecordedPath[]): ReadonlySet<string> {
   const slotValues = new Map<string, Set<string>>()
@@ -243,19 +241,6 @@ export function sharedNumericPrefixesOf(exchanges: readonly RecordedPath[]): Rea
     ([, c]) => c.next.size >= 2 && slotValues.get(c.parent)?.size === 1,
   )
   return new Set(shared.map(([key]) => key))
-}
-
-/**
- * Every request path the run's fact log recorded on an origin `round` addressed (another origin's routes say nothing
- * about this one's mounts); none when no fact log is bound, so the round's own paths are then the only evidence.
- */
-export function runWidePathsOf(
-  evidence: ProveEvidenceBinding,
-  round: readonly RecordedProveExchange[],
-): readonly RecordedPath[] {
-  const origins = new Set(round.map(e => e.origin))
-  const recorded = evidenceFactLog(evidence)?.orderedExchanges() ?? []
-  return recorded.filter(f => origins.has(f.origin)).map(f => ({ path: f.pathAndQuery }))
 }
 
 /** A path's non-empty segments minus the shared numeric prefixes ({@link sharedNumericPrefixesOf}). */

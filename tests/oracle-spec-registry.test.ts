@@ -168,10 +168,11 @@ describe('required oracles are routable and documented', () => {
     assert.equal(witnessed.dialects[0]?.requiresHostWitness, true)
   })
 
-  it('not-routable hint names the closest route with its registry contract', () => {
+  it('not-routable hint lists every canonical oracle and guesses no closest name', () => {
     const hint = oracleNotRoutableHint('cross_tenant_raed')
-    assert.match(hint, /Closest match for "cross_tenant_raed": cross_tenant_read \(/)
-    assert.match(hint, /read roles: victimSetup, probe\)/)
+    assert.match(hint, /"cross_tenant_raed" is not a routable oracle/)
+    for (const name of CANONICAL_PROVE_ORACLES) assert.ok(hint.includes(name), name)
+    assert.doesNotMatch(hint, /[Cc]losest/)
   })
 })
 

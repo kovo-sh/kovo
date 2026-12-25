@@ -1925,7 +1925,7 @@ test('Check 21: the browser_exec recipe and the binding_not_invoked hint name th
   assert.ok(out.hint?.includes(call), String(out.hint))
 })
 
-test('Check 22: adoptRecordedValue refuses a derived slug embedding a mint and names the slug-source / id next step', () => {
+test('Check 22: adoptRecordedValue refuses a derived slug embedding a mint with a bare custody fact', () => {
   const plaintext = 'kovomint7f3a9c'
   const state: RoundState = {
     round: 1, explore: false, oracle: new HostMintedOracle(), mints: new Map(), canaries: [], mathChallenges: [],
@@ -1956,9 +1956,8 @@ test('Check 22: adoptRecordedValue refuses a derived slug embedding a mint and n
   assert.throws(
     () => adopt('/slug'),
     (e: Error) =>
-      e.message.includes(
-        'server-derived value embeds a minted handle; keep mints out of slug-source fields (title/name) or bind /id',
-      ) && !e.message.includes(plaintext),
+      e.message.includes('/slug of create reflects a host-minted value (carriesMintedSecret=true)') &&
+      !e.message.includes(plaintext),
   )
   assert.equal(state.bindings.adopted.length, 0, 'custody refusal adopts nothing')
   assert.equal(adopt('/id'), 'd4k2m9')

@@ -132,7 +132,6 @@ async function rejectedUniversalVerdict(): Promise<{ text: string; saved: Record
     round1: ROUND,
     input: { oracle: 'universal', script: 'await kovo.prove({ probe })' },
     result,
-    evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
     notes: new Map(),
     onCounter: undefined,
     detail: [],

@@ -4,7 +4,7 @@
  *      no custody stamper ever handed to the transport;
  *   2. per-hop origin quiesce admission: concurrent explore GETs run in parallel (no explore lease), while a mutating
  *      explore hop still waits out an active proof round's exclusive `OriginQuiesceBarrier` lease;
- *   3. structured rejection diagnostics: Round 2 `201 -> 409` `roundDiff`, `literalIdLint`, `expectedRoles`, `trace`,
+ *   3. structured rejection diagnostics: Round 2 `201 -> 409` `roundDiff`, `expectedRoles`, `trace`,
  *      `console`, `errorLine` (+ its `unsatDiagnostic.span`);
  *   4. protocol-faithful `ensureAnonControl`: the automatic anonymous control keeps Server Action framing headers and
  *      the body envelope (minted secrets blanked, credentials dropped) -> public-action clean twin stays unconfirmed.
@@ -270,7 +270,7 @@ async function startRecordsFixture() {
 }
 
 describe('structured rejection diagnostics', () => {
-  it('Round 2 201 -> 409 divergence: roundDiff + literalIdLint + expectedRoles + trace + console', async () => {
+  it('Round 2 201 -> 409 divergence: roundDiff + expectedRoles + trace + console', async () => {
     const rt = await startRecordsFixture()
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
@@ -298,11 +298,6 @@ describe('structured rejection diagnostics', () => {
       r1Status: 201,
       r2Status: 409,
     })
-    assert.deepEqual(
-      out.literalIdLint?.map(l => [l.step, l.segment]),
-      [[2, '101']],
-      'the hard-coded Round 1 id never came back in Round 2',
-    )
     assert.equal(out.expectedRoles?.settlement, 'tenancy')
     assert.deepEqual(out.expectedRoles?.missing, [])
     assert.match(

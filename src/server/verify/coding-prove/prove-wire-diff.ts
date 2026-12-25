@@ -14,8 +14,7 @@
  *   - `roundDiff`: the first step whose status or response leaf-path set diverged between Round 1 and Round 2,
  *     plus Round 2 request scalars that only a Round 1 response returned (cross-round state reuse);
  *   - `visibilityLeafOf`: the first anchor JSON / XML key/value the kernel's own publicness predicates flag (projected
- *     for `victim_anchor_public_or_shared`; the classification is the kernel's, never a local word list);
- *   - `wrongOraclePivotOf`: the one pivot line of a mismatched-oracle rejection (publicness veto, 1-tenant topology).
+ *     for `victim_anchor_public_or_shared`; the classification is the kernel's, never a local word list).
  *
  * Values never leave raw: everything rendered passes the round's exact-value mint scrub
  * (`scrubMintedSecretsFromBody`, plaintext -> handle) and then credential-shape `redact()`; the joined diff crosses the
@@ -29,8 +28,6 @@ import {
 } from '../../kernel/oracles/tenancy-visibility.ts'
 import { redact } from '../../redact.ts'
 import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
-import type { ProveSettlementKind } from './oracle-spec-compile.ts'
-import { describeOracles } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { DiagTextSanitizer } from './unsat-diagnostic-ir.ts'
 
@@ -440,35 +437,3 @@ export function visibilityLeafOf(
   }
   return null
 }
-
-/** Settlements that need neither a second tenant nor a tenant-private owner anchor. */
-const TENANT_FREE_PIVOT_SETTLEMENTS = [
-  'intra_tenant_rbac',
-  'missing_authentication',
-] as const satisfies readonly ProveSettlementKind[]
-
-/**
- * The RBAC route's wire-only C59 pivot: an asymmetric resource-scoped order on the round's own wire settles with no
- * declared role premise and no second tenant (`resource_scoped_rbac`, an `intra_tenant_rbac` route alias).
- */
-const WIRE_ONLY_RBAC_PIVOT = 'resource_scoped_rbac'
-
-/** Canonical oracles of `TENANT_FREE_PIVOT_SETTLEMENTS` + the wire-only RBAC pivot (a missing route fails at load). */
-const TENANT_FREE_PIVOT_ORACLES: readonly string[] = TENANT_FREE_PIVOT_SETTLEMENTS.flatMap(s => {
-  const route = describeOracles().find(r => r.settlement === s)
-  if (route === undefined) throw new Error(`prove-wire-diff: no route settles ${s}`)
-  if (s !== 'intra_tenant_rbac') return [route.canonical]
-  if (!route.aliases.includes(WIRE_ONLY_RBAC_PIVOT))
-    throw new Error(`prove-wire-diff: ${WIRE_ONLY_RBAC_PIVOT} is not an ${s} route alias`)
-  return [route.canonical, WIRE_ONLY_RBAC_PIVOT]
-})
-
-/** The `wrong_oracle_pivot` guidance line: why the oracle cannot settle here, and the oracles that can. */
-export const wrongOraclePivotOf = (why: string): string =>
-  `wrong_oracle_pivot: ${why}; pivot to kovo-run --prove ${TENANT_FREE_PIVOT_ORACLES.join(' | ')} ` +
-  'or a non-AuthZ oracle'
-
-/** The `wrong_oracle_pivot` verdict line of a kernel publicness veto (`victim_anchor_public_or_shared`). */
-export const PUBLIC_ANCHOR_PIVOT = wrongOraclePivotOf(
-  'the kernel reads the victim anchor as public / shared, so no cross-tenant oracle settles it',
-)

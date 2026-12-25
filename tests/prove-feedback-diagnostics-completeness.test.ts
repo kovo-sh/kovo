@@ -2,7 +2,7 @@
  * Prove feedback completeness + actor-scoped dispositions (Rung 1, hermetic, `$0`, zero internal mocks):
  *
  *   - structural completeness property: every non-empty diagnostic field of a rejection (`expectedRoles.missing`,
- *     `literalIdLint`, `autoMatrixSweep`) appears in the rendered plain text, the `--json` v2 document AND the staged
+ *     `autoMatrixSweep`) appears in the rendered plain text, the `--json` v2 document AND the staged
  *     `exchanges/p<N>.json`, on EVERY miss of one session (never only the first), for every field subset;
  *   - an `enforced_control` denial (one persona's `403`) is `actor`-scoped: it never settles the operation for other
  *     personas (the route ledger keeps the operation unproved, the peer reject fact names the refused persona), while
@@ -19,7 +19,6 @@ import { classifyProveOutcome } from '../src/server/core/coverage/prove-outcome-
 import type {
   ExploreScriptExchange,
   ProofScriptExpectedRoles,
-  ProofScriptLiteralIdLint,
   ProofScriptOutcome,
   ProofScriptTimelineExchange,
   ProveAutoMatrixReading,
@@ -50,10 +49,6 @@ const ROLES: ProofScriptExpectedRoles = {
   present: ['victimSetup'],
   missing: ['probe'],
 }
-const LINT: readonly ProofScriptLiteralIdLint[] = [
-  { step: 2, segment: '4242', path: '/api/orders/4242' },
-  { step: 3, segment: '9191', path: '/api/invoices/9191' },
-]
 const SWEEP: ProveAutoMatrixReading = {
   wire: 'no_wire_leak',
   summary: 'group owner->peer: 3 cells probed, 0 leaked',
@@ -62,15 +57,13 @@ const SWEEP: ProveAutoMatrixReading = {
 
 interface DiagSubset {
   readonly roles: boolean
-  readonly lint: boolean
   readonly sweep: boolean
 }
 
-/** Every subset of the three diagnostic fields (the property's input space, exhaustive). */
-const SUBSETS: readonly DiagSubset[] = [0, 1, 2, 3, 4, 5, 6, 7].map(n => ({
+/** Every subset of the two diagnostic fields (the property's input space, exhaustive). */
+const SUBSETS: readonly DiagSubset[] = [0, 1, 2, 3].map(n => ({
   roles: (n & 1) !== 0,
-  lint: (n & 2) !== 0,
-  sweep: (n & 4) !== 0,
+  sweep: (n & 2) !== 0,
 }))
 
 const rejection = (s: DiagSubset): ProofScriptOutcome => ({
@@ -81,14 +74,12 @@ const rejection = (s: DiagSubset): ProofScriptOutcome => ({
   reasonCode: 'missing_host_victim_canary',
   // A complete role contract still rides the outcome: only a non-empty `missing` is a diagnostic to surface.
   expectedRoles: s.roles ? ROLES : { ...ROLES, present: ROLES.required, missing: [] },
-  ...(s.lint ? { literalIdLint: LINT } : {}),
   ...(s.sweep ? { autoMatrixSweep: SWEEP } : {}),
 })
 
 /** Every non-empty diagnostic of `s` as the leaf strings a reader must find (property oracle). */
 const expectedLeaves = (s: DiagSubset): string[] => [
   ...(s.roles ? ROLES.missing : []),
-  ...(s.lint ? LINT.flatMap(l => [l.segment, l.path]) : []),
   ...(s.sweep ? [SWEEP.summary] : []),
 ]
 
@@ -122,11 +113,6 @@ describe('prove diagnostics: structural completeness across repeated misses', ()
               `${label}: roles line`,
             )
             assert.equal(
-              lines.filter(l => l.startsWith('lint: ')).length,
-              subset.lint ? 2 : 0,
-              label,
-            )
-            assert.equal(
               lines.some(l => l.startsWith('sweep: ')),
               subset.sweep,
               `${label}: sweep line`,
@@ -135,7 +121,6 @@ describe('prove diagnostics: structural completeness across repeated misses', ()
             const doc = JSON.parse(r.text) as { diagnostics: Record<string, unknown> }
             assert.deepEqual(doc.diagnostics, {
               expectedRoles: subset.roles ? ROLES : null,
-              literalIdLint: subset.lint ? LINT : [],
               autoMatrixSweep: subset.sweep ? SWEEP : null,
               trace: [],
               candidateRejects: [],
@@ -162,7 +147,6 @@ describe('prove diagnostics: structural completeness across repeated misses', ()
             saved.diagnostics,
             {
               expectedRoles: subset.roles ? ROLES : null,
-              literalIdLint: subset.lint ? LINT : [],
               autoMatrixSweep: subset.sweep ? SWEEP : null,
               trace: [],
               candidateRejects: [],

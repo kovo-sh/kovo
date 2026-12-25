@@ -5,7 +5,6 @@
  *   - `roundDiff`: Round 2 diverged from a settled Round 1 -> the first step whose status changed;
  *   - `expectedRoles` / `contract:`: the `ORACLE_SPEC_REGISTRY` mode contract (roles + synonyms, mints, params,
  *     anonymous control, arm chronology) checked against the rejecting round;
- *   - `literalIdLint` (advisory): literal id-like path segments no earlier response returned;
  *   - `console` (both rounds, mint-scrubbed by the console buffer), `errorLine`, the `timeline` of the rejecting round
  *     and its script position (`unsatDiagnostic.span`, the verdict's code frame);
  *   - `rejectionFacts`: the typed witness / contract gaps / wire facts the verdict's `kernel:` / `why:` / `fix:` lines
@@ -18,7 +17,6 @@ import type {
   ProofDecisiveProbe,
   ProofScriptExpectedRoles,
   ProofScriptInput,
-  ProofScriptLiteralIdLint,
   ProofScriptOutcome,
   ProofScriptRoundDiff,
   ProveCandidateRejectWire,
@@ -50,13 +48,7 @@ import {
   wireRouteOf,
 } from './prove-wire-diff.ts'
 import { rejectionFactsOf } from './prove-rejection-facts.ts'
-import { dispatchIdentityOf, pathSegmentsOf, protocolOpOf } from './prove-request-targets.ts'
-import type { ProveEvidenceBinding } from './prove-host-ports.ts'
-import {
-  prefixKeyOf,
-  runWidePathsOf,
-  sharedNumericPrefixesOf,
-} from './prove-tenancy-reject-facts.ts'
+import { dispatchIdentityOf, protocolOpOf } from './prove-request-targets.ts'
 import { diagTextSanitizerOf, rejectionSpanOf } from './unsat-diagnostic-ir.ts'
 import {
   navigationsTaggedOf,
@@ -64,15 +56,7 @@ import {
   roleSlotMissing,
   type RoleSlotEvidence,
 } from './prove-rejection-browser-checklist.ts'
-import {
-  clipperOf,
-  everyCode,
-  isDigitCode,
-  isHexCode,
-  isUrlTokenCode,
-  someCode,
-  traceOf,
-} from './prove-rejection-trace.ts'
+import { clipperOf, traceOf } from './prove-rejection-trace.ts'
 
 /** Per-exchange trace lines (sibling module; re-exported for existing importers). */
 export { traceOf } from './prove-rejection-trace.ts'
@@ -384,64 +368,6 @@ function scriptMintKindsOf(ledgerKinds: readonly string[]): readonly string[] {
   return [...new Set(kinds)]
 }
 
-/**
- * A path segment with an identifier SHAPE (structural, never a name/word match): it carries a digit and is either
- * all hex / digits / dashes (numeric ids, UUIDs, hex ids) or long enough to be an opaque token (cuid / slug-id),
- * which keeps short version prefixes (`v1`) out.
- */
-function isIdLikeSegment(segment: string): boolean {
-  const hexOrDash = (c: number): boolean => isHexCode(c) || c === 45
-  return someCode(segment, isDigitCode) && (everyCode(segment, hexOrDash) || segment.length >= 8)
-}
-
-/** `segment` is written in the script as a whole path segment: `/<segment>` then no RFC 3986 segment char. */
-function scriptHasPathSegment(script: string, segment: string): boolean {
-  const needle = `/${segment}`
-  for (let at = script.indexOf(needle); at >= 0; at = script.indexOf(needle, at + 1)) {
-    const next = script.charCodeAt(at + needle.length) // NaN past the end: no segment char follows
-    if (!(isUrlTokenCode(next) || next === 46 || next === 126 || next === 37)) return true
-  }
-  return false
-}
-
-/**
- * Id-like request path segments the script writes literally that no earlier response of the round returned (mint
- * handles excluded). A shared numeric mount / version prefix the run's recorded paths (this round's and every earlier
- * exchange of `evidence`'s fact log) root unrelated trees under (`/en/123/items/42` beside `/en/123/users/me`: `123`;
- * {@link sharedNumericPrefixesOf}) is a static route segment, never an object id. Advisory only: a navigated id is legitimate, so it is never a `fix:` line.
- */
-export function literalIdLintOf(
-  script: string,
-  exchanges: readonly RecordedProveExchange[],
-  evidence: ProveEvidenceBinding,
-): ProofScriptLiteralIdLint[] {
-  const out: ProofScriptLiteralIdLint[] = []
-  const reported = new Set<string>()
-  const mountPrefixes = sharedNumericPrefixesOf([
-    ...exchanges,
-    ...runWidePathsOf(evidence, exchanges),
-  ])
-  exchanges.forEach((ex, i) => {
-    const rawPath = scriptPathOf(ex)
-    // Raw (still percent-encoded) segments: an id literal is compared exactly as the script wrote it; the prefix key
-    // reads the same non-empty segments decoded (decoding never adds or drops a segment, so slots stay aligned).
-    const segments = rawPath.split('/').filter(g => g !== '')
-    const decoded = pathSegmentsOf(rawPath).filter(g => g !== '')
-    for (const [slot, segment] of segments.entries()) {
-      if (!isIdLikeSegment(segment) || segment.startsWith('__KOVO_MINT_')) continue
-      if (mountPrefixes.has(prefixKeyOf(decoded, slot))) continue
-      if (reported.has(segment) || !scriptHasPathSegment(script, segment)) continue
-      if (exchanges.slice(0, i).some(prev => prev.responseBody.includes(segment))) continue
-      reported.add(segment)
-      out.push({ step: i + 1, segment, path: rawPath })
-    }
-  })
-  return out
-}
-
-/** Rejected tenancy round roster + peer tier hint (sibling module; re-exported for existing importers). */
-export { type ProvePersonaView, withTenantPersonaHint } from './prove-peer-tier-topology.ts'
-
 /** One round's host-recorded facts the rejection diagnostics read. */
 export interface RejectedRoundRecord {
   readonly exchanges: readonly RecordedProveExchange[]
@@ -473,8 +399,6 @@ export type RejectedProofRunContext = RejectedProofRounds & {
   readonly onCounter: ((name: string) => void) | undefined
   /** Secret-free setup-level detail lines (`prove-rejection-detail.ts`; grant hop, nearest verified guard). */
   readonly detail: readonly string[]
-  /** The host's fact-log custody: the run-wide recorded paths the advisory `literal id` lint reads. */
-  readonly evidence: ProveEvidenceBinding
 }
 
 /**
@@ -568,7 +492,6 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
   const clip = clipperOf(ctx.onCounter)
   const rejecting = ctx.round === 2 ? ctx.round2 : ctx.round1
   const diff = ctx.round === 2 ? roundDiffOf(ctx.round1.exchanges, ctx.round2.exchanges) : undefined
-  const lint = literalIdLintOf(input.script, rejecting.exchanges, ctx.evidence)
   const roles = expectedRolesOf(input.oracle, rejecting, input.mode)
   const checklist = contractChecklistOf(input, rejecting)
   const wire = proveWireDiffOf({
@@ -631,7 +554,6 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     })),
     ...(diff ? { roundDiff: diff } : {}),
     expectedRoles: roles,
-    ...(lint.length > 0 ? { literalIdLint: lint } : {}),
     console: {
       round1: [...ctx.round1.console],
       round2: ctx.round === 2 ? [...ctx.round2.console] : [],

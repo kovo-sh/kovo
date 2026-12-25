@@ -3,8 +3,8 @@
  *  1. A refused shared-explore write's board lead advises `kovo.fork()` only while the host attests a forkable
  *     universe; an unbound universe or a checkout answering `unavailable` (`engine_unforkable`) surfaces the raw
  *     `fork unavailable (<reason>)` host fact and points straight at `kovo.prove(...)`.
- *  2. The advisory `literal id` lint reuses the ONE shared numeric mount-prefix helper (`sharedNumericPrefixesOf`), so
- *     a static numeric mount prefix the round roots unrelated trees under is never linted as an object id.
+ *  2. The ONE shared numeric mount-prefix helper (`sharedNumericPrefixesOf`) tells a static numeric mount prefix the
+ *     round roots unrelated trees under from an object id.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -18,11 +18,10 @@ import {
 } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
-  literalIdLintOf,
-  type RecordedProveExchange,
-} from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+  prefixKeyOf,
+  sharedNumericPrefixesOf,
+} from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import type {
-  ProveEvidenceBinding,
   ProveForkRefusal,
   ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -141,60 +140,21 @@ describe('refused-write lead: honest host fork fact', () => {
   })
 })
 
-function exchange(seq: number, path: string, responseBody = '{}'): RecordedProveExchange {
-  return {
-    exchangeId: `ex-${seq}`,
-    seq,
-    origin: ORIGIN,
-    method: 'GET',
-    path,
-    pathAndQuery: path,
-    query: {},
-    rawRequestUrl: `${ORIGIN}${path}`,
-    rawRequestHeaders: {},
-    rawRequestBody: undefined,
-    requestHeaders: {},
-    requestBody: undefined,
-    requestJson: undefined,
-    status: 200,
-    responseHeaders: {},
-    responseBody,
-    responseJson: undefined,
-    actorPersona: 'alice',
-    actorTenant: 't1',
-    actorRole: null,
-    credentialFingerprint: null,
-    usedHandles: [],
-  }
-}
-
-/** No run-wide evidence: the round's own paths decide. */
-const NO_FACT_LOG: ProveEvidenceBinding = { kind: 'unbound', reason: 'test_no_fact_log' }
-
-describe('literalIdLintOf: shared numeric mount prefix', () => {
-  const script = [
-    "await kovo.http('alice', { method: 'GET', url: '/en/123/users/me' })",
-    "await kovo.http('alice', { method: 'GET', url: '/en/123/items/42' })",
-  ].join('\n')
-
-  test('a shared mount prefix is not linted while the literal object id still is', () => {
-    const lint = literalIdLintOf(
-      script,
-      [exchange(1, '/en/123/users/me'), exchange(2, '/en/123/items/42')],
-      NO_FACT_LOG,
-    )
-    assert.deepEqual(
-      lint.map(l => l.segment),
-      ['42'],
-    )
-    assert.deepEqual(lint[0], { step: 2, segment: '42', path: '/en/123/items/42' })
+describe('sharedNumericPrefixesOf: shared numeric mount prefix', () => {
+  test('a slot rooting two unrelated trees is a mount prefix; the object id slot is not', () => {
+    const shared = sharedNumericPrefixesOf([
+      { path: '/en/123/users/me' },
+      { path: '/en/123/items/42' },
+    ])
+    assert.deepEqual([...shared], [prefixKeyOf(['en', '123'], 1)])
   })
 
-  test('with one recorded tree the slot stays a candidate (no prefix evidence, still linted)', () => {
-    const lint = literalIdLintOf(script, [exchange(1, '/en/123/items/42')], NO_FACT_LOG)
-    assert.deepEqual(
-      lint.map(l => l.segment),
-      ['123', '42'],
-    )
+  test('with one recorded tree the slot stays a candidate object id (no prefix evidence)', () => {
+    assert.equal(sharedNumericPrefixesOf([{ path: '/en/123/items/42' }]).size, 0)
+  })
+
+  test('a slot recorded with another id stays an object id', () => {
+    const paths = ['/en/123/users/me', '/en/123/items/42', '/en/456/users/me']
+    assert.equal(sharedNumericPrefixesOf(paths.map(path => ({ path }))).size, 0)
   })
 })
