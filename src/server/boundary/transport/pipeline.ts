@@ -12,12 +12,13 @@
  * hooks then run on every exit path. Nothing is swallowed. A `BrokerCircuitOpen` leaving an
  * exchange that already dispatched a hop is stamped `wire: 'sent'` (a redirect / re-auth hop
  * refused at admission still follows bytes the target received): only a first-dispatch refusal
- * stays `unsent`, the sole state a caller may re-admit verbatim.
+ * stays `unsent`, the sole state a caller may re-admit verbatim. A `BrokerDenied` leaving an exchange
+ * that already holds a hop's response is stamped `answered`.
  *
  * Binding contract (fail closed): an applicable bound stage without a hook, or a hook supplied for
  * a stage that does not apply to the protocol, throws before any stage runs.
  */
-import { BrokerCircuitOpen } from './broker-types.ts'
+import { BrokerCircuitOpen, BrokerDenied } from './broker-types.ts'
 import {
   EXCHANGE_PIPELINE,
   HOP_PIPELINE,
@@ -249,6 +250,7 @@ export async function runExchangePipeline(ctx: ExchangeCtx): Promise<ExchangeCtx
   } catch (error) {
     const out = await unwindOnError(ctx, entered, error)
     if (out instanceof BrokerCircuitOpen && ctx.hop.origins.length > 0) out.markWireSent()
+    if (out instanceof BrokerDenied && ctx.response !== null) out.markAnswered()
     throw out
   } finally {
     try {

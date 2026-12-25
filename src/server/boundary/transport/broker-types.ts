@@ -574,11 +574,22 @@ export class BrokerDenied extends Error {
    * denial's scope where one `reasonCode` covers both a single path and a whole origin.
    */
   readonly matchedRule: string | undefined
+  #answered = false
   constructor(message: string, reasonCode?: string, matchedRule?: string) {
     super(message)
     this.name = 'BrokerDenied'
     this.reasonCode = reasonCode
     this.matchedRule = matchedRule
+  }
+
+  /** The target had answered a hop of this exchange before the refusal (e.g. the redirect it named was refused). */
+  get answered(): boolean {
+    return this.#answered
+  }
+
+  /** Monotonic: the exchange that propagates this refusal already holds a response. */
+  markAnswered(): void {
+    this.#answered = true
   }
 }
 
