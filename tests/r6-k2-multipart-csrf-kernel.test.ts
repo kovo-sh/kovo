@@ -33,6 +33,8 @@ const FP_CASES = [
   'r305-r6k2-binary-part-fp',
   'r305-r6k2-encoding-confusion-fp',
   'r305-r6k2-proto-part-fp',
+  'r305-p0-k2-multipart-later-delimiter-framing-8bad32527eaa-fp',
+  'r305-review-0db9b694f9-multipart-header-spelling-fp',
 ] as const
 const TP_CASE = 'r305-r6k2-multipart-csrf-tp'
 const corpus = (id: string): Corpus =>
@@ -141,6 +143,8 @@ describe('the one multipart field reading (@kernel)', () => {
   it('refuses framing that server parsers read differently', () => {
     const ok = field('bio', 'c')
     assert.equal(textMultipartOf(TYPE, envelope(ok))?.parts.length, 1)
+    // A bare LF inside a value is data, not framing.
+    assert.equal(textMultipartOf(TYPE, envelope(field('bio', 'a\nb'), ok))?.parts[0]?.value, 'a\nb')
     const encoded = ok.replace('\r\n\r\n', '\r\nContent-Transfer-Encoding: base64\r\n\r\n')
     const json = ok.replace('\r\n\r\n', '\r\nContent-Type: application/json\r\n\r\n')
     for (const body of [
@@ -150,9 +154,38 @@ describe('the one multipart field reading (@kernel)', () => {
       envelope(field('bio', `c\n--${B}\nx`)),
       envelope(field('b\\"io', 'c')),
       envelope(encoded),
+      // P0 0db9b694f9: the shared decoder accepts a bare LF or padding on every delimiter line, not only the first.
+      envelope(ok, field('b', 'd')).replace(`d\r\n--${B}--`, `d\n--${B}--`),
+      envelope(ok, field('b', 'd')).replace(`c\r\n--${B}\r\n`, `c\r\n--${B}\n`),
+      envelope(ok, field('b', 'd')).replace(`c\r\n--${B}\r\n`, `c\r\n--${B}\t\r\n`),
+      envelope(ok).replace(`--${B}\r\n`, `--${B} \r\n`),
+      envelope(ok.replace('\r\n\r\n', '\nContent-Type: text/plain\r\n\r\n')),
+      envelope(ok.replace('\r\n\r\n', '\r\nContent-Type: text/plain\r\r\n\r\n')),
+      envelope(` ${ok}`),
+      envelope(ok.replace('Disposition:', 'Disposition :')),
       envelope(json),
+      // R3-05 review of 0db9b694f9: a disposition a strict parser errors on names no field there.
+      ...[
+        'name = "bio"',
+        '=x; name="bio"',
+        '; name="bio"',
+        'name=bio',
+        'name="bio";',
+        'NAME="bio"',
+      ].map(x => envelope(ok.replace('name="bio"', x))),
+      envelope(ok.replace('\r\n\r\n', '\r\nContent-Type: text / plain\r\n\r\n')),
     ])
       assert.equal(textMultipartOf(TYPE, body), null, JSON.stringify(body))
+    const typed = (type: string, b = B) => textMultipartOf(type, envelope(ok).replaceAll(B, b))
+    for (const type of [
+      `multipart/form-data;boundary=${B}`,
+      `Multipart/Form-Data; boundary="${B}"`,
+    ])
+      assert.equal(typed(type)?.parts.length, 1, type)
+    for (const type of [TYPE.replace('=', ' = '), TYPE.replace('; ', '; =x; '), `${TYPE};`])
+      assert.equal(typed(type), null, type)
+    for (const b of ['b'.repeat(71), 'a b', 'a/b'])
+      assert.equal(typed(`multipart/form-data; boundary="${b}"`, b), null, b)
   })
 
   it('an unauth control adding a field only a verbatim replay may carry never binds', () => {

@@ -97,7 +97,6 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/receipts/proof-receipt-9.ts': 2,
   'src/server/kernel/support/anti-abuse-envelope.ts': 2,
   'src/server/kernel/support/anti-abuse-wire-parity.ts': 3,
-  'src/server/kernel/support/canonical-path-redirect.ts': 1,
   'src/server/kernel/support/followed-login-bounce.ts': 1,
   'src/server/kernel/support/hydrate-3.ts': 1,
   'src/server/kernel/support/hydrate-4.ts': 2,

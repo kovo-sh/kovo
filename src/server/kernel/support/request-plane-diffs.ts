@@ -416,35 +416,80 @@ interface TextMultipart {
   readonly epilogue: string
 }
 
-/** RFC 7578 §4.4: the types a part's text reads under as plain UTF-8 text (an absent type is `text/plain`). */
-const PLAIN_TEXT_PART_TYPES: readonly string[] = ['text/plain', 'text/plain;charset=utf-8']
+/** RFC 7578 §4.4: the types a part's text reads under as plain UTF-8 text (an absent type is `text/plain`), as clients write them. */
+const PLAIN_TEXT_PART_TYPES: readonly string[] = [
+  'text/plain',
+  'text/plain;charset=utf-8',
+  'text/plain; charset=utf-8',
+]
+/** RFC 2046 §5.1.1 boundary characters that are also RFC 2045 token characters: one reading quoted or bare. */
+const BOUNDARY_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'+_-."
+
+/**
+ * The envelope's `Content-Type` spells `boundary` the one way every parser reads: no other or empty parameter, no space
+ * around `=`, and an RFC 2046 boundary (at most 70 characters). A strict parser reads no form at all under any other.
+ */
+const canonicalFormType = (contentType: string, boundary: string): boolean => {
+  const at = contentType.indexOf(';')
+  const param = contentType.slice(at + 1)
+  const spelled = [`boundary=${boundary}`, `boundary="${boundary}"`]
+  return (
+    contentType.slice(0, at).toLowerCase() === 'multipart/form-data' &&
+    spelled.some(x => param === x || param === ` ${x}`) &&
+    boundary.length <= 70 &&
+    [...boundary].every(c => BOUNDARY_CHARS.includes(c))
+  )
+}
+
+/** The parts of `m` framed as RFC 2046 writes them under the one delimiter `line`: CRLF everywhere, no padding, no preamble. */
+const framedUnder = (line: string, m: TextMultipart): string =>
+  `${m.parts.map(x => `${line}\r\n${x.raw}\r\n`).join('')}${line}--${m.epilogue}`
+
+/**
+ * A part's header block is exactly the disposition naming `name` as RFC 7578 writes it, plus at most one plain text
+ * `Content-Type` line, CRLF between them. The shared decoder also reads an unquoted or spaced `name`, an empty parameter
+ * or padding, where a strict parser errors and drops the part.
+ */
+const canonicalPartHeaders = (rawHeaders: string, name: string): boolean => {
+  const lines = rawHeaders.split('\r\n')
+  return (
+    lines.length <= 2 &&
+    !name.includes('\r') &&
+    lines.every(line => {
+      const at = line.indexOf(': ')
+      const [header, value] = [line.slice(0, Math.max(at, 0)).toLowerCase(), line.slice(at + 2)]
+      return header === 'content-disposition'
+        ? value === `form-data; name="${name}"`
+        : header === 'content-type' && PLAIN_TEXT_PART_TYPES.includes(value.toLowerCase())
+    })
+  )
+}
 
 /**
  * V6C-N2: THE one field reading of a `multipart/form-data` body, over the shared RFC 2046 codec: every part a named
  * plain text field, in wire order (a repeated name keeps every copy; the caller decides). `null` = more than one
  * reading or an unread part: a boundary the `Content-Type` does not itself declare, an unclosed envelope, text outside
- * the parts, bare-LF framing, a nameless, file, non-text or otherwise-headed part, an escaped part header (parsers
- * unescape differently) or a value that spells the delimiter.
+ * the parts, a nameless, file, non-text or otherwise-headed part, an escaped part header (parsers unescape differently),
+ * a value that spells the delimiter, or any framing byte that is not canonical: the shared decoder also accepts a bare LF
+ * or padding on each delimiter line, where a strict parser reads other fields, so the body must equal its parts re-framed,
+ * and each part's header lines and the envelope's own `Content-Type` must be canonical too.
  */
 export function textMultipartOf(contentType: string, body: string): TextMultipart | null {
   if (!hasMediaType({ 'content-type': contentType }, 'multipart/form-data')) return null
   const env = decodeMultipartEnvelope(contentType, body)
-  if (env === null || env.boundarySource !== 'header' || env.eol !== '\r\n') return null
-  if (env.preamble !== '' || (env.epilogue !== '' && env.epilogue !== '\r\n')) return null
+  if (env === null || env.boundarySource !== 'header') return null
+  if (!canonicalFormType(contentType, env.boundary)) return null
+  if (env.epilogue !== '' && env.epilogue !== '\r\n') return null
   const parts: TextPart[] = []
   for (const p of env.parts) {
-    const type = p.partContentType?.toLowerCase().replaceAll(' ', '')
-    // The disposition alone, plus at most the one `Content-Type` line.
-    const heads = p.headerValues.filter(v => v.trim().toLowerCase() !== 'form-data').length
-    const plain =
-      type === undefined ? heads === 0 : heads === 1 && PLAIN_TEXT_PART_TYPES.includes(type)
-    if (p.name === null || p.filename !== undefined || !plain) return null
-    if (p.headerValues.length !== heads + 1 || p.rawHeaders.includes('\\')) return null
+    if (p.name === null || p.rawHeaders.includes('\\')) return null
+    if (!canonicalPartHeaders(p.rawHeaders, p.name)) return null
     if (p.headerSeparator !== '\r\n\r\n' || p.rawBody.includes(`--${env.boundary}`)) return null
     const raw = `${p.rawHeaders}${p.headerSeparator}${p.rawBody}`
     parts.push({ name: p.name, value: p.rawBody, raw })
   }
-  return parts.length === 0 ? null : { parts, epilogue: env.epilogue }
+  const read: TextMultipart = { parts, epilogue: env.epilogue }
+  return parts.length > 0 && body === framedUnder(`--${env.boundary}`, read) ? read : null
 }
 
 /** Every recorded `Content-Type` value of the plane (a repeated header keeps each copy). */
@@ -495,8 +540,7 @@ function replaysVerbatim(m: TextMultipart, source: string): boolean {
   const line = source.slice(0, Math.max(source.indexOf('\r\n'), 0))
   if (!line.startsWith('--') || line.length < 3 || m.parts.some(x => x.raw.includes(line)))
     return false
-  const framed = m.parts.map(x => `${line}\r\n${x.raw}\r\n`).join('')
-  return source === `${framed}${line}--${m.epilogue}`
+  return source === framedUnder(line, m)
 }
 
 /**

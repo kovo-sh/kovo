@@ -51,6 +51,10 @@ import {
   OWNER_DEMOTION_PIN_KEY,
   ownerDemotionSeedsOf,
 } from './clean-twin-corpus-owner-demotion-seeds.mts'
+import {
+  MULTIPART_CSRF_PIN_KEY,
+  multipartCsrfSeedsOf,
+} from './clean-twin-corpus-multipart-csrf-seeds.mts'
 import { PREREQUISITE_PIN_KEY, prerequisiteSeedsOf } from './clean-twin-corpus-prereq-seeds.mts'
 import { isRec, type FuzzSubject } from './clean-twin-subject.mts'
 
@@ -289,6 +293,8 @@ export interface CorpusSeeds {
   readonly ownerDemotion: FuzzFixture[]
   /** Every confirming TP `sqlContainmentPins` round (`clean-twin-corpus-sql-containment-seeds.mts`): Family AL's seeds. */
   readonly sqlContainment: FuzzFixture[]
+  /** Every confirming TP multipart `r6k2Pins` input (`clean-twin-corpus-multipart-csrf-seeds.mts`): Family AW's seeds. */
+  readonly multipartCsrf: FuzzFixture[]
   /** Every confirming TP Mode-2 `browser_exec` (`cross_origin_message`) sealer pin, as a causal capsule. */
   readonly browserExecMessage: FuzzFixture[]
   /**
@@ -334,6 +340,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const fieldMask: FuzzFixture[] = []
   const ownerDemotion: FuzzFixture[] = []
   const sqlContainment: FuzzFixture[] = []
+  const multipartCsrf: FuzzFixture[] = []
   const browserExecMessage: FuzzFixture[] = []
   const browserExecPeerDenied: FuzzFixture[] = []
   for (const file of readdirSync(dir)
@@ -354,6 +361,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       ownerDemotion.push(...ownerDemotionSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(SQL_CONTAINMENT_PIN_KEY))
       sqlContainment.push(...sqlContainmentSeedsOf(file, JSON.parse(text) as unknown))
+    if (text.includes(MULTIPART_CSRF_PIN_KEY))
+      multipartCsrf.push(...multipartCsrfSeedsOf(file, JSON.parse(text) as unknown))
     if (!text.includes(PIN_KEY)) continue
     const parsed: unknown = JSON.parse(text)
     if (!isRec(parsed)) continue
@@ -390,6 +399,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     fieldMask,
     ownerDemotion,
     sqlContainment,
+    multipartCsrf,
     browserExecMessage,
     browserExecPeerDenied,
   }

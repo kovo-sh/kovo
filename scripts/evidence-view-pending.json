@@ -6,8 +6,8 @@
     "src/server/kernel/support/capability-lattice.ts",
     "src/server/kernel/support/conserved-balance-window.ts",
     "src/server/kernel/support/observed-operation.ts",
-    "src/server/kernel/support/typed-outcome.ts",
-    "src/server/kernel/support/v8-family-evidence.ts"
+    "src/server/kernel/support/v8-family-evidence.ts",
+    "src/server/protocol/wire-outcome.ts"
   ],
   "oracleImports": []
 }

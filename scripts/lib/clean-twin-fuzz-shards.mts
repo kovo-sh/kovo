@@ -79,6 +79,12 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const v = evaluateProtocolStateOracle({ oracle: 'prerequisite_omission', input })
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
     }
+    case 'csrf_bypass': {
+      type Req = Extract<ProtocolStateOracleRequest, { oracle: 'csrf_bypass' }>
+      const input = subject.input as Req['input']
+      const v = evaluateProtocolStateOracle({ oracle: 'csrf_bypass', input })
+      return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
+    }
     case 'browser_cswsh': {
       const v = evaluateBrowserCswsh(subject.input as BrowserCswshInput)
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
@@ -182,6 +188,8 @@ interface ScopedLane {
  *   peer nested-shell refusal mutator (a same-tenant peer refused beside the target);
  * - `sql-containment`: the SQL Token-Containment TP rounds, rewritten only by the Family AL client-opener mutators (an
  *   SQL quote of the canary's kind in a client plane off the slot's leaf value);
+ * - `multipart-csrf`: the multipart `csrf_bypass` TP inputs, rewritten only by the Family AW framing mutators (an unauth
+ *   control whose last part a strict parser never reads);
  * - `browser-exec-peer-denied`: the app-frame `browser_exec` TPs whose control is the peer's denial, rewritten only by
  *   the Family AN unread-request mutators (an exchange whose request body the view never reads whole, interposed before
  *   a control re-presenting the peer's rendered token);
@@ -204,6 +212,7 @@ export function fuzzScopedSeeds(
     | 'fieldMask'
     | 'ownerDemotion'
     | 'sqlContainment'
+    | 'multipartCsrf'
     | 'browserExecPeerDenied'
   >,
 ): FuzzReport {
@@ -252,6 +261,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.sqlContainment,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_al_sql_client_opener',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'multipart-csrf',
+      fixtures: corpus.multipartCsrf,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_aw_multipart_framing',
       ),
       evaluate: evaluateFuzzSubject,
     },

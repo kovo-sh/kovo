@@ -14,7 +14,7 @@
  *         `&&` chain), or its De Morgan twin `!a || !b || a === b`: a blank side silently reads as "same principal";
  *       * an empty-string fallthrough `(a ?? '') === b` / `(a || '') !== (b || '')`: two blanks compare equal.
  * The alias vocabulary is read from the primitive file's AST at run time (never duplicated here), minus labels that are
- * also `TypedOutcome` kind tags in `typed-outcome.ts` (a denial outcome, not a persona); an unreadable table fails
+ * also `TypedOutcome` kind tags in `wire-outcome.ts` (a denial outcome, not a persona); an unreadable table fails
  * closed (exit 2). Per-file counts are pinned in the shrink-only `scripts/kernel-identity-primitives-baseline.json`
  * (`pins.<kind>.<file>`): a file above its pin (or unpinned with sites) fails; a pin above the current count is stale
  * and fails until pruned with `--write-baseline`, which only ever lowers pins.
@@ -63,7 +63,7 @@ const IDENTITY_ADT_OWNERS: ReadonlySet<string> = new Set([
 const ALIAS_TABLE_NAME = 'UNAUTHENTICATED_PERSONA_ALIASES'
 const CANONICAL_ID_NAME = 'ANONYMOUS_PERSONA'
 /** The typed-outcome union: its `kind` tags are a denial vocabulary, never persona labels (see readAliasVocabulary). */
-export const OUTCOME_FILE = 'src/server/kernel/support/typed-outcome.ts'
+export const OUTCOME_FILE = 'src/server/protocol/wire-outcome.ts'
 const OUTCOME_TYPE_NAME = 'TypedOutcome'
 
 export const SITE_KINDS = ['anonLabelTable', 'anonLabelCompare', 'tolerantIdentity'] as const
