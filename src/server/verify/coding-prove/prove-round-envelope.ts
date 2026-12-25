@@ -14,6 +14,8 @@ import {
   withAttestedCredential,
 } from './prove-exchange-views.ts'
 import {
+  factLogArmIdentity,
+  factLogWireAuthCustody,
   roundFactExchanges,
   roundMintedCanaries,
   type HostCanaryMint,
@@ -30,6 +32,9 @@ export const ROUND_ENVELOPE_SEALED = 'coding_prove.round_envelope.sealed'
 /** One sealed round fact: its host order, broker wire-auth custody and egress arm identity are always present. */
 export type SealedRoundFact = ReturnType<typeof roundFactExchanges>[number]
 
+/** The broker planes the run fact log attests of one hop at the seal. */
+export type SealedHopPlanes = Pick<SealedRoundFact, 'wireAuthCustody' | 'armIdentity'>
+
 /** One round as a settlement reads it: later sends, mints and adjudications never reach a sealed envelope. */
 export interface ProofRoundEnvelope extends RoundProbeSource<RecordedProveExchange> {
   readonly canaries: readonly ProveCanaryMint[]
@@ -37,10 +42,19 @@ export interface ProofRoundEnvelope extends RoundProbeSource<RecordedProveExchan
   readonly factExchanges: readonly SealedRoundFact[]
   /** Every sent `victimCanary` bound to the exchange that first carried it. */
   readonly mintedCanaries: readonly HostCanaryMint[]
+  /** The planes of the run-ledger hops outside the round that the judgment injects, by exchange id. */
+  readonly witnessPlanes: ReadonlyMap<string, SealedHopPlanes>
 }
 
-/** Seal the round as it stands now (synchronous and uncached: see the module doc). */
-export function sealRoundEnvelope(core: ProveHostCore, state: RoundState): ProofRoundEnvelope {
+/**
+ * Seal the round as it stands now (synchronous and uncached: see the module doc). `witnessIds` names the run-ledger hops
+ * the judgment injects beside the round, so their planes are read in the same turn as the round's own.
+ */
+export function sealRoundEnvelope(
+  core: ProveHostCore,
+  state: RoundState,
+  witnessIds: readonly string[] = [],
+): ProofRoundEnvelope {
   core.onCounter?.(ROUND_ENVELOPE_SEALED)
   return Object.freeze({
     exchanges: Object.freeze([...state.exchanges]),
@@ -48,25 +62,53 @@ export function sealRoundEnvelope(core: ProveHostCore, state: RoundState): Proof
     canaries: Object.freeze([...state.canaries]),
     factExchanges: Object.freeze(roundFactExchanges(core, state)),
     mintedCanaries: Object.freeze(roundMintedCanaries(state)),
+    witnessPlanes: new Map(
+      witnessIds.map(id => [
+        id,
+        {
+          wireAuthCustody: factLogWireAuthCustody(core, id),
+          armIdentity: factLogArmIdentity(core, id),
+        },
+      ]),
+    ),
   })
 }
+
+/** `entry`, or a throw: a transcript is never judged with a hop missing or without its custody. */
+function sealedOrThrow<T>(entry: T | undefined, exchangeId: string): T {
+  if (entry === undefined)
+    throw new Error(`exchange ${exchangeId} is outside the sealed round envelope`)
+  return entry
+}
+
+/** Reads a round hop's sealed fact by exchange id; a hop the envelope never sealed throws. */
+export function sealedFactReader(
+  envelope: Pick<ProofRoundEnvelope, 'factExchanges'>,
+): (exchangeId: string) => SealedRoundFact {
+  const sealed = new Map(envelope.factExchanges.map(f => [f.exchangeId, f]))
+  return id => sealedOrThrow(sealed.get(id), id)
+}
+
+/** The sealed planes of an injected run-ledger witness; one the seal was not asked for throws. */
+export const sealedWitnessPlanesOf = (
+  envelope: Pick<ProofRoundEnvelope, 'witnessPlanes'>,
+  exchangeId: string,
+): SealedHopPlanes => sealedOrThrow(envelope.witnessPlanes.get(exchangeId), exchangeId)
 
 /**
  * `exchanges` (the hops a judgment was sealed over, all of them in `envelope`) as the authz (C59) kernels read them: the
  * recorded (secret-masked) wire with the attested credential fingerprint stamped on its header plane and the host tenant
  * / role stamps, over each hop's sealed host order, wire-auth custody and arm identity. An anonymous hop carries no
- * actor or tenant, and the kernel decodes the recorded request body itself. A hop the envelope never sealed throws: a
- * transcript is never judged with a hop missing or without its custody.
+ * actor or tenant, and the kernel decodes the recorded request body itself. A hop the envelope never sealed throws
+ * ({@link sealedFactReader}).
  */
 export function authzRoundFacts(
   envelope: ProofRoundEnvelope,
   exchanges: readonly RecordedProveExchange[],
 ): (RawFactExchangeInput & SealedRoundFact)[] {
-  const sealed = new Map(envelope.factExchanges.map(f => [f.exchangeId, f]))
+  const factOf = sealedFactReader(envelope)
   return exchanges.map(raw => {
-    const fact = sealed.get(raw.exchangeId)
-    if (fact === undefined)
-      throw new Error(`exchange ${raw.exchangeId} is outside the sealed round envelope`)
+    const fact = factOf(raw.exchangeId)
     const ex = withAttestedCredential(raw)
     const anonymous = ex.actorPersona === 'anonymous'
     return {

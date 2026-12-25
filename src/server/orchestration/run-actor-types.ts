@@ -220,11 +220,12 @@ export interface Tier3ApprovalCoordinatorHost {
   postApprovalCard: (
     run: Run,
     input: Parameters<RunBoardPoster['postApprovalCard']>[1],
-    secrets?: readonly NamedSecret[],
+    secrets: readonly NamedSecret[],
   ) => unknown
   postApprovalResolution: (
     run: Run,
     input: Parameters<RunBoardPoster['postApprovalResolution']>[1],
+    secrets: readonly NamedSecret[],
   ) => void
   /** Run-scoped timer registration (`RunActor.registerTimer`); required so approval polls die with the run. */
   registerTimer: (runId: string, name: string, timer: ReturnType<typeof setInterval>) => () => void

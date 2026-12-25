@@ -219,10 +219,13 @@ describe('R5A-05: Location-only container creates', () => {
     const { entries } = sealHostBindingLedger({
       kind: 'live',
       source: {
-        exchanges,
-        hostOrder: id => {
-          const { seq } = exchanges.find(e => e.exchangeId === id)!
-          return { sentOrder: 2 * seq, doneOrder: 2 * seq + 1 }
+        round: {
+          exchanges,
+          factExchanges: exchanges.map(({ exchangeId, seq }) => ({
+            exchangeId,
+            sentOrder: 2 * seq,
+            doneOrder: 2 * seq + 1,
+          })),
         },
         personas: (['a', 'b'] as const).map(k => ({
           id: `principal_${k}`,

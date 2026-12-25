@@ -5,6 +5,7 @@
  * probe outranks) settles before the broker sends anything, while an equal-rank `resource_scoped_rbac` control confirms.
  */
 import assert from 'node:assert/strict'
+import { stubRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { test } from 'node:test'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises-helpers.ts'
@@ -372,7 +373,7 @@ test('resource_scoped_rbac: an equal-rank control arm still confirms (no global 
       },
     }),
     priorRunGrantEpochs: [],
-    hostOrder: () => ({ sentOrder: null, doneOrder: null }),
+    envelope: stubRoundEnvelope(xs),
     onCounter: () => {},
   })
   assert.equal(out.kind, 'settled')

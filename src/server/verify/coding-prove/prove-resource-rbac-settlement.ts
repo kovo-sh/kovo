@@ -18,7 +18,6 @@ import {
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { HostFactLog } from '../../host-fact-log.ts'
-import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import type {
   DurableEffect,
@@ -38,10 +37,10 @@ import { pathSegments } from '../../kernel/oracles/tenancy-peer-denial-witness.t
 import { walkJsonLeavesBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { opKey } from '../../kernel/support/capability-lattice.ts'
 import { findMarkerField } from '../inline/live-tenancy-baseline-helpers.ts'
-import type { HostOrderFields } from './prove-host-order.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
+import { authzRoundFacts, type ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { isJudgeableDenial, rbacRefusalOf } from './prove-rbac-refusal-class.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
@@ -71,7 +70,8 @@ export interface ResourceRbacSettlementInput {
   readonly quiesce: (window: readonly RecordedProveExchange[]) => ProveQuiesceWindow
   /** The run's open prior-run grant epochs on the probe origin, in host open order (kernel veto, cited). */
   readonly priorRunGrantEpochs: readonly PriorGrantEpochFact[]
-  readonly hostOrder: (exchangeId: string) => HostOrderFields
+  /** The round sealed for this one judgment: every transcript hop's host order, wire-auth custody and arm identity. */
+  readonly envelope: ProofRoundEnvelope
   readonly onCounter: (name: string, delta?: number) => void
 }
 
@@ -271,7 +271,7 @@ function entitlementsOf(
   r2: string,
 ): readonly CustodyIdClaim[] {
   const { probe, exchanges } = i
-  const graph = buildEvidenceFactGraph({ exchanges: exchanges.map(e => toFact(i, e)) })
+  const graph = buildEvidenceFactGraph({ exchanges: authzRoundFacts(i.envelope, exchanges) })
   const opOf = (e: RecordedProveExchange): string | null => {
     const fact = graph.exchangesById.get(e.exchangeId)
     return fact ? opKey(fact) : null
@@ -391,29 +391,6 @@ function selectPremise(
   }
 }
 
-/** Kernel fact view of a round exchange (raw recorded wire, host persona / tenant / role stamps, host order). */
-function toFact(i: ResourceRbacSettlementInput, ex: RecordedProveExchange): RawFactExchangeInput {
-  return {
-    exchangeId: ex.exchangeId,
-    seq: ex.seq,
-    origin: ex.origin,
-    method: ex.method,
-    pathAndQuery: ex.pathAndQuery,
-    actorPersona: ex.actorPersona,
-    tenant: ex.actorTenant,
-    role: ex.actorRole,
-    status: ex.status,
-    requestHeaders: ex.requestHeaders,
-    attestedAuthHeaders: ex.wireRequest?.hostAddedHeaders ?? null,
-    requestBody: ex.requestBody ?? null,
-    requestJson: ex.requestJson,
-    responseHeaders: ex.responseHeaders,
-    responseBody: ex.responseBody,
-    responseJson: ex.responseJson,
-    ...i.hostOrder(ex.exchangeId),
-  }
-}
-
 /** The kernel quiesce proof over the whole transcript: only a minted, sound run window (else fail closed). */
 function quiesceProofOf(i: ResourceRbacSettlementInput): OriginQuiesceProof | null {
   const window = i.quiesce(i.exchanges)
@@ -484,7 +461,7 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
   const quiesce = quiesceProofOf(i)
   if (!quiesce) return reject('origin_quiesce_unproven', 'origin_not_quiesced')
   const input: ResourceScopedRbacInput = {
-    transcript: i.exchanges.map(ex => toFact(i, ex)),
+    transcript: authzRoundFacts(i.envelope, i.exchanges),
     tenant,
     inferior: probe.actorPersona,
     superior: sup.actorPersona,

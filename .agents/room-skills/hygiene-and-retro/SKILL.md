@@ -15,11 +15,11 @@ Cron `0 6 * * *` (or on demand); every heavy step is delegated, read-only by def
 ## Decision Flow (every 06:00 or on-demand run)
 
 1. **Step 0 — Busy / P0 guardrail (~1s, `$0`)** ([`playbooks.md` §0](playbooks.md#0-busy--p0-guardrail-always-first-1s)):
-   Check `worker-registry.json`, `merge-train-queue.json`, `main-red.lock`, and curated `priorities.md`.
+   Check `pool-leases.json`, `merge-train-queue.json`, `main-red.lock`, and curated `priorities.md`.
    If busy (active P0/release worker, `mergeReady > 0`, `mainRed`, or open P0/release): run and log all `$0` A–G checks,
    but **defer** Playbook B, deep lenses, and fix dispatches to the next 06:00.
 2. **Nightly `$0` sweep of ALL Playbooks A–G (unconditional, seconds, zero LLM):**
-   Every check prints structured JSON classified `green` or `red` (drift = red).
+   Every check prints structured JSON classified `green` or `red` (drift = red); 0 samples is `NO_DATA`, never green ([A2](playbooks.md#a2-health-thresholds-all-must-hold-for-green)).
    - **ALL of A–G green → silent.** Append the 6-line retro log to `~/.config/kovo/priorities.md` ([A3](playbooks.md#a3-green-night-all-of-ag-green-silent)) and post nothing to chat.
    - **Any red → ONE morning card + fixes:** fold every red playbook into one `<pino-action>` card (A4 step 3) and dispatch its playbook fix path (or mark `queued behind P0` when busy); red playbooks join one 06:00 deep fan-out batch.
 3. **Golden-arch drift scorecard (`$0`):** run `node scripts/golden-arch-scorecard.mts [--json] [--dry-run]` to track week-over-week tenet 1–8 drift (tenet 9 is reviewed per diff, never scored) ([`AGENTS.md`](../../../AGENTS.md#golden-architecture)); the scorecard files one deduped `coord-backlog` row per regressing tenet.

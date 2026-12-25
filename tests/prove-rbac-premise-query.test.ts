@@ -9,6 +9,7 @@
  *     audit-worker zero-egress admission, and a real worker session over the hosted runtime on 127.0.0.1 that sends 0.
  */
 import assert from 'node:assert/strict'
+import type { EnvelopeStubs } from './helpers/stub-round-envelope.ts'
 import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -160,7 +161,7 @@ function harness(roleWitnesses: ProveRoleWitnessPort) {
   const spies = { aliveSends: 0, anonControls: 0, kernelEvals: 0 }
   const counters = new Map<string, number>()
   let exchanges: RecordedProveExchange[] = []
-  const deps: Omit<ProveRbacSettlementDeps, 'sealEnvelope'> = {
+  const deps: Omit<ProveRbacSettlementDeps, 'sealEnvelope'> & EnvelopeStubs = {
     kernel: createProveHostKernel(),
     personas,
     personaInfoOf: p => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null },

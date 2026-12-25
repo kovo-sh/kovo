@@ -243,7 +243,9 @@ test('cloned Postgres: csvlog statement journal with source locations; live logg
   const settings = flagValues(args, '-c')
   for (const flag of hostile.filter(a => a !== '-c')) assert.ok(!settings.includes(flag), flag)
   assert.ok(settings.includes('work_mem=8MB'), 'an unrelated live setting still rides')
-  const journal = pgStatementJournalArgs()
+  const journal = pgStatementJournalArgs(
+    'log_parameter_max_length\nlog_parameter_max_length_on_error',
+  )
   const at = args.indexOf(journal[1] ?? '') - 1
   assert.deepEqual(
     args.slice(at, at + journal.length),

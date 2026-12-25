@@ -9,6 +9,7 @@ import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts
 import type { MintedCanaryInput, RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
 import { kernelBodySourceOf, kernelOrderOf, kernelWireCoreOf } from './prove-exchange-views.ts'
+import type { HostOrderFields } from './prove-host-order.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { attestedAuthHeadersOf, wireAuthCustodyPlane } from './prove-prior-run-custody.ts'
@@ -54,10 +55,11 @@ export function factLogArmIdentity(
 export function roundFactExchanges(
   core: ProveHostCore,
   state: RoundState,
-): (RawFactExchangeInput & {
-  readonly wireAuthCustody: WireAuthCustodyPlane
-  readonly armIdentity: Readonly<HostArmIdentity>
-})[] {
+): (RawFactExchangeInput &
+  HostOrderFields & {
+    readonly wireAuthCustody: WireAuthCustodyPlane
+    readonly armIdentity: Readonly<HostArmIdentity>
+  })[] {
   const factLog = evidenceFactLog(core.evidence)
   const out = state.exchanges.map(ex => {
     const fact = factLog?.getExchange(ex.exchangeId)
