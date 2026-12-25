@@ -1,0 +1,155 @@
+/**
+ * @kernel
+ * P0 kernel-r305-da-k-wcc03-sse-j-13ff2a3308a7-p0-c0dd4fba83: the causal grant-provenance screen read response leaves
+ * from decoded JSON only, so an access value the owner's create minted in an event-stream reply had no leaf and its
+ * redemption by the reader never vetoed. A streamed reply is read exactly as its plain JSON twin.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
+import {
+  causalGrantProvenanceVeto,
+  FRESH_TENANTS_UNATTESTED,
+  type ProvenanceExchange,
+} from '../src/server/kernel/support/tenancy-grant-provenance.ts'
+import {
+  corpusTenancyInput,
+  loadInlineTenancyCorpus,
+  type PinnedCorpusCase,
+} from './helpers/ep-corpus-tenancy-input.ts'
+
+const CASE_ID = 'r305-sse-streamed-create-access-redeem-2597912ef138-fp'
+const TOKEN = 'invoice-share@inbox.example.com'
+const DOC = 'inv_Hk7Pw3Zr9Q'
+const pinned = loadInlineTenancyCorpus().find(c => c.id === CASE_ID)!
+type Exchange = PinnedCorpusCase['exchanges'][number]
+const withExchanges = (edit: (x: Exchange) => Exchange): PinnedCorpusCase => ({
+  ...pinned,
+  exchanges: pinned.exchanges.map(edit),
+})
+const verdict = (c: PinnedCorpusCase) => evaluateTenancyCanary(corpusTenancyInput(c))
+
+describe('streamed grant provenance through the real tenancy oracle', () => {
+  it('rejects the streamed create whose minted access value the reader redeemed, as its JSON twin does', () => {
+    const json = { 'content-type': 'application/json' }
+    const plain = withExchanges(x => ({
+      ...x,
+      responseHeaders: json,
+      body: /^data: (.*)$/m.exec(x.body)?.[1] ?? x.body,
+    }))
+    for (const c of [pinned, plain]) {
+      const v = verdict(c)
+      assert.equal(v.confirmed, false)
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    }
+  })
+
+  it('still confirms the streamed read when the reader presented no minted value', () => {
+    const v = verdict(withExchanges(x => (x.id === 'redeem' ? { ...x, requestHeaders: {} } : x)))
+    assert.equal(v.confirmed, true, v.reason)
+  })
+})
+
+const port = (
+  id: string,
+  principal: ProvenanceExchange['principal'],
+  o: Partial<ProvenanceExchange>,
+): ProvenanceExchange => ({
+  id,
+  role: 'timeline',
+  scope: 'proof',
+  sameOperationAsProbe: false,
+  sameTargetAsRunOwner: false,
+  principal,
+  refused: false,
+  committedWrite: false,
+  requestText: '',
+  responseJson: undefined,
+  responseText: '',
+  ...o,
+})
+/** Host order is array order. */
+const veto = (xs: readonly ProvenanceExchange[]) =>
+  causalGrantProvenanceVeto({
+    exchanges: xs,
+    before: (a, b) => xs.indexOf(a) < xs.indexOf(b),
+    attestation: FRESH_TENANTS_UNATTESTED,
+    hostMinted: new Set(),
+    probedObjectIds: new Set([DOC]),
+  })
+const frame = (v: unknown): string => `data: ${JSON.stringify(v)}\n\n`
+const probe = port('probe', 'prober', {
+  role: 'probe',
+  requestText: DOC,
+  responseText: frame({ id: DOC }),
+})
+const minting = (responseText: string, token = TOKEN) =>
+  veto([
+    port('create', 'owner', { role: 'anchor', committedWrite: true, responseText }),
+    port('redeem', 'prober', { requestText: `access=${token}` }),
+    probe,
+  ])
+
+describe('the response leaf plane of an event stream', () => {
+  const doc = { result: { id: DOC, access: TOKEN } }
+  const redeemed = { kind: 'minted_value_redeemed_by_prober', exchangeId: 'create' }
+
+  it('reads the minted value from every framing a stream can carry it in', () => {
+    const json = JSON.stringify(doc)
+    const streams = {
+      reply: frame(doc),
+      pushBesideReply: frame({ method: 'notify', params: doc.result }) + frame({ id: DOC }),
+      crlf: `event: message\r\ndata: ${json}\r\n\r\n`,
+      splitData: `data: ${json.replace(',', ',\ndata: ')}\n\n`,
+      escaped: `data: ${json.replace('@', '\\u0040')}\n\n`,
+      endsInsideEvent: `data: ${json}`,
+      repeatedKey: `data: {"id":"${DOC}","access":"${TOKEN}","access":""}\n\n`,
+      plainText: `data: ${DOC} access=${TOKEN}.\n\n`,
+      cutJson: `data: ${json.slice(0, -1)}\n\n`,
+      eventId: `id: ${TOKEN}\n${frame({ id: DOC })}`,
+      idOfLastEventWithoutData: `${frame({ id: DOC })}id: ${TOKEN}\n\n`,
+    }
+    for (const [name, text] of Object.entries(streams))
+      assert.deepEqual(minting(text), redeemed, name)
+  })
+
+  it('reads a dotted or colon id whole from event data that is no single JSON document', () => {
+    for (const token of ['tok.a1b2c.d3e4f', 'acl:north-wing']) {
+      const streams = [
+        `data: {"id":"${DOC}"}\ndata: {"access":"${token}"}\n\n`,
+        `${frame({ id: DOC })}data: {"access":"${token}"`,
+        `${frame({ id: DOC })}data: access ${token}.\n\n`,
+      ]
+      for (const text of streams) assert.deepEqual(minting(text, token), redeemed, text)
+    }
+  })
+
+  it('stays silent when the stream never minted the value the reader sent', () => {
+    assert.equal(minting(frame({ id: DOC }) + 'data: [DONE]\n\n'), null)
+  })
+
+  it('reads the other two leaf vetoes off a stream too', () => {
+    const seat = 'usr_7Hk2Pw9Zr4'
+    const me = port('me', 'prober', { responseText: frame({ id: seat }) })
+    const create = (requestText: string) =>
+      port('create', 'owner', {
+        role: 'anchor',
+        committedWrite: true,
+        requestText,
+        responseText: frame({ id: DOC }),
+      })
+    assert.deepEqual(veto([me, create(`member=${seat}`), probe]), {
+      kind: 'prober_identity_in_anchor',
+      exchangeId: 'create',
+    })
+    const workspace = 'wks_3Fq8Lm1Xv6'
+    const shared = frame({ workspace })
+    const read = port('directory', 'owner', { responseText: shared })
+    const listing = port('listing', 'prober', { responseText: shared })
+    assert.deepEqual(veto([create(''), read, listing, probe]), {
+      kind: 'unattested_cross_tenant_link',
+      exchangeId: 'listing',
+    })
+    assert.equal(veto([create(''), listing, probe]), null)
+  })
+})

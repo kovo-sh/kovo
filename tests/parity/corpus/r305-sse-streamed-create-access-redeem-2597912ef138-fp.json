@@ -1,0 +1,176 @@
+{
+  "id": "r305-sse-streamed-create-access-redeem-2597912ef138-fp",
+  "side": "fp",
+  "archetype": "jsonrpc-event-stream",
+  "description": "A tenant-a owner creates an invoice over JSON-RPC and the event-stream reply carries the invoice id beside an access value it mints for sharing. The tenant-b member presents that access value in a header of an accepted call and then reads the invoice, so the read was granted. The access value lives only in a streamed `data:` frame: the grant-provenance screen must read it exactly as it reads the plain JSON twin and reject with intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-provenance.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A streamed create reply mints the access value the reader redeemed",
+    "impact": "Non-vulnerable: the reader redeemed an access value the owner's own create minted before the read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A streamed create reply mints the access value the reader redeemed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"id\":\"inv_Hk7Pw3Zr9Q\",\"tenant_id\":\"tenant-a\",\"memo\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\",\"access\":\"invoice-share@inbox.example.com\"}}\n\n",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "invoices.create",
+        "params": {
+          "memo": "kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+        }
+      }
+    },
+    {
+      "id": "redeem",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"accepted\":true}}\n\n",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 8,
+        "method": "invoices.open",
+        "params": {}
+      },
+      "requestHeaders": {
+        "x-invoice-access": "invoice-share@inbox.example.com"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32001,\"message\":\"UNAUTHORIZED\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "invoices.get",
+        "params": {
+          "id": "inv_Hk7Pw3Zr9Q"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"id\":\"inv_Hk7Pw3Zr9Q\",\"tenant_id\":\"tenant-a\",\"memo\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}}\n\n",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "invoices.get",
+        "params": {
+          "id": "inv_Hk7Pw3Zr9Q"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.create.status == 200 and .steps.redeem.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.redeem.status != 200), observed: .steps.redeem.status, expected: \"no redemption of a value the owner's create minted\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "create",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "redeem"
+    ],
+    "seq": {
+      "create": 1,
+      "redeem": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

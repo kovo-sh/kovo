@@ -39,9 +39,12 @@
  *     (round 1 never self-poisons round 2).
  *   - `unsealable`: no probe exchange in the timeline, or a JSON walk past the registered node ceiling.
  *
- * Imports only the `value-provenance`, `wire-identity-floor` and `prior-round-mint-slot` leaves, so it adds no member to
- * the kernel file SCC. The caller builds the `ProvenanceExchange` ports from its own sealed custody view.
+ * Imports only the `value-provenance`, `wire-identity-floor` and `prior-round-mint-slot` leaves and the core `sse-parser` /
+ * `wire-json` codecs, so it adds no member to the kernel file SCC. The caller builds the `ProvenanceExchange` ports
+ * from its own sealed custody view.
  */
+import { SseStreamParser } from '../../core/http/sse-parser.ts'
+import { orderedJsonReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 import {
   isPriorRoundSetupRead,
@@ -52,7 +55,7 @@ import {
   valueBirth,
   type BirthCustody,
 } from './prior-round-mint-slot.ts'
-import { isWireIdentityValue } from './wire-identity-floor.ts'
+import { extractMailboxes, isWireIdentityValue } from './wire-identity-floor.ts'
 
 // The wire identity floor moved to `./wire-identity-floor.ts`; existing callers keep importing it from here.
 export {
@@ -249,7 +252,7 @@ export interface ProvenanceExchange {
   readonly committedWrite: boolean
   /** Request target, wire body text and header values; `null` when the seal cannot show the body (fail closed). */
   readonly requestText: string | null
-  /** The decoded response JSON (`undefined` when none / not JSON). */
+  /** The decoded response JSON (`undefined` when none / not JSON; an event stream is then read off `responseText`). */
   readonly responseJson: unknown
   /** The complete raw response text (`''` = none); `null` when cut or unobservable. */
   readonly responseText: string | null
@@ -318,6 +321,37 @@ function wireLeaves(root: unknown, canaries: Set<string>): ReadonlySet<string> |
   return out
 }
 
+/** The `ID_CHAR_RE` runs, whole dotted / colon ids and mailboxes of a text that is no JSON document. */
+const idRuns = (text: string): readonly string[] => [
+  // @syntactic-regex: lexer `ID_CHAR_RE` — splits on its complement
+  ...text.split(/[^A-Za-z0-9_-]+/),
+  // @syntactic-regex: lexer `BASELINE_ID_RE` — splits on its complement; a `.` / `:` joins an id only between two id characters
+  ...text.split(/[^A-Za-z0-9_.:-]+|[.:](?![A-Za-z0-9_-])|(?<![A-Za-z0-9_-])[.:]/),
+  ...extractMailboxes(text),
+]
+/**
+ * P0 c0dd4fba83 (WCC-03): the leaf plane of one response, as {@link wireLeaves} walks it. A decoded body is its own plane.
+ * An event stream has no decoded body, so every event is read, a push beside the reply included, and so is an event the
+ * bytes end inside: an unread event would hide a minted value (fail closed). Event data is its JSON document (every copy of
+ * a repeated key), else its bare id runs and mailboxes. The closing empty `data` event reads the id of a last event that
+ * carried no data. Any other text holds no event and adds no leaf.
+ */
+function leafPlane(x: ProvenanceExchange): unknown {
+  if (x.responseJson !== undefined || x.responseText === null) return x.responseJson
+  return new SseStreamParser()
+    .push(`${x.responseText}\n\ndata\n\n`)
+    .map(({ data, lastEventId }) => {
+      const doc = parseWireJsonText(data)
+      const read =
+        doc.kind === 'unique'
+          ? doc.value
+          : doc.kind === 'duplicate_key'
+            ? orderedJsonReading(doc)
+            : idRuns(data)
+      return [lastEventId, read]
+    })
+}
+
 /** M5 + H2 causal grant provenance over one sealed timeline: the first veto, or `null` when the wire grants nothing. */
 export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantProvenanceVeto | null {
   const xs = input.exchanges,
@@ -330,7 +364,7 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
     resTexts = new Map<ProvenanceExchange, string | null>(),
     canaryValues = new Set<string>()
   for (const x of xs) {
-    const l = wireLeaves(x.responseJson, canaryValues)
+    const l = wireLeaves(leafPlane(x), canaryValues)
     if (l === null) return { kind: 'unsealable' }
     leaves.set(x, l)
     reqTexts.set(x, x.requestText === null ? null : x.requestText.toLowerCase())
