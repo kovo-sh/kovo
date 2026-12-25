@@ -294,7 +294,7 @@ function reviewer(view: SynthRequestView, family: Family): PlannedSynthReply {
 
 /** The host's fresh-context check of a conviction's claims against the lines it cites. */
 const SPAN_CHECK = toolReply('span-check', 'report_span_check', {
-  contradictions: '',
+  contradictions: [],
   verdict: 'consistent',
 })
 
