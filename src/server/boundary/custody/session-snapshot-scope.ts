@@ -32,7 +32,10 @@ export function captureSecrets(snapshot: CaptureSnapshot): string[] {
  * When the session ends as far as its credentials say: the earliest `exp` of a JWT it carries, else the time its last
  * dated cookie is gone. A short-lived cookie beside a longer one says nothing about the session.
  */
-function sessionExpiry(bearer: string | null, cookies: readonly PersonaCookieRecord[]): number | null {
+function sessionExpiry(
+  bearer: string | null,
+  cookies: readonly PersonaCookieRecord[],
+): number | null {
   const exps = [...(bearer ? [bearer] : []), ...cookies.map(c => c.value)].flatMap(value => {
     const exp = value.startsWith('eyJ') ? decodeJwtClaims(value)?.exp : undefined
     return typeof exp === 'number' && exp > 0 ? [exp * 1000] : []
@@ -64,7 +67,9 @@ export function scopeToPersona(
       c =>
         c.value !== '' &&
         !(c.lifetime.kind === 'until' && c.lifetime.at < nowMs) &&
-        allowed.some(origin => recordedCookieAdmitsHost(recordedDomainOf(c), new URL(origin).hostname)),
+        allowed.some(origin =>
+          recordedCookieAdmitsHost(recordedDomainOf(c), new URL(origin).hostname),
+        ),
     )
     .map(recordOfCustodyCookie)
   const storageByOrigin = storageByOriginOf(

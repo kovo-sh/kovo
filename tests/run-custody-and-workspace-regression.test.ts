@@ -293,7 +293,9 @@ describe('run-id vault threading and batched flush', () => {
 
     commitPersonaSessionSnapshot(resolvedA.sessionPath!, sessionAExpired)
     commitPersonaSessionSnapshot(resolvedB.sessionPath!, sessionBInitial)
-    commitPersonaSessionSnapshot(resolvedC.sessionPath!, { headerType: 'bearer', value: 'tok_runC_file_only_5555555555', adapterUsed: 'json_login' })
+    commitPersonaSessionSnapshot(resolvedC.sessionPath!, {
+      ...{ headerType: 'bearer', value: 'tok_runC_file_only_5555555555', adapterUsed: 'json_login' },
+    })
 
     const execution = new Execution(store)
     t.after(() => execution.stop())

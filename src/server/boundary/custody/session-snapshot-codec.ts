@@ -227,9 +227,7 @@ export function normalizePlaywrightStorageState(input: unknown): PlaywrightStora
 const pairMap = (pairs: readonly { name: string; value: string }[]): Record<string, string> =>
   Object.fromEntries(pairs.map(({ name, value }) => [name, value]))
 
-const mapPairs = (
-  map: Readonly<Record<string, string>>,
-): Array<{ name: string; value: string }> =>
+const mapPairs = (map: Readonly<Record<string, string>>): Array<{ name: string; value: string }> =>
   Object.entries(map).map(([name, value]) => ({ name, value }))
 
 /** The Playwright `storageState` a browser is seeded with to continue `snapshot`. */
@@ -301,7 +299,10 @@ const LIVENESS_CALIBRATION = z.object({
   spaCatchallFp: BODY_FP.optional(),
 })
 
-function calibrationFor(raw: unknown, targetOrigin: string): CaptureSnapshot['livenessCalibration'] {
+function calibrationFor(
+  raw: unknown,
+  targetOrigin: string,
+): CaptureSnapshot['livenessCalibration'] {
   if (raw === undefined) return null
   const parsed = LIVENESS_CALIBRATION.safeParse(raw)
   if (!parsed.success) throw new Error('Invalid browser session liveness calibration.')
@@ -384,7 +385,8 @@ export function decodeCapture(
 
 /** The interchange document {@link decodeCapture} reads back to the same snapshot. */
 export function captureDocumentOf(snapshot: CaptureSnapshot): CaptureDocument {
-  const { livenessCalibration, custodyManifest, observedHeaders, observedHeadersByOrigin } = snapshot
+  const { livenessCalibration, custodyManifest, observedHeaders, observedHeadersByOrigin } =
+    snapshot
   return {
     v: 1,
     kind: 'browser_session',
@@ -466,7 +468,10 @@ export const storageByOriginOf = (
   )
 
 /** The stored form of a minted session. */
-export function snapshotOfSession(session: MintedPersonaSession, nowMs = Date.now()): ScopedSnapshot {
+export function snapshotOfSession(
+  session: MintedPersonaSession,
+  nowMs = Date.now(),
+): ScopedSnapshot {
   const bundle = normalizePersonaBundle(session.bundle)
   return {
     v: 3,
@@ -598,9 +603,7 @@ const STORED_FILE = z.strictObject({
           origin: z.string(),
           cookies: z.array(z.string()).optional(),
           headers: TEXT_MAP.optional(),
-          storage: z
-            .union([z.enum(['local', 'session', 'both']), z.literal(false)])
-            .optional(),
+          storage: z.union([z.enum(['local', 'session', 'both']), z.literal(false)]).optional(),
         }),
       ),
       headerCustody: SIGN_IN_HEADER_CUSTODY.nullable(),
@@ -621,8 +624,7 @@ const STORED_FILE = z.strictObject({
 
 /** Read a stored v3 file; anything off its schema fails closed (its redaction needles must never be lost silently). */
 export function parseStoredSessionFile(json: unknown): StoredSessionFile {
-  const parsed = STORED_FILE.safeParse(json)
-  if (!parsed.success) throw new Error('Persona session snapshot is corrupted.')
-  // The schema proves the shape; the brands (`EpochMs`, `CanonicalOrigin`, `CustodyHeaderMap`) are compile-time only.
-  return parsed.data as unknown as StoredSessionFile
+  if (!STORED_FILE.safeParse(json).success) throw new Error('Persona session snapshot is corrupted.')
+  // The strict schema proves the shape; its brands (`EpochMs`, `CanonicalOrigin`, `CustodyHeaderMap`) are type-only.
+  return json as StoredSessionFile
 }

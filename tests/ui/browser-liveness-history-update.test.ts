@@ -118,7 +118,9 @@ test('Chromium: handshake landing whose query is stripped by replaceState refres
   // Page checkpoint: the persisted fresh session opens the signed-in workspace directly.
   const browser = await (await import('playwright-core')).chromium.launch()
   t.after(() => browser.close())
-  const context = await browser.newContext({ storageState: playwrightStorageStateOf(persisted.capture) })
+  const context = await browser.newContext({
+    storageState: playwrightStorageStateOf(persisted.capture),
+  })
   const page = await context.newPage()
   const landing = await page.goto(`${origin}/`)
   assert.equal(landing?.status(), 200)

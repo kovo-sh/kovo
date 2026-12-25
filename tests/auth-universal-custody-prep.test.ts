@@ -583,19 +583,13 @@ test('the vault bundle persists a valid custody manifest and fails closed on a m
     capturedAt: nowMs,
     storageState: { cookies: [], origins: [] },
   }
-  assert.deepEqual(
-    decodeCapture({ ...raw, custodyManifest: manifest }).custodyManifest,
-    manifest,
-  )
+  assert.deepEqual(decodeCapture({ ...raw, custodyManifest: manifest }).custodyManifest, manifest)
   assert.equal(decodeCapture(raw).custodyManifest, null)
   const malformed = {
     ...manifest,
     refreshTuples: [{ origin: `${IDP}/x`, method: 'POST', path: '/' }],
   }
-  assert.throws(
-    () => decodeCapture({ ...raw, custodyManifest: malformed }),
-    /custody manifest/,
-  )
+  assert.throws(() => decodeCapture({ ...raw, custodyManifest: malformed }), /custody manifest/)
 })
 
 // ---------------------------------------------------------------------------

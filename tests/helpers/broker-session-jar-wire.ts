@@ -41,7 +41,9 @@ export function brokerSessionJarWire(): BrokerSessionJarWire {
         activeMethod: req.method,
       })
       if (riding.size > 0)
-        headers['cookie'] = [...riding.values()].map(({ cookie: c }) => `${c.name}=${c.value}`).join('; ')
+        headers['cookie'] = [...riding.values()]
+          .map(({ cookie: c }) => `${c.name}=${c.value}`)
+          .join('; ')
       return { ...req, headers }
     },
     record: (jarKey, url, res) => {

@@ -376,8 +376,10 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       jarCookieByName,
       vaultCookies: s.vaultCookies,
       supersedes: (entry, vaultVal) =>
-        !moreSpecificCookiePath(vault.pathByName.get(entry.cookie.name) ?? '/', entry.cookie.path) &&
-        jarCookieSupersedesVault(entry, vaultVal, personaUpdatedAtMs, jarVaultRefreshedAtMs),
+        !moreSpecificCookiePath(
+          vault.pathByName.get(entry.cookie.name) ?? '/',
+          entry.cookie.path,
+        ) && jarCookieSupersedesVault(entry, vaultVal, personaUpdatedAtMs, jarVaultRefreshedAtMs),
     })
     const eligibleJarEntries = new Map<string, JarCookieEntry[]>()
     for (const entry of jarCookies) {

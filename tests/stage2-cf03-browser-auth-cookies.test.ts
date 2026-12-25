@@ -7,10 +7,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import { attestIssuedSameSite } from '../src/server/boundary/auth/issued-same-site.ts'
-import {
-  scopeToPersona,
-  decodeCapture,
-} from '../src/server/boundary/custody/vault.ts'
+import { scopeToPersona, decodeCapture } from '../src/server/boundary/custody/vault.ts'
 import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault.ts'
 
 describe('wire attestation fails closed', () => {
@@ -70,8 +67,7 @@ describe('wire attestation fails closed', () => {
       storageState: { cookies: [{ ...jar, expires: -1, issuedSameSite: 'None' }], origins: [] },
     }
     const issuedOf = (bundle: unknown) =>
-      scopeToPersona(decodeCapture(bundle), [origin]).bundle
-        ?.cookies?.[0]?.issuedSameSite
+      scopeToPersona(decodeCapture(bundle), [origin]).bundle?.cookies?.[0]?.issuedSameSite
     assert.equal(issuedOf(claimed), undefined)
     const custodyManifest = {
       ...{ v: 1, capturedAt: 1, refreshTuples: [], loginEntryRoutes: [], sessionEndRoutes: [] },

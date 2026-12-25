@@ -16,7 +16,10 @@ import { runInNewContext } from 'node:vm'
 import { chromium } from 'playwright-core'
 import { readContextStorageState } from '../src/server/boundary/auth/context-storage-state.ts'
 import type { PlaywrightContextLike } from '../src/server/boundary/auth/browser-session-auth-types.ts'
-import { type PlaywrightBrowserLike, ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
+import {
+  type PlaywrightBrowserLike,
+  ScopedBrowser,
+} from '../src/server/boundary/browser/scoped-browser.ts'
 import { wireTapDeps } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import { pageSeedOf } from '../src/server/boundary/browser/session-seed.ts'
 import {
@@ -57,7 +60,11 @@ const LONG_BEARER = `Bearer ${'t'.repeat(9_000)}`
 const segment = (claims: object) => Buffer.from(JSON.stringify(claims)).toString('base64url')
 const jwt = (sub: string) => `${segment({ alg: 'HS256' })}.${segment({ sub })}.c2lnbmF0dXJl`
 const databases = (token: string) => [
-  { name: 'auth', version: 1, stores: [{ name: 'users', records: [{ key: 'me', value: { token } }] }] },
+  {
+    name: 'auth',
+    version: 1,
+    stores: [{ name: 'users', records: [{ key: 'me', value: { token } }] }],
+  },
 ]
 
 /** `/clear` ends the `/app/` CSRF cookie alone; every `Cookie` header is recorded. */
@@ -125,7 +132,10 @@ const documentOf = (tokens: Tokens) => ({
         sessionStorage: [{ name: 'tab', value: tokens.tab }],
         indexedDB: databases(tokens.db),
       },
-      { origin: 'https://idp.example', localStorage: [{ name: 'idp', value: 'idp-token-01234567' }] },
+      {
+        origin: 'https://idp.example',
+        localStorage: [{ name: 'idp', value: 'idp-token-01234567' }],
+      },
     ],
   },
   observedHeadersByOrigin: { [origin]: { Authorization: LONG_BEARER } },
@@ -188,7 +198,10 @@ describe('disk', () => {
     const persona = vault.resolve(vault.register(documentOf(FIRST)))
     assert.match(persona.sessionPath!, /\.v3\.session$/)
     assert.equal(statSync(persona.sessionPath!).mode & 0o777, 0o600)
-    assert.deepEqual(readPersonaCapture(persona.secretPath!).capture, decodeCapture(documentOf(FIRST)))
+    assert.deepEqual(
+      readPersonaCapture(persona.secretPath!).capture,
+      decodeCapture(documentOf(FIRST)),
+    )
     const scoped = JSON.stringify(persona.session?.bundle)
     assert.ok(!scoped.includes('idp'), 'identity-provider state never crosses')
     const headers = buildPersonaHeader(persona, origin)!
@@ -201,7 +214,10 @@ describe('disk', () => {
 
   test('a session held in IndexedDB alone registers, and no request pretends to carry it', t => {
     const vault = openVault(t)
-    const state = { cookies: [], origins: [{ origin, localStorage: [], indexedDB: databases(FIRST.db) }] }
+    const state = {
+      cookies: [],
+      origins: [{ origin, localStorage: [], indexedDB: databases(FIRST.db) }],
+    }
     const persona = vault.resolve(vault.register(state))
     assert.equal(persona.session?.value, '')
     assert.equal(buildPersonaHeader(persona, origin), null)
@@ -273,7 +289,12 @@ describe('rotation, edit and rollback', () => {
   test('a credential adopted mid-run is redacted by a later read of the vault', t => {
     const vault = openVault(t)
     const { id } = createProjectPersona(vault.store, {
-      ...{ requestId: randomUUID(), projectId: vault.projectId, handle: 'ada', roleLabel: 'member' },
+      ...{
+        requestId: randomUUID(),
+        projectId: vault.projectId,
+        handle: 'ada',
+        roleLabel: 'member',
+      },
       ...{ originAllowlist: [origin], authKind: 'bearer', secret: 'static-0123456789' },
       canaryMarkers: [],
     })
@@ -334,13 +355,22 @@ describe('scoped browser', () => {
     const page = { persona: 'ada', scope, requestGuard: UNGUARDED_REQUESTS }
     const { storageState, initScript } = pageSeedOf(new SealedRunBroker(), grantOf(persona), page)
     assert.deepEqual(storageState.cookies.map(c => c.name).sort(), ['app[theme]', 'embed'])
-    assert.deepEqual(storageState.origins.map(o => o.origin), [origin])
+    assert.deepEqual(
+      storageState.origins.map(o => o.origin),
+      [origin],
+    )
     assert.equal(storageState.origins[0]?.localStorage.length, 201)
     assert.deepEqual(storageState.origins[0]?.indexedDB, databases(FIRST.db))
     const seeded = JSON.stringify([storageState, initScript])
     assert.ok(!seeded.includes(SID) && !seeded.includes(LONG_BEARER))
-    for (const bare of [{ ...page, persona: undefined }, { ...page, scope: { ...scope, sessionGroupRole: 'control' as const } }])
-      assert.deepEqual(pageSeedOf(new SealedRunBroker(), grantOf(persona), bare).storageState, { cookies: [], origins: [] })
+    for (const bare of [
+      { ...page, persona: undefined },
+      { ...page, scope: { ...scope, sessionGroupRole: 'control' as const } },
+    ])
+      assert.deepEqual(pageSeedOf(new SealedRunBroker(), grantOf(persona), bare).storageState, {
+        cookies: [],
+        origins: [],
+      })
   })
 
   test('sessionStorage is seeded once per tab, on its own origin only', () => {
@@ -373,7 +403,10 @@ describe('scoped browser', () => {
     ])
     const page = { persona: 'ada', scope, requestGuard: UNGUARDED_REQUESTS }
     const { cookies } = pageSeedOf(broker, grantOf(persona), page).storageState
-    assert.deepEqual(cookies.filter(c => c.name === 'csrf').map(c => c.path), ['/'])
+    assert.deepEqual(
+      cookies.filter(c => c.name === 'csrf').map(c => c.path),
+      ['/'],
+    )
   })
 
   test('a page never spends the refresh token it was seeded with; everything beside it is sent', async t => {
@@ -385,12 +418,18 @@ describe('scoped browser', () => {
     assert.deepEqual(spent.denied, ['persona_refresh_custody'])
     assert.equal(wire.length, 0)
     // Adjacent requests: a read of the endpoint, another write, and a session with nothing in web storage.
-    for (const [method, path] of [['GET', '/token'], ['POST', '/orders']] as const)
+    for (const [method, path] of [
+      ['GET', '/token'],
+      ['POST', '/orders'],
+    ] as const)
       assert.deepEqual((await tapped(broker, persona, method, path)).denied, [])
     const { storageByOrigin: _none, ...bundle } = persona.session!.bundle!
     const cookieOnly = { ...persona, session: { ...persona.session!, bundle } }
     assert.deepEqual((await tapped(broker, cookieOnly, 'POST', '/token')).denied, [])
-    assert.deepEqual(wire.map(w => w.key), ['GET /token', 'POST /orders', 'POST /token'])
+    assert.deepEqual(
+      wire.map(w => w.key),
+      ['GET /token', 'POST /orders', 'POST /token'],
+    )
   })
 })
 
@@ -425,10 +464,7 @@ test('real Chromium: a page of the persona opens signed in on every client-reada
   const login = await context.newPage()
   await login.goto(`${origin}/login`)
   await login.waitForFunction(() => document.title === 'ready')
-  const state = await readContextStorageState(
-    context as unknown as PlaywrightContextLike,
-    login,
-  )
+  const state = await readContextStorageState(context as unknown as PlaywrightContextLike, login)
   const vault = openVault(t)
   const persona = vault.resolve(vault.register(state))
   const scoped = new ScopedBrowser(new SealedRunBroker(), {

@@ -226,10 +226,7 @@ describe('epoch-ms expiry', () => {
     assert.deepEqual(near?.lifetime, entry!.cookie.lifetime)
     const { lifetime } = entry!.cookie
     assert.ok(lifetime.kind === 'until')
-    assert.equal(
-      pageCookieOf(near!, ORIGIN)?.expires,
-      Math.floor(lifetime.at / 1000),
-    )
+    assert.equal(pageCookieOf(near!, ORIGIN)?.expires, Math.floor(lifetime.at / 1000))
     const past = { kind: 'until', at: epochMs(Date.now() - 1)! } as const
     const expired = { ...entry!, cookie: { ...entry!.cookie, lifetime: past } }
     assert.deepEqual(pageReadableCookiesOf([expired], APP), [])

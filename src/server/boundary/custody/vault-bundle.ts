@@ -14,7 +14,7 @@ import type { ObservedCustodyManifest, PlaywrightIndexedDb } from './vault-types
  * cookies and attaches `SameSite=None; Secure` cookies to cross-site requests. Non-loopback `http:` (RFC1918, DNS
  * names that merely resolve to loopback) is never trustworthy. The ONE predicate shared by cookie capture
  * (`cookieCodec.readSetCookie`), HTTP replay (`frameForSessionOrigin`) and browser seeding (`filterCookiesForOrigin`,
- * `toPlaywrightSeedCookie`), so a cookie the vault keeps is attached identically in HTTP and browser modes.
+ * `pageCookieOf`), so a cookie the vault keeps is attached identically in HTTP and browser modes.
  */
 export function isTrustworthyCookieOrigin(url: URL): boolean {
   if (url.protocol === 'https:') return true
@@ -419,12 +419,7 @@ function sanitizePersonaBundle(input: unknown): PersonaCredentialBundle | undefi
   const attachments = sanitizeAttachments(rec.attachments)
   const storageByOrigin = sanitizeStorageByOrigin(rec.storageByOrigin)
   const hasStorageByOrigin = Object.keys(storageByOrigin).length > 0
-  if (
-    !cookies.length &&
-    !Object.keys(headers).length &&
-    !attachments.length &&
-    !hasStorageByOrigin
-  )
+  if (!cookies.length && !Object.keys(headers).length && !attachments.length && !hasStorageByOrigin)
     return undefined
   return {
     v: 2,
@@ -566,9 +561,7 @@ export function frameForSessionOrigin(
   const held = bundle.storageByOrigin?.[parsedOrigin.origin]
   const mode = attachment?.storage ?? 'both'
   const kept: PersonaStorageSnapshot = {
-    ...(mode !== 'session' && held?.localStorage
-      ? { localStorage: { ...held.localStorage } }
-      : {}),
+    ...(mode !== 'session' && held?.localStorage ? { localStorage: { ...held.localStorage } } : {}),
     ...(mode !== 'local' && held?.sessionStorage
       ? { sessionStorage: { ...held.sessionStorage } }
       : {}),

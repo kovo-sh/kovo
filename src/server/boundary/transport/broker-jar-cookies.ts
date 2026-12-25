@@ -100,7 +100,10 @@ export function jarCookieSupersedesVault(
  * How late `entry` leaves a full jar (higher = later): session custody the server or app marks structurally (`HttpOnly`,
  * a rotation of a persona Vault cookie, a double-submit carrier) outlasts every other cookie, which rank by value shape.
  */
-export function cookieRetentionRank(entry: JarCookieEntry, csrfCarriers: ReadonlySet<string>): number {
+export function cookieRetentionRank(
+  entry: JarCookieEntry,
+  csrfCarriers: ReadonlySet<string>,
+): number {
   const { httpOnly, name, value } = entry.cookie
   const custody = httpOnly || entry.vaultValueAtWrite !== undefined || csrfCarriers.has(name)
   return custody ? 4 : cookieValueStrength(value)
@@ -124,5 +127,5 @@ export function pageReadableCookiesOf(
 }
 
 /** A lab origin's `Secure` cookie rides plain HTTP: the page only observes it without the attribute. */
-export const asPageCookie = (cookie: CustodyCookie, origin: URL): CustodyCookie =>
+const asPageCookie = (cookie: CustodyCookie, origin: URL): CustodyCookie =>
   cookie.secure && !isTrustworthyCookieOrigin(origin) ? { ...cookie, secure: false } : cookie

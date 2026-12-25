@@ -102,7 +102,8 @@ function commit(
     session,
   )
   const updatedAt = Date.now()
-  const scoped = snapshotOfSession({ ...session, headerCustody }, updatedAt)
+  const stored = headerCustody ? { ...session, headerCustody } : session
+  const scoped = snapshotOfSession(stored, updatedAt)
   const file: StoredSessionFile = {
     v: 3,
     revision: prior?.kind === 'v3' ? prior.file.revision + 1 : 1,
@@ -116,7 +117,7 @@ function commit(
   // Needles first: a crash between the two writes over-redacts, never under-redacts.
   retireNeedles(credentialPathOf(sessionPath), [
     ...scrubTokens,
-    ...issuedHeaderValues({ ...session, headerCustody }),
+    ...issuedHeaderValues(stored),
   ])
   replaceOwnerOnlyFile(sessionPath, body)
   return { ...sessionOfSnapshot(scoped), scrubTokens, updatedAt }

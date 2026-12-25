@@ -593,7 +593,12 @@ describe('codec differential fuzz: broker cookies', () => {
       const expires = new Date(at).toUTCString()
       const [got] = setCookie(`sid=v; Expires=${expires}`)
       assert.equal(got?.action, past ? 'delete' : 'set', expires)
-      if (!past) assert.deepEqual(got?.entry.cookie.lifetime, { kind: 'until', at: Date.parse(expires) }, expires)
+      if (!past)
+        assert.deepEqual(
+          got?.entry.cookie.lifetime,
+          { kind: 'until', at: Date.parse(expires) },
+          expires,
+        )
       return !past
     }))
 

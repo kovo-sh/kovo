@@ -287,7 +287,8 @@ export function allSetCookiesToleratedForJar(params: {
   return items.every(item => {
     const existing = jar.cookies.get(item.entry.key)
     let sameName = 0
-    for (const c of jar.cookies.values()) if (c.cookie.name === item.entry.cookie.name) sameName += 1
+    for (const c of jar.cookies.values())
+      if (c.cookie.name === item.entry.cookie.name) sameName += 1
     return isToleratedCookieRotation({
       status: params.status,
       existingEntryKey: existing !== undefined,

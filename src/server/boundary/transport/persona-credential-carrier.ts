@@ -81,7 +81,11 @@ export function personaCredentialCarrier(
   const adoptSecret = (format: (token: string) => string) => (token: string) => {
     persona.secretHistory = [...(persona.secretHistory ?? []), persona.secret]
     persona.secret = format(token)
-    recordAdoptedNeedle(persona, persona.authKind === 'cookie' ? 'cookie' : 'header', persona.secret)
+    recordAdoptedNeedle(
+      persona,
+      persona.authKind === 'cookie' ? 'cookie' : 'header',
+      persona.secret,
+    )
   }
   switch (persona.authKind) {
     case 'login':

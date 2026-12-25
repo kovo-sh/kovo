@@ -211,9 +211,7 @@ export function buildImportedBundle(params: {
   const session: MintedPersonaSession = {
     headerType,
     ...(headerType === 'header' && firstCustomHeader ? { headerName: firstCustomHeader[0] } : {}),
-    ...(bearer
-      ? { value: bearer }
-      : { value: cookieHeader || (firstCustomHeader?.[1] ?? '') }),
+    ...(bearer ? { value: bearer } : { value: cookieHeader || (firstCustomHeader?.[1] ?? '') }),
     adapterUsed: 'import',
     scrubTokens: [...bundleSecrets(bundle)],
     ...(bundle ? { bundle } : {}),

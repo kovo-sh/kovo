@@ -7,20 +7,22 @@
 import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import type { NamedSecret } from '../../redact.ts'
-import { secureCookieRidesTo } from '../custody/lab-cookie-origin.ts'
 import { canonicalOrigin, type CustodyCookie } from '../custody/persona-session-snapshot.ts'
 import {
   custodyCookieOfRecord,
   playwrightCookieOf,
   sessionStorageInitScript,
 } from '../custody/session-snapshot-codec.ts'
-import { frameForSessionOrigin, isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
+import {
+  cookieAppliesToOrigin,
+  frameForSessionOrigin,
+  isTrustworthyCookieOrigin,
+} from '../custody/vault-bundle.ts'
 import type {
   PlaywrightStorageCookie,
   PlaywrightStorageState,
   ResolvedPersona,
 } from '../custody/vault-types.ts'
-import { asPageCookie } from '../transport/broker-jar-cookies.ts'
 import type { ClearedCookieSlot, JarRotationDelta } from '../transport/broker-jar-types.ts'
 import type { Grant, RequestBroker } from '../transport/broker.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
@@ -109,11 +111,9 @@ export function projectClientReadableState(input: {
     const origin = canonicalOrigin(entry)
     if (origin === null || !input.canRead(origin)) continue
     const url = new URL(origin)
-    for (const record of persona.session?.bundle?.cookies ?? []) {
-      if (record.httpOnly || !recordedCookieAdmitsHost(record.domain, url.hostname)) continue
-      if (secureCookieRidesTo(record, url))
-        admit(asPageCookie(custodyCookieOfRecord(record), url), origin)
-    }
+    for (const record of persona.session?.bundle?.cookies ?? [])
+      if (!record.httpOnly && cookieAppliesToOrigin(record, url))
+        admit(custodyCookieOfRecord(record), origin)
     const { cleared, live } = input.jarDeltaOf(origin)
     for (const slot of cleared) cookies.delete(slotOf(slot))
     for (const cookie of live) admit(cookie, origin)

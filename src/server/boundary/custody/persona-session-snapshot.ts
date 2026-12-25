@@ -76,9 +76,7 @@ export interface CustodyCookie {
     | { readonly kind: 'none' }
     | { readonly kind: 'keyed'; readonly topLevelSite: string }
     | { readonly kind: 'declared' }
-  readonly lifetime:
-    | { readonly kind: 'session' }
-    | { readonly kind: 'until'; readonly at: EpochMs }
+  readonly lifetime: { readonly kind: 'session' } | { readonly kind: 'until'; readonly at: EpochMs }
 }
 
 /** The web storage of one exact origin. */

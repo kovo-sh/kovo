@@ -106,7 +106,8 @@ describe('persona custody attests the issued SameSite', () => {
 })
 
 describe('broker binds the attestation to the transmitted vault value', () => {
-  const issued = (value: 'Strict' | 'omitted') => ({ kind: 'wire_attested', issued: value }) as const
+  const issued = (value: 'Strict' | 'omitted') =>
+    ({ kind: 'wire_attested', issued: value }) as const
   const records = [
     {
       name: 'sid',
@@ -137,10 +138,16 @@ describe('broker binds the attestation to the transmitted vault value', () => {
   })
 
   it('a session-jar re-issue with a different attribute drops it; an agreeing one keeps it', () => {
-    assert.equal(attest({ sid: 'login-value' }, [{ name: 'sid', sameSite: issued('Strict') }]), null)
-    assert.deepEqual(attest({ sid: 'login-value' }, [{ name: 'sid', sameSite: issued('omitted') }]), {
-      sid: 'omitted',
-    })
+    assert.equal(
+      attest({ sid: 'login-value' }, [{ name: 'sid', sameSite: issued('Strict') }]),
+      null,
+    )
+    assert.deepEqual(
+      attest({ sid: 'login-value' }, [{ name: 'sid', sameSite: issued('omitted') }]),
+      {
+        sid: 'omitted',
+      },
+    )
   })
 
   it('a run-wide diverging re-issue of the name drops it', () => {
@@ -155,8 +162,12 @@ describe('broker binds the attestation to the transmitted vault value', () => {
       { name: 'unrelated', value: 'x', sameSite: issued('Strict') },
     ])
     assert.deepEqual([...ledger.reissued('run-a', 'member')], [])
-    ledger.note('run-a', 'member', records, [{ name: 'SID', value: 'login-value', sameSite: issued('omitted') }])
-    ledger.note('run-a', 'member', records, [{ name: 'sid', value: '', sameSite: issued('omitted') }])
+    ledger.note('run-a', 'member', records, [
+      { name: 'SID', value: 'login-value', sameSite: issued('omitted') },
+    ])
+    ledger.note('run-a', 'member', records, [
+      { name: 'sid', value: '', sameSite: issued('omitted') },
+    ])
     assert.deepEqual([...ledger.reissued('run-a', 'member')], ['sid'])
     assert.deepEqual([...ledger.reissued('run-a', 'other')], [])
     assert.deepEqual([...ledger.reissued('run-b', 'member')], [])

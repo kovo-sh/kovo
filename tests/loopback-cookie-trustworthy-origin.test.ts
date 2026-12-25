@@ -2,7 +2,7 @@
  * W3C Secure Contexts "potentially trustworthy" origins for cookie custody + browser seeding. `http://localhost`,
  * `http://127.0.0.0/8` and `http://[::1]` are trustworthy: Chromium stores `Secure` cookies there and attaches
  * `SameSite=None; Secure` cookies to cross-site fetches. So a loopback JSON login's `Secure` session cookie is kept
- * (`cookieCodec.readSetCookie`) and a loopback `SameSite=None` seed stays `None` (`toPlaywrightSeedCookie`), letting a real
+ * (`cookieCodec.readSetCookie`) and a loopback `SameSite=None` seed stays `None` (`pageCookieOf`), letting a real
  * Chromium witness feed the untouched `header_contract` kernel. Strict 0-FP controls:
  *   - non-loopback plain `http:` (RFC1918, internal DNS names, `localhost.<suffix>`) still drops `Secure` cookies and
  *     never keeps `SameSite=None`;
@@ -95,11 +95,13 @@ describe('trustworthy-origin cookie custody (unit)', () => {
   test('pageCookieOf: loopback keeps/repairs None as Secure, never upgrades Lax/Strict; off-loopback http downgrades', () => {
     const base = { name: 'sid', value: SESSION, domain: '127.0.0.1', path: '/' }
     const loop = 'http://127.0.0.1:8000'
-    const secureNone = pageCookieOf(custodyCookieOfRecord({ ...base, secure: true, sameSite: 'None' as const }),
+    const secureNone = pageCookieOf(
+      custodyCookieOfRecord({ ...base, secure: true, sameSite: 'None' as const }),
       loop,
     )!
     assert.deepEqual([secureNone.secure, secureNone.sameSite], [true, 'None'])
-    const bareNone = pageCookieOf(custodyCookieOfRecord({ ...base, secure: false, sameSite: 'None' as const }),
+    const bareNone = pageCookieOf(
+      custodyCookieOfRecord({ ...base, secure: false, sameSite: 'None' as const }),
       loop,
     )!
     assert.deepEqual([bareNone.secure, bareNone.sameSite], [true, 'None'])
@@ -108,7 +110,8 @@ describe('trustworthy-origin cookie custody (unit)', () => {
       assert.deepEqual([kept.secure, kept.sameSite], [false, sameSite])
     }
     const internal = { ...base, domain: 'app.internal' }
-    const offLoop = pageCookieOf(custodyCookieOfRecord({ ...internal, secure: false, sameSite: 'None' as const }),
+    const offLoop = pageCookieOf(
+      custodyCookieOfRecord({ ...internal, secure: false, sameSite: 'None' as const }),
       'http://app.internal:8000',
     )!
     assert.deepEqual([offLoop.secure, offLoop.sameSite], [false, 'Lax'])

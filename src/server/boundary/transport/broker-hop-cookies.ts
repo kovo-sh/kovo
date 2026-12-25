@@ -69,7 +69,9 @@ export function moreSpecificCookiePath(a: string, b: string): boolean {
 }
 
 /** Merge session-jar cookies with Persona Vault cookies, tracking provenance names cleanly for H1 & H2. */
-export function mergeJarAndVaultCookieMaps<T extends { readonly cookie: { readonly value: string } }>(params: {
+export function mergeJarAndVaultCookieMaps<
+  T extends { readonly cookie: { readonly value: string } },
+>(params: {
   jarCookieByName: ReadonlyMap<string, T>
   vaultCookies: ReadonlyMap<string, string>
   supersedes: (entry: T, vaultVal: string) => boolean

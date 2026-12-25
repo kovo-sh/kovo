@@ -10,7 +10,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import type { PlaywrightContextLike, PlaywrightPageLike } from '../src/server/boundary/auth/browser-session-auth-types.ts'
+import type {
+  PlaywrightContextLike,
+  PlaywrightPageLike,
+} from '../src/server/boundary/auth/browser-session-auth-types.ts'
 import { readContextStorageState } from '../src/server/boundary/auth/context-storage-state.ts'
 import type { BrowserActionOutcome } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import {

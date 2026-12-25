@@ -247,10 +247,7 @@ export function learnBrowserEchoedCsrf(
     .map(({ cookie }) => cookie)
     .filter(
       c =>
-        !c.httpOnly &&
-        c.value &&
-        cookiePathMatches(url.pathname, c.path) &&
-        !cookieExpired(c, now),
+        !c.httpOnly && c.value && cookiePathMatches(url.pathname, c.path) && !cookieExpired(c, now),
     )
   let learned = 0
   for (const [name, raw] of Object.entries(hop.callerHeaders ?? {})) {
