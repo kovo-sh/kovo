@@ -632,7 +632,8 @@ async function main(argv: readonly string[]): Promise<number> {
     const { values } = parseArgs({
       args: [...argv],
       options: {
-        shards: { type: 'string', default: '4' },
+        // Each shard loads the whole engine, which costs more CPU than half of the corpus.
+        shards: { type: 'string', default: '2' },
         apps: { type: 'string' },
         json: { type: 'boolean', default: false },
       },

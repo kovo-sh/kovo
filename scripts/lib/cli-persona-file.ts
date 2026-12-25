@@ -1,6 +1,6 @@
 /**
  * `--persona <handle:file>` credential-file loader and `--persona @<bundle>` multi-persona bundle loader (split from
- * `scripts/cli.ts`; re-exported there).
+ * `scripts/lib/cli-scan.ts`).
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'

@@ -127,15 +127,9 @@ import {
   HOST_PROMISE_HOOKS_ACTIVE_HINT,
   promiseHooksActive,
 } from './prove-realm-microtasks.ts'
-import {
-  ORACLE_AVAILABLE,
-  capabilityPersonaFactsOf,
-  disableConcurrentV8Recompilation,
-} from './prove-host-helpers.ts'
-export {
-  personaCapabilityVerdicts,
-  disableConcurrentV8Recompilation,
-} from './prove-host-helpers.ts'
+import { ORACLE_AVAILABLE, capabilityPersonaFactsOf } from './prove-host-helpers.ts'
+import { disableConcurrentV8Recompilation } from './v8-recompilation.ts'
+export { personaCapabilityVerdicts } from './prove-host-helpers.ts'
 
 import {
   DEFAULT_PROVE_ROUND_TIMEOUT_MS,

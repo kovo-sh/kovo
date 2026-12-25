@@ -364,7 +364,7 @@ test('Shared LabRunner/ContainerSupervisor singleton & CLI M-20 single-runner wi
   assert.strictEqual(runnerA.supervisor, supA)
   assert.strictEqual(defaultRunner.supervisor, supA)
 
-  const cliSrc = readFileSync(resolve(import.meta.dirname, '../scripts/cli.ts'), 'utf8')
+  const cliSrc = readFileSync(resolve(import.meta.dirname, '../scripts/lib/cli-scan.ts'), 'utf8')
   assert.match(cliSrc, /getSharedLabRunner\(\)/, 'CLI must use shared LabRunner')
   assert.match(cliSrc, /new Execution\(storage,\s*\{(?:[^{}]*,)?\s*labRunner\s*(?:,[^{}]*)?\}\)/, 'CLI must pass labRunner into Execution (M-20)')
   assert.match(cliSrc, /labRunner\.recoverAll\(storage\)/, 'CLI must reap orphaned lab containers on startup (M-6)')

@@ -415,9 +415,10 @@ export async function stageAppRepo(
 ): Promise<PinnedRepo> {
   const dir = mkdtempSync(join(scratch, `${app}-`))
   cpSync(join(root, 'apps', app), dir, { recursive: true })
-  gitIn(dir, 'init', '-q', '--template=') // no sample hooks: nothing in a staged repo runs or reads them
-  gitIn(dir, 'add', '.')
-  gitIn(dir, 'commit', '-qm', 'intake')
+  // One shell runs all three: each fork of an engine-sized process costs more than the git command itself.
+  // `--template=`: no sample hooks, nothing in a staged repo runs or reads them.
+  const stage = 'git "$@" init -q --template= && git "$@" add . && git "$@" commit -qm intake'
+  execFileSync('sh', ['-c', stage, 'sh', '-C', dir, ...GIT_ID], { stdio: 'ignore' })
   const pin = await pinRepoIntake(
     dir,
     scratch,

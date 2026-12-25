@@ -1,4 +1,4 @@
-/** `--repo` read-only mount staging + `--diff-base` scope (split from `scripts/cli.ts`; re-exported there). */
+/** `--repo` read-only mount staging + `--diff-base` scope (used by `scripts/lib/cli-scan.ts`). */
 import { execFileSync } from 'node:child_process'
 import {
   cpSync,

@@ -1,4 +1,4 @@
-/** CLI exit-code + summary classification (split from `scripts/cli.ts`; re-exported there). */
+/** CLI exit-code + summary classification (used by `scripts/lib/cli-scan.ts`). */
 import type { Finding } from '../../src/domain.ts'
 import { projectRunFindings, type OperatorTriageOverlay } from '../../src/findings-view.ts'
 import type { ExportedTierCounts } from '../../src/lead.ts'
