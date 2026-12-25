@@ -23,8 +23,8 @@
  * `sqli_error` never confirms on this plane): the host's six recorded `http_abba` arms are sealed through one
  * `EvidenceView` (raw wire text wins over pre-parsed records), each decoded once into its `QuotientRequest` over the
  * whole request plane (`sealedQuotientRequest`: the recorded origin rides the route, so an arm sent to another origin is
- * `route_mismatch`; every sealed query pair, body leaf and slotted header is a leaf, so no request byte outside the
- * slot escapes `slot_variance`; `unslottedHeaders`), the slot resolved as the one leaf splitting `true_1` from
+ * `route_mismatch`; every path segment, sealed query pair, body leaf and slotted header is a leaf, so no request byte
+ * outside the slot escapes `slot_variance`; `unslottedHeaders`, `pathSpelling`), the slot resolved as the one leaf splitting `true_1` from
  * `false_1`, then settled above. A repeated response JSON key (`response_duplicate_key`) rejects before the effect; an
  * error outcome (`foldOutcome`: also a GraphQL / JSON-RPC error under `200`) rejects only once custody, order and the
  * request plane hold, in the effect's baseline / true / false group order.
@@ -61,7 +61,7 @@ import type { EvidenceView } from '../../evidence-view/types.ts'
 import { asJson } from '../../support/json-leaves.ts'
 import { foldOutcome, outcomeIsOk, type OutcomeExchange } from '../../support/typed-outcome.ts'
 import { wireTextIdentity } from '../../support/wire-text-identity.ts'
-import { walkJsonLeaves } from '../../wire-leaves.ts'
+import { decodeComponentOrNull, walkJsonLeaves } from '../../wire-leaves.ts'
 
 /** A host exchange id of the round's sealed ledger (the adapter resolves it to the arm the host sealed). */
 type ArmId = string
@@ -410,11 +410,36 @@ function multipartLeaves(
   ]
 }
 
+const requestUrl = (e: QueryDiffExchange): URL => new URL(e.pathAndQuery, 'http://round.invalid')
+const pathSegments = (url: URL): readonly string[] => url.pathname.slice(1).split('/')
+
+/** Each path segment decoded once as its `path:<i>` leaf, or `null` when any segment holds a malformed escape. */
+function pathLeaves(url: URL): readonly QuotientLeaf[] | null {
+  const leaves: QuotientLeaf[] = []
+  for (const [i, raw] of pathSegments(url).entries()) {
+    const value = decodeComponentOrNull(raw)
+    if (value === null) return null
+    leaves.push({ path: `path:${i}`, value })
+  }
+  return leaves
+}
+
+/**
+ * The raw spelling of every path segment but the slot's own: `/it%65ms/1` and `/items/1` decode alike yet a router may
+ * serve them apart, so an arm spelled differently outside the slot is `slot_variance`.
+ */
+const pathSpelling = (e: QueryDiffExchange, slot: string | null): QuotientLeaf => ({
+  path: 'path#raw',
+  value: JSON.stringify(
+    pathSegments(requestUrl(e)).map((raw, i) => (`path:${i}` === slot ? null : raw)),
+  ),
+})
+
 /**
  * The request plane as the sealed view reads it (raw wire text; a contradiction — bad escape, second `?`, repeated
  * query or JSON key — or a lossy body never decodes). Every request byte outside the slot binds (C-BIND-2): the route
- * carries the recorded origin and the URL's own origin (an arm sent elsewhere on one path never matches), `query:`
- * leaves are the sealed query pairs themselves (never a merged decode a body key could shadow, nor a non-REST decode
+ * carries the recorded origin and the URL's own origin (an arm sent elsewhere on one path never matches), `path:<i>`
+ * leaves are the decoded path segments (a malformed escape is `contradicted`), `query:` leaves are the sealed query pairs themselves (never a merged decode a body key could shadow, nor a non-REST decode
  * that drops a GraphQL document), then `bodyLeaves` and every slotted `header:` leaf.
  */
 function sealedQuotientRequest(
@@ -434,16 +459,19 @@ function sealedQuotientRequest(
   if ('kind' in raw && raw.suffix !== 'envelope_absent') return { kind: 'truncated' }
   const headers = e.requestHeaders ?? {}
   const body = 'kind' in raw ? undefined : view.read(raw)
-  const url = new URL(e.pathAndQuery, 'http://round.invalid')
+  const url = requestUrl(e)
+  const path = pathLeaves(url)
+  if (path === null) return { kind: 'contradicted' }
   const bodyPlane = bodyLeaves(e, body)
   if (typeof bodyPlane === 'string') return { kind: bodyPlane }
   const d = decodeProtocolRequest({ method: e.method, path: e.pathAndQuery, headers, body })
   return {
     kind: 'decoded',
     method: e.method.trim().toUpperCase(),
-    route: JSON.stringify([e.origin ?? '', `${url.origin}${url.pathname}`]),
+    route: JSON.stringify([e.origin ?? '', url.origin]),
     operation: d.transport === 'rest' ? '' : d.opId,
     leaves: [
+      ...path,
       ...pairs.value.map(([k, value]) => ({ path: `query:${k}`, value })),
       ...bodyPlane,
       ...[...headerValues(e)]
@@ -601,7 +629,6 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
         response,
       })
     }
-  const ledger = [...sealed.values()]
   const requestOf = (g: StoredPolarity): QuotientRequest | undefined => {
     const a = stores.find(x => x.group === g)
     return a === undefined ? undefined : sealed.get(a.ex.exchangeId)!.request
@@ -617,6 +644,20 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
       : []
   if (rt?.kind === 'decoded' && rf?.kind === 'decoded' && split.length !== 1)
     return reject(fail('causal_spec_malformed', `slot_unresolved:${split.length}`))
+  const slot = split[0] ?? ''
+  // Only a store carries the slot: a trigger's whole path is bound.
+  const ledger = [
+    ...stores.map(a => ({ ex: a.ex, blank: slot })),
+    ...triggers.map(a => ({ ex: a.ex, blank: null })),
+  ].map(({ ex, blank }): SealedQuotientArm => {
+    const arm = sealed.get(ex.exchangeId)!
+    const { request } = arm
+    if (request.kind !== 'decoded') return arm
+    return {
+      ...arm,
+      request: { ...request, leaves: [...request.leaves, pathSpelling(ex, blank)] },
+    }
+  })
   const observed = (e: QueryDiffExchange): CitedQuotientArm => ({
     kind: 'observed',
     arm: e.exchangeId,
@@ -626,7 +667,7 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
       ? settleObservationalQuotientRound({
           ledger: arms,
           probe,
-          slot: split[0] ?? '',
+          slot,
           plane: {
             kind: 'stored_trigger_abba',
             scheduleCustody: round.scheduleCustody,
@@ -651,7 +692,7 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
       : settleObservationalQuotientRound({
           ledger: arms,
           probe,
-          slot: split[0] ?? '',
+          slot,
           arms: Object.fromEntries(
             ARM_NAMES.map(n => [n, observed(round.arms[n])] as const),
           ) as Record<QuotientArmName, CitedQuotientArm>,

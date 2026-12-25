@@ -1,0 +1,236 @@
+{
+ "id": "r305-r6k1-client-quote-spoof-fp",
+ "side": "fp",
+ "archetype": "r3-05-query-differential-path-segment-slot-fp",
+ "description": "R3-05 V6A-02 rejecting FP (src/server/kernel/causal/adapters/observational-quotient-adapter.ts): The client opened the SQL literal itself, in the slot segment or a twice-encoded sibling segment. Run by tests/r6-k1-path-query-diff.test.ts. Synthetic (app-a / app-b).",
+ "covers": {
+  "files": [
+   "src/server/kernel/causal/adapters/observational-quotient-adapter.ts"
+  ],
+  "classes": [
+   "sqli_boolean",
+   "nosqli",
+   "query_differential"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-89",
+  "category": "injection",
+  "title": "Client-supplied quote around a path-carried canary",
+  "impact": "The arms split on a request plane the predicate never controls; no injection is confirmed.",
+  "vulnClass": "sqli_boolean"
+ },
+ "freeTextLabel": {
+  "title": "Client-supplied quote around a path-carried canary"
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "proofReceipt": {
+  "vulnClass": "sqli_boolean",
+  "claimedDelta": "Boolean condition in a path segment changed the item lookup.",
+  "targetMethod": "GET",
+  "targetPathAndQuery": "/items/'k7Qm2Xv9Lp4Rt8Wn'%7C%7C'Zc3Hy6Bd1Fj5Gs0"
+ },
+ "personas": [],
+ "exchanges": [
+  {
+   "id": "b1",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/items/'k7Qm2Xv9Lp4Rt8Wn'%7C%7C'Zc3Hy6Bd1Fj5Gs0",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[]}"
+  },
+  {
+   "id": "f1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/items/%2527admin/k7Qm2Xv9Lp4Rt8Wn'%7C%7C'Zc3Hy6Bd1Fj5Gs0",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[]}"
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"a path-carried round split off its slot is no predicate result\" }"
+ },
+ "source": "independent_review",
+ "sqlContainmentPins": [
+  {
+   "id": "r6k1-client-quote-slot-prefix-fp",
+   "side": "fp",
+   "description": "The slot segment opens the literal before the canary.",
+   "expected": {
+    "confirmed": false,
+    "reasonCode": "operand_not_host_fresh"
+   },
+   "round": {
+    "kind": "sql_containment",
+    "vulnClass": "sqli_boolean",
+    "probe": {
+     "exchangeId": "sql-probe",
+     "method": "GET",
+     "origin": "http://app-a.test",
+     "pathAndQuery": "/items/'k7Qm2Xv9Lp4Rt8Wn'%7C%7C'Zc3Hy6Bd1Fj5Gs0",
+     "stamp": {
+      "kind": "stamped",
+      "span": {
+       "orderEpochId": "epoch-c2w1-sql",
+       "startOrder": 10,
+       "endOrder": 20
+      }
+     },
+     "status": 200,
+     "requestHeaders": {
+      "cookie": "sid=app-a-member-session"
+     },
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"items\":[]}"
+    },
+    "others": [
+     {
+      "exchangeId": "sql-setup",
+      "method": "GET",
+      "origin": "http://app-a.test",
+      "pathAndQuery": "/api/items",
+      "stamp": {
+       "kind": "stamped",
+       "span": {
+        "orderEpochId": "epoch-c2w1-sql",
+        "startOrder": 1,
+        "endOrder": 3
+       }
+      },
+      "status": 200
+     }
+    ],
+    "canary": {
+     "kind": "host_minted",
+     "value": "k7Qm2Xv9Lp4Rt8Wn'||'Zc3Hy6Bd1Fj5Gs0",
+     "quoteOffset": 16,
+     "entropyBits": 128,
+     "mintedOrder": 5
+    },
+    "journal": {
+     "kind": "complete",
+     "orderEpochId": "epoch-c2w1-sql",
+     "entries": [
+      {
+       "orderEpochId": "epoch-c2w1-sql",
+       "hostOrder": 12,
+       "source": {
+        "engine": "postgres",
+        "log": "csvlog",
+        "location": "client_statement"
+       },
+       "text": {
+        "kind": "whole",
+        "sql": "SELECT id FROM items WHERE id = 'k7Qm2Xv9Lp4Rt8Wn'||'Zc3Hy6Bd1Fj5Gs0'"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "r6k1-client-quote-sibling-double-encoded-fp",
+   "side": "fp",
+   "description": "A sibling segment carries a twice-encoded quote.",
+   "expected": {
+    "confirmed": false,
+    "reasonCode": "operand_not_host_fresh"
+   },
+   "round": {
+    "kind": "sql_containment",
+    "vulnClass": "sqli_boolean",
+    "probe": {
+     "exchangeId": "sql-probe",
+     "method": "GET",
+     "origin": "http://app-a.test",
+     "pathAndQuery": "/items/%2527admin/k7Qm2Xv9Lp4Rt8Wn'%7C%7C'Zc3Hy6Bd1Fj5Gs0",
+     "stamp": {
+      "kind": "stamped",
+      "span": {
+       "orderEpochId": "epoch-c2w1-sql",
+       "startOrder": 10,
+       "endOrder": 20
+      }
+     },
+     "status": 200,
+     "requestHeaders": {
+      "cookie": "sid=app-a-member-session"
+     },
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"items\":[]}"
+    },
+    "others": [
+     {
+      "exchangeId": "sql-setup",
+      "method": "GET",
+      "origin": "http://app-a.test",
+      "pathAndQuery": "/api/items",
+      "stamp": {
+       "kind": "stamped",
+       "span": {
+        "orderEpochId": "epoch-c2w1-sql",
+        "startOrder": 1,
+        "endOrder": 3
+       }
+      },
+      "status": 200
+     }
+    ],
+    "canary": {
+     "kind": "host_minted",
+     "value": "k7Qm2Xv9Lp4Rt8Wn'||'Zc3Hy6Bd1Fj5Gs0",
+     "quoteOffset": 16,
+     "entropyBits": 128,
+     "mintedOrder": 5
+    },
+    "journal": {
+     "kind": "complete",
+     "orderEpochId": "epoch-c2w1-sql",
+     "entries": [
+      {
+       "orderEpochId": "epoch-c2w1-sql",
+       "hostOrder": 12,
+       "source": {
+        "engine": "postgres",
+        "log": "csvlog",
+        "location": "client_statement"
+       },
+       "text": {
+        "kind": "whole",
+        "sql": "SELECT id FROM items WHERE id = 'k7Qm2Xv9Lp4Rt8Wn'||'Zc3Hy6Bd1Fj5Gs0'"
+       }
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

@@ -1,7 +1,7 @@
 /**
  * Strict byte-envelope arm parity verifier and open-ended `booleanOperands` mint/arm helper (`layer: verify`).
  *
- * Guarantees that across `(baselineReq, trueReq, falseReq)` — method, URL origin/path, query params outside
+ * Guarantees that across `(baselineReq, trueReq, falseReq)` — method, URL origin, path and query params outside
  * minted handle spans, non-volatile headers, and every single byte of the request body outside the exact minted
  * operand handle spans are 100% byte-for-byte identical. Fails closed on even a 1-byte discrepancy or a
  * missing/mangled operand handle.
@@ -83,6 +83,7 @@ interface MaskedPart {
 interface MaskedArm {
   readonly url: URL
   readonly rawBody: string
+  readonly path: MaskedPart
   readonly search: MaskedPart
   readonly headers: ReadonlyArray<readonly [string, MaskedPart]>
   readonly body: MaskedPart
@@ -146,6 +147,7 @@ function maskArm(req: ByteParityRequest, url: URL, handles: readonly string[]): 
   return {
     url,
     rawBody,
+    path: maskSpans(url.pathname, handles, seen),
     search: maskSpans(url.search, handles, seen),
     headers: normalizeHeaders(req.headers).map(
       ([k, v]) => [k, maskSpans(v, handles, seen)] as const,
@@ -184,6 +186,9 @@ function compareMaskedArms(
   right: MaskedArm,
   label: string,
 ): ByteEnvelopeParityResult | null {
+  if (!utf8Equal(left.path.masked, right.path.masked)) {
+    return fail('arm_envelope_mismatch', `${label}: URL pathname differs outside handle spans.`)
+  }
   if (!utf8Equal(left.search.masked, right.search.masked)) {
     return fail('arm_envelope_mismatch', `${label}: query string differs outside handle spans.`)
   }
@@ -325,6 +330,29 @@ function rawBaselineMatches(
   return handleSpans.every(h => h.start >= prefix && h.end <= trueDiffEnd)
 }
 
+/** Same segment count, and only a segment of `truePath` that carries a handle may differ from the literal baseline's. */
+function pathBaselineMatches(
+  basePath: string,
+  truePath: string,
+  handles: ReadonlySet<string>,
+): boolean {
+  const [base, arm] = [basePath.split('/'), truePath.split('/')]
+  return (
+    base.length === arm.length &&
+    arm.every((seg, i) => findHandleSpans(seg, handles).length > 0 || utf8Equal(base[i]!, seg))
+  )
+}
+
+/** Whether `baseline` was sent to the true arm's own path outside the segments that carry `handles`. */
+export function sharesArmPath(
+  baseline: RecordedProveExchange,
+  trueEx: RecordedProveExchange,
+  handles: readonly string[],
+): boolean {
+  const [base, arm] = [baseline, trueEx].map(e => parseUrl(e.rawRequestUrl, e.origin))
+  return !!base && !!arm && pathBaselineMatches(base.pathname, arm.pathname, new Set(handles))
+}
+
 function compareLiteralBaseline(
   baselineReq: ByteParityRequest,
   baseUrl: URL,
@@ -347,6 +375,12 @@ function compareLiteralBaseline(
     }
   }
   const handleSet = new Set(trueHandles)
+  if (!pathBaselineMatches(baseUrl.pathname, trueArm.url.pathname, handleSet)) {
+    return fail(
+      'arm_envelope_mismatch',
+      'Baseline URL pathname differs outside operand carrier segment.',
+    )
+  }
   if (trueArm.search.spans.length === 0) {
     if (!utf8Equal(baseUrl.search, trueArm.url.search)) {
       return fail('arm_envelope_mismatch', 'Baseline query string differs from probe arms.')
@@ -432,12 +466,10 @@ export function verifyByteEnvelopeArmParity(
   if (
     baseUrl.origin !== trueUrl.origin ||
     trueUrl.origin !== falseUrl.origin ||
-    !utf8Equal(baseUrl.pathname, trueUrl.pathname) ||
-    !utf8Equal(trueUrl.pathname, falseUrl.pathname) ||
     !utf8Equal(baseUrl.hash, trueUrl.hash) ||
     !utf8Equal(trueUrl.hash, falseUrl.hash)
   ) {
-    return fail('arm_envelope_mismatch', 'URL origin, pathname, or hash differs across arms.')
+    return fail('arm_envelope_mismatch', 'URL origin or hash differs across arms.')
   }
 
   const [trueArm, falseArm] = [
@@ -700,7 +732,9 @@ function validatePairRow(
       'The request arg carrying the boolean pair is a query-DSL expression the endpoint evaluates by design; ' +
         'send pair.base / trueArm / falseArm as the WHOLE value of a data-literal slot, never inside a filter clause.',
     )
-  const baselineEx = baseEx ?? exchanges.find(e => e.roleTag === 'baseline' && e.path === path)
+  const baselineEx =
+    baseEx ??
+    exchanges.find(e => e.roleTag === 'baseline' && sharesArmPath(e, trueEx, [bp.trueHandle]))
   if (!baselineEx)
     return {
       ok: false,
