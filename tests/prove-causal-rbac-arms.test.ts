@@ -318,6 +318,7 @@ describe('C93 M4 fresh-proof peer tenancy retarget', () => {
       writeDenialRoutes: [],
       autoGuardUnresolved: null,
       peerPivot,
+      crossTenantPivot: null,
       aliveProbe: { kind: 'not_probed' },
     },
   })

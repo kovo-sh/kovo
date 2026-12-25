@@ -320,6 +320,7 @@ describe('W0C reject lattice + tactic engine consume the closed arms', () => {
     writeDenialRoutes: [],
     autoGuardUnresolved: null,
     peerPivot: null,
+    crossTenantPivot: null,
     aliveProbe: { kind: 'not_probed' },
   })
   const rejected = (
