@@ -14,14 +14,14 @@
  * dropped probe field, an added conditional header) is not a factor refusal, so attestation fails closed.
  */
 import { isNonCredentialShapingHeader } from '../../core/http/credential-headers.ts'
-import { headerCI } from '../../core/http/header-read.ts'
+import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
-import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import {
   hasRecordedRequestPlane,
   type HostExchangeFact,
   type WithRecordedRequestPlane,
 } from '../../host-fact-log.ts'
+import { requestPayloadOf } from '../../protocol/wire-payload.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   exchangeAuthHeaderPredicate,
@@ -70,15 +70,17 @@ const pointerSegment = (k: string): string => k.replaceAll('~', '~0').replaceAll
 const keySegment = (k: string): string => `o:${pointerSegment(k)}`
 const indexSegment = (i: number): string => `a:${i}`
 
-/** Decoded request body (`{}` when empty); `null` = a body that does not decode to a JSON / form object. */
+/**
+ * Decoded request body (`{}` when empty); `null` = a body with no single JSON / form object reading (a repeated JSON key
+ * or a malformed form escape included: a last-wins or lenient fold could hide a second difference between the arms).
+ */
 function decodedBody(f: Fact): Readonly<Record<string, unknown>> | null {
   const raw = f.rawRequestBody ?? ''
   if (raw === '') return {}
-  const body =
-    requestMediaTypeOf(f.requestHeaders) === 'application/x-www-form-urlencoded'
-      ? decodeFormBody(raw)
-      : safeJsonParse<unknown>(raw, undefined)
-  return isRecord(body) ? body : null
+  if (hasMediaType(f.requestHeaders, 'application/x-www-form-urlencoded'))
+    return decodeFormBody(raw)
+  const payload = requestPayloadOf(raw)
+  return payload.kind === 'json_unique' && isRecord(payload.wire.value) ? payload.wire.value : null
 }
 
 /**

@@ -3,9 +3,10 @@
  * body is a clean typed `forbidden` envelope (every error a structured denial code, `data` strictly `null` / absent).
  * The host mints a premise on it only through the kernel's own sealed predicate (`isTypedEnvelopeForbidden`), which the
  * kernel re-checks over the sealed fact; the host adds the custody preconditions it alone can see on a ledger record.
+ * That predicate owns the status (the `protocol/wire-outcome.ts` fold) and the repeated-key refusal; neither is re-read
+ * here.
  */
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
-import { repeatsJsonKey } from '../../kernel/support/json-leaves.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
@@ -22,10 +23,7 @@ export function isWireTypedEnvelopeDenial(
 ): boolean {
   const body = ex.responseBody
   return (
-    ex.status >= 200 &&
-    ex.status < 300 &&
     typeof body === 'string' &&
-    !repeatsJsonKey(body) &&
     !carriesBrokerCutMark(ex.responseHeaders) &&
     isTypedEnvelopeForbidden(ex.status, body, decodedRequest)
   )

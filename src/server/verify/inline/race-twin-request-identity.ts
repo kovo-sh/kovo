@@ -11,7 +11,8 @@
  *   - the canonical query (pairs stably sorted by key, duplicate keys and their relative order preserved);
  *   - the request media type (parameters dropped);
  *   - the host-recorded request body, decoded once off the wire text: lossless JSON (spelled leaves; a repeated key
- *     fails closed), else a url-encoded form, else the raw text (tagged, so no encoding collides with another).
+ *     fails closed), else a url-encoded form, else the raw text (a malformed form included; tagged, so no encoding
+ *     collides with another).
  *
  * Fresh-twin custody runs each twin on its own fresh state, so a twin may carry its own host-attested fresh-state
  * token (`kovo.mint('mutationCanary')` plaintext / `kovo.adopt` value). Every occurrence of the twin's own token in a
@@ -28,14 +29,12 @@
  * fresh object, or one shared resource that carries no twin token.
  */
 import { createHash } from 'node:crypto'
+import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { decodeProtocolRequest, type ProtocolTransport } from '../../protocol/operation-ir.ts'
-import {
-  parseWireJsonText,
-  readSpelledLeaf,
-  spelledJsonReading,
-} from '../../core/json/wire-json.ts'
+import { requestPayloadOf } from '../../protocol/wire-payload.ts'
+import { readSpelledLeaf, spelledJsonReading } from '../../core/json/wire-json.ts'
 import type { VerifyTranscriptRequest, VerifyTranscriptResponse } from '../../verify-claims.ts'
 import { foldWirePairs } from '../wire-key-fold.ts'
 
@@ -69,9 +68,13 @@ export function requestMediaTypeOf(headers: HeaderBag): string {
   return (headerCI(headers, 'content-type').split(';')[0] ?? '').trim().toLowerCase()
 }
 
-/** A url-encoded form body as JSON: a field sent more than once keeps every value, in order. */
-export function decodeFormBody(body: string): Record<string, string | string[]> {
-  return foldWirePairs(new URLSearchParams(body))
+/**
+ * A url-encoded form body as one record: a field sent more than once keeps every value, in order. `null` on a malformed
+ * percent escape, which a lenient decode folds to U+FFFD (two different bodies would read as one).
+ */
+export function decodeFormBody(body: string): Record<string, string | string[]> | null {
+  const plane = parseDecodedFormUrlEncodedPlane(body)
+  return plane.kind === 'malformed_percent_encoding' ? null : foldWirePairs(plane.entries)
 }
 
 /** Decoded request body; the tag keeps JSON, form and raw text from ever colliding. */
@@ -151,11 +154,12 @@ function decodeBody(
   abstract: (v: string) => string,
 ): RaceArmBody | null {
   if (raw === '') return { text: '' }
-  const wj = parseWireJsonText(raw)
-  if (wj.kind === 'duplicate_key') return null
-  if (wj.kind === 'unique') return { json: abstractSpelled(spelledJsonReading(wj), abstract) }
-  if (mediaType !== FORM_MEDIA_TYPE) return { text: raw }
-  const form = decodeFormBody(raw)
+  const payload = requestPayloadOf(raw)
+  if (payload.kind === 'json_duplicate_key') return null
+  if (payload.kind === 'json_unique')
+    return { json: abstractSpelled(spelledJsonReading(payload.wire), abstract) }
+  const form = mediaType === FORM_MEDIA_TYPE ? decodeFormBody(raw) : null
+  if (form === null) return { text: raw }
   for (const [k, v] of Object.entries(form))
     form[k] = Array.isArray(v) ? v.map(abstract) : abstract(v)
   return { form }

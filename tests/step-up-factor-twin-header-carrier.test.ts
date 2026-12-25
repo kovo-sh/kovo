@@ -67,6 +67,19 @@ describe('stepUpFactorTwinAttested: a header-carried factor', () => {
     })
   })
 
+  it('never attests over a body with two readings (repeated JSON key, malformed form escape)', () => {
+    const attested = (wrongBody: string, probeBody: string, headers: Headers = {}) =>
+      stepUpFactorTwinAttested(
+        challenged(req(headers, wrongBody), 'otp'),
+        req(headers, probeBody),
+      )
+    assert.equal(attested('{"r":"x","otp":"000000"}', '{"r":"x"}'), true)
+    assert.equal(attested('{"r":"bad","r":"x","otp":"000000"}', '{"r":"x"}'), false)
+    const form = { 'content-type': 'application/x-www-form-urlencoded; charset=utf-8' }
+    assert.equal(attested('r=x&r=y&otp=000000', 'r=x&r=y', form), true)
+    assert.equal(attested('r=%E1&otp=000000', 'r=%E0', form), false)
+  })
+
   it('never attests a credential, session, anti-forgery or request-shaping header difference', () => {
     const probe = req({})
     for (const headers of [
