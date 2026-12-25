@@ -16,7 +16,7 @@ import {
   disposePtcHostDir,
   formatWorkerFailure,
 } from './worker-backend-docker.ts'
-import { WorkerBackendCore } from './worker-backend-exec.ts'
+import { SessionExecFaultError, WorkerBackendCore } from './worker-backend-exec.ts'
 import {
   classifyWorkerCreateFailure,
   WORKER_CREATE_PROBE_TIMEOUT_MS,
@@ -308,7 +308,7 @@ class WorkerSessionChannel {
           this.pending.delete(id)
           opSignal.removeEventListener('abort', abortHandler)
           void this.close()
-          reject(new Error('Worker session operation timed out.'))
+          reject(new SessionExecFaultError({ kind: 'rpc_timeout', timeoutMs }))
         }, timeoutMs)
         const abortHandler = () => {
           clearTimeout(timer)
