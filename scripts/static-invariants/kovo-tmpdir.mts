@@ -10,6 +10,7 @@ import type { RepoInvariant } from '../check-repo-invariants.mts'
 const LEASE_SCRIPTS = [
   'scripts/kovo-dispatch.mjs',
   'scripts/merge-batch.mjs',
+  'scripts/lib/kovo-dispatch-auto-repair.mts',
   'scripts/lib/kovo-dispatch-dag.mjs',
   'scripts/lib/kovo-dispatch-kernel-review.mjs',
   'scripts/lib/kovo-dispatch-results.mjs',
