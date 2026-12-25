@@ -22,9 +22,7 @@ const SCOPE = 'src/server/verify/coding-prove'
 
 /** Shrink-only `file:map` pins of the core side channels being retired (target: empty). */
 const RETIRING: readonly string[] = [
-  'prove-cross-site-round-records.ts:exchangeHostSpans',
   'prove-read-observe.ts:preProbeObserve',
-  'unsat-callsite-table.ts:CAPTURES',
 ]
 
 /** Shrink-only `file:map` pins of the round-keyed, module-private family memos. */

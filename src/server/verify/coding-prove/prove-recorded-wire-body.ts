@@ -20,7 +20,6 @@ import { decodeBodyBase64, ProveHttpBodyError, type ProveWireBody } from './prov
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { remapHostArchive } from './prove-sandbox-archive.ts'
 import { MINT_HANDLE_FRAME_CHARS, MINT_HANDLE_MIN_HEX } from './prove-handle-subst.ts'
-import { carryScriptCall } from './unsat-callsite-table.ts'
 
 /** Byte length of the shortest host mint handle (a shorter plaintext cannot be length-matched). */
 const MINT_HANDLE_MIN_BYTES = MINT_HANDLE_FRAME_CHARS + MINT_HANDLE_MIN_HEX
@@ -149,16 +148,15 @@ export function proveWireBodyTranscript(body: ProveWireBody): string {
 }
 
 /**
- * A re-tagged copy of a recorded exchange, with its script call site (a rejection still carets the bound slot's `kovo.http` call).
+ * A re-tagged copy of a recorded exchange. The spread keeps its host plane (`prove-host-hop.ts`): a rejection still
+ * carets the bound slot's `kovo.http` call, and its call span still orders.
  */
 export function retagRecordedExchange<E extends { readonly roleTag?: string }>(
   ex: E,
   roleTag?: string,
 ): E {
   const { roleTag: _prior, ...rest } = ex
-  const copy = (roleTag === undefined ? rest : { ...rest, roleTag }) as E
-  carryScriptCall(ex, copy)
-  return copy
+  return (roleTag === undefined ? rest : { ...rest, roleTag }) as E
 }
 
 /** Replay fields of a recorded exchange: its wire body (text-mapped by `fn`), or nothing for text exchanges. */

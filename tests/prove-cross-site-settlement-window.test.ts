@@ -25,6 +25,7 @@ import {
   newRoundOrderClock,
   recordHostOrder,
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { HostHop, withHostHop } from '../src/server/verify/coding-prove/prove-host-hop.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
@@ -47,7 +48,7 @@ function round() {
     actor = 'owner',
   ): RecordedProveExchange => {
     const seq = state.exchanges.length + 1
-    const ex = {
+    const fields = {
       exchangeId: `x${seq}`,
       seq,
       method,
@@ -61,6 +62,8 @@ function round() {
     } as unknown as RecordedProveExchange
     const sent = ++tick
     const done = ++tick
+    const hop = new HostHop({ kind: 'stamped', sentOrder: sent, doneOrder: done })
+    const ex = withHostHop(fields, hop)
     recordHostOrder(state, ex.exchangeId, sent, done)
     recordExchangeHostSpan(ex, { sent, done })
     state.exchanges.push(ex)

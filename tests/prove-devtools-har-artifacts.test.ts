@@ -32,6 +32,7 @@ import {
   type HarLog,
   scriptSourceLabelOf,
 } from '../src/server/verify/coding-prove/prove-devtools-har.ts'
+import { HostHop, withHostHop } from '../src/server/verify/coding-prove/prove-host-hop.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import {
@@ -113,7 +114,8 @@ function openRound(opts: { readonly hostRecorded?: boolean } = {}) {
       redirect: 'manual',
     })
     const responseBody = await res.text()
-    const rec: ExploreRecordedExchange = {
+    const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 })
+    const fields: ExploreRecordedExchange = {
       exchangeId: `x${exchanges.length + 1}`,
       actorPersona: persona,
       method: 'GET',
@@ -125,6 +127,7 @@ function openRound(opts: { readonly hostRecorded?: boolean } = {}) {
       responseHeaders: Object.fromEntries(res.headers.entries()),
       responseBody,
     }
+    const rec = withHostHop(fields, hop)
     exchanges.push(rec)
     return rec
   }
