@@ -311,7 +311,8 @@ export async function insertOwnedBatch(
       out.set(i, refuse('composite_foreign_key'))
     else {
       const ownerPk = singlePkOf(graph, req.owner.table)
-      if (ownerPk === null || ownerFksOf(graph, req).length === 0) out.set(i, refuse('owner_reference_absent'))
+      if (ownerPk === null || ownerFksOf(graph, req).length === 0)
+        out.set(i, refuse('owner_reference_absent'))
       else staged.push({ i, req, ownerPk })
     }
   }

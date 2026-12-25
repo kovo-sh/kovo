@@ -349,7 +349,10 @@ export function walkableFksOf(graph: DbSchemaGraph, t: DbTableSchema): DbRowFk[]
 }
 
 /** The FKs of `t` no walk can follow (they reference something other than a parent's single primary key). */
-export const unwalkableFksOf = (graph: DbSchemaGraph, t: DbTableSchema): DbCompositeForeignKey[] => [
+export const unwalkableFksOf = (
+  graph: DbSchemaGraph,
+  t: DbTableSchema,
+): DbCompositeForeignKey[] => [
   ...t.foreignKeys
     .filter(f => f.refColumn !== singlePkOf(graph, f.refTable))
     .map(f => ({ refTable: f.refTable, columns: [f] })),

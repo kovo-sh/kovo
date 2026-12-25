@@ -61,7 +61,9 @@ let seq = 0
 function lab(extra = ''): { readonly file: string; readonly plant: DbPlant } {
   const file = join(dir, `db-${seq++}.sqlite`)
   const db = new DatabaseSync(file)
-  db.exec(`PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF; BEGIN; ${SCHEMA} ${extra} COMMIT;`)
+  db.exec(
+    `PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF; BEGIN; ${SCHEMA} ${extra} COMMIT;`,
+  )
   db.close()
   return { file, plant: createDbPlant({ engine: 'sqlite', container: 'lab-db', file }, executor) }
 }

@@ -325,9 +325,10 @@ export async function adoptInDatabase(
   })
   const selects = targets.map(({ ref: r, keyCol }) => {
     const t = graph.tables.get(r.table)!
-    const columns = [
-      ...new Set([...markerColumns(graph, r.table), ...fkColumnsOf(t)]),
-    ] as [string, ...string[]]
+    const columns = [...new Set([...markerColumns(graph, r.table), ...fkColumnsOf(t)])] as [
+      string,
+      ...string[],
+    ]
     return { table: r.table, keyColumn: keyCol, key: r.pk, columns }
   })
   const rows = selects.length === 0 ? [] : await plant.selectRows(selects, signal)

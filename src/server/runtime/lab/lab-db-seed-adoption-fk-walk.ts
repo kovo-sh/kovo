@@ -134,10 +134,7 @@ function isPureLink(graph: DbSchemaGraph, t: DbTableSchema): boolean {
 }
 
 /** Parent rows named by `fks` in one row's cells (an FK with a NULL component names nothing). */
-const parentsOf = (
-  fks: readonly DbRowFk[],
-  cell: (column: string) => string | null,
-): DbRowRef[] =>
+const parentsOf = (fks: readonly DbRowFk[], cell: (column: string) => string | null): DbRowRef[] =>
   fks.flatMap(fk => {
     const pk = fkValueOf(fk, cell)
     return pk === null ? [] : [{ table: fk.refTable, pk }]
