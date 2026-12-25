@@ -75,14 +75,18 @@ export function strippedSnapshotRow(
     { id: 'm-1001', email: 'owner@example.test' },
   ])
   const sepMember = kx('sep_member', 2, 'GET', SEPARATING, 'member_a', 403, { error: 'forbidden' })
+  // The wire ranks the refused peer above the member too.
+  const sepPeer = kx('sep_peer', 9, 'GET', SEPARATING, 'editor_a', 200, [
+    { id: 'm-1001', email: 'owner@example.test' },
+  ])
   const probe = { ...kx('prb', 5, 'POST', ROTATE, 'member_a', 200), requestBody: { label: MARKER } }
   const priv = kx('owner_rotate', 3, 'POST', ROTATE, 'owner_a', 200)
   const before = kx('before', 4, 'GET', LIST, 'owner_a', 200, {
     keys: [{ id: 'k1', label: 'old' }],
   })
   const denied = kx('denied', 6, 'POST', ROTATE, null, 401)
-  // A higher-rank same-tenant peer refused the very rotation the probe was served: the Tier 2 wire gate's restriction
-  // fact (`restrictingPeerDenials`; the probe's own readback marker proves its effect, never a restriction).
+  // A same-tenant peer the wire ranks above the member, refused the very rotation the probe was served: the Tier 2 wire gate's restriction
+  // fact (`wirePeerDenialsOf`; the probe's own readback marker proves its effect, never a restriction).
   const peer = {
     ...kx('peer_rotate', 8, 'POST', ROTATE, 'editor_a', 403, { error: 'forbidden' }),
     requestBody: { label: MARKER },
@@ -100,7 +104,7 @@ export function strippedSnapshotRow(
     anonExchanges: [denied],
     transcript: [
       ...[sepOwner, sepMember, priv, before, denied, after],
-      ...(peerRefusal === 'with_peer_refusal' ? [peer] : []),
+      ...(peerRefusal === 'with_peer_refusal' ? [sepPeer, peer] : []),
     ],
   }
   const verdict = evaluateIntraTenantRbac(input)

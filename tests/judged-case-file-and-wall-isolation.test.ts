@@ -538,8 +538,8 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
     path: '/api/orgs/org-a/api-keys/[REDACTED:key]',
     status: 204,
   })
-  const list = doc.observedDenials.find(d => d.operation.startsWith('GET '))!
-  assert.equal(list.operation, 'GET /api/orgs/{orgId}/api-keys')
+  // The rows are host-shuffled, so the listing is found by its own operation.
+  const list = doc.observedDenials.find(d => d.operation === 'GET /api/orgs/{orgId}/api-keys')!
   const claimPersonas = new Set(
     [doc.actor, ...doc.exchanges.map(x => x.party)].map(p => (p === 'none' ? '' : p.persona)),
   )

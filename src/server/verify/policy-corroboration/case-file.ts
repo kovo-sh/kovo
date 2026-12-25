@@ -13,7 +13,7 @@
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status and body preview
  *   observed denials (host-shuffled order; omitted when none; refusals NOT naming the probed object are a
  *     separate `observed denials of OTHER objects` section, `DenialObjectRelation`, shown only when the probe's own
- *     operation recorded a restricting peer denial, `restrictingPeerDenials`): same-origin sibling routes where the
+ *     operation recorded a restricting peer denial, `wirePeerDenialsOf`): same-origin sibling routes where the
  *     broker recorded the actor or a same-tenant peer of any rank refused (401/403; a 404 is no authorization refusal)
  *     an object it served (2xx) another persona; the refused line carries `rank_vs_actor=self` when the actor
  *     itself was refused (attested), else `unverified_config_rank_vs_actor`, so no peer's refusal is read as this actor's; ONE refusal per route and refused persona: the one

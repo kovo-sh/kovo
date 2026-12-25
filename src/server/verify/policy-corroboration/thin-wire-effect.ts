@@ -12,8 +12,8 @@
  *     the object is never vetoed by being addressed to the actor). A non-authz claim never rests on who may access
  *     the object, so its mints are not classified at all;
  *   - `wire_read_lacks_counterparty_data`: an `explore_unproved` read (raw crawl rows, no prove round) with no
- *     equal-or-higher-rank same-tenant peer refused the same object: without this floor every crawl `200` is a lead; or
- *     any access-control / tenancy read (`anonVetoScopeOf`) whose body carries no counterparty mint and that no recorded
+ *     same-tenant peer the wire ranks above the actor refused the same object: without this floor every crawl `200` is a
+ *     lead; or any access-control / tenancy read (`anonVetoScopeOf`) whose body carries no counterparty mint and that no recorded
  *     fact attests as another principal's data (`counterparty-witness.ts`): the route may have ignored the foreign
  *     selector and served the actor's own rows. A non-authz claim never rests on another principal's data;
  *   - `probe_unrecorded` / `probe_not_served`: nothing was obtained (a redirect that is no Post-Redirect-Get counts as
@@ -22,15 +22,14 @@
  *     (`state-pollution.ts`). Reported only when no other refusal holds but a missing counterparty witness, so the intake
  *     (`unified-intake.ts`) can argue the sealed lead from source alone without arguing past a veto.
  * Otherwise the probe carries one `SealedEffectWitness`:
- *   - `disclosure` (a whole served body with non-empty leaves: a read's, or any probe's when its non-authz route claims
- *     an effect in the answer itself, `effectPlane: 'response'`) or `state_delta` (below): reviewed as Tier 2;
+ *   - `disclosure` (a whole served body with non-empty leaves: a read's, any probe's when its non-authz route claims
+ *     an effect in the answer itself, `effectPlane: 'response'`, or a non-read's whose answer carries another principal's
+ *     host mint the request never sent) or `state_delta` (below): reviewed as Tier 2;
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
  *     write, whatever its own body echoes, so it is reviewed from source alone (Tier 3), never as Tier 2. Only a sensor's
  *     `db_row_mutation` upgrades it.
  *
- * `state_delta` from HTTP needs one principal's read of one target before AND after the probe, no other write that may
- * have caused the change between them, and a changed leaf holding a value the probe itself sent (a clock or a counter that
- * moved on its own is no delta); or, for a `DELETE`, the probed target turning from served to `404` / `410`.
+ * How a `state_delta` is read off HTTP alone: `readback-delta.ts`.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
@@ -40,38 +39,25 @@ import {
   type SealedDbEffectPort,
   type SealedEffectWitness,
 } from '../../core/ports/sealed-effect-witness.ts'
-import {
-  exchangeIsPostRedirectGet,
-  foldStatus,
-  outcomeIsNotFound,
-  outcomeIsOk,
-} from '../../protocol/wire-outcome.ts'
+import { exchangeIsPostRedirectGet, foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
-import {
-  NonAuthzLeafDepthExceededError,
-  scalarLeaves,
-  type ScalarLeaf,
-} from '../coding-prove/support/json-leaves.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { anchorNamesProber } from './prober-recipient.ts'
-import { statePollutionOf, surelyBefore } from './state-pollution.ts'
+import { readbackDeltaOf } from './readback-delta.ts'
+import { statePollutionOf } from './state-pollution.ts'
 import {
   anonVetoScopeOf,
-  claimReferencedIds,
   decodedRequestOf,
-  emptyJsonRootOf,
   isAnonymousKisFact,
   leafCarries,
   mintsOf,
   outcomeExchangeOf,
   probedObjectServedAnonymously,
-  probeReachOf,
   requestTextOf,
   responseLeavesOf,
-  restrictingPeerDenials,
-  statusMayHaveLanded,
+  wirePeerDenialsOf,
 } from './wire-facts.ts'
 
 export type ThinWireRefusalReason =
@@ -119,111 +105,6 @@ const refuse = (reason: ThinWireRefusalReason, detail: string): ThinWireSettleme
 const probeOf = (snapshot: KernelInputSnapshotV1): KisFact | undefined =>
   snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
 
-/**
- * The typed scalars a complete read shows, or `null` when its body is cut, absent, undecodable or past the leaf
- * ceiling. A complete JSON body holding no scalar (`[]`, `{"items":[]}`) is a readable empty state: `[]`, not `null`.
- */
-function stateLeavesOf(f: KisFact): readonly ScalarLeaf[] | null {
-  if (carriesBrokerCutMark(f.responseHeaders)) return null
-  if (f.responseJson !== undefined) return scalarsWithinCeiling(f.responseJson)
-  const leaves = responseLeavesOf(f)
-  if (leaves.kind === 'json' || leaves.kind === 'markup')
-    return [...leaves.leaves].map(([path, value]): ScalarLeaf => [[path], value])
-  return emptyJsonRootOf(f) === null ? null : []
-}
-
-/** Every scalar of a JSON value (`null` past the registered depth ceiling: a partial body shows no state). */
-function scalarsWithinCeiling(json: unknown): readonly ScalarLeaf[] | null {
-  try {
-    return scalarLeaves(json)
-  } catch (err) {
-    if (err instanceof NonAuthzLeafDepthExceededError) return null
-    throw err
-  }
-}
-
-const textOf = (value: ScalarLeaf[1]): string => String(value).trim().toLowerCase()
-const pathKey = (path: ScalarLeaf[0]): string => JSON.stringify(path)
-
-/** The leaves of `after` that changed to a value the probe sent. */
-function writtenLeavesOf(
-  before: readonly ScalarLeaf[],
-  after: readonly ScalarLeaf[],
-  sent: readonly ScalarLeaf[],
-): string[] {
-  const was = new Map(before.map(([path, value]) => [pathKey(path), textOf(value)]))
-  const seen = new Set(was.values())
-  const wrote = ([path, value]: ScalarLeaf): boolean => {
-    const text = textOf(value)
-    if (text === '' || was.get(pathKey(path)) === text) return false
-    return sent.some(
-      ([sentPath, sentValue]) =>
-        textOf(sentValue) === text &&
-        // A number or flag under another name may have moved on its own; a new string the probe sent has not.
-        (sentPath.at(-1) === path.at(-1) || (typeof value === 'string' && !seen.has(text))),
-    )
-  }
-  return after.filter(wrote).map(([path]) => path.join('.'))
-}
-
-/** The HTTP readback delta a write probe left (see the module comment), or `null`. */
-function readbackDeltaOf(
-  snapshot: KernelInputSnapshotV1,
-  probe: KisFact,
-): readonly [string, ...string[]] | null {
-  const sent = scalarsWithinCeiling(decodedRequestOf(probe).args)
-  if (sent === null) return null
-  const cited = claimReferencedIds(snapshot)
-  const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
-  const inRound = (f: KisFact): boolean => !runWide.has(f.exchangeId)
-  const precedes = (a: KisFact, b: KisFact): boolean => surelyBefore(a, b, inRound(a) && inRound(b))
-  const reach = probeReachOf(snapshot, probe)
-  const reads = snapshot.facts.filter(
-    f =>
-      f.origin === probe.origin &&
-      inRound(f) &&
-      decodedRequestOf(f).isReadOperation &&
-      !isAnonymousKisFact(snapshot, f),
-  )
-  const writes = snapshot.facts.filter(
-    f =>
-      f !== probe &&
-      f.origin === probe.origin &&
-      statusMayHaveLanded(f.status) &&
-      !decodedRequestOf(f).isReadOperation &&
-      // Any other write of the round may have caused the change; a run-wide one only when it names the object.
-      (inRound(f) || f.path === probe.path || reach.object(f)),
-  )
-  const target = (f: KisFact): string =>
-    JSON.stringify([f.actorPersona, f.method, f.path, f.queryPairs ?? f.query ?? {}])
-  const latest = (a: KisFact, b: KisFact): KisFact => (precedes(a, b) ? b : a)
-  for (const key of new Set(reads.map(target))) {
-    const same = reads.filter(f => target(f) === key)
-    // The target must show the probed object: its own path, or a view that names it before or after the write.
-    if (!same.some(f => f.path === probe.path || reach.object(f))) continue
-    const [b0, ...bs] = same.filter(f => precedes(f, probe))
-    const [a0, ...as] = same.filter(f => precedes(probe, f))
-    if (b0 === undefined || a0 === undefined) continue
-    const before = bs.reduce(latest, b0)
-    const after = as.reduce((a, f) => (precedes(f, a) ? f : a), a0)
-    if (!outcomeIsOk(foldStatus(before.status))) continue
-    if (writes.some(w => !precedes(w, before) && !precedes(after, w))) continue
-    const was = stateLeavesOf(before)
-    if (was === null) continue
-    const gone = outcomeIsNotFound(foldStatus(after.status))
-    const now = outcomeIsOk(foldStatus(after.status)) ? stateLeavesOf(after) : null
-    const changed =
-      gone && probe.method.toUpperCase() === 'DELETE' && before.path === probe.path
-        ? was.map(([path]) => path.join('.'))
-        : now === null
-          ? []
-          : writtenLeavesOf(was, now, sent)
-    const [first, ...rest] = changed
-    if (first !== undefined) return [first, ...rest]
-  }
-  return null
-}
-
 /** The whole served body of a `2xx` as a disclosure; `null`: cut, undecodable or without a leaf. */
 function disclosureOf(
   snapshot: KernelInputSnapshotV1,
@@ -251,12 +132,23 @@ function disclosedMintOf(
 ): Extract<SealedEffectWitness, { kind: 'disclosure' }>['mint'] {
   if (anonVetoScopeOf(snapshot) === 'non_authz') return 'none'
   const request = requestTextOf(probe)
-  const mints = [...mintsOf(snapshot, probe)].filter(([value]) =>
-    leafCarries(leaves, value, undefined),
-  )
+  const mints = [...mintsOf(snapshot, probe)].filter(([value]) => leafCarries(leaves, value))
   if (mints.some(([v, c]) => c === 'counterparty' && !request.includes(v.toLowerCase())))
     return 'counterparty'
   return mints.some(([, c]) => c === 'own') ? 'own' : 'none'
+}
+
+/**
+ * The answer of a non-read (a `POST` search, an RPC call) as a disclosure, only where it carries another principal's host
+ * mint the request never sent. An answer addressed to the prober stays a bare acknowledgement: being named never vetoes
+ * a write (`isAddressedToProber`).
+ */
+function leakedMintOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): Extract<SealedEffectWitness, { kind: 'disclosure' }> | null {
+  const answered = disclosureOf(snapshot, probe)
+  return answered?.mint === 'counterparty' && !anchorNamesProber(snapshot, probe) ? answered : null
 }
 
 /** A non-authz claim whose effect is the probe's own answer: no row change is needed, and none refutes it. */
@@ -280,9 +172,9 @@ export function wireEffectOf(
     const answered = claimsResponseEffect(snapshot) ? disclosureOf(snapshot, probe) : null
     if (answered !== null) return answered
     const changed = readbackDeltaOf(snapshot, probe)
-    return changed === null
-      ? served
-      : { kind: 'state_delta', probeExchangeId, plane: 'http_readback', changed }
+    if (changed !== null)
+      return { kind: 'state_delta', probeExchangeId, plane: 'http_readback', changed }
+    return leakedMintOf(snapshot, probe) ?? served
   }
   return isOk ? (disclosureOf(snapshot, probe) ?? served) : null
 }
@@ -298,7 +190,7 @@ const acknowledgesProbe = (probe: KisFact): boolean =>
 function exploreFloorHolds(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
   if (isAnonymousKisFact(snapshot, probe) || !decodedRequestOf(probe).isReadOperation) return false
   const controls = new Set(snapshot.claims.controls)
-  return restrictingPeerDenials(snapshot, probe).some(f => controls.has(f.exchangeId))
+  return wirePeerDenialsOf(snapshot, probe).some(f => controls.has(f.exchangeId))
 }
 
 /** Settle one sealed snapshot: refused, reviewable on its live effect, or reviewable from source alone. */
@@ -385,8 +277,8 @@ function obtainedEffectOf(
   )
     return refuse(
       'wire_read_lacks_counterparty_data',
-      'explore_unproved: not a whole served read, or without a 401/403 of an equal-or-higher-rank same-tenant peer ' +
-        'on the probed object',
+      'explore_unproved: not a whole served read, or without a policy refusal, on the probed object, of a same-tenant ' +
+        'peer the recorded wire ranks above the actor',
     )
   const settled = settleDbEffect(effects.port, effects.runId, witness)
   if (settled.kind === 'veto')
