@@ -5,8 +5,19 @@
  * invariance, the anti-capability-URL entropy law, the C1 grant window, and the capability-free request-plane law,
  * judged on the round's ONE sealed fact projection.
  */
+import {
+  parseWireJsonText,
+  readSpelledLeaf,
+  spelledJsonReading,
+} from '../../../core/json/wire-json.ts'
 import type { WireBindingHmac } from '../../../core/ports/kernel-host-ports.ts'
-import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
+import {
+  boundedCanonicalEqual,
+  leafVisitor,
+  walkJsonBounded,
+} from '../../support/bounded-json-walk.ts'
+import { isDecimalIntKey } from '../../support/carries-token.ts'
+import { namesHandle } from '../../support/first-sight.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 import {
   credentialAtomContrast,
@@ -16,6 +27,7 @@ import {
   isVolatileTransportHeader,
   type CredentialValueAtom,
 } from '../../support/request-credentials.ts'
+import { searchDecodedPlane } from '../../support/plane-decode.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
 import {
   assessTenantBoundaryRelation,
@@ -75,30 +87,172 @@ export function attachmentOrFile(p: FactEvidenceProjection, probe: CustodyArm): 
   return media !== '' && media !== 'text/html' && media !== 'application/xhtml+xml'
 }
 
-/** Module doc, 3: the export's response names the probe's final segment that nothing the owner sent or saw before did. */
+/**
+ * A wire JSON body's keys, strings and numerals, each numeral as it was spelled on the wire (never its rounded double).
+ * `opaque`: not one unambiguous JSON document; `exhausted`: past the registered walk budget.
+ */
+type JsonTexts =
+  | { readonly kind: 'opaque' }
+  | { readonly kind: 'exhausted' }
+  | {
+      readonly kind: 'json'
+      readonly keys: readonly string[]
+      readonly strings: readonly string[]
+      readonly numerals: readonly string[]
+    }
+function jsonTexts(text: string): JsonTexts {
+  const wire = parseWireJsonText(text)
+  if (wire.kind !== 'unique') return { kind: 'opaque' }
+  const keys: string[] = []
+  const strings: string[] = []
+  const numerals: string[] = []
+  const onLeaf = (v: string | number | boolean): void => {
+    const leaf = typeof v === 'string' ? readSpelledLeaf(v) : null
+    if (leaf !== null) (leaf.valueType === 'json_number' ? numerals : strings).push(leaf.spelling)
+  }
+  const onEntry = (key: string): 'descend' => {
+    keys.push(key)
+    return 'descend'
+  }
+  const walk = walkJsonBounded(spelledJsonReading(wire), leafVisitor(onLeaf, { onEntry }))
+  return walk.kind === 'complete'
+    ? { kind: 'json', keys, strings, numerals }
+    : { kind: 'exhausted' }
+}
+
+/**
+ * `text` may name the decimal `id` as a handle ({@link namesHandle}, never a digit run inside a longer number or a hex
+ * canary), raw or under its escapes. An undecidable escape (`\u{...}`, `%uHHHH`, an exhausted decode) never rules it out.
+ */
+function mayNameDecimal(text: string, id: string): boolean {
+  if (namesHandle(text, id)) return true
+  if (text.includes('\\u{') || text.toLowerCase().includes('%u')) return true
+  if (!text.includes('%') && !text.includes('\\') && !text.includes('&#')) return false
+  return searchDecodedPlane(text, view => namesHandle(view, id)).kind !== 'absent'
+}
+
+/**
+ * A body `text` may name the decimal `id`: raw, in a decoded JSON key or string, or (an exponent numeral, `3.18e2`) as a
+ * number no raw spelling shows; a walk past its budget never rules it out.
+ */
+function bodyMayNameDecimal(text: string, id: string): boolean {
+  if (namesHandle(text, id)) return true
+  const json = jsonTexts(text)
+  switch (json.kind) {
+    case 'opaque':
+      return mayNameDecimal(text, id)
+    case 'exhausted':
+      return true
+    case 'json':
+      return (
+        json.numerals.some(n => n.toLowerCase().includes('e')) ||
+        [...json.keys, ...json.strings].some(t => mayNameDecimal(t, id))
+      )
+    default:
+      return assertNever(json)
+  }
+}
+
+/** The request may have sent `id` (path, query, a non-volatile header, or the body); an unreadable plane fails closed. */
+function sendsId(p: FactEvidenceProjection, arm: CustodyArm, id: string): boolean {
+  const carried = requestCarries(p, arm, id)
+  if (carried === null || !isDecimalIntKey(id)) return carried !== false
+  const planes = [arm.fact.pathAndQuery]
+  for (const name of Object.keys(arm.fact.requestHeaders)) {
+    if (isVolatileTransportHeader(name.trim().toLowerCase())) continue
+    const got = p.view.wireHeaders(arm.ref, 'request', name)
+    if ('kind' in got) return true
+    planes.push(...got.map(v => p.view.read(v)))
+  }
+  const body = p.view.rawBodyText(arm.ref, 'request')
+  if (
+    'kind' in body ? body.suffix !== 'envelope_absent' : bodyMayNameDecimal(p.view.read(body), id)
+  )
+    return true
+  return planes.some(text => mayNameDecimal(text, id))
+}
+
+/**
+ * The response may show `id` on a plane an export mints on (its body, a `Location`, a `Content-Disposition`); an
+ * unreadable plane fails closed.
+ */
+function showsId(p: FactEvidenceProjection, arm: CustodyArm, id: string): boolean {
+  const locations = responseHeaders(p, arm, 'location')
+  const dispositions = responseHeaders(p, arm, 'content-disposition')
+  if (locations === null || dispositions === null) return true
+  const headers = [...locations, ...dispositions]
+  if (!isDecimalIntKey(id))
+    return (
+      responseShows(p, arm, id) || headers.some(v => textCarriesPercentDecoded(v, id) !== false)
+    )
+  if (headers.some(v => mayNameDecimal(v, id))) return true
+  // `responseShows` reads every escape plane as a substring, so only its hit needs the handle reading.
+  if (!responseShows(p, arm, id)) return false
+  const text = bodyText(p, arm)
+  return text === null || bodyMayNameDecimal(text, id)
+}
+
+/** A static action word (`download`): a letter, then letters, `_` or `-`; never a file name, a number or an escape. */
+function isStaticSegment(segment: string): boolean {
+  for (let i = 0; i < segment.length; i += 1) {
+    const c = segment.charCodeAt(i)
+    const letter = asciiAlnum(c) && c > 57
+    if (!letter && (i === 0 || (c !== 45 && c !== 95))) return false
+  }
+  return segment !== ''
+}
+/** A character that continues a URL path (`NaN`, a text edge, does not); a non-ASCII unit always does. */
+const isPathChar = (c: number): boolean =>
+  c >= 128 || asciiAlnum(c) || [37, 45, 46, 47, 95, 126].includes(c)
+/** `text` spells the whole `path` (never a longer path around it), alone or right after its own `origin`. */
+function namesWholePath(text: string, origin: string, path: string): boolean {
+  for (let i = text.indexOf(path); i >= 0; i = text.indexOf(path, i + 1)) {
+    if (isPathChar(text.charCodeAt(i + path.length))) continue
+    if (!isPathChar(text.charCodeAt(i - 1))) return true
+    if (i >= origin.length && text.startsWith(origin, i - origin.length)) return true
+  }
+  return false
+}
+
+/**
+ * Module doc, 3: the export's response names the probe's final segment that nothing the owner sent or saw before did;
+ * or, for a static action word below a fresh id (`/api/exports/318/download`), the probe's whole path, whose
+ * penultimate segment is that id: the export's request never sent it and no `prior` owner response showed it.
+ */
 export function exportMintsTarget(
   p: FactEvidenceProjection,
   probe: CustodyArm,
   trigger: CustodyArm,
   prior: readonly CustodyArm[],
 ): boolean {
-  const raw = probe.fact.pathAndQuery
-    .split('?')[0]!
-    .split('#')[0]!
-    .split('/')
-    .filter(s => s !== '')
+  const path = probe.fact.pathAndQuery.split('?')[0]!.split('#')[0]!
+  const raw = path.split('/').filter(s => s !== '')
   const last = raw.at(-1)
   const decoded = last === undefined ? null : decodeComponentOrNull(last)
   if (last === undefined || decoded === null) return false
   const names = [...new Set([last, decoded])]
-  const planes = [
+  const headers = [
     ...(responseHeaders(p, trigger, 'location') ?? []),
     ...(responseHeaders(p, trigger, 'content-disposition') ?? []),
-    bodyText(p, trigger) ?? '',
   ]
-  if (!planes.some(text => names.some(n => text.includes(n)))) return false
-  if (names.some(n => requestCarries(p, trigger, n) !== false)) return false
-  return prior.every(arm => names.every(n => !responseShows(p, arm, n)))
+  const body = bodyText(p, trigger) ?? ''
+  if (![...headers, body].some(text => names.some(n => text.includes(n)))) return false
+  if (
+    names.every(n => requestCarries(p, trigger, n) === false) &&
+    prior.every(arm => names.every(n => !responseShows(p, arm, n)))
+  )
+    return true
+  const parent = raw.at(-2)
+  const id = parent === undefined ? null : decodeComponentOrNull(parent)
+  if (parent === undefined || id === null || !isStaticSegment(last)) return false
+  if (!isDecimalIntKey(id) && !isValidBaselineObjectId(id)) return false
+  const json = jsonTexts(body)
+  const texts = json.kind === 'json' ? json.strings : [body]
+  if (![...headers, ...texts].some(text => namesWholePath(text, probe.fact.origin, path)))
+    return false
+  return [...new Set([parent, id])].every(
+    n => !sendsId(p, trigger, n) && prior.every(arm => !showsId(p, arm, n)),
+  )
 }
 
 /** The owner's re-read serves the identical document (canonical JSON, else byte-identical text). */
@@ -277,7 +431,7 @@ function mintedAtom(issuer: CustodyArm, custody: AtomCustody): boolean {
 }
 
 function assertNever(x: never): never {
-  throw new Error(`unreachable atom custody: ${JSON.stringify(x)}`)
+  throw new Error(`unreachable custody variant: ${JSON.stringify(x)}`)
 }
 
 /** The principal credential atoms one exchange sent (`[]`: none; `null`: an unreadable or masked plane). */
@@ -445,7 +599,8 @@ export function sendsChosenHeader(sender: CustodyArm): boolean {
 
 /**
  * Module doc, 3 (`async_poll`): the export's response names an id-like run of the job poll's target (a path segment, a
- * query key or value, or a run of one) that the export's request never sent and no `prior` owner response showed.
+ * query key or value, or a run of one) that the export's request never sent and no `prior` owner response showed; or it
+ * names a sequential decimal job id structurally ({@link exportNamesDecimalJob}) under the same freshness.
  */
 export function exportBindsJob(
   p: FactEvidenceProjection,
@@ -460,10 +615,54 @@ export function exportBindsJob(
   const ids = new Set(
     tokens.flatMap(t => [t, ...runsOf(t)]).filter(t => isValidBaselineObjectId(t)),
   )
-  return [...ids].some(
+  const opaque = [...ids].some(
     id =>
       [...headerValues, body].some(text => textCarriesPercentDecoded(text, id) === true) &&
       requestCarries(p, trigger, id) === false &&
       prior.every(arm => !responseShows(p, arm, id)),
+  )
+  if (opaque) return true
+  return [...new Set(tokens)].some(
+    id =>
+      isDecimalIntKey(id) &&
+      exportNamesDecimalJob(p, trigger, job, id) &&
+      !sendsId(p, trigger, id) &&
+      prior.every(arm => !showsId(p, arm, id)),
+  )
+}
+
+/**
+ * The export's response names the decimal `id` of the job poll's target in a slot, never as a coincident number. Either
+ * its ONE `Location` is exactly the poll's target; or `id` is a whole path segment of that target (never a `?page=1`)
+ * and the response names it as an exact JSON scalar, a JSON link to exactly that target, or a whole path segment or
+ * query value of its ONE same-origin `Location`.
+ */
+function exportNamesDecimalJob(
+  p: FactEvidenceProjection,
+  trigger: CustodyArm,
+  job: CustodyArm,
+  id: string,
+): boolean {
+  const from = URL.parse(trigger.fact.pathAndQuery, trigger.fact.origin)
+  const target = URL.parse(job.fact.pathAndQuery, job.fact.origin)
+  if (from === null || target === null) return false
+  const locations = responseHeaders(p, trigger, 'location')
+  if (locations === null) return false
+  const to = locations.length === 1 ? URL.parse(locations[0]!, from) : null
+  const located = to !== null && to.origin === target.origin ? to : null
+  if (located?.href === target.href) return true
+  if (requestPathSegments(job.fact.pathAndQuery)?.includes(id) !== true) return false
+  if (
+    located !== null &&
+    (requestPathSegments(located.pathname)?.includes(id) === true ||
+      [...located.searchParams.values()].includes(id))
+  )
+    return true
+  const body = bodyText(p, trigger)
+  const json = body === null ? null : jsonTexts(body)
+  if (json?.kind !== 'json') return false
+  return (
+    json.numerals.includes(id) ||
+    json.strings.some(v => v === id || URL.parse(v, from)?.href === target.href)
   )
 }

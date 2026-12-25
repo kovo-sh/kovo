@@ -5,19 +5,21 @@
  *  1. canary custody: a host-minted `>= 128`-bit canary that owner `U`'s served write (`plant`; or a sealed PRG `302` /
  *     `303` bounce of one, `writeLanded`) sent; no other sealed exchange but the plant's refused credential-free replay
  *     ever sends it (`false` only), and no exchange not sealed strictly after the plant shows it;
- *  2. auth guards (`isWireAuthGuardRefusal`, zero wordlists): a credential-free replay of the plant, the export and the
- *     source read is a wire-credited `401` / `403`, or a `TypedOutcome` redirect with ONE `Location` `L` off its own
- *     path, no `Set-Cookie`, whose authed twin never redirects to `L`; none shows the canary. A principal of ANOTHER
- *     tenant (attested tenant and actor both present and different) is refused (`401` / `403` / non-gone `404`,
- *     canary-free) the source read and the export;
+ *  2. auth guards (`isWireAuthGuardRefusal`): a credential-free replay of the plant, the export and the source read is
+ *     a wire-credited `401` / `403`, or a `TypedOutcome` redirect with ONE `Location` `L` off its own path, whose authed
+ *     twin never redirects to `L`, and no `Set-Cookie` unless `L` is the typed `auth_sink` (a guest session provisioned
+ *     at `/welcome` is no guard); none shows the canary. A principal of ANOTHER tenant (attested tenant and actor both
+ *     present and different) is refused (`401` / `403` / non-gone `404`, canary-free) the source read and the export;
  *  3. strict host order `plant < sourceReadBefore < exportTrigger < sourceReadAfter < probe`: the export's response
  *     names the probe's final path segment (a `Location`, a `Content-Disposition`, or its body: JSON leaf or HTML
- *     `href`) that its request, and every owner response before it, never carried; the credential-free probe `GET` is a
- *     whole, served `2xx` whose raw body (or a text member of its whole archive body) carries the canary verbatim. A
- *     queued export (`async_poll`) mints a job, not the file: order `exportTrigger < jobPoll < sourceReadAfter`, every poll of the series a whole same-owner safe
- *     `GET` inside `(exportTrigger, jobPoll]`, the export's response names an id-like run of the job poll's target its
+ *     `href`), or its whole path when that segment is a static action word below a fresh id (`/exports/318/download`:
+ *     the id is then judged), that its request, and every owner response before it, never carried; the credential-free
+ *     probe `GET` is a whole, served `2xx` whose raw body (or a text member of its whole archive body) carries the
+ *     canary verbatim. A queued export (`async_poll`) mints a job, not the file: order `exportTrigger < jobPoll <
+ *     sourceReadAfter`, every poll of the series a whole same-owner safe `GET` inside `(exportTrigger, jobPoll]`, the
+ *     export's response names an id-like run of the job poll's target, or its sequential decimal job id in a slot, its
  *     request and every prior owner response never carried, and the job poll (served, or a non-auth-sink redirect)
- *     names the probe's final segment instead;
+ *     names the probe's target instead;
  *  4. source invariance + attachment semantics: `sourceReadAfter` is the byte-identical owner read of `sourceReadBefore`
  *     with the identical document, an anonymous replay of it after the export is still refused (an intentional public
  *     publish flips neither), and the probe is `Content-Disposition: attachment` or a non-HTML `Content-Type`;
@@ -336,6 +338,10 @@ const isReadOp = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
 }
 const isSafeGet = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
   arm.fact.method.toUpperCase() === 'GET' && isReadOp(p, arm)
+const authSink = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
+  const o = outcomeOf(p, arm)
+  return o?.kind === 'redirect' && o.redirect === 'auth_sink'
+}
 /** A served `2xx`, or a redirect that is not an auth sink (a minted `Location`). */
 const servedOrMinted = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
   const o = outcomeOf(p, arm)
@@ -366,7 +372,8 @@ function redirectTarget(p: FactEvidenceProjection, arm: CustodyArm): string | nu
 
 /**
  * A credential-free arm's wire auth-guard refusal of what `authed` was granted (module doc, 2): a `401` / `403`, or a
- * redirect off its own path to ONE `Location` its authed twin never redirects to, setting no cookie. Never shows `canary`.
+ * redirect off its own path to ONE `Location` its authed twin never redirects to. It sets no cookie unless that target is
+ * the typed auth sink (a framework's CSRF / anonymous session on `302 /login`). Never shows `canary`.
  */
 function isWireAuthGuardRefusal(
   p: FactEvidenceProjection,
@@ -380,7 +387,9 @@ function isWireAuthGuardRefusal(
   const to = redirectTarget(p, anon)
   const from = requestUrl(anon)
   const cookies = responseHeaders(p, anon, 'set-cookie')
-  if (to === null || from === null || cookies === null || cookies.length > 0) return false
+  if (to === null || from === null || cookies === null) return false
+  // A bounce that starts a session is a guard only at a typed auth sink; elsewhere it may provision a guest visitor.
+  if (cookies.length > 0 && !authSink(p, anon)) return false
   if (to === `${from.origin}${from.pathname}`) return false
   return !redirects(p, authed) || redirectTarget(p, authed) !== to
 }

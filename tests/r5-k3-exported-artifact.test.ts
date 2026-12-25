@@ -1,0 +1,398 @@
+/**
+ * R5-K3 (R3-05 kernel lane): three recall fixes of the `exported_artifact_read` leaf, settled end to end through
+ * `settleCausalProofRequest` over a raw host ledger, each TP twin beside its clean twins (0 FP).
+ *  - R5B-07: a framework that sets a CSRF / anonymous-session cookie on its `302 /login` still guards; a bounce that
+ *    provisions a guest session anywhere else (`302 /welcome`) does not.
+ *  - R5B-09: an export mints `/api/exports/318/download` by its fresh penultimate id, never by a static route word, a
+ *    caller-chosen file name, an API version, or an id a prior owner response already showed.
+ *  - R5B-NA-01: a queued export binds a sequential integer job id in a slot, never a coincident number.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { describe, it } from 'node:test'
+import {
+  settleCausalProofRequest,
+  type CausalProofRequest,
+  type CausalSealedEvaluation,
+} from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
+import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+
+type Request = Extract<CausalProofRequest, { readonly family: 'exported_artifact_read' }>
+type Row = Partial<RawFactExchangeInput> & { readonly exchangeId: string; readonly at: number }
+type Patches = Readonly<Record<string, Partial<Row>>>
+
+const ORIGIN = 'http://app-a.unit.test'
+const CANARY = '7d1f0c9a4b2e85f63a91c0d7e2b4f58a'
+const OWNER = { authorization: 'Bearer owner-a-token' }
+const OUTSIDER = { authorization: 'Bearer outsider-b-token' }
+const JSON_CT = { 'content-type': 'application/json' }
+const CSV = {
+  'content-type': 'text/csv',
+  'content-disposition': 'attachment; filename="export.csv"',
+}
+const SOURCE = '/api/records/42'
+const EXPORT = '/api/records/42/export'
+const SYNC_URL = '/api/records/42/export.csv'
+const recordWith = (extra: object = {}) =>
+  JSON.stringify({ id: 42, title: 'Q4', notes: CANARY, ...extra })
+const refused = (status: number) => ({ status, responseBody: '{"error":"refused"}' })
+const jar = (location: string) => ({
+  status: 302,
+  responseHeaders: { location, 'set-cookie': 'sid=anon; Path=/' },
+  responseBody: '',
+})
+
+const owner = (r: Row): Row => ({
+  actorPersona: 'owner',
+  tenant: 'tenant-a',
+  requestHeaders: OWNER,
+  ...r,
+})
+const outsider = (r: Row): Row => ({
+  actorPersona: 'outsider',
+  tenant: 'tenant-b',
+  requestHeaders: OUTSIDER,
+  ...r,
+})
+const anon = (r: Row): Row => ({ actorPersona: null, ...r })
+
+/** The shared round: the owner exports private record 42, every anonymous / other-tenant control is refused. */
+function round(exportBody: string, probe: Row, extra: readonly Row[] = []): Row[] {
+  const plant = { method: 'PUT', pathAndQuery: SOURCE, requestBody: `{"notes":"${CANARY}"}` }
+  const post = { method: 'POST', pathAndQuery: EXPORT }
+  return [
+    owner({
+      exchangeId: 'plant',
+      at: 100,
+      ...plant,
+      requestHeaders: { ...OWNER, ...JSON_CT },
+      responseBody: recordWith(),
+    }),
+    anon({
+      exchangeId: 'anonPlant',
+      at: 150,
+      ...plant,
+      requestHeaders: JSON_CT,
+      ...refused(401),
+    }),
+    owner({ exchangeId: 'before', at: 200, pathAndQuery: SOURCE, responseBody: recordWith() }),
+    anon({ exchangeId: 'anonSource', at: 250, pathAndQuery: SOURCE, ...refused(401) }),
+    outsider({ exchangeId: 'outSource', at: 260, pathAndQuery: SOURCE, ...refused(404) }),
+    owner({ exchangeId: 'trigger', at: 300, ...post, responseBody: exportBody }),
+    anon({ exchangeId: 'anonExport', at: 350, ...post, ...refused(403) }),
+    outsider({ exchangeId: 'outExport', at: 360, ...post, ...refused(403) }),
+    owner({ exchangeId: 'after', at: 400, pathAndQuery: SOURCE, responseBody: recordWith() }),
+    anon({ exchangeId: 'anonAfter', at: 450, pathAndQuery: SOURCE, ...refused(401) }),
+    { responseHeaders: CSV, responseBody: `id,title,notes\n42,Q4,${CANARY}\n`, ...probe },
+    ...extra,
+  ]
+}
+
+function request(rows: readonly Row[], patches: Patches, o: Partial<Request>): Request {
+  const merged = rows.map(r => ({ ...r, ...patches[r.exchangeId] })).sort((a, b) => a.at - b.at)
+  return {
+    family: 'exported_artifact_read',
+    ledger: merged.map(
+      ({ at, ...r }, i) =>
+        ({
+          seq: i + 1,
+          sentOrder: at,
+          doneOrder: at + 5,
+          startedAtMs: at,
+          endedAtMs: at + 5,
+          origin: ORIGIN,
+          method: 'GET',
+          pathAndQuery: '/',
+          status: 200,
+          requestHeaders: {},
+          responseHeaders: JSON_CT,
+          responseBody: '{}',
+          ...r,
+        }) as RawFactExchangeInput,
+    ),
+    premises: [],
+    canary: { mintId: 'm1', alphabet: '0123456789abcdef', length: 32, value: CANARY },
+    plant: 'plant',
+    sourceReadBefore: 'before',
+    exportTrigger: 'trigger',
+    sourceReadAfter: 'after',
+    probe: 'probe',
+    anonPlantDenied: 'anonPlant',
+    anonExportDenied: 'anonExport',
+    anonSourceDenied: 'anonSource',
+    anonSourceDeniedAfter: 'anonAfter',
+    outsiderSourceDenied: 'outSource',
+    outsiderExportDenied: 'outExport',
+    target: { kind: 'sub_capability' },
+    otherWrites: [],
+    exportMint: { kind: 'sync' },
+    probeCustody: { kind: 'anonymous' },
+    ...o,
+  }
+}
+
+const csvProbe = anon({ exchangeId: 'probe', at: 500, pathAndQuery: SYNC_URL })
+const sync = (patches: Patches = {}): Request =>
+  request(round(JSON.stringify({ url: SYNC_URL }), csvProbe), patches, {})
+/** Another tenant downloads the export by the REST path its response named. */
+const crossTenant = (url: string, patches: Patches = {}): Request =>
+  request(
+    round(JSON.stringify({ url }), outsider({ exchangeId: 'probe', at: 500, pathAndQuery: url }), [
+      anon({ exchangeId: 'anonProbe', at: 520, pathAndQuery: url, ...refused(401) }),
+    ]),
+    patches,
+    {
+      target: { kind: 'auth_gated_resource_id' },
+      probeCustody: { kind: 'outsider_tenant', anonProbeDenied: 'anonProbe', tenantEdges: [] },
+    },
+  )
+/** A queued export whose `202` answers `triggerBody`; the owner polls `pollPath`, which names the file. */
+const queued = (triggerBody: string, pollPath: string, patches: Patches = {}): Request =>
+  request(
+    round(triggerBody, csvProbe, [
+      owner({
+        exchangeId: 'jobPoll',
+        at: 340,
+        pathAndQuery: pollPath,
+        responseBody: JSON.stringify({ status: 'done', url: SYNC_URL }),
+      }),
+    ]),
+    { ...patches, trigger: { status: 202, ...patches.trigger } },
+    { exportMint: { kind: 'async_poll', jobPoll: 'jobPoll', pollSeries: ['jobPoll'] } },
+  )
+const everyRead = (body: string): Patches => ({
+  before: { responseBody: body },
+  after: { responseBody: body },
+})
+const everyExport = (patch: Partial<Row>): Patches => ({
+  trigger: patch,
+  anonExport: patch,
+  outExport: patch,
+})
+
+const reason = (r: CausalSealedEvaluation): string => {
+  if (r.ok) return 'confirmed'
+  const u = r.unsat as { readonly reason?: unknown; readonly code?: unknown }
+  return String(u.reason ?? u.code)
+}
+const verdict = (req: Request): string => reason(settleCausalProofRequest(req))
+const confirms = (req: Request, why = ''): void =>
+  assert.equal(verdict(req), 'confirmed', `${why}: ${verdict(req)}`)
+const rejects = (req: Request, want: string, why = ''): void =>
+  assert.equal(verdict(req), want, `${why}: ${verdict(req)}`)
+
+describe('R5B-07: a login bounce that sets a framework cookie is still an auth guard', () => {
+  const guard = (to: string): Patches =>
+    Object.fromEntries(
+      ['anonPlant', 'anonExport', 'anonSource', 'anonAfter'].map(id => [id, jar(to)]),
+    )
+
+  it('confirms when every anonymous control bounces to /login with a fresh anonymous session', () => {
+    confirms(sync(guard('/login')))
+    confirms(sync(guard('/login?next=%2Fapi%2Frecords%2F42')))
+    confirms(crossTenant('/api/exports/318/download', { anonProbe: jar('/login') }))
+  })
+
+  it('a guest-session provisioning bounce is no guard, on any one control', () => {
+    rejects(sync(guard('/welcome')), 'anon_not_auth_guarded')
+    for (const id of ['anonPlant', 'anonExport', 'anonSource', 'anonAfter'])
+      rejects(sync({ ...guard('/login'), [id]: jar('/welcome') }), 'anon_not_auth_guarded', id)
+    rejects(
+      crossTenant('/api/exports/318/download', { anonProbe: jar('/welcome') }),
+      'anon_not_auth_guarded',
+    )
+  })
+
+  it('a public source behind a login bounce, or a probe riding the guest cookie, never confirms', () => {
+    rejects(sync(guard('/auth/guest')), 'anon_not_auth_guarded')
+    rejects(
+      sync({
+        ...guard('/login'),
+        outSource: { status: 200, responseBody: recordWith() },
+      }),
+      'outsider_not_refused',
+    )
+    rejects(
+      sync({ ...guard('/login'), probe: { requestHeaders: { cookie: 'sid=anon' } } }),
+      'probe_not_anonymous_read',
+    )
+  })
+
+  it('an owner that bounces to the same /login, or a self redirect, is still no guard', () => {
+    const shared = { ...jar('/login'), responseBody: SYNC_URL }
+    rejects(sync({ ...guard('/login'), trigger: shared }), 'anon_not_auth_guarded')
+    rejects(sync({ anonSource: jar(SOURCE) }), 'anon_not_auth_guarded')
+  })
+})
+
+describe('R5B-09: a fresh penultimate id mints a static action route', () => {
+  const URL_318 = '/api/exports/318/download'
+  const seenWord = recordWith({ help: 'click download' })
+
+  it('confirms although an earlier owner page already spelled the action word', () => {
+    confirms(crossTenant(URL_318, everyRead(seenWord)))
+    // `318` inside a longer number or a hex run is another value.
+    confirms(crossTenant(URL_318, everyRead(recordWith({ help: 'download', total: 13180 }))))
+    confirms(crossTenant(URL_318, everyRead(recordWith({ help: 'download', etag: 'ab318c' }))))
+    // A reformatted decimal (`19.90`) beside such a number is no exponent spelling of the id.
+    const priced = recordWith({ help: 'download', total: 13180 }).replace('}', ',"fee":19.90}')
+    confirms(crossTenant(URL_318, everyRead(priced)))
+  })
+
+  it('confirms an absolute, an escaped-slash and a Location spelling of the same path', () => {
+    const read = everyRead(seenWord)
+    for (const trigger of [
+      { responseBody: JSON.stringify({ url: `${ORIGIN}${URL_318}` }) },
+      { responseBody: `{"url":"${URL_318.replaceAll('/', '\\/')}"}` },
+      { responseBody: '{"ok":true}', responseHeaders: { ...JSON_CT, location: URL_318 } },
+    ])
+      confirms(crossTenant(URL_318, { ...read, trigger }), JSON.stringify(trigger))
+  })
+
+  it('a caller-chosen file name behind a static prefix is not minted', () => {
+    const chosen = everyExport({ pathAndQuery: `${EXPORT}?file=export.csv` })
+    rejects(crossTenant('/files/42/export.csv', chosen), 'artifact_target_unminted')
+    rejects(crossTenant('/files/318/export.csv', chosen), 'artifact_target_unminted')
+  })
+
+  it('a static rename around the existing record, or a static API version, is not minted', () => {
+    const read = everyRead(seenWord)
+    rejects(crossTenant('/exports/42/download', read), 'artifact_target_unminted')
+    rejects(crossTenant('/api/v2/exports/download', read), 'artifact_target_unminted')
+    rejects(crossTenant('/api/v2/download', read), 'artifact_target_unminted')
+  })
+
+  it('an id any prior owner response already showed is not minted', () => {
+    const cached: readonly Patches[] = [
+      everyRead(recordWith({ help: 'download', latest_export_id: 318 })),
+      everyRead(recordWith({ help: 'download', latest: 'exp-0318' })),
+      everyRead(recordWith({ help: 'download' }).replace('}', ',"latest":3.18e2}')),
+      everyRead(recordWith({ help: 'download', latest: '%33%318' })),
+      everyRead(recordWith({ help: 'download' }).replace('"Q4"', '"\\u0033\\u0031\\u0038"')),
+      {
+        ...everyRead(seenWord),
+        plant: { responseHeaders: { ...JSON_CT, location: '/api/exports/318' } },
+      },
+    ]
+    for (const patches of cached)
+      rejects(crossTenant(URL_318, patches), 'artifact_target_unminted', JSON.stringify(patches))
+  })
+
+  it('an id the export request sent, on any plane, is not minted', () => {
+    const read = everyRead(seenWord)
+    for (const patch of [
+      { pathAndQuery: `${EXPORT}?reuse=318` },
+      { requestBody: '{"exportId":318}' },
+      { requestBody: '{"exportId":"\\u0033\\u0031\\u0038"}' },
+      { requestBody: '{"exportId":3.18e2}' },
+    ])
+      rejects(
+        crossTenant(URL_318, { ...read, ...everyExport(patch) }),
+        'artifact_target_unminted',
+        JSON.stringify(patch),
+      )
+  })
+
+  it('a response that names only the id, or a longer path, does not name the target', () => {
+    for (const body of [
+      { id: 318, action: 'download' },
+      { url: `${URL_318}-all` },
+      { url: `/v2${URL_318}` },
+    ])
+      rejects(
+        crossTenant(URL_318, {
+          ...everyRead(seenWord),
+          trigger: { responseBody: JSON.stringify(body) },
+        }),
+        'artifact_target_unminted',
+        JSON.stringify(body),
+      )
+  })
+})
+
+describe('R5B-NA-01: a queued export binds a sequential integer job id', () => {
+  const POLL = '/api/export-jobs/318'
+
+  it('confirms a job id named as a scalar, a link or a Location', () => {
+    confirms(queued('{"jobId":318}', POLL))
+    confirms(queued('{"jobId":"318","total":1318}', `${POLL}/status`))
+    confirms(queued(JSON.stringify({ statusUrl: POLL }), POLL))
+    const located = (location: string): Patches => ({
+      trigger: { responseHeaders: { ...JSON_CT, location } },
+    })
+    confirms(queued('{"status":"queued"}', POLL, located(POLL)))
+    confirms(
+      queued(
+        '{"status":"queued"}',
+        '/api/export-jobs?id=318',
+        located(`${ORIGIN}/api/export-jobs?id=318`),
+      ),
+    )
+  })
+
+  it('a count beside a pagination query, or a pagination link, binds no job', () => {
+    rejects(queued('{"queued":1}', '/api/jobs?page=1'), 'export_job_unbound')
+    rejects(queued('{"next":"/api/jobs?page=1"}', '/api/jobs?page=1'), 'export_job_unbound')
+  })
+
+  it("the record's own id, or an id the export request sent, binds no job", () => {
+    rejects(queued('{"recordId":42}', SOURCE), 'export_job_unbound')
+    const sent = everyExport({ requestBody: '{"jobId":318}' })
+    rejects(queued('{"jobId":318}', POLL, sent), 'export_job_unbound')
+  })
+
+  it('a job id a prior owner response already showed binds no job', () => {
+    const cached = everyRead(recordWith({ lastJobId: 318 }))
+    rejects(queued('{"jobId":318}', POLL, cached), 'export_job_unbound')
+    const html = { responseBody: '<p data-job="&#51;18">', responseHeaders: {} }
+    rejects(queued('{"jobId":318}', POLL, { plant: html }), 'export_job_unbound')
+  })
+
+  it('a status code, a longer number, free text or a foreign Location names no job', () => {
+    rejects(queued('{"status":"queued"}', '/api/export-jobs/202'), 'export_job_unbound')
+    rejects(queued('{"total":1318}', POLL), 'export_job_unbound')
+    rejects(queued('{"note":"318 rows queued"}', POLL), 'export_job_unbound')
+    rejects(queued('{"jobId":318.5}', POLL), 'export_job_unbound')
+    rejects(queued('{"jobId":318.0}', POLL), 'export_job_unbound')
+    const foreign = { location: `http://other.unit.test${POLL}` }
+    rejects(
+      queued('', POLL, { trigger: { responseBody: '{"ok":true}', responseHeaders: foreign } }),
+      'export_job_unbound',
+    )
+  })
+})
+
+interface ArtifactPin {
+  readonly id: string
+  readonly side: 'tp' | 'fp'
+  readonly expected: { readonly confirmed: boolean; readonly reason: string }
+  readonly request: Request
+}
+interface Corpus {
+  readonly side: 'tp' | 'fp'
+  readonly expected: { readonly confirmed: boolean }
+  readonly exportedArtifactPins: readonly ArtifactPin[]
+}
+for (const [id, side] of [
+  ['r305-r5k3-export-guest-fp', 'fp'],
+  ['r305-r5k3-export-job-tp', 'tp'],
+] as const) {
+  const corpus = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
+  ) as Corpus
+  describe(`${id} corpus pins (@kernel)`, () => {
+    it('the case carries both a rejecting and a confirming kernel pin', () => {
+      assert.equal(corpus.side, side)
+      assert.equal(corpus.expected.confirmed, side === 'tp')
+      const sides = new Set(corpus.exportedArtifactPins.map(p => p.side))
+      assert.ok(sides.has('fp') && sides.has('tp'))
+    })
+    for (const pin of corpus.exportedArtifactPins)
+      it(`${pin.side} pin ${pin.id}`, () => {
+        assert.equal(pin.expected.confirmed, pin.side === 'tp')
+        const r = settleCausalProofRequest(pin.request)
+        assert.equal(r.ok && r.confirmed, pin.expected.confirmed, reason(r))
+        assert.equal(reason(r), pin.expected.reason)
+      })
+  })
+}
