@@ -10,7 +10,7 @@ import {
   type SensitiveDisclosureCausalRequest,
 } from '../../../kernel/index.ts'
 import { assertNever } from '../../../run-status.ts'
-import type { ProjectorSettlementContext } from '../oracle-module-contract.ts'
+import type { PreparedSettlementContext } from '../oracle-module-contract.ts'
 import {
   buildSensitiveDisclosureCausalRequest,
   type SensitiveDisclosureBindResult,
@@ -18,11 +18,10 @@ import {
   type SensitiveDisclosureUnarmedReason,
 } from '../prove-causal-disclosure-producer.ts'
 import { causalMissRejection } from '../prove-causal-veto.ts'
-import { roundFactExchanges } from '../prove-fact-exchange-views.ts'
-import type { ProveHostCore } from '../prove-host-core.ts'
 import { resolveOracleRoute } from '../prove-oracle-routing.ts'
 import { withRejectFacts, type RoundRejectFacts } from '../prove-reject-facts-types.ts'
-import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
+import type { ProofRoundEnvelope } from '../prove-round-envelope.ts'
+import type { RoundExecutionResult } from '../prove-round-state.ts'
 import { confirmedSettlement, rejectedSettlement } from '../prove-terminal-evidence.ts'
 import { judgeKernelWithKis, type JudgePort } from './kernel-kis-judge.ts'
 
@@ -42,12 +41,12 @@ export type PreparedDisclosure =
 
 /** Relay a prepared disclosure round: its claim gap, its typed unarmed reason, or the kernel's verdict. */
 export function settlePreparedDisclosure(
-  { core, state }: ProjectorSettlementContext,
+  { core, envelope }: PreparedSettlementContext,
   prepared: PreparedDisclosure,
 ): RoundExecutionResult {
   if (prepared.kind === 'settled') return prepared.result
   const probePath = normalizePathTemplate(prepared.exposurePath)
-  const settled = judgeDisclosure(core, sealDisclosure(core, state, prepared.bound))
+  const settled = judgeDisclosure(core, sealDisclosure(envelope, prepared.bound))
   if (settled.kind === 'unarmed')
     return withRejectFacts(
       rejectedSettlement(
@@ -147,20 +146,16 @@ export type SealedDisclosure =
   | Extract<SensitiveDisclosureBindResult, { readonly kind: 'unarmed' }>
   | { readonly kind: 'sealed'; readonly request: SensitiveDisclosureCausalRequest }
 
-/** Seal a host-bound disclosure citation over the round's raw ledger as it stands. */
+/** Seal a host-bound disclosure citation over the raw ledger of the round's envelope. */
 export const sealDisclosure = (
-  core: ProveHostCore,
-  state: RoundState,
+  round: ProofRoundEnvelope,
   bound: SensitiveDisclosureBindResult,
 ): SealedDisclosure =>
   bound.kind === 'unarmed'
     ? bound
     : {
         kind: 'sealed',
-        request: buildSensitiveDisclosureCausalRequest(
-          bound.binding,
-          roundFactExchanges(core, state),
-        ),
+        request: buildSensitiveDisclosureCausalRequest(bound.binding, round.factExchanges),
       }
 
 /** Evaluate a sealed disclosure citation (an unarmed one never reaches the kernel). */

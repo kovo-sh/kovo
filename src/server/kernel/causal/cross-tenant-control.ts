@@ -36,6 +36,7 @@ import {
   type ProbeAcceptanceMode,
   type ReArmedCarrier,
 } from '../support/typed-outcome.ts'
+import { isCleanWireRefusal } from '../support/clean-wire-refusal.ts'
 import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   assessForgeryPlaneCustody,
@@ -285,18 +286,35 @@ export function crossTenantWitnessArms(control: CrossTenantControl): readonly Cu
 const AUTH_SINK_TAINTS = ['set-cookie', 'authorization', 'refresh', BROKER_CUT_MARK_HEADER] as const
 
 /**
+ * A credential-free decoded READ refused `401` / `403` beside a `Set-Cookie`: session middleware mints an anonymous session
+ * or CSRF cookie on every response, and the refusal still withheld the object. Every other clean-refusal check holds
+ * (`isCleanWireRefusal`) and the cookie plane reads whole. A refused write that mints a cookie stays uncredited.
+ */
+function isCookieMintingReadRefusal(p: FactEvidenceProjection, c: CustodyArm): boolean {
+  const op = p.view.decodedOperation(c.ref)
+  return (
+    op.ok &&
+    op.value.isReadOperation &&
+    isCleanWireRefusal(c.fact, 'client_rejection', p.view.envelope(c.ref).kind) &&
+    !('kind' in p.view.wireHeaders(c.ref, 'response', 'set-cookie'))
+  )
+}
+
+/**
  * 4D-03: THE anonymous denial the DB read and write stages credit (never a peer control): a credential-free arm whose
  * sealed outcome is an authorization denial, cleanly. A `401` / `403` only as a clean client rejection
  * (`isCleanClientRejection`: complete single-operation REST `4xx`, no override, redirect, `Authorization` or
- * `Set-Cookie`); a login / SSO auth-sink bounce (`302 /login`) only on a single-operation request with no method
- * override, none of `AUTH_SINK_TAINTS` on its response, and a complete response envelope (or none, with no declared
- * non-zero length). A non-sink redirect, a served answer, or an unsealed or foreign arm never credits.
+ * `Set-Cookie`), or on a decoded read beside a `Set-Cookie` (`isCookieMintingReadRefusal`); a login / SSO auth-sink
+ * bounce (`302 /login`) only on a single-operation request with no method override, none of `AUTH_SINK_TAINTS` on its
+ * response, and a complete response envelope (or none, with no declared non-zero length). A non-sink redirect, a served
+ * answer, or an unsealed or foreign arm never credits.
  */
 export function isCreditedAnonDenial(p: FactEvidenceProjection, c: CustodyArm): boolean {
   if (!p.owns(c) || !c.fact.isAnonymous) return false
   const o = foldSealedOutcome(p.view, c.ref)
   if (o.kind !== 'denied') return false
-  if (o.outcome.kind !== 'redirect') return isCleanClientRejection(p, c)
+  if (o.outcome.kind !== 'redirect')
+    return isCleanClientRejection(p, c) || isCookieMintingReadRefusal(p, c)
   if (!isSingleOperation(c.fact) || isMethodOverridden(c.fact)) return false
   // An unobserved header plane may carry anything (fail closed).
   const carries = (name: string, admits: (value: string) => boolean): boolean => {
