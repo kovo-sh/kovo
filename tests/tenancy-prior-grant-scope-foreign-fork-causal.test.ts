@@ -170,11 +170,60 @@ describe('a hashed fork A upload that names the user id it is shown', () => {
   it('FP: a create response that assigns the record to that user id vetoes', () => {
     const v = verdictOf(USER)
     assert.equal(v.confirmed, false)
-    assert.match(v.reason, /causal grant provenance prober_identity_in_anchor/)
+    assert.match(v.reason, /run-wide grant upload/)
   })
   it('TP: a record assigned to another user still confirms', () => {
     const v = verdictOf('usr_Other5Kd8Qp')
     assert.equal(v.confirmed, true, v.reason)
+  })
+})
+
+describe('a hashed fork A upload whose value only an owner RESPONSE names', () => {
+  const PIN_ID = 'r305-p48pgs-review-assignee-only-in-owner-response-fp'
+  const USER = 'usr_Qm4Tz8Lw'
+  const STAMP = '2026-12-25T10:00:00.000Z'
+  type Patch = Partial<PinnedCorpusCase['exchanges'][number]>
+  /** The pin across forks: the upload patched, the record assigned to `assignee`, `extra` leaves on the create response. */
+  const verdictOf = (upload: Patch, assignee = USER, extra: object = {}) => {
+    const c = variantOf(pinnedCase(PIN_ID), [], e => {
+      if (e.id === 'upload') return { ...e, ...upload }
+      if (e.id !== 'setup' && e.id !== 'prb') return e
+      return { ...e, body: JSON.stringify({ ...JSON.parse(e.body!), assignee, ...extra }) }
+    })
+    return evaluateTenancyCanary(
+      mapTenancyExchanges(
+        corpusTenancyInput(c),
+        (x): TenancyCanaryExchange & HostUniverseStamp => ({
+          ...x,
+          stateUniverse: { kind: 'fork', forkId: x.exchangeId === 'upload' ? 'fork-a' : 'fork-b' },
+        }),
+      ),
+    )
+  }
+  const json = { 'content-type': 'application/json' }
+  it('the pin rejects with its signed signature', () => {
+    const v = pinnedVerdict(pinnedCase(PIN_ID))
+    assert.equal(v.confirmed, false)
+    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(PIN_ID).signature)
+  })
+  const shown: readonly (readonly [string, Patch])[] = [
+    ['a response header', {}],
+    ['a URL leaf', { responseHeaders: json, body: `{"url":"https://a.test/u/${USER}"}` }],
+    ['a text body', { responseHeaders: { 'content-type': 'text/plain' }, body: `for ${USER}` }],
+    ['its own target only', { responseHeaders: json, pathAndQuery: `/api/users/${USER}/avatar` }],
+  ]
+  for (const [name, upload] of shown)
+    it(`FP: the assigned user id is in ${name}`, () => {
+      const v = verdictOf(upload)
+      assert.equal(v.confirmed, false)
+      assert.match(v.reason, /run-wide grant upload/)
+    })
+  it('TP: another assignee, or a shared timestamp and release version, still confirms', () => {
+    const other = 'usr_Other5Kd8Qp'
+    const shared = { createdAt: STAMP, version: '2.38.0' }
+    const stamped = { body: JSON.stringify({ ok: true, ...shared }) }
+    for (const v of [verdictOf({}, other), verdictOf(stamped, other, shared)])
+      assert.equal(v.confirmed, true, v.reason)
   })
 })
 
@@ -203,11 +252,7 @@ describe('clean-twin Family BC', () => {
       assert.ok(r.applied, `${p.variant}: ${r.applied ? '' : r.reason}`)
       const v = verdict(r.mutated)
       assert.equal(v.confirmed, false, `${p.variant} must reject`)
-      const reason =
-        p.variant === 'hashed_upload_named'
-          ? /causal grant provenance prober_identity_in_anchor/
-          : /run-wide grant kovo-clean-twin-bc-fork-write/
-      assert.match(v.reason, reason, p.variant ?? '')
+      assert.match(v.reason, /run-wide grant kovo-clean-twin-bc-fork-write/, p.variant ?? '')
     }
   })
   it('skips a subject that is no read-mode tenancy input', () => {
