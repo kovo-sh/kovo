@@ -143,10 +143,7 @@ const probeOf = (snapshot: KernelInputSnapshotV1): KisFact | undefined =>
   snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
 
 /** The whole served body of a `2xx` as a disclosure; `null`: cut, undecodable or without a leaf. */
-function disclosureOf(
-  snapshot: KernelInputSnapshotV1,
-  probe: KisFact,
-): DisclosureWitness | null {
+function disclosureOf(snapshot: KernelInputSnapshotV1, probe: KisFact): DisclosureWitness | null {
   if (!outcomeIsOk(foldStatus(probe.status)) || carriesBrokerCutMark(probe.responseHeaders))
     return null
   const projected = responseLeavesOf(probe)
@@ -196,10 +193,7 @@ function disclosedMintOf(
  * mint the request never sent. An answer addressed to the prober stays a bare acknowledgement: being named never vetoes
  * a write (`isAddressedToProber`).
  */
-function leakedMintOf(
-  snapshot: KernelInputSnapshotV1,
-  probe: KisFact,
-): DisclosureWitness | null {
+function leakedMintOf(snapshot: KernelInputSnapshotV1, probe: KisFact): DisclosureWitness | null {
   const answered = disclosureOf(snapshot, probe)
   return answered?.bearing.kind === 'principal' &&
     answered.bearing.mint === 'counterparty' &&

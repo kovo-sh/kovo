@@ -659,7 +659,7 @@ describe('Wave-0 falsification cases through the production close', () => {
     assert.deepEqual(run.detailOf(TIER2_JUDGED_EVENT.leadAbstained), [])
     const [settled] = run.detailOf(TIER2_JUDGED_EVENT.settled)
     assert.deepEqual(settled!['outcomes'], { source_evidenced: 1 })
-    assert.match(run.rows[0]!.missingRuntimeProofReason, /no observed state change/)
+    assert.match(run.rows[0]!.missingRuntimeProofReason, /nothing recorded shows the claimed effect/)
     assert.equal(run.tier2.length, 0)
     assert.equal(run.rows.length, 1)
     assert.equal(run.rows[0]!.intakeSource, 'kernel_reject_unreviewed')
