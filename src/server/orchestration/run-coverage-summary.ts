@@ -188,15 +188,27 @@ export function collectRunCoverageSummary(session: {
 
 /**
  * Session-open `--resume-run` hydration: re-seed the run's durable frontier with the OPEN obligations its prior report
- * saved (a `budget_paused` run resuming, or an explicit prior run id). Legacy / summary-less reports are a clean no-op.
+ * saved (a `budget_paused` run resuming, or an explicit prior run id). Legacy / summary-less reports are a clean no-op; a
+ * corrupt summary hydrates nothing and records why.
  */
 export function resumeRunFrontierOnOpen(
   graph: Pick<LiveRunGraph, 'storage' | 'frontierStore' | 'trace'>,
   runId: string,
   priorRunId: string = runId,
 ): { readonly hydrated: number; readonly alreadyPresent: number } | null {
-  const snapshot = loadResumeRunOpenFrontier(graph.storage, priorRunId)
-  if (!snapshot || snapshot.length === 0) return null
+  const prior = loadResumeRunOpenFrontier(graph.storage, priorRunId)
+  if (prior.kind === 'absent') return null
+  if (prior.kind === 'invalid') {
+    graph.storage.event(
+      runId,
+      'seam.frontier.resume_refused',
+      'The prior coverage summary failed its integrity check; no saved obligation was hydrated.',
+      { priorRunId, violation: prior.violation },
+    )
+    return null
+  }
+  const { snapshot } = prior
+  if (snapshot.length === 0) return null
   const frontier = new FrontierStore(graph.frontierStore)
   try {
     const result = hydrateResumeRunFrontier(frontier, snapshot)

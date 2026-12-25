@@ -2,8 +2,11 @@
  * Portable ProofReceipt export — single-hop finding record pieces: redacted receipt/verification,
  * transcript slices + reproducer steps, verified replay-spec summary, and the curl command hint.
  */
-import type { RunCoverageSummary } from '../../../domain.ts'
 import { summarizeVerifiedReplaySpec } from '../../../replay-spec.ts'
+import {
+  portableCoverageSummary,
+  type PortableCoverageSummary,
+} from '../../../shared/coverage-summary.ts'
 import type { FindingCodec } from '../../core/dedup/finding-codec.ts'
 import type { ProofReceipt } from '../../proof-receipt.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -37,16 +40,15 @@ export function buildVerifiedReplaySpecExport(
 
 /**
  * C39-W0-E: the run's latest persisted `coverageSummary` for the portable bundle — counts only; the open-frontier
- * snapshot (engine payloads for `--resume-run`) never leaves the workspace. `undefined` for legacy reports.
+ * snapshot (engine payloads for `--resume-run`) never leaves the workspace. `undefined` for legacy reports and for
+ * a persisted summary that fails its integrity invariants (never signed).
  */
 export function buildReceiptExportCoverageSummary(
   db: StoreDb,
   runId: string,
-): Omit<RunCoverageSummary, 'openFrontierSnapshot'> | undefined {
-  const summary = latestRunCoverageSummary(db, runId)
-  if (!summary) return undefined
-  const { openFrontierSnapshot: _resumeOnly, ...portable } = summary
-  return portable
+): PortableCoverageSummary | undefined {
+  const read = latestRunCoverageSummary(db, runId)
+  return read.kind === 'valid' ? portableCoverageSummary(read.summary) : undefined
 }
 
 /** Redact a persisted single-hop `ProofReceipt` for portable export. */

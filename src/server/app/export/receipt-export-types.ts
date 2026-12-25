@@ -7,7 +7,6 @@ import type {
   FindingBackingKind,
   FindingDisposition,
 } from '../../../findings-view.ts'
-import type { RunCoverageSummary } from '../../../domain.ts'
 import type { VerifiedReplaySpecSummary } from '../../../replay-spec.ts'
 import type {
   CausalEdgeKind,
@@ -18,6 +17,7 @@ import type {
 } from '../../composite-receipt.ts'
 import type { CoverageGapReport } from './coverage-gaps/coverage-gaps.ts'
 import type { CompositeRetestClass } from '../../../shared/composite-retest-meta.ts'
+import type { PortableCoverageSummary } from '../../../shared/coverage-summary.ts'
 import type { ProofReceipt } from '../../proof-receipt.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { brokerExchanges } from '../../storage/schema.ts'
@@ -209,7 +209,7 @@ export interface ProofReceiptExportPayload {
   compositeReceipts?: PortableCompositeReceiptRecord[]
   coverageGaps: CoverageGapReport
   /** C39-W0-E plain host coverage summary of the run's latest report (counts only; absent on legacy reports). */
-  coverageSummary?: Omit<RunCoverageSummary, 'openFrontierSnapshot'>
+  coverageSummary?: PortableCoverageSummary
 }
 
 export interface SignedProofReceiptBundle {

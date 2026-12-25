@@ -7,15 +7,15 @@
  * `count`). Rows are never evicted: reads page through SQLite by keyset.
  */
 import { DatabaseSync } from 'node:sqlite'
+import { FRONTIER_LANES, type FrontierLane } from '../../../shared/coverage-summary.ts'
 import { DbContext } from '../db-context.ts'
 import { FRONTIER_ITEMS_TABLE, frontierItemsDdl } from '../schema-control-plane.ts'
-import { decodeCount, decodeOptionalRow, decodeRows, sqlNumber, sqlText, type RowCodec } from './decode-row.ts'
+import { decodeCount, decodeOptionalRow, decodeRows, sqlNumber, sqlOneOf, sqlText, type RowCodec } from './decode-row.ts'
 
 export type FrontierFeatureValue = string | number | boolean
 export interface FrontierItem<P = unknown> {
   readonly itemKey: string
-  /** Record kind: obligation `lead`s, retained `observation`s, or the owner's `meta` checkpoint rows. */
-  readonly lane: string
+  readonly lane: FrontierLane
   readonly origin: string
   readonly classSig: string
   readonly status: string
@@ -25,7 +25,7 @@ export interface FrontierItem<P = unknown> {
   readonly attempts: number
 }
 
-export interface FrontierFilter { readonly lane?: string; readonly status?: string; readonly classSig?: string }
+export interface FrontierFilter { readonly lane?: FrontierLane; readonly status?: string; readonly classSig?: string }
 
 export interface FrontierBacking<P = unknown> {
   put(item: FrontierItem<P>): void
@@ -43,14 +43,14 @@ const matches = (it: Pick<FrontierItem, 'lane' | 'status' | 'classSig'>, f: Fron
   !f || ((f.lane === undefined || it.lane === f.lane) && (f.status === undefined || it.status === f.status) && (f.classSig === undefined || it.classSig === f.classSig))
 
 interface FrontierRow {
-  id: number; item_key: string; lane: string; origin: string; class_sig: string; status: string
+  id: number; item_key: string; lane: FrontierLane; origin: string; class_sig: string; status: string
   tie_key: string; features_json: string; payload_json: string; attempts: number
 }
 
 const frontierCodec: RowCodec<FrontierRow> = {
   source: FRONTIER_ITEMS_TABLE,
   columns: {
-    id: sqlNumber, item_key: sqlText, lane: sqlText, origin: sqlText, class_sig: sqlText,
+    id: sqlNumber, item_key: sqlText, lane: sqlOneOf(FRONTIER_LANES), origin: sqlText, class_sig: sqlText,
     status: sqlText, tie_key: sqlText, features_json: sqlText, payload_json: sqlText,
     attempts: sqlNumber,
   },
@@ -60,6 +60,18 @@ export interface FrontierStoreOptions {
   /** An open `node:sqlite` handle (borrowed, never closed here) or a file path (owned: WAL, closed by `close()`). */
   readonly db: DatabaseSync | string
   readonly runId: string
+}
+
+/** Connections whose `frontier_items` DDL is committed: the store is reopened per read, the DDL runs once each. */
+const ddlReady = new WeakSet<DatabaseSync>()
+
+function ensureFrontierDdl(db: DatabaseSync): void {
+  if (ddlReady.has(db)) return
+  // Store-managed DBs (a `runs` table exists) cascade-delete frontier rows with their run; standalone DBs carry no FK.
+  const hasRuns = Boolean(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'runs'").get())
+  db.exec(frontierItemsDdl({ cascadeRuns: hasRuns }))
+  // DDL inside a caller's open transaction can still roll back, so only committed DDL is remembered.
+  if (!db.isTransaction) ddlReady.add(db)
 }
 
 /** Durable SQLite backing: write-through rows, keyset-paged reads. */
@@ -77,9 +89,7 @@ export class FrontierStore<P = unknown> implements FrontierBacking<P> {
     try {
       this.dbContext = new DbContext(this.db)
       if (this.ownsDb) this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;')
-      // Store-managed DBs (a `runs` table exists) cascade-delete frontier rows with their run; standalone DBs carry no FK.
-      const hasRuns = Boolean(this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'runs'").get())
-      this.db.exec(frontierItemsDdl({ cascadeRuns: hasRuns }))
+      ensureFrontierDdl(this.db)
       this.stmts = this.prepare()
     } catch (err) {
       // A failed init (locked/corrupt file, DDL error) must not leak the handle this store opened.

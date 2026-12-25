@@ -16,10 +16,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
-import {
-  bumpSurfaceTopology,
-  buildSurfaceTopology,
-} from '../src/server/engine/coding-swarm/seam-surface.ts'
+import { buildSurfaceTopology } from '../src/server/discovery/surface-topology.ts'
+import { bumpSurfaceTopology } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildSessionStaticSurface } from '../src/server/orchestration/session-static-surface.ts'
 import type { Run } from '../src/server/store.ts'
@@ -144,7 +142,7 @@ describe('route-ir walk coverage reaches production run output', () => {
     const bump = (name: string, delta = 1): void => {
       counters[name] = (counters[name] ?? 0) + delta
     }
-    bumpSurfaceTopology(bump, buildSurfaceTopology(repo(NO_SOURCE)))
+    bumpSurfaceTopology(bump, buildSurfaceTopology(repo(NO_SOURCE), null))
     assert.equal(counters['surface.openapi_routes.records'], 0)
     assert.equal(counters['surface.openapi_routes.eligible_files'], 0)
     assert.ok((counters['surface.openapi_routes.ineligible_files'] ?? 0) > 0)
