@@ -23,8 +23,10 @@ import {
   LAB_CONTAINER_USER_ENV,
   LAB_LABELS,
   LAB_PROXY_DIR_PREFIX,
+  LAB_PROXY_SOCKET_PATH_BUDGET_BYTES,
   LAB_RELAY_ROLES,
   SAFE_SERVICE_NAME,
+  SINKHOLE_SOCKET_FILE,
   assertSafeLabImageReference,
   assertValidNonRootNumericUser,
   composeHealthcheckToSpec,
@@ -412,6 +414,18 @@ export function buildLabProxyRunArgs(input: LabProxyRunArgsInput): string[] {
   ]
 }
 
+/**
+ * `mkdtemp` prefix of the proxy handshake dir whose deepest socket (a fork sinkhole's `f<6>/sink.sock`) still fits
+ * AF_UNIX `sun_path`: under `baseDir` with the run slug, else without it, else under the short `/tmp`. Every choice
+ * keeps `LAB_PROXY_DIR_PREFIX`, which the recorded-path cleanup (`safeRemoveLabTempDir`) matches on.
+ */
+function labProxyDirTemplate(baseDir: string, slug: string): string {
+  const deepestSocketFits = (template: string): boolean =>
+    Buffer.byteLength(join(`${template}XXXXXX`, 'fXXXXXX', SINKHOLE_SOCKET_FILE)) <= LAB_PROXY_SOCKET_PATH_BUDGET_BYTES
+  const underBase = [`${LAB_PROXY_DIR_PREFIX}${slug}-`, LAB_PROXY_DIR_PREFIX].map(name => join(baseDir, name))
+  return underBase.find(deepestSocketFits) ?? join('/tmp', LAB_PROXY_DIR_PREFIX)
+}
+
 /** Create the owner-only proxy handshake dir (socket + target file live here). */
 export function createLabProxyDir(
   runId: string,
@@ -429,7 +443,7 @@ export function createLabProxyDir(
     )
   }
   const slug = runId.replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase() || 'run'
-  const dir = mkdtempSync(join(baseDir, `${LAB_PROXY_DIR_PREFIX}${slug}-`))
+  const dir = mkdtempSync(labProxyDirTemplate(baseDir, slug))
   chmodSync(dir, 0o700)
   if (hostUid === 0) {
     const [uidRaw, gidRaw] = containerUser.split(':')
