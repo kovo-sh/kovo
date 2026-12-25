@@ -6,6 +6,7 @@ import { readFlightRows } from '../../core/http/flight-framing.ts'
 import { extractNextActionFlightData, isFlightMediaType } from '../../core/http/next-flight.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
+import { isRpcEventStream, rpcStreamReplyOf } from '../fact-graph/builder.ts'
 import {
   hasPublicAccessVeto,
   hasSubstantiveJson,
@@ -121,17 +122,23 @@ export function hasQueryConflict(ex: OracleExchangeLike): boolean {
 /**
  * Response data leaf of `f` read through view `v`: parsed JSON, else the clean first Flight data row of a
  * `text/x-component` body the view holds whole. `null` = unobservable (a Flight body the view never admitted, kept cut
- * or only pre-parsed): veto readers count it as a hit, credit readers as no leaf.
+ * or only pre-parsed, or a JSON-RPC event stream without one trusted reply): veto readers count it as a hit, credit
+ * readers as no leaf. WCC-03: a JSON-RPC event stream's leaf is that reply, never a push or comment beside it.
  */
 function sealedResponseLeaf(
   v: EvidenceView | null,
   f: FactExchange,
 ): { readonly leaf: unknown } | null {
   if (f.responseJson !== undefined) return { leaf: f.responseJson }
-  if (!isFlightMediaType(f.responseHeaders)) return { leaf: undefined }
+  const streamed = isRpcEventStream(f)
+  if (!streamed && !isFlightMediaType(f.responseHeaders)) return { leaf: undefined }
   const r = factRef(v, f),
     t = v && r ? v.rawBodyText(r, 'response') : null
   if (!v || !t || ('kind' in t && t.suffix !== 'envelope_absent')) return null
+  if (streamed) {
+    const reply = 'kind' in t ? null : rpcStreamReplyOf(f, v.read(t))
+    return reply && { leaf: reply.json }
+  }
   return {
     leaf: extractNextActionFlightData(f.responseHeaders, 'kind' in t ? null : v.read(t), f.origin),
   }

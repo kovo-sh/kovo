@@ -11,7 +11,9 @@
  * A reply ITEM reduces through the one per-frame reducer, so the reply classifier (`decodeJsonRpcResponse`) lives beside
  * it in `ws.ts`; this module never imports that one. Pure, synchronous, zero I/O.
  */
-import { headerCI } from '../../core/http/header-read.ts'
+import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { SseStreamParser } from '../../core/http/sse-parser.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { canonicalJsonValue, parseWireJsonText } from '../../core/json/wire-json.ts'
 import type {
   ArgSlot,
@@ -20,10 +22,16 @@ import type {
   FailedCallInputScrub,
   JsonRpcDecodedCall,
   ProtocolRequestView,
+  ProtocolResponseView,
 } from '../operation-types.ts'
 import { classifyTypedDenialEnvelope, isRecord } from '../wire-error.ts'
-import { bodyJsonOf, PROTOCOL_DECODE_BUDGETS } from '../wire-payload.ts'
-import { setArg, slotsFromRecord, valueTypeOf } from './rest.ts'
+import {
+  bodyJsonOf,
+  MAX_JSON_PARSE_CHARS,
+  parseBoundedWireJson,
+  PROTOCOL_DECODE_BUDGETS,
+} from '../wire-payload.ts'
+import { isSubstantive, setArg, slotsFromRecord, valueTypeOf } from './rest.ts'
 
 const { maxBatchItems } = PROTOCOL_DECODE_BUDGETS
 /** Method / frame-type / event token grammar of an op id. */
@@ -267,6 +275,16 @@ export function wsRpcReplyItems(frames: readonly unknown[]): RpcReplyItems {
   return { items, idShaped }
 }
 
+/** The reply items' ids equal the request's non-notification ids as a multiset. */
+export function rpcReplyIdsMatch(
+  calls: readonly JsonRpcDecodedCall[],
+  items: readonly unknown[],
+): boolean {
+  const want = calls.flatMap(c => (c.rpcIdKey === '' ? [] : [c.rpcIdKey])).sort()
+  const got = items.map(rpcIdKey).sort()
+  return want.length === got.length && want.every((id, i) => id === got[i])
+}
+
 /**
  * SL4-05 / c60-ba7be991d9: reply ids != the request's non-notification ids (as a multiset) fail closed (`error`). An
  * id-less, non-batch-shaped refusal keeps its decode; an id-less `ok` fails closed. R3-05: the failure keeps
@@ -279,12 +297,78 @@ export function reconcileRpcReplyIds(
 ): CodecResponseDecode {
   if (calls.length === 0) return body
   if (!reply.idShaped && body.outcome !== 'ok') return body
-  const want = calls.flatMap(c => (c.rpcIdKey === '' ? [] : [c.rpcIdKey])).sort()
-  const got = reply.items.map(rpcIdKey).sort()
-  return want.length === got.length && want.every((id, i) => id === got[i])
+  return rpcReplyIdsMatch(calls, reply.items)
     ? body
     : { outcome: 'error', errorCause: 'batch_arity', hasSubstantiveData: body.hasSubstantiveData }
 }
+
+/**
+ * WCC-03: the JSON-RPC reply a `text/event-stream` body carries (a server that streams the answer to one `POST`). The one
+ * WHATWG interpreter (`core/http/sse-parser.ts`) frames the events. Only a `message` event holding one lossless JSON
+ * document answers a call. A server push (`method`), a comment and an event of another type never do: they are data
+ * beside the reply, read in veto polarity only. A stream that is cut, ends inside an event, repeats a JSON key or answers
+ * other ids than the request's is `flawed`: it has no JSON reading, so its decode is an `error`, and `mayServe` keeps it a
+ * public-route witness.
+ */
+export type RpcEventStream =
+  /** No event stream, or a body another reading already decodes. */
+  | { readonly kind: 'none' }
+  /** The whole stream answers the request: `json` is the reply as a plain JSON body would carry it. */
+  | { readonly kind: 'reply'; readonly json: unknown; readonly servesBeside: boolean }
+  /** No trusted reply. `mayServe`: the stream carried, or may have carried, data. */
+  | { readonly kind: 'flawed'; readonly mayServe: boolean }
+
+const NO_STREAM: RpcEventStream = Object.freeze({ kind: 'none' })
+const MAY_SERVE: RpcEventStream = Object.freeze({ kind: 'flawed', mayServe: true })
+
+/** The response declares `text/event-stream`. */
+export const isEventStream = (headers: Readonly<Record<string, string>>): boolean =>
+  hasMediaType(headers, 'text/event-stream')
+
+/** Read the reply of the JSON-RPC request `req` off a streamed response body. */
+export function readRpcEventStream(
+  res: Pick<ProtocolResponseView, 'headers' | 'bodyText'>,
+  req: Pick<CodecRequestMatch<'jsonrpc'>, 'calls'>,
+): RpcEventStream {
+  const text = res.bodyText ?? ''
+  if (!isEventStream(res.headers)) return NO_STREAM
+  if (carriesBrokerCutMark(res.headers)) return MAY_SERVE
+  if (text.trim() === '') return NO_STREAM
+  if (text.length > MAX_JSON_PARSE_CHARS) return MAY_SERVE
+  const parser = new SseStreamParser()
+  const events = parser.push(text)
+  if (parser.hasTrailingFragment()) return MAY_SERVE
+  const items: unknown[] = []
+  let servesBeside = events.length === 0 && parser.firstFieldName() !== null
+  for (const { type, data } of events) {
+    if (data === '') continue
+    if (type !== 'message') {
+      servesBeside = true
+      continue
+    }
+    const doc = parseBoundedWireJson(data)
+    if (doc.kind !== 'json_unique') return MAY_SERVE
+    const { value } = doc.wire
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (isRecord(item) && rpcFraming(item) === 'push') servesBeside ||= isSubstantive(item.params)
+      else items.push(item)
+    }
+  }
+  const [first] = items
+  // A lone id-less reply without a `result` is JSON-RPC's unattributed error form: it keeps its decode, as in JSON.
+  const unattributed =
+    items.length === 1 && isRecord(first) && !hasAttributedId(first) && !('result' in first)
+  if (!unattributed && (items.length === 0 || !rpcReplyIdsMatch(req.calls, items)))
+    return {
+      kind: 'flawed',
+      mayServe: servesBeside || items.some(i => !isRecord(i) || isSubstantive(i.result)),
+    }
+  return { kind: 'reply', json: items.length === 1 ? first : items, servesBeside }
+}
+
+/** Veto polarity: the stream carried, or may have carried, data outside its trusted reply. */
+export const rpcStreamServesBeside = (s: RpcEventStream): boolean =>
+  s.kind === 'flawed' ? s.mayServe : s.kind === 'reply' && s.servesBeside
 
 /**
  * THE JSON-RPC 2.0 call-identity reading over raw HTTP wire text (pure, synchronous, zero I/O, zero wordlist): which

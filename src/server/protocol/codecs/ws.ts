@@ -50,9 +50,11 @@ import {
   jsonRpcArgsDecodable,
   METHOD_RE,
   paramSlots,
+  readRpcEventStream,
   reconcileRpcReplyIds,
   rpcBatchRefused,
   rpcFraming,
+  rpcStreamServesBeside,
   type WireOpId,
   wireOpId,
   wsRpcReplyItems,
@@ -123,16 +125,22 @@ export type JsonRpcRequestFacts = Pick<CodecRequestMatch<'jsonrpc'>, 'calls' | '
 
 /**
  * Classify a JSON-RPC response (single or batch), fail-closed on bodies without `result` and on reply ids that are not
- * the request's ids ({@link reconcileRpcReplyIds}).
+ * the request's ids ({@link reconcileRpcReplyIds}). WCC-03: a `2xx` event stream that is no `ok` reply keeps the data it
+ * may have served beside it as veto substance ({@link rpcStreamServesBeside}); an `ok` reply counts its own data only.
  */
 export function decodeJsonRpcResponse(
   res: ProtocolResponseView,
   req: JsonRpcRequestFacts,
 ): CodecResponseDecode {
-  const body = classifyJsonRpcReply(res, req)
-  return res.json === undefined
-    ? body
-    : reconcileRpcReplyIds(req.calls, httpRpcReplyItems(res.json), body)
+  const read = classifyJsonRpcReply(res, req)
+  const body =
+    res.json === undefined
+      ? read
+      : reconcileRpcReplyIds(req.calls, httpRpcReplyItems(res.json), read)
+  if (body.outcome === 'ok' || res.status < 200 || res.status >= 300) return body
+  return rpcStreamServesBeside(readRpcEventStream(res, req))
+    ? { ...body, hasSubstantiveData: true }
+    : body
 }
 
 function classifyJsonRpcReply(

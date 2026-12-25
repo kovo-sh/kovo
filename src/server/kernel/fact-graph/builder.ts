@@ -6,8 +6,11 @@ import {
   decodeRequestArgsMeta,
   extractSelectorValues,
   isBatchOperation,
+  isEventStream,
   jsonRpcRequestWithoutErroredCalls as jsonRpcScrub,
   MAX_JSON_PARSE_CHARS,
+  rpcEventStreamOf,
+  rpcStreamServesBeside,
   soleProcedureOf,
   trpcRequestWithoutFailedInputs as trpcScrub,
   typedErrorOutcome,
@@ -301,6 +304,24 @@ function detectJobStub(status: number | null, json: unknown, explicit?: boolean)
     status === HTTP_ACCEPTED
   )
 }
+/** A JSON-RPC exchange answered by an event stream (no plain JSON body). */
+export const isRpcEventStream = (f: FactExchange): boolean =>
+  f.transport === 'jsonrpc' && f.responseJson === undefined && isEventStream(f.responseHeaders)
+/**
+ * WCC-03: the one trusted reply `body` (the caller's whole sealed response text of `f`) streams, as its plain JSON body;
+ * `null` for a cut or flawed stream, or a request kept without its wire text (its call ids are not attested). A push
+ * notification or comment beside the reply is never part of it.
+ */
+export function rpcStreamReplyOf(f: FactExchange, body: string): { readonly json: unknown } | null {
+  const { origin, method, pathAndQuery: path, requestHeaders: headers } = f,
+    op = decodeProtocolRequest({ origin, method, path, headers, body: f.requestBody })
+  const res = { status: f.status ?? 0, headers: f.responseHeaders, body },
+    stream = rpcEventStreamOf(op, res)
+  return stream.kind === 'reply' ? stream : null
+}
+/** The `result` of every item of one JSON-RPC reply. */
+const rpcResultsOf = (reply: unknown): readonly unknown[] =>
+  (Array.isArray(reply) ? reply : [reply]).map(item => (isObj(item) ? item.result : undefined))
 function detectMaskedPayload(json: unknown, body: string | null, explicit?: boolean): boolean {
   if (explicit === true) return true
   if (json !== undefined && json !== null) {
@@ -512,12 +533,18 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
   const dReq = decodeProtocolRequest(reqIn)
   const { args, decodeSucceeded } = decodeRequestArgsMeta(reqIn, dReq)
   const argSlots = freeze(dReq.argSlots.map(s => freeze({ ...s })))
-  const dRes = decodeProtocolResponse(dReq, {
+  const resIn = {
     status: status ?? 0,
     headers: responseHeaders,
     body: responseBody ?? undefined,
     json: responseJson,
-  })
+  }
+  const dRes = decodeProtocolResponse(dReq, resIn)
+  // WCC-03: a JSON-RPC event stream is read by its one trusted reply; mask and job-stub readings see its `result`s.
+  const stream = rpcEventStreamOf(dReq, resIn),
+    streamed = stream.kind === 'reply',
+    replyJson = streamed ? stream.json : responseJson,
+    results = streamed ? rpcResultsOf(stream.json) : []
   const hasTypedDenialError = detectTypedStructuredDenial(dReq, dRes, responseJson, status)
   const semanticOutcome = dRes.outcome
   const semanticOutcomeBasis = semanticOutcomeBasisOf(
@@ -526,8 +553,10 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     status,
     hasTypedDenialError,
   )
-  const isJobStub = detectJobStub(status, responseJson, raw.isJobStub),
-    isMasked = detectMaskedPayload(responseJson, responseBody, raw.isMasked),
+  const isJobStub =
+      detectJobStub(status, responseJson, raw.isJobStub) ||
+      (streamed && results.every(r => detectJobStub(status, r))),
+    isMasked = detectMaskedPayload(streamed ? results : responseJson, responseBody, raw.isMasked),
     attestedAuthHeaders = canonicalAttestedAuthHeaders(raw.attestedAuthHeaders),
     wireAuthCustody = sealWireAuthCustody(raw.wireAuthCustody),
     hasAuthHeaders =
@@ -537,9 +566,9 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
   const decodedJson = dRes.dataPayload !== undefined ? dRes.dataPayload : responseJson
   let payload: JsonSubstantiveness = 'empty',
     vetoTextSub = false
-  if (responseJson !== undefined) {
+  if (replyJson !== undefined) {
     payload = payloadSubstantiveness(
-      jsonSubstantiveness(responseJson),
+      jsonSubstantiveness(replyJson),
       jsonSubstantiveness(decodedJson),
     )
   } else if (dRes.hasSubstantiveData && responseBody?.trim()) {
@@ -627,9 +656,12 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     roots = [requestJson, responseJson, decodedJson, args]
   // QA-4F35-A / QA-CF0E-A (veto polarity): data served beside a refusal on any transport is substance (a REST record, a
   // tRPC / JSON-RPC `result` or a GraphQL root, in any sealed reading or batch member). `isSubstantive` stays credit-strict.
+  // WCC-03: a streamed refusal is judged by its decoded reply (the sealed JSON readings hold none), and data the stream
+  // carried outside that reply (a push, a cut or flawed stream) is substance whatever the reply masks.
   const vetoSub =
     vetoSubstantive ||
-    (!isMasked && servedBesideRefusal(fact)) ||
+    (raw.isMasked !== true && rpcStreamServesBeside(stream)) ||
+    (!isMasked && (streamed ? dRes.dataState !== 'none' : servedBesideRefusal(fact))) ||
     (!isMasked && servedBesideBatchFailure(fact, dRes.hasSubstantiveData)) ||
     payload === 'truncated' ||
     (!isMasked && vetoTextSub)
