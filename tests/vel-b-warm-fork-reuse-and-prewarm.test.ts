@@ -4,8 +4,8 @@
  *      the fork serves the next round once its DB reads back as exactly the pre-round digest.
  *   2. Anything else still discards the fork as `db_rows_changed`: no port, a refused or hung reset, a reset that left a
  *      row or a table behind, a non-`GET` round.
- *   3. Taking a ready standby boots its replacement at once, beside the re-admission and the round, within the memory
- *      ceiling.
+ *   3. Delivering a ready standby boots its replacement at once, beside the round, within the memory ceiling; until the
+ *      delivery the taken standby still holds its slot, and an aborted caller gives it back.
  *   4. Closing with a fork checked out and a refill (or a checkpoint save) in flight leaves nothing behind.
  * Real seams: `createCodingProveHost` over loopback universes with their own SQLite files, `openForkWarmReset`,
  * `resetWarmPod` and `LabForkPool`; the container engine and the fork launcher are the scripted edges.
@@ -346,15 +346,15 @@ function pool(t: TestContext, forkMemoryBytes = GIB) {
 const forkOf = (outcome: LabForkOutcome) =>
   outcome.kind === 'forked' ? outcome.fork : assert.fail(JSON.stringify(outcome))
 
-describe('taking a ready standby boots its replacement at once', () => {
-  it('the refill is under way before the taken fork is even re-admitted, and arms while it is held', async t => {
+describe('delivering a ready standby boots its replacement at once', () => {
+  it('the refill waits for the taken fork to be re-admitted, and arms while it is held', async t => {
     const p = pool(t)
     await p.prewarm()
     const admission = Promise.withResolvers<ForkReadmission>()
     p.holdReadmission(admission.promise)
     const checkout = p.state.fork(RUN, AbortSignal.timeout(4_000))
     await settle()
-    assert.equal(p.launched(), 2, 'the replacement boots beside the re-admission')
+    assert.equal(p.launched(), 1, 'the taken standby still holds its slot')
     admission.resolve({ kind: 'admitted' })
     const held = forkOf(await checkout)
     assert.equal(held.forkId, 'f1')
@@ -385,7 +385,7 @@ describe('taking a ready standby boots its replacement at once', () => {
     assert.equal(p.launched(), 2, 'teardown refills nothing')
   })
 
-  it('an aborted checkout mid re-admission disposes the taken fork and keeps its refill', async t => {
+  it('an aborted checkout mid re-admission gives the taken fork back: the next one gets it', async t => {
     const p = pool(t)
     await p.prewarm()
     const caller = new AbortController()
@@ -399,7 +399,10 @@ describe('taking a ready standby boots its replacement at once', () => {
     caller.abort(new Error('round over'))
     await assert.rejects(checkout, /round over/)
     await settle()
-    assert.deepEqual([...p.resources], ['f2:volume'])
+    assert.deepEqual([...p.resources].sort(), ['f1:container', 'f1:volume'])
+    p.holdReadmission(Promise.resolve({ kind: 'admitted' }))
+    assert.equal(forkOf(await p.state.fork(RUN, AbortSignal.timeout(4_000))).forkId, 'f1')
+    assert.equal(p.launched(), 2, 'its delivery boots the replacement')
     await p.state.disposeRun(RUN)
     assert.deepEqual([...p.resources], [])
   })
