@@ -92,11 +92,7 @@ export interface KernelCheckSpec {
   /** The capacity wait's clock (production: post-job-placement `wallClock`). */
   readonly clock: WaitClock
   readonly env: Env
-  readonly runLocal: (
-    argv: readonly string[],
-    cwd: string,
-    bounds: LocalCheckBounds,
-  ) => RunResult
+  readonly runLocal: (argv: readonly string[], cwd: string, bounds: LocalCheckBounds) => RunResult
   readonly scheduler: SchedulerSpawn
   readonly say: (line: string) => void
 }
@@ -180,7 +176,8 @@ const unframe = (r: RunResult): RunResult => unframeOutput(r, 'remote kernel che
 /** Run one kernel check: remote when `local` is disabled and the remote run is provably identical (module doc). */
 export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
   try {
-    const runHere = () => s.runLocal(s.local, s.cwd, { timeout: s.timeoutMs, killSignal: 'SIGKILL' })
+    const runHere = () =>
+      s.runLocal(s.local, s.cwd, { timeout: s.timeoutMs, killSignal: 'SIGKILL' })
     const command = {
       label: s.label,
       cwd: s.cwd,
