@@ -196,7 +196,8 @@ describe(`4D-02 R3-05: ${CASE} corpus pin (@kernel)`, () => {
     assert.equal(PIN.expected.confirmed, false)
     for (const f of LEASED) assert.ok(PIN.covers.files.includes(f), f)
     const baseline = PIN.exchanges.find(ex => ex.id === PIN.readDisclosurePin.lowBefore)
-    assert.ok(baseline?.body.includes('10% off') && baseline.body.includes('width:100%'))
+    assert.ok(baseline)
+    assert.ok(baseline.body.includes('10% off') && baseline.body.includes('width:100%'))
     assert.ok(
       !baseline.body.includes(SECRET),
       'the baseline spells the secret only percent-encoded',
