@@ -13,7 +13,6 @@ import { approvalPolicyMeta, RUN_PHASES, runLifecycleMeta, runLifecycleOf, runPh
 import { CONFIGURE_MODEL_LABEL, MODEL_REQUIRED_TITLE, useQuickAddModel } from '../settings/ModelRequiredGate.tsx'
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog.tsx'
 import { useRun, useRunModel } from './data.tsx'
-import { InspectAutopsyButton, InspectDevBadge } from './dev-mode.tsx'
 import { fmtAgo, fmtDur, fmtFullDateTime, fmtN, fmtTime, fmtUsd, host, plural, runLabel, short } from './format.ts'
 import { StatusGlyph } from './glyphs.tsx'
 import { BudgetPopover, deriveActiveLeaseGrants, GoalPopover, LeasesPopover, PolicyPopover, ScopePopover, TelemetryPopover } from './header-popovers.tsx'
@@ -297,8 +296,6 @@ export function RunHeader() {
           </button>
         </div>
       )}
-      <InspectDevBadge />
-      <InspectAutopsyButton />
       <span className="relative flex flex-none items-center gap-1.5" ref={wrap} data-testid="run-header-actions">
         {action}
         <button

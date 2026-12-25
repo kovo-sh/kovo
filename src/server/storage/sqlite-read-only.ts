@@ -1,5 +1,5 @@
 /**
- * The one read-only SQLite open used by `kovo inspect` (the `session-query` core and `Store({ readOnly: true })`).
+ * The one read-only SQLite open used by the forensics readers (the `session-query` core and `Store({ readOnly: true })`).
  */
 import { existsSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'

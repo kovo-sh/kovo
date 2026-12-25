@@ -1,5 +1,5 @@
 /**
- * Cross-artifact joins of the `kovo inspect` query core:
+ * Cross-artifact joins of the session-query core:
  *
  *   - `toolCallId <-> round <-> exchangeId`: explore round `N` archives its exchanges as `exchanges/r<N>-e<M>.meta.json`
  *     (each citing its `exchangeId`); `exchanges/r<N>.call.json` names the tool call that ran it. Without the call

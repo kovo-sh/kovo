@@ -24,7 +24,6 @@ import type { InspectorMap, InspectorProps } from '../pane.tsx'
 import { useToast } from '../toast.tsx'
 import { cn, httpCodeClass, runBtn, runDdItem, runIconBtn, RW } from '../tw.ts'
 import { redactedCurlFor } from './queue-read.tsx'
-import { DevExchangeJoins, DevRowBadge } from './dev-overlay.tsx'
 
 const ExchangeDetailTabs = lazy(() => import('./proof-viewers.tsx').then(m => ({ default: m.ExchangeDetailTabs })))
 
@@ -285,7 +284,6 @@ export function ExchangesView() {
                 : r.path}
             </span>
             {r.persona && group !== 'persona' && <span className="min-w-0 max-w-[160px] shrink"><Tag icon="lock" title={r.persona}>{r.persona}</Tag></span>}
-            {!r.denied && <DevRowBadge kind="exchange" method={r.method} origin={r.origin} pathAndQuery={r.path} />}
             {hitIds.has(r.id) && <span className="inline-flex flex-none text-fg-subtle" title="Matched in the body or headers by server search"><Icon name="search" size={12} /></span>}
             <span data-slot="waterfall" aria-hidden="true" className="relative h-1.5 w-[56px] flex-none overflow-hidden rounded-full bg-sunk max-[1180px]:hidden"
               title={r.dur != null ? fmtN(r.dur) + ' ms (log scale)' : undefined}>
@@ -431,7 +429,6 @@ function ExchangeInspectorBody({ sel, onRetry }: InspectorProps & { onRetry: () 
           : <Suspense fallback={<Section title="Headers"><Skeleton rows={5} /></Section>}>
             <ExchangeDetailTabs x={x} full={full} flagged={flagged} candidates={candidates} />
           </Suspense>}
-      <DevExchangeJoins exchangeId={id} workerId={wid ?? null} />
       {w && <Section title="Related">
         <LinkRow glyph={<StatusGlyph status={w.status} />} right={PHASE_LABEL[w.phase] ?? w.phase} trailing="workflow" onClick={() => links.worker(w.id)}>{w.title}</LinkRow>
         <LinkRow icon="surface" onClick={() => links.host(origin)}>{host(origin)} on the surface map</LinkRow>

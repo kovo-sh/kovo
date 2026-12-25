@@ -1,6 +1,6 @@
 /**
  * INSPECT-W3: the offline diagnostic scripts read run DBs, worker session DBs and kernel-input snapshots through the
- * `kovo inspect` session-query core (`src/server/session-query/`) and keep their CLI flags, output schemas and exit
+ * session-query core (`src/server/session-query/`) and keep their CLI flags, output schemas and exit
  * codes. Every case spawns the real script over synthetic fixtures.
  */
 import assert from 'node:assert/strict'

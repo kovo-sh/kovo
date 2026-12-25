@@ -45,7 +45,6 @@ import {
 import type { CompositeDagSummary } from './finding-verify-dag.tsx'
 import { FindingFooter, FixHistory, loadProof, useDismiss } from './finding-footer-actions.tsx'
 import type { FixPromptContext, ReplayRow } from './finding-footer-actions.tsx'
-import { DevFindingOverlay } from './dev-overlay.tsx'
 
 // Public surface (ReportView, proof viewers): verification gates, composite DAG, and the shared patch proposal card.
 export { canGeneratePatch, canVerifyFix, CompositeProofDagCard, EDGE_KIND_LABEL, extractCompositeProofSummary } from './finding-verify-dag.tsx'
@@ -443,7 +442,6 @@ export function FindingInspector({ sel }: InspectorProps) {
         origin: () => links.host(f.origin),
         category: cat ? () => links.cell(f.origin, cat) : undefined,
       })} />
-      <DevFindingOverlay findingId={f.id} workerIds={workers} />
 
       {view.impact && <Section title="Why it matters"><p><ProseWithCode>{view.impact}</ProseWithCode></p></Section>}
 
