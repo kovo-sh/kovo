@@ -1,0 +1,146 @@
+/**
+ * Whether the owner itself named the prober in the write that set up the probed object (`to=<prober id>`,
+ * `{"assignee":"<prober login>"}`): the prober's access is then the owner's explicit grant, never a finding. Pure over the
+ * sealed facts, and matched by VALUE alone: a field name is never read, so any framework's recipient field counts.
+ *
+ * The prober's wire identifiers, each host-attested:
+ *   - its persona handle and tenant ref;
+ *   - the identities the host sealed for it (`runGrantCustody.proberIdentity`: vault login, JWT `sub`;
+ *     `claims.probeIdentifiers`);
+ *   - the primary id and mailbox of its own self record: a served read that names no object (`GET /me`), whose
+ *     single (never listed) record states one of its attested identities.
+ * A number seen anywhere else in a response is no identity. Left out: everything that is the owner's identity too, and a
+ * handle that spells a role (`{"role":"member"}` grants a role, it names nobody).
+ */
+import { personaPrivileges } from '../../../domain/persona.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { readOwnPrimaryId } from '../../kernel/support/rbac-wire-premise-kit.ts'
+import { jsonPathLeaves, selfIdNorm } from '../../kernel/support/response-leaves.ts'
+import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import {
+  decodedRequestOf,
+  isAnonymousKisFact,
+  isServedStatus,
+  objectArgsOf,
+  principalOf,
+} from './wire-facts.ts'
+
+type JsonRecord = Readonly<Record<string, unknown>>
+
+/** The records of a JSON body that stand alone, by path: an array holds a listing, never the caller's own record. */
+function standaloneRecordsOf(f: KisFact): ReadonlyMap<string, JsonRecord> {
+  const parsed = f.responseJson === undefined ? parseJsonSafe(f.responseBody) : null
+  const root: unknown = parsed?.ok === true ? parsed.value : f.responseJson
+  const out = new Map<string, JsonRecord>()
+  const pending: [string, unknown][] = [['', root]]
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const [path, node] = next
+    if (node === null || typeof node !== 'object' || Array.isArray(node)) continue
+    out.set(path, node as JsonRecord)
+    for (const [key, value] of Object.entries(node)) pending.push([`${path}.${key}`, value])
+  }
+  return out
+}
+
+/** A whole served read whose request names no object: it can only answer for its caller, or the same for everyone. */
+const isSelectorlessRead = (f: KisFact): boolean => {
+  if (!isServedStatus(f.status) || carriesBrokerCutMark(f.responseHeaders)) return false
+  const { isReadOperation, argSlots } = decodedRequestOf(f)
+  return isReadOperation && argSlots.length === 0
+}
+
+/** One bare mailbox (`local@domain`, no whitespace). */
+const isMailbox = (text: string): boolean => {
+  const [local, domain, ...rest] = text.split('@')
+  return !!local && !!domain && rest.length === 0 && [...text].every(c => c.trim() !== '')
+}
+
+/** The primary ids and mailboxes of the self records `handle` was served, each stating one of `attested`. */
+function selfRecordIdsOf(
+  snapshot: KernelInputSnapshotV1,
+  handle: string,
+  attested: ReadonlySet<string>,
+): string[] {
+  const reads = snapshot.facts.filter(
+    f =>
+      f.exchangeId !== snapshot.claims.probe &&
+      !isAnonymousKisFact(snapshot, f) &&
+      isSelectorlessRead(f),
+  )
+  return reads
+    .filter(f => f.actorPersona === handle)
+    .flatMap(own => {
+      const others = reads
+        .filter(
+          f => f.actorPersona !== handle && f.origin === own.origin && f.path === own.path,
+        )
+        .map(standaloneRecordsOf)
+      return [...standaloneRecordsOf(own)].flatMap(([path, record]) => {
+        const texts = Object.values(record).map(selfIdNorm)
+        if (!texts.some(text => attested.has(text))) return []
+        const id = readOwnPrimaryId(record)
+        // Another principal was served the very same record there: it is a shared one, whoever it names.
+        const isShared = others.some(records => {
+          const theirs = records.get(path)
+          return id !== null && theirs !== undefined && readOwnPrimaryId(theirs) === id
+        })
+        if (isShared) return []
+        return [...(id === null ? [] : [id]), ...texts.filter(isMailbox)]
+      })
+    })
+}
+
+/** The values the host attests as `probe`'s actor and not as `owner`'s (trimmed, case-folded). */
+function proberIdentifiersOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  owner: KisFact,
+): ReadonlySet<string> {
+  const [me, them] = [principalOf(snapshot, probe), principalOf(snapshot, owner)]
+  if (me.handle === null || them.handle === null) return new Set()
+  const roles = new Set(
+    [
+      ...personaPrivileges,
+      ...snapshot.personas.map(p => p.role),
+      ...snapshot.facts.map(f => f.actorRole),
+    ].map(selfIdNorm),
+  )
+  const setOf = (values: readonly unknown[]): Set<string> =>
+    new Set(values.map(selfIdNorm).filter(v => v !== ''))
+  const handleOf = (handle: string): string[] => (roles.has(selfIdNorm(handle)) ? [] : [handle])
+
+  const sealed = snapshot.runGrantCustody?.proberIdentity
+  const attested = setOf([
+    ...handleOf(me.handle),
+    ...(sealed?.kind === 'attested' && sealed.persona === me.handle ? sealed.identities : []),
+    ...(snapshot.claims.probeIdentifiers ?? []),
+  ])
+  const ownerHandle = setOf(handleOf(them.handle))
+  const owners = setOf([
+    them.handle,
+    them.tenant,
+    ...selfRecordIdsOf(snapshot, them.handle, ownerHandle),
+  ])
+  // An owner of no known tenant may be of the prober's own: that ref then tells the two apart for nobody.
+  const tenant = them.tenant === null ? null : me.tenant
+  const mine = setOf([...attested, tenant, ...selfRecordIdsOf(snapshot, me.handle, attested)])
+  return new Set([...mine].filter(v => !owners.has(v)))
+}
+
+/**
+ * The anchor write of another principal assigned one of the prober's identifiers to a query, form, JSON or RPC argument.
+ * A path segment is no assignment: it names the object written to, whose serial id may equal a user's.
+ */
+export function anchorNamesProber(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
+  const anchor = snapshot.facts.find(f => f.exchangeId === snapshot.claims.anchor)
+  if (anchor === undefined || anchor.actorPersona === probe.actorPersona) return false
+  if (isAnonymousKisFact(snapshot, anchor) || isAnonymousKisFact(snapshot, probe)) return false
+  if (anchor.status < 200 || anchor.status > 399) return false
+  const decoded = decodedRequestOf(anchor)
+  if (decoded.isReadOperation) return false
+  const sent = jsonPathLeaves(objectArgsOf(anchor, decoded) ?? decoded.args)
+  if (sent === null) return false
+  const prober = proberIdentifiersOf(snapshot, probe, anchor)
+  return [...sent.values()].some(value => prober.has(value))
+}
