@@ -161,8 +161,8 @@ class EdgeSink {
 /**
  * Iterative JSON walk (no recursion, so adversarially deep JSON cannot blow the stack). Link targets per the
  * standards: a HAL `_links` / JSON:API `links` link object's `href`, or a JSON:API string link directly under the
- * container, is an `api_link` (a HAL `templated: true` href is an RFC 6570 URI template, not a URL); other link members (`title`, `name`, `meta`, ...) are not URLs. `__typename`
- * (GraphQL wire standard) names a type.
+ * container, is an `api_link` (a HAL `templated: true` href is an RFC 6570 URI template, not a URL); other link
+ * members (`title`, `name`, `meta`, ...) are not URLs. `__typename` (GraphQL wire standard) names a type.
  */
 function mineJson(root: unknown, base: URL, sink: EdgeSink): void {
   interface Frame {
