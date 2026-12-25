@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { lstatSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { connect as connectTcp, createServer as createTcpServer } from 'node:net'
-import type { AddressInfo, Server as TcpServer } from 'node:net'
+import type { AddressInfo, Server as TcpServer, Socket } from 'node:net'
 import { basename, isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { resolveMysqlFamilyBin } from './lab-db-mysql-client.ts'
 import type { LoopbackBind } from './lab-fork-origin.ts'
+import { readyOrExit } from './lab-fork-ready.ts'
 import type { LabDatabaseKind } from './lab-proxy-container-args.ts'
 import {
   LAB_PATHS,
@@ -21,6 +22,15 @@ import type { DockerRunner } from './lab-proxy-spec.ts'
 // Loopback -> proxy-container relay handshake (socket, target file, host forwarder)
 // ===========================================================================
 
+/**
+ * What one proxy container serves. `live_and_forks`: a booted run's proxy (the live target, every fork, the egress
+ * sink). `forks_only`: an attach run's proxy, which never joins the operator's network: only the `fork.sock` mux, with
+ * no live target, no TCP listener and no `kovo-egress` alias.
+ */
+export type LabProxyIngress =
+  | { readonly kind: 'live_and_forks'; readonly targetHost: string; readonly targetPort: number }
+  | { readonly kind: 'forks_only' }
+
 export interface LabProxyRunArgsInput {
   containerName: string
   networkName: string
@@ -28,8 +38,7 @@ export interface LabProxyRunArgsInput {
   proxyDir: string
   image?: string
   user: string
-  targetHost: string
-  targetPort: number
+  ingress: LabProxyIngress
   memoryLimit?: string
   cpus?: string
   pidsLimit?: number
@@ -67,19 +76,45 @@ function writeLabProxyTargetFile(dir: string, file: string, host: string, port: 
   }
 }
 
+/** The proxy container's two ingress listeners: the live target's, and the fork universes' preamble mux. */
+export type LabProxySocketFile = typeof LAB_PROXY_SOCKET_FILE | typeof LAB_FORK_SOCKET_FILE
+
+/** One real connect to a listener's socket: `null` once it accepts, else why it does not yet. */
+function dialLabProxySocket(socketPath: string): Promise<Error | null> {
+  return new Promise(resolve => {
+    const socket = connectTcp({ path: socketPath })
+    socket.once('connect', () => {
+      socket.destroy()
+      resolve(null)
+    })
+    socket.once('error', resolve)
+  })
+}
+
+/**
+ * Wait until every listener in `sockets` ACCEPTS a connection (a bound file alone proves nothing: it may be stale or
+ * not listening yet). A booted run's proxy serves both; a `forks_only` proxy never binds `proxy.sock`.
+ */
 export async function waitForLabProxySocket(
   dir: string,
-  timeoutMs = 15_000,
+  sockets: readonly [LabProxySocketFile, ...LabProxySocketFile[]],
+  timeoutMs: number,
   signal?: AbortSignal,
-): Promise<string> {
-  const socketPath = join(dir, LAB_PROXY_SOCKET_FILE)
+): Promise<void> {
   const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    signal?.throwIfAborted()
-    if (existsSync(socketPath)) return socketPath
-    await delay(50, undefined, { signal }).catch(() => undefined)
+  for (const file of sockets) {
+    for (;;) {
+      signal?.throwIfAborted()
+      const refused = await dialLabProxySocket(join(dir, file))
+      if (refused === null) break
+      if (Date.now() >= deadline)
+        throw new Error(
+          `Lab proxy handshake socket ${file} did not accept within ${timeoutMs}ms: ${refused.message}`,
+          { cause: refused },
+        )
+      await delay(50, undefined, { signal })
+    }
   }
-  throw new Error(`Lab proxy did not create its handshake socket within ${timeoutMs}ms.`)
 }
 
 /**
@@ -129,6 +164,27 @@ export function removeLabForkTarget(dir: string, forkId: string): void {
   rmSync(join(dir, labForkTargetFile(forkId)), { force: true })
 }
 
+/**
+ * Pipe two `allowHalfOpen` sockets both ways. One side's EOF only ends the other's write side after its queued bytes
+ * flush (`pipe` calls `end()`), so a `Connection: close` body is never cut and a client may still read its answer after
+ * it ended its request; a side that closes WITHOUT an EOF (reset, destroy) tears both down at once.
+ * `LAB_PROXY_SCRIPT` relays its own hop the same way.
+ */
+function relayHalfOpen(a: Socket, b: Socket): void {
+  const teardown = () => {
+    a.destroy()
+    b.destroy()
+  }
+  for (const socket of [a, b]) {
+    socket.on('error', teardown)
+    socket.on('close', () => {
+      if (!socket.readableEnded) teardown()
+    })
+  }
+  a.pipe(b)
+  b.pipe(a)
+}
+
 type LoopbackRoute = { readonly kind: 'live' } | { readonly kind: 'fork'; readonly forkId: string }
 
 function bindLoopbackForwarder(
@@ -137,39 +193,10 @@ function bindLoopbackForwarder(
   bind: LoopbackBind,
 ): Promise<{ server: TcpServer; port: number }> {
   return new Promise((resolvePromise, reject) => {
-    const server = createTcpServer(clientSocket => {
-      const upstream = connectTcp({ path: socketPath })
+    const server = createTcpServer({ allowHalfOpen: true }, clientSocket => {
+      const upstream = connectTcp({ path: socketPath, allowHalfOpen: true })
       if (route.kind === 'fork') upstream.write(`FORK ${route.forkId}\n`)
-      clientSocket.pipe(upstream)
-      upstream.pipe(clientSocket)
-      const teardown = () => {
-        try {
-          clientSocket.destroy()
-        } catch {
-          /* ignore */
-        }
-        try {
-          upstream.destroy()
-        } catch {
-          /* ignore */
-        }
-      }
-      clientSocket.on('error', teardown)
-      upstream.on('error', teardown)
-      clientSocket.on('close', () => {
-        try {
-          upstream.destroy()
-        } catch {
-          /* ignore */
-        }
-      })
-      upstream.on('close', () => {
-        try {
-          clientSocket.destroy()
-        } catch {
-          /* ignore */
-        }
-      })
+      relayHalfOpen(clientSocket, upstream)
     })
     server.once('error', reject)
     server.listen(0, bind, () => {
@@ -208,6 +235,10 @@ function readinessProbeOf(kind: LabDatabaseKind | null, port: number): Readiness
   }
 }
 
+/**
+ * Wait for a sidecar's port. A sidecar that stops rejects with its exit diagnostics; an expired wait is advisory (an
+ * image without `node` can never answer the TCP probe): the app health check is the authoritative gate.
+ */
 export async function waitForContainerPort(
   docker: DockerRunner,
   containerName: string,
@@ -215,7 +246,6 @@ export async function waitForContainerPort(
   options: { kind?: LabDatabaseKind | null; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<void> {
   const timeoutMs = options.timeoutMs ?? 10_000
-  const deadline = Date.now() + timeoutMs
   const probeJs = `const net=require('net');const s=net.connect(${port},'127.0.0.1',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),1000);`
   const probe = readinessProbeOf(options.kind ?? null, port)
   // One executor for the whole wait: a resolved admin binary is cached on it, a failed resolution retried.
@@ -240,17 +270,13 @@ export async function waitForContainerPort(
         return assertNever(probe)
     }
   }
-  while (Date.now() < deadline) {
-    options.signal?.throwIfAborted()
-    try {
-      const signal = AbortSignal.timeout(2_000)
-      await docker(['exec', containerName, ...(await probeArgv(signal))], signal)
-      return
-    } catch {
-      await delay(200, undefined, { signal: options.signal }).catch(() => undefined)
-    }
-  }
-  // Readiness of optional sidecars is advisory: the app health check is the authoritative gate.
+  await readyOrExit(docker, {
+    containerName,
+    probeArgv: async signal => ['exec', containerName, ...(await probeArgv(signal))],
+    timeoutMs,
+    attemptTimeoutMs: 2_000,
+    signal: options.signal ?? new AbortController().signal,
+  })
 }
 
 // ===========================================================================
