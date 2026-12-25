@@ -21,7 +21,8 @@
  * ledgered on the ticket (`orphanRepairEscalation`, never re-dispatched at that sha) and in the --status ledger
  * (ORPHAN_REPAIR_ESCALATED), and files one `pull` coord-backlog row. Every other status runs `--auto-repair 1` with
  * the orphan brief: `model: opus, allowKernel` + `--kernel-review` when the branch diff touches a kernel-manifest
- * file (or the diff is unknown: fail closed to the kernel lane), else `model: sol` with `--pool auto`.
+ * file (or the diff is unknown: fail closed to the kernel lane), else no `model` (the dispatcher's
+ * non-kernel implement default) with `--pool auto`.
  *
  * Ownership: the sweeper takes the stream's repair claim (proves no live owner and serializes concurrent
  * sweepers; no cross-bot subsystem lock: merge-train-orphan-lock.mts), records
@@ -813,4 +814,4 @@ function prepareJob(
 }
 
 const routeLabel = (j: { kernel: boolean; bounded: boolean }) =>
-  `${j.kernel ? 'opus+kernel' : j.bounded ? 'opus' : 'sol/local'}${j.bounded ? '/bounded' : ''}`
+  `${j.kernel ? 'opus+kernel' : j.bounded ? 'opus' : 'default/pool'}${j.bounded ? '/bounded' : ''}`
