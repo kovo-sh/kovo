@@ -42,8 +42,8 @@ import {
   type KisArm,
   type KisArmHolder,
 } from './kis-capsule-arms.ts'
+import { causalCapsuleCanaries } from './kis-causal-canaries.ts'
 import {
-  causalCapsuleCanaryValues,
   causalCapsuleClaimsOf,
   causalKisVerdictOf,
   KIS_CAUSAL_ORACLE,
@@ -357,14 +357,6 @@ export function captureCausalProofSnapshot(
   for (const { actorPersona: h } of request.ledger) {
     if (h && !personas.has(h)) personas.set(h, { handle: h, tenantRef: null, role: null })
   }
-  const canaries = causalCapsuleCanaryValues(request).map((value): KisCanary => ({
-    value,
-    purpose: 'causal_delta_mint',
-    ownerPersona: 'host',
-    ownerTenant: null,
-    mintedInExchangeId: null,
-    mintedSeq: null,
-  }))
   return {
     schemaVersion: KIS_CAUSAL_SCHEMA_VERSION,
     armIdentitySchemaVersion: KIS_ARM_IDENTITY_SCHEMA_VERSION,
@@ -379,7 +371,7 @@ export function captureCausalProofSnapshot(
       ...causalCapsuleClaimsOf(request),
       transcript: request.ledger.map(e => e.exchangeId),
     },
-    canaries,
+    canaries: causalCapsuleCanaries(request, personas),
     policyPremise: null,
     verdict: {
       confirmed: v.confirmed,

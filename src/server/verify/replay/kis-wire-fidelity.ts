@@ -19,6 +19,7 @@ import {
 import { BROKER_CUT_MARK_HEADER, carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { mintWireSpellings, tryParseJson } from '../coding-prove/prove-handle-subst.ts'
 import type { KernelInputSnapshotV1 } from './kernel-input-snapshot.ts'
+import { causalCapsuleShieldStrings } from './kis-causal-canaries.ts'
 import { digestStandInRuns } from './kis-digest-stand-ins.ts'
 
 const PLACEHOLDER = '[redacted]'
@@ -121,10 +122,10 @@ function restoreOverwrittenShields(
 
 /**
  * Every host-minted value redaction must keep verbatim in a capsule: its canary records, the claims' own canaries and
- * marker, and a header contract's canary origin, each in every wire spelling (the kernel's leaf readers decode `%XX`).
+ * marker, a header contract's canary origin and a causal request's own shielded values, each in every wire spelling (the kernel's leaf readers decode `%XX`).
  */
 export function capsuleShieldedCanariesOf(
-  s: Pick<KernelInputSnapshotV1, 'canaries' | 'claims' | 'headerContract'>,
+  s: Pick<KernelInputSnapshotV1, 'canaries' | 'claims' | 'headerContract' | 'causal'>,
 ): readonly string[] {
   const { victimCanary, mutationCanary, readbackMarker } = s.claims
   const minted = [
@@ -133,6 +134,7 @@ export function capsuleShieldedCanariesOf(
     mutationCanary,
     readbackMarker,
     s.headerContract?.canaryOrigin,
+    ...(s.causal === undefined ? [] : causalCapsuleShieldStrings(s.causal)),
   ].filter((v): v is string => typeof v === 'string' && v !== '')
   return [...new Set(minted.flatMap(mintWireSpellings))]
 }

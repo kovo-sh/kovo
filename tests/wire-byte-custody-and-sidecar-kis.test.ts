@@ -611,3 +611,45 @@ describe('G8: a repeated query name is read losslessly', () => {
     assert.equal(s.facts.at(-1)?.exchangeId, 'sibling', 'the judged round comes first')
   })
 })
+
+describe('a causal secret is owned only by the principal whose recorded request sent it', () => {
+  const SECRET = 'a7c3e91f5b2d4860a7c3e91f5b2d4860'
+  /** `owner` plants a secret `prober` later reads; `sent` is what the cited plant's request carried. */
+  const mintOf = (sent: string) => {
+    const base = crossTenantRequest(
+      [],
+      create({ requestBody: `{"memo":"${sent}"}`, tenant: 'org-b' }),
+    )
+    const request = {
+      family: 'sensitive_disclosure',
+      premises: [],
+      ledger: base.ledger,
+      boundary: {
+        dimension: 'authn',
+        probe: 'probe',
+        control: { kind: 'anon_denied', ctrl: 'anon' },
+        entitlement: { kind: 'credential_custody', standing: { kind: 'never_issued' } },
+      },
+      disclosure: {
+        kind: 'secret_mint',
+        mint: { mintId: 'm-1', alphabet: '0123456789abcdef', length: 32, value: SECRET },
+        plant: 'create',
+        lowBefore: 'before',
+        exposure: 'probe',
+        fieldPath: key('memo'),
+        anonControl: 'anon',
+        otherWrites: [],
+      },
+    } as unknown as CausalProofRequest
+    const [mint] = captured(request).canaries
+    assert.equal(mint?.value, SECRET)
+    return [mint.ownerPersona, mint.ownerTenant, mint.mintedInExchangeId]
+  }
+
+  it('TP: the plant that sent the secret owns it', () => {
+    assert.deepEqual(mintOf(SECRET), ['owner', 'org-b', 'create'])
+  })
+  it('clean twin: a cited plant that never sent it owns nothing', () => {
+    assert.deepEqual(mintOf('something else'), ['host', null, null])
+  })
+})
