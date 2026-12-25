@@ -14,6 +14,7 @@
  * therefore always observe the committed row via `eventsAfter`.
  */
 import type { EventEmitter } from 'node:events'
+import { sql } from 'drizzle-orm'
 import type { drizzle } from 'drizzle-orm/node-sqlite'
 import { toRunEventDtoV1, type RunEventDto } from '../../shared/run-events.ts'
 import { redact, redactJsonValue } from '../redact.ts'
@@ -28,26 +29,46 @@ export interface RunEventSinkConfig {
   workspaceId: string
   context: DbContext
   emitter: EventEmitter
+  /** Flushes queued exchange rows ahead of an append, so events keep their order after the exchanges they follow. */
+  beforeStatement: () => void
 }
+
+/** One event insert, prepared once per sink: a live run appends several events per broker hop. */
+const prepareEventInsert = (db: RunEventSinkConfig['db'], workspaceId: string) =>
+  db.insert(tables.events).values({
+    workspaceId,
+    runId: sql.placeholder('runId'),
+    kind: sql.placeholder('kind'),
+    message: sql.placeholder('message'),
+    detail: sql.placeholder('detail'),
+    createdAt: sql.placeholder('createdAt'),
+  }).returning().prepare()
 
 export class RunEventSink {
   private readonly db: ReturnType<typeof drizzle>
   private readonly workspaceId: string
   private readonly context: DbContext
   private readonly emitter: EventEmitter
+  private readonly beforeStatement: () => void
+  private insertStatement: ReturnType<typeof prepareEventInsert> | undefined
 
   constructor(config: RunEventSinkConfig) {
     this.db = config.db
     this.workspaceId = config.workspaceId
     this.context = config.context
     this.emitter = config.emitter
+    this.beforeStatement = config.beforeStatement
   }
 
   /** Persist one (redacted) run event and publish it after commit. */
   append(runId: string | null, kind: string, message: string, detail: Record<string, unknown> = {}): EventRow {
-    const inserted = withBusyRetry(() => this.db.insert(tables.events).values({
-      workspaceId: this.workspaceId, runId, kind, message: redact(message), detail: redactJsonValue(detail), createdAt: Date.now(),
-    }).returning().get())
+    const inserted = withBusyRetry(() => {
+      this.insertStatement ??= prepareEventInsert(this.db, this.workspaceId)
+      this.beforeStatement()
+      return this.insertStatement.get({
+        runId, kind, message: redact(message), detail: redactJsonValue(detail), createdAt: Date.now(),
+      })
+    })
     this.publish([inserted])
     return inserted
   }

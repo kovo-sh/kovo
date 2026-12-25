@@ -359,9 +359,7 @@ export class Store {
           if (typeof value !== 'function') return value
           if (property === 'prepare' || property === 'exec') {
             return (...args: unknown[]) => {
-              if (this.session && !this.session.isFlushing && this.session.txDepth === 0) {
-                this.session.flushPendingWrites()
-              }
+              this.session?.flushBeforeStatement()
               return (value as (...params: unknown[]) => unknown).apply(target, args)
             }
           }

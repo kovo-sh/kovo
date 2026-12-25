@@ -8,6 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, describe, it } from 'node:test'
 import type { InProcessPersonaConfig } from '../src/server/app/in-process-execution-seam.ts'
@@ -234,6 +235,19 @@ describe('quirk seam pool (Rung-1 bench)', () => {
     const omitted = await leasedCell(pool, t)
     assert.equal(pool.storage.run(omitted.result.runId).maxRpsPerOrigin, 10)
     assert.equal(omitted.result.hostCounters['seam.in_process.max_rps_clamped'], undefined)
+  })
+
+  it('launches no container engine CLI: no container publishes an in-process fixture', async () => {
+    const launched: unknown[] = []
+    const onAdmitted = (message: unknown) => void launched.push(message)
+    subscribe('lab.sandbox_rule.allowlist_checked', onAdmitted)
+    try {
+      const out = await leasedCell(pool, twin(`engine-${randomUUID()}`), undefined, 200)
+      assert.equal(out.result.stopReason, 'completed', out.result.error ?? '')
+    } finally {
+      unsubscribe('lab.sandbox_rule.allowlist_checked', onAdmitted)
+    }
+    assert.deepEqual(launched, [])
   })
 
   it('runs 32 real-seam cells over the pooled slots at maxRpsPerOrigin 200', async () => {
