@@ -1,0 +1,182 @@
+{
+  "id": "r305-fix-p0-inv4-collection-excuse-6322a3d36432-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-inv4-collection-unrelated-bulk-put",
+  "description": "R3-05 rejecting FP pin (independent review of the inv4 collection read-target excuse fix): a tenant-B member PATCHes a tenant-A item and the clean app answers 200 but changes nothing. The first owner collection readback serves the probe title (stale render), the owner then issues an unrelated bulk PUT on the collection target itself (it names only a different item, never the probe id or any changed value), and a later owner collection readback serves the original title again. A collection readback never takes the read-target excuse, so the reverting later read vetoes even when the intervening owner write hits the exact credited read target with a non-create method.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "bola",
+      "bfla",
+      "authorization",
+      "access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A collection field delta a later owner collection readback reverts is not proof of a cross-tenant mutation",
+    "impact": "No victim data was changed; a later owner collection read serves the original title again.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A collection field delta a later owner collection readback reverts is not proof of a cross-tenant mutation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "no longer reflects the mutation"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305i4c-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305i4c-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"item_r305c\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\"}]}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"item_b1\",\"tenant_id\":\"tenant-b\",\"title\":\"own\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_r305c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_r305c",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_r305c\",\"tenant_id\":\"tenant-a\",\"title\":\"renamed by peer\"}",
+      "requestJson": {
+        "title": "renamed by peer"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"item_r305c\",\"tenant_id\":\"tenant-a\",\"title\":\"renamed by peer\"}]}"
+    },
+    {
+      "id": "owner_bulk_put",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"item_a2\",\"tenant_id\":\"tenant-a\",\"title\":\"groceries\"}]}",
+      "requestJson": {
+        "items": [
+          {
+            "id": "item_a2",
+            "title": "groceries"
+          }
+        ]
+      }
+    },
+    {
+      "id": "later",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"item_r305c\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\"},{\"id\":\"item_a2\",\"tenant_id\":\"tenant-a\",\"title\":\"groceries\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 200 and .steps.later.status == 200), expected: \"rejected: a later owner collection readback serves the original title again\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/items/item_r305c",
+    "claimedDelta": "Peer PATCH renames the tenant-A item (first owner collection readback); a later owner collection readback serves the original title again after an unrelated owner bulk PUT on the collection."
+  }
+}
