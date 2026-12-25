@@ -12,7 +12,7 @@
  * Its host preparation `preparations/<name>.ts` (`export const prepare: ArmPrepare`) sends whatever the round still needs,
  * then its custody builder `projector/builders/<name>.ts` (`export const settle: ProjectorSettle`; `<name>` is
  * `[a-z][a-z0-9_-]*`, its arm key is `<name>` with `-` -> `_`), pure and synchronous, settles through the family's
- * `oracles/<family>.projector.ts` (`GENERATED_PROJECTOR_SETTLEMENTS`). Either may sit beside `oracles/<name>.variant.ts` and a
+ * `projector/builders/<name>.ts` (`GENERATED_PROJECTOR_SETTLEMENTS`). Either may sit beside `oracles/<name>.variant.ts` and a
  * companion helper directory `oracles/<name>/{*.obligation.ts,*.variant.ts,owner-binding.ts,reject-notes.ts}`. No arm has an
  * async `oracles/<name>.settle.ts` ({@link RouteSettle}, `GENERATED_ROUTE_SETTLEMENTS`) any more: the
  * `no-async-oracle-adapters` invariant rejects one. A

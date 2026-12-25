@@ -1,7 +1,7 @@
 /**
  * Test-only custody dispatcher: judge one host-shaped non-authz custody request with its untouched kernel oracle and
  * relay the verdict through the production relays (`verify/inline/non-authz-dispatch.ts`). Live rounds reach the same
- * kernel entries through their family projectors (`projector/live-settlement.ts`).
+ * kernel entries through their custody builders (`projector/kernel-kis-judge.ts`).
  */
 import {
   evaluateProtocolStateOracle,

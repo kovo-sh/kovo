@@ -1,7 +1,7 @@
 /**
  * Clean 3-part proving layer: an oracle judges one frozen transcript, and only the host tactic loop sends.
  *
- *   - `oracles/<family>.projector.ts` and `projector/**` are pure and synchronous: no `async`, `await`, `Promise` or
+ *   - `projector/**` is pure and synchronous: no `async`, `await`, `Promise` or
  *     dynamic `import()`, and no value import of a host module that sends ({@link SENDING_MODULES}), so evaluating one
  *     universal candidate can never change the transcript the next one reads;
  *   - no async settlement adapter (`*.settle.ts`, or an exported `settle` typed `RouteSettle` under any other name) under
@@ -32,8 +32,7 @@ const SENDING_MODULES: ReadonlySet<string> = new Set(
 /** The async settlement adapters still live, by basename under `oracles/`: none, and none may be added. */
 const ASYNC_ADAPTER_DEBT: ReadonlySet<string> = new Set()
 
-const isPure = (rel: string): boolean =>
-  rel.endsWith('.projector.ts') || rel.startsWith(`${PROVE}/projector/`)
+const isPure = (rel: string): boolean => rel.startsWith(`${PROVE}/projector/`)
 
 const lineOf = (sf: ts.SourceFile, n: ts.Node): number =>
   sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
@@ -103,8 +102,6 @@ function check(ctx: RepoInvariantContext): string[] {
   return out
 }
 
-const PURE = 'export const projector = { project: (input) => input }\n'
-
 export const invariant: RepoInvariant = {
   id: 'no-async-oracle-adapters',
   description:
@@ -112,7 +109,6 @@ export const invariant: RepoInvariant = {
   check,
   fixtures: {
     clean: {
-      [`${ORACLES}/tenancy_canary.projector.ts`]: PURE,
       [`${PROVE}/projector/builders/tenancy.ts`]:
         'export const settle: ProjectorSettle = ctx => ctx\n',
       'src/server/remediation/gate.ts':
@@ -122,9 +118,9 @@ export const invariant: RepoInvariant = {
     violating: {
       [`${ORACLES}/fresh_family.settle.ts`]: 'export const settle = async ctx => ctx\n',
       [`${ORACLES}/renamed.adapter.ts`]: 'export const settle: RouteSettle = async ctx => ctx\n',
-      [`${ORACLES}/tenancy_canary.projector.ts`]:
-        "import { dispatchExchange } from '../prove-host-dispatch.ts'\n" +
-        'export const projector = { project: async (input) => await dispatchExchange(input) }\n',
+      [`${PROVE}/projector/builders/tenancy.ts`]:
+        "import { dispatchExchange } from '../../prove-host-dispatch.ts'\n" +
+        'export const settle = async ctx => await dispatchExchange(ctx)\n',
       [`${PROVE}/prove-live.ts`]: "import { retestProveScript } from './retest-prove-script.ts'\n",
       [RETEST_SHIM]: 'export const retestProveScript = () => null\n',
     },
