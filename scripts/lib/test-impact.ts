@@ -159,7 +159,7 @@ export interface ImpactResult {
 
 export const DEFAULT_MAX_CLOSURE_RATIO = 0.4
 
-const FAST_TEST_RE = /^tests\/(?:(?:sim|kernel-prop|chaos)\/)?[^/]+\.test\.ts$/
+const FAST_TEST_RE = /^tests\/(?:(?:sim|kernel-prop|chaos|coding-prove)\/)?[^/]+\.test\.ts$/
 /**
  * Always-on spine of every scoped (non-narrow) selection. The kernel suite (KERNEL_SUITE_RE) joins it whenever a
  * change is kernel-touched: a kernel/metadata file, any file below KERNEL_DIRS, or a kernel-observed dependency.
@@ -255,7 +255,7 @@ export function listFastTests(
       f => /^tests\/.+\.test\.ts$/.test(f) && !excluded.has(f) && existsSync(resolve(root, f)),
     ),
   )
-  for (const sub of ['', 'sim/', 'kernel-prop/', 'chaos/']) {
+  for (const sub of ['', 'sim/', 'kernel-prop/', 'chaos/', 'coding-prove/']) {
     let names: string[]
     try {
       names = readdirSync(resolve(root, 'tests', sub))

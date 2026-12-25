@@ -79,7 +79,7 @@ function categorizedRunnerFiles(): Set<string> {
 
 test('t2-ui-tier: no backend fast suite loads Playwright or launches Chromium outside the allowlist', () => {
   const excluded = categorizedRunnerFiles()
-  const backend = ['tests', 'tests/sim', 'tests/kernel-prop', 'tests/chaos']
+  const backend = ['tests', 'tests/sim', 'tests/kernel-prop', 'tests/chaos', 'tests/coding-prove']
     .flatMap(listTests)
     .filter(f => !excluded.has(f))
   assert.ok(backend.length > 100, `expected >100 backend fast suites, got ${backend.length}`)

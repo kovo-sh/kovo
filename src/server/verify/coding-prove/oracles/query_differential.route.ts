@@ -13,6 +13,8 @@ export const spec: RouteRow = {
   isolation: { kind: 'origin_bound' },
   nonAuthz: true,
   effectPlane: 'response',
+  anonControlPolicy: 'none',
+  preProbeIntent: 'none',
   menuRank: 80,
   personas: 'any',
   route: ['query_differential', 'query_differential', 'sqli'],
