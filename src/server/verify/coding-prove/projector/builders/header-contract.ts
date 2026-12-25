@@ -169,7 +169,7 @@ const judge = (
 /** A round without two distinct `kovo.http` arms: its script pages when they are the arms, else the typed gap. */
 function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionResult {
   const { core, state, input } = ctx
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const { mode, canary, variant, control, scripted } = headerContractArmsOf(ctx)
   const missingArms = (
     hint: string,

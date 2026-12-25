@@ -146,7 +146,7 @@ export function settleEconomicConservation(
   state: RoundState,
   input: ProofScriptInput,
 ): RoundExecutionResult {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const shaped = liveConservationInputOf(core, state)
   if (shaped.kind !== 'shaped')
     return rejectedSettlement(pathTemplate, shaped.kind, shaped.detail, 'economic_conservation')

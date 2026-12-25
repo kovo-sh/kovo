@@ -78,6 +78,7 @@ const exchange = (seq: number, persona: string, status: number): RecordedProveEx
 })
 
 const ROUND: RejectedRoundRecord = {
+  probeAdjudication: null,
   exchanges: [exchange(1, 'alice', 200), exchange(2, 'bob', 200)],
   mintKinds: [],
   browserRoleTags: [],

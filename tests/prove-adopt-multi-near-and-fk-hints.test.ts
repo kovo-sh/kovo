@@ -52,6 +52,7 @@ describe('FactGraph `#seq` keys name the in-round hop', () => {
     const issuer = exchange('gx-roster-1', 2, 'owner_b')
     const probe = exchange('gx-probe-1', 3, 'member_a')
     const lines = proveRejectionDetailOf({
+      probeAdjudication: null,
       result: {
         reasonCode: 'intervening_share_or_grant',
         failedStage: 'intervening_share_or_grant',

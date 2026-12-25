@@ -55,7 +55,7 @@ export function settleAppStatedLimitsRound(
   state: RoundState,
   input: ProofScriptInput,
 ): RoundExecutionResult {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const reject = (code: string, hint: string) =>
     rejectedSettlement(pathTemplate, code, hint, APP_STATED_LIMITS_ORACLE)
   switch (core.evidence.kind) {

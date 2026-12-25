@@ -24,7 +24,10 @@ import {
   ProveRoundCancelledError,
   runRoundScriptWithTimeout,
 } from '../src/server/verify/coding-prove/prove-round-lifecycle.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   timingDoseRescaledSchedule,
   timingDoseSchedulePlan,
@@ -32,6 +35,7 @@ import {
 import { settle as settleTimingDose } from '../src/server/verify/coding-prove/projector/builders/timing-dose.ts'
 import { collectTimingDoseTrials } from '../src/server/verify/coding-prove/prove-timing-dose-settlement.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
 
 const RESCALED = 'coding_prove.timing_dose.unit_rescaled'
 /** A shuffled `0 / u / 2u` block order (6 blocks, like the host mint), fixed so order preservation is checkable. */
@@ -82,6 +86,7 @@ const core = testProveHostCore({ runId: 'run-abn-live-timing-rescale', targetOri
 
 function roundState(): RoundState {
   return {
+    ...newRoundExecLedgers(),
     ...{ round: 1, explore: true, mints: new Map(), canaries: [], mathChallenges: [] },
     ...{ booleanPairs: [], booleanOperands: [], exchanges: [], deferred: [], oobMints: [] },
     ...{ seq: 100, notes: new Map() },
@@ -129,6 +134,7 @@ async function settle(mechanism: string, unitSeconds: number, budgetMs: number) 
       name => counters.push(name),
     )
     const out = settleTimingDose({
+      envelope: sealRoundEnvelope(core, state),
       core,
       state,
       input,

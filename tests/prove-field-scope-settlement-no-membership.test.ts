@@ -9,7 +9,10 @@ import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const core = {
@@ -48,6 +51,7 @@ const ex = (seq: number, roleTag: string): RecordedProveExchange =>
 
 const roundState = (cliArgs: Record<string, unknown>): RoundState =>
   ({
+    ...newRoundExecLedgers(),
     round: 1,
     explore: false,
     mints: new Map(),

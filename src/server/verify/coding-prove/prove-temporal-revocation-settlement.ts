@@ -278,7 +278,7 @@ export function settleTemporalSameSurface(
   state: RoundState,
   input: ProofScriptInput,
 ): RoundExecutionResult {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const reject = (code: string, hint: string): RoundExecutionResult =>
     rejectedSettlement(pathTemplate, code, hint, FAMILY)
   const factLog = evidenceFactLog(core.evidence)
@@ -333,7 +333,7 @@ export function settleTemporalSameSurface(
         'probe: () => user.fetch(revokeUrl, init) }).',
     )
   }
-  adjudicateRoundProbe(state.exchanges, arms.get('revocationEvent')!, arms.values())
+  adjudicateRoundProbe(state, arms.get('revocationEvent')!, arms.values())
   // DJ-SSM S3: an account-scoped revocation of a shared run persona is a host gap, never kernel evidence.
   // A revocation addressing a shared persona's attested own principal is `shared`, whatever wire echoed that id earlier.
   const revocation = arms.get('revocationEvent')!

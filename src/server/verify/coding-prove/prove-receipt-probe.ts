@@ -8,6 +8,7 @@
  * A settlement that knows the kernel's own probe input stamps it as `receipt.probeExchangeId` ({@link
  * withSettledProbe}); a stamp the receipt cites wins over the round anchor, a stamp outside the receipt is ignored.
  */
+import { unadjudicated, type RoundProbeSource } from './prove-round-probe.ts'
 import { roundProbeOf } from './prove-round-state.ts'
 
 /** The receipt's cited exchange ids (fact-log ids); a malformed / absent list cites none. */
@@ -22,16 +23,17 @@ export function receiptExchangeIdsOf(
 export function receiptProbeExchangeIdOf<
   E extends { readonly exchangeId: string; readonly roleTag?: string },
 >(
-  exchanges: readonly E[],
+  round: RoundProbeSource<E>,
   receipt: Readonly<Record<string, unknown>> | null | undefined,
 ): string | null {
   const cited = receiptExchangeIdsOf(receipt)
   if (cited.size === 0) return null
   const settled = receipt?.['probeExchangeId']
   if (typeof settled === 'string' && cited.has(settled)) return settled
-  const anchor = roundProbeOf(exchanges)
+  const anchor = roundProbeOf(round)
   if (anchor !== undefined && cited.has(anchor.exchangeId)) return anchor.exchangeId
-  return roundProbeOf(exchanges.filter(e => cited.has(e.exchangeId)))?.exchangeId ?? null
+  const citedHops = round.exchanges.filter(e => cited.has(e.exchangeId))
+  return roundProbeOf(unadjudicated(citedHops))?.exchangeId ?? null
 }
 
 /**

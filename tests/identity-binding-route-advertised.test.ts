@@ -36,6 +36,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
+import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CASE_ID = 'c80-authenticated-self-reset-s1-fp'
@@ -133,6 +134,7 @@ function settle(
   const { core, state } = roundOf(c)
   const counters: string[] = []
   const r = settleAuthStateMachine({
+    envelope: sealRoundEnvelope(core, state),
     core: { ...core, onCounter: (n: string) => counters.push(n) },
     state,
     input: {

@@ -34,6 +34,7 @@ import {
   proveHostTestPorts,
   testProveHostCore,
 } from './helpers/prove-host-test-ports.ts'
+import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
 
 type Twin = 'vuln' | 'clean'
 type Arm = 'compute_expr' | 'header_contract' | 'query_differential'
@@ -296,7 +297,13 @@ describe('projector settlement structure', () => {
     for (const arm of ['compute_expr', 'header_contract'] as const) {
       const input = { oracle: arm, script: '' }
       const prepared = { kind: 'transcript' } as const
-      const out = GENERATED_PROJECTOR_SETTLEMENTS[arm]({ core, state, input, prepared })
+      const out = GENERATED_PROJECTOR_SETTLEMENTS[arm]({
+        envelope: sealRoundEnvelope(core, state),
+        core,
+        state,
+        input,
+        prepared,
+      })
       assert.equal(out instanceof Promise, false, arm)
       assert.equal(out.confirmed, false, `${arm}: an empty round proves nothing`)
     }
@@ -305,6 +312,7 @@ describe('projector settlement structure', () => {
     assert.throws(
       () =>
         GENERATED_PROJECTOR_SETTLEMENTS.query_differential({
+          envelope: sealRoundEnvelope(core, state),
           ...{ core, state, input },
           prepared: { kind: 'transcript' },
         }),

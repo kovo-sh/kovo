@@ -108,7 +108,7 @@ export async function prepareAntiAbuseParity(
   replay: ReadbackReplay,
   drive: FormLoginDrive,
 ): Promise<PreparedAntiAbuse> {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const reject = (
     code: string,
     hint: string,

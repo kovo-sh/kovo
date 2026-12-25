@@ -237,7 +237,7 @@ describe('browser_exec receipt attribution (P0)', () => {
     assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
     assert.equal(out.pathTemplate, '/en/:id/print-email/:id')
     // The decisive-probe fallback names the unrelated last HTTP hop: the receipt must not attribute to it.
-    const decisive = probeExchangeOf(state.exchanges)?.exchangeId ?? null
+    const decisive = probeExchangeOf(state)?.exchangeId ?? null
     assert.equal(decisive, 'ex-2')
     const target = hostReceiptTargetOf(out.receipt ?? null, decisive)
     assert.equal(target.kind, 'executing_page')

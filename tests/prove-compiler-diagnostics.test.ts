@@ -84,6 +84,7 @@ const record = (
   list: readonly Ex[],
   mintKinds: readonly string[] = [],
 ): RejectedRoundRecord => ({
+  probeAdjudication: null,
   exchanges: exchanges(round, list),
   mintKinds,
   browserRoleTags: [],

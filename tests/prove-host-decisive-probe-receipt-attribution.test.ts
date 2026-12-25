@@ -26,6 +26,7 @@ import {
   type FixtureRequest,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import { unadjudicated } from '../src/server/verify/coding-prove/prove-round-probe.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -42,17 +43,23 @@ const roundExchanges = (r: string) => [
 const receiptOf = (r: string) => ({ exchangeIds: [`${r}-control`, `${r}-probe`] })
 
 test('decisive probe of a confirmed round is always a member of the confirming receipt', () => {
-  assert.equal(receiptProbeExchangeIdOf(roundExchanges('r2'), receiptOf('r2')), 'r2-probe')
+  assert.equal(
+    receiptProbeExchangeIdOf(unadjudicated(roundExchanges('r2')), receiptOf('r2')),
+    'r2-probe',
+  )
   // A receipt-cited tagged probe stays the anchor.
   const tagged = [
     { exchangeId: 'a', path: LEDGER },
     { exchangeId: 'b', roleTag: 'probe', path: VAULT },
     { exchangeId: 'c', path: VAULT },
   ]
-  assert.equal(receiptProbeExchangeIdOf(tagged, { exchangeIds: ['b', 'c'] }), 'b')
+  assert.equal(receiptProbeExchangeIdOf(unadjudicated(tagged), { exchangeIds: ['b', 'c'] }), 'b')
   // A receipt citing no exchange names no probe.
-  assert.equal(receiptProbeExchangeIdOf(roundExchanges('r2'), { exchangeIds: [] }), null)
-  assert.equal(receiptProbeExchangeIdOf(roundExchanges('r2'), undefined), null)
+  assert.equal(
+    receiptProbeExchangeIdOf(unadjudicated(roundExchanges('r2')), { exchangeIds: [] }),
+    null,
+  )
+  assert.equal(receiptProbeExchangeIdOf(unadjudicated(roundExchanges('r2')), undefined), null)
 })
 
 const PERSONAS: readonly LoopbackPersona[] = [
@@ -152,7 +159,7 @@ test('multi-endpoint proof persists on the confirmed vault route, never the base
   const cited = (round2['exchangeIds'] ?? []) as readonly string[]
   assert.ok(cited.some(id => pathOf(h, id) === LEDGER))
   const probe = receiptProbeExchangeIdOf(
-    cited.map(exchangeId => ({ exchangeId, path: pathOf(h, exchangeId) ?? '' })),
+    unadjudicated(cited.map(exchangeId => ({ exchangeId, path: pathOf(h, exchangeId) ?? '' }))),
     round2,
   )
   assert.equal(probe, round2['probeExchangeId'])
@@ -175,10 +182,13 @@ const untaggedReceipt: Readonly<Record<string, unknown>> = { exchangeIds: untagg
 
 test('kernel-settled probe stamp wins over the trailing cited control on an untagged receipt', () => {
   // Without a stamp the untagged round falls through to its last exchange: the trailing control.
-  assert.equal(receiptProbeExchangeIdOf(untagged, untaggedReceipt), 'u-trailing-control')
+  assert.equal(
+    receiptProbeExchangeIdOf(unadjudicated(untagged), untaggedReceipt),
+    'u-trailing-control',
+  )
   const settled = withSettledProbe({ confirmed: true, receipt: untaggedReceipt }, 'u-probe')
   assert.equal(settled.receipt['probeExchangeId'], 'u-probe')
-  const probe = receiptProbeExchangeIdOf(untagged, settled.receipt)
+  const probe = receiptProbeExchangeIdOf(unadjudicated(untagged), settled.receipt)
   assert.equal(probe, 'u-probe')
   assert.equal(untagged.find(e => e.exchangeId === probe)!.path, VAULT)
   assert.deepEqual(hostReceiptTargetOf(settled.receipt, probe), {
@@ -195,7 +205,10 @@ test('clean twin: a probe stamp outside the receipt is never stamped nor honored
   assert.equal(withSettledProbe(rejected, 'u-probe'), rejected)
   // A forged stamp on the receipt itself is ignored: the answer stays a cited exchange.
   const forged = { ...untaggedReceipt, probeExchangeId: 'r2-baseline' }
-  const probe = receiptProbeExchangeIdOf([...untagged, roundExchanges('r2')[0]!], forged)
+  const probe = receiptProbeExchangeIdOf(
+    unadjudicated([...untagged, roundExchanges('r2')[0]!]),
+    forged,
+  )
   assert.notEqual(probe, 'r2-baseline')
   assert.ok(untaggedExchangeIds.includes(probe!))
 })

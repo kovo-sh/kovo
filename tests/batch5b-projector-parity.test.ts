@@ -45,6 +45,7 @@ import {
   proveHostTestPorts,
   testProveHostCore,
 } from './helpers/prove-host-test-ports.ts'
+import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
 
 type Twin = 'vuln' | 'clean'
 const ARMS = ['intra_tenant_rbac', 'tenancy'] as const
@@ -349,6 +350,7 @@ describe('projector settlement structure', () => {
       assert.throws(
         () =>
           GENERATED_PROJECTOR_SETTLEMENTS[arm]({
+            envelope: sealRoundEnvelope(core, state),
             ...{ core, state, input: { oracle: arm, script: '' } },
             prepared: { kind: 'transcript' },
           }),

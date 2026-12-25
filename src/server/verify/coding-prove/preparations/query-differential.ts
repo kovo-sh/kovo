@@ -59,7 +59,7 @@ async function replayWindows(
   { core, state, input, usedPlaintexts }: RouteSettlementContext,
   vulnClass: QueryDiffVulnClass,
 ): Promise<QueryDiffReplay> {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const pathTemplate = inferPathTemplate(input, state)
   const scripted = resolveQueryDifferentialArms(
     state.booleanPairs,
     state.booleanOperands,
