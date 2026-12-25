@@ -23,7 +23,7 @@ import {
 import type { KovoEngine } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { runCodingSwarmOnSeam } from '../src/server/engine/coding-swarm/index.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import { ProviderCircuitBreakerRouter } from '../src/server/engine/provider-circuit-breaker.ts'
+import { ProviderCircuitBreakerRouter } from '../src/server/runtime/llm/provider-circuit.ts'
 import {
   releaseRunProviderCircuit,
   runProviderCircuit,

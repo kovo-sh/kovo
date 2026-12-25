@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { RUN_SHARED_COOLDOWN_POLICY } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
-import { ProviderCircuitBreakerRouter } from '../src/server/engine/provider-circuit-breaker.ts'
+import { ProviderCircuitBreakerRouter } from '../src/server/runtime/llm/provider-circuit.ts'
 
 const POOL = [{ id: 'primary' }, { id: 'secondary' }] as const
 const SESSION = { sessionId: 'run-1:asset-1:main' }

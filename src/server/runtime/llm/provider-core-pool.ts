@@ -20,16 +20,11 @@ import {
   type PoolAffinityState,
 } from './model-pool.ts'
 import type { ResolvedModelProfile } from './model-settings.ts'
-import {
-  BudgetExceededError,
-  ProviderFailureError,
-  withProviderFailureContext,
-} from './provider-core-errors.ts'
+import { BudgetExceededError, ProviderFailureError } from './provider-core-errors.ts'
 import {
   createTelemetryEmitter,
   defaultMaxTransportRetries,
   defaultTransportRetryBaseMs,
-  notifyProactiveBurstCooldown,
   providerId,
   type CallRecorder,
   type ProviderAttemptState,
@@ -37,17 +32,21 @@ import {
   type ProviderTestSeams,
 } from './provider-core-options.ts'
 import {
+  recordAttemptFailure,
+  settleFailedAttempt,
+  settleServedAttempt,
+} from './provider-attempt-settlement.ts'
+import {
   buildProviderModel,
   openProfileStream,
   type OpenProfileStream,
   type ProfileStreamCall,
 } from './provider-core-stream.ts'
-import type { LlmConcurrencyGovernor } from './llm-concurrency-governor.ts'
 import { ProviderCircuitBreakerRouter } from './provider-circuit.ts'
 import { classifyProviderFailure } from './provider-fetch-transport.ts'
 import { resolveSecretSource } from './provider-stream.ts'
 import { HardFailedProfiles, PoolExhaustionFailure } from './pool-hard-failures.ts'
-import { spreadSiblingWakeMs } from './retry-backoff.ts'
+import { planSiblingCooldownWait } from './retry-backoff.ts'
 
 /** What one logical call throws or attaches, read by `withTypedPoolFailures`. */
 type PoolCallBox = { thrown?: unknown; lastFailure?: ProviderFailureError }
@@ -96,7 +95,6 @@ interface PoolCallContext {
     candidate: ResolvedModelProfile,
     typed: ProviderFailureError,
     session: string | null,
-    governor: LlmConcurrencyGovernor,
   ) => void
   readonly noteCandidateSuccess: (
     candidateId: string,
@@ -149,13 +147,9 @@ async function* runPoolCall(
     // Every routable profile failed transiently while a sibling cools down: wait for the soonest recovery (plus a
     // jittered wake spread so parked calls do not re-hit it in one burst), re-route. Profile cooldowns are wall-clock,
     // the circuit's are monotonic, and a timer can fire ~1ms early: the re-route waits until both clocks passed the wake.
-    const waitMs = spreadSiblingWakeMs({
-      waitMs: state.siblingWaitMs,
-      budgetLeftMs: LLM_POOL_COOLDOWN_WAIT_BOUNDS.maxTotalWaitMs - state.cooldownWaitedMs,
-      random: defaultRuntimeEnv().random,
-    })
+    const waitMs: number = state.siblingWaitMs
     const [wallMs, monotonicMs] = [runtime.wallNow() + waitMs, runtime.monotonicNow() + waitMs]
-    for (let leftMs: number = waitMs; leftMs > 0;) {
+    for (let leftMs = waitMs; leftMs > 0;) {
       await sleepInCall(ctx, leftMs, box)
       leftMs = Math.max(wallMs - runtime.wallNow(), monotonicMs - runtime.monotonicNow())
     }
@@ -223,7 +217,7 @@ async function* runPoolRound(
         state.siblingWaitMs = route.siblingCooldownWaitMs(ordered, state.cooldownWaitedMs)
       const continues = retryMs !== null || idx + 1 < ordered.length || state.siblingWaitMs !== null
       recordAttemptFailure(
-        ctx,
+        ctx.emitTelemetry,
         candidate,
         attempt,
         typed,
@@ -260,7 +254,7 @@ async function* runPoolAttempt(
   box: PoolCallBox,
   canFailover: (typed: ProviderFailureError) => boolean,
 ): AsyncGenerator<AssistantMessageEvent, PoolAttemptSettlement> {
-  const { options, runtime } = ctx
+  const { options } = ctx
   let opened: OpenProfileStream
   try {
     opened = await openProfileStream(candidate, ctx.scenario, options, ctx.testSeams, call)
@@ -268,7 +262,7 @@ async function* runPoolAttempt(
     box.thrown = error // the run limit or an abort while queued for the permit: no request was sent
     throw error
   }
-  const { stream, attempt, governor, release } = opened
+  const { stream, attempt, release } = opened
   ctx.noteAttempt(attempt)
   try {
     const held: AssistantMessageEvent[] = []
@@ -294,39 +288,26 @@ async function* runPoolAttempt(
 
     if (!failed) {
       if (result?.stopReason === 'aborted') return { kind: 'final' }
-      if (attempt.burstCooldown) {
-        governor.noteThrottle('burst_cooldown')
-        const { onProfileFailure } = options
-        ctx.noteCandidateSuccess(
-          candidate.id,
-          session,
-          notifyProactiveBurstCooldown(
-            candidate.id,
-            200,
-            attempt.burstCooldown,
-            runtime.wallNow(),
-            onProfileFailure,
-          ),
-        )
-      } else {
-        governor.noteSuccess()
-        ctx.noteCandidateSuccess(candidate.id, session) // E2-A: closes the candidate pool-locally and pins the now-warm profile.
-        options.onProfileSuccess?.(candidate.id)
-      }
+      // E2-A: closes (or burst-cools) the candidate pool-locally and pins the now-warm profile.
+      ctx.noteCandidateSuccess(
+        candidate.id,
+        session,
+        settleServedAttempt(opened, candidate.id, options),
+      )
       return { kind: 'final' }
     }
 
     const pastSafeWindow = emitted || attempt.outputStarted
-    const context = { emitted: pastSafeWindow, profileId: candidate.id }
-    const typed = attempt.failure
-      ? withProviderFailureContext(attempt.failure, context)
-      : classifyProviderFailure(failed.error, context)
+    const typed = settleFailedAttempt(opened, failed.error, {
+      emitted: pastSafeWindow,
+      profileId: candidate.id,
+    })
     if (typed) box.lastFailure = typed
     if (!pastSafeWindow && typed && canFailover(typed)) {
-      ctx.noteCandidateFailure(candidate, typed, session, governor)
+      ctx.noteCandidateFailure(candidate, typed, session)
       return { kind: 'failover', typed, attempt }
     }
-    recordAttemptFailure(ctx, candidate, attempt, typed, false, null)
+    recordAttemptFailure(ctx.emitTelemetry, candidate, attempt, typed, false, null)
     if (!result) {
       box.thrown = typed ?? failed.error
       throw box.thrown
@@ -336,37 +317,6 @@ async function* runPoolAttempt(
   } finally {
     release()
   }
-}
-
-/** Telemetry of a failed attempt (`waitMs` = the planned backoff before the next one, `null` when none). */
-function recordAttemptFailure(
-  { emitTelemetry }: PoolCallContext,
-  candidate: ResolvedModelProfile,
-  attempt: ProviderAttemptState,
-  typed: ProviderFailureError | null,
-  continues: boolean,
-  waitMs: number | null,
-): void {
-  if (!emitTelemetry) return
-  const event = {
-    profileId: candidate.id,
-    providerName: candidate.name,
-    model: candidate.model,
-    costUsd: 0,
-    http429: typed?.status === 429,
-    retryWaitMs: waitMs ?? 0,
-  }
-  if (continues) {
-    emitTelemetry({
-      ...event,
-      outcome: 'retried',
-      retried: true,
-      countCall: !attempt.telemetryRecorded,
-    })
-  } else if (!attempt.telemetryRecorded) {
-    emitTelemetry({ ...event, outcome: 'error' })
-  }
-  attempt.telemetryRecorded = true
 }
 
 /**
@@ -409,19 +359,20 @@ export function openProviderPool(
   const hardFailed = new HardFailedProfiles(runtime)
   let lastAttempt: ProviderAttemptState | undefined
 
-  /** Soonest recovery (persisted or observed cooldown, run circuit) of a profile left out of `tried`. */
+  /** Wait for the soonest recovery (persisted or observed cooldown, run circuit) of a profile left out of `tried`. */
   const siblingCooldownWaitMs = (tried: PoolProfiles, waitedMs: number) => {
     const now = runtime.wallNow()
-    let soonestMs = Number.POSITIVE_INFINITY
-    for (const p of currentProfiles()) {
-      if (tried.some(t => t.id === p.id)) continue
-      if (hardFailed.excludes(p.id)) continue
-      const cooldownMs = p.healthState === 'open' ? (p.cooldownUntil ?? 0) : 0
-      const circuitMs = now + circuitRouter.cooldownRemainingMs(p.id)
-      const recoversAtMs = Math.max(cooldownMs, circuitMs)
-      if (recoversAtMs > now) soonestMs = Math.min(soonestMs, recoversAtMs - now)
-    }
-    return soonestMs <= LLM_POOL_COOLDOWN_WAIT_BOUNDS.maxTotalWaitMs - waitedMs ? soonestMs : null
+    const siblings = currentProfiles()
+      .filter(p => !tried.some(t => t.id === p.id) && !hardFailed.excludes(p.id))
+      .map(p => {
+        const cooldownMs = p.healthState === 'open' ? (p.cooldownUntil ?? 0) : 0
+        const circuitMs = now + circuitRouter.cooldownRemainingMs(p.id)
+        return { profileId: p.id, recoversInMs: Math.max(cooldownMs, circuitMs) - now }
+      })
+      .filter(s => s.recoversInMs > 0)
+    const budgetLeftMs = LLM_POOL_COOLDOWN_WAIT_BOUNDS.maxTotalWaitMs - waitedMs
+    const { random } = defaultRuntimeEnv()
+    return planSiblingCooldownWait({ siblings, budgetLeftMs, random })?.waitMs ?? null
   }
   const ctx: PoolCallContext = {
     runtime,
@@ -439,12 +390,10 @@ export function openProviderPool(
     noteAttempt: attempt => {
       lastAttempt = attempt
     },
-    noteCandidateFailure: (candidate, typed, session, governor) => {
+    noteCandidateFailure: (candidate, typed, session) => {
       if (typed.kind === 'context_overflow') return // the prompt's size, never the profile's health
       const { kind, status, retryAfterMs, hard } = typed
       const cooldownUntilMs = poolFailureCooldownUntilMs(typed, runtime.wallNow())
-      // C26 W0: provider back-pressure shrinks the profile's AIMD in-flight limit.
-      if (status === 429 || kind === 'rate_limited') governor.noteThrottle('http_429')
       circuitRouter.recordFailure(candidate.id, { kind, status, retryAfterMs, hard }, session)
       options.onProfileFailure?.(candidate.id, typed.message, hard, {
         kind,

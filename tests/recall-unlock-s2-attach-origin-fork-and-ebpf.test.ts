@@ -518,8 +518,8 @@ const forkRunOf = (calls: readonly string[][]): string[] | undefined =>
   calls.find(argv => argv[0] === 'run' && argv[1] === '--detach')
 const mountsOf = (argv: readonly string[]): string[] =>
   argv.flatMap((a, i) => (argv[i - 1] === '--mount' ? [a] : []))
-const helperOf = (calls: readonly string[][], entrypoint: string): string[] | undefined =>
-  calls.find(a => a[0] === 'run' && a[a.indexOf('--entrypoint') + 1] === entrypoint)
+const helpersOf = (calls: readonly string[][], volume: string): string[][] =>
+  calls.filter(a => a[0] === 'run' && mountsOf(a).some(m => m.includes(`source=${volume},`)))
 
 test('attach fork (SQLite, named volume): the fork mounts its own clone with S_0 over the live file', async t => {
   const engine = fakeEngine(
@@ -589,24 +589,16 @@ test('attach fork (SQLite nested in a named volume, code-configured): exact volu
     'the clone is named write-ahead',
   )
   // The clone copies the live volume read-only, rooted at the volume target (not the file's own dir).
-  const cp = helperOf(engine.calls, 'cp')
+  const [cp, ...launch] = helpersOf(engine.calls, cloneName)
   assert.ok(cp)
+  assert.deepEqual(launch, [forkRunOf(engine.calls)], 'one helper copies and installs S_0')
   assertSandboxRuleArgv(cp, 'lab')
   assert.deepEqual(mountsOf(cp), [
     'type=volume,source=app-a_state,target=/kovo-baseline,readonly',
     `type=volume,source=${cloneName},target=/var/lib/app`,
   ])
   assert.equal(cp[cp.indexOf('--network') + 1], 'none')
-  const rm = helperOf(engine.calls, 'rm')
-  const mv = helperOf(engine.calls, 'mv')
-  assert.deepEqual(rm?.slice(-4), [
-    '--',
-    `${live.file}-wal`,
-    `${live.file}-shm`,
-    `${live.file}-journal`,
-  ])
-  assert.deepEqual(mv?.slice(-3), ['--', fork.file, live.file])
-  assert.ok(mountsOf(mv ?? []).every(m => m.startsWith(`type=volume,source=${cloneName},`)))
+  assert.deepEqual(cp.slice(-4), ['/kovo-baseline/.', '/var/lib/app/', live.file, fork.file])
 
   // The read-only checkout is copied too: the fork never mounts the live bind.
   const bindCopy = engine.calls.find(a =>

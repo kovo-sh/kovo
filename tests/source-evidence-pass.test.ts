@@ -527,6 +527,7 @@ describe('the close releases the live targets, then judges, then settles the run
         scan.board(...WEBHOOK_LEAD)
         scan.board(...WEBHOOK_LEAD.slice(0, 6), 'The same pair, worded otherwise.')
         acquits(scan, '1')
+        acquits(scan, '2')
       },
       model: NEVER_JUDGED,
     })

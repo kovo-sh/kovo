@@ -161,7 +161,7 @@ describe('one stall-credited RunTimeHorizon across config, stop gate and Root ru
       assert.equal(cfg.deadlineMs, T0 + 60_000)
       assert.match(
         root.hostFacts(),
-        /^left=\$5\.00 \(100%\) \/ 60s active_children=1 idle_worker_slots=\d+ /,
+        /^left=\$5\.00 \(100%\) \/ 60s active_children=1 active_provers=0 idle_worker_slots=\d+ /,
       )
 
       const grant = horizon.creditStall(stall(T0, 240_000))

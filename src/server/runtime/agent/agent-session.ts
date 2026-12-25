@@ -5,12 +5,11 @@ import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/conte
 import { createRegistry, Harness } from "@earendil-works/pi-durable"
 import type { SubmissionDraft } from "@earendil-works/pi-durable"
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"
-import { DEFAULT_PROVIDER } from "../../../domain.ts"
 import type { RoleAffinity, ThinkingLevel } from "../../../domain.ts"
 import { isProfileHealthy, resolveProfilePoolForRole } from "../llm/model-settings.ts"
 import type { ResolvedModelProfile } from "../llm/model-settings.ts"
-import { defaultExplicitProviderTimeouts, defaultFirstEventTimeoutMs, defaultIdleTimeoutMs, provider, providerPool } from "../llm/provider.ts"
-import type { CallRecorder, ProviderConfig, ProviderOptions, SecretSource, UsageCallback } from "../llm/provider.ts"
+import { defaultExplicitProviderTimeouts, defaultFirstEventTimeoutMs, defaultIdleTimeoutMs, providerPool } from "../llm/provider.ts"
+import type { CallRecorder, ProviderOptions, SecretSource, UsageCallback } from "../llm/provider.ts"
 import { redact } from "../../redact.ts"
 import type { NamedSecret } from "../../redact.ts"
 import { coordinatorInstructions } from "./agent-prompts.ts"
@@ -37,8 +36,8 @@ export interface AgentTurnJob {
   directory: string
   sessionId: string
   requestId: string
-  settings?: ProviderConfig
-  profiles?: readonly ResolvedModelProfile[]
+  /** Failover pool of the turn, narrowed to `roleAffinity`. */
+  profiles: readonly ResolvedModelProfile[]
   scenario: AgentScenario
   prompt: string
   signal: AbortSignal
@@ -125,18 +124,16 @@ export async function agentTurn(job: AgentTurnJob): Promise<string> {
   job.signal.throwIfAborted()
 
   const role = job.roleAffinity
-  const profiles = job.profiles?.length ? resolveProfilePoolForRole(role, job.profiles) : undefined
+  const profiles = resolveProfilePoolForRole(role, job.profiles)
   const now = Date.now()
-  const primarySettings = (profiles ? (profiles.find(p => isProfileHealthy(p, now)) ?? profiles[0]) : undefined) ?? job.settings
-  if (!primarySettings) throw new Error('agentTurn requires either profiles or settings.')
+  const primary = profiles.find(p => isProfileHealthy(p, now)) ?? profiles[0]
+  if (!primary) throw new Error('No enabled workspace model profiles are configured.')
 
-  const thinkingLevel = job.thinkingLevel ?? primarySettings.thinkingLevel ?? DEFAULT_PROVIDER.thinkingLevel
+  const thinkingLevel = job.thinkingLevel ?? primary.thinkingLevel
   const sessionPath = ensureSessionFile(job.directory, job.sessionId)
 
   // H-8: read the live secret set on every model-boundary scrub (never snapshot at session start).
-  const staticKeySecrets: readonly NamedSecret[] = profiles
-    ? profiles.map(p => ({ value: p.key, placeholder: '[redacted]' }))
-    : [{ value: primarySettings.key, placeholder: '[redacted]' }]
+  const staticKeySecrets: readonly NamedSecret[] = profiles.map(p => ({ value: p.key, placeholder: '[redacted]' }))
   const liveSecrets = (): readonly NamedSecret[] => {
     const dynamic = typeof job.secrets === 'function' ? job.secrets() : (job.secrets ?? [])
     return dynamic.length ? [...dynamic, ...staticKeySecrets] : staticKeySecrets
@@ -155,9 +152,7 @@ export async function agentTurn(job: AgentTurnJob): Promise<string> {
     onProfileFailure: job.onProfileFailure,
     timeouts: defaultExplicitProviderTimeouts,
   }
-  const { models, model } = profiles
-    ? providerPool(profiles, job.scenario, providerOpts)
-    : provider(primarySettings, job.scenario, providerOpts)
+  const { models, model } = providerPool(profiles, job.scenario, providerOpts)
 
   const registry = createRegistry()
   const context = withAbortSignal(job.signal, BACKGROUND_CONTEXT)

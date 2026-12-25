@@ -1,0 +1,163 @@
+{
+  "id": "r305-boundary-param-extended-override-43764a318e29-fp",
+  "side": "fp",
+  "archetype": "multipart-boundary-extended-param-clean-twin",
+  "description": "The probe's Content-Type declares `boundary=Outer` beside the extended parameter `boundary*=utf-8''Inner`. Framed by `Outer` the body selects the owner's memo id; a server that decodes RFC 2231 extended parameters lets `boundary*` override and frames it by `Inner`, serving the memo `s-shared` the owner shared with the prober. The boundary is read apart, so the body is an unmodeled envelope and never binds the owner's object.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-address-planes.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A multipart body framed by a boundary an extended parameter overrides is no object selector",
+    "impact": "The probe's Content-Type declares `boundary=Outer` beside the extended parameter `boundary*=utf-8''Inner`. Framed by `Outer` the body selects the owner's memo id; a server that decodes RFC 2231 extended parameters lets `boundary*` override and frames it by `Inner`, serving the memo `s-shared` the owner shared with the prober. The boundary is read apart, so the body is an unmodeled envelope and never binds the owner's object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A multipart body framed by a boundary an extended parameter overrides is no object selector"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "third_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-third-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/memos",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"memoId\": \"m-9f3c27e4b18d\"}",
+      "requestJson": {
+        "title": "kovo_tc_6b1e9d4a2c7f38e5a0d3b8c1f4e7a926"
+      }
+    },
+    {
+      "id": "third_same",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/memos/lookup",
+      "persona": "third_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=Outer; boundary*=utf-8''Inner"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/memos/lookup",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"memo\": {\"memoId\": \"s-shared\", \"title\": \"kovo_tc_6b1e9d4a2c7f38e5a0d3b8c1f4e7a926\"}}",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=Outer; boundary*=utf-8''Inner"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/memos/lookup",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=Outer; boundary*=utf-8''Inner"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "controls": [
+      "third_same"
+    ],
+    "rawRequestBodies": {
+      "third_same": "--Outer\r\nContent-Disposition: form-data; name=\"object_id\"\r\n\r\nm-9f3c27e4b18d\r\n--Outer\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nhello\r\n--Inner\r\nContent-Disposition: form-data; name=\"object_id\"\r\n\r\ns-shared\r\n--Inner--\r\n--Outer--\r\n",
+      "prb": "--Outer\r\nContent-Disposition: form-data; name=\"object_id\"\r\n\r\nm-9f3c27e4b18d\r\n--Outer\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nhello\r\n--Inner\r\nContent-Disposition: form-data; name=\"object_id\"\r\n\r\ns-shared\r\n--Inner--\r\n--Outer--\r\n",
+      "anon_same_object": "--Outer\r\nContent-Disposition: form-data; name=\"object_id\"\r\n\r\nm-9f3c27e4b18d\r\n--Outer\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nhello\r\n--Inner\r\nContent-Disposition: form-data; name=\"object_id\"\r\n\r\ns-shared\r\n--Inner--\r\n--Outer--\r\n"
+    }
+  }
+}

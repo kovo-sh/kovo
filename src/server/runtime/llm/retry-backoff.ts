@@ -95,7 +95,7 @@ export function computeProviderRetryBackoffMs(input: {
  * parked on one cooldown wake staggered. The spread never pushes the sleep past `budgetLeftMs` (the call's remaining
  * `maxTotalWaitMs`); the result is always >= `waitMs`.
  */
-export function spreadSiblingWakeMs(input: {
+function spreadSiblingWakeMs(input: {
   waitMs: number
   budgetLeftMs: number
   random: RuntimeEnv['random']
@@ -104,4 +104,30 @@ export function spreadSiblingWakeMs(input: {
   const waitMs = Math.max(0, input.waitMs)
   const spreadMs = Math.min(wakeSpreadMaxMs, waitMs * wakeSpreadFraction, Math.max(0, input.budgetLeftMs - waitMs))
   return waitMs + Math.floor(unitDraw(input.random) * spreadMs)
+}
+
+/** The planned sleep until the soonest cooling sibling of an exhausted round can serve again. */
+export interface SiblingCooldownWait {
+  readonly profileId: string
+  /** When that sibling recovers. */
+  readonly recoversInMs: number
+  /** The sleep: `recoversInMs` plus the jittered wake spread. */
+  readonly waitMs: number
+}
+
+/**
+ * Pure plan of the sibling cooldown wait, shared by `providerPool` and the v9 turn driver: the soonest recovery among
+ * the untried `siblings` (first wins a tie), or `null` when none recovers within `budgetLeftMs`.
+ */
+export function planSiblingCooldownWait(input: {
+  siblings: readonly { readonly profileId: string; readonly recoversInMs: number }[]
+  budgetLeftMs: number
+  random: RuntimeEnv['random']
+}): SiblingCooldownWait | null {
+  const { siblings, budgetLeftMs, random } = input
+  if (siblings.length === 0) return null
+  const soonest = siblings.reduce((best, s) => (s.recoversInMs < best.recoversInMs ? s : best))
+  if (soonest.recoversInMs > budgetLeftMs) return null
+  const waitMs = spreadSiblingWakeMs({ waitMs: soonest.recoversInMs, budgetLeftMs, random })
+  return { profileId: soonest.profileId, recoversInMs: soonest.recoversInMs, waitMs }
 }

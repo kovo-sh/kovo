@@ -45,7 +45,7 @@ const FORK_VOLUME = 'app-a-fork-data'
 const signal = AbortSignal.timeout(30_000)
 
 /**
- * The container CLI edge: `run ... --entrypoint cp ... -a <src>/. <dst>/` lists the source, waits for the
+ * The container CLI edge: the clone helper's `run` lists the source, waits for the
  * test's `go` file, then runs the real `cp -a` over that listing; its stderr names container paths and its status passes through.
  */
 const SHIM = `#!${process.execPath}
@@ -136,6 +136,7 @@ function bench(t: TestContext): Bench {
           imageName: 'app-a:latest',
           labels: [],
           context: 'p33 clone',
+          content: { kind: 'whole' },
         },
         signal,
       )

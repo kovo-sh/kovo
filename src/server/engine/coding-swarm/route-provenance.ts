@@ -1,6 +1,7 @@
 /**
  * How the run learned of each discovered `METHOD /template`: an operation carries exactly one origin, the strongest that
- * named it, and is listed as that origin spells it (`RouteLedgerCoverage.discoveredRoutes`).
+ * named it, and is listed as that origin spells it (`RouteLedgerCoverage.discoveredRoutes`); a source route goes under
+ * the served specs' one mount (`SwarmRouteLedger.declareSource`).
  */
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { operationTemplateOf } from '../../core/url/lead-operation-key.ts'

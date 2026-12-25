@@ -24,9 +24,6 @@ const SCOPE = 'src/server/verify/coding-prove'
 const RETIRING: readonly string[] = [
   'prove-cross-site-round-records.ts:exchangeHostSpans',
   'prove-read-observe.ts:preProbeObserve',
-  'prove-secret-placeholders.ts:ROUND_SECRET_CUSTODY',
-  'prove-ws-dispatch.ts:wsInputsByRound',
-  'prove-ws-dispatch.ts:wsOrdinalByRound',
   'unsat-callsite-table.ts:CAPTURES',
 ]
 

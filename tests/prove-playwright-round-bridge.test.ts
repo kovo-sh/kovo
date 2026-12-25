@@ -460,6 +460,7 @@ function commitHttpHop(
     ? { 'set-cookie': 'sid=rotated; Path=/' }
     : {}
   return commitRoundExchange(core, state, {
+    channel: 'http',
     recorderExchangeId: null,
     persona: 'owner',
     usedHandles: new Set(),

@@ -26,7 +26,10 @@ import { test, type TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
-import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
+import {
+  EngineArgvExitError,
+  runEngineArgv,
+} from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
 import { inspectClonedServerSpec } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
@@ -40,7 +43,6 @@ import { LabForkRouter, type LabForkTemplate } from '../src/server/runtime/lab/l
 import {
   copyIntoLabVolumeClone,
   LabVolumeCloneError,
-  rebasedSqliteSidecarPaths,
 } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import type { LabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-base.ts'
@@ -127,7 +129,7 @@ function bench(t: TestContext, gone: readonly string[]) {
   const edge =
     (rest: (argv: readonly string[]) => string): DockerRunner =>
     async (argv, s) =>
-      argv[0] === 'run' && argv[argv.indexOf('--entrypoint') + 1] === 'cp'
+      argv[0] === 'run' && argv.some(a => a.startsWith('kovo-lab-volclone-'))
         ? runEngineArgv(argv, s, 'lab', env)
         : rest(argv)
   const cloned = (): string[] => {
@@ -250,10 +252,10 @@ async function booted(t: TestContext, gone: readonly string[]) {
     exec: { run: (argv, s) => docker([...argv], s) },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
     volumes: {
-      clone: (runId, data, fromVolume, imageName, sig, tolerableVanishedPaths) =>
+      clone: (runId, data, fromVolume, imageName, sig, content) =>
         cloneLabPrimaryVolume(
           { docker, supervisor },
-          { runId, data, fromVolume, imageName, signal: sig, tolerableVanishedPaths },
+          { runId, data, fromVolume, imageName, signal: sig, content },
         ),
     },
     supervisor,
@@ -268,11 +270,26 @@ async function booted(t: TestContext, gone: readonly string[]) {
   return { outcome: await router.portFor(RUN).fork(signal()), cloned: b.cloned }
 }
 
-test('rebasedSqliteSidecarPaths names exactly the live file journals under the clone source', () => {
-  const nested = ['-journal', '-wal', '-shm'].map(s => `/kovo-baseline/sub/app.db${s}`)
-  assert.deepEqual(rebasedSqliteSidecarPaths('/app/data', '/app/data/sub/app.db'), nested)
-  assert.deepEqual(rebasedSqliteSidecarPaths('/app/data/', '/app/data/sub/app.db'), nested)
-  assert.equal(rebasedSqliteSidecarPaths('/', '/..app.db')[0], '/kovo-baseline/..app.db-journal')
+/** Whether a clone of `liveFile`'s volume at `dataDir` survives `cp` naming `gone` as vanished. */
+async function survives(dataDir: string, liveFile: string, gone: string): Promise<boolean> {
+  const stderr = `cp: cannot stat '${gone}': No such file or directory`
+  const docker: DockerRunner = () => Promise.reject(new EngineArgvExitError(stderr, 1, stderr))
+  const into = { ...VOLUME, dataDir }
+  const content = { kind: 'sqlite_fork', liveFile, forkFile: '/app/data/s0.db' } as const
+  const copy = { into, fromVolume: 'app-a_data', imageName: 'app-a:latest', labels: [], content }
+  return copyIntoLabVolumeClone(docker, { ...copy, context: 'p34 clone' }, signal()).then(
+    () => true,
+    (err: unknown) => (assert.ok(err instanceof LabVolumeCloneError), false),
+  )
+}
+
+test('a SQLite fork clone tolerates exactly the live file journals under the clone source', async () => {
+  for (const suffix of ['-journal', '-wal', '-shm']) {
+    const nested = `/kovo-baseline/sub/app.db${suffix}`
+    assert.ok(await survives('/app/data', '/app/data/sub/app.db', nested))
+    assert.ok(await survives('/app/data/', '/app/data/sub/app.db', nested))
+  }
+  assert.ok(await survives('/', '/..app.db', '/kovo-baseline/..app.db-journal'))
   for (const [dataDir, liveFile] of [
     ['/app/data', '/app/other/app.db'],
     ['/app/data', '/app/data-2/app.db'],
@@ -282,7 +299,11 @@ test('rebasedSqliteSidecarPaths names exactly the live file journals under the c
     ['/app/data', 'sub/app.db'],
     ['data', '/app/data/app.db'],
   ] as const)
-    assert.deepEqual(rebasedSqliteSidecarPaths(dataDir, liveFile), [], `${dataDir} ${liveFile}`)
+    for (const gone of ['app.db-wal', 'other/app.db-wal', 'sub/app.db-wal', '-wal'])
+      assert.ok(
+        !(await survives(dataDir, liveFile, `/kovo-baseline/${gone}`)),
+        `${liveFile} ${gone}`,
+      )
 })
 
 for (const [label, fork] of [
@@ -329,12 +350,16 @@ test('a PostgreSQL server clone tolerates no vanished journal', async t => {
   for (const file of SIDECARS) await assert.rejects(start([file]), LabVolumeCloneError, file)
 })
 
-test('a volume clone naming no sidecar (a patch-swap) tolerates no vanished journal', async t => {
+test('a whole volume clone (a patch-swap) tolerates no vanished journal', async t => {
   for (const file of SIDECARS) {
     const copy = { into: VOLUME, fromVolume: 'app-a_base', imageName: 'app-a:latest', labels: [] }
     const docker = bench(t, [file]).edge(() => '')
     await assert.rejects(
-      copyIntoLabVolumeClone(docker, { ...copy, context: 'p34 clone' }, signal()),
+      copyIntoLabVolumeClone(
+        docker,
+        { ...copy, context: 'p34 clone', content: { kind: 'whole' } },
+        signal(),
+      ),
       (err: unknown) => err instanceof LabVolumeCloneError && err.message.includes(file),
     )
   }

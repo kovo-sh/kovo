@@ -51,6 +51,7 @@ function hop(state: RoundState, responseHeaders: Record<string, string> = {}): s
   const sentOrder = nextHostTick(state)
   const doneOrder = nextHostTick(state)
   return commitRoundExchange(core, state, {
+    channel: 'http',
     ...{ recorderExchangeId: null, persona: 'alice', usedHandles: new Set<string>() },
     ...{ status: 200, roleTag: null, sentOrder, doneOrder },
     build: stamp => ({ ...stamp, origin: ORIGIN, responseHeaders }) as RecordedProveExchange,

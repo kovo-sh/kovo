@@ -777,14 +777,18 @@ function collectServerTsFiles(dir: string): string[] {
 type HasKey<T, K extends PropertyKey> = K extends keyof T ? true : false
 
 /** Max positional args a production call may pass before it reaches the trailing `ProviderTestSeams` slot. */
-const PROVIDER_FACTORY_PRODUCTION_ARITY: Readonly<Record<string, number>> = { provider: 3, providerPool: 3, testProvider: 2 }
+const PROVIDER_FACTORY_PRODUCTION_ARITY: Readonly<Record<string, number>> = {
+  provider: 3, providerPool: 3, testProvider: 2, openProfileStream: 3,
+}
 
 /**
- * The only production forwards of a test seam: the LLM-judge port relays its caller-supplied stub `fetch`, and the live
- * turn driver relays the run graph's `providerSeams` (whose every production source is pinned below).
+ * The only production forwards of a test seam: the LLM-judge port relays its caller-supplied stub `fetch`, the live turn
+ * driver relays the run graph's `providerSeams` (whose every production source is pinned below), and the pool hands each
+ * attempt the seams its own caller passed.
  */
 const PROVIDER_TEST_SEAM_FORWARD_ALLOWLIST: Readonly<Record<string, number>> = {
   'src/server/engine/live-turn-driver.ts': 1,
+  'src/server/runtime/llm/provider-core-pool.ts': 1,
   'src/server/runtime/llm/provider.ts': 1,
 }
 

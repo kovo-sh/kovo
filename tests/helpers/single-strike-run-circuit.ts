@@ -5,7 +5,7 @@
  * strikes) and is pinned by `tests/flash-failover-hygiene.test.ts` and `tests/run-provider-cooldown.test.ts`.
  * Apply with `runProviderCircuit(runId, SINGLE_STRIKE_TRIP)` BEFORE the driver first touches the run's circuit.
  */
-import type { ProviderCircuitBreakerOptions } from '../../src/server/engine/provider-circuit-breaker.ts'
+import type { ProviderCircuitBreakerOptions } from '../../src/server/runtime/llm/provider-circuit.ts'
 
 export const SINGLE_STRIKE_TRIP: Readonly<ProviderCircuitBreakerOptions> = Object.freeze({
   stallTripThreshold: 1,

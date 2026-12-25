@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { agentTurn } from '../src/server/runtime/agent/agent-session.ts'
+import { soloModelProfile } from './helpers/solo-model-profile.ts'
 import {
   listModelProfiles,
   privateModelProfiles,
@@ -211,7 +212,7 @@ for (const protocol of ['responses', 'messages'] as const) {
       sessionId: 'local-test',
       requestId: 'offline-review',
       prompt: 'Summarize the supplied observation.',
-      settings: { endpoint: 'http://127.0.0.1:' + address.port, model: 'synthetic', protocol, key },
+      profiles: [soloModelProfile({ endpoint: 'http://127.0.0.1:' + address.port, model: 'synthetic', protocol, key })],
       secrets: personaSecretsList,
       scenario: 'coordinator',
       roleAffinity: 'fast',

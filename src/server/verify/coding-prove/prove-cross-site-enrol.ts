@@ -37,12 +37,8 @@ import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
 import { assertNoRefusedCrossSiteHop } from './prove-fork-cross-site.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import {
-  hostMintedExchangeId,
-  scrubMintedSecretsFromBody,
-  type RoundState,
-} from './prove-round-state.ts'
+import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
+import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
 import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
 
 /** Counter: one target-origin Mode 2 CDP exchange committed into the round ledger. */
@@ -124,7 +120,7 @@ function enrolableOf(ex: CrossSiteWireExchange, targetOrigin: string): Enrolable
  * drained and sealed) into the round ledger; see the module doc. Each page is enrolled once per round.
  */
 export async function enrolCrossSitePageExchanges(
-  core: Pick<ProveHostCore, 'runId' | 'onCounter'>,
+  core: ProveHostCore,
   state: RoundState,
   pages: readonly CrossSitePageRecord[],
 ): Promise<void> {
@@ -141,7 +137,6 @@ export async function enrolCrossSitePageExchanges(
         core.onCounter?.(`${SKIPPED}.${e.why}`)
         continue
       }
-      const seq = ++state.seq
       const requestHeaders = foldedLinesOf(e.requestLines)
       // An unread entity is the ledger's one truncation mark (every body reader fails closed), never a guessed text.
       const responseHeaders =
@@ -150,37 +145,38 @@ export async function enrolCrossSitePageExchanges(
           : foldedLinesOf(e.responseLines)
       const responseBody = e.responseText ?? ''
       const body = e.requestText === '' ? undefined : e.requestText
-      const recorded: RecordedProveExchange = {
-        exchangeId: hostMintedExchangeId(core.runId, state, `x${seq}`),
-        seq,
-        origin: e.url.origin,
-        method: exchange.method,
-        path: e.url.pathname,
-        pathAndQuery: `${e.url.pathname}${e.url.search}`,
-        query: e.query,
-        rawRequestUrl: mask(e.url.href),
-        rawRequestHeaders: Object.fromEntries(
-          Object.entries(requestHeaders).map(([k, v]) => [k, mask(v)]),
-        ),
-        rawRequestBody: body === undefined ? undefined : mask(body),
-        requestHeaders,
-        requestBody: body,
-        requestJson: tryParseJson(body),
-        status: exchange.status,
-        responseHeaders,
-        responseBody,
-        responseJson:
-          e.responseText === null
-            ? undefined
-            : parseStructuredProveResponse(responseBody, responseHeaders),
-        actorPersona: actor,
-        actorTenant: null,
-        actorRole: null,
-        credentialFingerprint: null,
-        roleTag: CROSS_SITE_CDP_TAG,
-        usedHandles: [],
-      }
-      state.exchanges.push(recorded)
+      commitRoundExchange(core, state, {
+        channel: 'cdp_observed',
+        build: stamp => ({
+          ...stamp,
+          origin: e.url.origin,
+          method: exchange.method,
+          path: e.url.pathname,
+          pathAndQuery: `${e.url.pathname}${e.url.search}`,
+          query: e.query,
+          rawRequestUrl: mask(e.url.href),
+          rawRequestHeaders: Object.fromEntries(
+            Object.entries(requestHeaders).map(([k, v]) => [k, mask(v)]),
+          ),
+          rawRequestBody: body === undefined ? undefined : mask(body),
+          requestHeaders,
+          requestBody: body,
+          requestJson: tryParseJson(body),
+          status: exchange.status,
+          responseHeaders,
+          responseBody,
+          responseJson:
+            e.responseText === null
+              ? undefined
+              : parseStructuredProveResponse(responseBody, responseHeaders),
+          actorPersona: actor,
+          actorTenant: null,
+          actorRole: null,
+          credentialFingerprint: null,
+          roleTag: CROSS_SITE_CDP_TAG,
+          usedHandles: [],
+        }),
+      })
       core.onCounter?.(ENROLLED)
     }
   }
