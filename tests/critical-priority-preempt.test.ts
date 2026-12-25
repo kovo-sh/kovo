@@ -1,8 +1,8 @@
 /**
  * TD-FASTTRACK b: a `critical` (P0) job never parks on merge-train pressure and never starves behind non-critical
  * pool traffic.
- *  - kovo-dispatch-pressure `jobCriticalReason`: a critical merge / fleet lane defaults its reason to `p0`; explicit
- *    reasons are kept; a non-critical job fabricates none.
+ *  - kovo-dispatch-pressure `pressureReason`: a critical merge / fleet lane is admitted as `p0`; named reasons are kept;
+ *    a non-critical job fabricates none. `namedCriticalReason`: the merge ticket carries only a named reason.
  *  - merge-train-pressure `admit`: `priority: critical` with no reason is admitted (`critical_priority`) far over
  *    target, while a `normal` run in the same state parks (negative control).
  *  - kovo-dispatch-dag-lease `nodeTicketFacts`: the critical reason rides the merge-train ticket handoff.
@@ -18,7 +18,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { jobCriticalReason } from '../scripts/lib/kovo-dispatch-pressure.mts'
+import { namedCriticalReason, pressureReason } from '../scripts/lib/kovo-dispatch-pressure.mts'
 import { admit } from '../scripts/lib/merge-train-pressure.mts'
 import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
 import {
@@ -97,19 +97,25 @@ const quiet = <T>(fn: () => T): T => {
 
 describe('critical reason defaults (kovo-dispatch)', () => {
   it('a critical merge or fleet lane defaults to p0; explicit reasons win; non-critical fabricates none', () => {
-    assert.equal(jobCriticalReason({ mergePriority: 'critical' }, {}), 'p0')
-    assert.equal(jobCriticalReason({ priority: 'critical' }, {}), 'p0')
-    assert.equal(jobCriticalReason({}, { priority: 'critical' }), 'p0')
+    assert.equal(pressureReason({ mergePriority: 'critical' }, {}), 'p0')
+    assert.equal(pressureReason({ priority: 'critical' }, {}), 'p0')
+    assert.equal(pressureReason({}, { priority: 'critical' }), 'p0')
     assert.equal(
-      jobCriticalReason({ priority: 'critical', criticalReason: 'main-red' }, {}),
+      pressureReason({ priority: 'critical', criticalReason: 'main-red' }, {}),
       'main-red',
     )
     assert.equal(
-      jobCriticalReason({}, { priority: 'critical', criticalReason: 'merge-infra' }),
+      pressureReason({}, { priority: 'critical', criticalReason: 'merge-infra' }),
       'merge-infra',
     )
-    assert.equal(jobCriticalReason({ priority: 'normal' }, { priority: 'critical' }), null)
-    assert.equal(jobCriticalReason({ mergePriority: 'high' }, {}), null)
+    assert.equal(pressureReason({ priority: 'normal' }, { priority: 'critical' }), null)
+    assert.equal(pressureReason({ mergePriority: 'high' }, {}), null)
+  })
+
+  it('top worker priority alone never makes the merge ticket an emergency', () => {
+    assert.equal(namedCriticalReason({}, {}), null)
+    assert.equal(namedCriticalReason({ criticalReason: 'main-red' }, {}), 'main-red')
+    assert.equal(namedCriticalReason({}, { criticalReason: 'merge-infra' }), 'merge-infra')
   })
 
   it('the merge-train ticket handoff carries the critical reason', () => {

@@ -288,7 +288,7 @@ export function nodeTicketFacts(job) {
   return {
     stream: job.stream,
     priority: job.mergePriority ?? undefined,
-    criticalReason: job.criticalReason ?? null, // a critical ticket's reason (kovo-dispatch buildJobPlan; default p0)
+    criticalReason: job.criticalReason ?? null, // a critical ticket's named reason (kovo-dispatch buildJobPlan)
     drum: job.drum ?? null, // DAG job field "drum": the value-stream drum a high ticket feeds
     // Typed owner / derived source (merge-train-lease-source.mts): a derived repair scope never lands as `lease`.
     lease: leased ? leaseSourceOf(job.leaseOrigin, { globs: job.lease, allowLedgers }) : undefined,

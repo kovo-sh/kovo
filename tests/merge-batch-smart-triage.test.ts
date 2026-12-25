@@ -125,7 +125,11 @@ async function run(
   model: TriageModel,
   branches: string[],
   gate: unknown,
-  lanes: { priorities?: Record<string, string>; drumLeads?: string[] } = {},
+  lanes: {
+    priorities?: Record<string, string>
+    drumLeads?: string[]
+    clearRedLock?: boolean
+  } = {},
 ) {
   const prompts: string[] = []
   const errFrom = errLines.length
@@ -219,7 +223,7 @@ describe('merge-batch smart triage (runMergeBatch, fake model + fake gate)', () 
     assert.deepEqual(culprit, { ...culprit, branches: ['b2'], outcome: 'fail' })
   })
 
-  test('a red drum batch asks the model before it splits by priority; a critical batch splits at once', async t => {
+  test('a red mixed batch asks the model before it splits by priority, a critical one included', async t => {
     const names = ['b1', 'b2', 'b3']
     const model: TriageModel = async () => ({ ok: true, text: reply([['b3', 'culprit']]) })
     const drum = setup(t, names)
@@ -244,9 +248,16 @@ describe('merge-batch smart triage (runMergeBatch, fake model + fake gate)', () 
     const critical = setup(t, names)
     const c = gateOf(critical, 'b3')
     const k = await run(critical, model, names, c.gate, { priorities: { b1: 'critical' } })
-    assert.match(k.stderr, /PIGGYBACK_EJECT critical=b1 /)
-    assert.doesNotMatch(k.stderr, /SMART_TRIAGE/)
-    assert.deepEqual([...k.s.merged].sort(), ['b1', 'b2'])
+    assert.deepEqual(c.gated, [names, ['b1', 'b2'], ['b3']], 'a critical batch asks first too')
+    assert.doesNotMatch(k.stderr, /PIGGYBACK_EJECT/)
+    assert.deepEqual(k.s.merged, ['b1', 'b2'])
+    // Main is red: the emergency fix never waits for the model.
+    const red = setup(t, names)
+    writeFileSync(join(red.stateDir, 'main-red.lock'), 'source=merge_batch_main_red\n')
+    const lanes = { priorities: { b1: 'critical' }, clearRedLock: true }
+    const e = await run(red, model, names, gateOf(red, 'b3').gate, lanes)
+    assert.match(e.stderr, /PIGGYBACK_EJECT critical=b1 /)
+    assert.ok(e.s.merged.includes('b1'))
   })
 
   test('a model-named culprit whose own gate passes lands: a claim alone never fails a ticket', async t => {

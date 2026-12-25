@@ -10,8 +10,9 @@
  *   CONFLICT_DEFERRED; a lead is never deferred because of a piggybacked ticket.
  * - `splitPiggybacked`: a red group holding both lead and piggybacked members ejects the piggybacked ones —
  *   merge-batch re-gates the lead members alone at once (their own blame / split) and settles the piggybacked
- *   members solo in parallel, never in the same half as a lead. A drum batch first asks the triage model for the
- *   culprit (merge-batch-smart-triage.mts) and splits this way only when it names none; a critical batch splits at once.
+ *   members solo in parallel, never in the same half as a lead. The batch first asks the triage model for the culprit
+ *   (merge-batch-smart-triage.mts) and splits this way only when it names none; a critical batch splits at once while
+ *   `main-red.lock` is present.
  */
 import { entryPriority } from './merge-train-priority.mts'
 

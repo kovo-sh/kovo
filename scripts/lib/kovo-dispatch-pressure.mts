@@ -13,8 +13,8 @@
  * merge-train-pressure.mts's own fail-open rule, so a broken pressure state never deadlocks dispatch.
  *
  * Request: stream, priority = the job's merge lane (`effectiveMergeLane`, default normal), mode, the job's critical
- * reason (`jobCriticalReason`: its DAG `criticalReason`, else `--critical-reason`, else `p0` for a job whose merge or
- * fleet lane is `critical`, TD-FASTTRACK b), the DAG node lease, and the repair class (NEVER-AGAIN a, `repairClassOf`):
+ * reason (`pressureReason`: `namedCriticalReason`, else `p0` for a job whose merge or fleet lane is `critical`,
+ * TD-FASTTRACK b: it starts its worker at once), the DAG node lease, and the repair class (NEVER-AGAIN a, `repairClassOf`):
  * the job's effective `targetBranch` (CLI `--target-branch` or the DAG node's own) makes it a conflict repair, its
  * `closesPostReviews` a post-merge P0 fix, else its stream prefix decides; a repair run is admitted, never parked.
  * A stream admitted once stays admitted for the rest of this dispatch run (auto-escalation tiers, timeout resumes).
@@ -38,8 +38,8 @@ import type { RunMode } from './merge-train-pressure-ledger.mts'
 import type { CriticalReason, TicketPriority } from './merge-train-priority.mts'
 
 export const CRITICAL_REASON_FLAG = '--critical-reason'
-/** The reason a `critical` job carries when the operator names none (TD-FASTTRACK b). */
-export const DEFAULT_CRITICAL_REASON: CriticalReason = 'p0'
+/** The admission reason of a `critical` job whose operator names none (TD-FASTTRACK b): never its merge ticket's. */
+const DEFAULT_PRESSURE_REASON: CriticalReason = 'p0'
 const SIGNALS = ['SIGINT', 'SIGTERM'] as const
 const errText = (err: unknown): string =>
   err instanceof Error ? err.message : String((err as { message?: unknown } | null)?.message ?? err)
@@ -113,18 +113,23 @@ interface ParkCtx {
 }
 
 /**
- * The critical reason one job carries (TD-FASTTRACK b): its own (DAG `criticalReason`), else the CLI
- * `--critical-reason`, else DEFAULT_CRITICAL_REASON when its merge lane or fleet lane is `critical`; else null.
+ * The critical reason the operator NAMED for a job (DAG `criticalReason`, else the CLI `--critical-reason`), else null.
+ * It is the only one a job's merge ticket carries: top worker priority alone never makes a landing an emergency
+ * (STRICT-CRITICAL; merge-train-priority.mts `admitTicketLane` caps such a ticket to `high`).
  */
-export function jobCriticalReason(
+export const namedCriticalReason = (
+  job: CriticalFields,
+  opts: CriticalFields,
+): CriticalReason | null => job.criticalReason ?? opts.criticalReason ?? null
+
+/** The reason that admits a job past merge-train pressure: the named one, else a default for a `critical` lane. */
+export function pressureReason(
   job: LaneFields & CriticalFields,
   opts: LaneFields & CriticalFields,
 ): CriticalReason | null {
-  const explicit = job.criticalReason ?? opts.criticalReason ?? null
-  if (explicit !== null) return explicit
   const critical =
     effectiveMergeLane(job, opts) === 'critical' || (job.priority ?? opts.priority) === 'critical'
-  return critical ? DEFAULT_CRITICAL_REASON : null
+  return namedCriticalReason(job, opts) ?? (critical ? DEFAULT_PRESSURE_REASON : null)
 }
 
 /** The merge-train-pressure admission request of one dispatch job (`planJob`: its plan entry, carrying a DAG lease). */
@@ -137,7 +142,7 @@ export function pressureRequest(
     stream: job.stream,
     priority: effectiveMergeLane(job, opts) ?? 'normal',
     mode: job.mode,
-    criticalReason: jobCriticalReason(job, opts),
+    criticalReason: pressureReason(job, opts),
     lease: Array.isArray(planJob?.lease) ? (planJob.lease as string[]) : [],
     repair: repairClassOf({
       stream: job.stream,

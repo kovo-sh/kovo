@@ -608,8 +608,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
       say(formatPiggybackEjectLine(mix))
       await Promise.all([solve(mix.lead, retries, null, split), soloFanout(mix.piggybacked, retries)])
     }
-    // The model names the culprit before a drum batch splits by priority (one gate round less); a critical lead never waits.
-    if (mix.lane === 'critical' || res.triaged || split !== soloFanout) return eject()
+    // The model names the culprit before a mixed batch splits by priority (one gate round less), unless main is red.
+    if ((mix.lane === 'critical' && existsSync(lockFile)) || res.triaged || split !== soloFanout) return eject()
     return triage(res, red, retries, eject)
   }
   const gateLogOf = (res) => (res.logPath && existsSync(res.logPath) ? readFileSync(res.logPath, 'utf8') : '')
