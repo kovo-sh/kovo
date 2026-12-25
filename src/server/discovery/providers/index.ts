@@ -14,7 +14,7 @@ import { MULTIPLEXED_OP_ID_PROTOCOLS, splitOperationSuffix, withOperationSuffix 
 import type { Store } from '../../store.ts'
 import type { Phase0TruncationRecord, SurfaceDelta } from '../spi.ts'
 import { extractCodeRoutesDelta, repoRelativeCodeLocation } from './code-routes.ts'
-import { NEUTRAL_ENDPOINT_RISK, upsertSurfaceParam } from './phase0/surface-classifier.ts'
+import { upsertSurfaceParam } from './phase0/surface-classifier.ts'
 
 type Phase0SurfaceStore = Pick<Store, 'upsertEndpoint' | 'upsertEndpointParam' | 'event'>
 
@@ -93,7 +93,7 @@ function upsertSurfaceEndpoint(
   const codeLocation = code ? { ...repoRelativeCodeLocation(code.file, input.mountedRepos ?? []), startLine: Math.max(1, code.line), endLine: Math.max(1, code.line) + 3 } : null
   const upper = method.toUpperCase()
   const { runId, scopeRevision } = input
-  const row = { runId, scopeRevision, origin, method: upper, pathTemplate, source, riskScore: NEUTRAL_ENDPOINT_RISK }
+  const row = { runId, scopeRevision, origin, method: upper, pathTemplate, source }
   return input.storage.upsertEndpoint({ ...row, ...(codeLocation ? { codeLocation } : {}) }).id
 }
 

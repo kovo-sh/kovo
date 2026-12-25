@@ -23,7 +23,6 @@ import {
   type HostSignedTranscript,
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import { isSameTerminalCompositeClassCompatible } from '../src/server/core/dedup/composite-chain-dedup.ts'
 import { resolveEntityLessReadStateTransition } from '../src/server/v8-oracle-families.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
@@ -322,20 +321,6 @@ test('1B: auto-selects earliest clean pre-mutation denied control when post-muta
     signingKey: SIGNING_KEY, attackerPersonas: ['user_a'],
   })
   assert.equal(resScenarioB.confirmed, true, `Expected Scenario B (earlier persistent mutation in transcript) to confirm, got: ${resScenarioB.reason}`)
-})
-
-// ============================================================================
-// 2. Same-Terminal Composite Class Compatibility
-// ============================================================================
-
-test('2B: same-terminal class compatibility admits authz/economic families and never injection/XSS/SSRF', () => {
-  // The store chokepoint carries only the persisted finding CWE; class labels are not an input.
-  assert.equal(isSameTerminalCompositeClassCompatible({ cwe: 'CWE-863' }, { cwe: 'CWE-840' }), true)
-  assert.equal(isSameTerminalCompositeClassCompatible({ cwe: 'CWE-284' }, { cwe: 'CWE-639' }), true)
-  assert.equal(isSameTerminalCompositeClassCompatible({ cwe: 'CWE-89' }, { cwe: 'CWE-284' }), false)
-  assert.equal(isSameTerminalCompositeClassCompatible({ cwe: 'CWE-79' }, { cwe: 'CWE-284' }), false)
-  assert.equal(isSameTerminalCompositeClassCompatible({ cwe: 'CWE-918' }, { cwe: 'CWE-840' }), false)
-  assert.equal(isSameTerminalCompositeClassCompatible({}, { cwe: 'CWE-840' }), false, 'an absent CWE never merges')
 })
 
 // ============================================================================

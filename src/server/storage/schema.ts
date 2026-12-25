@@ -625,6 +625,7 @@ export const endpoints = sqliteTable('endpoints', {
   ownershipGuard: text('ownership_guard'),
   sinkKinds: text('sink_kinds', { mode: 'json' }).$type<string[]>().default([]).notNull(),
   testedClasses: text('tested_classes', { mode: 'json' }).$type<string[]>().default([]).notNull(),
+  // Retired columns: mirrored for `verifyStoreSchema` only, never written or ranked by.
   coveragePct: real('coverage_pct'),
   riskScore: integer('risk_score').default(50).notNull(),
   codeLocation: text('code_location', { mode: 'json' }).$type<CodeLocation | null>(),
@@ -891,8 +892,8 @@ export function frontierItemsDdl(opts: { readonly cascadeRuns: boolean }): strin
   updated_at INTEGER NOT NULL,
   UNIQUE (run_id, item_key)
 );
-CREATE INDEX IF NOT EXISTS frontier_items_pull ON ${FRONTIER_ITEMS_TABLE} (run_id, status, score DESC, tie_key, id);
-CREATE INDEX IF NOT EXISTS frontier_items_class_pull ON ${FRONTIER_ITEMS_TABLE} (run_id, lane, status, class_sig, score DESC, tie_key, id);`
+DROP INDEX IF EXISTS frontier_items_pull;
+DROP INDEX IF EXISTS frontier_items_class_pull;`
 }
 
 /**

@@ -243,7 +243,7 @@ describe('P4 repository manager and source sync', () => {
       allowLocalFileProtocol: true,
     })
     assert.equal(firstSync.fullName, 'acme/demo-app')
-    assert.ok(firstSync.specsImported >= 2)
+    assert.equal(firstSync.specsImported, 1, 'only the API schema document becomes a project spec')
     // Add a stale repo-derived spec AND an unrelated manual spec
     store.upsertProjectSpecRaw(project.id, {
       name: 'acme/demo-app:removed-schema.yaml',
@@ -274,7 +274,7 @@ describe('P4 repository manager and source sync', () => {
     })
     const specsAfterResync = store.listProjectSpecs(project.id).map(s => s.name)
     assert.equal(specsAfterResync.includes('acme/demo-app:removed-schema.yaml'), false)
-    assert.equal(specsAfterResync.includes('acme/demo-app:inventory'), true)
+    assert.equal(specsAfterResync.includes('acme/demo-app:openapi.yaml'), true)
     assert.equal(specsAfterResync.includes('manual-notes.md'), true)
     // The clone primitive also permits sync and unlink while the run is still active.
     const syncedWhileActive = await cloneGithubRepos(['acme/demo-app'], projectReposDir(dir, project.id), undefined, {
@@ -470,7 +470,11 @@ describe('P4 repository manager and source sync', () => {
     const evilRepo = createBareOriginRepo(work, 'acme', 'evil-symlink', [
       {
         message: 'add escaping symlinks',
-        files: { 'README.md': 'benign\n', 'package.json': '{"name":"evil-symlink","version":"1.0.0"}\n' },
+        files: {
+          'README.md': 'benign\n',
+          'package.json': '{"name":"evil-symlink","version":"1.0.0"}\n',
+          'openapi.yaml': 'openapi: 3.1.0\ninfo:\n  title: Demo\n  version: 1.0.0\npaths: {}\n',
+        },
         symlinks: { 'leak.txt': '/etc/passwd', '.claude': '../../shared/.claude' },
       },
     ])
@@ -492,8 +496,7 @@ describe('P4 repository manager and source sync', () => {
     assert.equal(readFileSync(join(evilFinalDir, 'README.md'), 'utf8'), 'benign\n')
     assert.ok(existsSync(join(evilFinalDir, 'package.json')))
     const evilFilePaths = evilRepos[0]!.files.map(file => file.path)
-    assert.ok(evilFilePaths.includes('package.json'), 'normal repo files are still indexed')
-    assert.ok(!evilFilePaths.includes('leak.txt') && !evilFilePaths.includes('.claude'), 'stripped links never indexed')
+    assert.deepEqual(evilFilePaths, ['openapi.yaml'], 'API schemas are still indexed; stripped links never are')
     for (const file of evilRepos[0]!.files) {
       assert.ok(!file.content.includes('/etc/passwd'), 'escaping placeholder target must never be read as code')
     }

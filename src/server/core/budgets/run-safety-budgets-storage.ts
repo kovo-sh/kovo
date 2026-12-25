@@ -7,13 +7,6 @@
 export const FINDING_QUERY_PAGE_ROWS = 500
 
 /**
- * Page size (memory bound only, never a truncation) of the endpoint-probe 404 check, which pages the run's whole
- * exchange history for one origin+method until it reaches a verdict.
- */
-// kovo-cap: physical:ROUTE_PROBE_EXCHANGE_PAGE_ROWS (per-page row load; the scan itself is exhaustive)
-export const ROUTE_PROBE_EXCHANGE_PAGE_ROWS = 200
-
-/**
  * Character ceiling of an operator triage note (verification-lead disposition): a storage-bloat guard. An
  * over-ceiling note is rejected (fail closed), never silently truncated.
  */

@@ -321,6 +321,7 @@ export function markEndpointCoverage(
   method: string,
   pathAndQuery: string,
   testedClass: string,
+  status: number,
 ): void {
   ctx.storage.noteEndpointProbe({
     runId: run.id,
@@ -330,30 +331,6 @@ export function markEndpointCoverage(
     pathAndQuery,
     testedClass,
     source: 'surface_probe',
+    status,
   })
-}
-
-/** Mark every concrete request embedded in a declarative replay spec as tested. */
-export function markReplaySpecCoverage(
-  ctx: Pick<ExecutionContext, 'storage'>,
-  run: Run,
-  spec: unknown,
-  testedClass: string,
-): void {
-  const visited = new Set<unknown>()
-  const walk = (node: unknown, depth: number) => {
-    if (depth > 8 || !node || typeof node !== 'object') return
-    if (visited.has(node)) return
-    visited.add(node)
-    const record = node as Record<string, unknown>
-    if (
-      typeof record.origin === 'string' &&
-      typeof record.pathAndQuery === 'string' &&
-      typeof record.method === 'string'
-    ) {
-      markEndpointCoverage(ctx, run, record.origin, record.method, record.pathAndQuery, testedClass)
-    }
-    for (const value of Object.values(record)) walk(value, depth + 1)
-  }
-  walk(spec, 0)
 }

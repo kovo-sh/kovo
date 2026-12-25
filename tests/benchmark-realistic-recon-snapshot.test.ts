@@ -1,6 +1,6 @@
 /**
  * scripts/benchmark-realistic-recon-snapshot.ts: the warm-start snapshot carries only the Phase-0 surface. Probing
- * mutates endpoint `testedClasses` / `coveragePct` and dependency `testedBola` in place on Phase-0 rows (their
+ * mutates endpoint `testedClasses` and dependency `testedBola` in place on Phase-0 rows (their
  * `createdAt` stays before the boundary), so those fields are never captured and a rehydrated run starts them fresh.
  */
 import assert from 'node:assert/strict'
@@ -62,7 +62,14 @@ test('post-Phase-0 probing state on Phase-0 rows never enters the snapshot or th
   const boundary = Date.now()
 
   // Post-boundary probing updates the Phase-0 rows in place.
-  storage.updateEndpointCoverage(consumer.id, 50, ['bola'])
+  storage.upsertEndpoint({
+    runId,
+    origin: ORIGIN,
+    method: 'GET',
+    pathTemplate: '/api/items/{id}',
+    source: 'surface_probe',
+    testedClasses: ['bola'],
+  })
   storage.recordApiDependency({ ...dep, testedBola: true })
   assert.deepEqual(
     storage.listEndpoints(runId, { limit: 10 }).find(r => r.id === consumer.id)?.testedClasses,
@@ -90,7 +97,6 @@ test('post-Phase-0 probing state on Phase-0 rows never enters the snapshot or th
   assert.equal(snapshot.surface.apiDependencies.length, 1)
   for (const ep of snapshot.surface.endpoints) {
     assert.equal('testedClasses' in ep, false)
-    assert.equal('coveragePct' in ep, false)
   }
   assert.equal('testedBola' in snapshot.surface.apiDependencies[0]!, false)
 
@@ -98,7 +104,6 @@ test('post-Phase-0 probing state on Phase-0 rows never enters the snapshot or th
   applyReconSnapshot({ storage, runId: warmRunId, origin: ORIGIN, snapshot })
   for (const row of storage.listEndpoints(warmRunId, { limit: 10 })) {
     assert.deepEqual(row.testedClasses, [])
-    assert.equal(row.coveragePct, null)
   }
   assert.deepEqual(
     storage.listApiDependencies(warmRunId).map(d => d.testedBola),

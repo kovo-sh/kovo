@@ -89,10 +89,8 @@ async function syncGithubRepositories({ store, vcs }: ActionContext, data: { pro
   })
   if (synced.length > 0) recordReposConnectedTelemetry(db, synced.length)
   let specsImported = 0
-  let dependenciesExtracted = 0
   const warnings: string[] = [...repoErrors]
   for (const repo of synced) {
-    dependenciesExtracted += repo.dependencies.length
     warnings.push(...repo.warnings)
     for (const spec of repo.specs) {
       db.upsertProjectSpecRaw(data.projectId, {
@@ -108,11 +106,9 @@ async function syncGithubRepositories({ store, vcs }: ActionContext, data: { pro
       fullName: r.fullName,
       defaultBranch: r.defaultBranch,
       filesCount: r.files.length,
-      dependenciesCount: r.dependencies.length,
       specsCount: r.specs.length,
     })),
     specsImported,
-    dependenciesExtracted,
     warnings,
   }
 }

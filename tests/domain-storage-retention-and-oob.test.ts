@@ -189,7 +189,6 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
           method: i % 3 === 0 ? 'POST' : 'GET',
           pathTemplate: `/api/v6/resources/${i}/:id`,
           source: 'spa_crawl',
-          riskScore: i % 100,
         })
       }
     })
@@ -353,7 +352,7 @@ describe('bounded FTS and exchange retention (formerly v6-fts-retention)', () =>
    * Covers: `ftsMode: 'off' | 'preview' | 'full'` write/search semantics with a hard per-exchange
    * body cap; `pruneExchanges()` deleting rows + FTS rows + unreferenced sharded blobs in bounded
    * batches for one run/age window; `keepLatest`; `Store.prune({ retentionDays })` per-run retention;
-   * `storeFootprint()` reporting; the `full` mode DB size guard; snapshot capture after pruning; and
+   * the `full` mode DB size guard; snapshot capture after pruning; and
    * an orphan-free artifacts directory.
    */
   const ORIGIN = 'https://fts.example'
@@ -483,10 +482,9 @@ describe('bounded FTS and exchange retention (formerly v6-fts-retention)', () =>
     const { store, runId, workerId } = makeStore(t, 'off', { ftsMode: 'off' })
     store.recordExchange(exchangeInput(runId, workerId, '{"marker":"offmodemarker"}'))
     store.flushNow()
-    const footprint = store.storeFootprint()
-    assert.equal(footprint.ftsMode, 'off')
-    assert.equal(footprint.ftsRows, 0)
-    assert.equal(footprint.exchangeRows, 1)
+    assert.equal(store.ftsMode, 'off')
+    const ftsTable = store.client.prepare("SELECT name FROM sqlite_master WHERE name = 'broker_exchanges_fts'").get()
+    assert.equal(ftsTable, undefined, 'no FTS table, so no FTS rows')
     const hits = store.searchExchanges(runId, 'offmodemarker')
     assert.equal(hits.length, 1, 'LIKE fallback still searches the stored preview')
     const settings = store.client.prepare("SELECT value FROM store_settings WHERE key = 'fts_mode'").get() as { value: string }
@@ -544,7 +542,6 @@ describe('bounded FTS and exchange retention (formerly v6-fts-retention)', () =>
     const forced = new Store(dir, { ftsMode: 'full', forceFullFts: true })
     t.after(() => forced.close())
     assert.equal(forced.ftsMode, 'full')
-    assert.equal(forced.storeFootprint().maxFullFtsDbBytes > 0, true)
     assert.ok(projectId)
   })
 
@@ -617,7 +614,7 @@ describe('bounded FTS and exchange retention (formerly v6-fts-retention)', () =>
       'SELECT id FROM broker_exchanges WHERE run_id = ? ORDER BY rowid ASC',
     ).all(runId) as Array<{ id: string }>).map(row => row.id)
     assert.deepEqual(remaining, saved.slice(6), 'the newest four exchanges are preserved')
-    assert.equal(store.storeFootprint().ftsRows, 4)
+    assert.equal(ftsRowCount(store), 4)
   })
 
   test('v6 pruneExchanges refuses an unbounded delete without a keepLatest floor', t => {
@@ -625,7 +622,7 @@ describe('bounded FTS and exchange retention (formerly v6-fts-retention)', () =>
     store.recordExchange(exchangeInput(runId, workerId, '{"safe":true}'))
     const result = store.pruneExchanges({ runId })
     assert.equal(result.exchanges, 0)
-    assert.equal(store.storeFootprint().exchangeRows, 1)
+    assert.equal((store.client.prepare('SELECT count(*) AS c FROM broker_exchanges').get() as { c: number }).c, 1)
   })
 
   test('v6 store.prune applies per-run retentionDays and emits aggregated counts', t => {
@@ -678,33 +675,6 @@ describe('bounded FTS and exchange retention (formerly v6-fts-retention)', () =>
     assert.equal((store.client.prepare('SELECT count(*) AS c FROM broker_exchanges WHERE id = ?').get(active.id) as { c: number }).c, 1)
     const forced = store.prune({ retentionDays: 14, skipActiveRuns: false })
     assert.equal(forced.exchanges, 1)
-  })
-
-  test('v6 storeFootprint reports db/blob bytes and FTS rows before and after pruning', t => {
-    const { store, runId, workerId } = makeStore(t, 'footprint')
-    const before = store.storeFootprint()
-    assert.ok(before.mainDbBytes > 0)
-    assert.ok(before.dbBytes >= before.mainDbBytes)
-    assert.equal(before.exchangeRows, 0)
-    assert.equal(before.ftsRows, 0)
-    assert.equal(before.ftsMode, 'preview')
-    assert.equal(before.ftsMaxBodyBytes, 8 * 1024)
-
-    const saved = store.recordExchange(exchangeInput(runId, workerId, `{"payload":"${'p'.repeat(4_000)}"}`))
-    backdate(store, [saved.id], Date.now() - 60_000)
-    const mid = store.storeFootprint()
-    assert.equal(mid.exchangeRows, 1)
-    assert.equal(mid.ftsRows, 1)
-    assert.ok(mid.blobBytes >= 4_000)
-    assert.ok(mid.artifactBytes >= mid.blobBytes)
-
-    store.pruneExchanges({ runId, olderThanMs: 1_000 })
-    const after = store.storeFootprint()
-    assert.equal(after.exchangeRows, 0)
-    assert.equal(after.ftsRows, 0)
-    assert.equal(after.blobBytes, 0)
-    assert.equal(after.artifactBytes < mid.artifactBytes, true)
-    void saved.id
   })
 
   test('v6 pruning leaves no orphan blob files under the run artifacts dir', t => {

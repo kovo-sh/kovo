@@ -16,7 +16,7 @@ import {
   resolveOpenApiServerMount,
 } from '../../graph/world-graph-openapi.ts'
 import { phase0MountedRepos } from './repo-files.ts'
-import { NEUTRAL_ENDPOINT_RISK, upsertSurfaceParam } from './surface-classifier.ts'
+import { upsertSurfaceParam } from './surface-classifier.ts'
 import { withRepoRelativeCodeLocations } from './static-route-merge.ts'
 import { extractStaticSdlRoutes } from './static-routes.ts'
 import type { DeclaredSurfaceSummary } from './types.ts'
@@ -67,7 +67,6 @@ function persistDeclaredDocument(
         pathTemplate,
         source: 'openapi',
         authRequirement,
-        riskScore: NEUTRAL_ENDPOINT_RISK,
       })
       endpoints += 1
       endpointsByOrigin[origin] = (endpointsByOrigin[origin] ?? 0) + 1
@@ -96,7 +95,6 @@ function persistRepoSdlRoutes(input: DeclaredSurfaceInput, origin: string): numb
       source: 'repo_ast' as const,
       framework: route.framework,
       sinkKinds: route.sinkKinds,
-      riskScore: route.riskScore,
       codeLocation: route.codeLocation,
     }
     const { path: transportPath, opId: operation } = splitOperationSuffix(route.pathTemplate)

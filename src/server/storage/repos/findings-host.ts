@@ -8,14 +8,11 @@ import type { FindingsRepository } from './findings.ts'
 
 export interface FindingsFacadeHost {
   readonly session: FindingsRepository['session']
-  readonly recentRouteNon404: FindingsRepository['recentRouteNon404']
   readonly assertTenantRun: FindingsRepository['assertTenantRun']
   readonly resolveRunOriginPolicy: FindingsRepository['resolveRunOriginPolicy']
   readonly findDuplicateChainFinding: FindingsRepository['findDuplicateChainFinding']
-  readonly preserveMergedSecondaryReceipts: FindingsRepository['preserveMergedSecondaryReceipts']
   readonly isAuthorizedHostBackingKind: FindingsRepository['isAuthorizedHostBackingKind']
   readonly assertConfirmationEvidence: FindingsRepository['assertConfirmationEvidence']
   readonly replaySpecOobBinding: FindingsRepository['replaySpecOobBinding']
   readonly upsertEndpoint: FindingsRepository['upsertEndpoint']
-  readonly updateEndpointCoverage: FindingsRepository['updateEndpointCoverage']
 }

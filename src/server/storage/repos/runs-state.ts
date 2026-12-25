@@ -390,17 +390,6 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
     return updated
   }
 
-  updateRunDynamicStepBudget(runId: string, budget: number | null): Run {
-    if (budget === null) return this.updateRun(runId, { dynamicStepBudget: null })
-    if (!Number.isFinite(budget)) {
-      if (budget === Infinity) return this.updateRun(runId, { dynamicStepBudget: 300 })
-      if (budget === -Infinity) return this.updateRun(runId, { dynamicStepBudget: 1 })
-      return this.run(runId)
-    }
-    const clamped = Math.max(1, Math.min(300, Math.round(budget)))
-    return this.updateRun(runId, { dynamicStepBudget: clamped })
-  }
-
   // --- v7 M4: Per-tenant isolation and append-only audit log ---
 
   /** Assign a specific run to a tenant namespace atomically. */

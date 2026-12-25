@@ -329,6 +329,32 @@ describe('coding-swarm source leads persist at emission time', () => {
     assert.ok(row.body.includes('[persona:a:token]'))
   })
 
+  it('a lead quoting several HTTP header lines persists its board row and Tier 3 twin, still redacted', t => {
+    const { store, runId } = storeWithRun(t)
+    const synthetic = 'synthetic-canary-value-7f3a'
+    const persist = bindSwarmLeadPersistence(store, store.run(runId), [
+      { value: synthetic, placeholder: '[persona:a:token]' },
+    ])
+    const headers = `Host: app.test\nX-Tenant-Id: 42\nX-Trace: ${synthetic}\nContent-Type: application/json`
+    persist({
+      workerId: 'w1',
+      mode: 'child',
+      area: 'src/api',
+      targetArea: null,
+      text: `tenant is read from the request:\n${headers}`,
+      route: 'GET /orders/:id',
+      oracle: null,
+      source: 'board_lead',
+    })
+    const [lead, ...rest] = store.listBoardLeads(runId)
+    assert.deepEqual(rest, [])
+    const row = store.listBoardMessages(runId, {}).at(-1)!
+    for (const text of [lead?.text ?? '', row.body]) {
+      assert.ok(text.includes('Host: app.test\nX-Tenant-Id: 42\nX-Trace: [persona:a:token]'), text)
+      assert.ok(!text.includes(synthetic))
+    }
+  })
+
   it('a routed board lead persists its structured columns: raw markup kept, secrets scrubbed, no display cap', t => {
     const { store, runId } = storeWithRun(t)
     const synthetic = 'synthetic-canary-value-7f3a'

@@ -218,18 +218,6 @@ export abstract class RunsEventsRepository extends RunsStateRepository {
     if (/<\s*\/?\s*[a-z][a-z0-9-]*\b[^>]*>/i.test(trimmed)) {
       throw new Error('Board messages cannot contain raw HTML or markup.')
     }
-    const headerLines = trimmed
-      .split('\n')
-      .filter(line =>
-        /^(?:host|user-agent|authorization|cookie|set-cookie|content-type|content-length|accept|referer|origin|x-[a-z0-9-]+):\s*\S/i.test(
-          line.trim(),
-        ),
-      )
-    if (headerLines.length >= 2) {
-      throw new Error(
-        'Board messages cannot contain multi-line HTTP header dumps. Reference an exchange instead.',
-      )
-    }
     const cleaned = redact(trimmed, secrets).replace(
       /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,
       '',

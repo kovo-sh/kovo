@@ -51,10 +51,6 @@ const tenantAuditCodec: RowCodec<RawTenantAuditRow> = {
 
 type TerminalParentDisposition = 'satisfies' | 'kills' | 'blocks'
 
-const ORIGIN_QUARANTINE_SKILL_PREFIX_STORE = 'kovo:origin_quarantined:'
-
-const ORIGIN_QUARANTINE_DEPENDENT_SKILL_TAG = 'kovo:quarantine_dependent_tainted'
-
 /** Derived directly from `STEP_STATUS` partitions so new terminal statuses never drift. */
 function classifyParentStepStatus(
   status: ChainStepStatus | undefined,
@@ -63,16 +59,6 @@ function classifyParentStepStatus(
   if (!isTerminalStepStatus(status)) return 'active'
   if (stepSatisfiesDependency(status)) return 'satisfies'
   return stepKillsDependents(status) ? 'kills' : 'blocks'
-}
-
-function isOriginQuarantinedBlockedParent(
-  parent: { status: ChainStepStatus; skills: readonly string[] } | undefined,
-): boolean {
-  return Boolean(
-    parent &&
-    parent.status === 'blocked' &&
-    parent.skills.some(skill => skill.startsWith(ORIGIN_QUARANTINE_SKILL_PREFIX_STORE)),
-  )
 }
 
 /** True when `error` (or any error in its `.cause` chain) carries SQLite's typed `SQLITE_CONSTRAINT_UNIQUE` code. */
@@ -182,18 +168,6 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
           initialStatus = 'pending'
         }
         const skills = [...new Set(input.skills ?? [])]
-        if (
-          initialStatus === 'tainted' &&
-          !hasTaintedFact &&
-          killedByParent &&
-          depParentDispositions
-            .filter(d => d.disposition === 'kills')
-            .every(d => isOriginQuarantinedBlockedParent(d.parent))
-        ) {
-          if (!skills.includes(ORIGIN_QUARANTINE_DEPENDENT_SKILL_TAG)) {
-            skills.push(ORIGIN_QUARANTINE_DEPENDENT_SKILL_TAG)
-          }
-        }
         const now = Date.now()
         const created = this.session.db
           .insert(tables.chainSteps)
@@ -328,25 +302,11 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
               const parent = stepById.get(sid)
               return { parent, disposition: classifyParentStepStatus(parent?.status) }
             })
-            const killingParents = parentDispositions.filter(d => d.disposition === 'kills')
-            const killedByStep = killingParents.length > 0
+            const killedByStep = parentDispositions.some(d => d.disposition === 'kills')
             const taintedFact = step.dependsOnFactIds.some(fid => runFacts.get(fid)?.tainted)
             if (killedByStep || taintedFact) {
-              const solelyOriginQuarantined =
-                !taintedFact &&
-                killedByStep &&
-                killingParents.every(d => isOriginQuarantinedBlockedParent(d.parent))
-              const nextSkills =
-                solelyOriginQuarantined &&
-                !step.skills.includes(ORIGIN_QUARANTINE_DEPENDENT_SKILL_TAG)
-                  ? [...step.skills, ORIGIN_QUARANTINE_DEPENDENT_SKILL_TAG]
-                  : step.skills
-              this.updateChainStep(step.id, {
-                status: 'tainted',
-                ...(nextSkills !== step.skills ? { skills: nextSkills } : {}),
-              })
+              this.updateChainStep(step.id, { status: 'tainted' })
               step.status = 'tainted'
-              step.skills = nextSkills
               changed = true
               continue
             }

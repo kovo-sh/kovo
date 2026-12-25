@@ -57,14 +57,12 @@ export type {
 export {
   cloneGithubRepos,
   listMountedRepos,
-  parseDependenciesFromFile,
   projectReposDir,
   syncGithubRepos,
 } from './github-repo-sync.ts'
 
 export type {
   GithubSyncOptions,
-  RepoDependency,
   SyncedGithubRepo,
   SyncedRepoFile,
   SyncedRepoSpec,

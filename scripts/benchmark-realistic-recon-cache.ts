@@ -40,7 +40,7 @@ export interface ReconCacheKeyInputs {
 
 export interface CachedEndpoint {
   ref: string
-  /** Phase-0 insertion order (rowid). Warm rehydration preserves it so equal-risk ties rank identically. */
+  /** Phase-0 insertion order (rowid). Warm rehydration preserves it so equal-timestamp ties rank identically. */
   seq: number
   origin: string
   method: string
@@ -50,7 +50,6 @@ export interface CachedEndpoint {
   authRequirement: string | null
   ownershipGuard: string | null
   sinkKinds: string[]
-  riskScore: number
   codeLocation: EndpointRow['codeLocation']
   createdAt: number
 }
