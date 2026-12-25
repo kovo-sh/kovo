@@ -24,7 +24,7 @@ export type SignInStep =
   | 'one_time_code'
   | 'completion'
 
-/** The sign-in inputs the page rendered (present in the DOM) when the step failed. */
+/** The sign-in inputs the page rendered (present in the DOM; a one-time-code input only while visible) when the step failed. */
 export interface SignInInputs {
   readonly identifier: boolean
   readonly password: boolean

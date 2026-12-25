@@ -3,8 +3,17 @@
  */
 import type { PlaywrightFormLocator, PlaywrightFormPage } from './persona-auth-types.ts'
 
-/** One-time-code input by its HTML autofill token / OTP field name (never by label copy). */
-export const OTP_INPUT = 'input[autocomplete="one-time-code"], input[name*="otp" i]'
+/**
+ * Visible one-time-code input by its HTML autofill token, or by `otp` / `totp` as a word of its field name (at either
+ * end, after a separator, or capitalized as in `smsOtpCode`), so `footprint` is none (never by label copy). Playwright's
+ * `:visible` is part of the selector: every check, wait and fill skips a code input the page keeps hidden.
+ */
+export const OTP_INPUT = `input:is(${[
+  '[autocomplete="one-time-code"]',
+  '[name^="otp" i], [name$="otp" i], [name*="totp" i]',
+  '[name*="_otp" i], [name*="-otp" i], [name*=".otp" i], [name*="[otp" i]',
+  '[name*="Otp"], [name*="OTP"]',
+].join(', ')}):visible`
 /** OAuth authorization-request link (RFC 6749 §4.1.1 required parameters) or an explicit operator marker. */
 export const SSO_HANDOFF_LINK = '[data-kovo-sso], a[href*="client_id="][href*="response_type="]'
 
