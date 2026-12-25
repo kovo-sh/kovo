@@ -7,8 +7,7 @@ import type { ProviderSettings, RoleAffinity, ThinkingLevel } from '../../../dom
 import type { EgressDeniedError } from '../../boundary/egress/gateway.ts'
 import { LLM_CHARS_PER_TOKEN } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
-import type { ProviderFailureKind, UsageCallback } from '../../core/ports/llm-judge.ts'
-import type { ProviderCircuitBreakerRouter } from '../../engine/provider-circuit-breaker.ts'
+import type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
 import {
   resolveBillingPricing,
   resolveCacheWriteCostPerMtok,
@@ -18,9 +17,11 @@ import {
 import { assertNever } from '../../run-status.ts'
 import { clampRateLimitCooldownMs } from './failure-policy.ts'
 import type { LlmConcurrencyGovernor } from './llm-concurrency-governor.ts'
+import type { ProviderCircuitBreakerRouter } from './provider-circuit.ts'
 import { ProviderFailureError } from './provider-core-errors.ts'
 import type { SseToolCallArgTracker } from './provider-core-tool-args.ts'
 import type { ProviderStreamTelemetry, SecretSource } from './provider-stream.ts'
+import type { SseUsageAccumulator } from './provider-stream-usage.ts'
 import type { ProviderResponseCooldown } from './provider-transport-hooks.ts'
 import {
   recordProviderUsageTelemetry,
@@ -275,73 +276,94 @@ export function estimateAbortUsage(
   return { inputTokens, cachedInputTokens, outputTokens: 0 }
 }
 
+/** The usage event of one settled HTTP 2xx attempt; `reported` is false when it billed nothing worth reporting. */
+export interface AttemptUsageSettlement {
+  readonly usage: Omit<UsageEvent, 'profileId'>
+  readonly reported: boolean
+}
+
+/**
+ * Bill one accepted attempt: the provider's own cost first, then its token counts at the profile's rates. A `failed`
+ * attempt (abort, stall, drop, error frame) without a usage frame is estimated from the outbound request plus the output
+ * streamed so far, and marked as an estimate.
+ */
+export function settleAttemptUsage(
+  settings: ProviderConfig,
+  accumulator: SseUsageAccumulator,
+  abortUsage: ReturnType<typeof estimateAbortUsage>,
+  failed: boolean,
+): AttemptUsageSettlement {
+  const snapshot = accumulator.snapshot(settings.protocol)
+  const reasoningTokens = accumulator.reasoningSnapshot()
+  const reportedCostUsd = accumulator.reportedCostSnapshot()
+  const deltaChars = accumulator.streamedDeltaCharsSnapshot()
+  const hasTokens = snapshot.inputTokens > 0 || snapshot.outputTokens > 0
+  const { inputTokens, cachedInputTokens, outputTokens } = snapshot
+  const measured = {
+    inputTokens,
+    cachedInputTokens,
+    outputTokens,
+    ...(reasoningTokens > 0 ? { reasoningTokens } : {}),
+  }
+  // A reported $0 beside billed tokens is "no price", not free.
+  if (reportedCostUsd !== undefined && (reportedCostUsd > 0 || !hasTokens)) {
+    const usage = {
+      ...measured,
+      costUsd: reportedCostUsd,
+      costSource: 'provider_reported' as const,
+    }
+    return { usage, reported: true }
+  }
+  if (hasTokens || reasoningTokens > 0 || (deltaChars === 0 && !failed)) {
+    const costUsd = estimateUsageCostUsd(settings, snapshot)
+    return { usage: { ...measured, costUsd, costSource: 'token_rates' }, reported: hasTokens }
+  }
+  const estimated = {
+    ...abortUsage,
+    outputTokens: deltaChars > 0 ? Math.max(1, Math.ceil(deltaChars / LLM_CHARS_PER_TOKEN)) : 0,
+  }
+  const costUsd = estimateUsageCostUsd(settings, { ...snapshot, ...estimated })
+  const usage = {
+    ...estimated,
+    costUsd,
+    costEstimated: true,
+    costSource: 'abort_delta_estimate' as const,
+  }
+  return { usage, reported: true }
+}
+
 export interface ResolvedSessionAffinity {
   readonly headers: Readonly<Record<string, string>>
   readonly sessionId?: string
 }
 
-/** What failed the latest attempt, captured before `pi-ai` flattens throws to text. */
-export interface AttemptFailureState {
-  error?: ProviderFailureError
-  /** The gateway's own denial: never a provider failure, so it is carried apart from `error`. */
+/** What the transport learned about one attempt, captured before `pi-ai` flattens throws to text. */
+export interface ProviderAttemptState {
+  /** The attempt's typed failure (HTTP status, in-stream `error` / `response.failed` frame, drop, stall). */
+  failure?: ProviderFailureError
+  /** The gateway's own denial: never a provider failure, so it is carried apart from `failure`. */
   egressDenied?: EgressDeniedError
+  /** Proactive cooldown declared by the headers of a 2xx response. */
+  burstCooldown?: ProviderResponseCooldown
+  /** The provider answered with a 2xx event stream: a later fault may fail over, but never re-sends to this profile. */
+  streamAccepted: boolean
+  /** Model output reached Kovo (buffered until the turn is redacted): the attempt is past the safe failover window. */
+  outputStarted: boolean
+  /** Whether the transport already emitted telemetry for this attempt. */
+  telemetryRecorded: boolean
 }
 
+/** Per-attempt wiring of `makeFetch`, resolved once by `openProfileStream`. */
 export interface MakeFetchInternalOptions {
-  /** Charge logical turn budget (`callCounter.count++`) inside `makeFetch` (true for single `provider()`, false for `providerPool()`). */
-  chargeLogicalTurn?: boolean
-  /** Retry transient 429/5xx HTTP errors inside `makeFetch` without incrementing `callCounter` (true for single `provider()`). */
-  retryTransientInFetch?: boolean
-  /** Optional per-call tracker that captures raw tool-call JSON parse errors before stream redaction. */
-  argTracker?: SseToolCallArgTracker
-  /** Optional per-attempt marker set when `makeFetch` emits telemetry for this HTTP attempt. */
-  attemptTelemetryState?: { recorded: boolean }
-  /** Optional per-attempt typed failure carrier populated by `makeFetch` for `providerPool` / callers. */
-  attemptFailureState?: AttemptFailureState
-  /** Optional per-attempt proactive cooldown carrier populated by transport hooks from 2xx headers. */
-  attemptBurstCooldownState?: { cooldown?: ProviderResponseCooldown }
-  /** Session affinity (merged hook headers + compacted session id) resolved ONCE per call by `makeCallContext`. */
-  affinity: ResolvedSessionAffinity
-  /** Resolved per-candidate `ProviderRuntimePolicy` (recomputed per failover candidate). */
-  candidatePolicy?: ProviderRuntimePolicy
+  /** Written by the transport, read by whoever settles the attempt. */
+  readonly attempt: ProviderAttemptState
+  /** Captures raw tool-call JSON parse errors before stream redaction. */
+  readonly argTracker: SseToolCallArgTracker
+  /** Session affinity: merged hook headers + compacted session id. */
+  readonly affinity: ResolvedSessionAffinity
+  readonly candidatePolicy: ProviderRuntimePolicy
   /** Test/embedder transport seams (`noProviderTestSeams` in production). */
-  testSeams: ProviderTestSeams
-}
-
-/**
- * Facade-owned transport seam for the split provider modules. `makeFetch` (egress, env-tuned
- * timeouts) and `classifyProviderFailure` stay in `provider.ts`; the facade passes one frozen
- * host into `provider-core-stream.ts` / `provider-core-pool.ts` so no sub-module imports it back.
- */
-export interface ProviderCoreHost {
-  readonly makeFetch: (
-    settings: ProviderConfig,
-    scenario: string,
-    options: ProviderOptions,
-    callCounter: { count: number; maxCalls: number },
-    profileId: string | undefined,
-    internal: MakeFetchInternalOptions,
-  ) => typeof fetch
-  readonly classifyProviderFailure: (
-    error: unknown,
-    opts?: {
-      status?: number
-      retryAfterMs?: number
-      emitted?: boolean
-      profileId?: string
-      body?: string
-    },
-  ) => ProviderFailureError | null
-}
-
-/**
- * Single-profile `ProviderCoreHost` keeping its latest attempt's typed failure (HTTP status, in-stream `error` /
- * `response.failed` frame, drop, stall) and egress gateway denial.
- */
-export interface AttemptAwareHost {
-  readonly host: ProviderCoreHost
-  readonly lastFailure: () => ProviderFailureError | null
-  readonly lastEgressDenial: () => EgressDeniedError | null
+  readonly testSeams: ProviderTestSeams
 }
 
 /** A typed provider stall, or the DOM `TimeoutError` of an expired deadline; never the abort reason's wording. */

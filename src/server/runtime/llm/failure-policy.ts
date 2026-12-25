@@ -127,12 +127,6 @@ export function resolveStatusFailureRule(status: number, policy: FailurePolicy =
   return null
 }
 
-/** True for statuses that are transport-retryable soft failures (429 and 5xx). */
-export function isTransientFailureStatus(status: number, policy: FailurePolicy = FAILURE_POLICY): boolean {
-  const rule = resolveStatusFailureRule(status, policy)
-  return Boolean(rule && rule.retryable && !rule.hard)
-}
-
 /** Clamp a provider `Retry-After` / burst hint into the bounded rate-limit cooldown window. */
 export function clampRateLimitCooldownMs(
   retryAfterMs: number | null | undefined,
