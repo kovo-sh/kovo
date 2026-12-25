@@ -312,4 +312,45 @@ describe('request broker split parity', () => {
       redactedSecrets: 0,
     })
   })
+
+  it('keeps the double-submit cookie in a full jar and reports each evicted CSRF slot', async () => {
+    const events: Array<{ kind: string; detail: Record<string, unknown> | undefined }> = []
+    let cookie = ''
+    const transport: Transport = async (url, _address, _signal, options) => {
+      const sent = Object.entries(options?.headers ?? {})
+      cookie = String(sent.find(([k]) => k.toLowerCase() === 'cookie')?.[1] ?? '')
+      const name = url.pathname === '/login' ? 'XSRF-TOKEN' : `pref${url.pathname.split('/')[1]}`
+      const headers = {
+        'content-type': 'application/json',
+        'set-cookie': [`${name}=value-of-${name}; Path=/`],
+        'x-csrf-token': `token-of-${url.pathname}`,
+      }
+      return { status: 200, headers, body: '{}', bodyBytes: 2 }
+    }
+    const event = (_r: unknown, kind: string, _m: string, detail?: Record<string, unknown>) =>
+      void events.push({ kind, detail })
+    const instance = new SealedRunBroker({
+      ...{ resolve: async () => [publicAddr], transport, maxCookiesPerJar: 2 },
+      storage: { event } as never,
+    })
+    for (const pathAndQuery of ['/login', '/1/x', '/2/x', '/3/x'])
+      await instance.executeHttp(
+        {
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
+          ...{ origin, method: 'GET', pathAndQuery, runId: 'run-ceiling', session: 'smoke' },
+        },
+        makeGrant(),
+        AbortSignal.timeout(10_000),
+      )
+    assert.match(cookie, /XSRF-TOKEN=/)
+    const evicted = events.filter(e => e.kind === 'broker.session_jar.custody_evicted')
+    const byCustody = (custody: string) => evicted.filter(e => e.detail?.['custody'] === custody)
+    assert.deepEqual(
+      byCustody('cookie').map(e => e.detail?.['names']),
+      [['pref1'], ['pref2']],
+    )
+    assert.equal(byCustody('csrf').length, 2)
+    instance.closeTransport()
+  })
 })
