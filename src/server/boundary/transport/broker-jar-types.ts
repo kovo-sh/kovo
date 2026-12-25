@@ -66,6 +66,7 @@ export interface BrowserMirrorCookie {
   secure: boolean
   httpOnly: boolean
   sameSite: 'Strict' | 'Lax' | 'None'
+  /** Epoch ms, like every custody expiry; `toPlaywrightSeedCookie` alone converts to Playwright's seconds. */
   expires?: number
 }
 

@@ -265,7 +265,7 @@ export async function captureStorageSnapshot(
     const captured = (await page.evaluate(() => {
       const read = (store: Storage) => {
         const values: Record<string, string> = {}
-        for (let i = 0; i < store.length && i < 128; i += 1) {
+        for (let i = 0; i < store.length; i += 1) {
           const key = store.key(i)
           if (key) values[key] = store.getItem(key) ?? ''
         }
@@ -323,6 +323,7 @@ export function personaCookieRecords(
       ...(c.httpOnly ? { httpOnly: true } : {}),
       ...(c.secure ? { secure: true } : {}),
       ...(c.sameSite ? { sameSite: c.sameSite } : {}),
+      ...(typeof c.partitionKey === 'string' ? { partitioned: true } : {}),
       ...(typeof c.expires === 'number' && c.expires > 0
         ? { expires: Math.floor(c.expires * 1000) }
         : {}),

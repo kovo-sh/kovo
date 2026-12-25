@@ -8,7 +8,8 @@
  * - cookies: `cookieCodec` is the one RFC 6265 `Set-Cookie` / `Cookie` codec behind the persona jar, the session pool
  *   and the broker jar. `parseSetCookieRecord` records deletions (`name=`, `Max-Age<=0`, past `Expires`) as tombstones
  *   instead of dropping them, so a server-side logout/rotation masks the stale bundle cookie; `merge` applies
- *   tombstones as removals and never emits them; `jarKey` is the one canonical (name, domain, path) identity;
+ *   tombstones as removals and never emits them; `jarKey` is the one canonical (name, host-only | domain scope, path,
+ *   partition) identity;
  * - `promoteFlatSessionBundle` lifts a flat `Cookie` / `Bearer` / custom-header session into an equivalent composite
  *   bundle so a Set-Cookie overlay never drops the base credential.
  */
@@ -22,11 +23,13 @@ import {
   type PersonaCookieRecord,
   type PersonaCredentialBundle,
 } from '../custody/vault-bundle.ts'
+import { custodySetCookieLines } from '../custody/set-cookie-lines.ts'
 import { isPublicSuffixHost } from '../../public-suffix.ts'
 import { bearerToken68, parseAuthCredentials } from '../../core/http/auth-credentials.ts'
 import {
   canonicalCookieDomain,
   cookieDomainMatchesHost,
+  cookieSlotDomain,
   recordedCookieDomain,
 } from '../../core/http/cookie-scope.ts'
 import {
@@ -127,7 +130,7 @@ export function isJwtTokenCharCode(code: number): boolean {
 
 /** One JWT-shape predicate (storage scan, wire bearer, login-body discovery): JSON header + decodable object payload. */
 export function isJwtShaped(value: string): boolean {
-  if (value.length <= 40 || value.length >= 8192 || !value.startsWith('eyJ')) return false
+  if (value.length <= 40 || !value.startsWith('eyJ')) return false
   const parts = value.split('.')
   if (parts.length !== 3 || parts[0]!.length < 8 || parts[1]!.length < 8) return false
   for (let index = 0; index < value.length; index += 1) {
@@ -194,11 +197,15 @@ export interface ParsedSetCookie {
   secure: boolean
   httpOnly: boolean
   sameSite: 'Strict' | 'Lax' | 'None' | undefined
+  /** CHIPS `Partitioned` attribute (judged by presence, like `Secure`): the cookie is keyed to its top-level site. */
+  partitioned: boolean
   /** Epoch-ms expiry (Max-Age wins over Expires in either order); `undefined` = session cookie. */
   expiresAt: number | undefined
   /** True when Max-Age <= 0 or the effective expiry is already past (a server-side deletion). */
   expired: boolean
 }
+
+type JarSlot = Pick<PersonaCookieRecord, 'name' | 'domain' | 'path' | 'partitioned'>
 
 export interface CookieCodec {
   /**
@@ -220,9 +227,15 @@ export interface CookieCodec {
   serializeCookieHeader(
     cookies: Iterable<readonly [string, string]> | readonly PersonaCookieRecord[],
   ): string
-  /** Canonical jar identity: name, canonical domain (case / leading dot / trailing dot folded), path. */
-  jarKey(cookie: Pick<PersonaCookieRecord, 'name' | 'domain' | 'path'>): string
-  /** Overlay `cookies` onto `bundle.cookies` (later wins by {@link CookieCodec.jarKey}); tombstones remove the match. */
+  /**
+   * Canonical jar identity: name, scope ({@link cookieSlotDomain}: host-only and `Domain` cookies never collide), path
+   * and CHIPS partition.
+   */
+  jarKey(cookie: JarSlot): string
+  /**
+   * Overlay `cookies` onto `bundle.cookies` (later wins by {@link CookieCodec.jarKey}); tombstones remove the match. A
+   * held `Cookie`-header pair never had its scope observed, so a cookie of either scope on its host replaces it.
+   */
   merge(
     bundle: PersonaCredentialBundle | undefined,
     cookies: readonly PersonaCookieRecord[],
@@ -240,9 +253,21 @@ function isTombstone(cookie: PersonaCookieRecord, nowMs = Date.now()): boolean {
   )
 }
 
-function jarKey(cookie: Pick<PersonaCookieRecord, 'name' | 'domain' | 'path'>): string {
-  return `${cookie.name}\0${canonicalCookieDomain(cookie.domain)}\0${cookie.path}`
+function jarKey(cookie: JarSlot): string {
+  const slot = `${cookie.name}\0${cookieSlotDomain(cookie.domain)}\0${cookie.path}`
+  return cookie.partitioned === true ? `${slot}\0partitioned` : slot
 }
+
+/**
+ * Whether a held cookie is known only as a `Cookie` request pair (`parseCookieHeader`): one seen being issued, or read
+ * from a browser jar, records a `SameSite`.
+ */
+const isRequestPair = (cookie: PersonaCookieRecord): boolean =>
+  cookie.sameSite === undefined && cookie.issuedSameSite === undefined
+
+/** {@link jarKey} without the scope kind and partition a request pair cannot tell. */
+const requestPairKey = (cookie: JarSlot): string =>
+  `${cookie.name}\0${canonicalCookieDomain(cookie.domain)}\0${cookie.path}`
 
 function merge(
   bundle: PersonaCredentialBundle | undefined,
@@ -251,7 +276,14 @@ function merge(
   const merged = new Map<string, PersonaCookieRecord>()
   for (const cookie of bundle?.cookies ?? []) merged.set(jarKey(cookie), cookie)
   const now = Date.now()
+  const requestPairs = new Map<string, string>()
+  for (const [key, cookie] of merged)
+    if (isRequestPair(cookie)) requestPairs.set(requestPairKey(cookie), key)
   for (const cookie of cookies) {
+    const pairKey = requestPairKey(cookie)
+    const held = requestPairs.get(pairKey)
+    if (held !== undefined) merged.delete(held)
+    requestPairs.delete(pairKey)
     if (isTombstone(cookie, now)) merged.delete(jarKey(cookie))
     else merged.set(jarKey(cookie), cookie)
   }
@@ -264,6 +296,9 @@ function merge(
 function defaultPath(rawPath: string | undefined, requestPathname: string): string {
   return rawPath?.startsWith('/') ? rawPath : defaultCookiePath(requestPathname)
 }
+
+/** Last date a cookie-date can spell (RFC 6265 §5.1.1: four-digit year), and the last expiry browsers accept. */
+const LAST_COOKIE_DATE_MS = Date.UTC(9999, 11, 31, 23, 59, 59)
 
 function parseSetCookie(line: string, requestUrl: URL, now = Date.now()): ParsedSetCookie | null {
   const cookie = setCookieAttributes(line)
@@ -292,7 +327,10 @@ function parseSetCookie(line: string, requestUrl: URL, now = Date.now()): Parsed
     hostOnly = true
   }
   if (domainAttr !== undefined && !cookieDomainMatchesHost(domainAttr, host)) return null
-  const expiresAt = setCookieExpiresAt(cookie, now)
+  // RFC 6265 §5.3: an expiry past the last representable date is that date (`Max-Age` has no upper bound).
+  const issuedExpiry = setCookieExpiresAt(cookie, now)
+  const expiresAt =
+    issuedExpiry === undefined ? undefined : Math.min(issuedExpiry, LAST_COOKIE_DATE_MS)
   return {
     name,
     value,
@@ -302,6 +340,7 @@ function parseSetCookie(line: string, requestUrl: URL, now = Date.now()): Parsed
     secure,
     httpOnly,
     sameSite,
+    partitioned: attributes.has('partitioned'),
     expiresAt,
     expired: expiresAt !== undefined && expiresAt <= now,
   }
@@ -314,6 +353,7 @@ function parseSetCookieRecord(line: string, url: URL): PersonaCookieRecord | nul
     name: parsed.name,
     domain: recordedCookieDomain(parsed.domain, parsed.hostOnly),
     path: defaultPath(parsed.path, url.pathname),
+    ...(parsed.partitioned ? { partitioned: true } : {}),
   }
   if (!parsed.value || parsed.expired) return { ...base, value: '', expires: 0 }
   return {
@@ -331,17 +371,10 @@ function parseSetCookieRecord(line: string, url: URL): PersonaCookieRecord | nul
   }
 }
 
-function setCookieLines(headers: Headers): string[] {
-  const lines = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : []
-  if (lines.length) return lines
-  // Split a combined Set-Cookie header while preserving `Expires=Day, DD Mon YYYY` commas.
-  return headers.get('set-cookie')?.split(/,(?=\s*[^;=,\s]+=)/g) ?? []
-}
-
 function readSetCookie(headers: Headers, url: URL): PersonaCookieRecord[] {
   const host = url.hostname.toLowerCase()
   const records: PersonaCookieRecord[] = []
-  for (const line of setCookieLines(headers)) {
+  for (const line of custodySetCookieLines(headers.getSetCookie())) {
     const cookie = parseSetCookieRecord(line, url)
     if (!cookie || (cookie.secure && !isTrustworthyCookieOrigin(url))) continue
     const domain = canonicalCookieDomain(cookie.domain)

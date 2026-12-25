@@ -103,11 +103,14 @@ test('a caller that joins a live flight is still classified joined', async () =>
   assert.equal(keeper.stats().joined, 1)
 })
 
-test('the session pool jar keys cookies by cookieCodec.jarKey (case / leading / trailing dot fold to one)', () => {
+test('the session pool jar keys cookies by cookieCodec.jarKey (case / trailing dot fold; host-only stays apart)', () => {
   const host = new URL(APP).hostname
   const forms = [`${host}.`, '.app.example.test', 'APP.Example.test']
-  const keys = new Set(forms.map(domain => cookieCodec.jarKey({ name: 'sid', domain, path: '/' })))
-  assert.equal(keys.size, 1)
+  const keyOf = (domain: string) => cookieCodec.jarKey({ name: 'sid', domain, path: '/' })
+  const shared = ['.app.example.test', '.APP.Example.test', '.app.example.test.']
+  assert.equal(new Set(shared.map(keyOf)).size, 1)
+  assert.equal(new Set([host, `${host}.`, 'APP.Example.test'].map(keyOf)).size, 1)
+  assert.notEqual(keyOf(host), keyOf(`.${host}`), 'host-only and Domain cookies are two slots')
 
   const pool = new PersonaSessionPool()
   pool.register('carol', {
