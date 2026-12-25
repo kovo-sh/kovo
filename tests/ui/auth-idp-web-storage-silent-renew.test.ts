@@ -26,7 +26,9 @@ const SSO = 'opaque-provider-sign-in-0123456789'
 async function serve(t: TestContext, page: (url: URL) => string): Promise<string> {
   const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' })
-    res.end(`<!doctype html><html><body>${page(new URL(req.url ?? '/', 'http://lab.invalid'))}</body></html>`)
+    res.end(
+      `<!doctype html><html><body>${page(new URL(req.url ?? '/', 'http://lab.invalid'))}</body></html>`,
+    )
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -72,7 +74,12 @@ const appToken = (capture: CaptureSnapshot, app: string) => capture.origins[app]
 
 async function signInByHand(
   t: TestContext,
-): Promise<{ app: string; idp: string; capture: CaptureSnapshot; meta: InteractiveCaptureMetadata }> {
+): Promise<{
+  app: string
+  idp: string
+  capture: CaptureSnapshot
+  meta: InteractiveCaptureMetadata
+}> {
   const { app, idp } = await lab(t)
   const session = await startInteractiveLoginCapture({
     ...{ projectId: 'p', targetOrigin: app, allowLocalLab: true, idpOrigins: [idp] },
@@ -100,28 +107,36 @@ const chromiumMissing = existsSync(chromium.executablePath())
   ? false
   : `Playwright chromium not installed at ${chromium.executablePath()}`
 
-test('a captured provider sign-in kept in web storage renews the app token', { skip: chromiumMissing }, async t => {
-  const { app, idp, capture, meta } = await signInByHand(t)
-  assert.deepEqual(meta.capturedIdpOrigins, [idp])
-  const before = appToken(capture, app)
-  assert.match(before ?? '', /^opaque-app-token-/)
-  assert.equal(capture.origins[idp]?.localStorage.sso, SSO)
+test(
+  'a captured provider sign-in kept in web storage renews the app token',
+  { skip: chromiumMissing },
+  async t => {
+    const { app, idp, capture, meta } = await signInByHand(t)
+    assert.deepEqual(meta.capturedIdpOrigins, [idp])
+    const before = appToken(capture, app)
+    assert.match(before ?? '', /^opaque-app-token-/)
+    assert.equal(capture.origins[idp]?.localStorage.sso, SSO)
 
-  const renewed = await refresh(app, capture, [idp])
-  const after = appToken(renewed.capture, app)
-  assert.match(after ?? '', /^opaque-app-token-/)
-  assert.notEqual(after, before)
+    const renewed = await refresh(app, capture, [idp])
+    const after = appToken(renewed.capture, app)
+    assert.match(after ?? '', /^opaque-app-token-/)
+    assert.notEqual(after, before)
 
-  for (const session of [scopeToPersona(capture, [app]), renewed.session])
-    assert.deepEqual(Object.keys(session.bundle?.storageByOrigin ?? {}), [app])
-})
+    for (const session of [scopeToPersona(capture, [app]), renewed.session])
+      assert.deepEqual(Object.keys(session.bundle?.storageByOrigin ?? {}), [app])
+  },
+)
 
-test('clean twin: a provider not approved for the refresh is never seeded', { skip: chromiumMissing }, async t => {
-  const { app, idp, capture } = await signInByHand(t)
-  const refreshed = await refresh(app, capture, [])
-  assert.equal(appToken(refreshed.capture, app), appToken(capture, app))
-  assert.equal(refreshed.capture.origins[idp], undefined)
-})
+test(
+  'clean twin: a provider not approved for the refresh is never seeded',
+  { skip: chromiumMissing },
+  async t => {
+    const { app, idp, capture } = await signInByHand(t)
+    const refreshed = await refresh(app, capture, [])
+    assert.equal(appToken(refreshed.capture, app), appToken(capture, app))
+    assert.equal(refreshed.capture.origins[idp], undefined)
+  },
+)
 
 test('the lab pages lay out cleanly', { skip: chromiumMissing }, async t => {
   const { app } = await lab(t)
