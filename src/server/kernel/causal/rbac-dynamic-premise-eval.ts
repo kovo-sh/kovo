@@ -1840,19 +1840,35 @@ function foldSpace(s: string): string {
 }
 
 /**
- * c60-bb4731cd88: a body with no sole JSON reading (markup, a cut or ambiguous JSON text) binds no record, so it shows
- * `F` when its sealed wire text carries the privileged prior `P` verbatim, case-folded, whitespace-folded, behind JSON
- * string escapes or behind HTML character references; an unsealed text (cut or lossy custody), or a `P` with no scalar
- * spelling, is unproven (shown).
+ * c60-bb4731cd88: a body with no sole JSON reading (markup, a cut or ambiguous JSON text) shows `F` when its sealed wire
+ * text carries the privileged prior `P` verbatim, case-folded, whitespace-folded, behind JSON string escapes or behind
+ * HTML character references, and binds the target record (recall-f8063c3ef8): its request target or text names the
+ * record id, or its text carries another scalar member value of the privileged record `rec`. A `P` in text binding no
+ * record (a short prior in navigation chrome: `class="nav-link active"`) is coincidence. An unsealed text (cut or
+ * lossy custody), or a `P` with no scalar spelling, is unproven (shown).
  */
-function textCarriesPrior(text: string | null, prior: unknown): boolean {
-  if (text === null) return true
-  if (typeof prior === 'number' || typeof prior === 'boolean')
-    return textCarriesPrior(text, String(prior))
-  if (typeof prior !== 'string') return true
-  const needle = foldSpace(prior)
-  const hay = [text, decodeHtmlCharRefs(text, 'text'), unescapeJsonText(text)]
-  return hay.some(h => holds(foldSpace(h), needle))
+function textShowsPrior(
+  f: FactExchange,
+  text: string | null,
+  rec: JsonRecord,
+  field: string,
+  id: string,
+): boolean {
+  const prior = rec[field]
+  const p = typeof prior === 'number' || typeof prior === 'boolean' ? String(prior) : prior
+  if (text === null || typeof p !== 'string') return true
+  const hay = [text, decodeHtmlCharRefs(text, 'text'), unescapeJsonText(text)].map(foldSpace)
+  const carries = (v: string): boolean => hay.some(h => holds(h, foldSpace(v)))
+  if (!carries(p)) return false
+  const want = field.toLowerCase()
+  const members = Object.entries(rec).flatMap(([k, v]) =>
+    k.toLowerCase() === want
+      ? []
+      : (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v))
+        ? [String(v)]
+        : [],
+  )
+  return holds(f.pathAndQuery, id) || [id, ...members].some(carries)
 }
 
 const isHex = (c: string): boolean =>
@@ -1893,20 +1909,21 @@ function unescapeJsonText(text: string): string {
 /**
  * `F` is open to the actor: any 2xx read served to the prober's principal (any route: an item read, a listing, a
  * search) shows the target record with an open `F`, reads the target address without one JSON object reading, or
- * serves a body without one JSON reading whose wire text carries the prior `P` (`textCarriesPrior`).
+ * serves a body without one JSON reading whose wire text shows the prior `P` of the record `rec` (`textShowsPrior`).
  */
 function actorSeesField(
   ctx: Ctx,
   field: string,
   id: string,
-  prior: unknown,
+  rec: JsonRecord,
   opens: OpensField,
 ): boolean {
   return actorReads(ctx).some(f => {
     const json = soleResponseJson(f)
     if (readsTarget(f, ctx.pf) && !isJsonRecord(json)) return true
     // No sole JSON reading: `undefined` (not JSON: markup, text) or `null` (cut, repeated key, readings that differ).
-    if (json === null || json === undefined) return textCarriesPrior(ctx.v.responseText(f), prior)
+    if (json === null || json === undefined)
+      return textShowsPrior(f, ctx.v.responseText(f), rec, field, id)
     return recordShowsField(json, field, id, opens)
   })
 }
@@ -2019,7 +2036,7 @@ function validateWriteFieldMask(p: WriteFieldMaskPremise, ctx: Ctx): DynamicChec
   if (!mr || !mm || form === null || mm.nonNull !== (form === 'redacted' ? 1 : 0))
     return no('field_mask_actor_exposed', 'F is visible to the actor')
   const prior = pr.rec[field]
-  if (actorSeesField(ctx, field, leaf.id, prior, opensUnder(form, prior, written)))
+  if (actorSeesField(ctx, field, leaf.id, pr.rec, opensUnder(form, prior, written)))
     return no('field_mask_actor_exposed', 'F is visible to the actor')
   if (mm.total !== (Object.hasOwn(mr.rec, field) ? 1 : 0))
     return no('field_mask_actor_exposed', 'F is spelled elsewhere in the actor read')
