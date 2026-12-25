@@ -4,10 +4,7 @@
  * browser storage snapshots.
  */
 
-import {
-  type CanonicalOrigin,
-  whenCanonicalOrigin,
-} from '../../core/ports/floor-and-load.ts'
+import { type CanonicalOrigin, whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { AuthBrowserCookie } from './auth-browser-driver.ts'
 import { bundleSecrets, normalizePersonaBundle } from '../custody/vault.ts'
 import type {

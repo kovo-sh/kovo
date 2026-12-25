@@ -15,7 +15,7 @@ import { bearerToken68 } from '../../core/http/auth-credentials.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { indexedDbEntries } from '../custody/vault-indexeddb.ts'
+import { indexedDbEntries } from '../custody/indexeddb-records.ts'
 import type { PlaywrightStorageState } from '../custody/vault-types.ts'
 import { bindBearerToOrigin, decodeJwtClaims, isJwtShaped } from './auth-credential-codec.ts'
 
