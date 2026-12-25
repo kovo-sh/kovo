@@ -26,6 +26,8 @@ export interface HopSpec {
   /** The answer's `Location` header (default: none). */
   readonly location?: string
   readonly req?: Partial<RuntimeHttpRequest>
+  /** `false`: a `broker.send` hop (floor, direct send), not a prove-host one (default: `true`). */
+  readonly proveHop?: boolean
   /** The fact log's stamped operation key (default: none recorded). */
   readonly operationKey?: string
 }
@@ -46,7 +48,7 @@ export function tapHop(h: HopSpec, bump: (name: string) => void = () => {}): Rou
     {
       persona,
       req,
-      proveHop: true,
+      proveHop: h.proveHop ?? true,
       status,
       responseHeaders: h.location === undefined ? {} : { location: h.location },
       exchangeId,

@@ -5,7 +5,8 @@
  * never rewritten: workers slice it with `jq` / `rg`). It holds no second copy of the surface: `route-coverage.json`,
  * the footer counts and every differential below are reads of the ledger.
  *
- * A fold returns the arithmetic differentials the new exchanges opened, within one round or across rounds and workers:
+ * Every new answer, whichever lane drew it (floor, proof round, direct send, explore round), is held against the
+ * operation's earlier ones; a fold also returns the differentials its operations hold that no fold returned before:
  * a status-bucket split (unauthenticated against the rest, and among authenticated principals), and a state-changing
  * method answered 2xx for two or more personas. Raw wire facts only (Harness Law 3): no verdict, no coaching, no gate.
  *
@@ -61,6 +62,7 @@ import {
   type AnomalyRetirement,
   type RouteLedgerFactKind,
   type WireAnomaly,
+  type WireAnomalyOrigin,
 } from './seam-surface-anomaly.ts'
 import {
   servedDocumentKey,
@@ -132,7 +134,12 @@ export interface RouteLedgerFact {
   readonly sightings: readonly SurfaceAnswer[]
 }
 
-/** The differentials one fold newly opened (`[]`: nothing changed across rounds). */
+/** One differential with the operation whose answers hold it. */
+type OperationDifferential = Pick<RouteLedgerFact, 'kind' | 'sightings'> & {
+  readonly identity: OperationIdentity
+}
+
+/** The differentials of the fold's operations no earlier fold returned (`[]`: nothing changed across rounds). */
 export interface RouteLedgerDelta {
   readonly roundId: string
   readonly facts: readonly RouteLedgerFact[]
@@ -142,12 +149,11 @@ export interface RouteLedgerDelta {
   readonly universes: readonly RouteUniverse[]
 }
 
-/** One explore round to fold: its exchanges, the run's configured persona count, and the run plane host dir. */
+/** One explore round to fold: its exchanges and the run plane host dir. */
 export interface RouteLedgerFold {
   readonly workerId: string
   readonly roundId: string
   readonly exchanges: readonly ExploreScriptExchange[]
-  readonly personaCount: number
   /** Host directory of the run-shared plane (`/kovo-shared`) the JSONL line lands in. */
   readonly plane: string
 }
@@ -217,6 +223,8 @@ export class RunSurfaceAdapter {
   private readonly priors: RoutePriorIndex
   private readonly counter: (name: string, delta?: number) => void
   private readonly authenticated: ReadonlySet<string>
+  /** The run's configured persona count. */
+  private readonly personaCount: number
   private readonly onAnomaly: (anomaly: WireAnomaly) => void
 
   constructor(o: RunSurfaceAdapterOptions) {
@@ -235,6 +243,7 @@ export class RunSurfaceAdapter {
     this.counter = o.counter
     this.settlement = new RouteLedgerSettlement(target, o.counter)
     this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
+    this.personaCount = o.personas.length
     this.onAnomaly = o.onAnomaly
   }
 
@@ -452,7 +461,8 @@ export class RunSurfaceAdapter {
 
   foldExplore(fold: RouteLedgerFold): RouteLedgerDelta {
     const lines: string[] = []
-    const touched = new Set<ScopedOperationKey>()
+    /** Every operation the round sent to, and whether it drew an answer the run had not seen. */
+    const touched = new Map<ScopedOperationKey, boolean>()
     const { workerId, roundId } = fold
     const ids = fold.exchanges.map(ex => ex.exchangeId)
     const { byExchange, prior, universes } = this.priors.claimRound(workerId, roundId, ids)
@@ -500,7 +510,8 @@ export class RunSurfaceAdapter {
       this.openExchangeAnomalies(ex, identity, fold)
       const by = { persona, status, locationTemplate, workerId, roundId, exchangeId }
       const exemplar = hop === undefined ? null : liveExemplarOf(hop)
-      if (this.sight(identity, by, exemplar)) touched.add(identity.key)
+      const fresh = this.sight(identity, by, exemplar)
+      touched.set(identity.key, fresh || touched.get(identity.key) === true)
     }
     if (lines.length > 0) {
       mkdirShared(fold.plane) // a workspace-less worker's host-only plane may not exist before its first round
@@ -508,18 +519,14 @@ export class RunSurfaceAdapter {
     }
     const facts: RouteLedgerFact[] = []
     const origin = { kind: 'round', workerId, roundId } as const
-    for (const key of touched) {
-      const record = this.ledger.operation(key)
-      if (record === null) continue
-      const { identity } = record
-      const answers = liveAnswersOf(record)
-      for (const { kind, sightings } of differentialsOf(identity, answers, fold.personaCount)) {
+    for (const [key, fresh] of touched) {
+      // A differential a tapped hop completed is a lead already, and a fact of the first round that sends there again.
+      for (const d of this.differentialsAt(key)) {
+        const { identity, kind, sightings } = d
         if (this.changed(key, kind, sightings))
           facts.push({ kind, route: this.shownRoute(identity), sightings })
         // A lead is decided on the operation's FULL sightings at every new one, never on the deduped delta fact.
-        const exchangeIds = sightings.map(s => s.exchangeId)
-        const detail = `sightings: ${sightings.map(renderSighting).join(', ')}`
-        this.open(identity, { kind, exchangeIds, origin, detail }, ANY_ORACLE)
+        if (fresh) this.openDifferential(d, origin)
       }
     }
     if (facts.length > 0) this.counter('route_ledger.cross_round_diff', facts.length)
@@ -527,9 +534,9 @@ export class RunSurfaceAdapter {
   }
 
   /**
-   * One tapped, already scrubbed hop (`routeHopOf`). A proof-round hop is a plain sighting at once: it surfaces in the
-   * coverage like an explored route and never settles an operation (only `settleProve` does). An explore hop waits for
-   * `foldExplore`, which sights its round's exchanges.
+   * One tapped, already scrubbed hop (`routeHopOf`). A floor, proof-round or direct-send hop is a sighting at once: it
+   * surfaces in the coverage like an explored route, opens the differentials it completes, and never settles an operation
+   * (only `settleProve` does). An explore hop waits for `foldExplore`, which sights its round's exchanges.
    */
   recordHop(hop: RouteHop): void {
     const { lane, method, persona, status, exchangeId } = hop
@@ -541,7 +548,29 @@ export class RunSurfaceAdapter {
     if (identified.kind === 'rejected') return this.counter('route_ledger.unparsable_exchange_path')
     const locationTemplate = hop.redirectLocationTemplate
     const by = { persona, status, locationTemplate, workerId, roundId, exchangeId }
-    this.sight(identified.identity, by, liveExemplarOf(hop))
+    if (!this.sight(identified.identity, by, liveExemplarOf(hop))) return
+    const origin = { kind: 'settled_hop', workerId, roundId } as const
+    for (const d of this.differentialsAt(identified.identity.key)) this.openDifferential(d, origin)
+  }
+
+  /** Every differential the run's live answers of one operation hold. */
+  private differentialsAt(key: ScopedOperationKey): OperationDifferential[] {
+    const record = this.ledger.operation(key)
+    if (record === null) return []
+    const { identity } = record
+    return differentialsOf(identity, liveAnswersOf(record), this.personaCount).map(d => ({
+      identity,
+      ...d,
+    }))
+  }
+
+  private openDifferential(
+    { identity, kind, sightings }: OperationDifferential,
+    origin: WireAnomalyOrigin,
+  ): void {
+    const exchangeIds = sightings.map(s => s.exchangeId)
+    const detail = `sightings: ${sightings.map(renderSighting).join(', ')}`
+    this.open(identity, { kind, exchangeIds, origin, detail }, ANY_ORACLE)
   }
 
   /** Record one answer of an operation: `true` when this run had not seen it. */

@@ -72,7 +72,7 @@ describe('(a) an operation is its origin and its route', () => {
         }
       }),
     )
-    adapter.foldExplore({ workerId: 'w1', roundId: 'r1', personaCount: 2, plane, exchanges })
+    adapter.foldExplore({ workerId: 'w1', roundId: 'r1', plane, exchanges })
 
     assert.deepEqual(
       adapter.coverage().operations.map(o => [o.origin, o.op, o.state, o.authEvidence.length]),

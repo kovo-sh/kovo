@@ -382,7 +382,7 @@ describe('F-16: authentication and principal splits', () => {
       renderRouteLedgerDiff(
         h.ledger.foldExplore({
           ...{ workerId: 'w1', roundId: `r${i + 1}`, exchanges },
-          ...{ personaCount: 4, plane },
+          plane,
         }),
       ),
     )

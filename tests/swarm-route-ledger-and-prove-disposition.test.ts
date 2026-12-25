@@ -72,7 +72,8 @@ const ex = (
   foreignCanaryHits: [],
 })
 
-const harness = () => {
+/** `roster`: the configured personas, none attested authenticated. */
+const harness = (roster: readonly string[] = ['admin', 'member']) => {
   const counters: Record<string, number> = {}
   const ledger = new RunSurfaceAdapter({
     ledger: new RunSurfaceLedger(),
@@ -80,7 +81,7 @@ const harness = () => {
     counter: (name, delta = 1) => {
       counters[name] = (counters[name] ?? 0) + delta
     },
-    personas: [],
+    personas: roster.map(id => ({ id, authenticated: false })),
     onAnomaly: () => {},
   })
   return { ledger, counters }
@@ -96,7 +97,6 @@ describe('(a) RunSurfaceAdapter', () => {
       workerId: 'w1',
       roundId: 'r1',
       exchanges: [ex('admin', 'PATCH', '/api/items/12', 200)],
-      personaCount: 2,
       plane: dir,
     })
     assert.deepEqual(r1.facts, [])
@@ -104,7 +104,6 @@ describe('(a) RunSurfaceAdapter', () => {
       workerId: 'w1',
       roundId: 'r2',
       exchanges: [ex('member', 'patch', '/api/items/34', 200)],
-      personaCount: 2,
       plane: dir,
     })
     assert.equal(
@@ -116,7 +115,6 @@ describe('(a) RunSurfaceAdapter', () => {
       workerId: 'w2',
       roundId: 'r1',
       exchanges: [ex('member', 'PATCH', '/api/items/56', 200)],
-      personaCount: 2,
       plane: dir,
     })
     assert.equal(renderRouteLedgerDiff(again), null, 'an unchanged fact is never resurfaced')
@@ -149,7 +147,6 @@ describe('(a) RunSurfaceAdapter', () => {
         ex('member', 'PUT', '/api/a/2', 200),
         ex('member', 'GET', '/api/b', 403),
       ],
-      personaCount: 2,
       plane: dir,
     })
     assert.equal(
@@ -161,7 +158,6 @@ describe('(a) RunSurfaceAdapter', () => {
       workerId: 'w2',
       roundId: 'r1',
       exchanges: [ex('admin', 'GET', '/api/b', 200)],
-      personaCount: 2,
       plane: dir,
     })
     assert.equal(
@@ -172,7 +168,7 @@ describe('(a) RunSurfaceAdapter', () => {
 
   it('a single-persona roster never yields a multi-persona write fact', () => {
     const dir = plane()
-    const { ledger, counters } = harness()
+    const { ledger, counters } = harness(['a'])
     for (const [roundId, persona] of [
       ['r1', 'a'],
       ['r2', 'b'],
@@ -181,7 +177,6 @@ describe('(a) RunSurfaceAdapter', () => {
         workerId: 'w1',
         roundId,
         exchanges: [ex(persona, 'DELETE', '/api/x/1', 204)],
-        personaCount: 1,
         plane: dir,
       })
       assert.deepEqual(delta.facts, [])
@@ -490,7 +485,6 @@ describe('(c2) what a verdict may retire', () => {
       workerId: 'w1',
       roundId: 'r1',
       exchanges: sent.map(({ op: _op, ...exchange }) => exchange),
-      personaCount: 2,
       plane: dir,
     })
     assert.deepEqual(delta.facts, [], 'two operations never read as one status split')

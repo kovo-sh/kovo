@@ -145,7 +145,6 @@ describe('RunSurfaceAdapter declared-spec seeding', () => {
         ex('owner', 'GET', '/admin/users/7', 200),
         ex('owner', 'GET', '/app-context/9', 200),
       ],
-      personaCount: 5,
       plane: tmp(),
     })
     assert.deepEqual(discoveredOps(ledger), [

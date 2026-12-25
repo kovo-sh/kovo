@@ -1,0 +1,164 @@
+/**
+ * A differential is opened by the answer that completes it, whichever lane drew it: a floor, proof-round or direct-send
+ * hop opens the same lead an explore round does, and the next round on the operation returns it as a fact, each once
+ * (hermetic, `$0`, < 5s).
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, test, type TestContext } from 'node:test'
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import { RUN_SESSION_CALLER } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
+import { renderRouteLedgerDiff } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
+import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import {
+  renderWireAnomaly,
+  type WireAnomaly,
+} from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import { tappedHop, type HopSpec } from './helpers/route-hops.ts'
+
+const TARGET = 'http://app-a.test'
+const PATH = '/api/reports/7'
+const OP = 'GET /api/reports/:id'
+
+type Lane = Pick<HopSpec, 'round' | 'req' | 'proveHop'>
+const PROOF: Lane = { round: 1 }
+/** The three lanes `routeHopOf` settles at once, each as the host really stamps it. */
+const LANES: readonly (readonly [name: string, lane: Lane, handle: string])[] = [
+  ['proof round', PROOF, 'w1:prove-r1'],
+  ['direct send', { proveHop: false, req: { routeStamp: undefined } }, 'w1:send'],
+  [
+    'floor',
+    { proveHop: false, req: { caller: RUN_SESSION_CALLER, routeStamp: undefined } },
+    'floor:floor',
+  ],
+]
+
+type Send = readonly [persona: string, status: number, method?: string]
+
+function harness(t: TestContext) {
+  const plane = mkdtempSync(join(tmpdir(), 'kovo-proof-seen-'))
+  t.after(() => rmSync(plane, { recursive: true, force: true }))
+  const posted: WireAnomaly[] = []
+  const counters: string[] = []
+  const adapter = new RunSurfaceAdapter({
+    target: TARGET,
+    ledger: new RunSurfaceLedger(),
+    counter: name => void counters.push(name),
+    personas: ['admin', 'member'].map(id => ({ id, authenticated: true })),
+    onAnomaly: a => void posted.push(a),
+  })
+  let n = 0
+  const hop = ([persona, status, method = 'GET']: Send, lane: Lane) => {
+    const exchangeId = `x${(n += 1)}`
+    const sent = { url: `${TARGET}${PATH}`, workerId: 'w1', persona, status, method, exchangeId }
+    const h = tappedHop({ ...sent, ...lane })
+    adapter.recordHop(h)
+    return h
+  }
+  const explore = (roundId: string, sends: readonly Send[]) => {
+    const exchanges = sends.map(s => {
+      const { exchangeId, persona, status, method } = hop(s, { round: 0 })
+      const body = { bytes: 2, preview: '{}', bodyDigest: `sha256:${exchangeId}` }
+      return { exchangeId, persona, status, method, path: PATH, ...body, foreignCanaryHits: [] }
+    })
+    return adapter.foldExplore({ workerId: 'w1', roundId, exchanges, plane })
+  }
+  return { adapter, posted, counters, hop, explore }
+}
+
+describe('an enforcing split a non-explore hop completed', () => {
+  for (const [name, lane, handle] of LANES)
+    test(`${name}: one lead at once, one fact on the next round, neither again`, t => {
+      const { posted, hop, explore } = harness(t)
+      hop(['admin', 200], lane)
+      assert.equal(posted.length, 0, 'one answer is no differential')
+      hop(['member', 403], lane)
+      assert.deepEqual(
+        posted.map(a => [a.kind, a.route, a.exchangeIds]),
+        [['principal_split', OP, ['x1', 'x2']]],
+      )
+      const text = renderWireAnomaly(posted[0]!)
+      assert.ok(text.includes(`sent by ${handle}`), text)
+      assert.doesNotMatch(text, /--from/, 'no explore script exists to replay')
+
+      const again: readonly Send[] = [
+        ['admin', 200],
+        ['member', 403],
+      ]
+      const first = explore('r1', again)
+      assert.equal(
+        renderRouteLedgerDiff(first),
+        `${OP}: principal status split (admin 200 ${handle}, member 403 ${handle})`,
+      )
+      assert.deepEqual(explore('r2', again).facts, [])
+      assert.equal(posted.length, 1)
+    })
+
+  test('the lead and the fact match what explore-first opens', t => {
+    const sends: readonly Send[] = [
+      ['admin', 200],
+      ['member', 403],
+    ]
+    const proofFirst = harness(t)
+    for (const s of sends) proofFirst.hop(s, PROOF)
+    const exploreFirst = harness(t)
+    const kindsOf = (h: ReturnType<typeof harness>) => ({
+      facts: h.explore('r1', sends).facts.map(f => [f.kind, f.route]),
+      leads: h.posted.map(a => [a.kind, a.route, a.exchangeIds]),
+    })
+    assert.deepEqual(kindsOf(proofFirst), kindsOf(exploreFirst))
+  })
+
+  test('half drawn by a proof, half by a round: the round opens it', t => {
+    const { posted, hop, explore } = harness(t)
+    hop(['admin', 200], PROOF)
+    assert.deepEqual(
+      explore('r1', [['member', 403]]).facts.map(f => f.kind),
+      ['principal_split'],
+    )
+    assert.deepEqual(
+      posted.map(a => a.origin),
+      [{ kind: 'round', workerId: 'w1', roundId: 'r1' }],
+    )
+  })
+
+  test('a two-persona 2xx write in a proof opens its own lead', t => {
+    const { posted, hop } = harness(t)
+    hop(['admin', 200, 'DELETE'], PROOF)
+    hop(['member', 200, 'DELETE'], PROOF)
+    assert.deepEqual(
+      posted.map(a => a.kind),
+      ['multi_persona_write'],
+    )
+  })
+
+  test('an operation a confirmation already settled opens no lead', t => {
+    const { adapter, posted, hop } = harness(t)
+    adapter.settleProve(
+      proveDispositionOf(
+        { oracle: 'cross_tenant_read', opId: OP },
+        { confirmed: true, receiptId: 'rc-1', probeOrigin: TARGET },
+      ),
+    )
+    hop(['admin', 200], PROOF)
+    hop(['member', 403], PROOF)
+    assert.deepEqual(posted, [])
+  })
+})
+
+describe('clean twin', () => {
+  for (const status of [200, 403])
+    test(`uniform ${status} answers open nothing on any lane`, t => {
+      const { posted, counters, hop, explore } = harness(t)
+      for (const [, lane] of LANES) for (const p of ['admin', 'member']) hop([p, status], lane)
+      const delta = explore('r1', [
+        ['admin', status],
+        ['member', status],
+      ])
+      assert.deepEqual([delta.facts, posted], [[], []])
+      assert.ok(!counters.includes('wire_lead.posted'))
+    })
+})

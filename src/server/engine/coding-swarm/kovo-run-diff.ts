@@ -82,7 +82,6 @@ export function foldExploreRound(o: {
     workerId: callerWorkerIdOf(o.input.caller, o.sessionWorkerId),
     roundId,
     exchanges: o.outcome.exchanges,
-    personaCount: o.personas.length,
     plane: archive.shared.dir,
   })
   const personas = [...new Set(o.outcome.exchanges.map(ex => ex.persona))]

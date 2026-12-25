@@ -142,7 +142,6 @@ describe('canary reader rank', () => {
     ledger.foldExplore({
       workerId: 'w1',
       roundId: 'r3',
-      personaCount: 3,
       plane: dir,
       exchanges: [
         {

@@ -231,7 +231,7 @@ const ledgerHarness = () => {
   })
   const plane = tmp()
   const fold = (exchanges: ExploreScriptExchange[], roundId = 'r1', workerId = 'w1') =>
-    ledger.foldExplore({ workerId, roundId, exchanges, personaCount: 3, plane })
+    ledger.foldExplore({ workerId, roundId, exchanges, plane })
   return { ledger, counters, posted, fold, plane }
 }
 
@@ -343,7 +343,6 @@ describe('wire leads: bind, post once, retire', () => {
     ledger.foldExplore({
       workerId: 'w1',
       roundId: 'r4',
-      personaCount: 2,
       plane,
       exchanges: [
         ex('principal_b', 'GET', '/api/a/1', 200, { exchangeId: ' ', foreignCanaryHits: [hit] }),
@@ -355,7 +354,6 @@ describe('wire leads: bind, post once, retire', () => {
       ledger.foldExplore({
         workerId: 'w1',
         roundId: round,
-        personaCount: 2,
         plane,
         exchanges: [ex('principal_b', 'GET', '/api/a/2', 200, { foreignCanaryHits: [hit] })],
       })

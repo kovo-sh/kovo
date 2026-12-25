@@ -174,7 +174,7 @@ describe('(b) explore paths carry no canary and no handle', () => {
       })
       assert.equal(out.ok, true, JSON.stringify(out.error))
       for (const ex of out.exchanges) paths.add(ex.path)
-      const fold = { workerId: 'w1', roundId: `r${i + 1}`, personaCount: 2, plane }
+      const fold = { workerId: 'w1', roundId: `r${i + 1}`, plane }
       void ledger.foldExplore({ ...fold, exchanges: out.exchanges })
     }
     assert.equal(new Set(sent).size, 2, 'each round sent its own minted plaintext')

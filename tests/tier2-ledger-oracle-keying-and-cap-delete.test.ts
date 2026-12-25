@@ -499,7 +499,7 @@ function routeLedger() {
   const plane = mkdtempSync(join(tmpdir(), 'c2-route-ledger-'))
   dirs.push(plane)
   const fold = (exchanges: ExploreScriptExchange[], roundId = 'r1') =>
-    ledger.foldExplore({ workerId: 'w1', roundId, exchanges, personaCount: 2, plane })
+    ledger.foldExplore({ workerId: 'w1', roundId, exchanges, plane })
   return { ledger, counters, posted, fold }
 }
 const settle = (ledger: RunSurfaceAdapter, oracle: string, opId: string, confirmed: boolean) =>

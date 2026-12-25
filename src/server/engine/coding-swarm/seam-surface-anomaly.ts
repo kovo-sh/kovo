@@ -22,9 +22,13 @@ export type WireAnomalyKind =
   | 'vertical_canary'
   | 'unexplored_template'
 
-/** Where an anomaly's wire evidence lives: an explore round (replayed `--from w<N>:r<M>`) or a browser capture line. */
+/**
+ * Where an anomaly's wire evidence lives: an explore round (replayed `--from w<N>:r<M>`), the completing hop
+ * of a differential when no explore round sent it (floor, proof round, direct send: no script to replay), or a browser capture line.
+ */
 export type WireAnomalyOrigin =
   | { readonly kind: 'round'; readonly workerId: string; readonly roundId: string }
+  | { readonly kind: 'settled_hop'; readonly workerId: string; readonly roundId: string }
   | { readonly kind: 'browser'; readonly visit: string; readonly line: number }
 
 /** The origin that served an operation; `target`: it is the run's own target. */
@@ -227,7 +231,7 @@ export function renderSighting(s: SurfaceAnswer): string {
 
 /**
  * The host-authored board lead text of one anomaly: kind, route, serving origin, raw detail, the exchange ids it rests on
- * and the replay handle (`--from w<N>:r<M>`, the worker round that showed it, or the browser capture line).
+ * and where it was seen: the replay handle (`--from w<N>:r<M>`), the completing hop's lane, or the browser capture line.
  */
 export function renderWireAnomaly(a: WireAnomaly): string {
   const head =
@@ -236,6 +240,8 @@ export function renderWireAnomaly(a: WireAnomaly): string {
   switch (a.origin.kind) {
     case 'round':
       return `${head} · round ${a.origin.workerId}:${a.origin.roundId} · a proof replays it with --from ${a.origin.workerId}:${a.origin.roundId}`
+    case 'settled_hop':
+      return `${head} · completed by a hop sent by ${a.origin.workerId}:${a.origin.roundId} (no explore script to replay)`
     case 'browser':
       return `${head} · capture ${a.origin.visit}#L${a.origin.line} (never sent by an explore round)`
     default:

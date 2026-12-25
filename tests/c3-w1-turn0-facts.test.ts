@@ -256,7 +256,6 @@ test('verbs_sent counts every answered send once: tapped, repeated, and untapped
     workerId: 'w1',
     roundId: 'r1',
     exchanges: [exchange('GET', 'e1'), exchange('GET', 'e2'), exchange('PATCH', 'untapped')],
-    personaCount: 1,
     plane: tmp(),
   })
   const tally = ledger.tally()

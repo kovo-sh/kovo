@@ -72,7 +72,7 @@ function ledger() {
   })
   const plane = tempDir()
   const fold = (exchanges: ExploreScriptExchange[]) =>
-    l.foldExplore({ workerId: 'w1', roundId: 'r1', exchanges, personaCount: ROSTER.length, plane })
+    l.foldExplore({ workerId: 'w1', roundId: 'r1', exchanges, plane })
   return { leads, fold }
 }
 
