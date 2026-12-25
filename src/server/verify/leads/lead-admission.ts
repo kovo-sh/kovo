@@ -58,8 +58,8 @@ import {
 import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import {
-  bareKernelRejectCode,
   classifyKernelRejectCode,
+  isAttemptDefectCode,
   isClassifiedRejectCode,
   isHardDropRejectClass,
   type RejectCodeWitness,
@@ -349,18 +349,6 @@ function refutationOf(
 }
 
 /**
- * `refuted` codes that name a defect of the attempt (who sent the probe, or a read sent as the write), not a safe
- * answer of the target: another attempt on the same object may still prove the claim.
- */
-const ATTEMPT_DEFECT_CODES: ReadonlySet<string> = new Set([
-  'probe_anonymous',
-  'same_tenant',
-  'same_persona',
-  'same_principal',
-  'write_delete_probe_is_read_op',
-])
-
-/**
  * Whether the rejection alone shows the target safe: the write never persisted (Stage E), or the kernel refuted the
  * claim for a reason that is no defect of the attempt. Unjudged evidence (a round the host rejected before any oracle
  * ran included) and broken evidence never do.
@@ -373,8 +361,7 @@ function refutesAlone(
 ): boolean {
   if (s.outcome !== 'rejected' || s.custody === 'host_gap') return false
   if (cls === 'integrity' || cls === 'inconclusive') return false
-  const bare = bareKernelRejectCode(code.trim().toLowerCase())
-  return stageE === 'refuted' || (cls === 'refuted' && !ATTEMPT_DEFECT_CODES.has(bare))
+  return stageE === 'refuted' || (cls === 'refuted' && !isAttemptDefectCode(code))
 }
 
 /**

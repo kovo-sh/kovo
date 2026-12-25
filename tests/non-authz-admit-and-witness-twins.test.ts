@@ -281,15 +281,11 @@ test('exactly 19 sink codes are Tier 1 ceilings; their neighbours stay hard drop
 })
 
 /** One live anonymous `timing_dose` round, read back from the run store the production taps persisted it to. */
-async function anonymousTimingRound(
-  t: TestContext,
-  statusOf: (dosed: boolean, hop: number) => number,
-) {
-  let hops = 0
+async function anonymousTimingRound(t: TestContext, statusOfDosed: (nth: number) => number) {
+  let dosedHops = 0
   const target = await startJsonFixture(t, [], ({ url }) => {
-    hops += 1
     const dosed = /SLEEP\((?!0(?:\.0+)?\))/.test(url.searchParams.get('id') ?? '')
-    return [statusOf(dosed, hops), { rows: [] }]
+    return [dosed ? statusOfDosed(++dosedHops) : 200, { rows: [] }]
   })
   const host = await createSeamScanSharedHost()
   const rt = await createSeamScanRuntimeOnHost(
@@ -320,8 +316,9 @@ async function anonymousTimingRound(
 }
 
 test('loopback: a pre-auth timing round a gateway cut off is source-reviewed; its flat twin is vetoed', async t => {
-  // The gateway answers the first dosed request, then blocks every later one.
-  const blocked = await anonymousTimingRound(t, (dosed, hop) => (dosed && hop > 2 ? 403 : 200))
+  // The script sends the first dosed request; the gateway blocks the host's first dosed trial. The round's probe is its
+  // last hop, whose dose the host draws at random, so every later trial is served.
+  const blocked = await anonymousTimingRound(t, nth => (nth === 2 ? 403 : 200))
   assert.deepEqual(
     blocked.leads.map(l => [l.oracle, l.admitClass, l.reasonCode]),
     [['timing_dose', 'structural_block', 'timing_dose_status_plateau']],

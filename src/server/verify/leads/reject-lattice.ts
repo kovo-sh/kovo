@@ -174,10 +174,7 @@ const isRbacLeadOracle = (oracle: string): boolean =>
  * as a `structural_block` only with a host-verified role premise and a same-object anonymous 401/403 (an unpremised or
  * public write, or any other oracle's readback code, keeps its hard-drop class).
  */
-function readbacklessCeilingClass(
-  c: string,
-  witness: RejectCodeWitness,
-): LeadRejectClass | null {
+function readbacklessCeilingClass(c: string, witness: RejectCodeWitness): LeadRejectClass | null {
   if (witness.kind === 'code_only' || !isRbacLeadOracle(witness.oracle)) return null
   if (!witness.policyPremiseVerified || !witness.anonDeniedOnSameObject) return null
   const readbackGap = c === 'missing_state_readback' || c === 'missing_readback_field'
@@ -277,6 +274,12 @@ export function classifyKernelRejectCode(
  */
 export function isKernelRefutation(code: string): boolean {
   return isClassifiedRejectCode(code) && classifyKernelRejectCode(code) === 'refuted'
+}
+
+/** True for a refuted literal that names a defect of the attempt, not a safe answer of the target (`RefutedReading`). */
+export function isAttemptDefectCode(code: string): boolean {
+  const c = bareKernelRejectCode(code.trim().toLowerCase())
+  return own(REFUTED_KERNEL_REJECT_CODES, c) && REFUTED_KERNEL_REJECT_CODES[c] === 'attempt_defect'
 }
 
 /**

@@ -149,11 +149,7 @@ test('predicate 1: a non-2xx, anonymous, or unbound probe never admits', () => {
       { id: 'p-anon', status: 401, persona: null },
     ])
   for (const status of [403, 404, 302, 500])
-    assert.deepEqual(
-      dropsOf([probe(status, 'member_a')]),
-      { probe_not_live_2xx: 1 },
-      `${status}`,
-    )
+    assert.deepEqual(dropsOf([probe(status, 'member_a')]), { probe_not_live_2xx: 1 }, `${status}`)
   assert.deepEqual(dropsOf([probe(200, null)]), { probe_anonymous_on_access_control: 1 })
   const unbound = admissible('u')
   const missing = { ...unbound.snapshot, claims: { ...unbound.snapshot.claims, probe: 'nope' } }

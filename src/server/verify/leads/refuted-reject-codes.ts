@@ -14,6 +14,7 @@
  * the runtime default.
  */
 import { mergeRejectCodeTable } from './reject-codes/registry.ts'
+import type { RefutedReading } from './reject-codes/types.ts'
 
-export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> =
+export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, RefutedReading>> =
   mergeRejectCodeTable('refuted')

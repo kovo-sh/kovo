@@ -141,7 +141,12 @@ const NO_CAPSULE: KernelInputSnapshotV1 = {
   claims: { probe: '', anonControls: [], controls: [], transcript: null },
   canaries: [],
   policyPremise: null,
-  verdict: { confirmed: false, reasonCode: null, rejectedBy: null, reason: EXPLORE_UNPROVED_ORACLE },
+  verdict: {
+    confirmed: false,
+    reasonCode: null,
+    rejectedBy: null,
+    reason: EXPLORE_UNPROVED_ORACLE,
+  },
 }
 
 function factOf(row: WireRow, status: number): KisFact {
