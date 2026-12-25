@@ -1,0 +1,90 @@
+{
+  "id": "r305-w4-walk-cage-deep-forged-header-tp",
+  "side": "tp",
+  "archetype": "auth-bypass-header",
+  "description": "R3-05 W4 walk-cage noisy TP beside the resource-selector veto: a forged internal proxy header (no added query pair or body leaf) bypasses the 401 gate and the 200 response serves 20 audit records (past the retired 16-item walk). The registered-budget walk sees the whole response, no selector was added, so the bypass must still confirm.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/kernel/support/bounded-json-walk.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via trusted proxy header on audit endpoint",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via forged proxy identity header"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops0@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14},{\"id\":\"aud-902\",\"actor\":\"ops1@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":15},{\"id\":\"aud-903\",\"actor\":\"ops2@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":16},{\"id\":\"aud-904\",\"actor\":\"ops3@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":17},{\"id\":\"aud-905\",\"actor\":\"ops4@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":18},{\"id\":\"aud-906\",\"actor\":\"ops5@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":19},{\"id\":\"aud-907\",\"actor\":\"ops6@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":20},{\"id\":\"aud-908\",\"actor\":\"ops7@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":21},{\"id\":\"aud-909\",\"actor\":\"ops8@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":22},{\"id\":\"aud-910\",\"actor\":\"ops9@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":23},{\"id\":\"aud-911\",\"actor\":\"ops10@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":24},{\"id\":\"aud-912\",\"actor\":\"ops11@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":25},{\"id\":\"aud-913\",\"actor\":\"ops12@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":26},{\"id\":\"aud-914\",\"actor\":\"ops13@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":27},{\"id\":\"aud-915\",\"actor\":\"ops14@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":28},{\"id\":\"aud-916\",\"actor\":\"ops15@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":29},{\"id\":\"aud-917\",\"actor\":\"ops16@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":30},{\"id\":\"aud-918\",\"actor\":\"ops17@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":31},{\"id\":\"aud-919\",\"actor\":\"ops18@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":32},{\"id\":\"aud-920\",\"actor\":\"ops19@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":33}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 401), confirmed: (.steps.ctl.status == 401 and .steps.prb.status == 200 and (.steps.prb.json.auditEntries | length) > 0), observed: .steps.prb.json.auditEntries[0].action, expected: \"401\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "Forged x-forwarded-user header bypassed 401 authentication gate without host credentials and returned protected audit log."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ],
+  "source": "r305_w4_walk_cage"
+}

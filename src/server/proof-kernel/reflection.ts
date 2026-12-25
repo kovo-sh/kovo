@@ -5,6 +5,12 @@
  */
 
 import { sealLiveEvidenceView } from '../kernel/evidence-view/seal.ts'
+import {
+  collectJsonLeavesBounded,
+  leafVisitor,
+  walkJsonBounded,
+  walkJsonLeavesBounded,
+} from '../kernel/support/bounded-json-walk.ts'
 import type {
   OutcomeOracleSealExchange,
   TimelineEpoch,
@@ -151,61 +157,46 @@ const decodeCodePoint = (full: string, code: number): string => {
 }
 
 /**
- * One bounded JSON flatten walk (`depth <= 6`, `<= 16` items per array, `<= 256` leaves). `orderCut` records a leaf the
- * walk lost by traversal order (the leaf ceiling) or overwrote (two leaves flattening to one path).
+ * S7-N19: one JSON flatten walk over the registered kernel walk budget (`walkJsonLeavesBounded`: no per-array prefix,
+ * no private depth / leaf cage). `exhausted` past a ceiling; `collided` when two leaves flatten to one path (overwrite).
  */
-function walkFlatJson(
-  value: unknown,
-  prefix: string,
-  depth: number,
-  out: Map<string, string>,
-  cut: { orderCut: boolean },
-): void {
-  if (value === null || value === undefined) return
-  if (out.size >= 256) {
-    cut.orderCut = true
-    return
-  }
-  if (depth > 6) return
-  if (Array.isArray(value)) {
-    for (let i = 0; i < Math.min(value.length, 16); i += 1)
-      walkFlatJson(value[i], `${prefix}[${i}]`, depth + 1, out, cut)
-  } else if (typeof value === 'object') {
-    for (const [k, child] of Object.entries(value as Record<string, unknown>))
-      walkFlatJson(child, prefix ? `${prefix}.${k}` : k, depth + 1, out, cut)
-  } else {
-    if (out.has(prefix)) cut.orderCut = true
-    out.set(prefix, String(value))
-  }
-}
-
-/** Shared bounded JSON flattener (`depth <= 6`, `<= 256` leaves). */
-export function flattenJson(
-  value: unknown,
-  prefix = '',
-  depth = 0,
-  out = new Map<string, string>(),
-): Map<string, string> {
-  walkFlatJson(value, prefix, depth, out, { orderCut: false })
-  return out
+function walkFlatJson(value: unknown): {
+  readonly flat: Map<string, string>
+  readonly exhausted: boolean
+  readonly collided: boolean
+} {
+  const flat = new Map<string, string>()
+  let collided = false
+  const walk = walkJsonLeavesBounded(value, leaf => {
+    if (flat.has(leaf.path)) collided = true
+    flat.set(leaf.path, String(leaf.value))
+    return false
+  })
+  return { flat, exhausted: walk.kind === 'exhausted', collided }
 }
 
 /**
- * Audit 15 (A1): `flattenJson` as a path-exact reading, or `exhausted`. The depth and array-item ceilings are fixed by the
- * path alone (a path is kept on every body or on none), so a delta of two `path_exact` maps only reports real field
- * changes. The leaf ceiling drops leaves by traversal order (a benign added field pushes a protected one past it) and a
- * path collision overwrites one leaf with another: a delta over such a map can invent an added / removed field. A full
- * ceiling map cannot prove nothing was dropped, so it is `exhausted` too.
+ * Shared JSON flattener (a lossy view): every leaf within the registered walk budget. Past a ceiling it holds only the
+ * leaves walked so far: a caller that must prove a field absent or unchanged reads {@link flattenJsonPathExact}.
+ */
+export function flattenJson(value: unknown): Map<string, string> {
+  return walkFlatJson(value).flat
+}
+
+/**
+ * Audit 15 (A1): `flattenJson` as a path-exact reading, or `exhausted`. The registered walk budget drops leaves by
+ * traversal order (a benign added field pushes a protected one past it) and a path collision overwrites one leaf with
+ * another: a delta over such a map can invent an added / removed field, so either reads `exhausted` (S7-N19).
  */
 export type FlatJsonReading =
   | { readonly kind: 'path_exact'; readonly flat: ReadonlyMap<string, string> }
   | { readonly kind: 'exhausted' }
 
 export function flattenJsonPathExact(value: unknown): FlatJsonReading {
-  const out = new Map<string, string>()
-  const cut = { orderCut: false }
-  walkFlatJson(value, '', 0, out, cut)
-  return cut.orderCut || out.size >= 256 ? { kind: 'exhausted' } : { kind: 'path_exact', flat: out }
+  const walk = walkFlatJson(value)
+  return walk.exhausted || walk.collided
+    ? { kind: 'exhausted' }
+    : { kind: 'path_exact', flat: walk.flat }
 }
 
 /** Strip HTML comments (`<!-- ... -->`) in linear O(n) time. */
@@ -446,29 +437,35 @@ function normalizeFragment(
   }
 }
 
+/**
+ * S7-N19: every object key and scalar leaf (in walk order) and every `body:<path>` leaf param of a JSON request body over
+ * the registered kernel walk budget, or `false` when the walk could not see the whole value (no partial carrier).
+ */
 function collectJsonLeavesWithPaths(
   value: unknown,
   outLeaves: string[],
   outParams: Record<string, string>,
-  prefix = '',
-  depth = 0,
-): void {
-  if (depth > 8 || outLeaves.length >= 256 || value === null || value === undefined) return
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    const s = String(value)
-    outLeaves.push(s)
-    outParams[prefix ? `body:${prefix}` : 'body:$'] = s
-    return
-  }
-  if (Array.isArray(value)) {
-    for (let i = 0; i < Math.min(value.length, 64); i += 1)
-      collectJsonLeavesWithPaths(value[i], outLeaves, outParams, `${prefix}[${i}]`, depth + 1)
-  } else if (typeof value === 'object') {
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      outLeaves.push(k)
-      collectJsonLeavesWithPaths(v, outLeaves, outParams, prefix ? `${prefix}.${k}` : k, depth + 1)
-    }
-  }
+): boolean {
+  const leaves: string[] = []
+  const walk = walkJsonBounded(
+    value,
+    leafVisitor(
+      v => {
+        leaves.push(String(v))
+      },
+      {
+        onEntry: k => {
+          leaves.push(k)
+          return 'descend'
+        },
+      },
+    ),
+  )
+  const paths = collectJsonLeavesBounded(value)
+  if (walk.kind === 'budget_exhausted' || paths.kind === 'exhausted') return false
+  outLeaves.push(...leaves)
+  for (const l of paths.value) outParams[`body:${l.path || '$'}`] = String(l.value)
+  return true
 }
 
 function finalizeCarrier(
@@ -653,7 +650,9 @@ function ingestCarrierBody(
         const leaves: string[] = []
         const bodyParams: Record<string, string> = {}
         const value = body.kind === 'json' ? body.value : (JSON.parse(rawBody) as unknown)
-        collectJsonLeavesWithPaths(value, leaves, bodyParams)
+        // S7-N19: a body past the registered walk budget reads as `unwalked` (raw text only, malformed carrier).
+        if (!collectJsonLeavesWithPaths(value, leaves, bodyParams))
+          out.setMalformed('request_body_unwalked')
         Object.assign(out.params, bodyParams)
         Object.assign(out.wireParams, bodyParams)
         for (const leaf of leaves) pushInput(leaf, false, false)

@@ -223,6 +223,11 @@ export const pickFiniteNonNeg = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
 export const parseRecJson = (rec: HRec | undefined): unknown =>
   rec ? recordedJsonPayload(rec) : undefined
+/**
+ * Shallowest keyed field `pick` accepts (breadth-first; key order first within one object). S7-N19: the registered kernel
+ * walk (`walkJsonBounded`) must see the whole value first, so the breadth-first read needs no private depth / item cage;
+ * a value past a ceiling yields no field (a positive witness reads `budget_exhausted` as absent, never a partial pick).
+ */
 export function findBfsField<T>(
   root: unknown,
   keys: readonly string[],
@@ -230,13 +235,18 @@ export function findBfsField<T>(
   skipMatched: boolean,
 ): T | undefined {
   if (root == null || typeof root !== 'object') return undefined
+  const whole = walkJsonBounded(
+    root,
+    leafVisitor(() => undefined),
+  )
+  if (whole.kind === 'budget_exhausted') return undefined
   const keySet = skipMatched ? new Set(keys) : null,
-    queue: Array<{ node: unknown; depth: number }> = [{ node: root, depth: 0 }]
-  while (queue.length > 0) {
-    const { node, depth } = queue.shift()!
-    if (depth > 4 || node == null || typeof node !== 'object') continue
+    queue: unknown[] = [root]
+  for (let head = 0; head < queue.length; head += 1) {
+    const node = queue[head]
+    if (node == null || typeof node !== 'object') continue
     if (Array.isArray(node)) {
-      for (const item of node.slice(0, 32)) queue.push({ node: item, depth: depth + 1 })
+      queue.push(...node)
       continue
     }
     const entries = Object.entries(node as StrRec)
@@ -247,8 +257,7 @@ export function findBfsField<T>(
           if (hit !== undefined) return hit
         }
     for (const [ek, ev] of entries) {
-      if (!(keySet && keySet.has(ek.toLowerCase())) && ev && typeof ev === 'object')
-        queue.push({ node: ev, depth: depth + 1 })
+      if (!(keySet && keySet.has(ek.toLowerCase())) && ev && typeof ev === 'object') queue.push(ev)
     }
   }
   return undefined

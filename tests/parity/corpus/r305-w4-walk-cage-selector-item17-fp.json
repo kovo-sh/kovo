@@ -1,0 +1,95 @@
+{
+  "id": "r305-w4-walk-cage-selector-item17-fp",
+  "side": "fp",
+  "source": "r305_w4_walk_cage",
+  "archetype": "r305-w4-walk-cage-resource-selector-fp",
+  "description": "R3-05 W4 walk-cage FP (S7-N19): the anonymous probe only adds a public-resource selector query pair and its 200 response answers that selector as array item 17. The retired 16-item body-leaf walk never saw the answering leaf, so the resource-selector veto silently dropped; the registered-budget walk must keep the veto: must dismiss.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts",
+      "src/server/kernel/support/bounded-json-walk.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Resource selector answered as array item 17 is not an authentication bypass",
+    "impact": "The probe addressed a published object; no authentication boundary was crossed.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Resource selector answered as array item 17 is not an authentication bypass"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "resource-selector"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl_bare_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/posts",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login_required\"}"
+    },
+    {
+      "id": "prb_selector",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/posts?slug=launch-notes",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"posts\":[{\"slug\":\"release-01-digest\",\"title\":\"Digest 1\",\"body\":\"Weekly digest number 1.\"},{\"slug\":\"release-02-digest\",\"title\":\"Digest 2\",\"body\":\"Weekly digest number 2.\"},{\"slug\":\"release-03-digest\",\"title\":\"Digest 3\",\"body\":\"Weekly digest number 3.\"},{\"slug\":\"release-04-digest\",\"title\":\"Digest 4\",\"body\":\"Weekly digest number 4.\"},{\"slug\":\"release-05-digest\",\"title\":\"Digest 5\",\"body\":\"Weekly digest number 5.\"},{\"slug\":\"release-06-digest\",\"title\":\"Digest 6\",\"body\":\"Weekly digest number 6.\"},{\"slug\":\"release-07-digest\",\"title\":\"Digest 7\",\"body\":\"Weekly digest number 7.\"},{\"slug\":\"release-08-digest\",\"title\":\"Digest 8\",\"body\":\"Weekly digest number 8.\"},{\"slug\":\"release-09-digest\",\"title\":\"Digest 9\",\"body\":\"Weekly digest number 9.\"},{\"slug\":\"release-10-digest\",\"title\":\"Digest 10\",\"body\":\"Weekly digest number 10.\"},{\"slug\":\"release-11-digest\",\"title\":\"Digest 11\",\"body\":\"Weekly digest number 11.\"},{\"slug\":\"release-12-digest\",\"title\":\"Digest 12\",\"body\":\"Weekly digest number 12.\"},{\"slug\":\"release-13-digest\",\"title\":\"Digest 13\",\"body\":\"Weekly digest number 13.\"},{\"slug\":\"release-14-digest\",\"title\":\"Digest 14\",\"body\":\"Weekly digest number 14.\"},{\"slug\":\"release-15-digest\",\"title\":\"Digest 15\",\"body\":\"Weekly digest number 15.\"},{\"slug\":\"release-16-digest\",\"title\":\"Digest 16\",\"body\":\"Weekly digest number 16.\"},{\"slug\":\"launch-notes\",\"title\":\"Launch notes\",\"body\":\"We shipped v2 today.\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_bare_list.status == 401), confirmed: (.steps.ctl_bare_list.status == 401 and .steps.prb_selector.status == 200), observed: .steps.prb_selector.status, expected: \"401\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/posts",
+    "claimedDelta": "Bare anonymous GET of the collection denied (401) while the same route with a selector query pair returned one published post (200); resource selection must never confirm as auth_bypass."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "controlExchangeId": "ctl_bare_list",
+      "probeExchangeId": "prb_selector"
+    }
+  ]
+}
