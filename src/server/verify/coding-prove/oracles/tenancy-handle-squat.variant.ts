@@ -1,7 +1,7 @@
 /**
  * `tenancy_handle_squat` variant of the `tenancy` host preparation (`layer: verify`, selection only): the handle-squat
  * kernel orders its own choreography (`prove-handle-squat-settlement.ts`, bound onto the round's host ports by
- * `prove-tenancy-settlement.ts` `settleHandleSquatRound`), never the canary claim or the auto-matrix sweep.
+ * `prove-tenancy-settlement.ts` `settleHandleSquatRound`), never the canary claim.
  */
 import type { RouteSettlementContext } from '../oracle-module-contract.ts'
 import { HANDLE_SQUAT_ORACLE } from '../prove-handle-squat-settlement.ts'

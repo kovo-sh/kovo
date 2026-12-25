@@ -428,7 +428,6 @@ async function poolHarness(t: TestContext, openWorkspace: MinimalSwarmRuntime['o
     sessionPrefix: 'esa',
     signal: controller.signal,
     admitTurn: () => !controller.signal.aborted,
-    admitsWork: () => !controller.signal.aborted,
     budgetUsd: 1,
     deadlineMs: () => null,
     contextWindow: 200_000,

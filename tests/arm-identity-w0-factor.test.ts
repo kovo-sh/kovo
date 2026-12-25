@@ -380,7 +380,6 @@ async function singleUseApp(t: TestContext, seeds: Readonly<Record<string, strin
   }
   const explore = (script: string) =>
     rt.kernel.runExploreScript({
-      autoMatrix: { kind: 'ungated', reason: 'no_engine_stop_gate' },
       ...{ timeoutMs: 10_000, script },
     })
   return { explore, statuses }

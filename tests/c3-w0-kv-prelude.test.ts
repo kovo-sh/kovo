@@ -82,7 +82,6 @@ function poolHarness(scratchRoot: string) {
     sessionPrefix: 'c3-w0',
     signal: controller.signal,
     admitTurn: () => true,
-    admitsWork: () => true,
     budgetUsd: 1,
     deadlineMs: () => null,
     contextWindow: 200_000,

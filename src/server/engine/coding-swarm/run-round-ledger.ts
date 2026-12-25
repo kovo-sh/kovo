@@ -115,15 +115,12 @@ export class RunRoundLedger {
     const folded = projections.run('route_ledger', outcome, () =>
       foldExploreRound({ ledger: routeLedger, input, outcome, personas, sessionWorkerId, counter }),
     )
-    const workerId = callerWorkerIdOf(input.caller, sessionWorkerId)
-    const autoMatrix = outcome.autoMatrix ?? []
     // An unbound round (no archive: counted `route_ledger.round_unbound`) has no replay handle to cite.
     if (input.archive !== undefined) {
-      const { runTag: roundId, scratchDir, shared } = input.archive
+      const { scratchDir, shared } = input.archive
       const wireIndexFile = this.d.wireIndexFile()
-      projections.run('wire_anomalies', undefined, () =>
-        routeLedger.foldRound({ workerId, roundId, autoMatrix, wireIndexFile }),
-      )
+      if (wireIndexFile !== null)
+        projections.run('wire_anomalies', undefined, () => routeLedger.foldWireIndex(wireIndexFile))
       projections.run('served_specs', undefined, () => {
         const { exchanges } = outcome
         const exchangesDir = exploreExchangesHostDir(scratchDir)

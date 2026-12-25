@@ -5,14 +5,12 @@
  * mode's full exclusive slot shape: `authzSubOracleOf`) settle through their own C59 kernels
  * (`oracles/intra-tenant-rbac/self-role-grant.variant.ts`, `oracles/intra-tenant-rbac/resource-scoped-rbac.variant.ts`; a
  * scoped `not_applicable` falls through to the tenant-wide settlement); every other round settles tenant-wide
- * (`oracles/intra-tenant-rbac/tenant-wide.variant.ts`, H2 scoped auto-route first). Every verdict then runs the
- * auto-matrix obligation (`oracles/intra-tenant-rbac/auto-matrix.obligation.ts`). Each kernel evaluation is a sealed
+ * (`oracles/intra-tenant-rbac/tenant-wide.variant.ts`, H2 scoped auto-route first). Each kernel evaluation is a sealed
  * judgment (`projector/sealed-settlement.ts`) the host plans its next send from and the builder runs.
  */
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../../run-status.ts'
 import type { ArmPrepare } from '../oracle-module-contract.ts'
-import { settleRbacAutoMatrix } from '../oracles/intra-tenant-rbac/auto-matrix.obligation.ts'
 import { settleResourceScopedRound } from '../oracles/intra-tenant-rbac/resource-scoped-rbac.variant.ts'
 import { settleSelfGrantRound } from '../oracles/intra-tenant-rbac/self-role-grant.variant.ts'
 import { settleTenantWideRound } from '../oracles/intra-tenant-rbac/tenant-wide.variant.ts'
@@ -52,23 +50,8 @@ async function settleAuthzRound(
   }
 }
 
-export const prepare: ArmPrepare = async ({
-  core,
-  state,
-  input,
-  usedPlaintexts,
-  priorKernelConfirmations,
-}) => {
+export const prepare: ArmPrepare = async ({ core, state, input }) => {
   const plan = newSettlementPlan(core)
-  const own = await settleAuthzRound(plan, core, state, input)
-  const standing = await settleRbacAutoMatrix(
-    plan,
-    core,
-    state,
-    input,
-    usedPlaintexts,
-    priorKernelConfirmations,
-    own,
-  )
+  const standing = await settleAuthzRound(plan, core, state, input)
   return { kind: 'intra_tenant_rbac', round: sealRound(plan, standing) }
 }

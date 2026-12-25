@@ -1,6 +1,6 @@
 /**
  * The proof-round runner of the coding prove host (`layer: verify`): one isolated round (sandbox open, script phase,
- * host settlement, auto refused-then-done scan, cleanups, quiesce release) and its quiet-window replay. Split out of
+ * host settlement, cleanups, quiesce release) and its quiet-window replay. Split out of
  * `prove-host.ts`, which owns preflight, the two-round verdict and explore mode.
  *
  * C96 M3 fail-fast short-circuits (Round-1 rejections only; a confirmation still needs both rounds to confirm on
@@ -8,18 +8,12 @@
  *   - SC-1 `lazy_quiesce_unacquired`: a quiet-window round arms its target-origin lease at round open and takes it on
  *     its first target-origin hop (`armQuietWindowAtRoundOpen`), so a script that fails before any traffic never
  *     holds `OriginQuiesceBarrier`.
- *   - SC-2 `crash_refused_then_done_skipped`: a round whose script crashed, timed out or was cancelled (or whose quiet window
- *     was refused) is never scanned for auto refused-then-done.
  *   - SC-4 `dry_quiesce_ineligible`: a quiet-window race round is replayed over real HTTP only when the pure kernel,
  *     re-judging the round's own race-rejected input on a synthetic clean window, could confirm it
  *     (`dryQuiesceEligibilityOf`, a boolean gate whose kernel results are discarded).
  */
 import type { Context } from 'node:vm'
-import type {
-  AutoRefusedThenDoneRow,
-  ProofCleanupWarning,
-  ProofScriptInput,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProofCleanupWarning, ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   closeAndDrainScope,
   runDeferredCleanups,
@@ -57,7 +51,6 @@ import {
   openSettlementTap,
   tapSettlement,
 } from './prove-settlement-tenancy-tap.ts'
-import { autoRefusedThenDoneOfRound } from './prove-auto-refused-then-done.ts'
 import { drainPageCreateLanding } from './prove-page-create-span.ts'
 import { pinCanonicalRound } from './prove-auto-fork.ts'
 import { enterSettlementFork, releaseRoundFork } from './prove-fork-universe.ts'
@@ -84,8 +77,6 @@ export interface ProveRoundRunner {
   readonly core: ProveHostCore
   /** The next run-unique round session sequence number (shared with explore rounds). */
   readonly nextSessionSeq: () => number
-  /** Run-scoped: auto refused-then-done candidates whose kernel confirmation was already filed. */
-  readonly autoRefusedThenDoneFiled: Set<string>
   /** The round's script phase (`prove-host.ts`): a rejecting result on script failure, else `null`. */
   readonly scriptPhase: ProveRoundScriptPhase
   /** The host's round settlement through the untouched kernel (`prove-host.ts` wires `settleRound`). */
@@ -111,10 +102,7 @@ export type ProveRoundScriptPhase = (
 ) => Promise<RoundExecutionResult | null>
 
 /** C96 M3 fail-fast short-circuit of a round (`coding_prove.round<N>.short_circuit.<kind>`). */
-type RoundShortCircuit =
-  | 'lazy_quiesce_unacquired'
-  | 'crash_refused_then_done_skipped'
-  | 'dry_quiesce_ineligible'
+type RoundShortCircuit = 'lazy_quiesce_unacquired' | 'dry_quiesce_ineligible'
 
 const countShortCircuit = (core: ProveHostCore, round: 1 | 2, kind: RoundShortCircuit): void =>
   core.onCounter?.(`coding_prove.round${round}.short_circuit.${kind}`)
@@ -137,8 +125,6 @@ export interface ProveRoundOut {
   boundParams: readonly string[]
   scrub: (text: string) => string
   quietWindowRace: QuietWindowRaceOut
-  /** The round's auto refused-then-done kernel filings (`prove-auto-refused-then-done.ts`). */
-  autoRefusedThenDone: readonly AutoRefusedThenDoneRow[]
   /** The round's `afterEach` cleanup failures (snapshot taken once its cleanup phase ended). */
   cleanupWarnings: readonly ProofCleanupWarning[]
   /** A plane only the live target serves was refused because the host auto-forked the round (`prove-auto-fork.ts`). */
@@ -161,7 +147,6 @@ const pendingRoundOut = (): ProveRoundOut => ({
   browserRoleTags: [],
   boundParams: [],
   quietWindowRace: 'none',
-  autoRefusedThenDone: [],
   cleanupWarnings: [],
   canonicalDemanded: false,
   firstSight: null,
@@ -219,7 +204,6 @@ async function runIsolatedRound(
   armQuietWindowAtRoundOpen(core, state, input.oracle)
   // SC-4: the settlement kernel records its tenancy / causal evaluations (verdicts untouched) for the race dry check.
   const settlementTap = openSettlementTap()
-  let scriptRan = false
   try {
     const scriptFailure = await runner.scriptPhase(core, round, input, state, vmContext, scope, {
       roundAbort,
@@ -229,7 +213,6 @@ async function runIsolatedRound(
     // The script phase halted the script (`roundAbort`): any straggling continuation now parks, while host
     // settlement (anonymous controls, settlement replays) runs under its own phase signal.
     if (scriptFailure) return scriptFailure
-    scriptRan = true
     // Settle BEFORE `afterEach` cleanups so a deferred DELETE cannot launder publicness into a 404.
     // A settlement send's transport failure rejects the round (fail closed) instead of crashing the prove call.
     // A declared `kovo.chain()` is then settled as a kernel composite judged under the caller's oracle class
@@ -256,15 +239,6 @@ async function runIsolatedRound(
     core.onCounter?.(`coding_prove.first_sight.${inferred.status}.${precedence}`)
     return withFirstSightSummary(settled, roundOut.firstSight)
   } finally {
-    // SC-2: auto refused-then-done (never throws, sends nothing) scans only a script that ran to completion on a live
-    // run; a crashed / timed-out / cancelled script's partial transcript is never scanned.
-    if (scriptRan && !cancel?.aborted)
-      roundOut.autoRefusedThenDone = autoRefusedThenDoneOfRound(
-        core,
-        state,
-        runner.autoRefusedThenDoneFiled,
-      )
-    else countShortCircuit(core, round, 'crash_refused_then_done_skipped')
     // C100 M3: the verdict is fixed; a non-quiet-window round's cleanups never hold an exclusive origin lock.
     settleRoundIsolation(core, state.session)
     // Cleanups ALWAYS run (script error, timeout, settlement throw) under their own async-context signal.
@@ -376,17 +350,12 @@ async function quietWindowAttempt(
 }
 
 /**
- * The superseding attempt's verdict is the round's; the discarded attempt's kernel filings still reach the seam's
- * FindingSink (their keys are already filed) and its cleanup failures are never swallowed.
+ * The superseding attempt's verdict is the round's; the discarded attempt's cleanup failures are never swallowed.
  */
 function supersedeAttempt(
   discarded: ProveRoundAttempt,
   next: ProveRoundAttempt,
 ): ProveRoundAttempt {
-  next.out.autoRefusedThenDone = [
-    ...discarded.out.autoRefusedThenDone,
-    ...next.out.autoRefusedThenDone,
-  ]
   next.out.cleanupWarnings = [...discarded.out.cleanupWarnings, ...next.out.cleanupWarnings]
   return next
 }

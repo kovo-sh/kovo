@@ -227,7 +227,6 @@ async function childSession(
     scratchDir: join(dir, 'w1'),
     signal: new AbortController().signal,
     admitTurn: () => served < turns.length,
-    admitsWork: () => true,
     contextWindow: 128_000,
     toolOutputMaxBytes: 16_384,
   })

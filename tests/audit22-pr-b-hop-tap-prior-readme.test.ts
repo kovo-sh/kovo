@@ -315,7 +315,6 @@ describe('(d) monotonic, non-redundant exploration', () => {
           shared: { dir, containerDir: '/kovo-shared' },
           runTag,
         },
-        autoMatrix: { kind: 'off', reason: 'agent_explore_round' } as const,
       }
       const outcome = await rt.kernel.runExploreScript(input)
       assert.equal(outcome.ok, true, JSON.stringify(outcome.error))

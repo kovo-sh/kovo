@@ -44,9 +44,6 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
-/** Direct kernel explore calls with no engine stop gate (auto-matrix proofs always admitted). */
-const UNGATED_AUTO_MATRIX = { kind: 'ungated', reason: 'no_engine_stop_gate' } as const
-
 const ORIGIN = 'https://app.worker-attribution.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 const RUN = 'run-c93-worker-id'
@@ -174,7 +171,7 @@ describe('C93 M1 per-worker assignment identity', () => {
         round: { kind: 'no_round', reason: 'test' },
       }),
       b.kernel.runProofScript({ oracle: 'x', script: '', caller: worker('forged') }),
-      a.kernel.runExploreScript({ autoMatrix: UNGATED_AUTO_MATRIX, script: '' }),
+      a.kernel.runExploreScript({ script: '' }),
     ])
     assert.deepEqual(seen, [
       { api: 'send', caller: worker('w-1') },

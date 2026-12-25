@@ -160,8 +160,7 @@ async function prove(t: TestContext, twin: Twin, script: string, explored?: stri
   )
   try {
     if (explored !== undefined) {
-      const autoMatrix = { kind: 'off', reason: 'agent_explore_round' } as const
-      const recon = await rt.kernel.runExploreScript({ script: explored, autoMatrix })
+      const recon = await rt.kernel.runExploreScript({ script: explored })
       assert.equal(recon.ok, true, JSON.stringify(recon))
     }
     const out = await rt.kernel.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script })

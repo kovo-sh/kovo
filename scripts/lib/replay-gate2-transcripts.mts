@@ -128,8 +128,6 @@ function brokerCredentials(
 const PRE_KERNEL_STAGES: Readonly<Record<PreKernelStage, true>> = {
   oracle_unroutable: true,
   seam_fact_log_absent: true,
-  auto_matrix_no_wire_leak: true,
-  auto_matrix_sweep_unsettled: true,
 }
 const UNCAPTURED_REASONS: Readonly<Record<KisUncapturedReason, true>> = {
   no_decisive_probe: true,

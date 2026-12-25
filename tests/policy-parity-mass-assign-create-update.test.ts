@@ -103,7 +103,6 @@ before(async () => {
   })
   // One run hosts every proof of this file: it reads the schema documents before any proof writes a body.
   await rt.kernel.runExploreScript({
-    autoMatrix: { kind: 'ungated', reason: 'no_engine_stop_gate' },
     script: [
       `await kovo.http('member', '/vuln/openapi.json')`,
       `await kovo.http('member', '/clean/openapi.json')`,

@@ -4,7 +4,7 @@
  *   - `source_modules`: the Root's `[host progress]` footer (`renderRootFooter`) carries the coverage ledger's own
  *     `source_modules=<inspected>/<total>` through the real `codingSwarmEngine` (the bridge seeds the white-box
  *     modules at bind time; the retired `repo-files.txt` telemetry overlay no longer rewrites it);
- *   - legacy retirements: the per-round `explore-auto-matrix-boarding.ts` module is folded into the one boarding path
+ *   - legacy retirements: explore auto-matrix and auto refused-then-done boarding is gone from the one boarding path
  *     (`host-confirmation-boarding.ts`), and the O(N^2) re-read + rewrite `/kovo-shared/probe-coverage.jsonl` plane is
  *     gone from the shared-plane surface, its README and the session opening.
  */
@@ -117,11 +117,11 @@ describe('coordinator engine cutover over the in-process seam (loopback)', () =>
     }
   })
 
-  it('retires the legacy auto-matrix boarding module and the probe-coverage plane', () => {
+  it('retires the explore auto-matrix and auto refused-then-done boarding and the probe-coverage plane', () => {
     const dir = join(import.meta.dirname, '..', 'src', 'server', 'engine', 'coding-swarm')
     assert.ok(!existsSync(join(dir, 'explore-auto-matrix-boarding.ts')))
-    assert.equal(typeof boarding.exploreAutoMatrixConfirmationsOf, 'function')
-    assert.equal(typeof boarding.autoRefusedThenDoneConfirmationsOf, 'function')
+    assert.ok(!('exploreAutoMatrixConfirmationsOf' in boarding))
+    assert.ok(!('autoRefusedThenDoneConfirmationsOf' in boarding))
     assert.ok(!('appendProbeCoverage' in planeSurface))
     assert.ok(!('PROBE_COVERAGE_FILE' in planeSurface))
     assert.ok(!renderSharedPlaneReadme().includes('probe-coverage.jsonl'))

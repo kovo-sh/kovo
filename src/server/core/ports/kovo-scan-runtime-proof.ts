@@ -1,10 +1,5 @@
 /** KovoScanRuntime port shapes: proof-script / explore-script inputs, outcomes, and witnesses (re-exported by `kovo-scan-runtime.ts`). */
 import type { ProofConfirmCalibration, ProofConfirmEscalation } from './prove-confirm-escalation.ts'
-import type {
-  AutoMatrixLeakCell,
-  ExploreAutoMatrixAdmission,
-  ExploreAutoMatrixRow,
-} from './explore-auto-matrix.ts'
 import type { ExploreAutoSettle } from './explore-auto-settle.ts'
 import type { RuntimeRoundCaller } from './kovo-scan-runtime-http.ts'
 
@@ -111,20 +106,7 @@ export interface ProofScriptInput {
   readonly parentReceiptIds?: readonly string[]
   /** C93 M1: host-stamped caller of both rounds (worker-scoped leases + jars). Absent => `run_session`. */
   readonly caller?: RuntimeRoundCaller
-  /**
-   * Host-stamped provenance of a host-authored proof (`prove-explore-auto-matrix.ts`): `explore_auto_matrix` = an
-   * explore row's owner readback the host authored itself. Absent: a caller-authored script (`--prove`, floor).
-   */
-  readonly settlementSource?: ProofSettlementSource
-  /**
-   * Host-nominated third-tenant control peer of a host-authored write proof's DB row bracket, the same in both rounds
-   * (`ExploreWriteReplay.controlPeer`). Absent: the bracket picks its own. An inadmissible nominee is never seated.
-   */
-  readonly bracketPeer?: string
 }
-
-/** A host-authored proof's provenance: today only the explore auto-matrix row proof (`ProofScriptInput`). */
-export type ProofSettlementSource = 'explore_auto_matrix'
 
 /** `failedStage` of a `dryRun` outcome: the static preflight checklist only (no round, never a coverage attempt). */
 export const PROVE_DRY_RUN_STAGE = 'dry_run'
@@ -151,19 +133,6 @@ export interface ProofScriptTypeError {
   readonly headline: string
   readonly codeFrame: readonly string[]
   readonly next: readonly string[]
-}
-
-/**
- * A host planted-row auto-matrix sweep's typed reading (`prove-auto-matrix.ts`): `wire_leak` when a root-cause group
- * leaked, `no_wire_leak` when a complete sweep of probed cells leaked none, else `inconclusive`; `summary` is the
- * rendered per-group line (clipped to the registered console line ceiling); `leakCells` every probe cell the wire
- * served a planted row to (`leaked` / `leaked_same_tenant_peer`) with its group's kernel token, so no reader parses
- * `summary`.
- */
-export interface ProveAutoMatrixReading {
-  readonly wire: 'wire_leak' | 'no_wire_leak' | 'inconclusive'
-  readonly summary: string
-  readonly leakCells: readonly AutoMatrixLeakCell[]
 }
 
 /**
@@ -237,10 +206,6 @@ export interface ProofScriptOutcome {
   readonly unsatDiagnostic?: ProveUnsatDiagnosticWire
   /** Rejection of a settled round only: the rejecting round's host-recorded exchanges (the verdict's `timeline:`). */
   readonly timeline?: readonly ProofScriptTimelineExchange[]
-  /** The host's auto refused-then-done settlements of the proof's rounds (`prove-auto-refused-then-done.ts`). */
-  readonly autoRefusedThenDone?: readonly AutoRefusedThenDoneRow[]
-  /** Rejection of a settled round only: the host auto-matrix sweep's typed reading (absent: no sweep ran). */
-  readonly autoMatrixSweep?: ProveAutoMatrixReading
   /** Every round's `afterEach` cleanup failures, in round order (absent: none); rendered above the verdict. */
   readonly cleanupWarnings?: readonly ProofCleanupWarning[]
 }
@@ -353,11 +318,6 @@ export interface ExploreScriptInput {
   }
   /** C93 M1: host-stamped caller of the round (worker-scoped hop jars). Absent => `run_session`. */
   readonly caller?: RuntimeRoundCaller
-}
-
-/** A run kernel's explore round: the round plus the admission of its auto-matrix proofs (the seam settles them). */
-export interface KernelExploreInput extends ExploreScriptInput {
-  readonly autoMatrix: ExploreAutoMatrixAdmission
 }
 
 /** Host directory of the run-shared plane plus the path commands see it at (`/kovo-shared` when mounted). */
@@ -473,10 +433,6 @@ export interface ExploreScriptOutcome {
   /** Same-origin XHR / fetch exchanges the round's `kovo.browser` visits captured (live browser recon). */
   readonly browserExchanges: number
   readonly error?: ExploreScriptErrorInfo
-  /** The host's auto-matrix of the round's admitted planted owner readbacks (`prove-explore-auto-matrix.ts`). */
-  readonly autoMatrix?: readonly ExploreAutoMatrixRow[]
-  /** The host's auto refused-then-done settlements of the round (`prove-auto-refused-then-done.ts`). */
-  readonly autoRefusedThenDone?: readonly AutoRefusedThenDoneRow[]
   /** The host's `kovo.diff` auto-settlement reading (`explore-auto-settle.ts`); `none` when no round opened. */
   readonly autoSettle: ExploreAutoSettle
   /** The round's DevTools HAR 1.2 (`/kovo-scratch/rounds/r<N>/network.har`); absent => no scratch binding. */
@@ -491,48 +447,3 @@ export interface ExploreScriptOutcome {
 export type RoundHarArtifact =
   | { readonly kind: 'written'; readonly path: string; readonly entries: number }
   | { readonly kind: 'write_failed'; readonly code: string }
-
-/**
- * One kernel-filed SAME-TENANT-R2 "refused, then done anyway" candidate of a finished round: `actor`'s refused write
- * `endpoint` (`<METHOD> <origin><path template>`) read back by `readbackPersona`; an alternate-route candidate's
- * `endpoint` is the circumventing alternate route (its receipt target; the hypothesis names the refused primary route). The
- * host files it (`kernel_confirmed` or `rejected`); the run seam persists a confirmation through its FindingSink (`persisted` / `sink_refused`).
- */
-export interface AutoRefusedThenDoneRow {
-  readonly endpoint: string
-  readonly actor: string
-  readonly readbackPersona: string
-  readonly verdict:
-    | { readonly kind: 'kernel_confirmed'; readonly receipt: AutoRefusedThenDoneReceipt }
-    | { readonly kind: 'persisted'; readonly findingId: string; readonly oracle: string }
-    | { readonly kind: 'sink_refused'; readonly reasonCode: string }
-    | {
-        readonly kind: 'rejected'
-        readonly rejectedBy: string
-        readonly witness: AutoRefusedThenDoneWitness
-      }
-}
-
-/**
- * The host exchanges a rejected candidate was judged over: `kernel_verdict` = the untouched kernel rejected it,
- * `origin_quiesce` = the run fact log could not attest the window complete (never filed with the kernel).
- */
-export interface AutoRefusedThenDoneWitness {
-  readonly kind: 'kernel_verdict' | 'origin_quiesce'
-  readonly deniedId: string
-  readonly replayId: string
-  readonly readbackId: string
-}
-
-/** The `single_hop` host receipt of a kernel-confirmed auto refused-then-done (the seam FindingSink's input). */
-export interface AutoRefusedThenDoneReceipt {
-  readonly oracle: string
-  readonly vulnClass: string
-  readonly confirmed: true
-  readonly reasonCode: string
-  readonly exchangeIds: readonly string[]
-  readonly oobEventIds: readonly string[]
-  readonly target: { readonly kind: 'probe_exchange'; readonly exchangeId: string }
-  readonly hypothesis: string
-  readonly settlement: 'single_hop'
-}

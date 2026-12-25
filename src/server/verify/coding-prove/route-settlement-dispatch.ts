@@ -45,16 +45,15 @@ export function armRouteSettlements<R>(
 }
 
 /**
- * One universal candidate: a route row whose `canSettle(facts)` held, settled through its own declared path given the
- * kernel identities ({@link confirmedKernelIdentityOf}) earlier candidates of the same set already confirmed.
+ * One universal candidate: a route row whose `canSettle(facts)` held, settled through its own declared path.
  */
 export interface UniversalCandidate {
   readonly oracle: string
-  readonly settle: (priorKernelConfirmations: ReadonlySet<string>) => Promise<RoundExecutionResult>
+  readonly settle: () => Promise<RoundExecutionResult>
 }
 
 /** The kernel identity key of an oracle id + claim mode (`mode` absent: the oracle id alone). */
-export const kernelIdentityKey = (oracle: string, mode: string | undefined): string =>
+const kernelIdentityKey = (oracle: string, mode: string | undefined): string =>
   mode === undefined ? oracle : `${oracle}:${mode}`
 
 /**
@@ -134,11 +133,9 @@ export async function settleUniversalSet(
     readonly kernel: string
     readonly result: RoundExecutionResult
   }[] = []
-  const prior = new Set<string>()
   for (const c of candidates) {
-    const result = await c.settle(new Set(prior))
+    const result = await c.settle()
     const kernel = confirmedKernelIdentityOf(c.oracle, result)
-    if (result.confirmed) prior.add(kernel)
     settled.push({ oracle: c.oracle, kernel, result })
   }
   const confirmed = settled.filter(s => s.result.confirmed)

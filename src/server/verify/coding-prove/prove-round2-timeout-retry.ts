@@ -6,11 +6,9 @@
  * A kernel rejection, clean-twin veto, script error or cancelled run (incl. a settlement phase the run's cancellation
  * ended) is never retried.
  */
-import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { ORIGIN_QUIESCE_HOLD_MAX_MS } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../run-status.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
-import type { SettlementPhaseEnd } from './prove-settlement-clock.ts'
 
 /**
  * The run's wall-clock horizon a prove host's rounds read: `bounded` carries a LIVE deadline read (a stall-credited
@@ -33,49 +31,12 @@ export function round2TransientTimeoutOf(r: RoundExecutionResult): Round2Transie
     r.facts?.kind === 'control_or_budget_gap' && r.facts.gap.gap === 'settlement_phase_ended'
       ? r.facts.gap.end
       : null
-  return transientOf(r.confirmed, r.reasonCode, r.errorClass, end)
-}
-
-/**
- * The same reading of a settled proof's outcome (`explore_auto_matrix` re-offer): its typed rejection witness carries
- * the round's `control_or_budget_gap` fact; a `settlement_phase_ended` without a readable phase end fails closed
- * (`null`: settled, never re-offered).
- */
-export function transientUnsettledOf(o: ProofScriptOutcome): Round2TransientTimeout | null {
-  return transientOf(o.confirmed, o.reasonCode, o.errorClass, settlementPhaseEndOf(o))
-}
-
-function transientOf(
-  confirmed: boolean,
-  reasonCode: string | undefined,
-  errorClass: string | undefined,
-  phaseEnd: SettlementPhaseEnd | null,
-): Round2TransientTimeout | null {
-  if (confirmed || errorClass !== 'sandbox_timeout') return null
-  switch (reasonCode) {
+  if (r.confirmed || r.errorClass !== 'sandbox_timeout') return null
+  switch (r.reasonCode) {
     case 'sandbox_timeout':
-      return reasonCode
+      return r.reasonCode
     case 'settlement_phase_ended':
-      return phaseEnd === 'deadline' || phaseEnd === 'hold_lost' ? reasonCode : null
-    default:
-      return null
-  }
-}
-
-/** The settlement-phase end a proof outcome's typed rejection witness carries (`null`: none / unreadable). */
-function settlementPhaseEndOf(o: ProofScriptOutcome): SettlementPhaseEnd | null {
-  const witness: object | null = o.rejectionFacts?.witness ?? null
-  const fact: unknown = witness !== null && 'fact' in witness ? witness.fact : null
-  if (typeof fact !== 'object' || fact === null || !('kind' in fact) || !('gap' in fact))
-    return null
-  const gap: unknown = fact.gap
-  if (fact.kind !== 'control_or_budget_gap' || typeof gap !== 'object' || gap === null) return null
-  if (!('gap' in gap) || gap.gap !== 'settlement_phase_ended' || !('end' in gap)) return null
-  switch (gap.end) {
-    case 'deadline':
-    case 'hold_lost':
-    case 'cancelled':
-      return gap.end
+      return end === 'deadline' || end === 'hold_lost' ? r.reasonCode : null
     default:
       return null
   }

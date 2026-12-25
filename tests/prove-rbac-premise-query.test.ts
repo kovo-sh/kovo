@@ -415,7 +415,6 @@ describe('worker loopback: --premise over the real hosted runtime sends 0 reques
         scratchDir: join(scratch, 'w1'),
         signal: new AbortController().signal,
         admitTurn: () => true,
-        admitsWork: () => true,
         contextWindow: 32_000,
         toolOutputMaxBytes: 16_384,
       })

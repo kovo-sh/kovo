@@ -581,7 +581,6 @@ await kovo.prove({ probe: () => kovo.user('dan').fetch(wide, { headers: noisy() 
         const rt = await runtimeFor(t, app, PERSONAS)
         const recon = await rt.kernel.runExploreScript({
           script: `${PRELUDE} await kovo.user('dan').fetch('${AUDIT}', { headers: noisy() })`,
-          autoMatrix: { kind: 'off', reason: 'agent_explore_round' },
         })
         assert.equal(recon.ok, true, JSON.stringify(recon))
         const out = await rt.kernel.runProofScript({

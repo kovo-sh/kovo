@@ -53,7 +53,7 @@ interface ParsedPersonaBase {
   privilege?: PersonaPrivilege | null
   /**
    * Operator-attested platform scope (JSON persona files and `@bundle` entries; absent = undeclared): `true` makes the vault persona the
-   * canonical `superadmin` (`declaredGridRoleOf`), never an auto-matrix prober.
+   * canonical `superadmin` (`declaredGridRoleOf`), never a host peer control.
    */
   platformScope?: boolean
   /** Operator-declared custody policy (JSON persona files only; omitted = the vault's lifecycle-implied default). */

@@ -149,8 +149,7 @@ async function prove(t: TestContext, app: App, explored: string, script: string)
     { target: origin, personas },
   )
   try {
-    const autoMatrix = { kind: 'off', reason: 'agent_explore_round' } as const
-    const recon = await rt.kernel.runExploreScript({ script: explored, autoMatrix })
+    const recon = await rt.kernel.runExploreScript({ script: explored })
     assert.equal(recon.ok, true, JSON.stringify(recon))
     const from = wire.length
     const out = await rt.kernel.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script })

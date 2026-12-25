@@ -24,11 +24,10 @@ export const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 /**
  * Who asked the host to settle a verdict, tagged as `source` on every `v9.option7.verify_result` event: `floor` = a
  * single-hop `rt.kernel.prove` differential (rows of runs recorded before the pre-LLM floor was retired),
- * `agent_prove` = an agent's `kovo-run --prove` proof script (`kernel.runProofScript`), `explore_auto_matrix` = a
- * host-authored owner-readback proof of an explore round's planted row (`settleExploreAutoMatrix`). Floor and explore
- * auto-matrix rejections never count as agent settlements.
+ * `agent_prove` = an agent's `kovo-run --prove` proof script (`kernel.runProofScript`). Floor rejections never count as
+ * agent settlements.
  */
-export const VERIFY_SETTLEMENT_SOURCES = ['floor', 'agent_prove', 'explore_auto_matrix'] as const
+export const VERIFY_SETTLEMENT_SOURCES = ['floor', 'agent_prove'] as const
 export type VerifySettlementSource = (typeof VERIFY_SETTLEMENT_SOURCES)[number]
 
 /** A verify-result event's `source` tag; `untagged` for a row written before the tag (never inferred from `mode`). */

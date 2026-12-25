@@ -474,11 +474,7 @@ export async function openTwoRoleRun(
     run,
     prove: (mode: 'read' | 'write', script: string) =>
       rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode, script }),
-    explore: (script: string) =>
-      rt.kernel.runExploreScript({
-        script,
-        autoMatrix: { kind: 'off', reason: 'agent_explore_round' },
-      }),
+    explore: (script: string) => rt.kernel.runExploreScript({ script }),
     /** A `kovo-board lead` post through the production persistence. */
     postLead: (
       lead: Pick<RuntimeSourceLead, 'workerId' | 'area' | 'text'> & {

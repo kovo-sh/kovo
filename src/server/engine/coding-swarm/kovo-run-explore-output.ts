@@ -4,15 +4,6 @@
  * exchange bodies `exchanges/r<N>-e<M>.body`, the run-shared browser wire index, the page-bundle index and the plane
  * README), or — with `kovo-run --json` — the same facts as ONE JSON document a `| jq` filter can address.
  *
- * Auto-matrix: every admitted planted owner readback the host settled for the round (`prove-explore-auto-matrix.ts`)
- * renders by its route and owner (never its raw URL): `[auto-matrix-confirmed]` for a kernel-confirmed two-round proof,
- * else one `auto_matrix:` line (kernel reason + the sweep's grouped note) and, when a sweep cell leaked on the wire, a
- * `[matrix-hit]` line whose copy-paste command replays this round (its owner readback re-triggers the proof sweep).
- *
- * Auto refused-then-done: every candidate the host filed with the kernel for the round (`prove-auto-refused-then-done.ts`)
- * renders one line by route, actor and readback persona: `[auto-refused-then-done-confirmed]` for a persisted finding,
- * else `auto_refused_then_done:` with the kernel / FindingSink code.
- *
  * Diff settle: the host's reading of the round's `kovo.diff` (`prove-auto-settle.ts`) renders as raw facts only — the
  * host never replays a round on its own. A cross-principal `2xx` with one registry fit cites the exact
  * `kovo-run --prove ... --from r<N>` command to run; a held fit cites it beside why a replay would re-mutate state;
@@ -28,20 +19,13 @@
 import { existsSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
-import {
-  autoMatrixPreKernelStageOf,
-  type ExploreAutoMatrixRow,
-  type ExploreAutoMatrixWitness,
-} from '../../core/ports/explore-auto-matrix.ts'
 import type {
-  AutoRefusedThenDoneRow,
   ExplorePriorRow,
   ExplorePriorSighting,
   ExploreScriptOutcome,
   RoundHarArtifact,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
-import { exploreAutoMatrixReplayOf } from '../../verify/coding-prove/prove-explore-auto-matrix.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import {
   SHARED_BUNDLES_INDEX_FILE,
@@ -79,71 +63,6 @@ const isShellInert = (c: string): boolean =>
 /** One argv word as the `kovo-run` shell reads it: bare when shell-inert, else single-quoted. */
 const shellWord = (w: string): string =>
   w !== '' && [...w].every(isShellInert) ? w : `'${w.replaceAll("'", `'\\''`)}'`
-
-/**
- * The `auto_matrix:` line of a rejected row: its verdict + the sweep's grouped note. A clean sweep (no wire leak)
- * never reached the kernel, so it renders as the host's pre-kernel verdict, never a kernel rejection.
- */
-function rejectedLine(head: string, reasonCode: string, w: ExploreAutoMatrixWitness): string {
-  const verdict =
-    autoMatrixPreKernelStageOf(reasonCode) !== null
-      ? `host=${reasonCode}`
-      : `kernel=rejected:${reasonCode}`
-  const line = `auto_matrix: ${head} ${verdict}`
-  switch (w.kind) {
-    case 'wire_leak_unconfirmed':
-    case 'no_wire_leak':
-    case 'sweep_inconclusive':
-      return `${line} | ${w.note}`
-    case 'sweep_absent':
-      return line
-    default:
-      return assertNever(w, 'ExploreAutoMatrixWitness')
-  }
-}
-
-/** The model-facing lines of one auto-matrix row of round `id`. */
-function renderAutoMatrixRow(id: string, row: ExploreAutoMatrixRow): readonly string[] {
-  const head = `${row.endpoint} owner=${row.owner}`
-  const v = row.verdict
-  switch (v.kind) {
-    case 'confirmed':
-      return [`[auto-matrix-confirmed] ${head} receipt=${v.receiptId}`]
-    case 'rejected': {
-      const line = rejectedLine(head, v.reasonCode, v.witness)
-      if (v.witness.kind !== 'wire_leak_unconfirmed') return [line]
-      return [line, `[matrix-hit] ${head} leaked -> ${exploreAutoMatrixReplayOf(id)}`]
-    }
-    case 'pending':
-      return [`auto_matrix: ${head} unsettled -> ${exploreAutoMatrixReplayOf(id)}`]
-    case 'deferred':
-      return [`auto_matrix: ${head} deferred (${v.reason}): a later explore read re-offers it`]
-    default:
-      return assertNever(v, 'ExploreAutoMatrixVerdict')
-  }
-}
-
-/** The one model-facing line of an auto refused-then-done row (never its canary or raw URL). */
-function renderAutoRefusedThenDoneRow(row: AutoRefusedThenDoneRow): string {
-  const head = `${row.endpoint} actor=${row.actor} readback=${row.readbackPersona}`
-  const v = row.verdict
-  switch (v.kind) {
-    case 'persisted':
-      return `[auto-refused-then-done-confirmed] ${head} finding=${v.findingId}`
-    case 'kernel_confirmed':
-      return `auto_refused_then_done: ${head} kernel=confirmed unpersisted`
-    case 'sink_refused':
-      return `auto_refused_then_done: ${head} kernel=confirmed sink_refused:${v.reasonCode}`
-    case 'rejected': {
-      const w = v.witness
-      const stage = w.kind === 'kernel_verdict' ? 'kernel' : 'quiesce'
-      const ids = `denied=${w.deniedId} replay=${w.replayId} readback=${w.readbackId}`
-      return `auto_refused_then_done: ${head} ${stage}=rejected:${v.rejectedBy} ${ids}`
-    }
-    default:
-      return assertNever(v, 'AutoRefusedThenDoneVerdict')
-  }
-}
 
 /** The copy-paste proof command of one diff-settle candidate, replaying round `id`. */
 const diffSettleProveOf = (id: string, c: AutoSettleCandidate): string =>
@@ -209,12 +128,6 @@ function diffSettleJson(id: string, settle: ExploreAutoSettle) {
         : []
   return { reading, ...facts, prove }
 }
-
-/** JSON view of an auto refused-then-done row: the verdict kind + its code / finding id (no receipt body). */
-const autoRefusedThenDoneJson = ({ verdict: v, ...row }: AutoRefusedThenDoneRow) => ({
-  ...row,
-  verdict: v.kind === 'kernel_confirmed' ? { kind: v.kind } : v,
-})
 
 const TARGET_LOGS_HINT =
   "hint: opaque 5xx/422 in this round; inspect redacted logs via await kovo.targetLogs({ since: 'round' })"
@@ -325,18 +238,6 @@ export function renderExploreOutput(
       notes: out.notes,
       ...(out.returnValue !== undefined ? { return: out.returnValue } : {}),
       ...(out.error ? { error: out.error } : {}),
-      // Host-side replay custody (the exact URL and captured write bytes) never reaches the model.
-      ...(out.autoMatrix
-        ? {
-            autoMatrix: out.autoMatrix.map(({ url: _url, replay, ...row }) => ({
-              ...row,
-              trigger: replay.trigger,
-            })),
-          }
-        : {}),
-      ...(out.autoRefusedThenDone
-        ? { autoRefusedThenDone: out.autoRefusedThenDone.map(autoRefusedThenDoneJson) }
-        : {}),
       ...(out.autoSettle.kind !== 'none' ? { diffSettle: diffSettleJson(id, out.autoSettle) } : {}),
       ...(hint.length > 0 ? { hint: hint[0] } : {}),
       ...(out.prior ? { prior: out.prior } : {}),
@@ -346,8 +247,6 @@ export function renderExploreOutput(
   }
   const table = renderExploreRun(id, out)
   const hitLines = [
-    ...(out.autoMatrix ?? []).flatMap(row => renderAutoMatrixRow(id, row)),
-    ...(out.autoRefusedThenDone ?? []).map(renderAutoRefusedThenDoneRow),
     ...renderDiffSettle(id, out.autoSettle),
     ...hint,
     ...renderPrior(out.prior ?? []),

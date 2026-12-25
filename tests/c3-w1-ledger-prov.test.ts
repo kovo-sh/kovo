@@ -58,7 +58,7 @@ function ledgerOf(declared: readonly string[]) {
       }),
     )
     writeFileSync(wireIndexFile, `${lines.join('\n')}\n`)
-    ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: [], wireIndexFile })
+    ledger.foldWireIndex(wireIndexFile)
   }
   return { ledger, counters, send, browse }
 }

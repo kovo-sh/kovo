@@ -4,17 +4,13 @@
  *   a) `intra_tenant_rbac`: a probe answered exactly like the anonymous control of its own operation (same 3xx +
  *      resolved `Location`, or the same 404) has NO host raw-status short-circuit: the kernel's reject is the verdict,
  *      it never confirms, and an unserved probe records no premise gap facts / intent-review cell (no observed allow);
- *   b) PRG (302 / 303) owner creates: `adoptRecordedValue` reads the created id from the same-origin `Location`, the adopted
+ *   b) PRG (302 / 303) owner creates: the same-origin `Location` names the created id, an adopted
  *      binding re-anchors on an echoing owner read tagged `victimSetup`, and a seed-canary PRG setup whose only echoing
  *      readback could not bind settles `setup_rejected_non2xx`.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { createKernel } from '../src/server/kernel/index.ts'
-import {
-  adoptRecordedValue,
-  newProveRoundBindings,
-} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import { createdLocationDocument } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -29,11 +25,6 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://o'
-const PORTS = {
-  maskMinted: (t: string) => t,
-  carriesMint: () => false,
-  onCounter: () => {},
-}
 const PERSONAS = [
   { id: 'lead', tenant: 'tenant-a', role: 'owner' },
   { id: 'reader', tenant: 'tenant-a', role: 'viewer' },
@@ -203,27 +194,6 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
     // A header block no wire reader attested (a repeated Location the parser deduped) names nothing.
     const { headerCustody: _attested, ...unattested } = create
     assert.equal(createdLocationDocument(unattested), null)
-  })
-
-  test('adoptRecordedValue reads the Location; a body pointer on a PRG source names the Location pointers', () => {
-    const bindings = newProveRoundBindings()
-    const adopt = (pointer: string) =>
-      adoptRecordedValue(bindings, [create], 'create', pointer, undefined, PORTS)
-    assert.equal(adopt('/location/path/1'), 'p-41')
-    assert.equal(adopt('location.query.ref'), 'r-9')
-    assert.deepEqual(bindings.adopted, [
-      { value: 'p-41', exchangeId: 'create', pointer: '/location/path/1' },
-      { value: 'r-9', exchangeId: 'create', pointer: 'location.query.ref' },
-    ])
-    assert.throws(
-      () => adopt('/id'),
-      /Location of HTTP 303: adopt from its Location via '\/location\/path\/<i>' over 2 segment/,
-    )
-    const login = { ...create, status: 302, responseHeaders: { location: '/login' } }
-    assert.throws(
-      () => adoptRecordedValue(bindings, [login], 'create', '/location/path/0', undefined, PORTS),
-      /answered HTTP 302, not 2xx/,
-    )
   })
 
   test('a PRG-adopted id binds and re-anchors on the echoing owner read tagged victimSetup', () => {

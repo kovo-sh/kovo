@@ -28,10 +28,7 @@
  *                         leaves `kovo.ws` failing closed (`coding_prove.ws.unavailable`).
  *   - Prove artifacts -> a host-confirmed script that the FindingSink persisted is stored as the finding's versioned
  *                         `PersistedProveArtifact` (no minted values) via `swarmRuntime.persistProveArtifact`.
- *   - `runExploreScript` -> one zero-custody `kovo.round === 0` round (never settled itself); each admitted planted
- *                         owner readback it lists settles as a tracked two-round proof (`prove-explore-auto-matrix.ts`)
- *                         unless the admission is `off` (an agent's own round: rows dropped, nothing swept);
- *                         explore + proof rounds' kernel-confirmed auto refused-then-done rows persist via FindingSink.
+ *   - `runExploreScript` -> one zero-custody `kovo.round === 0` round: never settled, nothing persisted.
  *   - Teardown         -> explore and proof rounds alike run under `roundCancelOf` and are joined by `drainProofs`.
  *   - Round custody   -> the prove host's origin quiesce port is the run broker's (`seam.v9ProveRoundBroker`, C47-MWPI
  *                         W1-S3a): a proof round's first hop on an origin acquires its `EXCLUSIVE_PROVE` lease, every
@@ -41,8 +38,8 @@
  */
 import type { ProveStatementJournalPort } from '../../verify/coding-prove/prove-statement-probe.ts'
 import type {
+  ExploreScriptInput,
   ExploreScriptOutcome,
-  KernelExploreInput,
   KovoScanRuntime,
   ProofScriptInput,
   ProofScriptOutcome,
@@ -51,18 +48,11 @@ import type {
   RuntimeProveInput,
   RuntimeProveResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { accountHostSideConfirmations } from '../../core/ports/host-side-confirmations.ts'
 import {
   createCodingProveHost,
   resolveOracleRoute,
   type CodingProvePersonaInfo,
 } from '../../verify/coding-prove/index.ts'
-import {
-  autoMatrixPreKernelStageOf,
-  withoutExploreAutoMatrix,
-} from '../../core/ports/explore-auto-matrix.ts'
-import { settleExploreAutoMatrix } from '../../verify/coding-prove/prove-explore-auto-matrix.ts'
-import { persistAutoRefusedThenDone } from '../../verify/coding-prove/prove-auto-refused-then-done.ts'
 import type { CodingProveHostOptions } from '../../verify/coding-prove/prove-host.ts'
 import {
   buildPersistedProveArtifact,
@@ -93,7 +83,6 @@ import {
   seamKernelSnapshotPort,
 } from './seam-role-witness-port.ts'
 import { verdictTargetRouteOf } from './seam-verdict-target-route.ts'
-import type { VerifySettlementSource } from './swarm-floor.ts'
 import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import {
   calibrationFieldOf,
@@ -337,8 +326,7 @@ export function createSeamKernelPort(
   // The run's upstream cancellation (the engine config's horizon signal): it aborts every running proof round.
   const runBounds = horizonEngineBounds(resolveRunTimeHorizon(st.seam), st.seam)
   const runSignal = runBounds.signal ?? null
-  // In-flight real rounds (run-scoped, emptied as each settles); `drainProofs` refuses new ones and awaits these. An
-  // explore round counts: its auto refused-then-done rows are kernel confirmations persisted after its script ends.
+  // In-flight real rounds (run-scoped, emptied as each settles); `drainProofs` refuses new ones and awaits these.
   const inFlight = new Set<Promise<unknown>>()
   let draining = false
   const tracked = <T>(round: Promise<T>): Promise<T> => {
@@ -400,20 +388,12 @@ export function createSeamKernelPort(
     },
     // No host-side `onOutcome`: the coverage tap fires on the FINAL verdict, after `FindingSink` persistence.
   })
-  const autoRtd = <T extends ProofScriptOutcome | ExploreScriptOutcome>(o: T): T =>
-    persistAutoRefusedThenDone(o, persistReceipt, n => st.bump(n))
-  // Host-side confirmations (auto refused-then-done rows + explore auto-matrix rows) are tallied once per outcome.
-  const tally = <T extends ProofScriptOutcome | ExploreScriptOutcome>(o: T): T =>
-    accountHostSideConfirmations(o, n => st.bump(n))
-  // Explore auto-matrix rows settle through this port's own tracked `runProofScript` (source `explore_auto_matrix`).
   return {
     liveCounters: () =>
       st.counters
         ? { kind: 'live', counters: Object.fromEntries(st.counters) }
         : { kind: 'unavailable', reason: 'seam_kernel_state_counters_unbound' },
     listOracles: () => proveHost.listOracles(),
-    // The round itself never settles; its admitted planted owner readbacks settle as tracked two-round proofs,
-    // each admitted by the caller (`gated`); an `off` round sweeps nothing and carries no auto-matrix rows.
     runExploreScript: async input => {
       if (!draining) return tracked(runTrackedExplore(input))
       st.bump('kernel.explore_refused_after_close')
@@ -467,15 +447,11 @@ export function createSeamKernelPort(
         st.bump('kernel.proof_drain_ms', Math.round(st.seam.hostRuntime.monotonicNow() - startedMs))
       if (first) rounds.reportQuiesceTelemetry()
     },
-    runProofScript: ({ settlementSource: _s, bracketPeer: _p, ...input }) =>
-      runProofScript(input, 'agent_prove'),
+    runProofScript,
   }
 
-  /** One tracked proof of `source` (an agent's `--prove`, or a host-authored explore auto-matrix row). */
-  async function runProofScript(
-    input: ProofScriptInput,
-    source: VerifySettlementSource,
-  ): Promise<ProofScriptOutcome> {
+  /** One tracked proof (an agent's `--prove`). */
+  async function runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome> {
     // Static dry run: no round, no verdict event, no coverage tap.
     if (input.dryRun === true) return proveHost.runProofScript(input, { dryRun: true })
     if (draining) {
@@ -489,40 +465,20 @@ export function createSeamKernelPort(
         hint: 'The run bridge is closing; no new proof round may start.',
       }
     }
-    return tracked(runTrackedProof(input, source))
+    return tracked(runTrackedProof(input))
   }
 
-  /** One explore round (aborted like a proof round) plus the settlement of the rows it listed. */
-  async function runTrackedExplore({
-    autoMatrix,
-    ...input
-  }: KernelExploreInput): Promise<ExploreScriptOutcome> {
-    const cancel = roundCancelOf(runSignal, input.caller)
-    const out = autoRtd(await proveHost.runExploreScript(input, cancel))
-    if (autoMatrix.kind === 'off') {
-      st.bump('kernel.explore_auto_matrix_off')
-      return tally(withoutExploreAutoMatrix(out))
-    }
-    const settled = await settleExploreAutoMatrix(
-      out,
-      autoMatrix,
-      i => runProofScript(input.caller ? { ...i, caller: input.caller } : i, 'explore_auto_matrix'),
-      () => st.bump('kernel.explore_auto_matrix_unadmitted'),
-      proveHost.exploreReplay,
-      n => st.bump(n),
-    )
-    return tally(settled)
+  /** One explore round (aborted like a proof round). */
+  function runTrackedExplore(input: ExploreScriptInput): Promise<ExploreScriptOutcome> {
+    return proveHost.runExploreScript(input, roundCancelOf(runSignal, input.caller))
   }
 
   /** One real 2-round proof: host rounds (aborted by the run's or its swarm worker's cancellation), sink + verdict + taps. */
-  async function runTrackedProof(
-    input: ProofScriptInput,
-    source: VerifySettlementSource,
-  ): Promise<ProofScriptOutcome> {
+  async function runTrackedProof(input: ProofScriptInput): Promise<ProofScriptOutcome> {
     st.bump('kernel.prove_calls')
     const cancel = roundCancelOf(runSignal, input.caller) // a swarm worker's round also aborts on its own stop
     const decisive = await proveHost.runProofScriptDecisive(input, cancel)
-    const [outcome, probeExchangeId] = [tally(autoRtd(decisive.outcome)), decisive.probeExchangeId]
+    const { outcome, probeExchangeId } = decisive
     const unroutable =
       outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
     const settled = unroutable
@@ -530,12 +486,10 @@ export function createSeamKernelPort(
       : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
     // The one round-close seam: the standing rejection is sealed before its verdict is linked below.
     if (decisive.hostGap !== null) kis.captureHostGap(decisive.hostGap)
-    // A clean or unsettled auto-matrix sweep never reached the kernel: a pre-kernel settlement, no KIS capsule.
-    const sweepStage = settled.confirmed ? null : autoMatrixPreKernelStageOf(settled.reasonCode)
     reportSeamVerdict(
       verdicts,
       'two_round',
-      source,
+      'agent_prove',
       {
         confirmed: settled.confirmed,
         // A confirmed bare `--prove` reports the child oracle it settled through (the persisted identity's route).
@@ -547,9 +501,7 @@ export function createSeamKernelPort(
       },
       unroutable
         ? { kind: 'pre_kernel', stage: 'oracle_unroutable' }
-        : sweepStage !== null
-          ? { kind: 'pre_kernel', stage: sweepStage }
-          : { kind: 'kernel', probeExchangeId: probeExchangeId ?? null },
+        : { kind: 'kernel', probeExchangeId: probeExchangeId ?? null },
       verdictTargetRouteOf(factLog, {
         kind: 'two_round',
         probeExchangeId: probeExchangeId ?? null,
@@ -559,9 +511,7 @@ export function createSeamKernelPort(
     st.bump(
       settled.confirmed
         ? 'kernel.confirmed'
-        : sweepStage !== null
-          ? `kernel.pre_kernel.${sweepStage}`
-          : `kernel.rejected.${settled.reasonCode ?? 'kernel_rejected'}`,
+        : `kernel.rejected.${settled.reasonCode ?? 'kernel_rejected'}`,
     )
     onOutcome?.(settled, probeExchangeId)
     return settled
@@ -793,8 +743,6 @@ export function createSeamKernelPort(
       failedStage: 'finding_sink_settlement',
       reasonCode,
       hint,
-      // Already-persisted auto refused-then-done receipts of the rounds stay boardable (never erased by the downgrade).
-      ...(outcome.autoRefusedThenDone ? { autoRefusedThenDone: outcome.autoRefusedThenDone } : {}),
       // afterEach cleanup failures are never swallowed: the downgrade still renders them above the verdict.
       ...(outcome.cleanupWarnings?.length ? { cleanupWarnings: outcome.cleanupWarnings } : {}),
     }

@@ -16,8 +16,8 @@ import type {
   RuntimeWireTemplate,
 } from './kovo-scan-runtime-http.ts'
 import type {
+  ExploreScriptInput,
   ExploreScriptOutcome,
-  KernelExploreInput,
   ProofScriptInput,
   ProofScriptOutcome,
   RbacPremiseQuery,
@@ -224,11 +224,8 @@ export interface KovoScanRuntime {
     listOracles(): readonly string[]
     /** Execute an isolated 2-round verification script settled strictly by the host confirmation kernel. */
     runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome>
-    /**
-     * One zero-custody explore round (`kovo.round === 0`): the round never settles; its admitted auto-matrix rows
-     * settle as tracked two-round proofs (`autoMatrix` admission), returned as settled `autoMatrix` rows.
-     */
-    runExploreScript(input: KernelExploreInput): Promise<ExploreScriptOutcome>
+    /** One zero-custody explore round (`kovo.round === 0`): the round never settles and files nothing. */
+    runExploreScript(input: ExploreScriptInput): Promise<ExploreScriptOutcome>
     /** Persist one worker source lead to the run's durable board (never a confirmation; never alters a verdict). */
     postSourceLead(lead: RuntimeSourceLead): void
     /** `kovo-run --premise`: the intra_tenant_rbac premise cascade on a synthetic probe (zero requests, no lease). */

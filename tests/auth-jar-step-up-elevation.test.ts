@@ -468,7 +468,6 @@ test('(e) confirms a password login replayed on kovo.jar() through user.secret (
 test('(e) a kovo.jar() login records the labeled user.secret form, never the vault value', async t => {
   const rt = await loopbackRuntime(t, 'vulnerable_password')
   const out = await rt.kernel.runExploreScript({
-    autoMatrix: { kind: 'ungated', reason: 'no_engine_stop_gate' },
     timeoutMs: 10_000,
     script: `${OWNER}
       const placeholder = alice.secret('secret')
@@ -523,7 +522,6 @@ test('(d) kovo.jar().fetch refuses forged manual Cookie or Authorization headers
 test('(f) a target echoing a substituted user.secret value never leaks it through the kovo.jar() response', async t => {
   const rt = await loopbackRuntime(t, 'echo_secret')
   const out = await rt.kernel.runExploreScript({
-    autoMatrix: { kind: 'ungated', reason: 'no_engine_stop_gate' },
     timeoutMs: 10_000,
     script: `${OWNER}
       const res = await kovo.jar().fetch('/api/v1/session', { method: 'POST', json: { account: 'alice', password: alice.secret('secret') } })

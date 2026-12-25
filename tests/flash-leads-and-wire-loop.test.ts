@@ -4,7 +4,7 @@
  *      back to the poster's spawn area, leads reach only overlapping workers, identical leads dedupe, a
  *      `--route` / `--oracle` lead renders its canonical anchor, and `openLeads` rows carry the lead text;
  *   2. `SwarmRouteLedger` folds `authentication_split` (with attested auth tags), `multi_persona_write`, `foreign_canary`,
- *      `redirect_canary`, browser `unexplored_template` and auto-matrix `wire_leak_unconfirmed` anomalies;
+ *      `redirect_canary` and browser `unexplored_template` anomalies;
  *   3. unbound anomalies fail closed (`wire_lead.unbound`), bound ones post once with a `--from r<N>` handle (host
  *      `wire_fact` lead + durable source lead), and `proveDispositionOf` verdicts retire them run-wide.
  */
@@ -15,7 +15,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
-import type { ExploreAutoMatrixRow } from '../src/server/core/ports/explore-auto-matrix.ts'
 import type {
   ExploreScriptExchange,
   RuntimeSourceLead,
@@ -279,7 +278,7 @@ describe('SwarmRouteLedger wire-anomaly index', () => {
     assert.match(posted[1]!.detail, /redirect_canary_origin=http:\/\/canary\.invalid/)
   })
 
-  it('folds browser unexplored_template lines and auto-matrix wire_leak_unconfirmed rows', () => {
+  it('folds browser unexplored_template lines', () => {
     const { ledger, fold, posted, counters } = ledgerHarness()
     const wire = join(tmp(), 'wire-index.jsonl')
     fold([ex('principal_b', 'GET', '/api/files/1', 200)])
@@ -290,40 +289,22 @@ describe('SwarmRouteLedger wire-anomaly index', () => {
       wire,
       line('/api/files/9', 1) + line('/api/exports/3', 2) + '{"method":"GET","url":"/partial',
     )
-    const rows: ExploreAutoMatrixRow[] = [
-      {
-        owner: 'principal_a',
-        replay: { trigger: 'canary_bytes', headers: {} },
-        url: `${TARGET}/api/files/1`,
-        endpoint: `GET ${TARGET}/api/files/:id`,
-        verdict: {
-          kind: 'rejected',
-          oracle: 'tenancy_read',
-          reasonCode: 'no_owner_binding',
-          witness: { kind: 'wire_leak_unconfirmed', note: 'leaked cells=1' },
-          leakCells: [],
-        },
-      },
-    ]
-    ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: rows, wireIndexFile: wire })
+    ledger.foldWireIndex(wire)
     assert.deepEqual(
       posted.map(a => [a.kind, a.pathTemplate]),
-      [
-        ['wire_leak_unconfirmed', '/api/files/:id'],
-        ['unexplored_template', '/api/exports/:id'],
-      ],
+      [['unexplored_template', '/api/exports/:id']],
       'the explored /api/files template is never an unexplored lead',
     )
-    assert.deepEqual(posted[1]!.exchangeIds, ['/kovo-shared/v1.jsonl#L2'])
+    assert.deepEqual(posted[0]!.exchangeIds, ['/kovo-shared/v1.jsonl#L2'])
     assert.equal(counters['wire_lead.browser_unexplored'], 1)
     appendFileSync(wire, '"}\n')
-    ledger.foldRound({ workerId: 'w1', roundId: 'r2', autoMatrix: [], wireIndexFile: wire })
+    ledger.foldWireIndex(wire)
     assert.equal(
       counters['wire_lead.unbound'],
       1,
       'the completed partial line folds once, and fails closed (no capture ref)',
     )
-    assert.equal(posted.length, 2, 'every anomaly posts once')
+    assert.equal(posted.length, 1, 'every anomaly posts once')
   })
 })
 

@@ -25,7 +25,6 @@
     "src/server/kernel/support/text-export-evidence.ts": 1,
     "src/server/proof-kernel/control-legitimacy.ts": 2,
     "src/server/verify/coding-prove/prove-auth-contract-arms.ts": 1,
-    "src/server/verify/coding-prove/prove-explicit-bindings.ts": 1,
     "src/server/verify/coding-prove/prove-explore-state.ts": 1,
     "src/server/verify/coding-prove/prove-protocol-wire-credentials.ts": 1,
     "src/server/verify/coding-prove/prove-readback-shape-diff.ts": 1,

@@ -24,7 +24,6 @@ export async function settlePrepared(
     state,
     input,
     usedPlaintexts: new Set(),
-    priorKernelConfirmations: new Set(),
     plan,
   })
 }

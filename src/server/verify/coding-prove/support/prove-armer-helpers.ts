@@ -45,6 +45,17 @@ import {
   type PeerForgeryPlaneArming,
 } from './prove-forgery-plane-custody.ts'
 
+/**
+ * Whether a tenancy settlement may arm its rejection (`usedPlaintexts`: the round's mint ledger an armer draws from);
+ * `resettled`: a host re-settlement, which never arms again.
+ */
+export type RejectionArmPolicy =
+  | { readonly kind: 'enabled'; readonly usedPlaintexts: Set<string> }
+  | { readonly kind: 'resettled' }
+
+/** The policy every armer re-settles under (no second brokered control, no recursion). */
+export const RESETTLED_POLICY: RejectionArmPolicy = Object.freeze({ kind: 'resettled' })
+
 /** The counter sink every auto-armer reports through (the round's `core.onCounter`, or a test recorder). */
 export type ArmerCounterSink = (name: string, delta?: number) => void
 

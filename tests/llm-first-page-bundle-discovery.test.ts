@@ -61,9 +61,6 @@ const { id: RUN_ID } = brokerStore.createRun({
   ...{ workerConcurrency: 1, workerMaxTurns: 1 },
 })
 
-/** Direct kernel explore calls with no engine stop gate (auto-matrix proofs always admitted). */
-const UNGATED_AUTO_MATRIX = { kind: 'ungated', reason: 'no_engine_stop_gate' } as const
-
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const TOKEN = 'Bearer tok-principal-a-71c2e9'
@@ -247,7 +244,6 @@ for (const [label, make] of RUNTIMES) {
       const started = Date.now()
       try {
         const out = await rt.runtime.kernel.runExploreScript!({
-          autoMatrix: UNGATED_AUTO_MATRIX,
           script: DISCOVERY_SCRIPT,
         })
         const elapsed = Date.now() - started
@@ -325,7 +321,6 @@ for (const [label, make] of RUNTIMES) {
       const rt = make()
       try {
         const out = await rt.runtime.kernel.runExploreScript!({
-          autoMatrix: UNGATED_AUTO_MATRIX,
           script: `
             const page = await kovo.fetchPageBundles('principal_a', '${BIG_PAGE}', { match: 'zzz' })
             const direct = await kovo.http('principal_a', '/static/chunks/huge.js')
@@ -355,7 +350,6 @@ for (const [label, make] of RUNTIMES) {
       const rt = make()
       try {
         const out = await rt.runtime.kernel.runExploreScript!({
-          autoMatrix: UNGATED_AUTO_MATRIX,
           script: `return kovo.fetchPageBundles('principal_a', '${PAGE}', { match: 42 })`,
         })
         assert.equal(out.ok, false)

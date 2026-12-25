@@ -44,7 +44,7 @@ function carriesMangledHandle(ex: RecordedProveExchange): boolean {
  *   - the seed was sent only by an authenticated persona with no configured tenant
  *     (`victim_owner_not_tenant_attributed`);
  *   - the seed was sent, but only anonymously or under the `probe` tag (`victim_canary_not_owner_sent`);
- *   - no seed mint at all, with no bound `adoptRecordedValue` value (`missing_host_victim_canary`).
+ *   - no seed mint at all, with no bound adopted value (`missing_host_victim_canary`).
  */
 export function missingOwnerCanaryDiagnostic(
   canaries: readonly ProveCanaryMint[],

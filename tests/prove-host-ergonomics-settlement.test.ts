@@ -17,7 +17,6 @@ import type { BoundKernel, IntraTenantRbacInput } from '../src/server/kernel/ind
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
-  adoptRecordedValue,
   applyProveBindCall,
   newProveRoundBindings,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
@@ -250,7 +249,7 @@ describe('RBAC: kovo.bind guard anchors never bind (retired static verifier)', (
     assert.equal(both.premise, null)
   })
 
-  it('kovo.bind control / guardAnchor / guardScope aliases and dotted adoptRecordedValue pointers', () => {
+  it('kovo.bind control / guardAnchor / guardScope aliases', () => {
     const rows = [
       ex({
         exchangeId: 'a',
@@ -276,14 +275,6 @@ describe('RBAC: kovo.bind guard anchors never bind (retired static verifier)', (
       () => applyProveBindCall(bindings, rows, { guardAnchor: 'x.ts:1', guardScope: 'both' }),
       /expected 'target' or 'sibling'/,
     )
-    const adopt = (pointer: string) =>
-      adoptRecordedValue(bindings, rows, 'a', pointer, undefined, {
-        maskMinted: t => t,
-        carriesMint: () => false,
-        onCounter: () => {},
-      })
-    assert.equal(adopt('data.0.id'), 'obj-9')
-    assert.equal(adopt('/data/0/id'), 'obj-9')
   })
 
   it('a script kovo.bind({ guardAnchor }) reaches the real host settlement (no repo => advisory, falls through)', async () => {

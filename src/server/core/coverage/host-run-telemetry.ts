@@ -17,12 +17,7 @@
  * `confirmedCount`), so cells can be attested without re-deriving anything. An inconsistent summary is never emitted as
  * verified: `telemetry.host_summary_invalid` + `host_summary.violation.<code>` instead (fail closed, surfaced).
  */
-import { settledHostConfirmationsOf } from '../ports/host-side-confirmations.ts'
 import type { KovoScanRuntime } from '../ports/kovo-scan-runtime.ts'
-
-/** Kernel requests the host filed on its own inside an explore / proof outcome (`host-side-confirmations.ts`). */
-const hostSideKernelFilings = (out: Parameters<typeof settledHostConfirmationsOf>[0]): number =>
-  settledHostConfirmationsOf(out).filter(c => c.filedWithKernel).length
 
 /** Counter bumped once per verified host summary (`C43-E8`). */
 export const HOST_SUMMARY_EMITTED_COUNTER = 'telemetry.host_summary_emitted'
@@ -98,22 +93,13 @@ export class PassiveRunFactsLedger {
     const k = rt.kernel
     const kernel: KovoScanRuntime['kernel'] = {
       ...k,
-      // The seam settles a round's host-side confirmations (auto-matrix + auto refused-then-done) inside the call.
-      runExploreScript: async input => {
-        const out = await k.runExploreScript(input)
-        this.proveCalls += hostSideKernelFilings(out)
-        return out
-      },
       prove: input => {
         this.proveCalls += 1
         return k.prove(input)
       },
-      runProofScript: async input => {
+      runProofScript: input => {
         this.proveCalls += 1
-        const out = await k.runProofScript(input)
-        // The proof's rounds file auto refused-then-done candidates with the kernel too (boarded receipts).
-        this.proveCalls += hostSideKernelFilings(out)
-        return out
+        return k.runProofScript(input)
       },
     }
     return { ...rt, kernel }

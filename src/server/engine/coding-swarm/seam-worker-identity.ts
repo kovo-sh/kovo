@@ -13,7 +13,7 @@
  *     every hop that re-enters the lease (HTTP, `kovo.ws`, `kovo.browser`) to that same barrier worker.
  */
 import type {
-  KernelExploreInput,
+  ExploreScriptInput,
   ProofScriptInput,
   RefusedWriteSink,
   RuntimeRoundCaller,
@@ -127,7 +127,7 @@ function stampCaller(rt: MinimalSwarmRuntime, caller: RuntimeRoundCaller): Minim
     kernel: {
       ...kernel,
       runProofScript: (input: ProofScriptInput) => kernel.runProofScript({ ...input, caller }),
-      runExploreScript: (input: KernelExploreInput) =>
+      runExploreScript: (input: ExploreScriptInput) =>
         kernel.runExploreScript({ ...input, caller }),
     },
   }

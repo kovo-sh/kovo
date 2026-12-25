@@ -14,20 +14,10 @@
  *     `normalizeConfigureInput` builds: it overlays `--args`; a value disagreeing with it or an earlier bind fails closed.
  *   - `kovo.bind({ guardAnchor: 'relPath:line', guardScope?: 'target' | 'sibling' })` is the in-script spelling of
  *     `--guard-anchor` / `--guard-scope`: the RBAC settlement host-verifies it per round exactly like the flag.
- *   - `adoptRecordedValue(exchange, pointer, { from? })` (a host adopt; RFC 6901 `/a/0/b` or dotted `a.0.b`,
- *     both root-relative) returns a target-generated scalar from a recorded authenticated, tenant-attributed response
- *     and records its provenance, so settlement binds it as a `victim_baseline_id` anchored on that exact exchange
- *     instead of guessing which response produced it. `from: 'body'` (the default on a 2xx) reads the parsed JSON body,
- *     never shadowed by the `Location` header; `from: 'location'` reads the created-object `Location` of a `201` /
- *     `302` / `303` (`/location/path/<i>`, `/location/query/<name>`); a PRG `302` / `303` defaults to its `Location`
- *     only when it names an id-shaped segment (a listing redirect does not; the script reads the owner's HTML readback
- *     page with `DOMParser`).
  *
  * The untouched confirmation kernel still judges every binding (tenancy, ordering, publicness, readbacks).
  */
 import type { ProofScriptGuardAnchor } from '../../core/ports/kovo-scan-runtime.ts'
-import { isNamedTenant } from '../inline/live-tenancy-baseline-helpers.ts'
-import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import {
   ARRAY_SLOTS,
@@ -40,10 +30,8 @@ import {
   SINGLE_SLOTS,
 } from './prove-explicit-binding-keys.ts'
 import { CONFIGURE_PARAM_KINDS } from './prove-bind-param-kinds.ts'
-import { maskedPreviewFacts } from './prove-adopt-miss-facts.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
-import { createdLocationDocument, type CreatedLocationDocument } from './prove-redirect-create.ts'
 import { retagRecordedExchange } from './prove-wire-body.ts'
 
 export { ARRAY_SLOTS, SINGLE_SLOTS } from './prove-explicit-binding-keys.ts'
@@ -67,24 +55,14 @@ export const KOVO_BIND_USAGE =
   'exchangeId or a kovo.http response of this round (binding a slot again in a later kovo.bind call adds that ' +
   'exchange, e.g. one freshState / beforeRead / afterRead per twin); params (or the same keys top-level: ' +
   `${[...CONFIGURE_PARAM_KINDS.keys()].join(', ')}) overlay kovo.args and must agree with --args`
-const KOVO_ADOPT_USAGE =
-  "adoptRecordedValue(exchange, '/id' | '/data/0/id' | 'data.0.id', { from?: 'body' | 'location' }) " +
-  '(RFC 6901 pointer or dotted path, relative to the parsed JSON response root of the recorded authenticated tenant ' +
-  "2xx owner create; from: 'location' reads the created-object Location of a 201 / 302 / 303 (a PRG 302 / 303 " +
-  "defaults to it): '/location/path/<i>' | '/location/query/<name>')"
-/** Where a host adopt reads: the parsed JSON body, or the created-object `Location` header. */
-type ProveAdoptSource = 'body' | 'location'
-/** Seam Edge E4: an `adoptRecordedValue(..., { from: 'location' })` value read from a `201 Created` `Location`. */
-const ADOPT_LOCATION_201_COUNTER = 'prove.adopt.location_201'
-
-/** A script-adopted target-generated value and the recorded exchange it came from. */
+/** A target-generated value and the recorded exchange it came from. */
 export interface ProveAdoptedValue {
   readonly value: string
   readonly exchangeId: string
   readonly pointer: string
 }
 
-/** Per-round explicit-binding state (`kovo.bind` / host `adoptRecordedValue`), discarded with the round. */
+/** Per-round explicit-binding state (`kovo.bind`), discarded with the round. */
 export interface ProveRoundBindings {
   /** True once `kovo.bind` assigned at least one slot or control (settlement counter). */
   explicit: boolean
@@ -407,231 +385,4 @@ function guardAnchorOf(rawAnchor: unknown, rawScope: unknown): ProofScriptGuardA
     )
   }
   return { anchor: rawAnchor.trim(), scope: isOwnKey(GUARD_SCOPES, rawScope) ? rawScope : 'target' }
-}
-
-/** RFC 6901 lookup over parsed JSON (`""` is the document; array segments are decimal indices). */
-function valueAtPointer(root: unknown, segs: readonly string[]): unknown {
-  let cur = root
-  for (const seg of segs) {
-    // @syntactic-regex: rfc RFC 6901 JSON Pointer array index token.
-    if (Array.isArray(cur)) cur = /^(?:0|[1-9]\d*)$/.test(seg) ? cur[Number(seg)] : undefined
-    else if (isPlainObject(cur)) cur = Object.hasOwn(cur, seg) ? cur[seg] : undefined
-    else return undefined
-  }
-  return cur
-}
-
-/** The keys a JSON response root exposes: an object's own keys, else the first array element's keys. */
-export function jsonRootKeys(json: unknown): { readonly where: string; readonly keys: string[] } {
-  if (isPlainObject(json)) return { where: 'top-level', keys: Object.keys(json) }
-  if (Array.isArray(json) && isPlainObject(json[0]))
-    return { where: 'array[0]', keys: Object.keys(json[0]) }
-  return { where: Array.isArray(json) ? 'array' : 'scalar', keys: [] }
-}
-
-/**
- * Pointer-miss facts: the response root's actual keys, and for a `/json/...` pointer the root-relative
- * spelling.
- */
-function pointerMissFacts(json: unknown, rawPointer: string): string {
-  const { where, keys } = jsonRootKeys(json)
-  const prefix = rawPointer.startsWith('/json/')
-    ? `; omit "/json" prefix (e.g. "/${rawPointer.slice(6)}") — pointers are relative to the JSON response root`
-    : ''
-  return `; ${where} keys: [${keys.join(', ')}]${prefix}`
-}
-
-/** The pointers a `Location` source exposes: `/location/path/<i>` per path segment, `/location/query/<name>`. */
-function locationPointerFacts(doc: CreatedLocationDocument): string {
-  const { path, query } = doc.location
-  return (
-    `adopt from its Location via '/location/path/<i>' over ${path.length} segment(s) or ` +
-    `'/location/query/<name>' over [${Object.keys(query).join(', ')}]`
-  )
-}
-
-/** The recorded response `Content-Type` (header names compared case-insensitively), else `(none)`. */
-export function responseContentType(ex: RecordedProveExchange): string {
-  const hit = Object.entries(ex.responseHeaders).find(([k]) => k.toLowerCase() === 'content-type')
-  return hit?.[1].trim() || '(none)'
-}
-
-/**
- * Reason code of an `adoptRecordedValue` refusal whose source response is non-2xx or not JSON (status + preview facts).
- */
-const ADOPT_UNUSABLE_RESPONSE: ProveSandboxMisuseCode = 'adopt_unusable_response'
-
-/**
- * Structured facts of a response `adoptRecordedValue` cannot read: status, Content-Type, body length and a clipped
- * preview with every host-minted value masked as its handle ({@link maskedPreviewFacts}; the raw plaintext never
- * leaks).
- */
-function unusableResponseFacts(
-  ex: RecordedProveExchange,
-  maskMinted: (text: string) => string,
-): string {
-  const body = ex.responseBody
-  const head = `status=${ex.status} content-type=${responseContentType(ex)} body=${body.length} chars`
-  const tail = locationFacts(ex)
-  return body.length === 0
-    ? `${head}${tail}`
-    : `${head}${maskedPreviewFacts(body, maskMinted)}${tail}`
-}
-
-/** Whether the response carries a `Location` and whether `{ from: 'location' }` can adopt from it (value never echoed). */
-function locationFacts(ex: RecordedProveExchange): string {
-  if (createdLocationDocument(ex) !== null)
-    return " location=adoptable ({ pointer: '/location/path/<i>', from: 'location' })"
-  const present = Object.keys(ex.responseHeaders).some(k => k.toLowerCase() === 'location')
-  return present ? ' location=present (not a same-origin created Location)' : ' location=none'
-}
-
-/**
- * An `adoptRecordedValue` runtime content miss: a well-formed call whose recorded response does not carry the value
- * where the script looked (non-2xx, not JSON, a pointer / text span naming nothing or several values). It narrows to
- * `adopt_unusable_response`, never the call-shape `sandbox_api_misuse` bucket, and its message states the response
- * facts instead of re-printing the API signature.
- */
-export class ProveAdoptUnusableResponseError extends ProveSandboxApiMisuseError {
-  constructor(problem: string) {
-    super(problem, KOVO_ADOPT_USAGE, ADOPT_UNUSABLE_RESPONSE)
-    this.name = 'ProveAdoptUnusableResponseError'
-    this.message = problem
-  }
-}
-
-/**
- * Host ports of one `adoptRecordedValue` call: the round's mint custody and the run counter sink. `maskMinted` rewrites
- * every host-minted plaintext to its handle for a refusal's preview. `carriesMint` alone decides custody: a formatted
- * mint is its own handle, so masking leaves it unchanged and a mask diff would adopt it.
- */
-export interface ProveAdoptPorts {
-  readonly carriesMint: (text: string) => boolean
-  readonly maskMinted: (text: string) => string
-  readonly onCounter: (name: string, delta: number) => void
-}
-
-/** `adoptRecordedValue`'s optional third argument: `{ from?: 'body' | 'location' }`; anything else fails closed. */
-function adoptSourceOf(raw: unknown): ProveAdoptSource | undefined {
-  if (raw === undefined) return undefined
-  const from = isPlainObject(raw) ? raw['from'] : null
-  const extra = isPlainObject(raw) ? Object.keys(raw).filter(k => k !== 'from') : []
-  if (extra.length === 0 && (from === undefined || from === 'body' || from === 'location'))
-    return from
-  const got = isPlainObject(raw)
-    ? `keys [${Object.keys(raw).join(', ')}], from ${typeof from === 'string' ? `'${from}'` : typeof from}`
-    : raw === null
-      ? 'null'
-      : typeof raw
-  throw new ProveSandboxApiMisuseError(
-    `adoptRecordedValue: options must be { from?: 'body' | 'location' } (got ${got})`,
-    KOVO_ADOPT_USAGE,
-  )
-}
-
-/**
- * The document `adoptRecordedValue` reads: `from: 'location'` -> the created-object `Location` (`201` / `302` / `303`)
- * or a refusal; `from: 'body'` -> the JSON body of a 2xx; omitted -> the JSON body of a 2xx (a `201` JSON `location`
- * key is never shadowed), else a PRG `302` / `303` created `Location` (the host never guesses which segment is an id:
- * the script's pointer names it). A non-2xx without an adoptable `Location` fails closed.
- */
-function adoptDocumentOf(
-  ex: RecordedProveExchange,
-  from: ProveAdoptSource | undefined,
-  maskMinted: (text: string) => string,
-): CreatedLocationDocument | null {
-  const ok = ex.status >= 200 && ex.status < 300
-  const located = from === 'body' || (from === undefined && ok) ? null : createdLocationDocument(ex)
-  if (from === 'location' && located === null) {
-    throw new ProveAdoptUnusableResponseError(
-      `adoptRecordedValue: ${ex.exchangeId} names no adoptable created Location (${unusableResponseFacts(ex, maskMinted)}); ` +
-        "from: 'location' needs a 201 Created / 302 / 303 with exactly one same-origin, non-login Location header " +
-        '(never duplicated, clipped or cross-origin)',
-    )
-  }
-  if (!ok && located === null) {
-    throw new ProveAdoptUnusableResponseError(
-      `adoptRecordedValue: ${ex.exchangeId} answered HTTP ${ex.status}, not 2xx (${unusableResponseFacts(ex, maskMinted)}); ` +
-        'check res.status before adopting — a failed source never names a target-generated object',
-    )
-  }
-  return located
-}
-
-/**
- * `adoptRecordedValue(exchange, pointer, options)`: the scalar at `pointer` of a recorded authenticated,
- * tenant-attributed response of this round (its JSON body, or its created-object `Location` per
- * {@link adoptDocumentOf}). A value carrying a host-minted plaintext is refused (`carriesMintedSecret`), so adoption
- * never leaks a minted secret into the script realm. A response the host could not parse as structured JSON is refused
- * with its recorded facts ({@link unusableResponseFacts}).
- */
-export function adoptRecordedValue(
-  bindings: ProveRoundBindings,
-  exchanges: readonly RecordedProveExchange[],
-  rawExchange: unknown,
-  rawPointer: unknown,
-  rawOptions: unknown,
-  ports: ProveAdoptPorts,
-): string {
-  const { maskMinted, carriesMint: carriesMintedSecret } = ports
-  const id = exchangeIdOf(rawExchange, 'adoptRecordedValue', KOVO_ADOPT_USAGE)
-  const ex = exchanges[indexOfRecorded(exchanges, id, 'adoptRecordedValue', KOVO_ADOPT_USAGE)]!
-  const from = adoptSourceOf(rawOptions)
-  // Prove mode never follows redirects: a PRG 302 / 303 or a header-only 201 names its object in its `Location`.
-  const located = adoptDocumentOf(ex, from, maskMinted)
-  if (ex.credentialFingerprint === null || !isNamedTenant(ex.actorTenant)) {
-    throw new ProveSandboxApiMisuseError(
-      `adoptRecordedValue: ${id} was not sent by an authenticated persona with a configured tenant`,
-      KOVO_ADOPT_USAGE,
-    )
-  }
-  if (typeof rawPointer !== 'string') {
-    throw new ProveSandboxApiMisuseError(
-      'adoptRecordedValue: pointer must be an RFC 6901 JSON pointer or a dotted path string',
-      KOVO_ADOPT_USAGE,
-    )
-  }
-  const segs =
-    rawPointer === '' ? [] : pathSegmentsOf(rawPointer, 'adoptRecordedValue', KOVO_ADOPT_USAGE)
-  const v = valueAtPointer(located ?? ex.responseJson, segs)
-  const value =
-    typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null
-  if (located === null && ex.responseJson === undefined) {
-    const problem =
-      ex.responseBody.trim().length === 0 ? 'response has an empty body' : 'response is not JSON'
-    throw new ProveAdoptUnusableResponseError(
-      `adoptRecordedValue: ${id} ${problem} (${unusableResponseFacts(ex, maskMinted)})`,
-    )
-  }
-  if (value === null || value.length === 0) {
-    const problem =
-      `adoptRecordedValue: ${rawPointer || '""'} of ${id} is not a non-empty string or number ` +
-      (located
-        ? `(Location of HTTP ${ex.status}: ${locationPointerFacts(located)})`
-        : `(Content-Type: ${responseContentType(ex)})${pointerMissFacts(ex.responseJson, rawPointer)}`)
-    // A `/json/...` pointer misreads the API (pointers are root-relative): a call-shape misuse, not a content miss.
-    if (located === null && rawPointer.startsWith('/json/'))
-      throw new ProveSandboxApiMisuseError(problem, KOVO_ADOPT_USAGE)
-    throw new ProveAdoptUnusableResponseError(problem)
-  }
-  refuseMintedAdopt(value, rawPointer, id, carriesMintedSecret)
-  if (located !== null && ex.status === 201) ports.onCounter(ADOPT_LOCATION_201_COUNTER, 1)
-  bindings.adopted.push({ value, exchangeId: id, pointer: rawPointer })
-  return value
-}
-
-/**
- * Custody refusal shared by every `adoptRecordedValue` source: an adopted value never carries a host-minted plaintext.
- */
-function refuseMintedAdopt(
-  value: string,
-  rawPointer: unknown,
-  id: string,
-  carriesMintedSecret: (text: string) => boolean,
-): void {
-  if (!carriesMintedSecret(value)) return
-  throw new ProveSandboxApiMisuseError(
-    `adoptRecordedValue: ${String(rawPointer)} of ${id} reflects a host-minted value (carriesMintedSecret=true)`,
-    KOVO_ADOPT_USAGE,
-  )
 }

@@ -50,12 +50,6 @@ export interface RouteSettlementContext {
   readonly state: RoundState
   readonly input: ProofScriptInput
   readonly usedPlaintexts: Set<string>
-  /**
-   * The kernel identities (`route-settlement-dispatch.ts` `confirmedKernelIdentityOf`) earlier candidates of the same
-   * universal set already confirmed (empty for a declared round): a settlement may skip a fallback that could only
-   * re-confirm one of them.
-   */
-  readonly priorKernelConfirmations: ReadonlySet<string>
   readonly plan: ResolvedAutoArmerPlan
 }
 

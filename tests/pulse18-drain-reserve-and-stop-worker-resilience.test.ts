@@ -294,7 +294,6 @@ function settlementPool(deadlineMs: () => number | null) {
     sessionPrefix: 'run-pulse18-e2',
     signal: run.signal,
     admitTurn: () => !run.signal.aborted,
-    admitsWork: () => !run.signal.aborted,
     budgetUsd: 5,
     deadlineMs,
     contextWindow: 200_000,

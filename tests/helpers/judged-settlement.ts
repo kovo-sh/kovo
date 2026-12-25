@@ -3,7 +3,6 @@
  * `sealRound`) and custody builder (`judgeSealedRound`) run it: the same sends, then every sealed judgment live on the
  * caller's own kernel, KIS tap and counters.
  */
-import { settleRbacAutoMatrix as sealRbacAutoMatrix } from '../../src/server/verify/coding-prove/oracles/intra-tenant-rbac/auto-matrix.obligation.ts'
 import {
   judgeDisclosure,
   sealDisclosure,
@@ -63,9 +62,6 @@ export const settleCanarylessCausalWrite = (...args: AfterPlan<typeof sealCanary
 
 export const settleCanarylessCausalRead = (...args: AfterPlan<typeof sealCanarylessRead>) =>
   judgedCanaryless(args[0], plan => sealCanarylessRead(plan, ...args))
-
-export const settleRbacAutoMatrix = (...args: AfterPlan<typeof sealRbacAutoMatrix>) =>
-  judged(args[0], plan => sealRbacAutoMatrix(plan, ...args))
 
 export const settleHandleSquat = (
   port: JudgePort,

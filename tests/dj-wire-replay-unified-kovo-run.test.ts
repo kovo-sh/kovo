@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type {
   ExploreScriptOutcome,
-  KernelExploreInput,
+  ExploreScriptInput,
   ProofScriptInput,
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -102,7 +102,7 @@ describe('1. script-shape routing reads the AST, never text', () => {
   })
 })
 
-/** One explore round whose auto-matrix confirmed the planted owner readback of `GET /api/docs/:id`. */
+/** One plain explore round. */
 const EXPLORED: ExploreScriptOutcome = {
   ok: true,
   exitCode: 0,
@@ -111,15 +111,6 @@ const EXPLORED: ExploreScriptOutcome = {
   browserExchanges: 0,
   autoSettle: NO_AUTO_SETTLE,
   exchanges: [],
-  autoMatrix: [
-    {
-      owner: 'a',
-      replay: { trigger: 'canary_bytes', headers: {} },
-      url: `${TARGET}/api/docs/5`,
-      endpoint: `GET ${TARGET}/api/docs/:id`,
-      verdict: { kind: 'confirmed', oracle: 'tenancy_canary', receiptId: 'run:e1:e2' },
-    },
-  ],
 }
 
 const confirmedProof = (
@@ -161,7 +152,7 @@ async function runScriptedWorker(
   calls: readonly { command: string; stdin: string }[],
   outcomes: ProofScriptOutcome[],
 ) {
-  const explores: KernelExploreInput[] = []
+  const explores: ExploreScriptInput[] = []
   const proofs: ProofScriptInput[] = []
   const counters: string[] = []
   const llm = scriptedLlm(calls)
@@ -222,7 +213,6 @@ async function runScriptedWorker(
     scratchDir,
     signal: new AbortController().signal,
     admitTurn: () => true,
-    admitsWork: () => true,
     contextWindow: 32_000,
     toolOutputMaxBytes: 16_384,
     budgetUsd: 50,
@@ -231,35 +221,38 @@ async function runScriptedWorker(
 }
 
 describe('2. worker loop: one kovo-run command, routed by script shape, boarded method-exact', () => {
-  test('inline kovo.prove proves, a comment explores, a host-confirmed (method, route) re-proof is a duplicate', async () => {
+  test('inline kovo.prove proves, a comment explores and boards nothing, a method-exact re-proof is a duplicate', async () => {
     const outcomes = [
       confirmedProof('/api/notes/:id', 'rcpt-1'),
       confirmedProof('/api/docs/:id', 'rcpt-3'),
+      confirmedProof('/api/docs/:id', 'rcpt-4'),
     ]
+    const reprove = {
+      command: "kovo-run --oracle tenancy_canary --op 'GET /api/docs/:id'",
+      stdin: "await kovo.http('b', '/api/docs/5')",
+    }
     const calls = [
       { command: 'kovo-run', stdin: PROVE_SCRIPT },
       { command: 'kovo-run', stdin: "// kovo.prove next\nawait kovo.http('a', '/api/docs/5')" },
-      {
-        command: "kovo-run --oracle tenancy_canary --op 'GET /api/docs/:id'",
-        stdin: "await kovo.http('b', '/api/docs/5')",
-      },
+      reprove,
+      reprove,
     ]
     const { result, board, ledger, counters, proofs, explores } = await runScriptedWorker(
       calls,
       outcomes,
     )
     // Turn 1: no `--prove` token, yet the script's `kovo.prove` mark ran the universal proof rounds.
-    assert.equal(proofs.length, 2)
+    assert.equal(proofs.length, 3)
     assert.equal(proofs[0]!.oracle, 'universal')
     assert.equal(proofs[0]!.script, PROVE_SCRIPT)
     // Turn 2: a `kovo.prove` mention in a comment explores (one round), never proves.
     assert.equal(explores.length, 1)
-    // Turn 3: `--oracle` names the family; its method-exact op equals the auto-matrix subject.
+    // Turns 3-4: `--oracle` names the family; the same method-exact op boards once.
     assert.equal(proofs[1]!.oracle, 'tenancy_canary')
     assert.equal(proofs[1]!.opId, 'GET /api/docs/:id')
     assert.deepEqual(result.confirmed, [
       { oracle: 'tenancy_canary', subject: 'GET /api/notes/:id', receiptId: 'rcpt-1' },
-      { oracle: 'tenancy_canary', subject: 'GET /api/docs/:id', receiptId: 'run:e1:e2' },
+      { oracle: 'tenancy_canary', subject: 'GET /api/docs/:id', receiptId: 'rcpt-3' },
     ])
     assert.equal(board.confirmedCount, 2)
     assert.deepEqual(ledger.confirmedByOracle, { tenancy_canary: 2 })
@@ -267,7 +260,7 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
     assert.equal(counted('confirmed.duplicate'), 1, counters.join(','))
     assert.equal(counted('kovo_run.route.prove_inline'), 1)
     assert.equal(counted('kovo_run.route.explore'), 1)
-    assert.equal(counted('kovo_run.route.prove_oracle'), 1)
+    assert.equal(counted('kovo_run.route.prove_oracle'), 2)
   })
 
   test('method-exact board keys: GET /x and DELETE /x board apart, a repeat GET /x is a duplicate', async () => {

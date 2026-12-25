@@ -14,7 +14,7 @@ import { after, describe, it } from 'node:test'
 
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type {
-  KernelExploreInput,
+  ExploreScriptInput,
   ProofScriptInput,
   RuntimeHttpRequest,
   RuntimeRoundCaller,
@@ -75,7 +75,7 @@ describe('withWorkerIdentity: one caller rides Round 0 and Rounds 1-2', () => {
         },
       },
       kernel: {
-        runExploreScript: async (input: KernelExploreInput) => {
+        runExploreScript: async (input: ExploreScriptInput) => {
           seen.push({ path: 'round0.explore', caller: input.caller })
           return {}
         },
@@ -99,7 +99,7 @@ describe('withWorkerIdentity: one caller rides Round 0 and Rounds 1-2', () => {
       url: 'http://127.0.0.1:9/',
       round: { kind: 'no_round', reason: 'test' },
     })
-    await w.kernel.runExploreScript!({} as KernelExploreInput)
+    await w.kernel.runExploreScript!({} as ExploreScriptInput)
     await w.kernel.runProofScript({} as ProofScriptInput)
     assert.deepEqual(
       seen.map(s => s.path),
@@ -167,7 +167,6 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
       sessionPrefix: 'm3-test',
       signal: controller.signal,
       admitTurn: () => !controller.signal.aborted,
-      admitsWork: () => !controller.signal.aborted,
       budgetUsd: 1,
       deadlineMs: () => null,
       contextWindow: 200_000,

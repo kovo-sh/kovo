@@ -89,7 +89,7 @@ function harness() {
     for (const f of frames) visit.onFrame(f)
     visit.close([])
     const wireIndexFile = join(shared, 'wire-index.jsonl')
-    ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: [], wireIndexFile })
+    ledger.foldWireIndex(wireIndexFile)
   }
   const settle = (oracle: string, opId: string, reasonCode: string | null) =>
     ledger.settleProve(

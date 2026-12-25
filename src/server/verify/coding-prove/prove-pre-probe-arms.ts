@@ -9,7 +9,7 @@
  * - `owner_baseline_read`: a tenancy `write` / `delete` probe whose owner created the entity in-round but never read it:
  *   the owner's untagged read of it, ahead of every control (`prove-owner-baseline-read.ts`);
  * - `delete_anon_control`: a tenancy `delete` probe's same-object anonymous control (afterwards the object is gone),
- *   for an owner object held as a `victimCanary` mint, an `adoptRecordedValue` binding or an operator `grant_seed`
+ *   for an owner object held as a `victimCanary` mint, an adopted-value binding or an operator `grant_seed`
  *   (RBAC: an HTTP `DELETE` probe, or a disposable-twin form `POST` probe with its `twin_disposal_read`);
  * - RBAC role-restriction witness (`brokerPreProbeRoleRestriction`): a REST `DELETE` probe's parent collection read by an
  *   outranking persona, then by the probe persona itself, on the round's own jar (authenticated, never the `control` jar);
@@ -194,7 +194,7 @@ function tenancyArmsOf(
   }
 }
 
-/** An owner object held by a typed custody premise: a `victimCanary` mint, an `adoptRecordedValue` binding or a grant seed. */
+/** An owner object held by a typed custody premise: a `victimCanary` mint, an adopted-value binding or a grant seed. */
 function victimCustodyPremise(core: ProveHostCore, state: RoundState): boolean {
   if (state.canaries.some(c => c.kind === 'victimCanary')) return true
   if (state.bindings.adopted.length > 0) return true

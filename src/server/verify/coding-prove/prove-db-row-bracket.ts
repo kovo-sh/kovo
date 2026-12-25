@@ -453,13 +453,7 @@ export async function bracketDbRowPreWindow(
   })
   const anon = anonDeleteControlArm(core, state, hop, decoded, onCounter)
   const arm: CausalArm = intent.mode === 'delete' ? anon : { ...anon, code: 'control_first_anon' }
-  const peer = bracketPeerOf(
-    core,
-    address,
-    liveOwnedIn(state, ['s0PreControl']),
-    hop.persona,
-    state.dbRowSnapshots.nominatedPeer,
-  )
+  const peer = bracketPeerOf(core, address, liveOwnedIn(state, ['s0PreControl']), hop.persona)
   const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
   const peerArm =
@@ -566,16 +560,13 @@ export interface DbRowDiffBracketArgs {
 }
 
 /**
- * Who authored the bracketed probe: a host-authored proof (`settlementSource`, the explore auto-matrix: its script's
- * `kovo.*` frames are the host's own) or a host path that recorded it unstamped (an auto-armer replay) is
+ * Who authored the bracketed probe: a host path that recorded it unstamped (an auto-armer replay) is
  * `host_autonomous_replay`; else a `kovo.*` call site of the caller's script stamped it (`script_authored`). The read
  * can only REFUSE an arming (fail closed): a probe mis-read as host-authored loses a row-disappearance credit, never
  * gains one.
  */
-const probeAuthorshipOf = (state: RoundState, probe: RecordedProveExchange): AutoReplayAuthorship =>
-  state.settlementSource === 'explore_auto_matrix' || scriptFrameOf(probe).kind === 'unstamped'
-    ? 'host_autonomous_replay'
-    : 'script_authored'
+const probeAuthorshipOf = (probe: RecordedProveExchange): AutoReplayAuthorship =>
+  scriptFrameOf(probe).kind === 'unstamped' ? 'host_autonomous_replay' : 'script_authored'
 
 /** The target row as the round's `phase` snapshot read it (`null`: no whole capture, or the row read absent). */
 function bracketTargetRowOf(state: RoundState, phase: DbBracketPhase, target: DbRowTarget) {
@@ -615,7 +606,7 @@ export async function armDbRowDiffRequest(
   )
   // CE-7: an autonomous replay never seals a row disappearance (a background job may have deleted it in the window).
   const window = checkAutoReplayDbDiffWindow({
-    authorship: probeAuthorshipOf(state, probe),
+    authorship: probeAuthorshipOf(probe),
     before: bracketTargetRowOf(state, 's1PreProbe', scope.target),
     after: bracketTargetRowOf(state, 's2PostProbe', scope.target),
   })
@@ -631,13 +622,7 @@ export async function armDbRowDiffRequest(
   const anon = controls.find(e => e.roleTag === 'anon')
   if (anon === undefined) return { kind: 'unarmed', reason: 'db_bracket_anon_control_missing' }
   // G1: the third-tenant peer's replay is the outsider (the kernel never discharges on an anonymous denial alone).
-  const peer = bracketPeerOf(
-    core,
-    scope,
-    liveOwnedIn(state, ['s0PreControl']),
-    probe.actorPersona,
-    state.dbRowSnapshots.nominatedPeer,
-  )
+  const peer = bracketPeerOf(core, scope, liveOwnedIn(state, ['s0PreControl']), probe.actorPersona)
   const outsider = controls.find(e => e.roleTag === 'control' && e.actorPersona === peer)
   if (peer === null || outsider === undefined)
     return { kind: 'unarmed', reason: 'db_bracket_outsider_control_missing' }

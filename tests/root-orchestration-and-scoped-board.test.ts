@@ -427,7 +427,6 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       sessionPrefix: 'w5-5',
       signal: controller.signal,
       admitTurn: () => true,
-      admitsWork: () => true,
       budgetUsd: 1,
       deadlineMs: () => null,
       contextWindow: 200_000,

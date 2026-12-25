@@ -129,7 +129,6 @@ describe('P1-A: source reads are not live-probe progress', () => {
       scratchDir: join(scratch, 'w1'),
       signal: new AbortController().signal,
       admitTurn: () => true,
-      admitsWork: () => true,
       contextWindow: 64_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 0.35,

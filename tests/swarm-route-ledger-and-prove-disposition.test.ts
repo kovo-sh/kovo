@@ -213,10 +213,9 @@ describe('(b) foldExploreRound host notes', () => {
       shared: { dir, containerDir: '/kovo-shared' },
       runTag,
     })
-    const auto = { kind: 'gated' as const, admit: () => true }
     foldExploreRound({
       ledger,
-      input: { script: '', archive: archive('r1'), autoMatrix: auto },
+      input: { script: '', archive: archive('r1') },
       outcome: outcome([ex('admin', 'PATCH', '/api/items/1', 200)]),
       personas,
       sessionWorkerId: 'root',
@@ -227,7 +226,6 @@ describe('(b) foldExploreRound host notes', () => {
       input: {
         script: '',
         archive: archive('r2'),
-        autoMatrix: auto,
         caller: {
           kind: 'swarm_worker',
           workerId: 'w3',
@@ -256,7 +254,7 @@ describe('(b) foldExploreRound host notes', () => {
     const bare = outcome([])
     const unbound = foldExploreRound({
       ledger,
-      input: { script: '', autoMatrix: auto },
+      input: { script: '' },
       outcome: bare,
       personas,
       sessionWorkerId: 'root',
@@ -510,7 +508,7 @@ describe('(c2) what a verdict may retire', () => {
         )
         .join('\n') + '\n',
     )
-    ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: [], wireIndexFile })
+    ledger.foldWireIndex(wireIndexFile)
     assert.deepEqual(anomalies, ['unexplored_template POST /api/new'])
   })
 })

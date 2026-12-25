@@ -1,16 +1,10 @@
 /**
- * Rung-1 guard (<5s): host verifier guidance across server-rendered (HTML / redirect) apps.
- *   - `adoptRecordedValue` on a non-JSON response never advises re-sending with a JSON `Accept` header (SSR apps answer 406);
- *     it names the HTML text-span / created-`Location` / owner-readback reads instead.
+ * Rung-1 guard (<5s): host verifier guidance.
  *   - `secondary_fk_write` refuses an FK id the kernel's baseline-id gate can never accept BEFORE the kernel, under the
  *     inconclusive host code `fk_leaf_value_unanchored` (never refuting), naming the refusing rule and the masked id shape.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  adoptRecordedValue,
-  newProveRoundBindings,
-} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { planSecondaryFkSettlement } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
 import { hopCustody } from './helpers/prior-grant-custody.ts'
@@ -45,37 +39,10 @@ function exchange(over: Partial<RecordedProveExchange> & { seq: number }): Recor
   }
 }
 
-const html = (body: string) => ({
-  responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
-  responseBody: body,
-  responseJson: undefined,
-})
 const json = (value: unknown) => ({
   responseHeaders: { 'content-type': 'application/json' },
   responseBody: JSON.stringify(value),
   responseJson: value,
-})
-
-describe('adoptRecordedValue on a server-rendered response', () => {
-  it('states the recorded response facts, never a recovery recipe', () => {
-    const page = exchange({ seq: 1, path: '/items', ...html('<a href="/items/k7">k7</a>') })
-    let message = ''
-    assert.throws(
-      () =>
-        adoptRecordedValue(newProveRoundBindings(), [page], page.exchangeId, '/id', undefined, {
-          maskMinted: t => t,
-          carriesMint: () => false,
-          onCounter: () => {},
-        }),
-      (e: Error) => ((message = e.message), true),
-    )
-    assert.match(
-      message,
-      /response is not JSON \(status=200 content-type=text\/html; charset=utf-8 /,
-    )
-    assert.doesNotMatch(message, /Accept|DOMParser|readback|omit the bind/i)
-    assert.match(message, /location=none/)
-  })
 })
 
 describe('secondary_fk_write: ineligible FK id refused before the kernel', () => {

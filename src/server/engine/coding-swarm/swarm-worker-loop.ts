@@ -296,8 +296,6 @@ export interface SwarmWorkerPoolOptions {
   readonly signal: AbortSignal
   /** Shared run turn admission (abort + USD budget + deadline + operator turn budget). */
   readonly admitTurn: () => boolean
-  /** The run stop gate's pure admission read (`RunStopGate.admits()`); never trips. */
-  readonly admitsWork: () => boolean
   readonly budgetUsd: number
   /** The run's live deadline (`null`: none): re-read per heartbeat / launch, it moves with credited provider stalls. */
   readonly deadlineMs: () => number | null
@@ -618,7 +616,6 @@ export class SwarmWorkerPool {
         ...(workspace ? { workspace } : { hostPlane: hostOnlyPlaneOf(o.scratchRoot) }),
         signal: w.signal,
         admitTurn: o.admitTurn,
-        admitsWork: o.admitsWork,
         budgetUsd: o.budgetUsd,
         deadlineMs: o.deadlineMs,
         contextWindow: o.contextWindow,

@@ -168,13 +168,7 @@ export type PlantedSeedBinding =
     }
 
 /** True when the exchange's request (URL, headers or body) carries `marker` verbatim (an echo, never a readback). */
-/**
- * A recorded exchange as the planted owner-readback predicates read it: every plane but the folded single-value `query`
- * record (a wire-tap capture carries no lossless one; `pathAndQuery` keeps the raw query).
- */
-export type PlantedReadbackExchange = Omit<RecordedProveExchange, 'query'>
-
-export function requestCarriesMarker(ex: PlantedReadbackExchange, marker: string): boolean {
+export function requestCarriesMarker(ex: RecordedProveExchange, marker: string): boolean {
   return sendCarries(roundSendOf(ex), marker)
 }
 
@@ -192,7 +186,7 @@ const sendCarries = (s: MarkerSendRecord, marker: string): boolean =>
   Object.values(s.requestHeaders).some(v => v.includes(marker))
 
 /** The request plane of one round exchange (the marker anti-forgery scans' input). */
-export const roundSendOf = (e: PlantedReadbackExchange): MarkerSendRecord => ({
+export const roundSendOf = (e: RecordedProveExchange): MarkerSendRecord => ({
   actor: e.actorPersona,
   pathAndQuery: e.rawRequestUrl,
   rawRequestBody: e.rawRequestBody ?? null,
@@ -213,31 +207,11 @@ export function markerSentByNonOwner(
 }
 
 /**
- * The ONE planted-seed owner-readback predicate: a credentialed, tenant-attributed exchange of one of the marker's
- * owner personas in its tenant that answered 2xx with the marker verbatim without sending it, of a marker under host
- * `DbPlant` custody (an `unattested_read_seed` readback is never a planted one). The binder anchors on it;
- * the host planted matrix (`prove-planted-matrix.ts`) admits a row only through it.
+ * The ONE planted-seed owner-readback shape: a credentialed, tenant-attributed exchange of one of the marker's owner
+ * personas in its tenant that answered 2xx with the marker verbatim without sending it. Origin-agnostic: the binder
+ * anchors on it only under host `DbPlant` custody, else it names the `unattested_read_seed` gap.
  */
-export function isPlantedOwnerReadback(
-  marker: PlantedSeedMarker,
-  e: PlantedReadbackExchange,
-): boolean {
-  return marker.origin.kind === 'db_plant_custody' && isOwnerMarkerReadback(marker, e)
-}
-
-/**
- * The owner-readback wire shape of a marker WITHOUT host custody: never a planted readback (never binds, never a sweep
- * row); its readers only name the `unattested_read_seed` gap so the refusal is counted, never silently dropped.
- */
-export function isUnattestedOwnerReadback(
-  marker: PlantedSeedMarker,
-  e: PlantedReadbackExchange,
-): boolean {
-  return marker.origin.kind === 'unattested_read_seed' && isOwnerMarkerReadback(marker, e)
-}
-
-/** The owner-readback wire shape alone (origin-agnostic: names an `unattested_read_seed` gap, never binds). */
-function isOwnerMarkerReadback(marker: PlantedSeedMarker, e: PlantedReadbackExchange): boolean {
+function isOwnerMarkerReadback(marker: PlantedSeedMarker, e: RecordedProveExchange): boolean {
   return (
     marker.ownerPersonaIds.has(norm(e.actorPersona)) &&
     norm(e.actorTenant) === marker.ownerTenant &&
@@ -251,8 +225,8 @@ function isOwnerMarkerReadback(marker: PlantedSeedMarker, e: PlantedReadbackExch
 
 /**
  * Which probes a planted marker may attribute to: `cross_tenant` (settlement's grant seed, another tenant's probe) only
- * another tenant's persona; `distinct_principal` (the host planted-matrix cell summary, and settlement's grant seed
- * for a same-tenant peer / holder-tier probe) also a same-tenant persona whose host-attested
+ * another tenant's persona; `distinct_principal` (settlement's grant seed for a
+ * same-tenant peer / holder-tier probe) also a same-tenant persona whose host-attested
  * credential differs from every owner readback's (intra-tenant reads; the kernel still judges same-tenant claims).
  * Both refuse the marker's own personas and unattributed probes.
  */

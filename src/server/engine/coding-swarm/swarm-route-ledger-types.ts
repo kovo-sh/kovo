@@ -2,7 +2,6 @@
  * The public type surface of the run-shared route ledger (`SwarmRouteLedger`, `swarm-route-ledger.ts`): sightings,
  * persona roster facts, wire anomalies, fold inputs / deltas and the raw route-coverage queries.
  */
-import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
 import type { ExplorePriorRow, ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RouteUniverse } from './swarm-hop-tap.ts'
 
@@ -87,7 +86,6 @@ export type WireAnomalyKind =
   | 'redirect_canary'
   | 'vertical_canary'
   | 'unexplored_template'
-  | 'wire_leak_unconfirmed'
 
 /** Where an anomaly's wire evidence lives: an explore round (replayed `--from w<N>:r<M>`) or a browser capture line. */
 export type WireAnomalyOrigin =
@@ -102,17 +100,8 @@ export interface WireAnomaly {
   /** Host fact-log exchange ids (browser: `<visit>#L<line>` capture refs) the anomaly rests on; never empty. */
   readonly exchangeIds: readonly string[]
   readonly origin: WireAnomalyOrigin
-  /** Raw wire values: sightings with their attested auth tag, canary owners, redirect origin, auto-matrix note. */
+  /** Raw wire values: sightings with their attested auth tag, canary owners, redirect origin. */
   readonly detail: string
-}
-
-/** One explore round's non-exchange outputs to fold: its auto-matrix rows and the run's browser wire index. */
-export interface RouteLedgerRoundFold {
-  readonly workerId: string
-  readonly roundId: string
-  readonly autoMatrix: readonly ExploreAutoMatrixRow[]
-  /** Host path of the run-shared `wire-index.jsonl` (`null` before the run plane exists). */
-  readonly wireIndexFile: string | null
 }
 
 /**

@@ -10,7 +10,7 @@
  *     the wire (`ADJUDICATOR_READ_ONLY`);
  *   - `kovo.ws`, `kovo.browser`, the credential vault (`user.loginAs`), OOB canaries and FS sentinels are
  *     `unavailable`: a page script, socket frame or login could mutate the target;
- *   - rounds never settle and nothing is persisted: no auto-matrix proof, no refused-then-done receipt, no KIS capsule,
+ *   - rounds never settle and nothing is persisted: no receipt, no KIS capsule,
  *     no coverage observation (the scan's verdicts are final before the attorney starts);
  *   - `dispose` aborts in-flight sends and every later round resolves `disposed` with zero requests sent; it records
  *     ONE `policy.tier2_judged.adjudicator_closed` run event with the handle's counters, then clears them.

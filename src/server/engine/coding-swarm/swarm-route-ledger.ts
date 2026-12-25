@@ -11,19 +11,16 @@
  * Flash W1: the ledger is also the run's ONE wire-anomaly index keyed by `(method, pathTemplate)`. Every sighting is
  * tagged `authenticated` from the attested persona roster, and the index folds its raw anomaly kinds (`WireAnomalyKind`): the
  * differentials above, a full-body foreign canary (`foreign_canary`), a `3xx` to the minted redirect canary
- * (`redirect_canary`), a browser `wire-index.jsonl` template no explore round sent (`unexplored_template`), and an
- * auto-matrix row the kernel rejected although a sweep cell leaked on the wire (`wire_leak_unconfirmed`). Each anomaly
+ * (`redirect_canary`), a browser `wire-index.jsonl` template no explore round sent (`unexplored_template`). Each anomaly
  * must rest on host fact-log exchange ids (browser: the capture's `visit#L<line>` ref) or it fails closed
  * (`wire_lead.unbound`). Each bound anomaly whose operation no settled verdict retired is handed ONCE to the run's
  * `onAnomaly` sink (a host-authored board lead, `postWireFactLead`; `wire_lead.posted`). Settlements are fed
  * solely by `proveDispositionOf` (`confirmed` / `not_applicable`, method-exact) and keyed by operation AND oracle: a
  * settlement retires a posted anomaly on the same operation (`wire_lead.retired.<kind>`) only within the anomaly's
- * `AnomalyRetirement` scope (a differential fact: any oracle's confirmation; an auto-matrix wire leak: its own oracle;
+ * `AnomalyRetirement` scope (a differential fact: any oracle's confirmation;
  * a host canary witness, `foreign_canary` / `vertical_canary` / `redirect_canary`: no single-oracle verdict, so it always posts).
  */
 import { join } from 'node:path'
-import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
-import { exploreAutoMatrixProofsOf } from '../../core/ports/explore-auto-matrix.ts'
 import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
@@ -31,7 +28,7 @@ import { foldHostMarkers } from '../../core/url/host-marker-path.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
-import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
+import type { ProveDisposition } from './prove-rejection-disposition.ts'
 import {
   ANY_ORACLE,
   type AnomalyRetirement,
@@ -55,10 +52,7 @@ import type {
   RouteSighting,
   RouteLedgerCoverage,
   RouteLedgerTally,
-  WireAnomalyKind,
-  WireAnomalyOrigin,
   WireAnomaly,
-  RouteLedgerRoundFold,
   RouteLedgerFactKind,
   RouteLedgerFact,
   RouteLedgerDelta,
@@ -128,57 +122,6 @@ export class SwarmRouteLedger {
   }
 
   /**
-   * One explore round's auto-matrix rows and the run's new browser wire-index lines. A settled row's disposition feeds
-   * `settleProve`, except a rejection whose sweep leaked on the wire: that ambiguity never settles its operation and
-   * opens a `wire_leak_unconfirmed` anomaly (bound to the route's ledger exchanges). Each wire-index template no
-   * explore round has sent opens an `unexplored_template` anomaly bound to its capture line.
-   */
-  foldRound(r: RouteLedgerRoundFold): void {
-    for (const proof of exploreAutoMatrixProofsOf({ autoMatrix: r.autoMatrix })) {
-      const v = proof.verdict
-      // A wire leak the kernel did not confirm, or a sweep that never completed, judged nothing: it settles nothing.
-      const w = v.kind === 'rejected' ? v.witness.kind : null
-      if (w === 'wire_leak_unconfirmed' || w === 'sweep_inconclusive') continue
-      const method = proof.endpoint.slice(0, Math.max(0, proof.endpoint.indexOf(' ')))
-      const opId = method === '' ? {} : { opId: `${method} ${proof.pathTemplate}` }
-      const settled =
-        v.kind === 'confirmed' ? { receiptId: v.receiptId } : { reasonCode: v.reasonCode }
-      this.settleProve(
-        proveDispositionOf(
-          { oracle: v.oracle, ...opId },
-          { confirmed: v.kind === 'confirmed', ...settled },
-        ),
-      )
-    }
-    for (const row of r.autoMatrix) this.openLeakAnomaly(r, row)
-    if (r.wireIndexFile !== null) this.foldWireIndex(r.wireIndexFile)
-  }
-
-  private openLeakAnomaly(r: RouteLedgerRoundFold, row: ExploreAutoMatrixRow): void {
-    const v = row.verdict
-    if (v.kind !== 'rejected' || v.witness.kind !== 'wire_leak_unconfirmed') return
-    const at = row.endpoint.indexOf(' ')
-    const route =
-      at < 0 ? null : this.routeKeyOf(row.endpoint.slice(0, at), row.endpoint.slice(at + 1))
-    const entries = route === null ? [] : this.entriesOn(route)
-    const sightings = entries.flatMap(e => [...e.sightings.values()])
-    const detail =
-      `owner=${row.owner} oracle=${v.oracle} reason=${v.reasonCode} ${v.witness.note} · ` +
-      `sightings: ${sightings.map(renderSighting).join(', ')}`
-    this.open(
-      {
-        kind: 'wire_leak_unconfirmed',
-        method: route?.method ?? '',
-        pathTemplate: route?.pathTemplate ?? '',
-        exchangeIds: sightings.map(s => s.exchangeId),
-        origin: { kind: 'round', workerId: r.workerId, roundId: r.roundId },
-        detail,
-      },
-      { kind: 'oracle', oracle: v.oracle },
-    )
-  }
-
-  /**
    * Seed `discovered` with the plane's repo declared-spec `openapi-routes.jsonl` rows (`planeOpenapiRoutesOf`, file
    * order) as normalized `METHOD /template` keys: raw `route-coverage.json` telemetry only (no
    * anomaly, no lead, never a gate).
@@ -233,8 +176,11 @@ export class SwarmRouteLedger {
     appendLineShared(join(dir, OPENAPI_ROUTES_DOC), rows.map(r => JSON.stringify(r)).join('\n'))
   }
 
-  /** Fold the complete wire-index lines appended since the previous fold (a missing file has no frames yet). */
-  private foldWireIndex(file: string): void {
+  /**
+   * Fold the complete wire-index lines appended since the previous fold (a missing file has no frames yet): each
+   * template no explore round has sent opens an `unexplored_template` anomaly bound to its capture line.
+   */
+  foldWireIndex(file: string): void {
     let bytes: Buffer
     try {
       bytes = readFrom(file, this.wireIndexOffset)

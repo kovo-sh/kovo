@@ -7,10 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  bindDbPlantedCanaryToOwnerReadback,
-  isPlantedOwnerReadback,
-} from '../src/server/verify/coding-prove/prove-db-plant-binding.ts'
+import { bindDbPlantedCanaryToOwnerReadback } from '../src/server/verify/coding-prove/prove-db-plant-binding.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { custodyOrigin } from './helpers/planted-seed-custody.ts'
 
@@ -110,9 +107,13 @@ describe('planted-seed probe attribution', () => {
   })
 })
 
-describe('planted owner readback predicate', () => {
+describe('planted owner readback anchor', () => {
+  const probe = probeAs('member_b', 'org-b', 'fp-member-b')
+  const bindOn = (read: RecordedProveExchange) =>
+    bindDbPlantedCanaryToOwnerReadback(marker, probe, [read, probe])
+
   it('admits only the owner tenant persona 2xx readback that returned the marker without sending it', () => {
-    assert.equal(isPlantedOwnerReadback(marker, ownerRead), true)
+    assert.equal(bindOn(ownerRead).kind, 'bound')
     const refused = [
       exchange({ exchangeId: 'denied', seq: 1, status: 404 }),
       exchange({ exchangeId: 'echo-url', seq: 1, rawRequestUrl: `/records/${MARKER}` }),
@@ -122,6 +123,6 @@ describe('planted owner readback predicate', () => {
       exchange({ exchangeId: 'other-persona', seq: 1, actorPersona: 'teamlead_a' }),
       exchange({ exchangeId: 'unattested', seq: 1, credentialFingerprint: null }),
     ]
-    for (const ex of refused) assert.equal(isPlantedOwnerReadback(marker, ex), false, ex.exchangeId)
+    for (const ex of refused) assert.equal(bindOn(ex).kind, 'unbound', ex.exchangeId)
   })
 })

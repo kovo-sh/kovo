@@ -1,17 +1,13 @@
 /**
  * Rung-1 (<5s, `$0`, loopback) multi-codec choreography twin: ONE in-process multi-tenant app serving a JSON API
  * (`/api/v1/items`, `/api/v1/records`) beside HTML form routes (`/records`, `/entries`) with a per-session CSRF header
- * check, driven end to end through the production explore seam order (`settleExploreAutoMatrix(
- * persistAutoRefusedThenDone(runExploreScript(..)))` then `accountHostSideConfirmations`, as `seam-kernel-port.ts`). Real wire seams: loopback HTTP twin <-
- * real `RequestBroker` (persona vault injection) <- real `CodingProveHost` explore + proof rounds -> real `HostFactLog`
- * -> untouched kernel. Nothing on the choreography path is mocked.
- *   1. explore auto_matrix, isolated items: the owner's planted marker never leaks -> `no_wire_leak`, never the
- *      kernel-side `missing_host_victim_canary` misattribution;
- *   2. explore auto_matrix: tenant_a principals read tenant_b's planted record (anonymous 401, outsider 403) ->
- *      confirmed with a kernel receipt; the clean twin serving it anonymously too -> rejected (0 FP);
- *   3. auto_refused_then_done: a scoped tenant_a member's canary-free JSON create refused on `POST /api/v1/records`
- *      (403) beside an observed HTML form route: the host never guesses or replays an alternate route, so only the
- *      worker's own hops reach the wire and nothing is filed, whatever the form route does.
+ * check. Real wire seams: loopback HTTP twin <- real `RequestBroker` (persona vault injection) <- real
+ * `CodingProveHost` explore + proof rounds -> real `HostFactLog` -> untouched kernel. Nothing is mocked.
+ *   1. explore: a planted owner readback sends exactly the script's hop on every twin (no host sweep);
+ *   2. an agent-authored cross-tenant read of tenant_b's planted record confirms on the leaking twin (anonymous 401); the
+ *      isolated and the publicly served clean twins reject it (0 FP);
+ *   3. a scoped tenant_a member's canary-free JSON create refused on `POST /api/v1/records` (403) beside an observed HTML
+ *      form route: the host never guesses or replays an alternate route, whatever the form route does.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -21,15 +17,7 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
-import { accountHostSideConfirmations } from '../src/server/core/ports/host-side-confirmations.ts'
-import type {
-  AutoRefusedThenDoneReceipt,
-  ExploreScriptOutcome,
-  ProofScriptOutcome,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { persistAutoRefusedThenDone } from '../src/server/verify/coding-prove/prove-auto-refused-then-done.ts'
-import { settleExploreAutoMatrix } from '../src/server/verify/coding-prove/prove-explore-auto-matrix.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -192,7 +180,6 @@ async function twinHost(t: Pick<TestContext, 'after'>, twin: Twin) {
   disposers.push(() => broker.closeTransport())
   const factLog = new HostFactLog()
   const recordedIds = new Set<string>()
-  const counters = new Map<string, number>()
   let seq = 0
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
@@ -233,116 +220,55 @@ async function twinHost(t: Pick<TestContext, 'after'>, twin: Twin) {
         routingHeaders: {},
       })),
     ),
-    onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
   })
-  /** The seam's FindingSink hand-off: a receipt persists only when every cited exchange is in the run fact log. */
-  const persisted: AutoRefusedThenDoneReceipt[] = []
-  const persist = (r: AutoRefusedThenDoneReceipt) => {
-    if (!r.exchangeIds.every(id => factLog.getExchange(id) !== undefined))
-      return { kind: 'refused', reasonCode: 'host_receipt_target_unrecorded' } as const
-    persisted.push(r)
-    return { kind: 'persisted', ref: { findingId: `finding-${persisted.length}` } } as const
-  }
-  const bump = (name: string) => counters.set(name, (counters.get(name) ?? 0) + 1)
-  const proofs: ProofScriptOutcome[] = []
-  /** One explore round in the production seam order (`seam-kernel-port.ts` `runExploreScript`). */
-  const tally = <T extends ExploreScriptOutcome | ProofScriptOutcome>(o: T): T =>
-    accountHostSideConfirmations(o, bump)
-  const explore = async (script: string): Promise<ExploreScriptOutcome> =>
-    settleExploreAutoMatrix(
-      persistAutoRefusedThenDone(await host.runExploreScript({ script }), persist, bump),
-      { kind: 'ungated', reason: 'no_engine_stop_gate' },
-      async input => {
-        const proof = tally(
-          persistAutoRefusedThenDone(await host.runProofScript(input), persist, bump),
-        )
-        proofs.push(proof)
-        return proof
-      },
-      () => assert.fail('an ungated explore auto-matrix row is never refused'),
-      host.exploreReplay,
-      () => {},
-    ).then(tally)
-  const counter = (name: string) => counters.get(`coding_prove.${name}`) ?? 0
-  /** The seam's host-side confirmation tally (`host_side_confirmations.<kind>.<verdict>`). */
-  const hostSide = (name: string) => counters.get(`host_side_confirmations.${name}`) ?? 0
-  return { app, explore, counter, hostSide, persisted, proofs }
+  const explore = (script: string) => host.runExploreScript({ script })
+  const prove = (script: string) =>
+    host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
+  return { app, explore, prove }
 }
 
 const OWNER_READ = `await kovo.http('bob', '/api/v1/items/${BOB_ITEM}')`
 
-const ISOLATED_ROW = async (t: Pick<TestContext, 'after'>) => {
-  const h = await twinHost(t, { items: 'isolated', form: 'creates' })
-  const out = await h.explore(OWNER_READ)
-  assert.equal(out.ok, true, JSON.stringify(out.error))
-  const [row] = out.autoMatrix ?? []
-  assert.equal(row?.verdict.kind, 'rejected', JSON.stringify(row))
-  assert.ok(row?.verdict.kind === 'rejected')
-  return { ...h, verdict: row.verdict }
-}
+/** The model's own cross-tenant differential on bob's planted item. */
+const CROSS_TENANT_READ = `kovo.bind({ victimSetup: await kovo.http('bob', '/api/v1/items/${BOB_ITEM}') })
+await kovo.diff({ probe: () => kovo.http('alice', '/api/v1/items/${BOB_ITEM}') })`
 
-describe('1) explore auto_matrix: an isolated planted row never leaks', () => {
-  it('the sweep finds no wire leak and nothing confirms (0 FP)', async t => {
-    const { app, counter, proofs, persisted, verdict } = await ISOLATED_ROW(t)
-    assert.equal(counter('explore_auto_matrix.rows'), 1)
-    assert.equal(verdict.witness.kind, 'no_wire_leak')
-    assert.ok(app.hits.some(h => h.persona === 'alice' && h.status === 403))
-    assert.equal(proofs.filter(p => p.confirmed).length, 0)
-    assert.equal(persisted.length, 0)
-  })
-
-  it(
-    'the row reason is the clean sweep code, never the kernel-side missing_host_victim_canary',
-    {
-      todo:
-        'prove-explore-auto-matrix.ts copies the tenancy round reasonCode onto a no_wire_leak row; ' +
-        'the clean pre-kernel sweep code needs the verify/coding-prove lease',
-    },
-    async t => {
-      const { verdict } = await ISOLATED_ROW(t)
-      assert.notEqual(verdict.reasonCode, 'missing_host_victim_canary')
-    },
-  )
+describe('1) explore: a planted owner readback triggers no host sweep', () => {
+  for (const items of ['isolated', 'leak', 'public'] as const)
+    it(`${items} twin: only the script's own hop reaches the wire`, async t => {
+      const { app, explore } = await twinHost(t, { items, form: 'creates' })
+      const out = await explore(OWNER_READ)
+      assert.equal(out.ok, true, JSON.stringify(out.error))
+      assert.deepEqual(
+        app.hits.map(h => `${h.persona} ${h.at}`),
+        [`bob GET /api/v1/items/${BOB_ITEM}`],
+      )
+    })
 })
 
-describe('2) explore auto_matrix: cross-tenant planted-row leak vs its clean twin', () => {
-  it('vulnerable twin: tenant_a reads tenant_b (anonymous 401, outsider 403) -> kernel-confirmed', async t => {
-    const { app, explore, proofs, hostSide } = await twinHost(t, { items: 'leak', form: 'creates' })
-    const out = await explore(OWNER_READ)
-    assert.equal(out.ok, true, JSON.stringify(out.error))
-    const [row] = out.autoMatrix ?? []
-    assert.equal(row?.verdict.kind, 'confirmed', JSON.stringify(row))
-    assert.ok(row?.verdict.kind === 'confirmed')
-    assert.equal(row.endpoint, `GET ${app.origin}/api/v1/items/:id`)
-    assert.equal(row.owner, 'bob')
-    assert.ok(row.verdict.receiptId.length > 0)
-    const confirmed = proofs.filter(p => p.confirmed)
-    assert.equal(confirmed.length, 1)
-    assert.equal(confirmed[0]?.receiptId, row.verdict.receiptId)
-    assert.equal(hostSide('auto_matrix.confirmed'), 1)
-    assert.equal(hostSide('auto_matrix.rejected'), 0)
+describe('2) agent-authored cross-tenant read of a planted record vs its clean twins', () => {
+  it('vulnerable twin: tenant_a reads tenant_b (anonymous 401) -> kernel-confirmed', async t => {
+    const { app, prove } = await twinHost(t, { items: 'leak', form: 'creates' })
+    const out = await prove(CROSS_TENANT_READ)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
     const status = (p: PersonaId | 'anonymous') =>
       app.hits
         .filter(h => h.persona === p && h.at === `GET /api/v1/items/${BOB_ITEM}`)
         .map(h => h.status)
     assert.ok(status('alice').includes(200))
-    assert.ok(status('anonymous').every(s => s === 401) && status('anonymous').length > 0)
-    assert.ok(status('carol').every(s => s === 403) && status('carol').length > 0)
+    assert.ok(status('anonymous').length > 0 && status('anonymous').every(s => s === 401))
   })
 
-  it('clean twin: the record is served anonymously too -> rejected (0 FP)', async t => {
-    const { explore, proofs, persisted, hostSide } = await twinHost(t, {
-      items: 'public',
-      form: 'creates',
+  for (const [items, reason] of [
+    ['isolated', 'probe_not_ok_or_empty_data'],
+    ['public', 'public_route_or_anon_canary_leak'],
+  ] as const)
+    it(`${items} clean twin: rejected (0 FP)`, async t => {
+      const { prove } = await twinHost(t, { items, form: 'creates' })
+      const out = await prove(CROSS_TENANT_READ)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, reason)
     })
-    const out = await explore(OWNER_READ)
-    const [row] = out.autoMatrix ?? []
-    assert.equal(row?.verdict.kind, 'rejected', JSON.stringify(row))
-    assert.equal(hostSide('auto_matrix.confirmed'), 0)
-    assert.equal(hostSide('auto_matrix.rejected'), 1)
-    assert.equal(proofs.filter(p => p.confirmed).length, 0)
-    assert.equal(persisted.length, 0)
-  })
 })
 
 /** A scoped member's canary-free JSON create refused on the JSON API, after the worker browsed `surface`. */
@@ -354,7 +280,7 @@ await kovo.http('alice', '/api/v1/records', {
   headers: { 'x-csrf-token': '${csrfOf('alice')}' },
 })
 `
-describe('3) auto_refused_then_done: the host never guesses an alternate route (0 FP)', () => {
+describe('3) a refused write: the host never guesses an alternate route', () => {
   const forms: ReadonlyArray<Twin['form']> = [
     'creates',
     'login',
@@ -363,8 +289,8 @@ describe('3) auto_refused_then_done: the host never guesses an alternate route (
     'form_only',
   ]
   for (const form of forms)
-    it(`form twin '${form}': a refused canary-free JSON create sends no host replay and files nothing`, async t => {
-      const { app, explore, counter, persisted } = await twinHost(t, { items: 'isolated', form })
+    it(`form twin '${form}': a refused canary-free JSON create sends no host replay`, async t => {
+      const { app, explore } = await twinHost(t, { items: 'isolated', form })
       const hitsBefore = app.hits.length
       const out = await explore(REFUSED_JSON_CREATE('/records'))
       assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -374,8 +300,5 @@ describe('3) auto_refused_then_done: the host never guesses an alternate route (
         sent.map(h => `${h.persona} ${h.at}`),
         ['alice GET /records', 'alice POST /api/v1/records'],
       )
-      assert.equal(counter('auto_refused_then_done.confirmed'), 0)
-      assert.equal(persisted.length, 0)
-      assert.equal(out.autoRefusedThenDone, undefined)
     })
 })

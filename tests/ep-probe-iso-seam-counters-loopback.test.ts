@@ -102,7 +102,6 @@ const PROOF = `
 async function proveOverLoopback(t: TestContext, twin: Twin) {
   const runtime = await harness(t, twin)
   const explored = await runtime.kernel.runExploreScript!({
-    autoMatrix: { kind: 'ungated', reason: 'no_engine_stop_gate' },
     script: EXPLORE,
   })
   assert.equal(explored.ok, true, JSON.stringify(explored))

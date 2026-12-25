@@ -74,23 +74,6 @@ function sameTenantTierAdmits(
   )
 }
 
-/** The tenant + role of a configured persona (never credentials). */
-type PersonaTierView = Pick<CodingProvePersonaInfo, 'tenant' | 'role'>
-
-/**
- * How the planted matrix files an (owner, probe) persona pair: another tenant (`cross_tenant`), an equal-tier
- * horizontal peer of the owner's tenant (`same_tenant_peer`, the kernel's `assessPeerTier`: the only same-tenant pair
- * its peer-isolation claim admits), or any other same-tenant principal (`same_tenant_non_peer`: an outranking,
- * unequal-role or unranked prober, whose read is tier visibility the peer claim never confirms).
- */
-export function personaPairTenancyOf(
-  owner: PersonaTierView,
-  probe: PersonaTierView,
-): 'cross_tenant' | 'same_tenant_peer' | 'same_tenant_non_peer' {
-  if (norm(owner.tenant) !== norm(probe.tenant)) return 'cross_tenant'
-  return assessPeerTier(owner.role, probe.role) ? 'same_tenant_peer' : 'same_tenant_non_peer'
-}
-
 /**
  * A grant seed binding: the bound `victim_seed` mint; a same-tenant owner readback the probe's tier refuses
  * ({@link sameTenantTierAdmits}: the settlement names `same_tenant_not_cross_tenant`, never a missing canary); an

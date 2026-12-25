@@ -114,7 +114,6 @@ async function runWorker(
     scratchDir: join(root, 'w1'),
     signal: new AbortController().signal,
     admitTurn: () => true,
-    admitsWork: () => true,
     contextWindow: 64_000,
     toolOutputMaxBytes: 16_384,
     ...extra,
@@ -181,7 +180,6 @@ describe('shared admitTurn is the only turn gate', () => {
     let admitted = 0
     const h = await runWorker(n => reply('', [bash(`c${n}`, 'ls')], 0.01), {
       admitTurn: () => admitted++ < 5,
-      admitsWork: () => true,
       // @ts-expect-error pmr-0e39027e3c9f: no per-worker USD slice seam option (it had no production caller)
       budgetUsdSlice: 0.025,
     })

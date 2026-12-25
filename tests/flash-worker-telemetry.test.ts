@@ -152,7 +152,6 @@ async function runStoppedWorker(): Promise<Run> {
     scratchDir: join(root, 'w1'),
     signal: ac.signal,
     admitTurn: () => true,
-    admitsWork: () => true,
     contextWindow: 64_000,
     toolOutputMaxBytes: 16_384,
   })

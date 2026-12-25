@@ -36,11 +36,6 @@ import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts
 import { requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { requestBodyViewOf } from './prove-csrf-token-carrier.ts'
-import {
-  replayBodyOf,
-  type FreshReanchorClaim,
-  type FreshReanchorPolicy,
-} from './prove-fresh-object-reanchor.ts'
 import { wireCarriesMint, wireSwapMint } from './prove-handle-subst.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
@@ -49,8 +44,9 @@ import { custodiedCreatedLocation } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { withHostSendFailure } from './support/prove-armer-helpers.ts'
-import { replayProveWireBody, type ProveWireBody } from './prove-wire-body.ts'
+import { withHostSendFailure, type RejectionArmPolicy } from './support/prove-armer-helpers.ts'
+import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
+import { mapProveWireBodyText, replayProveWireBody, type ProveWireBody } from './prove-wire-body.ts'
 
 /** Why no complete witness was recorded (the `ineligible` counter suffix). */
 export type PrgWitnessIneligible =
@@ -67,7 +63,12 @@ export type PrgWitnessOutcome =
   | { readonly kind: 'ineligible'; readonly reason: PrgWitnessIneligible }
 
 /** The rejected settlement's custody facts the witness reads. */
-export type PrgWitnessClaim = Pick<FreshReanchorClaim, 'mode' | 'victimMint' | 'victimSetup'>
+export interface PrgWitnessClaim {
+  readonly mode: string
+  /** The bound `victimCanary` seed mint (`undefined`: a baseline / grant-seed binding, never replayed). */
+  readonly victimMint: ProveCanaryMint | undefined
+  readonly victimSetup: RecordedProveExchange | undefined
+}
 
 const CREATE_SENT_COUNTER = 'coding_prove.tenancy.prg_witness.create_sent'
 
@@ -90,6 +91,17 @@ function soleFormDefaults(html: string): ReadonlyMap<string, string> {
       seen.set(name, seen.has(name) || value === undefined ? null : decodeHtmlWireCharRefs(value))
     }
   return new Map([...seen].flatMap(([k, v]) => (v === null ? [] : [[k, v] as const])))
+}
+
+/** The create's replay body: its structured wire body (multipart / base64 bytes) text-mapped, else its text body. */
+function replayBodyOf(
+  create: RecordedProveExchange,
+  swap: (t: string) => string,
+): ProveWireBody & { readonly body?: string } {
+  const wire = replayProveWireBody(create)
+  if (wire.multipartParts !== undefined || wire.bodyBase64 !== undefined)
+    return mapProveWireBodyText(wire, swap)
+  return create.requestBody === undefined ? {} : { body: swap(create.requestBody) }
 }
 
 /** How the create's form body is re-sent with refreshed fields, else `null` (no structured form body to refresh). */
@@ -179,7 +191,7 @@ export async function recordPrgDisjointWitness(
   core: ProveHostCore,
   state: RoundState,
   claim: PrgWitnessClaim,
-  policy: Extract<FreshReanchorPolicy, { kind: 'enabled' }>,
+  policy: Extract<RejectionArmPolicy, { kind: 'enabled' }>,
 ): Promise<PrgWitnessOutcome> {
   const ineligible = (reason: PrgWitnessIneligible) => ({ kind: 'ineligible', reason }) as const
   const { victimMint, victimSetup: create } = claim

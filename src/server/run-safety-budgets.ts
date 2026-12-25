@@ -540,14 +540,6 @@ export const SANDBOX_SUBTLE_MAX_PBKDF2_ITERATIONS = 1_000_000 // kovo-cap: physi
 export const SANDBOX_SUBTLE_MAX_DERIVE_BITS = 4096 // kovo-cap: physical: deriveBits output allocation ceiling
 export const SANDBOX_SUBTLE_MAX_INPUT_BYTES = 1_048_576
 
-// ---- MATRIX-HOST-RUN a: host auto-matrix sweep inside access-control proof settlement (`prove-auto-matrix.ts`) ----
-/**
- * Physical per-round wire allowance of the host's read-only planted-row auto-matrix (owner admissions, probes,
- * anonymous controls, representative settlement hops), spent apart from the script's own hops. A row whose worst case
- * would cross it is never started: the unswept rows are counted (`coding_prove.auto_matrix.truncated.*`) and named.
- */
-export const AUTO_MATRIX_ROUND_MAX_REQUESTS = 64 // kovo-cap: physical: per-round auto-matrix wire allowance
-
 // ---- ABN-H1: host-timed `timing_dose` settlement (`verify/coding-prove/prove-timing-dose-budget.ts`) ----
 /**
  * Deadline ceiling ratio of a `timing_dose` dose schedule: its total requested dose may occupy at most this share of

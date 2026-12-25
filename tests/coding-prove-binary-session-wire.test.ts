@@ -43,8 +43,6 @@ import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('coding-prove-binary-session-wire', after)
 
-/** Direct kernel explore calls with no engine stop gate (auto-matrix proofs always admitted). */
-const UNGATED_AUTO_MATRIX = { kind: 'ungated', reason: 'no_engine_stop_gate' } as const
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const PNG = Buffer.from([
@@ -305,7 +303,6 @@ for (const [name, make] of [['live seam (RequestBroker)', seamRuntime]] as const
       try {
         const from = hits.length
         const out = await rut.runtime.kernel.runExploreScript!({
-          autoMatrix: UNGATED_AUTO_MATRIX,
           script: EXPLORE_UPLOAD,
           args: { png: PNG.toString('base64'), pngBytes: [...PNG] },
         })
@@ -371,14 +368,12 @@ for (const [name, make] of [['live seam (RequestBroker)', seamRuntime]] as const
       const rut = make()
       try {
         const first = await rut.runtime.kernel.runExploreScript!({
-          autoMatrix: UNGATED_AUTO_MATRIX,
           script: `await kovo.http('victim', '/login'); return (await (await kovo.http('victim', '/whoami')).json()).cookie`,
         })
         assert.equal(first.ok, true, JSON.stringify(first.error))
         const sid = roundSid(String(first.returnValue))
         assert.ok(sid, 'explore GET Set-Cookie rides the same round')
         const second = await rut.runtime.kernel.runExploreScript!({
-          autoMatrix: UNGATED_AUTO_MATRIX,
           script: `return (await (await kovo.http('victim', '/whoami')).json()).cookie`,
         })
         assert.equal(roundSid(String(second.returnValue)), null, 'explore rounds never share a jar')

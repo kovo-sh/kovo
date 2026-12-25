@@ -11,16 +11,12 @@
  *   - `readback_shape_diff`: names exactly the request entries the kernel's readback parity compares (credentials
  *     excluded), `null` on an identical re-send;
  *   - `baseline_readback_unbound`: the econ baseline slot's first failed recorded predicate;
- *   - the explore auto-matrix verdict reads the proof outcome's typed `autoMatrixSweep`, never `hint`;
  *   - an `obligation` witness still carries the settlement's typed fact (orthogonal, sanitized).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import { settleExploreAutoMatrix } from '../src/server/verify/coding-prove/prove-explore-auto-matrix.ts'
-import { ExploreReplayLedger } from '../src/server/verify/coding-prove/wire-replay-matrix.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import { settleHandleSquat } from './helpers/judged-settlement.ts'
 import { oracleModeContractsOf } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
@@ -49,7 +45,6 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { unarmedControlGapOf } from '../src/server/verify/coding-prove/projector/disclosure-settlement.ts'
 import { tenancyRejectFactsOf } from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import { settleXffRateLimitRound } from '../src/server/verify/coding-prove/prove-xff-ratelimit-route.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
@@ -514,67 +509,6 @@ describe('readback witnesses', () => {
     )
     const clean = [read('baselineReadback'), action, read('finalReadback')]
     assert.equal(unbound(clean), null, 'no failed predicate: no fabricated witness')
-  })
-})
-
-describe('typed autoMatrixSweep', () => {
-  const row = {
-    owner: 'alice',
-    replay: { trigger: 'canary_bytes' as const, headers: {} },
-    url: `${ORIGIN}/api/docs/1`,
-    endpoint: `GET ${ORIGIN}/api/docs/:id`,
-  }
-  const settle = async (outcome: ProofScriptOutcome) => {
-    const out = await settleExploreAutoMatrix(
-      {
-        ok: true,
-        exitCode: 0,
-        consoleLines: [],
-        notes: [],
-        exchanges: [],
-        browserExchanges: 0,
-        autoSettle: NO_AUTO_SETTLE,
-        autoMatrix: [{ ...row, verdict: { kind: 'pending' } }],
-      },
-      { kind: 'ungated', reason: 'no_engine_stop_gate' },
-      async () => outcome,
-      () => assert.fail('ungated'),
-      new ExploreReplayLedger(() => new Map()),
-      () => {},
-    )
-    return out.autoMatrix![0]!.verdict
-  }
-  const rejected = { confirmed: false, oracle: 'cross_tenant_read', round: 1 } as const
-
-  it('the explore verdict reads the typed sweep reading', async () => {
-    const leak = await settle({
-      ...rejected,
-      reasonCode: 'r',
-      autoMatrixSweep: { wire: 'wire_leak', summary: 'S', leakCells: [] },
-    })
-    assert.deepEqual(leak, {
-      kind: 'rejected',
-      oracle: 'cross_tenant_read',
-      reasonCode: 'r',
-      witness: { kind: 'wire_leak_unconfirmed', note: 'S' },
-      leakCells: [],
-    })
-    const clean = await settle({
-      ...rejected,
-      autoMatrixSweep: { wire: 'no_wire_leak', summary: 'T', leakCells: [] },
-    })
-    assert.deepEqual(clean.kind === 'rejected' && clean.witness, {
-      kind: 'no_wire_leak',
-      note: 'T',
-    })
-  })
-
-  it('hint text is never scraped: a hint-only auto_matrix note is no sweep', async () => {
-    const hintOnly = await settle({
-      ...rejected,
-      hint: 'host notes: auto_matrix=1 read-only request(s); GET /x leaked rows=1 probes=bob kernel=x',
-    })
-    assert.deepEqual(hintOnly.kind === 'rejected' && hintOnly.witness, { kind: 'sweep_absent' })
   })
 })
 

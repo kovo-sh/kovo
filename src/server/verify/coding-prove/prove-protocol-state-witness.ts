@@ -32,7 +32,7 @@ export type ProtocolParamSubGap = Extract<
 
 /**
  * Arm whose request must carry a host-minted `mutationCanary` handle (the kernel reads the canary from it);
- * `adoptable`: an `adoptRecordedValue` anchored on the arm's own 2xx exchange names its fresh state instead.
+ * `adoptable`: an adopted value anchored on the arm's own 2xx exchange names its fresh state instead.
  */
 const CANARY_CARRIER: Readonly<
   Partial<Record<SubOracle, { readonly role: string; readonly adoptable: boolean }>>

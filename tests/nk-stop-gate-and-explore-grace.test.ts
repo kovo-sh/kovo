@@ -1,7 +1,7 @@
 /**
  * Run stop gate, two false-negative classes (< 5s, $0, virtual clock):
  *   - persona preflight: all-401 floor sends alone never refuse a run; only custody `degraded` for every persona does;
- *   - deadline grace: an explore round in flight (its auto-matrix may still confirm) defers the abort exactly like a
+ *   - deadline grace: an explore round in flight defers the abort exactly like a
  *     proof round, at most `runSettleGraceMs`; an idle deadline aborts at once.
  */
 import assert from 'node:assert/strict'
@@ -22,7 +22,6 @@ type ProofOutcome = Awaited<ReturnType<Kernel['runProofScript']>>
 
 const EXPLORE: Parameters<Kernel['runExploreScript']>[0] = {
   script: 's',
-  autoMatrix: { kind: 'off', reason: 'agent_explore_round' },
 }
 const EXPLORED: ExploreOutcome = {
   ok: true,

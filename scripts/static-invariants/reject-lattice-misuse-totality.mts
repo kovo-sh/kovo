@@ -179,9 +179,9 @@ function producerCodes(ctx: RepoInvariantContext): { codes: Set<string>; unresol
 const unionOf = (codes: readonly string[]): string =>
   `export type ${MISUSE_CLASS} =\n${codes.map(c => `  | '${c}'`).join('\n')}\n`
 const CODES = Array.from({ length: MIN_UNION_MEMBERS }, (_, i) => `code_${i}`)
-const ALL = ['adopt_unusable_response', 'unknown_persona', ...CODES]
+const ALL = ['match_regex_failed', 'unknown_persona', ...CODES]
 const PRODUCER = `import { UNKNOWN } from './codes.ts'
-function misuse(msg: string, code = 'adopt_unusable_response') { return new ProveSandboxApiMisuseError(msg, 1, code) }
+function misuse(msg: string, code = 'match_regex_failed') { return new ProveSandboxApiMisuseError(msg, 1, code) }
 misuse('x', 'code_0')
 throw new ProveSandboxApiMisuseError('m', 1, UNKNOWN)
 ${CODES.slice(1)
@@ -200,7 +200,7 @@ export const invariant: RepoInvariant = {
     const out: string[] = []
     const { codes, unresolved } = producerCodes(ctx)
     for (const u of unresolved) out.push(`unresolvable misuse reason-code argument: ${u}`)
-    for (const c of ['adopt_unusable_response', 'unknown_persona'])
+    for (const c of ['match_regex_failed', 'unknown_persona'])
       if (!codes.has(c)) out.push(`expected live producer code ${c}`)
     for (const c of [...codes].filter(c => !union.has(c)).sort())
       out.push(`${c} is missing from ${MISUSE_CLASS} (classify it in reject-lattice.ts)`)

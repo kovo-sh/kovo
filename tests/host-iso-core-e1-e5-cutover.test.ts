@@ -25,7 +25,7 @@ import type { PersonaCustodyPolicy } from '../src/domain/persona.ts'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type {
-  KernelExploreInput,
+  ExploreScriptInput,
   ProofScriptInput,
   RuntimeHttpRequest,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -326,7 +326,7 @@ describe('M3: worker identity across Rounds 0-2 on the real seam send', () => {
     const rt = {
       broker: { send },
       kernel: {
-        runExploreScript: async (input: KernelExploreInput) => {
+        runExploreScript: async (input: ExploreScriptInput) => {
           await hop('a-user', input.caller)
           return {}
         },
@@ -346,7 +346,7 @@ describe('M3: worker identity across Rounds 0-2 on the real seam send', () => {
         refusedWrite: () => {},
       },
     )
-    await worker.kernel.runExploreScript!({} as KernelExploreInput)
+    await worker.kernel.runExploreScript!({} as ExploreScriptInput)
     await worker.kernel.runProofScript({} as ProofScriptInput)
     await worker.broker.send('a-user', {
       method: 'GET',

@@ -1,8 +1,7 @@
 /**
  * `scripts/kovo-db-plant.mts --auto --adopt-bundle-markers` attests the persona bundle's own unadopted `canaryMarkers`
  * through the untouched `runLabSeedAdoption`. Rung 1, hermetic, `$0`, < 5s, real process (PATH `docker` shim ->
- * `node:sqlite`). The wire half (the adopted bundle driving the auto-matrix sweep) lives in
- * `tests/prove-auto-matrix-unattested-read-seed.test.ts`.
+ * `node:sqlite`).
  *   1. vulnerable seed: alice's row 7301 carries a marker declared ONLY in her `canaryMarkers` (no `plantedRows`): it is
  *      sealed as `PlantedRowCustody` (`ownerFkWalk: 'owned'`) into her `plantedRows`, exit 0;
  *   2. clean twin: bob's row (`owner_fk_foreign`) and an unresolved user's row (`owner_fk_unproven`) refuse, the run still

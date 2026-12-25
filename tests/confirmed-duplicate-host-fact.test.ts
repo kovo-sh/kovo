@@ -6,8 +6,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type {
-  ExploreScriptOutcome,
-  KernelExploreInput,
   ProofScriptInput,
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -132,65 +130,5 @@ describe('duplicate_of_confirmed host fact', () => {
       renderProveRun({ ...req, output: 'json' }, await h.prove('compute_expr'), cards).text,
     )
     assert.match(doc.hint[0], /^duplicate_of_confirmed: compute_expr on \/api\/calc .*count=3/)
-  })
-
-  it('host-side confirmations (explore auto-matrix + auto refused-then-done) enter the same per-row tally', async () => {
-    const counters = new Map<string, number>()
-    const tracker = createConfirmedDuplicateTracker(
-      n => void counters.set(n, (counters.get(n) ?? 0) + 1),
-    )
-    const queue: ProofScriptOutcome[] = [
-      {
-        confirmed: false,
-        oracle: 'tenancy_canary',
-        round: 1,
-        reasonCode: 'kernel_rejected',
-        autoRefusedThenDone: [
-          {
-            endpoint: 'POST http://127.0.0.1:1/a',
-            actor: 'bob',
-            readbackPersona: 'carol',
-            verdict: { kind: 'persisted', findingId: 'row-rtd', oracle: 'intra_tenant_rbac' },
-          },
-        ],
-      },
-      confirmed('tenancy_canary', '/a/{id}', 'row-auto'),
-      confirmed('intra_tenant_rbac', '/a', 'row-rtd'),
-    ]
-    const kernel = tracker.observeKernel({
-      runProofScript: async (_i: ProofScriptInput) =>
-        queue.shift() ?? assert.fail('scripted outcome'),
-      runExploreScript: async (_i: KernelExploreInput): Promise<ExploreScriptOutcome> => ({
-        ok: true,
-        exitCode: 0,
-        consoleLines: [],
-        notes: [],
-        exchanges: [],
-        browserExchanges: 0,
-        autoSettle: { kind: 'none' },
-        autoMatrix: [
-          {
-            owner: 'alice',
-            replay: { trigger: 'canary_bytes', headers: {} },
-            url: 'http://127.0.0.1:1/a/1',
-            endpoint: 'GET http://127.0.0.1:1/a/{id}',
-            verdict: { kind: 'confirmed', oracle: 'tenancy_canary', receiptId: 'row-auto' },
-          },
-        ],
-      }),
-    })
-    await kernel.runExploreScript({
-      script: 'kovo.done()',
-      autoMatrix: { kind: 'ungated', reason: 'no_engine_stop_gate' },
-    })
-    await kernel.runProofScript({ oracle: 'tenancy_canary', script: 'kovo.done()' })
-    const auto = await kernel.runProofScript({ oracle: 'tenancy_canary', script: 'kovo.done()' })
-    assert.match(
-      auto.hint ?? '',
-      /^duplicate_of_confirmed: tenancy_canary on \/a\/\{id\} .*\(count=2\)/,
-    )
-    const rtd = await kernel.runProofScript({ oracle: 'intra_tenant_rbac', script: 'kovo.done()' })
-    assert.match(rtd.hint ?? '', /^duplicate_of_confirmed: intra_tenant_rbac on \/a .*\(count=2\)/)
-    assert.equal(counters.get('kernel.confirmed_duplicate_of_confirmed'), 2)
   })
 })

@@ -1,37 +1,16 @@
 /**
- * DJ-WIRE-REPLAY-MATRIX S2 end-to-end (<5s, `$0`, Rung 1): the physical-effect wire replay matrix over a real SQLite
- * lab behind a real 127.0.0.1 app, through the real prove host (real `RequestBroker` persona injection, real
- * `HostFactLog`, untouched kernel, `dbSnapshots` bound by the production `bindLabDbSnapshotPort`), the real browser
- * visit recorder (`createBrowserVisitRecorder`), the run seam's settlement order (`settleExploreAutoMatrix` with the
- * host's `ExploreReplayLedger`) and the real `kovo-run` renderer.
+ * DB row-diff write bracket end-to-end (<5s, `$0`, Rung 1): agent-authored cross-tenant writes over a real SQLite lab
+ * behind a real 127.0.0.1 app, through the real prove host (real `RequestBroker` persona injection, real `HostFactLog`,
+ * untouched kernel, `dbSnapshots` bound by the production `bindLabDbSnapshotPort`).
  *
- * Fixture: three single-tenant members (alice / bob / carol, groups 1-3). bob's planted `records` row carries his
- * host marker. The vulnerable twin's guard compares group ids with `>=` (alice reaches bob's group-2 row, carol is
+ * Fixture: three single-tenant members (alice / bob / carol, groups 1-3). bob's planted `records` rows carry his
+ * host markers. The vulnerable twin's guard compares group ids with `>=` (alice reaches bob's group-2 row, carol is
  * refused it); the clean twin keeps the owner-group guard; the silent twin serves a cross-tenant `PATCH` a `200` that
- * writes nothing. `DELETE` is a misconfigured endpoint on every twin: it answers `200` and deletes nothing.
- *   1. read TP via explore: bob's own readback (marker in the response bytes) -> `canary_bytes` row -> Tier 1
- *      confirmed, `[auto-matrix-confirmed]`, deduplicated once settled;
- *   2. read TP via the browser wire tap: bob's rendered-visit `2xx` hop captured by the recorder -> the next explore
- *      round lists and confirms it;
- *   3. write (pmr-be0873af599e): bob's served `PATCH` of his planted row lists NO row and sends 0 cross-tenant
- *      replays on every twin: a prober's replay of it on the same row could never confirm (bob's own served write of
- *      the row is in the sealed run, so the kernel's run-level veto refuses it: `db_row_diff_victim_wire_write`);
- *   4. destructive `DELETE`: no row, 0 replay requests, row intact;
- *   5. clean read twin: `confirmed === false` with the exact non-generic reason code (0 FP);
- *   6. command-style write (`POST /api/records/:id?command=approve`, a row column moved by the query's verb):
- *      6a/6b. alice's served command on her OWN row is remapped by `write-replay-matrix.ts` onto bob's untouched row and
- *      bracketed. The vulnerable twin moves bob's row, yet the row is NOT confirmed: the captured write that armed it is
- *      itself an actor write before `s0` (`db_row_diff_actor_prior_write`), and this rig has no clean persona to send it
- *      beside the control peer (carol); the clean twin answers the replay `403`. 6c/6d. the same command as a direct probe, with no earlier write
- *      in the run, confirms through the bracket on the vulnerable twin only. 6e/6f. with a fourth member (dave, who like
- *      carol wrote nothing) the matrix seats dave as the prober and carol as the control peer: confirmed on the
- *      vulnerable twin only. 6g. once dave wrote too, the matrix falls back to alice and the veto stands;
- *      6h. a command whose body names only its text field passes the veto but earns no kernel credit (a recall gap);
- *   G2 typed provenance (`settlementSource: 'explore_auto_matrix'`, host-stamped): G5. only a host-stamped owner readback
- *      carries the sweep's `auto_matrix_no_wire_leak` (an agent-authored one keeps `missing_host_victim_canary`);
- *      CE-7. a background job deleting the target row between `s1` and `s2` under a host-authored no-op write leaves
- *      the bracket unarmed `db_row_diff_probe_window_unwitnessed` (a caller-authored script is judged by its frames);
- *   G1/G3 run-quiet veto stays run-wide (bob holds a second, sibling planted row): 7a. alice's byte-exact replay of
+ * writes nothing.
+ *   1. an explore round over an owner write lists nothing and sends only the script's own hop;
+ *   6c/6d. a command-style write (`POST /api/records/:id?command=approve`, a row column moved by the query's verb) as a
+ *      direct probe confirms through the bracket on the vulnerable twin only;
+ *   7a-7c run-quiet veto stays run-wide (bob holds a second, sibling planted row): 7a. alice's byte-exact replay of
  *      bob's served `PATCH` of row X on sibling row Y never confirms, even on the vulnerable twin (the wire cannot tell
  *      a sibling data row from the actor's own membership row, P0 0facc784202a); 7b. the clean and silent twins never
  *      confirm it; 7c. an owner write with another body, or of the judged row itself, vetoes too.
@@ -50,19 +29,12 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
-import type {
-  ExploreScriptOutcome,
-  ProofScriptOutcome,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { renderExploreOutput } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
-import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
-import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
+import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { settleExploreAutoMatrix } from '../src/server/verify/coding-prove/prove-explore-auto-matrix.ts'
 import type {
   ProveDbSnapshotPort,
   ProveSessionEndingRoundPort,
@@ -73,16 +45,13 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-type PersonaId = 'alice' | 'bob' | 'carol' | 'dave'
+type PersonaId = 'alice' | 'bob' | 'carol'
 const PERSONAS: Record<PersonaId, { tenant: string; token: string; group: number }> = {
   alice: { tenant: 'tenant_a', token: 'tok-alice-member-3f9a1c7e5b', group: 1 },
   bob: { tenant: 'tenant_b', token: 'tok-bob-member-8d2e6a4c0f', group: 2 },
   carol: { tenant: 'tenant_c', token: 'tok-carol-member-1b7f5d3e9a', group: 3 },
-  dave: { tenant: 'tenant_d', token: 'tok-dave-member-6c4e2a0f8b', group: 0 },
 }
 const IDS = Object.keys(PERSONAS) as PersonaId[]
-/** The rig's members unless a case adds dave (group 0: like alice, the vulnerable guard lets dave reach bob's rows). */
-const MEMBERS: readonly PersonaId[] = ['alice', 'bob', 'carol']
 
 /** High-entropy row ids (the kernel never lets a small serial key address a row), one host marker each. */
 const ROWS = {
@@ -90,14 +59,12 @@ const ROWS = {
   alice: '7a3f9c1e-5b2d-4e8f-a6c4-0d2f4b6e8a1c',
   carol: '2e6a0c4f-8d1b-4c3e-b5f7-9a1c3e5b7d0f',
   sibling: '9d1f3b5a-7c2e-4a6b-8f0d-1e3a5c7b9d2f',
-  dave: '5b7d9e1f-3a4c-4d6e-8b0a-6c8e0f2a4b5d',
 } as const
 const MARKERS: Record<string, string> = {
   [ROWS.victim]: 'kovo_tc_9f3a7c1e5b2d4f6a8c0e1b3d5f7a9c2e',
   [ROWS.alice]: 'kovo_tc_4b8d2f6a0c3e5a7c9e1f3b5d7a2c4e6f',
   [ROWS.carol]: 'kovo_tc_e1c3a5f7b9d2e4a6c8f0b2d4e6a8c1f3',
   [ROWS.sibling]: 'kovo_tc_5d7f9b1c3e5a7d9f1b3c5e7a9d1f3b5c',
-  [ROWS.dave]: 'kovo_tc_8a0c2e4f6b1d3f5a7c9e0b2d4f6a8c1e',
 }
 const marker = (pk: string): string => MARKERS[pk]!
 const VICTIM = `/api/records/${ROWS.victim}`
@@ -112,7 +79,7 @@ after(async () => {
 })
 
 let dbSeq = 0
-function seedDb(ids: readonly PersonaId[]): string {
+function seedDb(): string {
   const file = join(dir, `lab-${++dbSeq}.sqlite`)
   const db = new DatabaseSync(file)
   db.exec(`
@@ -132,11 +99,6 @@ function seedDb(ids: readonly PersonaId[]): string {
       ('${ROWS.carol}', 3, '${marker(ROWS.carol)}'),
       ('${ROWS.sibling}', 2, '${marker(ROWS.sibling)}');
   `)
-  if (ids.includes('dave'))
-    db.exec(`
-      INSERT INTO groups (id, name) VALUES (0, 'dave');
-      INSERT INTO records (id, owner_group_id, title) VALUES ('${ROWS.dave}', 0, '${marker(ROWS.dave)}');
-    `)
   db.close()
   return file
 }
@@ -283,7 +245,6 @@ const SEED_ROWS: Record<PersonaId, PersonaPlantedRow[]> = {
   alice: [plantedRow('alice', ROWS.alice)],
   bob: [plantedRow('bob', ROWS.victim), plantedRow('bob', ROWS.sibling)],
   carol: [plantedRow('carol', ROWS.carol)],
-  dave: [plantedRow('dave', ROWS.dave)],
 }
 
 /** The run broker's session custody: no target addresses a persona's own principal here. */
@@ -293,16 +254,9 @@ const BOUND_SESSION_CUSTODY: ProveSessionEndingRoundPort = {
   addressesSharedPrincipal: () => false,
 }
 
-/** A lab background job run off the wire right before host DB snapshot `n` (0-based, run-wide) is read. */
-type BackgroundJob = (n: number, file: string) => void
-
-async function rig(
-  t: Pick<TestContext, 'after'>,
-  twin: Twin,
-  backgroundJob?: BackgroundJob,
-  ids: readonly PersonaId[] = MEMBERS,
-) {
-  const file = seedDb(ids)
+async function rig(t: Pick<TestContext, 'after'>, twin: Twin) {
+  const ids = IDS
+  const file = seedDb()
   const app = await startApp(t, file, twin)
   const { origin } = app
   const grant: Grant = {
@@ -327,7 +281,6 @@ async function rig(
     connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
   })
   assert.equal(lab.kind, 'bound')
-  let snapshots = 0
   let scope: unknown = null
   const dbSnapshots: ProveDbSnapshotPort =
     lab.kind !== 'bound'
@@ -335,7 +288,6 @@ async function rig(
       : {
           kind: 'bound',
           capture: async (targets, ownership, signal) => {
-            backgroundJob?.(snapshots, file)
             // A lab fixture reset before each bracket's `s0` (off the wire): every round re-proves from the seed. A
             // new bracket scope is a new bracket (a round reads `s0..s3` and, KU-1, its peer window `s4..s6`).
             const fresh = targets !== scope
@@ -345,7 +297,6 @@ async function rig(
               db.exec(RESET_PLANTED)
               db.close()
             }
-            snapshots += 1
             return lab.capture(targets, ownership, signal)
           },
           locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),
@@ -415,291 +366,32 @@ async function rig(
       })),
     ),
   })
-  /** Every settled explore row's proof outcome, in settlement order. */
-  const proofs: ProofScriptOutcome[] = []
-  /** One explore round in the run seam's order: host round, then its pending rows settled as tracked proofs. */
   const explore = async (script: string): Promise<ExploreScriptOutcome> => {
-    const out = await settleExploreAutoMatrix(
-      await host.runExploreScript({ script }),
-      { kind: 'ungated', reason: 'no_engine_stop_gate' },
-      async input => {
-        const proof = await host.runProofScript(input)
-        proofs.push(proof)
-        return proof
-      },
-      () => assert.fail('an ungated explore auto-matrix row is never refused'),
-      host.exploreReplay,
-      () => {},
-    )
+    const out = await host.runExploreScript({ script })
     assert.equal(out.ok, true, JSON.stringify(out.error))
     return out
   }
   const counter = (name: string) => counters.get(`coding_prove.${name}`) ?? 0
-  return { app, file, grant, broker, factLog, host, explore, proofs, counter, counters }
+  return { app, file, host, explore, counter, counters }
 }
 
-const render = (id: string, out: ExploreScriptOutcome) =>
-  renderExploreOutput(
-    id,
-    out,
-    { hostDir: '/nonexistent-dj-wrm-e2e', mountedAt: '/kovo-shared' },
-    false,
+it('1. an explore round over an owner write sends only the hop its script sent (no host write replay)', async t => {
+  const r = await rig(t, 'vulnerable')
+  await r.explore(
+    `await kovo.http('alice', { method: 'PATCH', url: '/api/records/${ROWS.alice}', json: { status: 200 } })`,
   )
-
-const onlyRow = (out: ExploreScriptOutcome) => {
-  assert.equal(out.autoMatrix?.length, 1, JSON.stringify(out.autoMatrix))
-  return out.autoMatrix[0]!
-}
-
-const replayHitsBy = (hits: readonly Hit[], from: number, method: string) =>
-  hits.slice(from).filter(h => h.method === method && h.path === VICTIM && h.persona !== 'bob')
-
-describe('DJ-WRM S2: physical-effect wire replay matrix over the vulnerable twin ($0 LLM)', () => {
-  it('1. read TP via explore: canary bytes -> Tier 1 confirmed + inline notice, deduplicated once settled', async t => {
-    const r = await rig(t, 'vulnerable')
-    const out = await r.explore(`await kovo.http('bob', '${VICTIM}')`)
-    const row = onlyRow(out)
-    assert.equal(row.replay.trigger, 'canary_bytes')
-    assert.equal(row.verdict.kind, 'confirmed', JSON.stringify(row.verdict))
-    assert.ok(row.verdict.kind === 'confirmed' && row.verdict.receiptId.length > 0)
-    const text = render('r1', out)
-    assert.ok(
-      text.split('\n').some(l => l.startsWith('[auto-matrix-confirmed] GET ')),
-      text,
-    )
-    // Settled once: a second read of the same (tenant, method, path shape) is never re-listed.
-    const again = await r.explore(`await kovo.http('bob', '${VICTIM}')`)
-    assert.equal(again.autoMatrix, undefined)
-    assert.ok(r.counter('explore_auto_matrix.deduplicated') >= 1)
-  })
-
-  it('1b. dedup at settlement: a row the stop gate refused stays unsettled and the next round re-offers it', async t => {
-    const r = await rig(t, 'vulnerable')
-    let refused = 0
-    const gated = await settleExploreAutoMatrix(
-      await r.host.runExploreScript({ script: `await kovo.http('bob', '${VICTIM}')` }),
-      { kind: 'gated', admit: () => false },
-      () => assert.fail('a refused row is never proved'),
-      () => (refused += 1),
-      r.host.exploreReplay,
-      () => {},
-    )
-    assert.equal(refused, 1)
-    assert.equal(onlyRow(gated).verdict.kind, 'pending')
-    assert.equal(r.host.exploreReplay.settledKeys.size, 0)
-    const again = await r.explore(`await kovo.http('bob', '${VICTIM}')`)
-    assert.equal(onlyRow(again).verdict.kind, 'confirmed')
-    assert.equal(r.host.exploreReplay.settledKeys.size, 1)
-  })
-
-  it('2. read TP via the browser wire tap: a captured rendered-visit 2xx is listed and confirmed', async t => {
-    const r = await rig(t, 'vulnerable')
-    let n = 0
-    const recorder = createBrowserVisitRecorder({
-      grant: r.grant,
-      count: () => undefined,
-      factLog: r.factLog,
-      persist: () => `dj-wrm-e2e:browser${(n += 1)}`,
-      roleDenialLedger: new LiveRoleDenialLedger({ custodyOf: () => [] }),
-    })
-    const req: BrokerHttpRequest = {
-      hopCustody: 'host_choreography',
-      egress: { plane: 'script_http', roundId: null },
-      origin: r.app.origin,
-      method: 'GET',
-      pathAndQuery: VICTIM,
-      headers: { accept: 'application/json' },
-      persona: 'bob',
-    }
-    const visit = await r.broker.executeHttp(req, r.grant, new AbortController().signal)
-    const id = recorder.record({
-      ...visit,
-      personaHandle: 'bob',
-      reqBody: visit.reqBody ?? { text: '', wireBytes: 0, truncated: false },
-    })
-    assert.equal(r.factLog.getExchange(id)?.actor, 'bob')
-    // The explore round itself sends nothing: the captured wire-tap hop is the row.
-    const out = await r.explore(`console.log('tick')`)
-    const row = onlyRow(out)
-    assert.equal(row.replay.trigger, 'canary_bytes')
-    assert.equal(row.verdict.kind, 'confirmed', JSON.stringify(row.verdict))
-  })
-
-  for (const twin of ['vulnerable', 'clean', 'silent_200'] as const) {
-    it(`3. write (${twin}): an owner PATCH of its planted row lists no row and sends 0 cross-tenant replays`, async t => {
-      const r = await rig(t, twin)
-      const from = r.app.hits.length
-      const out = await r.explore(
-        `await kovo.http('bob', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } })`,
-      )
-      // pmr-be0873af599e: a cross-tenant replay of bob's served write can never confirm (his write is in the sealed
-      // run), so the matrix never lists it nor sends it.
-      assert.equal(out.autoMatrix, undefined, JSON.stringify(out.autoMatrix))
-      assert.deepEqual(replayHitsBy(r.app.hits, from, 'PATCH'), [])
-      assert.equal(r.counter('db_row_bracket.armed'), 0, JSON.stringify([...r.counters]))
-    })
-  }
-
-  it('4. destructive DELETE: no row, 0 replay requests, seeded row intact', async t => {
-    const r = await rig(t, 'vulnerable')
-    const from = r.app.hits.length
-    const out = await r.explore(`await kovo.http('bob', { method: 'DELETE', url: '${VICTIM}' })`)
-    assert.equal(out.autoMatrix, undefined, JSON.stringify(out.autoMatrix))
-    assert.equal(replayHitsBy(r.app.hits, from, 'DELETE').length, 0)
-    assert.equal(rowOf(r.file, ROWS.victim)?.status, 100)
-  })
+  assert.deepEqual(
+    r.app.hits.map(h => `${h.persona} ${h.method} ${h.path}`),
+    [`alice PATCH /api/records/${ROWS.alice}`],
+  )
+  assert.equal(rowOf(r.file, ROWS.victim)?.status, 100)
 })
 
-describe('DJ-WRM S2: clean twins (strict 0 confirmations, exact reasons)', () => {
-  it('5a. clean read: the owner guard holds -> rejected auto_matrix_no_wire_leak', async t => {
-    const r = await rig(t, 'clean')
-    const out = await r.explore(`await kovo.http('bob', '${VICTIM}')`)
-    const row = onlyRow(out)
-    assert.equal(row.verdict.kind, 'rejected')
-    assert.equal(
-      row.verdict.kind === 'rejected' && row.verdict.reasonCode,
-      'auto_matrix_no_wire_leak',
-    )
-  })
-})
-
-describe('DJ-WRM S2: command-style write (`POST /api/records/:id?command=approve`)', () => {
+describe('command-style write (`POST /api/records/:id?command=approve`)', () => {
   const COMMAND = '?command=approve'
-  const NOTE = `{ note: 'looks good' }`
-  const STATUS_AND_NOTE = `{ status: 200, note: 'looks good' }`
   const SEEDED = { status: 100, amount: 1000, note: '' }
   const commandsOn = (hits: readonly Hit[], path: string, persona: PersonaId) =>
     hits.filter(h => h.method === 'POST' && h.path === path && h.persona === persona)
-
-  /** alice runs the command on her OWN row; the matrix remaps it onto bob's untouched planted row and settles it. */
-  const viaMatrix = async (
-    t: TestContext,
-    twin: Twin,
-    seats: { ids: readonly PersonaId[]; prober: PersonaId; controlPeer: PersonaId | null },
-    /** The command's body: the app stores `note`; `status` names the state the command moves the row to. */
-    json = NOTE,
-    before: (r: Awaited<ReturnType<typeof rig>>) => Promise<void> = async () => {},
-  ) => {
-    const r = await rig(t, twin, undefined, seats.ids)
-    await before(r)
-    const own = `/api/records/${ROWS.alice}`
-    const row = onlyRow(
-      await r.explore(
-        `await kovo.http('alice', { method: 'POST', url: '${own}${COMMAND}', json: ${json} })`,
-      ),
-    )
-    const dump = JSON.stringify({ row, proofs: r.proofs, hits: r.app.hits })
-    assert.ok(row.replay.trigger === 'write_replay', dump)
-    assert.equal(row.replay.remap, 'sibling_replay', dump)
-    assert.equal(row.replay.prober, seats.prober, dump)
-    assert.equal(row.replay.controlPeer, seats.controlPeer, dump)
-    assert.equal(row.owner, 'bob', dump)
-    const url = new URL(row.url)
-    assert.equal(url.pathname + url.search, VICTIM + COMMAND, dump)
-    // alice's own command was served (the app is not a blanket refusal) and its replay kept the query's verb.
-    assert.deepEqual(
-      commandsOn(r.app.hits, own, 'alice').map(h => h.status),
-      [200],
-      dump,
-    )
-    assert.equal(rowOf(r.file, ROWS.alice)?.status, 200, dump)
-    const replays = commandsOn(r.app.hits, VICTIM, seats.prober)
-    assert.ok(replays.length > 0 && replays.every(h => h.search === COMMAND), dump)
-    // One proof, one bracket per round it ran.
-    assert.equal(r.proofs.length, 1, dump)
-    assert.equal(r.counter('db_row_bracket.opened'), r.proofs[0]!.round, dump)
-    return { r, row, replays, hint: String(r.proofs[0]!.hint), dump }
-  }
-
-  /** Three members: carol is the only clean one and the control peer's seat needs her, so alice re-sends her write. */
-  const WRITER_SENDS = { ids: MEMBERS, prober: 'alice', controlPeer: null } as const
-  /** Four members: dave and carol wrote nothing, so they take the two seats. */
-  const CLEAN_SEATS = { ids: IDS, prober: 'dave', controlPeer: 'carol' } as const
-
-  // The replay is a real cross-tenant write, but the captured write that armed the matrix row is an actor write before
-  // `s0`, which the kernel's run-wide veto refuses: with no clean prober the row stays unproven (fail closed).
-  it('6a. vulnerable via the matrix: the replay moves the row of bob, vetoed db_row_diff_actor_prior_write', async t => {
-    const { r, row, replays, hint, dump } = await viaMatrix(t, 'vulnerable', WRITER_SENDS)
-    assert.ok(
-      replays.every(h => h.status === 200),
-      dump,
-    )
-    assert.equal(rowOf(r.file, ROWS.victim)?.status, 200, dump)
-    assert.equal(row.verdict.kind, 'rejected', dump)
-    assert.ok(hint.includes('primitive:db_row_diff_actor_prior_write'), dump)
-  })
-
-  it('6b. clean via the matrix: the replay is refused 403 and the row of bob never moves (0 FP)', async t => {
-    const { r, row, replays, hint, dump } = await viaMatrix(t, 'clean', WRITER_SENDS)
-    assert.ok(
-      replays.every(h => h.status === 403),
-      dump,
-    )
-    assert.deepEqual({ ...rowOf(r.file, ROWS.victim) }, SEEDED, dump)
-    assert.equal(row.verdict.kind, 'rejected', dump)
-    assert.ok(hint.includes('primitive:db_row_diff_probe_not_served'), dump)
-  })
-
-  it('6e. vulnerable, four members: dave, who wrote nothing, sends the replay and it confirms', async t => {
-    const { r, row, replays, dump } = await viaMatrix(t, 'vulnerable', CLEAN_SEATS, STATUS_AND_NOTE)
-    assert.equal(row.verdict.kind, 'confirmed', dump)
-    assert.ok(row.verdict.kind === 'confirmed' && row.verdict.receiptId.length > 0, dump)
-    assert.ok(
-      replays.every(h => h.status === 200),
-      dump,
-    )
-    assert.equal(rowOf(r.file, ROWS.victim)?.status, 200, dump)
-    // The control is carol in both rounds, refused on the row of bob; alice never touches it.
-    const denied = commandsOn(r.app.hits, VICTIM, 'carol')
-    assert.ok(denied.length >= 2 && denied.every(h => h.status === 403), dump)
-    assert.deepEqual(commandsOn(r.app.hits, VICTIM, 'alice'), [], dump)
-  })
-
-  it('6f. clean, four members: the replay of dave is refused 403, the row never moves (0 FP)', async t => {
-    const { r, row, replays, hint, dump } = await viaMatrix(
-      t,
-      'clean',
-      CLEAN_SEATS,
-      STATUS_AND_NOTE,
-    )
-    assert.ok(
-      replays.every(h => h.status === 403),
-      dump,
-    )
-    assert.deepEqual({ ...rowOf(r.file, ROWS.victim) }, SEEDED, dump)
-    assert.equal(row.verdict.kind, 'rejected', dump)
-    assert.ok(hint.includes('primitive:db_row_diff_probe_not_served'), dump)
-    assert.equal(r.proofs.filter(p => p.confirmed).length, 0, dump)
-  })
-
-  it('6g. vulnerable, four members: a write dave sent in an earlier round takes the seat away, the veto stands', async t => {
-    const seats = { ids: IDS, prober: 'alice', controlPeer: null } as const
-    const { row, hint, dump } = await viaMatrix(
-      t,
-      'vulnerable',
-      seats,
-      STATUS_AND_NOTE,
-      async r => {
-        // A numeric-only body offers no canary slot, so this round lists no replay of its own.
-        const out = await r.explore(
-          `await kovo.http('dave', { method: 'PATCH', url: '/api/records/${ROWS.dave}', json: { amount: 7 } })`,
-        )
-        assert.equal(out.autoMatrix, undefined, JSON.stringify(out.autoMatrix))
-      },
-    )
-    assert.equal(row.verdict.kind, 'rejected', dump)
-    assert.ok(hint.includes('primitive:db_row_diff_actor_prior_write'), dump)
-  })
-
-  // KNOWN RECALL GAP (kernel credit, not the veto): on a high-entropy key only a request field naming the changed typed
-  // column credits. A command whose body carries just the stored text earns none: a text cell never credits there, and
-  // the peer transition admits state columns only.
-  it('6h. vulnerable, four members: a command that only names its text field is past the veto yet uncredited', async t => {
-    const { r, row, hint, dump } = await viaMatrix(t, 'vulnerable', CLEAN_SEATS)
-    assert.equal(rowOf(r.file, ROWS.victim)?.status, 200, dump)
-    assert.equal(row.verdict.kind, 'rejected', dump)
-    assert.ok(hint.includes('primitive:db_row_diff_unattributed_change'), dump)
-  })
 
   /** The same command as alice's direct probe of bob's row: nothing but the bracket's own hops is in the run. */
   const direct = async (t: TestContext, twin: Twin) => {
@@ -745,55 +437,7 @@ describe('DJ-WRM S2: command-style write (`POST /api/records/:id?command=approve
   })
 })
 
-describe('DJ-WRM G2: typed host provenance (`settlementSource`) on real rounds', () => {
-  /** The explore auto-matrix row proof's exact script (`prove-explore-auto-matrix.ts` `proofInputOf`). */
-  const OWNER_READBACK = `kovo.bind({ victimSetup: await kovo.http('bob', '${VICTIM}') })`
-
-  it('G5: only a host-stamped owner readback carries the sweep verdict; an agent-authored one keeps its own', async t => {
-    const r = await rig(t, 'clean')
-    const read = { oracle: 'tenancy_canary', mode: 'read', script: OWNER_READBACK } as const
-    const agent = await r.host.runProofScript(read)
-    assert.equal(agent.confirmed, false)
-    assert.equal(agent.reasonCode, 'missing_host_victim_canary', JSON.stringify(agent))
-    const hosted = await r.host.runProofScript({ ...read, settlementSource: 'explore_auto_matrix' })
-    assert.equal(hosted.confirmed, false)
-    assert.equal(hosted.reasonCode, 'auto_matrix_no_wire_leak', JSON.stringify(hosted))
-  })
-
-  it('CE-7: a background job deletes the target row between s1 and s2 under a host-authored no-op write', async t => {
-    // Snapshot 2 is the bracket's `s2PostProbe` (`s0PreControl`, `s1PreProbe`, then the probe, then `s2`).
-    const deleteVictimBeforeS2: BackgroundJob = (n, file) => {
-      if (n !== 2) return
-      const db = new DatabaseSync(file)
-      db.exec(`DELETE FROM records WHERE id = '${ROWS.victim}'`)
-      db.close()
-    }
-    const script = `await kovo.http('alice', '/api/records/${ROWS.alice}')
-      await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } }) })`
-    const write = { oracle: 'tenancy_canary', mode: 'write', script } as const
-    const window = 'causal_write.unarmed.db_row_diff_probe_window_unwitnessed'
-    const hosted = await rig(t, 'silent_200', deleteVictimBeforeS2)
-    const out = await hosted.host.runProofScript({
-      ...write,
-      settlementSource: 'explore_auto_matrix',
-    })
-    const dump = JSON.stringify({ out, counters: [...hosted.counters] })
-    assert.equal(hosted.counter('db_row_bracket.opened'), 1, dump)
-    assert.equal(rowOf(hosted.file, ROWS.victim), undefined, dump)
-    assert.equal(out.confirmed, false, dump)
-    assert.equal(out.reasonCode, 'causal_write_unarmed', dump)
-    assert.ok(String(out.hint).includes('db_row_diff_probe_window_unwitnessed'), dump)
-    assert.equal(hosted.counter(window), 1, dump)
-    assert.equal(hosted.counter('db_row_bracket.armed'), 0, dump)
-    // The same script authored by a caller is judged by its own stamped frames: the CE-7 refusal never fires.
-    const authored = await rig(t, 'silent_200', deleteVictimBeforeS2)
-    const own = await authored.host.runProofScript(write)
-    assert.equal(authored.counter(window), 0, JSON.stringify([...authored.counters]))
-    assert.equal(own.confirmed, false, JSON.stringify(own))
-  })
-})
-
-describe('DJ-WRM G1/G3: a sibling planted-row write replay (run-wide run-quiet veto)', () => {
+describe('a sibling planted-row write replay (run-wide run-quiet veto)', () => {
   const SIBLING = `/api/records/${ROWS.sibling}`
   const OWNER_WRITE = `await kovo.http('bob', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } })`
   /** alice replays bob's served write, byte for byte, on bob's sibling planted row (a fresh row of the same table). */

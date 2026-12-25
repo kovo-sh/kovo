@@ -28,10 +28,6 @@ import {
 } from '../../core/budgets/turn-gate.ts'
 import { agenticConfirmationOf } from './shared-plane-receipts.ts'
 import { recordBoardConfirmation } from './host-confirmation-boarding.ts'
-import {
-  autoRefusedThenDoneConfirmationsOf,
-  exploreAutoMatrixConfirmationsOf,
-} from './host-confirmation-boarding.ts'
 import { RoundProjections } from './round-projections.ts'
 import { renderSwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmHostFacts } from './swarm-host-facts.ts'
@@ -74,7 +70,6 @@ import {
 } from './run-artifacts.ts'
 import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
 import { SessionShell } from './session-shell.ts'
-import { workerExploreAdmission } from './worker-explore-admission.ts'
 import { LENGTH_CONTINUATION_NOTICE, WorkerTurnShape } from './worker-turn-shape.ts'
 import { FRESH_ROOT_FOOTER, type RootFooterDeltaState } from './root-finish-telemetry.ts'
 import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
@@ -169,8 +164,6 @@ export interface MinimalWorkerOptions {
   readonly signal: AbortSignal
   /** Shared turn admission: `false` once the run's USD / turn budget refuses another LLM turn. */
   readonly admitTurn: () => boolean
-  /** The run stop gate's pure admission read (`RunStopGate.admits()`): `false` from its first trip on; never trips. */
-  readonly admitsWork: () => boolean
   /** Resolved model-profile context window in tokens (`resolveProfileContextWindow`); drives the overflow guard. */
   readonly contextWindow: number
   /** Registered window-scaled in-context bound for one tool result (`resolveToolOutputMaxBytes`). */
@@ -619,7 +612,6 @@ class MinimalCodingWorker {
         archive,
         ...(a.args ? { args: a.args } : {}),
         ...kovoRunTimeoutInput(a, this.o.deadlineMs, this.now, n => this.counter(n)),
-        autoMatrix: workerExploreAdmission(this.o), // each auto-matrix proof row: session abort + run stop gate
       })
     } catch (err) {
       this.counter('kovo_run.error')
@@ -627,13 +619,6 @@ class MinimalCodingWorker {
     } finally {
       ledger.replays.settle(workerId, id, () => readExploreStateSnapshot(this.scratch.root))
     }
-    // The seam's auto-matrix receipts board under the method-exact `<METHOD> <path>` key (replay: `--from id`).
-    for (const c of exploreAutoMatrixConfirmationsOf(out, n => this.swarmCounter(`explore.${n}`)))
-      this.boardConfirmation(
-        { oracle: c.oracle, subject: c.operationKey, receiptId: c.receiptId },
-        script,
-      )
-    this.boardAutoRefusedThenDone(out, script)
     // Run-wide differentials (`/kovo-shared/route-ledger.jsonl`) ride the round's host notes (`kovo-run-diff.ts`).
     this.recordRunExchanges(out.exchanges)
     // `kovo.diff` reading: raw facts + copy-paste `--prove` commands; the agent decides whether to prove.
@@ -721,7 +706,6 @@ class MinimalCodingWorker {
       const subject = confirmedSubjectOf(outcome, args.op)
       this.boardConfirmation({ oracle: settled, subject, receiptId: outcome.receiptId }, script)
     }
-    this.boardAutoRefusedThenDone(outcome, script)
     if (r.confirmed && outcome.escalation)
       rt.telemetry.recordCounter('coding_prove.confirm_escalation_rendered')
     const run = { script, output: r.text, exitCode: r.exitCode, outcome, confirmed: r.confirmed }
@@ -747,18 +731,6 @@ class MinimalCodingWorker {
       this.confirmed.push(c)
       this.counter('confirmed')
     } else this.counter('confirmed.duplicate')
-  }
-
-  /** The rounds' persisted auto refused-then-done receipts board like a `--prove` confirmation (board == run totals). */
-  private boardAutoRefusedThenDone(
-    out: Pick<ExploreScriptOutcome, 'autoRefusedThenDone'>,
-    script: string,
-  ): void {
-    for (const c of autoRefusedThenDoneConfirmationsOf(out, n => this.swarmCounter(n)))
-      this.boardConfirmation(
-        { oracle: c.oracle, subject: c.endpoint, receiptId: c.receiptId },
-        script,
-      )
   }
 
   /** The run signal is live and the bound deadline (if any) has not passed (the zero-prove notice's runway fact). */

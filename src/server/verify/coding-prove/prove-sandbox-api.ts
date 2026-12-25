@@ -366,7 +366,7 @@ export function parseStructuredProveResponse(
   )
 }
 
-/** One host diagnostic note a round recorded (e.g. the settlement auto-matrix summary). */
+/** One host diagnostic note a round recorded. */
 export interface ProveScriptNote {
   readonly label: string
   readonly detail?: string

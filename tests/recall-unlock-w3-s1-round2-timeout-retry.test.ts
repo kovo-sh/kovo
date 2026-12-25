@@ -84,7 +84,6 @@ function harness(steps: Step[], runHorizon: ProveRunHorizon) {
   const runner: ProveRoundRunner = {
     core,
     nextSessionSeq: () => ++seq,
-    autoRefusedThenDoneFiled: new Set(),
     scriptPhase: async (_core, round, _input, _state, _vm, _scope, opts) => {
       timeouts.push({ round, timeoutMs: opts.timeoutMs })
       const step = next()

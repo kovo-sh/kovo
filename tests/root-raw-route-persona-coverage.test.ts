@@ -97,7 +97,7 @@ describe('SwarmRouteLedger.coverage: raw route x persona facts', () => {
         ex('owner', 'GET', '/api/eps', 200),
       ],
     })
-    ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: [], wireIndexFile })
+    ledger.foldWireIndex(wireIndexFile)
     const wire = (op: string) => ({ op, origin: 'wire_index' })
     const drew = (persona: string, status: number) => ({ persona, status, locationTemplate: null })
     const expected = {

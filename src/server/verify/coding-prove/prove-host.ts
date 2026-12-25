@@ -98,8 +98,6 @@ import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { dispatchIdentityOf, protocolOpOf } from './prove-request-targets.ts'
 import { receiptExchangeIdsOf, receiptProbeExchangeIdOf } from './prove-receipt-probe.ts'
 import { settledRoundTwo, settleRound, verdictOracleOf } from './prove-host-settlement.ts'
-import { withExploreAutoMatrixRows } from './prove-explore-auto-matrix.ts'
-import { ExploreReplayLedger } from './wire-replay-matrix.ts'
 import { autoSettleOfExploreRound } from './prove-auto-settle.ts'
 import type { DiffCallRecord } from './prove-diff.ts'
 import { mintedRedirectCanaryOrigins } from './prove-explore-redirect-canary.ts'
@@ -123,12 +121,7 @@ import {
 } from './prove-round-lifecycle.ts'
 import { ExploreStateError } from './prove-explore-state.ts'
 import { describeRejection, type VmRejectionScope } from './vm-rejection-scope.ts'
-import { ProveAdoptUnusableResponseError } from './prove-explicit-bindings.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
-import {
-  autoRefusedThenDoneOfRound,
-  withAutoRefusedThenDoneRows,
-} from './prove-auto-refused-then-done.ts'
 import {
   HOST_PROMISE_HOOKS_ACTIVE,
   HOST_PROMISE_HOOKS_ACTIVE_HINT,
@@ -308,13 +301,12 @@ async function runRoundScriptPhase(
       // An unregistered misuse code fails closed to `sandbox_api_misuse` (a script defect, never `refuted`).
       const { known, reasonCode, environment } = proveSandboxMisuseOf(err.reasonCode)
       unregisteredMisuse = !known
-      // A host/lab capability gap (`fork_unavailable`, `burst_not_quiesced`) or an adopt content miss is its own stage,
-      // never the call-shape `sandbox_api_misuse` bucket (no API call repair fixes either).
-      const ownStage = environment || err instanceof ProveAdoptUnusableResponseError
+      // A host/lab capability gap (`fork_unavailable`, `burst_not_quiesced`) is its own stage,
+      // never the call-shape `sandbox_api_misuse` bucket (no API call repair fixes it).
       return {
         confirmed: false,
         pathTemplate,
-        failedStage: ownStage ? reasonCode : 'sandbox_api_misuse',
+        failedStage: environment ? reasonCode : 'sandbox_api_misuse',
         // The specific misuse (`browser_unavailable`, ...) stays the code; the coarse bucket is `errorClass`.
         reasonCode,
         errorClass: 'script_error',
@@ -354,17 +346,12 @@ export class CodingProveHost {
   private sessionSeq = 0
   /** The proof-round runner over this host's run-scoped state (`prove-round-runner.ts`). */
   private readonly rounds: ProveRoundRunner
-  /** Run ledger of SETTLED explore matrix rows: the run seam marks it at settlement (`wire-replay-matrix.ts`). */
-  readonly exploreReplay = new ExploreReplayLedger(() => this.core.personaMap)
-  /** Run-scoped: auto refused-then-done candidates whose kernel confirmation was already filed. */
-  private readonly autoRefusedThenDoneFiled = new Set<string>()
 
   constructor(opts: CodingProveHostOptions) {
     this.core = buildProveHostCore(opts)
     this.rounds = {
       core: this.core,
       nextSessionSeq: () => ++this.sessionSeq,
-      autoRefusedThenDoneFiled: this.autoRefusedThenDoneFiled,
       scriptPhase: runRoundScriptPhase,
       // Every proof round settles through the shared settlement core (sys-contract-canary 5d pin).
       settle: async (core, state, input, used) =>
@@ -481,8 +468,7 @@ export class CodingProveHost {
    * Explore mode: ONE zero-custody sandbox round (`kovo.round === 0`) with the proof rounds' capabilities
    * (`kovo.http` / `ws` / `mint`, `afterEach`, buffered `console`) and timeout; `afterEach` cleanups always
    * run. Its mints come from a private ephemeral oracle (`kovo_exp_*`), no exchange is custody-stamped, and each hop
-   * enters the origin quiesce barrier on the transport's own per-hop lease. It NEVER settles: no kernel, no finding;
-   * its admitted planted owner readbacks are only listed (`autoMatrix`) for the run seam's two-round proof path.
+   * enters the origin quiesce barrier on the transport's own per-hop lease. It NEVER settles: no kernel, no finding.
    */
   async runExploreScript(
     input: ProveExploreInput,
@@ -558,17 +544,15 @@ export class CodingProveHost {
           err instanceof ProveHttpTransportError ? 'http_error' : 'script_error',
       },
     )
-    // Admitted planted owner readbacks: rows the run seam settles through its two-round proof path.
     try {
-      const listed = withExploreAutoMatrixRows(this.core, opened, await out, this.exploreReplay)
-      if (opened === undefined) return listed
-      if (listed.ok && !listed.cleanupWarnings?.length)
+      const ran = await out
+      if (opened === undefined) return ran
+      if (ran.ok && !ran.cleanupWarnings?.length)
         this.core.warmExploreForks.noteSettledClean(opened.fork)
-      const rows = autoRefusedThenDoneOfRound(this.core, opened, this.autoRefusedThenDoneFiled)
       // The round's `kovo.diff` reading: the worker promotes a `promote` into its own `--prove` (never settled here).
-      const round = { ok: listed.ok, cleanupWarnings: listed.cleanupWarnings?.length ?? 0 }
+      const round = { ok: ran.ok, cleanupWarnings: ran.cleanupWarnings?.length ?? 0 }
       const autoSettle = autoSettleOfExploreRound(this.core, opened, round, diffCalls)
-      return { ...withAutoRefusedThenDoneRows(listed, rows), autoSettle }
+      return { ...ran, autoSettle }
     } finally {
       if (opened !== undefined) {
         this.core.wire.endSession(opened.session)
@@ -722,22 +706,14 @@ export class CodingProveHost {
     )
     const { result: r1, exchanges: ex1 } = attempt1
     const round1 = roundRecordOf(ex1, attempt1.out)
-    const autoRows = (...a: ProveRoundAttempt[]) => a.flatMap(x => x.out.autoRefusedThenDone)
     const cleanupRows = (...a: ProveRoundAttempt[]) => a.flatMap(x => x.out.cleanupWarnings)
     if (!r1.confirmed) {
       const settledR1 = rejected(r1, attempt1.notes, { round: 1, round1 })
       // C93 M4: an RBAC peer pivot on bound peer owner custody re-proves as a FRESH 2-round tenancy proof.
       const fresh = freshPeerTenancyProofOf(rawInput, r1, n => this.core.onCounter?.(n))
-      if (fresh === null)
-        return withCleanupWarnings(
-          withAutoRefusedThenDoneRows(settledR1, autoRows(attempt1)),
-          cleanupRows(attempt1),
-        )
+      if (fresh === null) return withCleanupWarnings(settledR1, cleanupRows(attempt1))
       const re = await this.settleProofScript(fresh, decisive, cancel)
-      return withCleanupWarnings(
-        withAutoRefusedThenDoneRows(re, [...autoRows(attempt1), ...(re.autoRefusedThenDone ?? [])]),
-        [...cleanupRows(attempt1), ...(re.cleanupWarnings ?? [])],
-      )
+      return withCleanupWarnings(re, [...cleanupRows(attempt1), ...(re.cleanupWarnings ?? [])])
     }
 
     const attempt2 = await runRoundInQuietWindow(
@@ -752,10 +728,7 @@ export class CodingProveHost {
     if (!r2.confirmed) {
       const round2 = roundRecordOf(attempt2.exchanges, attempt2.out)
       return withCleanupWarnings(
-        withAutoRefusedThenDoneRows(
-          rejected(r2, attempt2.notes, { round: 2, round1, round2 }),
-          autoRows(attempt1, attempt2),
-        ),
+        rejected(r2, attempt2.notes, { round: 2, round1, round2 }),
         cleanupRows(attempt1, attempt2),
       )
     }
@@ -766,25 +739,22 @@ export class CodingProveHost {
     // The hop tap's identity of the same sent request: the route ledger settles the operation it sighted.
     const identity = receiptProbe === undefined ? null : dispatchIdentityOf(receiptProbe)
     const receiptExchangeIds = [r1.receipt, r2.receipt].flatMap(r => [...receiptExchangeIdsOf(r)])
-    const confirmed = withAutoRefusedThenDoneRows<ProofScriptOutcome>(
-      {
-        confirmed: r1.confirmed && r2.confirmed,
-        oracle: verdictOracleOf(input.oracle, r2),
-        round: 2,
-        ...(resolvedPath !== undefined ? { pathTemplate: resolvedPath } : {}),
-        probeMethod: identity?.method ?? null,
-        probeDispatch: identity?.dispatch ?? null,
-        probeProtocolOp: receiptProbe === undefined ? null : protocolOpOf(receiptProbe),
-        reasonCode: r2.reasonCode,
-        // Same id scheme as the adapter's exchange-evidence `prove` receipts: `<runId>:<exchangeIds>`.
-        receiptId: `${this.core.runId}:${[...new Set(receiptExchangeIds)].join('+')}`,
-        receipt: {
-          round1: r1.receipt ?? null,
-          round2: r2.receipt ?? null,
-        },
+    const confirmed: ProofScriptOutcome = {
+      confirmed: r1.confirmed && r2.confirmed,
+      oracle: verdictOracleOf(input.oracle, r2),
+      round: 2,
+      ...(resolvedPath !== undefined ? { pathTemplate: resolvedPath } : {}),
+      probeMethod: identity?.method ?? null,
+      probeDispatch: identity?.dispatch ?? null,
+      probeProtocolOp: receiptProbe === undefined ? null : protocolOpOf(receiptProbe),
+      reasonCode: r2.reasonCode,
+      // Same id scheme as the adapter's exchange-evidence `prove` receipts: `<runId>:<exchangeIds>`.
+      receiptId: `${this.core.runId}:${[...new Set(receiptExchangeIds)].join('+')}`,
+      receipt: {
+        round1: r1.receipt ?? null,
+        round2: r2.receipt ?? null,
       },
-      autoRows(attempt1, attempt2),
-    )
+    }
     return withCleanupWarnings(confirmed, cleanupRows(attempt1, attempt2))
   }
 }

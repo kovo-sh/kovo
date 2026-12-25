@@ -6,22 +6,14 @@
  *   2. a premise-verified bodyless `204` RBAC write captured by `captureIntraTenantRbacSnapshot` (persisted label
  *      `access_control`) routes to Tier 2 as `structural_block`, exactly like its `intra_tenant_rbac` spellings;
  *   3. the selector persists every admissible lead and every distinct-object alternate witness (no pre-persistence cap);
- *   4. route-ledger settlement is keyed by oracle: one oracle's verdict never retires (nor pre-empts) a `foreign_canary`,
- *      and an auto-matrix wire leak retires only on its own oracle's verdict;
- *   5. a truncated (`inconclusive`) auto-matrix sweep is never settled as a clean `no_wire_leak`: re-offered once, then
- *      settled as `sweep_inconclusive`, and it never settles its operation in the route ledger.
+ *   4. route-ledger settlement is keyed by oracle: one oracle's verdict never retires (nor pre-empts) a `foreign_canary`.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import type { ExploreAutoMatrixRow } from '../src/server/core/ports/explore-auto-matrix.ts'
-import type {
-  ExploreScriptExchange,
-  ExploreScriptOutcome,
-  ProofScriptOutcome,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import {
   SwarmRouteLedger,
@@ -40,8 +32,6 @@ import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
-import { settleExploreAutoMatrix } from '../src/server/verify/coding-prove/prove-explore-auto-matrix.ts'
-import { ExploreReplayLedger } from '../src/server/verify/coding-prove/wire-replay-matrix.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
 import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
@@ -519,13 +509,6 @@ const settle = (ledger: SwarmRouteLedger, oracle: string, opId: string, confirme
       confirmed ? { confirmed: true, receiptId: `rcpt-${oracle}` } : { confirmed: false },
     ),
   )
-const matrixRow = (verdict: ExploreAutoMatrixRow['verdict']): ExploreAutoMatrixRow => ({
-  owner: 'principal_a',
-  replay: { trigger: 'canary_bytes', headers: {} },
-  url: `${ORIGIN}/api/docs/5`,
-  endpoint: `GET ${ORIGIN}/api/docs/:id`,
-  verdict,
-})
 
 describe('oracle-keyed swarm route settlement', () => {
   test('settling another oracle never retires a foreign_canary, nor keeps a later one from posting', () => {
@@ -548,7 +531,7 @@ describe('oracle-keyed swarm route settlement', () => {
     assert.equal(counters['wire_lead.settled_before_post'], undefined)
   })
 
-  test('an auto-matrix wire leak retires only on its own oracle; a differential fact on any oracle', () => {
+  test('a differential fact retires on any oracle confirming its operation', () => {
     const { ledger, counters, posted, fold } = routeLedger()
     fold([
       sighting('principal_a', 'GET', '/api/docs/5', 200),
@@ -558,89 +541,7 @@ describe('oracle-keyed swarm route settlement', () => {
       posted.map(a => a.kind),
       ['principal_split'],
     )
-    const leak = matrixRow({
-      kind: 'rejected',
-      oracle: 'tenancy_canary',
-      reasonCode: 'tenancy_victim_canary_absent',
-      witness: { kind: 'wire_leak_unconfirmed', note: 'leaked: principal_b' },
-      leakCells: [],
-    })
-    ledger.foldRound({ workerId: 'w1', roundId: 'r2', autoMatrix: [leak], wireIndexFile: null })
-    assert.deepEqual(
-      posted.map(a => a.kind),
-      ['principal_split', 'wire_leak_unconfirmed'],
-    )
     settle(ledger, 'intra_tenant_rbac', 'GET /api/docs/5', true)
     assert.equal(counters['wire_lead.retired.principal_split'], 1)
-    assert.equal(counters['wire_lead.retired.wire_leak_unconfirmed'], undefined)
-    settle(ledger, 'tenancy_canary', 'GET /api/docs/5', true)
-    assert.equal(counters['wire_lead.retired.wire_leak_unconfirmed'], 1)
-  })
-})
-
-// ------------------------------------------------------------------------------------------------
-// 5. A truncated auto-matrix sweep never settles as `no_wire_leak`
-// ------------------------------------------------------------------------------------------------
-
-describe('inconclusive auto-matrix sweeps', () => {
-  const pending: ExploreScriptOutcome = {
-    ok: true,
-    logs: [],
-    exchanges: [],
-    autoMatrix: [matrixRow({ kind: 'pending' })],
-  } as unknown as ExploreScriptOutcome
-  const truncated = async (): Promise<ProofScriptOutcome> => ({
-    confirmed: false,
-    oracle: 'tenancy_canary',
-    round: 2,
-    reasonCode: 'tenancy_victim_canary_absent',
-    autoMatrixSweep: {
-      wire: 'inconclusive',
-      summary: 'auto_matrix: 3/9 cells (allowance_exhausted)',
-      leakCells: [],
-    },
-  })
-
-  test('re-offered once, then settled as sweep_inconclusive (never no_wire_leak), and never settles its route', async () => {
-    const counters: string[] = []
-    const replay = new ExploreReplayLedger(() => new Map())
-    const settleOnce = () =>
-      settleExploreAutoMatrix(
-        pending,
-        { kind: 'ungated', reason: 'no_engine_stop_gate' },
-        truncated,
-        () => {},
-        replay,
-        n => counters.push(n),
-      )
-    const first = await settleOnce()
-    assert.deepEqual(first.autoMatrix?.[0]?.verdict, {
-      kind: 'deferred',
-      reason: 'sweep_inconclusive',
-    })
-    assert.equal(replay.settledKeys.size, 0, 'a truncated sweep is not settled run-wide')
-    assert.deepEqual(counters, [
-      'coding_prove.explore_auto_matrix.typed_request',
-      'coding_prove.explore_auto_matrix.sweep_inconclusive_unsettled',
-    ])
-
-    const second = await settleOnce()
-    const v = second.autoMatrix?.[0]?.verdict
-    assert.equal(v?.kind, 'rejected')
-    assert.equal(v?.kind === 'rejected' ? v.witness.kind : null, 'sweep_inconclusive')
-    assert.equal(replay.settledKeys.size, 1)
-
-    const { ledger, posted, fold } = routeLedger()
-    fold([
-      sighting('principal_a', 'GET', '/api/docs/5', 200),
-      sighting('principal_b', 'GET', '/api/docs/5', 200),
-    ])
-    ledger.foldRound({
-      workerId: 'w1',
-      roundId: 'r2',
-      autoMatrix: second.autoMatrix ?? [],
-      wireIndexFile: null,
-    })
-    assert.ok(posted.every(a => a.kind !== 'wire_leak_unconfirmed'))
   })
 })

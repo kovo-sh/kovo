@@ -72,7 +72,7 @@ test('a served spec publishes paramSlots after wire_index and source sightings, 
   const wireIndexFile = join(plane, 'wire-index.jsonl')
   const frame = { method: 'GET', url: `${TARGET}/reports`, status: 200, visit: 'v1', line: 1 }
   writeFileSync(wireIndexFile, `${JSON.stringify({ ...frame, persona: 'alice' })}\n`)
-  ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: [], wireIndexFile })
+  ledger.foldWireIndex(wireIndexFile)
   ledger.declareSource([{ method: 'PUT', pathTemplate: '/notes' }])
   ledger.seedDeclaredRoutes([{ method: 'POST', pathTemplate: '/declared' }])
   assert.deepEqual(discoveredOps(ledger), ['GET /reports', 'PUT /notes', 'POST /declared'])
