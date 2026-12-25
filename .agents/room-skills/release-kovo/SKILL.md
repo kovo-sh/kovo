@@ -60,6 +60,7 @@ Constants:
      [ "$KR_RC" -eq 0 ] || echo "BLOCKED: open kernel post-review(s) at ${TARGET_SHA}"
      node scripts/check-post-merge-review.mts --fail-on-open || echo "BLOCKED: open post-merge review P0(s)"
      ```
+   - **Quarantine blocker:** `node scripts/check-release-quarantine.mts --ref "$TARGET_SHA"` must exit 0 (`release.yml` `prepare` fails on any `tests/QUARANTINE.json` entry).
 
 3. Summarize what ships (`git log --oneline "${PREV_TAG}..${TARGET_SHA}"`); stop if zero commits.
 

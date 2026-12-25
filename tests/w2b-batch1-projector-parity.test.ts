@@ -155,6 +155,8 @@ describe('live projector settlement', () => {
         })
       const counter = `coding_prove.route_settlement.dispatched.${c.arm}`
       const dispatched = rt.counters()[counter] ?? 0
+      const direct = `kis.direct.${c.arm}_evaluated`
+      const evaluated = rt.counters()[direct] ?? 0
       const vuln = await prove('vuln')
       assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
       assert.equal(vuln.round, 2)
@@ -167,6 +169,8 @@ describe('live projector settlement', () => {
         (rt.counters()[counter] ?? 0) >= dispatched + 3,
         'both rounds + the twin dispatched',
       )
+      // Codec-less families: every kernel evaluation is accounted for by its probe, never as a KIS capsule.
+      assert.ok((rt.counters()[direct] ?? 0) >= evaluated + 3, direct)
     })
 })
 

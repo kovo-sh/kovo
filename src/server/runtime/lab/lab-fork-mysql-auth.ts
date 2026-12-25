@@ -191,10 +191,14 @@ export async function accountSource(
   }
   const role = flavor === 'mariadb' ? 'is_role' : "'N'"
   const rows = await query(run, login, clientBin, `SELECT User, Host, ${role} FROM mysql.user`)
+  // MariaDB (roles are `is_role` rows) and MySQL 5.7 (no roles) have no such table.
+  const edgesTable =
+    'SELECT TABLE_NAME FROM information_schema.TABLES ' +
+    "WHERE TABLE_SCHEMA = 'mysql' AND TABLE_NAME = 'role_edges'"
   const edges =
-    flavor === 'mysql'
-      ? await query(run, login, clientBin, 'SELECT FROM_USER, FROM_HOST FROM mysql.role_edges')
-      : []
+    (await query(run, login, clientBin, edgesTable)).length === 0
+      ? []
+      : await query(run, login, clientBin, 'SELECT FROM_USER, FROM_HOST FROM mysql.role_edges')
   const roleAccounts = new Set(edges.map(([user = '', host = '']) => account(user, host)))
   const pluginSql =
     'SELECT name, dl FROM mysql.plugin WHERE name IN (SELECT plugin FROM mysql.user)'
@@ -259,7 +263,12 @@ async function dumpedAccountsSql(
   source: Extract<MysqlAccountSource, { kind: 'dumped_grants' }>,
 ): Promise<AccountsSql> {
   const { login, clientBin } = client
-  const hex = client.flavor === 'mysql' ? 'SET SESSION print_identified_with_as_hex = ON; ' : ''
+  // A server without it (MariaDB, MySQL 5.7) prints its hashes as text.
+  const hexSql = "SHOW VARIABLES WHERE Variable_name = 'print_identified_with_as_hex'"
+  const hex =
+    (await query(run, login, clientBin, hexSql)).length === 0
+      ? ''
+      : 'SET SESSION print_identified_with_as_hex = ON; '
   const preUsers = source.plugins.map(
     p => `INSTALL PLUGIN ${ident(p.name)} SONAME ${literal(p.library)};`,
   )

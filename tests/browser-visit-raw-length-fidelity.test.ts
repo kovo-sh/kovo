@@ -47,6 +47,7 @@ import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scope
 import { redact } from '../src/server/redact.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
+import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { assessEnvelopeCompleteness } from '../src/server/kernel/evidence-view/wire-completeness.ts'
 import type { LiveRoleDenialExchange } from '../src/server/engine/live-role-denial-ledger.ts'
@@ -106,6 +107,8 @@ async function visitHarness(
   const factLog = new HostFactLog()
   const persisted: BrokerExchangeResult[] = []
   const ledger: LiveRoleDenialExchange[] = []
+  const denials = new LiveRoleDenialLedger({ custodyOf: () => [] })
+  denials.recordExchange = ex => void ledger.push(ex)
   const records: WireTapRecord[] = []
   const recorder = createBrowserVisitRecorder({
     grant: { personas: new Map() },
@@ -115,7 +118,7 @@ async function visitHarness(
       persisted.push(x)
       return `ex_${persisted.length}`
     },
-    roleDenialLedger: { recordExchange: ex => ledger.push(ex), markOriginTruncated: () => {} },
+    liveRoleDenial: { ledger: denials },
   })
   const exchangeIds: string[] = []
   const site: WireTapSite = {
@@ -204,7 +207,7 @@ describe('rendered-visit host facts keep the wire body length', () => {
       count: () => undefined,
       factLog,
       persist: () => 'ex_again',
-      roleDenialLedger: { recordExchange: () => {}, markOriginTruncated: () => {} },
+      liveRoleDenial: { ledger: new LiveRoleDenialLedger({ custodyOf: () => [] }) },
     })
     again.record(persisted[0]!, null)
     assert.ok(!factLog.getExchange('ex_again')?.rawResponseBody?.includes(TOKEN))

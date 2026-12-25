@@ -17,10 +17,13 @@ import type {
   ExplorePriorSighting,
   RuntimeHttpRequest,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { egressUniverseOf } from '../live-egress-disposable.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import { dispatchQueryOf, effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
-import { type EgressUniverse, exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
+import {
+  type EgressUniverse,
+  egressUniverseOf,
+  exchangeUniverseIdOf,
+} from '../../core/ids/exchange-universe.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { redirectLocationTemplateOf } from '../../core/http/redirect-location.ts'
 import { assertNever } from './seam-contracts.ts'

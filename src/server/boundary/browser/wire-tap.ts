@@ -23,6 +23,7 @@ import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard } from '..
 import type { OperationDisposition } from '../../core/discovery/operation-ledger-types.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { brokerRoundIdOf } from '../../broker-session-isolation.ts'
+import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import type { HopCustody, RuntimeForkDial, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
@@ -586,7 +587,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   const cacheKey = staticChunkKey(site, req, assetHydration, persona)
   if (await serveCachedStaticChunk(route, site, req, cacheKey)) return
   const capture: { raw: RawUpstreamResponse | null } = { raw: null }
-  const hop = openBrowserHopDispatch({ grant: site.grant, url, method, assetHydration })
+  const hop = openBrowserHopDispatch({ grant: site.grant, url, method, assetHydration, universe: egressUniverseOf(scope.forkDial) })
   try {
     // A proof round's page re-enters the round's own exclusive hold on the origin instead of queueing behind it.
     admission = await site.quiesceOf(url.origin)

@@ -18,7 +18,6 @@ import {
   sealHostBindingLedger,
 } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import type { HostOrderFields } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { credentialStamp } from '../src/server/verify/coding-prove/prove-round-credential-custody.ts'
 import { evaluateTenancyCanary, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
@@ -48,6 +47,8 @@ interface Hop {
   /** Header names the broker attested it added to the wire (`wireRequest.hostAddedHeaders`); absent = unattested. */
   readonly brokerAdded?: readonly string[]
   readonly role?: string | null
+  /** The structured byte body the hop sent (its recorded text shows a binary leaf as a digest only). */
+  readonly wireBody?: RecordedProveExchange['wireRequestBody']
   /** The broker's superseded-credential-generation tag rode the exchange (`evidenceInvalid`). */
   readonly stale?: boolean
 }
@@ -87,6 +88,7 @@ function exchangeOf(h: Hop): RecordedProveExchange {
     ...(h.brokerAdded
       ? { wireRequest: { hostAddedHeaders: h.brokerAdded, csrf: 'not_bound' } }
       : {}),
+    ...(h.wireBody ? { wireRequestBody: h.wireBody } : {}),
     ...(h.stale ? { evidenceInvalid: 'stale_generation' as const } : {}),
   }
 }
@@ -115,16 +117,18 @@ function personaOf(
   }
 }
 
+/** The hops as a sealed round hands them to the ledger: the exchanges and each one's host order. */
+const roundOf = (hops: readonly Hop[]) => ({
+  exchanges: hops.map(exchangeOf),
+  factExchanges: hops.map(h => ({ exchangeId: h.id, sentOrder: h.sent, doneOrder: h.done })),
+})
+
 function ledgerOf(
   hops: readonly Hop[],
   personas?: readonly CodingProvePersonaInfo[],
 ): BindingLedger {
-  const order = new Map(
-    hops.map(h => [h.id, { sentOrder: h.sent, doneOrder: h.done } satisfies HostOrderFields]),
-  )
   return openBindingLedger({
-    exchanges: hops.map(exchangeOf),
-    hostOrder: id => order.get(id) ?? { sentOrder: null, doneOrder: null },
+    round: roundOf(hops),
     personas: personas ?? [personaOf('alice'), personaOf('bob'), personaOf('carol')],
   })
 }
@@ -474,8 +478,10 @@ describe('stale_generation (broker credential-generation custody, OB Phase B0)',
       evidenceInvalid: 'unknown_tag',
     } as unknown as RecordedProveExchange
     const l = openBindingLedger({
-      exchanges: [untyped],
-      hostOrder: () => ({ sentOrder: 3, doneOrder: 4 }),
+      round: {
+        exchanges: [untyped],
+        factExchanges: [{ exchangeId: untyped.exchangeId, sentOrder: 3, doneOrder: 4 }],
+      },
       personas: [personaOf('alice')],
     })
     assert.equal(refusalOf(l, { kind: 'owner_create', create: 'create' }), 'stale_generation')
@@ -486,13 +492,35 @@ describe('stale_generation (broker credential-generation custody, OB Phase B0)',
     assert.equal(refusalOf(created([early, MINT, CARRY]), lineage), 'lineage_value_not_fresh')
   })
 
+  it('a file part or binary body that carried the value early voids its lineage; other bytes do not', () => {
+    const upload = (bytes: string): Hop['wireBody'][] => {
+      const contentBase64 = Buffer.from(bytes, 'utf8').toString('base64')
+      return [
+        { multipartParts: [{ name: 'file', filename: 'a.bin', contentBase64 }] },
+        { bodyBase64: contentBase64 },
+      ]
+    }
+    const early = (wireBody: Hop['wireBody']): Hop => ({
+      ...{ id: 'early', sent: 1, done: 2, method: 'POST', body: '[sha256 of 12 bytes]' },
+      ...(wireBody ? { wireBody } : {}),
+    })
+    for (const wireBody of upload('ref=obj-5521'))
+      assert.equal(
+        refusalOf(created([early(wireBody), MINT, CARRY]), lineage),
+        'lineage_value_not_fresh',
+      )
+    for (const wireBody of upload('ref=obj-0000'))
+      assert.equal(
+        recordBindingObservation(created([early(wireBody), MINT, CARRY]), lineage).kind,
+        'recorded',
+      )
+  })
+
   it('the live seal keeps a stale create as a typed refusal and seals no principal for it', () => {
     const sealed = sealHostBindingLedger({
       kind: 'live',
       source: {
-        exchanges: [{ ...MINT, stale: true }, READ].map(exchangeOf),
-        hostOrder: id =>
-          id === 'create' ? { sentOrder: 3, doneOrder: 4 } : { sentOrder: 5, doneOrder: 6 },
+        round: roundOf([{ ...MINT, stale: true }, READ]),
         personas: [personaOf('alice')],
       },
       claims: [{ kind: 'owner_create', create: 'create' }, readback],
@@ -662,9 +690,6 @@ describe('sealHostBindingLedger (OB-W1C live capture + KIS replay round trip)', 
     target: '/x/obj-5521',
     role: null,
   }
-  const order = new Map(
-    [create, read, carrier].map(h => [h.id, { sentOrder: h.sent, doneOrder: h.done }]),
-  )
   const claims: readonly BindingObservationClaim[] = [
     { kind: 'owner_readback', create: 'create', readback: 'read' },
     { kind: 'owner_create', create: 'create' },
@@ -677,8 +702,7 @@ describe('sealHostBindingLedger (OB-W1C live capture + KIS replay round trip)', 
     sealHostBindingLedger({
       kind: 'live',
       source: {
-        exchanges: [create, read, carrier].map(exchangeOf),
-        hostOrder: id => order.get(id) ?? { sentOrder: null, doneOrder: null },
+        round: roundOf([create, read, carrier]),
         personas: [personaOf('alice'), personaOf('bob')],
       },
       claims,

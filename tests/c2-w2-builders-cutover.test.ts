@@ -63,7 +63,9 @@ test('Step-0 fence: the clone owns the error-statement and parameter logging set
   ]
   const kept = clonePgServerArgs(hostile)
   assert.deepEqual(kept, ['-c', 'work_mem=8MB'], 'only the unrelated live setting rides')
-  const journal = pgStatementJournalArgs()
+  const journal = pgStatementJournalArgs(
+    'log_parameter_max_length\nlog_parameter_max_length_on_error\n',
+  )
   for (const owned of [
     'log_min_error_statement=error',
     'log_parameter_max_length=-1',

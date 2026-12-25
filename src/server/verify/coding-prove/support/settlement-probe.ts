@@ -5,7 +5,7 @@
  */
 import { isBodilessReadMethod } from '../../../core/http/method-semantics.ts'
 import type { AuthenticatedPersona } from '../../../core/ports/surface-types.ts'
-import { ambiguousProbeTagOf, type AmbiguousProbeTag } from '../prove-probe-tag.ts'
+import { probeSlotOf, type AmbiguousProbeTag } from '../prove-probe-tag.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import {
   decodedRequestOf,
@@ -181,10 +181,9 @@ export function selectSettlementProbe<E extends RecordedProveExchange>(
   candidate: (ex: E) => boolean,
 ): SettlementProbeSelection<E> {
   // Several `probe` tags fail fast (never a silent first pick): the worker re-tags exactly one decisive step.
-  const ambiguous = ambiguousProbeTagOf(exchanges)
-  if (ambiguous) return ambiguous
-  const probe = exchanges.find(e => e.roleTag === 'probe')
-  if (probe) return { kind: 'probe', probe }
+  const slot = probeSlotOf(exchanges)
+  if (slot.kind === 'ambiguous') return slot.tag
+  if (slot.kind === 'one') return { kind: 'probe', probe: slot.probe }
   const candidates = exchanges.filter(
     e => !isHostSlot(e) && isAuthenticatedActor(e) && candidate(e),
   )

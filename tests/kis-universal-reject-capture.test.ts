@@ -1,5 +1,5 @@
 /**
- * W0-KIS-SPINE (rung 1, `<5s`, $0, unmocked): the one `projectLive` KIS tap and the `custody: 'host_gap'` codec.
+ * W0-KIS-SPINE (rung 1, `<5s`, $0, unmocked): the one `judgeKernelWithKis` KIS tap and the `custody: 'host_gap'` codec.
  *   - a live `query_differential` round over a loopback target persists a replayable capsule, confirmed (injectable
  *     filter) AND rejected (parameterized clean twin), and its activation counter fires;
  *   - those capsules stay Tier 1 diagnosis: they open no lead and mark no operation attempted;
@@ -119,7 +119,7 @@ function persisted(snapshot: KernelInputSnapshotV1) {
 
 const reread = (raw: unknown) => readKernelInputSnapshot(JSON.stringify(raw), KIS_INLINE_ONLY)
 
-test('projectLive captures query_differential live: replayable, secret-free, and never a lead input', async t => {
+test('judgeKernelWithKis captures query_differential live: replayable, secret-free, and never a lead input', async t => {
   const target = await startTarget(t)
   const host = await createSeamScanSharedHost()
   const rt = await createSeamScanRuntimeOnHost(

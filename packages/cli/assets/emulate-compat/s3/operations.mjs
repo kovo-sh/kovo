@@ -50,6 +50,7 @@ const ERRORS = {
   badVersionId: () => fail(400, 'InvalidArgument', 'Invalid version id specified'),
   malformedXml: () => fail(400, 'MalformedXML', COMPLETE_ERRORS.MalformedXML),
   noSuchUpload: () => fail(404, 'NoSuchUpload', 'The specified upload does not exist. It may have been aborted or completed.'),
+  preconditionFailed: () => fail(412, 'PreconditionFailed', 'At least one of the pre-conditions you specified did not hold'),
   notAllowed: (headers = {}) => fail(405, 'MethodNotAllowed', 'The specified method is not allowed against this resource.', headers),
 }
 /** What S3 says about a multipart upload it cannot complete. */
@@ -160,6 +161,39 @@ function byteRange(header, size) {
 }
 
 /**
+ * Whether a header lists an object's ETag, undefined without that header.
+ * @param {Headers} headers @param {string} name @param {StoredObject} object
+ */
+const listsEtag = (headers, name, object) =>
+  headers.get(name)?.split(',').map(t => t.trim().replace(/^W\//, '').replaceAll('"', '')).some(t => t === '*' || t === object.etag)
+
+/**
+ * Whether the conditions on an object that is read or copied hold: an ETag condition decides over the date condition beside it.
+ * @param {Headers} headers @param {'if-' | 'x-amz-copy-source-if-'} prefix @param {StoredObject} object
+ * @returns {'holds' | 'failed' | 'not_modified'}
+ */
+function checkConditions(headers, prefix, object) {
+  // An absent or unreadable date is NaN, which compares false: no condition.
+  const date = name => Date.parse(headers.get(prefix + name) ?? '')
+  const modified = Math.floor(object.modified / 1000) * 1000
+  if (!(listsEtag(headers, `${prefix}match`, object) ?? !(modified > date('unmodified-since')))) return 'failed'
+  return listsEtag(headers, `${prefix}none-match`, object) ?? modified <= date('modified-since') ? 'not_modified' : 'holds'
+}
+
+/**
+ * Refuse a write whose conditions on the key's current object do not hold; S3 has only ETag conditions for writes.
+ * @param {Headers} headers @param {StoredObject | undefined} current
+ */
+function requireWritable(headers, current) {
+  const noneMatch = headers.get('if-none-match')
+  if (noneMatch !== null && noneMatch !== '*')
+    throw fail(501, 'NotImplemented', 'A header you provided implies functionality that is not implemented')
+  if (current === undefined) {
+    if (headers.has('if-match')) throw ERRORS.noSuchKey()
+  } else if (noneMatch !== null || listsEtag(headers, 'if-match', current) === false) throw ERRORS.preconditionFailed()
+}
+
+/**
  * The fake S3 over a set of buckets and access keys.
  * @param {{ buckets: { name: string, publicRead: boolean }[], keys: readonly AccessKey[], endpointHost: string,
  *   now: () => number }} opts `endpointHost`: the fake's own host name (requests to it are path-style)
@@ -220,12 +254,9 @@ export function createS3({ buckets: seeded, keys, endpointHost, now }) {
       if (!signed) throw fail(400, 'InvalidRequest', 'Request specific response headers cannot be used for anonymous GET requests.')
       headers.set(header, value)
     }
-    const tags = name => req.headers.get(name)?.split(',').map(t => t.trim().replace(/^W\//, '').replaceAll('"', ''))
-    const [match, noneMatch] = [tags('if-match'), tags('if-none-match')]
-    const hit = list => list.includes('*') || list.includes(object.etag)
-    if (match !== undefined && !hit(match)) throw fail(412, 'PreconditionFailed', 'At least one of the pre-conditions you specified did not hold')
-    const since = Date.parse(req.headers.get('if-modified-since') ?? '')
-    if (noneMatch !== undefined ? hit(noneMatch) : Math.floor(object.modified / 1000) * 1000 <= since) return empty(304, headers)
+    const condition = checkConditions(req.headers, 'if-', object)
+    if (condition === 'failed') throw ERRORS.preconditionFailed()
+    if (condition === 'not_modified') return empty(304, headers)
     const range = byteRange(req.headers.get('range'), object.bytes.length)
     const bytes = range === null ? object.bytes : object.bytes.subarray(range.start, range.end + 1)
     if (range !== null) headers.set('content-range', `bytes ${range.start}-${range.end}/${object.bytes.length}`)
@@ -345,7 +376,7 @@ export function createS3({ buckets: seeded, keys, endpointHost, now }) {
     }
   }
 
-  /** The object an `x-amz-copy-source` header names, and the answer headers that name its version. */
+  /** The object an `x-amz-copy-source` header names, if the conditions on it hold, and the answer headers for its version. */
   function copySource(req) {
     const raw = (req.headers.get('x-amz-copy-source') ?? '').replace(/^\//, '')
     const [path, versionId] = raw.split('?versionId=')
@@ -357,6 +388,7 @@ export function createS3({ buckets: seeded, keys, endpointHost, now }) {
     if (id !== undefined && findVersion(bucket, key, id)?.kind === 'delete_marker')
       throw fail(400, 'InvalidRequest', 'The source of a copy request may not specifically refer to a delete marker by version id.')
     const version = versionOf(bucket, key, id)
+    if (checkConditions(req.headers, 'x-amz-copy-source-if-', version.object) !== 'holds') throw ERRORS.preconditionFailed()
     return { object: version.object, headers: sourceHeaders(bucket, version) }
   }
 
@@ -480,6 +512,7 @@ export function createS3({ buckets: seeded, keys, endpointHost, now }) {
           number: Number(elements(part, 'PartNumber')[0]),
           etag: unescapeXml(elements(part, 'ETag')[0] ?? '').trim().replaceAll('"', ''),
         }))
+        requireWritable(req.headers, currentObject(bucket, target.key))
         const done = completeUpload(bucket, id, listed, now())
         if (done.kind === 'invalid') throw fail(400, done.code, COMPLETE_ERRORS[done.code])
         return xml(200, 'CompleteMultipartUploadResult',
@@ -514,8 +547,7 @@ export function createS3({ buckets: seeded, keys, endpointHost, now }) {
         return xml(200, 'InitiateMultipartUploadResult', `${tag('Bucket', bucket.name)}${tag('Key', target.key)}${tag('UploadId', id)}`)
       }
       case 'PUT': {
-        if (req.headers.get('if-none-match') === '*' && currentObject(bucket, target.key) !== undefined)
-          throw fail(412, 'PreconditionFailed', 'At least one of the pre-conditions you specified did not hold')
+        requireWritable(req.headers, currentObject(bucket, target.key))
         const own = requestSettings(req, query)
         if (!req.headers.has('x-amz-copy-source')) {
           const version = putObject(bucket, target.key, body, own, now())

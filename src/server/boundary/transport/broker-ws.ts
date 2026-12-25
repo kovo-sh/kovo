@@ -18,6 +18,7 @@ import { boundSignal, requireWebsocketResult, websocketResponse } from './pipeli
 import type { ExchangeHooks, WebsocketWireResult } from './spi.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { canonicalizeCallerHeaders, preferredPinnedAddress } from './broker-helpers.ts'
+import { quiesceLaneOf } from './broker-origin-quiesce.ts'
 import { BrokerHttpBase } from './broker-http.ts'
 import { parseCookieHeaderPairs } from './broker-jar-cookies.ts'
 import { openPersonaChannel } from './broker-jar-incarnation.ts'
@@ -614,13 +615,15 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
         // C47-MWPI: a WS session can mutate through frames, so it waits out a foreign exclusive prove/race hold
         // and counts as an in-flight origin mutation until its hop releases; a caller-held lease is re-entered.
         const hold = req.quiesceHold
+        const leaseToken = hold ? hold.leaseToken : null
+        const lane = quiesceLaneOf({ origin: initialOrigin, forkDial })
         const quiesceHop = (signal: AbortSignal, reason: string) =>
           this.enterOriginQuiesce({
             runKey: wsScopeRunKey,
-            origins: [initialOrigin],
+            origins: [lane],
             mode: 'EXPLORE_MUTATION',
             mutating: true,
-            leaseToken: hold ? hold.leaseToken : null,
+            leaseToken,
             workerId: hold ? hold.workerId : 'broker:ws',
             signal,
             event: {

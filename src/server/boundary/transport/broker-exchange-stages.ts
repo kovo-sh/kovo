@@ -361,7 +361,10 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       callerSignal: s.signal,
       callerRevocation: req.allowSessionDestructive === true,
       // A mutated credential's rejection is the probe's evidence: an auth-mutated hop never re-auths or retries.
+      // Recovery re-executes the ORIGINAL request: a write the target already answered with a redirect may have been
+      // applied, so no later hop of its exchange recovers (a write is sent once; the next exchange heals the session).
       autoReauth:
+        !(ctx.hop.index > 0 && this.isMutatingMethod(req.method, req.body)) &&
         (jar.kind !== 'tripped' || classified.expired) &&
         req.disableAutoReauth !== true &&
         !reauthAttempted &&

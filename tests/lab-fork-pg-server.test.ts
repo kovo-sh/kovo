@@ -120,6 +120,7 @@ function harness(
     readonly fail?: (argv: readonly string[]) => boolean
     readonly answer?: (argv: readonly string[]) => string | undefined
     readonly authid?: 't' | 'f'
+    readonly major?: number
     readonly hba?: string
     readonly others?: readonly PgForkEngineHost[]
     readonly primary?: PgForkEnginePrimary
@@ -132,6 +133,7 @@ function harness(
     servers: [{ container: LIVE.container, aliases: ['db', 'postgres'], mounts: opts.mounts }],
     fronts: [{ container: 'kovo-lab-dbtap-0011', aliases: ['db', 'pg-primary'] }],
     authid: opts.authid,
+    major: opts.major,
     hba: opts.hba,
     others: opts.others,
     primary: opts.primary,
@@ -420,6 +422,32 @@ test('freezePgServerS0 reaps the init container and the S_0 volume when the rest
   assert.ok(!readdirSync(h.stateDir).some(f => f.startsWith('pg-fork-s0-')))
 })
 
+/** The journal settings only PostgreSQL 13 and later have: an older server refuses to start on their names. */
+const PARAMETER_SETTINGS = ['log_parameter_max_length', 'log_parameter_max_length_on_error']
+
+for (const major of [12, 13])
+  test(`PostgreSQL ${major}: the clone starts with the journal settings its live server has`, async t => {
+    const h = harness(t, { major })
+    const s0 = await frozen(h)
+    await startForkIsolation(
+      h.io,
+      {
+        ...{ runId: 'run-iso', servers: [s0], peers: [], resolver: ENGINE },
+        ...{ readyTimeoutMs: 2_000, signal: signal() },
+      },
+      { runId: 'run-iso', created: [] },
+    )
+    const [clone = []] = h.engine.clones
+    const settings = flagValues(clone, '-c')
+    assert.ok(
+      settings.includes('log_statement=all') && settings.includes('log_directory=kovo-journal'),
+    )
+    assert.deepEqual(
+      settings.filter(s => s.startsWith('log_parameter_')),
+      major < 13 ? [] : PARAMETER_SETTINGS.map(name => `${name}=-1`),
+    )
+  })
+
 async function frozen(h: ReturnType<typeof harness>): Promise<PgServerS0> {
   const spec = await specOf(h)
   return freezePgServerS0(h.io, { runId: 'run-iso', spec, identities: [LIVE], signal: signal() })
@@ -460,7 +488,7 @@ test('startForkIsolation runs a hardened clone only on a fresh --internal bridge
   assert.deepEqual(flagValues(clone, '--network-alias'), s0.spec.aliases)
   assert.deepEqual(clone.slice(clone.indexOf('--') + 1), [
     PG_FORK_ENGINE_IMAGE,
-    ...pgStatementJournalArgs(),
+    ...pgStatementJournalArgs(PARAMETER_SETTINGS.join('\n')),
     '-D',
     PG_FORK_ENGINE_DATA_DIR,
     '-p',

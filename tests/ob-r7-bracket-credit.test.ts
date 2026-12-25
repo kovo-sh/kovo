@@ -16,6 +16,7 @@
  * nothing (pinned `r305-ob-r7-bracket-credit-assignee-6acdda181ccf-fp`).
  */
 import assert from 'node:assert/strict'
+import { unloggedRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
@@ -149,7 +150,7 @@ function liveLedgerOf(c: CorpusCase): SealedHostBindingLedger {
   for (const x of exchanges) recordHostOrder(state, x.exchangeId, ...pin.hostOrder[x.exchangeId]!)
   const personaMap = new Map(c.personas.map(p => [p.handle, personaOf(c, p.handle)]))
   const core = { personaMap } as unknown as ProveHostCore
-  return tenancyBindingLedgerOf(core, state, {
+  return tenancyBindingLedgerOf(core, state, unloggedRoundEnvelope(state), {
     victimCanary: CANARY,
     probe: { exchangeId: 'no-db-span-probe' },
     victimSetup: exchanges.find(x => x.exchangeId === 'setup'),

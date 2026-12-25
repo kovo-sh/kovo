@@ -15,13 +15,14 @@ import {
   type SealedEffectSource,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
-  restrictingPeerDenials,
+  wirePeerDenialsOf,
   servesAnonymously,
 } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
+import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const ORIGIN = 'http://app-a.test'
 const fact = (over: Partial<KisFact>): KisFact => ({
@@ -147,17 +148,17 @@ describe('an anonymous REST answer carrying a refusal member', () => {
   })
 })
 
-test('a peer login redirect is an authentication guard, a wire 401 / 403 restricts', () => {
+test('a peer login redirect or a lapsed session (401) is an authentication guard, a wire 403 restricts', () => {
   const read = { method: 'GET', path: '/items/7', responseBody: '{"id":7}' }
   const denials = (status: number, responseHeaders: Record<string, string> = {}): number => {
     const peer = fact({ ...read, exchangeId: 'peer', seq: 0, actorPersona: 'member_b', status })
     const probe = fact(read)
-    const facts = [{ ...peer, responseHeaders }, probe]
-    return restrictingPeerDenials(exportSnapshotOf(facts, 'probe'), probe).length
+    const facts = [{ ...peer, responseHeaders }, probe, ...rankedAbove(peer, probe)]
+    return wirePeerDenialsOf(exportSnapshotOf(facts, 'probe'), probe).length
   }
   assert.deepEqual(
     [401, 403].map(status => denials(status)),
-    [1, 1],
+    [0, 1],
   )
   assert.equal(denials(302, { location: '/login' }), 0)
   assert.deepEqual(

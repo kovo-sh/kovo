@@ -693,13 +693,15 @@ export async function diagnoseSupabaseStart(states, logTail, skipped) {
       `The lab's Supabase did not start: ${what}. This is a Kovo problem, not your lab file: update Kovo with ` +
         '`kovo setup --json`, then retry.',
     )
+  const recreate = why =>
+    report('kovo', `${why} Run \`kovo lab down --json\` (it deletes the lab's data), then boot again.`, [
+      { text: 'Remove the lab and its database', command: 'kovo lab down --json' },
+    ])
   if (tail.some(line => line.includes('password authentication failed')))
-    return report(
-      'kovo',
-      "The lab's Supabase database was created with another password than .kovo/.env has now. Run `kovo lab down --json` " +
-        "(it deletes the lab's data), then boot again.",
-      [{ text: 'Remove the lab and its database', command: 'kovo lab down --json' }],
-    )
+    return recreate("The lab's Supabase database was created with another password than .kovo/.env has now.")
+  // What Postgres itself prints when the data directory was made by another major version.
+  if (service === SUPABASE_DB && tail.some(line => line.includes('database files are incompatible with server')))
+    return recreate("The lab's Supabase database was created with another Postgres version than `supabase.postgres` asks for now.")
   switch (service) {
     case MIGRATE:
       if (what === NO_STORAGE_TABLES) return kovoFault()

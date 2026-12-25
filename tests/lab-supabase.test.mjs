@@ -523,6 +523,29 @@ test('a stack that does not start is explained by its first broken service', asy
     ['FATAL:  password authentication failed'],
   )
   assert.deepEqual([stale.fixBy, stale.fixes[0].command], ['kovo', 'kovo lab down --json'])
+  const version = await diagnose(
+    [done('supabase-db', 1)],
+    [
+      'FATAL:  database files are incompatible with server',
+      'DETAIL:  The data directory was initialized by PostgreSQL version 17, which is not compatible with this version 15.20.',
+    ],
+  )
+  assert.deepEqual([version.service, version.fixBy], ['supabase-db', 'kovo'])
+  assert.deepEqual(
+    version.fixes.map(f => f.command),
+    ['kovo lab down --json'],
+  )
+  assert.match(
+    version.hint,
+    /another Postgres version than `supabase\.postgres`.*`kovo lab down --json`/,
+  )
+  assert.doesNotMatch(version.hint, /update Kovo/)
+  const crashed = await diagnose(
+    [done('supabase-db', 1)],
+    ['FATAL:  could not map anonymous shared memory'],
+  )
+  assert.match(crashed.hint, /update Kovo/, 'any other database failure deletes nothing')
+  assert.deepEqual(crashed.fixes, [])
   const seeded = ['migrate', 'bootstrap', 'seed'].map(s => done(`supabase-${s}`))
   const bucket = await diagnose(
     [...begun, ...seeded, done('supabase-buckets', 1)],

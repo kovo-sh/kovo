@@ -44,7 +44,12 @@ import { hopFactsOf, type RouteHop, RoutePriorIndex } from './swarm-hop-tap.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
 import { joinOpenApiBasePrefix } from '../../discovery/graph/world-graph-openapi.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
-import { servedSpecOpsOf, type ServedSpecFold, type ServedSpecScan } from './served-openapi-ops.ts'
+import {
+  servedDocumentKey,
+  servedSpecOpsOf,
+  type ServedSpecFold,
+  type ServedSpecScan,
+} from './served-openapi-ops.ts'
 import { assertNever } from './seam-contracts.ts'
 import { hopTemplateOf, transportOf } from './route-ledger-operation.ts'
 import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
@@ -165,8 +170,9 @@ export class SwarmRouteLedger {
 
   /** Mark the documents Phase-0 already published as folded (a worker re-reading one adds no rows) and keep their mounts. */
   seedServedSpecDocuments(documents: readonly Phase0ServedDocument[]): void {
+    const { origin } = new URL(this.target)
     for (const { bodyDigest, mount } of documents) {
-      this.servedSpecs.digests.add(bodyDigest)
+      this.servedSpecs.digests.add(servedDocumentKey(origin, bodyDigest))
       if (mount !== null) this.servedSpecs.mounts.add(mount)
     }
   }

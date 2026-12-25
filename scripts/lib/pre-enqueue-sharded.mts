@@ -26,6 +26,8 @@ import { loadPoolConfig } from './pool-registry.mts'
 import { shellQuote } from './pool-remote-run.mts'
 import type { PreEnqueueResult, PreEnqueueStats } from './pre-enqueue-check.mts'
 import { decideFanoutStart } from './pre-enqueue-fanout-start.mts'
+import { gateFailureShellArgs, parseSentGateFailures } from './pre-enqueue-gate-failures.mts'
+import type { SentGateFailures } from './gate-failure-history.mts'
 import type { PreEnqueuePhaseMs } from './pre-enqueue-phase-ms.mts'
 import { type RetryJob, retryShard } from './pre-enqueue-shard-retry.mts'
 import {
@@ -81,6 +83,8 @@ type Request = {
   tip: string
   merged: string
   primary: Node
+  /** The coordinator's recorded gate failures for this branch: the plan on the primary has no train state. */
+  gateFailures: SentGateFailures
 }
 /** A started fanout: the plan it ran (shard 1's node selected it beside its checks) and its verdict. */
 type Fanned = { plan: ShardPlan; result: PreEnqueueResult }
@@ -160,7 +164,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     let tree: string
     switch (role.kind) {
       case 'plan-checks':
-        tree = `node ${PLAN_SCRIPT} ${range} --checks`
+        tree = `node ${PLAN_SCRIPT} ${range} --checks${gateFailureShellArgs(req.gateFailures)}`
         break
       case 'checks':
         tree = `${treeCmd} --checks-only`
@@ -536,9 +540,11 @@ const invokedAs = process.argv[1]
 if (invokedAs && existsSync(invokedAs) && realpathSync(invokedAs) === CLI) {
   const req = JSON.parse(readFileSync(0, 'utf8')) as Request
   const isSha = (sha: string) => /^[0-9a-f]{40}$/.test(sha)
-  if (process.argv[2] !== 'pre-enqueue-fanout' || ![req.main, req.tip, req.merged].every(isSha))
+  const gateFailures = parseSentGateFailures(req.gateFailures)
+  const shas = [req.main, req.tip, req.merged].every(isSha)
+  if (process.argv[2] !== 'pre-enqueue-fanout' || !shas || !gateFailures)
     throw new Error('invalid pre-enqueue fanout invocation')
-  dispatchPreEnqueue(req).then(
+  dispatchPreEnqueue({ ...req, gateFailures }).then(
     result => process.stdout.write(`${JSON.stringify(result)}\n`),
     err => {
       say(`pre-enqueue fanout: ${String(err)}`)

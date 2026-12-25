@@ -3,8 +3,8 @@
  * shard 1's checks (tsc + static ratchets), concurrently, instead of a separate remote round trip before the fanout.
  *
  * Node side (`runPlanOverlap`, the `pre-enqueue-remote-plan.mts --checks` CLI): spawns the `tree --checks-only` child
- * first, then the plan child (`pre-enqueue-remote-plan.mts` without `--checks`). Both children's stdout is relayed
- * line by line (whole lines only, so the plan line and the checks receipt never interleave). The plan line is relayed
+ * first, then the plan child (`pre-enqueue-remote-plan.mts` without `--checks`, with the coordinator's
+ * `--gate-failures`: only the plan selects tests). Both children's stdout is relayed line by line (whole lines only, so the plan line and the checks receipt never interleave). The plan line is relayed
  * as soon as the plan child prints it; the checks keep running. A `null` plan (do not shard) or a plan child without a
  * plan line kills the checks (the coordinator then runs the ordinary single-node check). Otherwise the exit is the
  * checks child's: the log carries one plan line and the checks' `PRE_ENQUEUE_RESULT` receipt.
@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseShardTestList } from './gate-batch-dispatch.mts'
 import { type ChildExit, closeExit, exitStatus } from './merge-infra-verdict.mts'
+import { gateFailureArgs, type GateFailureSource } from './pre-enqueue-gate-failures.mts'
 import type { PreEnqueuePhaseMs } from './pre-enqueue-phase-ms.mts'
 
 export const PLAN_MARKER = 'PRE_ENQUEUE_PLAN '
@@ -95,6 +96,7 @@ export const overlapSpawn =
 export async function runPlanOverlap(o: {
   readonly main: string
   readonly tip: string
+  readonly gateFailures: GateFailureSource
   readonly out: (line: string) => void
   readonly spawn: OverlapSpawn
 }): Promise<number> {
@@ -103,7 +105,7 @@ export async function runPlanOverlap(o: {
   // The checks start first: tsc + static never wait for the plan.
   const checks = spawn([TREE_SCRIPT, 'tree', ...range, '--checks-only'], o.out)
   let planned: PlanLine | string | null = null
-  const plan = spawn([PLAN_SCRIPT, ...range], line => {
+  const plan = spawn([PLAN_SCRIPT, ...range, ...gateFailureArgs(o.gateFailures)], line => {
     if (!line.startsWith(PLAN_MARKER)) return o.out(line)
     planned = parsePlanLine(line.slice(PLAN_MARKER.length))
     o.out(line)

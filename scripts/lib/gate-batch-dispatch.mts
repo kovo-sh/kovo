@@ -15,9 +15,15 @@
  *
  * Ledger, fail-closed: a batch moves queue -> claimed (delivered) -> done (DONE marker). A shard WANTs strictly in
  * order and holds its running batch plus, while that drains, the next one.
- * A failed delivery or an out-of-order marker loses the shard (the caller cancels it and reports the gate
- * inconclusive). At the end, the caller proves heads + done batches are an exact disjoint cover of the selection;
- * a claimed batch without DONE, or a batch still queued, is never treated as having passed.
+ * A lost shard (`ShardLoss`) is settled by the ONE rule every caller shares, `settleLostShard`:
+ *   - `protocol_violation` (out-of-order or unsafe WANT, a DONE it never claimed, STARVED: it gave up waiting for a
+ *     batch): lost at once. `poll` returns it, the caller cancels it, and whatever it printed is no verdict.
+ *   - `delivery_failed`: often only the symptom of a shard that failed a test, closed its inbox and is exiting, so it
+ *     is never cancelled for it. It runs to its own end (bounded by the runner's batch wait and the gate's wall cap)
+ *     and its own conclusive failure stands; a pass, a kill or no verdict is inconclusive. It gets no further batch (a
+ *     later WANT is answered END) and the undelivered batch stays claimed, a DONE for it included.
+ * At the end, the caller proves heads + done batches are an exact disjoint cover of the selection; a claimed batch
+ * without DONE, or a batch still queued, is never treated as having passed.
  *
  * Delivery telemetry: each answered WANT records `deliveries` {n, ms} = the poll that read the marker -> `deliver`
  * resolved (inbox written; END included). The shard's own clock (`t=` stamps, `GATE_POOL_TIMING waitBatchMs`) adds
@@ -36,7 +42,7 @@ import {
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { SAFE_TEST_PATH_RE } from './gate-shard-balance.mts'
-import { closeExit } from './merge-infra-verdict.mts'
+import { assertNever, closeExit, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import { underTestRunner } from './pool-leases.mjs'
 import { sshConnectArgs } from './pool-remote-run.mts'
 import { sharedSshMux, sshMuxOpts } from './gate-ssh-mux.mts'
@@ -55,7 +61,7 @@ export const GATE_BATCH_TOKEN_RE = /^[A-Za-z0-9-]{1,64}$/
 /** Coordinator poll period over the shard logs (WANT -> delivery latency is about this plus one ssh round trip). */
 export const BATCH_POLL_MS = 50
 const DELIVERY_TIMEOUT_MS = 10_000
-const MARKER_RE = /^\[gate-batch\] (WANT|DONE|END) (\S+) (\d+)(?: (\S+))?/
+const MARKER_RE = /^\[gate-batch\] (WANT|DONE|END|STARVED) (\S+) (\d+)(?: (\S+))?/
 const INBOX_PATH_RE = /^\/[A-Za-z0-9._/@+-]+$/
 
 /** A shard's inbox: `<root>/.kovo/gate-batches/<token>` (root = the gate worktree, the runner's cwd). */
@@ -85,18 +91,61 @@ export type DeliverBatch = (
   files: readonly string[] | null,
 ) => Promise<boolean>
 
+/** Why the coordinator can no longer count a shard's run as complete (see the header). */
+export type ShardLoss =
+  | { readonly kind: 'delivery_failed'; readonly n: number; readonly host: string }
+  | { readonly kind: 'protocol_violation'; readonly why: string }
+
+export function shardLossText(loss: ShardLoss): string {
+  switch (loss.kind) {
+    case 'delivery_failed':
+      return `delivery of batch ${loss.n} to ${loss.host} failed`
+    case 'protocol_violation':
+      return loss.why
+    default:
+      return assertNever(loss)
+  }
+}
+
+/**
+ * An ended shard's verdict given its `loss`: `own` (its own exit and output) decides when nothing was lost, and after
+ * a failed delivery only when it is a conclusive failure. Never a pass for a lost shard.
+ */
+export function settleLostShard<T>(
+  loss: ShardLoss | null,
+  label: string,
+  own: () => InfraVerdict<T>,
+  isFailure: (value: T) => boolean,
+): InfraVerdict<T> {
+  if (loss === null) return own()
+  const unproven = inconclusive('no_verdict', `${label}: ${shardLossText(loss)}`)
+  switch (loss.kind) {
+    case 'protocol_violation':
+      return unproven
+    case 'delivery_failed': {
+      const v = own()
+      return v.kind === 'conclusive' && isFailure(v.value) ? v : unproven
+    }
+    default:
+      return assertNever(loss)
+  }
+}
+
 interface ShardLedger {
   readonly done: BatchClaim[]
   readonly claimed: BatchClaim[]
   readonly deliveries: BatchDelivery[]
-  lost: string | null
+  lost: ShardLoss | null
   want: number
   offset: number
   partial: string
 }
 
 export interface BatchDispatch {
-  /** Read every shard log's new markers and answer them; returns the indexes of shards lost in this poll. */
+  /**
+   * Read every shard log's new markers and answer them; returns the indexes of shards to cancel: those that broke the
+   * protocol in this poll. A failed delivery only sets the ledger's `lost`: that shard ends on its own.
+   */
   poll(): Promise<number[]>
   /** Stop answering WANTs (fail-fast: the gate already failed). */
   stop(): void
@@ -137,12 +186,19 @@ export function createBatchDispatch(
   let stopped = false
   let draining = false
   const inflight: Promise<void>[] = []
-  const lose = (l: ShardLedger, why: string) => void (l.lost ??= why)
+  const broken = (l: ShardLedger) => l.lost?.kind === 'protocol_violation'
+  const lose = (l: ShardLedger, why: string) =>
+    void (l.lost = {
+      kind: 'protocol_violation',
+      why: l.lost ? `${shardLossText(l.lost)}; ${why}` : why,
+    })
 
   function onMarker(i: number, kind: string, n: number, extra: string): void {
     const l = ledgers[i]
     const s = members[i]
+    if (kind === 'STARVED') return lose(l, `gave up waiting for batch ${n}`)
     if (kind === 'DONE') {
+      if (l.lost?.kind === 'delivery_failed' && l.lost.n === n) return // undelivered: never counted as run
       const at = l.claimed.findIndex(c => c.n === n)
       if (at >= 0) l.done.push(...l.claimed.splice(at, 1))
       else if (!l.done.some(d => d.n === n)) lose(l, `DONE ${n} for a batch it never claimed`)
@@ -155,12 +211,12 @@ export function createBatchDispatch(
     if (!extra.endsWith(`/.kovo/gate-batches/${s.token}`))
       return lose(l, `WANT ${n} inbox ${extra} is not its gate-batches/${s.token}`)
     l.want = n + 1
-    const next = draining ? null : (queue.shift() ?? null)
+    const next = draining || l.lost ? null : (queue.shift() ?? null)
     if (next) l.claimed.push({ n, files: next })
     const t0 = performance.now()
     inflight.push(
       deliver(s, extra, n, next).then(ok => {
-        if (!ok) return lose(l, `delivery of batch ${n} to ${s.host} failed`)
+        if (!ok) return void (l.lost ??= { kind: 'delivery_failed', n, host: s.host })
         l.deliveries.push({ n, ms: Math.round(performance.now() - t0) })
       }),
     )
@@ -200,18 +256,19 @@ export function createBatchDispatch(
       return head
     },
     async poll() {
-      const before = ledgers.map(l => l.lost)
+      const before = ledgers.map(broken)
       for (const [i, l] of ledgers.entries()) {
         const text = l.partial + readNew(i)
         const lines = text.split('\n')
         l.partial = lines.pop() ?? ''
         for (const line of lines) {
           const m = MARKER_RE.exec(line)
-          if (m && m[2] === members[i].token && !l.lost) onMarker(i, m[1], Number(m[3]), m[4] ?? '')
+          if (m && m[2] === members[i].token && !broken(l))
+            onMarker(i, m[1], Number(m[3]), m[4] ?? '')
         }
       }
       await Promise.all(inflight.splice(0))
-      return ledgers.flatMap((l, i) => (l.lost && !before[i] ? [i] : []))
+      return ledgers.flatMap((l, i) => (broken(l) && !before[i] ? [i] : []))
     },
   }
 }
@@ -231,7 +288,7 @@ export const deliverGateBatch: DeliverBatch = async (shard, inbox, n, files) => 
     renameSync(`${dst}.tmp`, dst)
     return true
   } catch {
-    return false // the caller loses the shard (`delivery of batch n ... failed`): fail closed, never silent
+    return false // the ledger records `delivery_failed`: the shard can no longer pass, never silent
   }
 }
 

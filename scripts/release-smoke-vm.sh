@@ -424,7 +424,8 @@ Steps:
  19. Authenticated run-view check: boot a short-lived run-view server (docker compose run kovo) on the scan's data dir,
      bootstrap into the cookie jar, and require GET /runs/<runId> == 200 (runUiHttp).
  20. Emit the structured scorecard + per-invariant breakdown and require ALL hard invariants:
-       health/auth OK, status=complete, runUiHttp=200, costUsd <= budget, zero crashes,
+       health/auth OK (unauthenticated GET / == 401), status=complete, runId present, runUiHttp=200,
+       costUsd <= budget, zero crashes,
        composeTopologyOk=true, dockerProxyExecBlocked=true,
        (workerCount >= 1 or workerContainersStarted >= 1) and workerImageHandshakeOk=true,
        zeroInternalProviderStrings=true, browserSandboxOk=true,
@@ -1125,6 +1126,33 @@ sanitize_boot_log() {
     | head -n 1 | tr -cd '[:print:]' | cut -c1-240
 }
 
+to_code() { if [[ "${1-}" =~ ^[0-9]+$ ]]; then printf '%s\n' "$((10#$1))"; else printf '0\n'; fi; }
+
+# `GET /` is protected by a per-start one-time bootstrap secret (serve.ts writes it owner-only to
+# $KOVO_DATA_DIR/bootstrap). Unauthenticated requests must fail closed with 401; then the real
+# operator handshake runs: GET /?bootstrap=<secret> -> 303 + Set-Cookie (into $COOKIE_JAR) ->
+# GET / -> 200. The secret is never echoed, logged, placed on argv (URL goes via `curl -K -`
+# stdin), or emitted. Prints "<unauthenticated code> <bootstrap-session code>"; the session code stays
+# 0 unless the unauthenticated request got exactly 401. Shipped into the VM driver via `declare -f`.
+ui_session_check() {
+  local container="$1" port="$2" secret_path="$3" unauth code=0 secret=""
+  unauth="$(to_code "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:${port}/" || true)")"
+  if [[ "$unauth" -eq 401 ]]; then
+    secret="$(docker exec "$container" cat "$secret_path" 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ "$secret" =~ ^[a-f0-9]{64}$ ]]; then
+      code="$(to_code "$(printf 'url = "http://127.0.0.1:%s/?bootstrap=%s"\n' "$port" "$secret" \
+        | curl -K - -s -L --max-redirs 3 -c "$COOKIE_JAR" -b "$COOKIE_JAR" -o /dev/null -w '%{http_code}' --max-time 10 \
+        || true)")"
+    else
+      say "bootstrap secret missing or malformed in $container (value redacted)"
+    fi
+    secret=""
+  else
+    say "unauthenticated GET / on $container answered $unauth, expected 401; skipping the bootstrap handshake"
+  fi
+  printf '%s %s\n' "$unauth" "$code"
+}
+
 # Driver executed as root inside the VM. Arguments are pre-validated on the host. It prints
 # progress lines plus a final `KOVO_SMOKE_SUMMARY=<json>` line and exits 0 only when every
 # smoke assertion passes.
@@ -1137,7 +1165,7 @@ sanitize_boot_log() {
 # released images under test.
 vm_driver_sh() {
   printf '#!/usr/bin/env bash\n'
-  declare -f sanitize_boot_log
+  declare -f sanitize_boot_log to_code ui_session_check print_invariants invariants_hold
   cat <<'EOF'
 set -euo pipefail
 umask 077
@@ -1171,7 +1199,6 @@ server_boot_error=""; run_id=""; run_ui_code=0; worker_handshake_ok=false
 userns_restrict=absent; compose_sha=""; seccomp_sha=""; compose_topology='{}'; compose_topology_ok=false
 proxy_exec_blocked=false; browser_sandbox_ok=false; browser_sandbox_detail=""
 settings_code=0; js_bundles=0; provider_hits='[]'; zero_provider_strings=false
-to_code() { if [[ "${1-}" =~ ^[0-9]+$ ]]; then printf '%s\n' "$((10#$1))"; else printf '0\n'; fi; }
 wait_for_health() {
   local port="$1" code=0
   for _ in $(seq 1 60); do
@@ -1180,29 +1207,6 @@ wait_for_health() {
     sleep 2
   done
   printf '%s\n' "$code"
-}
-# `GET /` is protected by a per-start one-time bootstrap secret (serve.ts writes it owner-only to
-# $KOVO_DATA_DIR/bootstrap). Unauthenticated requests must fail closed with 401; then the real
-# operator handshake runs: GET /?bootstrap=<secret> -> 303 + Set-Cookie (into $COOKIE_JAR) ->
-# GET / -> 200. The secret is never echoed, logged, placed on argv (URL goes via `curl -K -`
-# stdin), or emitted. Prints "<unauthenticated code> <bootstrap-session code>".
-ui_session_check() {
-  local container="$1" port="$2" secret_path="$3" unauth code=0 secret=""
-  unauth="$(to_code "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:${port}/" || true)")"
-  if [[ "$unauth" -eq 200 ]]; then
-    code=200
-  elif [[ "$unauth" -eq 401 ]]; then
-    secret="$(docker exec "$container" cat "$secret_path" 2>/dev/null | tr -d '[:space:]' || true)"
-    if [[ "$secret" =~ ^[a-f0-9]{64}$ ]]; then
-      code="$(to_code "$(printf 'url = "http://127.0.0.1:%s/?bootstrap=%s"\n' "$port" "$secret" \
-        | curl -K - -s -L --max-redirs 3 -c "$COOKIE_JAR" -b "$COOKIE_JAR" -o /dev/null -w '%{http_code}' --max-time 10 \
-        || true)")"
-    else
-      say "bootstrap secret missing or malformed in $container (value redacted)"
-    fi
-    secret=""
-  fi
-  printf '%s %s\n' "$unauth" "$code"
 }
 # Hashed Vite JS chunk basenames referenced by an HTML page or a JS bundle (`/assets/x.js`,
 # `assets/x.js`, or a sibling `./x.js` import), one per line.
@@ -1514,7 +1518,7 @@ if [[ -n "$run_id" ]]; then
       say "run-view server did not become healthy: $(docker logs --tail 25 "$VIEW_CONTAINER" 2>&1 | sanitize_boot_log || true)"
     fi
   else
-    say "summary.json runId has an unexpected format; skipping the run-view check"
+    say "summary.json runId has an unexpected format; failing the run-view check"
   fi
   say "authenticated GET /runs/<runId> -> $run_ui_code"
 fi
@@ -1543,31 +1547,18 @@ fatal_markers="$( { docker logs "$CONTAINER" 2>&1; docker logs "$VIEW_CONTAINER"
 summary="$(emit)"
 emitted=1
 printf 'KOVO_SMOKE_SUMMARY=%s\n' "$summary"
-jq -e '
-  .healthHttp == 200 and (.uiUnauthHttp == 401 or .uiUnauthHttp == 200) and .uiHttp == 200 and .modelProfileSeeded == true and
-  .status == "complete" and (.cliExit == 0 or .cliExit == 2) and
-  (.runId == null or .runUiHttp == 200) and
-  ((.costUsd // 0) <= (.budgetUsd // 0)) and
-  (.composeTopologyOk == true) and (.dockerProxyExecBlocked == true) and
-  ((.workerCount // 0) >= 1 or (.workerContainersStarted // 0) >= 1) and (.workerImageHandshakeOk == true) and
-  (.zeroInternalProviderStrings == true) and
-  (.browserSandboxOk == true) and
-  ((.turnsUsed // 0) == 0 or (.durableTranscriptTurns // 0) > 0) and
-  (.phase0Completed == true or (.endpointsCount // 0) >= 1) and
-  .errors.workerContainerCrashes == 0 and
-  .errors.serverRestarts == 0 and .errors.serverState == "running" and .errors.fatalLogMarkers == 0
-' >/dev/null <<<"$summary"
+invariants_hold <<<"$summary"
 EOF
 }
 
-# Human-readable hard-invariant breakdown of a scorecard JSON (stdin). Mirrors the driver's final
-# `jq -e` gate one row per invariant so a FAIL names the exact broken invariant.
+# Human-readable hard-invariant breakdown of a scorecard JSON (stdin), one row per invariant so
+# a FAIL names the exact broken invariant. Also the driver's gate (see invariants_hold).
 print_invariants() {
   jq -r '
     def mark(ok): if ok then "PASS" else "FAIL" end;
     [
-      ["health/auth (/health 200, GET / 401 -> bootstrap 200)", (.healthHttp == 200 and (.uiUnauthHttp == 401 or .uiUnauthHttp == 200) and .uiHttp == 200), "health=\(.healthHttp) unauth=\(.uiUnauthHttp) ui=\(.uiHttp)"],
-      ["scan complete + run view", (.modelProfileSeeded == true and .status == "complete" and (.cliExit == 0 or .cliExit == 2) and (.runId == null or .runUiHttp == 200)), "status=\(.status) cliExit=\(.cliExit) runUiHttp=\(.runUiHttp)"],
+      ["health/auth (/health 200, GET / 401 -> bootstrap 200)", (.healthHttp == 200 and .uiUnauthHttp == 401 and .uiHttp == 200), "health=\(.healthHttp) unauth=\(.uiUnauthHttp) ui=\(.uiHttp)"],
+      ["scan complete + run view", (.modelProfileSeeded == true and .status == "complete" and (.cliExit == 0 or .cliExit == 2) and ((.runId // "") != "") and .runUiHttp == 200), "status=\(.status) cliExit=\(.cliExit) runId=\(.runId) runUiHttp=\(.runUiHttp)"],
       ["cost within budget", ((.costUsd // 0) <= (.budgetUsd // 0)), "costUsd=\(.costUsd) budgetUsd=\(.budgetUsd)"],
       ["composeTopologyOk (README compose + docker-proxy)", (.composeTopologyOk == true), "composeTopologyOk=\(.composeTopologyOk)"],
       ["dockerProxyExecBlocked (EXEC: \"0\")", (.dockerProxyExecBlocked == true), "dockerProxyExecBlocked=\(.dockerProxyExecBlocked)"],
@@ -1578,6 +1569,14 @@ print_invariants() {
       ["phase0Completed or endpointsCount >= 1", (.phase0Completed == true or (.endpointsCount // 0) >= 1), "phase0Completed=\(.phase0Completed) endpointsCount=\(.endpointsCount)"],
       ["zero crashes", (.errors.workerContainerCrashes == 0 and .errors.serverRestarts == 0 and .errors.serverState == "running" and .errors.fatalLogMarkers == 0), "crashes=\(.errors.workerContainerCrashes) restarts=\(.errors.serverRestarts) state=\(.errors.serverState) fatal=\(.errors.fatalLogMarkers)"]
     ][] | "  [\(mark(.[1]))] \(.[0]): \(.[2])"'
+}
+
+# Hard gate over a scorecard JSON (stdin): succeeds only when every print_invariants row is PASS. Fails
+# closed when jq errors or prints nothing. Both functions ship into the VM driver via `declare -f`.
+invariants_hold() {
+  local rows
+  rows="$(print_invariants)" || return 1
+  [[ -n "$rows" ]] && ! grep -qv '^  \[PASS\] ' <<<"$rows"
 }
 
 run_vm_smoke() {

@@ -46,6 +46,7 @@ import { decodeKisMintCustody, type KisMintCustodyFields } from './kis-mint-cust
 import { KIS_SNAPSHOT_JSON_CEILING } from '../../run-safety-budgets.ts'
 import { resealHostBindingLedger } from '../coding-prove/binding-ledger-canonical.ts'
 import type { SealedHostBindingLedger } from '../../kernel/support/binding-ledger-types.ts'
+import type { HostUniverseStamp } from '../../kernel/support/tenancy-third-party-reach.ts'
 import { isKisBindingLedger, isRec } from './kis-capsule-arms.ts'
 import {
   decodeKisTenantHierarchy,
@@ -354,7 +355,7 @@ export type OracleExchange = TenancyCanaryExchange | IntraTenantRbacExchange
 export type KisWindowStamps = Pick<
   TenancyCanaryExchange,
   'factLogSeq' | 'evidenceInvalid' | 'attestedAuthHeaders'
-> & { readonly jarLineage?: JarLineage }
+> & { readonly jarLineage?: JarLineage } & HostUniverseStamp // P46: replay keeps the fork-isolation input
 /** The sealed fact of one kernel exchange view (every capture's one projection). */
 export function kisFactOf(ex: OracleExchange): KisFact {
   return {

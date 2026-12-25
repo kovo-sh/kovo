@@ -28,6 +28,8 @@ export interface Hop {
   readonly handles?: readonly string[]
   /** Recorded on the run fact log by another round / worker: never part of this round's exchanges. */
   readonly foreign?: true
+  /** The lab fork it dialed, on its own ledger dispatch (absent: no dispatch covered it, universe unattested). */
+  readonly fork?: string
 }
 
 /** Records `hops` in host completion order, shapes the round's `serial_twin_race` and returns the dispatched outcome. */
@@ -48,6 +50,10 @@ export function shapeSerialTwinRaceRun(hops: readonly Hop[], inFlight: readonly 
   hops.forEach((h, i) => {
     const exchangeId = `race-foreign:x${i + 1}`
     const responseBody = JSON.stringify(h.body)
+    const dispatch = h.fork
+      ? originDispatchLedgerOf(factLog).dispatch(ORIGIN, h.method, { kind: 'fork', forkId: h.fork })
+      : null
+    dispatch?.admitted()
     const fact = factLog.recordExchange({
       exchangeId,
       method: h.method,
@@ -63,6 +69,7 @@ export function shapeSerialTwinRaceRun(hops: readonly Hop[], inFlight: readonly 
       startedAt: h.at,
       endedAt: h.end ?? h.at + 5,
     })
+    dispatch?.recorded(fact)
     if (h.foreign) return
     exchanges.push({
       exchangeId,
@@ -117,7 +124,8 @@ export function shapeSerialTwinRaceRun(hops: readonly Hop[], inFlight: readonly 
     { kind: 'mutationCanary', handle: 'h-par', plaintext: 'coupon-par' },
     { kind: 'mutationCanary', handle: 'h-ser', plaintext: 'coupon-ser' },
   )
-  for (const method of inFlight) originDispatchLedgerOf(factLog).dispatch(ORIGIN, method).admitted()
+  for (const method of inFlight)
+    originDispatchLedgerOf(factLog).dispatch(ORIGIN, method, { kind: 'canonical' }).admitted()
   return shapeSerialTwinRace(core, state, () => ['balance'])
 }
 

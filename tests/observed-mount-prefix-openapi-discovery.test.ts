@@ -13,6 +13,7 @@ import {
 import {
   buildMountedSpecProbePlan,
   runRuntimeDeclaredSpecDiscovery,
+  type FetchedSpecBody,
   type MountedSpecFetchOutcome,
   type RuntimeSpecDiscoveryParams,
   walkMountedSpecPlan,
@@ -121,6 +122,7 @@ async function discover(
           body: body ?? 'not found',
           bodyBytes: (body ?? 'not found').length,
           bodyTruncated: false,
+          finalOrigin: ORIGIN,
           pathAndQuery: req.pathAndQuery,
         }
       },
@@ -228,19 +230,18 @@ describe('walkMountedSpecPlan link frontier', () => {
   const walk = async (
     served: Record<string, readonly [string, string]>,
     plan: { directPaths?: readonly string[]; linksetPaths?: readonly string[] },
-    project: (path: string, body: string) => string | null = (path, body) =>
-      declaresPaths(body) ? path : null,
+    project: (path: string, body: FetchedSpecBody) => string | null = (path, { text }) =>
+      declaresPaths(text) ? path : null,
   ) => {
     const fetched: string[] = []
     const out = await walkMountedSpecPlan<string, never>(
       { directPaths: plan.directPaths ?? [], linksetPaths: plan.linksetPaths ?? [] },
-      ORIGIN,
       async (path): Promise<MountedSpecFetchOutcome<never>> => {
         fetched.push(path)
         const hit = served[path]
         return hit === undefined
           ? { kind: 'skip' }
-          : { kind: 'body', text: hit[0], linkHeader: hit[1] }
+          : { kind: 'body', url: new URL(path, ORIGIN), text: hit[0], linkHeader: hit[1] }
       },
       project,
     )
@@ -264,7 +265,7 @@ describe('walkMountedSpecPlan link frontier', () => {
       },
       { linksetPaths: ['/.well-known/api-catalog'] },
     )
-    assert.deepEqual(out, { kind: 'found', hit: '/app-ctx/app.json' })
+    assert.deepEqual(out, { kind: 'walked', hits: ['/app-ctx/app.json'] })
     assert.deepEqual(fetched, ['/.well-known/api-catalog', '/app-ctx/api', '/app-ctx/app.json'])
   })
 
@@ -273,7 +274,7 @@ describe('walkMountedSpecPlan link frontier', () => {
       { '/a': ['{}', desc('/b')], '/b': ['{}', desc('/a')] },
       { directPaths: ['/a'] },
     )
-    assert.deepEqual(out, { kind: 'absent' })
+    assert.deepEqual(out, { kind: 'walked', hits: [] })
     assert.deepEqual(fetched, ['/a', '/b'])
   })
 
@@ -287,7 +288,7 @@ describe('walkMountedSpecPlan link frontier', () => {
       },
       { directPaths: ['/c0'] },
     )
-    assert.deepEqual(out, { kind: 'absent' })
+    assert.deepEqual(out, { kind: 'walked', hits: [] })
     assert.deepEqual(fetched, ['/c0', '/c1', '/c2'])
   })
 
@@ -299,7 +300,7 @@ describe('walkMountedSpecPlan link frontier', () => {
       },
       { directPaths: ['/app-ctx/api-docs'] },
     )
-    assert.deepEqual(out, { kind: 'absent' })
+    assert.deepEqual(out, { kind: 'walked', hits: [] })
     assert.deepEqual(fetched, ['/app-ctx/api-docs', '/app-ctx/api-docs/main'])
   })
 
@@ -325,7 +326,7 @@ describe('walkMountedSpecPlan link frontier', () => {
       },
       { directPaths: ['/app-ctx/v3/api-docs', '/openapi.json'] },
     )
-    assert.deepEqual(out, { kind: 'found', hit: '/app-ctx/v3/api-docs/public' })
+    assert.deepEqual(out, { kind: 'walked', hits: ['/app-ctx/v3/api-docs/public'] })
     assert.deepEqual(fetched, [
       '/app-ctx/v3/api-docs',
       '/app-ctx/v3/api-docs/swagger-config',
@@ -342,7 +343,7 @@ describe('walkMountedSpecPlan link frontier', () => {
       },
       { directPaths: ['/docs/'] },
     )
-    assert.deepEqual(out, { kind: 'absent' }, 'the url target sits past depth 2')
+    assert.deepEqual(out, { kind: 'walked', hits: [] }, 'the url target sits past depth 2')
     assert.deepEqual(fetched, ['/docs/', '/docs/swagger-config', '/docs/ui/config.json'])
   })
 
@@ -358,7 +359,7 @@ describe('walkMountedSpecPlan link frontier', () => {
       },
       { directPaths: ['/v3/api-docs'] },
     )
-    assert.deepEqual(out, { kind: 'absent' })
+    assert.deepEqual(out, { kind: 'walked', hits: [] })
     assert.deepEqual(fetched, ['/v3/api-docs', '/v3/api-docs/swagger-config'])
   })
 

@@ -153,6 +153,7 @@ async function phase0(
           body,
           bodyBytes: Buffer.byteLength(body),
           bodyTruncated: false,
+          finalOrigin: req.origin,
           pathAndQuery: req.pathAndQuery,
         }
       },

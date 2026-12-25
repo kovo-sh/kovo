@@ -247,13 +247,17 @@ export abstract class RunTier3ApprovalCoordinatorBase {
             /* approval row or store may already be gone */
           }
           try {
-            this.host.postApprovalResolution(run, {
-              approvalId: postedApprovalId,
-              decision: 'canceled',
-              origin: input.origin,
-              method: input.method,
-              pathAndQuery: input.pathAndQuery,
-            })
+            this.host.postApprovalResolution(
+              run,
+              {
+                approvalId: postedApprovalId,
+                decision: 'canceled',
+                origin: input.origin,
+                method: input.method,
+                pathAndQuery: input.pathAndQuery,
+              },
+              input.secrets,
+            )
           } catch {
             /* best-effort board resolution */
           }
@@ -265,13 +269,17 @@ export abstract class RunTier3ApprovalCoordinatorBase {
       }
 
       if (postedApprovalId) {
-        this.host.postApprovalResolution(run, {
-          approvalId: postedApprovalId,
-          decision,
-          origin: input.origin,
-          method: input.method,
-          pathAndQuery: input.pathAndQuery,
-        })
+        this.host.postApprovalResolution(
+          run,
+          {
+            approvalId: postedApprovalId,
+            decision,
+            origin: input.origin,
+            method: input.method,
+            pathAndQuery: input.pathAndQuery,
+          },
+          input.secrets,
+        )
       }
       if (decision === 'approved') {
         if (signal.aborted || job.controller.signal.aborted) {

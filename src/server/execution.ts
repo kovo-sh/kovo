@@ -390,7 +390,7 @@ export class Execution {
       authorize: job => authorize(this, job),
       check: job => check(this, job),
       postApprovalCard: (run, input, secrets) => this.board.postApprovalCard(run, input, secrets),
-      postApprovalResolution: (run, input) => this.board.postApprovalResolution(run, input),
+      postApprovalResolution: (run, input, secrets) => this.board.postApprovalResolution(run, input, secrets),
       registerTimer: (runId, name, timer) => this.ensureRunActor(runId).registerTimer(name, timer),
       scheduleWake: () => this.scheduleWake(),
     })

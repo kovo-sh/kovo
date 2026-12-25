@@ -101,7 +101,7 @@ describe('one WeakMap-cached kernel projection per host fact', () => {
   function runLog(): HostFactLog {
     const log = new HostFactLog()
     for (const exchangeId of ['sib_a', 'sib_b']) {
-      const d = originDispatchLedgerOf(log).dispatch(ORIGIN, 'POST')
+      const d = originDispatchLedgerOf(log).dispatch(ORIGIN, 'POST', { kind: 'canonical' })
       d.admitted()
       d.recorded(
         log.recordExchange({
@@ -184,7 +184,7 @@ describe('the handle-squat round sits on the run-wide axis', () => {
   it('the mixed C53-only round stamp is retired; the round view stamps fact seq + dispatch span', () => {
     assert.equal('roundExchangeStamps' in priorRunGrants, false)
     const log = new HostFactLog()
-    const d = originDispatchLedgerOf(log).dispatch(ORIGIN, 'GET')
+    const d = originDispatchLedgerOf(log).dispatch(ORIGIN, 'GET', { kind: 'canonical' })
     d.admitted()
     d.recorded(
       log.recordExchange({

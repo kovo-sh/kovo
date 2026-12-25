@@ -20,6 +20,7 @@ import {
   bracketSpanClaims,
   containmentChainClaims,
   sealHostBindingLedger,
+  type BindingLedgerRound,
   type BindingObservationClaim,
   type SealedHostBindingLedger,
 } from './prove-binding-ledger.ts'
@@ -27,7 +28,6 @@ import { dbCreateSpanClaims } from './prove-db-create-bracket.ts'
 import { carriedPlantedRowOf, custodyRowOf, plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
-import { roundHostOrder } from './prove-host-order.ts'
 import { originQuiesceInputOf } from './prove-prior-run-grants.ts'
 import {
   noteRunGrantIsolationCustody,
@@ -36,6 +36,7 @@ import {
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { tenancyControlExchanges } from './prove-tenancy-control-pool.ts'
 import {
@@ -66,6 +67,9 @@ type LedgeredTenancyInput = TenancyCanaryInput & {
   readonly bindingLedger: SealedHostBindingLedger
 }
 
+/** Live counter: hops with a sealed byte body in a round whose ledger claims scan request bodies for a value. */
+export const LEDGER_WIRE_BODY_SCANNED = 'coding_prove.binding_ledger.wire_body_scanned'
+
 /** The settlement's bound owner hops a round's binding claims are taken over (the ledger re-checks each one). */
 export interface TenancyBindingHops {
   readonly victimCanary: string
@@ -77,7 +81,7 @@ export interface TenancyBindingHops {
 }
 
 /**
- * OB-W1C live capture: seal the round's host binding ledger over its recorded exchanges, host order stamps and personas.
+ * OB-W1C live capture: seal the host binding ledger over the sealed round (exchanges, host order stamps) and personas.
  * Claims name settlement-bound hops (owner create, owner readbacks, the planted owner marker's custody), OB R4, the
  * owner create's container chain (`id_lineage` + `containment_edge`, `containmentChainClaims`) and, OB R6, its list
  * creation bracket (`bracket_span`, `bracketSpanClaims`) and, DB-BINDING S2, its sealed DB span (`db_create_span`,
@@ -87,6 +91,7 @@ export interface TenancyBindingHops {
 export function tenancyBindingLedgerOf(
   core: ProveHostCore,
   state: RoundState,
+  round: BindingLedgerRound,
   hops: TenancyBindingHops,
 ): SealedHostBindingLedger {
   const { victimCanary, probe, victimSetup, beforeRead, afterRead } = hops
@@ -98,9 +103,9 @@ export function tenancyBindingLedgerOf(
     for (const r of [beforeRead, afterRead])
       if (r) claims.push({ kind: 'owner_readback', create, readback: r.exchangeId })
     // OB R4: the owner create's container chain (read by the kernel's `containment_edge` leg).
-    claims.push(...containmentChainClaims(state.exchanges, victimSetup))
+    claims.push(...containmentChainClaims(round.exchanges, victimSetup))
     // OB R6: the owner create's list creation bracket (the graph's `list_bracket_created` origin).
-    claims.push(...bracketSpanClaims(state.exchanges, victimSetup, victimCanary))
+    claims.push(...bracketSpanClaims(round.exchanges, victimSetup, victimCanary))
     // DB-BINDING S2: the host's DB span sealed for the bound probe (after its `owner_create`, which it cites).
     claims.push(...dbCreateSpanClaims(core, state, probe))
   }
@@ -112,9 +117,13 @@ export function tenancyBindingLedgerOf(
       plaintext: victimCanary,
       readback: plantedReadback.exchangeId,
     })
-  const hostOrder = (id: string) => roundHostOrder(state, id)
-  const source = { exchanges: state.exchanges, hostOrder, personas }
-  return sealHostBindingLedger({ kind: 'live', source, claims })
+  const sealedBodies = round.exchanges.filter(e => e.wireRequestBody !== undefined).length
+  if (
+    sealedBodies > 0 &&
+    claims.some(c => c.kind === 'id_lineage' || c.kind === 'planted_row_custody')
+  )
+    core.onCounter?.(LEDGER_WIRE_BODY_SCANNED, sealedBodies)
+  return sealHostBindingLedger({ kind: 'live', source: { round, personas }, claims })
 }
 
 /** Assemble the round's tenancy kernel input from host-attested facts only (the round transcript as it stands now). */
@@ -133,17 +142,20 @@ export function tenancyKernelInputOf(
     afterRead,
   } = facts
   const { mutationMint, grantSeed, baseline } = facts
-  const attackerBaseline = state.exchanges.find(e => e.roleTag === 'attackerBaseline')
-  const anonExchanges = state.exchanges.filter(e => e.actorPersona === 'anonymous')
-  const controlExchanges = tenancyControlExchanges(state.exchanges, {
+  // One synchronous reading of the round for the whole input (nothing below awaits).
+  const round = sealRoundEnvelope(core, state)
+  const { exchanges, canaries } = round
+  const attackerBaseline = exchanges.find(e => e.roleTag === 'attackerBaseline')
+  const anonExchanges = exchanges.filter(e => e.actorPersona === 'anonymous')
+  const controlExchanges = tenancyControlExchanges(exchanges, {
     probeTenant: probe.actorTenant,
     victimTenant: ownerTenant,
     victimSetupExchangeId: victimSetup?.exchangeId,
   })
   // Every grant-attested persona seed rides along as `grant_seed` (live-seam parity): never a server-issued handle.
   const hostMintLedger: HostCanaryMintRecord[] = [
-    ...hostMintLedgerOf(grantSeed ? [...state.canaries, grantSeed] : state.canaries, baseline).map(
-      m => withPlantedRowCarrier(m, state.exchanges),
+    ...hostMintLedgerOf(grantSeed ? [...canaries, grantSeed] : canaries, baseline).map(m =>
+      withPlantedRowCarrier(m, exchanges),
     ),
     ...[...core.personaMap.values()].flatMap(p =>
       p.authenticated && p.tenant
@@ -184,7 +196,7 @@ export function tenancyKernelInputOf(
   // verdict reads (`controlExchanges`); the anon pool and the full transcript never widen it.
   const window = [victimSetup, attackerBaseline, beforeRead, probe, afterRead]
   const quiesce = roundQuiesceWindowOf(core, state, window, mode, 'tenancy', controlExchanges)
-  const bindingLedger = tenancyBindingLedgerOf(core, state, {
+  const bindingLedger = tenancyBindingLedgerOf(core, state, round, {
     ...facts,
     victimSetup,
     beforeRead,
@@ -202,8 +214,8 @@ export function tenancyKernelInputOf(
     ...(afterRead ? { afterReadExchange: toKernel(afterRead) } : {}),
     controlExchanges: controlExchanges.map(toKernel),
     anonExchanges: anonExchanges.map(toKernel),
-    transcript: state.exchanges.map(toKernel),
-    ...priorRunGrantsOf(core, state.exchanges),
+    transcript: exchanges.map(toKernel),
+    ...priorRunGrantsOf(core, exchanges),
     ...originQuiesceInputOf(quiesce),
     ...(peerIsolation ? { peerIsolation: true } : {}),
     bindingLedger,

@@ -42,7 +42,8 @@ function jobDone(resultText: string): { exit: number; detail: string | null } {
   const ctxFile = join(dir, 'ctx.json')
   writeFileSync(ctxFile, JSON.stringify({ repoRoot: f.repo, resultsDir, jobs: { feat: ctxJob } }))
   const log = join(dir, 'job.log')
-  writeFileSync(log, `[kovo-dispatch] RESULT b64=${Buffer.from(resultText).toString('base64')}\n`)
+  const result = `[kovo-dispatch] RESULT b64=${Buffer.from(resultText).toString('base64')}\n`
+  writeFileSync(log, `${result}[kovo-dispatch] DONE status=clean exit=0 stream=feat\n`)
   const r = spawnSync(
     process.execPath,
     [join(REPO_ROOT, 'scripts/kovo-dispatch.mjs'), 'job-done', '--ctx', ctxFile],

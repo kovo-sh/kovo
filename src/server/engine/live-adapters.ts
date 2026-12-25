@@ -5,7 +5,6 @@
  */
 import { runSettleGraceMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
-import { CANONICAL_UNIVERSE } from '../core/ids/exchange-universe.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
 import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
 import { type NamedSecret, redact } from '../redact.ts'
@@ -314,15 +313,14 @@ export function buildV9LiveSeam(
   const browserVisits = createBrowserVisitRecorder({
     grant,
     factLog,
-    roleDenialLedger: session.liveRoleDenialLedger,
+    liveRoleDenial: { ledger: session.liveRoleDenialLedger },
     count: name => host.trace.count(name), // EP-W0: `dispatch_ledger.browser_dispatch_opened` per pre-send span
-    persist: exchange =>
+    persist: (exchange, forkId) =>
       host.exchangeRecorder.record({
         assignmentId: assignment.id,
         exchange,
         secrets,
-        // No fork dial reroutes a rendered visit: the browser always drives the live target.
-        attribution: { workerId: assignment.id, forkId: CANONICAL_UNIVERSE },
+        attribution: { workerId: assignment.id, ...(forkId !== undefined ? { forkId } : {}) },
       }).id,
   })
 

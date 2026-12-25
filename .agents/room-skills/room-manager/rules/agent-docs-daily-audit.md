@@ -4,7 +4,7 @@
 - **Scope:** `AGENTS.md`, `CLAUDE.md`, `.agents/**`, plus `~/foundry/.agents/skills/bench-app-*` (run H3 with `FOUNDRY_DIR`).
 - **Lenses:** one read-only `kovo-dispatch.mjs --dag` of **5 Opus `--mode research` lenses**:
   1. `room-manager` (`room-manager/SKILL.md`, `recipes.md`, `rules/*.md`);
-  2. councils (`council-plan`, `next-council`, `trajectory-audit`, `bitter-lesson-factory`, `design-jam`);
+  2. councils (`council-plan`, `next-council`, `trajectory-audit`, `bitter-lesson-factory`, `design-jam`, `dual-model-recall-audit`);
   3. ops skills (`coordinator`, `merge-train-ci`, `max-throughput`, `bug-hunt-factory`, `shift-left-factory`, `hygiene-and-retro`, `release-kovo`, `perf-velocity-ops`, `foundry-warm-farm-ops`);
   4. worker docs (`.agents/skills/**`, `.agents/rules/*.md`, `AGENTS.md`, `CLAUDE.md`);
   5. foundry bench skills (`~/foundry/.agents/skills/bench-app-*`).

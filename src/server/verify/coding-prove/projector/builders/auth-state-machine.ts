@@ -1,6 +1,6 @@
 /**
  * `auth_state_machine` custody builder (`layer: verify`, synchronous, zero sends): the round's multi-step state-machine
- * arms -> the `auth_state_machine` projector -> the untouched kernel. The registry's `identity_binding` mode (route
+ * arms -> the untouched kernel, through `judgeKernelWithKis`. The registry's `identity_binding` mode (route
  * aliases `identity_binding` / `password_recovery`) settles first, explicitly, through its own projector. A legacy
  * single-hop `control` + `probe` round never reaches this builder: the host routes it to the terminal settlement first
  * ({@link isMultiStepAuthRound}, `preparations/auth-state-machine.ts`). Arms are read by role tag with the registry's role
@@ -9,7 +9,7 @@
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import { buildEvidenceFactGraph } from '../../../../kernel/fact-graph/builder.ts'
-import type { evaluateAuthStateMachineOracle } from '../../../../kernel/index.ts'
+import { evaluateAuthStateMachineOracle } from '../../../../kernel/index.ts'
 import type { AuthStateMachineInput } from '../../../../kernel/oracles/auth-state-machine.ts'
 import type {
   PreparedSettlementContext,
@@ -30,12 +30,7 @@ import {
   machineCode,
   rejectedSettlement,
 } from '../../prove-terminal-evidence.ts'
-import { settleThroughProjector, type LiveCustody } from '../live-settlement.ts'
-
-type AuthStateMachineCustody = LiveCustody<
-  AuthStateMachineInput,
-  ReturnType<typeof evaluateAuthStateMachineOracle>
->
+import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
 /** The finished round and its sealed envelope (this arm has no preparation of its own to read). */
 type AuthRoundContext = Omit<PreparedSettlementContext, 'prepared'>
@@ -44,13 +39,6 @@ export const settle = (ctx: AuthRoundContext): RoundExecutionResult =>
   isIdentityBindingCall(ctx.input)
     ? settleIdentityBindingCall(ctx.core, ctx.state, ctx.input)
     : settleStateMachine(ctx)
-
-const settleStateMachine = settleThroughProjector('auth_state_machine', custodyOf)
-
-const settled = (result: RoundExecutionResult): AuthStateMachineCustody => ({
-  kind: 'settled',
-  result,
-})
 
 /** The round's state-machine arms by role and its declared flawed parameter. */
 function stepsOf({ state, input }: Pick<ProjectorSettlementContext, 'state' | 'input'>) {
@@ -80,8 +68,13 @@ export function isMultiStepAuthRound(
   return typeof declared === 'string' || baseline !== undefined || readback !== undefined
 }
 
-/** The kernel input over the four recorded steps, and the relay of its verdict. */
-function custodyOf({ core, state, input, envelope }: AuthRoundContext): AuthStateMachineCustody {
+/** The kernel input over the four recorded steps -> the untouched kernel -> its verdict, relayed. */
+function settleStateMachine({
+  core,
+  state,
+  input,
+  envelope,
+}: AuthRoundContext): RoundExecutionResult {
   const pathTemplate = inferPathTemplate(input, state)
   const { baseline, control, transition, readback, declared } = stepsOf({ state, input })
   if (
@@ -92,32 +85,28 @@ function custodyOf({ core, state, input, envelope }: AuthRoundContext): AuthStat
     new Set([baseline, control, transition, readback]).size !== 4
   ) {
     const slots = { baseline, control, probe: transition, afterRead: readback }
-    return settled(
-      withRejectFacts(
-        rejectedSettlement(
-          pathTemplate,
-          'missing_auth_state_machine_steps',
-          'auth_state_machine needs 4 distinct steps under one attacker persona, kovo.bind({ baseline, control, probe, ' +
-            'afterRead }): baseline (denied), control (denied transition without flawed parameter), probe (transition ' +
-            'with it), and afterRead (baseline shape, now 2xx).',
-          'auth_state_machine',
-        ),
-        roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', slots),
+    return withRejectFacts(
+      rejectedSettlement(
+        pathTemplate,
+        'missing_auth_state_machine_steps',
+        'auth_state_machine needs 4 distinct steps under one attacker persona, kovo.bind({ baseline, control, probe, ' +
+          'afterRead }): baseline (denied), control (denied transition without flawed parameter), probe (transition ' +
+          'with it), and afterRead (baseline shape, now 2xx).',
+        'auth_state_machine',
       ),
+      roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', slots),
     )
   }
 
   // The flawed parameter is the script's explicit claim; the host never guesses it from a request diff.
   const flawedParameter = typeof declared === 'string' ? declared.trim() : ''
   if (flawedParameter === '') {
-    return settled(
-      rejectedSettlement(
-        normalizePathTemplate(transition.path),
-        'missing_flawed_parameter',
-        'Name the parameter the probe transition adds over the control: ' +
-          "kovo.bind({ params: { flawedParameter: '<name>' } }) or --args flawedParameter.",
-        'auth_state_machine',
-      ),
+    return rejectedSettlement(
+      normalizePathTemplate(transition.path),
+      'missing_flawed_parameter',
+      'Name the parameter the probe transition adds over the control: ' +
+        "kovo.bind({ params: { flawedParameter: '<name>' } }) or --args flawedParameter.",
+      'auth_state_machine',
     )
   }
   const custody: AuthStateMachineInput = {
@@ -135,29 +124,29 @@ function custodyOf({ core, state, input, envelope }: AuthRoundContext): AuthStat
     },
   }
   const resolvedPath = normalizePathTemplate(transition.path)
-  return {
-    kind: 'sealed',
-    custody,
-    relay: verdict => {
-      if (!verdict.confirmed) {
-        const code = machineCode('auth_state_machine_rejected', verdict.rejectedBy)
-        return withRejectFacts(
-          rejectedSettlement(resolvedPath, code, verdict.reason, 'auth_state_machine'),
-          readbackShapeRejectFactsOf(code, state.exchanges, baseline, readback),
-        )
-      }
-      return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
-        oracle: verdict.oracleId,
-        mechanism: verdict.mechanism,
-        vulnClass: 'auth_bypass',
-        evidence: verdict.evidence,
-        exchangeIds: [
-          baseline.exchangeId,
-          control.exchangeId,
-          transition.exchangeId,
-          readback.exchangeId,
-        ],
-      })
-    },
+  const { verdict } = judgeKernelWithKis(core, {
+    family: 'auth_state_machine',
+    evaluate: () => evaluateAuthStateMachineOracle(custody),
+    veto: () => null,
+    capture: () => ({ kind: 'direct', probeIds: [transition.exchangeId] }),
+  })
+  if (!verdict.confirmed) {
+    const code = machineCode('auth_state_machine_rejected', verdict.rejectedBy)
+    return withRejectFacts(
+      rejectedSettlement(resolvedPath, code, verdict.reason, 'auth_state_machine'),
+      readbackShapeRejectFactsOf(code, state.exchanges, baseline, readback),
+    )
   }
+  return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
+    oracle: verdict.oracleId,
+    mechanism: verdict.mechanism,
+    vulnClass: 'auth_bypass',
+    evidence: verdict.evidence,
+    exchangeIds: [
+      baseline.exchangeId,
+      control.exchangeId,
+      transition.exchangeId,
+      readback.exchangeId,
+    ],
+  })
 }

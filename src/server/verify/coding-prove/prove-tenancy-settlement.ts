@@ -80,6 +80,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
+import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import { completeTenancyCausalArms } from './tactics/causal-refuters.ts'
 import { settleBracketedDbRowRead, settleOpenDbRowRead } from './prove-db-read-bracket.ts'
 import {
@@ -157,7 +158,9 @@ export async function settleTenancy(
     if (open.kind === 'confirmed') return open.result
   }
   const result = await settleTenancyCanary(plan, core, state, input, armPolicy, settledAfterRead)
-  if (!read || !firstSettlement || result.confirmed) return result
+  // A round whose disproving read never left the host is unjudged: no other plane confirms it.
+  const unjudged = result.reasonCode === 'refuter_unsent'
+  if (!read || !firstSettlement || result.confirmed || unjudged) return result
   const db = await settleBracketedDbRowRead({
     core,
     plan,
@@ -364,19 +367,19 @@ async function settleTenancyCanary(
     core.onCounter?.('coding_prove.tenancy.before_read_anchored')
   // Post-probe arms (owner view / E2 witnesses / write-delete owner afterRead), planned from the readbacks picked above,
   // so a host owner view never becomes the read claim's afterRead.
-  const sendArms = () =>
-    completeTenancyCausalArms(core, state, probe, {
-      mode,
-      owner: victimSetup,
-      beforeRead,
-      afterRead: readbacks.afterRead,
-    })
+  const arms = armsDue
+    ? await completeTenancyCausalArms(core, state, probe, {
+        mode,
+        owner: victimSetup,
+        beforeRead,
+        afterRead: readbacks.afterRead,
+      })
+    : ({ kind: 'completed', afterRead: null } as const)
+  if (arms.kind === 'refuter_unsent') return rejectedSettlement(pathTemplate, arms.kind, arms.hint)
   const afterRead =
     settledAfterRead.kind === 'jar_replayed'
       ? settledAfterRead.exchange
-      : armsDue
-        ? ((await sendArms()).afterRead ?? readbacks.afterRead)
-        : readbacks.afterRead
+      : (arms.afterRead ?? readbacks.afterRead)
   // Strictly after the owner readbacks: a write control the app answers `2xx` never lands in their before / after window.
   if (armsDue)
     await armPlannedNegControls(core, state, {
@@ -542,7 +545,7 @@ async function settleSecondaryFk(
   )
   // The plan's bound owner seed / readback hops (their kernel exchanges, resolved back to the round's records).
   const hop = (id: string | undefined) => state.exchanges.find(e => e.exchangeId === id)
-  const bindingLedger = tenancyBindingLedgerOf(core, state, {
+  const bindingLedger = tenancyBindingLedgerOf(core, state, sealRoundEnvelope(core, state), {
     victimCanary: kernelInput.victimCanary,
     probe,
     victimSetup: hop(kernelInput.victimSetupExchange?.exchangeId),

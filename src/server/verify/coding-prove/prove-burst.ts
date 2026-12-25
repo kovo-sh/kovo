@@ -24,6 +24,7 @@ import {
 import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { roundHopQuiesceOf, type ProveHopQuiesce } from './prove-round-quiesce.ts'
+import { roundPlaneLanesOf } from './prove-state-plane-domain.ts'
 import { UNPLANTED_HOP, type HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError, type ProveHttpRequest } from './prove-sandbox-api.ts'
@@ -101,10 +102,12 @@ export async function dispatchBurst(
   const leaseKey = state.explore ? `${state.session}:burst${ordinal}` : null
   try {
     const admission = new Map<string, ProveHopQuiesce>()
-    // One global acquisition order (sorted origins) so two multi-origin bursts can never deadlock on each other.
-    for (const origin of [...new Set(prepared.map(p => p.resolvedUrl.origin))].sort()) {
-      const plant = burstPlantOf(prepared.filter(p => p.resolvedUrl.origin === origin))
-      admission.set(origin, await burstQuiesceOf(core, state, leaseKey, origin, signal, plant))
+    const laneOf = (p: PreparedExchange): string =>
+      roundPlaneLanesOf(core, p.resolvedUrl.origin, p.dial).lane
+    // One global acquisition order (sorted lanes) so two multi-origin bursts can never deadlock on each other.
+    for (const lane of [...new Set(prepared.map(laneOf))].sort()) {
+      const arms = prepared.filter(p => laneOf(p) === lane)
+      admission.set(lane, await burstQuiesceOf(core, state, leaseKey, arms[0]!, signal, arms))
     }
     if ([...admission.values()].some(a => a.kind !== 'round_lease')) {
       core.onCounter?.('coding_prove.sync.not_quiesced')
@@ -120,7 +123,7 @@ export async function dispatchBurst(
     // serialize the race at the target and read as a false `parallel_within_limit`).
     const releaseTick = nextHostTick(state)
     const settled = await Promise.allSettled(
-      prepared.map(p => sendPreparedExchange(core, state, p, admission.get(p.resolvedUrl.origin)!)),
+      prepared.map(p => sendPreparedExchange(core, state, p, admission.get(laneOf(p))!)),
     )
     const recorded: RecordedProveExchange[] = []
     let failure: PromiseRejectedResult | undefined
@@ -150,7 +153,7 @@ export async function dispatchBurst(
   }
 }
 
-/** One origin's arms share one admission: a host plant provenance only every arm there witnesses, else unplanted. */
+/** One lane's arms share one admission: a host plant provenance only every arm there witnesses, else unplanted. */
 function burstPlantOf(arms: readonly PreparedExchange[]): HopPlantProvenance {
   const [first] = arms
   return first !== undefined && arms.every(a => a.plant.kind === first.plant.kind)
@@ -163,16 +166,18 @@ async function burstQuiesceOf(
   core: ProveHostCore,
   state: RoundState,
   leaseKey: string | null,
-  origin: string,
+  { resolvedUrl: { origin }, dial }: PreparedExchange,
   signal: AbortSignal,
-  plant: HopPlantProvenance,
+  arms: readonly PreparedExchange[],
 ): Promise<ProveHopQuiesce> {
-  if (leaseKey === null) return roundHopQuiesceOf(core, state, origin, signal, plant)
+  if (leaseKey === null)
+    return roundHopQuiesceOf(core, state, origin, signal, burstPlantOf(arms), dial)
   const leaseToken = await roundQuiesceLeaseOf(
     core,
     { session: leaseKey, clock: state.clock, caller: state.caller },
     origin,
     signal,
+    dial,
   )
   return leaseToken === null ? { kind: 'hop_lease' } : { kind: 'round_lease', leaseToken }
 }

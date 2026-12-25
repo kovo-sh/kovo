@@ -8,7 +8,7 @@
  *
  * Two shrink-only lists hold the maps that predate the rule (entry ceilings: check-zero-contention-registries.ts); a
  * pinned map that is gone must leave its list in the same diff:
- *   - RETIRING: the core side channels being moved onto the round / exchange record;
+ *   - RETIRING: the core side channels, all moved onto the round / exchange record (empty, ceiling 0);
  *   - ROUND_MEMOS: one family's module-private memo, kept out of `RoundState` so it does not become a shared hub.
  * Realm-membrane, provenance-brand and run / fact cache maps key on other identities: they never match, so need no pin.
  *
@@ -20,12 +20,8 @@ import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invarian
 
 const SCOPE = 'src/server/verify/coding-prove'
 
-/** Shrink-only `file:map` pins of the core side channels being retired (target: empty). */
-const RETIRING: readonly string[] = [
-  'prove-cross-site-round-records.ts:exchangeHostSpans',
-  'prove-read-observe.ts:preProbeObserve',
-  'unsat-callsite-table.ts:CAPTURES',
-]
+/** The core side channels: all retired onto the round / exchange record, and locked empty. */
+const RETIRING: readonly string[] = []
 
 /** Shrink-only `file:map` pins of the round-keyed, module-private family memos. */
 const ROUND_MEMOS: readonly string[] = [

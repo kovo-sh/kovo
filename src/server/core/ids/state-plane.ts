@@ -3,11 +3,12 @@
  * the host has attested about that plane's isolation.
  *
  * Owner module of the `StatePlaneId` / `IdentityLaneId` brands (`src/shared/brands.ts`, registry
- * `scripts/brand-registry.json`). Today no host primitive attests a per-lane plane, so the only representable state
- * is `unattested_shared_plane`: every identity lane of the run may mutate the same backing store, and a reader must
- * treat any foreign lane's write as able to interleave with this log's exchanges. Attested pool / sealed-plane
- * variants (and the brand minters they need) join this union only together with the host primitive that proves
- * them, so an attested plane can never be claimed before the host can back it.
+ * `scripts/brand-registry.json`).
+ *   - `unattested_shared_plane`: every identity lane of the run may mutate the same backing store, and a reader must
+ *     treat any foreign lane's write as able to interleave. A whole `HostFactLog` always binds this one.
+ *   - `fork_isolated_plane`: the hop dials one host-checked-out lab fork (its own app container on its own clone of the
+ *     frozen `S_0`), so no write on the live target or on another fork reaches it. Minted only from the host's own fork
+ *     dial (`forkIsolatedPlaneOf`); a dial that attests no separate universe stays `unattested_shared_plane`.
  *
  * Type-only (the kernel-side `HostFactLog.statePlane()` holds the frozen binding value).
  *
@@ -16,7 +17,19 @@
  */
 
 /** The state plane a host fact log is bound to (discriminated by `kind`; exhaustive switches use `assertNever`). */
-export type HostStatePlaneBinding = {
-  readonly kind: 'unattested_shared_plane'
-  readonly reason: 'no_state_plane_attested'
+export type HostStatePlaneBinding =
+  | {
+      readonly kind: 'unattested_shared_plane'
+      readonly reason: 'no_state_plane_attested'
+    }
+  | ForkIsolatedPlane
+
+/** One lab fork's own state plane, keyed by its host-minted `forkId`. */
+export interface ForkIsolatedPlane {
+  readonly kind: 'fork_isolated_plane'
+  readonly forkId: string
+  /** The target origin the fork answers as (every script URL and recorded exchange keeps it). */
+  readonly canonicalOrigin: string
+  /** The fork's own loopback forwarder: the quiesce lane its hops enter, which no hop off this fork ever does. */
+  readonly laneOrigin: string
 }

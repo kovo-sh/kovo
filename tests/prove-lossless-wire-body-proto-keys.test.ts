@@ -1,11 +1,11 @@
 /**
  * `systemic-2728c69c45`: a multipart field the sender names like an `Object.prototype` member folds as an own field
- * (`foldPairs`), alone and through the recorded-request view that protocol-state settlement reads (`requestJsonOf`).
+ * (`foldWirePairs`), alone and through the recorded-request view that protocol-state settlement reads (`requestJsonOf`).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { requestJsonOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
-import { foldPairs } from '../src/server/verify/coding-prove/prove-lossless-wire-body.ts'
+import { foldWirePairs } from '../src/server/verify/wire-key-fold.ts'
 
 const PROTO_NAMES = ['__proto__', 'constructor', 'toString'] as const
 const PAIRS: readonly (readonly [string, string])[] = [
@@ -24,13 +24,13 @@ const FOLDED = [
 
 describe('lossless wire body fold: prototype-named keys', () => {
   it('keeps every value of every key as an own property, in order', () => {
-    const out = foldPairs(PAIRS)
+    const out = foldWirePairs(PAIRS)
     assert.equal(Object.getPrototypeOf(out), null)
     assert.deepEqual(Object.entries(out), FOLDED)
   })
 
   it('an unsent prototype name reads as absent', () => {
-    const out = foldPairs([['n', '1']])
+    const out = foldWirePairs([['n', '1']])
     for (const k of PROTO_NAMES) assert.equal(out[k], undefined, k)
   })
 

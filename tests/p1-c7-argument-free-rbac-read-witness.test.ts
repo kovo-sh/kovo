@@ -14,6 +14,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { WIRE_ONLY } from './helpers/review-offer.ts'
+import { rankedAbove } from './helpers/wire-dominance.ts'
 
 type Who = 'admin' | 'member' | 'viewer'
 
@@ -58,7 +59,10 @@ const snapshotOf = (facts: readonly KisFact[], probe: string): KernelInputSnapsh
   outcome: 'rejected',
   reasonCode: 'missing_role_restriction_premise',
   failedStage: null,
-  facts,
+  facts: [
+    ...facts,
+    ...rankedAbove(read(1, 'admin', AUDIT_LOG, null), read(3, 'member', AUDIT_LOG, null)),
+  ],
   personas: [],
   claims: { probe, anonControls: [], controls: [], transcript: facts.map(f => f.exchangeId) },
   canaries: [],

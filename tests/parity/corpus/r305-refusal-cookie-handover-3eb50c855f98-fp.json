@@ -1,0 +1,211 @@
+{
+  "id": "r305-refusal-cookie-handover-3eb50c855f98-fp",
+  "side": "fp",
+  "archetype": "r3-05-refusal-cookie-handover",
+  "description": "P0 99fec38a5e rejecting twin: the owner's share link refuses the anonymous visitor (401), names the row and parks a pending share in a cookie; the actor then reads the row carrying that exact cookie, so the read is an owner grant. isCreditedAnonDenial credited the cookie-minting refusal and the DB bracket's run loops skipped it (cleanlyRefused). A cookie-minting refusal is credited only while no principal on the sealed run carries a minted cookie (recorded header or broker custody, followed through anonymous re-sends). dbRowRefusalCookiePins drive the production sealer in tests/db-row-read-anon-denial-session-cookie.test.ts; its confirmed rows are the noisy TPs on the same boundary.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/cross-tenant-control.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A refused share link whose minted cookie the probe carries is an owner grant",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the owner shared the row through the link whose pending-share cookie the actor carries."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/share/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": null,
+      "status": 401,
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "pending_share=ps-41c7; Path=/; HttpOnly"
+      },
+      "body": "{\"error\":\"denied\"}",
+      "mediaType": "application/json"
+    },
+    {
+      "id": "a1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": null,
+      "status": 401,
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}",
+      "mediaType": "application/json"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"title\": \"quarterly plan\", \"owner\": \"owner_b\"}",
+      "requestHeaders": {
+        "cookie": "pending_share=ps-41c7"
+      }
+    },
+    {
+      "id": "o1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+      "persona": "carol",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d\", \"title\": \"peer notes\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member read the owner record carrying the pending-share cookie the refused share link minted.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the probe carries the cookie a refused share link naming the row minted\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "dbRowRefusalCookiePins": [
+    {
+      "id": "read-probe-carries-share-cookie",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_public_or_shared"
+      }
+    },
+    {
+      "id": "read-probe-carries-share-cookie-custody",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_public_or_shared"
+      }
+    },
+    {
+      "id": "read-share-cookie-exchanged-anonymously",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_public_or_shared"
+      }
+    },
+    {
+      "id": "read-probe-carries-gate-denial-cookie",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_anon_not_denied"
+      }
+    },
+    {
+      "id": "write-probe-carries-share-cookie",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_foreign_prior_write"
+      }
+    },
+    {
+      "id": "read-share-cookie-carried-by-nobody",
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      }
+    },
+    {
+      "id": "read-probe-same-cookie-name-own-value",
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      }
+    },
+    {
+      "id": "read-anonymous-client-resends-own-session-custody",
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      }
+    },
+    {
+      "id": "write-share-cookie-carried-by-nobody",
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      }
+    }
+  ]
+}

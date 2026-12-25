@@ -42,7 +42,6 @@ import type {
   HostMintedOracle,
 } from '../../proof-receipt.ts'
 import type { ExchangeId } from '../../../shared/brands.ts'
-import type { RuntimeJarSnapshotHandle } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { ChainEdgeIntent, ChainValueHandle, ChainValueSource } from './prove-chain-types.ts'
 import { newSharedRoundForkLedger, type RoundForkLedger } from './prove-fork-round-ledger.ts'
 import type { ProveCustodyMint } from './prove-exchange-custody.ts'
@@ -321,8 +320,8 @@ export interface RoundState {
    * recorded exchanges dialed a fork. A ledger only: the fork port itself is `ProveHostCore.forkUniverse`.
    */
   readonly fork: RoundForkLedger
-  /** The broker's opaque jar snapshot of each persona read of the round, by exchange id (`prove-jar-snapshot-replay.ts`). */
-  readonly jarSnapshots: Map<string, RuntimeJarSnapshotHandle>
+  /** What the host did with the round's own pre-probe `observe` (`prove-read-observe.ts`). */
+  preProbeObserve: PreProbeObserve
 }
 
 /**
@@ -384,6 +383,12 @@ export interface RoundDbSnapshotLedger {
   createBracket: DbCreateBracket | null
 }
 
+/**
+ * The pre-probe `observe` of a round's differential: `unsent` by the host so far, `sent` by a host-run phase, or
+ * `ablated` for the round (the proof is being replayed without it). A readback the script sent itself stays `unsent`.
+ */
+export type PreProbeObserve = 'unsent' | 'sent' | 'ablated'
+
 /** Fresh, empty round-scoped clock and browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
 export const newRoundExecLedgers = (): Pick<
   RoundState,
@@ -401,7 +406,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'settleSeries'
   | 'dbRowSnapshots'
   | 'fork'
-  | 'jarSnapshots'
+  | 'preProbeObserve'
 > => ({
   hostClock: newRoundOrderClock(),
   probeAdjudication: null,
@@ -426,7 +431,7 @@ export const newRoundExecLedgers = (): Pick<
     createBracket: null,
   },
   fork: newSharedRoundForkLedger(),
-  jarSnapshots: new Map(),
+  preProbeObserve: 'unsent',
 })
 
 /** The ledgers a sub-round never shares silently: each caller names its own copy (or its parent's). */
@@ -648,11 +653,13 @@ export function tenancyVerdictResult(
  * RACE-ENDPOINT-ATTRIBUTION: the exchange a round's finding is attributed to: the round's probe anchor (its `probe`
  * slot, `kovo.diff`'s included, else a tag-free settlement's adjudicated probe: `prove-round-probe.ts`), else the
  * first `parallel` race arm (the raced operation, never its `afterRead` readback), else the last recorded exchange.
+ * Several `probe` tags attribute it to none (`undefined`).
  */
 export function roundProbeOf<E extends { readonly exchangeId: string; readonly roleTag?: string }>(
   round: RoundProbeSource<E>,
 ): E | undefined {
   const anchor = roundProbeAnchorOf(round)
+  if (anchor.kind === 'ambiguous') return undefined
   if (anchor.kind !== 'none') return anchor.exchange
   return round.exchanges.find(e => e.roleTag === 'parallel') ?? round.exchanges.at(-1)
 }

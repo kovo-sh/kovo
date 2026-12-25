@@ -121,6 +121,8 @@ export function pgForkEngine(input: {
   /** Stopped containers, read on every call (a test may add one mid-run): only `docker ps --all` lists them. */
   readonly stopped?: readonly PgForkEngineHost[]
   readonly port?: number
+  /** The server's major version (default 16): one below 13 has no `log_parameter_max_length*` and refuses to start on it. */
+  readonly major?: number
   /** The host name `info` reports (default: this host, so the engine is attested local). */
   readonly engineHost?: string
   /** The live identity's `pg_authid` read privilege (default `t`: a superuser). */
@@ -161,6 +163,7 @@ export function pgForkEngine(input: {
     [PG_FORK_ENGINE_CONFIG_FILE]: '',
     [PG_FORK_ENGINE_AUTO_CONF]: '',
   }
+  const hasParameterSettings = (input.major ?? 16) >= 13
   const appIps = new Map<string, { network: string; ip: string }>()
   const inspected = new Set<string>()
   function docOf(host: PgForkEngineHost): Record<string, unknown> {
@@ -228,6 +231,14 @@ export function pgForkEngine(input: {
     if (argv.includes('--command=SHOW config_file')) return `${PG_FORK_ENGINE_CONFIG_FILE}\n`
     if (argv.some(a => a.startsWith("--command=SELECT has_table_privilege('pg_catalog.pg_file_")))
       return `${input.fileSettingsReadable ?? input.authid ?? 't'}\n`
+    if (
+      argv.some(a =>
+        a.startsWith('--command=SELECT name FROM pg_catalog.pg_settings WHERE name IN'),
+      )
+    )
+      return hasParameterSettings
+        ? 'log_parameter_max_length\nlog_parameter_max_length_on_error\n'
+        : '\n'
     if (argv.some(a => a.startsWith('--command=') && a.includes('FROM pg_catalog.pg_settings')))
       return `${JSON.stringify(input.runningSettings ?? [])}\n`
     if (verb === 'exec' && argv.includes('cat') && Object.hasOwn(configFiles, target))
@@ -281,6 +292,8 @@ export function pgForkEngine(input: {
     }
     if (verb === 'run') {
       const name = nameOf(argv)
+      if (!hasParameterSettings && argv.some(a => a.includes('log_parameter_max_length')))
+        throw new Error('FATAL: unrecognized configuration parameter "log_parameter_max_length"')
       const recorded: readonly (readonly [string, string[][]])[] = [
         ['kovo-lab-pgs0init-', engine.s0Inits],
         ['kovo-lab-forkpg-', engine.clones],

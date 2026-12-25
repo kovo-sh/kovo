@@ -11,6 +11,7 @@
  * The F-18 anchored query site is untouched (`tests/sa-k1-kernel-prg-query-id.test.ts`): it reads its landing twice.
  */
 import assert from 'node:assert/strict'
+import { unloggedRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
@@ -133,7 +134,7 @@ function liveLedgerOf(c: CorpusCase): SealedHostBindingLedger {
   const state = { exchanges, ...newRoundExecLedgers() } as unknown as RoundState
   for (const x of exchanges) recordHostOrder(state, x.exchangeId, ...pin.hostOrder[x.exchangeId]!)
   const core = testProveHostCore({ personas: c.personas.map(p => personaOf(c, p.handle)) })
-  return tenancyBindingLedgerOf(core, state, {
+  return tenancyBindingLedgerOf(core, state, unloggedRoundEnvelope(state), {
     victimCanary: CANARY,
     probe: { exchangeId: 'no-db-span-probe' },
     victimSetup: exchanges.find(x => x.exchangeId === 'setup'),

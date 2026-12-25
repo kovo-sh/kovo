@@ -11,7 +11,10 @@
  * The adjudication is a field of the round (`RoundState.probeAdjudication`): a round opens unadjudicated, a sub-round
  * (its own transcript) holds its own, and every reader names the round record it reads, so no copy or slice of the
  * exchange array can drop it.
+ *
+ * A round that tagged several probes is `ambiguous`: it names the conflicting steps and anchors on none of them.
  */
+import { probeSlotOf, type AmbiguousProbeTag } from './prove-probe-tag.ts'
 
 /** The recorded-exchange identity an adjudication names (structural: no import of the recorded-exchange module). */
 interface ExchangeRef {
@@ -48,7 +51,7 @@ export function adjudicateRoundProbe(
   round.probeAdjudication = Object.freeze({ probe: probe.exchangeId, slots: ids })
 }
 
-/** The round's probe anchor: its `probe` slot, else its settlement's adjudicated probe (`none`: neither). */
+/** The round's probe anchor: its `probe` slot, else its settlement's adjudicated probe (`none`: neither; `ambiguous`: several tags). */
 export type RoundProbeAnchor<E> =
   | { readonly kind: 'tagged'; readonly exchange: E }
   | {
@@ -56,14 +59,16 @@ export type RoundProbeAnchor<E> =
       readonly exchange: E
       readonly slots: ReadonlySet<string>
     }
+  | { readonly kind: 'ambiguous'; readonly tag: AmbiguousProbeTag }
   | { readonly kind: 'none' }
 
 export function roundProbeAnchorOf<E extends ExchangeRef & { readonly roleTag?: string }>({
   exchanges,
   probeAdjudication,
 }: RoundProbeSource<E>): RoundProbeAnchor<E> {
-  const tagged = exchanges.find(e => e.roleTag === 'probe')
-  if (tagged !== undefined) return { kind: 'tagged', exchange: tagged }
+  const slot = probeSlotOf(exchanges)
+  if (slot.kind === 'ambiguous') return slot
+  if (slot.kind === 'one') return { kind: 'tagged', exchange: slot.probe }
   if (!probeAdjudication) return { kind: 'none' }
   const hit = exchanges.find(e => e.exchangeId === probeAdjudication.probe)
   if (hit === undefined) return { kind: 'none' }

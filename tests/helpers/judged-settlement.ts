@@ -27,12 +27,6 @@ import {
 import { settleHandleSquat as sealHandleSquat } from '../../src/server/verify/coding-prove/prove-handle-squat-settlement.ts'
 import type { ProveHostCore } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import {
-  kernelBodySourceOf,
-  kernelWireCoreOf,
-} from '../../src/server/verify/coding-prove/prove-exchange-views.ts'
-import type { ProofRoundEnvelope } from '../../src/server/verify/coding-prove/prove-round-envelope.ts'
-import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import {
   type ProveRbacSettlementDeps,
   type ProveRbacSettlementResult,
   settleProveIntraTenantRbac as sealProveIntraTenantRbac,
@@ -42,6 +36,7 @@ import type {
   RoundExecutionResult,
   RoundState,
 } from '../../src/server/verify/coding-prove/prove-round-state.ts'
+import { stubRoundEnvelope, type EnvelopeStubs } from './stub-round-envelope.ts'
 
 /** The parameters of a sealing step after its leading {@link SettlementPlan}. */
 type AfterPlan<F> = F extends (plan: SettlementPlan, ...rest: infer R) => unknown ? R : never
@@ -80,39 +75,21 @@ export const settleHandleSquat = (
 export async function settleProveIntraTenantRbac(
   ...[stubs, exchanges, ...rest]: RbacStubArgs
 ): Promise<ProveRbacSettlementResult> {
-  const deps = { ...stubs, sealEnvelope: () => stubEnvelopeOf(stubs, exchanges) }
+  const { hostOrder, wireAuthCustodyOf, armIdentityOf, ...ports } = stubs
+  const planes = { hostOrder, wireAuthCustodyOf, armIdentityOf }
+  const deps: ProveRbacSettlementDeps = {
+    ...ports,
+    sealEnvelope: (_onCounter, witnessIds) => stubRoundEnvelope(exchanges, planes, witnessIds),
+  }
   const judge = await sealProveIntraTenantRbac(newSettlementPlan(deps), deps, exchanges, ...rest)
   return judge(deps)
 }
 
-type RbacStubs = Omit<ProveRbacSettlementDeps, 'sealEnvelope'>
+type RbacStubs = Omit<ProveRbacSettlementDeps, 'sealEnvelope'> & EnvelopeStubs
 type RbacStubArgs =
   AfterPlan<typeof sealProveIntraTenantRbac> extends [unknown, infer E, ...infer Rest]
     ? [stubs: RbacStubs, exchanges: E, ...rest: Rest]
     : never
-
-/** The envelope of a round with no `RoundState`: each hop's order, custody and arm identity are the test's own stubs. */
-function stubEnvelopeOf(
-  stubs: RbacStubs,
-  exchanges: readonly RecordedProveExchange[],
-): ProofRoundEnvelope {
-  return {
-    exchanges: [...exchanges],
-    probeAdjudication: null,
-    canaries: [],
-    mintedCanaries: [],
-    factExchanges: exchanges.map(ex => ({
-      ...kernelWireCoreOf(ex, kernelBodySourceOf(undefined)),
-      pathAndQuery: ex.pathAndQuery,
-      actorPersona: ex.actorPersona,
-      attestedAuthHeaders: ex.wireRequest?.hostAddedHeaders ?? null,
-      requestBody: ex.requestBody ?? null,
-      ...stubs.hostOrder(ex.exchangeId),
-      wireAuthCustody: stubs.wireAuthCustodyOf(ex.exchangeId),
-      armIdentity: stubs.armIdentityOf(ex.exchangeId),
-    })),
-  }
-}
 
 export async function settleSensitiveDisclosureCausal(
   core: ProveHostCore,
