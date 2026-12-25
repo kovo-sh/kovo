@@ -150,7 +150,6 @@ describe('a) intra_tenant_rbac: a probe answered like the anonymous control sett
       assert.ok(!calls.counters.includes('coding_prove.rbac.probe_matches_anon_denial'))
     })
   }
-
 })
 
 describe('b) PRG owner creates: Location adoption and echoing-read setups', () => {

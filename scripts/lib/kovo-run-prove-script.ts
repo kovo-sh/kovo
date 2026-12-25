@@ -895,10 +895,7 @@ function proveModeDStep(step: SynthChainStep): SynthChainStep | null {
 }
 
 /** A legacy Mode A / Mode C / Mode D `verify_finding` claim -> one `kovo_prove` step (`null`: not expressible). */
-function proveStep(
-  step: SynthChainStep,
-  chain: readonly SynthChainStep[],
-): SynthChainStep | null {
+function proveStep(step: SynthChainStep, chain: readonly SynthChainStep[]): SynthChainStep | null {
   const a = step.args
   if (step.tool !== 'verify_finding') return null
   if (a.script !== undefined) return proveModeDStep(step)

@@ -288,9 +288,7 @@ export type RolePremiseGapStageOf<S extends string> = RolePremiseGapStage extend
   : never
 
 /** The denial witness count of the host's `role_premise_gap` rejection fact (`null`: the round attached none). */
-function denialWitnessCountOf(
-  outcome: ProveOutcomeEvidence,
-): number | null {
+function denialWitnessCountOf(outcome: ProveOutcomeEvidence): number | null {
   const witness: unknown = outcome.rejectionFacts?.witness
   if (typeof witness !== 'object' || witness === null || !('fact' in witness)) return null
   const fact: unknown = witness.fact

@@ -218,7 +218,11 @@ describe('intra_tenant_rbac named guard anchors never bind (retired verifier, lo
 
     const witnessless = await prove({ script: script('/api/members/m1/role') })
     assert.equal(witnessless.confirmed, false, 'no premise without a witness')
-    assert.equal(witnessless.reasonCode, 'missing_role_restriction_premise', JSON.stringify(witnessless))
+    assert.equal(
+      witnessless.reasonCode,
+      'missing_role_restriction_premise',
+      JSON.stringify(witnessless),
+    )
     const hosted = await rt.kernel.runProofScript!({
       oracle: 'intra_tenant_rbac',
       script: script('/api/members/m1/role'),

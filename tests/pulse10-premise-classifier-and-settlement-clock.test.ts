@@ -62,10 +62,7 @@ describe('kernel role-premise miss: retire only checked evidence', () => {
   })
 
   it('a host pre-kernel slot gap stays open regardless of facts', () => {
-    const ev = premiseMiss(
-      { denialWitnessCount: 3 },
-      'resource_scoped_rbac.premise_unbound',
-    )
+    const ev = premiseMiss({ denialWitnessCount: 3 }, 'resource_scoped_rbac.premise_unbound')
     assert.equal(classifyProveOutcome(ev), 'open')
   })
 
