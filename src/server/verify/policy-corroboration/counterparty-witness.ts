@@ -13,8 +13,9 @@
  *   - `counterparty_written_value`: the probe shows a value another principal wrote, which the actor never sent, which its
  *     own later read of the same operation does not show, and which no write on the actor's side (its own, a same-tenant
  *     or an anonymous one) since that read sent itself or may have produced as a server default (`statesField`);
- *   - `same_object_refused`: a same-tenant peer the wire ranks above the actor was refused that very object, so the
- *     route does read the selector and restricts it (`wirePeerDenialsOf`).
+ *   - `same_object_refused`: a same-tenant peer the wire ranks above the actor, or an equal of an actor proven
+ *     restricted, was refused that very object, so the route does read the selector and restricts it
+ *     (`wirePeerDenialsOf`).
  */
 import { isDeepStrictEqual } from 'node:util'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'

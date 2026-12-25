@@ -8,7 +8,7 @@
  *   - `servesAnonymously` / `anonVetoScopeOf`: what makes an access-control / tenancy object public;
  *   - `dominatesOnWire`: whether the recorded wire itself ranks one principal above another (never a config role);
  *   - `wirePeerDenialsOf`: the only same-operation refusals that restrict the probe actor (same concrete object, same
- *     known tenant, a peer the wire ranks above the actor);
+ *     known tenant, a peer the wire ranks above the actor, or an equal of an actor the wire proves restricted);
  *   - `mintsOf` / `leafCarries`: whose host mint a response leaf carries;
  *   - `priorRunExchangesOf`: the run-wide exchanges (possible grants) that touch the probed object or its actor.
  */
@@ -544,6 +544,42 @@ export function namesNoObject(f: KisFact): boolean {
   return decoded.argSlots.length === 0 && args !== null && Object.keys(args).length === 0
 }
 
+const isServedAnswer = (f: KisFact): boolean =>
+  outcomeIsOk(foldStatus(f.status)) && !isRefusedProbe(f)
+
+/** What `handle` was answered on reads naming no object, at the probe's origin. */
+const objectFreeReadsOf = (
+  snapshot: KernelInputSnapshotV1,
+  handle: string,
+  probe: KisFact,
+): readonly KisFact[] =>
+  snapshot.facts.filter(
+    f =>
+      f.actorPersona === handle &&
+      f.origin === probe.origin &&
+      !isAnonymousKisFact(snapshot, f) &&
+      decodedRequestOf(f).isReadOperation &&
+      namesNoObject(f),
+  )
+
+/** The recorded wire ranks `winner` above `loser` (`dominatesOnWire`). */
+function outranksOnWire(
+  snapshot: KernelInputSnapshotV1,
+  winner: string,
+  loser: string,
+  probe: KisFact,
+): boolean {
+  const [theirs, own] = [winner, loser].map(who => objectFreeReadsOf(snapshot, who, probe))
+  const beats = (winners: readonly KisFact[], losers: readonly KisFact[], on: KisFact): boolean =>
+    winners.some(
+      w =>
+        isServedAnswer(w) &&
+        isSameOperation(w, on, null) &&
+        losers.some(l => isSameOperation(l, w, null) && isPolicyRefusalOf(snapshot, l, w)),
+    )
+  return theirs!.some(f => beats([f], own!, f) && !beats(own!, theirs!, f))
+}
+
 /**
  * The recorded wire ranks `peer` above the probe actor: on a read naming no object, `peer` was served what refused it, and
  * no exchange shows the reverse on that operation. A read that names an object ranks nobody (each owner is served its
@@ -556,34 +592,96 @@ export function dominatesOnWire(
   probe: KisFact,
 ): boolean {
   const actor = probe.actorPersona
-  if (peer === null || actor === null || peer === actor) return false
-  const by = (handle: string): readonly KisFact[] =>
-    snapshot.facts.filter(
-      f =>
-        f.actorPersona === handle &&
-        f.origin === probe.origin &&
-        !isAnonymousKisFact(snapshot, f) &&
-        decodedRequestOf(f).isReadOperation &&
-        namesNoObject(f),
-    )
-  const [theirs, own] = [by(peer), by(actor)]
-  const served = (f: KisFact): boolean => outcomeIsOk(foldStatus(f.status)) && !isRefusedProbe(f)
-  const beats = (winners: readonly KisFact[], losers: readonly KisFact[], on: KisFact): boolean =>
-    winners.some(
-      w =>
-        served(w) &&
-        isSameOperation(w, on, null) &&
-        losers.some(l => isSameOperation(l, w, null) && isPolicyRefusalOf(snapshot, l, w)),
-    )
-  return theirs.some(f => beats([f], own, f) && !beats(own, theirs, f))
+  return (
+    peer !== null &&
+    actor !== null &&
+    peer !== actor &&
+    outranksOnWire(snapshot, peer, actor, probe)
+  )
+}
+
+/**
+ * The host proved the probe actor a restricted principal: a host-verified role premise, or its own policy refusal on a
+ * read naming no object that never served it. Every principal ranked above the actor implies such a refusal. A refusal
+ * of a named object is no proof: each owner is refused the other's.
+ */
+export function isRestrictedOnWire(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
+  if (snapshot.policyPremise?.hostVerified === true) return true
+  if (probe.actorPersona === null) return false
+  const own = objectFreeReadsOf(snapshot, probe.actorPersona, probe)
+  return own.some(
+    f =>
+      isPolicyRefusalOf(snapshot, f, f) &&
+      !own.some(o => isServedAnswer(o) && isSameOperation(o, f, null)),
+  )
+}
+
+/** `peer` was served an object of the probe's operation that refused the actor: each reads its own share of the route. */
+const partitionsRoute = (
+  snapshot: KernelInputSnapshotV1,
+  peer: string,
+  probe: KisFact,
+): boolean => {
+  const onRoute = sameOperationFactsOf(snapshot, probe).filter(
+    f => !isAnonymousKisFact(snapshot, f),
+  )
+  return onRoute.some(
+    w =>
+      w.actorPersona === peer &&
+      isServedAnswer(w) &&
+      onRoute.some(
+        l =>
+          l.actorPersona === probe.actorPersona &&
+          namesProbedObject(snapshot, l, w) &&
+          isPolicyRefusalOf(snapshot, l, w),
+      ),
+  )
+}
+
+/**
+ * The operator configured both principals with one known role in one known tenant: a claim, so it only ever narrows what
+ * the wire proves.
+ */
+export function isConfiguredEqual(
+  snapshot: KernelInputSnapshotV1,
+  f: KisFact,
+  probe: KisFact,
+): boolean {
+  const [them, actor] = [principalOf(snapshot, f), principalOf(snapshot, probe)]
+  return (
+    them.tenant !== null &&
+    them.tenant === actor.tenant &&
+    rankRelationOf(them.role, actor.role) === 'equal'
+  )
+}
+
+/**
+ * `refused` came from an equal of a restricted actor: the same config role, no wire rank of the actor above it (that is an
+ * intended role line), and no partition of the route between the two (that is ownership at work).
+ */
+function isRefusedEqual(
+  snapshot: KernelInputSnapshotV1,
+  refused: KisFact,
+  probe: KisFact,
+): boolean {
+  const [peer, actor] = [refused.actorPersona, probe.actorPersona]
+  return (
+    peer !== null &&
+    actor !== null &&
+    isConfiguredEqual(snapshot, refused, probe) &&
+    isRestrictedOnWire(snapshot, probe) &&
+    !outranksOnWire(snapshot, actor, peer, probe) &&
+    !partitionsRoute(snapshot, peer, probe)
+  )
 }
 
 /**
  * The same-operation refusals (`403`, or a typed `2xx` one) that restrict the probe actor: another authenticated
- * principal of the actor's own known tenant, whom the wire ranks above the actor (`dominatesOnWire`), refused the probe's
- * concrete object. A cross-tenant refusal is tenant isolation at work, one of a principal the wire does not rank above
- * the actor may be an intended role or ownership line, a refusal of another object says nothing about this one, and the
- * actor's own refusal beside its served probe is a precondition (stale token), never a policy line.
+ * principal of the actor's own known tenant, refused the probe's concrete object, whom the wire ranks above the actor
+ * (`dominatesOnWire`) or who is the equal of an actor proven restricted (`isRefusedEqual`). A cross-tenant refusal is
+ * tenant isolation at work, one of any other principal may be an intended role or ownership line, a refusal of another
+ * object says nothing about this one, and the actor's own refusal beside its served probe is a precondition (stale
+ * token), never a policy line.
  * A refused write counts only with the probe's request custody (`carriesProbeCustody`): a CSRF `403` is no denial.
  * None restricts an actor whose own probe was refused (`isRefusedProbe`).
  */
@@ -603,7 +701,7 @@ export function wirePeerDenialsOf(
     return (
       namesProbedObject(snapshot, f, probe) &&
       (isRead || carriesProbeCustody(f, probe)) &&
-      dominatesOnWire(snapshot, peer.handle, probe)
+      (dominatesOnWire(snapshot, peer.handle, probe) || isRefusedEqual(snapshot, f, probe))
     )
   })
 }

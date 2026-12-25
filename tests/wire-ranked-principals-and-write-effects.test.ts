@@ -61,8 +61,12 @@ describe('a sealed round beside the reads of its run', () => {
   type Row = readonly [who: string, line: string, status: number]
   const SERVED: Row = ['peer', 'GET /api/audit', 200]
   const REFUSED: Row = ['actor', 'GET /api/audit', 403]
-  const ranked = (rows: readonly Row[], isFlipped = false): KernelInputSnapshotV1 =>
-    withRunDominance(sealed, {
+  const ranked = (
+    rows: readonly Row[],
+    isFlipped = false,
+    capsule: KernelInputSnapshotV1 = sealed,
+  ): KernelInputSnapshotV1 =>
+    withRunDominance(capsule, {
       rows: wireSummariesOf(
         rows.map(([personaHandle, line, status], i) => {
           const [method, pathAndQuery] = line.split(' ') as [string, string]
@@ -110,6 +114,86 @@ describe('a sealed round beside the reads of its run', () => {
     }
     for (const [name, rows] of Object.entries(near)) assert.equal(ranked(rows), sealed, name)
     assert.equal(ranked([SERVED, REFUSED], true), sealed, 'flipped')
+  })
+
+  /** The same round between two principals, each under the config role given. */
+  const between = (peerRole: string | null, actorRole: string | null): KernelInputSnapshotV1 => ({
+    ...sealed,
+    facts: sealed.facts.map(f => ({
+      ...f,
+      actorRole: f.actorPersona === 'peer' ? peerRole : actorRole,
+    })),
+  })
+  const EQUALS = between('member', 'member')
+  const NO_WITNESS = 'wire_read_lacks_counterparty_data'
+  const MANAGER: Row = ['lead', 'GET /api/audit', 200]
+
+  test('TP: the refusal of an equal restricts an actor the wire, or a host premise, proves restricted', () => {
+    const near: Record<string, readonly Row[]> = {
+      'its own refusal': [REFUSED],
+      'another principal above it': [MANAGER, REFUSED],
+      'both refused': [REFUSED, ['peer', 'GET /api/audit', 403]],
+      'a record both read': [
+        REFUSED,
+        ['peer', 'GET /api/invoices/8', 200],
+        ['actor', 'GET /api/invoices/8', 200],
+      ],
+      'a partition of another route': [
+        REFUSED,
+        ['peer', 'GET /api/users/2', 200],
+        ['actor', 'GET /api/users/2', 403],
+      ],
+    }
+    for (const [name, rows] of Object.entries(near)) {
+      const beside = ranked(rows, false, EQUALS)
+      assert.equal(settledOf(beside), 'disclosure', name)
+      assert.deepEqual(
+        reviewerFactsOf(beside).facts.map(f => f.exchangeId),
+        ['x0', 'x1'],
+        `${name}: no reviewer sees the evidence`,
+      )
+    }
+    const policyPremise = {
+      ...{ kind: 'server_page_gate', requiredRole: 'admin', hostVerified: true },
+    } as unknown as KernelInputSnapshotV1['policyPremise']
+    assert.equal(settledOf({ ...EQUALS, policyPremise }), 'disclosure', 'a host premise')
+  })
+
+  test('CLEAN: an unproven actor, an owner partition or a role line leaves the refusal of an equal uncredited', () => {
+    const near: Record<string, readonly Row[]> = {
+      'nothing recorded': [],
+      'only others refused': [MANAGER, ['peer', 'GET /api/audit', 403]],
+      'refused a named object': [['actor', 'GET /api/users/2', 403]],
+      'refused a write': [['actor', 'POST /api/audit', 403]],
+      'a lapsed session': [['actor', 'GET /api/audit', 401]],
+      'served there too': [REFUSED, ['actor', 'GET /api/audit', 200]],
+      'owner partition': [
+        REFUSED,
+        ['peer', 'GET /api/invoices/8', 200],
+        ['actor', 'GET /api/invoices/8', 403],
+      ],
+      'ranked above the peer': [
+        REFUSED,
+        ['actor', 'GET /api/team-report', 200],
+        ['peer', 'GET /api/team-report', 403],
+      ],
+    }
+    for (const [name, rows] of Object.entries(near))
+      assert.equal(settledOf(ranked(rows, false, EQUALS)), NO_WITNESS, name)
+    assert.equal(settledOf(ranked([REFUSED], true, EQUALS)), NO_WITNESS, 'flipped mid-run')
+    const stranger = {
+      ...EQUALS,
+      facts: EQUALS.facts.map(f => (f.actorPersona === 'peer' ? { ...f, actorTenant: 't-b' } : f)),
+    }
+    assert.equal(ranked([REFUSED], false, stranger), stranger, 'tenant isolation at work')
+    // A shared config role never opens a review alone, and an unequal or unknown one opens none here.
+    for (const [peer, actor] of [
+      ['viewer', 'member'],
+      ['owner', 'member'],
+      ['supervisor', 'supervisor'],
+      [null, null],
+    ] as const)
+      assert.equal(settledOf(ranked([REFUSED], false, between(peer, actor))), NO_WITNESS)
   })
 })
 

@@ -12,7 +12,7 @@
  *     the object is never vetoed by being addressed to the actor). A non-authz claim never rests on who may access
  *     the object, so its mints are not classified at all;
  *   - `wire_read_lacks_counterparty_data`: an `explore_unproved` read (raw crawl rows, no prove round) with no
- *     same-tenant peer the wire ranks above the actor refused the same object: without this floor every crawl `200` is a
+ *     same-tenant peer that restricts the actor (`wirePeerDenialsOf`) refused the same object: without this floor every crawl `200` is a
  *     lead; or any access-control / tenancy read (`anonVetoScopeOf`) whose body carries no counterparty mint and that no recorded
  *     fact attests as another principal's data (`counterparty-witness.ts`): the route may have ignored the foreign
  *     selector and served the actor's own rows. A non-authz claim never rests on another principal's data;
@@ -278,7 +278,7 @@ function obtainedEffectOf(
     return refuse(
       'wire_read_lacks_counterparty_data',
       'explore_unproved: not a whole served read, or without a policy refusal, on the probed object, of a same-tenant ' +
-        'peer the recorded wire ranks above the actor',
+        'peer the recorded wire ranks above the actor, or of an equal of an actor proven restricted',
     )
   const settled = settleDbEffect(effects.port, effects.runId, witness)
   if (settled.kind === 'veto')

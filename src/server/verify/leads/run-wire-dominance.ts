@@ -1,13 +1,19 @@
 /**
  * Run-level wire dominance: a capsule records one round, so the exchanges that rank its principals (`dominatesOnWire`)
  * usually sit elsewhere in the run. This attaches the one pair of recorded reads that ranks each same-operation principal
- * above the probe actor. The pair rides as uncited run-wide exchanges (`claims.priorRunGrants`): it is no control of the
- * round, and a reviewer's case file never lists it. Pure over the decoded run rows; the caller reads whole exchanges.
+ * above the probe actor; for a configured equal that no pair ranks, the actor's own refusal (`isRestrictedOnWire`) and
+ * whatever withholds that peer (a shared-out route, a wire rank of the actor above it). All of it rides as uncited
+ * run-wide exchanges (`claims.priorRunGrants`): it is no control of the round, and a reviewer's case file never lists it.
+ * Pure over the decoded run rows; the caller reads whole exchanges.
  */
+import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
 import { statePollutionOf } from '../policy-corroboration/state-pollution.ts'
 import {
   dominatesOnWire,
+  isConfiguredEqual,
   isAnonymousKisFact,
+  isRestrictedOnWire,
+  operationKeyOf,
   sameOperationFactsOf,
 } from '../policy-corroboration/wire-facts.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
@@ -48,7 +54,49 @@ function rankingPairsOf(
   return [...pairs.values()]
 }
 
-/** The capsule with the pair attached. */
+/** The actor's refusals on object-free reads the run never served it, one per operation. */
+function ownRefusalsOf(
+  rows: readonly RunWireSummary[],
+  origin: string,
+  actor: string,
+): readonly string[] {
+  const own = rows.filter(
+    r => r.origin === origin && r.personaHandle === actor && r.isReadOperation && r.namesNoObject,
+  )
+  const served = new Set(own.flatMap(r => (r.reading === 'served' ? [r.operationKey] : [])))
+  const refused = new Map(
+    own.flatMap(r =>
+      isPolicyRefusal(r) && !served.has(r.operationKey) ? [[r.operationKey, r.id] as const] : [],
+    ),
+  )
+  return [...refused.values()]
+}
+
+/** One object of the probe's operation that served `peer` and refused the actor: the two share the route out. */
+function partitionPairOf(
+  rows: readonly RunWireSummary[],
+  probe: KisFact,
+  peer: string,
+): readonly string[] {
+  const probeKey = operationKeyOf(probe, null)
+  const onRoute = rows.filter(
+    r =>
+      r.origin === probe.origin &&
+      (leadOperationKeyCovers(r.operationKey, probeKey) ||
+        leadOperationKeyCovers(probeKey, r.operationKey)),
+  )
+  const refusals = onRoute.filter(r => r.personaHandle === probe.actorPersona && isPolicyRefusal(r))
+  for (const w of onRoute) {
+    if (w.personaHandle !== peer || w.reading !== 'served') continue
+    const refused = refusals.find(
+      r => r.target.document === w.target.document && r.target.objectKey === w.target.objectKey,
+    )
+    if (refused !== undefined) return [w.id, refused.id]
+  }
+  return []
+}
+
+/** The capsule with the exchanges attached. */
 function withRunWideFacts(
   snapshot: KernelInputSnapshotV1,
   added: readonly KisFact[],
@@ -73,26 +121,45 @@ export function withRunDominance(
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   const actor = probe?.actorPersona
   if (probe === undefined || !actor || isAnonymousKisFact(snapshot, probe)) return snapshot
-  const peers = new Set(
-    sameOperationFactsOf(snapshot, probe).flatMap(f =>
-      f.actorPersona && f.actorPersona !== actor && !isAnonymousKisFact(snapshot, f)
-        ? [f.actorPersona]
-        : [],
-    ),
+  const { origin } = probe
+  const others = sameOperationFactsOf(snapshot, probe).filter(
+    f => f.actorPersona && f.actorPersona !== actor && !isAnonymousKisFact(snapshot, f),
+  )
+  const peers = new Set(others.flatMap(f => f.actorPersona ?? []))
+  const equals = new Set(
+    others.flatMap(f => (isConfiguredEqual(snapshot, f, probe) ? (f.actorPersona ?? []) : [])),
   )
   const pollution = statePollutionOf(snapshot)
+  const read = (ids: readonly string[]): readonly KisFact[] =>
+    ids.flatMap(id => readExchange(id) ?? [])
+  /** The first of `evidence` that makes `holds` true, left out where it was flipped or costs the capsule its verdict. */
+  const withFirst = (
+    base: KernelInputSnapshotV1,
+    evidence: readonly (readonly string[])[],
+    holds: (s: KernelInputSnapshotV1) => boolean,
+  ): KernelInputSnapshotV1 => {
+    if (holds(base)) return base
+    for (const ids of evidence) {
+      const facts = read(ids)
+      if (facts.length < ids.length || isFlipped(facts)) continue
+      const next = withRunWideFacts(base, facts)
+      if (statePollutionOf(next) === pollution && holds(next)) return next
+    }
+    return base
+  }
   let ranked = snapshot
   for (const peer of peers) {
-    if (dominatesOnWire(ranked, peer, probe)) continue
-    for (const ids of rankingPairsOf(rows, probe.origin, peer, actor)) {
-      const pair = ids.flatMap(id => readExchange(id) ?? [])
-      if (pair.length < ids.length || isFlipped(pair)) continue
-      const next = withRunWideFacts(ranked, pair)
-      // Evidence of rank never costs the capsule its own verdict: a pair that reads as a grant is left out.
-      if (statePollutionOf(next) !== pollution || !dominatesOnWire(next, peer, probe)) continue
-      ranked = next
-      break
-    }
+    const outranks = (s: KernelInputSnapshotV1): boolean => dominatesOnWire(s, peer, probe)
+    ranked = withFirst(ranked, rankingPairsOf(rows, origin, peer, actor), outranks)
+    if (outranks(ranked) || !equals.has(peer)) continue
+    // What withholds the peer is attached whatever the run did since: it never opens a review.
+    const withheld = [
+      ...partitionPairOf(rows, probe, peer),
+      ...(rankingPairsOf(rows, origin, actor, peer)[0] ?? []),
+    ]
+    if (withheld.length > 0) ranked = withRunWideFacts(ranked, read(withheld))
+    const own = ownRefusalsOf(rows, origin, actor).map(id => [id])
+    ranked = withFirst(ranked, own, s => isRestrictedOnWire(s, probe))
   }
   return ranked
 }
