@@ -13,20 +13,20 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { chromium } from 'playwright-core'
-import { cookieCodec } from '../src/server/boundary/auth/auth-credential-codec.ts'
+import { cookieCodec } from '../../src/server/boundary/auth/auth-credential-codec.ts'
 import {
   crossSiteSeedCookies,
   openCrossSiteLiveOrigin,
-} from '../src/server/boundary/browser/cross-site-browser-session.ts'
+} from '../../src/server/boundary/browser/cross-site-browser-session.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
-} from '../src/server/boundary/browser/launch.ts'
-import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-bundle.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+} from '../../src/server/boundary/browser/launch.ts'
+import type { PersonaCookieRecord } from '../../src/server/boundary/custody/vault-bundle.ts'
+import type { Grant } from '../../src/server/boundary/transport/broker.ts'
+import { createCodingProveHost } from '../../src/server/verify/coding-prove/index.ts'
+import type { ProveBrowserBinding } from '../../src/server/verify/coding-prove/prove-host-core.ts'
+import { attestedPersonas, proveHostTestPorts } from '../helpers/prove-host-test-ports.ts'
 
 const SESSION = 'principal-a-session-0123456789abcdef'
 const PRINCIPAL_A = 'principal_a'
