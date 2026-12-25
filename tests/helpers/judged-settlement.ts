@@ -37,6 +37,7 @@ import {
   type ProveRbacSettlementResult,
   settleProveIntraTenantRbac as sealProveIntraTenantRbac,
 } from '../../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { sealRoundEnvelope } from '../../src/server/verify/coding-prove/prove-round-envelope.ts'
 import type {
   RoundExecutionResult,
   RoundState,
@@ -119,5 +120,5 @@ export async function settleSensitiveDisclosureCausal(
   spec: SensitiveDisclosureCausalSpec,
 ): Promise<SensitiveDisclosureCausalSettlement> {
   const bound = await bindSensitiveDisclosureSpec(core, state, spec)
-  return judgeDisclosure(core, sealDisclosure(core, state, bound))
+  return judgeDisclosure(core, sealDisclosure(sealRoundEnvelope(core, state), bound))
 }
