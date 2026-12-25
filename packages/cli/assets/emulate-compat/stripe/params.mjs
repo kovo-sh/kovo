@@ -29,6 +29,12 @@ export class StripeError extends Error {
 /** A new Stripe-style id: the resource prefix and 24 random hex characters. @param {string} prefix */
 export const newId = prefix => `${prefix}_${randomBytes(12).toString('hex')}`
 
+/**
+ * An empty record for keys the sender chose: with no prototype, `__proto__` or `constructor` is a key like any other.
+ * @returns {Record<string, any>}
+ */
+const keyRecord = () => Object.create(null)
+
 /** Whether every key of a decoded bracket object is an array index. @param {Record<string, unknown>} node */
 const indexKeys = node =>
   Object.keys(node).every(k => k !== '' && [...k].every(ch => ch >= '0' && ch <= '9'))
@@ -57,8 +63,7 @@ function arrays(node) {
  * @returns {Params}
  */
 export function decodeParams(text) {
-  /** @type {Record<string, any>} */
-  const root = {}
+  const root = keyRecord()
   for (const [key, value] of new URLSearchParams(text)) {
     const steps = keySteps(key)
     let node = root
@@ -69,7 +74,7 @@ export function decodeParams(text) {
         node[step] = value
         break
       }
-      if (node[step] === undefined || typeof node[step] === 'string') node[step] = {}
+      if (node[step] === undefined || typeof node[step] === 'string') node[step] = keyRecord()
       node = node[step]
     }
   }
@@ -139,7 +144,7 @@ export function mergeMetadata(current, v) {
   if (v === '') return {}
   if (!isParams(v))
     throw new StripeError(400, 'Invalid metadata: must be an object', { param: 'metadata' })
-  const out = { ...current }
+  const out = Object.assign(keyRecord(), current)
   for (const [key, value] of Object.entries(v)) {
     if (typeof value !== 'string')
       throw new StripeError(400, `Invalid metadata[${key}]`, { param: `metadata[${key}]` })
