@@ -1,5 +1,6 @@
 /**
- * C7 durable frontier — the run's write-through SQLite `frontier_items` rows (DDL in `storage/schema.ts`).
+ * C7 durable frontier — the run's write-through SQLite `frontier_items` rows (DDL in
+ * `storage/schema-control-plane.ts`).
  *
  * Every upsert commits before the call returns, so a reopened store resumes where the run stopped. Callers persist
  * obligations (`put` inside `transaction`), hydrate resumed runs (`get` / `put`), and summarize the run (`scan` /
@@ -7,7 +8,7 @@
  */
 import { DatabaseSync } from 'node:sqlite'
 import { DbContext } from '../db-context.ts'
-import { FRONTIER_ITEMS_TABLE, frontierItemsDdl } from '../schema.ts'
+import { FRONTIER_ITEMS_TABLE, frontierItemsDdl } from '../schema-control-plane.ts'
 import { decodeCount, decodeOptionalRow, decodeRows, sqlNumber, sqlText, type RowCodec } from './decode-row.ts'
 
 export type FrontierFeatureValue = string | number | boolean
