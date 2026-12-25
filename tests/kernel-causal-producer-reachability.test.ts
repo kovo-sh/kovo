@@ -37,7 +37,7 @@ const DISPATCH_HUBS: ReadonlySet<string> = new Set([
 /**
  * Shrink-only: registered modules with no static `coding-prove/` producer path on `main` at `1a2de06fbe` (each is
  * reached only through a dispatch hub above). Delete an entry the moment its producer lands; never add one.
- * (`wire-role-dominance-premise.ts` is NOT here: `oracles/intra_tenant_rbac.projector.ts` reaches it through
+ * (`wire-role-dominance-premise.ts` is NOT here: `projector/builders/intra-tenant-rbac.ts` reaches it through
  * `kernel/oracles/intra-tenant-rbac-primitives.ts` -> `rbac-dynamic-premise-eval.ts`.)
  */
 const UNWIRED_ALLOWLIST: ReadonlySet<string> = new Set<string>([])

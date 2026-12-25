@@ -64,7 +64,6 @@ const BUILDERS_REL = 'src/server/verify/coding-prove/projector/builders'
 const PREPARATIONS_REL = 'src/server/verify/coding-prove/preparations'
 const SPECS_REL = `${ORACLES_REL}/generated-oracle-specs.ts`
 const SETTLEMENTS_REL = `${ORACLES_REL}/generated-oracle-settlements.ts`
-const PROJECTORS_REL = `${ORACLES_REL}/generated-oracle-projectors.ts`
 /** The runtime import closure of the committed route rows (so a temp root can load the generated index). */
 const ROUTE_ROW_DEPS = [
   // The settlement-kind vocabulary the zero-contention route-branch ratchet reads (`SETTLEMENT_KINDS`).
@@ -413,6 +412,8 @@ describe('oracle route index', () => {
     const root = tempRoot(t)
     const committed = [read(root, SPECS_REL), read(root, SETTLEMENTS_REL)]
     writeFileSync(join(root, ORACLES_REL, 'stray-helper.ts'), 'export const x = 1\n')
+    // The retired per-family projector layout is a stray file like any other.
+    writeFileSync(join(root, ORACLES_REL, 'terminal.projector.ts'), 'export const projector = {}\n')
     const oracles = join(root, ORACLES_REL)
     writeFileSync(join(oracles, 'rank_twin_a.route.ts'), routeSpecFile('rank_twin_a', '100001'))
     writeFileSync(join(oracles, 'rank_twin_b.route.ts'), routeSpecFile('rank_twin_b', '100001'))
@@ -438,6 +439,7 @@ describe('oracle route index', () => {
       assert.equal(r.status, 1, mode)
       for (const want of [
         `${ORACLES_REL}/stray-helper.ts: not a route spec`,
+        `${ORACLES_REL}/terminal.projector.ts: not a route spec`,
         `${ORACLES_REL}/module_dir: not a route spec`,
         `${ORACLES_REL}/no_predicate.route.ts: expected exactly one top-level \`export const canSettle\``,
         'menuRank 100001 is claimed by both route spec rank_twin_a and rank_twin_b',
@@ -454,41 +456,6 @@ describe('oracle route index', () => {
     }
     assert.deepEqual([read(root, SPECS_REL), read(root, SETTLEMENTS_REL)], committed)
     assert.equal((await runGen(['--root', root, '--bogus'])).status, 2)
-  })
-
-  it('indexes a projector from every builder; an unlisted builder or a mismatched family fails closed', async t => {
-    const root = tempRoot(t)
-    const projectorFile = (builder: string, family: string): string =>
-      `export const projector = ${builder}<'${family}'>({ family: '${family}', ids: {} })\n`
-    const builders = ['defineSlotProjector', 'defineIdSlotProjector', 'defineGraphProjector']
-    writeOracleFiles(
-      root,
-      Object.fromEntries(
-        builders.map((b, i) => [`fixture_${i}.projector.ts`, projectorFile(b, `fixture_${i}`)]),
-      ),
-    )
-    assert.equal((await runGen(['--root', root, '--check'])).status, 1)
-    assert.equal((await runGen(['--root', root, '--write'])).status, 0)
-    const write = await runGen(['--root', root, '--check'])
-    assert.equal(write.status, 0, write.stderr)
-    const index = read(root, PROJECTORS_REL)
-    for (const i of builders.keys())
-      assert.ok(index.includes(`  fixture_${i}: fixture_${i}_projector,`), index)
-    writeOracleFiles(root, {
-      'stray_builder.projector.ts': projectorFile('defineAdHocProjector', 'stray_builder'),
-      'twin_family.projector.ts': projectorFile('defineIdSlotProjector', 'other_family'),
-    })
-    const bad = await runGen(['--root', root, '--check'])
-    assert.equal(bad.status, 1)
-    for (const family of ['stray_builder', 'twin_family'])
-      assert.ok(
-        bad.stderr.includes(
-          `${family}.projector.ts: \`projector\` must be \`define*Projector({ family: '${family}', ... })\` ` +
-            '(one of defineGraphProjector, defineIdSlotProjector, defineSlotProjector)',
-        ),
-        bad.stderr,
-      )
-    assert.equal(read(root, PROJECTORS_REL), index)
   })
 })
 
@@ -550,7 +517,7 @@ describe('zero-contention wiring', () => {
   it('the merge train regenerates every per-oracle index output from the discovery root', () => {
     const [kind] = ZERO_CONTENTION_KINDS
     assert.ok(kind)
-    assert.deepEqual(kind.outputs, [SPECS_REL, SETTLEMENTS_REL, PROJECTORS_REL])
+    assert.deepEqual(kind.outputs, [SPECS_REL, SETTLEMENTS_REL])
     for (const path of kind.outputs) {
       const row = GENERATED_JSON_REGISTRY.find(r => r.path === path)
       assert.ok(row, `${path} has a merge-train regen row`)

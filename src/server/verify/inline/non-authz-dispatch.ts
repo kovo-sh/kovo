@@ -2,7 +2,7 @@
  * C13 S5: the non-authz custody relay (defensive QA differential verification).
  *
  * Every live non-authz settlement builds a typed custody request from HOST-recorded exchanges, judges it through its
- * family projector (`coding-prove/projector/live-settlement.ts`) and relays the pure synchronous kernel verdict
+ * custody builder (`coding-prove/projector/kernel-kis-judge.ts`) and relays the pure synchronous kernel verdict
  * unchanged. This module never decides a verdict and never calls the kernel: it only shapes inputs (transcript record
  * -> oracle exchange) and normalizes each oracle's verdict shape into one outcome record.
  *

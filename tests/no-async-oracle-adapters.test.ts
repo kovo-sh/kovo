@@ -42,8 +42,8 @@ const cases: readonly (readonly [string, Readonly<Record<string, string>>, RegEx
   ],
   [
     'an await in a projector',
-    { [`${PROVE}/oracles/x.projector.ts`]: 'export const p = async () => await 1\n' },
-    /x\.projector\.ts:1 await in a projector/,
+    { [`${PROVE}/projector/builders/x.ts`]: 'export const p = async () => await 1\n' },
+    /builders\/x\.ts:1 await in a projector/,
   ],
   [
     'a Promise in the shared projector code',
@@ -53,8 +53,8 @@ const cases: readonly (readonly [string, Readonly<Record<string, string>>, RegEx
   [
     'a sending import in a projector',
     {
-      [`${PROVE}/oracles/x.projector.ts`]:
-        "import { dispatchExchange } from '../prove-host-dispatch.ts'\nexport const p = dispatchExchange\n",
+      [`${PROVE}/projector/builders/x.ts`]:
+        "import { dispatchExchange } from '../../prove-host-dispatch.ts'\nexport const p = dispatchExchange\n",
     },
     /imports the sending host module/,
   ],
@@ -87,8 +87,8 @@ test('this repo holds no async settlement adapter', () =>
 test('accepts a type-only host import in a projector and the customer retest caller', () => {
   const clean = {
     ...SHIM,
-    [`${PROVE}/oracles/x.projector.ts`]:
-      "import type { A } from '../prove-host-core.ts'\nexport const p = (a: A) => a\n",
+    [`${PROVE}/projector/builders/x.ts`]:
+      "import type { A } from '../../prove-host-core.ts'\nexport const p = (a: A) => a\n",
     'src/server/verify/replay/r.ts':
       "import { retestProveScript } from '../coding-prove/retest-prove-script.ts'\n",
   }

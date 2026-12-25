@@ -43,7 +43,7 @@ function replayOf(json: string): Verdict {
 export function liveAndReplay(input: TenancyCanaryInput): Replayed {
   const v = evaluateTenancyCanary(input)
   // The production tap hands the sealed binding ledger and the run-grant custody pair to capture as meta
-  // (`v11-claim-adjudicator.ts`, `tenancy_canary.projector.ts`), never via input.
+  // (`v11-claim-adjudicator.ts`, `prove-tenancy-kernel-input.ts`), never via input.
   const ledger = input.bindingLedger
   const custody =
     'runGrantCustody' in input

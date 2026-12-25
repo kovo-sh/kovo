@@ -6,7 +6,7 @@
  *     twin rejects with its pinned kernel code. The `protocol_state` cases cover both host hooks a tag-free `kovo.diff`
  *     round leaves to the preparation: the anonymous control sent before the first `observe` (step-up) and the one sent
  *     after the script's last hop (csrf);
- *   - sealed (recorded race rounds, no wire): the `protocol_state` projector's verdict is the kernel's own.
+ *   - sealed (recorded race rounds, no wire): the shaped `protocol_state` request confirms on the kernel and its clean twin rejects.
  * Loopback fills (labelled): a toy admin create, a toy URL preview, a toy factor removal and a toy profile write. The
  * form-login, exported-artifact, cross-site and temporal arms keep their own live suites.
  */
@@ -17,13 +17,12 @@ import { after, before, beforeEach, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/no-async-oracle-adapters.mts'
-import { createKernel, evaluateProtocolStateOracle } from '../src/server/kernel/index.ts'
+import { evaluateProtocolStateOracle } from '../src/server/kernel/index.ts'
 import {
   GENERATED_ARM_PREPARATIONS,
   GENERATED_PROJECTOR_SETTLEMENTS,
   GENERATED_ROUTE_SETTLEMENTS,
 } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
-import { GENERATED_ORACLE_PROJECTORS } from '../src/server/verify/coding-prove/oracles/generated-oracle-projectors.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
@@ -266,7 +265,7 @@ describe('live projector settlement', () => {
     })
 })
 
-describe('sealed projection parity', () => {
+describe('sealed race rounds', () => {
   /** Two parallel then two serial redeems; `second` is whether the second parallel redeem was honoured. */
   const race = (second: boolean): Hop[] => [
     coupon(100, 'h-par'),
@@ -285,21 +284,12 @@ describe('sealed projection parity', () => {
     ['vuln', true],
     ['clean', false],
   ] as const)
-    it(`protocol_state serial_twin_race (${twin}): the projector relays the kernel's own verdict`, () => {
+    it(`protocol_state serial_twin_race (${twin}): the shaped round reaches the kernel's verdict`, () => {
       const shaped = shapeSerialTwinRaceRun(race(second))
       assert.ok(shaped.kind === 'shaped', JSON.stringify(shaped))
       const { input } = shaped.request
-      const out = GENERATED_ORACLE_PROJECTORS.protocol_state.project({
-        facts: [],
-        custody: input,
-        anonControls: { kind: 'explicit' },
-        meta: { opId: null, failedStage: null, personas: [] },
-        kernel: createKernel(),
-      })
-      assert.ok(out.kind === 'projected', JSON.stringify(out))
-      const live = out.result.verdict
-      assert.deepEqual(live, evaluateProtocolStateOracle(input))
-      assert.equal(live.confirmed, twin === 'vuln', JSON.stringify(live))
+      const verdict = evaluateProtocolStateOracle(input)
+      assert.equal(verdict.confirmed, twin === 'vuln', JSON.stringify(verdict))
     })
 })
 
