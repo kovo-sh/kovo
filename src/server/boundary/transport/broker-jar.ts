@@ -549,7 +549,9 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     drop(expired)
     const overflow = jar.cookies.size - this.maxEntriesPerJar() + 1
     if (overflow <= 0) return
-    const carriers = new Set([...jar.browserEchoedCsrfValues.keys()].map(k => k.split('\0')[1] ?? ''))
+    const carriers = new Set(
+      [...jar.browserEchoedCsrfValues.keys()].map(k => k.split('\0')[1] ?? ''),
+    )
     for (const [, tokens] of csrfMapsOf(jar))
       for (const t of tokens.values())
         if (t.sourceKind === 'cookie' && t.detectedName) carriers.add(t.detectedName)

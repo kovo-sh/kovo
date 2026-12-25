@@ -202,7 +202,12 @@ describe('session-jar custody ceiling', () => {
       await h.setBatch(RUN_A, [LOGIN, ...short, ...prefs(1)])
       t.mock.timers.tick(6_000)
       await h.setBatch(RUN_A, ['next=next-value; Path=/', 'last=last-value; Path=/'])
-      assert.deepEqual(namesOf(await h.cookieSentBy(RUN_A)).sort(), ['last', 'login', 'next', 'pref0'])
+      assert.deepEqual(namesOf(await h.cookieSentBy(RUN_A)).sort(), [
+        'last',
+        'login',
+        'next',
+        'pref0',
+      ])
       assert.equal(h.evictions().length, 0, 'pruning expired cookies is not an eviction')
     } finally {
       h.close()
