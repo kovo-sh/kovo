@@ -9,7 +9,7 @@
  *   3. kernel-review-repro-gate `gateRepros`: a `worktree add` that registered the tree and then faulted leaves no registered
  *      worktree behind (shared temp-worktree helper); the finding stays P0 verified with the base unavailable.
  *   4. pre-enqueue-check `runPlacedPreEnqueueCheck`: a remote tree exit 0 with no PRE_ENQUEUE_RESULT line defers (no
- *      verdict), never throws.
+ *      verdict), never throws; a timing-only fast-test receipt (CPU-budget overrun) defers, a mixed one refuses.
  */
 import assert from 'node:assert/strict'
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
@@ -202,7 +202,8 @@ test('gateRepros: a worktree add that registered and then faulted is removed; th
   )
 })
 
-test('runPlacedPreEnqueueCheck: a remote exit 0 without a PRE_ENQUEUE_RESULT line defers, never throws', t => {
+/** The placed pre-enqueue check of a one-file branch whose pool node's tree check answers `remote()`. */
+function placedCheck(t: TestContext, remote: () => SpawnSyncReturns<string>) {
   const dir = mkdtempSync(join(tmpdir(), 'infra-git-faults-placed-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const repo = join(dir, 'repo')
@@ -271,8 +272,6 @@ test('runPlacedPreEnqueueCheck: a remote exit 0 without a PRE_ENQUEUE_RESULT lin
     KOVO_PRE_ENQUEUE_RUN_TESTS: '0',
   }
   const remoteCalls: string[] = []
-  const reply = (stdout: string, status = 0) =>
-    ({ status, stdout, stderr: '', pid: 1, output: [], signal: null }) as SpawnSyncReturns<string>
   const spawn = (cmd: string, args: string[], opts: Record<string, unknown>) => {
     const sub = args[1]
     if (sub === 'pick')
@@ -281,7 +280,7 @@ test('runPlacedPreEnqueueCheck: a remote exit 0 without a PRE_ENQUEUE_RESULT lin
       )
     if (sub === 'remote-gate') {
       remoteCalls.push(args.join(' '))
-      return reply('') // the node's tree check printed no PRE_ENQUEUE_RESULT line
+      return remote()
     }
     if (cmd === 'git' || cmd.endsWith('/git'))
       return spawnSync(cmd, args, { ...opts, encoding: 'utf8' })
@@ -304,9 +303,65 @@ test('runPlacedPreEnqueueCheck: a remote exit 0 without a PRE_ENQUEUE_RESULT lin
     { env: runEnv, spawnSync: spawn },
   )
   assert.equal(remoteCalls.length, 1, said.join('\n'))
+  return result
+}
+
+const reply = (stdout: string, status = 0, stderr = '') =>
+  ({ status, stdout, stderr, pid: 1, output: [], signal: null }) as SpawnSyncReturns<string>
+
+test('runPlacedPreEnqueueCheck: a remote exit 0 without a PRE_ENQUEUE_RESULT line defers, never throws', t => {
+  // The node's tree check printed no PRE_ENQUEUE_RESULT line.
+  const result = placedCheck(t, () => reply(''))
   assert.match(
     preEnqueueDeferral(result) ?? '',
     /^no_verdict .*returned no verdict \(exit 0\)/,
     JSON.stringify(result),
   )
+})
+
+/**
+ * Pre-enqueue timing failure class (2026-12-25): a loaded node's shard CPU-budget overrun is timing evidence, never a
+ * branch verdict. The node's real-format receipt (exit 1) whose only failing line is the CPU-budget miss defers to the
+ * merge gate (inconclusive `timeout`); the same miss beside an assertion failure still refuses.
+ */
+const QUIRK = 'tests/quirk-matrix-shard-authz.test.ts'
+const CPU_FAIL =
+  `  FAIL ${QUIRK} (1 unlisted / 6 cases, 21643ms) — quirk matrix shard authz > finishes inside its 8000ms CPU-… — ` +
+  'cpu 18503ms > 17749ms budget (8000ms x2.22 calibration 97.6ms / 44ms ref over 13 slices; wall 20401ms, not asserted)'
+const ASSERT_FAIL = [
+  '  FAIL tests/other-suite.test.ts (1 unlisted / 4 cases, 210ms) — returns the row — Expected values to be equal',
+  '    - [unlisted] returns the row (tests/other-suite.test.ts:12:3)',
+  '      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:',
+].join('\n')
+const fastTestReceipt = (detail: string, failedFiles: string[]) => {
+  const receipt = {
+    ok: false,
+    reason: 'fast-test',
+    detail,
+    failedFiles,
+    firstError: detail.split('\n')[0],
+    elapsedMs: 21_700,
+    selected: failedFiles.length,
+    deferredBuild: 0,
+    selection: 'scoped',
+  }
+  return reply('', 1, `PRE_ENQUEUE_RESULT ${JSON.stringify(receipt)}\n`)
+}
+
+test('runPlacedPreEnqueueCheck: a CPU-budget-only fast-test failure defers to the merge gate (timing)', t => {
+  const detail = `${CPU_FAIL}\nFLAKE_RETRY_FAIL: ${QUIRK} — failed again in isolation (hard FAIL)`
+  const result = placedCheck(t, () => fastTestReceipt(detail, [QUIRK]))
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.match(
+    preEnqueueDeferral(result) ?? '',
+    /^timeout timing: tests\/quirk-matrix-shard-authz\.test\.ts /,
+  )
+})
+
+test('runPlacedPreEnqueueCheck: a CPU-budget miss beside an assertion failure still refuses', t => {
+  const detail = `${CPU_FAIL}\n${ASSERT_FAIL}`
+  const result = placedCheck(t, () => fastTestReceipt(detail, [QUIRK, 'tests/other-suite.test.ts']))
+  assert.equal(result.ok, false, JSON.stringify(result))
+  assert.equal(result.ok === false && result.reason, 'fast-test')
+  assert.equal(preEnqueueDeferral(result), null)
 })

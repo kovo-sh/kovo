@@ -16,7 +16,7 @@
  * failing test since the failure (the fix may have landed there); a new head always passes through.
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { isGateTimingLine } from './kovo-dispatch-unrelated-flake.mts'
+import { gateTimeoutFiles, isGateTimingLine } from './kovo-dispatch-unrelated-flake.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { gateFailFile } from './merge-train-red-lock.mts'
 
@@ -45,6 +45,28 @@ function deterministicGateFailures(log: string): string[] {
   // shard (an original or its cross-host retry) is a timing flake.
   const deterministic = (file: string) => runs.every(r => !r.failing.has(file) || !r.starved)
   return [...failing].filter(deterministic).sort()
+}
+
+/** The pre-enqueue failure fields the timing classifier reads (pre-enqueue-check.mts `PreEnqueueFailure`). */
+export interface PreEnqueueFailureView {
+  readonly reason: string
+  readonly detail: string
+  readonly failedFiles: readonly string[]
+}
+
+/**
+ * The failing files of a pre-enqueue `fast-test` failure that is timing evidence only, else null. Pure.
+ *
+ * The same classifier the gate-log paths use (`gateTimeoutFiles`, built on the `isGateTimingLine` signals: a wall-cap
+ * or case timeout, a shard CPU-budget overrun): every failing file must be a timeout file of the failure's output.
+ * Any assertion / non-timing line (`gateTimeoutFiles` is empty then), a failing file it does not name, or no failing
+ * file at all (a build failure) keeps the failure a verdict. A timing-only failure is no branch verdict: the loaded
+ * node missed a calibrated budget, so the caller defers it to the merge gate.
+ */
+export function preEnqueueTimingOnly(failure: PreEnqueueFailureView): readonly string[] | null {
+  if (failure.reason !== 'fast-test' || failure.failedFiles.length === 0) return null
+  const timing = gateTimeoutFiles(failure.detail)
+  return failure.failedFiles.every(f => timing.has(f)) ? failure.failedFiles : null
 }
 
 /** The queue-entry fields the refusal reads (merge-train-queue.mjs ticket). */

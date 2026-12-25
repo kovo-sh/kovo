@@ -11,7 +11,11 @@ import {
   gateTimeoutFiles,
   isGateTimingLine,
 } from '../scripts/lib/kovo-dispatch-unrelated-flake.mts'
-import { type HeadRefusalIo, sameHeadRefusal } from '../scripts/lib/merge-train-head-refusal.mts'
+import {
+  type HeadRefusalIo,
+  preEnqueueTimingOnly,
+  sameHeadRefusal,
+} from '../scripts/lib/merge-train-head-refusal.mts'
 import { crossHostRetryClears } from '../scripts/lib/sharded-gate-cross-host-retry.mts'
 
 const QUIRK = 'tests/quirk-matrix-shard-authz.test.ts'
@@ -79,4 +83,19 @@ test('same-head refusal: the CPU-budget excerpt is admitted; a plain assertion f
   const refused = sameHeadRefusal(ticket, SHA, io(ASSERT_FAIL))
   assert.equal(refused.kind, 'refused')
   assert.deepEqual(refused.kind === 'refused' ? refused.tests : null, [OTHER])
+})
+
+test('pre-enqueue: a CPU-budget-only fast-test failure is timing only; an assertion beside it is a verdict', () => {
+  const fail = (detail: string, failedFiles: string[], reason = 'fast-test') => ({
+    reason,
+    detail,
+    failedFiles,
+  })
+  assert.deepEqual(preEnqueueTimingOnly(fail(REAL_EXCERPT, [QUIRK])), [QUIRK])
+  assert.equal(preEnqueueTimingOnly(fail(`${CPU_FAIL}\n${ASSERT_FAIL}`, [QUIRK, OTHER])), null)
+  assert.equal(preEnqueueTimingOnly(fail(ASSERT_FAIL, [OTHER])), null)
+  // A failing file the timing evidence does not name, no failing file, or another reason stays a verdict.
+  assert.equal(preEnqueueTimingOnly(fail(CPU_FAIL, [QUIRK, OTHER])), null)
+  assert.equal(preEnqueueTimingOnly(fail(CPU_FAIL, [])), null)
+  assert.equal(preEnqueueTimingOnly(fail(CPU_FAIL, [QUIRK], 'tsc')), null)
 })

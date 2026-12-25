@@ -80,6 +80,7 @@ import { findStaleReverts, formatStaleRevert } from './stale-revert-guard.mts'
 import { laneExecCmd } from './gate-priority-lane.mts'
 import { preEnqueueRefail } from './pre-enqueue-refail.mts'
 import { failureFields } from './pre-enqueue-failure-fields.mts'
+import { preEnqueueTimingOnly } from './merge-train-head-refusal.mts'
 
 export { parseTreeResult } from './pre-enqueue-tree-result.mts'
 export { PRE_ENQUEUE_TSC_TIMEOUT_MS } from './pre-enqueue-tree-check.mts'
@@ -328,6 +329,10 @@ function runPrepared(
   const prepared = { ...prep, mainChangedFiles: fork.mainChanged }
   setup.lap('merge')
   const checked = checkPrepared(prepared, stats, setup)
+  // A timing-only failure (a loaded node's CPU-budget / wall-cap miss) is no branch verdict: the merge gate decides.
+  const timing = !checked.ok && preEnqueueTimingOnly(checked)
+  if (timing && !checked.ok)
+    return deferToMergeGate('timeout', `timing: ${timing.join(',')} ${checked.firstError}`, stats)
   const elapsedMs = now() - started
   const settled = (p: PreEnqueuePhaseMs) => withSetupMs(p, elapsedMs, setup.snapshot())
   const phases = checked.phasesMs ? { phasesMs: settled(checked.phasesMs) } : {}
