@@ -132,13 +132,13 @@ describe('R5C-01: binary primary keys', () => {
     for (const engine of ['mysql', 'mariadb'] as const) {
       const d = dialectOf(engine)
       assert.ok(d.introspection.columns.includes(`'bin', CASE WHEN c.DATA_TYPE IN ${types}`))
-      assert.equal(d.operand('`id`', true), 'LOWER(HEX(`id`))')
-      assert.equal(d.operand('`id`', false), '`id`')
+      assert.equal(d.operand('`id`', 'bytes_hex'), 'LOWER(HEX(`id`))')
+      assert.equal(d.operand('`id`', 'text'), '`id`')
     }
     const pg = dialectOf('postgres')
-    assert.ok(pg.introspection.columns.includes("'bin', CASE WHEN c.data_type = 'bytea'"))
-    assert.equal(pg.operand('"id"', true), `encode("id", 'hex')`)
-    assert.equal(pg.operand('"id"', false), '"id"')
+    assert.ok(pg.introspection.columns.includes("'bin', CASE WHEN ty.typname = 'bytea'"))
+    assert.equal(pg.operand('"id"', 'bytes_hex'), `encode("id", 'hex')`)
+    assert.equal(pg.operand('"id"', 'text'), '"id"')
   })
 
   test('a mysql read of a BINARY(16) key selects and matches its hex', async () => {
@@ -199,9 +199,9 @@ describe('R5C-02 / R5C-06: the Postgres catalog', () => {
       assert.ok(!sql.includes('relnamespace = (SELECT'), `${name}: no current-schema filter`)
       assert.ok(!sql.includes('table_schema = current_schema()'), name)
     }
-    // A view sharing a table's name in another schema: the join is on the (schema, table) pair.
-    assert.ok(catalog.columns.includes('ns.nspname = c.table_schema'))
-    assert.ok(catalog.columns.includes('cl.relnamespace = ns.oid AND cl.relname = c.table_name'))
+    // A view sharing a table's name in another schema: every join is by OID, never by name.
+    assert.ok(catalog.columns.includes('cl.oid = a.attrelid'))
+    assert.ok(catalog.columns.includes('ns.oid = cl.relnamespace'))
   })
 
   /** Two schemas as two attached files; `public."a.b"` and `a.b` are two relations. */
@@ -246,7 +246,7 @@ describe('R5C-02 / R5C-06: the Postgres catalog', () => {
               seq: 1,
             })),
           )
-        if (sql.includes('information_schema.columns'))
+        if (sql.includes('attisdropped'))
           return JSON.stringify([
             ...cols('users', 'public', 'users', ['id', 'name']),
             ...cols('public."a.b"', 'public', 'a.b', ['id']),
@@ -266,6 +266,7 @@ describe('R5C-02 / R5C-06: the Postgres catalog', () => {
               /convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g,
               "CAST(X'$1' AS TEXT)",
             )
+            .replace(/\b(FROM|UPDATE) ONLY /g, '$1 ')
             .replaceAll('json_agg(', 'json_group_array(')
             .replaceAll('json_build_object(', 'json_object(')
             .replaceAll("'[]'::json", "'[]'")
@@ -285,8 +286,8 @@ describe('R5C-02 / R5C-06: the Postgres catalog', () => {
     const { plant } = twoSchemas('read')
     const graph = await plant.introspect(signal)
     assert.deepEqual(graph.tables.get('billing.invoices')!.foreignKeys, [
-      { column: 'user_id', refTable: 'billing.users', refColumn: 'id' },
-      { column: 'author_id', refTable: 'users', refColumn: 'id' },
+      { column: 'user_id', target: 'in_graph', refTable: 'billing.users', refColumn: 'id' },
+      { column: 'author_id', target: 'in_graph', refTable: 'users', refColumn: 'id' },
     ])
     const rows = await plant.scanRows(
       [
@@ -369,7 +370,7 @@ describe('R5C-06: SQLite FTS tables', () => {
 
   test('an engine before 3.37 never reads pragma_table_list and still skips virtual tables', async () => {
     const plant = sqlitePlant(foreignModule('older.db'), sql => {
-      if (sql === dialectOf('sqlite').olderCatalog!.probe) return '[{"current":0}]'
+      if (sql === dialectOf('sqlite').olderCatalog!.probe) return '[{"version":"3.34.1"}]'
       assert.ok(!sql.includes('pragma_table_list'), 'no such table before 3.37')
       return null
     })

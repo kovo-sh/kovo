@@ -115,6 +115,23 @@ export interface SelectSpec {
 
 export type SelectedRows = (string | null)[][]
 
+/**
+ * How a batch renders its selected cells: `text` (the form keys and readbacks carry), or `digest`, whose cells are only
+ * ever hashed and tell every storage class apart (`Dialect.digestCell`). Keys match on their text form in both.
+ */
+export type CellMode = 'text' | 'digest'
+
+function cellRendererOf(d: Dialect, mode: CellMode): (operand: string) => string {
+  switch (mode) {
+    case 'text':
+      return d.asText
+    case 'digest':
+      return d.digestCell
+    default:
+      throw new DbPlantProtocolError(`unhandled cell mode ${JSON.stringify(mode satisfies never)}`)
+  }
+}
+
 /** Runs any number of specs through `readSelectMany`; results align with `specs` (no exec for an empty batch). */
 export type ReadMany = (
   specs: readonly SelectSpec[],
@@ -136,14 +153,18 @@ export async function readSelectMany(
   specs: readonly SelectSpec[],
   query: QueryRows,
   signal: AbortSignal,
+  cellMode: CellMode,
 ): Promise<SelectedRows[]> {
+  const cellSql = cellRendererOf(d, cellMode)
   const out: SelectedRows[] = specs.map(() => [])
   const width = Math.max(1, ...specs.map(s => s.columns.length))
   const branch = (s: SelectSpec, q: number, cells: readonly string[]): string => {
     const matches = matcherOf(d, s.match)
     const values = cells.map((alias, i) => {
       const column = s.columns[i]
-      return `${d.asText(column === undefined ? 'NULL' : columnSql(d, graph, s.table, column))} AS ${alias}`
+      const cell =
+        column === undefined ? d.asText('NULL') : cellSql(columnSql(d, graph, s.table, column))
+      return `${cell} AS ${alias}`
     })
     const keyCells = s.keyColumns.map(k => columnSql(d, graph, s.table, k))
     const [only, ...more] = s.keys
@@ -153,7 +174,7 @@ export async function readSelectMany(
         ? keyCells.map(k => d.inValues(k, [only, ...more]))
         : keyCells.flatMap(k => s.keys.map(key => matches(k, key)))
     ).join(' OR ')
-    return `SELECT ${q} AS ${d.ident('q')}, ${values.join(', ')} FROM ${tableSql(d, graph, s.table)} WHERE ${where}`
+    return `SELECT ${q} AS ${d.ident('q')}, ${values.join(', ')} FROM ${readFrom(d, graph, s.table)} WHERE ${where}`
   }
   const { cells, wrap } = selectShape(d, width)
   const fits = (s: SelectSpec): boolean =>
@@ -359,10 +380,16 @@ export interface DbRowFk extends DbForeignKey {
 
 /** `fk` projected onto its parent's single primary key, else null (no component references that key alone). */
 function projected(graph: DbSchemaGraph, fk: DbCompositeForeignKey): DbRowFk | null {
+  if (fk.target === 'outside_graph') return null
   const parentPk = singlePkOf(graph, fk.refTable)
   const key = fk.columns.find(c => c.refColumn === parentPk)
   if (key === undefined) return null
-  return { ...key, refTable: fk.refTable, companions: fk.columns.filter(c => c !== key) }
+  return {
+    ...key,
+    target: fk.target,
+    refTable: fk.refTable,
+    companions: fk.columns.filter(c => c !== key),
+  }
 }
 
 /** Every FK of `t` one cell names the parent of: its single-column FKs, then its projectable composite ones. */
@@ -371,12 +398,16 @@ export const rowFksOf = (graph: DbSchemaGraph, t: DbTableSchema): DbRowFk[] => [
   ...t.compositeForeignKeys.flatMap(f => projected(graph, f) ?? []),
 ]
 
+/** Whether `fk` references the single primary key of a table of the graph (never a same-named table outside it). */
+const namesParentKey = (graph: DbSchemaGraph, fk: DbForeignKey): boolean =>
+  fk.target === 'in_graph' && fk.refColumn === singlePkOf(graph, fk.refTable)
+
 /**
  * The FKs of `t` a walk follows: each to its parent's own single primary key. A composite FK whose key column is also a
  * single-column FK to the same parent adds no edge (the single one holds whatever the companions are).
  */
 export function walkableFksOf(graph: DbSchemaGraph, t: DbTableSchema): DbRowFk[] {
-  const fks = rowFksOf(graph, t).filter(f => f.refColumn === singlePkOf(graph, f.refTable))
+  const fks = rowFksOf(graph, t).filter(f => namesParentKey(graph, f))
   const subsumes = (s: DbRowFk, f: DbRowFk): boolean =>
     s.companions.length === 0 && s.column === f.column && s.refTable === f.refTable
   return fks.filter(f => f.companions.length === 0 || !fks.some(s => subsumes(s, f)))
@@ -388,8 +419,8 @@ export const unwalkableFksOf = (
   t: DbTableSchema,
 ): DbCompositeForeignKey[] => [
   ...t.foreignKeys
-    .filter(f => f.refColumn !== singlePkOf(graph, f.refTable))
-    .map(f => ({ refTable: f.refTable, columns: [f] })),
+    .filter(f => !namesParentKey(graph, f))
+    .map(f => ({ target: f.target, refTable: f.refTable, columns: [f] })),
   ...t.compositeForeignKeys.filter(f => projected(graph, f) === null),
 ]
 
@@ -430,18 +461,26 @@ function tableSchemaOf(graph: DbSchemaGraph, table: string): DbTableSchema {
   return schema
 }
 
-/** The quoted SQL name of the graph's table `table`: schema and name are quoted apart, so a `.` in either stays literal. */
-export function tableSql(d: Dialect, graph: DbSchemaGraph, table: string): string {
-  const { schema, name } = tableSchemaOf(graph, table).relation
-  return schema === null ? d.ident(name) : `${d.ident(schema)}.${d.ident(name)}`
-}
+/** The graph's table `table` as SQL reads, updates or deletes from it (`Dialect.readFrom`). */
+export const readFrom = (d: Dialect, graph: DbSchemaGraph, table: string): string =>
+  d.readFrom(tableSchemaOf(graph, table).relation)
 
-/** `column` of `table` as the operand the dialect's text forms and comparisons take (binary types as hex). */
+/** The graph's table `table` as SQL inserts into it (`Dialect.insertInto`). */
+export const insertInto = (d: Dialect, graph: DbSchemaGraph, table: string): string =>
+  d.insertInto(tableSchemaOf(graph, table).relation)
+
+/** Why a read claiming EVERY row of the database covers less (tables the session may not read), or null. */
+export const unreadableTablesOf = (graph: DbSchemaGraph): string | null =>
+  graph.unreadableTables.size === 0
+    ? null
+    : `unreadable_tables:${[...graph.unreadableTables].sort().join(',')}`
+
+/** `column` of `table` as the operand the dialect's text forms and comparisons take (`DbColumnSchema.form`). */
 export function columnSql(d: Dialect, graph: DbSchemaGraph, table: string, column: string): string {
   const schema = tableSchemaOf(graph, table).columns.get(column)
   if (schema === undefined)
     throw new Error(`lab db plant: ${JSON.stringify([table, column])} is no column of the graph`)
-  return d.operand(d.ident(column), schema.binary)
+  return d.operand(d.ident(column), schema.form)
 }
 
 export const rowKey = (row: DbRowRef): string => JSON.stringify([row.table, row.pk])

@@ -118,7 +118,7 @@ describe('DbPlant.lookupKeys (the startup plant attribution primitive)', () => {
         if (sql.includes("contype = 'f'")) return '[]'
         if (sql.includes('pg_index')) return '[]'
         if (sql.includes("contype = 'p'")) return JSON.stringify(catalog.primaryKeys)
-        if (sql.includes('information_schema.columns')) return JSON.stringify(catalog.columns)
+        if (sql.includes('attisdropped')) return JSON.stringify(catalog.columns)
         return JSON.stringify([{ q: 0, c0: '7' }])
       },
     })

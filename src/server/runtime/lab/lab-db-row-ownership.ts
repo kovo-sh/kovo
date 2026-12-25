@@ -608,7 +608,7 @@ export interface OwnedRowTarget {
 /** The catalog declares no FK out of `table` and none into it: no owner FK can exist (a shared / public row). */
 function hasNoOwnerFk(graph: DbSchemaGraph, table: string, t: DbTableSchema): boolean {
   const declared = (o: DbTableSchema) => [...o.foreignKeys, ...o.compositeForeignKeys]
-  if (declared(t).length > 0) return false
+  if (declared(t).length > 0 || t.unreadableReferrers.length > 0) return false
   return ![...graph.tables.values()].some(o => declared(o).some(f => f.refTable === table))
 }
 

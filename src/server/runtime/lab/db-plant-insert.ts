@@ -30,14 +30,15 @@ import {
   existingRoots,
   fkColumnsOf,
   holdsUnprojectable,
+  insertInto,
   readColumnsOf,
+  readFrom,
   type ReadMany,
   rowFksOf,
   rowKey,
   scopeVerdict,
   type SelectSpec,
   singlePkOf,
-  tableSql,
   walkClosures,
 } from './db-plant-reads.ts'
 import { defaultAttachedKeys, holdsKey } from './db-plant-default-keys.ts'
@@ -367,10 +368,10 @@ export async function insertOwnedBatch(
     const statementOf = (plan: InsertPlan, next: Planned['next']): Planned | DbPlantRefusal => {
       const cells = cellsOf(d, graph, req, plan, sibling, ledger)
       if (cells === null) return 'insert_unsatisfiable'
-      const into = `${tableSql(d, graph, req.table)} (${[...cells.keys()].map(d.ident).join(', ')})`
+      const into = `${insertInto(d, graph, req.table)} (${[...cells.keys()].map(d.ident).join(', ')})`
       const owner = req.owner.table
       const isOwner = d.equals(columnSql(d, graph, owner, ownerPk), req.owner.pk)
-      const from = `${tableSql(d, graph, owner)} WHERE ${[isOwner, ...plan.guards].join(' AND ')}`
+      const from = `${readFrom(d, graph, owner)} WHERE ${[isOwner, ...plan.guards].join(' AND ')}`
       const statement = `INSERT INTO ${into} SELECT ${[...cells.values()].join(', ')} FROM ${from}`
       return { i, req, plaintext: plan.plaintext, statement, named: new Set(cells.keys()), next }
     }
@@ -469,7 +470,7 @@ function planOf(
       const parentPk = singlePkOf(graph, fk.refTable)
       if (parent === undefined || more.length > 0 || parentPk === null) continue
       const isParent = d.equals(columnSql(d, graph, fk.refTable, parentPk), parent.pk)
-      const from = `${tableSql(d, graph, fk.refTable)} WHERE ${isParent}`
+      const from = `${readFrom(d, graph, fk.refTable)} WHERE ${isParent}`
       pin(fk, refColumn => `(SELECT ${d.ident(refColumn)} FROM ${from})`)
     }
   }
@@ -525,7 +526,7 @@ function cellsOf(
       const copied = siblingCopy(d, name, columns.get(name)!, plan.plaintext, ledger)
       cells.set(
         name,
-        `(SELECT ${copied} FROM ${tableSql(d, graph, req.table)} WHERE ${d.equals(pk, sibling)})`,
+        `(SELECT ${copied} FROM ${readFrom(d, graph, req.table)} WHERE ${d.equals(pk, sibling)})`,
       )
     } else if (fill.kind === 'required') {
       if (fill.orphan === null) return null
@@ -675,7 +676,7 @@ async function verifyInserted(
     await host.write(
       dropped.map(({ cell }) => {
         const pk = columnSql(host.d, graph, cell.table, singlePkOf(graph, cell.table)!)
-        return `DELETE FROM ${tableSql(host.d, graph, cell.table)} WHERE ${host.d.equals(pk, cell.pk)}`
+        return `DELETE FROM ${readFrom(host.d, graph, cell.table)} WHERE ${host.d.equals(pk, cell.pk)}`
       }),
       signal,
     )
