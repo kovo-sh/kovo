@@ -94,6 +94,7 @@ const K2B = {
   unminted: 'wru-k2b-rbac-dominance-unminted-superior-object-fc7a97fdedf5-fp',
   granted: 'r305-wru-k2b-dominance-per-object-grant-before-separation-fp',
 } as const
+const POLARITY = 'first-sight-create-veto-polarity-c3cf409102a7'
 const without =
   (...ids: string[]) =>
   (xs: Exchange[]) =>
@@ -172,7 +173,7 @@ function factsOf(c: CorpusCase): readonly FactExchange[] {
       status: ex.status,
       responseHeaders: ex.responseHeaders,
       responseBody: ex.body,
-      responseJson: JSON.parse(ex.body) as unknown,
+      ...(ex.body === '' ? {} : { responseJson: JSON.parse(ex.body) as unknown }),
       actorPersona: p?.handle ?? null,
       actorTenant: p?.tenant ?? null,
       actorRole: p?.role ?? null,
@@ -362,5 +363,28 @@ describe('WRU-K2b wire role-order dominance: global / scoped witnesses order opa
   it('an equal-tier peer on the probe operation refutes, and an anonymous probe stays silent', () => {
     assert.equal(orderOf(pin(), 'prb', 'editor').wire, 'refuted')
     assert.equal(orderOf(corpus(K2B.global), 'anon', 'steward').wire, 'silent')
+  })
+
+  // P0 cd1eefc7b2: a create the strict reading does not credit still feeds the peer veto, and never a dominance.
+  it('peers whose own creates answered an auth-sink redirect refute; without the peer denial the order stands', () => {
+    assert.equal(orderOf(corpus(`${POLARITY}-fp`), 'prb', 'steward').wire, 'refuted')
+    assert.equal(orderOf(corpus(`${POLARITY}-tp`), 'prb', 'steward').wire, 'dominated')
+  })
+
+  it('a separating object only an uncredited create minted never orders the pair', () => {
+    const c = variant(
+      'c3cf~separating-object-uncredited',
+      xs => {
+        const answer = xs.find(e => e.id === 'curator_doc')!
+        const location = '/sso/docs/doc_f1'
+        return xs.map(e =>
+          e.id === 'founder_doc'
+            ? { ...answer, id: e.id, persona: e.persona, responseHeaders: { location } }
+            : e,
+        )
+      },
+      corpus(`${POLARITY}-tp`),
+    )
+    assert.equal(orderOf(c, 'prb', 'steward').wire, 'silent')
   })
 })

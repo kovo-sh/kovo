@@ -28,7 +28,7 @@
  *     leaf and single exact `Location` terminal are ONE slot (a create echoing `{id}` + `Location: /x/<id>`);
  *   - a body with no lossless JSON reading is read through its HTML start-tag attributes (`htmlAttrAddressSlots`): the
  *     value's sole raw occurrence being one exact attribute value (or attribute URL terminal) is an exact slot.
- *   A `Location` / `html_attr` exact slot MINTS only on a non-safe create ({@link isCreate}) or
+ *   A `Location` / `html_attr` exact slot MINTS only on a non-safe create ({@link isCreate}, per {@link CreateReading}) or
  *   on a verified owner chain: the safe read immediately host-ordered after the same principal's create, at exactly that
  *   create's sole origin-form `Location` target. Anywhere else it is `unslotted` (a GET page's link or form chrome).
  * Residuals: the sealed view exposes header values per name only, so response header fields other than `Location` are
@@ -48,6 +48,7 @@ import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   foldOutcome,
   foldStatus,
+  outcomeIsOk,
   outcomeIsRedirect,
   outcomeIsWholeOk,
 } from '../../protocol/wire-outcome.ts'
@@ -362,15 +363,24 @@ function isCanonicalMove(target: string, location: string): boolean {
 }
 
 /**
- * A non-safe create: a non-replay-safe method answered by a whole-request `2xx` (never a per-item `207` / `208`), or by
+ * Which answers to a non-replay-safe method count as a create. A mint is read under both polarities, so tightening the
+ * credit must never silence a veto that reads the same mint:
+ *  - `credited`: the wire proves the write ran ({@link isCreate}); the reading of every positive claim;
+ *  - `answered`: any `2xx` / `3xx`, so the write MAY have run; a claim an `answered` mint defeats is no claim.
+ */
+export type CreateReading = 'credited' | 'answered'
+
+/**
+ * A `credited` non-safe create: a non-replay-safe method answered by a whole-request `2xx` (never a per-item `207` / `208`), or by
  * a `3xx` whose every recorded `Location` is neither a login / SSO sink nor a canonical-path move of the request. A
  * `3xx` with no recorded `Location` creates nothing the wire names. A same-path bounce (`POST /notes -> 303 /notes`)
  * stays a Post-Redirect-Get.
  */
-function isCreate(view: SightingView, ex: SightingExchange): boolean {
+function isCreate(view: SightingView, ex: SightingExchange, creates: CreateReading): boolean {
   if (isReplaySafeReadMethod(ex.request.method)) return false
   const status = view.read(view.status(ex.ref))
   const outcome = foldStatus(status)
+  if (creates === 'answered') return outcomeIsOk(outcome) || outcomeIsRedirect(outcome)
   if (!outcomeIsRedirect(outcome)) return outcomeIsWholeOk(outcome)
   const locations = locationValues(view, ex.ref) ?? []
   return (
@@ -386,11 +396,24 @@ function isCreate(view: SightingView, ex: SightingExchange): boolean {
   )
 }
 
+/** Whether some write of `ledger` is a create under one {@link CreateReading} only (else both read every mint alike). */
+export function createReadingsDiffer(
+  view: SightingView,
+  ledger: readonly SightingExchange[],
+): boolean {
+  return ledger.some(ex => isCreate(view, ex, 'answered') !== isCreate(view, ex, 'credited'))
+}
+
 /** `ledger[i]` is a safe read by the principal of the create right before it, at that create's sole origin-form `Location`. */
-function ownerChained(view: SightingView, ledger: readonly SightingExchange[], i: number): boolean {
+function ownerChained(
+  view: SightingView,
+  ledger: readonly SightingExchange[],
+  i: number,
+  creates: CreateReading,
+): boolean {
   const [create, read] = [ledger[i - 1], ledger[i]!]
   if (!create || read.principal === null || create.principal !== read.principal) return false
-  if (!isReplaySafeReadMethod(read.request.method) || !isCreate(view, create)) return false
+  if (!isReplaySafeReadMethod(read.request.method) || !isCreate(view, create, creates)) return false
   const loc = locationValues(view, create.ref)
   const target = loc?.length === 1 ? loc[0]!.split('#', 1)[0]! : null
   return (
@@ -421,7 +444,18 @@ export function firstSight(
   ledger: readonly SightingExchange[],
   observer: PrincipalCustodyKey,
 ): ValueProvenance {
-  return provenance(view, value, ledger, observer, 'counted')
+  return provenance(view, value, ledger, observer, 'counted', 'credited')
+}
+
+/** {@link firstSight} under an explicit {@link CreateReading} (a caller that both credits and vetoes on one mint). */
+export function firstSightUnder(
+  view: SightingView,
+  value: string,
+  ledger: readonly SightingExchange[],
+  observer: PrincipalCustodyKey,
+  creates: CreateReading,
+): ValueProvenance {
+  return provenance(view, value, ledger, observer, 'counted', creates)
 }
 
 /**
@@ -436,8 +470,9 @@ export function firstCreateMint(
   value: string,
   ledger: readonly SightingExchange[],
   observer: PrincipalCustodyKey,
+  creates: CreateReading,
 ): ValueProvenance {
-  return provenance(view, value, ledger, observer, 'create_echo_immune')
+  return provenance(view, value, ledger, observer, 'create_echo_immune', creates)
 }
 
 function provenance(
@@ -446,15 +481,16 @@ function provenance(
   ledger: readonly SightingExchange[],
   observer: PrincipalCustodyKey,
   echoes: EchoReading,
+  creates: CreateReading,
 ): ValueProvenance {
   const needle = foldIdentityText(value)
   if (needle === null) return { kind: 'unsighted' }
   if (ledger.some((ex, i) => i > 0 && view.order(ledger[i - 1]!.ref, ex.ref) !== 'before'))
     return { kind: 'unplaceable', why: 'unordered' }
-  const own = sightAs(view, needle, ledger, observer, 'token', echoes)
+  const own = sightAs(view, needle, ledger, observer, 'token', echoes, creates)
   return own.kind === 'observer_owns_mint'
     ? own
-    : sightAs(view, needle, ledger, observer, 'numeral', echoes)
+    : sightAs(view, needle, ledger, observer, 'numeral', echoes, creates)
 }
 
 /**
@@ -492,6 +528,7 @@ function sightAs(
   observer: PrincipalCustodyKey,
   reading: Reading,
   echoes: EchoReading,
+  creates: CreateReading,
 ): ValueProvenance {
   let first: { readonly at: number; readonly seen: Seen } | null = null
   const principals = new Set<PrincipalCustodyKey | null>()
@@ -522,11 +559,12 @@ function sightAs(
     return { kind: 'value_collision', reason: 'multi_slot' }
   if (firstPublic !== null) return { kind: 'public', at: firstPublic }
   const ex = ledger[first.at]!
-  if (echoes === 'create_echo_immune' && !isCreate(view, ex))
+  if (echoes === 'create_echo_immune' && !isCreate(view, ex, creates))
     return { kind: 'unplaceable', why: 'unslotted' }
   if (principals.size >= 2) return { kind: 'value_collision', reason: 'multi_principal' }
   const owner = ex.principal
-  const mintable = !first.seen.uri || isCreate(view, ex) || ownerChained(view, ledger, first.at)
+  const mintable =
+    !first.seen.uri || isCreate(view, ex, creates) || ownerChained(view, ledger, first.at, creates)
   if (first.seen.exactLeaves !== 1 || owner === null || !mintable)
     return { kind: 'unplaceable', why: 'unslotted' }
   return owner === observer
