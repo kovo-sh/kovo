@@ -169,7 +169,13 @@ test('predicate 1: a non-2xx, anonymous, or unbound probe never admits', () => {
 
 test('predicate 2: a Tier 1 confirmed operation (finding ledger or kernel-confirmed capsule) suppresses, opId-aware', () => {
   const ledger = createConfirmedOperationLedger()
-  ledger.observe('HTTP://127.0.0.1:4410', 'post', '/api/orgs/{orgId}/api-keys/rotate', undefined, null)
+  ledger.observe(
+    'HTTP://127.0.0.1:4410',
+    'post',
+    '/api/orgs/{orgId}/api-keys/rotate',
+    undefined,
+    null,
+  )
   assert.deepEqual(dropsOf([admissible()], ledger.operations()), { operation_already_confirmed: 1 })
   const other = createConfirmedOperationLedger()
   other.observe(ORIGIN, 'POST', '/api/orgs/42/api-keys/revoke', undefined, null)

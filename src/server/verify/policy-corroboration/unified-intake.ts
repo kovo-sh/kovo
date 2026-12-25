@@ -376,8 +376,7 @@ function settledExclusionOf(
   vulnClass: string,
 ): SourceReviewExclusion | null {
   const settles = (o: SettledOperationRef): boolean =>
-    (o.vulnClass === null || settlesReviewOf(o.vulnClass, vulnClass)) &&
-    coversOperation(o, subject)
+    (o.vulnClass === null || settlesReviewOf(o.vulnClass, vulnClass)) && coversOperation(o, subject)
   if (proved.some(settles)) return 'already_proved'
   if (corroborated.some(settles)) return 'already_corroborated'
   return reviewed.some(
