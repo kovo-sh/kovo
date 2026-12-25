@@ -30,6 +30,7 @@ import { sealedCswshSession } from '../src/server/verify/coding-prove/prove-cros
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
+import { noLabForkPort } from '../src/server/runtime/lab/lab-no-lab-fork-port.ts'
 
 const SESSION = 'principal-a-session-0123456789abcdef'
 const PRINCIPAL_A = 'principal_a'
@@ -191,6 +192,12 @@ function hostFor(app: App, sameSite: 'None' | 'Lax') {
   }
   return createCodingProveHost({
     ...proveHostTestPorts(),
+    // A run without a lab: its sockets are judged on a target attested as never forkable.
+    forkUniverse: {
+      kind: 'no_lab',
+      reason: 'run_no_lab_runner',
+      forkability: noLabForkPort().forkability,
+    },
     runId: 'cross-site-cswsh-live',
     targetOrigin: app.origin,
     browserPort,

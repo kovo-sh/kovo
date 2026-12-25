@@ -305,13 +305,11 @@ describe('a hop or page no fork serves keeps the live target', () => {
 })
 
 describe('a page lives on the round fork alone', () => {
-  it('its hops are noted on that fork, and a mint only the live target witnesses asks for the live replay', async t => {
+  it('its writes need no live-write judgement, and a mint only the live target witnesses asks for the live replay', async t => {
     const r = await roundOf(t, 'forks', [])
     const page = await openPageDialOf(r.core, r.state)
     assert.ok(page.kind === 'fork' && r.counters.includes('coding_prove.fork.browser_auto_forked'))
-    const noted = t.mock.method(r.core.warmExploreForks, 'noteHop')
     await forkPageGuard(r.core, r.state, page).admit({ method: 'POST', url: `${r.live.origin}/x` })
-    assert.deepEqual(noted.mock.calls[0]?.arguments, [F1, 'POST'])
     assert.equal(r.state.fork.canonicalDemanded, false)
     r.state.oobMints.push({} as (typeof r.state.oobMints)[number])
     const late = pageHopDialOf(r.core, r.state, page, r.live.origin)

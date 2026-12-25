@@ -413,7 +413,9 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
     if (!grant.canRead(url.origin))
       throw new Error(`browser refused off-scope origin ${url.origin}`)
     const attestationNonce = visitAttestationNonce(opts)
-    const signals = [opts.signal, opts.timeoutMs ? AbortSignal.timeout(opts.timeoutMs) : undefined]
+    // A round's remaining time is fractional; `AbortSignal.timeout` takes whole milliseconds alone.
+    const timeoutMs = opts.timeoutMs ? Math.ceil(opts.timeoutMs) : undefined
+    const signals = [opts.signal, timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined]
     const signal = AbortSignal.any(signals.filter((s): s is AbortSignal => s !== undefined))
     // The unauthenticated persona has no vault entry: it must reach the visit as NO persona (zero credentials, `kovo.http`
     // parity), never as a handle the WireTap would hand the broker to resolve (BrokerDenied aborts every request).
@@ -437,7 +439,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           // The fragment rides the navigation (client-side routers and fragment-fed DOM sinks read it).
           pathAndQuery: `${url.pathname}${url.search}${url.hash}`,
           ...(credentialed !== null ? { persona: credentialed } : {}),
-          ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+          ...(timeoutMs ? { timeoutMs } : {}),
           ...(attestationNonce !== null ? { attestationNonce } : {}),
           ...(opts.quiesceOf ? { quiesceOf: opts.quiesceOf } : {}),
           ...(opts.forkDial ? { forkDial: opts.forkDial } : {}),
