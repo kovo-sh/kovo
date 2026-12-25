@@ -45,6 +45,7 @@ import {
 import { proveReq } from './helpers/prove-render-req.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -61,7 +62,7 @@ after(() => {
 const bashSandbox: RuntimeSandboxPort = {
   async execBash({ command }) {
     const child = spawnSync('bash', ['-c', command], { encoding: 'utf8', timeout: 2_000 })
-    return { exitCode: child.status ?? 1, stdout: child.stdout, stderr: child.stderr }
+    return inlineSandboxExecResult({ exitCode: child.status ?? 1, stdout: child.stdout, stderr: child.stderr })
   },
 }
 

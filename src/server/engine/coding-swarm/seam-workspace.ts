@@ -40,6 +40,7 @@ import { SWARM_DRAIN_FLUSH_GRACE_MS } from '../../core/budgets/run-safety-budget
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import type {
   RuntimeSandboxExecOutcome,
+  RuntimeSandboxPort,
   RuntimeSandboxExecRequest,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import {
@@ -72,7 +73,7 @@ import { renderSlimKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
 import { writeSharedPlaneReadme } from './shared-plane-readme.ts'
 import { type CodingSwarmToolHandlers, dispatchCodingSwarmBuiltin } from './tool-surface.ts'
 import type { WorkerShellLease, WorkerShellMounts } from '../worker-shell-pool.ts'
-import type { RunSharedPlane, SwarmSandboxPort, SwarmWorkspace } from './run-artifacts.ts'
+import type { RunSharedPlane, SwarmWorkspace } from './run-artifacts.ts'
 
 /** The lease surface the sticky workspace uses: a shell-capable session plus its release. */
 export type SeamSandboxLease = WorkerShellLease
@@ -113,7 +114,7 @@ export interface SeamSandboxDeps {
 }
 
 export interface SeamSandbox {
-  readonly port: SwarmSandboxPort
+  readonly port: RuntimeSandboxPort
   openWorkspace(workerId: string, signal: AbortSignal): Promise<SwarmWorkspace>
   dispose(): Promise<void>
 }
@@ -221,8 +222,8 @@ function needsPrivateState(req: RuntimeSandboxExecRequest): boolean {
 
 interface LazyWorkspacePorts {
   readonly leaseMode: WorkspaceLeaseMode
-  readonly execShared: SwarmSandboxPort['execBash']
-  readonly execSticky: SwarmSandboxPort['execBash']
+  readonly execShared: RuntimeSandboxPort['execBash']
+  readonly execSticky: RuntimeSandboxPort['execBash']
   /** The workspace's lane signal: a fault after its abort is the stop itself. */
   readonly signal: AbortSignal
   readonly bump: SeamSandboxDeps['bump']
@@ -234,7 +235,7 @@ interface LazyWorkspacePorts {
  * to read later, so the command runs again in the private container (a shared one has nothing but read-only mounts and
  * no network, so the first run left no effect).
  */
-function createLazyWorkspace(o: LazyWorkspacePorts): SwarmSandboxPort {
+function createLazyWorkspace(o: LazyWorkspacePorts): RuntimeSandboxPort {
   let mode = o.leaseMode
   const promote = (reason: 'private_state' | 'output_spill' | 'shared_fault'): void => {
     if (mode === 'sticky_workspace') return // a parallel command of this worker promoted it first
@@ -328,7 +329,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     throw new Error(`coding-swarm seam sandbox is closed or aborted: ${detail}`)
   }
 
-  const port: SwarmSandboxPort = {
+  const port: RuntimeSandboxPort = {
     async execBash(req) {
       assertOpen()
       bump('sandbox.shell_exec.calls')
@@ -441,7 +442,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       if (released) throw new Error(`coding-swarm workspace ${workerId} is released.`)
       assertOpen(laneSignal)
     }
-    const execShared: SwarmSandboxPort['execBash'] = async req => {
+    const execShared: RuntimeSandboxPort['execBash'] = async req => {
       const held = await pool
         .acquire(laneSignal, { kind: 'shared_plane', sharedDir: plane.hostDir })
         .catch((err: unknown) => {
@@ -488,7 +489,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       if (out.kind === 'broken' && lease === used) await dropLease(true)
       return out
     }
-    const execSticky: SwarmSandboxPort['execBash'] = async req => {
+    const execSticky: RuntimeSandboxPort['execBash'] = async req => {
       assertUsable() // released or aborted while a shared run was in flight: never open a container past it
       const servedBefore = relayServed
       let out = await runSticky(req)

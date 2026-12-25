@@ -30,6 +30,7 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 const ORIGIN = 'http://app.test'
 const NOW = 1_000_000
@@ -106,7 +107,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
       repo: null,
-      sandbox: { execBash: async () => ({ exitCode: 0, stdout: 'ok\n', stderr: '' }) },
+      sandbox: { execBash: async () => inlineSandboxExecResult({ stdout: 'ok\n' }) },
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {
         recordEvent: () => undefined,
