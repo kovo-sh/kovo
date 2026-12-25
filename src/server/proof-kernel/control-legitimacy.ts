@@ -1458,14 +1458,42 @@ function probeOperationShapingAddition(
 
 const leafKeyOf = (path: string): string =>
   (path.split('.').pop() ?? '').replace(/\[\d+\]$/, '').toLowerCase()
-const probeResponseLeaves = (probe: ControlLegitimacyExchange): BoundedJsonResult<Entry[]> => {
-  if (probe.json !== undefined) return collectBodyEntries(probe.json)
+/** The probe response as parsed JSON (`undefined` when it has no JSON form: no leaf can answer a selector). */
+const probeResponseJson = (probe: ControlLegitimacyExchange): unknown => {
+  if (probe.json !== undefined) return probe.json
   try {
-    return collectBodyEntries(JSON.parse((probe.body ?? '').trim()))
+    return JSON.parse((probe.body ?? '').trim()) as unknown
   } catch {
-    return { kind: 'ok', value: [] }
+    return undefined // not JSON: no response leaves
   }
 }
+/** Char-local case fold (`toLowerCase` is context-free except the final sigma). */
+const foldCase = (s: string): string => s.toLowerCase().replaceAll('\u03c2', '\u03c3')
+/** A string as its `JSON.stringify` content escapes it (per code unit, quotes dropped). */
+const jsonContent = (s: string): string => JSON.stringify(s).slice(1, -1)
+
+/**
+ * recall-66d7218b66: past the registered walk budget, the case-folded `JSON.stringify` text of the same parsed response
+ * is a necessary-condition witness. Every leaf (a number as `String(n)`, a string char-locally escaped) and every key
+ * appears in it, so an added value (and, for a short or literal value, the head of its leaf key before any `[`) absent
+ * from that text is no unseen leaf. Present, or unserializable (`null`): fail closed. Rejection only.
+ */
+function unwalkedResponseAnswer(response: unknown): ((key: string, v: string) => boolean) | null {
+  let text: string | undefined
+  try {
+    text = JSON.stringify(response)
+  } catch (err) {
+    if (err instanceof TypeError || err instanceof RangeError) return null // BigInt / cycle / stack depth
+    throw err
+  }
+  const folded = foldCase(text ?? '')
+  const holds = (s: string): boolean => folded.includes(jsonContent(foldCase(s)))
+  return (key, v) =>
+    holds(v) && (isLooseSelectorValue(v) || holds(leafKeyOf(key).split('[', 1)[0] ?? ''))
+}
+
+const isLooseSelectorValue = (v: string): boolean =>
+  v.length >= 3 && !['true', 'false', 'null'].includes(v)
 
 /**
  * `AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT` (R3-05 review): a query pair or body leaf the probe adds over the control whose
@@ -1478,18 +1506,26 @@ function probeResourceSelectorAddition(
   addedQuery: readonly Entry[],
   addedBody: readonly Entry[],
 ): string | null {
-  const walked = probeResponseLeaves(probe)
-  // S7-N19: a response past the registered walk budget may answer any added selector in its unseen leaves (fail closed).
-  if (walked.kind === 'exhausted')
-    return addedQuery.length + addedBody.length > 0 ? 'resource-selector (unwalked response)' : null
-  const leaves = walked.value.map(([p, v]) => [leafKeyOf(p), v.trim().toLowerCase()] as const)
-  if (leaves.length === 0) return null
+  if (addedQuery.length + addedBody.length === 0) return null
+  const response = probeResponseJson(probe)
+  const walked = collectBodyEntries(response)
+  let answeredBy: (key: string, v: string) => boolean
+  if (walked.kind === 'exhausted') {
+    // S7-N19: unseen leaves may answer an added selector; only the whole-text witness may clear it.
+    const viaText = unwalkedResponseAnswer(response)
+    if (viaText === null) return 'resource-selector (unwalked response)'
+    answeredBy = viaText
+  } else {
+    const leaves = walked.value.map(([p, v]) => [leafKeyOf(p), v.trim().toLowerCase()] as const)
+    answeredBy = (key, v) => {
+      const k = leafKeyOf(key),
+        loose = isLooseSelectorValue(v)
+      return leaves.some(([lk, lv]) => lv === v && (loose || lk === k))
+    }
+  }
   const answered = (key: string, raw: string): boolean => {
-    const v = raw.trim().toLowerCase(),
-      k = leafKeyOf(key)
-    if (!v) return false
-    const loose = v.length >= 3 && !['true', 'false', 'null'].includes(v)
-    return leaves.some(([lk, lv]) => lv === v && (loose || lk === k))
+    const v = raw.trim().toLowerCase()
+    return v !== '' && answeredBy(key, v)
   }
   if (addedQuery.some(([k, v]) => answered(k, v))) return 'resource-selector query pair'
   if (addedBody.some(([k, v]) => answered(k, v))) return 'resource-selector body field'
