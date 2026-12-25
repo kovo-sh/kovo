@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { evaluateTenancyCanary } from '../../src/server/kernel/index.ts'
+import type { WithRunGrantCustody } from '../../src/server/kernel/causal/run-grant-custody-input.ts'
 import type { TenancyCanaryInput } from '../../src/server/kernel/support/tenancy-types.ts'
 import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { sanitizeKernelInputSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
@@ -41,9 +42,17 @@ function replayOf(json: string): Verdict {
 /** The live verdict and its production KIS round trips. */
 export function liveAndReplay(input: TenancyCanaryInput): Replayed {
   const v = evaluateTenancyCanary(input)
-  // The production tap hands the sealed binding ledger to capture as meta (`v11-claim-adjudicator.ts`), never via input.
+  // The production tap hands the sealed binding ledger and the run-grant custody pair to capture as meta
+  // (`v11-claim-adjudicator.ts`, `tenancy_canary.projector.ts`), never via input.
   const ledger = input.bindingLedger
-  const captured = captureCorpusTenancySnapshot(input, v, ledger ? { bindingLedger: ledger } : {})
+  const custody =
+    'runGrantCustody' in input
+      ? (input as WithRunGrantCustody<TenancyCanaryInput>).runGrantCustody
+      : null
+  const captured = captureCorpusTenancySnapshot(input, v, {
+    ...(ledger ? { bindingLedger: ledger } : {}),
+    ...(custody ? { runGrantCustody: custody } : {}),
+  })
   return {
     live: { confirmed: v.confirmed, reasonCode: v.confirmed ? null : (v.rejectedBy ?? null) },
     replay: replayOf(JSON.stringify(captured)),
