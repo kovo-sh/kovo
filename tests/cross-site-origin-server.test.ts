@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { connect } from 'node:net'
 import { describe, test } from 'node:test'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import {
   openCrossSiteOriginServer,
   wrapCrossSiteLivePage,
@@ -60,6 +61,7 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
       host.toUpperCase(),
       {
         scheme: 'http:',
+        universe: CANONICAL_LOGIN,
         extraUpstreams: NO_EXTRA,
         wsCookies: { kind: 'unobserved' },
         custody: { kind: 'read_only' },
@@ -89,6 +91,7 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
       host,
       {
         scheme: 'http:',
+        universe: CANONICAL_LOGIN,
         extraUpstreams: NO_EXTRA,
         wsCookies: { kind: 'unobserved' },
         custody: { kind: 'read_only' },
@@ -117,6 +120,7 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
       host,
       {
         scheme: 'http:',
+        universe: CANONICAL_LOGIN,
         extraUpstreams: NO_EXTRA,
         wsCookies: { kind: 'unobserved' },
         custody: { kind: 'read_only' },
@@ -165,6 +169,7 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
         'kovo-xs-1.example',
         {
           scheme: 'http:',
+          universe: CANONICAL_LOGIN,
           extraUpstreams: NO_EXTRA,
           wsCookies: { kind: 'unobserved' },
           custody: { kind: 'read_only' },

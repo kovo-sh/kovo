@@ -31,11 +31,13 @@ function gatedDocker() {
       if (name.includes('-proxy-')) {
         const mountArg = args.find(arg => arg.startsWith('type=bind,source=')) ?? ''
         const dir = mountArg.slice('type=bind,source='.length, mountArg.indexOf(',target='))
-        const server = createServer((_req, res) =>
-          res.writeHead(200, { connection: 'close' }).end('ok'),
-        )
-        await new Promise<void>(resolve => server.listen(join(dir, 'proxy.sock'), resolve))
-        servers.push(server)
+        for (const file of ['proxy.sock', 'fork.sock']) {
+          const server = createServer((_req, res) =>
+            res.writeHead(200, { connection: 'close' }).end('ok'),
+          )
+          await new Promise<void>(resolve => server.listen(join(dir, file), resolve))
+          servers.push(server)
+        }
       } else if (!args.includes('dev.kovo.role=net-sinkhole')) {
         reachedPrimary()
         await primaryReleased

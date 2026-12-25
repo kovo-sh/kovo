@@ -189,6 +189,7 @@ function carriesQueueAge(row: RequeueRow): boolean {
     case 'infra_retry':
     case 'neutral':
     case 'flake':
+    case 'retry': // RETRY_STATUSES only (conflict, base moved, ff race): never the branch's own gate failure
       return true
     case 'gate_failure':
     case 'pre_enqueue_refusal':
@@ -196,7 +197,6 @@ function carriesQueueAge(row: RequeueRow): boolean {
     case 'new_head':
       return false
     case 'repair':
-    case 'retry':
       return CONFLICT_STATUSES.includes(String(row.prevStatus)) // the verdict re-queued over decides
     default:
       return assertNever(cause)

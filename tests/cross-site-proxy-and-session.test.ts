@@ -15,6 +15,7 @@ import type { AddressInfo, Socket } from 'node:net'
 import { connect } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import {
   crossSiteSeedCookies,
   openCrossSiteBrowserSession,
@@ -32,7 +33,7 @@ import {
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
 import type { BrowserSeedCookie } from '../src/server/boundary/browser/scoped-browser.ts'
-import { createCrossSiteLoopbackProxy } from '../src/server/boundary/egress/exact-origin-proxy.ts'
+import { createCrossSiteLoopbackProxy } from '../src/server/boundary/browser/cross-site-proxy.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
 
 // ---------------------------------------------------------------------------------------------
@@ -359,6 +360,7 @@ describe('Mode 2 cross-site Chromium session (real Chromium)', () => {
       seeds,
       origin: {
         scheme: crossSiteVirtualScheme(new URL(targetOrigin)),
+        universe: CANONICAL_LOGIN,
         extraUpstreams: new Map(),
         custody: { kind: 'read_only' },
         wsCookies: { kind: 'unobserved' },

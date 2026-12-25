@@ -98,9 +98,11 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
     if (labels['dev.kovo.role'] === 'proxy') {
       const mount = argv.find(arg => arg.startsWith(PROXY_SOURCE)) ?? ''
       const dir = mount.slice(PROXY_SOURCE.length, mount.indexOf(',target='))
-      const server = createServer((_req, res) => res.writeHead(engine.status).end('ok'))
-      await new Promise<void>(up => server.listen(join(dir, 'proxy.sock'), up))
-      proxies.push(server)
+      for (const file of ['proxy.sock', 'fork.sock']) {
+        const server = createServer((_req, res) => res.writeHead(engine.status).end('ok'))
+        await new Promise<void>(up => server.listen(join(dir, file), up))
+        proxies.push(server)
+      }
     }
     return id
   }

@@ -25,6 +25,7 @@
  * object the probe was served) is a real refusal on the wire and reaches the attorney by design, so the zoo exercises
  * the CSRF refusal only cross-route.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -334,7 +335,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
           personaLabelOf: () => null,
           record: l => void recorded.push(l.id),
           attorney: {
-            spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+            spanClaims: SCRIPTED_SPAN_CLAIMS,
             argue: async brief => ({ kind: 'submitted', args: convictionOf(brief) }),
           },
           liveness: LEXICAL_SPAN_LIVENESS,

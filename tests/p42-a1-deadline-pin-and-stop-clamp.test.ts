@@ -8,6 +8,7 @@
  *   2. `RunStopGate` ends the deadline settle inside the CLI's hard stop, however late the deadline trip fires and
  *      however much provider stall was credited: the real horizon and hard stop on a virtual clock.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -107,7 +108,7 @@ async function slowUnwind(t: TestContext, deadline: 'passed' | 'ahead'): Promise
     kind: 'bound',
     model: 'scripted',
     port: {
-      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async () => {
         log.push('argued')
         return { kind: 'failed', detail: 'scripted abstain' }

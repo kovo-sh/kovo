@@ -15,9 +15,9 @@
  * - wire facts: the CDP witness (`cross-site-cdp-witness.ts`) records the cookie names Chromium itself attached.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
+import { CANONICAL_LOGIN } from '../../broker-session-isolation.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
-import type { CrossSiteTargetCustody } from '../egress/exact-origin-proxy.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { parseCookieHeaderPairs } from '../transport/broker-jar.ts'
 import { principalLineage } from '../transport/broker-jar-types.ts'
@@ -42,6 +42,7 @@ import {
   openCrossSiteOrigin,
   type CrossSiteOrigin,
   type CrossSiteOriginOptions,
+  type CrossSiteTargetCustody,
 } from './cross-site-proxy.ts'
 import { crossSiteCookieHmac } from './cross-site-wire-recorder.ts'
 import {
@@ -430,6 +431,7 @@ export async function runCrossSiteRead(
       seeds,
       origin: {
         scheme: crossSiteVirtualScheme(target),
+        universe: CANONICAL_LOGIN,
         extraUpstreams: new Map(),
         wsCookies: { kind: 'unobserved' },
         custody: { kind: 'read_only' },
@@ -563,6 +565,7 @@ export async function openCrossSiteLiveOrigin(
           mintCrossSiteVirtualHost(),
           {
             scheme,
+            universe: CANONICAL_LOGIN,
             extraUpstreams: req.upstreams,
             wsCookies: { kind: 'sealed', hmac: v => crossSiteCookieHmac(sessionKey, v) },
             custody: req.custody,

@@ -16,6 +16,7 @@ import {
   type KisFact,
   type KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
+import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
 import { isAnonymousKisFact, priorRunExchangesOf, restrictingPeerDenials } from './wire-facts.ts'
 
 /** What an earlier judge, or a worker (the explorer that raised it, the verifier that tried it), said about a lead. */
@@ -59,6 +60,7 @@ export interface ReviewerFact {
   readonly method: string
   readonly path: string
   readonly query: KisFact['query']
+  readonly queryPairs: KisFact['queryPairs']
   readonly status: number
   readonly responseBody: KisFact['responseBody']
   readonly responseJson: unknown
@@ -130,6 +132,7 @@ export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts 
         method: f.method,
         path: f.path,
         query: f.query,
+        queryPairs: f.queryPairs,
         status: f.status,
         responseBody: f.responseBody,
         responseJson: f.responseJson,
@@ -139,7 +142,7 @@ export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts 
         isAnonymous: isAnonymousKisFact(snapshot, f),
       })),
     personas: snapshot.personas.map(({ handle, tenantRef, role }) => ({ handle, tenantRef, role })),
-    canaries: snapshot.canaries.map(c => c.value),
+    canaries: capsuleShieldedCanariesOf(snapshot),
     slots: { probe: claims.probe, anchor: claims.anchor ?? null, nameOf: slotNamesOf(claims) },
     oracle: kisOracleIdentityOf(snapshot),
     opId: snapshot.opId,

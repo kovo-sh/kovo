@@ -46,14 +46,13 @@ export const judgedSpanClaimMessagesOf = (input: SpanClaimCheckInput): SpanClaim
 })
 
 /**
- * The live `model` check over a per-call LLM port factory (`llmOf` builds the port with the turn driver declaring
+ * The live check over a per-call LLM port factory (`llmOf` builds the port with the turn driver declaring
  * exactly `[SPAN_CLAIM_TOOL]`, cancelled by the call's signal). `messagesOf` states the claims.
  */
 export function liveSpanClaimCheckOf<Input>(
   llmOf: (tool: SpanClaimPiTool, signal: AbortSignal) => SwarmLlmPort,
   messagesOf: (input: Input) => SpanClaimMessages,
 ): {
-  readonly kind: 'model'
   readonly verify: (input: Input, signal: AbortSignal) => Promise<SpanClaimFinding>
 } {
   const live = new Set<string>()
@@ -71,7 +70,6 @@ export function liveSpanClaimCheckOf<Input>(
     return { reports, finishReason: res.finishReason }
   }
   return {
-    kind: 'model',
     verify: async (input, signal) => {
       const messages = messagesOf(input)
       const claim = JSON.stringify([messages.system, messages.user])

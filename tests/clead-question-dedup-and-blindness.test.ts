@@ -360,7 +360,7 @@ test('the live run stores every actor scope of one operation when the untagged c
               },
             }
           },
-          spanClaims: { kind: 'model', verify: async () => ({ kind: 'consistent' }) },
+          spanClaims: { verify: async () => ({ kind: 'consistent' }) },
         },
         close: async () => undefined,
         spendUsd: () => 0,

@@ -34,10 +34,8 @@ import {
   admitVisitHop,
   type BrowserRequestGuard,
 } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
-import {
-  createCrossSiteLoopbackProxy,
-  createExactOriginLoopbackProxy,
-} from '../src/server/boundary/egress/exact-origin-proxy.ts'
+import { createCrossSiteLoopbackProxy } from '../src/server/boundary/browser/cross-site-proxy.ts'
+import { openExactOriginProxy } from './helpers/exact-origin-proxy.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
@@ -232,7 +230,7 @@ const sendVia = (
 function writingBrowser(write: string) {
   const answers: (number | null)[] = []
   const pageWrites = async (guard: BrowserRequestGuard, origin: string): Promise<void> => {
-    const proxy = await createExactOriginLoopbackProxy(new URL(origin), hop =>
+    const proxy = await openExactOriginProxy(new URL(origin), hop =>
       admitVisitHop(guard, new WsConnectPermits(), hop),
     )
     try {
@@ -572,7 +570,7 @@ async function openSocket(requestGuard: BrowserRequestGuard, url: string, messag
 /** One CONNECT to `origin`'s host and port, as an `https:` target, over a real proxy behind `guard`: whether it opened. */
 async function openTunnel(guard: BrowserRequestGuard, origin: string): Promise<boolean> {
   const target = new URL(origin.replace('http:', 'https:'))
-  const proxy = await createExactOriginLoopbackProxy(target, hop =>
+  const proxy = await openExactOriginProxy(target, hop =>
     admitVisitHop(guard, new WsConnectPermits(), hop),
   )
   try {

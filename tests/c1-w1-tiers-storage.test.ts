@@ -33,6 +33,7 @@ import {
 import { leadsRpc } from '../src/server/app/rpc/leads.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
+import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   settleTier2Assessment,
   type JudgedAssessment,
@@ -64,6 +65,8 @@ function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
     operation,
     packetSha256: 'a'.repeat(64),
+    premise: { scope: 'access_control', operation: 'read' },
+    intakeCommitSha: 'c'.repeat(40),
     thinWire: LIVE_EFFECT,
     outcome: {
       kind: 'replied',
@@ -76,23 +79,27 @@ function judgedVerdict(operation: string): JudgedAssessment {
         restrictionBasis: 'same_entity_read_restricted',
         requirementBasis: 'executable_production_code',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: [{ path: 'src/notes.ts', startLine: 3, endLine: 9, role: 'unguarded_path' }],
+        citations: CITATION_ROLES.map(role => ({
+          path: 'src/notes.ts',
+          startLine: 3,
+          endLine: 9,
+          role,
+        })),
       },
-      checks: [
-        {
-          kind: 'verified',
-          span: {
-            spanId: 'span-1',
-            path: repoPath('src/notes.ts'),
-            startLine: 3,
-            endLine: 9,
-            commitSha: 'c'.repeat(40),
-            fileSha256: 'f'.repeat(64),
-            spanSha256: 'e'.repeat(64),
-            text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
-          },
+      checks: CITATION_ROLES.map(() => ({
+        kind: 'verified' as const,
+        span: {
+          spanId: 'span-1',
+          path: repoPath('src/notes.ts'),
+          startLine: 3,
+          endLine: 9,
+          commitSha: 'c'.repeat(40),
+          fileSha256: 'f'.repeat(64),
+          spanSha256: 'e'.repeat(64),
+          text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
         },
-      ],
+      })),
+      spanClaim: { kind: 'consistent' },
     },
   })
   assert.equal(verdict.tier, 'judged')

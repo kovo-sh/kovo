@@ -7,6 +7,7 @@ import type {
   RuntimeBrowserShortAlias,
   RuntimeBrowserSubresources,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -114,6 +115,8 @@ export interface BrowserVisitRequest {
   runId?: string
   assignmentId?: string
   traceId?: string
+  /** The one lab fork every hop of the visit dials (`BrokerHttpRequest.forkDial`); absent = the live target. */
+  forkDial?: RuntimeForkDial
   /** Origin quiesce admission of every subrequest (a proof round's held leases); absent = the visit runs for no round. */
   quiesceOf?: BrowserQuiesceOf
   /** Pre-send per-request WireTap guard (a render sweep's safety fence); an unfenced visit names `unguarded`. */

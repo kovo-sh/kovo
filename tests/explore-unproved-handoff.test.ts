@@ -5,6 +5,7 @@
  * principal of equal or higher rank is recorded on the very object the probe read (fail closed otherwise, before any
  * attorney call; advisory `ciExitPolicy: 0`).
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -295,7 +296,7 @@ async function fixture(
 
 const abstainingAttorney = (cases: string[]): Tier2AttorneyBinder => {
   const port: AttorneyPort = {
-    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async brief => {
       cases.push(brief.caseFile)
       return { kind: 'failed', detail: 'test attorney declines' }

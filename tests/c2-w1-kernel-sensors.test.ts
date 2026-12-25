@@ -14,6 +14,7 @@
  *   - inline adversarial variants beyond the pins. All fixtures are synthetic (`app-a`).
  */
 import assert from 'node:assert/strict'
+import { mapQueryDiffExchanges } from '../src/server/verify/replay/kis-capsule-arms.ts'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -32,7 +33,6 @@ import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
 import {
   captureQueryDifferentialSnapshot,
-  mapQueryDiffExchanges,
   queryDiffExchangesOf,
   queryDiffRoundParses,
   replayQueryDifferentialRound,

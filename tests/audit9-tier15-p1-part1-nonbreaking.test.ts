@@ -188,7 +188,6 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
     attorney: {
       argue: async () => invocation,
       spanClaims: {
-        kind: 'model',
         verify: async input => {
           seen.push(input)
           return decodeSpanClaimReport(report)

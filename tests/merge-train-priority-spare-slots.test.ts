@@ -29,6 +29,7 @@ import {
 } from '../scripts/lib/merge-train-first-enqueue.mts'
 import { splitPiggybacked } from '../scripts/lib/merge-batch-piggyback.mts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
+import { RETRY_STATUSES } from '../scripts/lib/merge-status.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const q = await import(
@@ -277,15 +278,14 @@ test('every cause either carries the earlier start or stops at its row', () => {
     'flake',
   ] as const)
     assert.equal(start({ kind }), stamp(0), kind)
+  for (const s of RETRY_STATUSES) assert.equal(start({ kind: 'retry' }, s), stamp(0), `retry ${s}`)
   for (const kind of ['gate_failure', 'operator', 'new_head'] as const)
     assert.equal(start({ kind }), stamp(9), kind)
   assert.equal(start({ kind: 'pre_enqueue_refusal', refusedSha: sha(7) }), stamp(9))
-  for (const kind of ['repair', 'retry'] as const) {
-    for (const s of ['CONFLICT', 'CONFLICT_DEFERRED', 'STATIC_COLLISION'])
-      assert.equal(start({ kind }, s), stamp(0), `${kind} ${s}`)
-    for (const s of ['GATE_FAILED', 'BASE_MOVED', null])
-      assert.equal(start({ kind }, s), stamp(9), `${kind} ${s}`)
-  }
+  for (const s of ['CONFLICT', 'CONFLICT_DEFERRED', 'STATIC_COLLISION'])
+    assert.equal(start({ kind: 'repair' }, s), stamp(0), `repair ${s}`)
+  for (const s of ['GATE_FAILED', 'BASE_MOVED', null])
+    assert.equal(start({ kind: 'repair' }, s), stamp(9), `repair ${s}`)
   assert.throws(() => start({ kind: 'bogus' } as unknown as RequeueCause), /unknown cause/)
 })
 
