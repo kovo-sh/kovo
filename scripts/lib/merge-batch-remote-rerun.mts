@@ -13,7 +13,7 @@
  * ran the first N/N; each run that executed reports its host through `req.ranOn`.
  */
 import { SCOPED_FILE_TIMEOUT_SEC } from './fast-test-hang-classifier.mts'
-import type { BaseRerun, RerunOnBase } from './merge-batch-main-red.mts'
+import { type BaseRerun, type RerunOnBase, scopedRerunCases } from './merge-batch-main-red.mts'
 import {
   type InfraVerdict,
   childVerdict,
@@ -22,7 +22,7 @@ import {
   shellExit,
 } from './merge-infra-verdict.mts'
 import { shellQuote } from './pool-remote-run.mts'
-import { type FailedCases, scopedRerunCases } from './scoped-rerun-verdict.mts'
+import type { FailedCases } from './scoped-rerun-verdict.mts'
 
 export const BASE_RERUN_SENTINEL = 'KOVO_BASE_RERUN_EXIT='
 const UNREACHABLE_EXIT = 75
