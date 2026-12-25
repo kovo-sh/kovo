@@ -82,10 +82,13 @@ export function labExtService({ image, volume, subpath, signIn }) {
 
 /**
  * `docker run` arguments of the front alone, on one existing network, for a caller that serves the sockets in `dir`.
- * @param {{ image: string, name: string, network: string, dir: string, user: string, labels: Record<string, string> }} run
+ * `hostArgs` turns the bind `--mount` spec of `dir` into the engine's `--user` / `--userns` / `--mount` arguments (the
+ * server's `relayHostArgs`; this file imports nothing of it).
+ * @param {{ image: string, name: string, network: string, dir: string, hostArgs: (bind: string) => string[],
+ *   labels: Record<string, string> }} run
  * @returns {string[]}
  */
-export function labExtRunArgs({ image, name, network, dir, user, labels }) {
+export function labExtRunArgs({ image, name, network, dir, hostArgs, labels }) {
   const front = { dir: LAB_EXT_DIR, bind: '0.0.0.0', pipes: LAB_EXT_PIPES, tls: null, missing: 'refuse' }
   const spec = container({
     image,
@@ -96,12 +99,11 @@ export function labExtRunArgs({ image, name, network, dir, user, labels }) {
   return [
     'run', '-d', '--pull', spec.pull_policy, '--name', name, '--network', network,
     ...LAB_EXT_ALIASES.flatMap(alias => ['--network-alias', alias]),
-    '--user', user, ...spec.cap_drop.flatMap(cap => ['--cap-drop', cap]),
+    ...hostArgs(`type=bind,source=${dir},target=${LAB_EXT_DIR},readonly`), ...spec.cap_drop.flatMap(cap => ['--cap-drop', cap]),
     ...spec.security_opt.flatMap(opt => ['--security-opt', opt]), '--read-only', '--log-driver', 'none',
     '--memory', '128m', '--memory-swap', '128m', '--cpus', '0.5', '--pids-limit', '64',
     ...Object.entries(labels).flatMap(([key, value]) => ['--label', `${key}=${value}`]),
     ...Object.entries(spec.environment).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
-    '--mount', `type=bind,source=${dir},target=${LAB_EXT_DIR},readonly`,
     '--', spec.image, ...spec.entrypoint,
   ]
 }

@@ -19,6 +19,7 @@
  * label sweep may already have removed them, and a forced remove of a gone container is a no-op) and then close every
  * host stream, exactly once per run. A run is recorded before its sinkhole starts, so a failed start is reaped too.
  */
+import type { WorkerPortabilityPlan } from '../sandbox/container-runtime-profile.ts'
 import { planLabDbTap, startLabDbTap } from './lab-db-tap-sidecar.ts'
 import { recordDbWireAst } from './lab-db-wire-ast.ts'
 import type { DbWireAstJournal } from './lab-db-wire-ast.ts'
@@ -44,6 +45,7 @@ interface ArmedRun {
   readonly sensorDir: string
   readonly image: string
   readonly user: string
+  readonly portability: WorkerPortabilityPlan
   /** The run's event sink (`lab.*` run events): every sensor of the run reports through it. */
   readonly emit: Emit
   readonly containers: string[]
@@ -111,6 +113,7 @@ export class LabRunWireSensors {
       readonly sensorDir: string
       readonly image: string
       readonly user: string
+      readonly portability: WorkerPortabilityPlan
       readonly ownerLabels: Readonly<Record<string, string>>
       readonly signal: AbortSignal | undefined
       readonly onContainerNamed: (containerName: string) => void
@@ -125,6 +128,7 @@ export class LabRunWireSensors {
       sensorDir: input.sensorDir,
       image: input.image,
       user: input.user,
+      portability: input.portability,
       emit: input.emit,
       containers: [],
       taps: [],
@@ -197,6 +201,7 @@ export class LabRunWireSensors {
       sensorDir: armed.sensorDir,
       image: armed.image,
       user: armed.user,
+      portability: armed.portability,
       emit: armed.emit,
       onObservation: observation => {
         for (const journal of armed.journals) recordDbWireAst(journal, observation)
@@ -234,8 +239,8 @@ export class LabRunWireSensors {
   forkResolverFor(runId: string): ForkPgResolverPlan {
     const armed = this.#runs.get(runId)
     if (armed === undefined) return { kind: 'engine_internal' }
-    const { sensorDir, image, user, emit } = armed
-    return { kind: 'fork_sinkhole', spec: { sensorDir, image, user, emit } }
+    const { sensorDir, image, user, portability, emit } = armed
+    return { kind: 'fork_sinkhole', spec: { sensorDir, image, user, portability, emit } }
   }
 
   /**

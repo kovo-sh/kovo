@@ -21,6 +21,7 @@ import {
   closeForwarderBounded,
   trackForwarderSockets,
 } from '../sandbox/container-supervisor-reaper.ts'
+import { cachedWorkerPortabilityPlan } from '../sandbox/worker-backend-portability.ts'
 import { endpointOn, relayImageOf, stopForkIsolation } from './lab-fork-cloned-server.ts'
 import type { ForkIo, ForkLedger, LabForkRelayImage } from './lab-fork-cloned-server.ts'
 import { readForkVitality } from './lab-fork-lifetime.ts'
@@ -237,6 +238,7 @@ export class AttachRunIngress {
       proxyDir,
       image: relayImageOf(this.#image),
       user,
+      portability: cachedWorkerPortabilityPlan(this.#env),
       ingress: { kind: 'forks_only' },
       ownerLabels,
     })
