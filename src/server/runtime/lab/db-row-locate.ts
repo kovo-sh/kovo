@@ -12,8 +12,8 @@
  * Never throws (a typed refusal; an aborted read is `read_aborted`) and never branches on a table or column name.
  */
 import type { DbOmittedTable, DbRowObservation } from '../../host-db-snapshot-log.ts'
-import type { DbForeignKey, DbPlant, DbRowRef, DbSchemaGraph, DbTableSchema } from './db-plant.ts'
-import { singlePkOf } from './db-plant-reads.ts'
+import type { DbForeignKey, DbPlant, DbRowRef, DbSchemaGraph } from './db-plant.ts'
+import { singlePkOf, walkableFksOf } from './db-plant-reads.ts'
 import type { CreatePlant } from './db-row-create-scan.ts'
 import {
   readTableRows,
@@ -200,11 +200,9 @@ function entryKeyOf(graph: DbSchemaGraph, table: string, via: string): readonly 
  * a row of `table` it references is always a candidate. A descent leading nowhere near `table` is never read.
  */
 function descentsTo(graph: DbSchemaGraph, table: string): Map<string, readonly Descent[]> {
-  const walkable = (t: DbTableSchema): DbForeignKey[] =>
-    t.foreignKeys.filter(f => singlePkOf(graph, f.refTable) === f.refColumn)
   const all = [...graph.tables].flatMap(([via, t]) => {
     const pk = singlePkOf(graph, via)
-    const fks = walkable(t)
+    const fks = walkableFksOf(graph, t)
     const member = pk === null || fks.some(f => f.column === pk)
     return fks.map((from): Descent => {
       const across = fks.filter(f => f !== from && (member || f.refTable === table))

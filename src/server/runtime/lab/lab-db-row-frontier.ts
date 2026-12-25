@@ -19,7 +19,7 @@ import type {
   RowOwnerCustody,
 } from '../../host-db-snapshot-log.ts'
 import type { DbPlant, DbRowRef, DbRowSelect, DbSchemaGraph } from './db-plant.ts'
-import { singlePkOf } from './db-plant-reads.ts'
+import { singlePkOf, unwalkableFksOf, walkableFksOf } from './db-plant-reads.ts'
 import {
   fkEdgesOf,
   liveCustodyOf,
@@ -97,24 +97,23 @@ export function keyedRowSelect(graph: DbSchemaGraph, table: string, pk: string):
   return { kind: 'select', keyColumn: first, key: components[0]![1], matches }
 }
 
-/** The declared FKs into or out of `table` the walk cannot follow (`fk_unwalkable`; `cells`: the row's own read). */
+/**
+ * The declared FKs into or out of `table`, single or composite, the walk cannot follow (`fk_unwalkable`; `cells`: the
+ * row's own read, an outbound FK with a NULL component references nothing).
+ */
 function unwalkableOf(
   graph: DbSchemaGraph,
   table: string,
   cells: ReadonlyMap<string, string | null>,
 ): DbOmittedTable[] {
   const out: DbOmittedTable[] = []
-  for (const fk of graph.tables.get(table)?.foreignKeys ?? []) {
-    const value = cells.get(fk.column)
-    if (value === null || value === undefined) continue
-    if (singlePkOf(graph, fk.refTable) !== fk.refColumn)
+  const own = graph.tables.get(table)
+  for (const fk of own === undefined ? [] : unwalkableFksOf(graph, own))
+    if (fk.columns.every(c => (cells.get(c.column) ?? null) !== null))
       out.push({ table: fk.refTable, reason: 'fk_unwalkable' })
-  }
-  const pk = singlePkOf(graph, table)
   for (const [via, j] of graph.tables)
-    for (const fk of j.foreignKeys)
-      if (fk.refTable === table && fk.refColumn !== pk)
-        out.push({ table: via, reason: 'fk_unwalkable' })
+    if (unwalkableFksOf(graph, j).some(fk => fk.refTable === table))
+      out.push({ table: via, reason: 'fk_unwalkable' })
   return out
 }
 
@@ -201,12 +200,12 @@ async function frontierOf(
       )
     }
   }
-  // Inbound: every row referencing the row or an ancestor through a declared FK to its own key.
+  // Inbound: every row referencing the row or an ancestor through a declared FK to its own key. A composite FK is read
+  // by its key component alone: a row with a NULL companion is share evidence the kernel judges, never dropped here.
   const inbound: { readonly via: string; readonly req: DbRowSelect }[] = []
   for (const r of chain) {
-    const pk = singlePkOf(graph, r.table)
     for (const [via, j] of graph.tables)
-      for (const fk of j.foreignKeys.filter(f => f.refTable === r.table && f.refColumn === pk))
+      for (const fk of walkableFksOf(graph, j).filter(f => f.refTable === r.table))
         inbound.push({
           via,
           req: { table: via, keyColumn: fk.column, key: r.pk, columns: whole(via) },

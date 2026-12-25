@@ -27,7 +27,7 @@ import type {
   RowOwnerCustody,
 } from '../../host-db-snapshot-log.ts'
 import type { DbPlant, DbRowRef, DbRowSelect, DbSchemaGraph, DbTableSchema } from './db-plant.ts'
-import { singlePkOf } from './db-plant-reads.ts'
+import { fkValueOf, singlePkOf, walkableFksOf } from './db-plant-reads.ts'
 import {
   fkDominantRoot,
   resolveIdentities,
@@ -309,22 +309,22 @@ export function combineWalks(
 }
 
 /**
- * The FK edges of one row (declared single-column FKs to the referenced table's own primary key) and their parent rows,
- * read from the row's own cells.
+ * The FK edges of one row (declared FKs to the referenced table's own primary key, a composite one through its key
+ * component while no component is NULL) and their parent rows, read from the row's own cells.
  */
 export function fkEdgesOf(
   graph: DbSchemaGraph,
   t: DbTableSchema,
   cells: ReadonlyMap<string, string | null>,
 ): PlantedFkEdge[] {
-  return t.foreignKeys.flatMap(fk => {
-    const value = cells.get(fk.column)
-    if (singlePkOf(graph, fk.refTable) !== fk.refColumn || value === null || value === undefined)
-      return []
-    return [
-      { fkCol: fk.column, parentTable: fk.refTable, parentPkCol: fk.refColumn, parentPk: value },
-    ]
-  })
+  const edges = new Map<string, PlantedFkEdge>()
+  for (const fk of walkableFksOf(graph, t)) {
+    const parentPk = fkValueOf(fk, c => cells.get(c) ?? null)
+    if (parentPk === null) continue
+    const edge = { fkCol: fk.column, parentTable: fk.refTable, parentPkCol: fk.refColumn, parentPk }
+    edges.set(JSON.stringify(edge), edge)
+  }
+  return [...edges.values()]
 }
 
 /** One located row of a request: its verdict and its own declared FK edges. */
@@ -607,8 +607,9 @@ export interface OwnedRowTarget {
 
 /** The catalog declares no FK out of `table` and none into it: no owner FK can exist (a shared / public row). */
 function hasNoOwnerFk(graph: DbSchemaGraph, table: string, t: DbTableSchema): boolean {
-  if (t.foreignKeys.length > 0 || t.compositeForeignKeys > 0) return false
-  return ![...graph.tables.values()].some(o => o.foreignKeys.some(f => f.refTable === table))
+  const declared = (o: DbTableSchema) => [...o.foreignKeys, ...o.compositeForeignKeys]
+  if (declared(t).length > 0) return false
+  return ![...graph.tables.values()].some(o => declared(o).some(f => f.refTable === table))
 }
 
 /**

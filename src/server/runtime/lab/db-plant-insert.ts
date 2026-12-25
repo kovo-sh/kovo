@@ -1,7 +1,7 @@
 /**
  * Batched `DbPlant.insertOwned` (`layer: runtime`, `db-plant.ts` sibling). Every request keeps its own row-level
  * verdict; only the engine round trips are shared:
- *   1. graph-only refusals (column, composite FK, no owner reference) are decided per request without any read;
+ *   1. graph-only refusals (column, unprojectable composite FK, no owner reference) are decided per request without any read;
  *   2. the owners' FK closures and the tenant roots are read in batched levels (one exec per level, not per table);
  *   3. every admitted INSERT rides ONE fail-stop write exec (each statement its own row); the per-row truth is then read
  *      back from the DB itself: each fresh row is located by its own canary in ONE batched read, and only when the
@@ -26,8 +26,13 @@ import {
   type Closure,
   columnSql,
   DbPlantProtocolError,
+  type DbRowFk,
   existingRoots,
+  fkColumnsOf,
+  holdsUnprojectable,
+  readColumnsOf,
   type ReadMany,
+  rowFksOf,
   rowKey,
   scopeVerdict,
   type SelectSpec,
@@ -40,7 +45,6 @@ import { referencingRows, siblingRows } from './db-plant-siblings.ts'
 import type {
   DbCellRef,
   DbColumnSchema,
-  DbForeignKey,
   DbInsertRequest,
   DbPlantOutcome,
   DbPlantRefusal,
@@ -174,8 +178,7 @@ export function columnRefusal(
   const column = table.columns.get(name)
   if (!column) return 'column_unknown'
   if (singlePkOf(graph, tableName) === null) return 'no_single_primary_key'
-  if (table.primaryKey.includes(name) || table.foreignKeys.some(f => f.column === name))
-    return 'column_is_key'
+  if (table.primaryKey.includes(name) || fkColumnsOf(table).includes(name)) return 'column_is_key'
   if (canaryFormatsOf(column).length > 0) return null
   return column.valueClass === 'text' ? 'column_too_short' : 'column_not_text'
 }
@@ -286,7 +289,9 @@ const refuse = (reason: DbPlantRefusal): DbPlantOutcome => ({ kind: 'refused', r
 /**
  * Per request ONE `INSERT ... SELECT` of a fresh row under `req.owner`: every FK of the table to the owner's table
  * copies the owner row's referenced value (typed by the engine itself); every other FK whose parent table the owner's
- * own outbound FK closure reaches at exactly ONE row references that row; `req.column` (and a required UNIQUE text
+ * own outbound FK closure reaches at exactly ONE row references that row; a composite FK copies its whole tuple from that
+ * one parent row (never a partial tuple, and a column two FKs hold takes one value both parents agree on, else no row is
+ * written); `req.column` (and a required UNIQUE text
  * column that fits) carries the canary; a required temporal column carries the engine's own `CURRENT_TIMESTAMP`; every
  * other required column follows `fillOf` (an unpinned FK or an unfillable column refuses the table); a rejected
  * statement (constraint, trigger) refuses it too. Outcomes align with `reqs`.
@@ -302,14 +307,12 @@ export async function insertOwnedBatch(
   for (const [i, req] of reqs.entries()) {
     const bad = columnRefusal(graph, req.table, req.column)
     if (bad !== null) out.set(i, refuse(bad))
-    else if (graph.tables.get(req.table)!.compositeForeignKeys > 0)
+    else if (holdsUnprojectable(graph, graph.tables.get(req.table)!))
       out.set(i, refuse('composite_foreign_key'))
     else {
       const ownerPk = singlePkOf(graph, req.owner.table)
-      const ownerFk = graph.tables
-        .get(req.table)!
-        .foreignKeys.some(f => f.refTable === req.owner.table)
-      if (ownerPk === null || !ownerFk) out.set(i, refuse('owner_reference_absent'))
+      if (ownerPk === null || ownerFksOf(graph, req).length === 0)
+        out.set(i, refuse('owner_reference_absent'))
       else staged.push({ i, req, ownerPk })
     }
   }
@@ -367,7 +370,7 @@ export async function insertOwnedBatch(
       const into = `${tableSql(d, graph, req.table)} (${[...cells.keys()].map(d.ident).join(', ')})`
       const owner = req.owner.table
       const isOwner = d.equals(columnSql(d, graph, owner, ownerPk), req.owner.pk)
-      const from = `${tableSql(d, graph, owner)} WHERE ${isOwner}`
+      const from = `${tableSql(d, graph, owner)} WHERE ${[isOwner, ...plan.guards].join(' AND ')}`
       const statement = `INSERT INTO ${into} SELECT ${[...cells.values()].join(', ')} FROM ${from}`
       return { i, req, plaintext: plan.plaintext, statement, named: new Set(cells.keys()), next }
     }
@@ -391,18 +394,21 @@ export async function insertOwnedBatch(
   })
 }
 
-/** FKs of the table other than its references to the owner's table (each pinned through the owner's closure). */
-const otherForeignKeys = (graph: DbSchemaGraph, req: DbInsertRequest) =>
-  graph.tables.get(req.table)!.foreignKeys.filter(f => f.refTable !== req.owner.table)
+/** The table's FKs to the owner's table, single or composite. */
+const ownerFksOf = (graph: DbSchemaGraph, req: DbInsertRequest): DbRowFk[] =>
+  rowFksOf(graph, graph.tables.get(req.table)!).filter(f => f.refTable === req.owner.table)
 
-/** The table's FKs to the owner's table that are alone a UNIQUE key of it (each owner holds at most one row). */
-const uniqueOwnerFks = (graph: DbSchemaGraph, req: DbInsertRequest): DbForeignKey[] => {
-  const table = graph.tables.get(req.table)!
-  return table.foreignKeys.filter(
-    f =>
-      f.refTable === req.owner.table &&
-      table.uniqueKeys.some(k => k.length === 1 && k[0] === f.column),
-  )
+/** FKs of the table other than its references to the owner's table (each pinned through the owner's closure). */
+const otherForeignKeys = (graph: DbSchemaGraph, req: DbInsertRequest): DbRowFk[] =>
+  rowFksOf(graph, graph.tables.get(req.table)!).filter(f => f.refTable !== req.owner.table)
+
+/** The table's FKs to the owner's table whose own columns hold a UNIQUE key of it (each owner holds at most one row). */
+const uniqueOwnerFks = (graph: DbSchemaGraph, req: DbInsertRequest): DbRowFk[] => {
+  const { uniqueKeys } = graph.tables.get(req.table)!
+  return ownerFksOf(graph, req).filter(f => {
+    const held = readColumnsOf([f])
+    return uniqueKeys.some(k => k.every(c => held.includes(c)))
+  })
 }
 
 /** The owner's closure is walked only when another FK needs pinning or the scope is cross-tenant. */
@@ -422,6 +428,8 @@ interface InsertPlan {
   readonly cells: ReadonlyMap<string, string>
   /** Non-key columns a same-tenant sibling row fills, each with its sibling-less fill. */
   readonly templated: ReadonlyMap<string, TemplateFill>
+  /** Predicates over the owner row and the pinned parents every FK tuple holds under; one unmet writes no row. */
+  readonly guards: readonly string[]
   readonly plaintext: string
 }
 
@@ -435,8 +443,20 @@ function planOf(
 ): InsertPlan | DbPlantRefusal {
   const table = graph.tables.get(req.table)!
   const plaintext = mintFormattedCanary(format)
-  const fks = table.foreignKeys.filter(f => f.refTable === req.owner.table)
-  const cells = new Map(fks.map(f => [f.column, d.ident(f.refColumn)]))
+  const cells = new Map<string, string>()
+  const guards: string[] = []
+  /** Fills every component of `fk` from its ONE parent row (`cellOf`: that row's column as SQL). */
+  const pin = (fk: DbRowFk, cellOf: (refColumn: string) => string): void => {
+    for (const { column, refColumn } of [fk, ...fk.companions]) {
+      const sql = cellOf(refColumn)
+      const prior = cells.get(column)
+      if (prior === undefined) cells.set(column, sql)
+      else if (prior !== sql) guards.push(`${prior} = ${sql}`)
+      // A tuple with a NULL component references nothing: it would attach the row to no parent.
+      if (fk.companions.length > 0) guards.push(`${sql} IS NOT NULL`)
+    }
+  }
+  for (const fk of ownerFksOf(graph, req)) pin(fk, d.ident)
   cells.set(req.column, canaryCellSql(d, format, plaintext))
   const templated = new Map<string, TemplateFill>()
   const others = otherForeignKeys(graph, req)
@@ -450,13 +470,14 @@ function planOf(
       if (parent === undefined || more.length > 0 || parentPk === null) continue
       const isParent = d.equals(columnSql(d, graph, fk.refTable, parentPk), parent.pk)
       const from = `${tableSql(d, graph, fk.refTable)} WHERE ${isParent}`
-      cells.set(fk.column, `(SELECT ${d.ident(fk.refColumn)} FROM ${from})`)
+      pin(fk, refColumn => `(SELECT ${d.ident(refColumn)} FROM ${from})`)
     }
   }
   const unique = new Set(table.uniqueKeys.flat())
+  const fkColumns = new Set(fkColumnsOf(table))
   for (const [name, c] of table.columns) {
     if (cells.has(name) || c.fill !== 'required') continue
-    if (table.foreignKeys.some(f => f.column === name)) return 'insert_unsatisfiable'
+    if (fkColumns.has(name)) return 'insert_unsatisfiable'
     const role: NonKeyRole = unique.has(name) ? 'unique' : 'plain'
     const key = table.primaryKey.includes(name)
       ? ({ kind: 'key' } as const)
@@ -482,9 +503,9 @@ function planOf(
     if (c.fill !== 'nullable' || cells.has(name) || templated.has(name)) continue
     if (table.primaryKey.includes(name)) continue
     if (unique.has(name) || holdsKey(c.valueClass)) continue
-    if (!table.foreignKeys.some(f => f.column === name)) templated.set(name, { kind: 'optional' })
+    if (!fkColumns.has(name)) templated.set(name, { kind: 'optional' })
   }
-  return { cells, templated, plaintext }
+  return { cells, templated, guards, plaintext }
 }
 
 /** The plan's full cell map: templated columns copy `sibling`'s value verbatim, else their orphan fill (null: refuse). */

@@ -202,7 +202,7 @@ describe('DbPlant Postgres catalog (pg_constraint by table OID)', () => {
     const lab = pgLab(file, false)
     const graph = await createDbPlant(PG, lab.exec).introspect(signal)
     for (const table of ['projects', 'ledgers', 'tasks'])
-      assert.equal(graph.tables.get(table)?.compositeForeignKeys, 0, table)
+      assert.deepEqual(graph.tables.get(table)?.compositeForeignKeys, [], table)
     assert.deepEqual(graph.tables.get('projects')?.foreignKeys, [
       { column: 'organization_id', refTable: 'organizations', refColumn: 'id' },
       { column: 'user_id', refTable: 'users', refColumn: 'id' },

@@ -94,6 +94,15 @@ export interface DbForeignKey {
   readonly refColumn: string
 }
 
+/**
+ * A multi-column foreign key, its components in key order. SQL `MATCH SIMPLE`: a row with ANY NULL component references
+ * nothing (the engine never checks the others); with every component non-NULL the whole tuple names one parent row.
+ */
+export interface DbCompositeForeignKey {
+  readonly refTable: string
+  readonly columns: readonly { readonly column: string; readonly refColumn: string }[]
+}
+
 /** How SQL addresses a table: its catalog name, under its schema when the engine has them (each quoted on its own). */
 export interface DbRelation {
   readonly schema: string | null
@@ -105,9 +114,10 @@ export interface DbTableSchema {
   readonly columns: ReadonlyMap<string, DbColumnSchema>
   /** Primary-key columns in key order (empty: no declared primary key). */
   readonly primaryKey: readonly string[]
-  /** Single-column foreign keys; a composite foreign key fails FK-closure walks closed. */
+  /** Single-column foreign keys. */
   readonly foreignKeys: readonly DbForeignKey[]
-  readonly compositeForeignKeys: number
+  /** Multi-column foreign keys, never flattened into `foreignKeys` (`rowFksOf` projects the walkable ones). */
+  readonly compositeForeignKeys: readonly DbCompositeForeignKey[]
   /** Key columns (in key order) of every non-primary UNIQUE index / constraint over plain columns. */
   readonly uniqueKeys: readonly (readonly string[])[]
 }
