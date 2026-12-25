@@ -234,7 +234,11 @@ export function pgForkEngine(input: {
     if (argv.includes('--command=SHOW config_file')) return `${PG_FORK_ENGINE_CONFIG_FILE}\n`
     if (argv.some(a => a.startsWith("--command=SELECT has_table_privilege('pg_catalog.pg_file_")))
       return `${input.fileSettingsReadable ?? input.authid ?? 't'}\n`
-    if (argv.some(a => a.startsWith('--command=SELECT name FROM pg_catalog.pg_settings WHERE name IN')))
+    if (
+      argv.some(a =>
+        a.startsWith('--command=SELECT name FROM pg_catalog.pg_settings WHERE name IN'),
+      )
+    )
       return hasParameterSettings
         ? 'log_parameter_max_length\nlog_parameter_max_length_on_error\n'
         : '\n'

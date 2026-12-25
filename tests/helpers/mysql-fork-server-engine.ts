@@ -245,8 +245,7 @@ export function mysqlForkEngine(input: {
   const prefix = flavor === 'mariadb' ? 'MARIADB' : 'MYSQL'
   // `mysql.role_edges`, `print_identified_with_as_hex` and the X plugin came with MySQL 8: naming one elsewhere fails.
   const mysql8 = flavor === 'mysql' && input.persisted !== null
-  const version =
-    flavor === 'mariadb' ? '11.4.2-MariaDB-ubu2404' : mysql8 ? '8.4.2' : '5.7.44'
+  const version = flavor === 'mariadb' ? '11.4.2-MariaDB-ubu2404' : mysql8 ? '8.4.2' : '5.7.44'
   const socket = flavor === 'mariadb' ? '/run/mysqld/mysqld.sock' : '/var/run/mysqld/mysqld.sock'
   const isServer = (container: string): boolean =>
     input.servers.some(h => h.container === container)

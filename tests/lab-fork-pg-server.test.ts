@@ -430,7 +430,9 @@ for (const major of [12, 13])
     )
     const [clone = []] = h.engine.clones
     const settings = flagValues(clone, '-c')
-    assert.ok(settings.includes('log_statement=all') && settings.includes('log_directory=kovo-journal'))
+    assert.ok(
+      settings.includes('log_statement=all') && settings.includes('log_directory=kovo-journal'),
+    )
     assert.deepEqual(
       settings.filter(s => s.startsWith('log_parameter_')),
       major < 13 ? [] : PARAMETER_SETTINGS.map(name => `${name}=-1`),
