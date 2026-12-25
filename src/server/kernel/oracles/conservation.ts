@@ -21,7 +21,8 @@
  *     optional settled tail read `afterConfirm` strictly after `after` must read the same surface / binding and the same
  *     leaf value (`after_read_unsettled`: a lagging replica is no lost update); an optional host round `transcript` puts
  *     every uncited exchange strictly outside both `[before, afterConfirm ?? after]` windows through the sealed `quiet`
- *     obligation unless it is a bodiless, query-free read (`intervening_mutations_not_excluded`);
+ *     obligation unless it is a bodiless, query-free read (`intervening_mutations_not_excluded`); an unsettled one
+ *     (`202` / unanswered, c60-907f3cacc0) must be sent after the window, since its effect may land after its response;
  *   - a burst with `concurrency >= 2` and `>= 2` successful (200/201/204) mutations whose observed delta is a whole
  *     multiple `k·d` with `k ≠ min(burstSuccesses, serialSuccesses)` and `0 <= k <= burstSuccesses`:
  *     `k < min` is a lost update, `k > serialSuccesses` is over-admission. Non-multiples (unexplained drift) reject.
@@ -55,6 +56,7 @@ import {
   outcomeIsRefusalControl,
   type TypedOutcome,
 } from '../support/typed-outcome.ts'
+import { isUnsettledWriteStatus } from '../support/unsettled-write.ts'
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import {
   exchangeSurface,
@@ -557,15 +559,20 @@ export function evaluateEconomicConservation(
   if (!precedesIn(c, closeOf(s), b.before) && !precedesIn(c, closeOf(b), s.before))
     return reject('twin_windows_interleave', 'the serial and burst windows overlap')
   if (transcript !== undefined) {
-    const group = uncited.filter(x => !c.bodilessRead(x)).map(exchangeIdOf)
+    const writers = uncited.filter(x => !c.bodilessRead(x))
+    const group = writers.map(exchangeIdOf)
+    const unsettled = writers.filter(x => isUnsettledWriteStatus(x.status))
     const intruded = [s, b].some(t => {
       const arms = { open: exchangeIdOf(t.before), close: exchangeIdOf(closeOf(t)) }
-      return !evaluateObligationTree(QUIET_WINDOW, c.view, { arms, groups: { uncited: group } }).ok
+      return (
+        !evaluateObligationTree(QUIET_WINDOW, c.view, { arms, groups: { uncited: group } }).ok ||
+        unsettled.some(x => !precedesIn(c, closeOf(t), x))
+      )
     })
     if (intruded)
       return reject(
         'intervening_mutations_not_excluded',
-        'an uncited transcript exchange lies inside a twin window',
+        'an uncited transcript exchange lies, or may still commit, inside a twin window',
       )
   }
   const readSurface = exchangeSurface(s.before)

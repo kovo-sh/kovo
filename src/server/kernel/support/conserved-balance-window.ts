@@ -13,7 +13,7 @@ interface TimedEntry {
   readonly startedAt?: number
   readonly endedAt?: number
   readonly durationMs?: number
-  readonly step: { readonly durationMs?: number }
+  readonly step: { readonly durationMs?: number; readonly status: number | null }
 }
 
 export function entryHostOrder(
@@ -45,7 +45,8 @@ export function entryWindow(entry: TimedEntry): { start: number; end: number } |
 /**
  * First exchange id that writes inside a measurement window, else `null`. Each window lists its cited arms; the first
  * and last arms are the boundary readbacks. `writes` classifies every transcript entry (anything not a recognized read
- * writes). Returns `'missing_transcript'` when host timing cannot exclude a straddling writer.
+ * writes); its recorded wire status tells a settled earlier write from an unsettled one (`202` / unanswered) that may
+ * still land in the window. Returns `'missing_transcript'` when host timing cannot exclude a straddling writer.
  */
 export function conservedWindowWriter<E extends TimedEntry>(
   entries: Iterable<E>,
@@ -65,7 +66,7 @@ export function conservedWindowWriter<E extends TimedEntry>(
         origin,
         method,
         pathAndQuery: '/',
-        status: null,
+        status: entry.step.status,
       }
       return [entry.exchangeId, { ...ex, startedAtMs: w?.start ?? null, endedAtMs: w?.end ?? null }]
     }),
