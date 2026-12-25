@@ -182,7 +182,9 @@ describe('E2: typed AmbiguousCause on locateDbCanaries (strictly fail-closed)', 
     const c = marker()
     const file = seedDb(`INSERT INTO reviews (id, article_id, title) VALUES (5, 10, '${c}');
       INSERT INTO review_notes (id, review_id, body) VALUES (1, 5, 'rev ${c}');`)
-    assert.deepEqual(await locate([file], c), [{ kind: 'row', table: 'reviews', pk: '5' }])
+    assert.deepEqual(await locate([file], c), [
+      { kind: 'row', table: 'reviews', pk: '5', plantIndex: 0 },
+    ])
   })
 
   it('one row holding the canary in two cells refuses as multiple_cells', async () => {

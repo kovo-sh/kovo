@@ -25,7 +25,11 @@ import {
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
 import { locateDbCanaries } from '../src/server/runtime/lab/db-row-canary-locate.ts'
-import type { CanaryLocation, DbSnapshotPort } from '../src/server/runtime/lab/db-row-snapshot.ts'
+import type {
+  CanaryCellPolicy,
+  CanaryLocation,
+  DbSnapshotPort,
+} from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   filterCanariesInResponse,
@@ -118,13 +122,17 @@ const ownership = {
   ],
 }
 
-const locate = (plants: readonly Spied[], canaries: readonly string[]) =>
+const locate = (
+  plants: readonly Spied[],
+  canaries: readonly string[],
+  cells: CanaryCellPolicy = 'one',
+) =>
   locateDbCanaries(
     plants.map(p => p.plant),
     canaries.map(plaintext => ({ owner: 'bob', plaintext })),
     ownership,
     new AbortController().signal,
-    'one',
+    cells,
   )
 
 describe('G7: locateDbCanaries scans each database once for every token', () => {
@@ -135,7 +143,12 @@ describe('G7: locateDbCanaries scans each database once for every token', () => 
     const locs = await locate([app, sibling], canaries)
     assert.deepEqual(
       locs,
-      canaries.map((_, i): CanaryLocation => ({ kind: 'row', table: 'notes', pk: String(i + 1) })),
+      canaries.map((_, i): CanaryLocation => ({
+        kind: 'row',
+        table: 'notes',
+        pk: String(i + 1),
+        plantIndex: 0,
+      })),
     )
     assert.equal(app.calls.get('lookupContainingKeys'), 1, JSON.stringify([...app.calls]))
     assert.equal(sibling.calls.get('lookupContainingKeys'), 1, JSON.stringify([...sibling.calls]))
@@ -168,7 +181,11 @@ describe('G7: locateDbCanaries scans each database once for every token', () => 
     assert.deepEqual(locs[2], ambiguous('owned_plus_no_fk_copy'))
     assert.deepEqual(locs[5], ambiguous('multiple_databases'))
     for (const i of [0, 1, 3, 4, 6, 7])
-      assert.deepEqual(locs[i], { kind: 'row', table: 'notes', pk: String(i + 1) }, `canary ${i}`)
+      assert.deepEqual(
+        locs[i],
+        { kind: 'row', table: 'notes', pk: String(i + 1), plantIndex: 0 },
+        `canary ${i}`,
+      )
     assert.equal(app.calls.get('lookupContainingKeys'), 1)
     assert.equal(sibling.calls.get('lookupContainingKeys'), 1)
   })
@@ -183,6 +200,23 @@ describe('G7: locateDbCanaries scans each database once for every token', () => 
     assert.deepEqual(await locate([app], [c]), [
       { kind: 'refused', reason: 'row_ambiguous', cause: 'multiple_cells' },
     ])
+    // A write bracket's policy names that ONE row, in the database it sits in.
+    assert.deepEqual(await locate([spiedPlant(siblingDb()), app], [c], 'any_in_one_row'), [
+      { kind: 'row', table: 'notes', pk: '1', plantIndex: 1 },
+    ])
+  })
+
+  it('any_in_one_row admits several cells of one row, never several rows or databases', async () => {
+    const [inFeed, inSibling] = [marker(), marker()]
+    const app = spiedPlant(
+      appDb([inFeed, inSibling], `INSERT INTO activity_feed VALUES (1, '${inFeed}');`),
+    )
+    const sibling = spiedPlant(siblingDb(`INSERT INTO settings VALUES (2, '${inSibling}');`))
+    const locs = await locate([app, sibling], [inFeed, inSibling], 'any_in_one_row')
+    assert.deepEqual(
+      locs.map(l => l.kind === 'refused' && l.reason === 'row_ambiguous' && l.cause),
+      ['owned_plus_no_fk_copy', 'multiple_databases'],
+    )
   })
 })
 
@@ -239,7 +273,7 @@ describe('G7: locatedTargetsOf gated when_disclosed_by a replayed probe', () => 
         located.push(canaries.map(c => c.plaintext))
         return canaries.map((c): CanaryLocation => {
           const pk = c.plaintext === bobC ? '1' : '3'
-          return { kind: 'row', table: 'notes', pk }
+          return { kind: 'row', table: 'notes', pk, plantIndex: 0 }
         })
       },
     }

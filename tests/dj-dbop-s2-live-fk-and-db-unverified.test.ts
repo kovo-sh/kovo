@@ -277,23 +277,25 @@ describe('bound lab DB snapshot port', () => {
     assert.equal(cap.capture.kind, 'refused')
     assert.match(JSON.stringify(cap.capture), /database_unverified/)
     // A refused location arms nothing either way: the verified database's own answer is kept (`row_absent`).
-    const loc = await port.locate([{ owner: 'bob', plaintext: marker() }], ctx, signal())
+    const loc = await port.locate([{ owner: 'bob', plaintext: marker() }], ctx, signal(), 'one')
     assert.deepEqual(loc, [{ kind: 'refused', reason: 'row_absent' }])
-    assert.deepEqual(await port.locate([{ owner: 'bob', plaintext: M.bob }], ctx, signal()), [
-      { kind: 'row', table: 'notes', pk: '1' },
-    ])
+    assert.deepEqual(
+      await port.locate([{ owner: 'bob', plaintext: M.bob }], ctx, signal(), 'one'),
+      [{ kind: 'row', table: 'notes', pk: '1', plantIndex: 0 }],
+    )
   })
 
   it('locates a single canary copy, and refuses a duplicate copy as row_ambiguous (CE-12)', async () => {
     const ctx = { personas: PERSONAS }
     const clean = boundPort([conn(seedDb())])
-    assert.deepEqual(await clean.locate([{ owner: 'bob', plaintext: M.bob }], ctx, signal()), [
-      { kind: 'row', table: 'notes', pk: '1' },
-    ])
+    assert.deepEqual(
+      await clean.locate([{ owner: 'bob', plaintext: M.bob }], ctx, signal(), 'one'),
+      [{ kind: 'row', table: 'notes', pk: '1', plantIndex: 0 }],
+    )
     const dup = boundPort([
       conn(seedDb(`INSERT INTO activity_feed (actor_id, body) VALUES (102, '${M.bob}');`)),
     ])
-    assert.deepEqual(await dup.locate([{ owner: 'bob', plaintext: M.bob }], ctx, signal()), [
+    assert.deepEqual(await dup.locate([{ owner: 'bob', plaintext: M.bob }], ctx, signal(), 'one'), [
       { kind: 'refused', reason: 'row_ambiguous', cause: 'multiple_owned_rows' },
     ])
   })

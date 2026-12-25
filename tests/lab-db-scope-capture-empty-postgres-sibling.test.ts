@@ -1,9 +1,9 @@
 /**
  * P1 proof (candidate 9): the whole-scope read (`captureScope`, the KU-3 insert bracket) over a PostgreSQL lab whose
  * server also holds the table-less default `postgres` maintenance database. An empty sibling holds no row, exactly as
- * the owner-create span (`createPlantsOf`) already treats it, so the scope read rides the ONE database holding tables
- * instead of refusing `lab_db_ambiguous`. Clean twin: the same app database alone completes; two databases that both
- * hold tables still refuse `lab_db_ambiguous` (fail closed).
+ * the owner-create span (`createPlantsOf`) already treats it, so the scope read covers the ONE database holding tables.
+ * The same app database alone completes the same; two databases that both hold tables are each read whole, and the
+ * insert bracket cites the one that moved (`nk-prove-db-brackets.test.ts`).
  * Postgres-dialect SQL runs over node:sqlite (one file per `--dbname`), the catalog JSON answered per database.
  */
 import assert from 'node:assert/strict'
@@ -95,20 +95,20 @@ async function scopeOf(databases: readonly string[], tabled: readonly string[]) 
     connections: async () => ({ conns: [CONN], gaps: [] }),
   })
   if (port.kind !== 'bound') return assert.fail('unbound port')
-  return (await port.captureScope(signal)).capture
+  return port.captureScope(signal)
 }
 
 test('clean twin: a lone Postgres app database completes the whole-scope read', async () => {
   const capture = await scopeOf(['app'], ['app'])
-  assert.equal(capture.kind, 'complete', JSON.stringify(capture))
+  assert.equal(capture.kind === 'complete' && capture.byPlant.size, 1, JSON.stringify(capture))
 })
 
 test('a table-less `postgres` maintenance sibling never makes the whole-scope read ambiguous', async () => {
   const capture = await scopeOf(['app', 'postgres'], ['app'])
-  assert.equal(capture.kind, 'complete', JSON.stringify(capture))
+  assert.equal(capture.kind === 'complete' && capture.byPlant.size, 1, JSON.stringify(capture))
 })
 
-test('two sibling databases that both hold tables still refuse lab_db_ambiguous (fail closed)', async () => {
+test('two sibling databases that both hold tables are each read whole, by their own plant index', async () => {
   const capture = await scopeOf(['app', 'other'], ['app', 'other'])
-  assert.deepEqual(capture, { kind: 'refused', reason: 'lab_db_ambiguous' })
+  assert.equal(capture.kind === 'complete' && capture.byPlant.size, 2, JSON.stringify(capture))
 })

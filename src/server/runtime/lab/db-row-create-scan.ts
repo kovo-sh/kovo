@@ -254,7 +254,8 @@ export async function captureCreatePostSnapshot(
     if (scan === null) return { kind: 'truncated', cause: 'count_mismatch' }
     const { plantIndex } = plants[location.plantIndex]!
     return scan.kind === 'complete'
-      ? { kind: 'complete', plantIndex, location, keys: scan.keys }
+      ? // The locate indexed this span's own `plants`: the location names the lab-wide index, as the read does.
+        { kind: 'complete', plantIndex, location: { ...location, plantIndex }, keys: scan.keys }
       : scan
   } catch (err) {
     if (signal.aborted) return { kind: 'truncated', cause: 'read_aborted' }

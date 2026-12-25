@@ -90,6 +90,7 @@ import {
   preSeededTargetOf,
   type AddressingHop,
 } from './prove-db-preseeded-target.ts'
+import { bracketPlantOf } from './prove-db-bracket-plant.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
@@ -398,13 +399,21 @@ export async function bracketDbRowPreWindow(
     : null
   const preSeeded =
     claimed === null ? null : await preSeededTargetOf(core, state, hop, claimed, signal)
-  const planted =
-    claimed === null
+  const rows =
+    claimed === null || preSeeded === null
+      ? (claimed?.targets ?? [])
+      : [...claimed.targets, preSeeded.target]
+  // The address is judged against every claimed row, whichever database holds it; only then is one database read.
+  const address = claimed === null ? null : bracketTargetOf(rows, hop)
+  const placed =
+    address === null
       ? null
       : preSeeded === null
-        ? { ...claimed, plant: { kind: 'by_tables' } as const }
-        : { ...claimed, targets: [...claimed.targets, preSeeded.target], plant: preSeeded.plant }
-  const address = planted === null ? null : bracketTargetOf(planted.targets, hop)
+        ? bracketPlantOf(located, address.target, rows)
+        : { plant: preSeeded.plant, targets: rows }
+  if (address !== null && placed === null)
+    core.onCounter?.('coding_prove.db_row_bracket.not_opened.several_databases')
+  const planted = claimed === null || placed === null ? null : { ...claimed, ...placed }
   // A row created in-round holds the owner's canary its create span re-reads right before the probe, and a peer replay
   // is a real write that may overwrite it: only a standing target looks for a seeded peer row.
   const createdInRound = located.some(

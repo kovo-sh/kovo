@@ -346,31 +346,33 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
   })
   assert.equal(lab.kind, 'bound')
   let snapshots = 0
+  /** One bracket read (by tables, or on the database a canary was located in) and the scenario's hook after it. */
+  const observed = async <R>(reading: Promise<R>): Promise<R> => {
+    const read = await reading
+    ++snapshots
+    if (s.foreignWriteAfterSnapshot === snapshots) {
+      const dispatch = originDispatchLedgerOf(factLog).dispatch(origin, 'POST', {
+        kind: 'canonical',
+      })
+      dispatch.admitted()
+      const pathAndQuery = '/api/sibling-worker-write'
+      const exchangeId = `dj-dbop-s2:foreign${snapshots}`
+      dispatch.recorded(
+        factLog.recordExchange({ exchangeId, method: 'POST', origin, pathAndQuery, status: 200 }),
+      )
+      dispatch.settle()
+    }
+    if (s.afterSnapshot?.n === snapshots) {
+      const db = new DatabaseSync(file)
+      db.exec(s.afterSnapshot.sql)
+      db.close()
+    }
+    return read
+  }
   const dbSnapshots: ProveDbSnapshotPort = {
     kind: 'bound',
-    capture: async (targets, ownership, signal) => {
-      const read = await lab.capture(targets, ownership, signal)
-      ++snapshots
-      if (s.foreignWriteAfterSnapshot === snapshots) {
-        const dispatch = originDispatchLedgerOf(factLog).dispatch(origin, 'POST', {
-          kind: 'canonical',
-        })
-        dispatch.admitted()
-        const pathAndQuery = '/api/sibling-worker-write'
-        const exchangeId = `dj-dbop-s2:foreign${snapshots}`
-        dispatch.recorded(
-          factLog.recordExchange({ exchangeId, method: 'POST', origin, pathAndQuery, status: 200 }),
-        )
-        dispatch.settle()
-      }
-      if (s.afterSnapshot?.n === snapshots) {
-        const db = new DatabaseSync(file)
-        db.exec(s.afterSnapshot.sql)
-        db.close()
-      }
-      return read
-    },
-    locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),
+    capture: (targets, ownership, signal) => observed(lab.capture(targets, ownership, signal)),
+    locate: (canaries, ownership, signal, cells) => lab.locate(canaries, ownership, signal, cells),
     captureScope: signal => lab.captureScope(signal),
     digestScope: signal => lab.digestScope(signal),
     drainSessions: () => lab.drainSessions(),
@@ -379,7 +381,7 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     locateOwnedRows: (at, ownership, signal) => lab.locateOwnedRows(at, ownership, signal),
     discover: signal => lab.discover(signal),
     capturePlant: (at, targets, ownership, signal) =>
-      lab.capturePlant(at, targets, ownership, signal),
+      observed(lab.capturePlant(at, targets, ownership, signal)),
     captureCreatePre: (canary, ownership, signal) =>
       lab.captureCreatePre(canary, ownership, signal),
     captureCreatePost: (canary, ownership, signal) =>

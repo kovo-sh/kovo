@@ -110,7 +110,7 @@ test('target log reader: the first read aborting never fails the read that joine
   assert.equal(facts.signals.length, 1)
 })
 
-test('a skipped candidate: keyed and whole-scope reads refuse in one precedence', async () => {
+test('a skipped candidate refuses every whole-scope read, and a keyed read no verified database answers', async () => {
   const notes = 'CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)'
   const [one, two] = [sqlite('one.db', notes), sqlite('two.db', notes)]
   const skipped: DbConnection = { engine: 'sqlite', container: 'ctr-x', file: '/nowhere/x.db' }
@@ -120,12 +120,12 @@ test('a skipped candidate: keyed and whole-scope reads refuse in one precedence'
     const owner = { principal: 'bob', tenant: 'tenant_b' }
     const keyed = await port.capture([{ table, pk: '1', owner }], { personas: [] }, signal)
     const scope = await port.captureScope(signal)
-    return [keyed, scope].map(({ capture }) =>
+    return [keyed.capture, scope].map(capture =>
       capture.kind === 'refused' ? capture.reason.split(';')[0] : capture.kind,
     )
   }
   const ambiguous = await reasons([one, two, skipped], 'notes')
-  assert.deepEqual(ambiguous, ['lab_db_ambiguous', 'lab_db_ambiguous'])
+  assert.deepEqual(ambiguous, ['lab_db_ambiguous', 'database_unverified'])
   assert.deepEqual(await reasons([skipped], 'notes'), [
     'database_unverified',
     'database_unverified',

@@ -17,6 +17,8 @@
  *   siblingGuardServed (the guard's authenticated twin) < [cursor] < ownerBefore < sWarm0 < anonSafeGet < sWarm1 < s0 <
  *   authControl < s1 < negControl (the guard's credential-free replay) < s2 < probe < s3 < s4 <
  *   ownerAfter < anonReadback < outsiderReadback,
+ * every read covering each lab database that holds a table; the bracket cites the ONE database that moved across the
+ * window (`movedPlantOf`: several moving, or any candidate unread, arms nothing);
  * then seals the round's ledger with the broker's quiescence over the cursor span (`sealedRoundLedgerOf`). Every rule
  * is the kernel's: this module picks, sends, reads and cites, and never decides a verdict. An unbound DB port, a
  * missing round role, an incomplete read or a failed send leaves the bracket unarmed (the caller keeps its own verdict).
@@ -29,6 +31,7 @@ import {
 import type { MissingAuthnCausalRequest } from '../../kernel/causal/adapters/missing-authn-causal-adapter.ts'
 import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlement.ts'
 import type { DbRowInsertBracket } from '../../kernel/causal/db-row-diff-types.ts'
+import type { DbScopeRead, DbSnapshotReadOutcome } from '../../runtime/lab/db-row-snapshot.ts'
 import type { evaluateDbRowInsertStage } from '../../kernel/causal/db-row-insert-stage.ts'
 import { pathOf } from '../../kernel/support/missing-authentication-anon-carriers.ts'
 import {
@@ -41,9 +44,11 @@ import type { CausalProofFacadeResult } from '../../kernel/index.ts'
 import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'
 import {
   openDbBracketCursor,
-  signRoundDbRead,
   sealedRoundLedgerOf,
+  timedRoundDbRead,
+  type TimedRoundDbRead,
 } from './prove-db-bracket-scope.ts'
+import { sealedCapture, signRoundDbFact } from './prove-db-bracket-seal.ts'
 import { snapshotPortOfRound } from './prove-db-universe-port.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { ROUND_DIAL } from './prove-fork-universe.ts'
@@ -133,6 +138,41 @@ function outsiderOf(core: ProveHostCore, owner: string): string | null {
   return outsiders[0]?.id ?? null
 }
 
+type ScopeByPlant = Extract<DbScopeRead, { readonly kind: 'complete' }>['byPlant']
+
+/** One slot's whole-scope read: its span on the round's host counter and every lab database's own read. */
+interface ScopeRead {
+  readonly span: TimedRoundDbRead<unknown>['span']
+  readonly byPlant: ScopeByPlant
+}
+
+/**
+ * The ONE lab database whose keyed rows moved across the bracket's reads, as its read of each slot. A lone database is
+ * its own answer (the kernel judges a bracket nothing moved in). Several moving is ambiguous: the create may have
+ * landed in either, so neither is cited.
+ */
+function movedPlantOf(
+  slots: readonly ScopeByPlant[],
+):
+  | { readonly kind: 'moved'; readonly reads: readonly DbSnapshotReadOutcome[] }
+  | { readonly kind: 'none'; readonly reason: string } {
+  const plants = [...new Set(slots.flatMap(s => [...s.keys()]))].map(at =>
+    slots.flatMap(s => s.get(at) ?? []),
+  )
+  if (plants.some(reads => reads.length !== slots.length))
+    return { kind: 'none', reason: 'db_insert_database_unread' }
+  const digestOf = ({ capture }: DbSnapshotReadOutcome): string | null => {
+    const sealed = sealedCapture(capture)
+    return sealed.kind === 'complete' ? sealed.digest : null
+  }
+  const moving =
+    plants.length === 1 ? plants : plants.filter(reads => new Set(reads.map(digestOf)).size > 1)
+  const [only, ...more] = moving
+  if (only === undefined) return { kind: 'none', reason: 'db_insert_no_database_moved' }
+  if (more.length > 0) return { kind: 'none', reason: 'db_insert_multiple_databases_moved' }
+  return { kind: 'moved', reads: only }
+}
+
 /**
  * Arm the host's DB row-insert bracket around the round's credential-free create (module doc). `not_applicable`: no
  * lab DB port on the round's universe (`snapshotPortOfRound`) or a probe that is no credential-free accepted write;
@@ -185,21 +225,13 @@ export async function armDbInsertBracket(
     )
     return sent?.kind === 'dispatched' ? sent.exchange.exchangeId : null
   }
-  const facts = new Map<Slot, HostDbRowSnapshotFact>()
-  /** One whole-scope read signed on the round's host counter with no bracket phase (`false`: not complete). */
+  const reads = new Map<Slot, ScopeRead>()
+  /** One whole-scope read timed on the round's host counter (`false`: some lab database was not read whole). */
   const read = async (slot: Slot): Promise<boolean> => {
-    const snapshotId = `${ledger.epochId}:insert:${slot}`
-    const signed = await signRoundDbRead(
-      core,
-      state,
-      { kind: 'scope', snapshotId },
-      'round_tick',
-      () => port.captureScope(signal),
-    )
-    const kind = signed?.plane.capture.kind ?? 'unplaced'
-    onCounter(`coding_prove.db_row_insert.read.${kind}`)
-    if (signed === null || signed.fact.capture.kind !== 'complete') return false
-    facts.set(slot, signed.fact)
+    const timed = await timedRoundDbRead(core, state, 'round_tick', () => port.captureScope(signal))
+    onCounter(`coding_prove.db_row_insert.read.${timed?.value.kind ?? 'unplaced'}`)
+    if (timed === null || timed.value.kind !== 'complete') return false
+    reads.set(slot, { span: timed.span, byPlant: timed.value.byPlant })
     return true
   }
   const { control, readback, guard } = roles
@@ -228,6 +260,14 @@ export async function armDbInsertBracket(
   const sealed = sealedRoundLedgerOf(core, state, cursor)
   if (sealed.kind === 'unarmed') return sealed
   if (sealed.raced) onCounter('coding_prove.db_row_insert.quiesce_raced')
+  const moved = movedPlantOf(SLOTS.map(slot => reads.get(slot)!.byPlant))
+  if (moved.kind === 'none') return { kind: 'unarmed', reason: moved.reason }
+  const facts = new Map(
+    SLOTS.map((slot, i) => {
+      const id = { kind: 'scope', snapshotId: `${ledger.epochId}:insert:${slot}` } as const
+      return [slot, signRoundDbFact(core, state, id, reads.get(slot)!.span, moved.reads[i]!)]
+    }),
+  )
   const s = (slot: Slot) => facts.get(slot)!
   // CO-S2 (R3-05): the kernel's keyless replay checks only signature shape, so every read's HMAC is verified here
   // under the round's host key before it is cited (as `buildDbRowDiffBracket` / the read bracket do).

@@ -315,7 +315,7 @@ describe('W2-3 (c): canary locate gating', () => {
         located.push(canaries.map(c => c.plaintext))
         return canaries.map((c): CanaryLocation => {
           const pk = c.plaintext === bobC ? '1' : c.plaintext === aliceC ? '3' : '9'
-          return { kind: 'row', table: 'docs', pk }
+          return { kind: 'row', table: 'docs', pk, plantIndex: 0 }
         })
       },
     }

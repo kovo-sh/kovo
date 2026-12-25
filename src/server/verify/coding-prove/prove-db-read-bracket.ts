@@ -35,7 +35,11 @@ import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-invariants-1.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import type { DbRowTarget, DbSnapshotOwnershipContext } from '../../runtime/lab/db-row-snapshot.ts'
+import type {
+  DbPlantChoice,
+  DbRowTarget,
+  DbSnapshotOwnershipContext,
+} from '../../runtime/lab/db-row-snapshot.ts'
 import {
   peerControlArm,
   preProbeAnonArm,
@@ -48,6 +52,8 @@ import {
 import { causalMissRejection, evaluateCausalProofWithKis } from './causal/producer-kit.ts'
 import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
+import { captureOn } from './prove-db-bracket-peer.ts'
+import { bracketPlantOf } from './prove-db-bracket-plant.ts'
 import {
   buildLiveDbBracketScope,
   dbBracketRequestOf,
@@ -96,6 +102,8 @@ export interface ReadBracketState {
   readonly canary: HostCanary
   readonly targets: readonly DbRowTarget[]
   readonly ownership: DbSnapshotOwnershipContext
+  /** The lab database both reads ride: the one the target's canary was located in. */
+  readonly plant: DbPlantChoice
   readonly cursor: DbBracketQuiesceCursor
   peer: DbPeerReplay | null
   readonly reads: Map<ReadPhase, SignedBracketRead>
@@ -231,7 +239,7 @@ async function captureRead(
   if (port === null || b.reads.has(phase) || (phase === 'sPost' && !b.reads.has('sPre')))
     return null
   const signed = await signRoundDbRead(core, state, { kind: 'phase', phase }, 'round_tick', () =>
-    port.capture(b.targets, b.ownership, signal),
+    captureOn(port, b.plant, b.targets, b.ownership, signal),
   )
   // A `round_tick` read always places (only a `run_axis` read needs the run fact log).
   if (signed === null) return null
@@ -322,14 +330,24 @@ export async function bracketDbRowReadPreWindow(
           state,
           located.map(l => l.target),
         )
-  if (hit === null || canary === null || scope === null || intent.kind !== 'tenancy') return arms()
+  const placed =
+    hit === null || scope === null ? null : bracketPlantOf(located, hit.target, scope.targets)
+  if (
+    hit === null ||
+    canary === null ||
+    scope === null ||
+    placed === null ||
+    intent.kind !== 'tenancy'
+  )
+    return arms()
   // M2: the round's own pre-probe arms (an owner re-read, the actor's baseline) finish before the window opens.
   await arms()
   const cursor = await openDbBracketCursor(core, state, hop.resolvedUrl.origin, signal, legs.plant)
   const b: ReadBracketState = {
     target: hit.target,
     canary,
-    ...scope,
+    ownership: scope.ownership,
+    ...placed,
     cursor,
     peer: null,
     reads: new Map(),

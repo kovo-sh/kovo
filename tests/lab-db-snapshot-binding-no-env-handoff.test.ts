@@ -20,6 +20,7 @@ import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-unive
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { loneScopeOf } from './helpers/db-scope-read.ts'
 
 test('lab DB snapshot binding exports only the port binder (no unwritten env scope handoff reader)', () => {
   assert.deepEqual(Object.keys(binding).sort(), ['bindLabDbSnapshotPort'])
@@ -108,14 +109,14 @@ const portOf = (exec: DbPlantExecutor) => {
   return port.kind === 'bound' ? port : assert.fail('unbound port')
 }
 const reasonOf = async (exec: DbPlantExecutor): Promise<string> => {
-  const { capture } = await portOf(exec).captureScope(signal)
-  return capture.kind === 'refused' ? capture.reason : assert.fail(JSON.stringify(capture))
+  const read = await portOf(exec).captureScope(signal)
+  return read.kind === 'refused' ? read.reason : assert.fail(read.kind)
 }
 
 describe('introspect-first lab DB discovery', () => {
   test('a web container with POSTGRES_HOST=db never hides the MySQL sibling `billing`', async () => {
     const { exec, sql } = lab()
-    const { capture, tables } = await portOf(exec).captureScope(signal)
+    const { capture, tables } = loneScopeOf(await portOf(exec).captureScope(signal))
     assert.equal(capture.kind, 'complete', JSON.stringify(capture))
     assert.deepEqual(tables, ['invoices'])
     const billing = sql.filter(argv => argv.includes('--database=billing'))
