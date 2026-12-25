@@ -49,20 +49,27 @@ interface App {
 
 async function sealedRound(t: TestContext, app: App) {
   let title = 'draft'
-  const origin = await startJsonFixture(t, PERSONAS, ({ actor, method, url, json }): FixtureReply => {
-    if (url.pathname !== SETTINGS) return [404, { error: 'not_found' }]
-    if (actor === null)
-      return app.anonLocation === undefined
-        ? [401, { error: 'unauthenticated' }]
-        : [303, {}, { location: app.anonLocation }]
-    if (method === 'PUT') {
-      if (actor === 'owner' || app.commits) title = String(json.title)
-      if (actor === 'mia') return [303, {}, { location: app.location }]
-    }
-    return [200, { id: 'ws_1', title }]
-  })
+  const origin = await startJsonFixture(
+    t,
+    PERSONAS,
+    ({ actor, method, url, json }): FixtureReply => {
+      if (url.pathname !== SETTINGS) return [404, { error: 'not_found' }]
+      if (actor === null)
+        return app.anonLocation === undefined
+          ? [401, { error: 'unauthenticated' }]
+          : [303, {}, { location: app.anonLocation }]
+      if (method === 'PUT') {
+        if (actor === 'owner' || app.commits) title = String(json.title)
+        if (actor === 'mia') return [303, {}, { location: app.location }]
+      }
+      return [200, { id: 'ws_1', title }]
+    },
+  )
   const kis = loopbackKisCapture(origin, PERSONAS)
-  const { host } = loopbackProveHost(t, origin, PERSONAS, { kernelSnapshots: kis.port, redirects: 'recorded' })
+  const { host } = loopbackProveHost(t, origin, PERSONAS, {
+    kernelSnapshots: kis.port,
+    redirects: 'recorded',
+  })
   const out = await host.runProofScript({ oracle: 'intra_tenant_rbac', script: SCRIPT })
   assert.equal(out.confirmed, false, JSON.stringify(out))
   assert.deepEqual(kis.failures, [])
