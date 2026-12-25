@@ -90,7 +90,6 @@ async function signIn(t: TestContext, landing: string, emailCode: PersonaSignIn[
   const result = runSignInPair(
     manager.deps(),
     {
-      kind: 'credential',
       persona,
       config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}/` },
       email: EMAIL,

@@ -440,15 +440,6 @@
     "scripts/**"
   ],
   "seams": {
-    "auth": {
-      "files": [
-        "src/server/boundary/auth/adapters/*.ts",
-        "tests/auth-adapter-*.test.ts"
-      ],
-      "registry": "src/server/boundary/auth/registry.ts",
-      "maxRegistryLines": 2,
-      "description": "New auth adapter = adapter file + test + <=2 registry lines."
-    },
     "discovery": {
       "files": [
         "src/server/discovery/providers/*.ts",

@@ -11,7 +11,7 @@
  * - `form_login`: the form/OIDC login browser. Exact allowlisted auth origins, read-only in-scope subresources; what it
  *   may write there is `form-login-write-guard.ts`'s to decide.
  * - `credential_fetch`: a direct credential request. HTTPS in-scope credential-scope hosts; loopback only when
- *   exactly allowlisted. DNS resolution and pinning stay with the caller (`persona-auth-manager-base.ts`).
+ *   exactly allowlisted. DNS resolution and pinning stay with the caller (`credential-transport.ts`).
  *
  * `form_login` / `credential_fetch` resolved with `allowLocalLab` (a local-lab project on a lab-enabled server) also
  * admit plaintext for exactly allowlisted lab origins ({@link isLabCredentialOrigin}); every other origin stays HTTPS.

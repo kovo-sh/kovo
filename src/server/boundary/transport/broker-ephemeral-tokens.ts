@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { bearerToken68, credentialBareForms } from '../../core/http/auth-credentials.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { scanJwtCandidatesLinear } from '../auth/persona-auth.ts'
+import { scanJwtCandidatesLinear } from '../auth/credential-transport.ts'
 
 const B = EPHEMERAL_TOKEN_SCAN_BUDGETS
 

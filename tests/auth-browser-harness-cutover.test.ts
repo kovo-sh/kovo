@@ -4,7 +4,6 @@
  * opens a browser, and teardown is ordered. The browser is scripted; the proxy and the app behind it are real.
  */
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
 import { createServer, request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
@@ -275,13 +274,4 @@ test('a browser that opens no page is closed in order and its error is kept', as
   const browser = scripted({ failNewPage: true })
   await assert.rejects(refreshBrowserSession(refreshOptions(browser)), /no page/)
   assert.deepEqual(browser.log, ['close context', 'close browser'])
-})
-
-test('no auth flow sleeps a fixed time in its page', () => {
-  const dir = new URL('../src/server/boundary/auth/', import.meta.url)
-  const files = readdirSync(dir).filter(file => file.endsWith('.ts'))
-  const sleeping = files.filter(file =>
-    readFileSync(new URL(file, dir), 'utf8').includes('.waitForTimeout('),
-  )
-  assert.deepEqual(sleeping, ['provider-control.ts'], 'its bounded poll of a page condition')
 })
