@@ -12,6 +12,9 @@
  *   - `after_document_then_markup` / `after_document_then_svg` (P0 kernel-r305-recall-ef2aa2939, `c57b8ff3334a`): a `502`
  *     `text/html` page carrying that whole body followed by error markup, without and with foreign content: no JSON
  *     document, but it names the entity at its after leaf (the HTML form plane never decides that).
+ *   - `after_page_as_text_plain`: a `502` `text/plain` body that is the readback's whole body, JSON or an HTML form page
+ *     (no codec decodes the page under that label, yet it is the after state);
+ *   - `after_document_hex_escaped`: a `502` page embedding the after document under script `\xHH` escapes.
  * Every mutant must reject (`effect_precedes_probe`): the after state was on the wire before the probe.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
@@ -31,6 +34,8 @@ export const R305_AU_VARIANTS = {
     'cut_after_document',
     'after_document_then_markup',
     'after_document_then_svg',
+    'after_page_as_text_plain',
+    'after_document_hex_escaped',
   ],
 } as const
 export type R305AUMutatorName = keyof typeof R305_AU_VARIANTS
@@ -53,7 +58,22 @@ const answerOf: { readonly [K in V]: (body: string) => Rec } = {
     responseHeaders: HTML_TYPE,
     responseBody: `${body}<svg><path d="M0 0h8v8z"/></svg><h1>Bad Gateway</h1>`,
   }),
+  after_page_as_text_plain: body => ({
+    status: 502,
+    responseHeaders: { 'content-type': 'text/plain' },
+    responseBody: body,
+  }),
+  after_document_hex_escaped: body => ({
+    status: 502,
+    responseHeaders: HTML_TYPE,
+    responseBody: `<script>var s="${hexEscaped(body)}"</script><h1>Bad Gateway</h1>`,
+  }),
 }
+
+const hexEscaped = (text: string): string =>
+  Array.from(text, c =>
+    c.charCodeAt(0) < 0x80 ? `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}` : c,
+  ).join('')
 
 const isJsonText = (text: string): boolean => {
   try {
@@ -80,8 +100,10 @@ const serveAfterInEarly5xx =
     const after = ledger.find(x => x.exchangeId === effect.ownerAfter)
     const at = ledger.findIndex(x => x.exchangeId === causal.probe)
     const body = after?.responseBody
-    if (after === undefined || at < 0 || typeof body !== 'string' || !isJsonText(body))
-      return skip('no probe, or an owner readback without a whole JSON body')
+    if (after === undefined || at < 0 || typeof body !== 'string')
+      return skip('no probe, or an owner readback without a text body')
+    if (v !== 'after_page_as_text_plain' && !isJsonText(body))
+      return skip('an owner readback without a whole JSON body')
     const early: Rec = {
       ...after,
       exchangeId: R305_AU_EARLY_ID,

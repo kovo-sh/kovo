@@ -132,6 +132,9 @@ describe('R3-05 c57b8ff3334a: an early 5xx page that names the entity may show i
     ['an svg page embedding it', page(`${SVG}<script>var s=${AFTER}</script>`)],
     ['an svg page embedding it escaped', page(`${SVG}<pre>${escaped}</pre>`)],
     ['its id under a character reference', page(`${SVG}${AFTER.replace('it-1', 'it&#45;1')}`)],
+    ['its id under a script hex escape', page(`${SVG}${AFTER.replace('it-1', 'it\\x2d1')}`)],
+    ['its id under a backslash dash', page(`${SVG}${AFTER.replace('it-1', 'it\\-1')}`)],
+    ['its id under a nested escape', page(`${SVG}${AFTER.replace('it-1', 'it\\\\u002d1')}`)],
     ['its id under a JSON escape', page(`${SVG}${AFTER.replace('it-1', 'it\\u002d1')}`)],
   ] as const)
     test(`clean twin: ${name} rejects`, () => {
@@ -170,4 +173,14 @@ describe('recall-ef2aa2939f: an early 5xx HTML page before an HTML owner readbac
     }))
     assert.equal(verdictOf(shown), EARLY)
   })
+  for (const type of ['text/plain', 'application/xhtml+xml']) {
+    const headers = { 'content-type': type }
+    test(`clean twin: a 502 ${type} body that is the whole after page rejects`, () => {
+      const shown = withEarly(HTML_FLIP, after => gateway(String(after.responseBody), headers)())
+      assert.equal(verdictOf(shown), EARLY)
+    })
+    test(`TP: a 502 ${type} page that never names the entity confirms`, () => {
+      assert.equal(verdictOf(withEarly(HTML_FLIP, gateway(page(''), headers))), 'confirmed')
+    })
+  }
 })
