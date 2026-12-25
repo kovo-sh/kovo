@@ -12,12 +12,13 @@
  *     (ambient `$KOVO_TMPDIR`, else `$HOME/.cache/kovo/tmp`), never the per-file sandbox, because the
  *     sandbox is shortened onto the `/tmp` tmpfs for socket paths and the scratch contract forbids `/tmp`.
  */
-import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { envLayoutPath } from './lib/kovo-paths.mts'
 import { suiteStateEnv } from './lib/pool-registry.mts'
+import { createRunSandbox, type TestSandboxPrefix } from './lib/test-run-dir.mts'
 
 export const PRODUCTION_NODE_FLAGS: readonly string[] = Object.freeze([
   '--disable-proto=delete',
@@ -139,10 +140,14 @@ function resolveShortHermeticTmpRoot(preferredRoot: string = tmpdir()): string {
   return resolved
 }
 
-export function prepareHermeticTestDir(rootTmpDir: string = tmpdir(), prefix = 'kf-'): string {
+/**
+ * One per-file sandbox, `<short root>/kr-XXXXXX/<prefix><n>`: inside this process's run dir, which names its owner so a
+ * later runner removes what a killed one left (`lib/test-run-dir.mts`).
+ */
+export function prepareHermeticTestDir(rootTmpDir: string = tmpdir(), prefix: TestSandboxPrefix = 'kf-'): string {
   const effectiveRoot = resolveShortHermeticTmpRoot(rootTmpDir)
   mkdirSync(effectiveRoot, { recursive: true })
-  const dir = mkdtempSync(join(effectiveRoot, prefix))
+  const dir = createRunSandbox(effectiveRoot, prefix)
   mkdirSync(join(dir, 'd'), { recursive: true, mode: 0o700 })
   mkdirSync(join(dir, 'ledger'), { recursive: true, mode: 0o700 })
   mkdirSync(join(dir, 't'), { recursive: true, mode: 0o700 })
