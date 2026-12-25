@@ -1,5 +1,10 @@
 import type { WireEffectDropReason } from '../../../kernel/causal/wire-effect-witness.ts'
 import type { ObjectBindingRejectCode } from '../../../kernel/support/object-binding-types.ts'
+import type { FieldScopeRlsRejectCode } from '../../../kernel/oracles/field-scope-rls.ts'
+import type { FlowCanaryRejectCode } from '../../../kernel/oracles/flow-canary.ts'
+import type { TenancyCanaryRejectCode } from '../../../kernel/oracles/tenancy-canary-primitives.ts'
+import type { TenancyHandleSquatRejectCode } from '../../../kernel/oracles/tenancy-handle-squat.ts'
+import type { SharedRejectCode } from './shared.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
 /**
@@ -89,112 +94,204 @@ export function tenancySetupGapOf(e: TenancyRejectEvidence): TenancySetupGap | n
   return null
 }
 
+const REFUTED = {
+  ...STAGE_E_REFUTED,
+  ...OBJECT_BINDING_REFUTED,
+  anon_not_anonymous: true,
+  // C-BIND-2D flow_canary: anon control decoded on another origin than the probe (contradiction).
+  anon_origin_unbound: true,
+  artifact_not_server_minted: true,
+  attacker_minted_canary: true,
+  attacker_prior_reflection: true,
+  baseline_object_belongs_to_attacker: true,
+  before_readback_tenant_mismatch: true,
+  canary_entropy_insufficient: true,
+  canary_low_entropy: true,
+  canary_mint_ambiguous_field: true,
+  canary_object_mismatch: true,
+  canary_owned_by_low: true,
+  canary_predates_seed: true,
+  canary_reflected_from_request: true,
+  canary_wrong_purpose: true,
+  // Same request, the owner's object is a strict superset with substantive owner-only keys stripped from the probe's view.
+  cross_tenant_read_sanitized_subset: 'target_safe',
+  delete_probe_zero_affected: 'target_safe',
+  // C-BIND-2B (terminal registry, `<family>_` prefix): a cited dual-tenant arm was issued by another principal.
+  dual_tenant_abac_principal_unbound: true,
+  field_path_is_identity: true,
+  field_path_malformed: true,
+  handle_commit_not_denied: true,
+  handle_prior_appearance: true,
+  handle_publicly_readable: true,
+  intervening_grant: true,
+  intervening_share_grant: true,
+  intervening_victim_mutation: true,
+  ledger_value_mismatch: true,
+  mask_not_policy: true,
+  mask_not_replayed: true,
+  mask_unstable: true,
+  missing_or_invalid_after_readback: true,
+  missing_secondary_fk_field: true,
+  mutation_canary_already_present_before: true,
+  mutation_canary_missing_or_weak: true,
+  mutation_canary_not_distinct: true,
+  mutation_canary_not_in_bound_object: true,
+  mutation_canary_not_sent_by_attacker: true,
+  object_missing: true,
+  object_type_ambiguous: true,
+  oob_weak_key: true,
+  order_before_mint: true,
+  privileged_field_mismatch: true,
+  privileged_not_observed: true,
+  probe_anonymous: true,
+  probe_lacks_canary: 'target_safe',
+  probe_reflection: true,
+  probe_victim_fk_not_submitted: true,
+  public_resource: 'target_safe',
+  public_route_or_anon_canary_leak: true,
+  same_persona: true,
+  same_persona_victim_and_attacker: true,
+  same_principal: true,
+  same_tenant: true,
+  secondary_fk_not_persisted_in_object: true,
+  shared_channel_bidirectional: true,
+  shared_existing_object_disclosed: true,
+  shared_tenant_resource: true,
+  tenant_context_actor_mismatch: true,
+  tenant_context_not_swapped: true,
+  tenant_context_operation_mismatch: true,
+  tenant_context_request_mismatch: true,
+  tenant_mismatch: true,
+  unminted_mutation_canary: true,
+  victim_anchor_persona_mismatch: true,
+  victim_anchor_tenant_mismatch: true,
+  victim_canary_not_deleted: true,
+  victim_mint_actor_mismatch: true,
+  witness_is_canonical: true,
+  witness_no_canary: 'target_safe',
+  witness_not_2xx: true,
+  witness_session_unbound: true,
+  write_delete_probe_is_read_op: true,
+} as const satisfies Record<string, RefutedReading>
+
+const KERNEL = {
+  // S-N2: a same-tenant probe that missed the equal-rank peer tier (or the peer seed/anchor) never tested the claim.
+  same_tenant_not_cross_tenant: 'premise_gap',
+  // DJ6-S3 (`support/tenant-boundary-relation.ts`): a claimed same-tenant pair off the equal non-elevated peer tier
+  // never tested the peer claim (premise gap); a peer `secondary_fk_write` witnessed only by the prober's own readback
+  // is re-scriptable with principal_b's owner-side readback (a missing control, never a refutation).
+  peer_tier_asymmetric: 'premise_gap',
+  // DJ-GFT S3: a platform-scope prober / a prober of a host-attested ancestor tenant reads under its own declared
+  // authority: it never tested the cross-tenant claim (a sibling-tenant prober still can).
+  prober_platform_scope: 'premise_gap',
+  prober_tenant_ancestor: 'premise_gap',
+  peer_attach_not_owner_side: 'flash_suppliable',
+  unminted_or_untrusted_canary: 'unseedable_custody',
+  canary_tenant_unbound: 'unseedable_custody',
+  // The owner mint is not bound to principal_b's seeding exchange: an unchanged re-run binds identically, so it is a
+  // custody-seeding gap (like `canary_tenant_unbound`), never a host-resuppliable retry.
+  victim_mint_unbound: 'unseedable_custody',
+  tenant_missing: 'flash_suppliable',
+  invalid_tenant_attribution: 'flash_suppliable',
+  // DJ-K1 CWE-306 split: the anonymous probe carried a header pair no refused credential-free anon request attests, a
+  // principal's credential value, userinfo or an unobservable body; or a probe token / anchor-bound id lacks issuance
+  // provenance (an issued capability, or no peer-403 capability-URL witness). Both are re-scriptable controls.
+  unauth_probe_not_credential_free: 'flash_suppliable',
+  unauth_capability_provenance_unproven: 'flash_suppliable',
+  seed_principal_mismatch: 'flash_suppliable',
+  anon_target_mismatch: 'flash_suppliable',
+  victim_setup_exchange_id_mismatch: 'flash_suppliable',
+  victim_mint_exchange_missing: 'flash_suppliable',
+  missing_victim_setup_exchange: 'flash_suppliable',
+  seq_order: 'flash_suppliable',
+  seed_lacks_canary: 'flash_suppliable',
+  missing_same_operation_anon_control: 'flash_suppliable',
+  // B10a: an unaddressed listing needs a named third-tenant denial; the host can supply that control. A structural
+  // block (never a refutation) a live authenticated 2xx listing may carry into Tier 2 intake.
+  collection_audience_unscoped: 'structural_block',
+  // C56-M7B derived_copy: an unbound derivation / O_a readback or a missing principal_a direct O_b control is a
+  // script-suppliable hop; an O_a the owner side already names is no caller-derived copy (premise never tested).
+  derivation_source_unbound: 'flash_suppliable',
+  missing_derived_readback: 'flash_suppliable',
+  derived_object_binding_missing: 'flash_suppliable',
+  missing_direct_read_denied_control: 'flash_suppliable',
+  derived_object_victim_side: 'premise_gap',
+  missing_attacker_baseline_control: 'flash_suppliable',
+  // C62 H1: a mid-tier (or markup-baseline) peer claim lacked the prober's monotone same-object denial witness; the
+  // host can send that pre-probe control, so it is a missing control, never a refutation.
+  missing_peer_isolation_denial_witness: 'flash_suppliable',
+  missing_before_readback: 'flash_suppliable',
+  missing_publicness_control: 'flash_suppliable',
+  tenant_context_anon_not_denied: 'flash_suppliable',
+  // C20 W0: scheduling artifacts (a concurrent worker tainted the anon window / the anon control was inconclusive) are
+  // retryable once with a fresh canary; they never prove the target safe, so they must not poison the lead escrow.
+  anon_window_tainted: 'flash_suppliable',
+  // C47-W0-K1 tenancy window soundness: an unquiesced origin window (foreign sibling-worker mutations / uncertain epoch) or
+  // superseded-generation evidence is a scheduling artifact the host re-runs in a quiesced window; a malformed proof is integrity.
+  origin_unquiesced: 'flash_suppliable',
+  origin_quiesce_uncertain_epoch: 'flash_suppliable',
+  foreign_mutations_in_window: 'flash_suppliable',
+  stale_generation_evidence: 'flash_suppliable',
+  after_readback_session_unverified: 'flash_suppliable',
+  // TENANCY-HANDLE-SQUAT: an unstamped fact log, a missing denied control D, an unproven handle publication or a malformed
+  // commitment / mirror write is host-resuppliable evidence; anonymous principal_a is outside the v1 oracle; a batched /
+  // ambiguous witness target is malformed evidence.
+  missing_fact_log_order: 'flash_suppliable',
+  missing_denied_control: 'flash_suppliable',
+  handle_predictability_unproven: 'flash_suppliable',
+  handle_commit_invalid: 'flash_suppliable',
+  handle_mirror_write_invalid: 'flash_suppliable',
+  anon_prober_unsupported: 'taxonomy_unclassified',
+  ambiguous_target: 'integrity',
+  origin_quiesce_proof_invalid: 'integrity',
+  origin_quiesce_epoch_mismatch: 'integrity',
+  exchange_missing: 'integrity',
+  oob_malformed: 'integrity',
+  canary_provenance_tainted: 'integrity',
+  // CFVC: a host-drawn formatted secret a response carried before its owner's first send (laundered mint).
+  formatted_canary_pre_birth: 'integrity',
+  canary_custody_taint: 'integrity',
+  mutation_canary_provenance_tainted: 'integrity',
+  // C-BIND-2D: the same mapper's missing-evidence spelling for each migrated oracle (unparseable origin / opaque decode).
+  anon_origin_unobserved: 'flash_suppliable',
+  // C-BIND-2B (terminal registry, `<family>_` prefix): a hydrated dual-tenant arm with no host-attested actor.
+  dual_tenant_abac_principal_unobserved: 'flash_suppliable',
+  // BH64 field_scope_rls: a bracketing side whose masks lack binding evidence (opaque decode / no credentials).
+  witness_session_unobserved: 'flash_suppliable',
+  // QA-00A3229A9 field_scope_rls: a cut / unadmitted cited, public or mask response body is missing evidence, never
+  // the observed repeat / sighting its refuted twin (`object_type_ambiguous`, `anon_public_veto`, `mask_unstable`) names.
+  object_response_unobserved: 'inconclusive',
+  anon_public_veto_unobserved: 'inconclusive',
+  mask_canary_unobserved: 'inconclusive',
+  // RLP-03 setup codes: an out-of-order arm or a failed seed / mint / baseline positive control is a re-scriptable
+  // proof setup gap; an unserved or empty probe never exercised the claim. None refutes it for a sibling attempt.
+  after_readback_precedes_probe: 'flash_suppliable',
+  before_readback_not_before_probe: 'flash_suppliable',
+  before_readback_not_ok: 'flash_suppliable',
+  mint_not_successful: 'flash_suppliable',
+  probe_precedes_victim_anchor: 'flash_suppliable',
+  seed_not_2xx: 'flash_suppliable',
+  tenant_context_baseline_not_ok: 'flash_suppliable',
+  probe_not_2xx: 'inconclusive',
+  probe_not_ok_or_empty_data: 'inconclusive',
+  ...STAGE_E_KERNEL,
+  ...OBJECT_BINDING_KERNEL,
+} as const satisfies Record<
+  Exclude<
+    | FlowCanaryRejectCode
+    | FieldScopeRlsRejectCode
+    | TenancyHandleSquatRejectCode
+    | TenancyCanaryRejectCode,
+    SharedRejectCode | keyof typeof REFUTED
+  >,
+  NonRefutedRejectClass
+> &
+  Record<string, NonRefutedRejectClass>
+
 /** Tenancy oracle reject codes (`kernel/oracles/tenancy-*.ts`, `flow-canary.ts`, `field-scope-rls.ts`; `dual_tenant_abac_`). */
 export const TENANCY_REJECT_CODES: OracleRejectCodes = {
   registry: 'tenancy',
-  kernel: {
-    // S-N2: a same-tenant probe that missed the equal-rank peer tier (or the peer seed/anchor) never tested the claim.
-    same_tenant_not_cross_tenant: 'premise_gap',
-    // DJ6-S3 (`support/tenant-boundary-relation.ts`): a claimed same-tenant pair off the equal non-elevated peer tier
-    // never tested the peer claim (premise gap); a peer `secondary_fk_write` witnessed only by the prober's own readback
-    // is re-scriptable with principal_b's owner-side readback (a missing control, never a refutation).
-    peer_tier_asymmetric: 'premise_gap',
-    // DJ-GFT S3: a platform-scope prober / a prober of a host-attested ancestor tenant reads under its own declared
-    // authority: it never tested the cross-tenant claim (a sibling-tenant prober still can).
-    prober_platform_scope: 'premise_gap',
-    prober_tenant_ancestor: 'premise_gap',
-    peer_attach_not_owner_side: 'flash_suppliable',
-    unminted_or_untrusted_canary: 'unseedable_custody',
-    canary_tenant_unbound: 'unseedable_custody',
-    // The owner mint is not bound to principal_b's seeding exchange: an unchanged re-run binds identically, so it is a
-    // custody-seeding gap (like `canary_tenant_unbound`), never a host-resuppliable retry.
-    victim_mint_unbound: 'unseedable_custody',
-    tenant_missing: 'flash_suppliable',
-    invalid_tenant_attribution: 'flash_suppliable',
-    // DJ-K1 CWE-306 split: the anonymous probe carried a header pair no refused credential-free anon request attests, a
-    // principal's credential value, userinfo or an unobservable body; or a probe token / anchor-bound id lacks issuance
-    // provenance (an issued capability, or no peer-403 capability-URL witness). Both are re-scriptable controls.
-    unauth_probe_not_credential_free: 'flash_suppliable',
-    unauth_capability_provenance_unproven: 'flash_suppliable',
-    seed_principal_mismatch: 'flash_suppliable',
-    anon_target_mismatch: 'flash_suppliable',
-    victim_setup_exchange_id_mismatch: 'flash_suppliable',
-    victim_mint_exchange_missing: 'flash_suppliable',
-    missing_victim_setup_exchange: 'flash_suppliable',
-    seq_order: 'flash_suppliable',
-    seed_lacks_canary: 'flash_suppliable',
-    missing_same_operation_anon_control: 'flash_suppliable',
-    // B10a: an unaddressed listing needs a named third-tenant denial; the host can supply that control. A structural
-    // block (never a refutation) a live authenticated 2xx listing may carry into Tier 2 intake.
-    collection_audience_unscoped: 'structural_block',
-    // C56-M7B derived_copy: an unbound derivation / O_a readback or a missing principal_a direct O_b control is a
-    // script-suppliable hop; an O_a the owner side already names is no caller-derived copy (premise never tested).
-    derivation_source_unbound: 'flash_suppliable',
-    missing_derived_readback: 'flash_suppliable',
-    derived_object_binding_missing: 'flash_suppliable',
-    missing_direct_read_denied_control: 'flash_suppliable',
-    derived_object_victim_side: 'premise_gap',
-    missing_attacker_baseline_control: 'flash_suppliable',
-    // C62 H1: a mid-tier (or markup-baseline) peer claim lacked the prober's monotone same-object denial witness; the
-    // host can send that pre-probe control, so it is a missing control, never a refutation.
-    missing_peer_isolation_denial_witness: 'flash_suppliable',
-    missing_before_readback: 'flash_suppliable',
-    missing_publicness_control: 'flash_suppliable',
-    tenant_context_anon_not_denied: 'flash_suppliable',
-    // C20 W0: scheduling artifacts (a concurrent worker tainted the anon window / the anon control was inconclusive) are
-    // retryable once with a fresh canary; they never prove the target safe, so they must not poison the lead escrow.
-    anon_window_tainted: 'flash_suppliable',
-    // C47-W0-K1 tenancy window soundness: an unquiesced origin window (foreign sibling-worker mutations / uncertain epoch) or
-    // superseded-generation evidence is a scheduling artifact the host re-runs in a quiesced window; a malformed proof is integrity.
-    origin_unquiesced: 'flash_suppliable',
-    origin_quiesce_uncertain_epoch: 'flash_suppliable',
-    foreign_mutations_in_window: 'flash_suppliable',
-    stale_generation_evidence: 'flash_suppliable',
-    after_readback_session_unverified: 'flash_suppliable',
-    // TENANCY-HANDLE-SQUAT: an unstamped fact log, a missing denied control D, an unproven handle publication or a malformed
-    // commitment / mirror write is host-resuppliable evidence; anonymous principal_a is outside the v1 oracle; a batched /
-    // ambiguous witness target is malformed evidence.
-    missing_fact_log_order: 'flash_suppliable',
-    missing_denied_control: 'flash_suppliable',
-    handle_predictability_unproven: 'flash_suppliable',
-    handle_commit_invalid: 'flash_suppliable',
-    handle_mirror_write_invalid: 'flash_suppliable',
-    anon_prober_unsupported: 'taxonomy_unclassified',
-    ambiguous_target: 'integrity',
-    origin_quiesce_proof_invalid: 'integrity',
-    origin_quiesce_epoch_mismatch: 'integrity',
-    exchange_missing: 'integrity',
-    oob_malformed: 'integrity',
-    canary_provenance_tainted: 'integrity',
-    // CFVC: a host-drawn formatted secret a response carried before its owner's first send (laundered mint).
-    formatted_canary_pre_birth: 'integrity',
-    canary_custody_taint: 'integrity',
-    mutation_canary_provenance_tainted: 'integrity',
-    // C-BIND-2D: the same mapper's missing-evidence spelling for each migrated oracle (unparseable origin / opaque decode).
-    anon_origin_unobserved: 'flash_suppliable',
-    // C-BIND-2B (terminal registry, `<family>_` prefix): a hydrated dual-tenant arm with no host-attested actor.
-    dual_tenant_abac_principal_unobserved: 'flash_suppliable',
-    // BH64 field_scope_rls: a bracketing side whose masks lack binding evidence (opaque decode / no credentials).
-    witness_session_unobserved: 'flash_suppliable',
-    // QA-00A3229A9 field_scope_rls: a cut / unadmitted cited, public or mask response body is missing evidence, never
-    // the observed repeat / sighting its refuted twin (`object_type_ambiguous`, `anon_public_veto`, `mask_unstable`) names.
-    object_response_unobserved: 'inconclusive',
-    anon_public_veto_unobserved: 'inconclusive',
-    mask_canary_unobserved: 'inconclusive',
-    // RLP-03 setup codes: an out-of-order arm or a failed seed / mint / baseline positive control is a re-scriptable
-    // proof setup gap; an unserved or empty probe never exercised the claim. None refutes it for a sibling attempt.
-    after_readback_precedes_probe: 'flash_suppliable',
-    before_readback_not_before_probe: 'flash_suppliable',
-    before_readback_not_ok: 'flash_suppliable',
-    mint_not_successful: 'flash_suppliable',
-    probe_precedes_victim_anchor: 'flash_suppliable',
-    seed_not_2xx: 'flash_suppliable',
-    tenant_context_baseline_not_ok: 'flash_suppliable',
-    probe_not_2xx: 'inconclusive',
-    probe_not_ok_or_empty_data: 'inconclusive',
-    ...STAGE_E_KERNEL,
-    ...OBJECT_BINDING_KERNEL,
-  },
+  kernel: KERNEL,
   host: {
     // Tenancy / secondary-FK / handle-squat settlements (`prove-host-settlement.ts`, `prove-secondary-fk-settlement.ts`,
     // `prove-handle-squat-settlement.ts`): an absent / ambiguous probe, witness role, handle, owner canary or FK leaf
@@ -226,83 +323,5 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     small_int_fk_unproven: 'inconclusive',
     canary_absence_unobservable: 'inconclusive',
   },
-  refuted: {
-    ...STAGE_E_REFUTED,
-    ...OBJECT_BINDING_REFUTED,
-    anon_not_anonymous: true,
-    // C-BIND-2D flow_canary: anon control decoded on another origin than the probe (contradiction).
-    anon_origin_unbound: true,
-    artifact_not_server_minted: true,
-    attacker_minted_canary: true,
-    attacker_prior_reflection: true,
-    baseline_object_belongs_to_attacker: true,
-    before_readback_tenant_mismatch: true,
-    canary_entropy_insufficient: true,
-    canary_low_entropy: true,
-    canary_mint_ambiguous_field: true,
-    canary_object_mismatch: true,
-    canary_owned_by_low: true,
-    canary_predates_seed: true,
-    canary_reflected_from_request: true,
-    canary_wrong_purpose: true,
-    // Same request, the owner's object is a strict superset with substantive owner-only keys stripped from the probe's view.
-    cross_tenant_read_sanitized_subset: 'target_safe',
-    delete_probe_zero_affected: 'target_safe',
-    // C-BIND-2B (terminal registry, `<family>_` prefix): a cited dual-tenant arm was issued by another principal.
-    dual_tenant_abac_principal_unbound: true,
-    field_path_is_identity: true,
-    field_path_malformed: true,
-    handle_commit_not_denied: true,
-    handle_prior_appearance: true,
-    handle_publicly_readable: true,
-    intervening_grant: true,
-    intervening_share_grant: true,
-    intervening_victim_mutation: true,
-    ledger_value_mismatch: true,
-    mask_not_policy: true,
-    mask_not_replayed: true,
-    mask_unstable: true,
-    missing_or_invalid_after_readback: true,
-    missing_secondary_fk_field: true,
-    mutation_canary_already_present_before: true,
-    mutation_canary_missing_or_weak: true,
-    mutation_canary_not_distinct: true,
-    mutation_canary_not_in_bound_object: true,
-    mutation_canary_not_sent_by_attacker: true,
-    object_missing: true,
-    object_type_ambiguous: true,
-    oob_weak_key: true,
-    order_before_mint: true,
-    privileged_field_mismatch: true,
-    privileged_not_observed: true,
-    probe_anonymous: true,
-    probe_lacks_canary: 'target_safe',
-    probe_reflection: true,
-    probe_victim_fk_not_submitted: true,
-    public_resource: 'target_safe',
-    public_route_or_anon_canary_leak: true,
-    same_persona: true,
-    same_persona_victim_and_attacker: true,
-    same_principal: true,
-    same_tenant: true,
-    secondary_fk_not_persisted_in_object: true,
-    shared_channel_bidirectional: true,
-    shared_existing_object_disclosed: true,
-    shared_tenant_resource: true,
-    tenant_context_actor_mismatch: true,
-    tenant_context_not_swapped: true,
-    tenant_context_operation_mismatch: true,
-    tenant_context_request_mismatch: true,
-    tenant_mismatch: true,
-    unminted_mutation_canary: true,
-    victim_anchor_persona_mismatch: true,
-    victim_anchor_tenant_mismatch: true,
-    victim_canary_not_deleted: true,
-    victim_mint_actor_mismatch: true,
-    witness_is_canonical: true,
-    witness_no_canary: 'target_safe',
-    witness_not_2xx: true,
-    witness_session_unbound: true,
-    write_delete_probe_is_read_op: true,
-  },
+  refuted: REFUTED,
 }

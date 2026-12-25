@@ -16,6 +16,56 @@ import {
   type HostVerifiedExchangeWitness,
 } from '../support/host-exchange-witness.ts'
 
+/** Type-only: the reject codes `leads/reject-codes/sca.ts` must classify (it fails `tsc` on a gap). */
+export type ScaRejectCode =
+  | 'config_not_confirmed'
+  | 'config_outside_lockfile_workspace'
+  | 'dev_only_or_unclassified'
+  | 'empty_bound_object'
+  | 'empty_clause'
+  | 'empty_range'
+  | 'endpoint_not_reachable'
+  | 'fixed_version_branch_mismatch'
+  | 'invalid_advisory_id'
+  | 'invalid_base_path'
+  | 'invalid_config_file'
+  | 'invalid_cvss_score'
+  | 'invalid_expected_method'
+  | 'invalid_expected_route'
+  | 'invalid_fixed_semver'
+  | 'invalid_installed_semver'
+  | 'invalid_live_path'
+  | 'invalid_lockfile_path'
+  | 'invalid_method'
+  | 'invalid_negative_control_path'
+  | 'invalid_negative_control_status'
+  | 'invalid_origin'
+  | 'invalid_package_name'
+  | 'invalid_reachability_evidence'
+  | 'invalid_required_subpath'
+  | 'invalid_severity'
+  | 'invalid_vulnerable_range'
+  | 'live_path_mismatch'
+  | 'method_mismatch'
+  | 'missing_body_hash'
+  | 'missing_config_symbol'
+  | 'missing_content_type_and_body'
+  | 'missing_in_scope_origins'
+  | 'missing_version_bound'
+  | 'negative_control_mismatch'
+  | 'origin_out_of_scope'
+  | 'route_missing_base_path'
+  | 'sca_malformed_input'
+  | 'soft_404_match'
+  | 'spa_html_catchall'
+  | 'subpath_not_reachable'
+  | 'symbol_not_reachable'
+  | 'unsupported_range_type'
+  | 'unverified_exchange'
+  | 'unverified_negative_control'
+  | 'version_already_patched'
+  | 'version_outside_vulnerable_range'
+
 // Re-exported so the oracle's existing importers keep one stable surface; kernel modules inside the seal's import
 // closure (seal.ts, wire-leaves.ts, support/observed-operation.ts) import the support leaf directly (no cycle).
 export {
@@ -216,8 +266,12 @@ export function rejectModernSaasVerdict(
   })
 }
 
-const rej = (suffix: string, need: string, reason: string, ev: Record<string, unknown> = {}) =>
-  rejectModernSaasVerdict('sca_corroborated_cve', `sca_${suffix}`, [need], reason, ev)
+const rej = (
+  suffix: ScaRejectCode,
+  need: string,
+  reason: string,
+  ev: Record<string, unknown> = {},
+) => rejectModernSaasVerdict('sca_corroborated_cve', `sca_${suffix}`, [need], reason, ev)
 
 function splitPackageAndSubpath(pkg: string) {
   const clean = pkg.trim().replace(/\/+$/, ''),
@@ -269,7 +323,7 @@ function resolveScaSeverity(cvssScore: unknown, advisorySeverity: unknown) {
     ) {
       return {
         ok: false as const,
-        suffix: 'invalid_cvss_score',
+        suffix: 'invalid_cvss_score' as const,
         reason: `Invalid CVSS score "${String(cvssScore)}".`,
       }
     }
@@ -280,7 +334,7 @@ function resolveScaSeverity(cvssScore: unknown, advisorySeverity: unknown) {
     if (typeof advisorySeverity !== 'string') {
       return {
         ok: false as const,
-        suffix: 'invalid_severity',
+        suffix: 'invalid_severity' as const,
         reason: `Invalid advisorySeverity type "${typeof advisorySeverity}".`,
       }
     }
@@ -288,7 +342,7 @@ function resolveScaSeverity(cvssScore: unknown, advisorySeverity: unknown) {
     if (!mapped)
       return {
         ok: false as const,
-        suffix: 'invalid_severity',
+        suffix: 'invalid_severity' as const,
         reason: `Unrecognized advisorySeverity "${advisorySeverity.trim()}".`,
       }
     parsedLabel = mapped

@@ -8,6 +8,7 @@
       "shimExpiresWave": "W5",
       "kind": "split",
       "symbols": [
+        "IntraTenantRbacRejectCode",
         "RoleDefiningEffectKind",
         "LATTICE",
         "LatticeEffect",

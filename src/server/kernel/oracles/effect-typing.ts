@@ -19,6 +19,21 @@ import {
   snakeKey,
 } from '../support/volatile-state-keys.ts'
 
+/** Type-only: the reject codes `leads/reject-codes/universal-impact.ts` must classify (it fails `tsc` on a gap). */
+export type UniversalImpactRejectCode =
+  | 'allowlisted_grant_metadata'
+  | 'attacker_already_entitled'
+  | 'cited_capability_mint_readback'
+  | 'economic_conservation'
+  | 'empty_or_ack_only_body'
+  | 'header_contract'
+  | 'minted_capability_without_protected_payload'
+  | 'non_2xx_response'
+  | 'structure_rejected_fail_closed'
+  | 'temporal_revocation'
+  | 'unstructured_body_not_provably_benign'
+  | 'verified_session_grant_with_denied_control'
+
 export type TerminalEffectKind =
   | 'capability_mint_only'
   | 'self_scoped_ack'

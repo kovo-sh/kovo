@@ -87,6 +87,45 @@ import {
   type OriginQuiesceProof,
 } from '../support/tenancy-window-soundness.ts'
 
+/** Type-only: the reject codes `leads/reject-codes/tenancy.ts` must classify (it fails `tsc` on a gap). */
+export type TenancyHandleSquatRejectCode =
+  | 'ambiguous_target'
+  | 'anon_prober_unsupported'
+  | 'artifact_not_server_minted'
+  | 'canary_absent_from_probe_data'
+  | 'canary_entropy_insufficient'
+  | 'canary_provenance_tainted'
+  | 'canary_reflected_from_request'
+  | 'canary_tenant_unbound'
+  | 'graph_integrity'
+  | 'handle_commit_invalid'
+  | 'handle_commit_not_denied'
+  | 'handle_mirror_write_invalid'
+  | 'handle_predictability_unproven'
+  | 'handle_prior_appearance'
+  | 'handle_publicly_readable'
+  | 'intervening_share_or_grant'
+  | 'invalid_input'
+  | 'invalid_tenant_attribution'
+  | 'mint_not_successful'
+  | 'missing_denied_control'
+  | 'missing_fact_log_order'
+  | 'mutation_canary_missing_or_weak'
+  | 'mutation_canary_not_distinct'
+  | 'operation_unbound'
+  | 'order_violation'
+  | 'probe_not_ok_or_empty_data'
+  | 'probe_target_object_mismatch'
+  | 'same_persona'
+  | 'same_tenant_not_cross_tenant'
+  | 'self_read_no_canary'
+  | 'shared_channel_bidirectional'
+  | 'shared_existing_object_disclosed'
+  | 'stale_generation_evidence'
+  | 'unminted_mutation_canary'
+  | 'unminted_or_untrusted_canary'
+  | 'victim_mint_unbound'
+
 type Ex = TenancyCanaryExchange
 export type HandleSquatWitness = 'sequential_prediction' | 'pre_registration'
 
@@ -337,8 +376,11 @@ interface Ctx {
   /** Sealed request body (`null` = unobservable: fail closed). */
   readonly req: (f: FactExchange) => SealedRequestBody | null
 }
-type Outcome = { readonly code: string; readonly reason: string } | null
-const no = (code: string, reason: string): Outcome => ({ code, reason })
+type Outcome = {
+  readonly code: TenancyHandleSquatRejectCode
+  readonly reason: string
+} | null
+const no = (code: TenancyHandleSquatRejectCode, reason: string): Outcome => ({ code, reason })
 
 const samePrincipal = (ex: Ex, p: Ctx['a']): boolean =>
   !isAnonExchange(ex) &&

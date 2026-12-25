@@ -1,38 +1,72 @@
-import type { OracleRejectCodes } from './types.ts'
+import type { AntiAbuseRejectCode } from '../../../kernel/oracles/anti-abuse-parity.ts'
+import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
+
+const REFUTED = {
+  // C-BIND-1 (anti_abuse_parity, runtime `anti_abuse_` prefix): burst and control DECODED to different operations, a
+  // contradicting observation like `target_mismatch`. An opaque decode is `anti_abuse_operation_unobserved` (lattice F).
+  anti_abuse_operation_unbound: true,
+  control_cadence_mismatch: true,
+  // DJ-AFL: the post-burst valid credential no longer answers like its pre-burst twin (step-up, lockout page).
+  control_twin_mismatch: true,
+  anti_abuse_control_twin_mismatch: true,
+  control_fixed_field_mismatch: true,
+  control_matches_invalid_guess: true,
+  control_not_after_burst: true,
+  control_shape_mismatch: true,
+  duplicate_guess_payload: true,
+  guess_not_varied: true,
+  inconsistent_burst_error_code: true,
+  inconsistent_burst_status: true,
+  insufficient_invalid_burst: true,
+  invalid_target: true,
+  lockout_detected: 'target_safe',
+  non_auth_failure_in_burst: true,
+  principal_not_fixed: true,
+  ratelimit_remaining_decay: 'target_safe',
+  retry_after_present: true,
+  server_error_in_burst: true,
+  tarpit_backoff_detected: 'target_safe',
+} as const satisfies Record<string, RefutedReading>
+
+const KERNEL = {
+  missing_valid_control: 'flash_suppliable',
+  invalid_sequence: 'integrity',
+  // anti_abuse_parity: no host auth custody bound is missing evidence, never a refutation. The oracle prefixes its
+  // literal (`custody_unbound`) at runtime, so both spellings are classified (pmr-dd42401c1358).
+  custody_unbound: 'integrity',
+  anti_abuse_custody_unbound: 'integrity',
+  // C-BIND-1 evidence binding (`evidenceBindingRejectSuffix`): an unobserved fact (opaque / sentinel operation decode)
+  // is missing evidence the host re-supplies, like `missing_valid_control`, never a refutation (a retest stays
+  // inconclusive). The decoded contradiction `anti_abuse_operation_unbound` is in the refuted table.
+  anti_abuse_operation_unobserved: 'flash_suppliable',
+  // DJ-AFL wire-proven failed-guess parity (`kernel/support/anti-abuse-wire-parity.ts`, a `2xx` form-login burst):
+  // absent or truncated host wire custody is missing evidence; an unproven pre-auth stage, ambient carrier, tenant
+  // split, non-exclusive interval or unproven session carrier is a script fix. None refutes the claim. The literal and
+  // its runtime `anti_abuse_` spelling are both classified.
+  wire_parity_unbound: 'integrity',
+  anti_abuse_wire_parity_unbound: 'integrity',
+  set_cookie_truncated: 'integrity',
+  anti_abuse_set_cookie_truncated: 'integrity',
+  custody_tenant_unbound: 'flash_suppliable',
+  anti_abuse_custody_tenant_unbound: 'flash_suppliable',
+  interval_not_exclusive: 'flash_suppliable',
+  anti_abuse_interval_not_exclusive: 'flash_suppliable',
+  ambient_carrier_on_burst: 'flash_suppliable',
+  anti_abuse_ambient_carrier_on_burst: 'flash_suppliable',
+  preauth_stage_unproven: 'flash_suppliable',
+  anti_abuse_preauth_stage_unproven: 'flash_suppliable',
+  carrier_not_session: 'flash_suppliable',
+  anti_abuse_carrier_not_session: 'flash_suppliable',
+} as const satisfies Record<
+  Exclude<AntiAbuseRejectCode, keyof typeof REFUTED>,
+  NonRefutedRejectClass
+> &
+  Record<string, NonRefutedRejectClass>
 
 /** `anti_abuse_parity` oracle reject codes (`kernel/oracles/anti-abuse-parity.ts`; runtime `anti_abuse_` spellings). */
 export const ANTI_ABUSE_REJECT_CODES: OracleRejectCodes = {
   registry: 'anti-abuse',
-  kernel: {
-    missing_valid_control: 'flash_suppliable',
-    invalid_sequence: 'integrity',
-    // anti_abuse_parity: no host auth custody bound is missing evidence, never a refutation. The oracle prefixes its
-    // literal (`custody_unbound`) at runtime, so both spellings are classified (pmr-dd42401c1358).
-    custody_unbound: 'integrity',
-    anti_abuse_custody_unbound: 'integrity',
-    // C-BIND-1 evidence binding (`evidenceBindingRejectSuffix`): an unobserved fact (opaque / sentinel operation decode)
-    // is missing evidence the host re-supplies, like `missing_valid_control`, never a refutation (a retest stays
-    // inconclusive). The decoded contradiction `anti_abuse_operation_unbound` is in the refuted table.
-    anti_abuse_operation_unobserved: 'flash_suppliable',
-    // DJ-AFL wire-proven failed-guess parity (`kernel/support/anti-abuse-wire-parity.ts`, a `2xx` form-login burst):
-    // absent or truncated host wire custody is missing evidence; an unproven pre-auth stage, ambient carrier, tenant
-    // split, non-exclusive interval or unproven session carrier is a script fix. None refutes the claim. The literal and
-    // its runtime `anti_abuse_` spelling are both classified.
-    wire_parity_unbound: 'integrity',
-    anti_abuse_wire_parity_unbound: 'integrity',
-    set_cookie_truncated: 'integrity',
-    anti_abuse_set_cookie_truncated: 'integrity',
-    custody_tenant_unbound: 'flash_suppliable',
-    anti_abuse_custody_tenant_unbound: 'flash_suppliable',
-    interval_not_exclusive: 'flash_suppliable',
-    anti_abuse_interval_not_exclusive: 'flash_suppliable',
-    ambient_carrier_on_burst: 'flash_suppliable',
-    anti_abuse_ambient_carrier_on_burst: 'flash_suppliable',
-    preauth_stage_unproven: 'flash_suppliable',
-    anti_abuse_preauth_stage_unproven: 'flash_suppliable',
-    carrier_not_session: 'flash_suppliable',
-    anti_abuse_carrier_not_session: 'flash_suppliable',
-  },
+  kernel: KERNEL,
   // Settlement stage codes (`oracles/anti-abuse-parity.variant.ts`), before or around the kernel call: a missing / ambiguous
   // role-tagged arm, a control sent before the burst landed or a foreign exchange inside the burst -> control window is a script fix; an arm the host never
   // recorded or timed, or a kernel rejection without a machine code, never judged the claim. None is a refutation.
@@ -58,30 +92,5 @@ export const ANTI_ABUSE_REJECT_CODES: OracleRejectCodes = {
     // A drive send that failed in transport left the round incomplete: never judged, never a script fix.
     anti_abuse_form_login_drive_transport_failed: 'inconclusive',
   },
-  refuted: {
-    // C-BIND-1 (anti_abuse_parity, runtime `anti_abuse_` prefix): burst and control DECODED to different operations, a
-    // contradicting observation like `target_mismatch`. An opaque decode is `anti_abuse_operation_unobserved` (lattice F).
-    anti_abuse_operation_unbound: true,
-    control_cadence_mismatch: true,
-    // DJ-AFL: the post-burst valid credential no longer answers like its pre-burst twin (step-up, lockout page).
-    control_twin_mismatch: true,
-    anti_abuse_control_twin_mismatch: true,
-    control_fixed_field_mismatch: true,
-    control_matches_invalid_guess: true,
-    control_not_after_burst: true,
-    control_shape_mismatch: true,
-    duplicate_guess_payload: true,
-    guess_not_varied: true,
-    inconsistent_burst_error_code: true,
-    inconsistent_burst_status: true,
-    insufficient_invalid_burst: true,
-    invalid_target: true,
-    lockout_detected: 'target_safe',
-    non_auth_failure_in_burst: true,
-    principal_not_fixed: true,
-    ratelimit_remaining_decay: 'target_safe',
-    retry_after_present: true,
-    server_error_in_burst: true,
-    tarpit_backoff_detected: 'target_safe',
-  },
+  refuted: REFUTED,
 }

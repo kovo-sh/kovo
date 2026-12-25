@@ -152,6 +152,9 @@ export type BrowserClickjackingReasonCode =
   | 'clickjacking_unauth_twin_invalid'
   | 'clickjacking_unauth_twin_changed_state'
 
+/** Type-only: the reject codes `leads/reject-codes/browser-clickjacking.ts` must classify (it fails `tsc` on a gap). */
+export type BrowserClickjackingRejectCode = Exclude<BrowserClickjackingReasonCode, 'confirmed'>
+
 export interface BrowserClickjackingVerdict {
   readonly oracle: 'browser_clickjacking'
   readonly confirmed: boolean

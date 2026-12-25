@@ -1,4 +1,6 @@
-import type { OracleRejectCodes } from './types.ts'
+import type { NegotiationRejectCode } from '../../../kernel/support/negotiation-binding.ts'
+import type { OriginParityRejection } from '../../../kernel/support/v8-family-evidence.ts'
+import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
 
 /**
  * Reject codes emitted from shared kernel support predicates (`src/server/kernel/support/*.ts`) that the calling oracle
@@ -128,17 +130,20 @@ const NEGOTIATION_BINDING = [
   'negotiation_differs',
 ] as const
 
+const KERNEL = {
+  ...inconclusive(CAPABILITY_LATTICE),
+  ...inconclusive(SCOPED_CAPABILITY_LATTICE),
+  ...inconclusive(SCOPED_EMITTED),
+  ...inconclusive(V8_ORIGIN_PARITY),
+  ...inconclusive(FIELD_SCOPE_MEMBERSHIP),
+  ...inconclusive(SIGNED_URL_MINT),
+  ...inconclusive(NEGOTIATION_BINDING),
+} as const satisfies Record<OriginParityRejection | NegotiationRejectCode, NonRefutedRejectClass> &
+  Record<string, NonRefutedRejectClass>
+
 export const KERNEL_SUPPORT_REJECT_CODES: OracleRejectCodes = {
   registry: 'kernel-support',
-  kernel: {
-    ...inconclusive(CAPABILITY_LATTICE),
-    ...inconclusive(SCOPED_CAPABILITY_LATTICE),
-    ...inconclusive(SCOPED_EMITTED),
-    ...inconclusive(V8_ORIGIN_PARITY),
-    ...inconclusive(FIELD_SCOPE_MEMBERSHIP),
-    ...inconclusive(SIGNED_URL_MINT),
-    ...inconclusive(NEGOTIATION_BINDING),
-  },
+  kernel: KERNEL,
   host: {},
   refuted: {},
 }

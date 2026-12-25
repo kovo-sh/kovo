@@ -51,6 +51,47 @@ import { exchangeRefusal, isRefusedExchange } from '../support/canonical-refusal
 import { principalCredParity } from '../support/request-credentials.ts'
 import { type FactCustodyView, sealFactCustodyView } from '../support/scoped-capability-lattice.ts'
 
+/** Type-only: the reject codes `leads/reject-codes/auth-state-machine.ts` must classify (it fails `tsc` on a gap). */
+export type AuthStateMachineRejectCode =
+  | 'actor_not_attacker'
+  | 'anon_consent_present'
+  | 'auth_state_machine_control_operation_unbound'
+  | 'auth_state_machine_control_operation_unobserved'
+  | 'auth_state_machine_readback_operation_unbound'
+  | 'auth_state_machine_readback_operation_unobserved'
+  | 'baseline_already_authorized'
+  | 'confounding_transition_in_window'
+  | 'control_after_readback'
+  | 'control_carries_flawed_parameter'
+  | 'control_not_before_transition'
+  | 'control_not_denied'
+  | 'control_not_paired'
+  | 'control_transition_gap'
+  | 'credential_cross_actor'
+  | 'credential_swap_unattested'
+  | 'credential_weak'
+  | 'cross_principal_handoff'
+  | 'custody_out_of_order'
+  | 'custody_step_aliased'
+  | 'custody_step_missing'
+  | 'denied_commit_credential_rotated'
+  | 'denied_commit_intervening_mutation'
+  | 'denied_commit_prestate_unwitnessed'
+  | 'flawed_parameter_missing'
+  | 'foreign_activity_in_window'
+  | 'graph_integrity'
+  | 'input_malformed'
+  | 'json_walk_budget_exhausted'
+  | 'operation_unbound'
+  | 'origin_mismatch'
+  | 'principal_missing'
+  | 'readback_not_ok'
+  | 'readback_not_read'
+  | 'readback_shape_mismatch'
+  | 'transition_missing_flawed_parameter'
+  | 'transition_not_successful'
+  | 'victim_consent_present'
+
 export interface AuthStateMachineClaim {
   readonly attackerPrincipal: string
   readonly baselineExchangeId: string
@@ -456,8 +497,11 @@ function verdict(
     }),
   })
 }
-const reject = (stage: string, reason: string, ctx?: Ctx): AuthStateMachineVerdict =>
-  verdict(false, stage, reason, ctx)
+const reject = (
+  stage: AuthStateMachineRejectCode,
+  reason: string,
+  ctx?: Ctx,
+): AuthStateMachineVerdict => verdict(false, stage, reason, ctx)
 
 /**
  * C-DENIED-COMMIT (partial-handler bug: the write commits, then a later check answers 401 / 403). A denied write T
@@ -476,7 +520,7 @@ function deniedCommitReject(
   n: FactExchange,
   t: FactExchange,
   r: FactExchange,
-): string | null {
+): AuthStateMachineRejectCode | null {
   if (principalCredParity(b, r) !== 'same') return 'denied_commit_credential_rotated'
   // R3-05: an async job stub of any actor issued before R (even before B) may land its effect inside M..R.
   if (graph.exchanges.some(x => x !== t && x.isJobStub && !v.before(r, x)))

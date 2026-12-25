@@ -121,6 +121,9 @@ export type BrowserCswshReasonCode =
   | 'cswsh_unauth_twin_disclosed'
   | 'cswsh_unauth_twin_changed_state'
 
+/** Type-only: the reject codes `leads/reject-codes/browser-cswsh.ts` must classify (it fails `tsc` on a gap). */
+export type BrowserCswshRejectCode = Exclude<BrowserCswshReasonCode, 'confirmed'>
+
 export interface BrowserCswshVerdict {
   readonly oracle: 'browser_cswsh'
   readonly confirmed: boolean

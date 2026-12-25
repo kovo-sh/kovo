@@ -160,6 +160,9 @@ export type BrowserSsoReasonCode =
   | 'sso_invalid_callback_control_invalid'
   | 'sso_invalid_callback_accepted'
 
+/** Type-only: the reject codes `leads/reject-codes/browser-sso.ts` must classify (it fails `tsc` on a gap). */
+export type BrowserSsoRejectCode = Exclude<BrowserSsoReasonCode, 'confirmed'>
+
 export interface BrowserSsoVerdict {
   readonly oracle: 'browser_sso'
   readonly vulnClass: BrowserSsoInput['vulnClass'] | null

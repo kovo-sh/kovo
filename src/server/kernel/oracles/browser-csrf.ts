@@ -113,6 +113,9 @@ export type BrowserCsrfReasonCode =
   | 'browser_csrf_unauth_twin_invalid'
   | 'browser_csrf_unauth_twin_changed_state'
 
+/** Type-only: the reject codes `leads/reject-codes/browser-csrf.ts` must classify (it fails `tsc` on a gap). */
+export type BrowserCsrfRejectCode = Exclude<BrowserCsrfReasonCode, 'confirmed'>
+
 export interface BrowserCsrfVerdict {
   readonly oracle: 'browser_csrf'
   readonly confirmed: boolean

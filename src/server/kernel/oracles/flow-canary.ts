@@ -554,6 +554,11 @@ export type OobCustodyCode =
   | 'oob_bad_signature'
   | 'oob_out_of_window'
   | 'oob_replayed'
+
+/** Type-only: the reject codes `leads/reject-codes/tenancy.ts` must classify (it fails `tsc` on a gap). */
+export type FlowCanaryRejectCode =
+  | Exclude<FlowCanaryReasonCode, 'confirmed'>
+  | Exclude<OobCustodyCode, 'ok'>
 export interface OobCustodyBinding {
   readonly runNonce: string
   readonly probeExchangeId: string

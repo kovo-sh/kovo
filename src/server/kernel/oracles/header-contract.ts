@@ -81,6 +81,26 @@ import {
   type HostVerifiedExchangeWitness,
 } from './sca-corroborated-cve.ts'
 
+/** Type-only: the reject codes `leads/reject-codes/header-contract.ts` must classify (it fails `tsc` on a gap). */
+export type HeaderContractRejectCode =
+  | 'redirect_browser_nav_document_unreadable'
+  | 'redirect_canary_scan_budget_exceeded'
+  | 'redirect_control_before_variant'
+  | 'redirect_control_object_mismatch'
+  | 'redirect_navigation_body_undeliverable'
+  | 'redirect_round_exchange_outside_arms'
+  | 'redirect_stored_control_not_trigger_twin'
+  | 'redirect_stored_same_session'
+  | 'redirect_stored_trigger_not_navigation'
+  | 'redirect_stored_write_missing_canary'
+  | 'redirect_stored_write_out_of_order'
+  | 'redirect_stored_writer_undeclared'
+  | 'redirect_transcript_missing_arms'
+  | 'redirect_transcript_unwitnessed'
+  | 'redirect_unsafe_method_csrf_protected'
+  | 'redirect_unsafe_method_not_form_deliverable'
+  | 'redirect_variant_not_3xx'
+
 /** Host record of an isolated Chromium session that fetched the target with credentials from the canary origin. */
 export interface BrowserCrossOriginReadWitness {
   readonly hostWitness: HostVerifiedExchangeWitness

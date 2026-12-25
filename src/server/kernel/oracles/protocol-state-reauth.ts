@@ -219,7 +219,7 @@ const ROTATION_REJECTS = {
     'New-credential session not host-attested, fresh and accepted for the probe principal.',
   ],
 } as const
-type RotationGap = keyof typeof ROTATION_REJECTS
+export type RotationGap = keyof typeof ROTATION_REJECTS
 const rotationFail = H.makeFail('step_up_bypass', ROTATION_REJECTS)
 
 /** Async-accepted rotation: a confirmation link still has to be followed before the credential changes. */
@@ -781,7 +781,7 @@ const FSI_REJECTS = {
     'A session mint may precede the bystander read: the bystander session is not proven older.',
   ],
 } as const
-type FsiCode = keyof typeof FSI_REJECTS
+export type FsiCode = keyof typeof FSI_REJECTS
 
 export function evaluateForcedSessionInvalidation(
   input: ForcedSessionInvalidationInput,
@@ -889,7 +889,7 @@ export function evaluateForcedSessionInvalidation(
 // ===== credential_redemption =====
 
 const CR_REJECTS = { ...OPERATION_REJECTS, ...REDEMPTION_REJECTS } as const
-type CrCode = keyof typeof CR_REJECTS
+export type CrCode = keyof typeof CR_REJECTS
 
 export interface CredentialRedemptionInput {
   /** Leaf of the redemption request body carrying the redeemed secret. */

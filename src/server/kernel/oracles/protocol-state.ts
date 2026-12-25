@@ -22,6 +22,7 @@ import {
   assessMassPremise,
   MASS_PREMISE_REJECTS,
   type MassPremiseFields,
+  type MassPremiseCode,
 } from './protocol-state-mass-premise.ts'
 import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
 import {
@@ -34,6 +35,7 @@ import {
   evaluateSerialTwinRace,
   type MixedOpRaceInput,
   type SerialTwinRaceInput,
+  type MixedCode,
 } from './protocol-state-mixed-race.ts'
 import {
   evaluateCredentialRedemption,
@@ -45,7 +47,10 @@ import {
   type ForcedSessionInvalidationInput,
   type CredentialRotationInput,
   MIN_CANARY_CHARS,
+  type CrCode,
+  type FsiCode,
   type LoginGap,
+  type RotationGap,
   type SessionElevationInput,
   type StepArm,
   type StepUpArm,
@@ -67,6 +72,31 @@ import {
   type ReadArm,
   type ReadView,
 } from './protocol-state-readback.ts'
+
+/**
+ * Type-only: the reject codes `leads/reject-codes/protocol-state.ts` must classify (it fails `tsc` on a gap): every key
+ * of the per-oracle reject tables, so a new table row cannot stay unclassified, plus the codes emitted inline.
+ */
+export type ProtocolStateRejectCode =
+  | MassCode
+  | MassPremiseCode
+  | MixedCode
+  | LoginGap
+  | RotationGap
+  | FsiCode
+  | CrCode
+  | 'control_carries_canary'
+  | 'control_inside_window'
+  | 'control_not_same_origin'
+  | 'control_token_not_valid'
+  | 'credential_not_ambient'
+  | 'grace_window_open'
+  | 'probe_canary_unobserved'
+  | 'probe_not_cross_origin'
+  | 'probe_token_not_bypassed'
+  | 'rotation_not_fresh'
+  | 'unknown_effect'
+  | 'unknown_oracle'
 
 export type * from './protocol-state-helpers.ts'
 export type { ProtocolReadArm } from './protocol-state-readback.ts'

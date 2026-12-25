@@ -45,6 +45,33 @@ import { REDACTED_PLACEHOLDER_RE } from '../support/signed-url-parse.ts'
 import { sameWireBody, wireBodyIdentity } from '../support/wire-body-identity.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 
+/** Type-only: the reject codes `leads/reject-codes/app-stated-limits.ts` must classify (it fails `tsc` on a gap). */
+export type AppStatedLimitsRejectCode =
+  | 'operation_unobserved'
+  | 'stated_limit_activity_in_window'
+  | 'stated_limit_arm_missing'
+  | 'stated_limit_baseline_not_denied'
+  | 'stated_limit_credential_swap'
+  | 'stated_limit_credential_unbound'
+  | 'stated_limit_entitled_control_denied'
+  | 'stated_limit_entitled_control_missing'
+  | 'stated_limit_entitled_control_same_principal'
+  | 'stated_limit_header_removed'
+  | 'stated_limit_malformed_input'
+  | 'stated_limit_no_variation'
+  | 'stated_limit_out_of_host_order'
+  | 'stated_limit_recheck_not_denied'
+  | 'stated_limit_request_mismatch'
+  | 'stated_limit_unsafe_method_denial'
+  | 'stated_limit_varied_echoes_denial'
+  | 'stated_limit_varied_not_allowed'
+  | 'stated_limit_varied_not_entitled_content'
+  | 'stated_limit_varied_unreadable'
+  | 'stated_limit_varied_value_server_named'
+  | 'stated_limit_varied_value_unminted'
+  | 'stated_limit_window_elapsed'
+  | 'stated_limit_window_unproven'
+
 /** RFC 9110 §10.2.3 header naming the app's own stated throttle window. */
 const RETRY_AFTER_HEADER = 'retry-after'
 /** One second of `Retry-After` rounding slack (any floor / nearest / ceil rounding stays inside it). */
@@ -80,7 +107,7 @@ export type AppStatedLimit = 'throttle' | 'auth'
 type Fx = FactExchange
 type V = FactCustodyView
 const ORACLE_ID = 'app_stated_limits'
-const reject = (rejectedBy: string): AppStatedLimitsVerdict =>
+const reject = (rejectedBy: AppStatedLimitsRejectCode): AppStatedLimitsVerdict =>
   Object.freeze({
     confirmed: false,
     oracleId: ORACLE_ID,
@@ -159,7 +186,7 @@ function responseSurface(v: V, f: Fx): string | null {
 }
 
 /** The varied header names of `b` over `a`, or a reject code. */
-function variedHeaders(a: Fx, b: Fx): readonly string[] | string {
+function variedHeaders(a: Fx, b: Fx): readonly string[] | AppStatedLimitsRejectCode {
   const [ha, hb] = [headerMap(a), headerMap(b)]
   if (ha === null || hb === null) return 'stated_limit_request_mismatch'
   if ([...ha.keys()].some(k => !hb.has(k))) return 'stated_limit_header_removed'
@@ -173,14 +200,14 @@ function variedHeaders(a: Fx, b: Fx): readonly string[] | string {
   return credential ? 'stated_limit_credential_swap' : varied.map(([k]) => k).sort()
 }
 /** `null` when `f` is a substantive, readable success that is not `denied`'s body, else the failing reject code. */
-function allowedGap(v: V, f: Fx, denied: Fx): string | null {
+function allowedGap(v: V, f: Fx, denied: Fx): AppStatedLimitsRejectCode | null {
   if (!isSubstantiveSuccess(f)) return 'stated_limit_varied_not_allowed'
   const text = v.responseText(f)
   if (text === null || text === '') return 'stated_limit_varied_unreadable'
   return text === v.responseText(denied) ? 'stated_limit_varied_echoes_denial' : null
 }
 /** `null` when `b` is `a`'s request (operation, origin, path + query, body; header plane when `plane`). */
-function requestGap(v: V, a: Fx, b: Fx, plane: boolean): string | null {
+function requestGap(v: V, a: Fx, b: Fx, plane: boolean): AppStatedLimitsRejectCode | null {
   return sameBody(v, a, b) &&
     a.pathAndQuery === b.pathAndQuery &&
     bindingGap(v, a, b, plane) === null

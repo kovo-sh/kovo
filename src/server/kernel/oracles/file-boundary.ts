@@ -197,6 +197,9 @@ export type FileBoundaryReasonCode =
   | 'archive_self_download'
   | 'foreign_activity_in_window'
 
+/** Type-only: the reject codes `leads/reject-codes/file-boundary.ts` must classify (it fails `tsc` on a gap). */
+export type FileBoundaryRejectCode = Exclude<FileBoundaryReasonCode, 'confirmed'>
+
 export interface FileBoundaryVerdict {
   readonly confirmed: boolean
   readonly oracleId: 'file_boundary'
