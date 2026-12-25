@@ -97,16 +97,13 @@ export type ArmEvidence = {
   readonly [A in SettlementArm]: EvidenceOf<(typeof GENERATED_PROJECTOR_SETTLEMENTS)[A]>
 }
 
-/** The one arm the host never sends for: `prepared-arm-settlement.ts` reads its recorded round and only routes it. */
-type SendFreeArm = 'auth_state_machine'
+/** Every arm the host may still send for; the other one's recorded round is only routed (`prepared-arm-settlement.ts`). */
+export type SendingArm = Exclude<SettlementArm, 'auth_state_machine'>
 
 /** The generated preparation index: a sending arm without one, or one readying other evidence than its builder reads, is a tsc error. */
 export type ArmPreparationIndex = {
-  readonly [A in Exclude<SettlementArm, SendFreeArm>]: ArmPrepare<ArmEvidence[A]>
+  readonly [A in SendingArm]: ArmPrepare<ArmEvidence[A]>
 }
-
-/** Every arm's preparation: the generated ones and the send-free arm's routing. */
-export type ArmPreparationTable = { readonly [A in SettlementArm]: ArmPrepare<ArmEvidence[A]> }
 
 /** Every settlement arm's one settlement. */
 export type ArmSettlementTable = { readonly [A in SettlementArm]: ProjectorSettle<ArmEvidence[A]> }
