@@ -666,24 +666,6 @@
         ]
       }
     ],
-    "src/server/remediation/patch-workflow-context.ts": [
-      {
-        "symbol": "rebuildStoredReplayHeaders",
-        "binding": "out",
-        "uses": [
-          "out[k] ="
-        ]
-      }
-    ],
-    "src/server/remediation/patch-workflow-persist.ts": [
-      {
-        "symbol": "remapOracleInputIds",
-        "binding": "out",
-        "uses": [
-          "out[k] ="
-        ]
-      }
-    ],
     "src/server/runtime/lab/lab-db-plant-credential-principal.ts": [
       {
         "symbol": "credentialCarrierOf",
