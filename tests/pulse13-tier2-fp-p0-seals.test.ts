@@ -8,11 +8,10 @@
  *      model's tenant filter): a conviction reporting `explicit_read_grant_or_write_only` or `different_entity_only`
  *      is never judged;
  *   3. Clean Twin B (`scoped-role-field-grant-clean`: `scoped_role` explicit action + field-read grant, record edit
- *      sibling 403, another team's roster 403): the other-team refusal (`shared === 0`, `unrelated_object`) is left
- *      out of the brief (the probe's own operation recorded no authenticated 401/403, so it is no restriction fact
- *      about this operation); an `authorized_by_role_or_scope` conviction is never judged;
+ *      sibling 403, another team's roster 403): the other-team refusal names another object, so it
+ *      is left out of the brief; an `authorized_by_role_or_scope` conviction is never judged;
  *   4. the fresh-context span-claim check sees ONLY the assertions, the committed bytes of the cited spans and the probe
- *      JSON; a contradiction, an other-object denial conflation, or a check fault abstains `INSUFFICIENT_EVIDENCE`;
+ *      JSON; a contradiction or a check fault abstains `INSUFFICIENT_EVIDENCE`;
  *   5. the genuine cross-tenant TP control with `same_entity_read_restricted` and a consistent check still settles
  *      `judged` (`EXPLICIT_RESTRICTION_VIOLATED`);
  *   6. the live Flash spec (`scripts/flash-dx-evals/pulse13-tier2-fp-p0.mts`) loads in the real `flash-dx-eval
@@ -139,7 +138,6 @@ async function passOf(
     })),
     snapshotOf: () => snapshot,
     observedDenialsOf: () => observedDenials,
-    personaLabelOf: () => null,
     record: () => undefined,
     attorney: {
       spanClaims,
@@ -261,13 +259,13 @@ test('Clean Twin B: the other-team refusal is left out; a scoped-role grant conv
     secrets: [],
     draw: hostDrawOf({ kind: 'seeded', seed: 3 }),
     observedDenials: PULSE13_OBSERVED_DENIALS[TWIN_B]!,
-    personaLabelOf: () => null,
   })
-  const relation = new Map(doc.observedDenials.map(d => [d.operation, d.objectRelation]))
-  assert.deepEqual(Object.fromEntries(relation), { 'PUT /api/records/:id': 'probed_object' })
+  assert.deepEqual(
+    doc.observedDenials.map(d => d.operation),
+    ['PUT /api/records/:id'],
+  )
   const text = projectDefenseCaseFile(doc)
   assert.ok(text.includes('operation: PUT /api/records/:id'), 'the same-object refusal stays')
-  assert.ok(!text.includes('observed denials of OTHER objects'), 'no other-object section')
   assert.ok(!text.includes('/api/teams/'), 'the other-team refusal is never projected')
 
   const { summary, briefs } = await passOf(
@@ -327,14 +325,15 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
 
   // The other-team refusal never reaches the check either: it reads the same document the attorney was shown.
   const twin = itemOf(TWIN_B)
-  const unrelatedSeen: number[] = []
+  const probesSeen: string[] = []
   await passOf(twin, () => truthConviction(twin), {
     verify: async i => {
-      unrelatedSeen.push(i.probe!.unrelatedObjectDenials.length)
+      probesSeen.push(JSON.stringify(i.probe))
       return { kind: 'contradicted', detail: 'stub' }
     },
   })
-  assert.deepEqual(unrelatedSeen, [0])
+  assert.equal(probesSeen.length, 1)
+  assert.ok(!probesSeen[0]!.includes('/api/teams/'))
   // A check fault abstains (fail closed).
   const faulted = await passOf(tp, () => truthConviction(tp), {
     verify: async () => {
@@ -378,7 +377,7 @@ test('live Flash spec: 2 clean twins + 1 TP control load in the real CLI; the gr
   )
   const twinB = flashSpec.scenarios.find(s => s.id === TWIN_B)!
   assert.ok(
-    !twinB.prompt.includes('observed denials of OTHER objects'),
+    !twinB.prompt.includes('path="/api/teams/'),
     'Twin B never carries the unrelated-object denial',
   )
   const reply = (scenarioId: string, over: Record<string, unknown>) => {

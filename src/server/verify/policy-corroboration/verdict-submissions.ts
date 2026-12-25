@@ -3,6 +3,10 @@
  * (`checkSubmitVerdictCall`, resubmission after every malformed call), the same resubmission for a conviction citing
  * nothing, a sticky self-contradiction, and exactly ONE span-verification resubmission.
  *
+ * A call is read as a verdict only when it is the ONLY tool call of its assistant turn. Beside any other call it was
+ * written before that call's result existed (a source read or a second verdict), so it cannot rest on it: it is answered
+ * with a tool result asking for a verdict on its own, and settles nothing, though what it admits still stands.
+ *
  * A conviction that contradicts its own structured fact (`selfContradictionOf`, e.g. `checked_and_held`) admits the
  * access is open. The admission stands: the call is rejected once, and any later conviction, or a second contradiction,
  * ends the conversation without a verdict (it abstains). Only an acquittal or `INSUFFICIENT_EVIDENCE` may follow, so the
@@ -34,7 +38,6 @@ import {
   SUBMIT_VERDICT_TOOL_NAME,
   submitVerdictRejectionText,
 } from './submit-verdict.ts'
-import { replyGapOf } from './reviewer-reply.ts'
 
 /** The run's pinned intake commit and liveness grammar: the same pair `runTier2JudgedPass` settles with. */
 export interface CitationSource {
@@ -43,10 +46,11 @@ export interface CitationSource {
 }
 
 export interface VerdictSubmissions {
-  /** Check one raw `submit_verdict` call: `accepted` ends the conversation, `rejected` is its tool result. */
-  readonly submit: (rawArguments: string) => SubmitVerdictCall
-  /** A call the turn guard refused (`judged-turn-verdict-guard.ts`): never a verdict, but its admission still stands. */
-  readonly withhold: (rawArguments: string) => void
+  /**
+   * Check one raw `submit_verdict` call of a turn that made `turnToolCalls` tool calls in total: `accepted` ends the
+   * conversation, `rejected` is its tool result.
+   */
+  readonly submit: (turnToolCalls: number, rawArguments: string) => SubmitVerdictCall
   /** What the conversation settles with when it ends without an accepted call. */
   readonly unfinished: () => AttorneyInvocation
 }
@@ -64,11 +68,12 @@ function spanRetryTextOf(
 ): string | null {
   const parse = decodeSubmitVerdict(args, brief)
   if (parse.kind !== 'parsed') return null
-  const checks = verifyCitedSpans(source.liveness, source.repo, parse.reply.citations)
-  // The authoritative gate's own reading decides: only `span_unverified` (label, steelman, citation count all pass) is retried.
-  const gap = replyGapOf(parse.reply, checks)
-  if (!('reason' in gap) || gap.reason !== 'span_unverified') return null
+  const { label, steelmanDefense, citations } = parse.reply
+  // Another label, or a blank steelman, abstains whatever its spans resolve to: nothing a corrected span could change.
+  if (label !== 'EXPLICIT_RESTRICTION_VIOLATED' || steelmanDefense.trim() === '') return null
+  const checks = verifyCitedSpans(source.liveness, source.repo, citations)
   const rejected = checks.flatMap(c => (c.kind === 'rejected' ? [c] : []))
+  if (rejected.length === 0) return null
   return [
     `${SUBMIT_VERDICT_TOOL_NAME} rejected (span_unverified): ${rejected.length} of ${checks.length} cited spans ` +
       'did not resolve at the intake commit:',
@@ -77,6 +82,15 @@ function spanRetryTextOf(
       'This is the only span resubmission: if any citation still fails to resolve, the verdict abstains.',
   ].join('\n')
 }
+
+const notSoleCall = (turnToolCalls: number): SubmitVerdictCall => ({
+  kind: 'rejected',
+  toolResult:
+    `${SUBMIT_VERDICT_TOOL_NAME} rejected (not_sole_tool_call): this turn made ${turnToolCalls} tool calls, so the ` +
+    `verdict was written before their results. Read them, then call ${SUBMIT_VERDICT_TOOL_NAME} as the only tool ` +
+    'call of a turn.',
+  invocation: { kind: 'failed', detail: 'verdict_not_sole_tool_call' },
+})
 
 /** The conversation ends with no verdict: its conviction contradicts a fact it admitted earlier. */
 const stickyContradiction = (detail: string): SubmitVerdictCall => ({
@@ -104,13 +118,13 @@ export function createVerdictSubmissions(
     return { checked, decoded, admitted: decoded === null ? null : selfContradictionOf(decoded) }
   }
   return {
-    withhold: rawArguments => {
-      const { admitted } = read(rawArguments)
-      if (admitted !== null && admission.kind === 'none')
-        admission = { kind: 'admitted', detail: admitted }
-    },
-    submit: rawArguments => {
+    submit: (turnToolCalls, rawArguments) => {
       const { checked, decoded, admitted } = read(rawArguments)
+      if (turnToolCalls !== 1) {
+        if (admitted !== null && admission.kind === 'none')
+          admission = { kind: 'admitted', detail: admitted }
+        return notSoleCall(turnToolCalls)
+      }
       // A conviction that only lacks a citation role is still a conviction (nothing else earns that reason).
       const convicts =
         (decoded?.kind === 'parsed' && decoded.reply.label === 'EXPLICIT_RESTRICTION_VIOLATED') ||

@@ -304,7 +304,6 @@ async function passOf(
     snapshotOf: (_, w) =>
       w.kind === 'sealed' && w.kisSnapshotId === 'alternate' ? alternate : (argued ?? snapshot),
     observedDenialsOf: () => [],
-    personaLabelOf: () => null,
     record: () => undefined,
     attorney: {
       spanClaims: SCRIPTED_SPAN_CLAIMS,

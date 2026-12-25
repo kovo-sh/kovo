@@ -33,7 +33,6 @@ import {
   UNTRUSTED_DATA_RULE,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { exportPinnedTree } from '../src/server/verify/policy-corroboration/intake-pin.ts'
-import { submitTurnVerdict } from '../src/server/verify/policy-corroboration/judged-turn-verdict-guard.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
   pinRepoIntake,
@@ -185,7 +184,6 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
     ],
     snapshotOf: snapshot,
     observedDenialsOf: () => [],
-    personaLabelOf: () => null,
     record: () => undefined,
     attorney: {
       argue: async () => invocation,
@@ -244,19 +242,19 @@ test('F15: a verdict beside any other tool call never settles; its admission sti
   const valid = JSON.stringify(conviction)
 
   const submissions = open()
-  const bundled = submitTurnVerdict(submissions, 2, valid)
+  const bundled = submissions.submit(2, valid)
   assert.ok(bundled.kind === 'rejected')
   assert.match(bundled.toolResult, /not_sole_tool_call/)
   assert.equal(submissions.unfinished().kind, 'failed', 'a bundled verdict never settles the lead')
-  assert.deepEqual(submitTurnVerdict(submissions, 1, valid), {
+  assert.deepEqual(submissions.submit(1, valid), {
     kind: 'accepted',
     invocation: { kind: 'submitted', args: conviction },
   })
 
   const admitting = open()
   const admission = { ...conviction, platformGlobalAuthority: 'checked_and_held' }
-  submitTurnVerdict(admitting, 2, JSON.stringify(admission))
-  const flipped = submitTurnVerdict(admitting, 1, valid)
+  admitting.submit(2, JSON.stringify(admission))
+  const flipped = admitting.submit(1, valid)
   assert.ok(flipped.kind === 'accepted' && flipped.invocation.kind === 'failed')
   assert.match(flipped.invocation.detail, /^sticky_contradiction: /)
 })

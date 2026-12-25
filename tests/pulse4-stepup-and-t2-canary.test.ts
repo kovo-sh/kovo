@@ -198,7 +198,6 @@ const caseFileOf = (snapshot: KernelInputSnapshotV1): string =>
       secrets: [],
       draw: hostDrawOf({ kind: 'seeded', seed: 7 }),
       observedDenials: [],
-      personaLabelOf: () => null,
     }),
   )
 
@@ -206,7 +205,9 @@ const probeBodyLine = (text: string): string => {
   const lines = text.split('\n')
   const at = lines.findIndex(l => l.includes('slot=probe'))
   assert.ok(at >= 0, text)
-  return lines[at + 1]!
+  const line = lines[at + 2] ?? ''
+  assert.ok(line.trim().startsWith('response: '), text)
+  return line
 }
 
 // Built at runtime so provider secret scanners never see a live-key-shaped literal in source.
@@ -217,7 +218,7 @@ describe('PULSE4 Tier 2 case file: canary-bearing probe beside an empty control'
     const body = JSON.stringify({ apiKey: CANARY, label: 'rotated' })
     const text = caseFileOf(canarySnapshot({ responseBody: body, responseJson: JSON.parse(body) }))
     assert.ok(probeBodyLine(text).includes(CANARY), probeBodyLine(text))
-    assert.ok(text.includes('body: "[]"'), 'the empty control body is projected beside it')
+    assert.ok(text.includes('response: "[]"'), 'the empty control body is projected beside it')
   })
 
   it('a non-canary value under the same key still redacts (shielding is canary-exact)', () => {

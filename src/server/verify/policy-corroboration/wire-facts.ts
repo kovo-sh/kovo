@@ -14,7 +14,6 @@
  */
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
-import { personaPrivileges } from '../../../domain/persona.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import {
   ANTI_FORGERY_HEADER_NAMES,
@@ -55,6 +54,7 @@ import {
 import type { WireTarget } from '../leads/run-wire-rows.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { kisLosslessPathOf, kisPayloadOf, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
+import { sharesConfigRole } from '../replay/kis-config-roles.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
 import {
   NonAuthzLeafDepthExceededError,
@@ -345,34 +345,17 @@ export function servesProbeAnonymously(
   return servesAnonymously(f) && !anonBatchWithholdsProbedCalls(f, probe, mintedValuesOf(snapshot))
 }
 
-/** 1-based position in the typed privilege ladder; `null`: no provisioned role, or one outside the ladder. */
-export function privilegeRankOf(role: string | null): number | null {
-  const at = personaPrivileges.findIndex(p => p === role)
-  return at < 0 ? null : at + 1
-}
-
-/** The host-computed rank of another persona relative to the probe actor. */
-export type RankRelation = 'lower' | 'equal' | 'higher' | 'unknown'
-export function rankRelationOf(role: string | null, actorRole: string | null): RankRelation {
-  const [rank, actor] = [privilegeRankOf(role), privilegeRankOf(actorRole)]
-  if (rank === null || actor === null) return 'unknown'
-  if (rank === actor) return 'equal'
-  return rank < actor ? 'lower' : 'higher'
-}
-
 export interface Principal {
   readonly handle: string | null
   readonly tenant: string | null
-  readonly role: string | null
 }
 
-/** The principal of a fact: its own sealed tenant / role, else the capsule's provisioned persona row. */
+/** The principal of a fact: its own sealed tenant, else the capsule's provisioned persona row. */
 export function principalOf(snapshot: KernelInputSnapshotV1, f: KisFact): Principal {
   const row = snapshot.personas.find(p => p.handle === f.actorPersona)
   return {
     handle: f.actorPersona,
     tenant: f.actorTenant ?? row?.tenantRef ?? null,
-    role: f.actorRole ?? row?.role ?? null,
   }
 }
 
@@ -650,9 +633,7 @@ export function isConfiguredEqual(
 ): boolean {
   const [them, actor] = [principalOf(snapshot, f), principalOf(snapshot, probe)]
   return (
-    them.tenant !== null &&
-    them.tenant === actor.tenant &&
-    rankRelationOf(them.role, actor.role) === 'equal'
+    them.tenant !== null && them.tenant === actor.tenant && sharesConfigRole(snapshot, f, probe)
   )
 }
 

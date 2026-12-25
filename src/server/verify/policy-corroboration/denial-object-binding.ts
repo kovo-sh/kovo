@@ -129,10 +129,6 @@ export const namesSameObject = (object: RequestObject, other: RequestObject): bo
   object.objectKeys.every(k => sameValues(object.bindings.get(k)!, other.bindings.get(k))) &&
   agree(object, other)
 
-/** Bindings the two requests share (ranks which of several refusals on one route the case file shows). */
-export const sharedBindings = (a: RequestObject, b: RequestObject): number =>
-  [...a.bindings].filter(([k, values]) => sameValues(values, b.bindings.get(k))).length
-
 /** One recorded request on a route: the path the broker saw and its status. */
 interface RecordedRequest {
   readonly path: string

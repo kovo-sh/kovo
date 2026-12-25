@@ -281,7 +281,6 @@ describe('an explore lead at review', () => {
         secrets: [],
         draw: hostDrawOf({ kind: 'seeded', seed: 1 }),
         observedDenials: [],
-        personaLabelOf: () => null,
       })
       assert.deepEqual(
         timeline.map(row => row.path),

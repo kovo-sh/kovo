@@ -328,16 +328,13 @@ function shownOf(
   snapshot: KernelInputSnapshotV1,
   pathTemplate = MEMBER_ROUTE,
 ): { readonly caseFile: string; readonly probe: string } {
-  // Not a fresh literal at the call: `personaLabelOf` is retired by the case file cutover.
-  const input = {
+  const doc = defenseCaseDocOf({
     lead: { method: probeIn(snapshot).method, pathTemplate },
     snapshot,
     secrets: [],
-    draw: hostDrawOf({ kind: 'seeded' as const, seed: 46 }),
+    draw: hostDrawOf({ kind: 'seeded', seed: 46 }),
     observedDenials: [SELF_REFUSED],
-    personaLabelOf: () => 'Plain Member',
-  }
-  const doc = defenseCaseDocOf(input)
+  })
   return { caseFile: projectDefenseCaseFile(doc), probe: JSON.stringify(spanClaimProbeOf(doc)) }
 }
 
@@ -381,7 +378,6 @@ async function promotionBrief(): Promise<AttorneyBrief> {
     leads: leads.map(l => ({ ...storedLeadOf('run', l), pathTemplate: MEMBER_ROUTE })),
     snapshotOf: () => snapshot,
     observedDenialsOf: () => [SELF_REFUSED],
-    personaLabelOf: () => null,
     record: () => undefined,
     onAbstain: () => undefined,
     attorney: {
@@ -461,7 +457,7 @@ lands(
   async () => {
     const { caseFile } = await promotionBrief()
     assert.match(caseFile, PROMOTE_SHOWN)
-    assert.match(caseFile, /status=403 (?:refused_party|rank_vs_actor)=self/)
+    assert.match(caseFile, /status=403 refused_party=self/)
   },
 )
 
@@ -553,7 +549,7 @@ lands('conviction_core', 'G3: a live conviction with no citation is asked again'
     repo,
     liveness: LEXICAL_SPAN_LIVENESS,
   })
-  assert.equal(live.submit(JSON.stringify({ ...REPLY, citations: [] })).kind, 'rejected')
+  assert.equal(live.submit(1, JSON.stringify({ ...REPLY, citations: [] })).kind, 'rejected')
 })
 
 // ------------------------------------------------------------------------------------------------

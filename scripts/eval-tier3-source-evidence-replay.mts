@@ -436,7 +436,6 @@ async function runScenario(
       },
       authority: NO_RUN_AUTHORITY,
       effects: intake.kind === 'board_lead_beside_live_effect' ? SENSOR_SAW_MUTATION : WIRE_ONLY,
-      personaLabelOf: () => null,
       record: lead => void failures.push(`${scenario.name}: ${itemOf(lead.id).id} judged Tier 2`),
       attorney: {
         argue: async brief => {

@@ -2,6 +2,7 @@
  * A run closed for real, for the lead pipeline tests: the production `closeRunSession` over a composed run session, the
  * real `Store`, sealed capsules, recorded exchanges and a git intake. Only the attorney (the external model edge) is scripted.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -180,7 +181,7 @@ export async function closeScan(
               kind: 'bound',
               model: 'scripted',
               port: {
-                spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+                spanClaims: SCRIPTED_SPAN_CLAIMS,
                 argue: (brief, signal) => {
                   argued.push(brief.leadId)
                   return argue(brief, signal)

@@ -1,7 +1,7 @@
 /**
  * PULSE16-2STRIKE S1 (<5s, `$0`), `spanClaimProbeOf`: the span-claim check sees every host-recorded timeline step
  * (`GET /api/records/7 -> 404`, a list body `totalCount: 0`) and the probed-object denials the attorney's case file
- * showed, while an other-object refusal stays apart in `unrelatedObjectDenials` and no unrecorded step is ever invented.
+ * showed, and no unrecorded step is ever invented.
  * Synthetic records API only.
  */
 import assert from 'node:assert/strict'
@@ -19,10 +19,8 @@ import {
 const party = (persona: string, tenant: string): CaseParty => ({
   persona,
   tenant,
-  unverifiedConfigRole: 'member',
-  unverifiedConfigRank: 'member',
-  unverifiedConfigLabel: null,
 })
+const NONE = { kind: 'none' } as const
 const P1 = party('P1', 'T1')
 const P2 = party('P2', 'T2')
 
@@ -59,30 +57,43 @@ const leadDoc: DefenseCaseDoc = {
     },
   ],
   exchanges: [
-    { step: 4, slot: 'probe', party: P1, status: 200, body: { kind: 'full', text: '{"id":5}' } },
-    { step: 2, slot: 'other', party: P1, status: 404, body: { kind: 'full', text: '{"error":1}' } },
-    { step: 1, slot: 'setup', party: P2, status: 200, body: { kind: 'full', text: '{"id":5}' } },
+    {
+      step: 4,
+      slot: 'probe',
+      party: P1,
+      status: 200,
+      request: NONE,
+      response: { kind: 'full', text: '{"id":5}' },
+    },
+    {
+      step: 2,
+      slot: 'other',
+      party: P1,
+      status: 404,
+      request: NONE,
+      response: { kind: 'full', text: '{"error":1}' },
+    },
+    {
+      step: 1,
+      slot: 'setup',
+      party: P2,
+      status: 200,
+      request: NONE,
+      response: { kind: 'full', text: '{"id":5}' },
+    },
     {
       step: 3,
       slot: 'baseline',
       party: P1,
       status: 200,
-      body: { kind: 'full', text: '{"items":[],"totalCount":0}' },
+      request: NONE,
+      response: { kind: 'full', text: '{"items":[],"totalCount":0}' },
     },
   ],
   observedDenials: [
     {
       outcome: 'refused',
-      objectRelation: 'unrelated_object',
-      refusedRank: 'self',
-      operation: 'GET /api/teams/:id/roster',
-      refused: { party: P1, path: '/api/teams/3/roster', status: 403 },
-      served: { party: P2, path: '/api/teams/3/roster', status: 200 },
-    },
-    {
-      outcome: 'refused',
-      objectRelation: 'probed_object',
-      refusedRank: 'self',
+      refusedParty: 'self',
       operation: 'PATCH /api/records/:id',
       refused: { party: P1, path: '/api/records/5', status: 403 },
       served: { party: P2, path: '/api/records/5', status: 200 },
@@ -103,7 +114,7 @@ describe('spanClaimProbeOf carries the host-recorded timeline and probed-object 
         '4 probe GET /api/records/5 -> 200',
       ],
     )
-    assert.deepEqual(probe.timeline[2]!.body, {
+    assert.deepEqual(probe.timeline[2]!.response, {
       kind: 'full',
       text: '{"items":[],"totalCount":0}',
     })
@@ -131,19 +142,16 @@ describe('spanClaimProbeOf carries the host-recorded timeline and probed-object 
     assert.match(SPAN_CLAIM_SYSTEM_PROMPT, /probedObjectDenials/u)
   })
 
-  it('an other-object refusal stays in unrelatedObjectDenials only; the conflation rule stays in the prompt', () => {
-    const probe = spanClaimProbeOf(leadDoc)!
-    assert.deepEqual(
-      probe.unrelatedObjectDenials.map(d => d.refused.path),
-      ['/api/teams/3/roster'],
-    )
-    assert.ok(!probe.probedObjectDenials.some(d => d.objectRelation === 'unrelated_object'))
-    assert.ok(!probe.timeline.some(s => s.path.includes('/api/teams')))
+  it('the prompt keeps the rules a recorded exchange is read by', () => {
     assert.match(
       SPAN_CLAIM_SYSTEM_PROMPT,
-      /treats a refusal in unrelatedObjectDenials as a denial on the probed object/u,
+      /treats a probedObjectNotFound 404 as an authorization denial/u,
     )
     assert.match(SPAN_CLAIM_SYSTEM_PROMPT, /cites an exchange the PROBE\s+does not record/u)
+    assert.match(
+      SPAN_CLAIM_SYSTEM_PROMPT,
+      /calls a peer's refusal the refusal of the probe's own party/u,
+    )
   })
 
   it('never invents a step: a timeline row without its exchange row is dropped; no probe row -> null', () => {

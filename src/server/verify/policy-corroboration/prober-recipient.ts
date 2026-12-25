@@ -12,13 +12,13 @@
  * A number seen anywhere else in a response is no identity. Left out: everything that is the owner's identity too, and a
  * handle that spells a role (`{"role":"member"}` grants a role, it names nobody).
  */
-import { personaPrivileges } from '../../../domain/persona.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { readOwnPrimaryId } from '../../kernel/support/rbac-wire-premise-kit.ts'
 import { jsonPathLeaves, selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { spellsConfigRole } from '../replay/kis-config-roles.ts'
 import {
   decodedRequestOf,
   isAnonymousKisFact,
@@ -98,16 +98,10 @@ function proberIdentifiersOf(
 ): ReadonlySet<string> {
   const [me, them] = [principalOf(snapshot, probe), principalOf(snapshot, owner)]
   if (me.handle === null || them.handle === null) return new Set()
-  const roles = new Set(
-    [
-      ...personaPrivileges,
-      ...snapshot.personas.map(p => p.role),
-      ...snapshot.facts.map(f => f.actorRole),
-    ].map(selfIdNorm),
-  )
   const setOf = (values: readonly unknown[]): Set<string> =>
     new Set(values.map(selfIdNorm).filter(v => v !== ''))
-  const handleOf = (handle: string): string[] => (roles.has(selfIdNorm(handle)) ? [] : [handle])
+  const handleOf = (handle: string): string[] =>
+    spellsConfigRole(snapshot, handle) ? [] : [handle]
 
   const sealed = snapshot.runGrantCustody?.proberIdentity
   const attested = setOf([
