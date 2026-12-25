@@ -525,7 +525,11 @@ export async function openTwoRoleRun(
         readonly route: string
         readonly oracle: string
       },
-    ): void => persistLead({ ...lead, mode: 'child', targetArea: lead.area, source: 'board_lead' }),
+    ): void =>
+      persistLead({
+        ...lead,
+        ...{ routePath: null, mode: 'child', targetArea: lead.area, source: 'board_lead' },
+      }),
     /** The run's sealed capsules, in attempt order. */
     capsules: (): { readonly id: string; readonly snapshot: KernelInputSnapshotV1 }[] => {
       const reader = storage.createKisExchangeReader(run.id)

@@ -178,6 +178,7 @@ describe('coding-swarm source leads persist at emission time', () => {
           targetArea: 'src/orders',
           text: LEAD_TEXT,
           route: 'GET /orders/:id',
+          routePath: '/orders/:id',
           oracle: null,
           source: 'board_lead',
         },
@@ -188,6 +189,7 @@ describe('coding-swarm source leads persist at emission time', () => {
           targetArea: null,
           text: FINAL_TEXT,
           route: null,
+          routePath: null,
           oracle: null,
           source: 'final_reply',
         },
@@ -203,6 +205,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       targetArea: 'src/orders',
       text: LEAD_TEXT,
       route: null,
+      routePath: null,
       oracle: null,
       source: 'board_lead',
     }
@@ -318,6 +321,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       targetArea: 'src/orders',
       text: `${LEAD_TEXT} (fixture token ${synthetic}) @w9`,
       route: null,
+      routePath: null,
       oracle: null,
       source: 'board_lead',
     })
@@ -345,6 +349,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       targetArea: null,
       text: `tenant is read from the request:\n${headers}`,
       route: 'GET /orders/:id',
+      routePath: null,
       oracle: null,
       source: 'board_lead',
     })
@@ -365,9 +370,12 @@ describe('coding-swarm source leads persist at emission time', () => {
     ])
     const text = `renders <form action="/settings"> & uses ${synthetic} ${'handler detail '.repeat(100)}end`
     const base = { workerId: 'w1', mode: 'child', area: 'src/api', targetArea: null } as const
-    const anchor = { route: 'POST /settings', oracle: 'csrf' }
+    const anchor = { route: 'POST /settings', routePath: null, oracle: 'csrf' }
     persist({ ...base, ...anchor, text, source: 'board_lead' })
-    persist({ ...base, route: null, oracle: null, text: 'final words', source: 'final_reply' })
+    persist({
+      ...{ ...base, route: null, routePath: null, oracle: null },
+      ...{ text: 'final words', source: 'final_reply' },
+    })
     persist({ ...base, ...anchor, text: 'wire anomaly', source: 'wire_fact' })
     const [lead, ...rest] = store.listBoardLeads(runId)
     assert.deepEqual(rest, [], 'only kovo-board leads are Tier 3 intake')

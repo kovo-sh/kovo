@@ -72,6 +72,7 @@ import {
   servesAnonymously,
   servesProbeAnonymously,
   type AnonVetoScope,
+  type ExactTarget,
   type ProbedObject,
 } from '../policy-corroboration/wire-facts.ts'
 import { leadOrigin, sameLeadOperation } from './explore-lead-admission.ts'
@@ -152,9 +153,13 @@ export type WireLeadDrop =
   | 'operation_kernel_refuted'
   | 'operation_anon_2xx'
   | 'duplicate_operation'
-/** An operation the recorded wire refuted for one oracle (`vulnClass`: the class a lead of that oracle carries). */
+/**
+ * One object of an operation the recorded wire refuted for one oracle (`vulnClass`: the class a lead of that oracle
+ * carries). It says nothing about another object of the same route template.
+ */
 export interface WireVetoedOperation extends LeadOperation {
   readonly vulnClass: string
+  readonly target: ExactTarget
 }
 export interface WireLeadSelection {
   readonly leads: readonly KernelRejectLead[]
@@ -162,7 +167,7 @@ export interface WireLeadSelection {
   /** Rejected capsules whose refutation / integrity failure suppresses their operation (any family). */
   readonly refutingCapsules: number
   /**
-   * Every (operation, oracle) dropped as `operation_kernel_refuted` / `operation_anon_2xx` that left no lead of its own:
+   * Every object of an (operation, oracle) dropped as `operation_kernel_refuted` / `operation_anon_2xx` that left no lead of its own:
    * the post-loop review never argues a source-only claim of that question there. A setup gap, an unserved probe or an
    * inadmissible reject class is no veto.
    */
@@ -635,7 +640,7 @@ function selectFromSummaries(
   }[] = []
   const byClaim = new Map<string, (typeof picks)[number]>()
   const objects = new Set<string>()
-  const vetoed = new Map<string, WireVetoedOperation>()
+  const vetoed = new Map<string, { readonly claim: string; readonly veto: WireVetoedOperation }>()
   for (const r of rows) {
     if (r.outcome !== 'rejected') continue
     const b = r.bound
@@ -649,7 +654,11 @@ function selectFromSummaries(
     const object = witnessObjectKey(r.oracle, b)
     const veto = (reason: 'operation_kernel_refuted' | 'operation_anon_2xx'): void => {
       count(reason)
-      vetoed.set(claim, { origin: b.origin, operationKey: b.operationKey, vulnClass: r.oracle })
+      const target = { path: b.probePath, object: b.probeObject }
+      vetoed.set(JSON.stringify([claim, target]), {
+        claim,
+        veto: { origin: b.origin, operationKey: b.operationKey, vulnClass: r.oracle, target },
+      })
     }
     if ((!outcomeIsOk(foldStatus(b.probeStatus)) && !b.probeLivePrg) || b.probeIsAnon)
       count('probe_not_live_authenticated_2xx')
@@ -693,7 +702,7 @@ function selectFromSummaries(
     }),
   )
   // An admitted attempt on another object or persona keeps the claim open: only a claim with no lead left is vetoed.
-  const wireVetoes = [...vetoed].flatMap(([claim, v]) => (byClaim.has(claim) ? [] : [v]))
+  const wireVetoes = [...vetoed.values()].flatMap(v => (byClaim.has(v.claim) ? [] : [v.veto]))
   return { leads, drops, refutingCapsules: refuting.length, wireVetoes }
 }
 

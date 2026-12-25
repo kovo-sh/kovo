@@ -19,7 +19,8 @@
  * `METHOD /path` operation; a board post whose question a sealed lead's own source review argues on its exact operation,
  * or on an operation whose live effect answers its question here (each post is
  * decided on its own class, and the ones left open are one case); a board post whose question the wire already refuted on
- * its operation (`refuted_on_wire`: a kernel refutation or an anonymous serve the lead selector dropped a probe for, or a
+ * the exact object it names (`namesRefutedObject`; a post about a whole `/docs/:id` route stays open when one document is
+ * refuted; `refuted_on_wire`: a kernel refutation or an anonymous serve the lead selector dropped a probe for, or a
  * lead refused here as a public object or a sensor-confirmed no-op; a setup gap or an unserved probe refutes nothing). A
  * publicly served object and a sensor-confirmed no-op are refused for every review; so is a polluted `explore_unproved`
  * read, which has no sealed capsule a Tier 3 row could name.
@@ -72,7 +73,7 @@ import {
   settlesReviewOf,
   type ReviewPremise,
 } from './verdict-facts-shared.ts'
-import { reviewedOperationOf } from './wire-facts.ts'
+import { exactTargetOf, reviewedOperationOf, type ExactTarget } from './wire-facts.ts'
 
 /** A lead whose live effect the host sealed: the ONLY case a Tier 2 reviewer is shown. */
 export type SealedEffectCase = {
@@ -143,7 +144,7 @@ export type SourceReviewExclusion =
   | 'already_source_reviewed'
   | 'covered_by_kernel_reject'
   | 'covered_by_live_effect'
-  /** The recorded wire refuted the post's question on its operation. */
+  /** The recorded wire refuted the post's question on the object it names. */
   | 'refuted_on_wire'
   /** An earlier close acquitted the same case on the same evidence (`acquittal-cache.ts`). */
   | 'already_acquitted'
@@ -178,7 +179,10 @@ export type ReviewIntake =
 export interface BoardLeadPost {
   readonly id: string
   readonly area: string
+  /** The operation, its ids folded to `:id` by the board. */
   readonly route: string | null
+  /** The path as posted, ids unfolded; `null`: the post is known by `route` alone. */
+  readonly routePath: string | null
   readonly oracle: string | null
   readonly text: string
 }
@@ -191,7 +195,7 @@ export interface SourceReviewFactsOfRun {
   /** Operations an earlier close of the run corroborated (Tier 2) or source-reviewed (Tier 3). */
   readonly corroborated: readonly SettledOperationRef[]
   readonly reviewed: readonly (ReviewedOperationRef & { readonly vulnClass: string })[]
-  /** Operations the lead selector dropped on a strict wire veto (`WireLeadSelection.wireVetoes`). */
+  /** Objects the lead selector dropped on a strict wire veto (`WireLeadSelection.wireVetoes`). */
   readonly wireVetoes: readonly WireVetoedOperation[]
   /** The keys of every case an earlier close acquitted (`acquittal-cache.ts`), sealed effects included. */
   readonly acquitted: ReadonlySet<string>
@@ -325,7 +329,15 @@ interface UnprovedLead {
   readonly interference: RunInterference
 }
 
-type LeadDecision = Exclude<ReviewIntake, { kind: 'source_review' | 'excluded' }> | UnprovedLead
+/** A refused lead, and the objects its witnesses refuted the claim on (`[]`: the refusal is a gap of the attempts). */
+type RefusedLead = Extract<ReviewIntake, { kind: 'refused' }> & {
+  readonly refutedTargets: readonly ExactTarget[]
+}
+
+type LeadDecision =
+  | Exclude<ReviewIntake, { kind: 'source_review' | 'excluded' | 'refused' }>
+  | RefusedLead
+  | UnprovedLead
 
 function decideLead(
   input: UnifiedIntakeInput,
@@ -347,12 +359,23 @@ function decideLead(
   const [veto] = settled.flatMap(({ wire }) =>
     wire.kind === 'refused' && vetoesEveryReview(wire.reason) ? [wire] : [],
   )
+  const refused = (refusal: RefusedLead['refusal']): RefusedLead => ({
+    kind: 'refused',
+    lead,
+    refusal,
+    refutedTargets: settled.flatMap(({ wire, snapshot: s }) => {
+      const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
+      return wire.kind === 'refused' && refutesOnWire(wire.reason) && probe !== undefined
+        ? [exactTargetOf(s, probe)]
+        : []
+    }),
+  })
   const admitClass = admitClassOf(lead)
   const unsettleable = admitClass !== null && wireCannotSettle(admitClass)
   const unproved = (why: string, interference: RunInterference = { kind: 'none' }): LeadDecision =>
     veto === undefined
       ? { kind: 'unproved', lead, witness, complete, unproved: why, interference }
-      : { kind: 'refused', lead, refusal: veto }
+      : refused(veto)
   // One polluted witness keeps the lead out of Tier 2: a cleaner attempt on the same operation never argues around it.
   const polluted = readable.find(w => statePollutionOf(w.snapshot) !== null)?.snapshot
   if (polluted !== undefined && lead.kisSnapshotId !== null) {
@@ -371,9 +394,7 @@ function decideLead(
   const { snapshot, wire: thinWire } = witness
   switch (thinWire.kind) {
     case 'refused':
-      return unsettleable
-        ? unproved(thinWire.detail)
-        : { kind: 'refused', lead, refusal: veto ?? thinWire }
+      return unsettleable ? unproved(thinWire.detail) : refused(veto ?? thinWire)
     case 'source_only':
       return unproved(
         `The probe was answered ${thinWire.witness.status} with no disclosed data and no observed state change.`,
@@ -414,9 +435,27 @@ export const coversOperation = (a: ReviewedOperationRef, b: ReviewedOperationRef
   (leadOperationKeyCovers(a.operationKey, b.operationKey) ||
     leadOperationKeyCovers(b.operationKey, a.operationKey))
 
-/** An operation and the question a sealed live effect argues, or the wire refuted, on it. */
+/** An operation and the question a sealed review argues on it. */
 interface AnsweredQuestionRef extends ReviewedOperationRef {
   readonly question: ReviewedQuestion
+}
+
+/** The one object of an operation the wire refuted a question on. */
+interface RefutedObjectRef extends AnsweredQuestionRef {
+  readonly target: ExactTarget
+}
+
+/** What a request with no arguments names beyond its path (`probedObjectOf`): nothing. */
+const NO_ARGS_KEY = '{}'
+
+/**
+ * Whether the post names the very object the wire refuted. A route names an object on its path alone, so a refuted object
+ * named in decoded RPC arguments, or a post whose path is a template, is never the same one: the post stays open.
+ */
+function namesRefutedObject(post: BoardLeadPost, { path, object }: ExactTarget): boolean {
+  if (object.kind === 'args' && object.key !== NO_ARGS_KEY) return false
+  const posted = post.routePath ?? splitLeadOperationKey(post.route ?? '').path
+  return splitOperationSuffix(posted).path.split('?')[0] === path.split('?')[0]
 }
 
 type SourceDecision = Extract<ReviewIntake, { kind: 'source_review' | 'excluded' }>
@@ -513,7 +552,7 @@ function sourceCaseOfPosts(
   source: SourceReviewFactsOfRun,
   posts: PostGroup,
   liveEffects: readonly AnsweredQuestionRef[],
-  refutedOnWire: readonly AnsweredQuestionRef[],
+  refutedOnWire: readonly RefutedObjectRef[],
   sealedSources: readonly AnsweredQuestionRef[],
 ): SourceDecision {
   const [first] = posts
@@ -530,7 +569,11 @@ function sourceCaseOfPosts(
     const question = reviewedQuestionOf(vulnClass)
     if (live.some(o => answersQuestion(o.question, question))) return 'covered_by_live_effect'
     if (sealed.some(o => answersQuestion(o.question, question))) return 'covered_by_kernel_reject'
-    return refuted.some(o => answersQuestion(o.question, question)) ? 'refuted_on_wire' : null
+    return refuted.some(
+      o => answersQuestion(o.question, question) && namesRefutedObject(post, o.target),
+    )
+      ? 'refuted_on_wire'
+      : null
   }
   const covers = posts.map(coverOf)
   const open = posts.filter((_, i) => covers[i] === null)
@@ -591,12 +634,13 @@ export function selectUnifiedReviewCandidates(
   const refutedOnWire = [
     ...source.wireVetoes,
     ...decided.flatMap(d =>
-      d.kind === 'refused' && refutesOnWire(d.refusal.reason) ? [d.lead] : [],
+      d.kind === 'refused' ? d.refutedTargets.map(target => ({ ...d.lead, target })) : [],
     ),
-  ].map(({ origin, operationKey, vulnClass }): AnsweredQuestionRef => ({
+  ].map(({ origin, operationKey, vulnClass, target }): RefutedObjectRef => ({
     origin,
     operationKey,
     question: reviewedQuestionOf(vulnClass),
+    target,
   }))
   const leads = decided.map((d): ReviewIntake =>
     d.kind === 'unproved' ? sourceCaseOfLead(source, d) : d,

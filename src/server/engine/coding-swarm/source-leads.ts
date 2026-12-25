@@ -135,7 +135,7 @@ export class SourceLeadEmitter {
     this.cursor = cursor
     for (const e of events) {
       if (e.kind !== 'note' || e.audience !== 'lead' || e.workerId !== this.o.workerId) continue
-      this.emit('board_lead', e.targetArea, e, this.o.board.uncutTextOf(e))
+      this.emit('board_lead', e.targetArea, e, e.routePath, this.o.board.uncutTextOf(e))
     }
   }
 
@@ -143,13 +143,14 @@ export class SourceLeadEmitter {
   finalReply(text: string): void {
     if (this.o.role.kind === 'root' || !text.trim() || text === this.lastReply) return
     this.lastReply = text
-    this.emit('final_reply', null, UNANCHORED_LEAD, text)
+    this.emit('final_reply', null, UNANCHORED_LEAD, null, text)
   }
 
   private emit(
     source: 'board_lead' | 'final_reply',
     targetArea: string | null,
     { route, oracle }: LeadAnchor,
+    routePath: string | null,
     text: string,
   ): void {
     const { rt, workerId, area, role } = this.o
@@ -160,6 +161,7 @@ export class SourceLeadEmitter {
       area,
       targetArea,
       route,
+      routePath,
       oracle,
       text,
       source,
@@ -203,6 +205,7 @@ export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
     area,
     targetArea,
     ...anchor,
+    routePath: null,
     text,
     source: 'wire_fact',
   })
