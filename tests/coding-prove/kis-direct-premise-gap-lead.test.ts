@@ -13,7 +13,7 @@ import { after, before, describe, it } from 'node:test'
 import { seamKernelSnapshotPort } from '../../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { createSeamTrace } from '../../src/server/core/ports/run-graph.ts'
 import { settleRunSessionLeads } from '../../src/server/orchestration/run-session-leads.ts'
-import { createConfirmedOperationLedger } from '../../src/server/verify/leads/lead-admission.ts'
+import { evidenceOf } from '../helpers/lead-witness.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
@@ -95,7 +95,8 @@ async function proveAndClose(twin: Twin) {
     const { run } = rt.cell
     const capsules = host.storage.listKernelInputSnapshots(run.id).length
     const trace = createSeamTrace()
-    settleRunSessionLeads({ storage: host.storage, trace }, run, createConfirmedOperationLedger())
+    const graph = { storage: host.storage, trace }
+    settleRunSessionLeads(graph, run, evidenceOf(graph, run.id))
     const leads = host.storage.listVerificationLeadsForRun(run.id)
     return { out, capsules, leads, counters: rt.counters() }
   } finally {
