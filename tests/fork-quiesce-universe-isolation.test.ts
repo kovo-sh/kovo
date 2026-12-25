@@ -13,10 +13,7 @@ import {
   classifyBrowserHttpRequest,
   resolvePersonaForBrowserRequest,
 } from '../src/server/boundary/browser/scoped-browser.ts'
-import {
-  HOP_LEASE_ONLY,
-  interceptBrowserRequest,
-} from '../src/server/boundary/browser/wire-tap.ts'
+import { HOP_LEASE_ONLY, interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import { BrokerOriginQuiesce } from '../src/server/boundary/transport/broker-origin-quiesce.ts'
@@ -34,7 +31,8 @@ import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES } from '../src/server/run-safety-budgets.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   ANY_UNIVERSE,
   OriginDispatchLedger,
@@ -44,6 +42,7 @@ import { roundQuiesceWindowOf } from '../src/server/verify/coding-prove/prove-qu
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { acceptWsUpgrade } from './helpers/quirk-kit/quirks-wire.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import {
   balance,
@@ -69,7 +68,8 @@ async function startCopy(t: TestContext) {
       hits.push(`${req.method} ${req.url}`)
       const admin = req.headers.authorization === `Bearer ${secretOf('ada')}`
       const status = req.url === '/api/audit' && !admin ? 403 : 200
-      const out = status === 200 ? { entries: [{ at: 1, action: 'login' }] } : { error: 'forbidden' }
+      const out =
+        status === 200 ? { entries: [{ at: 1, action: 'login' }] } : { error: 'forbidden' }
       res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(out))
     })
   })
@@ -229,14 +229,15 @@ function windowOf(log: HostFactLog, origin: string, ids: readonly string[]) {
     const { method, seq, pathAndQuery: path } = log.getExchange(exchangeId)!
     return { exchangeId, method, origin, path, seq }
   }) as unknown as RecordedProveExchange[]
-  const core = {
-    evidence: { kind: 'recorded', factLog: log, recordedIds: new Set(ids) },
-    originQuiesce: { kind: 'unavailable', reason: 'test' },
-    allowedOrigins: new Set([origin]),
-    roundLeases: new Map(),
-    quietWindowRaces: new Set(),
-    onCounter: (name: string) => counters.push(name),
-  } as unknown as ProveHostCore
+  const recording = bindRecordedEvidence(log, async () => assert.fail('no live send in this window'))
+  const core = buildProveHostCore({
+    ...proveHostTestPorts({ kind: 'recorded', factLog: log, recordedIds: new Set(ids) }),
+    runId: 'uq-window',
+    targetOrigin: origin,
+    personas: [],
+    send: recording.send,
+    onCounter: name => counters.push(name),
+  })
   const w = roundQuiesceWindowOf(
     core,
     { exchanges, session: 'r1' },
@@ -247,7 +248,10 @@ function windowOf(log: HostFactLog, origin: string, ids: readonly string[]) {
   )
   if (w.kind !== 'run_window' || w.proof.kind !== 'broker_origin_quiesced')
     throw new Error(`no minted window: ${JSON.stringify(w)}`)
-  return { proof: w.proof, isolated: counters.includes('coding_prove.quiesce.fork_universe_isolated') }
+  return {
+    proof: w.proof,
+    isolated: counters.includes('coding_prove.quiesce.fork_universe_isolated'),
+  }
 }
 
 const foreignIn = (h: Harness, ids: readonly string[]): number =>
@@ -326,10 +330,7 @@ describe('proof windows read only their own universe', () => {
   it('sibling-fork and live mutations never count in a fork window, nor fork ones in a live window', async t => {
     const h = await harness(t)
     const [forkAnchor, liveAnchor] = [await h.http('POST', h.forkA), await h.http('POST')]
-    await Promise.all([
-      h.http('POST', h.forkB),
-      h.page('ada', 'POST', '/api/items', h.forkB),
-    ])
+    await Promise.all([h.http('POST', h.forkB), h.page('ada', 'POST', '/api/items', h.forkB)])
     const [forkEnd, liveEnd] = [await h.http('GET', h.forkA), await h.http('GET')]
     const fork = windowOf(h.factLog, h.origin, [forkAnchor, forkEnd])
     assert.equal(fork.proof.foreignMutationsInWindow, 0)

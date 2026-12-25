@@ -85,7 +85,10 @@ describe('origin dispatch ledger abandoned ceiling', () => {
     }
     assert.equal(ledger.unrecorded().length, ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES)
     // The evicted span is [1, 1]: a window around it can no longer see it, so it is flagged (fail closed).
-    assert.equal(ledger.unrecordedInWindow({ anchorSeq: 0, endSeq: 2 }, ANY_UNIVERSE).abandonedOverflowed, true)
+    assert.equal(
+      ledger.unrecordedInWindow({ anchorSeq: 0, endSeq: 2 }, ANY_UNIVERSE).abandonedOverflowed,
+      true,
+    )
     // A window entirely after the evicted hull stays exact (no recall loss on later windows).
     const later = ledger.unrecordedInWindow({ anchorSeq: 2_000, endSeq: 2_010 }, ANY_UNIVERSE)
     assert.deepEqual(later, { spans: [], abandonedOverflowed: false })

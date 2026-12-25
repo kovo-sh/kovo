@@ -348,7 +348,9 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       const read = await lab.capture(targets, ownership, signal)
       ++snapshots
       if (s.foreignWriteAfterSnapshot === snapshots) {
-        const dispatch = originDispatchLedgerOf(factLog).dispatch(origin, 'POST', { kind: 'canonical' })
+        const dispatch = originDispatchLedgerOf(factLog).dispatch(origin, 'POST', {
+          kind: 'canonical',
+        })
         dispatch.admitted()
         const pathAndQuery = '/api/sibling-worker-write'
         const exchangeId = `dj-dbop-s2:foreign${snapshots}`

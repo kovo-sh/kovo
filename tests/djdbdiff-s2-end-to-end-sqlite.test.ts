@@ -363,7 +363,9 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
             ++snapshots
             write(s.afterSnapshot?.n === snapshots ? [s.afterSnapshot.sql] : [])
             if (s.foreignWriteAfterSnapshot === snapshots) {
-              const dispatch = originDispatchLedgerOf(factLog).dispatch(origin, 'POST', { kind: 'canonical' })
+              const dispatch = originDispatchLedgerOf(factLog).dispatch(origin, 'POST', {
+                kind: 'canonical',
+              })
               dispatch.admitted()
               const pathAndQuery = '/api/sibling-worker-write'
               const exchangeId = `djdbdiff-s2:foreign${snapshots}`

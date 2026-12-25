@@ -224,10 +224,7 @@ export class OriginDispatchLedger {
     const settled = oldest.settledAfterSeq ?? this.highWater
     const hull = this.evicted.get(oldest.universe)
     this.evicted.set(oldest.universe, {
-      dispatchedAfterSeq: Math.min(
-        hull?.dispatchedAfterSeq ?? Infinity,
-        oldest.dispatchedAfterSeq,
-      ),
+      dispatchedAfterSeq: Math.min(hull?.dispatchedAfterSeq ?? Infinity, oldest.dispatchedAfterSeq),
       settledAfterSeq: Math.max(hull?.settledAfterSeq ?? -Infinity, settled),
     })
   }

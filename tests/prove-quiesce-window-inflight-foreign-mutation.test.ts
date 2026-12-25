@@ -271,7 +271,9 @@ describe('origin-quiesce window: unrecorded dispatches (unit)', () => {
   it('a foreign mutation abandoned (transport failure) inside the window counts, fail closed', () => {
     const log = new HostFactLog()
     hop(log, 'a1', 'POST', '/api/items')
-    const sibling = originDispatchLedgerOf(log).dispatch(`${ORIGIN}/`, 'DELETE', { kind: 'canonical' })
+    const sibling = originDispatchLedgerOf(log).dispatch(`${ORIGIN}/`, 'DELETE', {
+      kind: 'canonical',
+    })
     sibling.admitted() // the quiesce barrier admitted the hop: bytes may have reached the target
     sibling.settle() // the broker threw: no fact, the mutation may still have committed
     hop(log, 'a2', 'GET', '/api/items/it-1')

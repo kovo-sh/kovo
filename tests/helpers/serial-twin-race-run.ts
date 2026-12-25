@@ -124,7 +124,8 @@ export function shapeSerialTwinRaceRun(hops: readonly Hop[], inFlight: readonly 
     { kind: 'mutationCanary', handle: 'h-par', plaintext: 'coupon-par' },
     { kind: 'mutationCanary', handle: 'h-ser', plaintext: 'coupon-ser' },
   )
-  for (const method of inFlight) originDispatchLedgerOf(factLog).dispatch(ORIGIN, method, { kind: 'canonical' }).admitted()
+  for (const method of inFlight)
+    originDispatchLedgerOf(factLog).dispatch(ORIGIN, method, { kind: 'canonical' }).admitted()
   return shapeSerialTwinRace(core, state, () => ['balance'])
 }
 
