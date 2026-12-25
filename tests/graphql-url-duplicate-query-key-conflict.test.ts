@@ -1,7 +1,7 @@
 /**
  * Lossy identity keys §6 (`c60-0b80f552b8`): a repeated URL `?query=` key folds last-wins in the request view, so a
  * POST carrying `?query=<mutation>&query=<read>` beside a body read must never decode as a read. The GraphQL URL
- * carrier conflict now reads `view.hasDuplicateQueryKey`; the clean twin (one URL carrier repeating the body document)
+ * carrier conflict now reads `view.query.hasRepeatedKey`; the clean twin (one URL carrier repeating the body document)
  * still decodes as a read.
  */
 import assert from 'node:assert/strict'

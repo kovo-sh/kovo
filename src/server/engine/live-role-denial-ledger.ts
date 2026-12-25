@@ -10,6 +10,7 @@
 import { isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona.ts'
 import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budgets-witness.ts'
 import { isStrictSafeMethod } from '../core/http/crud-methods.ts'
+import { operationIsBatch } from '../protocol/operation-calls.ts'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
 import { parseJsonSafe } from '../protocol/json-path-helpers.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
@@ -390,7 +391,7 @@ export class LiveRoleDenialLedger {
       body: ex.requestBody ?? undefined,
     })
     // C68: a batched GraphQL / RPC exchange is never one operation's witness (nor a self read).
-    if (dReq.isBatch === true) return null
+    if (operationIsBatch(dReq)) return null
     this.identities.notePlane(credKey, ex.pathAndQuery, ex.requestHeaders, ex.requestBody)
     const read = method === 'GET' && ex.status >= 200 && ex.status < 300 && !ex.sessionExpired
     const json = read ? parseJsonSafe(ex.responseBody ?? undefined) : null

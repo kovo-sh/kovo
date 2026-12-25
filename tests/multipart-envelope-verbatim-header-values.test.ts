@@ -14,7 +14,7 @@ import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import { CLEAN_TWIN_MUTATORS, mutatorCategoryOf } from '../scripts/lib/clean-twin-mutator.mts'
 import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
-import { decodeMultipartEnvelope } from '../src/server/protocol/codecs/multipart-envelope.ts'
+import { decodeMultipartEnvelope } from '../src/server/protocol/multipart-envelope.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 
 const PIN =

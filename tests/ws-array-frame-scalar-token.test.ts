@@ -58,7 +58,6 @@ describe('WS tuple scalars: free-text prose is data, never a failure token', () 
     for (const tok of ['unauthorized', 'error:unauthorized', 'SESSION_EXPIRED']) {
       const d = wsRes(JSON.stringify([null, '1', 'room:items', tok, { id: TARGET }]))
       assert.equal(d.outcome, 'error', tok)
-      assert.equal(d.denialReason, undefined, tok)
       assert.equal(d.hasSubstantiveData, false, tok)
     }
   })

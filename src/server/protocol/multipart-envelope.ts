@@ -1,7 +1,7 @@
 /**
  * Pure RFC 2046 `multipart/*` envelope decoder (RFC 7578 `Content-Disposition` / `Content-Type` per part): byte-exact
  * raw framing for re-encode, fail-closed on any parser-ambiguous boundary, delimiter, or header parameter. Zero I/O;
- * re-exported by `protocol/codecs/rest.ts`, which owns the bounded `multipart/form-data` field views.
+ * `protocol/codecs/rest.ts` owns the bounded `multipart/form-data` field views.
  */
 
 /** One RFC 2046 body part: raw framing (byte-exact re-encode) plus its RFC 7578 `Content-Disposition` / `Content-Type`. */

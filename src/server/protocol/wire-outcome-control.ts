@@ -11,10 +11,9 @@
  * its k3 callers import it without growing the kernel file SCC. Pure and synchronous: no I/O, clocks, randomness, or
  * module-level mutable state.
  */
-import type { ProtocolTransport } from './operation-ir.ts'
-
-const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
+import { unwrapSuperJson } from './codecs/trpc.ts'
+import type { ProtocolTransport } from './operation-types.ts'
+import { isRecord } from './wire-error.ts'
 
 /** The slots of a tRPC / JSON-RPC envelope: a batch array, or a single item plus its keyed (non-array batch) members. */
 const rpcItems = (json: unknown): readonly unknown[] =>
@@ -82,11 +81,23 @@ const isDatalessGraphqlSlot = (it: unknown): boolean =>
           (isRecord(v) && Object.values(v).every(dv => dv === null)))),
   )
 
-/** A tRPC result whose data is exactly null (bare, or the superjson `{ json: null }` wrapper and nothing else). */
+/**
+ * SuperJSON's spelling of a root `undefined`: `{ json: null, meta: { values: ['undefined'], v? } }`, the only annotation
+ * it puts on a null root. Any other `meta` beside `json: null` is no annotation it emits, so it may carry data.
+ */
+const annotatesUndefined = (meta: unknown): boolean =>
+  isRecord(meta) &&
+  Object.keys(meta).every(k => k === 'values' || (k === 'v' && typeof meta.v === 'number')) &&
+  Array.isArray(meta.values) &&
+  meta.values.length === 1 &&
+  meta.values[0] === 'undefined'
+
+/** A tRPC result whose data is exactly null: bare, or in the codec's SuperJSON frame ({@link unwrapSuperJson}). */
 const isNullTrpcResult = (v: unknown): boolean => {
-  if (!isRecord(v) || Object.keys(v).length !== 1 || !('data' in v)) return false
-  const d = v.data
-  return d === null || (isRecord(d) && Object.keys(d).length === 1 && d.json === null)
+  if (!isRecord(v) || Object.keys(v).length !== 1 || !Object.hasOwn(v, 'data')) return false
+  const { data } = v
+  if (unwrapSuperJson(data) !== null) return false
+  return !isRecord(data) || !Object.hasOwn(data, 'meta') || annotatesUndefined(data.meta)
 }
 
 /** RPC slot: only `error` / `id` / `jsonrpc` and a null `result` (any other key or non-null result is data). */

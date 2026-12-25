@@ -14,101 +14,79 @@ import {
   type AuthDenialKind,
   wireCodeOf,
 } from '../../core/http/auth-denial-codes.ts'
+import { isGenericFailureToken } from '../../core/http/wire-failure-token.ts'
+import { decodeMultipartEnvelope } from '../multipart-envelope.ts'
 import {
-  GENERIC_FAILURE_TOKEN_RE,
-  isGenericFailureToken,
-} from '../../core/http/wire-failure-token.ts'
-import { decodeMultipartEnvelope } from './multipart-envelope.ts'
-import {
-  classifyNextActionResponse,
   decodeNextFlightPayload,
   httpAuthDenialKind,
   isFlightMediaType,
-  isAuthRedirectTarget,
-  isHttpAuthDeniedStatus,
-  RELATIVE_REF_ORIGIN,
+  readNextActionResponse,
 } from '../../core/http/next-flight.ts'
 import type {
   ArgSlot,
   CodecRequestMatch,
   CodecResponseDecode,
-  DecodedRequest,
+  DecodedOperation,
   ProtocolRequestView,
   ProtocolResponseView,
-  SemanticOutcome,
 } from '../operation-types.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import {
+  bodyJsonOf,
+  bodyTextOf,
+  jsonValueOf,
+  lastQueryCopies,
+  MAX_JSON_PARSE_CHARS,
+  parseBoundedWireJson,
+  PROTOCOL_DECODE_BUDGETS,
+  type QueryPlane,
+} from '../wire-payload.ts'
+import {
+  authRedirectDecode,
+  classifyErrorCode,
+  classifyErrorObject,
+  classifyErrorText,
+  DENIAL_CODES,
+  codeFacts,
+  type EnvelopeHit,
+  flightDenialDecode,
+  isRecord,
+  outcomeFromHttpStatus,
+  statusFacts,
+  worstErrorHit,
+} from '../wire-error.ts'
 import {
   decodeEnvelopeOutcome,
   ENVELOPE_SLOT_FOLD,
   type EnvelopeClassifiers,
-  type EnvelopeHit,
   envelopeHitOf,
   type EnvelopeOutcome,
-  type EnvelopeOutcomeBasis,
   type EnvelopeOutcomeSource,
   envelopeFailureOf,
   envelopeServesRecord,
 } from './rest-envelope.ts'
 
-// kovo-cap: physical:JSON_PARSE_DOS_GUARD (per-body parse ceiling; oversized JSON fails closed, never truncated)
-/** Body chars parsed as JSON / multipart per wire body (registered in `run-safety-budgets-transport.ts`). */
-export const MAX_JSON_PARSE_CHARS = 262_144
-const MAX_ARG_SLOTS = 64
+const { maxArgSlots } = PROTOCOL_DECODE_BUDGETS
 const MAX_SUBSTANTIVE_DEPTH = 8
-const MAX_ERROR_JSON_DEPTH = 4
 
-export const DENIAL_CODES: ReadonlySet<string> = new Set(Object.keys(AUTH_DENIAL_CODE_KINDS))
-const NOT_FOUND_CODES: ReadonlySet<string> = new Set([
-  'NOT_FOUND',
-  'RESOURCE_NOT_FOUND',
-  'NOTFOUND',
-])
-const INVALID_CODES: ReadonlySet<string> = new Set([
-  'BAD_USER_INPUT',
-  'GRAPHQL_VALIDATION_FAILED',
-  'GRAPHQL_PARSE_FAILED',
-  'BAD_REQUEST',
-  'PARSE_ERROR',
-  'VALIDATION_ERROR',
-  'VALIDATION_FAILED',
-  'INVALID_ARGUMENT',
-  'INVALID_INPUT',
-  'UNPROCESSABLE_CONTENT',
-  'UNPROCESSABLE_ENTITY',
-  'PERSISTED_QUERY_NOT_FOUND',
-])
-export { GENERIC_FAILURE_TOKEN_RE }
 export { hasMediaType, headerCI }
 export {
   decodeMultipartEnvelope,
   multipartBoundaryOf,
   type MultipartEnvelope,
   type MultipartPart,
-} from './multipart-envelope.ts'
-
-/** Bounded JSON parse (scalars too): `undefined` for blank, oversized, or malformed text (never throws). */
-export function parseJsonLoose(text: string | undefined): unknown {
-  if (typeof text !== 'string') return undefined
-  const t = text.trim()
-  if (t.length === 0 || t.length > MAX_JSON_PARSE_CHARS) return undefined
-  try {
-    return JSON.parse(t) as unknown
-  } catch {
-    return undefined
-  }
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-/** True for a JSON-looking body text too large for {@link parseJsonLoose} (callers fail closed instead of degrading). */
-export function isOversizedJsonText(text: string | undefined): boolean {
-  if (typeof text !== 'string' || text.length <= MAX_JSON_PARSE_CHARS) return false
-  const t = text.trim()
-  return t.length > MAX_JSON_PARSE_CHARS && (t.startsWith('{') || t.startsWith('['))
-}
+} from '../multipart-envelope.ts'
+/** The error classifiers live in `protocol/wire-error.ts`; the sibling codecs keep reading them beside the REST helpers. */
+export {
+  classifyErrorCode,
+  classifyErrorObject,
+  classifyErrorText,
+  DENIAL_CODES,
+  isAuthRedirect,
+  isRecord,
+  outcomeFromHttpStatus,
+  worstOutcome,
+} from '../wire-error.ts'
 
 /** Own-data-property write: a `__proto__` / `constructor` key never mutates the target's prototype. */
 export function setArg(target: Record<string, unknown>, key: string, value: unknown): void {
@@ -142,190 +120,6 @@ export function isSubstantive(value: unknown): boolean {
   return substantiveAt(value, 0)
 }
 
-/**
- * Map an HTTP status alone onto a semantic outcome (2xx/3xx -> `ok`). A per-item `207` / `208` multi-status stays `ok`
- * here (a veto reader must still see it may have succeeded); kernel credit additionally requires the whole-request
- * `isWholeOkStatus` reading (c60-5f5dd12640), so this `ok` never credits a multi-status on its own.
- */
-export function outcomeFromHttpStatus(status: number): SemanticOutcome {
-  if (isHttpAuthDeniedStatus(status)) return 'denied'
-  if (status === 404 || status === 410) return 'not_found'
-  if (status === 400 || status === 422) return 'invalid'
-  if (status >= 400 || status < 100) return 'error'
-  return 'ok'
-}
-
-/** Map a structured error code (string like `FORBIDDEN`, or numeric 401/403/404/400/422) onto an outcome; `null` if unknown. */
-export function classifyErrorCode(code: unknown): SemanticOutcome | null {
-  if (typeof code === 'number' && Number.isFinite(code)) {
-    if (isHttpAuthDeniedStatus(code)) return 'denied'
-    if (code === 404 || code === 410) return 'not_found'
-    if (code === 400 || code === 422) return 'invalid'
-    return null
-  }
-  if (typeof code !== 'string') return null
-  const norm = normalizeErrorCode(code)
-  if (DENIAL_CODES.has(norm)) return 'denied'
-  if (NOT_FOUND_CODES.has(norm)) return 'not_found'
-  if (INVALID_CODES.has(norm)) return 'invalid'
-  return null
-}
-
-/** Canonical code spelling ({@link wireCodeOf}): camelCase split, upper-cased, whitespace / `.` / `-` runs read as `_`. */
-const normalizeErrorCode = wireCodeOf
-
-/** Codec denial reasons carrying an HTTP status (`http_401`, `status_403`, `code_401`). */
-const STATUS_DENIAL_REASON_RE = /^(?:http|status|code)_(\d{3})$/
-const AUTH_REDIRECT_DENIAL_REASON = 'auth_redirect'
-/** RSC digest / login-row denial label: 401 vs. 403 is not recoverable from it (read `forbidden`, as before C51). */
-const RSC_AUTH_DENIAL_REASON = 'rsc_auth_denial'
-/** Message-phrased denial reason; `message:<AUTH_DENIAL_CODE_KINDS key>` when its words spell a table key. */
-const MESSAGE_REASON = 'message'
-const MESSAGE_CODE_REASON_PREFIX = 'message:'
-const CODE_SEGMENT_SPLIT_RE = /[^A-Z0-9]+/
-/** Widest {@link AUTH_DENIAL_CODE_KINDS} key in `_` segments (derived from the table, not a tuned cap). */
-const DENIAL_CODE_SEGMENT_SPAN = Math.max(
-  ...Object.keys(AUTH_DENIAL_CODE_KINDS).map(k => k.split('_').length),
-)
-const segmentsOfKind = (kind: AuthDenialKind): string[] =>
-  Object.keys(AUTH_DENIAL_CODE_KINDS).flatMap(k =>
-    AUTH_DENIAL_CODE_KINDS[k] === kind ? k.split('_') : [],
-  )
-/**
- * Segments spelled only by `unauthenticated` keys (`LOGIN`, `SESSION`, `EXPIRED`, `AUTHENTICATED`, ...), derived from
- * the table: a compound reason carrying one (`LOGIN_FORBIDDEN`) never reads as an authorization refusal (fail closed).
- */
-const UNAUTH_ONLY_SEGMENTS: ReadonlySet<string> = new Set(
-  segmentsOfKind('unauthenticated').filter(s => !segmentsOfKind('forbidden').includes(s)),
-)
-
-/** First {@link AUTH_DENIAL_CODE_KINDS} key spelled by whole, adjacent segments; an `unauthenticated` key wins. */
-function denialKeyOfSegments(segs: readonly string[]): string | null {
-  let forbidden: string | null = null
-  for (let i = 0; i < segs.length; i += 1)
-    for (let n = 1; n <= DENIAL_CODE_SEGMENT_SPAN && i + n <= segs.length; n += 1) {
-      const key = segs.slice(i, i + n).join('_')
-      const kind = Object.hasOwn(AUTH_DENIAL_CODE_KINDS, key) ? AUTH_DENIAL_CODE_KINDS[key] : null
-      if (kind === 'unauthenticated') return key
-      if (kind === 'forbidden') forbidden ??= key
-    }
-  return forbidden
-}
-
-const codeSegments = (code: string): string[] =>
-  code.split(CODE_SEGMENT_SPLIT_RE).filter(s => s.length > 0)
-
-/**
- * The {@link AUTH_DENIAL_CODE_KINDS} key whose segments a code or message spells as whole, adjacent words (camelCase-split
- * or raw, so a split never hides a whole raw token): `"Session expired"` -> `SESSION_EXPIRED`, WS frame type
- * `error:unauthorized` -> `UNAUTHORIZED`; an `unauthenticated` key wins over a `forbidden` one; `null` when none.
- * Callers pass bounded text (a sliced message, a length-checked frame type).
- */
-export function denialCodeOfSegments(text: string): string | null {
-  const keys = [normalizeErrorCode(text), text.toUpperCase()].map(t =>
-    denialKeyOfSegments(codeSegments(t)),
-  )
-  return (
-    keys.find(k => k !== null && AUTH_DENIAL_CODE_KINDS[k] === 'unauthenticated') ??
-    keys.find(k => k !== null) ??
-    null
-  )
-}
-
-/** Widest not-found / invalid code in `_` segments (derived from the tables). */
-const OUTCOME_CODE_SEGMENT_SPAN = Math.max(
-  ...[...NOT_FOUND_CODES, ...INVALID_CODES].map(k => k.split('_').length),
-)
-
-/**
- * Outcome of a code a frame type spells as whole, adjacent segments: an auth-denial key reads `denied`, else a
- * not-found / invalid table code (`item:not_found`, `bad_request_error`); `null` when none (no prose rewrite).
- */
-export function codeOutcomeOfSegments(text: string): SemanticOutcome | null {
-  if (denialCodeOfSegments(text) !== null) return 'denied'
-  const outcomes = [normalizeErrorCode(text), text.toUpperCase()].flatMap(t => {
-    const segs = codeSegments(t)
-    return segs.flatMap((_, i) =>
-      Array.from({ length: Math.min(OUTCOME_CODE_SEGMENT_SPAN, segs.length - i) }, (_, n) =>
-        classifyErrorCode(segs.slice(i, i + n + 1).join('_')),
-      ),
-    )
-  })
-  const hits = outcomes.filter((o): o is SemanticOutcome => o !== null)
-  return hits.length > 0 ? worstOutcome(hits) : null
-}
-
-/**
- * True when whole, adjacent segments of a code (`TRPC_UNAUTHORIZED`, a WS frame type `ERROR:UNAUTHORIZED` /
- * `SESSION_EXPIRED_ERROR`) spell an `unauthenticated` table key, carry an unauthenticated-only key segment, or carry a
- * 401 status segment: `unauthenticated` wins (a dead-session reply never reads as an authorization refusal control).
- */
-function spellsUnauthenticated(code: string): boolean {
-  const segs = codeSegments(code)
-  if (
-    segs.some(
-      s => UNAUTH_ONLY_SEGMENTS.has(s) || httpAuthDenialKind(Number(s)) === 'unauthenticated',
-    )
-  )
-    return true
-  const key = denialKeyOfSegments(segs)
-  return key !== null && AUTH_DENIAL_CODE_KINDS[key] === 'unauthenticated'
-}
-
-/**
- * Structured kind of a codec `denialReason`, read off the reason grammar the codecs mint: an auth-redirect is
- * `unauthenticated`; a status reason partitions on its HTTP status; an error code (tRPC-named, or a WS frame `type`
- * carried verbatim) is `unauthenticated` when its segments spell an unauthenticated key (camelCase-split or raw, so a
- * split never hides a whole raw token). The ambiguous RSC digest label, `message`, envelope labels, and unknown codes
- * are `forbidden`.
- */
-export function denialKindOfReason(reason: string | null | undefined): AuthDenialKind {
-  if (typeof reason !== 'string') return 'forbidden'
-  if (reason === AUTH_REDIRECT_DENIAL_REASON) return 'unauthenticated'
-  if (reason === RSC_AUTH_DENIAL_REASON) return 'forbidden'
-  const status = STATUS_DENIAL_REASON_RE.exec(reason)
-  if (status) return httpAuthDenialKind(Number(status[1])) ?? 'forbidden'
-  return [normalizeErrorCode(reason), reason.toUpperCase()].some(spellsUnauthenticated)
-    ? 'unauthenticated'
-    : 'forbidden'
-}
-
-/**
- * Map an error message onto an outcome only when the whole message is a table code (`"Forbidden"`, `"Not found"`,
- * `"Validation failed"`, {@link classifyErrorCode}); `null` for prose (`"You must be logged in to continue"`).
- */
-export function classifyErrorText(text: unknown): SemanticOutcome | null {
-  return typeof text === 'string' && text.length > 0 ? classifyErrorCode(text) : null
-}
-
-/** C70-W1A: outcome basis ({@link EnvelopeOutcomeBasis}): a structured code / status slot or message phrasing. */
-type ErrorHit = { outcome: SemanticOutcome; reason: string; basis: EnvelopeOutcomeBasis }
-
-/** Message-coded hit: a denial message spelling a table key carries `message:<KEY>` (structural 401 vs. 403 kind). */
-function messageHit(text: unknown): ErrorHit | null {
-  const outcome = classifyErrorText(text)
-  if (outcome === null || typeof text !== 'string') return null
-  const reason =
-    outcome === 'denied'
-      ? `${MESSAGE_CODE_REASON_PREFIX}${normalizeErrorCode(text)}`
-      : MESSAGE_REASON
-  return { outcome, reason, basis: 'text' }
-}
-
-/** True for a message-phrased reason (`message` / `message:<KEY>`), never a structured code or status reason. */
-export function isMessageReason(reason: string): boolean {
-  return reason === MESSAGE_REASON || reason.startsWith(MESSAGE_CODE_REASON_PREFIX)
-}
-
-const OUTCOME_PRIORITY: readonly SemanticOutcome[] = ['denied', 'not_found', 'invalid', 'error']
-
-/** Fail-closed batch aggregation: the worst sub-outcome wins (`denied` > `not_found` > `invalid` > `error` > `ok`). */
-export function worstOutcome(outcomes: readonly SemanticOutcome[]): SemanticOutcome {
-  if (outcomes.length === 0) return 'error'
-  for (const o of OUTCOME_PRIORITY) if (outcomes.includes(o)) return o
-  return 'ok'
-}
-
 /** Short human-readable value type for an argument slot. */
 export function valueTypeOf(value: unknown): string {
   if (value === null) return 'null'
@@ -340,50 +134,8 @@ export function slotsFromRecord(
   prefix = '',
 ): ArgSlot[] {
   return Object.entries(rec)
-    .slice(0, MAX_ARG_SLOTS)
+    .slice(0, maxArgSlots)
     .map(([name, v]) => ({ name: `${prefix}${name}`, location, valueType: valueTypeOf(v) }))
-}
-
-/**
- * Classify one structured error object (`{ code, message, extensions: { code }, data: { code, httpStatus } }`):
- * structured codes win over status hints, which win over message phrasing; `null` when nothing is recognized.
- */
-export function classifyErrorObject(input: unknown): ErrorHit | null {
-  if (typeof input === 'string') return messageHit(input)
-  let err = input
-  // tRPC-style `{ json: ... }` wrappers unwrap at most MAX_ERROR_JSON_DEPTH levels (never a stack-overflow RangeError).
-  for (let d = 0; isRecord(err) && isRecord(err.json); d += 1) {
-    if (d >= MAX_ERROR_JSON_DEPTH) return null
-    err = err.json
-  }
-  if (!isRecord(err)) return null
-  const ext = isRecord(err.extensions) ? err.extensions : undefined
-  const data = isRecord(err.data) ? err.data : undefined
-  for (const code of [ext?.code, ext?.classification, data?.code, err.code, err.type, err.error]) {
-    const o = classifyErrorCode(code)
-    if (o)
-      return {
-        outcome: o,
-        reason: typeof code === 'string' ? normalizeErrorCode(code) : `code_${String(code)}`,
-        basis: 'code',
-      }
-  }
-  for (const st of [
-    data?.httpStatus,
-    ext?.status,
-    isRecord(ext?.http) ? (ext!.http as Record<string, unknown>).status : undefined,
-    err.status,
-    err.statusCode,
-  ]) {
-    const o = classifyErrorCode(typeof st === 'string' && /^\d{3}$/.test(st) ? Number(st) : st)
-    if (o) return { outcome: o, reason: `status_${String(st)}`, basis: 'code' }
-  }
-  return (
-    messageHit(err.message) ??
-    messageHit(err.error) ??
-    messageHit(err.detail) ??
-    messageHit(err.reason)
-  )
 }
 
 /**
@@ -391,10 +143,10 @@ export function classifyErrorObject(input: unknown): ErrorHit | null {
  * bound, or unparseable). No part-count cap (the char bound is the bound): a dropped tail could hide an `$ACTION_ID_` field.
  */
 export function parseMultipartFields(
-  req: Pick<ProtocolRequestView, 'headers' | 'bodyText'>,
+  req: Pick<ProtocolRequestView, 'headers' | 'body'>,
   files?: Set<string>,
 ): Array<[string, string]> | null {
-  const body = req.bodyText
+  const body = bodyTextOf(req.body)
   if (
     !hasMediaType(req.headers, 'multipart/form-data') ||
     typeof body !== 'string' ||
@@ -414,23 +166,24 @@ export function parseMultipartFields(
 
 /** The sole multipart field `name` parsed as JSON (`undefined` when absent, repeated, or malformed). */
 export function multipartJsonField(
-  req: Pick<ProtocolRequestView, 'headers' | 'bodyText'>,
+  req: Pick<ProtocolRequestView, 'headers' | 'body'>,
   name: string,
 ): unknown {
   const hits = parseMultipartFields(req)?.filter(([k]) => k === name)
-  return hits?.length === 1 ? parseJsonLoose(hits[0]![1]) : undefined
+  return hits?.length === 1 ? jsonValueOf(hits[0]![1]) : undefined
 }
 
 /** URL-encoded form fields; a key repeated in the form (or shadowing a query arg) is kept as a value list, never overwritten. */
 export function decodeFormFields(
   text: string | string[][],
-  query: Readonly<Record<string, string>>,
+  query: QueryPlane | null,
 ): { fields: Record<string, unknown>; dup: boolean } {
   // A Map accumulator: a form key named `__proto__` / `constructor` stays an own key (Object.fromEntries).
   const fields = new Map<string, unknown>()
+  const shadowed = query === null ? null : lastQueryCopies(query)
   let dup = false
   for (const [k, v] of new URLSearchParams(text)) {
-    const prev = fields.has(k) ? fields.get(k) : Object.hasOwn(query, k) ? query[k] : undefined
+    const prev = fields.has(k) ? fields.get(k) : shadowed?.get(k)
     if (prev !== undefined) dup = true
     fields.set(k, prev === undefined ? v : [...(Array.isArray(prev) ? prev : [prev]), v])
   }
@@ -440,16 +193,15 @@ export function decodeFormFields(
 /** JSON body args; a key shadowing a query arg keeps both readings as `[query, body]`, never overwriting the query value. */
 function jsonBodyArgs(
   body: Readonly<Record<string, unknown>>,
-  query: Readonly<Record<string, string>>,
+  query: ReadonlyMap<string, string>,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(body))
-    setArg(out, k, Object.hasOwn(query, k) ? [query[k], v] : v)
+  for (const [k, v] of Object.entries(body)) setArg(out, k, query.has(k) ? [query.get(k), v] : v)
   return out
 }
 
 /** REST request: `METHOD /normalized/path`; args from query, path `:id` slots, and a JSON / form body. */
-export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch {
+export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch<'rest'> {
   const argSlots: ArgSlot[] = []
   const args: Record<string, unknown> = {}
   req.pathTemplate
@@ -459,16 +211,20 @@ export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch {
       if (seg === ':id')
         argSlots.push({ name: `path[${i}]`, location: 'path', valueType: 'string' })
     })
-  assignArgs(args, req.query)
-  argSlots.push(...slotsFromRecord(req.query, 'query'))
-  if (isRecord(req.bodyJson)) {
-    assignArgs(args, jsonBodyArgs(req.bodyJson, req.query))
-    argSlots.push(...slotsFromRecord(req.bodyJson, 'body'))
+  const query = lastQueryCopies(req.query),
+    queryArgs = Object.fromEntries(query)
+  assignArgs(args, queryArgs)
+  argSlots.push(...slotsFromRecord(queryArgs, 'query'))
+  const bodyJson = bodyJsonOf(req.body),
+    bodyText = bodyTextOf(req.body)
+  if (isRecord(bodyJson)) {
+    assignArgs(args, jsonBodyArgs(bodyJson, query))
+    argSlots.push(...slotsFromRecord(bodyJson, 'body'))
   } else if (
-    typeof req.bodyText === 'string' &&
+    bodyText !== undefined &&
     hasMediaType(req.headers, 'application/x-www-form-urlencoded')
   ) {
-    const { fields } = decodeFormFields(req.bodyText, req.query)
+    const { fields } = decodeFormFields(bodyText, req.query)
     assignArgs(args, fields)
     argSlots.push(...slotsFromRecord(fields, 'body'))
   } else {
@@ -485,36 +241,13 @@ export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch {
   }
   const isReadOperation = isReplaySafeReadMethod(req.method)
   return {
+    transport: 'rest',
+    fidelity: { kind: 'exact' },
     opId: `${req.method} ${req.pathTemplate}`,
     isReadOperation,
     args,
-    argSlots: argSlots.slice(0, MAX_ARG_SLOTS),
+    argSlots: argSlots.slice(0, maxArgSlots),
   }
-}
-
-/**
- * Login / SSO / IdP redirect target: the one canonical {@link isAuthRedirectTarget}. Origin-less callers read an absolute
- * or network-path (`//`, `\\`) hop on its OWN origin and a relative reference from the root (positional grammar still
- * applies): a non-auth 3xx folds `ok` / `redirect: other` here (PRG, redeem success), so a `Location` to a login page
- * must never escape as non-auth in any RFC 9110 reference form (R3-05).
- */
-export function isAuthRedirect(location: string): boolean {
-  const loc = location.trim()
-  const abs = loc.startsWith('//') ? `http:${loc}` : loc
-  const own = URL.parse(abs, `${RELATIVE_REF_ORIGIN}/`)
-  return isAuthRedirectTarget(
-    abs,
-    own && (own.protocol === 'http:' || own.protocol === 'https:') ? own.origin : null,
-  )
-}
-
-/** Worst classification over error objects (`error` when none is recognized), basis of the reported hit (REST + WS). */
-export function worstErrorHit(errs: readonly unknown[]): EnvelopeHit {
-  const hits = errs.map(e => classifyErrorObject(e)).filter((h): h is ErrorHit => h !== null)
-  if (hits.length === 0) return { outcome: 'error', basis: 'text' }
-  const outcome = worstOutcome(hits.map(h => h.outcome))
-  const hit = hits.find(h => h.outcome === outcome)!
-  return { outcome, reason: hit.reason, basis: hit.basis }
 }
 
 /** REST-owned classifiers the structured envelope grammar ({@link decodeEnvelopeOutcome}) reads members through. */
@@ -550,13 +283,12 @@ export function classifyErrorEnvelope(json: unknown): EnvelopeHit | null {
 
 /** 2xx RSC Flight body via the Flight classifier: auth digests / login redirects deny, error rows never `ok`. */
 function decodeFlightOverRest(res: ProtocolResponseView): CodecResponseDecode {
-  const cls = classifyNextActionResponse({
+  const { cls, denialKind } = readNextActionResponse({
     status: res.status,
     headers: res.headers,
     body: res.bodyText ?? null,
   })
-  if (cls === 'auth_redirect' || cls === 'rsc_auth_denial')
-    return { outcome: 'denied', denialReason: cls, hasSubstantiveData: false }
+  if (denialKind !== null) return flightDenialDecode(cls, denialKind)
   if (cls !== 'success') return { outcome: 'error', hasSubstantiveData: false }
   const data = decodeNextFlightPayload(res.bodyText ?? '') // non-strict: `$L` refs stay raw
   return {
@@ -613,7 +345,7 @@ function structuredDenialCode(json: unknown): string | null {
             statusKind = authKind
           } else if (outcomeFromHttpStatus(num) !== 'invalid') return null
         } else if (typeof raw === 'string') {
-          const norm = normalizeErrorCode(trimmed)
+          const norm = wireCodeOf(trimmed)
           if (DENIAL_CODES.has(norm)) {
             const authKind = AUTH_DENIAL_CODE_KINDS[norm]!
             if (statusKind !== null && statusKind !== authKind) return null
@@ -636,7 +368,7 @@ function structuredDenialCode(json: unknown): string | null {
       )
         continue
       if (typeof raw === 'string') {
-        const norm = normalizeErrorCode(raw)
+        const norm = wireCodeOf(raw)
         if (DENIAL_CODES.has(norm)) denials.push(norm)
         else return null
       } else return null
@@ -649,7 +381,7 @@ function structuredDenialCode(json: unknown): string | null {
 }
 
 /** Request facts the REST response decode reads: a read's 2xx answer is the resource itself. */
-type RestRequestFacts = Pick<DecodedRequest, 'isReadOperation'>
+type RestRequestFacts = Pick<DecodedOperation, 'isReadOperation'>
 
 /**
  * REST response: status mapping, auth-redirect 3xx / 2xx denial envelopes / 400-422 {@link structuredDenialCode} -> `denied`.
@@ -662,26 +394,17 @@ export function decodeRestResponse(
   req: RestRequestFacts,
 ): CodecResponseDecode {
   const status = res.status
-  if (status >= 300 && status < 400) {
-    const loc = headerCI(res.headers, 'location')
-    return loc && isAuthRedirect(loc)
-      ? { outcome: 'denied', denialReason: 'auth_redirect', hasSubstantiveData: false }
-      : { outcome: 'ok', hasSubstantiveData: false }
-  }
+  if (status >= 300 && status < 400)
+    return authRedirectDecode(res) ?? { outcome: 'ok', hasSubstantiveData: false }
   const json = res.json
   if (status < 200 || status >= 300) {
-    const base = outcomeFromHttpStatus(status)
-    const code = base === 'invalid' ? structuredDenialCode(json) : null
-    if (code) return { outcome: 'denied', denialReason: code, hasSubstantiveData: false }
-    return {
-      outcome: base,
-      ...(base === 'denied' ? { denialReason: `http_${status}` } : {}),
-      hasSubstantiveData: false,
-    }
+    const base = statusFacts(status)
+    const code = base.outcome === 'invalid' ? structuredDenialCode(json) : null
+    return { ...(code === null ? base : codeFacts('denied', code)), hasSubstantiveData: false }
   }
   if (isFlightMediaType(res.headers) && json === undefined) return decodeFlightOverRest(res) // JSON keeps REST envelope rules
-  if (json === undefined && isOversizedJsonText(res.bodyText))
-    return { outcome: 'error', hasSubstantiveData: false }
+  if (json === undefined && parseBoundedWireJson(res.bodyText ?? '').kind === 'json_oversized')
+    return { outcome: 'error', errorCause: 'oversized', hasSubstantiveData: false }
   const envelope = decodeErrorEnvelope(json, 'envelope')
   if (envelope.kind === 'prose_only' && req.isReadOperation)
     return { outcome: 'error', hasSubstantiveData: false }

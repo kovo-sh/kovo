@@ -7,7 +7,6 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { trpcRouterMountOf } from '../src/server/protocol/codecs/trpc.ts'
 import {
   decodeProtocolRequest,
   protocolOperationsOverlapForPublicVeto,
@@ -88,8 +87,10 @@ test('distinct mounts stay distinct routers even for a same-named procedure', ()
 })
 
 test('router mount is the codec decode: procedure list excluded, root mount kept, non-tRPC is null', () => {
-  const mountOf = (req: ProtocolRequestInput): string | null =>
-    trpcRouterMountOf(toRequestView(req))
+  const mountOf = (req: ProtocolRequestInput): string | null => {
+    const op = decodeProtocolRequest(req)
+    return op.transport === 'trpc' ? op.routerMount : null
+  }
   assert.equal(mountOf(batchGet('/api/rpc', ['viewer.me', 'user.get'])), '/api/rpc')
   assert.equal(mountOf(batchGet('/api/rpc', ['user.get'])), '/api/rpc')
   assert.equal(mountOf(batchGet('/api/TRPC', ['user.get'])), '/api/trpc')

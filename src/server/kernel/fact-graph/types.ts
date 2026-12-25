@@ -129,6 +129,8 @@ export interface FactExchange {
   readonly isReadOperation: boolean
   /** The decoder's batch flag: one request carrying several procedures / operations (never a single operation). */
   readonly isBatch: boolean
+  /** The one procedure an exact, non-batch tRPC / JSON-RPC request calls, as sent; `null` for every other request. */
+  readonly procedure: string | null
   readonly arm: FactExchangeArm
   readonly actorPersona: string | null
   /**

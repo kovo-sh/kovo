@@ -21,13 +21,15 @@ import type { SignedUrlMintExchange } from '../src/server/kernel/support/signed-
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY, type OracleSpec } from '../src/server/oracle-spec.ts'
 import { evaluateMustBeNonPublicStage } from '../src/server/proof-kernel/publicness.ts'
-import { isSocketIoOverflow } from '../src/server/protocol/codecs/socketio.ts'
 import { decodeRequestArgsMeta } from '../src/server/protocol/operation-args.ts'
 import {
   decodeProtocolRequest,
   protocolOperationsOverlapForPublicVeto,
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
+
+const overflows = (op: ReturnType<typeof decodeProtocolRequest>): boolean =>
+  op.transport === 'socketio' && op.overflow
 
 const CORPUS = new URL('./parity/corpus/', import.meta.url)
 interface PinExchange {
@@ -229,10 +231,10 @@ describe('c60-d5ed36487f: an overflowing Socket.IO payload overlaps the public-a
 
   test('codec: >32 packets carry the +overflow marker and keep only the decoded prefix', () => {
     const flood = decodeProtocolRequest(req(anonPayload(32)))
-    assert.equal(isSocketIoOverflow(flood.opId), true)
+    assert.equal(overflows(flood), true)
     assert.equal(flood.subOperations?.length, 32)
     assert.equal(flood.subOperations?.includes('ns:/billing|event:invoice_get'), false)
-    assert.equal(isSocketIoOverflow(decodeProtocolRequest(req(anonPayload(31))).opId), false)
+    assert.equal(overflows(decodeProtocolRequest(req(anonPayload(31)))), false)
   })
 
   test('FP: an overflowing anon (or probe) conversation overlaps even when the shared event is past the bound', () => {
@@ -267,7 +269,7 @@ describe('c60-d5ed36487f: an overflowing Socket.IO payload overlaps the public-a
       const body = [...Array.from({ length: 32 }, () => ctl), invoiceGet(1)].join(RS)
       const d = decodeProtocolRequest(req(body))
       assert.equal(d.opId, 'engineio:control,+overflow', ctl)
-      assert.equal(isSocketIoOverflow(d.opId), true, ctl)
+      assert.equal(overflows(d), true, ctl)
       assert.equal(decodeRequestArgsMeta(req(body), d).decodeSucceeded, false, ctl)
     }
     // Clean twins: a 31-packet heartbeat prefix decodes the trailing event; exactly 32 control packets never overflow.
@@ -276,7 +278,7 @@ describe('c60-d5ed36487f: an overflowing Socket.IO payload overlaps the public-a
     assert.equal(decodeRequestArgsMeta(req(controlFlood(31)), fits).decodeSucceeded, true)
     const bare = decodeProtocolRequest(req(heartbeats(32).join(RS)))
     assert.equal(bare.opId, 'engineio:control')
-    assert.equal(isSocketIoOverflow(bare.opId), false)
+    assert.equal(overflows(bare), false)
   })
 
   test('FP c60-8cc1a83ec1: a control-only overflow overlaps on either arm', () => {
@@ -377,7 +379,7 @@ describe('c60-d5ed36487f: an overflowing Socket.IO payload overlaps the public-a
       path: e.pathAndQuery,
       body: e.requestJson,
     })
-    assert.equal(isSocketIoOverflow(decodeProtocolRequest(reqOf(flood)).opId), true)
+    assert.equal(overflows(decodeProtocolRequest(reqOf(flood))), true)
     assert.equal(
       protocolOperationsOverlapForPublicVeto(
         reqOf(flood),

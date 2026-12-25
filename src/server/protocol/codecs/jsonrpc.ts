@@ -1,14 +1,194 @@
 /**
- * THE JSON-RPC reply-id reconciliation, shared by the HTTP and WebSocket reply codecs (`jsonrpc-ws.ts`): a reply answers
- * a call / batch only when its item ids equal the request's non-notification ids as a multiset. A short batch reply or
- * a foreign-id single reply fails closed (`error`) on both transports. Beside it, the JSON-RPC call-identity reading
+ * JSON-RPC 2.0 codec: the request decode (`POST /rpc#jsonrpc:<method>`, batches as `jsonrpc:batch:<ordered methods>`),
+ * the op-id grammar the WebSocket codec shares, THE reply-id reconciliation of both transports, and the call-identity
+ * reading of raw wire text.
+ *
+ * Reply ids: a reply answers a call / batch only when its item ids equal the request's non-notification ids as a
+ * multiset. A short batch reply or a foreign-id single reply fails closed (`error`) on both transports. Call identity
  * ({@link readJsonRpcCalls}): the `(method, params)` calls a raw request carries and whether a raw batch reply serves or
- * refuses every one of them (the kernel's batch-item role premise reads it). Pure, synchronous, zero I/O.
+ * refuses every one of them (the kernel's batch-item role premise reads it).
+ *
+ * A reply ITEM reduces through the one per-frame reducer, so the reply classifier (`decodeJsonRpcResponse`) lives beside
+ * it in `ws.ts`; this module never imports that one. Pure, synchronous, zero I/O.
  */
+import { headerCI } from '../../core/http/header-read.ts'
 import { canonicalJsonValue, parseWireJsonText } from '../../core/json/wire-json.ts'
-import type { CodecResponseDecode, FailedCallInputScrub } from '../operation-types.ts'
-import { classifyTypedDenialEnvelope } from '../typed-denial-envelope.ts'
-import { isRecord } from './rest.ts'
+import type {
+  ArgSlot,
+  CodecRequestMatch,
+  CodecResponseDecode,
+  FailedCallInputScrub,
+  JsonRpcDecodedCall,
+  ProtocolRequestView,
+} from '../operation-types.ts'
+import { classifyTypedDenialEnvelope, isRecord } from '../wire-error.ts'
+import { bodyJsonOf, PROTOCOL_DECODE_BUDGETS } from '../wire-payload.ts'
+import { setArg, slotsFromRecord, valueTypeOf } from './rest.ts'
+
+const { maxBatchItems } = PROTOCOL_DECODE_BUDGETS
+/** Method / frame-type / event token grammar of an op id. */
+export const METHOD_RE = /^[A-Za-z_][\w.:/-]{0,127}$/
+/** Declared JSON-RPC media type (`application/json-rpc`, parameters ignored). */
+const JSON_RPC_MEDIA_TYPE = 'application/json-rpc'
+
+declare const WIRE_OP_ID: unique symbol
+/** A JSON-RPC / WebSocket codec op id: minted only by {@link wireOpId}. */
+export type WireOpId = string & { readonly [WIRE_OP_ID]: true }
+const brandOpId = (s: string): WireOpId => s as WireOpId
+/** One wire-supplied op-id token (method, frame type, Socket.IO namespace / event): `\`, `:` and `,` escaped. */
+const escToken = (t: string): string =>
+  t.replaceAll('\\', '\\\\').replaceAll(':', '\\:').replaceAll(',', '\\,')
+/** The frame op ids no wire token names: an empty upgrade and an opaque frame. */
+const WS_HANDSHAKE = 'handshake'
+const WS_UNKNOWN = 'unknown'
+const escWsToken = (t: string): string =>
+  t === WS_HANDSHAKE || t === WS_UNKNOWN ? `\\${t}` : escToken(t)
+/** One whole op id as a member of a `,`-joined list: batch / GraphQL op ids carry `,` themselves. */
+const escListMember = (opId: string): string => opId.replaceAll('\\', '\\\\').replaceAll(',', '\\,')
+/** Reserved batch members start with `+`, which no token grammar (`METHOD_RE`) admits and no escape produces. */
+const REFUSAL_SIGIL = '+'
+const INVALID_MEMBER = `${REFUSAL_SIGIL}invalid`
+const OVERFLOW_MARKER = `${REFUSAL_SIGIL}overflow`
+export const RPC_CALL_PREFIX = 'jsonrpc:'
+export const RPC_BATCH_PREFIX = `${RPC_CALL_PREFIX}batch:`
+
+/**
+ * THE op-id constructor of this codec: every wire token is escaped, so a token never forges a delimiter. A frame typed
+ * `jsonrpc:a` (`msg:jsonrpc\:a`) never aliases the JSON-RPC call `a` (`msg:jsonrpc:a`), nor the single method `batch:a`
+ * (`jsonrpc:batch\:a`) the batch `[a]` (`jsonrpc:batch:a`), nor the Socket.IO event `b:c` in `/a` the event `c` in `/a:b`.
+ */
+export const wireOpId = Object.freeze({
+  rpcCall: (method: string): WireOpId => brandOpId(`${RPC_CALL_PREFIX}${escToken(method)}`),
+  /** Position-preserving batch op id: an undecodable member is `+invalid`, an overflow appends `+overflow:<n>`. */
+  rpcBatch: (calls: readonly (RpcCall | null)[], total: number): WireOpId => {
+    const members = calls.map(c => (c === null ? INVALID_MEMBER : escToken(c.method)))
+    if (total > calls.length) members.push(`${OVERFLOW_MARKER}:${total}`)
+    return brandOpId(`${RPC_BATCH_PREFIX}${members.join(',')}`)
+  },
+  rpcInvalidMember: brandOpId(`${RPC_CALL_PREFIX}${INVALID_MEMBER}`),
+  inWs: (opId: WireOpId): WireOpId => brandOpId(`msg:${opId}`),
+  /** A wire type spelling a codec sentinel (`handshake`, `unknown`) takes a leading `\`, which no other token yields. */
+  wsTyped: (type: string): WireOpId => brandOpId(`msg:${escWsToken(type)}`),
+  wsGraphql: (typed: WireOpId, gqlOpId: string): WireOpId => brandOpId(`${typed}|${gqlOpId}`),
+  socketIo: (ns: string | null, event: string): WireOpId =>
+    brandOpId(`msg:${ns === null ? escWsToken(event) : `${escToken(ns)}:${escToken(event)}`}`),
+  conversation: (subs: readonly string[]): WireOpId =>
+    brandOpId(`msg:[${subs.map(escListMember).join(',')}]`),
+  handshake: brandOpId('msg:handshake'),
+  unknown: brandOpId('msg:unknown'),
+})
+
+interface RpcCall {
+  readonly method: string
+  readonly params: unknown
+}
+
+/** The request declares the JSON-RPC media type (`Content-Type: application/json-rpc`). */
+function declaresJsonRpc(req: ProtocolRequestView): boolean {
+  const ct = headerCI(req.headers, 'content-type')
+  return (ct.split(';', 1)[0] ?? '').trim().toLowerCase() === JSON_RPC_MEDIA_TYPE
+}
+
+/**
+ * One JSON-RPC call, only under explicit protocol framing: the member `jsonrpc: "2.0"`, or (declared
+ * `application/json-rpc` media type) a JSON-RPC 1.0 `{ method, params, id }` call. A REST body that merely carries
+ * `id` / `method` members (`PUT /api/webhooks/42 {"id":42,"method":"get"}`) is never JSON-RPC.
+ */
+function asRpcCall(v: unknown, declared: boolean): RpcCall | null {
+  if (!isRecord(v) || typeof v.method !== 'string' || !METHOD_RE.test(v.method)) return null
+  if (v.jsonrpc !== '2.0' && !(declared && 'id' in v && 'params' in v)) return null
+  return { method: v.method, params: v.params }
+}
+
+export function paramSlots(
+  params: unknown,
+  prefix: string,
+  args: Record<string, unknown>,
+): ArgSlot[] {
+  if (isRecord(params)) {
+    for (const [k, v] of Object.entries(params)) setArg(args, `${prefix}${k}`, v)
+    return slotsFromRecord(params, 'body', prefix)
+  }
+  if (!Array.isArray(params)) return []
+  return params.slice(0, maxBatchItems).map((v, i) => {
+    setArg(args, `${prefix}${i}`, v)
+    return { name: `${prefix}${i}`, location: 'body' as const, valueType: valueTypeOf(v) }
+  })
+}
+
+/**
+ * THE argument-decode verdict of one JSON-RPC body (HTTP body or WS frame): false when it carries more calls (batch) or
+ * positional params (any call) than the decoder keeps (the decoded args are a truncated prefix), or a member that is no
+ * record / whose `params` is neither absent, an array nor a record, so argument metadata fails closed.
+ */
+export function jsonRpcArgsDecodable(bodyJson: unknown): boolean {
+  const calls = Array.isArray(bodyJson) ? bodyJson : [bodyJson]
+  return (
+    calls.length <= maxBatchItems &&
+    calls.every(
+      c =>
+        isRecord(c) &&
+        (c.params == null ||
+          isRecord(c.params) ||
+          (Array.isArray(c.params) && c.params.length <= maxBatchItems)),
+    )
+  )
+}
+
+/**
+ * Decode a JSON-RPC 2.0 request (single or batch); `null` when no member is explicitly JSON-RPC framed. Never a read:
+ * a body-carried procedure is opaque — neither its NAME nor a replay-safe HTTP method (`GET` + body) makes it a
+ * readback. Fail closed, never a REST fallback: once one batch member is framed, the array is a JSON-RPC batch, an
+ * undecodable member keeps its position as `+invalid`, and a batch over maxBatchItems carries an overflow marker; both make
+ * the operation `opaque` and its response an `error`.
+ */
+export function decodeJsonRpcRequest(
+  req: ProtocolRequestView,
+): CodecRequestMatch<'jsonrpc'> | null {
+  const bodyJson = bodyJsonOf(req.body)
+  const isBatch = Array.isArray(bodyJson)
+  const all: readonly unknown[] = isBatch ? bodyJson : [bodyJson]
+  const declared = declaresJsonRpc(req)
+  const framed = all.map(v => asRpcCall(v, declared))
+  if (!framed.some(c => c !== null)) return null
+  const calls = framed.slice(0, maxBatchItems)
+  const args: Record<string, unknown> = {}
+  const argSlots = calls.flatMap((c, i) =>
+    c === null ? [] : paramSlots(c.params, isBatch ? `${i}.` : '', args),
+  )
+  const decoded = calls.map((c, i): JsonRpcDecodedCall => {
+    const id = rpcIdKey(all[i])
+    return c === null
+      ? { kind: 'invalid_member', rpcIdKey: id }
+      : { kind: 'call', method: c.method, rpcIdKey: id, opId: wireOpId.rpcCall(c.method) }
+  })
+  const overflows = all.length > calls.length
+  return {
+    transport: 'jsonrpc',
+    isBatch,
+    calls: decoded,
+    overflowTotal: overflows ? all.length : null,
+    fidelity: overflows
+      ? { kind: 'opaque', reason: 'batch_overflow' }
+      : calls.includes(null)
+        ? { kind: 'opaque', reason: 'invalid_batch_member' }
+        : { kind: 'exact' },
+    // Position-preserving batch opId so slot swaps never collide on operationKey.
+    opId: isBatch ? wireOpId.rpcBatch(calls, all.length) : rpcCallOpId(decoded[0]!),
+    isReadOperation: false,
+    args,
+    argSlots,
+  }
+}
+
+/** The sub-operation id of one decoded call (`jsonrpc:+invalid` for an undecodable member). */
+export const rpcCallOpId = (c: JsonRpcDecodedCall): string =>
+  c.kind === 'call' ? c.opId : wireOpId.rpcInvalidMember
+
+/** A batch that keeps no exact member list refuses its whole reply. */
+export const rpcBatchRefused = (
+  op: Pick<CodecRequestMatch<'jsonrpc'>, 'calls' | 'overflowTotal'>,
+): boolean => op.overflowTotal !== null || op.calls.some(c => c.kind === 'invalid_member')
 
 const hasOwn = Object.prototype.hasOwnProperty
 
@@ -93,17 +273,17 @@ export function wsRpcReplyItems(frames: readonly unknown[]): RpcReplyItems {
  * `hasSubstantiveData` so an id-mismatched anon reply still feeds the public-route veto.
  */
 export function reconcileRpcReplyIds(
-  rpcIds: readonly string[] | undefined,
+  calls: readonly JsonRpcDecodedCall[],
   reply: RpcReplyItems,
   body: CodecResponseDecode,
 ): CodecResponseDecode {
-  if (rpcIds === undefined || rpcIds.length === 0) return body
+  if (calls.length === 0) return body
   if (!reply.idShaped && body.outcome !== 'ok') return body
-  const want = rpcIds.filter(id => id !== '').sort()
+  const want = calls.flatMap(c => (c.rpcIdKey === '' ? [] : [c.rpcIdKey])).sort()
   const got = reply.items.map(rpcIdKey).sort()
   return want.length === got.length && want.every((id, i) => id === got[i])
     ? body
-    : { outcome: 'error', hasSubstantiveData: body.hasSubstantiveData }
+    : { outcome: 'error', errorCause: 'batch_arity', hasSubstantiveData: body.hasSubstantiveData }
 }
 
 /**

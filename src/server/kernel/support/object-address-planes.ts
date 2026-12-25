@@ -51,7 +51,7 @@ import {
   decodeMultipartEnvelope,
   type MultipartEnvelope,
   type MultipartPart,
-} from '../../protocol/codecs/multipart-envelope.ts'
+} from '../../protocol/multipart-envelope.ts'
 import { parseQueryFilterTerm } from '../../protocol/query-filter-term.ts'
 import { sealedBodyText } from './body-presence.ts'
 import { collectJsonLeavesBounded, KERNEL_JSON_WALK_MAX_DEPTH } from './bounded-json-walk.ts'

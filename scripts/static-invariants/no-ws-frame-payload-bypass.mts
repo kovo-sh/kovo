@@ -1,6 +1,6 @@
 /**
  * QA 7632aaa04 (WS / JSON-RPC codec split-brain): a WebSocket frame's data members are weighed in ONE place, the
- * per-frame reducer `decodeWsFrameOutcome` (`src/server/protocol/codecs/jsonrpc-ws.ts`). Every entry point (single
+ * per-frame reducer `decodeWsFrameOutcome` (`src/server/protocol/codecs/ws.ts`). Every entry point (single
  * reply, multi-frame frame, tuple member, JSON-RPC batch item, request frame) reads its frame through it. Each
  * entry point used to weigh `payload ?? data ?? frame` on its own, so a bare `{type:"pong"}` was data on one path and
  * chatter on its sibling.
@@ -15,7 +15,7 @@ import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
 
 const ROOT = 'src/server/protocol/codecs'
-const REDUCER_FILE = `${ROOT}/jsonrpc-ws.ts`
+const REDUCER_FILE = `${ROOT}/ws.ts`
 const REDUCER = 'decodeWsFrameOutcome'
 const DATA_MEMBERS: ReadonlySet<string> = new Set(['payload', 'data'])
 

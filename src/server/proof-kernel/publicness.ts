@@ -21,7 +21,7 @@ import {
   isSemanticDenial,
   isSemanticSuccess,
   protocolOperationsOverlapForPublicVeto,
-  type DecodedRequest,
+  type DecodedOperation,
   type DecodedResponse,
   type ProtocolRequestInput,
   type ProtocolResponseInput,
@@ -221,27 +221,27 @@ function toStepResInput(step: ImpactStep): ProtocolResponseInput {
   }
 }
 
-function decodeStepRequest(step: ImpactStep): DecodedRequest {
+function decodeStepRequest(step: ImpactStep): DecodedOperation {
   return decodeProtocolRequest(toStepReqInput(step))
 }
 
-function decodeStepResponse(step: ImpactStep, dReq?: DecodedRequest): DecodedResponse {
+function decodeStepResponse(step: ImpactStep, dReq?: DecodedOperation): DecodedResponse {
   return decodeProtocolResponse(dReq ?? decodeStepRequest(step), toStepResInput(step))
 }
 
 /** C60: a lost body's operation is unknown, so it reads as a read (veto side: a witness; credit side: never a write). */
-function isStepReadOp(step: ImpactStep, dReq?: DecodedRequest): boolean {
+function isStepReadOp(step: ImpactStep, dReq?: DecodedOperation): boolean {
   return bodyLost(step) || isProtocolReadOperation(dReq ?? decodeStepRequest(step))
 }
 
-function isStepSemanticSuccess(step: ImpactStep, dReq?: DecodedRequest): boolean {
+function isStepSemanticSuccess(step: ImpactStep, dReq?: DecodedOperation): boolean {
   if (!isSuccessStatus(step.status)) return false
   const req = dReq ?? decodeStepRequest(step)
   const res = decodeStepResponse(step, req)
   return req.transport === 'rest' ? !isSemanticDenial(res) : isSemanticSuccess(res)
 }
 
-function isAnonPublicCandidateSuccess(step: ImpactStep, dReq?: DecodedRequest): boolean {
+function isAnonPublicCandidateSuccess(step: ImpactStep, dReq?: DecodedOperation): boolean {
   if (!isSuccessStatus(step.status)) return false
   const req = dReq ?? decodeStepRequest(step)
   const res = decodeStepResponse(step, req)
@@ -270,8 +270,8 @@ function sameRouteSteps(a: ImpactStep, b: ImpactStep): boolean {
 function sameOperationSteps(
   a: ImpactStep,
   b: ImpactStep,
-  aReq?: DecodedRequest,
-  bReq?: DecodedRequest,
+  aReq?: DecodedOperation,
+  bReq?: DecodedOperation,
 ): boolean {
   const da = aReq ?? decodeStepRequest(a)
   const db = bReq ?? decodeStepRequest(b)
@@ -285,8 +285,8 @@ function sameOperationSteps(
 function anonOverlapsProbeOperation(
   anonStep: ImpactStep,
   probe: ImpactStep,
-  anonReq?: DecodedRequest,
-  probeReq?: DecodedRequest,
+  anonReq?: DecodedOperation,
+  probeReq?: DecodedOperation,
 ): boolean {
   const da = anonReq ?? decodeStepRequest(anonStep)
   const db = probeReq ?? decodeStepRequest(probe)

@@ -3,7 +3,9 @@
  * and `operation-ir.ts` import, so `src/server/protocol/` stays acyclic. `operation-ir.ts` re-exports every type here,
  * so external callers keep importing from `operation-ir.ts`. Types only — no runtime values.
  */
+import type { AuthDenialKind } from '../core/http/auth-denial-codes.ts'
 import type { CanonicalOperationKey } from './operation-key-serializer.ts'
+import type { QueryPlane, WireBodyReading } from './wire-payload.ts'
 
 export type GraphqlWsSubprotocol = 'graphql-transport-ws' | 'subscriptions-transport-ws'
 
@@ -52,29 +54,170 @@ export interface ArgSlot {
   readonly valueType: string
 }
 
-export interface DecodedRequest {
-  readonly transport: ProtocolTransport
+/** Why a decoded operation names no single exact request. */
+export type OpaqueOperationReason =
+  | 'oversized_body'
+  | 'json_duplicate_key'
+  | 'batch_overflow'
+  | 'invalid_batch_member'
+  | 'graphql_truncated'
+  | 'graphql_persisted_unidentified'
+  | 'url_body_carrier_conflict'
+  | 'socketio_malformed'
+  | 'socketio_oversized'
+  | 'socketio_binary'
+  | 'ws_unknown_frame'
+
+/** Whether the codec read the whole operation. Two `opaque` operations never name one operation, whatever their key. */
+export type OperationFidelity =
+  | { readonly kind: 'exact' }
+  | { readonly kind: 'opaque'; readonly reason: OpaqueOperationReason }
+
+/** One member of a JSON-RPC request, in wire order; `rpcIdKey` correlates its reply (`''` = notification). */
+export type JsonRpcDecodedCall =
+  | {
+      readonly kind: 'call'
+      readonly method: string
+      readonly rpcIdKey: string
+      readonly opId: string
+    }
+  | { readonly kind: 'invalid_member'; readonly rpcIdKey: string }
+
+/** What a WebSocket request direction carries; its reply direction classifies by the same framing. */
+export type WsFraming =
+  | { readonly kind: 'generic' }
+  | { readonly kind: 'graphql_ws'; readonly graphqlWs: GraphqlWsOperation }
+  | {
+      readonly kind: 'jsonrpc_ws'
+      /** Every JSON-RPC call of every frame, in order. */
+      readonly calls: readonly JsonRpcDecodedCall[]
+      readonly hasBatch: boolean
+      /** Some batch carries an undecodable member or overflows: the whole reply fails closed. */
+      readonly hasRefusedBatch: boolean
+    }
+
+/** The closed per-transport facts of a decoded request, discriminated on `transport`. */
+export type OperationFacts =
+  | { readonly transport: 'rest' }
+  | {
+      readonly transport: 'graphql'
+      readonly isBatch: boolean
+      readonly subOperations: readonly string[]
+      readonly overflow: boolean
+    }
+  | {
+      readonly transport: 'trpc'
+      readonly isBatch: boolean
+      /** Router mount (every path segment before the procedure list), case-folded. */
+      readonly routerMount: string
+      readonly procedures: readonly string[]
+      readonly subOperations: readonly string[]
+    }
+  | {
+      readonly transport: 'next-action'
+      readonly actionId: string
+      readonly actionSource: 'header' | 'form_field'
+    }
+  | {
+      readonly transport: 'jsonrpc'
+      readonly isBatch: boolean
+      /** The decoded calls (a prefix when `overflowTotal` is set). */
+      readonly calls: readonly JsonRpcDecodedCall[]
+      /** Calls the batch really carried when it overflows the decode bound, else `null`. */
+      readonly overflowTotal: number | null
+    }
+  | { readonly transport: 'ws'; readonly framing: WsFraming }
+  | {
+      readonly transport: 'socketio'
+      readonly isBatch: boolean
+      readonly subOperations: readonly string[]
+      /** ACK id of each Socket.IO packet (`''` = none asked); empty for Engine.IO-level traffic. */
+      readonly ackIds: readonly string[]
+      readonly overflow: boolean
+    }
+
+interface DecodedOperationBase {
+  /** Write-only serialized id: never parsed back for structure (read {@link OperationFacts} / `fidelity`). */
   readonly opId: string
-  /** Canonical serialized key ({@link formatOperationKey}); never contains the origin or concrete id values. */
-  readonly operationKey: CanonicalOperationKey
-  readonly key: OperationKey
   readonly isReadOperation: boolean
-  readonly isBatch?: boolean
-  readonly subOperations?: string[]
-  /** JSON-RPC per-call id keys in request order (`''` = notification) for id-based batch response correlation. */
-  readonly rpcIds?: readonly string[]
-  /** GraphQL-over-WS subprotocol + opened operation ids: the response classifies by that subprotocol's grammar. */
-  readonly graphqlWs?: GraphqlWsOperation
-  readonly args: Record<string, unknown>
-  readonly argSlots: ArgSlot[]
+  readonly fidelity: OperationFidelity
+  readonly args: Readonly<Record<string, unknown>>
+  readonly argSlots: readonly ArgSlot[]
 }
 
-export interface DecodedResponse {
-  readonly transport: ProtocolTransport
-  readonly outcome: SemanticOutcome
-  readonly denialReason?: string
+/** Canonical decoded request: the closed 7-transport union. */
+export type DecodedOperation = DecodedOperationBase &
+  OperationFacts & {
+    /** Canonical serialized key ({@link formatOperationKey}); never contains the origin or concrete id values. */
+    readonly operationKey: CanonicalOperationKey
+    readonly key: OperationKey
+  }
+
+/**
+ * {@link DecodedOperation} plus the transport-blind batch view, present on every arm and derived once in
+ * `decodeProtocolRequest`: the protocol-state oracles read `isBatch` without narrowing on the transport.
+ */
+export type DecodedRequest = DecodedOperation & {
+  readonly isBatch?: boolean
+  readonly subOperations?: readonly string[]
+}
+
+/** The one fact a denial rests on, minted where the codec reads it off the wire. */
+export type DenialEvidence =
+  | { readonly kind: AuthDenialKind; readonly basis: 'http_status' }
+  | { readonly kind: 'unauthenticated'; readonly basis: 'auth_redirect' }
+  | { readonly kind: AuthDenialKind; readonly basis: 'rsc_auth_denial' }
+  | {
+      readonly kind: AuthDenialKind
+      readonly basis: 'structured_code'
+      readonly canonicalCode: string
+      /** `false` for a numeric code or error-object status hint: a status is no code-table entry (C107-SIGNOFF: a). */
+      readonly isTableCode: boolean
+    }
+  | {
+      readonly kind: AuthDenialKind
+      readonly basis: 'message_code'
+      readonly canonicalCode: string
+    }
+  | { readonly kind: AuthDenialKind; readonly basis: 'transport_envelope' }
+
+/** Why a reply is an `error` when no wire signal says so. */
+export type ErrorCause = 'duplicate_key' | 'batch_arity' | 'oversized'
+
+/** The outcome of one reply, frame or batch item, with exactly the facts that outcome has. */
+export type OutcomeFacts =
+  | { readonly outcome: 'ok' }
+  | { readonly outcome: 'denied'; readonly denial: DenialEvidence }
+  | {
+      readonly outcome: 'not_found'
+      readonly basis: 'http_status' | 'structured_code' | 'text'
+    }
+  | { readonly outcome: 'invalid' }
+  | { readonly outcome: 'error'; readonly errorCause?: ErrorCause }
+
+/** One codec's decode of one JSON reading of a reply. */
+export type CodecResponseDecode = OutcomeFacts & {
   readonly hasSubstantiveData: boolean
   readonly dataPayload?: unknown
+}
+
+/**
+ * Data beside the outcome: `partial_beside_error` is a multiplexed envelope carrying an error slot and data;
+ * `served_beside_refusal` is a 2xx REST record beside a refusing error member (it vetoes, never credits a refusal).
+ */
+export type EnvelopeDataState = 'none' | 'clean' | 'partial_beside_error' | 'served_beside_refusal'
+
+type DeniedDecode = Extract<CodecResponseDecode, { readonly outcome: 'denied' }>
+/** Canonical decoded reply, discriminated directly on `outcome`. */
+export type DecodedResponse = (
+  | Exclude<CodecResponseDecode, DeniedDecode>
+  | (DeniedDecode & {
+      /** The whole 2xx envelope is one typed refusal with no surviving data (`classifyTypedDenialEnvelope`). */
+      readonly cleanTypedEnvelope: boolean
+    })
+) & {
+  readonly transport: ProtocolTransport
+  readonly dataState: EnvelopeDataState
 }
 
 /** Raw request as investigators / brokers record it (`path` may carry a query string; `body` text or parsed JSON). */
@@ -94,44 +237,35 @@ export interface ProtocolResponseInput {
   readonly json?: unknown
 }
 
-/** Normalized request view handed to codecs (lowercased headers, merged query, parsed JSON body). */
+/** Normalized request handed to codecs (lowercased headers, unfolded query, lossless body). */
 export interface ProtocolRequestView {
   readonly origin: string
   readonly method: string
   readonly pathTemplate: string
-  readonly query: Readonly<Record<string, string>>
+  readonly query: QueryPlane
   readonly headers: Readonly<Record<string, string>>
-  readonly hasDuplicateQueryKey?: boolean
-  /**
-   * Repeated query keys whose copies carry differing values (first-wins and last-wins readings disagree), each mapped to
-   * every copy in wire order; never empty. `query` keeps only the last-wins fold, so a codec judges each copy here.
-   */
-  readonly conflictingQueryCopies?: Readonly<Record<string, readonly string[]>>
-  /** JSON-looking body over the parse bound: decoded as an explicit `#oversized_body` operation, never a silent REST fallback. */
-  readonly oversizedBody?: boolean
-  readonly bodyText?: string | undefined
-  readonly bodyJson?: unknown
+  readonly body: WireBodyReading
 }
 
+/** Normalized reply: its body may have two JSON readings, each decoded as its own {@link ProtocolResponseView}. */
+export interface ProtocolResponseEnvelope {
+  readonly status: number
+  readonly headers: Readonly<Record<string, string>>
+  readonly body: WireBodyReading
+}
+
+/** One JSON reading of a reply, as codecs decode it. */
 export interface ProtocolResponseView {
   readonly status: number
   readonly headers: Readonly<Record<string, string>>
-  readonly bodyText?: string
+  readonly bodyText?: string | undefined
   readonly json?: unknown
 }
 
-/** Codec request decode before the IR assembles the {@link OperationKey}; `method`/`pathTemplate` override the wire values. */
-export interface CodecRequestMatch {
-  readonly opId: string
-  readonly isReadOperation: boolean
-  readonly isBatch?: boolean
-  readonly subOperations?: string[]
-  readonly rpcIds?: readonly string[]
-  readonly graphqlWs?: GraphqlWsOperation
-  readonly args: Record<string, unknown>
-  readonly argSlots: ArgSlot[]
-  readonly method?: string
-  readonly pathTemplate?: string
-}
-
-export type CodecResponseDecode = Omit<DecodedResponse, 'transport'>
+/** One codec's request decode; `method` / `pathTemplate` override the wire values in the {@link OperationKey}. */
+export type CodecRequestMatch<T extends ProtocolTransport = ProtocolTransport> =
+  DecodedOperationBase &
+    Extract<OperationFacts, { readonly transport: T }> & {
+      readonly method?: string
+      readonly pathTemplate?: string
+    }

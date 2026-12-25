@@ -29,8 +29,6 @@ import {
   type DenialOutcome,
 } from '../../protocol/wire-outcome.ts'
 
-/** Re-exported: the ONE structured unauthenticated-vs-forbidden denial-reason classifier lives in the protocol IR. */
-export { isUnauthenticatedDenialReason } from '../../protocol/operation-ir.ts'
 export {
   foldOutcome,
   foldTranscriptEntryOutcome,

@@ -23,7 +23,7 @@ import {
   liveShimSplits,
   loadLiveShimPooling,
   loadRepoMoveLedger,
-  resolveCanonicalPath,
+  resolveSplitTargets,
 } from '../scripts/lib/path-aliases.ts'
 import {
   KERNEL_MANIFEST_REL_PATH,
@@ -419,12 +419,13 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
   // lends coverage sideways, and a genuinely new non-split kernel file still needs its own corpus case.
   const liveSplits = validatedLiveSplits()
   // Conserved move coverage: a covers.files entry citing the deleted source of a `scripts/path-moves.json` move stays
-  // valid and lends its coverage to the recorded move target (a verbatim move is no genuinely new kernel file). Only a
-  // source that no longer exists on disk and resolves to a manifest file: an unrecorded move still fails closed.
-  const movedTarget = (f: string): string | null => {
-    if (existsSync(join(REPO_ROOT, f))) return null
-    const target = resolveCanonicalPath(f, moveLedger)
-    return target !== f && manifestFiles.has(target) ? target : null
+  // valid and lends its coverage to every recorded target (a verbatim move or a retired 1:N split is no genuinely new
+  // kernel file). Only a source that no longer exists on disk and whose targets are all manifest files: an unrecorded
+  // move, or a split with a target outside the manifest, still fails closed.
+  const movedTargets = (f: string): readonly string[] => {
+    if (existsSync(join(REPO_ROOT, f))) return []
+    const targets = resolveSplitTargets(f, moveLedger)
+    return targets.every(t => manifestFiles.has(t)) ? targets : []
   }
 
   const coveredKernelFiles = new Set<string>()
@@ -439,12 +440,10 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
           isLiveDemotionShim(f) ||
           C2_EJECTED_KERNEL_FILES.has(f) ||
           DELETED_KERNEL_FILES.has(f) ||
-          movedTarget(f) !== null,
+          movedTargets(f).length > 0,
         `corpus case ${id} covers.files entry "${f}" is not in scripts/kernel-manifest.json`,
       )
-      for (const covered of [f, ...(liveSplits.get(f) ?? [])]) coveredKernelFiles.add(covered)
-      const moved = movedTarget(f)
-      if (moved !== null) coveredKernelFiles.add(moved)
+      for (const covered of [f, ...(liveSplits.get(f) ?? []), ...movedTargets(f)]) coveredKernelFiles.add(covered)
     }
   }
 

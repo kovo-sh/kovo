@@ -51,7 +51,7 @@ import { sameDecodedOperation } from '../support/rbac-wire-readback.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
 import { isAnonExchange, normStr, type TenantActor } from '../support/tenant-identity.ts'
 import { sealedRequestOf } from '../support/tenancy-visibility-helpers.ts'
-import { jsonRpcCallParams } from '../../protocol/codecs/jsonrpc-reply-ids.ts'
+import { jsonRpcCallParams } from '../../protocol/operation-ir.ts'
 import { isTypedEnvelopeForbidden } from '../support/typed-envelope-denial.ts'
 
 /** `disposal`: the control's own commit is attested by its method (REST `DELETE` / RPC) or a twin not-found readback. */

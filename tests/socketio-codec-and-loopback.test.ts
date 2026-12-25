@@ -143,7 +143,7 @@ describe('socket.io codec: request framing and canonical operation keys', () => 
       d.argSlots.map(s => `${s.name}:${s.location}:${s.valueType}`),
       ['docId:body:string', 'userId:body:string', 'permission:body:string'],
     )
-    assert.deepEqual(d.rpcIds, ['5'])
+    assert.deepEqual(d.transport === 'socketio' && d.ackIds, ['5'])
     assert.deepEqual(decodeProtocolRequest(post('42["move",3,"x",null]')).args, {
       $0: 3,
       $1: 'x',
@@ -238,7 +238,13 @@ describe('socket.io codec: fail-closed response classification', () => {
       assert.equal(d.outcome, 'denied', body)
       assert.equal(d.hasSubstantiveData, false)
     }
-    assert.equal(reply('40', '44{"message":"Unauthorized"}').denialReason, 'message:UNAUTHORIZED')
+    const named = reply('40', '44{"message":"Unauthorized"}')
+    assert.ok(named.outcome === 'denied')
+    assert.deepEqual(named.denial, {
+      kind: 'unauthenticated',
+      basis: 'message_code',
+      canonicalCode: 'UNAUTHORIZED',
+    })
   })
 
   test('error ACKs, error envelopes and reserved error events are never ok', () => {
@@ -275,7 +281,8 @@ describe('socket.io codec: fail-closed response classification', () => {
       status: 302,
       headers: { location: '/login' },
     })
-    assert.equal(redirect.denialReason, 'auth_redirect')
+    assert.ok(redirect.outcome === 'denied')
+    assert.equal(redirect.denial.basis, 'auth_redirect')
   })
 
   test('non-error EVENT / ACK payloads project structured JSON; transport acks are not substantive', () => {
@@ -317,8 +324,17 @@ describe('socket.io codec: fail-closed response classification', () => {
       ]) {
         const d = decodeProtocolResponse(req, res)
         assert.deepEqual(
-          [d.outcome, d.denialReason, d.hasSubstantiveData],
-          ['denied', 'FORBIDDEN', false],
+          [d.outcome, d.outcome === 'denied' && d.denial, d.hasSubstantiveData],
+          [
+            'denied',
+            {
+              kind: 'forbidden',
+              basis: 'structured_code',
+              canonicalCode: 'FORBIDDEN',
+              isTableCode: true,
+            },
+            false,
+          ],
           `${path} ${Object.keys(res)}`,
         )
       }
@@ -778,8 +794,17 @@ describe('socket.io loopback twins through the host broker and kernel fact graph
       body: attacker.probeReply.body,
     })
     assert.deepEqual(
-      [ack.outcome, ack.denialReason, ack.hasSubstantiveData],
-      ['denied', 'FORBIDDEN', false],
+      [ack.outcome, ack.outcome === 'denied' && ack.denial, ack.hasSubstantiveData],
+      [
+        'denied',
+        {
+          kind: 'forbidden',
+          basis: 'structured_code',
+          canonicalCode: 'FORBIDDEN',
+          isTableCode: true,
+        },
+        false,
+      ],
     )
     const typed = foldOutcome({
       status: attacker.probeReply.status,

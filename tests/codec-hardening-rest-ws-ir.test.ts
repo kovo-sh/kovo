@@ -12,19 +12,20 @@ import {
   decodeProtocolResponse,
   decodeRequestArgsMeta,
   protocolOperationsOverlapForPublicVeto,
-  restResponseServesRecord,
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
+import { jsonValueOf } from '../src/server/protocol/wire-payload.ts'
 import { foldOutcome } from '../src/server/kernel/support/typed-outcome.ts'
 import {
   classifyErrorObject,
   classifyErrorText,
   isAuthRedirect,
   isSubstantive,
-  parseJsonLoose,
 } from '../src/server/protocol/codecs/rest.ts'
 
 const REST_GET: ProtocolRequestInput = { method: 'GET', path: '/api/requests/9' }
+const servesRecord = (res: { status: number; json: unknown }): boolean =>
+  decodeProtocolResponse(REST_GET, res).dataState === 'served_beside_refusal'
 const restOutcome = (json: unknown) =>
   decodeProtocolResponse(REST_GET, { status: 200, json }).outcome
 const gqlReq = (query: string): ProtocolRequestInput => ({
@@ -75,7 +76,7 @@ describe('REST codec: error-envelope classification (RJ-04, RJ-10, WD-15, GQL-14
     ]) {
       const res = { status: 200, json }
       assert.notEqual(restOutcome(json), 'ok', JSON.stringify(json))
-      assert.equal(restResponseServesRecord(REST_GET, res), true, JSON.stringify(json))
+      assert.equal(servesRecord(res), true, JSON.stringify(json))
       const typed = foldOutcome({
         ...res,
         method: 'GET',
@@ -93,7 +94,7 @@ describe('REST codec: error-envelope classification (RJ-04, RJ-10, WD-15, GQL-14
       { success: false, error: 'UNAUTHORIZED', challenge: '0ba19789a896e320' },
     ]) {
       assert.equal(restOutcome(json), 'denied')
-      assert.equal(restResponseServesRecord(REST_GET, { status: 200, json }), false)
+      assert.equal(servesRecord({ status: 200, json }), false)
       const typed = foldOutcome({
         status: 200,
         method: 'GET',
@@ -103,10 +104,7 @@ describe('REST codec: error-envelope classification (RJ-04, RJ-10, WD-15, GQL-14
       assert.notEqual(typed.kind, 'error', JSON.stringify(json))
     }
     // A wire non-2xx is never re-read.
-    assert.equal(
-      restResponseServesRecord(REST_GET, { status: 403, json: { id: 1, error: 'FORBIDDEN' } }),
-      false,
-    )
+    assert.equal(servesRecord({ status: 403, json: { id: 1, error: 'FORBIDDEN' } }), false)
   })
 
   test('error: 0 / "0" is success, not an error envelope', () => {
@@ -247,10 +245,10 @@ describe('REST codec: request args (RJ-06, RJ-07)', () => {
 
 describe('REST codec: JSON scalars, substantive data, oversized and nested envelopes (RJ-08, WD-07, RJ-09, RJ-11)', () => {
   test('JSON scalar literals parse and are not substantive at top level', () => {
-    assert.equal(parseJsonLoose('null'), null)
-    assert.equal(parseJsonLoose(' false '), false)
-    assert.equal(parseJsonLoose('0'), 0)
-    assert.equal(parseJsonLoose('not json'), undefined)
+    assert.equal(jsonValueOf('null'), null)
+    assert.equal(jsonValueOf(' false '), false)
+    assert.equal(jsonValueOf('0'), 0)
+    assert.equal(jsonValueOf('not json'), undefined)
     for (const body of ['null', 'false', '0']) {
       const res = decodeProtocolResponse(REST_GET, { status: 200, body })
       assert.equal(res.hasSubstantiveData, false, body)
@@ -344,7 +342,7 @@ describe('JSON-RPC 2.0 codec (RJ-01, WD-04, RJ-13, RJ-14, RJ-15)', () => {
       headers: { Location: '/login?next=/rpc' },
     })
     assert.equal(res.outcome, 'denied')
-    assert.equal(res.denialReason, 'auth_redirect')
+    assert.equal(res.denial.basis, 'auth_redirect')
     assert.equal(
       decodeProtocolResponse(d, { status: 302, headers: { Location: '/home' } }).outcome,
       'error',

@@ -149,7 +149,7 @@ describe('socket.io WS conversations: per-frame request keys', () => {
         d.operationKey,
         'socketio:BATCH /socket.io#batch:ns:/billing|connect,ns:/billing|event:invoice_get',
       )
-      assert.deepEqual(d.rpcIds, ['', '1'])
+      assert.deepEqual(d.transport === 'socketio' && d.ackIds, ['', '1'])
       assert.deepEqual(d.args, { '1.id': 'inv_1' })
       assert.equal(decodeRequestArgsMeta(req, d).decodeSucceeded, true)
     }
@@ -195,8 +195,8 @@ describe('socket.io WS conversations: per-frame reply classification', () => {
     ]) {
       const d = decodeProtocolResponse(req, res)
       assert.deepEqual(
-        [d.outcome, d.denialReason, d.hasSubstantiveData],
-        ['denied', 'socketio_connect_error', false],
+        [d.outcome, d.outcome === 'denied' && d.denial.basis, d.hasSubstantiveData],
+        ['denied', 'transport_envelope', false],
       )
     }
     const typed = foldOutcome({

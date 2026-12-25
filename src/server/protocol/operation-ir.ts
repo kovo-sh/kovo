@@ -25,48 +25,65 @@ import {
   type GraphqlSlotSelection,
 } from './codecs/graphql.ts'
 import { decodeGraphqlWsFrame, decodeGraphqlWsResponse } from './codecs/graphql-ws.ts'
-import {
-  decodeJsonRpcRequest,
-  decodeJsonRpcResponse,
-  decodeWsRequest,
-  decodeWsResponse,
-  errorSignals,
-  isWebSocketRequest,
-} from './codecs/jsonrpc-ws.ts'
-import { rpcIdKey } from './codecs/jsonrpc-reply-ids.ts'
+import { decodeJsonRpcRequest, rpcCallOpId, rpcIdKey } from './codecs/jsonrpc.ts'
 import { decodeNextActionRequest, decodeNextActionResponse } from './codecs/next-action.ts'
-import {
-  decodeSocketIoRequest,
-  decodeSocketIoResponse,
-  isSocketIoDecodeFailure,
-  isSocketIoOverflow,
-} from './codecs/socketio.ts'
+import { decodeSocketIoRequest, decodeSocketIoResponse } from './codecs/socketio.ts'
 import {
   decodeRestRequest,
   decodeRestResponse,
-  denialKindOfReason,
-  isRecord,
   isSubstantive,
-  parseJsonLoose,
+  parseMultipartFields,
   restEnvelopeServesRecord,
 } from './codecs/rest.ts'
 import {
   decodeTrpcRequest,
   decodeTrpcResponse,
   isTrpcResponseEnvelope,
-  trpcRouterMountOf,
+  numericCodeOutcome,
+  trpcErrorFacts,
+  unwrapSuperJson,
 } from './codecs/trpc.ts'
+import {
+  decodeJsonRpcResponse,
+  decodeWsRequest,
+  decodeWsResponse,
+  errorSignals,
+  isWebSocketRequest,
+} from './codecs/ws.ts'
 import { lowerHeaders, toRequestView, TRPC_QUERY_ALLOWED } from './operation-args.ts'
+import {
+  classifyErrorObject,
+  classifyTypedDenialEnvelope,
+  httpPreamble,
+  isRecord,
+  worstFacts,
+} from './wire-error.ts'
+import { multiplexedEnvelopeHasPartialData } from './wire-outcome-control.ts'
+import { bodyTextOf, jsonReadingsOf, textRepeatsJsonKey, wireBodyOf } from './wire-payload.ts'
 export type { GraphqlSlotInfo, GraphqlSlotSelection }
 /** Codecs stay internal to `./codecs/*`: the multipart envelope + WS frame primitives are reached only through here. */
 export {
   classifyErrorEnvelope,
   decodeMultipartEnvelope,
-  MAX_JSON_PARSE_CHARS,
   type MultipartEnvelope,
   type MultipartPart,
 } from './codecs/rest.ts'
-export { encodeWsFramesJson, joinWsFrameTexts } from './codecs/jsonrpc-ws.ts'
+export {
+  correlateJsonRpcBatch,
+  jsonRpcAllAuthRefused,
+  jsonRpcBatchAllServed,
+  jsonRpcCallParams,
+  jsonRpcRequestWithoutErroredCalls,
+  readJsonRpcCalls,
+  sortedKeyJsonText,
+  type CorrelatedJsonRpcBatch,
+  type CorrelatedJsonRpcCall,
+  type JsonRpcCallReading,
+} from './codecs/jsonrpc.ts'
+export { trpcRequestWithoutFailedInputs } from './codecs/trpc.ts'
+export { classifyTypedDenialEnvelope } from './wire-error.ts'
+export { encodeWsFramesJson, joinWsFrameTexts } from './codecs/ws.ts'
+export { MAX_JSON_PARSE_CHARS } from './wire-payload.ts'
 export { ENVELOPE_SLOT_FOLD } from './codecs/rest-envelope.ts'
 export {
   canonicalArgShape,
@@ -80,9 +97,13 @@ export type {
   ArgSlot,
   CodecRequestMatch,
   CodecResponseDecode,
+  DecodedOperation,
   DecodedRequest,
   DecodedResponse,
+  DenialEvidence,
+  FailedCallInputScrub,
   GraphqlWsOperation,
+  OperationFidelity,
   OperationKey,
   ProtocolRequestInput,
   ProtocolRequestView,
@@ -94,15 +115,18 @@ export type {
 import type {
   CodecRequestMatch,
   CodecResponseDecode,
+  DecodedOperation,
   DecodedRequest,
   DecodedResponse,
+  EnvelopeDataState,
+  OperationFidelity,
   OperationKey,
   ProtocolRequestInput,
   ProtocolRequestView,
+  ProtocolResponseEnvelope,
   ProtocolResponseInput,
   ProtocolResponseView,
   ProtocolTransport,
-  SemanticOutcome,
 } from './operation-types.ts'
 
 /**
@@ -122,33 +146,25 @@ export const PROTOCOL_FRAMING_HEADERS: readonly string[] = Object.freeze([
   'apollo-require-preflight',
 ])
 
-function toResponseView(res: ProtocolResponseInput): ProtocolResponseView {
-  const json = res.json !== undefined ? res.json : parseJsonLoose(res.body)
+/** The reply's lossless envelope; a caller's pre-parsed `json` outranks the text it was read from. */
+function toResponseEnvelope(res: ProtocolResponseInput): ProtocolResponseEnvelope {
   return {
     status: res.status,
     headers: lowerHeaders(res.headers),
-    ...(typeof res.body === 'string' ? { bodyText: res.body } : {}),
-    ...(json !== undefined ? { json } : {}),
+    body:
+      res.json !== undefined ? { kind: 'pre_parsed_lossy', value: res.json } : wireBodyOf(res.body),
   }
 }
 
-/**
- * QA-5A51-A (c60-d2fd53434a): a 2xx REST response whose decoded refusal (`denied` / `not_found`) comes from an error
- * member beside a served record (`{ id, error: { code: 'FORBIDDEN' } }`). {@link decodeProtocolResponse} keeps the
- * refusal (veto polarity: never `ok` or partial data); the kernel's typed fold reads it as a non-refusal `error`.
- */
-export function restResponseServesRecord(
-  req: ProtocolRequestInput | DecodedRequest,
+/** One codec view per JSON reading of the reply (a repeated key has two; a body that is no JSON keeps its text). */
+function toResponseViews(
   res: ProtocolResponseInput,
-): boolean {
-  const decoded = isDecodedRequest(req) ? req : decodeProtocolRequest(req)
-  const view = toResponseView(res)
-  return (
-    decoded.transport === 'rest' &&
-    view.status >= 200 &&
-    view.status < 300 &&
-    restEnvelopeServesRecord(view.json)
-  )
+  { status, headers, body }: ProtocolResponseEnvelope,
+): readonly ProtocolResponseView[] {
+  const text = typeof res.body === 'string' ? res.body : bodyTextOf(body)
+  const base = { status, headers, ...(text !== undefined ? { bodyText: text } : {}) }
+  const readings = jsonReadingsOf(body)
+  return readings.length === 0 ? [base] : readings.map(json => ({ ...base, json }))
 }
 
 /** Canonical string form (origin excluded): REST/tRPC `METHOD /path`, multiplexed `METHOD /path#<opId>`, `socketio:` prefixed. */
@@ -161,56 +177,86 @@ export function formatOperationKey(key: OperationKey): CanonicalOperationKey {
   )
 }
 
-function matchTransport(view: ProtocolRequestView): {
-  transport: ProtocolTransport
-  match: CodecRequestMatch
-} {
-  const nextAction = decodeNextActionRequest(view)
-  if (nextAction) return { transport: 'next-action', match: nextAction }
-  const socketio = decodeSocketIoRequest(view)
-  if (socketio) return { transport: 'socketio', match: socketio }
+function matchTransport(view: ProtocolRequestView): CodecRequestMatch {
+  const framed = decodeNextActionRequest(view) ?? decodeSocketIoRequest(view)
+  if (framed) return framed
   if (isWebSocketRequest(view)) {
     const graphqlWs = decodeGraphqlWsFrame(view)
     const match = decodeWsRequest(view)
-    return { transport: 'ws', match: graphqlWs ? { ...match, graphqlWs } : match }
+    return graphqlWs ? { ...match, framing: { kind: 'graphql_ws', graphqlWs } } : match
   }
-  if (view.oversizedBody)
+  if (view.body.kind === 'json_oversized')
     return {
       transport: 'rest',
-      match: { opId: OVERSIZED_OP_ID, isReadOperation: false, args: {}, argSlots: [] },
+      fidelity: { kind: 'opaque', reason: 'oversized_body' },
+      opId: OVERSIZED_OP_ID,
+      isReadOperation: false,
+      args: {},
+      argSlots: [],
     }
-  const trpc = decodeTrpcRequest(view)
-  if (trpc) return { transport: 'trpc', match: trpc }
-  const graphql = decodeGraphqlRequest(view)
-  if (graphql) return { transport: 'graphql', match: graphql }
-  const jsonrpc = decodeJsonRpcRequest(view)
-  if (jsonrpc) return { transport: 'jsonrpc', match: jsonrpc }
-  return { transport: 'rest', match: decodeRestRequest(view) }
+  return (
+    decodeTrpcRequest(view) ??
+    decodeGraphqlRequest(view) ??
+    decodeJsonRpcRequest(view) ??
+    decodeRestRequest(view)
+  )
+}
+
+/**
+ * Some JSON text the operation was read from repeats a key, so a first-wins server may run another one: the body on
+ * every transport, plus the GraphQL / tRPC query members and multipart parts that carry the operation itself.
+ */
+function carrierRepeatsKey(view: ProtocolRequestView, transport: ProtocolTransport): boolean {
+  if (view.body.kind === 'json_duplicate_key') return true
+  if (transport !== 'graphql' && transport !== 'trpc') return false
+  return [...view.query.pairs, ...(parseMultipartFields(view) ?? [])].some(([, text]) =>
+    textRepeatsJsonKey(text),
+  )
+}
+
+/** The transport-blind batch view of a {@link DecodedRequest}. */
+function batchViewOf(op: CodecRequestMatch): Pick<DecodedRequest, 'isBatch' | 'subOperations'> {
+  switch (op.transport) {
+    case 'jsonrpc':
+      return op.isBatch ? { subOperations: op.calls.map(rpcCallOpId) } : {}
+    case 'ws':
+      return op.framing.kind === 'jsonrpc_ws' && op.framing.hasBatch
+        ? { isBatch: true, subOperations: op.framing.calls.map(rpcCallOpId) }
+        : {}
+    case 'rest':
+    case 'next-action':
+    case 'graphql':
+    case 'trpc':
+    case 'socketio':
+      return {}
+    default:
+      return assertNever(op)
+  }
 }
 
 /** Decode a request into its canonical logical operation. Pure; never throws on malformed bodies (falls back to REST). */
 export function decodeProtocolRequest(req: ProtocolRequestInput): DecodedRequest {
   const view = toRequestView(req)
-  const { transport, match } = matchTransport(view)
+  const { method, pathTemplate, ...match } = matchTransport(view)
   const key: OperationKey = {
     origin: view.origin,
-    transport,
-    method: match.method ?? view.method,
-    pathTemplate: match.pathTemplate ?? view.pathTemplate,
+    transport: match.transport,
+    method: method ?? view.method,
+    pathTemplate: pathTemplate ?? view.pathTemplate,
     opId: match.opId,
   }
+  const repeats = carrierRepeatsKey(view, match.transport)
+  const fidelity: OperationFidelity = repeats
+    ? { kind: 'opaque', reason: 'json_duplicate_key' }
+    : match.fidelity
   return {
-    transport,
-    opId: match.opId,
+    ...match,
+    ...batchViewOf(match),
+    fidelity,
+    // Only a GraphQL read is read off the document itself; every other read is its HTTP method.
+    isReadOperation: match.isReadOperation && !(repeats && match.transport === 'graphql'),
     operationKey: formatOperationKey(key),
     key,
-    isReadOperation: match.isReadOperation,
-    ...(match.isBatch ? { isBatch: true } : {}),
-    ...(match.subOperations ? { subOperations: [...match.subOperations] } : {}),
-    ...(match.rpcIds ? { rpcIds: [...match.rpcIds] } : {}),
-    ...(match.graphqlWs ? { graphqlWs: match.graphqlWs } : {}),
-    args: match.args,
-    argSlots: match.argSlots,
   }
 }
 
@@ -230,60 +276,123 @@ export function decodeProtocolResponse(
   res: ProtocolResponseInput,
 ): DecodedResponse {
   const decoded = isDecodedRequest(req) ? req : decodeProtocolRequest(req)
-  const view = toResponseView(res)
-  let body: CodecResponseDecode
+  const rawHeaders = isDecodedRequest(req) ? {} : lowerHeaders(req.headers)
+  const envelope = toResponseEnvelope(res)
+  const views = toResponseViews(res, envelope)
+  if (views.length === 1) return decodeReading(decoded, views[0]!, rawHeaders)
+  return mergeReadings(
+    views.map(v => decodeReading(decoded, v, rawHeaders)),
+    decodeReading(decoded, { status: envelope.status, headers: envelope.headers }, rawHeaders),
+    httpPreamble(envelope) !== null,
+  )
+}
+
+/**
+ * The one decode of a reply whose repeated key leaves two readings (first-wins, then last-wins). What the status line
+ * and headers alone decide (a 403, a login redirect) stands, and so does an outcome both readings state. When they
+ * disagree no refusal is credited: a last-wins `ok` stays `ok`, because the kernel's publicness vetoes read `ok` as
+ * "may have been served" and an earlier shadowed error must never lift them; anything else is an `error`
+ * (`duplicate_key`). Data in either reading keeps its veto; there is never one clean typed refusal or one payload.
+ */
+function mergeReadings(
+  readings: readonly DecodedResponse[],
+  wire: DecodedResponse,
+  wireDecides: boolean,
+): DecodedResponse {
+  const { transport } = wire
+  const hasSubstantiveData = readings.some(r => r.hasSubstantiveData)
+  const besideError = hasSubstantiveData ? 'partial_beside_error' : 'none'
+  if (wireDecides || wire.outcome === 'denied')
+    return { ...wire, hasSubstantiveData, dataState: besideError }
+  const facts = worstFacts(readings)
+  const agree = readings.every(r => r.outcome === facts.outcome)
+  if (!agree && readings.at(-1)?.outcome === 'ok')
+    return { transport, outcome: 'ok', hasSubstantiveData, dataState: besideError }
+  if (!agree || facts.outcome === 'error')
+    return {
+      transport,
+      outcome: 'error',
+      errorCause: 'duplicate_key',
+      hasSubstantiveData,
+      dataState: besideError,
+    }
+  const has = (state: EnvelopeDataState): boolean => readings.some(r => r.dataState === state)
+  const dataState = DATA_STATES_BY_VETO.find(has) ?? 'none'
+  if (facts.outcome !== 'denied') return { ...facts, transport, hasSubstantiveData, dataState }
+  return { ...facts, transport, hasSubstantiveData, dataState, cleanTypedEnvelope: false }
+}
+
+/** Data states of several readings, the strongest veto first. */
+const DATA_STATES_BY_VETO = [
+  'served_beside_refusal',
+  'partial_beside_error',
+  'clean',
+] as const satisfies readonly EnvelopeDataState[]
+
+/** Decode one JSON reading of a reply against its operation. */
+function decodeReading(
+  decoded: DecodedOperation,
+  view: ProtocolResponseView,
+  rawHeaders: Readonly<Record<string, string>>,
+): DecodedResponse {
+  const isOk = view.status >= 200 && view.status < 300
   // F5: a custom-mount tRPC request the codec could not pin (`input` / `batch` query) is settled by its 2xx tRPC envelope
   // (non-2xx keeps REST status semantics: a 3xx auth redirect stays `denied`).
   const wireTrpc =
     decoded.transport === 'rest' &&
-    view.status >= 200 &&
-    view.status < 300 &&
+    isOk &&
     isTrpcResponseEnvelope(view.json) &&
     decoded.argSlots.some(sl => sl.location === 'query' && TRPC_QUERY_ALLOWED.has(sl.name))
   const transport: ProtocolTransport = wireTrpc ? 'trpc' : decoded.transport
-  switch (transport) {
+  const body = wireTrpc
+    ? decodeTrpcResponse(view, Array.isArray(view.json))
+    : guardBatchArity(decoded, view.json, decodeByTransport(decoded, view, rawHeaders))
+  const dataState: EnvelopeDataState =
+    decoded.transport === 'rest' && isOk && restEnvelopeServesRecord(view.json)
+      ? 'served_beside_refusal'
+      : multiplexedEnvelopeHasPartialData(transport, view.json)
+        ? 'partial_beside_error'
+        : body.hasSubstantiveData
+          ? 'clean'
+          : 'none'
+  if (body.outcome !== 'denied') return { ...body, transport, dataState }
+  const cleanTypedEnvelope =
+    isOk && classifyTypedDenialEnvelope(transport, view.json).kind === 'clean_denial'
+  return { ...body, transport, dataState, cleanTypedEnvelope }
+}
+
+function decodeByTransport(
+  op: DecodedOperation,
+  view: ProtocolResponseView,
+  rawHeaders: Readonly<Record<string, string>>,
+): CodecResponseDecode {
+  switch (op.transport) {
     case 'graphql':
-      body = decodeGraphqlResponse(view)
-      break
+      return decodeGraphqlResponse(view)
     case 'trpc':
-      body = decodeTrpcResponse(
-        view,
-        wireTrpc ? Array.isArray(view.json) : decoded.isBatch === true,
-      )
-      break
+      return decodeTrpcResponse(view, op.isBatch)
     case 'jsonrpc':
-      body = decodeJsonRpcResponse(view, decoded)
-      break
+      return decodeJsonRpcResponse(view, op)
     case 'ws':
-      body = decoded.graphqlWs
-        ? decodeGraphqlWsResponse(view, decoded.graphqlWs)
-        : decodeWsResponse(view, decoded)
-      break
+      return op.framing.kind === 'graphql_ws'
+        ? decodeGraphqlWsResponse(view, op.framing.graphqlWs)
+        : decodeWsResponse(view, op.framing)
     case 'socketio':
-      body = decodeSocketIoResponse(view, decoded)
-      break
-    case 'next-action': {
-      // The decoded action id is authoritative (header or no-JS `$ACTION_ID_` form field) for the Flight classifier.
-      const headers = {
-        ...(isDecodedRequest(req) ? {} : lowerHeaders(req.headers)),
-        'next-action': decoded.opId.slice('next-action:'.length),
-      }
-      body = decodeNextActionResponse(
-        {
-          origin: decoded.key.origin,
-          method: decoded.key.method,
-          pathTemplate: decoded.key.pathTemplate,
-          query: {},
-          headers,
-        },
+      return decodeSocketIoResponse(view, op)
+    case 'next-action':
+      return decodeNextActionResponse(
+        { actionId: op.actionId, origin: op.key.origin, headers: rawHeaders },
         view,
       )
-      break
-    }
+    case 'rest':
+      return decodeRestResponse(view, op)
     default:
-      body = decodeRestResponse(view, decoded)
+      return assertNever(op)
   }
-  return { transport, ...guardBatchArity(transport, decoded, view.json, body) }
+}
+
+function assertNever(op: never): never {
+  throw new TypeError(`unhandled protocol operation ${JSON.stringify(op)}`)
 }
 
 const DIGIT_KEY_RE = /^\d+$/
@@ -292,28 +401,73 @@ const DIGIT_KEY_RE = /^\d+$/
  * ids reconcile inside the HTTP and WS codecs (`reconcileRpcReplyIds`). R3-05: the failure keeps `hasSubstantiveData`.
  */
 function guardBatchArity(
-  transport: ProtocolTransport,
-  decoded: DecodedRequest,
+  op: DecodedOperation,
   json: unknown,
   body: CodecResponseDecode,
 ): CodecResponseDecode {
-  if (json === undefined) return body
+  if (json === undefined || (op.transport !== 'graphql' && op.transport !== 'trpc')) return body
+  if (!op.isBatch) return body
   const failed: CodecResponseDecode = {
     outcome: 'error',
+    errorCause: 'batch_arity',
     hasSubstantiveData: body.hasSubstantiveData,
   }
-  const expected =
-    decoded.isBatch === true && (transport === 'graphql' || transport === 'trpc')
-      ? (decoded.subOperations?.length ?? 0)
-      : 0
-  if (expected === 0) return body
   const digitKeys =
-    transport === 'trpc' && isRecord(json)
+    op.transport === 'trpc' && isRecord(json)
       ? Object.keys(json).filter(k => DIGIT_KEY_RE.test(k)).length
       : 0
   const items = Array.isArray(json) ? json.length : digitKeys > 0 ? digitKeys : null
   if (items === null) return body.outcome === 'ok' ? failed : body
-  return items < expected ? failed : body
+  return items < op.subOperations.length ? failed : body
+}
+
+/** One request carries several operations (a batch envelope, or a WebSocket conversation holding a JSON-RPC batch). */
+export function isBatchOperation(op: DecodedOperation): boolean {
+  switch (op.transport) {
+    case 'graphql':
+    case 'trpc':
+    case 'jsonrpc':
+    case 'socketio':
+      return op.isBatch
+    case 'ws':
+      return op.framing.kind === 'jsonrpc_ws' && op.framing.hasBatch
+    case 'rest':
+    case 'next-action':
+      return false
+    default:
+      return assertNever(op)
+  }
+}
+
+/** The procedure a single exact tRPC / JSON-RPC call names; `null` for a batch, an opaque request or another transport. */
+export function soleProcedureOf(op: DecodedOperation): string | null {
+  if (op.fidelity.kind !== 'exact') return null
+  if (op.transport === 'trpc') return op.isBatch ? null : (op.procedures[0] ?? null)
+  if (op.transport !== 'jsonrpc' || op.isBatch) return null
+  const call = op.calls[0]
+  return call?.kind === 'call' ? call.method : null
+}
+
+/**
+ * The refusal one structured error object states through a typed code of its own transport; `null` for any other error.
+ * The `-3200x` numbers are tRPC codes. On JSON-RPC they are implementation-defined (`-32003`: "transaction rejected" on
+ * some servers), so there one counts only when the whole message spells a table code with the same outcome. Message
+ * text alone is never a typed code.
+ */
+export function typedErrorOutcome(
+  transport: ProtocolTransport,
+  error: unknown,
+): 'denied' | 'not_found' | null {
+  if (!isRecord(error)) return null
+  const hit = classifyErrorObject(error)
+  const read =
+    transport === 'trpc'
+      ? trpcErrorFacts(error)
+      : hit && { facts: { outcome: hit.outcome }, basis: hit.basis }
+  const outcome = read?.facts.outcome
+  if (!read || (outcome !== 'denied' && outcome !== 'not_found')) return null
+  if (read.basis === 'code') return outcome
+  return transport === 'jsonrpc' && numericCodeOutcome(error.code) === outcome ? outcome : null
 }
 
 export function isSemanticDenial(decoded: Pick<DecodedResponse, 'outcome'>): boolean {
@@ -346,60 +500,47 @@ export function graphqlHasTypedTargetDenial(
   )
 }
 
-/**
- * QA-CF0E-A: a tRPC `result.data`, unwrapped from its SuperJSON frame only when the frame is exact (an own `json` plus at
- * most an own `meta`, the codec's envelope rule). A record that merely has a `json` field (`{ json, title }`) is the data.
- */
-function trpcResultData(result: Record<string, unknown>): unknown {
-  const data = result.data
-  const framed =
-    isRecord(data) &&
-    Object.hasOwn(data, 'json') &&
-    Object.keys(data).every(k => k === 'json' || k === 'meta')
-  return framed ? data.json : data
+type RpcOperation = Extract<DecodedOperation, { readonly transport: 'trpc' | 'jsonrpc' }>
+
+/** One tRPC / JSON-RPC reply item serves data: a substantive result and no signalling `error`. */
+function rpcItemServes(transport: RpcOperation['transport'], item: unknown): boolean {
+  if (!isRecord(item) || errorSignals(item.error)) return false
+  if (transport === 'jsonrpc') return isSubstantive(item.result)
+  return isRecord(item.result) && isSubstantive(unwrapSuperJson(item.result.data))
 }
 
-function batchSubOpsWithData(
-  dReq: DecodedRequest,
-  resJson: unknown,
-  requireSubstantive: boolean,
+const rpcOpIds = (op: RpcOperation): readonly string[] =>
+  op.transport === 'trpc' ? op.subOperations : op.calls.map(rpcCallOpId)
+
+/** The reply items of an RPC operation, by position (a tRPC v10 streaming batch `{"0":..}` by its digit keys). */
+function rpcReplyItems(op: RpcOperation, json: unknown): readonly unknown[] | 'ambiguous_keys' {
+  if (Array.isArray(json)) return json
+  if (op.transport !== 'trpc' || !op.isBatch || !isRecord(json)) return [json]
+  const keys = Object.keys(json)
+  if (!keys.some(k => DIGIT_KEY_RE.test(k))) return [json]
+  if (!keys.every(k => /^(?:0|[1-9]\d*)$/.test(k))) return 'ambiguous_keys'
+  return op.subOperations.map((_, i) => json[i])
+}
+
+/** Sub-operations whose own reply item serves data; an ambiguous pairing credits every candidate (`anon`) or none. */
+function rpcServedOperations(
+  op: RpcOperation,
+  json: unknown,
   creditAmbiguous: boolean,
-): Set<string> {
-  const ops = dReq.subOperations ?? [dReq.opId]
-  // tRPC v10 streaming batch `{"0":..}` indexes like decodeTrpcResponse; non-canonical/mixed keys: anon credits all, probe none.
-  const keys =
-    dReq.transport === 'trpc' && dReq.isBatch && isRecord(resJson) ? Object.keys(resJson) : []
-  const streamed = keys.some(k => /^\d+$/.test(k))
-  if (streamed && !keys.every(k => /^(?:0|[1-9]\d*)$/.test(k)))
-    return new Set(creditAmbiguous ? ops : [])
-  const items = streamed
-    ? ops.map((_, i) => (resJson as Record<string, unknown>)[i])
-    : Array.isArray(resJson)
-      ? resJson
-      : [resJson]
-  const out = new Set<string>()
+): ReadonlySet<string> {
+  const ops = rpcOpIds(op)
+  const items = rpcReplyItems(op, json)
+  if (items === 'ambiguous_keys') return new Set(creditAmbiguous ? ops : [])
   // JSON-RPC replies may reorder / omit notifications: correlate by `id`, never index. A repeated id is ambiguous: anon
   // credits every candidate (fail-closed veto), the probe none.
-  const ids = dReq.transport === 'jsonrpc' && dReq.isBatch ? (dReq.rpcIds ?? []) : undefined
-  for (let i = 0; i < ops.length; i += 1) {
+  const ids = op.transport === 'jsonrpc' && op.isBatch ? op.calls.map(c => c.rpcIdKey) : undefined
+  const out = new Set<string>()
+  for (const [i, name] of ops.entries()) {
     const id = ids?.[i]
     const cands = ids ? (id ? items.filter(x => rpcIdKey(x) === id) : []) : [items[i]]
-    if (ids && !creditAmbiguous && (cands.length > 1 || ids.indexOf(id!) !== ids.lastIndexOf(id!)))
-      continue
-    const hasData = (raw: unknown): boolean => {
-      const it = isRecord(raw) ? raw : undefined
-      const hasErr = it !== undefined && errorSignals(it.error)
-      const dataVal =
-        dReq.transport === 'trpc'
-          ? it && isRecord(it.result)
-            ? trpcResultData(it.result)
-            : undefined
-          : it
-            ? it.result
-            : undefined
-      return !hasErr && (!requireSubstantive || isSubstantive(dataVal))
-    }
-    if (cands.some(hasData)) out.add(ops[i]!)
+    const ambiguous = ids && id && (cands.length > 1 || ids.indexOf(id) !== ids.lastIndexOf(id))
+    if (ambiguous && !creditAmbiguous) continue
+    if (cands.some(item => rpcItemServes(op.transport, item))) out.add(name)
   }
   return out
 }
@@ -407,6 +548,8 @@ function batchSubOpsWithData(
 /**
  * Public-route veto (B4): an anon data-bearing operation overlaps a probe data-bearing operation / root field. Batches
  * split into sub-operations and GraphQL fragments resolve; disjoint operations (`__typename` vs `getRecord`) never alias.
+ * An `opaque` operation on either arm (overflow, undecodable member, truncation, repeated key) is known only in part, so
+ * on the same endpoint it overlaps fail-closed. A reply with two JSON readings is judged by each.
  */
 export function protocolOperationsOverlapForPublicVeto(
   anonReqInput: ProtocolRequestInput,
@@ -414,65 +557,89 @@ export function protocolOperationsOverlapForPublicVeto(
   probeReqInput: ProtocolRequestInput,
   probeResInput: ProtocolResponseInput,
 ): boolean {
-  const anonView = toRequestView(anonReqInput),
-    probeView = toRequestView(probeReqInput)
-  const anonReq = decodeProtocolRequest(anonReqInput),
-    probeReq = decodeProtocolRequest(probeReqInput)
-  if (anonReq.transport !== probeReq.transport) return false
-  if (probeReq.transport === 'rest') return true
-  if (probeReq.transport === 'next-action' || probeReq.transport === 'ws')
-    return anonReq.operationKey === probeReq.operationKey
-  if (probeReq.transport === 'socketio') return socketIoOperationsOverlap(anonReq, probeReq)
-  const anonResView = toResponseView(anonResInput),
-    probeResView = toResponseView(probeResInput)
-  if (probeReq.transport === 'graphql') {
-    if (anonReq.key.pathTemplate !== probeReq.key.pathTemplate) return false
-    const aSlots = inspectGraphqlRequestView(anonView),
-      pSlots = inspectGraphqlRequestView(probeView)
-    if (!aSlots || !pSlots) return anonReq.operationKey === probeReq.operationKey
-    const a = graphqlOverlapSets(aSlots, anonResView.json, 'anon'),
-      p = graphqlOverlapSets(pSlots, probeResView.json, 'probe')
-    const anonHasSubstantiveField = a.typed.size > 0 || a.anyField.size > 0 || a.persisted.size > 0
-    // Fail closed on parser / fragment-depth truncation: a padded or >MAX_FRAG_DEPTH query cannot evade the veto.
-    if (anonHasSubstantiveField && (pSlots.some(s => s.truncated) || aSlots.some(s => s.truncated)))
-      return true
-    for (const tok of p.typed) if (a.typed.has(tok)) return true
-    for (const h of p.persisted) if (a.persisted.has(h)) return true
-    if (a.persisted.size > 0 || p.persisted.size > 0)
-      for (const f of p.anyField) if (a.anyField.has(f)) return true
-    return false
-  }
-  if (probeReq.transport === 'trpc') {
-    // One router = one codec-decoded mount; a batch and a single call on it overlap by sub-operation below.
-    const anonMount = trpcRouterMountOf(anonView),
-      probeMount = trpcRouterMountOf(probeView)
-    if (anonMount === null || probeMount === null) return true
-    if (anonMount !== probeMount) return false
-  } else if (anonReq.key.pathTemplate !== probeReq.key.pathTemplate) {
-    return false
-  }
-  const aOps = batchSubOpsWithData(anonReq, anonResView.json, true, true)
-  const pDataOps = batchSubOpsWithData(probeReq, probeResView.json, true, false)
-  const pOps = pDataOps.size > 0 ? pDataOps : new Set(probeReq.subOperations ?? [probeReq.opId])
-  for (const op of pOps) if (aOps.has(op)) return true
+  const anon = decodeProtocolRequest(anonReqInput),
+    probe = decodeProtocolRequest(probeReqInput)
+  const samePath = anon.key.pathTemplate === probe.key.pathTemplate
+  // An oversized body decodes as REST whatever it carries: its real transport is unknown.
+  if (anon.transport !== probe.transport)
+    return samePath && [anon, probe].some(op => opaqueReasonOf(op) === 'oversized_body')
+  if (probe.transport === 'rest') return true
+  const opaque = opaqueReasonOf(anon) !== null || opaqueReasonOf(probe) !== null
+  if (probe.transport === 'next-action') return anon.operationKey === probe.operationKey
+  if (probe.transport === 'ws')
+    return anon.operationKey === probe.operationKey || (samePath && opaque)
+  if (probe.transport === 'socketio') return samePath && (opaque || subOperationsMeet(anon, probe))
+  const views = (res: ProtocolResponseInput): readonly unknown[] =>
+    toResponseViews(res, toResponseEnvelope(res)).map(v => v.json)
+  const probeReplies = views(probeResInput)
+  return views(anonResInput).some(anonJson =>
+    probeReplies.some(probeJson => {
+      if (probe.transport === 'graphql')
+        return (
+          samePath &&
+          graphqlOperationsOverlap(anonReqInput, anonJson, probeReqInput, probeJson, opaque)
+        )
+      return (
+        anon.transport === probe.transport &&
+        (anon.transport === 'trpc' || anon.transport === 'jsonrpc') &&
+        (probe.transport === 'trpc' || probe.transport === 'jsonrpc') &&
+        rpcOperationsOverlap(anon, anonJson, probe, probeJson, opaque)
+      )
+    }),
+  )
+}
+
+const opaqueReasonOf = ({ fidelity }: DecodedOperation) =>
+  fidelity.kind === 'opaque' ? fidelity.reason : null
+
+/** Distinct Socket.IO namespaces / events never alias. */
+function subOperationsMeet(anon: DecodedRequest, probe: DecodedRequest): boolean {
+  const anonOps = new Set(anon.subOperations ?? [anon.opId])
+  return (probe.subOperations ?? [probe.opId]).some(op => anonOps.has(op))
+}
+
+function graphqlOperationsOverlap(
+  anonReq: ProtocolRequestInput,
+  anonJson: unknown,
+  probeReq: ProtocolRequestInput,
+  probeJson: unknown,
+  opaque: boolean,
+): boolean {
+  const anonSlots = inspectGraphqlRequestView(toRequestView(anonReq)) ?? [],
+    probeSlots = inspectGraphqlRequestView(toRequestView(probeReq)) ?? []
+  const a = graphqlOverlapSets(anonSlots, anonJson, 'public_candidate'),
+    p = graphqlOverlapSets(probeSlots, probeJson, 'probe')
+  // Fail closed on parser / fragment-depth truncation: a padded or >MAX_FRAG_DEPTH query cannot evade the veto.
+  if (opaque && a.typed.size + a.anyField.size + a.persisted.size > 0) return true
+  for (const tok of p.typed) if (a.typed.has(tok)) return true
+  for (const h of p.persisted) if (a.persisted.has(h)) return true
+  if (a.persisted.size > 0 || p.persisted.size > 0)
+    for (const f of p.anyField) if (a.anyField.has(f)) return true
   return false
 }
 
-/**
- * Socket.IO public-veto overlap: same mount path and at least one shared `ns:<namespace>|<kind>[:<event>]` sub-operation.
- * Distinct namespaces / events never alias; an undecodable (malformed / oversized) payload or a packet-count `+overflow`
- * (c60-d5ed36487f, incl. a control-only prefix, c60-8cc1a83ec1) on EITHER arm overlaps fail-closed: its sub-operations
- * are unknown or only a decoded prefix, so an event past the bound could be the shared operation.
- */
-function socketIoOperationsOverlap(anonReq: DecodedRequest, probeReq: DecodedRequest): boolean {
-  if (anonReq.key.pathTemplate !== probeReq.key.pathTemplate) return false
-  for (const opId of [anonReq.opId, probeReq.opId])
-    if (isSocketIoDecodeFailure(opId) || isSocketIoOverflow(opId)) return true
-  const anonOps = new Set(anonReq.subOperations ?? [anonReq.opId])
-  return (probeReq.subOperations ?? [probeReq.opId]).some(op => anonOps.has(op))
-}
-
-/** True when a codec denial reason names an unauthenticated (rather than forbidden) denial (structural, no prose scan). */
-export function isUnauthenticatedDenialReason(reason: string | null | undefined): boolean {
-  return denialKindOfReason(reason) === 'unauthenticated'
+function rpcOperationsOverlap(
+  anon: RpcOperation,
+  anonJson: unknown,
+  probe: RpcOperation,
+  probeJson: unknown,
+  opaque: boolean,
+): boolean {
+  // One tRPC router = one codec-decoded mount; a batch and a single call on it overlap by sub-operation below.
+  const sameEndpoint =
+    anon.transport === 'trpc' && probe.transport === 'trpc'
+      ? anon.routerMount === probe.routerMount
+      : anon.key.pathTemplate === probe.key.pathTemplate
+  if (!sameEndpoint) return false
+  if (opaque) {
+    const items = Array.isArray(anonJson)
+      ? anonJson
+      : isRecord(anonJson)
+        ? [anonJson, ...Object.values(anonJson)]
+        : []
+    return items.some(item => rpcItemServes(anon.transport, item))
+  }
+  const anonOps = rpcServedOperations(anon, anonJson, true)
+  const served = rpcServedOperations(probe, probeJson, false)
+  return [...(served.size > 0 ? served : rpcOpIds(probe))].some(op => anonOps.has(op))
 }

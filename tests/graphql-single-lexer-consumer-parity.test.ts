@@ -13,6 +13,7 @@ import {
   decodeProtocolRequest,
   inspectGraphqlRequestSlots,
 } from '../src/server/protocol/operation-ir.ts'
+import { codecRequestView } from './helpers/codec-request-view.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const JSON_HEADERS = { 'content-type': 'application/json' }
@@ -71,15 +72,15 @@ const admit = (c: Case, confirmedGraphqlEndpoints?: readonly string[]) =>
 describe('graphql single-lexer consumer parity: adversarial counterexamples', () => {
   it('(a) `reset { cache }` is not GraphQL anywhere, even on a confirmed mount', () => {
     assert.equal(
-      decodeGraphqlRequest({
-        origin: ORIGIN,
-        method: 'POST',
-        pathTemplate: STRAY_NAME.path,
-        query: {},
-        headers: JSON_HEADERS,
-        bodyText: STRAY_NAME.body,
-        bodyJson: JSON.parse(STRAY_NAME.body),
-      }),
+      decodeGraphqlRequest(
+        codecRequestView({
+          origin: ORIGIN,
+          method: 'POST',
+          pathTemplate: STRAY_NAME.path,
+          headers: JSON_HEADERS,
+          body: STRAY_NAME.body,
+        }),
+      ),
       null,
     )
     const decoded = decode(STRAY_NAME)

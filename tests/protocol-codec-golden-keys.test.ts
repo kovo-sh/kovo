@@ -240,7 +240,7 @@ describe('golden operation keys per transport', () => {
         assert.equal(decoded.transport, transport)
         assert.equal(decoded.isReadOperation, read === true)
         assert.equal(decoded.isBatch === true, batch !== undefined)
-        assert.deepEqual(decoded.subOperations, batch)
+        assert.deepEqual(decoded.isBatch ? decoded.subOperations : undefined, batch)
       })
 
   test('a JSON-RPC batch past the call bound names its full size', () => {
