@@ -9,7 +9,6 @@
  * The structural gate here refuses a corrupted capsule whole (never coerced, never partially replayed); the verdict
  * projection is shared by capture and replay so a recorded and a replayed verdict key compare byte-for-byte.
  */
-import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
 import {
   visibilityDenialArms,
   type CausalProofFacadeResult,
@@ -25,12 +24,10 @@ import {
   isDbBracket,
   isLedgerFact,
   isMint,
-  isRec,
   isRound,
-  isStr,
-  isStrList,
   isTenancy,
 } from './kis-causal-capsule-upcast.ts'
+import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
 import { isPrivateLeafReadEffect } from './kis-causal-jwt.ts'
 import { isExportedArtifactRound } from './kis-causal-exported-artifact.ts'
 
@@ -586,25 +583,40 @@ const boundaryControls = (b: Boundary): readonly string[] => {
 const disclosureAnon = (d: Disclosure): readonly string[] =>
   d.kind === 'secret_mint' ? [d.anonControl] : d.targets.map(t => t.anonControl)
 
-/** Host-minted values the sanitizer must keep verbatim (kernel evidence, never credentials). */
-export function causalCapsuleCanaryValues(c: KisCausalProofInput): string[] {
-  return causalRequestMints(c).filter(v => v.length > 0)
+/**
+ * One host mint of a causal request and the arm cited as sending it. `effect`: a state-delta marker the probe writes;
+ * `planted_secret`: the secret a disclosure claims to leak; `host`: any other host value (`kis-causal-canaries.ts`).
+ */
+interface CausalMint {
+  readonly role: 'effect' | 'planted_secret' | 'host'
+  readonly value: string
+  readonly sentBy: string | null
 }
 
-function causalRequestMints(c: KisCausalProofInput): readonly string[] {
-  const deltaMints = (mints: CrossTenantDeltaRequest['hostMints']): readonly string[] =>
-    mints.flatMap(m => (typeof m.value === 'string' ? [m.value] : []))
+/** Every host-minted string of the request (a header value it merely carries is no mint). */
+export function causalRequestMints(c: KisCausalProofInput): readonly CausalMint[] {
+  const deltaMints = (d: Pick<CrossTenantDeltaRequest, 'hostMints' | 'rounds'>): CausalMint[] =>
+    d.hostMints.flatMap(({ mintId, value }): CausalMint[] => {
+      const sentBy = d.rounds.find(r => r.mintId === mintId)?.write ?? null
+      return typeof value === 'string' ? [{ role: 'effect', value, sentBy }] : []
+    })
+  const secretMints = (d: Disclosure): CausalMint[] =>
+    d.kind === 'secret_mint'
+      ? [{ role: 'planted_secret', value: d.mint.value, sentBy: d.plant }]
+      : []
+  const host = (...values: readonly string[]): CausalMint[] =>
+    values.map(value => ({ role: 'host', value, sentBy: null }))
   const effectMints = (e: Extract<KisCausalProofInput, { readonly effect: unknown }>['effect']) =>
     e.kind === 'typed_state_delta'
-      ? deltaMints(e.hostMints)
-      : e.kind === 'read_disclosure' && e.disclosure.kind === 'secret_mint'
-        ? [e.disclosure.mint.value]
+      ? deltaMints(e)
+      : e.kind === 'read_disclosure'
+        ? secretMints(e.disclosure)
         : []
   switch (c.family) {
     case 'tenancy_canary':
     case 'field_scope_rls':
     case 'tenancy_numeric_delta':
-      return deltaMints(c.hostMints)
+      return deltaMints(c)
     case 'intra_tenant_rbac':
     case 'repeated_transition':
     case 'temporal_revocation':
@@ -614,62 +626,45 @@ function causalRequestMints(c: KisCausalProofInput): readonly string[] {
     case 'jwt_oauth_bypass':
       return [
         ...effectMints(c.effect),
-        ...(c.forgery.kind === 'host_forged' ? [c.forgery.token] : []),
+        ...(c.forgery.kind === 'host_forged' ? host(c.forgery.token) : []),
       ]
     case 'sensitive_disclosure':
-      return c.disclosure.kind === 'secret_mint' ? [c.disclosure.mint.value] : []
+      return secretMints(c.disclosure)
     case 'stream_wire_event':
-      return c.kind === 'async_poll' ? effectMints(c.effect) : [c.event.canary.value]
+      return c.kind === 'async_poll' ? effectMints(c.effect) : host(c.event.canary.value)
     case 'browser_exec':
       return c.delivery === 'stored_write'
-        ? [...deltaMints(c.sink.hostMints), c.sinkCustody.mint.nonce]
-        : [c.sinkCustody.mint.nonce]
+        ? [...deltaMints(c.sink), ...host(c.sinkCustody.mint.nonce)]
+        : host(c.sinkCustody.mint.nonce)
     case 'oob_custody': {
       const ctl = c.callback.control
       const canaries = [c.callback.canary, ...(ctl.kind === 'observed' ? [ctl.canary] : [])]
-      return canaries.flatMap(k => (k.kind === 'host_minted' ? [k.value] : []))
+      return canaries.flatMap(k => (k.kind === 'host_minted' ? host(k.value) : []))
     }
     case 'blind_exec': {
       const ch = c.exec.challenge
       const ctl = c.exec.control
       return [
-        ...(ch.kind === 'host_minted' ? [...ch.fragments, ch.evaluated] : []),
+        ...(ch.kind === 'host_minted' ? host(...ch.fragments, ch.evaluated) : []),
         ...(ctl.kind === 'observed' && ctl.literal.kind === 'host_minted'
-          ? [ctl.literal.value]
+          ? host(ctl.literal.value)
           : []),
       ]
     }
     case 'mixed_op_race': {
       const inv = c.race.invariant
       if (inv.kind !== 'single_winner') return []
-      return [inv.burst, ...inv.sequential].flatMap(run => run.slots.map(s => s.canary.value))
+      return [inv.burst, ...inv.sequential].flatMap(run =>
+        host(...run.slots.map(s => s.canary.value)),
+      )
     }
     case 'missing_authentication':
-      return [
-        ...(c.mutation.kind === 'update' ? deltaMints(c.mutation.delta.hostMints) : []),
-        ...anonProbeValues(c),
-      ]
+      return c.mutation.kind === 'update' ? deltaMints(c.mutation.delta) : []
     case 'exported_artifact_read':
-      return [c.canary.value]
+      return host(c.canary.value)
     default:
       return assertNever(c)
   }
-}
-
-/**
- * C101 M3: the credential-free probe's non-credential header values. The kernel's zero-owner-secret scan compares them
- * to every credentialed plane by equality, and `redact()` masks a value under a credential-named JSON key on one side
- * only (a session-bound anti-forgery token echoed in an owner response field), so a sanitized capsule would replay a
- * rejected carried secret as confirmed. Shielding them keeps that equality on both sides (a sensitive header name is
- * never shielded; its value is fingerprinted by the sanitizer and the kernel already rejects a credentialed probe).
- */
-function anonProbeValues(
-  c: Extract<KisCausalProofInput, { readonly family: 'missing_authentication' }>,
-): readonly string[] {
-  const probe = c.ledger.find(e => e.exchangeId === c.probe)
-  return Object.entries(probe?.requestHeaders ?? {}).flatMap(([k, v]) =>
-    isSensitiveHttpHeaderName(k) ? [] : [v],
-  )
 }
 
 /** The capsule's claim ids (probe, anchor, controls, anonymous controls) per family; `transcript` is the ledger. */

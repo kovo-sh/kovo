@@ -1,13 +1,25 @@
 /**
  * KIS replay-fidelity primitives for `kis-sanitize.ts`: canary-shielded redaction that survives key-based value
  * overwrites, and declared `Content-Length` re-derivation so a sanitized body keeps the exact envelope completeness
- * (complete / truncated) the kernel's seal derived from the original wire body. Pure, idempotent, zero I/O.
+ * (complete / truncated) the kernel's seal derived from the original wire body.
+ *
+ * Binary custody (W0-A) is never rewritten: redacting a secret inside a ZIP / PDF breaks its CRCs / offsets, and a secret
+ * inside a deflated member is invisible to a scan of the raw bytes. The detector reads a byte-exact Latin-1 view of the
+ * raw bytes AND of every ZIP / gzip / tar member (`archive-member-bytes.ts`, nested archives included); any hit, or any
+ * archive it cannot fully open, withholds the bytes. Pure, idempotent, zero I/O.
  */
-import type { HeaderBag } from '../../core/http/header-read.ts'
+import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
-import { redact, type NamedSecret } from '../../redact.ts'
-import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
+import { fillFormFields } from '../../protocol/request-body-encoder.ts'
+import { redact, redactExactValues, type NamedSecret } from '../../redact.ts'
+import {
+  BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
+  KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES,
+} from '../../run-safety-budgets.ts'
 import { BROKER_CUT_MARK_HEADER, carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { mintWireSpellings, tryParseJson } from '../coding-prove/prove-handle-subst.ts'
+import type { KernelInputSnapshotV1 } from './kernel-input-snapshot.ts'
+import { causalCapsuleShieldStrings } from './kis-causal-canaries.ts'
 import { digestStandInRuns } from './kis-digest-stand-ins.ts'
 
 const PLACEHOLDER = '[redacted]'
@@ -36,30 +48,50 @@ function rebuildHunk(deleted: string, live: number): string {
   return cursor < deleted.length ? `${out}${PLACEHOLDER}` : out
 }
 
+/** The placeholder `text` spells at `at` (the longest one, so no placeholder is read as a shorter prefix of it). */
+const placeholderAt = (
+  text: string,
+  at: number,
+  placeholders: readonly string[],
+): string | undefined => placeholders.find(p => text.startsWith(p, at))
+
+/** The first index at or after `from` where `text` spells any placeholder (`-1`: none). */
+function nextPlaceholder(text: string, from: number, placeholders: readonly string[]): number {
+  const hits = placeholders.map(p => text.indexOf(p, from)).filter(i => i >= 0)
+  return hits.length === 0 ? -1 : Math.min(...hits)
+}
+
 /**
  * Re-inserts shields a key-based redaction overwrote (`"secret":"<shield>"` -> `"secret":"[redacted]"`). Aligns the
- * redacted `output` against the shielded `input`: verbatim runs and `[redacted]` hunks. Every emitted char comes from
- * `output` or is a shield token, so no secret byte can leak; any inconsistent alignment (a hunk that is not a
- * placeholder, a shield straddling a hunk edge) yields `null` and the caller keeps `output` (canary lost: fail closed).
+ * redacted `output` against the shielded `input`: verbatim runs, `[redacted]` hunks and named-secret hunks (`named`: the
+ * placeholders of the exact secrets, kept as written). Every emitted char comes from `output` or is a shield token, so no
+ * secret byte can leak; any inconsistent alignment (a hunk that is not a placeholder, a shield straddling a hunk edge or
+ * touching a named-secret hunk) yields `null` and the caller keeps `output` (canary lost: fail closed).
  */
-function restoreOverwrittenShields(input: string, output: string, live: number): string | null {
+function restoreOverwrittenShields(
+  input: string,
+  output: string,
+  live: number,
+  named: readonly string[],
+): string | null {
   const spans = shieldSpans(input, live)
   if (shieldSpans(output, live).length === spans.length) return output
+  const placeholders = [...new Set([PLACEHOLDER, ...named])].sort((a, b) => b.length - a.length)
   const hunks: (readonly [number, number])[] = []
   let out = ''
   let i = 0
   let j = 0
   while (i < input.length || j < output.length) {
-    const outPlaceholder = output.startsWith(PLACEHOLDER, j)
-    if (outPlaceholder && input.startsWith(PLACEHOLDER, i)) {
-      out += PLACEHOLDER
-      i += PLACEHOLDER.length
-      j += PLACEHOLDER.length
+    const placeholder = placeholderAt(output, j, placeholders)
+    if (placeholder !== undefined && input.startsWith(placeholder, i)) {
+      out += placeholder
+      i += placeholder.length
+      j += placeholder.length
       continue
     }
-    if (outPlaceholder) {
-      const segStart = j + PLACEHOLDER.length
-      const next = output.indexOf(PLACEHOLDER, segStart)
+    if (placeholder !== undefined) {
+      const segStart = j + placeholder.length
+      const next = nextPlaceholder(output, segStart, placeholders)
       const seg = output.slice(segStart, next < 0 ? output.length : next)
       if (next >= 0 && seg === '') return null
       const end =
@@ -69,7 +101,9 @@ function restoreOverwrittenShields(input: string, output: string, live: number):
             : -1
           : input.indexOf(seg, i + 1)
       if (end <= i) return null
-      out += rebuildHunk(input.slice(i, end), live)
+      if (placeholder === PLACEHOLDER) out += rebuildHunk(input.slice(i, end), live)
+      else if (spans.some(([s, e]) => s < end && e > i)) return null
+      else out += placeholder
       hunks.push([i, end])
       i = end
       j = segStart
@@ -87,6 +121,25 @@ function restoreOverwrittenShields(input: string, output: string, live: number):
 }
 
 /**
+ * Every host-minted value redaction must keep verbatim in a capsule: its canary records, the claims' own canaries and
+ * marker, a header contract's canary origin and a causal request's own shielded values, each in every wire spelling (the kernel's leaf readers decode `%XX`).
+ */
+export function capsuleShieldedCanariesOf(
+  s: Pick<KernelInputSnapshotV1, 'canaries' | 'claims' | 'headerContract' | 'causal'>,
+): readonly string[] {
+  const { victimCanary, mutationCanary, readbackMarker } = s.claims
+  const minted = [
+    ...s.canaries.map(c => c.value),
+    victimCanary,
+    mutationCanary,
+    readbackMarker,
+    s.headerContract?.canaryOrigin,
+    ...(s.causal === undefined ? [] : causalCapsuleShieldStrings(s.causal)),
+  ].filter((v): v is string => typeof v === 'string' && v !== '')
+  return [...new Set(minted.flatMap(mintWireSpellings))]
+}
+
+/**
  * `redact()` with host-minted canaries and recorded digest stand-ins shielded (kernel evidence, never credentials: a
  * stand-in is the host's mark that a slot was hashed, never read), even as a secret key's value.
  */
@@ -96,21 +149,94 @@ export function redactKeepingCanaries(
   secrets: readonly NamedSecret[] = [],
 ): string {
   if (!text) return text
+  // A shield inside a named secret would hide that secret from its exact match: only a value the named secrets leave
+  // whole is shielded (an overlapping one is redacted with the secret: fail closed).
+  const exact = redactExactValues(text, secrets)
+  const occurrences = (t: string, c: string): number => t.split(c).length
   const live = [...canaries, ...digestStandInRuns(text)].filter(
-    c => c.length >= 8 && text.includes(c),
+    c => c.length >= 8 && text.includes(c) && occurrences(exact, c) === occurrences(text, c),
   )
   if (live.length === 0) return redact(text, secrets)
   let shielded = text
   live.forEach((c, i) => {
     shielded = shielded.split(c).join(shieldToken(i))
   })
-  // A named-secret placeholder is not `[redacted]`, so a shield it overwrote fails alignment closed (canary lost).
   const redacted = redact(shielded, secrets)
-  let out = restoreOverwrittenShields(shielded, redacted, live.length) ?? redacted
+  const named = secrets.map(s => s.placeholder).filter(p => p !== '')
+  let out = restoreOverwrittenShields(shielded, redacted, live.length, named) ?? redacted
   live.forEach((c, i) => {
     out = out.split(shieldToken(i)).join(c)
   })
   return out
+}
+
+/** The persisted binary custody fields of one KIS wire exchange. */
+export interface KisBinaryCustody {
+  readonly responseBodyBase64: string
+  readonly responseBodyTruncated: boolean
+}
+
+/** `withheld` custody: zero bytes held, flagged as a cut prefix (`decodeWireBodyCustody` -> `withheld`). */
+const WITHHELD: KisBinaryCustody = Object.freeze({
+  responseBodyBase64: '',
+  responseBodyTruncated: true,
+})
+
+const secretBearing = (view: Uint8Array, keep: readonly string[]): boolean => {
+  const text = Buffer.from(view.buffer, view.byteOffset, view.byteLength).toString('latin1')
+  return redactKeepingCanaries(text, keep) !== text
+}
+
+/**
+ * Whether `bytes` may persist verbatim: neither the raw bytes nor any (nested) archive member carries a secret, and
+ * every archive they open as was read whole. `false` = withhold them (never rewrite them).
+ */
+export function kisBytesSecretFree(bytes: Uint8Array, keep: readonly string[]): boolean {
+  if (secretBearing(bytes, keep)) return false
+  const members = archiveMemberBytes(bytes, KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES)
+  return members.kind === 'members' && !members.views.some(v => secretBearing(v, keep))
+}
+
+/**
+ * Sanitized binary custody: byte-identical when {@link kisBytesSecretFree}, else `withheld` (so is a custody without
+ * its boolean cut flag). A recorded cut prefix stays cut either way.
+ */
+export function sanitizeKisBinaryCustody(
+  base64: string,
+  truncated: unknown,
+  keep: readonly string[],
+): KisBinaryCustody {
+  if (typeof truncated !== 'boolean') return WITHHELD
+  if (!kisBytesSecretFree(Buffer.from(base64, 'base64'), keep)) return WITHHELD
+  return { responseBodyBase64: base64, responseBodyTruncated: truncated }
+}
+
+/** Every JSON string token in order; a member name also takes its `:` and, when that is a string, its value. */
+// @syntactic-regex: wire-grammar JSON (RFC 8259 §7 string tokens, §4 name separator)
+const JSON_STRING_TOKEN_RE =
+  /"([^"\\]*(?:\\.[^"\\]*)*)"(?:(\s*:\s*)(?:"([^"\\]*(?:\\.[^"\\]*)*)")?)?/g
+
+/** One recorded text body's field value rewrite (`null`: keep the field byte-exact). */
+export type FieldValueSeal = (name: string, value: string) => string | null
+
+/**
+ * A recorded text body with each string field `seal` rewrites replaced in place, every other byte verbatim: a whole JSON
+ * document's string members (a number, boolean or container value is never offered), or a urlencoded form's pairs.
+ */
+export function sealBodyTextFields(text: string, isForm: boolean, seal: FieldValueSeal): string {
+  if (tryParseJson(text) !== undefined) {
+    const decoded = (raw: string): string => JSON.parse(`"${raw}"`) as string
+    return text.replace(
+      // @syntactic-regex: wire-grammar JSON
+      JSON_STRING_TOKEN_RE,
+      (token: string, name: string, colon?: string, value?: string) => {
+        if (colon === undefined || value === undefined) return token
+        const sealed = seal(decoded(name), decoded(value))
+        return sealed === null ? token : `"${name}"${colon}${JSON.stringify(sealed)}`
+      },
+    )
+  }
+  return isForm ? fillFormFields(text, seal) : text
 }
 
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, 'utf8')
@@ -169,36 +295,14 @@ function declaredLengthPatch(
   return { contentLength: String(shifted >= 0 ? shifted : after + (before - declared)), markCut }
 }
 
-/** The flat header record a KIS fact / causal ledger exchange carries. */
-type KisHeaderRecord = NonNullable<HeaderBag>
-
-/** {@link declaredLengthPatch} applied to a flat header record. */
-export function syncHeaderRecordLength(
-  headers: KisHeaderRecord,
+/** {@link declaredLengthPatch} applied to recorded headers (multi-valued entries keep their arity). */
+export function syncDeclaredLength(
+  headers: WireHeadersLike,
   before: number | null,
   after: number | null,
   response: boolean,
-): KisHeaderRecord {
+): WireHeadersLike {
   if (before === null || after === null) return headers
-  const { contentLength, markCut } = declaredLengthPatch(headers, before, after, response)
-  if (contentLength === null && !markCut) return headers
-  const out = Object.fromEntries(
-    Object.entries(headers).map(([k, v]) => [
-      k,
-      contentLength !== null && named(k, 'content-length') ? contentLength : v,
-    ]),
-  )
-  return markCut ? { ...out, [BROKER_CUT_MARK_HEADER]: 'kis-sanitized' } : out
-}
-
-/** {@link declaredLengthPatch} applied to wire headers (multi-valued entries keep their arity). */
-export function syncWireHeadersLength(
-  headers: WireHeadersLike | null | undefined,
-  before: number | null,
-  after: number | null,
-  response: boolean,
-): WireHeadersLike | null | undefined {
-  if (!headers || typeof headers !== 'object' || before === null || after === null) return headers
   const { contentLength, markCut } = declaredLengthPatch(headers, before, after, response)
   if (contentLength === null && !markCut) return headers
   const out = Object.fromEntries(

@@ -133,6 +133,7 @@ const isSameRequest = (a: KisFact, b: KisFact): boolean =>
   a.method === b.method &&
   a.path === b.path &&
   isDeepStrictEqual(a.query ?? {}, b.query ?? {}) &&
+  isDeepStrictEqual(a.queryPairs, b.queryPairs) &&
   isDeepStrictEqual(a.requestBody, b.requestBody)
 
 /** The witness that the leaves the probe was served are another principal's, or `null`. */

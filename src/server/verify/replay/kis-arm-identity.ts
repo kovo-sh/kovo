@@ -75,14 +75,7 @@ export function kisHydratedArmIdentityOf(exchange: object): KisArmIdentityField 
   return isMintedPreW1ArmIdentity(raw) ? { armIdentity: raw } : kisCapturedArmIdentityOf(exchange)
 }
 
-/** Every arm with its identity explicit under `schema` (the arm's other fields verbatim). */
-export function withKisArmIdentities<T extends object>(
-  arms: readonly T[],
-  schema: ArmIdentitySchema,
-): (T & KisArmIdentityField)[] {
-  return arms.map(arm => withKisArmIdentity(arm, schema))
-}
-
+/** `arm` with its identity explicit under `schema` (its other fields verbatim). */
 export function withKisArmIdentity<T extends object>(
   arm: T,
   schema: ArmIdentitySchema,

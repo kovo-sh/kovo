@@ -941,7 +941,7 @@ lands(
     assert.equal(settledOf(snapshot), 'anonymous_public_object')
   },
 )
-lands('wire_purity', 'G5: every value of a repeated query name identifies the object', () => {
+lands('replay_arms', 'G5: every value of a repeated query name identifies the object', () => {
   const namesProbe = (anonLine: string): boolean => {
     const snapshot = collectionRound(TAGS_AB, anonLine)
     const anon = snapshot.facts.find(f => f.exchangeId === 'x6')

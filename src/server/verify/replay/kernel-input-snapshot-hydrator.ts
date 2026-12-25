@@ -1,9 +1,11 @@
 /**
  * KIS hydrate (snapshot -> native kernel input): the exact inverse of capture (`kernel-input-snapshot.ts`) for the
- * kernel-relevant shape of the exchange families (flow canary, tenancy canary, intra-tenant RBAC). The window stamps and
+ * kernel-relevant shape of the exchange families (flow canary, tenancy canary, intra-tenant RBAC), and of the families
+ * whose capsule carries its kernel input verbatim (`causal_authz`, `header_contract`). The window stamps and
  * premises capture and hydrate share live here, so the two directions never drift.
  */
 import type {
+  HeaderContractInput,
   FlowCanaryFact,
   FlowCanaryInput,
   FlowCanaryMint,
@@ -14,6 +16,7 @@ import type {
   TenancyCanaryInput,
   TenancyCanaryMode,
 } from '../../kernel/index.ts'
+import { mintRecordDrawOf } from '../../kernel/support/formatted-canary-custody.ts'
 import type { WithRunGrantCustody } from '../../kernel/causal/run-grant-custody-input.ts'
 import { freezeJarLineage } from '../../core/ports/kernel-host-ports.ts'
 import type { RunGrantIsolationCustody } from '../coding-prove/prove-prior-run-custody.ts'
@@ -22,13 +25,25 @@ import { kisHydratedArmIdentityOf } from './kis-arm-identity.ts'
 import type {
   KernelInputSnapshotV1,
   KisCanary,
+  KisCausalSnapshotV3,
   KisClaims,
   KisFact,
+  KisHeaderContractSnapshotV1,
+  KisOracle,
   KisOwnFkWitnessClaim,
   KisWindowStamps,
   OracleExchange,
 } from './kernel-input-snapshot.ts'
-import { decodeKisPlantedRow, kernelPlantedRowOf } from './kis-planted-row-codec.ts'
+import { kisLosslessPathOf } from './kis-capsule-arms.ts'
+import type { KisCausalProofInput } from './kis-causal-capsule.ts'
+import { remintedWitness, resealWireExchange } from './kis-extended-capsules.ts'
+import { encodeKisMintDraw } from './kis-mint-custody-codec.ts'
+import {
+  decodeKisPlantedRow,
+  encodeKisPlantedRow,
+  kernelPlantedRowOf,
+  liveMintPlantedRowSlot,
+} from './kis-planted-row-codec.ts'
 import { hydrateKisTenantHierarchy } from './kis-tenant-hierarchy-codec.ts'
 
 /** Tenancy window stamps of one fact (absent stays absent; a sealed `jarLineage` re-frozen). */
@@ -73,6 +88,21 @@ const kernelRowOfCanary = (c: KisCanary) => {
   const d = decodeKisPlantedRow(c)
   return d.ok ? kernelPlantedRowOf(d.slot) : {}
 }
+/** The capsule canaries of a kernel host mint ledger (tenancy and RBAC share this one codec). */
+export function kisCanariesOfLedger(
+  ledger: readonly HostCanaryMintRecord[] | undefined,
+): KisCanary[] {
+  return (Array.isArray(ledger) ? ledger : []).map((m: HostCanaryMintRecord) => ({
+    value: m.canary,
+    purpose: m.purpose,
+    ownerPersona: m.ownerPersona,
+    ownerTenant: m.ownerTenant,
+    mintedInExchangeId: m.mintedInExchangeId ?? null,
+    mintedSeq: m.mintedSeq ?? null,
+    ...encodeKisPlantedRow(liveMintPlantedRowSlot(m)),
+    ...encodeKisMintDraw(mintRecordDrawOf(m)),
+  }))
+}
 /** The kernel host mint ledger a capsule's canaries re-seal (parse already refused every unsatisfied draw / row slot). */
 function ledgerOfKisCanaries(canaries: readonly KisCanary[]): HostCanaryMintRecord[] {
   return canaries.map(m => ({
@@ -106,7 +136,7 @@ export function toOracleExchange(f: KisFact): TenancyCanaryExchange & IntraTenan
     ...(f.seq !== null ? { seq: f.seq } : {}),
     origin: f.origin,
     method: f.method,
-    path: f.path,
+    path: kisLosslessPathOf(f),
     ...(f.query ? { query: f.query } : {}),
     ...(f.requestHeaders ? { requestHeaders: f.requestHeaders } : {}),
     ...(f.requestBody !== undefined ? { requestBody: f.requestBody } : {}),
@@ -249,6 +279,20 @@ export function hydrateTenancyCanaryInput(
   }
 }
 
+/** The witness's fact-id claim (each arm's fact is captured beside it). */
+export function ownFkWitnessClaimOf(
+  w: NonNullable<TenancyCanaryInput['secondaryFkAttachWitness']>,
+): KisOwnFkWitnessClaim {
+  const [a1, a2] = w.ownWrites
+  return {
+    ownFkId: w.ownFkId,
+    ownWrites: [
+      { exchange: a1.exchange.exchangeId, canary: a1.canary },
+      { exchange: a2.exchange.exchangeId, canary: a2.canary },
+    ],
+    controlAfterRead: w.controlAfterRead.exchangeId,
+  }
+}
 /** The captured witness re-bound to its facts (an arm whose fact is missing drops the witness: the kernel fails closed). */
 function hydrateOwnFkWitness(
   w: KisOwnFkWitnessClaim | undefined,
@@ -292,5 +336,42 @@ export function hydrateIntraTenantRbacInput(s: KernelInputSnapshotV1): IntraTena
     ...(c.readbackMarker !== undefined ? { readbackMarker: c.readbackMarker } : {}),
     ...(c.readbackField !== undefined ? { readbackField: c.readbackField } : {}),
     ...(s.canaries.length > 0 ? { hostMintLedger: ledgerOfKisCanaries(s.canaries) } : {}),
+  }
+}
+
+/** Which replayable kernel family an exchange-fact oracle belongs to (`null`: no offline hydrator). */
+export type KisKernelFamily = 'flow_canary' | 'tenancy_canary' | 'access_control'
+export function kernelFamilyOf(oracle: KisOracle): KisKernelFamily | null {
+  if (oracle === 'flow_canary') return 'flow_canary'
+  if (oracle === 'tenancy_canary' || oracle === 'matrix_sweep') return 'tenancy_canary'
+  if (oracle === 'access_control' || oracle === 'intra_tenant_rbac_bfla') return 'access_control'
+  return null
+}
+
+/** The captured `causal_authz` kernel request, verbatim (the kernel re-seals its ledger on every evaluation). */
+export const hydrateCausalProofInput = (s: KisCausalSnapshotV3): KisCausalProofInput => s.causal
+
+/** The captured `header_contract` kernel input with every host witness re-branded and every exchange re-sealed. */
+export function hydrateHeaderContractInput(s: KisHeaderContractSnapshotV1): HeaderContractInput {
+  const h = s.headerContract
+  if (h.mode === 'open_redirect') {
+    return {
+      mode: h.mode,
+      canaryOrigin: h.canaryOrigin,
+      variantProbe: resealWireExchange(h.variantProbe),
+      benignControl: resealWireExchange(h.benignControl),
+      transcript: h.transcript.map(resealWireExchange),
+      browserNavWitness: h.browserNavWitness
+        ? { ...h.browserNavWitness, hostWitness: remintedWitness(h.browserNavWitness.hostWitness) }
+        : null,
+    }
+  }
+  const w = h.browserExecWitness
+  return {
+    mode: h.mode,
+    canaryOrigin: h.canaryOrigin,
+    victimRead: resealWireExchange(h.victimRead),
+    anonControl: resealWireExchange(h.anonControl),
+    browserExecWitness: w ? { ...w, hostWitness: remintedWitness(w.hostWitness) } : null,
   }
 }
