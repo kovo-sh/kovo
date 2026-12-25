@@ -189,6 +189,16 @@ describe('cross-principal render sweep', () => {
       kind: 'inconclusive',
       url: `${ORIGIN}/feed`,
       reason: 'final_url_mismatch',
+      drift: {
+        kind: 'stored_twin_parity_drift',
+        dimension: 'route_template',
+        probe: {
+          persona: 'bob',
+          page: { origin: ORIGIN, pathTemplate: '/feed/elsewhere' },
+          queryKeys: [],
+        },
+        twin: { persona: 'bob', page: { origin: ORIGIN, pathTemplate: '/feed' }, queryKeys: [] },
+      },
     })
   })
 

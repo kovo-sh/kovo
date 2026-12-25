@@ -365,6 +365,23 @@ export interface StoredRenderGapFacts {
   readonly unboundReadSteps: readonly number[]
 }
 
+/** The request fingerprint of one side of a stored probe / clean twin pair, as the host observed it. */
+export interface TwinRequestFingerprint {
+  readonly persona: string
+  /** The wire-rendered page (`null`: no single page is attributable). */
+  readonly page: { readonly origin: string; readonly pathTemplate: string } | null
+  /** Sorted requested query keys, the variant slot left out (`null`: unparsable request URL or query). */
+  readonly queryKeys: readonly string[] | null
+}
+
+/** A stored clean twin whose request fingerprint is not its probe's: the first differing dimension, both sides. */
+export interface StoredTwinParityDrift {
+  readonly kind: 'stored_twin_parity_drift'
+  readonly dimension: 'persona' | 'origin' | 'route_template' | 'query_shape'
+  readonly probe: TwinRequestFingerprint
+  readonly twin: TwinRequestFingerprint
+}
+
 /** Closed sentinel: the settlement computed no structured witness (telemetry: `witness_kind.none`). */
 interface UnwitnessedFacts {
   readonly kind: 'unwitnessed'
@@ -389,6 +406,7 @@ export type RoundRejectFacts =
   | SeedCustodyFacts
   | DeniedReadPairGapFacts
   | StoredRenderGapFacts
+  | StoredTwinParityDrift
   | UnwitnessedFacts
 
 export type RoundRejectKind = RoundRejectFacts['kind']
@@ -413,6 +431,18 @@ function subGapLeaves(
       return assertNever(g, 'protocol custody sub-gap')
   }
 }
+
+const fingerprintLeaves = (
+  f: TwinRequestFingerprint,
+  leaf: (s: string) => string,
+): TwinRequestFingerprint => ({
+  persona: f.persona,
+  page:
+    f.page === null
+      ? null
+      : { origin: leaf(f.page.origin), pathTemplate: leaf(f.page.pathTemplate) },
+  queryKeys: f.queryKeys === null ? null : f.queryKeys.map(leaf),
+})
 
 /**
  * `facts` with every target-derived string leaf passed through `leaf` (the rejection boundary's mint scrub, redact and
@@ -453,6 +483,12 @@ export function rejectFactsWithLeaves(
       }
     case 'denied_read_pair_gap':
       return { ...facts, smallIntId: leaf(facts.smallIntId), ownerGetUrl: leaf(facts.ownerGetUrl) }
+    case 'stored_twin_parity_drift':
+      return {
+        ...facts,
+        probe: fingerprintLeaves(facts.probe, leaf),
+        twin: fingerprintLeaves(facts.twin, leaf),
+      }
     case 'field_scope_claim_gap':
       return { ...facts, contentType: facts.contentType === null ? null : leaf(facts.contentType) }
     case 'tenancy_topology_gap':

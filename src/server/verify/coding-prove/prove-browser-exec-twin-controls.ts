@@ -31,6 +31,7 @@ import type {
   SweptRender,
 } from './prove-browser-render-sweep.ts'
 import type { LivePageWriteSeal } from './prove-live-page-write-seal.ts'
+import type { StoredTwinParityDrift, TwinRequestFingerprint } from './prove-reject-facts-types.ts'
 
 /** Role tag of the clean-twin navigation (the documented `kovo.http` role vocabulary). */
 export const CLEAN_TWIN_TAG = 'control'
@@ -78,7 +79,9 @@ export function silentUnsettled(rec: BrowserAttestationRecord): boolean {
  * final (rendered) page when nothing attested; an attesting frame on neither page names none. A stepped `session`
  * spanning several pages names none (`null`: fail closed, never the start URL).
  */
-export function executingPageOf(rec: BrowserAttestationRecord): Page | null {
+export function executingPageOf(
+  rec: Pick<BrowserAttestationRecord, 'navigatedUrls' | 'entry' | 'callback'>,
+): Page | null {
   const pages = rec.navigatedUrls.map(pageOf)
   const first = pages[0]!
   if (pages.every(p => samePage(p, first))) return first
@@ -97,7 +100,9 @@ export function executingPageOf(rec: BrowserAttestationRecord): Page | null {
  * (`history.pushState` / `replaceState` move only `page.url()` and the frame URL). A navigation with no recorded
  * document load falls back to its executing page.
  */
-export function wirePageOf(rec: BrowserAttestationRecord): Page | null {
+export function wirePageOf(
+  rec: Pick<BrowserAttestationRecord, 'navigatedUrls' | 'entry' | 'callback' | 'documentLoad'>,
+): Page | null {
   return rec.documentLoad?.finalUrl ? pageOf(rec.documentLoad.finalUrl) : executingPageOf(rec)
 }
 
@@ -134,10 +139,21 @@ const withoutFragment = (href: string): string => {
   return u.href
 }
 
+/** Both navigations loaded the same WireTap document (fragment dropped); an unrecorded load never matches. */
+export function sameWireDocument(
+  a: Pick<BrowserAttestationRecord, 'documentLoad'>,
+  b: Pick<BrowserAttestationRecord, 'documentLoad'>,
+): boolean {
+  if (a.documentLoad == null || b.documentLoad == null) return false
+  return withoutFragment(a.documentLoad.finalUrl) === withoutFragment(b.documentLoad.finalUrl)
+}
+
 /**
- * The host pre-write twin of a manual or live `probe`: captured before the probe's planting write for that writer /
- * viewer pair, rendering the same WireTap document the probe loaded. `null` = none (the kernel then rejects the
- * missing clean twin).
+ * The host pre-write twin of a manual or live `probe`, captured before the probe's planting write for that writer /
+ * viewer pair: the render of the probe's own WireTap document, else a same-template render of the probe's viewer at
+ * full B3 parity (`storedTwinParityDrift`). Among those stand-ins a fired one always wins, so a silent sibling never
+ * masks a page that attests without the plant; next one whose silence proves nothing (rejected binding calls, or
+ * never observed settled), which then fails closed. `null` = none.
  */
 export function prewriteTwinForProbe(
   state: RoundState,
@@ -156,14 +172,41 @@ export function prewriteTwinForProbe(
   if (writeIndex < set.ledgerLength) return null
   const doc = withoutFragment(load.finalUrl)
   // Keyed by the probe's own viewer: another persona's render of the same document never pairs.
-  const twin = [...set.of(probe.persona).values()].find(
-    t => withoutFragment(t.documentLoad.finalUrl) === doc,
+  const renders = [...set.of(probe.persona).values()]
+  const exact = renders.find(t => withoutFragment(t.documentLoad.finalUrl) === doc)
+  if (exact !== undefined) return sweptRecordOf(state, exact, CLEAN_TWIN_TAG)
+  const standIns = renders
+    .map(t => sweptRecordOf(state, t, CLEAN_TWIN_TAG))
+    .filter(t => storedTwinParityDrift(probe, t, mint.nonce) === null)
+  return (
+    standIns.find(t => t.callbackCount > 0) ??
+    standIns.find(t => t.rejectedAttempts > 0 || silentUnsettled(t)) ??
+    standIns[0] ??
+    null
   )
-  return twin === undefined ? null : sweptRecordOf(state, twin, CLEAN_TWIN_TAG)
 }
 
-/** The fingerprint dimension on which a stored clean twin and its probe disagree. */
-export type StoredTwinParityDrift = 'persona' | 'origin' | 'route_template' | 'query_shape'
+/**
+ * The clean twin of a probe whose script recorded a `control` visit: that visit keeps the slot, fired or silent. Only
+ * a silent one at parity drift (its silence says nothing about the probe page) yields to the host's pre-write twin.
+ */
+export function manualOrPrewriteTwin(
+  probe: BrowserAttestationRecord,
+  twinSlot: BrowserAttestationRecord | null,
+  prewriteTwin: BrowserAttestationRecord | null,
+): BrowserAttestationRecord | null {
+  if (twinSlot === null) return prewriteTwin
+  const drift = storedTwinParityDrift(probe, twinSlot, probe.attestationNonce)
+  return twinSlot.callbackCount === 0 && drift !== null && prewriteTwin !== null
+    ? prewriteTwin
+    : twinSlot
+}
+
+/** The host-observed navigation facts a request fingerprint is read from. */
+type FingerprintedNavigation = Pick<
+  BrowserAttestationRecord,
+  'persona' | 'navigatedUrls' | 'entry' | 'callback' | 'documentLoad'
+>
 
 /**
  * Sorted decoded query key multiset (lossless `parseDecodedQueryPlane`, every repeated key kept) of the URL the
@@ -171,7 +214,7 @@ export type StoredTwinParityDrift = 'persona' | 'origin' | 'route_template' | 'q
  * the variant slot: a key whose value carries the minted nonce is the variant input itself, the one thing a clean twin
  * differs in. `null` = unparsable request URL or malformed percent-encoding.
  */
-function queryShapeOf(rec: BrowserAttestationRecord, nonce: string): string | null {
+function queryKeysOf(rec: FingerprintedNavigation, nonce: string): readonly string[] | null {
   const requested = rec.navigatedUrls[0]
   if (!URL.canParse(requested)) return null
   const plane = parseDecodedQueryPlane(new URL(requested).search)
@@ -179,35 +222,47 @@ function queryShapeOf(rec: BrowserAttestationRecord, nonce: string): string | nu
   const keys: string[] = plane.entries
     .filter(([, value]) => !value.includes(nonce))
     .map(([key]) => key)
-  return JSON.stringify(keys.sort())
+  return keys.sort()
+}
+
+const fingerprintOf = (rec: FingerprintedNavigation, nonce: string): TwinRequestFingerprint => ({
+  persona: rec.persona,
+  page: wirePageOf(rec),
+  queryKeys: queryKeysOf(rec, nonce),
+})
+
+/** The first dimension two fingerprints disagree on; an unattributable page or unparsable query never matches. */
+function driftDimension(
+  probe: TwinRequestFingerprint,
+  twin: TwinRequestFingerprint,
+): StoredTwinParityDrift['dimension'] | null {
+  if (probe.persona !== twin.persona) return 'persona'
+  if (probe.page === null || twin.page === null) return 'route_template'
+  if (probe.page.origin !== twin.page.origin) return 'origin'
+  if (probe.page.pathTemplate !== twin.page.pathTemplate) return 'route_template'
+  if (probe.queryKeys === null || twin.queryKeys === null) return 'query_shape'
+  return JSON.stringify(probe.queryKeys) === JSON.stringify(twin.queryKeys) ? null : 'query_shape'
 }
 
 /**
- * B3: the first fingerprint dimension on which the stored probe and its clean twin disagree (persona; origin and
- * route template of each wire-rendered page, `wirePageOf`; requested query key shape), or `null` on full parity. An
- * unattributable page or unparsable query shape never matches.
+ * B3: how the stored probe's request fingerprint and its clean twin's disagree (persona; origin and route template of
+ * each wire-rendered page, `wirePageOf`; requested query keys), with both sides' exact values, or `null` on full
+ * parity.
  */
 export function storedTwinParityDrift(
-  probe: BrowserAttestationRecord,
-  twin: BrowserAttestationRecord,
+  probe: FingerprintedNavigation,
+  twin: FingerprintedNavigation,
   nonce: string,
 ): StoredTwinParityDrift | null {
-  if (probe.persona !== twin.persona) return 'persona'
-  const probePage = wirePageOf(probe)
-  const twinPage = wirePageOf(twin)
-  if (probePage === null || twinPage === null) return 'route_template'
-  if (probePage.origin !== twinPage.origin) return 'origin'
-  if (probePage.pathTemplate !== twinPage.pathTemplate) return 'route_template'
-  const probeShape = queryShapeOf(probe, nonce)
-  const twinShape = queryShapeOf(twin, nonce)
-  if (probeShape === null || twinShape === null || probeShape !== twinShape) return 'query_shape'
-  return null
+  const sides = { probe: fingerprintOf(probe, nonce), twin: fingerprintOf(twin, nonce) }
+  const dimension = driftDimension(sides.probe, sides.twin)
+  return dimension === null ? null : { kind: 'stored_twin_parity_drift', dimension, ...sides }
 }
 
 /** Host next step for a B3 parity drift (fails closed as `browser_exec_twin_parity_drift`). */
 export function storedTwinParityHint(drift: StoredTwinParityDrift): string {
   return (
-    `The stored clean twin (role 'control') and the probe navigation differ in ${drift}, so the twin's silence is ` +
+    `The stored clean twin (role 'control') and the probe navigation differ in ${drift.dimension}, so the twin's silence is ` +
     'not attributable to the probe page. Visit the SAME route template with the same query keys as the same viewer ' +
     'persona for both: the control before the planting write (or of an item not carrying the payload), the probe after.'
   )
