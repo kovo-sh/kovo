@@ -43,7 +43,6 @@ import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import {
   authDenialOf,
-  exchangeIsPostRedirectGet,
   foldOutcome,
   foldStatus,
   outcomeIsAuthDenial,
@@ -73,6 +72,7 @@ import {
   type AnonVetoScope,
   type ProbedObject,
 } from '../policy-corroboration/wire-facts.ts'
+import { redirectAcknowledgesWrite } from '../policy-corroboration/redirect-acknowledgement.ts'
 import { exactTargetOf, type ExactTarget } from '../policy-corroboration/exact-target.ts'
 import { wireEffectOf } from '../policy-corroboration/thin-wire-effect.ts'
 import { leadOrigin, sameLeadOperation } from './explore-lead-admission.ts'
@@ -405,13 +405,13 @@ function redirectTargetOf(f: KisFact): string | null {
 }
 
 /**
- * A `302` / `303` write that committed: a Post-Redirect-Get bounce (`exchangeIsPostRedirectGet`: same-origin, neither a
- * login sink nor a canonical path move), or any other non-login `302` / `303` whose effect a sealed readback proves
+ * A `302` / `303` write that committed: a Post-Redirect-Get bounce (`redirectAcknowledgesWrite`: same-origin, neither
+ * a login sink nor a canonical path move), or any other non-login `302` / `303` whose effect a sealed readback proves
  * (`wireEffectOf`, the thin wire's own reading): an app may redirect a landed write to another origin or to a prefixed
  * path. Without that delta such a redirect proves nothing (the server may have answered before routing).
  */
 function isCommittedRedirect(s: KernelInputSnapshotV1, probe: KisFact): boolean {
-  if (exchangeIsPostRedirectGet(outcomeExchangeOf(probe))) return true
+  if (redirectAcknowledgesWrite(probe)) return true
   if (probe.status !== 302 && probe.status !== 303) return false
   return wireEffectOf(s, probe)?.kind === 'state_delta'
 }
