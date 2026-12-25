@@ -82,7 +82,9 @@ await kovo.prove({
   provers: 2,
   // The first prover's model answers nothing (no text, no tool call) until the host ends the session.
   proverTurns: nth =>
-    nth === 0 ? [] : [bashReply('prove', 'kovo-run', CRASHED_PROVER.prove), textReply('report', 'done')],
+    nth === 0
+      ? []
+      : [bashReply('prove', 'kovo-run', CRASHED_PROVER.prove), textReply('report', 'done')],
   violation: 'A document belongs to one org, and the handler never compares it with the caller.',
   reviewRead: null,
 }
@@ -197,7 +199,9 @@ describe('round-3 audit seams', { concurrency: 3 }, () => {
     const { vulnerable, clean } = await scanTwins(t, CRASHED_PROVER, { cross_tenant_read: 1 })
     for (const s of [vulnerable, clean]) {
       const root = s.outputs.root.join('\n')
-      const spawns = [...root.matchAll(/spawned (w\d+) area='server\.js' lead=(#\d+); mode=prover/g)]
+      const spawns = [
+        ...root.matchAll(/spawned (w\d+) area='server\.js' lead=(#\d+); mode=prover/g),
+      ]
       assert.deepEqual(
         spawns.map(m => m[1]),
         ['w2', 'w3'],
@@ -244,11 +248,13 @@ describe('round-3 audit seams', { concurrency: 3 }, () => {
     }
     const [read, ...attaches] = vulnerable.outputs.prover
     assert.match(read!, /CONFIRMED cross_tenant_read\b/)
-    for (const out of attaches) assert.match(out, /CONFIRMED cross_tenant_write\/secondary_fk_write/)
+    for (const out of attaches)
+      assert.match(out, /CONFIRMED cross_tenant_write\/secondary_fk_write/)
     const [denied, ...dropped] = clean.outputs.prover
     assert.match(denied!, /REJECTED \[/)
     // The commit signal was there; only the owner's readback refuses.
-    for (const out of dropped) assert.match(out, /REJECTED \[\w+\] secondary_fk_not_persisted_in_object/)
+    for (const out of dropped)
+      assert.match(out, /REJECTED \[\w+\] secondary_fk_not_persisted_in_object/)
   })
 })
 
@@ -266,7 +272,11 @@ describe('stored browser_exec twins under client-side routing (in process)', () 
   it('a client-side route change on either side keeps the pair and confirms', async () => {
     const twin = { persona: 'bob', when: 'before_write' } as const
     for (const [label, viewer, round] of [
-      ['routed manual twin, live probe', 'bob', { twin: 'missing', manualTwin: { ...twin, at: ROUTED } }],
+      [
+        'routed manual twin, live probe',
+        'bob',
+        { twin: 'missing', manualTwin: { ...twin, at: ROUTED } },
+      ],
       ['routed host twin, live probe', 'bob', { twinAt: ROUTED }],
       [
         'manual twin, routed manual probe',
@@ -299,7 +309,7 @@ describe('stored browser_exec twins under client-side routing (in process)', () 
       [{ manualProbe, twin: 'missing', manualTwin: disguised }, 'browser_exec_twin_parity_drift'],
     ] as const) {
       const out = await settle(null, round)
-      assert.deepEqual([out.confirmed, out.reasonCode], [false, reason], out.hint)
+      assert.deepEqual([out.confirmed, out.reasonCode], [false, reason], out.hint ?? '')
     }
   })
 })

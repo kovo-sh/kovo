@@ -380,10 +380,14 @@ async function startModelRelay(t: TestContext, upstream: string, outputs: Output
     const body = Buffer.concat(chunks)
     if (body.length > 0) outputs.progress = rootProgressOf(body.toString()) ?? outputs.progress
     const { method, headers } = req
-    const relayed = request(new URL(req.url!, upstream), { method, headers, agent: false }, reply => {
-      res.writeHead(reply.statusCode!, reply.headers)
-      reply.pipe(res)
-    })
+    const relayed = request(
+      new URL(req.url!, upstream),
+      { method, headers, agent: false },
+      reply => {
+        res.writeHead(reply.statusCode!, reply.headers)
+        reply.pipe(res)
+      },
+    )
     relayed.on('error', error => res.destroy(error))
     relayed.end(body)
   })
