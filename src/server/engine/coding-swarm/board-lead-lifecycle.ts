@@ -4,6 +4,7 @@
  *   open -> claimed                 `kovo-board claim`: exactly one worker holds a lead
  *   claimed -> open                 its holder stopped without settling it (the board's `stopped` lifecycle event)
  *   claimed -> acquitted            `kovo-board acquit` by its holder, on a host-checked source or wire basis
+ *   open | claimed -> routed        `kovo-board attach`: an unrouted lead's request is known; its routed post carries on
  *   any -> settled_confirmed        a boarded kernel confirmation of the lead's exact route and oracle
  *
  * Every transition is one synchronous step on the host, so two workers never both win a claim. An acquittal retires
@@ -11,6 +12,10 @@
  * (`LEXICAL_SPAN_LIVENESS`) and no standing wire anomaly on the route; a wire basis needs host-recorded exchanges the
  * holder's own explore round sent to the route after the claim, and never a round whose proof the kernel judged and left
  * open (`observeProof`): that verdict refuted nothing.
+ *
+ * An unrouted lead (`kovo-board lead --at` with no `--route`) names code only: a source basis closes it, a wire basis
+ * needs its route attached first. The board is append-only, so `attach` posts the routed lead as its own event (stored,
+ * delivered and settled like any other) and closes the unrouted one; a held claim moves along with its wire cursor.
  *
  * A spawned Verifier (`prover`) holds its spawn lead through the same claim, and its brief names the verbs that pull the
  * next one; an Explorer (`finder`) settles no lead, so it never holds one.
@@ -82,6 +87,11 @@ type BoardLeadState =
       readonly basis: LeadAcquittalBasis['kind']
     }
   | {
+      readonly kind: 'routed'
+      /** The lead that names this one's route and stands in its place. */
+      readonly routedSeq: number
+    }
+  | {
       readonly kind: 'settled_confirmed'
       readonly receiptId: string
       readonly oracle: string
@@ -91,7 +101,8 @@ type BoardLeadState =
 export interface LeadAcquittal {
   readonly seq: number
   readonly workerId: string
-  readonly route: CanonicalOperationKey
+  /** `null`: an unrouted lead, ruled out at its code alone. */
+  readonly route: CanonicalOperationKey | null
   readonly oracle: string | null
   readonly basis: LeadAcquittalBasis
   /** The leads this acquittal retired: `seq` alone. */
@@ -147,6 +158,10 @@ type LeadAcquitResult =
   | { readonly kind: 'acquitted'; readonly acquittal: LeadAcquittal }
   | { readonly kind: 'refused'; readonly reason: string }
 
+type LeadAttachResult =
+  | { readonly kind: 'attached'; readonly routed: BoardLeadRow }
+  | { readonly kind: 'refused'; readonly reason: string }
+
 const open = (openRevision: number) => ({ kind: 'open', openRevision }) as const
 
 const refused = (reason: string) => ({ kind: 'refused', reason }) as const
@@ -183,6 +198,8 @@ export function leadStateLabel(s: BoardLeadState): string {
       return `claimed by ${s.workerId}`
     case 'acquitted':
       return `acquitted by ${s.workerId} (${s.basis})`
+    case 'routed':
+      return `routed as #${s.routedSeq}`
     case 'settled_confirmed':
       return `confirmed ${s.oracle} (receipt ${s.receiptId})`
     default:
@@ -309,6 +326,7 @@ export class BoardLeadLifecycle {
         this.count('board.lead_claim_contended')
         return refused(`#${seq} is ${leadStateLabel(state)}`)
       case 'acquitted':
+      case 'routed':
       case 'settled_confirmed':
         return refused(`#${seq} is already settled: ${leadStateLabel(state)}`)
       default:
@@ -338,11 +356,10 @@ export class BoardLeadLifecycle {
         `#${seq} is ${leadStateLabel(state)}: only the worker holding its claim acquits a lead`,
       )
     const { route, oracle } = lead
-    if (route === null) return refused(`#${seq} names no exact route to rule out`)
     const checked =
       offer.kind === 'source'
-        ? this.sourceBasisOf(row, route, offer, sources, host)
-        : this.wireBasisOf({ origin: lead.origin, route }, workerId, state.wireCursor, offer, host)
+        ? this.sourceBasisOf(row, offer, sources, host)
+        : this.wireBasisOf(lead, workerId, state.wireCursor, offer, host)
     if (checked.kind === 'refused') {
       this.count(`board.${offer.kind}_acquit_refused`)
       return checked
@@ -357,6 +374,31 @@ export class BoardLeadLifecycle {
     return { kind: 'acquitted', acquittal }
   }
 
+  /**
+   * Name an unrouted lead's request. `post` appends the routed lead (or finds its identical earlier post); the unrouted
+   * one then closes on it. Anyone may attach to an open lead, only the holder to a claimed one.
+   */
+  attachRoute(
+    seq: number,
+    workerId: string,
+    post: (lead: BoardLeadEvent) => { readonly seq: number },
+  ): LeadAttachResult {
+    const row = this.leads.get(seq)
+    if (row === undefined) return this.notALead(seq)
+    const { state, lead } = row
+    if (lead.route !== null) return refused(`#${seq} already names ${lead.route}`)
+    if (state.kind !== 'open' && !(state.kind === 'claimed' && state.workerId === workerId))
+      return refused(`#${seq} is ${leadStateLabel(state)}`)
+    const { seq: routedSeq } = post(lead)
+    const routed = this.leads.get(routedSeq)
+    if (routed === undefined)
+      throw new Error(`BoardLeadLifecycle.attachRoute: #${routedSeq} is not a lead`)
+    this.move(row, { kind: 'routed', routedSeq })
+    this.count('board.lead_route_attached')
+    const carried = state.kind === 'claimed' && routed.state.kind === 'open'
+    return { kind: 'attached', routed: carried ? this.move(routed, state) : routed }
+  }
+
   clear(): void {
     this.leads.clear()
     this.stored.clear()
@@ -366,7 +408,6 @@ export class BoardLeadLifecycle {
 
   private sourceBasisOf(
     row: BoardLeadRow,
-    route: CanonicalOperationKey,
     offer: Extract<AcquittalOffer, { readonly kind: 'source' }>,
     sources: Pick<SourceRouteSink, 'readAnchor'>,
     host: BoardLeadHost,
@@ -377,7 +418,7 @@ export class BoardLeadLifecycle {
     const anomalies = this.standingAnomalies(row)
     if (anomalies.length > 0)
       return refused(
-        `the wire already answered anomalously on ${route} (lead ${anomalies.map(s => `#${s}`).join(' ')}), ` +
+        `the wire already answered anomalously on ${row.lead.route} (lead ${anomalies.map(s => `#${s}`).join(' ')}), ` +
           `so source reading cannot rule it out: ${onWire}`,
       )
     const live = liveAnchorOf(repoRoot, sources, offer.at)
@@ -394,6 +435,11 @@ export class BoardLeadLifecycle {
     host: BoardLeadHost,
   ) {
     const { roundId, text: summary } = offer
+    if (at.route === null)
+      return refused(
+        'the lead names no route, so no exchange can be matched to it: attach its route first ' +
+          "(kovo-board attach <lead#> --route 'METHOD /path')",
+      )
     if (this.rejectedRounds.has(`${workerId}:${roundId}`))
       return refused(
         `the kernel judged the proof on round ${roundId} and left its claim open, so that round rules nothing out: ` +
@@ -452,6 +498,13 @@ export class BoardLeadLifecycle {
   }
 }
 
+/** What moves a held unrouted lead on (`''`: the lead names its route). */
+export const unroutedLeadHint = ({ seq, route }: Pick<BoardLeadEvent, 'seq' | 'route'>): string =>
+  route === null
+    ? `#${seq} names no route yet: read which request reaches that code, then ` +
+      `kovo-board attach ${seq} --route 'METHOD /path'.`
+    : ''
+
 const PULL_NEXT_LEAD =
   '`kovo-board leads --open` lists every open lead of the run; take one with `kovo-board claim <lead#>`, settle it, ' +
   'then take the next until none is open. Claims you still hold when you stop reopen.'
@@ -468,9 +521,9 @@ export function verifierBoardLines(
       if (claim === null) return [`[board] ${PULL_NEXT_LEAD}`]
       const held =
         claim.kind === 'claimed'
-          ? `You hold the claim on lead #${claim.row.lead.seq}.`
-          : `You hold no claim: ${claim.reason}.`
-      return [`[board] ${held} ${PULL_NEXT_LEAD}`]
+          ? [`You hold the claim on lead #${claim.row.lead.seq}.`, unroutedLeadHint(claim.row.lead)]
+          : [`You hold no claim: ${claim.reason}.`]
+      return [`[board] ${[...held, PULL_NEXT_LEAD].filter(Boolean).join(' ')}`]
     }
     default:
       return assertNever(mode, 'WorkerMode')

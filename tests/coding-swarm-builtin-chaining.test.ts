@@ -245,7 +245,7 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
 
   it('names exactly the verbs the board command accepts, note included', () => {
     const verbs = [...KOVO_BOARD_USAGE.matchAll(/kovo-board (\w+)/g)].map(m => m[1])
-    assert.deepEqual(verbs, ['note', 'fact', 'lead', 'leads', 'claim', 'acquit', 'route'])
+    assert.deepEqual(verbs, ['note', 'fact', 'lead', 'leads', 'claim', 'attach', 'acquit', 'route'])
     const { board } = factBoundBoard()
     for (const argv of [
       ['note', 'a'],

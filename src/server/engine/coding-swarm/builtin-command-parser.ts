@@ -18,7 +18,8 @@
  *     the next `&&`, `||`, `;`, `|` or newline is text, so parentheses, `->`, `<`, `>`, `&`, `#`, `$(`, backticks and
  *     a lone apostrophe (`it's`) in a directly dispatched board call are characters, never shell syntax. The text of
  *     `kovo-board acquit <lead#> --basis ... --at|--round ...` is prose too. `kovo-board claim` takes no prose, so its
- *     redirections and substitutions stay shell syntax; the `#14` the host prints is a lead number after either verb.
+ *     redirections and substitutions stay shell syntax, and neither does `attach`; the `#14` the host prints is a lead
+ *     number after all three verbs.
  *   - A heredoc together with a non-empty `stdin` argument is refused (`exit=2`): the script source is ambiguous.
  *
  * Commands that invoke no host builtin are classified `shell` and passed through untouched (the real shell parses
@@ -158,7 +159,7 @@ function lex(command: string, isBuiltin: (word: string) => boolean): LexedLine |
     cur = ''
     has = false
   }
-  /** `#<digits>` where `kovo-board claim|acquit` takes its lead number (never a comment there). */
+  /** `#<digits>` where `kovo-board claim|attach|acquit` takes its lead number (never a comment there). */
   const atLeadNumber = (s: Segment, at: number): boolean => {
     let end = at + 1
     while (end < command.length && isAsciiDigit(command[end]!)) end += 1
@@ -358,10 +359,11 @@ function lineArgvOf({ segments, operators }: LexedLine): string[] {
 
 const isEmpty = (s: Segment): boolean => s.words.length === 0 && s.heredocs.length === 0
 
-/** `kovo-board claim|acquit` (after wrapper prefixes): the next word is a lead number. */
+/** `kovo-board claim|attach|acquit` (after wrapper prefixes): the next word is a lead number. */
 function isLeadNumberHead(words: readonly string[]): boolean {
   const [head, verb, ...rest] = unwrapCommandPrefix(words)
-  return head === 'kovo-board' && (verb === 'claim' || verb === 'acquit') && rest.length === 0
+  const takesLead = verb === 'claim' || verb === 'attach' || verb === 'acquit'
+  return head === 'kovo-board' && takesLead && rest.length === 0
 }
 
 /**
