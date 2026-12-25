@@ -74,7 +74,9 @@ const tiersOf = ({ storage, runId }: Scan) => ({
 })
 /** The stored lead of the probed read (the reads that rank the two principals open one of their own). */
 const probedLeadOf = (s: Scan) =>
-  s.leads().find(l => l.operationKey.startsWith('GET /api/docs') || l.operationKey.endsWith(':invoice'))
+  s
+    .leads()
+    .find(l => l.operationKey.startsWith('GET /api/docs') || l.operationKey.endsWith(':invoice'))
 const NONE = { tier2: 0, tier3: 0 }
 const TIER2 = { tier2: 1, tier3: 0 }
 
@@ -111,9 +113,7 @@ async function reviewed(t: TestContext, hits: readonly RecordedHit[]) {
     briefs.push(brief.caseFile)
     return CONVICTION
   })
-  const flips = authorityFlipsOf([
-    ...streamRunWireSummaries(s.storage, s.runId, () => undefined),
-  ])
+  const flips = authorityFlipsOf([...streamRunWireSummaries(s.storage, s.runId, () => undefined)])
   const lead = probedLeadOf(s)
   assert.ok(lead, 'the served read was admitted either way')
   assert.deepEqual(argued, briefs.length === 0 ? [] : [lead.id])
@@ -182,7 +182,10 @@ describe('G2: what a later session or an aborted one leaves behind', () => {
     assert.equal(first.argued.length, 2)
     assert.deepEqual(tiersOf(s), NONE, 'a verdict after the abort is never stored')
     const resumed = await s.close(s.open(), 'complete')
-    assert.deepEqual(resumed.argued, first.argued.filter(id => id !== acquitted))
+    assert.deepEqual(
+      resumed.argued,
+      first.argued.filter(id => id !== acquitted),
+    )
     assert.equal(s.abstained().filter(e => e.detail['leadId'] === acquitted).length, 1)
   })
 })
@@ -222,7 +225,12 @@ describe('G3: every protocol is read as its decoded call', () => {
       1,
       NONE,
     ],
-    ['CLEAN: one document refused, then served', [rest('member_a', 403, DOC), WRITE, ...VULNERABLE], 1, NONE],
+    [
+      'CLEAN: one document refused, then served',
+      [rest('member_a', 403, DOC), WRITE, ...VULNERABLE],
+      1,
+      NONE,
+    ],
     ['CLEAN: an earlier share of the document', [SHARE, ...VULNERABLE], 0, NONE],
     [
       'TP: another document refused before the write',
@@ -298,9 +306,7 @@ describe('G4: an authority flip speaks for its own universe', () => {
   test('one run: the fork that flipped is named, its sibling holds none', async t => {
     const s = await closeScan(t, { personas: PERSONAS })
     s.record([BEFORE, ...on('f1', [WRITE, SERVED]), ...on('f2', [SERVED])])
-    const flips = authorityFlipsOf([
-      ...streamRunWireSummaries(s.storage, s.runId, () => undefined),
-    ])
+    const flips = authorityFlipsOf([...streamRunWireSummaries(s.storage, s.runId, () => undefined)])
     assert.deepEqual(
       flips.map(f => [f.forkId, f.path]),
       [['f1', DOC]],
