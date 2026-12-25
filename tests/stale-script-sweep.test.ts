@@ -1,0 +1,377 @@
+/**
+ * scripts/stale-script-sweep.mts as a real process over throwaway git repos. The clock is the commit date of the merge
+ * that lands the beacons; the system dir is injected; `ssh` is a shim that runs the remote command in a per-host HOME.
+ * One sweep covers many repos, so the cases share a few runs and each asserts its own script's verdict.
+ */
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { after, before, describe, it } from 'node:test'
+
+const SCRIPTS = resolve(import.meta.dirname, '../scripts')
+const SWEEP = join(SCRIPTS, 'stale-script-sweep.mts')
+const DAY = 86_400_000
+const NOW = Date.now()
+const TOOL =
+  "// Prints alpha | beta.\nimport { argv } from 'node:process'\nconsole.log('ran', argv.length)\n"
+
+const root = mkdtempSync(join(tmpdir(), 'stale-sweep-'))
+const state = join(root, 'state')
+const system = join(root, 'system')
+const ssh = join(root, 'ssh-shim')
+const ledger = join(state, 'script-usage.jsonl')
+after(() => rmSync(root, { recursive: true, force: true }))
+
+const put = (dir: string, files: Record<string, string>): void => {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true })
+    writeFileSync(join(dir, path), text)
+  }
+}
+put(root, {
+  'ssh-shim':
+    `#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\n` +
+    `[ -d "${root}/hosts/$2" ] || { echo "no route to $2" >&2; exit 255; }\nHOME="${root}/hosts/$2" exec sh -c "$3"\n`,
+  'state/.keep': '',
+  'system/other.service': '[Service]\nExecStart=node %h/app-a/scripts/by-systemd.mts\n',
+  'hosts/node-a/.keep': '',
+})
+chmodSync(ssh, 0o755)
+
+/** NODE_TEST_CONTEXT is dropped, so a beacon run by a case behaves like one run by a person. */
+function env(at = NOW, nodes = ['node-a']): NodeJS.ProcessEnv {
+  const { NODE_TEST_CONTEXT: _, ...rest } = process.env
+  const date = new Date(at).toISOString()
+  return {
+    ...rest,
+    GIT_AUTHOR_NAME: 'qa',
+    GIT_AUTHOR_EMAIL: 'qa@example.test',
+    GIT_AUTHOR_DATE: date,
+    GIT_COMMITTER_NAME: 'qa',
+    GIT_COMMITTER_EMAIL: 'qa@example.test',
+    GIT_COMMITTER_DATE: date,
+    KOVO_STATE_DIR: state,
+    KOVO_CACHE_DIR: join(root, 'cache'),
+    KOVO_SSH_BIN: ssh,
+    KOVO_COMPUTE_POOL: JSON.stringify(['local', ...nodes].map(name => ({ name }))),
+  }
+}
+const git = (repo: string, at: number, ...args: string[]): string =>
+  execFileSync('git', args, { cwd: join(root, repo), env: env(at), encoding: 'utf8' }).trim()
+function commit(repo: string, at: number, files: Record<string, string>): void {
+  put(join(root, repo), files)
+  git(repo, at, 'add', '-A')
+  git(repo, at, 'commit', '-qm', 'change')
+}
+function repo(name: string, files: Record<string, string>): string {
+  mkdirSync(join(root, name))
+  git(name, NOW, 'init', '-q', '-b', 'main')
+  commit(name, NOW - 40 * DAY, files)
+  return name
+}
+
+interface Verdict {
+  state: string
+  path: string
+  beacon?: string
+  reason?: string
+  reasons?: string[]
+  tests?: string[]
+}
+interface Report {
+  repo: string
+  watch: Verdict[]
+  due: Verdict[]
+  held: Verdict[]
+  unwatch: Verdict[]
+  applied: { branch: string; commits: { sha: string }[] } | null
+}
+class Sweep {
+  readonly repos: Report[]
+  constructor(repos: readonly string[], flags: readonly string[] = [], nodes?: string[]) {
+    const args = [
+      ...repos.flatMap(r => ['--repo', join(root, r)]),
+      '--system-dir',
+      system,
+      '--json',
+    ]
+    const r = spawnSync(process.execPath, [SWEEP, ...args, ...flags], {
+      env: env(NOW, nodes),
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, r.stderr)
+    this.repos = (JSON.parse(r.stdout) as { repos: Report[] }).repos
+  }
+  all(): Verdict[] {
+    return this.repos.flatMap(r => [...r.watch, ...r.due, ...r.held, ...r.unwatch])
+  }
+  of(path: string): Verdict | undefined {
+    return this.all().find(v => v.path === path)
+  }
+  state(path: string): string | undefined {
+    return this.of(path)?.state
+  }
+  held(path: string, reason: RegExp): void {
+    assert.equal(this.state(path), 'held', JSON.stringify(this.of(path)))
+    assert.match(this.of(path)!.reasons!.join('; '), reason)
+  }
+}
+
+describe('static callers', () => {
+  let sweep: Sweep
+  before(() => {
+    repo('app-a', {
+      'src/live.ts': 'export const live = 1\n',
+      'src/load.ts':
+        "import { readdirSync } from 'node:fs'\nconst DIR = join(ROOT, 'scripts', 'plugins')\n" +
+        'for (const f of readdirSync(DIR)) await import(join(DIR, f))\n',
+      'src/lint.ts': "readdirSync('scripts')\n",
+      'src/run.ts':
+        'spawn(node, [`scripts/${name}`])\nspawn(node, [`scripts/bench-${name}.mts`])\n',
+      Makefile: 'all:\n\tfor f in scripts/jobs/*.sh; do sh $$f; done\n',
+      'scripts/idle.mts': TOOL,
+      'scripts/by-sibling.mts': TOOL,
+      'scripts/by-systemd.mts': TOOL,
+      'scripts/bench-x.mts': TOOL,
+      'scripts/plugins/one.mts': TOOL,
+      'scripts/jobs/two.sh': 'echo two\n',
+      'scripts/kept.sh': '#!/bin/sh\n# @keep-rare: yearly key rotation\necho\n',
+      'scripts/kept-empty.sh': '#!/bin/sh\n# @keep-rare:\necho\n',
+      'scripts/shared.mts': TOOL,
+      'scripts/tested.mts': TOOL,
+      'scripts/fast-test-timings.json': '{"files":{"scripts/idle.mts":1}}\n',
+      'tests/shared.test.ts': "import '../scripts/shared.mts'\nimport '../src/live.ts'\n",
+      'tests/tested.test.ts': "import '../scripts/tested.mts'\n",
+    })
+    repo('app-b', { 'routines/weekly.json': '{"run":"node ../app-a/scripts/by-sibling.mts"}\n' })
+    sweep = new Sweep(['app-a', 'app-b'])
+  })
+  const alive = (path: string): void => assert.equal(sweep.of(path), undefined, path)
+
+  it('nothing calls it (a generated census does not count): watch', () =>
+    assert.deepEqual(sweep.of('scripts/idle.mts'), {
+      state: 'watch',
+      path: 'scripts/idle.mts',
+      beacon: 'plant',
+      dueAt: null,
+    }))
+  it('a mention in a sibling repo is a caller', () => alive('scripts/by-sibling.mts'))
+  it('a systemd unit is a caller', () => alive('scripts/by-systemd.mts'))
+  it('a dynamically loaded directory, or a partial name at the script root, is a caller', () => {
+    alive('scripts/plugins/one.mts')
+    alive('scripts/jobs/two.sh')
+    alive('scripts/bench-x.mts')
+  })
+  it('@keep-rare keeps a script only with a reason', () => {
+    alive('scripts/kept.sh')
+    assert.equal(sweep.state('scripts/kept-empty.sh'), 'watch')
+  })
+  it('a test that also covers a live module is a caller; a dedicated one is not', () => {
+    alive('scripts/shared.mts')
+    assert.equal(sweep.state('scripts/tested.mts'), 'watch')
+  })
+})
+
+describe('beacon lifecycle', () => {
+  const REPOS = ['land-6d', 'land-10d', 'land-15d', 'by-import', 'runs']
+  const runs: Record<string, { cmd: string; mark: string; text: string }> = {
+    'scripts/run-js.mts': {
+      cmd: process.execPath,
+      mark: '//',
+      text: "import { argv } from 'node:process'\nconsole.log('ran', argv.length)\nprocess.exitCode = 7\n",
+    },
+    'scripts/run-sh.sh': {
+      cmd: 'sh',
+      mark: '#',
+      text: '#!/bin/sh\n# Shell.\nset -eu\necho ran 2\nexit 7\n',
+    },
+    'scripts/run-py.py': {
+      cmd: 'python3',
+      mark: '#',
+      text:
+        '"""Doc."""\nfrom __future__ import annotations\nimport sys\nprint("ran", 2)\n' +
+        'assert __doc__ == "Doc."\nsys.exit(7)\n',
+    },
+  }
+  let sweep: Sweep
+  let mainBefore: string
+
+  before(() => {
+    repo('land-6d', { 'scripts/six.mts': TOOL })
+    repo('land-10d', {
+      'scripts/ten.mts': TOOL,
+      'scripts/ten-tested.mts': TOOL,
+      'tests/ten.test.ts': "import '../scripts/ten-tested.mts'\n",
+    })
+    repo('land-15d', {
+      'docs/ops.md': 'Run `scripts/in-doc.mts`.\n',
+      'scripts/in-doc.mts': TOOL,
+      'scripts/solo.mjs': '/** Solo | tool. */\nexport const solo = 1\n',
+      'scripts/solo.d.mts': 'export declare const solo: number\n',
+      'tests/solo.test.ts': "import '../scripts/solo.mjs'\n",
+      'scripts/used-here.mts': TOOL,
+      'scripts/used-there.mts': TOOL,
+      'scripts/leased.mts': TOOL,
+      'scripts/edited.sh': 'echo\n',
+      'scripts/gains-caller.mts': TOOL,
+    })
+    repo('by-import', { 'scripts/imported.mts': TOOL })
+    repo('runs', {
+      ...Object.fromEntries(Object.entries(runs).map(([path, { text }]) => [path, text])),
+      'scripts/state-dir-reads-baseline.json':
+        '{"version":1,"files":{"scripts/lib/script-beacon.mts":1}}\n',
+    })
+
+    // Beacons are committed today; the clock must follow the merge into main, back-dated per repo.
+    const planted = new Sweep(REPOS, ['--apply'])
+    const age: Record<string, number> = { 'land-6d': 6, 'land-10d': 10 }
+    for (const { repo: name, applied } of planted.repos) {
+      assert.equal(applied!.commits.length, 1)
+      const at = NOW - (age[name] ?? 15) * DAY
+      git(name, at, 'merge', '-q', '--no-ff', '-m', 'land beacons', applied!.branch)
+      git(name, at, 'branch', '-q', '-D', applied!.branch)
+    }
+
+    const row = (path: string) =>
+      `${JSON.stringify({ path, repo: 'land-15d', ts: new Date(NOW - DAY).toISOString(), host: 'qa' })}\n`
+    writeFileSync(ledger, row('scripts/used-here.mts'))
+    put(root, { 'hosts/node-a/.config/kovo/script-usage.jsonl': row('scripts/used-there.mts') })
+    const imported = spawnSync(process.execPath, ['-e', "import('./scripts/imported.mts')"], {
+      cwd: join(root, 'by-import'),
+      env: env(),
+    })
+    assert.equal(imported.status, 0)
+
+    const edited = readFileSync(join(root, 'land-15d/scripts/edited.sh'), 'utf8')
+    commit('land-15d', NOW - DAY, {
+      'scripts/edited.sh': `${edited}echo more\n`,
+      'package.json': '{"scripts":{"x":"node scripts/gains-caller.mts"}}\n',
+    })
+    git('land-15d', NOW, 'worktree', 'add', '-q', '-b', 'agents/x', join(root, 'worker'))
+    put(join(root, 'worker'), { 'scripts/leased.mts': 'console.log(1)\n' })
+    mainBefore = git('land-15d', NOW, 'rev-parse', 'main')
+    sweep = new Sweep(REPOS, ['--apply'])
+  })
+
+  it('the window is 7 days, or 14 when a test mentions the script', () => {
+    assert.equal(sweep.state('scripts/six.mts'), 'watch')
+    assert.equal(sweep.state('scripts/ten.mts'), 'due')
+    assert.equal(sweep.state('scripts/ten-tested.mts'), 'watch')
+    assert.equal(sweep.state('scripts/solo.mjs'), 'due')
+  })
+  it('a doc mention holds the script', () =>
+    sweep.held('scripts/in-doc.mts', /^doc-reference: land-15d:docs\/ops\.md$/))
+  it('a ledger row on this host or a pool host blocks deletion and removes the beacon', () => {
+    for (const path of ['scripts/used-here.mts', 'scripts/used-there.mts']) {
+      assert.equal(sweep.state(path), 'unwatch')
+      assert.match(sweep.of(path)!.reason!, /^needs-caller-or-keep-rare/)
+    }
+    const { branch } = sweep.repos.find(r => r.repo === 'land-15d')!.applied!
+    assert.equal(git('land-15d', NOW, 'show', `${branch}:scripts/used-here.mts`), TOOL.trim())
+  })
+  it('a script that gained a caller loses its beacon', () =>
+    assert.equal(sweep.state('scripts/gains-caller.mts'), 'unwatch'))
+  it('an active lease or a later edit holds the script', () => {
+    sweep.held('scripts/leased.mts', /^active-lease: scripts\/leased\.mts$/)
+    sweep.held('scripts/edited.sh', /^changed-after-beacon$/)
+  })
+  it('a beaconed module run through another entry point holds the script', () =>
+    sweep.held('scripts/imported.mts', /^unattributed-use$/))
+
+  it('an unreadable host or a torn ledger row blocks every deletion', () => {
+    const down = new Sweep(REPOS, [], ['node-a', 'node-down'])
+    down.held('scripts/ten.mts', /ledger-unreadable: node-down \(no route/)
+    down.held('scripts/solo.mjs', /ledger-unreadable: node-down/)
+    const text = readFileSync(ledger, 'utf8')
+    writeFileSync(ledger, `${text}{"path":"scr`)
+    const torn = new Sweep(REPOS)
+    writeFileSync(ledger, text)
+    torn.held('scripts/ten.mts', /ledger-unreadable: local \(malformed/)
+    assert.deepEqual(
+      [...down.repos, ...torn.repos].flatMap(r => r.due),
+      [],
+    )
+  })
+
+  it('--apply deletes the script with its test and declaration; the archive row restores it', () => {
+    const { applied } = sweep.repos.find(r => r.repo === 'land-15d')!
+    const [, deletion, archive] = applied!.commits.map(c => c.sha)
+    assert.equal(applied!.commits.length, 3)
+    assert.equal(git('land-15d', NOW, 'rev-parse', 'main'), mainBefore)
+    assert.equal(git('land-15d', NOW, 'status', '--porcelain'), '')
+    assert.deepEqual(
+      git('land-15d', NOW, 'show', '--name-only', '--format=', deletion!).split('\n'),
+      ['scripts/solo.d.mts', 'scripts/solo.mjs', 'tests/solo.test.ts'],
+    )
+    const row = git('land-15d', NOW, 'show', `${archive}:scripts/archived-scripts.md`)
+      .split('\n')
+      .at(-1)!
+    const since = new Date(NOW - 15 * DAY).toISOString().slice(0, 10)
+    assert.equal(row, `scripts/solo.mjs | none since ${since} | ${deletion} | Solo / tool.`)
+
+    git('land-15d', NOW, 'checkout', '-q', applied!.branch)
+    assert.ok(!existsSync(join(root, 'land-15d/scripts/solo.mjs')))
+    git('land-15d', NOW, 'checkout', `${deletion}^`, '--', 'scripts/solo.mjs')
+    assert.match(
+      readFileSync(join(root, 'land-15d/scripts/solo.mjs'), 'utf8'),
+      /export const solo = 1/,
+    )
+  })
+
+  for (const [path, { cmd, mark }] of Object.entries(runs))
+    it(`${path}: logs the run, stays off stdout, keeps the exit code, is off under NODE_TEST_CONTEXT`, () => {
+      const own = join(root, 'run-state', path)
+      const run = (extra: NodeJS.ProcessEnv) =>
+        spawnSync(cmd, [path], {
+          cwd: join(root, 'runs'),
+          env: { ...env(), KOVO_STATE_DIR: own, ...extra },
+          encoding: 'utf8',
+        })
+      const quiet = run({ NODE_TEST_CONTEXT: 'child-v8' })
+      assert.deepEqual([quiet.status, quiet.stdout, quiet.stderr], [7, 'ran 2\n', ''])
+      assert.ok(!existsSync(own))
+
+      const loud = run({})
+      assert.deepEqual([loud.status, loud.stdout], [7, 'ran 2\n'])
+      const keep = `add a caller or "${mark} @keep-rare: <reason>" to keep it`
+      assert.equal(
+        loud.stderr,
+        `[stale-watch] ${path} has no caller and is due for deletion; ${keep}\n`,
+      )
+      const row = JSON.parse(readFileSync(join(own, 'script-usage.jsonl'), 'utf8')) as Record<
+        string,
+        string
+      >
+      assert.deepEqual([row.path, row.repo], [path, 'runs'])
+      assert.ok(row.host && !Number.isNaN(Date.parse(row.ts!)))
+
+      const blocked = run({ KOVO_STATE_DIR: '/dev/null/state' })
+      assert.deepEqual([blocked.status, blocked.stdout], [7, 'ran 2\n'])
+    })
+
+  it('check-state-dir-reads exempts the planted shell line only byte for byte', () => {
+    const check = () =>
+      spawnSync(process.execPath, [
+        join(SCRIPTS, 'check-state-dir-reads.mts'),
+        '--root',
+        join(root, 'runs'),
+      ]).status
+    assert.equal(check(), 0)
+    const file = join(root, 'runs/scripts/run-sh.sh')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('|| :', '|| : ; true'))
+    assert.equal(check(), 1)
+  })
+})
+
+it('--apply without --repo is a usage error', () =>
+  assert.equal(spawnSync(process.execPath, [SWEEP, '--apply'], { env: env() }).status, 2))
