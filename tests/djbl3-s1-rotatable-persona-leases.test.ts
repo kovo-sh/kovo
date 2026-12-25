@@ -337,7 +337,8 @@ describe('a run resumed under its disposed id (real broker)', () => {
     })
     /** One session's start: its first hop seals the run, and both personas read their own id. */
     const start = async () => {
-      for (const persona of ['principal_a', 'principal_b']) await lab.send(persona, 'GET', '/api/me')
+      for (const persona of ['principal_a', 'principal_b'])
+        await lab.send(persona, 'GET', '/api/me')
     }
     const patch = (id: string, extras = {}) =>
       lab.send('principal_b', 'PATCH', `/api/users/${id}`, extras)
@@ -364,7 +365,7 @@ describe('a run resumed under its disposed id (real broker)', () => {
     const mark = lab.mark()
     await assert.rejects(lab.patch(PRINCIPAL_A_ID, admin), refusedAs(/^LANE_ISOLATION: /))
     assert.equal(lab.mark(), mark, 'refused before the wire')
-    assert.equal((await lab.patch(PRINCIPAL_B_ID, admin)).status, 200, 'another principal')
+    assert.equal((await lab.patch('pc-52ab90f1', admin)).status, 200, 'another principal')
     lab.broker.releaseRoundSessionJar(lab.runId, next)
     assert.equal((await lab.patch(PRINCIPAL_A_ID, admin)).status, 200)
   })
@@ -380,10 +381,7 @@ describe('a run resumed under its disposed id (real broker)', () => {
     assert.equal((await lab.patch(PRINCIPAL_A_ID)).status, 200, 'no old round survives')
     const release = lab.broker.openSessionEndingRound(lab.runId, shared)
     releaseOld()
-    await assert.rejects(
-      lab.patch(PRINCIPAL_A_ID),
-      refusedAs(/^SESSION_ENDING_SHARED_PRINCIPAL: /),
-    )
+    await assert.rejects(lab.patch(PRINCIPAL_A_ID), refusedAs(/^SESSION_ENDING_SHARED_PRINCIPAL: /))
     release()
     assert.equal((await lab.patch(PRINCIPAL_A_ID)).status, 200)
   })

@@ -281,9 +281,13 @@ describe('a scan reads the records of the lab it scans', () => {
 
     // Only the `leased` write fails: the run goes on without the records.
     refuseWrites(lease => lease === 'leased')
-    await (await borrowRunLabExt(graph, run))()
+    await (
+      await borrowRunLabExt(graph, run)
+    )()
     await handedBack()
-    const events = store.eventsAfter(run.id, 0, 100).filter(e => e.kind === 'lab.ext_services.lease')
+    const events = store
+      .eventsAfter(run.id, 0, 100)
+      .filter(e => e.kind === 'lab.ext_services.lease')
     assert.deepEqual(
       events.map(e => e.detail),
       [{ lease: 'failed', reason: 'database is locked' }],
