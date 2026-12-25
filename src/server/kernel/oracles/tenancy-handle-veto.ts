@@ -57,6 +57,7 @@ import { priorRoundIdSlot } from '../support/tenancy-prior-round-id-slot.ts'
 import { preAnchorUnborn } from '../support/handle-veto-pre-anchor.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from '../support/clean-wire-refusal.ts'
 import { asJson, repeatsJsonKey, stableCanonicalJson } from '../support/json-leaves.ts'
+import { rfc3339Parts } from '../support/rfc3339-token.ts'
 import { isMixedCaseHandle, refusalIssuerReading } from '../support/refusal-request-echo.ts'
 import {
   classifyOwnCredOnly,
@@ -149,22 +150,32 @@ const envelopeOf = (cx: Custody, f: FactExchange): ResponseEnvelope =>
 const PCT_ESC = /%([0-9a-f]{2})/gi
 const pctDecode = (s: string): string =>
   s.replace(PCT_ESC, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
-const pctSteps = (s: string): string => {
-  if (!s.includes('%')) return s
-  let cur = s,
-    out = s.replace(PCT_ESC, ' ')
-  for (let i = 0; i < 4 && cur.includes('%'); i += 1) {
+const pctLayers = (s: string): string[] => {
+  const out = [s]
+  for (let cur = s, i = 0; i < 4 && cur.includes('%'); i += 1) {
     const next = pctDecode(cur)
     if (next === cur) break
-    out += ` ${next}`
+    out.push(next)
     cur = next
   }
   return out
 }
+const pctSteps = (s: string): string =>
+  pctLayers(s)
+    .map((l, i) => (i === 0 ? l.replace(PCT_ESC, ' ') : l))
+    .join(' ')
+/** 4D-01 (R3-05): each percent layer first cuts its standalone RFC 3339 literals whole (`rfc3339Parts`), so neither `:` nor
+ * the raw half's `%3A` separator splits a timestamp into same-hour `2026-12-24t15` / `00.000z` fragments. */
 const splitToks = (s: string, dot = true): string[] =>
-  pctSteps(s)
-    .split(/[^\w~.+-]+/)
-    .flatMap(c => [c, ...(dot || !isDottedCodeIdentifier(c) ? c.split(/[.+-]/) : [])])
+  pctLayers(s).flatMap((layer, i) =>
+    rfc3339Parts(layer).flatMap(p =>
+      p.kind === 'rfc3339'
+        ? [p.token]
+        : (i === 0 ? p.text.replace(PCT_ESC, ' ') : p.text)
+            .split(/[^\w~.+-]+/)
+            .flatMap(c => [c, ...(dot || !isDottedCodeIdentifier(c) ? c.split(/[.+-]/) : [])]),
+    ),
+  )
 const toks = (s: string, floor = false, dot = true): string[] =>
   splitToks(s, dot)
     .filter(t => (floor ? t.length >= 6 && (/\d/.test(t) || /[a-z][A-Z]/.test(t)) : t.length > 0))
@@ -347,6 +358,12 @@ const ISO_DATE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/
  * labels of a named host (`ws7hq3k9` in `ws7hq3k9.example.test`) and anything after the authority stay scanned. EP-W1 (M2b): value
  * provenance only, never a header by name (a subdomain tenant handle in `Host`, `t9k2q7.app.local`, stays a redeem token). */
 const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/
+/** The ONE redeemer-plane noise predicate (4D-01 merged `redeemPlanes` `keep` and `redeems` `nonNoise`): a token may
+ * name an issued handle unless it is the exchange's own origin `host`, an IPv4 literal, a pure ISO calendar date or a
+ * whole release version (FIX-C10V16-P0-1; its `.` / `-` / `+` pieces stay scanned). A whole RFC 3339 literal is NOT
+ * noise: `rfc3339Parts` only stops its fragments from colliding. */
+const isNonNoiseToken = (host: string, t: string): boolean =>
+  t !== host && !IPV4.test(t) && !ISO_DATE.test(t) && !isReleaseVersion(t)
 const originHost = (origin: string): string =>
   URL.canParse(origin) ? new URL(origin).hostname.toLowerCase() : ''
 const reqCt = (f: FactExchange): [string, string] | undefined =>
@@ -609,8 +626,7 @@ function redeemPlanes(
       ...bv,
     ]),
   )
-  const host = originHost(ex.origin),
-    keep = (t: string) => t !== host && !IPV4.test(t) && !ISO_DATE.test(t) && !isReleaseVersion(t)
+  const host = originHost(ex.origin)
   const rawKeys = [...qs.flatMap(([, k]) => k), ...bk]
   const keyOnly = new Set(ft(rawKeys).filter(t => !vals.has(t)))
   const hiK = new Set(
@@ -618,11 +634,11 @@ function redeemPlanes(
       .flatMap(s => splitToks(s))
       .filter(t => t.length >= 6 && isMixedCaseHandle(t))
       .map(t => t.toLowerCase())
-      .filter(t => keyOnly.has(t) && keep(t)),
+      .filter(t => keyOnly.has(t) && isNonNoiseToken(host, t)),
   )
   return {
-    t: [...new Set(ft(raw))].filter(t => keep(t) && !keyOnly.has(t)),
-    k: [...keyOnly].filter(keep),
+    t: [...new Set(ft(raw))].filter(t => isNonNoiseToken(host, t) && !keyOnly.has(t)),
+    k: [...keyOnly].filter(t => isNonNoiseToken(host, t)),
     hiK,
   }
 }
@@ -1448,8 +1464,6 @@ export function victimIssuedHandle(
       got = respToks(cx, f, new Set()),
       ownReq = rawReq(cx, ex, f),
       host = originHost(ex.origin),
-      nonNoise = (t: string) =>
-        t !== host && !IPV4.test(t) && !ISO_DATE.test(t) && !isReleaseVersion(t),
       isRedir =
         outcomeIsRedirect(foldStatus(f.status)) ||
         respHdr(f, 'location').length > 0 ||
@@ -1470,7 +1484,7 @@ export function victimIssuedHandle(
         (ok(f) &&
           ![safeSerialize(f.responseJson ?? text), ...Object.values(f.responseHeaders)]
             .flatMap(s => toks(s, true))
-            .some(t => nonNoise(t) && isIssued(t))))
+            .some(t => isNonNoiseToken(host, t) && isIssued(t))))
     )
   }
   const creds = relayableCreds([...seen, [probe, pf] as const])

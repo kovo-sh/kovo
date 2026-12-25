@@ -1,0 +1,342 @@
+/**
+ * Request-broker exchange-projection layer: response jar + CSRF capture, raw-body capture, and the redacted
+ * `BrokerExchangeResult` projection (secret matches, wire custody, arm identity, jar lineage).
+ *
+ * Split out of `broker-exchange-stages.ts` (behavior-preserving); `BrokerExchangeStagesBase` is the only subclass.
+ */
+import { randomUUID } from 'node:crypto'
+import {
+  attestVaultCookieSameSite,
+  VaultCookieReissueLedger,
+} from './broker-vault-cookie-samesite.ts'
+import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
+import { bodyPreviewLimit } from './wire-helpers.ts'
+import {
+  brokerTrailerProjection,
+  emitBinaryCustodyEvents,
+  headersExceedCeiling,
+  projectResponseBodyCustody,
+  responseBodyCaptureProjection,
+} from './broker-response-custody.ts'
+import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
+import { type HopWireAuthInput, projectHopWireAuth } from './broker-arm-identity.ts'
+import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
+import { rawRequestCookieCustodyOf } from './broker-exact-wire-view.ts'
+import { projectBrokerSseCapture } from './broker-sse-projection.ts'
+import { redactWithCrossPersonaWitness } from './broker-cross-persona-witness.ts'
+import { computeCredentialFingerprint } from './origin-budget-breaker.ts'
+import { parseSetCookies } from './broker-helpers.ts'
+import { parseSetCookieHeaderEntries } from './broker-jar.ts'
+import {
+  type BrokerExchangeResult,
+  type BrokerHttpRequest,
+  collectExchangeSecretMatches,
+  defaultMaxBodyBytes,
+  hardMaxBodyBytes,
+  normalizeHeaders,
+  normalizeRunKey,
+} from './broker-types.ts'
+import { captureJarCookiesAndCsrf, type JarCaptureOpts } from './broker-exchange-cookie-stage.ts'
+import { capturedBodyText, readCompleteBrokerBody } from './broker-captured-body.ts'
+import type { Grant } from './broker.ts'
+import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
+import type { JarLineage, WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
+import { type BrokerJarLineageGap, mintJarLineage } from './broker-jar-incarnation.ts'
+import {
+  BrokerExchangeHopCustodyBase,
+  type ExchangeHopState,
+} from './broker-exchange-hop-custody.ts'
+
+/** Storage event: a persona exchange's session-jar lineage is unattested (its broker-stated `JarLineageGap`). */
+const JAR_LINEAGE_UNATTESTED_EVENT = 'broker.jar_lineage.unattested'
+
+/** Exchange-projection layer of `RequestBroker` (jar/CSRF capture + redacted result projection). */
+export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCustodyBase {
+  /** EXP-B3A: run-wide persona cookie re-issues (read by the vault `SameSite` attestation). */
+  private readonly vaultCookieReissues = new VaultCookieReissueLedger()
+
+  /** Per-run cleanup also releases the run's vault cookie re-issues (the broker outlives runs). */
+  override disposeRun(runId: string): void {
+    super.disposeRun(runId)
+    this.vaultCookieReissues.disposeRun(normalizeRunKey(runId))
+  }
+
+  /** Capture response Set-Cookie / CSRF sources into the session jar (retired/transient values are redacted). */
+  protected captureExchangeJar(
+    s: ExchangeHopState,
+    grant: Grant,
+    method: BrokerHttpRequest['method'],
+    body: string | Buffer | undefined,
+  ): void {
+    // DJ-RCP S2 (CE-22): the persona's `principalEpoch` already moved at this hop's wire settle on ANY `Set-Cookie`
+    // (`stampHopJarLineage`), jar-less and `frozen_jar` hops included; a cut raw line leaves the jar state unattested.
+    if (s.response.setCookieLineTruncated === true) s.lineage.gap('header_truncated')
+    if (s.includePersona && s.personaHandle) {
+      const issued = parseSetCookieHeaderEntries(s.response.headers, s.url).map(i => ({
+        ...i.entry,
+        value: i.action === 'delete' ? '' : i.entry.value,
+      }))
+      const records = grant.personas?.get(s.personaHandle)?.session?.bundle?.cookies
+      this.vaultCookieReissues.note(s.telemetryRunId ?? 'default', s.personaHandle, records, issued)
+    }
+    if (s.jar) {
+      const opts: JarCaptureOpts = {
+        storage: this.options.storage ?? grant.storage,
+        wasMutating: this.isMutatingMethod(method, typeof body === 'string' ? body : undefined),
+        ...{ retiredSecrets: [], transientSecrets: [] },
+      }
+      const captured = {
+        mediaType: s.obs.mediaType,
+        text: capturedBodyText(readCompleteBrokerBody(s.response)),
+      }
+      const host = this.jarCaptureHost()
+      captureJarCookiesAndCsrf(host, s.jar, s.url, s.response, captured, s.vaultCookies, opts)
+      s.extraSecrets.push(...opts.retiredSecrets, ...opts.transientSecrets)
+    }
+  }
+
+  /** Capture the pre-redaction response body (the dead `gn2o_` marker scan was deleted). */
+  protected scanExchangeSecondOrder(s: ExchangeHopState, _req: BrokerHttpRequest, _g: Grant): void {
+    s.rawBody = capturedBodyText(readCompleteBrokerBody(s.response))
+  }
+
+  /** COUNCIL-ARM-IDENTITY W1 (E1): the current hop's wire-auth / arm identity input (its own sent bytes). */
+  protected hopWireAuthInput(
+    s: ExchangeHopState,
+    req: BrokerHttpRequest,
+    grant: Grant,
+    secrets: readonly NamedSecret[],
+  ): HopWireAuthInput {
+    const personaHandle = s.personaHandle
+    return {
+      ...{ s, req, secrets, rawResponseHeaders: s.response.headers },
+      nowMs: this.now(),
+      tenant: personaHandle ? (grant.personas?.get(personaHandle)?.tenantRef ?? null) : null,
+      headerProfile: this.transportConfig.headerProfile,
+    }
+  }
+
+  /**
+   * Project the redacted `BrokerExchangeResult`. Structural evidence must be captured from the
+   * pre-redaction bytes: redaction is correct for logs/LLMs but erases what a disclosure verifier
+   * needs. Only bounded fingerprints leave this scope; raw values stay in memory for the scan.
+   */
+  protected projectExchangeResult(
+    s: ExchangeHopState,
+    req: BrokerHttpRequest,
+    grant: Grant,
+    hops: {
+      redirectOrigins: string[]
+      redirectPaths: readonly string[]
+      injectedCsrfHeaderName?: string | undefined
+      /** Broker-observed CSRF carriers of the exchange (`broker-csrf-wire-binding.ts`). */
+      csrfCarriers: CsrfWireCarriers
+      /** ABN R6: the final hop's CSRF wire binding, stamped before `scrubOutboundRequestPlane` redacts it. */
+      csrfWireBinding: WireCsrfBinding | null
+      /** COUNCIL-ARM-IDENTITY W1: each earlier followed hop's own arm identity (`mintRedirectHopArmIdentity`). */
+      redirectHopArmIdentities: readonly Readonly<HostArmIdentity>[]
+    },
+  ): BrokerExchangeResult {
+    const { response, rawBody, url, personaHandle, outboundHeaders, obs } = s
+    const vaultCookieSameSite = attestVaultCookieSameSite({
+      vaultCookieNames: s.wireCredentialProvenance.vaultCookieNames,
+      vaultCookies: s.vaultCookies,
+      records: personaHandle
+        ? grant.personas?.get(personaHandle)?.session?.bundle?.cookies
+        : undefined,
+      jarCookies: s.jar?.cookies.values(),
+      reissued: personaHandle
+        ? this.vaultCookieReissues.reissued(s.telemetryRunId ?? 'default', personaHandle)
+        : new Set(),
+    })
+    if (vaultCookieSameSite)
+      s.wireCredentialProvenance = { ...s.wireCredentialProvenance, vaultCookieSameSite }
+    const runKey = this.resolveScopeRunKey(req, grant)
+    const effectiveSecrets: NamedSecret[] = [
+      ...s.secrets,
+      ...this.getRegisteredSecrets(runKey),
+      ...s.extraSecrets,
+    ]
+    const rawResponseHeaders = normalizeHeaders(response.headers)
+    this.observeEphemeralResponseTokens({
+      req,
+      grant,
+      url,
+      status: response.status,
+      rawResponseHeaders,
+      rawBody,
+      mediaType: obs.mediaType,
+      includePersona: s.includePersona,
+      personaHandle,
+      effectiveSecrets,
+    })
+    if (req.onRawResponse) {
+      try {
+        req.onRawResponse({
+          body: rawBody,
+          bodyTruncated: response.bodyTruncated === true,
+          ...(response.wholeBytes !== undefined ? { wholeBytes: response.wholeBytes } : {}),
+          headers: { ...rawResponseHeaders },
+          redactionSecrets: [...effectiveSecrets],
+          ...rawCookieField(s, req),
+        })
+      } catch {
+        /* host hook must never abort exchange */
+      }
+    }
+    const secretMatches = collectExchangeSecretMatches(
+      rawBody,
+      rawResponseHeaders,
+      effectiveSecrets,
+    )
+    const safeBody = redactWithCrossPersonaWitness(
+      rawBody,
+      effectiveSecrets,
+      {
+        handles: grant.personas?.keys() ?? [],
+        ownHandle: s.includePersona ? (personaHandle ?? null) : null,
+      },
+      response.bodyTruncated === true,
+    )
+    const bodyBytes = response.bodyBytes ?? Buffer.byteLength(rawBody)
+    const custody = projectResponseBodyCustody(response.rawBytes, {
+      rawBody,
+      safeBody,
+      effectiveSecrets,
+    })
+    const store = this.options.storage ?? grant.storage
+    emitBinaryCustodyEvents(store, runKey, custody, bodyBytes)
+    const wire = attestWireCustody(store, runKey, {
+      outboundHeaders,
+      attestedHeaderNames: s.wireCredentialProvenance.vaultHeaderNames,
+      rawResponseHeaders: response.headers,
+      rawBody,
+    })
+    // COUNCIL-ARM-IDENTITY W1 (E1): the pre-redaction wire-auth atoms + the arm identity minted from them.
+    const { wireAuth, armIdentity } = projectHopWireAuth(
+      this.wireAuthCustody,
+      store,
+      runKey,
+      this.hopWireAuthInput(s, req, grant, effectiveSecrets),
+      hops.redirectHopArmIdentities,
+    )
+    // C100 M2 (E1): every projected exchange lands on the run's ONE HMAC-sealed wire-event axis (secret-free payload).
+    const principalCredentialFingerprint = computeCredentialFingerprint(
+      outboundHeaders,
+      s.wireCredentialProvenance.vaultHeaderNames,
+    )
+    const sseOpen = {
+      log: this.wireEventLogs.logFor(runKey),
+      exchangeId: randomUUID(),
+      url: redact(`${url.origin}${url.pathname}`, effectiveSecrets),
+      status: response.status,
+    }
+    sseOpen.log.recordHttpExchangeEvent({
+      exchangeId: sseOpen.exchangeId,
+      method: req.method,
+      url: sseOpen.url,
+      status: response.status,
+      personaHandle: personaHandle ?? null,
+      credentialFingerprint: principalCredentialFingerprint,
+    })
+    const reqPlane = scrubOutboundRequestPlane({
+      outboundHeaders,
+      effectiveSecrets,
+      injectedCsrfHeaderName: hops.injectedCsrfHeaderName,
+      personaHandle: personaHandle ?? null,
+      provenance: s.wireCredentialProvenance,
+    })
+    const result: BrokerExchangeResult = {
+      origin: s.initialOrigin,
+      finalOrigin: url.origin,
+      redirectOrigins: hops.redirectOrigins,
+      finalPathAndQuery: redact(`${url.pathname}${url.search}`, effectiveSecrets),
+      redirectPaths: hops.redirectPaths.map(p => redact(p, effectiveSecrets)),
+      method: req.method,
+      pathAndQuery: redact(req.pathAndQuery, effectiveSecrets),
+      personaHandle: personaHandle ?? null,
+      status: response.status,
+      mediaType: obs.mediaType,
+      reqHeaders: { ...reqPlane.headers },
+      respHeaders: redactHeaders(rawResponseHeaders, effectiveSecrets),
+      ...brokerTrailerProjection(response.trailers, effectiveSecrets),
+      setCookies: parseSetCookies(response.headers),
+      bodyPreview: safeBody.slice(0, bodyPreviewLimit),
+      body: safeBody,
+      bodySha256: custody.bodySha256,
+      bodyBytes,
+      ...responseBodyCaptureProjection(custody, response.bodyTruncated === true),
+      ...(custody.outcome === 'preserved'
+        ? { rawResponseBodyBase64: custody.rawResponseBodyBase64 }
+        : {}),
+      ...(response.locationCount !== undefined ? { locationCount: response.locationCount } : {}),
+      headerTruncated: response.headerTruncated === true || headersExceedCeiling(response.headers),
+      reqBody: projectRequestBody(
+        s.wireRequestBody,
+        effectiveSecrets,
+        Math.min(req.maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes),
+      ),
+      durationMs: this.now() - s.started,
+      wireCredentialProvenance: s.wireCredentialProvenance,
+      csrfWireCarriers: hops.csrfCarriers,
+      csrfWireBinding: hops.csrfWireBinding,
+      ...(reqPlane.credentialFingerprint !== null
+        ? { credentialFingerprint: reqPlane.credentialFingerprint }
+        : {}),
+      principalCredentialFingerprint,
+      ...(response.egressIp ? { egressIp: response.egressIp } : {}),
+      secretMatches,
+      ...(response.tls ? { tls: response.tls } : {}),
+      observation: obs,
+      ...(s.quiesceStamp ? { originQuiesce: s.quiesceStamp } : {}),
+      ...(s.evidenceInvalid ? { evidenceInvalid: s.evidenceInvalid } : {}),
+      jarLineage: this.mintExchangeJarLineage(s, runKey),
+      ...(s.jarSnapshot ? { jarSnapshot: s.jarSnapshot } : {}),
+      ...(response.setCookieLineTruncated === true
+        ? { responseSetCookieHeaderTruncated: true }
+        : {}),
+      ...projectBrokerSseCapture(store, runKey, response.sseCapture, effectiveSecrets, sseOpen),
+      ...wire,
+      wireAuth,
+      armIdentity,
+    }
+    // DJ-RCP S2: a persona exchange the broker could not attest names its gap on the run log (truncation telemetry).
+    const lineage = result.jarLineage
+    if (lineage?.kind === 'unattested' && lineage.reason !== 'no_persona')
+      store?.event(
+        runKey === 'default' ? null : runKey,
+        JAR_LINEAGE_UNATTESTED_EVENT,
+        'Jar lineage unattested.',
+        {
+          reason: lineage.reason,
+        },
+      )
+    return result
+  }
+
+  /** DJ-RCP S2: the exchange's sealed jar lineage (a typed gap whenever the broker cannot attest it). */
+  private mintExchangeJarLineage(s: ExchangeHopState, runKey: string): JarLineage {
+    const prov = s.wireCredentialProvenance
+    const gap = (reason: BrokerJarLineageGap): JarLineage => mintJarLineage({ kind: 'gap', reason })
+    if (!s.includePersona || !s.personaHandle) return gap('no_persona')
+    if (!s.jar) return gap('no_jar')
+    if (prov.authMutated) return gap('auth_mutated')
+    if (prov.callerAuthHeaderNames.length > 0) return gap('caller_credential')
+    return s.lineage.mint(this.lineageRegistry, runKey, s.personaHandle, s.jar)
+  }
+}
+
+/** DJ-AFL S3b: the `onRawResponse` raw `Cookie` field, captured before `scrubOutboundRequestPlane` (`{}`: none). */
+function rawCookieField(
+  s: ExchangeHopState,
+  req: BrokerHttpRequest,
+): { readonly requestCookie?: string | null } {
+  const requestCookie = rawRequestCookieCustodyOf({
+    req,
+    includePersona: s.includePersona,
+    vaultCookieNames: s.wireCredentialProvenance.vaultCookieNames,
+    outboundHeaders: s.outboundHeaders,
+  })
+  return requestCookie === undefined ? {} : { requestCookie }
+}

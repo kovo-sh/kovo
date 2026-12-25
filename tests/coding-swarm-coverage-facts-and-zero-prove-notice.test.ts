@@ -1,10 +1,8 @@
 /**
  * Phase-1 untouched-surface raw host facts and the zero-prove child notice (Rung 1, hermetic, `$0`):
  *
- *   - the Root footer carries `dirs_touched=<X>/<Y>` and `unprobed_route_families=<N>` (raw facts, never a gate);
- *   - `wait_for_workers` appends the untouched tier-0 / unprobed route-family names only while a worker slot is idle;
- *   - the run route ledger keys families by the one shared `extractRouteFamily` (any template-placeholder syntax folds),
- *     and any settled prove retires its family;
+ *   - the Root footer carries `dirs_touched=<X>/<Y>` and `live_routes=<N>` (raw facts, never a gate);
+ *   - `wait_for_workers` closes with the same raw host summary whatever slots are busy;
  *   - a child's prose-only reply gets no Root narration notice (its one warning: `WorkerTurnShape.endWarning`); the Turn-0 prompt head is byte-identical.
  */
 import assert from 'node:assert/strict'
@@ -20,7 +18,7 @@ import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-reje
 import {
   RootOrchestrator,
   type RootFrontierLead,
-  type RootIdleSurfaceFacts,
+  type RootHostSummary,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { narrationNotice } from '../src/server/engine/coding-swarm/root-session.ts'
@@ -48,8 +46,8 @@ const lead = (method: string, pathTemplate: string): RootFrontierLead => ({
   outcome: 'open',
 })
 
-function harness(o: { active: number; families: readonly string[] }) {
-  const idle: (RootIdleSurfaceFacts | null)[] = []
+function harness(o: { active: number }) {
+  const summaries: RootHostSummary[] = []
   const host: RootOrchestrationHost = {
     launch: () => {},
     isRunning: () => false,
@@ -57,10 +55,9 @@ function harness(o: { active: number; families: readonly string[] }) {
     activeChildren: () => o.active,
     activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async (_waitSec, idleSurface) => {
-      const surface = idleSurface()
-      idle.push(surface)
-      return { text: JSON.stringify({ idleSurface: surface }), reports: 0, openLeads: 0 }
+    waitForWorkers: async (_waitSec, hostSummary) => {
+      summaries.push(hostSummary())
+      return { text: '{}', reports: 0, openLeads: 0 }
     },
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
@@ -74,17 +71,11 @@ function harness(o: { active: number; families: readonly string[] }) {
     personaExchanges: () => [],
     openFrontier: () => ({ tier0Open: [lead('GET', '/api/items/:id')] }),
     sourceModulesProgress: () => ({ inspected: 3, total: 9, dirsTouched: 2, dirsTotal: 5 }),
-    unprobedRouteFamilies: () => o.families,
     routeCoverage: () => ({
-      redirected_writes: [],
-      unprovedLive2xxOps: [],
-      routeStrataGaps: [],
+      sentRoutes: [],
+      discoveredRoutes: [],
       untouchedDirs: [],
-      unprobedRoutes: [],
-      notFoundOnlyRoutes: [],
-      unprobedRoutesByOrigin: {},
       liveRoutes: [],
-      thrashRoutes: [],
     }),
     spendUsd: () => 0.25,
     elapsedSec: () => 30,
@@ -99,7 +90,7 @@ function harness(o: { active: number; families: readonly string[] }) {
     leadPacket: () => null,
     now: () => NOW,
   })
-  return { root, idle }
+  return { root, summaries }
 }
 
 const waitCall = {
@@ -109,93 +100,32 @@ const waitCall = {
 }
 
 describe('Root untouched-surface raw facts', () => {
-  it('the footer carries dirs_touched and unprobed_route_families', () => {
-    const { root } = harness({ active: 0, families: ['/api/orders', '/api/users'] })
+  it('the footer carries dirs_touched and live_routes', () => {
+    const { root } = harness({ active: 0 })
     const footer = root.hostFacts()
     assert.match(
       footer,
-      / source_modules=3\/9 dirs_touched=2\/5 route_ledger=unbound unprobed_route_families=2/,
+      / source_modules=3\/9 dirs_touched=2\/5 route_ledger=unbound live_routes=0/,
     )
   })
 
-  it('wait_for_workers names the untouched surface only while a worker slot is idle', async () => {
-    const families = ['/api/orders']
-    const open = harness({ active: 1, families })
-    const out = await open.root.dispatch(waitCall)
-    assert.deepEqual(open.idle, [
-      {
-        slots: 'idle',
-        idleWorkerSlots: 1,
-        remainingWallSec: 600,
-        tier0Open: ['GET /api/items/:id cross_tenant_read'],
-        unprovedLive2xxOps: [],
-        unprobedWriteRoutes: { total: 0, added: [], file: null },
-        observedLivePaths: { total: 0, added: [] },
-        unprobedLivePrefixOps: { total: 0, added: [] },
-        noWriteSiblingOps: [],
-        observedReadOnlyIdRoutes: [],
-        unprobedRouteFamilies: ['/api/orders'],
-        unprobedRouteCount: 0,
-        routeCoverageFile: null,
-        notFoundOnlyRoutes: [],
-        thrashRoutes: [],
-        untouchedDirs: [],
-        provesRun: { authz: 0, nonAuthz: 0 },
-        repeatedRejectClasses: [],
-      },
-    ])
-    assert.match(out.kind === 'output' ? out.text : '', /"\/api\/orders"/)
-    const full = harness({ active: 2, families })
-    await full.root.dispatch(waitCall)
-    assert.deepEqual(
-      full.idle,
-      [null],
-      'every slot busy, no live write sibling unsent: nothing to name',
-    )
-  })
-
-  it('route families use the shared extractRouteFamily key; only a confirmed prove closes its family', () => {
-    const d = mkdtempSync(join(tmpdir(), 'cov-facts-'))
-    dirs.push(d)
-    const ledger = new SwarmRouteLedger({
-      target: 'http://127.0.0.1:9',
-      counter: () => {},
-      personas: [],
-      onAnomaly: () => {},
-    })
-    const ex = (path: string, i: number): ExploreScriptExchange => ({
-      exchangeId: `e${i}`,
-      persona: 'a',
-      method: 'GET',
-      path,
-      status: 302,
-      bytes: 2,
-      preview: '{}',
-      bodyDigest: `sha256:${i}`,
-      foreignCanaryHits: [],
-    })
-    ledger.foldExplore({
-      workerId: 'w1',
-      roundId: 'r1',
-      exchanges: [ex('/api/users/12', 1), ex('/api/users', 2), ex('/api/orders/7/lines', 3)],
-      personaCount: 1,
-      plane: d,
-    })
-    assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/orders/lines', '/api/users'])
-    // A transient GET prove judged nothing: its family stays open until a confirmation closes it.
-    const input = { oracle: 'cross_tenant_read', opId: 'GET /api/users/12' }
-    ledger.settleProve(proveDispositionOf(input, { confirmed: false, errorClass: 'http_error' }))
-    assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/orders/lines', '/api/users'])
-    const inapplicable = { confirmed: false, reasonCode: 'not_applicable' } as const
-    ledger.settleProve(proveDispositionOf(input, inapplicable))
-    assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/orders/lines', '/api/users'])
-    const settled = { confirmed: true, receiptId: 'rc-1' } as const
-    ledger.settleProve(proveDispositionOf(input, settled))
-    assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/orders/lines'])
-    // pmr-d3601acfd455: a prove opId written with a non-`:id` placeholder syntax probes the wire-observed family.
-    const braced = { oracle: 'cross_tenant_read', opId: 'GET /api/orders/{orderId}/lines' }
-    ledger.settleProve(proveDispositionOf(braced, settled))
-    assert.deepEqual(ledger.unprobedRouteFamilies(), [])
+  it('wait_for_workers carries the same raw summary whether a worker slot is idle or not', async () => {
+    for (const active of [1, 2]) {
+      const { root, summaries } = harness({ active })
+      await root.dispatch(waitCall)
+      assert.deepEqual(summaries, [
+        {
+          activeChildren: active,
+          maxChildren: 2,
+          unassignedLeads: 0,
+          liveRoutes: 0,
+          routeCoverageFile: null,
+          spendUsd: 0.25,
+          budgetUsd: 2,
+          secondsLeft: 600,
+        },
+      ])
+    }
   })
 
   it('dirs_touched rides the ledger summary', () => {

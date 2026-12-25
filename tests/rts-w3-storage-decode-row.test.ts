@@ -157,11 +157,9 @@ test('FrontierStore round-trips an item and rejects a corrupted column on get an
   const item = {
     itemKey: 'k',
     lane: 'lead',
-    protocol: 'rest',
     origin: 'http://app.test',
     classSig: 'c',
     status: 'open',
-    score: 0.5,
     tieKey: '',
     features: { depth: 1 },
     payload: { path: '/a' },
@@ -172,9 +170,9 @@ test('FrontierStore round-trips an item and rejects a corrupted column on get an
   assert.deepEqual([...store.scan()], [item])
   assert.equal(store.count({ status: 'open' }), 1)
 
-  db.exec("UPDATE frontier_items SET score = 'high'")
-  assert.throws(() => store.get('k'), /frontier_items\.score has an invalid value \(string\)/)
-  assert.throws(() => [...store.scan()], /frontier_items\.score has an invalid value \(string\)/)
+  db.exec("UPDATE frontier_items SET attempts = 'high'")
+  assert.throws(() => store.get('k'), /frontier_items\.attempts has an invalid value \(string\)/)
+  assert.throws(() => [...store.scan()], /frontier_items\.attempts has an invalid value \(string\)/)
 })
 
 test('a tampered audit column breaks the chain report and fails the listing closed', t => {

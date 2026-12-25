@@ -1,5 +1,5 @@
 /**
- * Which board leads the Root's `unassigned_leads` / `new_leads` facts count, read live from host facts: a lead is taken
+ * Which board leads the Root's `unassigned_leads` fact counts, read live from host facts: a lead is taken
  * while any worker spawned on it still runs, and settled once a boarded confirmation proves its exact route and oracle.
  * A worker that stops without that confirmation gives the lead back. An observation only: it never gates a spawn.
  */

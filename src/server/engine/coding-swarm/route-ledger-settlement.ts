@@ -1,21 +1,14 @@
 /**
- * What the run's settled proves close on the route ledger: confirmed method-exact operations and their route families
- * (one oracle's `not_applicable` leaves both open for every other oracle), and the posted wire anomalies in each
- * verdict's scope. Fed solely by `proveDispositionOf`; a prove that settled nothing (a gap, a
- * refused actor, a transient failure) closes nothing, whatever its method. Also which status splits a route's sightings
- * show (`statusSplitsOf`), and whether one is designed role gating (`rolePartitioned`).
+ * Which posted wire anomalies the run's settled proves answer: each verdict (`confirmed` / operation-scoped
+ * `not_applicable`) retires the anomalies in its scope. Fed solely by `proveDispositionOf`; a prove that settled nothing
+ * (a gap, a refused actor, a transient failure) retires nothing. Also which status splits a route's sightings show
+ * (`statusSplitsOf`).
  */
 import { statusBucketOf } from './kovo-run-render.ts'
-import { methodFamilyOf } from './route-write-siblings.ts'
 import { settlesOperation, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { sameOperation } from './route-ledger-operation.ts'
 import { assertNever } from './seam-contracts.ts'
-import type {
-  LedgerPersona,
-  RouteSighting,
-  StatusSplitKind,
-  WireAnomalyKind,
-} from './swarm-route-ledger-types.ts'
+import type { RouteSighting, StatusSplitKind, WireAnomalyKind } from './swarm-route-ledger-types.ts'
 
 /** The first sighting per status bucket (`2xx`, `4xx`, ...); a split when two or more. */
 function firstPerBucket(sightings: readonly RouteSighting[]): RouteSighting[] {
@@ -46,29 +39,6 @@ export function statusSplitsOf(
       split: firstPerBucket(sightings.filter(s => s.authenticated)),
     },
   ].filter(({ split }) => split.length >= 2)
-}
-
-/**
- * Whether a route's principal split is the designed role partition, never a lead: every authenticated sighting carries
- * a host-attested role, each role drew exactly one status, and every non-2xx answer is a 401 / 403. A same-role split
- * (cross-tenant included), an unresolved role, or a 404 / 5xx answer stays a lead.
- */
-export function rolePartitioned(
-  sightings: readonly RouteSighting[],
-  roster: ReadonlyMap<string, LedgerPersona>,
-): boolean {
-  const answerByRole = new Map<string, string>()
-  for (const s of sightings) {
-    if (!s.authenticated) continue
-    const role = roster.get(s.persona)?.role ?? null
-    if (role === null) return false
-    const answer = statusBucketOf(s.status) === '2xx' ? '2xx' : String(s.status)
-    if (answer !== '2xx' && answer !== '401' && answer !== '403') return false
-    const seen = answerByRole.get(role)
-    if (seen !== undefined && seen !== answer) return false
-    answerByRole.set(role, answer)
-  }
-  return answerByRole.size >= 2
 }
 
 /**
@@ -106,8 +76,6 @@ interface AnomalyState {
 export class RouteLedgerSettlement {
   /** `METHOD /template` -> each oracle that settled it and its strongest verdict. */
   private readonly settledOps = new Map<string, Map<string, SettledVerdict>>()
-  /** Exact-method families (`methodFamilyOf`) of the confirmed operations. */
-  private readonly families = new Set<string>()
   /** Every anomaly handed off, keyed `kind METHOD template` (one entry per kind and route). */
   private readonly anomalies = new Map<string, AnomalyState>()
   private readonly counter: (name: string) => void
@@ -130,7 +98,6 @@ export class RouteLedgerSettlement {
     const known = oracles.get(oracle)
     if (known === verdict || known === 'confirmed') return
     oracles.set(oracle, verdict)
-    if (verdict === 'confirmed') this.families.add(methodFamilyOf(method, template))
     for (const a of this.anomalies.values()) {
       if (a.retired || !sameOperation(op, a.route) || !retiredBy(a.retirement, verdict)) continue
       a.retired = true
@@ -152,20 +119,5 @@ export class RouteLedgerSettlement {
     }
     this.anomalies.set(key, { kind, route, retirement, retired: false })
     return true
-  }
-
-  /** Whether any oracle confirmed this exact `METHOD /template`. */
-  has(op: string): boolean {
-    return [...(this.settledOps.get(op)?.values() ?? [])].includes('confirmed')
-  }
-
-  /** Every confirmed `METHOD /template`, first-settled order. */
-  ops(): string[] {
-    return [...this.settledOps.keys()].filter(op => this.has(op))
-  }
-
-  /** Whether any oracle confirmed an operation of this exact-method family. */
-  hasFamily(family: string): boolean {
-    return this.families.has(family)
   }
 }

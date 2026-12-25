@@ -34,7 +34,6 @@ import {
   foldSealedOutcome,
   foldStatus,
   foldTranscriptEntryOutcome,
-  isWholeOkStatus,
   outcomeIsRedirect,
   projectFactEvidence,
   statusAdmitsOk,
@@ -44,7 +43,7 @@ import { bodyNamesId, responseBodyPlane } from '../support/response-body-names.t
 import * as epochs from '../support/prior-grant-epoch.ts'
 import { isTypedEnvelopeForbidden } from '../support/typed-envelope-denial.ts'
 import { wireBodyIdentity } from '../support/wire-body-identity.ts'
-import { writeAck } from '../support/write-ack.ts'
+import { writeAcknowledgement } from '../support/write-ack.ts'
 
 /** `202 Accepted` / job stubs never prove a committed write (named like `fact-graph/builder.ts`). */
 const HTTP_ACCEPTED = 202
@@ -182,20 +181,12 @@ const settled = (f: Fx): boolean => f.status !== HTTP_ACCEPTED && !f.isJobStub
  */
 const granted = (f: Fx): boolean => servesSubstantive(f, 'credit') && settled(f)
 /**
- * K4: a write probe is credited by its whole-request 2xx acknowledgment (never a per-item `207` / `208`,
- * c60-5f5dd12640) on an observed body plane (`writeAck`: a conforming bare `204` or a complete body; cut / lossy /
- * rule-breaking frames never), never by body substance: its effect is proven only by `durableClose`'s mandatory owner
- * marker readback. A read probe stays substantive (`granted`).
+ * K4: a write probe is credited by the shared write acknowledgment (`support/write-ack.ts`: a conforming bare `204` or a
+ * complete body), never by body substance: its effect is proven only by `durableClose`'s mandatory owner marker
+ * readback. A read probe stays substantive (`granted`).
  */
 const probeGranted = (v: V, f: Fx): boolean =>
-  f.isReadOperation
-    ? granted(f)
-    : isWholeOkStatus(f.status) &&
-      f.semanticOutcome === 'ok' &&
-      !f.hasTypedDenialError &&
-      !f.isMasked &&
-      settled(f) &&
-      writeAck(f, v.responseText(f)).kind !== 'unobserved'
+  f.isReadOperation ? granted(f) : writeAcknowledgement(f, v.responseText(f)).kind !== 'unobserved'
 const write = (f: Fx): boolean => !f.isReadOperation && mutationMayHaveCommitted(f)
 const by = (f: Fx, actor: string): boolean => norm(f.canonicalActor) === actor
 /** Served object: canonical response JSON, else the complete raw response text (`null`: neither shown, or exhausted). */

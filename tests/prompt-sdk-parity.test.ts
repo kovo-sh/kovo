@@ -109,7 +109,6 @@ describe('one kovo-run form, newPage and the 2x-run rule', () => {
     const brief = renderRootBrief({
       target: 'https://app-a.test/',
       targetMode: { kind: 'blackbox', liveBaseUrl: 'https://app-a.test' },
-      orientationCard: 'card',
       maxChildren: 2,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })

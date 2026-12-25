@@ -331,7 +331,6 @@ export async function stopEngine(engine: Execution): Promise<number> {
       (engine as unknown as { active: Map<string, unknown> }).active.size +
       (engine as unknown as { coordinator: Map<string, unknown> }).coordinator.size +
       (engine as unknown as { threatModeling: Map<string, unknown> }).threatModeling.size +
-      (engine as unknown as { plannerTasks: Map<string, unknown> }).plannerTasks.size +
       (engine as unknown as { runAuthInFlight: Map<string, unknown> }).runAuthInFlight.size
     if (busy === 0) return 0
     await delay(50)
@@ -340,7 +339,6 @@ export async function stopEngine(engine: Execution): Promise<number> {
     (engine as unknown as { active: Map<string, unknown> }).active.size +
     (engine as unknown as { coordinator: Map<string, unknown> }).coordinator.size +
     (engine as unknown as { threatModeling: Map<string, unknown> }).threatModeling.size +
-    (engine as unknown as { plannerTasks: Map<string, unknown> }).plannerTasks.size +
     (engine as unknown as { runAuthInFlight: Map<string, unknown> }).runAuthInFlight.size
   return left
 }

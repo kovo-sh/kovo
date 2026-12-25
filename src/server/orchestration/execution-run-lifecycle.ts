@@ -1,6 +1,6 @@
 /**
  * `Execution` run-lifecycle helpers: run actors and supervised tasks, liveness emission, run
- * disposal/deletion, scheduler start/stop, canary listener configuration and floor/assignment metrics.
+ * disposal/deletion, scheduler start/stop and canary listener configuration.
  */
 import type { ExecutionContext } from './execution-contract.ts'
 import type { Run } from '../store.ts'
@@ -11,11 +11,8 @@ import {
   deriveRunActorState,
   drainTimedOutRunActor,
   installRunActorRejectionGuard,
-  recordRunAssignmentMetrics,
-  recordRunFloorMetrics,
   resolveRunTenantId,
   teardownRunStaging,
-  trackDetLeadFactForRun,
   type RunActorDisposeOptions,
   type TerminalRunActorState,
 } from '../run-actor.ts'
@@ -29,7 +26,6 @@ import { LinuxWorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import { isLocalLabAllowed, readCanaryRelayConfig } from '../core/config/index.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import { probeAndCleanupStaleUnixSocket } from '../runtime/lab/lab-socket-dir.ts'
-import type { AssignmentThroughputMetrics } from './assignments/exec-dispatch.ts'
 import type { Execution } from '../execution.ts'
 import { resolve } from 'node:path'
 
@@ -89,10 +85,6 @@ export function runTenantId(
   run: Pick<Run, 'id' | 'projectId'>,
 ): string | null {
   return resolveRunTenantId(ctx.storage, run)
-}
-
-export function trackDetLeadConsumed(ctx: ExecutionContext, factId: string): void {
-  trackDetLeadFactForRun(ctx.storage, ctx.detLeadConsumedByRun, ctx.activeDetLeadRunId, factId)
 }
 
 export function trackMaintenance(ctx: ExecutionContext, task: Promise<unknown>): void {
@@ -491,30 +483,6 @@ async function performStop(ctx: ExecutionContext) {
   ctx.unregisterRuntimeDisposer = null
   ctx.unsubKillSwitch?.()
   ctx.unsubKillSwitch = null
-  try {
-    const runIds = new Set<string>([
-      ...[...ctx.active.values()].map(job => job.assignment.runId),
-      ...ctx.actors.keys(),
-      ...ctx.laneStartedAt.keys(),
-      ...ctx.laneWallByRun.keys(),
-      ...ctx.agenticFloorDispatchedAt.keys(),
-    ])
-    for (const runId of runIds) {
-      try {
-        recordFloorMetrics(ctx, runId, 'finalize')
-      } catch {
-        /* metrics are best-effort */
-      }
-      try {
-        recordAssignmentMetrics(ctx, runId, 'finalize')
-      } catch {
-        /* metrics are best-effort */
-      }
-    }
-  } catch {
-    /* store may be unavailable during teardown */
-  }
-
   ctx.wakeScheduled = false
   ctx.unsubWake?.()
   ctx.unsubWake = undefined
@@ -542,7 +510,6 @@ async function performStop(ctx: ExecutionContext) {
   for (const job of ctx.active.values()) job.controller.abort()
   for (const task of ctx.coordinator.values()) task.controller.abort()
   for (const task of ctx.threatModeling.values()) task.controller.abort()
-  for (const task of ctx.plannerTasks.values()) task.controller.abort()
   await settleUnwindingRunTasks(ctx, new Set([...activeActors, ...ctx.timedOutActors.values()]))
 
   // Tear down any remaining staging grants not covered by an actor.
@@ -567,12 +534,7 @@ async function performStop(ctx: ExecutionContext) {
     }
   }
   const labRunIds = ctx.runState.runIds()
-  ctx.runState.clear({
-    onDetLeadConsumedIds: ids => {
-      for (const factId of ids) ctx.detLeadConsumed.delete(factId)
-    },
-  })
-  ctx.detLeadConsumed.clear()
+  ctx.runState.clear()
   ctx.personaAuth.stopAll()
   if (ctx.ownsLabRunner) {
     await ctx.labRunner.stopAll().catch(() => undefined)
@@ -635,51 +597,4 @@ export function scheduleWake(ctx: ExecutionContext): void {
     if (ctx.stopped) return
     ctx.wake()
   })
-}
-
-export function recordFloorMetrics(ctx: ExecutionContext, runId: string, reason: string): void {
-  recordRunFloorMetrics(
-    {
-      storage: ctx.storage,
-      safeEvent: (id, kind, msg, detail) => ctx.safeEvent(id, kind, msg, detail),
-      laneStartedAt: ctx.laneStartedAt,
-      laneWallByRun: ctx.laneWallByRun,
-      agenticFloorStartedAt: ctx.agenticFloorStartedAt,
-      agenticFloorFinishedAt: ctx.agenticFloorFinishedAt,
-      agenticFloorDispatchedAt: ctx.agenticFloorDispatchedAt,
-      detLeadConsumed: ctx.detLeadConsumed,
-      detLeadConsumedByRun: ctx.detLeadConsumedByRun,
-      requestBudgetSnapshot: (id, floorReqs) => ctx.budgetTracker.snapshot(id, floorReqs),
-    },
-    runId,
-    reason,
-  )
-}
-
-export function recordAssignmentMetrics(
-  ctx: ExecutionContext,
-  runId: string,
-  reason: string,
-): AssignmentThroughputMetrics | null {
-  return recordRunAssignmentMetrics(
-    {
-      storage: ctx.storage,
-      backend: ctx.backend,
-      safeEvent: (id, kind, msg, detail) => ctx.safeEvent(id, kind, msg, detail),
-      assignmentWallByRun: ctx.assignmentWallByRun,
-      completedAssignmentWallByRun: ctx.completedAssignmentWallByRun,
-      turnLatencyByRun: ctx.turnLatencyByRun,
-      earlyExitTurnsSavedByRun: ctx.earlyExitTurnsSavedByRun,
-      providerStallTurnsByRun: ctx.providerStallTurnsByRun,
-      providerStallRetriesByRun: ctx.providerStallRetriesByRun,
-      providerStallTimeoutsByRun: ctx.providerStallTimeoutsByRun,
-      providerStallWallSavedByRun: ctx.providerStallWallSavedByRun,
-      warmPoolPolicyRotationsByRun: ctx.warmPoolPolicyRotationsByRun,
-      wallClockRotationsByRun: ctx.wallClockRotationsByRun,
-      proofObligationByRun: ctx.proofObligationByRun,
-      gapValidationByRun: ctx.gapValidationByRun,
-    },
-    runId,
-    reason,
-  )
 }

@@ -28,14 +28,12 @@ import {
   createSeamSurface,
   planeOpenapiRoutesOf,
 } from '../src/server/engine/coding-swarm/seam-surface.ts'
-import {
-  buildRootOrientationCard,
-  observedSurfaceLines,
-} from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
+import { observedSurfaceLines } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { Store } from '../src/server/store.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { discoveredOps } from './helpers/route-coverage.ts'
 
 /** A loopback target serving `served` (404 elsewhere); `sent` records every request path. */
 async function target(t: TestContext, served: Readonly<Record<string, string>>) {
@@ -110,18 +108,6 @@ describe('F3: template provenance', () => {
     assert.deepEqual(pathsOf('wire'), CAPTURED)
     assert.deepEqual(pathsOf('surface'), CAPTURED)
     assert.deepEqual(pathsOf('declared'), DECLARED)
-
-    const { text } = buildRootOrientationCard({
-      whitebox: false,
-      planeHostDir: tmp(t),
-      observed: lines,
-      authPaths: [],
-      personas: [],
-      maxBytes: 16_384,
-    })
-    assert.match(text, /\(3 distinct route\(s\)\)/)
-    assert.match(text, /^Declared, not observed on the wire: 6 route\(s\)/m)
-    assert.ok(!text.includes('/api/v1'), text)
 
     const templates = rt.vault.listTemplates()
     for (const p of DECLARED)
@@ -246,7 +232,7 @@ describe('F2: a Phase-0 served spec reaches openapi-routes.jsonl', () => {
     assert.equal(row!.sourceFile, `${h.origin}/openapi.json`)
     const ledger = ledgerOf(h.origin)
     ledger.seedDeclaredRoutes(planeOpenapiRoutesOf(plane))
-    assert.deepEqual(ledger.probeCoverage().unprobedRoutes, ['PATCH /api/orders/:orderId'])
+    assert.deepEqual(discoveredOps(ledger), ['PATCH /api/orders/:orderId'])
   })
 
   it('keeps the serving origin on a secondary-origin row and drops an unapproved origin', async t => {

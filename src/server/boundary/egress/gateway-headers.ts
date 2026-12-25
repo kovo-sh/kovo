@@ -4,8 +4,14 @@
  * `core/js/proto-keys.ts`.
  */
 import type { IncomingHttpHeaders } from 'node:http'
-import type { Duplex } from 'node:stream'
-import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
+import { Duplex, pipeline } from 'node:stream'
+import {
+  createBrotliDecompress,
+  createGunzip,
+  createInflate,
+  createInflateRaw,
+  createZstdDecompress,
+} from 'node:zlib'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
@@ -144,16 +150,135 @@ export function bindEgressKillSwitchSignal(
   return ks.bindSignal(signal ?? new AbortController().signal, tenantId)
 }
 
-export function createResponseDecompressor(
+/**
+ * The one bodiless-response rule for every WHATWG `Response` this gateway builds: `HEAD`, any 1xx, 204, 205 and 304
+ * (RFC 9110 §9.3.2, §15.2, §15.3.5-6, §15.4.5). `new Response(body)` throws on these statuses unless `body` is null.
+ */
+export function isBodilessResponse(method: string, status: number): boolean {
+  return (
+    method.toUpperCase() === 'HEAD' ||
+    (status >= 100 && status < 200) ||
+    status === 204 ||
+    status === 205 ||
+    status === 304
+  )
+}
+
+/** Opens the decoder of one content coding, given the first encoded bytes. */
+type ContentCodingOpener = (first: Buffer) => Duplex
+
+/**
+ * RFC 9110 §8.4.1.2 `deflate` is a zlib stream, but some servers send bare RFC 1951 blocks. A zlib header's low nibble
+ * is always 8 (CM); in a raw stream that nibble would be a stored block with non-zero padding, which encoders never emit.
+ */
+const openDeflate: ContentCodingOpener = first =>
+  (first[0]! & 0x0f) === 0x08 ? createInflate() : createInflateRaw()
+
+function contentCodingOpener(coding: string): ContentCodingOpener | null {
+  switch (coding) {
+    case 'gzip':
+    case 'x-gzip':
+      return () => createGunzip()
+    case 'deflate':
+      return openDeflate
+    case 'br':
+      return () => createBrotliDecompress()
+    case 'zstd':
+      return () => createZstdDecompress()
+    default:
+      return null
+  }
+}
+
+/**
+ * One content-coding layer, opened on its first encoded byte: `deflate` can sniff its framing, and a coded response with
+ * no body at all (a 204 or an empty 200) decodes to empty instead of an unexpected-end error. Backpressure passes through.
+ */
+class ContentCodingDecoder extends Duplex {
+  readonly #open: ContentCodingOpener
+  #inner: Duplex | null = null
+
+  constructor(open: ContentCodingOpener) {
+    super()
+    this.#open = open
+  }
+
+  #start(first: Buffer): Duplex {
+    const inner = this.#open(first)
+    inner.on('data', (chunk: Buffer) => {
+      if (!this.push(chunk)) inner.pause()
+    })
+    inner.once('end', () => this.push(null))
+    // A cut stream errors after `finish`, so completion is only ever taken from `end`.
+    inner.on('error', err => this.destroy(err))
+    return inner
+  }
+
+  override _write(chunk: Buffer, _encoding: BufferEncoding, done: (err?: Error | null) => void) {
+    if (chunk.length === 0) return done()
+    this.#inner ??= this.#start(chunk)
+    this.#inner.write(chunk, done)
+  }
+
+  override _final(done: (err?: Error | null) => void) {
+    if (this.#inner) this.#inner.end()
+    else this.push(null)
+    done()
+  }
+
+  override _read() {
+    this.#inner?.resume()
+  }
+
+  override _destroy(err: Error | null, done: (err?: Error | null) => void) {
+    this.#inner?.destroy()
+    done(err)
+  }
+}
+
+/** How a response body leaves its `Content-Encoding`; an `unsupported` body is unreadable, never raw bytes to pass on. */
+export type ResponseBodyDecoding =
+  | { readonly kind: 'identity' }
+  | {
+      readonly kind: 'decoded'
+      /** Emits the fully decoded body; destroying it tears down every layer. */
+      readonly decoder: Duplex
+      /** Pipe the encoded wire through every layer; `onError` receives a wire or decode failure. */
+      readonly pipeFrom: (wire: NodeJS.ReadableStream, onError: (err: Error) => void) => void
+    }
+  | { readonly kind: 'unsupported'; readonly contentEncoding: string }
+
+/** Codings are listed in the order they were applied (RFC 9110 §8.4), so the layers are undone right to left. */
+export function responseBodyDecoding(
   rawEncoding: string | string[] | undefined,
-): { decoder: Duplex; encoding: string } | null {
-  const encoding = (Array.isArray(rawEncoding) ? rawEncoding.join(', ') : (rawEncoding ?? ''))
-    .toLowerCase()
-    .trim()
-  if (encoding === 'gzip' || encoding === 'x-gzip') return { decoder: createGunzip(), encoding }
-  if (encoding === 'deflate') return { decoder: createInflate(), encoding }
-  if (encoding === 'br') return { decoder: createBrotliDecompress(), encoding }
-  return null
+): ResponseBodyDecoding {
+  const contentEncoding = Array.isArray(rawEncoding) ? rawEncoding.join(', ') : (rawEncoding ?? '')
+  const layers: Duplex[] = []
+  for (const token of contentEncoding.split(',').reverse()) {
+    const coding = token.trim().toLowerCase()
+    if (coding === '' || coding === 'identity') continue
+    const open = contentCodingOpener(coding)
+    if (open === null) return { kind: 'unsupported', contentEncoding }
+    layers.push(new ContentCodingDecoder(open))
+  }
+  const decoder = layers.at(-1)
+  if (decoder === undefined) return { kind: 'identity' }
+  return {
+    kind: 'decoded',
+    decoder,
+    pipeFrom: (wire, onError) => {
+      pipeline([wire, ...layers], err => {
+        if (err) onError(err)
+      })
+    },
+  }
+}
+
+/** Failure of a `fetch`-shaped read whose body bytes carry a coding this gateway cannot undo. */
+export function unsupportedContentEncodingError(contentEncoding: string): Error {
+  return new Error(
+    `Egress response body has an unsupported Content-Encoding: ${JSON.stringify(contentEncoding)}.`,
+  )
 }
 
 /**

@@ -174,28 +174,6 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
 }
 
 /**
- * Non-secret pathnames of every grant persona's attested auth URLs (`loginConfig.loginUrl` / `verifyPath`,
- * `livenessCalibration.url`) on an approved origin: the `pathname` only (origin, query and fragment never leave), the
- * Root orientation card's base-prefix evidence (`inferObservedLiveMountPrefixes`).
- */
-export function resolvePersonaAuthPaths(
-  seam: V9Option7ExecutionSeam,
-  allowedOrigins: readonly string[],
-): string[] {
-  const out = new Set<string>()
-  for (const p of seam.swarmRuntime?.personas?.values() ?? []) {
-    const base = p.loginConfig?.verifyOrigin ?? allowedOrigins[0]
-    const urls = [p.loginConfig?.loginUrl, p.loginConfig?.verifyPath, p.livenessCalibration?.url]
-    for (const raw of urls) {
-      if (typeof raw !== 'string' || !URL.canParse(raw, base)) continue
-      const url = new URL(raw, base)
-      if (allowedOrigins.includes(url.origin.toLowerCase())) out.add(url.pathname)
-    }
-  }
-  return [...out]
-}
-
-/**
  * A grant persona's registered canary markers as prompt-safe metadata: trimmed, deduplicated, and any marker that
  * overlaps the persona's current or historical credential value (exact substring either way) withheld — the
  * credential never reaches a prompt even when an operator registered it as a marker by mistake.

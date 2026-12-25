@@ -57,7 +57,6 @@ import { projectLabVendorRoutes } from './boundary/custody/lab-vendor-routes.ts'
 import type { LabVendorRoutes } from '../domain/lab-vendor-routes.ts'
 import { redact, type NamedSecret } from './redact.ts'
 import {
-  PhaseRequestBudgetTracker,
   RunActor,
   RunTier3ApprovalCoordinator,
   pauseRunsForKillSwitch,
@@ -76,7 +75,6 @@ import {
   type Store,
 } from './store.ts'
 import type { WorkerBackend } from './runtime/sandbox/worker-backend.ts'
-export { extractResourceRefsFromExchange as extractPersonaResourcesFromExchange } from './store.ts'
 import {
   resolvePhaseRequestBudgets,
   RunOrchestrationStateStore,
@@ -99,7 +97,6 @@ import {
   scheduleWake,
   startExecution,
   stopExecution,
-  trackDetLeadConsumed,
 } from './orchestration/execution-run-lifecycle.ts'
 import {
   approvedOriginsSet,
@@ -110,11 +107,10 @@ import {
   grantAuditHook,
   grantStateChangeApprover,
   markEndpointCoverage,
-  markReplaySpecCoverage,
   permitted,
   projectReposMount,
 } from './orchestration/execution-grants.ts'
-import { cancelSiblingTrialsForStep, phaseRequestRemaining } from './orchestration/execution-lanes.ts'
+import { cancelSiblingTrialsForStep } from './orchestration/execution-lanes.ts'
 import { drainPendingOob, driveVerification, scheduleFinalReport } from './orchestration/execution-scheduling.ts'
 import { wakeExecution } from './orchestration/execution-wake.ts'
 import type { RunActorDisposeOptions, SpawnTaskOptions, SupervisedTask, TerminalRunActorState } from './run-actor.ts'
@@ -285,7 +281,6 @@ export class Execution {
   // Live projection views over `runState` keeping legacy external hosts & test seams intact.
   readonly coordinator = this.runState.mapView('coordinatorTask')
   readonly threatModeling = this.runState.mapView('threatModelingTask')
-  readonly plannerTasks = this.runState.mapView('plannerTask')
   readonly circuitNotified = this.runState.prefixedSetView('circuitNotified', ':')
   readonly runAuthStarted = this.runState.mapView('runAuthStarted')
   readonly runAuthInFlight = this.runState.mapView('runAuthInFlight')
@@ -296,7 +291,6 @@ export class Execution {
   readonly deterministicOnly: boolean
   /** C2-B: per-run workload-scaled wall-clock budget, resolved + persisted once (`run.wall_clock_budget`). */
   readonly wallClock: RunWallClockBudgets
-  readonly agenticLaneJobs = this.runState.mapView('agenticLaneJob')
   readonly agenticLaneAssignmentIds = new Set<string>()
   /** Floor assignment IDs explicitly launched to overlap Phase A (`threat_model` -> `investigation`). */
   readonly verificationDraining = this.runState.setView('verificationDraining')
@@ -304,26 +298,8 @@ export class Execution {
   readonly lastOobDrain = new Map<string, RunOobDrainSummary>()
   /** assignmentId → per-worker composite persona session clones (v6 credential isolation); disposed per run (R7). */
   readonly workerSessionClones = new Map<string, Array<{ handle: string; clone: PersonaSessionClone; runId: string }>>()
-  readonly laneStartedAt = this.runState.mapView('laneStartedAt')
-  readonly laneWallByRun = this.runState.mapView('laneWallMs')
-  readonly assignmentWallByRun = this.runState.mapView('assignmentWalls')
-  readonly completedAssignmentWallByRun = this.runState.mapView('completedAssignmentWalls')
-  readonly turnLatencyByRun = this.runState.mapView('turnLatencies')
-  readonly earlyExitTurnsSavedByRun = this.runState.mapView('earlyExitTurnsSaved')
-  readonly proofObligationByRun = this.runState.mapView('proofObligation')
-  readonly gapValidationByRun = this.runState.mapView('gapValidation')
-  readonly providerStallTurnsByRun = this.runState.mapView('providerStallTurns')
-  readonly providerStallRetriesByRun = this.runState.mapView('providerStallRetries')
-  readonly providerStallTimeoutsByRun = this.runState.mapView('providerStallTimeouts')
-  readonly providerStallWallSavedByRun = this.runState.mapView('providerStallWallSaved')
-  readonly wallClockRotationsByRun = this.runState.mapView('wallClockRotations')
-  readonly warmPoolPolicyRotationsByRun = this.runState.mapView('warmPoolPolicyRotations')
-  readonly agenticFloorDispatchedAt = this.runState.mapView('agenticFloorDispatchedAt')
-  readonly agenticFloorStartedAt = this.runState.mapView('agenticFloorStartedAt')
-  readonly agenticFloorFinishedAt = this.runState.mapView('agenticFloorFinishedAt')
   /** v6 budget split: null = legacy single shared budget. */
   readonly phaseRequestBudgets: PhaseRequestBudgets | null
-  readonly budgetTracker: PhaseRequestBudgetTracker
   readonly runtime: AppRuntime
   readonly ownsLabRunner: boolean
   readonly actors = new Map<string, RunActor>()
@@ -335,9 +311,6 @@ export class Execution {
   unregisterRuntimeDisposer: (() => void) | null = null
   unsubKillSwitch: (() => void) | null = null
   stopPromise: Promise<void> | null = null
-  activeDetLeadRunId: string | null = null
-  readonly detLeadConsumed = new Set<string>()
-  readonly detLeadConsumedByRun = this.runState.mapView('detLeadConsumedIds')
   private readonly workerConcurrencyOverride?: number
   private readonly turnTimeouts?: V9TurnTimeoutOverrides
   private readonly engine: KovoEngine
@@ -385,17 +358,6 @@ export class Execution {
       ...(options.floorRequestBudget !== undefined ? { floorRequestBudget: options.floorRequestBudget } : {}),
       ...(options.agentRequestBudget !== undefined ? { agentRequestBudget: options.agentRequestBudget } : {}),
     })
-    this.budgetTracker = new PhaseRequestBudgetTracker(
-      this.storage,
-      this.phaseRequestBudgets,
-      (runId, kind, message, detail) => this.safeEvent(runId, kind, message, detail),
-    )
-    const baseDetLeadAdd = this.detLeadConsumed.add.bind(this.detLeadConsumed)
-    this.detLeadConsumed.add = (factId: string) => {
-      baseDetLeadAdd(factId)
-      trackDetLeadConsumed(this, factId)
-      return this.detLeadConsumed
-    }
     this.runtime = options.runtime ?? getAppRuntime({
       dataDir: storage.directory,
       store: storage,
@@ -434,8 +396,7 @@ export class Execution {
       check: job => check(this, job),
       isCanaryDnsConfigured,
       isCanaryListenerConfigured,
-      markEndpointCoverage: (run, o, m, p, c) => markEndpointCoverage(this, run, o, m, p, c),
-      markReplaySpecCoverage: (run, spec, c) => markReplaySpecCoverage(this, run, spec, c),
+      markEndpointCoverage: (run, o, m, p, c, status) => markEndpointCoverage(this, run, o, m, p, c, status),
       waitForTier3Approval: (job, input, signal) => this.tier3Approvals.waitForTier3Approval(job, input, signal),
       postVerificationVerdict: (run, opts) => this.board.postVerificationVerdict(run, opts),
       cancelSiblingTrialsOnConfirmation: (run, stepId, findingId) => { cancelSiblingTrialsForStep(this, run, stepId, null, findingId) },
@@ -464,7 +425,6 @@ export class Execution {
       burstApprovalInstances: this.burstApprovalInstances,
       authorize: job => authorize(this, job),
       check: job => check(this, job),
-      phaseRequestRemaining: run => phaseRequestRemaining(this, run),
       postApprovalCard: (run, input, secrets) => this.board.postApprovalCard(run, input, secrets),
       postApprovalResolution: (run, input) => this.board.postApprovalResolution(run, input),
       registerTimer: (runId, name, timer) => this.ensureRunActor(runId).registerTimer(name, timer),
@@ -529,8 +489,7 @@ export class Execution {
   cleanupRunState(runId: string, actor?: RunActor): Promise<RunScopeDisposeResult> {
     purgeActiveJobsForRun(this.active, runId, this.claimRegistry)
     this.reconPlanner.clearRunState(runId)
-    this.runState.disposeRun(runId, { onDetLeadConsumedIds: ids => { for (const factId of ids) this.detLeadConsumed.delete(factId) } })
-    this.budgetTracker.deleteRun(runId)
+    this.runState.disposeRun(runId)
     this.board.cleanupRun(runId)
     this.personaCustody.release(runId)
     this.broker.disposeRun(runId)

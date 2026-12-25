@@ -29,6 +29,7 @@ import type {
   SwarmLlmPort,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
+import { noHostSummary } from './helpers/host-summary.ts'
 
 test('the Root prompt carries progress facts (no solo probe workflow); a sub-worker brief carries its assignment', () => {
   const rt = {
@@ -153,13 +154,13 @@ test(
       assert.equal(result.workers[0]?.turns, 0)
       const early = await pool.wait(controller.signal, 0.01)
       assert.deepEqual(early.wokeOn, ['heartbeat'])
-      const raw = JSON.parse((await pool.waitForWorkers(0.01, () => null)).text) as {
+      const raw = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
         wokeOn: string[]
       }
       assert.deepEqual(raw.wokeOn, ['heartbeat'])
       await assert.rejects(pool.wait(controller.signal, 0), /positive finite/)
       assert.match(
-        (await pool.waitForWorkers(-1, () => null)).text,
+        (await pool.waitForWorkers(-1, noHostSummary)).text,
         /waitSec must be a positive finite number/,
       )
     } finally {
@@ -338,7 +339,7 @@ test(
         receiptId: 'r2',
         operationKey: 'GET /y',
       })
-      const live = JSON.parse((await pool.waitForWorkers(0.01, () => null)).text) as {
+      const live = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
         workers: Facts[]
       }
       // explore: 2 exchanges + 3 browser exchanges; one real prove: 3 timeline hops; the dry run counts nothing.
@@ -353,7 +354,7 @@ test(
       )
       release()
       await pool.drain()
-      const settled = JSON.parse((await pool.waitForWorkers(0.01, () => null)).text) as {
+      const settled = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
         reports: (Facts & { status: string })[]
         workers: Facts[]
       }

@@ -38,11 +38,6 @@ type ConfirmationEvidenceInput = {
   requireReceiptOnly?: boolean | undefined
 }
 
-export interface SecondaryReceiptSource {
-  finding: Finding
-  replaySpecId?: string | null
-}
-
 /**
  * R3-H-14: Single authoritative predicate for confirmed deterministic-floor rows.
  * Immutability, `floor_artifact` backing, and `host_persisted` envelope trust apply ONLY to
@@ -79,12 +74,6 @@ function proofReceiptConfirms(stored: unknown): boolean {
 }
 
 export abstract class FindingsMutationsRepository extends FindingsRetentionRepository {
-  protected abstract preserveMergedSecondaryReceipts(
-    runId: string,
-    winner: Finding,
-    sources: readonly SecondaryReceiptSource[],
-  ): Finding
-
   // --- Replay Specs, Retests, Coverage, Findings ---
 
   private hasConfirmedProofReceipt(proof: AgentScriptProofRecord | null | undefined): boolean {
@@ -200,22 +189,6 @@ export abstract class FindingsMutationsRepository extends FindingsRetentionRepos
       .where(and(eq(tables.replaySpecs.runId, runId), eq(tables.replaySpecs.id, replaySpecId)))
       .get()
     return row ? replaySpecOobSubscriptionIds(row.spec) : []
-  }
-
-  /** Latest script proof attached to any spec row of a finding (null when none). */
-  agentProofForFinding(runId: string, findingId: string): AgentScriptProofRecord | null {
-    this.assertTenantRun(runId)
-    const rows = this.session.db
-      .select()
-      .from(tables.replaySpecs)
-      .where(and(eq(tables.replaySpecs.runId, runId), eq(tables.replaySpecs.findingId, findingId)))
-      .orderBy(desc(tables.replaySpecs.createdAt))
-      .all()
-    for (const row of rows) {
-      const proof = proofRecordOf(row)
-      if (proof) return proof
-    }
-    return null
   }
 
   getReplaySpec(runId: string, replaySpecId: string): ReplaySpecRow {

@@ -209,9 +209,9 @@ const ledgerHarness = () => {
     target: TARGET,
     counter: (n, d = 1) => void (counters[n] = (counters[n] ?? 0) + d),
     personas: [
-      { id: 'principal_b', authenticated: true, tenant: null, role: null },
-      { id: 'principal_a', authenticated: true, tenant: null, role: null },
-      { id: 'anon', authenticated: false, tenant: null, role: null },
+      { id: 'principal_b', authenticated: true },
+      { id: 'principal_a', authenticated: true },
+      { id: 'anon', authenticated: false },
     ],
     onAnomaly: a => void posted.push(a),
   })
@@ -314,7 +314,7 @@ describe('wire leads: bind, post once, retire', () => {
     const ledger = new SwarmRouteLedger({
       target: TARGET,
       counter: (n, d = 1) => void (counters[n] = (counters[n] ?? 0) + d),
-      personas: [{ id: 'principal_b', authenticated: true, tenant: null, role: null }],
+      personas: [{ id: 'principal_b', authenticated: true }],
       onAnomaly: a => postWireFactLead(sink, a),
     })
     const plane = tmp()

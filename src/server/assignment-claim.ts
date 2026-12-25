@@ -29,7 +29,6 @@ export interface ReapOrphanedRunningOptions {
   activeAssignmentIds: ReadonlySet<string>
   activeLeases?: ReadonlySet<string>
   claimRegistry?: AssignmentClaimRegistry
-  hasActiveDeterministicPass?: boolean
   now?: number
   reportError?: SettlementErrorReporter
   onVerificationOrRetestExpired?: (assignment: Assignment, reason: string) => void
@@ -77,12 +76,6 @@ export function reapOrphanedRunningAssignments(
       continue
     }
     const leaseExpired = w.leaseExpiresAt !== null && w.leaseExpiresAt <= now
-    // Protect legacy deterministic floor-lane workers while their deterministic pass is active
-    // and their lease has not expired (their module is outside this stream's lease).
-    if (options.hasActiveDeterministicPass && w.phase === 'investigation' && !w.stepId && !leaseExpired) {
-      skippedLiveHandle += 1
-      continue
-    }
     const reason = leaseExpired
       ? 'Worker lease expired with no live owner handle.'
       : 'Orphaned running assignment had no live owner handle.'

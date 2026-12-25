@@ -12,7 +12,6 @@
  * with no trailing fragment. An idle-window cut never attests absence (the server may still be writing).
  */
 import type { IncomingHttpHeaders } from 'node:http'
-import { pipeline } from 'node:stream'
 import { assertNever } from '../../../shared/run-status.ts'
 import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { type SseEvent, SseStreamParser } from '../../core/http/sse-parser.ts'
@@ -24,7 +23,8 @@ import {
   streamHorizonAttestsAbsence,
   streamHorizonOf,
 } from '../../core/http/stream-horizon.ts'
-import { cloneNullProtoHeaders, createResponseDecompressor } from './gateway-headers.ts'
+import { cloneNullProtoHeaders } from './gateway-headers.ts'
+import type { ResponseBodyDecoding } from './gateway-headers.ts'
 import type { CappedBodyRead } from './gateway-http1.ts'
 
 const SSE_BUDGETS = STREAM_CAPTURE_BUDGETS.sse
@@ -82,12 +82,16 @@ class NdjsonRecordCounter {
  * carries its {@link SseCaptureSummary}; every codec carries the horizon cut as `bodyTruncated`. Abort and premature
  * close before any budget cut still fail closed, exactly like the plain capped reader.
  */
-export function readBoundedStreamBody(read: CappedBodyRead, codec: StreamBodyCodec): void {
+export function readBoundedStreamBody(
+  read: CappedBodyRead,
+  codec: StreamBodyCodec,
+  decoding: Exclude<ResponseBodyDecoding, { kind: 'unsupported' }>,
+): void {
   const { wire, headers, label, isDone } = read
   const byteCap = Math.min(read.cap, SSE_BUDGETS.maxBytes)
-  const decomp = createResponseDecompressor(headers['content-encoding'])
-  read.trackDecomp?.(decomp?.decoder)
-  const source: NodeJS.ReadableStream = decomp?.decoder ?? wire
+  const bodyDecoder = decoding.kind === 'decoded' ? decoding.decoder : undefined
+  read.trackDecomp?.(bodyDecoder)
+  const source: NodeJS.ReadableStream = bodyDecoder ?? wire
   // `ignoreBOM` keeps U+FEFF so the parser strips exactly the one leading BOM the spec allows.
   const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
   const parser = new SseStreamParser()
@@ -116,7 +120,7 @@ export function readBoundedStreamBody(read: CappedBodyRead, codec: StreamBodyCod
   const fail = (err: unknown) => {
     clearTimers()
     if (isDone()) return
-    decomp?.decoder.destroy()
+    bodyDecoder?.destroy()
     read.fail(err)
   }
   const settle = (stop: StreamCaptureStop) => {
@@ -125,7 +129,7 @@ export function readBoundedStreamBody(read: CappedBodyRead, codec: StreamBodyCod
     stopped = stop
     try {
       const outHeaders = cloneNullProtoHeaders(headers)
-      if (decomp) {
+      if (bodyDecoder) {
         delete outHeaders['content-encoding']
         delete outHeaders['content-length']
       }
@@ -147,7 +151,7 @@ export function readBoundedStreamBody(read: CappedBodyRead, codec: StreamBodyCod
       return
     }
     if (stop === 'eof') return
-    decomp?.decoder.destroy()
+    bodyDecoder?.destroy()
     try {
       read.cancelWire()
     } catch (err) {
@@ -162,9 +166,9 @@ export function readBoundedStreamBody(read: CappedBodyRead, codec: StreamBodyCod
   durationTimer = setTimeout(() => settle('duration_window'), SSE_BUDGETS.durationWindowMs)
   armIdle()
 
-  if (decomp) {
-    pipeline(wire, decomp.decoder, err => {
-      if (err && !isDone() && stopped === null) fail(err)
+  if (decoding.kind === 'decoded') {
+    decoding.pipeFrom(wire, err => {
+      if (!isDone() && stopped === null) fail(err)
     })
   }
   source.on('data', (chunk: Buffer) => {

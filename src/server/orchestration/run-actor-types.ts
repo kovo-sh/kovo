@@ -1,22 +1,17 @@
 /**
  * C15 split of `src/server/run-actor.ts` — the run-actor contract surface: the explicit per-run FSM
  * (`RunActorState`, validated `RUN_ACTOR_TRANSITIONS`, `canTransition`, `deriveRunActorState`) plus the
- * option / context / host interfaces shared by the supervisor, budget, telemetry and Tier 3 approval modules.
+ * option / context / host interfaces shared by the supervisor and Tier 3 approval modules.
  * `run-actor.ts` re-exports every symbol here unchanged.
  */
 import type { StateChangeApprovalLedger } from '../boundary/transport/approval-judge.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
 import type { RunBoardPoster } from './run-board-posts.ts'
 import type { ExecActiveJob } from './exec-exchange.ts'
-import type {
-  ExecGapValidationCounts,
-  ExecProofObligationCounts,
-} from './assignments/exec-worker-runner.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { RunContext } from '../run-context.ts'
 import type { Run, Store } from '../store.ts'
 import type { BurstApprovalInstances } from '../tier3-approval.ts'
-import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 
 /** Every run-actor FSM state; the single declaration both the union type and the edge table derive from. */
 const RUN_ACTOR_STATES = [
@@ -201,50 +196,6 @@ export interface OrphanedRejectionLogEntry {
   isAbort: boolean
 }
 
-export interface PhaseRequestState {
-  floorBudget: number
-  agentBudget: number
-  baselineRequests: number
-  floorRequests: number
-  floorSettled: boolean
-  floorBudgetExhausted: boolean
-  agentBudgetExhausted: boolean
-  agentExhaustedReported: boolean
-  floorExhaustedReported: boolean
-  agentSettled: boolean
-  agentRequests: number
-}
-
-export interface RequestBudgetSnapshot {
-  requestBudgetMode: 'split' | 'single'
-  floorRequests: number
-  floorRequestBudget: number | null
-  agentRequests: number | null
-  agentRequestBudget: number | null
-  totalRequestBudget: number | null
-  floorBudgetExhausted: boolean
-  agentBudgetExhausted: boolean
-  terminationReason: string | null
-}
-
-export interface FloorMetricsContext {
-  storage: Store
-  safeEvent: (
-    runId: string,
-    kind: string,
-    message: string,
-    detail?: Record<string, unknown>,
-  ) => void
-  laneStartedAt: Map<string, number>
-  laneWallByRun: Map<string, number>
-  agenticFloorStartedAt: Map<string, number>
-  agenticFloorFinishedAt: Map<string, number>
-  agenticFloorDispatchedAt: Map<string, number>
-  detLeadConsumed: Set<string>
-  detLeadConsumedByRun?: Map<string, Set<string>>
-  requestBudgetSnapshot: (runId: string, floorReportedRequests: number) => RequestBudgetSnapshot
-}
-
 export interface TrackedActiveRunChecks {
   disposingRuns: Map<string, unknown>
   actors: Map<string, { activeTaskCount: number }>
@@ -252,34 +203,9 @@ export interface TrackedActiveRunChecks {
   runtime: { getRunContext: (runId: string) => { activeTaskCount: number } | undefined }
   coordinator: Map<string, unknown>
   threatModeling: Map<string, unknown>
-  plannerTasks: Map<string, unknown>
   runAuthInFlight: Map<string, unknown>
-  agenticLaneJobs: Map<string, unknown>
   verificationDraining: Set<string>
   active: Map<string, { assignment: { runId: string } }>
-}
-
-export interface AssignmentMetricsContext {
-  storage: Store
-  backend: WorkerBackend
-  safeEvent: (
-    runId: string,
-    kind: string,
-    message: string,
-    detail?: Record<string, unknown>,
-  ) => void
-  assignmentWallByRun: Map<string, number[]>
-  completedAssignmentWallByRun: Map<string, number[]>
-  turnLatencyByRun: Map<string, number[]>
-  earlyExitTurnsSavedByRun: Map<string, number>
-  providerStallTurnsByRun: Map<string, number>
-  providerStallRetriesByRun: Map<string, number>
-  providerStallTimeoutsByRun: Map<string, number>
-  providerStallWallSavedByRun: Map<string, number>
-  warmPoolPolicyRotationsByRun: Map<string, number>
-  wallClockRotationsByRun: Map<string, number>
-  proofObligationByRun: Map<string, ExecProofObligationCounts>
-  gapValidationByRun: Map<string, ExecGapValidationCounts>
 }
 
 export interface Tier3ApprovalCoordinatorHost {
@@ -291,7 +217,6 @@ export interface Tier3ApprovalCoordinatorHost {
   burstApprovalInstances: BurstApprovalInstances
   authorize: (job: ExecActiveJob) => boolean
   check: (job: ExecActiveJob) => Run
-  phaseRequestRemaining: (run: Run) => number | null
   postApprovalCard: (
     run: Run,
     input: Parameters<RunBoardPoster['postApprovalCard']>[1],

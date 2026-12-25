@@ -320,7 +320,6 @@ function bridgeSeam(pool: unknown, turns: number[]) {
     },
     v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '{}' }),
     allowedOrigins: [TARGET],
-    hostRolePremises: [],
     principals: [],
     deadlineMs: 1_700_000_000_000,
     swarmRuntime: {

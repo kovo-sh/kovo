@@ -1,20 +1,19 @@
 /**
- * C3 W0 F4 (Rung 1, hermetic, `$0`, < 5s), over the REAL `SwarmRouteLedger` and hop tap: write siblings join on the
- * exact route shape only, so a literal path (slug or undeclared route) is never guessed to instantiate a declared
- * template and never retires one; an exact-shape read carries its concrete path as the live exemplar.
+ * C3 W0 F4 (Rung 1, hermetic, `$0`, < 5s), over the REAL `SwarmRouteLedger` and hop tap: a literal path (slug or
+ * undeclared route) is never folded into a declared template, and only a canonical, unscrubbed `2xx` is a live exemplar.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { test } from 'node:test'
 
-import { noWriteSiblingRowsOf } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { type HopSpec, tappedHop } from './helpers/route-hops.ts'
+import { discoveredOps } from './helpers/route-coverage.ts'
 
 function ledgerOf(declared: readonly string[]) {
   const ledger = new SwarmRouteLedger({
     target: 'http://app-a.test',
     counter: () => {},
-    personas: [{ id: 'alice', authenticated: true, tenant: 't1', role: 'member' }],
+    personas: [{ id: 'alice', authenticated: true }],
     onAnomaly: () => {},
   })
   ledger.seedDeclaredRoutes(
@@ -35,55 +34,32 @@ function ledgerOf(declared: readonly string[]) {
         ...o,
       }),
     )
-  const rows = () => noWriteSiblingRowsOf(ledger.coverage())
-  return { ledger, send, rows }
+  return { ledger, send }
 }
 
 const REPO = '/orgs/{org}/repos/{repo}'
-const REPO_OPS = [`GET ${REPO}`, `PATCH ${REPO}`, `DELETE ${REPO}`]
+const REPO_OPS = [`GET ${REPO}`, `PATCH ${REPO}`]
 
-describe('literal paths join no declared template', () => {
-  test('GET /orgs/acme/repos/core (200) joins nothing; its templates stay unprobed', () => {
-    const { ledger, send, rows } = ledgerOf(REPO_OPS)
-    send('GET', '/orgs/acme/repos/core', 200)
-    send('PATCH', '/orgs/acme/repos/core', 200)
-    assert.deepEqual(rows(), [])
-    assert.deepEqual(ledger.coverage().unprobedRoutes, REPO_OPS)
-  })
+test('a literal path and the declared template it may instantiate stay two routes', () => {
+  const { ledger, send } = ledgerOf(REPO_OPS)
+  send('GET', '/orgs/acme/repos/core', 200)
+  assert.deepEqual(discoveredOps(ledger), REPO_OPS)
+  assert.deepEqual(ledger.coverage().liveRoutes, [
+    { op: 'GET /orgs/acme/repos/core', statuses: [200], liveExemplar: '/orgs/acme/repos/core' },
+  ])
 })
 
-describe('a template match never retires', () => {
-  test('undeclared /users/search leaves every /users/{id} template unprobed', () => {
-    const { ledger, send } = ledgerOf(['GET /users/{id}', 'DELETE /users/{id}'])
-    send('GET', '/users/search', 200)
-    send('DELETE', '/users/search', 204)
-    assert.deepEqual(ledger.coverage().unprobedRoutes, ['GET /users/{id}', 'DELETE /users/{id}'])
-  })
-})
-
-describe('no join is guessed', () => {
-  test('a declared literal route is never a slug; an all-placeholder template matches nothing', () => {
-    const { send, rows } = ledgerOf([
-      'GET /users/search',
-      'DELETE /users/{id}',
-      'DELETE /{owner}/{name}',
-    ])
-    send('GET', '/users/search', 200)
-    send('GET', '/pages/about', 200)
-    assert.deepEqual(rows(), [])
-  })
-
-  test('a lab-fork or host-scrubbed answer is no live exemplar; a later canonical one is', () => {
-    const { send, rows } = ledgerOf(['DELETE /items/{id}'])
-    const forkDial = {
-      forkId: 'f1',
-      loopbackOrigin: 'http://127.0.0.1:9',
-      canonicalOrigin: 'http://app-a.test',
-    }
-    send('GET', '/items/6', 200, { req: { forkDial } })
-    send('GET', '/items/7', 200, { wireRoute: '/items/:id' })
-    assert.equal(rows()[0]?.liveExemplar, null)
-    send('GET', '/items/8', 200)
-    assert.equal(rows()[0]?.liveExemplar, '/items/8')
-  })
+test('a lab-fork or host-scrubbed answer is no live exemplar; a later canonical one is', () => {
+  const { ledger, send } = ledgerOf([])
+  const exemplar = () => ledger.coverage().liveRoutes[0]?.liveExemplar
+  const forkDial = {
+    forkId: 'f1',
+    loopbackOrigin: 'http://127.0.0.1:9',
+    canonicalOrigin: 'http://app-a.test',
+  }
+  send('GET', '/items/6', 200, { req: { forkDial } })
+  send('GET', '/items/7', 200, { wireRoute: '/items/:id' })
+  assert.equal(exemplar(), null)
+  send('GET', '/items/8', 200)
+  assert.equal(exemplar(), '/items/8')
 })

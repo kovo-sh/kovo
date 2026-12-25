@@ -2,10 +2,9 @@
  * Link 3 (Rung 1, hermetic, `$0`, < 5s): the swarm route ledger and the Root's repeat telemetry over the real modules
  * (only the LLM provider and the loopback target are fixtures):
  *
- *   (a) a write route answered only `4xx` / `422`, or whose prove ended on a setup gap, stays unprobed; `2xx` retires it;
- *   (b) a round footer names what an earlier round (or the floor) already drew as `seen_before`, and never blocks it;
- *   (c) `observed_read_only_id_route` is scoped per shape (a declared-spec write under a mount included);
- *   (d) `idle_worker_slots` / `unprobed_write_routes` ride every Root footer delta;
+ *   (a) declared spellings and refused sends are listed side by side, never joined;
+ *   (b) a repeated send is never blocked, and a direct host send is a sighting;
+ *   (d) an unchanged Root footer segment is elided from the delta, a cleared one reads `none` once;
  *   (e) a browser `unexplored_template` lead is Root-only and spawnable on any area through its route anchor;
  *   (f) a child reads a lead or confirmation that landed during its last reply before it exits.
  */
@@ -20,13 +19,10 @@ import { after, describe, test } from 'node:test'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { foldExploreRound } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
-import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import {
   FRESH_ROOT_FOOTER,
-  observedReadOnlyIdRoutesOf,
   renderRootFooterDelta,
-  unprobedWriteRouteCount,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { parseSpawnFocus } from '../src/server/engine/coding-swarm/root-spawn-focus.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
@@ -120,89 +116,36 @@ function harness(
 }
 
 const declared = (method: string, pathTemplate: string) => ({ method, pathTemplate })
-const settle = (ledger: SwarmRouteLedger, opId: string, reasonCode: string) => {
-  const d = proveDispositionOf({ oracle: 'bola', opId }, { confirmed: false, reasonCode })
-  ledger.settleProve(d)
-  return d.kind
-}
 
-describe('(a) refused or gap-ended writes stay unprobed', () => {
-  test('401 / 403 / 404 / 422 never retire a write; a 2xx does; a live 403 retires a read', () => {
-    const { ledger, round } = harness()
-    ledger.seedDeclaredRoutes([
-      declared('POST', '/api/notes'),
-      declared('PATCH', '/api/notes/{noteId}'),
-      declared('GET', '/api/admin'),
-    ])
-    round('r1', [
-      ex('alice', 'POST', '/api/notes', 422),
-      ex('alice', 'PATCH', '/api/notes/1', 403),
-      ex('bob', 'PATCH', '/api/notes/2', 404),
-      ex('alice', 'GET', '/api/admin', 403),
-    ])
-    const open = () => ledger.probeCoverage().unprobedRoutes
-    assert.deepEqual(open(), ['POST /api/notes', 'PATCH /api/notes/{noteId}'])
-    assert.equal(unprobedWriteRouteCount(open()), 2)
-    round('r2', [ex('alice', 'POST', '/api/notes', 201)])
-    assert.deepEqual(open(), ['PATCH /api/notes/{noteId}'])
-  })
-
-  test('a setup gap, one refused actor or a not_applicable leaves the write open; a confirmation retires it', () => {
-    const { ledger, round } = harness()
-    ledger.seedDeclaredRoutes([declared('DELETE', '/api/notes/{noteId}')])
-    round('r1', [ex('alice', 'DELETE', '/api/notes/1', 403)])
-    const write = 'DELETE /api/notes/1'
-    assert.equal(settle(ledger, write, 'no_isolated_id'), 'host_unarmed')
-    settle(ledger, write, 'enforced_control')
-    assert.equal(settle(ledger, write, 'not_applicable'), 'not_applicable')
-    assert.deepEqual(ledger.probeCoverage().unprobedRoutes, ['DELETE /api/notes/{noteId}'])
-    assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/notes'])
-    ledger.settleProve(
-      proveDispositionOf({ oracle: 'bola', opId: write }, { confirmed: true, receiptId: 'rc-1' }),
-    )
-    assert.deepEqual(ledger.probeCoverage().unprobedRoutes, [])
-    assert.deepEqual(ledger.unprobedRouteFamilies(), [])
-  })
-
+describe('(a) refused writes stay listed', () => {
   test('a refused write under a mount leaves the mount-less declared spellings verbatim', () => {
     const { ledger, round } = harness()
-    ledger.seedDeclaredRoutes([
-      declared('GET', '/a'),
-      declared('GET', '/b'),
-      declared('GET', '/c'),
-      declared('POST', '/a'),
+    const spec = [declared('GET', '/a'), declared('POST', '/a')]
+    ledger.seedDeclaredRoutes(spec)
+    round('r1', [ex('alice', 'GET', '/ctx/a', 200), ex('alice', 'POST', '/ctx/a', 422)])
+    const { discoveredRoutes, sentRoutes, liveRoutes } = ledger.coverage()
+    assert.deepEqual(
+      discoveredRoutes,
+      ['GET /a', 'POST /a'].map(op => ({ op, origin: 'declared_spec' })),
+    )
+    const drew = (status: number) => [{ persona: 'alice', status, locationTemplate: null }]
+    assert.deepEqual(sentRoutes, [
+      { op: 'GET /ctx/a', sightings: drew(200) },
+      { op: 'POST /ctx/a', sightings: drew(422) },
     ])
-    round('r1', [
-      ex('alice', 'GET', '/ctx/a', 200),
-      ex('alice', 'GET', '/ctx/b', 200),
-      ex('alice', 'GET', '/ctx/c', 200),
-      ex('alice', 'POST', '/ctx/a', 422),
-    ])
-    const { unprobedRoutes } = ledger.probeCoverage()
-    assert.deepEqual(unprobedRoutes, ['GET /a', 'GET /b', 'GET /c', 'POST /a'])
+    assert.deepEqual(liveRoutes, [{ op: 'GET /ctx/a', statuses: [200], liveExemplar: null }])
   })
 })
 
-describe('(b) seen_before round footer', () => {
-  test('names each earlier (persona, status) with its first round; first and same-round sends do not', () => {
+describe('(b) round footer and host sends', () => {
+  test('the round footer names its personas and role tags alone; a repeat adds nothing', () => {
     const { round } = harness()
-    const first = round('r1', [
-      ex('alice', 'GET', '/api/notes/1', 200),
-      ex('alice', 'GET', '/api/notes/2', 200),
-    ])
-    assert.equal(first, '[r1 facts] personas=alice · role_tags=member')
-    const again = round('r2', [
-      ex('alice', 'GET', '/api/notes/3', 200),
-      ex('alice', 'GET', '/api/notes/3', 200),
-      ex('bob', 'GET', '/api/notes/3', 404),
-    ])
-    assert.equal(
-      again,
-      '[r2 facts] personas=alice,bob · role_tags=member · seen_before=GET /api/notes/:id (alice 200 w1:r1)',
-    )
+    const sends = () => [ex('alice', 'GET', '/api/notes/1', 200)]
+    assert.equal(round('r1', sends()), '[r1 facts] personas=alice · role_tags=member')
+    assert.equal(round('r2', sends()), '[r2 facts] personas=alice · role_tags=member')
   })
 
-  test('direct GETs over a live loopback target are sightings: covered routes and later repeats', async t => {
+  test('direct GETs over a live loopback target are sightings', async t => {
     const server = createServer((req, res) => {
       res.statusCode = req.headers['x-persona'] === 'alice' ? 200 : 403
       res.end('{}')
@@ -224,57 +167,36 @@ describe('(b) seen_before round footer', () => {
       seedTemplates: [{ method: 'GET', pathTemplate: '/api/reports', provenance: 'captured' }],
     })
     t.after(() => rt.dispose())
-    const { ledger, round } = harness(() => {}, target)
-    ledger.seedDeclaredRoutes([declared('GET', '/api/reports')])
-    assert.deepEqual(ledger.probeCoverage().unprobedRoutes, ['GET /api/reports'])
+    const { ledger } = harness(() => {}, target)
     rt.hopTap.subscribe(hop => ledger.recordHop(hop))
     for (const { id } of PERSONAS)
       await rt.broker.send(id, {
         ...{ method: 'GET', url: `${target}/api/reports` },
         round: { kind: 'no_round', reason: 'test' },
       })
-    assert.deepEqual(ledger.probeCoverage().unprobedRoutes, [])
-    assert.match(
-      round('r1', [ex('bob', 'GET', '/api/reports', 403)]),
-      / · seen_before=GET \/api\/reports \(bob 403 floor:floor\)$/,
-    )
-  })
-})
-
-describe('(c) observed_read_only_id_route per shape', () => {
-  test('a declared write silences its own exact shape only', () => {
-    const { ledger, round } = harness()
-    round('r1', [
-      ex('alice', 'GET', '/ctx/api/notes/1', 200),
-      ex('alice', 'GET', '/ctx/api/tags/1', 200),
+    assert.deepEqual(ledger.coverage().sentRoutes, [
+      {
+        op: 'GET /api/reports',
+        sightings: [
+          { persona: 'alice', status: 200, locationTemplate: null },
+          { persona: 'bob', status: 403, locationTemplate: null },
+        ],
+      },
     ])
-    const observed = () => observedReadOnlyIdRoutesOf(ledger.coverage())
-    assert.deepEqual(observed(), ['GET /ctx/api/notes/:id', 'GET /ctx/api/tags/:id'])
-    ledger.seedDeclaredRoutes([declared('PATCH', '/api/tags/{tagId}')])
-    assert.equal(observed().length, 2, 'a mount-less spelling is another shape')
-    ledger.seedDeclaredRoutes([declared('PATCH', '/ctx/api/tags/{tagId}')])
-    assert.deepEqual(observed(), ['GET /ctx/api/notes/:id'])
   })
 })
 
-describe('(d) standing Root footer facts', () => {
-  test('idle slots and unprobed writes repeat every turn; a cleared count reads none once', () => {
-    const footer = (writes: string) =>
-      `left=$1.00 (50%) / 9s active_children=0 idle_worker_slots=2 unprobed_routes=4${writes}`
-    const first = renderRootFooterDelta(footer(' unprobed_write_routes=3'), FRESH_ROOT_FOOTER)
-    let { state } = first
-    for (let turn = 0; turn < 3; turn += 1) {
-      const next = renderRootFooterDelta(footer(' unprobed_write_routes=3'), state)
-      assert.equal(next.text, 'left=$1.00 (50%) / 9s idle_worker_slots=2 unprobed_write_routes=3')
-      state = next.state
-    }
-    const cleared = renderRootFooterDelta(footer(''), state)
-    assert.equal(
-      cleared.text,
-      'left=$1.00 (50%) / 9s idle_worker_slots=2 unprobed_write_routes=none',
-    )
-    const later = renderRootFooterDelta(footer(''), cleared.state)
-    assert.equal(later.text, 'left=$1.00 (50%) / 9s idle_worker_slots=2')
+describe('(d) Root footer delta', () => {
+  test('an unchanged segment is elided; a cleared count reads none once', () => {
+    const footer = (leads: string) =>
+      `left=$1.00 (50%) / 9s active_children=0${leads} idle_worker_slots=2 live_routes=4`
+    const first = renderRootFooterDelta(footer(' unassigned_leads=3'), FRESH_ROOT_FOOTER)
+    assert.equal(first.text, footer(' unassigned_leads=3'))
+    const same = renderRootFooterDelta(footer(' unassigned_leads=3'), first.state)
+    assert.equal(same.text, 'left=$1.00 (50%) / 9s')
+    const cleared = renderRootFooterDelta(footer(''), same.state)
+    assert.equal(cleared.text, 'left=$1.00 (50%) / 9s unassigned_leads=none')
+    assert.equal(renderRootFooterDelta(footer(''), cleared.state).text, 'left=$1.00 (50%) / 9s')
   })
 })
 

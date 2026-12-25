@@ -121,7 +121,7 @@ export async function stageCodeGraph(
 }
 
 /** The plane's published graph summary text, or `null` while no graph is ready (black-box run, build pending / failed). */
-export function readCodeGraphSummary(planeHostDir: string): string | null {
+function readCodeGraphSummary(planeHostDir: string): string | null {
   const path = join(planeHostDir, CODE_GRAPH_SUMMARY_FILE)
   return existsSync(path) ? readFileSync(path, 'utf8') : null
 }
@@ -134,19 +134,10 @@ function codeGraphStatus(planeHostDir: string): CodeGraphStatus {
   return JSON.parse(readFileSync(path, 'utf8')) as CodeGraphBuildMark
 }
 
-/** Child turn-1 header above the inlined summary (live Flash ablation: 0/4 -> 8/8 turn-1 `kovo-graph` activation). */
-const CHILD_TURN1_HEADER =
-  'Code graph READY (inline below — do NOT cat code-graph.md). Start THIS turn by running 1-2 `kovo-graph` queries ' +
-  'in bash (e.g. `kovo-graph subclasses <Base>`, `kovo-graph symbols <fn>`, ' +
-  '`kovo-graph decorated <Dec> --without <Guard>`, `kovo-graph callers <sym> --depth 3`) to map your area before ' +
-  '`ls`/`rg`:'
-
 /**
  * The opening turn's `kovo-graph` facts (`''` on a run without a repository; one status line while the build is pending
- * or after it failed, because the static `bash` schema advertises `kovo-graph` either way): the one-line pointer for the
- * Root, or — for child workers — a turn-1 imperative header plus the compact summary inlined verbatim, so a child
- * sees concrete repo symbols and ready-to-run `kovo-graph` commands on turn 1. The Root keeps the pointer alone (its
- * orientation card already carries the summary).
+ * or after it failed, because the static `bash` schema advertises `kovo-graph` either way): the one-line pointer, and
+ * for child workers the compact summary inlined verbatim below it.
  */
 export function codeGraphOpeningLine(plane: RunSharedPlane, kind: SwarmSessionKind): string {
   const status = codeGraphStatus(plane.hostDir)
@@ -173,7 +164,7 @@ function readyOpeningLine(plane: RunSharedPlane, kind: SwarmSessionKind, summary
     case 'root':
       return pointer
     case 'child_verify':
-      return `${CHILD_TURN1_HEADER}\n${summary.trimEnd()}`
+      return `${pointer}\n${summary.trimEnd()}`
     default:
       return assertNever(kind, 'SwarmSessionKind')
   }

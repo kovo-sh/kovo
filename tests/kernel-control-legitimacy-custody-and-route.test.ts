@@ -174,6 +174,37 @@ test('a: a custodied value never relaxes a contract without a persona/role/signa
   assert.match(r.reason, extraKeyRejection)
 })
 
+test('a 4D-14: control and probe query keys read one decoded plane (percent-encoded spellings match)', () => {
+  const run = (ctlQuery: string, prbQuery: string) => {
+    const prb = ex('prb', `${FILE}?sig=validsig0001&${prbQuery}`, 200, { timestampMs: 3000 })
+    const ctl = ex('ctl', `${FILE}?sig=tampered01&${ctlQuery}`, 403)
+    return assertLegitimateControl({
+      spec: scopeSpec,
+      control: ctl,
+      probe: prb,
+      allEntries: [ctl, prb],
+    })
+  }
+  for (const [ctlQuery, prbQuery] of [
+    ['filter%5Bid%5D=1', 'filter[id]=1'],
+    ['filter[id]=1', 'filter%5Bid%5D=1'],
+    ['Filter%5BId%5D=1', 'filter%5bid%5d=1'],
+  ]) {
+    const r = run(ctlQuery!, prbQuery!)
+    assert.equal(r.ok, true, `${ctlQuery} vs ${prbQuery}: ${r.reason}`)
+  }
+  // Clean twins: a genuinely added key, or an encoded `&` inside one key, stays an extraneous control key.
+  for (const [ctlQuery, prbQuery, key] of [
+    ['filter%5Bid%5D=1&extra=1', 'filter[id]=1', 'extra'],
+    ['a%26b=1', 'a=1&b=1', 'a&b'],
+    ['a%3Db=1', 'a=b%3D1', 'a=b'],
+  ]) {
+    const r = run(ctlQuery!, prbQuery!)
+    assert.equal(r.ok, false, ctlQuery)
+    assert.match(r.reason, new RegExp(`extraneous query parameter\\(s\\) \\[${key}\\]`), ctlQuery)
+  }
+})
+
 const authz = (
   control: ControlLegitimacyExchange,
   served: ControlLegitimacyExchange,

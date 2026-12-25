@@ -1,7 +1,7 @@
 /**
  * RECALL-UNLOCK-WAVE4 W4-1 (Rung 1, hermetic, `$0`): served OpenAPI operations seed the run's route plane.
  *
- *   - `foldServedSpecs` records every served operation in `discovered` (`unprobedRoutes`) under its own origin, beside
+ *   - `foldServedSpecs` records every served operation in `discoveredRoutes` under its own origin, beside
  *     the repo spec's verbatim rows (neither spelling is rewritten into the other);
  *   - an out-of-scope placeholder `servers[0].url` origin rebinds to the live target while the mounted pathname stays
  *     (`route_ledger.served_spec_server_origin_rebound`); an origin the run reached on the wire keeps its origin;
@@ -25,6 +25,7 @@ import {
 import { projectSpecOpenapiRowsOf } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import type { ProveExploreExchange } from '../src/server/verify/coding-prove/prove-explore.ts'
+import { discoveredOps } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -46,7 +47,7 @@ function harness() {
   const ledger = new SwarmRouteLedger({
     target: TARGET,
     counter: (n, d = 1) => void counts.set(n, (counts.get(n) ?? 0) + d),
-    personas: [{ id: 'owner', authenticated: true, tenant: 't1', role: 'r1' }],
+    personas: [{ id: 'owner', authenticated: true }],
     onAnomaly: () => assert.fail('a served spec route is raw telemetry, never a lead'),
   })
   let seq = 0
@@ -93,7 +94,7 @@ describe('foldServedSpecs: mount projection + out-of-scope server origin rebind'
     h.fold([
       h.ex('/openapi.json', 200, specWithServer('https://placeholder.invalid/app-context/api')),
     ])
-    assert.deepEqual(h.ledger.probeCoverage().unprobedRoutes, [
+    assert.deepEqual(discoveredOps(h.ledger), [
       'DELETE /app-context/api/items/:id',
       'GET /app-context/api/items/:id',
     ])
@@ -113,17 +114,17 @@ describe('foldServedSpecs: mount projection + out-of-scope server origin rebind'
     const paths = Object.fromEntries(ops.map(s => [`/api/${s}/{id}`, { get: {} }]))
     const body = JSON.stringify({ ...JSON.parse(specWithServer('/ctx')), paths })
     h.fold([h.ex('/openapi.json', 200, body)])
-    assert.deepEqual(h.ledger.probeCoverage().unprobedRoutesByOrigin, {
-      declared_spec: ops.map(s => `GET /api/${s}/{id}`),
-      served_spec: ops.map(s => `GET /ctx/api/${s}/:id`),
-    })
+    assert.deepEqual(h.ledger.coverage().discoveredRoutes, [
+      ...ops.map(s => ({ op: `GET /api/${s}/{id}`, origin: 'declared_spec' })),
+      ...ops.map(s => ({ op: `GET /ctx/api/${s}/:id`, origin: 'served_spec' })),
+    ])
   })
 
   it('a cross-origin server the run reached on the wire keeps its origin (no rebind)', () => {
     const h = harness()
     const other = 'http://127.0.0.2:8080'
     h.fold([h.ex(`${other}/openapi.json`, 200, specWithServer(`${other}/api`))])
-    assert.deepEqual(h.ledger.probeCoverage().unprobedRoutes, [
+    assert.deepEqual(discoveredOps(h.ledger), [
       `DELETE ${other}/api/items/:id`,
       `GET ${other}/api/items/:id`,
     ])
@@ -225,7 +226,7 @@ describe('project spec rows seed openapi-routes.jsonl before turn 1 (one declare
     assert.equal(counters['surface.openapi_routes.runtime_spec_rows'], 3)
     const h = harness()
     h.ledger.seedDeclaredRoutes(planeOpenapiRoutesOf(shared))
-    assert.ok(h.ledger.probeCoverage().unprobedRoutes.includes('GET /api/v1/orders/:orderId'))
+    assert.ok(discoveredOps(h.ledger).includes('GET /api/v1/orders/:orderId'))
   })
 
   it('a white-box repo spec repeating a parameterized project spec op yields ONE row per op', async () => {
@@ -244,6 +245,6 @@ describe('project spec rows seed openapi-routes.jsonl before turn 1 (one declare
     assert.equal(counters['surface.openapi_routes.runtime_spec_rows'], 1)
     const h = harness()
     h.ledger.seedDeclaredRoutes(planeOpenapiRoutesOf(shared))
-    assert.ok(!h.ledger.probeCoverage().unprobedRoutes.some(r => r.endsWith('/orders/:id')))
+    assert.ok(!discoveredOps(h.ledger).some(r => r.endsWith('/orders/:id')))
   })
 })

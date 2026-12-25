@@ -5,8 +5,7 @@
  *     public address, never a scrub needle; a non-allowlisted origin and every other extra value stay primary;
  *   - `resolveOpenApiServerMount` never mounts a redaction placeholder (`[persona:...]`) as a path prefix;
  *   - `foldServedSpecs` persists a live-captured spec's rows to `openapi-routes.jsonl` even when it was never published;
- *   - `routeStrataGaps` emits `no_write_sibling` only for a `GET` the wire answered `2xx` with a discovered unsent
- *     write sibling.
+ *   - `liveRoutes` lists only a route the wire answered live.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -115,7 +114,7 @@ describe('SwarmRouteLedger', () => {
     new SwarmRouteLedger({
       target: TARGET,
       counter: () => {},
-      personas: [{ id: 'owner', authenticated: true, tenant: 't1', role: 'r1' }],
+      personas: [{ id: 'owner', authenticated: true }],
       onAnomaly: () => {},
     })
 
@@ -155,10 +154,8 @@ describe('SwarmRouteLedger', () => {
     assert.equal((JSON.parse(rows[0]!) as { pathTemplate: string }).pathTemplate, '/invoices')
   })
 
-  it('routeStrataGaps emits no_write_sibling only for a 2xx-seen GET collection', () => {
+  it('only a route the wire answered live is a live route', () => {
     const ledger = ledgerOf()
-    const write = (method: string, pathTemplate: string) => ({ method, pathTemplate })
-    ledger.seedDeclaredRoutes([write('POST', '/api/invoices'), write('POST', '/missing-page')])
     let seq = 0
     const ex = (path: string, status: number): ExploreScriptExchange => ({
       exchangeId: `e${(seq += 1)}`,
@@ -178,9 +175,9 @@ describe('SwarmRouteLedger', () => {
       personaCount: 1,
       plane: tmp(),
     })
-    const siblings = ledger
-      .routeStrataGaps()
-      .flatMap(g => (g.kind === 'no_write_sibling' ? [[g.op, ...g.unsentWriteSiblings]] : []))
-    assert.deepEqual(siblings, [['GET /api/invoices', 'POST /api/invoices']])
+    assert.deepEqual(
+      ledger.coverage().liveRoutes.map(r => r.op),
+      ['GET /api/invoices'],
+    )
   })
 })

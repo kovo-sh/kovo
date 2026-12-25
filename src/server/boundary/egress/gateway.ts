@@ -452,7 +452,7 @@ export async function egressFetch(
  * Streaming pinned-IP HTTP/1.1 fetch for SSE / long-lived responses (e.g., LLM providers in `provider.ts`).
  * Resolves DNS once, validates all IPs against SSRF/metadata/scope rules, dials ONLY the pinned IP
  * with preserved `Host` + TLS SNI, refuses redirects when `init.redirect === 'error'`, transparently
- * decompresses gzip/deflate/br, and streams response chunks while enforcing `maxResponseBytes`.
+ * decodes every supported `Content-Encoding`, and streams response chunks while enforcing `maxResponseBytes`.
  */
 export function egressFetchStream(
   urlInput: string | URL,

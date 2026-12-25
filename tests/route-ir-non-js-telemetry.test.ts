@@ -164,6 +164,7 @@ describe('route-ir walk coverage reaches production run output', () => {
       run: { id: 'run_route_ir_coverage' } as Run,
       assignmentId: 'asg_route_ir_coverage',
       repoDir: repo(NO_SOURCE),
+      mountedRepos: [],
       deadlineMs: Number.POSITIVE_INFINITY,
     })
     const built = events.find(e => e.kind === 'session.static_surface.built')?.detail

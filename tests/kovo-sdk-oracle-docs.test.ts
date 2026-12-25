@@ -112,7 +112,6 @@ function liveRenders(): ReadonlyArray<readonly [string, string]> {
       renderRootBrief({
         target: TARGET,
         targetMode,
-        orientationCard: 'Host deterministic floor (already ran): floor: 0 confirmed',
         maxChildren: 4,
         wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
       }),

@@ -46,6 +46,7 @@ import {
   type DenialPremiseGap,
   type FactEvidenceProjection,
   type ProbeAcceptanceMode,
+  responseMediaType,
 } from '../support/typed-outcome.ts'
 import {
   isCreditedForbidden,
@@ -64,7 +65,6 @@ import type { SameRequestWithheldControl } from './role-entitlement.ts'
 import type { AnonReadDeniedControl } from './anon-mutation-entitlement.ts'
 import {
   PRINCIPAL_CONTRAST,
-  responseContentType,
   type RowWithheldGap,
   type VisibilityVerdict,
 } from './visibility-denial.ts'
@@ -341,8 +341,8 @@ function siblingOpDenied(
   if (unsat !== null) return unsat
   if (!isCreditedForbidden(p, ctrl)) return no({ reason: 'control_not_denied', gap: 'not_denied' })
   // R3-05: a sibling 403 in another media type than the served probe (an HTML edge / WAF challenge) is not authz.
-  const media = responseContentType(p, ctrl)
-  return media !== null && media === responseContentType(p, probe)
+  const media = responseMediaType(p, ctrl)
+  return media !== null && media === responseMediaType(p, probe)
     ? null
     : no({ reason: 'control_not_denied', gap: 'edge_challenge_not_authz' })
 }

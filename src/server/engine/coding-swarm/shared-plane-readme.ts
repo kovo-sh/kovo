@@ -125,7 +125,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     path: S(OPENAPI_ROUTES_DOC),
     writer:
       'plane preparation (repo + project OpenAPI / Swagger specs) and each spec the live target serves, black- and ' +
-      'white-box; the orientation card counts its distinct method + path operations as declared_routes. A declared route is a lead: ' +
+      'white-box. A declared route is a lead: ' +
       'its live mount prefix may differ',
     schema: '{opKey, method, pathTemplate, sourceFile, line, guardChain, paramSlots}',
     oneLiner: `jq -r '[.method, .pathTemplate, "\\(.sourceFile):\\(.line)"] | @tsv' ${S(OPENAPI_ROUTES_DOC)}`,
@@ -151,15 +151,12 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     path: S('route-coverage.json'),
     writer:
       'the host at boot, after every explore round and at finish_scan (rewritten whole; raw facts, never a gate). ' +
-      'Unprobed routes keep the spelling of their spec or source: liveRoutes shows the paths the deployment answers on',
+      'discoveredRoutes keep the spelling of their spec or source; liveRoutes shows the paths the deployment answers on',
     schema:
-      '{unprobedRoutes, unprobedRoutesByOrigin: {declared_spec?, served_spec?, wire_index?, source_attested?}, ' +
-      'notFoundOnlyRoutes: [{op, strata}], liveRoutes: [{op, statuses, liveExemplar}], unprovedLive2xxOps, ' +
-      'redirected_writes: [{op, sightings: [{persona, status, locationTemplate}]}], ' +
-      'routeStrataGaps: [{kind, op, missing? | liveExemplar?, unsentWriteSiblings?}], ' +
-      'untouchedDirs, ' +
-      'thrashRoutes: [{op, nonConfirming}]}',
-    oneLiner: `jq -r '.unprobedRoutes[]' ${S('route-coverage.json')}`,
+      '{liveRoutes: [{op, statuses, liveExemplar}], sentRoutes: [{op, sightings: [{persona, status, ' +
+      "locationTemplate}]}], discoveredRoutes: [{op, origin: 'declared_spec'|'served_spec'|'wire_index'|" +
+      "'source_attested'}], untouchedDirs}",
+    oneLiner: `jq -r '.liveRoutes[] | [.op, .liveExemplar] | @tsv' ${S('route-coverage.json')}`,
   },
   {
     path: S(SEED_MANIFEST_FILE),

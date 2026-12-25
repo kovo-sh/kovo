@@ -127,15 +127,12 @@ export interface V4StoreContract {
     ownershipGuard?: string | null
     sinkKinds?: string[]
     testedClasses?: string[]
-    coveragePct?: number | null
-    riskScore?: number
     codeLocation?: Record<string, unknown> | null
   }): { id: string }
   listEndpoints(
     runId: string,
-    filter?: { origin?: string; method?: string; untestedClass?: string; minRiskScore?: number },
+    filter?: { origin?: string; method?: string; untestedClass?: string },
   ): Array<Record<string, unknown>>
-  updateEndpointCoverage(endpointId: string, coveragePct: number, testedClasses?: string[]): void
   upsertEndpointParam(input: {
     runId: string
     endpointId: string
@@ -182,7 +179,6 @@ export interface V4StoreContract {
   listBenchmarkRuns(suite?: string, limit?: number): Array<Record<string, unknown>>
   getLatestBenchmarkRun(suite: string): Record<string, unknown> | null
   updateRunPhase0Completed(runId: string, ts: number): void
-  updateRunDynamicStepBudget(runId: string, budget: number): void
 }
 
 export interface V4LabConfig extends Partial<LabConfig> {
@@ -691,7 +687,6 @@ export async function stopExecution(engine: {
   active?: { size: number }
   coordinator?: { size: number }
   threatModeling?: { size: number }
-  plannerTasks?: { size: number }
   runAuthInFlight?: { size: number }
 }) {
   await engine.stop()
@@ -701,7 +696,6 @@ export async function stopExecution(engine: {
       (engine.active?.size ?? 0) +
       (engine.coordinator?.size ?? 0) +
       (engine.threatModeling?.size ?? 0) +
-      (engine.plannerTasks?.size ?? 0) +
       (engine.runAuthInFlight?.size ?? 0)
     if (busy === 0) break
     await delay(25)

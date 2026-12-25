@@ -30,6 +30,8 @@ import {
 const ORIGIN = 'https://app.example.test'
 const JSON_HDR = { 'content-type': 'application/json' }
 const HTML_HDR = { 'content-type': 'text/html' }
+const JSON_UTF8_HDR = { 'content-type': 'application/json; charset=UTF-8' }
+const HTML_UTF8_HDR = { 'content-type': 'text/html; charset=utf-8' }
 type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq'>
 
 const plane = (who: string): Record<string, string> => ({
@@ -279,6 +281,35 @@ describe('SameTenantEntitlement: outranked_peer_denied (mandatory actorScopeTwin
     assert.deepEqual(m, { kind: 'actor_scope_twin_not_denied' })
   })
 
+  test('TP 4D-13: a media-type parameter (`; charset=UTF-8`) never splits a JSON twin from its JSON probe', () => {
+    for (const [twinHdr, probeHdr] of [
+      [JSON_HDR, JSON_UTF8_HDR],
+      [JSON_UTF8_HDR, JSON_HDR],
+      [{ 'content-type': 'application/json; charset=utf-8' }, JSON_UTF8_HDR],
+    ] as const) {
+      const { p, arms } = seal([
+        ex('member', 'GET', SETTINGS, 403, null, { responseHeaders: twinHdr }),
+        ex('admin', 'PATCH', SETTINGS, 403),
+        ex('member', 'PATCH', SETTINGS, 200, undefined, { responseHeaders: probeHdr }),
+      ])
+      const m = judgeSameTenantEntitlement(p, arms[2]!, outranked(arms[1]!, arms[0]!))
+      assert.equal(m, null, JSON.stringify([twinHdr, probeHdr]))
+    }
+  })
+
+  test('FP 4D-13: an HTML edge 403 twin with a charset parameter still never refuses a JSON probe', () => {
+    const { p, arms } = seal([
+      ex('member', 'GET', SETTINGS, 403, null, {
+        responseHeaders: HTML_UTF8_HDR,
+        responseBody: '<p>blocked</p>',
+      }),
+      ex('admin', 'PATCH', SETTINGS, 403),
+      ex('member', 'PATCH', SETTINGS, 200, undefined, { responseHeaders: JSON_UTF8_HDR }),
+    ])
+    const m = judgeSameTenantEntitlement(p, arms[2]!, outranked(arms[1]!, arms[0]!))
+    assert.deepEqual(m, { kind: 'actor_scope_twin_not_denied' })
+  })
+
   test('FP R3-05 read-only-acl: an actor served its read and denied a write on the same object', () => {
     // Clean twin: the actor holds a read-only per-object ACL the admin lacks; its write 403 is that ACL, not a role wall.
     const CHANNEL = '/api/channels/c-7'
@@ -371,6 +402,38 @@ describe('neg-control wiring: role_denied discharges through the visibility enti
       { kind: 'role_denied', ctrl: arms[0]!, tenancy: 'same_tenant' },
     )
     assert.deepEqual(r, { ok: true, dimension: 'intra_tenant_role', control: 'role_denied' })
+  })
+
+  test('TP 4D-13: a sibling-op JSON 403 beside a `; charset=utf-8` JSON probe discharges', () => {
+    const { p, arms } = seal([
+      ex('member', 'DELETE', SETTINGS, 403),
+      ex('member', 'PATCH', SETTINGS, 200, undefined, { responseHeaders: JSON_UTF8_HDR }),
+    ])
+    const r = dischargeNegControl(
+      p,
+      { dimension: 'intra_tenant_role', probe: arms[1]! },
+      { kind: 'sibling_op_denied', ctrl: arms[0]! },
+    )
+    assert.deepEqual(r, { ok: true, dimension: 'intra_tenant_role', control: 'sibling_op_denied' })
+  })
+
+  test('FP 4D-13: a sibling-op HTML edge 403 (charset parameter) beside a JSON probe is no authz denial', () => {
+    const { p, arms } = seal([
+      ex('member', 'DELETE', SETTINGS, 403, null, {
+        responseHeaders: HTML_UTF8_HDR,
+        responseBody: '<html>blocked</html>',
+      }),
+      ex('member', 'PATCH', SETTINGS, 200, undefined, { responseHeaders: JSON_UTF8_HDR }),
+    ])
+    const r = dischargeNegControl(
+      p,
+      { dimension: 'intra_tenant_role', probe: arms[1]! },
+      { kind: 'sibling_op_denied', ctrl: arms[0]! },
+    )
+    assert.deepEqual(r.ok ? null : r.reject, {
+      reason: 'control_not_denied',
+      gap: 'edge_challenge_not_authz',
+    })
   })
 
   test('FP implicit-user-filter-list: a served list cited as a role_denied control is not denied', () => {

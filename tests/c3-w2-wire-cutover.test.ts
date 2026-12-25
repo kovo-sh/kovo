@@ -263,11 +263,11 @@ describe('leadPacketReader', () => {
     const counts: string[] = []
     const bytes = Buffer.byteLength(renderAnchorPacket(packet))
     const reader = (max: number) => leadPacketReader(sources, max, name => void counts.push(name))
-    assert.equal(reader(bytes)(1, 'spawn'), packet)
-    assert.equal(reader(bytes)(2, 'spawn'), null)
+    assert.equal(reader(bytes)(1), packet)
+    assert.equal(reader(bytes)(2), null)
     assert.deepEqual(counts, [])
-    assert.equal(reader(bytes - 1)(1, 'spawn'), null)
-    assert.equal(reader(bytes)(3, 'spawn'), null)
+    assert.equal(reader(bytes - 1)(1), null)
+    assert.equal(reader(bytes)(3), null)
     assert.deepEqual(counts, [
       'root.spawn.anchor_packet_withheld_oversize',
       'root.spawn.anchor_packet_unreadable',

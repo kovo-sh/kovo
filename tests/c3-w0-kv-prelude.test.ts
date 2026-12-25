@@ -11,11 +11,6 @@ import { after, describe, it } from 'node:test'
 
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
-import type { RouteCoverageFacts } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import {
-  rootIdleSurfaceOf,
-  UnprobedWriteRouteDeltas,
-} from '../src/server/engine/coding-swarm/root-idle-surface.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type {
@@ -182,58 +177,9 @@ describe('write-once app prelude and the 2-message KV head', () => {
     const [w1, w2] = ['w1', 'w2'].map(id => h.first.get(id)!.messages)
     assert.match(w1![1]!.content ?? '', /still building/)
     assert.equal(w2![1]!.content, w1![1]!.content)
-    assert.match(w2![2]!.content ?? '', /Code graph READY[\s\S]*# code graph · 3 files/)
-  })
-})
-
-describe('idle wakes carry the unprobed write routes as a delta', () => {
-  const FILE = '/kovo-shared/route-coverage.json'
-  const routes = (unprobedRoutes: readonly string[]): RouteCoverageFacts => ({
-    redirected_writes: [],
-    unprovedLive2xxOps: [],
-    routeStrataGaps: [],
-    untouchedDirs: [],
-    unprobedRoutes,
-    notFoundOnlyRoutes: [],
-    unprobedRoutesByOrigin: {},
-    liveRoutes: [],
-    thrashRoutes: [],
-  })
-  const wake = (writeRouteDeltas: UnprobedWriteRouteDeltas, rows: readonly string[], active = 0) =>
-    rootIdleSurfaceOf({
-      maxChildren: 1,
-      activeChildren: active,
-      remainingWallSec: 60,
-      tier0Open: () => [],
-      unprobedRouteFamilies: () => [],
-      routes: routes(rows),
-      routeCoverageFile: FILE,
-      writeRouteDeltas,
-      provesRun: { authz: 0, nonAuthz: 0 },
-      repeatedRejectClasses: [],
-    })
-  const deltaOf = (s: ReturnType<typeof wake>) => {
-    assert.ok(s?.slots === 'idle')
-    return s.unprobedWriteRoutes
-  }
-
-  it('names each row once, then only new rows, with the total and the file pointer', () => {
-    const deltas = new UnprobedWriteRouteDeltas()
-    const base = ['GET /a', 'POST /a', 'PUT /b/{id}']
-    assert.deepEqual(deltaOf(wake(deltas, base)), {
-      total: 2,
-      added: ['POST /a', 'PUT /b/{id}'],
-      file: FILE,
-    })
-    assert.deepEqual(deltaOf(wake(deltas, base)), { total: 2, added: [], file: FILE })
-    // A busy wake names no write route, so it must not swallow one.
-    assert.equal(wake(deltas, [...base, 'DELETE /x/{id}'], 1), null)
-    assert.deepEqual(deltaOf(wake(deltas, [...base, 'DELETE /x/{id}'])), {
-      total: 3,
-      added: ['DELETE /x/{id}'],
-      file: FILE,
-    })
-    deltas.reset()
-    assert.deepEqual(deltaOf(wake(deltas, base)).added, ['POST /a', 'PUT /b/{id}'])
+    assert.match(
+      w2![2]!.content ?? '',
+      /Code graph: kovo-graph overview[\s\S]*# code graph · 3 files/,
+    )
   })
 })

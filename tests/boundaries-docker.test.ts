@@ -366,46 +366,8 @@ test(
     )
     assert.deepEqual(listMountedRepos(reposDir), ['/repos/acme/demo-app'])
 
-    // Verify ALL lockfiles/manifests across the full tree were parsed (no 40-file cap)
-    const hasDep = (eco: string, pkg: string, ver: string) =>
-      repo.dependencies.some(d => d.ecosystem === eco && d.package === pkg && d.version === ver)
-    assert.equal(
-      hasDep('npm', 'next', '14.2.20'),
-      true,
-      'Lockfile next@14.2.20 should override package.json range.',
-    )
-    assert.equal(hasDep('npm', 'fastify', '4.28.1'), true, 'yarn.lock fastify should be extracted.')
-    assert.equal(
-      repo.dependencies.some(d => d.package === 'fastapi'),
-      false,
-      'pyproject.toml fastapi>= range is not a pinned version (SCA parser semantics).',
-    )
-    assert.equal(
-      hasDep('PyPI', 'django', '5.1.2'),
-      true,
-      'pyproject.toml django should be extracted.',
-    )
-    assert.equal(
-      hasDep('PyPI', 'requests', '2.32.3'),
-      true,
-      'poetry.lock requests should be extracted.',
-    )
-    assert.equal(
-      hasDep('Go', 'github.com/gin-gonic/gin', 'v1.10.0'),
-      true,
-      'go.mod gin should be extracted.',
-    )
-
-    // Verify compact inventory spec emitted instead of 512 KB routes blob
-    const inventorySpec = repo.specs.find(s => s.name === 'acme/demo-app:inventory')
-    assert.ok(inventorySpec, 'Expected compact inventory spec.')
-    assert.match(inventorySpec.content, /\/repos\/acme\/demo-app/)
-    assert.match(inventorySpec.content, /Branch: main/)
-    assert.equal(
-      repo.specs.some(s => s.name.endsWith(':routes-and-handlers')),
-      false,
-      'Clone mode must not cram routes into a text blob.',
-    )
+    // Repo specs carry API schema documents only: no inventory or dependency notes.
+    assert.deepEqual(repo.specs, [])
 
     // Plant an out-of-tree symlink to a host-only file: reading it inside the worker must never expose host bytes.
     const hostOnlySecret = join(workDir, 'host-only-marker.txt')

@@ -23,9 +23,7 @@ import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-f
 import { redact } from '../../redact.ts'
 import { loadJailedSourceLines, type JailedSourceLines } from '../source-tools.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
-import { operationShapeKeyOf } from './route-ledger-operation.ts'
-import { routeShapeKeyOf } from './route-mount-prefix.ts'
-import { isStateChangingOp } from './route-write-siblings.ts'
+import { operationShapeKeyOf, routeShapeKeyOf } from './route-ledger-operation.ts'
 import { SOURCE_ROUTES_FILE } from './shared-plane-readme.ts'
 import type { SwarmRouteLedger } from './swarm-route-ledger.ts'
 import { freezeAppPrelude, type AppPreludeFreeze } from './worker-prelude.ts'
@@ -64,7 +62,6 @@ type RouteRegistration =
       readonly known: number
       readonly discovered: number
       readonly wireSent: number
-      readonly unprobedWrites: number
     }
   | { readonly kind: 'refused'; readonly reasons: readonly string[] }
 
@@ -198,14 +195,12 @@ export class SourceRouteSink {
       if (!this.handlers.has(shape)) this.handlers.set(shape, r.at.slice(0, r.at.lastIndexOf(':')))
     }
     const { discovered, wireSent } = routeLedger.tally()
-    const { unprobedRoutes } = routeLedger.probeCoverage()
     return {
       kind: 'registered',
       added: fresh.size,
       known: rows.length - fresh.size,
       discovered,
       wireSent,
-      unprobedWrites: unprobedRoutes.filter(isStateChangingOp).length,
     }
   }
 

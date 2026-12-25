@@ -27,7 +27,6 @@ import {
   rejectedProveOf,
   SharedReceiptCapsules,
 } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
-import { buildRootOrientationCard } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmToolCall } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import {
@@ -59,31 +58,10 @@ const SCHEDULING_CUES = [
 ]
 
 describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
-  it('the card carries personas + planted counts beside the observed surface', () => {
-    const card = buildRootOrientationCard({
-      whitebox: true,
-      planeHostDir: tempDir('card'),
-      observed: [],
-      authPaths: [],
-      personas: [
-        { id: 'owner', canaryMarkers: ['m1', 'm2'] },
-        { id: 'peer', canaryMarkers: ['m3'] },
-        { id: 'anon' },
-      ],
-      maxBytes: 16_384,
-    })
-    const lines = card.text.split('\n')
-    assert.ok(!card.text.includes('deterministic floor'))
-    assert.ok(lines.includes('Personas (planted record markers): owner=2 peer=1 anon=0'))
-    // The raw marker values never render: only their count.
-    assert.equal(/\bm[123]\b/.test(card.text), false)
-  })
-
   it('the Root brief, static head and opening tail hand the Root the full loop with no host scheduling cue', () => {
     const brief = renderRootBrief({
       target: `${TARGET}/`,
       targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: TARGET },
-      orientationCard: 'Personas (planted record markers): owner=2',
       maxChildren: 6,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
@@ -102,7 +80,6 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
       for (const cue of SCHEDULING_CUES) assert.doesNotMatch(text, cue)
     assert.match(brief, /own the full loop/)
     assert.match(brief, /spawn_worker delegates an independent source area/)
-    assert.ok(brief.includes('Personas (planted record markers): owner=2'), 'the card is inlined')
     assert.match(head, /you own the full loop/)
     // The spawn opening is ONE model decision gated on raw facts (the opening tail only), with no stay-solo cue.
     assert.doesNotMatch(head, /spawn_worker sub-workers/)
@@ -142,17 +119,11 @@ function orchestrator() {
     personaExchanges: () => [],
     openFrontier: () => ({ tier0Open: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    unprobedRouteFamilies: () => [],
     routeCoverage: () => ({
-      redirected_writes: [],
-      unprovedLive2xxOps: [],
-      routeStrataGaps: [],
+      sentRoutes: [],
+      discoveredRoutes: [],
       untouchedDirs: [],
-      unprobedRoutes: [],
-      notFoundOnlyRoutes: [],
-      unprobedRoutesByOrigin: {},
       liveRoutes: [],
-      thrashRoutes: [],
     }),
     spendUsd: () => 0,
     elapsedSec: () => 0,

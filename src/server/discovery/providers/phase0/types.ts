@@ -94,7 +94,6 @@ export interface StaticExtractedRoute {
   authRequirement: string | null
   ownershipGuard: string | null
   sinkKinds: string[]
-  riskScore: number
   params: Array<{ name: string; location: ParamLocation; isObjectId: boolean }>
   codeLocation: CodeLocation
   /** `regex` marks GraphQL SDL schema operation routes. */

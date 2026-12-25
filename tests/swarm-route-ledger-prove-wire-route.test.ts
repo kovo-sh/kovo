@@ -25,8 +25,8 @@ function ledgerOf() {
     target: 'http://app-a.test',
     counter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
     personas: [
-      { id: 'alice', authenticated: true, tenant: 't1', role: 'member' },
-      { id: 'bob', authenticated: true, tenant: 't2', role: 'member' },
+      { id: 'alice', authenticated: true },
+      { id: 'bob', authenticated: true },
     ],
     onAnomaly: () => {},
   })
@@ -72,7 +72,7 @@ describe('recordHop keys on the wire route', () => {
     // A literal numeric id of the same operation (the explore spelling) normalizes onto the same route.
     const literal = recorded('/api/items/7', '/api/items/7')
     ledger.recordHop(tappedHop(hopOf('x3', 'alice', literal, 'w1', 1)))
-    const live = ledger.unprovedLive2xxOps()
+    const live = ledger.coverage().liveRoutes
     const rendered = JSON.stringify(live)
     assert.equal(rendered.includes('__KOVO_MINT_'), false, 'no handle names a route')
     assert.equal(rendered.includes('owner-slug'), false, 'no substituted plaintext names a route')

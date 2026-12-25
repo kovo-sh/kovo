@@ -34,6 +34,7 @@ import {
   type CodecPath,
   type EntityHandle,
 } from './entity-binding.ts'
+import { textCarriesPercentDecoded } from '../support/percent-decode-run.ts'
 
 /** The arm identity this leaf needs (a sealed `CustodyArm` satisfies it structurally). */
 export interface WithheldArm {
@@ -188,29 +189,6 @@ const AFTER_PLANT = all(
 type Miss = RoleWithheldMiss
 const primitive = (reason: RoleWithheldReject): Miss => ({ kind: 'primitive', reason })
 
-/** The text's percent-decoded form (`same`: it carries no escape; `undecodable`: a malformed escape run). */
-function percentForm(
-  text: string,
-):
-  | { readonly kind: 'same' }
-  | { readonly kind: 'decoded'; readonly text: string }
-  | { readonly kind: 'undecodable' } {
-  if (!text.includes('%')) return { kind: 'same' }
-  try {
-    return { kind: 'decoded', text: decodeURIComponent(text) }
-  } catch (err) {
-    if (!(err instanceof URIError)) throw err
-    return { kind: 'undecodable' }
-  }
-}
-/** `needle` in `text`, raw or percent-decoded (`null`: an undecodable escape never rules it out). */
-function textCarries(text: string, needle: string): boolean | null {
-  if (text.includes(needle)) return true
-  const form = percentForm(text)
-  if (form.kind === 'undecodable') return null
-  return form.kind === 'decoded' && form.text.includes(needle)
-}
-
 /** One string / number leaf; `inRow`: its path crosses an array index (a collection row). */
 type ScalarAt = { readonly leaf: CodecLeaf; readonly inRow: boolean }
 /** Every string / number leaf of a decoded JSON tree, keyed by its canonical codec path. */
@@ -252,7 +230,7 @@ function requestCarries<A extends WithheldArm>(
   const planes = port.requestPlanes(arm)
   if (planes.kind === 'unobserved') return null
   for (const text of planes.texts) {
-    const hit = textCarries(text, needle)
+    const hit = textCarriesPercentDecoded(text, needle)
     if (hit !== false) return hit
     if (text.includes('\\u')) return null
   }
@@ -266,7 +244,8 @@ function responseShows<A extends WithheldArm>(
   needle: string,
 ): boolean {
   const body = port.responseText(arm)
-  if (body.kind === 'unobserved' || textCarries(body.text, needle) !== false) return true
+  if (body.kind === 'unobserved' || textCarriesPercentDecoded(body.text, needle) !== false)
+    return true
   for (const [key, { leaf }] of scalarLeaves(rootOf(port.document(arm))))
     if (key.includes(needle) || leafText(leaf).includes(needle)) return true
   return (

@@ -1,10 +1,43 @@
 /**
- * The `docker` executable of `process-container-engine.ts`: a self-contained script the engine writes first on `PATH`. It
- * sends its argv to the engine socket `DOCKER_HOST` names and prints the answer; an attached session (`start --attach`,
- * `exec -i`) it runs itself on its own stdio, one line at a time, with container paths rewritten both ways.
+ * The `docker` executable of `process-container-engine.ts`: a script the engine writes first on `PATH`. It sends its argv
+ * to the engine socket `DOCKER_HOST` names and runs the shell text the engine answers with (`shimReply`). One scan calls
+ * it over a hundred times, mostly one after another, so it is `sh` + `curl` and not a Node process per call.
  */
-export const DOCKER_SHIM = `#!${process.execPath}
-'use strict'
+import { shellQuote } from '../../scripts/lib/shell-quote.mts'
+
+// The request holds none of the caller's stdio, so a killed `docker` never leaves the caller waiting on `curl`.
+export const DOCKER_SHIM = `#!/bin/sh
+reply=$(
+  exec </dev/null 2>/dev/null
+  printf '%s\\0' "$@" |
+    curl -q -s -f --noproxy '*' --unix-socket "\${DOCKER_HOST#unix://}" --data-binary @- http://engine/argv
+) || { echo 'docker: no answer from the test container engine' >&2; exit 125; }
+eval "$reply"
+`
+
+/** The argv a shim request carries: every argument ends in NUL. */
+export const shimArgv = (body: string): string[] => body.split('\0').slice(0, -1)
+
+/** What one `docker` call does once the engine answered: print and exit, or run a process on the caller's own stdio. */
+export type ShimReply =
+  | { readonly code: number; readonly stdout: string; readonly stderr: string }
+  | { readonly attach: object }
+
+/** `reply` as the shell text the shim runs. */
+export function shimReply(reply: ShimReply, attachScript: string): string {
+  if ('attach' in reply)
+    return `exec ${[process.execPath, attachScript, JSON.stringify(reply.attach)].map(shellQuote).join(' ')}`
+  const { code, stdout, stderr } = reply
+  // A shell drops NUL bytes silently: such an answer has to fail instead.
+  if (`${stdout}${stderr}`.includes('\0')) throw new Error('container engine: NUL in a text answer')
+  return `printf %s ${shellQuote(stderr)} >&2; printf %s ${shellQuote(stdout)}; exit ${code}`
+}
+
+/**
+ * An attached session (`start --attach`, `exec -i`): it runs the process on the shim's own stdio, one line at a time, with
+ * container paths rewritten both ways.
+ */
+export const ATTACH_SCRIPT = `'use strict'
 const http = require('node:http')
 const { spawn } = require('node:child_process')
 const socketPath = (process.env.DOCKER_HOST || '').slice('unix://'.length)
@@ -48,10 +81,5 @@ async function attach({ argv, env, paths, session }) {
   if (session) await post('/detached', { container: session })
   process.exit(code)
 }
-const argv = process.argv.slice(2)
-post('/argv', { argv }).then(async out => {
-  if (out.attach) return attach(out.attach)
-  process.stderr.write(out.stderr)
-  process.stdout.write(out.stdout, () => { process.exitCode = out.code })
-}).catch(err => { process.stderr.write(String(err) + '\\n'); process.exitCode = 125 })
+void attach(JSON.parse(process.argv[2]))
 `

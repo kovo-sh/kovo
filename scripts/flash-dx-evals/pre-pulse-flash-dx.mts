@@ -10,7 +10,7 @@
  * Scenarios (synthetic `app-a` / `app-b` / `app-c` / `app-d`; every user turn is rendered by the live production renderers):
  *
  *   1. `spawn_multi_surface`: the Root's real opening turn (`renderOpeningTurn` + `renderRootBrief` +
- *      `buildRootOrientationCard` naming 4 disjoint source areas (code-graph `top dirs`), `SESSION_OPENING_TAIL.root`)
+ *      `SESSION_OPENING_TAIL.root`) followed by the `repo-tree.md` read naming 4 disjoint source areas,
  *      with idle worker slots. Pass = >= 2 `spawn_worker` calls with pairwise disjoint `area` prefixes, every argument
  *      inside the live `spawn_worker` schema (`mode` a real worker mode) and no `lens` (no host scheduling).
  *      `spawn_single_file_control`: the same opening over a single-file repo. Pass = 0 `spawn_worker` calls.
@@ -43,15 +43,9 @@ import {
   runCodeGraphQuery,
 } from '../../src/server/discovery/code-graph/index.ts'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
-import {
-  REPO_FILES_DOC,
-  REPO_TREE_DOC,
-  renderRepoTree,
-} from '../../src/server/discovery/repo-topology.ts'
+import { REPO_TREE_DOC, renderRepoTree } from '../../src/server/discovery/repo-topology.ts'
 import { renderRootBrief } from '../../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { COORDINATOR_SWARM_TOOLS } from '../../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
-import { CODE_GRAPH_SUMMARY_FILE } from '../../src/server/engine/coding-swarm/shared-plane-readme.ts'
-import { buildRootOrientationCard } from '../../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { WHOLE_TARGET_LEASE_AREA } from '../../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmFloorPersona } from '../../src/server/engine/coding-swarm/swarm-floor.ts'
 import { buildWorkerSystemPrompt } from '../../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
@@ -160,39 +154,11 @@ const MULTI_AREA_FILES: readonly string[] = [
 
 const SINGLE_FILE_FILES: readonly string[] = ['server.js', 'package.json']
 
-/** Plane dirs written for the orientation cards; removed at process exit. */
-const planeDirs: string[] = []
-process.once('exit', () => {
-  for (const d of planeDirs) rmSync(d, { recursive: true, force: true })
-})
-
-/** The Root's real opening user turn for a white-box target whose repo holds `files`. */
+/** The Root's real opening user turn for a white-box target whose repo holds `files`, with its topology doc read. */
 function rootOpeningTurn(target: string, files: readonly string[]): string {
-  const plane = mkdtempSync(join(tmpdir(), 'kovo-pre-pulse-plane-'))
-  planeDirs.push(plane)
-  writeFileSync(join(plane, REPO_FILES_DOC), `${files.join('\n')}\n`)
-  const tree = renderRepoTree(files, { files: files.length, truncated: 0 }, [])
-  writeFileSync(join(plane, REPO_TREE_DOC), tree)
-  // Synthetic fill of the live code-graph summary: the tree stays on disk, so this line names the source areas.
-  const perDir = new Map<string, number>()
-  for (const f of files) perDir.set(dirname(f), (perDir.get(dirname(f)) ?? 0) + 1)
-  const topDirs = [...perDir].map(([dir, n]) => `${dir} (${n}f)`).join(' · ')
-  writeFileSync(
-    join(plane, CODE_GRAPH_SUMMARY_FILE),
-    `# code graph · ${files.length} files\ntop dirs    ${topDirs}\n`,
-  )
-  const card = buildRootOrientationCard({
-    whitebox: true,
-    planeHostDir: plane,
-    observed: [],
-    authPaths: [],
-    personas: PERSONAS,
-    maxBytes: 8192,
-  })
   const brief = renderRootBrief({
     target: `${target}/`,
     targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: target },
-    orientationCard: card.text,
     maxChildren: FIXTURE_WORKER_SLOTS,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
@@ -208,7 +174,10 @@ function rootOpeningTurn(target: string, files: readonly string[]): string {
     },
     [{ title: boardSectionTitle(0), text: null }],
   )
-  return [opening, HOST_PROGRESS, '', TOOL_CALL_PROTOCOL].join('\n')
+  // The brief only points at the topology doc: replay the read, so the turn under test is the spawn decision.
+  const tree = renderRepoTree(files, { files: files.length, truncated: 0 }, [])
+  const read = `Result of \`cat /kovo-shared/${REPO_TREE_DOC}\`:\n${tree}`
+  return [opening, read, HOST_PROGRESS, '', TOOL_CALL_PROTOCOL].join('\n')
 }
 
 // ---------------------------------------------------------------------------------------------------------------

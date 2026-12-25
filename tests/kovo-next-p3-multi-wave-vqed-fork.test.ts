@@ -22,30 +22,16 @@ import {
 const NOW = 1_000_000
 
 const EMPTY_ROUTES: RouteCoverageFacts = {
-  redirected_writes: [],
-  unprovedLive2xxOps: [],
-  routeStrataGaps: [],
+  sentRoutes: [],
+  discoveredRoutes: [],
   untouchedDirs: [],
-  unprobedRoutes: [],
-  notFoundOnlyRoutes: [],
-  unprobedRoutesByOrigin: {},
   liveRoutes: [],
-  thrashRoutes: [],
 }
 
 const ROUTES: RouteCoverageFacts = {
   ...EMPTY_ROUTES,
-  thrashRoutes: [{ op: 'GET /api/a/:id', nonConfirming: 6 }],
-  redirected_writes: [],
-  unprovedLive2xxOps: [
-    {
-      op: 'GET /api/b/:id',
-      strata2xx: ['tenant=t1,role=user', 'tenant=t2,role=user'],
-      sightings: [],
-    },
-  ],
-  notFoundOnlyRoutes: [{ op: 'GET /api/c', strata: ['anonymous'] }],
-  unprobedRoutes: ['DELETE /api/d/:id', 'GET /api/a/:id'],
+  sentRoutes: [],
+  discoveredRoutes: [],
 }
 
 function rootHarness() {
@@ -71,7 +57,6 @@ function rootHarness() {
     personaExchanges: () => [],
     openFrontier: () => ({ tier0Open: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    unprobedRouteFamilies: () => [],
     routeCoverage: () => ROUTES,
     spendUsd: () => 1,
     elapsedSec: () => 30,

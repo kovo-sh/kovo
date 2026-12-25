@@ -1,9 +1,8 @@
 /**
  * C15 split of `src/server/run-actor.ts` — stateless per-run helpers extracted from `execution.ts`:
- * Phase A floor wall-clock sizing, floor / assignment telemetry, tenant + kill-switch helpers, worker spawn rollback, tracked-active checks, and the
+ * Phase A floor wall-clock sizing, tenant + kill-switch helpers, worker spawn rollback, tracked-active checks, and the
  * Tier 3 approval fact / decided-by builders. `run-actor.ts` re-exports every symbol here unchanged.
  */
-import { eq } from 'drizzle-orm'
 import {
   buildApprovalRequestFacts,
   computeHostApprovalRiskFloor,
@@ -12,18 +11,8 @@ import {
   type Tier3ApprovalEvaluation,
 } from '../boundary/transport/approval-judge.ts'
 import { classifyRequestMutation } from '../boundary/transport/request-admission.ts'
-import {
-  percentile,
-  summarizeTurnLatencies,
-  type AssignmentThroughputMetrics,
-} from './assignments/exec-dispatch.ts'
-import { findings } from '../storage/schema.ts'
 import type { Assignment, Run, Store } from '../store.ts'
-import type {
-  AssignmentMetricsContext,
-  FloorMetricsContext,
-  TrackedActiveRunChecks,
-} from './run-actor-types.ts'
+import type { TrackedActiveRunChecks } from './run-actor-types.ts'
 
 // past the short-run threshold: share of extra wall clock (<= 210s cap)
 export const PHASE_A_FLOOR_MIN_WALL_CLOCK_MS = 15_000
@@ -47,117 +36,6 @@ export function resolvePhaseAFloorWallClockMs(
   return PHASE_A_FLOOR_MAX_WALL_CLOCK_MS
 }
 
-export function recordRunFloorMetrics(
-  ctx: FloorMetricsContext,
-  runId: string,
-  reason: string,
-): void {
-  const deterministicIds = new Set<string>()
-  let floorRequests = 0
-  let floorStandaloneExpected = 0
-  let floorLeadsEmitted = 0
-  let after = 0
-  for (;;) {
-    const page = ctx.storage.eventsAfter(runId, after, 1_000)
-    if (!page.length) break
-    for (const event of page) {
-      if (event.kind === 'deterministic_engine.confirmed') {
-        const id = event.detail?.findingId
-        if (typeof id === 'string') deterministicIds.add(id)
-      } else if (event.kind === 'deterministic_engine.summary') {
-        const used = Number(event.detail?.requestsUsed)
-        if (Number.isFinite(used) && used > 0) floorRequests += used
-        const confirmed = Number(event.detail?.confirmed)
-        if (Number.isFinite(confirmed) && confirmed > 0) floorStandaloneExpected += confirmed
-      } else if (event.kind === 'deterministic_engine.lead') {
-        floorLeadsEmitted += 1
-      }
-    }
-    after = page[page.length - 1]!.id
-    if (page.length < 1_000) break
-  }
-  let floorConfirmed = 0
-  let agenticConfirmed = 0
-  try {
-    const rows = ctx.storage.db.select().from(findings).where(eq(findings.runId, runId)).all()
-    for (const row of rows) {
-      if (row.finding.status !== 'confirmed') continue
-      if (deterministicIds.has(row.id)) floorConfirmed += 1
-      else agenticConfirmed += 1
-    }
-  } catch {
-    /* run may be gone */
-  }
-  const startedAt = ctx.laneStartedAt.get(runId)
-  const laneWallMs = startedAt
-    ? Math.max(0, Date.now() - startedAt)
-    : (ctx.laneWallByRun.get(runId) ?? 0)
-  if (startedAt) ctx.laneWallByRun.set(runId, laneWallMs)
-  const floorStartedAt = ctx.agenticFloorStartedAt.get(runId) ?? startedAt ?? null
-  const floorFinishedAt =
-    ctx.agenticFloorFinishedAt.get(runId) ??
-    (floorStartedAt !== null ? floorStartedAt + laneWallMs : null)
-  const preservationRatio =
-    floorStandaloneExpected > 0
-      ? Number((floorConfirmed / floorStandaloneExpected).toFixed(4))
-      : floorConfirmed > 0
-        ? 1
-        : 0
-  const dispatchedAt = ctx.agenticFloorDispatchedAt.get(runId)
-  const phaseTimings = {
-    floorStartedAt,
-    floorFinishedAt,
-    floorMs:
-      floorStartedAt !== null && floorFinishedAt !== null
-        ? Math.max(0, floorFinishedAt - floorStartedAt)
-        : laneWallMs,
-    agentDispatchAt: dispatchedAt ?? null,
-    dispatchAfterFloorMs:
-      dispatchedAt && floorFinishedAt ? Math.max(0, dispatchedAt - floorFinishedAt) : null,
-  }
-  const budget = ctx.requestBudgetSnapshot(runId, floorRequests)
-  const floorLeadsConsumed = ctx.detLeadConsumedByRun
-    ? (ctx.detLeadConsumedByRun.get(runId)?.size ?? 0)
-    : ctx.detLeadConsumed.size
-  const detail = {
-    reason,
-    floorConfirmed,
-    floorStandaloneExpected,
-    preservationRatio,
-    agenticConfirmed,
-    floorLeadsEmitted,
-    floorLeadsConsumed,
-    laneWallMs,
-    floorRequests: budget.floorRequests,
-    floorRequestBudget: budget.floorRequestBudget,
-    agentRequests: budget.agentRequests,
-    agentRequestBudget: budget.agentRequestBudget,
-    totalRequestBudget: budget.totalRequestBudget,
-    requestBudgetMode: budget.requestBudgetMode,
-    floorBudgetExhausted: budget.floorBudgetExhausted,
-    agentBudgetExhausted: budget.agentBudgetExhausted,
-    terminationReason: budget.terminationReason,
-    requestBudgets: budget,
-    phaseTimings,
-  }
-  ctx.safeEvent(
-    runId,
-    'deterministic_lane.metrics',
-    `Floor ${floorConfirmed} confirmed / agentic ${agenticConfirmed} confirmed; ${floorLeadsConsumed} det_lead(s) consumed; lane ${Math.round(laneWallMs / 1000)}s.`,
-    detail,
-  )
-  ctx.safeEvent(
-    runId,
-    'deterministic_floor.summary',
-    `Floor ${floorConfirmed}/${floorStandaloneExpected} preserved (${(preservationRatio * 100).toFixed(0)}%), ` +
-      `${floorLeadsEmitted} lead(s) emitted / ${floorLeadsConsumed} consumed, ` +
-      `${budget.floorRequests} floor request(s)${budget.floorRequestBudget !== null ? `/${budget.floorRequestBudget}` : ''}, ` +
-      `${budget.agentRequests ?? 0} agent request(s)${budget.agentRequestBudget !== null ? `/${budget.agentRequestBudget}` : ''}, ` +
-      `Phase A ${Math.round(laneWallMs / 1000)}s${budget.terminationReason ? `, stopped: ${budget.terminationReason}` : ''}.`,
-    detail,
-  )
-}
-
 export function resolveRunTenantId(
   storage: Store,
   run: Pick<Run, 'id' | 'projectId'>,
@@ -173,32 +51,6 @@ export function resolveRunTenantId(
       return null
     }
   }
-}
-
-export function trackDetLeadFactForRun(
-  storage: Store,
-  detLeadConsumedByRun: Map<string, Set<string>>,
-  activeRunId: string | null,
-  factId: string,
-): void {
-  let runId = activeRunId
-  if (!runId) {
-    try {
-      const row = storage.client.prepare('SELECT run_id FROM facts WHERE id = ?').get(factId) as
-        | { run_id?: string }
-        | undefined
-      runId = row?.run_id ?? null
-    } catch {
-      runId = null
-    }
-  }
-  if (!runId) return
-  let perRun = detLeadConsumedByRun.get(runId)
-  if (!perRun) {
-    perRun = new Set<string>()
-    detLeadConsumedByRun.set(runId, perRun)
-  }
-  perRun.add(factId)
 }
 
 export function pauseRunsForKillSwitch(
@@ -276,9 +128,7 @@ export function isExecutionRunTrackedActive(
     (checks.runtime.getRunContext(runId)?.activeTaskCount ?? 0) > 0 ||
     checks.coordinator.has(runId) ||
     checks.threatModeling.has(runId) ||
-    checks.plannerTasks.has(runId) ||
     checks.runAuthInFlight.has(runId) ||
-    checks.agenticLaneJobs.has(runId) ||
     checks.verificationDraining.has(runId)
   ) {
     return true
@@ -287,78 +137,6 @@ export function isExecutionRunTrackedActive(
     if (job.assignment.runId === runId) return true
   }
   return false
-}
-
-export function recordRunAssignmentMetrics(
-  ctx: AssignmentMetricsContext,
-  runId: string,
-  reason: string,
-): AssignmentThroughputMetrics | null {
-  let workers: Assignment[] = []
-  try {
-    workers = ctx.storage.workerList(runId).filter(worker => worker.phase === 'investigation')
-  } catch {
-    return null
-  }
-  const walls = ctx.assignmentWallByRun.get(runId) ?? []
-  const completedWalls = ctx.completedAssignmentWallByRun.get(runId) ?? []
-  const turnSamples = ctx.turnLatencyByRun.get(runId) ?? []
-  const turnSummary = summarizeTurnLatencies(turnSamples)
-  const containers = ctx.backend.containerStats?.()
-  const turns = workers.map(worker => worker.turnsUsed)
-  const metrics: AssignmentThroughputMetrics = {
-    reason,
-    assignmentsObserved: workers.length,
-    assignmentsCompleted: workers.filter(worker => worker.status === 'complete').length,
-    assignmentsPausedAtStop: workers.filter(worker => worker.status === 'paused').length,
-    assignmentWallP50: Math.round(percentile(walls, 50)),
-    assignmentWallP90: Math.round(percentile(walls, 90)),
-    assignmentWallSamples: walls.length,
-    completedAssignmentWallP50: Math.round(percentile(completedWalls, 50)),
-    completedAssignmentWallSamples: completedWalls.length,
-    turnsPerAssignment: turns.length
-      ? Math.round((turns.reduce((sum, n) => sum + n, 0) / turns.length) * 10) / 10
-      : 0,
-    earlyExitTurnsSaved: ctx.earlyExitTurnsSavedByRun.get(runId) ?? 0,
-    providerStallTurns: ctx.providerStallTurnsByRun.get(runId) ?? 0,
-    providerStallRetries: ctx.providerStallRetriesByRun.get(runId) ?? 0,
-    providerStallTimeouts: ctx.providerStallTimeoutsByRun.get(runId) ?? 0,
-    providerStallWallSavedMs: ctx.providerStallWallSavedByRun.get(runId) ?? 0,
-    turnLatencyP50: turnSummary.p50,
-    turnLatencyP90: turnSummary.p90,
-    containersLaunched: containers?.created ?? 0,
-    warmPoolPolicyRotations: ctx.warmPoolPolicyRotationsByRun.get(runId) ?? 0,
-    wallClockRotations: ctx.wallClockRotationsByRun.get(runId) ?? 0,
-    ...(ctx.proofObligationByRun.has(runId)
-      ? { proofObligation: { ...ctx.proofObligationByRun.get(runId)! } }
-      : {}),
-    ...(ctx.gapValidationByRun.has(runId)
-      ? {
-          gapValidation: {
-            accepted: ctx.gapValidationByRun.get(runId)!.accepted,
-            rejected: ctx.gapValidationByRun.get(runId)!.rejected,
-            byCode: Object.fromEntries(
-              Object.entries(ctx.gapValidationByRun.get(runId)!.byCode).map(([k, v]) => [
-                k,
-                { ...v },
-              ]),
-            ),
-          },
-        }
-      : {}),
-  }
-  ctx.safeEvent(
-    runId,
-    'agentic.assignment_metrics',
-    `Phase B throughput: ${metrics.assignmentsCompleted}/${metrics.assignmentsObserved} assignment(s) complete, ` +
-      `p50 ${(metrics.assignmentWallP50 / 1000).toFixed(1)}s / p90 ${(metrics.assignmentWallP90 / 1000).toFixed(1)}s, ` +
-      `${metrics.turnsPerAssignment} turn(s)/assignment, ${metrics.providerStallTurns} stall turn(s) / ` +
-      `${metrics.providerStallRetries} bounded retry(ies) / ${metrics.providerStallTimeouts} no-token timeout(s) ` +
-      `(${(metrics.providerStallWallSavedMs / 1000).toFixed(1)}s saved), ` +
-      `${metrics.containersLaunched} container launch(es).`,
-    { ...metrics },
-  )
-  return metrics
 }
 
 /**

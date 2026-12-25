@@ -47,6 +47,7 @@ import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corro
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
+import { discoveredOps } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://app-a.test'
 const OP_A = 'POST /graphql#gql:mutation:OpA'
@@ -68,7 +69,7 @@ function routeLedger() {
     target: TARGET,
     counter: (n, d = 1) => void (counters[n] = (counters[n] ?? 0) + d),
     personas: [
-      { id: 'anon', authenticated: false, tenant: null, role: null },
+      { id: 'anon', authenticated: false },
       member('alice', 'member'),
       member('bob', 'member'),
       member('root', 'admin'),
@@ -338,7 +339,7 @@ describe('F-22: source routes keep their dispatched operation', () => {
       'GET /items/:id',
     ]
     assert.deepEqual(h.rows(), ops)
-    assert.deepEqual([...h.ledger.probeCoverage().unprobedRoutes], ops)
+    assert.deepEqual(discoveredOps(h.ledger), ops)
     assert.equal(h.sourceRoutes.areaOfRoute(OP_A), 'a.ts')
     assert.equal(h.sourceRoutes.areaOfRoute(OP_B), 'b.ts')
     assert.equal(h.sourceRoutes.areaOfRoute(ACTION_B), 'b.ts')
@@ -385,12 +386,13 @@ describe('F-16: authentication and principal splits', () => {
     ])
   })
 
-  it('designed role gating posts no principal lead, with or without an anonymous denial', t => {
+  it('role gating posts its raw principal split, beside the anonymous denial split', t => {
     const gated = [ex('root', 200), ex('alice', 403), ex('bob', 403)]
-    const h = folded(t, gated)
-    assert.deepEqual(h.kinds(), [])
-    assert.equal(h.counters['route_ledger.status_split_role_partitioned'], 1)
-    assert.deepEqual(folded(t, [ex('anon', 401), ...gated]).kinds(), ['authentication_split'])
+    assert.deepEqual(folded(t, gated).kinds(), ['principal_split'])
+    assert.deepEqual(folded(t, [ex('anon', 401), ...gated]).kinds(), [
+      'authentication_split',
+      'principal_split',
+    ])
   })
 
   it('an anonymous answer in a bucket a principal drew first still splits from the rest', t => {

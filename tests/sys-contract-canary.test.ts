@@ -282,7 +282,7 @@ test('the Root brief times initial spawns ahead of the first kovo-run, outside e
   ] as const
   for (const targetMode of modes) {
     const brief = renderRootBrief({
-      ...{ target: promptOrigin, targetMode, orientationCard: 'card', maxChildren: 4 },
+      ...{ target: promptOrigin, targetMode, maxChildren: 4 },
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
     assert.match(brief, overlap)
@@ -296,7 +296,6 @@ test('rendered prompts, docs and tool schemas only reference mounted paths and v
   const rootBrief = renderRootBrief({
     target: promptOrigin,
     targetMode: { kind: 'blackbox', liveBaseUrl: promptOrigin },
-    orientationCard: 'Host deterministic floor (already ran): no confirmations',
     maxChildren: 1,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
@@ -442,8 +441,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '09060a5009f1ea6ff2c7fb70a20c114b241dcd136c59c1032164a62b94b6aa58',
-    child_verify: 'bbbae61960c232eebee196149f41239829dd3f12d4c222a407f6125fc52ba5b6',
+    root: '60b3b68e7b4b1d84bdd0716870b783518b10ef8f2aa151e7ffccce2f0a538a41',
+    child_verify: '44d62f65e02dd3d742ca34fa66bfbb721243e1c8c12e2d526c6d8875f5d7b035',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')

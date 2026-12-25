@@ -6,7 +6,6 @@ import type { ClientRequest, IncomingHttpHeaders, IncomingMessage } from 'node:h
 import type { Socket } from 'node:net'
 import { isAbsolute } from 'node:path'
 import type { Duplex } from 'node:stream'
-import { pipeline } from 'node:stream'
 import { TLSSocket } from 'node:tls'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -19,12 +18,14 @@ import {
 import {
   bindEgressKillSwitchSignal,
   cloneNullProtoHeaders,
-  createResponseDecompressor,
   killSwitchAwareEgressError,
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_TIMEOUT_MS,
+  isBodilessResponse,
   parseRawHeadersNullProto,
+  responseBodyDecoding,
   responseHeadersFromRawHeaders,
+  unsupportedContentEncodingError,
 } from './gateway-headers.ts'
 import { readBoundedStreamBody, streamBodyCodecOf } from './gateway-sse.ts'
 import type { SseCaptureSummary } from './gateway-sse.ts'
@@ -140,30 +141,36 @@ export interface CappedBodyRead {
  * Single bounded body reader for every Layer-1 transport (`R2-H-19`): decodes content-encoding, captures at most `cap`
  * bytes losslessly (a cap hit settles `bodyTruncated: true` instead of failing), and fails closed on abort /
  * premature close. With `wholeBodyMaxBytes` it reads on past `cap` and hands the whole body over as `wholeBytes`; the
- * capture itself stays the same cut prefix. A streaming body (`text/event-stream`, NDJSON) takes the bounded capture ({@link readBoundedStreamBody}).
+ * capture itself stays the same cut prefix. A body in an unsupported content coding settles as an empty cut capture (its
+ * `content-encoding` header kept): unreadable bytes are never evidence. A streaming body (`text/event-stream`, NDJSON)
+ * takes the bounded capture ({@link readBoundedStreamBody}).
  */
 export function readCappedResponseBody(read: CappedBodyRead): void {
+  const decoding = responseBodyDecoding(read.headers['content-encoding'])
   const streamCodec = streamBodyCodecOf(read.headers)
-  if (streamCodec !== null) return readBoundedStreamBody(read, streamCodec)
+  if (streamCodec !== null && decoding.kind !== 'unsupported') {
+    return readBoundedStreamBody(read, streamCodec, decoding)
+  }
   const { wire, headers, cap, label, isDone } = read
-  const decomp = createResponseDecompressor(headers['content-encoding'])
-  read.trackDecomp?.(decomp?.decoder)
-  const source: NodeJS.ReadableStream = decomp?.decoder ?? wire
-  const readLimit = Math.max(cap, read.wholeBodyMaxBytes ?? 0)
+  const decoder = decoding.kind === 'decoded' ? decoding.decoder : undefined
+  read.trackDecomp?.(decoder)
+  const source: NodeJS.ReadableStream = decoder ?? wire
+  // Limit 0 cuts an unsupported body at its first byte; one with no bytes at all still ends as a whole empty body.
+  const readLimit = decoding.kind === 'unsupported' ? 0 : Math.max(cap, read.wholeBodyMaxBytes ?? 0)
   const chunks: Buffer[] = []
   let total = 0
   /** The wire was cancelled at `readLimit`: what was read is a prefix of the body. */
   let cancelled = false
   const fail = (err: unknown) => {
     if (isDone()) return
-    decomp?.decoder.destroy()
+    decoder?.destroy()
     read.fail(err)
   }
   const finish = () => {
     if (isDone()) return
     try {
       const outHeaders = cloneNullProtoHeaders(headers)
-      if (decomp) {
+      if (decoder) {
         delete outHeaders['content-encoding']
         delete outHeaders['content-length']
       }
@@ -184,9 +191,9 @@ export function readCappedResponseBody(read: CappedBodyRead): void {
     }
   }
   const finishOrFail = (err: unknown) => (cancelled ? finish() : fail(err))
-  if (decomp) {
-    pipeline(wire, decomp.decoder, err => {
-      if (err && !isDone()) finishOrFail(err)
+  if (decoding.kind === 'decoded') {
+    decoding.pipeFrom(wire, err => {
+      if (!isDone()) finishOrFail(err)
     })
   }
   source.on('data', (chunk: Buffer) => {
@@ -199,7 +206,7 @@ export function readCappedResponseBody(read: CappedBodyRead): void {
     if (total < readLimit) chunks.push(chunk.subarray(0, readLimit - total))
     total = readLimit
     cancelled = true
-    decomp?.decoder.destroy()
+    decoder?.destroy()
     try {
       read.cancelWire()
     } catch (err) {
@@ -314,7 +321,7 @@ export async function dialSinglePinnedHttp1(
   host: EgressGatewayHost,
   params: PinnedHttp1Dial & { maxResponseBytes: number; signal: AbortSignal },
 ): Promise<Response> {
-  const { body, timeoutMs, maxResponseBytes, signal } = params
+  const { body, method, timeoutMs, maxResponseBytes, signal } = params
   return await new Promise<Response>((resolve, reject) => {
     let settled = false
     const finish = (err: unknown, value?: Response) => {
@@ -327,44 +334,63 @@ export async function dialSinglePinnedHttp1(
 
     const req = requestPinnedHttp1(host, params, res => {
       try {
+        const status = res.statusCode ?? 0
+        const statusText = res.statusMessage ?? ''
+        const headers = responseHeadersFromRawHeaders(res.rawHeaders)
+        if (isBodilessResponse(method, status)) {
+          finish(null, new Response(null, { status, statusText, headers }))
+          res.destroy()
+          return
+        }
+        const decoding = responseBodyDecoding(
+          parseRawHeadersNullProto(res.rawHeaders)['content-encoding'],
+        )
+        const decoder = decoding.kind === 'decoded' ? decoding.decoder : undefined
+        const source: NodeJS.ReadableStream = decoder ?? res
+        const failBody = (err: unknown) => {
+          // Settle first: destroying the request emits `aborted`, which must not replace the real cause.
+          finish(err)
+          decoder?.destroy()
+          req.destroy()
+        }
+        if (decoding.kind === 'decoded') {
+          headers.delete('content-encoding')
+          headers.delete('content-length')
+          decoding.pipeFrom(res, failBody)
+        }
         const chunks: Buffer[] = []
         let total = 0
-        res.on('data', (chunk: Buffer) => {
+        source.on('data', (chunk: Buffer) => {
+          if (settled) return
           try {
+            if (decoding.kind === 'unsupported') {
+              failBody(unsupportedContentEncodingError(decoding.contentEncoding))
+              return
+            }
             total += chunk.byteLength
             if (total > maxResponseBytes) {
-              const err = new EgressDeniedError(
-                'response_too_large',
-                `Egress response exceeded the ${maxResponseBytes}-byte size limit.`,
+              failBody(
+                new EgressDeniedError(
+                  'response_too_large',
+                  `Egress response exceeded the ${maxResponseBytes}-byte size limit.`,
+                ),
               )
-              req.destroy(err)
-              finish(err)
               return
             }
             chunks.push(chunk)
           } catch (err) {
-            req.destroy()
-            finish(err)
+            failBody(err)
           }
         })
-        res.on('end', () => {
+        source.on('end', () => {
           try {
-            const status = res.statusCode ?? 0
-            const responseBody = status === 204 || status === 304 ? null : Buffer.concat(chunks)
-            finish(
-              null,
-              new Response(responseBody, {
-                status,
-                statusText: res.statusMessage ?? '',
-                headers: responseHeadersFromRawHeaders(res.rawHeaders),
-              }),
-            )
+            finish(null, new Response(Buffer.concat(chunks), { status, statusText, headers }))
           } catch (err) {
-            req.destroy()
-            finish(err)
+            failBody(err)
           }
         })
-        res.on('error', err => finish(err))
+        source.on('error', failBody)
+        if (source !== res) res.on('error', failBody)
         res.once('aborted', () => finish(new Error('Egress HTTP/1.1 response aborted mid-body.')))
         res.once('close', () => {
           if (!settled && !res.complete) {

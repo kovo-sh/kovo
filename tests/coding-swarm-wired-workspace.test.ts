@@ -132,7 +132,6 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
     },
     v9Transport: transport,
     allowedOrigins: [ORIGIN],
-    hostRolePremises: [],
     principals: [
       {
         id: 'victim',

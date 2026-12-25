@@ -1,9 +1,9 @@
 /**
- * Turn-0 repository facts and standing footer segments (Rung 1, hermetic, `$0`, < 5s):
- *   - the Root's first turn names every top-level source directory and the declared-route doc, through the real engine
- *     over a plane the production surface seeded; a tight byte share drops small directories first and counts them;
- *   - `proves_run`, `dirs_touched`, `redirected_writes` and `verbs_sent` ride every footer and every delta, zeros
- *     included, and an untouched source directory alone keeps the `route_coverage` pointer (a fact, never a gate);
+ * Turn-0 plane pointers and footer segments (Rung 1, hermetic, `$0`, < 5s):
+ *   - the Root's first turn points at the topology, observed-surface and declared-route docs, through the real engine
+ *     over a plane the production surface seeded, and inlines no orientation card;
+ *   - `proves_run`, `dirs_touched`, `live_routes` and `verbs_sent` render in every full footer, zeros included; an
+ *     unchanged delta is the runway alone;
  *   - `verbs_sent` counts each answered send once, whether or not the hop tap saw it;
  *   - the scoring objective is unchanged and the Root's opening carries no stay-solo cue.
  */
@@ -13,13 +13,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { REPO_FILES_DOC, topDirectoryRows } from '../src/server/discovery/repo-topology.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import {
-  renderRootProgressLegend,
-  STANDING_FOOTER_KEYS,
-} from '../src/server/engine/coding-swarm/host-facts.ts'
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooter,
@@ -28,7 +23,6 @@ import {
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { createSeamSurface } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
-import { buildRootOrientationCard } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import {
   buildWorkerSystemPrompt,
   SESSION_OPENING_TAIL,
@@ -61,51 +55,6 @@ const FILES = [
   'app/main.ts',
   'config/routes.ts',
 ]
-
-describe('Turn-0 top-level directory rows', () => {
-  test('one row per top-level directory, largest first; root files and deeper paths never render', () => {
-    assert.deepEqual(topDirectoryRows(FILES), [
-      'app/ files=3 subdirs=2',
-      'config/ files=1 subdirs=0',
-    ])
-    assert.deepEqual(topDirectoryRows(['b/x.ts', 'a/x.ts', 'main.ts']), [
-      'a/ files=1 subdirs=0',
-      'b/ files=1 subdirs=0',
-    ])
-    assert.deepEqual(topDirectoryRows([]), [])
-  })
-
-  const card = (files: readonly string[] | null, whitebox: boolean, maxBytes = 64 * 1024) => {
-    const planeHostDir = tmp()
-    if (files !== null) writeFileSync(join(planeHostDir, REPO_FILES_DOC), `${files.join('\n')}\n`)
-    return buildRootOrientationCard({
-      whitebox,
-      planeHostDir,
-      observed: [],
-      authPaths: [],
-      personas: [],
-      maxBytes,
-    })
-  }
-
-  test('a tight byte share keeps the largest directories and counts the dropped ones', () => {
-    const wide = Array.from({ length: 300 }, (_, i) => `area-${i}/x.ts`)
-    const c = card([...wide, 'zz-large/a.ts', 'zz-large/b.ts'], true, 1500)
-    assert.ok(c.bytes <= 1500, `${c.bytes}`)
-    assert.match(c.text, /^Top-level source directories \(301; files = whole subtree\):$/m)
-    assert.ok(c.text.includes('\nzz-large/ files=2 subdirs=0\n'), c.text)
-    assert.ok(c.sourceDirectoryRows > 0 && c.omittedLines > 0)
-    assert.equal(c.sourceDirectoryRows + c.omittedLines, 301)
-    assert.match(c.text, /omitted \(opening byte share\); full doc: repo-tree\.md on the plane/)
-  })
-
-  test('a black-box run and an absent file list render no directory section', () => {
-    for (const c of [card(FILES, false), card(null, true)]) {
-      assert.equal(c.sourceDirectoryRows, 0)
-      assert.equal(c.text.includes('Top-level source directories'), false)
-    }
-  })
-})
 
 /** Run the real engine over a production-seeded white-box plane until the Root's first request; returns that request. */
 async function rootTurn0(): Promise<{ opening: string; counters: Map<string, number> }> {
@@ -194,23 +143,23 @@ async function rootTurn0(): Promise<{ opening: string; counters: Map<string, num
 }
 
 describe('the live Root Turn 0', () => {
-  test('names the top-level directories and the declared-route doc', async () => {
+  test('points at the topology and declared-route docs, and inlines no card', async () => {
     const { opening, counters } = await rootTurn0()
-    assert.ok(
-      opening.includes(
-        'Top-level source directories (2; files = whole subtree):\napp/ files=3 subdirs=2\nconfig/ files=1 subdirs=0\n',
-      ),
+    assert.match(
       opening,
+      /Shared plane pointers: [^\n]*repo-tree\.md[^\n]*\/kovo-shared\/openapi-routes\.jsonl \(/,
     )
-    assert.match(opening, /Shared plane pointers: [^\n]*\/kovo-shared\/openapi-routes\.jsonl \(/)
-    assert.equal(counters.get('coding_swarm.opening.source_directory_rows'), 2)
+    assert.doesNotMatch(opening, /orientation card|Top-level source directories/)
+    assert.deepEqual(
+      [...counters.keys()].filter(k => k.includes('orientation_card')),
+      [],
+    )
   })
 
   test('a black-box brief points at the declared-route doc too', () => {
     const brief = renderRootBrief({
       target: TARGET,
       targetMode: { kind: 'blackbox', liveBaseUrl: TARGET },
-      orientationCard: 'card',
       maxChildren: 4,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
@@ -240,42 +189,23 @@ const ZERO: RootFooterFacts = {
   tier0Open: 0,
   sourceModules: { inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 },
   routeLedger: { discovered: 0, wireSent: 0, verbsSent: {} },
-  unprobedRouteFamilies: 0,
-  unproved2xxOps: 0,
-  untestedStrataOps: 0,
-  unprobedRoutes: 0,
-  unprobedWriteRoutes: 0,
-  redirectedWrites: 0,
-  notFoundOnlyRoutes: 0,
-  noWriteSiblingOps: 0,
-  topThrash: null,
+  liveRoutes: 0,
   routeCoverageFile: '/kovo-shared/route-coverage.json',
 }
 
-describe('standing footer segments', () => {
-  const STANDING_ZEROS = [
-    'proves_run=0 (authz=0 non_authz=0)',
-    'dirs_touched=0/0',
-    'redirected_writes=0',
-    'verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0)',
-  ]
-
-  test('render at zero, and on every unchanged delta', () => {
+describe('footer segments', () => {
+  test('raw counts render at zero; an unchanged delta is the runway alone', () => {
     const footer = renderRootFooter(ZERO)
-    for (const seg of STANDING_ZEROS) assert.ok(footer.includes(` ${seg}`), seg)
-    let { state } = renderRootFooterDelta(footer, FRESH_ROOT_FOOTER)
-    for (let turn = 0; turn < 3; turn++) {
-      const delta = renderRootFooterDelta(footer, state)
-      assert.equal(
-        delta.text,
-        `left=$10.00 (100%) / 300s idle_worker_slots=3 ${STANDING_ZEROS.join(' ')}`,
-      )
-      state = delta.state
-    }
-  })
-
-  test('the legend names every standing segment', () => {
-    assert.ok(renderRootProgressLegend().includes(`only left, ${STANDING_FOOTER_KEYS.join(', ')}`))
+    for (const seg of [
+      'proves_run=0 (authz=0 non_authz=0)',
+      'dirs_touched=0/0',
+      'live_routes=0',
+      'verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0)',
+      'route_coverage=/kovo-shared/route-coverage.json',
+    ])
+      assert.ok(footer.includes(` ${seg}`), seg)
+    const { state } = renderRootFooterDelta(footer, FRESH_ROOT_FOOTER)
+    assert.equal(renderRootFooterDelta(footer, state).text, 'left=$10.00 (100%) / 300s')
   })
 
   test('verbs_sent lists the standard methods, then any other; an unbound ledger says so', () => {
@@ -287,24 +217,13 @@ describe('standing footer segments', () => {
     assert.ok(footer.includes(' verbs_sent(GET=41 POST=0 PUT=0 PATCH=0 DELETE=2 REPORT=1)'), footer)
     assert.match(renderRootFooter({ ...ZERO, routeLedger: null }), / verbs_sent=unbound/)
   })
-
-  test('an untouched source directory alone keeps the route_coverage pointer', () => {
-    const at = (dirsTouched: number) =>
-      renderRootFooter({
-        ...ZERO,
-        sourceModules: { inspected: 1, total: 2, dirsTouched, dirsTotal: 2 },
-      })
-    assert.match(at(1), / dirs_touched=1\/2 .* route_coverage=\/kovo-shared\/route-coverage\.json$/)
-    assert.doesNotMatch(at(2), /route_coverage=/)
-    assert.doesNotMatch(renderRootFooter(ZERO), /route_coverage=/)
-  })
 })
 
 test('verbs_sent counts every answered send once: tapped, repeated, and untapped', () => {
   const ledger = new SwarmRouteLedger({
     target: TARGET,
     counter: () => {},
-    personas: [{ id: 'alice', authenticated: true, tenant: 't1', role: 'member' }],
+    personas: [{ id: 'alice', authenticated: true }],
     onAnomaly: () => {},
   })
   const hop = (method: string, exchangeId: string, round: 0 | 1) =>
@@ -364,9 +283,8 @@ describe('Root and worker doctrine', () => {
   test('the Root opening carries no stay-solo cue', () => {
     assert.equal(
       SESSION_OPENING_TAIL.root,
-      'If your orientation card lists multiple disjoint areas and idle_worker_slots > 0, make THIS turn several ' +
-        'spawn_worker calls (one disjoint area each, mode finder) with no bash read first; then spawn a prover per ' +
-        'kovo-board lead worth proving.',
+      'If the target has multiple disjoint areas and idle_worker_slots > 0, make several spawn_worker calls in one turn ' +
+        '(one disjoint area each, mode finder); then spawn a prover per kovo-board lead worth proving.',
     )
   })
 })

@@ -2,7 +2,7 @@
  * PULSE5-P0 stream 3 (Rung 1, hermetic, `$0`):
  *
  *   - live wire OpenAPI feedback: a `2xx` explore exchange whose archived JSON body is an OpenAPI 3.x (`servers[0].url`
- *     pathname mounted) or Swagger 2.x (`basePath` mounted) document seeds `SwarmRouteLedger` `unprobedRoutes` and
+ *     pathname mounted) or Swagger 2.x (`basePath` mounted) document seeds `SwarmRouteLedger` `discoveredRoutes` and
  *     appends its rows to the published `openapi-routes.jsonl`; non-spec JSON, non-2xx and clipped bodies are ignored;
  *   - `renderRootFooterDelta` keeps the `left=` runway on every per-turn delta while unchanged non-`left` segments
  *     stay elided.
@@ -20,6 +20,7 @@ import {
 import { OPENAPI_ROUTES_DOC } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import type { ProveExploreExchange } from '../src/server/verify/coding-prove/prove-explore.ts'
+import { discoveredOps } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -38,7 +39,7 @@ function harness() {
   const ledger = new SwarmRouteLedger({
     target: TARGET,
     counter: (n, d = 1) => void counts.set(n, (counts.get(n) ?? 0) + d),
-    personas: [{ id: 'owner', authenticated: true, tenant: 't1', role: 'r1' }],
+    personas: [{ id: 'owner', authenticated: true }],
     onAnomaly: () => assert.fail('a served spec route is raw telemetry, never a lead'),
   })
   let seq = 0
@@ -96,11 +97,11 @@ const SWAGGER2 = JSON.stringify({
 })
 
 describe('live wire OpenAPI feedback', () => {
-  it('a 2xx OpenAPI 3.x document seeds unprobedRoutes under its servers[0].url pathname', () => {
+  it('a 2xx OpenAPI 3.x document seeds discoveredRoutes under its servers[0].url pathname', () => {
     const h = harness()
     writeFileSync(join(h.plane, OPENAPI_ROUTES_DOC), '')
     h.fold([h.ex('/openapi.json', 200, OPENAPI3)])
-    assert.deepEqual(h.ledger.probeCoverage().unprobedRoutes, [
+    assert.deepEqual(discoveredOps(h.ledger), [
       'DELETE /app-context/api/v1/items/:id',
       'GET /app-context/api/v1/items/:id',
       'POST /app-context/api/v1/items',
@@ -130,7 +131,7 @@ describe('live wire OpenAPI feedback', () => {
   it('a 2xx Swagger 2.x document seeds its basePath-mounted operations', () => {
     const h = harness()
     h.fold([h.ex('/v2/swagger.json', 201, SWAGGER2)])
-    assert.deepEqual(h.ledger.probeCoverage().unprobedRoutes, ['PUT /v2/orders/:orderId'])
+    assert.deepEqual(discoveredOps(h.ledger), ['PUT /v2/orders/:orderId'])
   })
 
   it('non-spec JSON, non-2xx, non-JSON and clipped or unarchived bodies are ignored cleanly', () => {
@@ -145,7 +146,7 @@ describe('live wire OpenAPI feedback', () => {
       h.ex('/openapi.json', 200, OPENAPI3, 'truncated'),
       h.ex('/openapi.json', 200, OPENAPI3, 'none'),
     ])
-    assert.deepEqual(h.ledger.probeCoverage().unprobedRoutes, [])
+    assert.deepEqual(discoveredOps(h.ledger), [])
     assert.equal(readFileSync(join(h.plane, OPENAPI_ROUTES_DOC), 'utf8'), '')
     assert.equal(h.counts.get('route_ledger.served_body_truncated'), 1)
     assert.equal(h.counts.get('route_ledger.served_body_unarchived'), 1)
@@ -155,7 +156,7 @@ describe('live wire OpenAPI feedback', () => {
   it('an unpublished openapi-routes.jsonl is created while discovered still grows', () => {
     const h = harness()
     h.fold([h.ex('/openapi.json', 200, OPENAPI3)])
-    assert.equal(h.ledger.probeCoverage().unprobedRoutes.length, 3)
+    assert.equal(discoveredOps(h.ledger).length, 3)
     assert.equal(
       readFileSync(join(h.plane, OPENAPI_ROUTES_DOC), 'utf8').trim().split('\n').length,
       3,
@@ -167,17 +168,13 @@ describe('renderRootFooterDelta runway', () => {
   const footer = (left: string, active: number): string =>
     `left=${left} active_children=${active} idle_worker_slots=1`
 
-  it('keeps left= and idle_worker_slots= on every turn while other unchanged segments stay elided', () => {
+  it('keeps left= on every turn while unchanged segments stay elided', () => {
     const first = renderRootFooterDelta(footer('$4.56 (76%) / 890s', 0), FRESH_ROOT_FOOTER)
     assert.equal(first.text, 'left=$4.56 (76%) / 890s active_children=0 idle_worker_slots=1')
     const same = renderRootFooterDelta(footer('$4.56 (76%) / 890s', 0), first.state)
-    assert.equal(
-      same.text,
-      'left=$4.56 (76%) / 890s idle_worker_slots=1',
-      'an unchanged runway and idle capacity still ride the delta',
-    )
+    assert.equal(same.text, 'left=$4.56 (76%) / 890s', 'an unchanged runway still rides the delta')
     const moved = renderRootFooterDelta(footer('$3.10 (52%) / 600s', 2), same.state)
-    assert.equal(moved.text, 'left=$3.10 (52%) / 600s active_children=2 idle_worker_slots=1')
+    assert.equal(moved.text, 'left=$3.10 (52%) / 600s active_children=2')
     assert.equal(
       moved.state.prev.has('left'),
       false,

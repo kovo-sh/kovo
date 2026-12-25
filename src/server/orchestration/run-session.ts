@@ -63,6 +63,8 @@ import { bindRunLabSensors, type RunLabSensors } from './run-lab-sensors.ts'
 import { seedAttachBootFacts } from './run-attach-boot-facts.ts'
 import { createConfirmedOperationLedger } from '../verify/leads/lead-admission.ts'
 import { adoptV9RunWorldState } from '../engine/run-world-state.ts'
+import { phase0MountedRepos } from '../discovery/providers/phase0/repo-files.ts'
+import { projectReposDir } from '../remediation/github-connector.ts'
 import { buildSessionStaticSurface, type SessionStaticSurface } from './session-static-surface.ts'
 import { emitLabFsSentinelAvailability } from '../runtime/lab/lab-fs-sentinel-handoff.ts'
 import { peekSharedLabRunner } from '../lab-runner.ts'
@@ -118,7 +120,6 @@ interface RunSessionDigest {
   readonly approvedOrigins: readonly string[]
   readonly routes: readonly string[]
   readonly sdlOperations: number
-  readonly policyLeads: number
   readonly routeIrRecords: number
   readonly secrets: number
   readonly findingSinkBound: boolean
@@ -437,6 +438,7 @@ export function openRunSession(
     run,
     assignmentId: assignment.id,
     repoDir,
+    mountedRepos: phase0MountedRepos(projectReposDir(storage.directory, run.projectId), undefined),
     deadlineMs,
   })
   // Lab DB discovery + introspection prewarm for the run's lifetime (overlaps the prove scripts); aborted on close.
@@ -505,8 +507,6 @@ export function openRunSession(
     labExtResolverMap,
     routes,
     repoDir,
-    policyLeads: statics.policyLeads,
-    hostRolePremises: statics.hostRolePremises,
     staticSurface: statics,
     intakeSnapshotParent: join(storage.directory, 'tmp', 'intake-pins'),
     confirmedOperations,
@@ -554,7 +554,6 @@ function digestSession(session: RunSession): RunSessionDigest {
     approvedOrigins: [...session.approvedOrigins],
     routes: session.routes.map(r => r.routeKey).sort(),
     sdlOperations: session.sdlOperations.length,
-    policyLeads: session.policyLeads.length,
     routeIrRecords: session.staticSurface.routeIr.length,
     secrets: session.secrets.length,
     findingSinkBound: session.graph.findingSink.bound === session.findingSink,

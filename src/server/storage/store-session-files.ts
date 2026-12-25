@@ -1,6 +1,6 @@
 /**
  * On-disk artifact layout: run-sharded artifact files, tenant-partitioned content-addressed
- * blobs, bounded footprint accounting, and post-commit run file cleanup.
+ * blobs, and post-commit run file cleanup.
  */
 import { createHash } from 'node:crypto'
 import {
@@ -138,43 +138,6 @@ export function readArtifactFileOnDisk(
     if (existsSync(candidate)) return readFileSync(candidate, 'utf8')
   }
   return null
-}
-
-/** Bounded recursive size of `artifacts/`, split into all files vs content-addressed blobs. */
-export function boundedArtifactSize(root: string): { total: number; blobs: number } {
-  const maxEntries = 50_000
-  let total = 0
-  let blobs = 0
-  let seen = 0
-  const stack: Array<{ path: string; relative: string }> = [{ path: root, relative: '' }]
-  while (stack.length > 0 && seen < maxEntries) {
-    const current = stack.pop()!
-    let entries
-    try {
-      entries = readdirSync(current.path, { withFileTypes: true })
-    } catch {
-      continue
-    }
-    for (const entry of entries) {
-      seen += 1
-      if (seen >= maxEntries) break
-      const full = join(current.path, entry.name)
-      const relative = current.relative ? `${current.relative}/${entry.name}` : entry.name
-      try {
-        const info = lstatSync(full)
-        if (info.isSymbolicLink()) continue
-        if (info.isDirectory()) {
-          stack.push({ path: full, relative })
-        } else if (info.isFile()) {
-          total += info.size
-          if (relative.includes('/blobs/') || entry.name.startsWith('blob-')) blobs += info.size
-        }
-      } catch {
-        // Best-effort accounting.
-      }
-    }
-  }
-  return { total, blobs }
 }
 
 export function cleanupRunFilesOnDisk(

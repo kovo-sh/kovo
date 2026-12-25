@@ -1,6 +1,6 @@
 /**
  * Broker wire custody (council `c55` M2, Seam Edge E1): structural, secret-free attestations of one exchange's
- * pre-redaction wire, projected by `projectExchangeResult` (`broker-exchange-stages.ts`) onto `BrokerExchangeResult`.
+ * pre-redaction wire, projected by `projectExchangeResult` (`broker-exchange-projection.ts`) onto `BrokerExchangeResult`.
  *
  * - `wireJwt`: the RFC 7515 compact JWS the request's credential plane carried (JOSE `alg` / `kid`, header and claim
  *   member NAMES, signature length, SHA-256 of the compact serialization). Claim values and the token never leave.

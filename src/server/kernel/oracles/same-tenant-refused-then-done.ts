@@ -6,12 +6,12 @@
  *  1. principal `P`'s write `d` is auth-denied, and an identical replay `r` (same principal credential, non-credential
  *     headers, decoded operation, path + query and body) is still denied: a refusal whose replay succeeds never counts,
  *     nor a `Retry-After` refusal;
- *  2. the refused request is the only possible cause: `d` carried the fresh host-minted canary at exactly one JSON leaf
- *     key and NO other request by anyone (a token-bearing retry, a sibling method, another spelling of the path, any
- *     other route) ever carried it, beyond identical still-denied re-sends of `d`; and NO other exchange by anyone
- *     (any method, any status: a self-service precondition write, a link-follow read, an owner grant) may lie between
- *     `d` and the witness, in-flight straddles and pending (`202` / job stub / unanswered) earlier sends included. A
- *     sanctioned path or a self-satisfiable precondition therefore never explains the effect;
+ *  2. the refused request is the only possible cause: `d` carried the fresh host-minted canary as exactly one string
+ *     body leaf (JSON / form / multipart codecs; a repeated JSON key fails closed), NO other request by anyone (a
+ *     token-bearing retry, sibling method, other path spelling or route) ever carried it beyond identical still-denied
+ *     re-sends of `d`, and NO other exchange by anyone (any method or status: a self-service precondition write, a
+ *     link-follow read, an owner grant; in-flight straddles and pending `202` / job stub / unanswered earlier sends
+ *     included) lies between `d` and the witness, so no sanctioned path or self-satisfiable precondition explains it;
  *  3. the effect holds: a same-tenant OTHER persona's substantive read of `d`'s own origin + path shows the canary at
  *     `d`'s key, and no response before `d` showed it;
  *  4. the host attests the transcript complete over the origin (broker quiescence: no sibling-worker write; no bound run
@@ -332,8 +332,7 @@ function canaryReadbackError(
   canary: string,
 ): string | null {
   const actor = d.canonicalActor!
-  const req = v.requestPayload(d)
-  const sent = req.kind === 'wire' ? canaryKeys(req.json, canary) : null
+  const sent = canaryBodyLeaves(v, d, canary)
   if (sent === null || sent.length === 0) return 'probe_missing_canary'
   if (sent.length !== 1) return 'canary_mint_ambiguous_field'
   // A multiplexed (GraphQL / RPC) refusal is per-document, not per-effect: a field-level denial in a committed sanctioned
@@ -385,14 +384,15 @@ const headerOf = (h: Readonly<Record<string, string>>, name: string): string | n
   const k = Object.keys(h).find(x => x.trim().toLowerCase() === name)
   return k === undefined ? null : h[k]!
 }
-/** Exact-canary body leaves of `f` through the wire codecs (JSON / form / multipart); `null` = unreadable or cut. */
+/** Keys of `f`'s exact-canary STRING body leaves via the wire codecs (JSON / form / multipart); `null` = unreadable, cut,
+ * or a repeated JSON key (a last-wins `JSON.parse` fold may hide the value a first-wins server stored). */
 function canaryBodyLeaves(v: V, f: Fx, canary: string): readonly string[] | null {
   const body = v.requestPayload(f)
-  if (body.kind !== 'wire') return null
+  if (body.kind !== 'wire' || repeatsJsonKey(body.text)) return null
   const contentType = headerOf(f.requestHeaders, 'content-type')
   const set = extractWireLeafSet({ body: body.text, contentType })
   if (set.truncated || set.bodyFormat === 'opaque') return null
-  return set.leaves.filter(l => l.value === canary).map(l => l.key)
+  return set.leaves.filter(l => l.kind === 'string' && l.value === canary).map(l => l.key)
 }
 /** `b` is `a` re-sent verbatim apart from its path: same origin, method, query, non-credential headers and body. */
 function verbatimElsewhere(v: V, a: Fx, b: Fx): boolean {

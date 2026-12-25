@@ -1,8 +1,7 @@
 /**
  * Run-session static surface: ONE deterministic declared-spec pass per run over every mounted workspace unit
  * (OpenAPI / Swagger route IR + declared GraphQL SDL operations), structured counts-only telemetry, and empty surfaces
- * for black-box / aborted runs. The retired static policy / ORM extractors leave `policyLeads` / `hostRolePremises`
- * empty and stage nothing on the plane.
+ * for black-box / aborted runs.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -89,6 +88,7 @@ describe('session static surface', () => {
       run: RUN,
       assignmentId: 'asg_1',
       repoDir: root,
+      mountedRepos: [],
       deadlineMs: Number.POSITIVE_INFINITY,
     })
     assert.deepEqual(
@@ -105,9 +105,7 @@ describe('session static surface', () => {
     )
     const built = events.find(e => e.kind === 'session.static_surface.built')!.detail
     assert.equal(built.routeIrRecords, 2)
-    // Retired static extractors: empty leads / premises, no obligation / policy / sink-index telemetry.
-    assert.deepEqual(surface.policyLeads, [])
-    assert.deepEqual(surface.hostRolePremises, [])
+    // Retired static extractors: no obligation / policy / sink-index telemetry.
     for (const retired of [
       'obligations',
       'policyLeads',
@@ -119,7 +117,13 @@ describe('session static surface', () => {
     for (const retired of ['restrictedFieldPremises', 'advisoryPolicyLeads', 'policyMountPrefixes'])
       assert.equal(Object.hasOwn(built, retired), false, `${retired} telemetry retired`)
     assert.equal(kinds.includes('discovery.restricted_field_premises_extracted'), false)
-    for (const retired of ['obligations', 'restrictedFieldPremises', 'advisoryPolicyLeads'])
+    for (const retired of [
+      'obligations',
+      'policyLeads',
+      'hostRolePremises',
+      'restrictedFieldPremises',
+      'advisoryPolicyLeads',
+    ])
       assert.equal(Object.hasOwn(surface, retired), false, `surface.${retired} retired`)
     assert.equal(
       kinds.some(
@@ -145,6 +149,7 @@ describe('session static surface', () => {
       run: RUN,
       assignmentId: 'asg_sdl',
       repoDir: root,
+      mountedRepos: [],
       deadlineMs: Number.POSITIVE_INFINITY,
     })
     assert.deepEqual(
@@ -165,6 +170,7 @@ describe('session static surface', () => {
       run: RUN,
       assignmentId: 'asg_deadline',
       repoDir: fixture(MONOREPO),
+      mountedRepos: [],
       deadlineMs: Date.now() - 1,
     })
     assert.equal(surface.routeIr.length + surface.diskSdlOperations.length, 0)
@@ -179,6 +185,7 @@ describe('session static surface', () => {
       run: RUN,
       assignmentId: 'asg_3',
       repoDir: null,
+      mountedRepos: [],
       deadlineMs: Number.POSITIVE_INFINITY,
     })
     assert.equal(empty.routeIr.length + empty.diskSdlOperations.length, 0)
@@ -191,6 +198,7 @@ describe('session static surface', () => {
       run: RUN,
       assignmentId: 'asg_4',
       repoDir: fixture(MONOREPO),
+      mountedRepos: [],
       deadlineMs: Number.POSITIVE_INFINITY,
     })
     assert.equal(none.routeIr.length, 0)

@@ -57,6 +57,13 @@ async function runtimeFor(t: TestContext, target: string) {
   return rt
 }
 
+/** The discovered operations under the origin that named each. */
+const byOrigin = ({ discoveredRoutes }: ReturnType<SwarmRouteLedger['coverage']>) => {
+  const out: Partial<Record<(typeof discoveredRoutes)[number]['origin'], string[]>> = {}
+  for (const { op, origin } of discoveredRoutes) (out[origin] ??= []).push(op)
+  return out
+}
+
 describe('deployment and page layout', { concurrency: true }, () => {
   describe(
     'a deployment mount changes no discovery fact and no verdict',
@@ -106,7 +113,7 @@ describe('deployment and page layout', { concurrency: true }, () => {
         sink.bind({ repoRoot, plane, routeLedger: ledger })
         const registered = sink.registerRoutes('root', SOURCE_ROUTE)
         assert.equal(registered.kind, 'registered', JSON.stringify(registered))
-        const boot = ledger.probeCoverage()
+        const boot = ledger.coverage()
 
         // One explore round reads the served spec and sends the documented collection as documented, and under the
         // target's own path.
@@ -133,14 +140,14 @@ describe('deployment and page layout', { concurrency: true }, () => {
           plane: planeDir,
         })
         assert.equal(counts.get('route_ledger.served_spec_documents'), 1)
-        const explored = ledger.probeCoverage()
+        const explored = ledger.coverage()
 
         // The proof joins the source route to the base path the wire showed, never to the test's own mount constant.
         const exemplar = explored.liveRoutes.find(r =>
           r.liveExemplar?.endsWith(NOTES),
         )?.liveExemplar
         assert.ok(exemplar, JSON.stringify(explored.liveRoutes))
-        const [sourceRoute = ''] = explored.unprobedRoutesByOrigin.source_attested ?? []
+        const [sourceRoute = ''] = byOrigin(explored).source_attested ?? []
         const template = `${exemplar.slice(0, -NOTES.length)}${sourceRoute.slice('GET '.length)}`
         const proof = {
           oracle: 'tenancy_canary',
@@ -153,7 +160,7 @@ kovo.bind({ beforeRead: await kovo.http('owner', { method: 'GET', url }) })
 await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url }) })`,
         } as const
         const vulnerable = await rt.kernel.runProofScript(proof)
-        const proved = ledger.probeCoverage()
+        const proved = ledger.coverage()
         const cleanRt = await runtimeFor(t, await startNotesApi(t, mount, 'clean'))
         const clean = await cleanRt.kernel.runProofScript(proof)
         return { vulnerable, clean, boot, explored, proved }
@@ -168,24 +175,18 @@ await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url }) })`,
         })
 
       function assertSameDiscovery(root: Round, mounted: Round): void {
-        for (const { boot, explored } of [root, mounted]) {
-          assert.deepEqual(explored.unprobedRoutesByOrigin.served_spec, SERVED)
-          assert.deepEqual(boot.unprobedRoutesByOrigin, DISCOVERED)
-          assert.deepEqual([...boot.unprobedRoutes].sort(), Object.values(DISCOVERED).flat().sort())
+        // Every document and source spelling is listed verbatim, whatever the mount answered.
+        for (const { boot, explored, proved } of [root, mounted]) {
+          assert.deepEqual(byOrigin(boot), DISCOVERED)
+          assert.deepEqual(byOrigin(explored), { ...DISCOVERED, served_spec: SERVED })
+          assert.deepEqual(proved.discoveredRoutes, explored.discoveredRoutes)
         }
-        assert.deepEqual(mounted.boot, root.boot)
-        // At `/` a live answer retires its route; every other route stays listed.
-        assert.deepEqual(root.explored.notFoundOnlyRoutes, [])
-        const live = new Set(root.proved.liveRoutes.map(r => r.op))
-        const open = [...root.boot.unprobedRoutes, ...SERVED].filter(op => !live.has(op))
-        assert.deepEqual(root.proved.unprobedRoutes, open)
-        // Behind the mount the documented spelling only drew a 404: it is reported dead and still listed, never dropped,
-        // rewritten or absorbed by the mounted route that answered.
+        // Behind the mount the documented spelling only drew a 404: it is listed as sent, beside the route that answered.
+        const documented = mounted.explored.sentRoutes.find(r => r.op === `GET ${NOTES}`)
         assert.deepEqual(
-          mounted.explored.notFoundOnlyRoutes.map(r => r.op),
-          [`GET ${NOTES}`],
+          documented?.sightings.map(s => s.status),
+          [404],
         )
-        assert.deepEqual(mounted.proved.unprobedRoutes, [...mounted.boot.unprobedRoutes, ...SERVED])
         assert.deepEqual(liveBelow(mounted, MOUNTS[1]), liveBelow(root, MOUNTS[0]))
       }
 

@@ -38,6 +38,7 @@ import {
 } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
+import { answered2xxOps } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -267,7 +268,6 @@ describe('(b) foldExploreRound host notes', () => {
         personas: ['admin'],
         roleTags: ['owner'],
         universes: [],
-        seenBefore: [],
       }),
       '[r1 facts] personas=admin · role_tags=owner',
     )
@@ -354,8 +354,8 @@ describe('(c2) what a verdict may retire', () => {
             ...(operationKey === undefined ? {} : { operationKey }),
           }),
         )
-    const unproved = () => ledger.unprovedLive2xxOps().map(r => r.op)
-    return { ledger, unproved, anomalies }
+    const answered = () => answered2xxOps(ledger)
+    return { ledger, answered, anomalies }
   }
   const probe = (persona: string, protocolOp: string | null = null) => ({
     probeMethod: protocolOp === null ? 'GET' : 'POST',
@@ -366,9 +366,7 @@ describe('(c2) what a verdict may retire', () => {
     dispatch: '',
   })
 
-  it('a preflight refusal never retires a live 2xx route, whatever its reason code', () => {
-    const { ledger, unproved } = live([['GET', '/api/items/7']])
-    ledger.seedDeclaredRoutes([{ method: 'GET', pathTemplate: '/api/unsent' }])
+  it('a preflight refusal settles no operation, whatever its reason code', () => {
     for (const reasonCode of ['oracle_not_routable', 'not_applicable', 'probe_not_2xx'])
       for (const opId of ['GET /api/items/7', 'GET /api/unsent']) {
         const d = proveDispositionOf(
@@ -378,18 +376,11 @@ describe('(c2) what a verdict may retire', () => {
         assert.equal(d.kind, 'no_round', reasonCode)
         assert.deepEqual(d.scope, { kind: 'no_round' })
         assert.equal(settlesOperation(d), false)
-        ledger.settleProve(d)
       }
-    assert.deepEqual(unproved(), ['GET /api/items/:id'])
-    assert.deepEqual(ledger.probeCoverage().unprobedRoutes, ['GET /api/unsent'])
     // Control: the same code from a round that ran is an operation-wide verdict, for its own oracle only.
     const input = { oracle: RBAC, opId: 'GET /api/items/7' }
     const ran = proveDispositionOf(input, verdict({ reasonCode: 'oracle_not_routable' }))
     assert.equal(settlesOperation(ran), true)
-    ledger.settleProve(ran)
-    assert.deepEqual(unproved(), ['GET /api/items/:id'])
-    ledger.settleProve(proveDispositionOf(input, verdict({ confirmed: true, receiptId: 'rc' })))
-    assert.deepEqual(unproved(), [])
   })
 
   it('an origin outage stays transient and judges nobody', () => {
@@ -402,7 +393,6 @@ describe('(c2) what a verdict may retire', () => {
   })
 
   it('actor_role_not_below_required judges only its probing actor', () => {
-    const { ledger, unproved } = live([['GET', '/api/items/7']])
     const code = 'actor_role_not_below_required'
     for (const o of [
       { reasonCode: code },
@@ -425,9 +415,8 @@ describe('(c2) what a verdict may retire', () => {
       )
       assert.equal(d.kind, 'not_applicable')
       assert.deepEqual(d.scope, { kind: 'actor', persona: 'alice' })
-      ledger.settleProve(d)
+      assert.equal(settlesOperation(d), false, 'every other persona stays unjudged')
     }
-    assert.deepEqual(unproved(), ['GET /api/items/:id'], 'still owed under every other persona')
     const unanchored = proveDispositionOf(
       { oracle: RBAC },
       verdict({
@@ -442,21 +431,16 @@ describe('(c2) what a verdict may retire', () => {
   const WIPE = 'POST /graphql#gql:mutation:wipe'
   const RPC = 'POST /rpc#jsonrpc:item.get'
 
-  it('operations multiplexed on one URL are separate ledger routes, settled one at a time', () => {
-    const { ledger, unproved } = live([
+  it('operations multiplexed on one URL are separate ledger routes, each keyed by its own operation', () => {
+    const { answered } = live([
       ['POST', '/graphql', ME],
       ['POST', '/graphql', WIPE],
       ['POST', '/rpc', RPC],
     ])
-    assert.deepEqual(unproved(), [ME, WIPE, RPC])
+    assert.deepEqual(answered(), [ME, WIPE, RPC])
     const confirmed = { confirmed: true, receiptId: 'rc' }
-    // A bare transport names no operation, so it settles none of them.
-    ledger.settleProve(proveDispositionOf({ oracle: RBAC, opId: 'POST /graphql' }, confirmed))
-    assert.deepEqual(unproved(), [ME, WIPE, RPC])
     const named = proveDispositionOf({ oracle: RBAC, opId: ME }, confirmed)
     assert.equal(named.operationKey, `${ME} ${RBAC}`)
-    ledger.settleProve(named)
-    assert.deepEqual(unproved(), [WIPE, RPC])
     // A flagless proof, or one naming only the transport, takes the op the host attests on its probe.
     const attested = {
       ...confirmed,
@@ -466,8 +450,6 @@ describe('(c2) what a verdict may retire', () => {
     }
     for (const input of [{ oracle: RBAC }, { oracle: RBAC, opId: 'POST /graphql' }])
       assert.equal(proveDispositionOf(input, attested).operationKey, `${WIPE} ${RBAC}`)
-    ledger.settleProve(proveDispositionOf({ oracle: RBAC }, attested))
-    assert.deepEqual(unproved(), [RPC])
     const rejected = verdict({
       reasonCode: 'probe_not_2xx',
       decisive: { probe: probe('bob', 'gql:query:me') },
@@ -477,7 +459,7 @@ describe('(c2) what a verdict may retire', () => {
 
   it('an explore round keys its exchanges by op, and a browser frame on a sent URL is explored', () => {
     const dir = plane()
-    const { ledger, unproved, anomalies } = live([])
+    const { ledger, anomalies } = live([])
     const sent = [
       { ...ex('alice', 'POST', '/graphql', 200), op: ME },
       { ...ex('bob', 'POST', '/graphql', 403), op: WIPE },
@@ -528,7 +510,6 @@ describe('(c2) what a verdict may retire', () => {
     )
     ledger.foldWireIndex(wireIndexFile)
     assert.deepEqual(anomalies, ['unexplored_template POST /api/new'])
-    assert.deepEqual(unproved(), [])
   })
 })
 
@@ -554,15 +535,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     tier0Open: 0,
     sourceModules: { inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 },
     routeLedger: null,
-    unprobedRouteFamilies: 0,
-    redirectedWrites: 0,
-    unproved2xxOps: 0,
-    untestedStrataOps: 0,
-    unprobedRoutes: 0,
-    unprobedWriteRoutes: 0,
-    notFoundOnlyRoutes: 0,
-    noWriteSiblingOps: 0,
-    topThrash: null,
+    liveRoutes: 0,
     routeCoverageFile: null,
   })
 

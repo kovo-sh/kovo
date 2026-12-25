@@ -10,8 +10,7 @@
  *     `message_worker`, `finish_scan`). A tool-less Root turn is never terminal; checkpoint resets (`coordinator.r<n>`);
  *     an accepted `finish_scan` ends the Root session.
  *   - H2: `PassiveRunFactsLedger` emits the host fairness summary at stop (only the operator's `cfg.maxTurns` caps).
- *   - ONE `SwarmBoard`; the Root's brief inlines the byte-bounded Turn-0 orientation card (raw host facts: personas +
- *     planted counts, observed routes, white-box structure / kovo-graph); every unconfirmed kernel prove appends one
+ *   - ONE `SwarmBoard`; the Root's brief points at the run-shared plane files; every unconfirmed kernel prove appends one
  *     `outcome: 'rejected'` fact line to `/kovo-shared/confirmed-findings.jsonl` (`recordReject`) for every peer.
  *   - ONE run clock: `RunStopGate` (`run-stop-gate.ts`) arms a reactive timer at the live (stall-credited) deadline;
  *     the post-stop drain is bounded by the registered flush grace, so the stop reason and host summary always commit.
@@ -21,10 +20,7 @@
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
-import {
-  resolveSwarmSessionBriefMaxBytes,
-  resolveToolOutputMaxBytes,
-} from '../../core/budgets/run-safety-budgets-llm.ts'
+import { resolveToolOutputMaxBytes } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { createTurnGate, createTurnProgress } from '../../core/budgets/turn-gate.ts'
 import {
   PassiveRunFactsLedger,
@@ -78,9 +74,7 @@ import {
 } from './run-stop-gate.ts'
 import { assertNever, type TargetMode } from './seam-contracts.ts'
 import {
-  buildRootOrientationCard,
   countWireIndexFrames,
-  observedSurfaceLines,
   planePath,
   publishRepoTree,
   SharedFactMirror,
@@ -170,42 +164,24 @@ interface RootBriefInput {
   readonly ctx: AgenticContext
   readonly scratch: WorkerScratch
   readonly maxChildren: number
-  readonly contextWindow: number
 }
 
 /**
- * The Root's brief (BB + WB parity): target mode, the Turn-0 orientation card, topology and the run-shared wire-index
- * path. The card (live prefixes, observed + declared routes, white-box on-disk topology pointers) renders
- * ONCE here within the registered opening ceiling, so every checkpoint reset re-delivers it verbatim; its bytes are
- * real `opening.*` counters and dropped lines are counted. F3: a white-box run whose advisory `/surface/` projection
+ * The Root's brief (BB + WB parity): target mode, sub-worker topology and the run-shared plane file pointers, rendered
+ * ONCE here, so every checkpoint reset re-delivers it verbatim. F3: a white-box run whose advisory `/surface/` projection
  * holds zero templates is a degraded advisory stage (`session.advisory_stage.degraded`).
  */
 function renderRootBriefFor(i: RootBriefInput): string {
-  const { srt, cfg, counter } = i.ctx
+  const { srt, cfg } = i.ctx
   const plane = i.scratch.shared
-  const observed = observedSurfaceLines(srt)
   const projection = srt.surface.read()
   if (srt.repo && (projection?.templates ?? []).length === 0)
     srt.telemetry.recordCounter('session.advisory_stage.degraded', 1)
   const repoTree = projection?.repoTree ?? null
   if (repoTree !== null) publishRepoTree(plane, repoTree)
-  const card = buildRootOrientationCard({
-    whitebox: repoTree !== null,
-    planeHostDir: plane.hostDir,
-    observed,
-    authPaths: srt.authPaths ?? [],
-    personas: srt.personas ?? [],
-    maxBytes: resolveSwarmSessionBriefMaxBytes(i.contextWindow),
-  })
-  counter('opening.orientation_card_bytes', card.bytes)
-  if (card.repoTopologyBytes > 0) counter('opening.repo_topology_bytes', card.repoTopologyBytes)
-  if (card.sourceDirectoryRows > 0)
-    counter('opening.source_directory_rows', card.sourceDirectoryRows)
-  if (card.omittedLines > 0) counter('opening.orientation_card_omitted_lines', card.omittedLines)
   return renderRootBrief({
     target: cfg.target,
     targetMode: targetModeOf(srt, cfg.target),
-    orientationCard: card.text,
     maxChildren: i.maxChildren,
     wireIndex: { path: planePath(plane, WIRE_INDEX_FILE) },
     ...(cfg.focusReport ? { focusReport: cfg.focusReport } : {}),
@@ -310,7 +286,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         activeChildren: () => p.busy,
         activeModes: () => p.activeModes(),
         uncollectedReports: () => p.uncollected,
-        waitForWorkers: (waitSec, idleSurface) => p.waitForWorkers(waitSec, idleSurface),
+        waitForWorkers: (waitSec, hostSummary) => p.waitForWorkers(waitSec, hostSummary),
         provesRun: () => ({ ...ctx.provesRun }),
         // The ledger's per-oracle tally equals the board's receipts (`reconcile` fails the run otherwise).
         confirmed: () => oracleClassSplit(ctx.ledger.confirmedByOracle),
@@ -322,7 +298,6 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
           authenticatedPersonaSends(ctx.ledger.sendsByPersona, srt.personas),
         personaExchanges: () => personaExchangeCounts(ctx.ledger.sendsByPersona, srt.personas),
         ...coverage,
-        unprobedRouteFamilies: () => routeLedger.unprobedRouteFamilies(),
         routeCoverage: () => rounds.routeCoverage(),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),
@@ -355,7 +330,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     routeLedger.seedServedSpecDigests(srt.phase0SpecDigests)
     // `route-coverage.json` carries `untouchedDirs` and the declared-spec ops from turn 0.
     orchestrator.spillRouteCoverage()
-    const brief = renderRootBriefFor({ ctx, scratch, maxChildren, contextWindow })
+    const brief = renderRootBriefFor({ ctx, scratch, maxChildren })
     let rootExit: MinimalWorkerStopReason | null = null
     // ONE continuous Root session on the Root's workspace: it ends on its accepted `finish_scan` or the run's stop.
     const runRootWave = async (

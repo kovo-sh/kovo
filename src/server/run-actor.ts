@@ -10,7 +10,7 @@
  *     in-flight jobs before hard-delete (`M-16` / `H-26`).
  *  3. Host-only planner control signal trust helpers (`M-47`) preventing untrusted worker
  *     `record_fact` calls from spoofing `det_lead` or `hop_checkpoint` control facts.
- *  4. Per-run budget/telemetry/code-audit helpers extracted from `execution.ts`.
+ *  4. Stateless per-run helpers extracted from `execution.ts`.
  *
  * fx-5 (Effect-Lite): teardown runs on the native `core/fx` `RunScope`. `RunContext` defers every
  * `registerResource()` onto its scope, so `drainAndDispose()` disposes run resources in strict LIFO
@@ -18,7 +18,7 @@
  * links are owned by a per-task scope that detaches them when the task settles.
  *
  * C15 split: this file is the backward-compatible facade. The FSM + shared contracts live in
- * `orchestration/run-actor-types.ts`, the `TaskSupervisor` / rejection guard / request budget tracker in
+ * `orchestration/run-actor-types.ts`, the `TaskSupervisor` / rejection guard in
  * `orchestration/run-actor-state.ts`, the stateless run helpers in `orchestration/run-actor-helpers.ts`, and
  * the Tier 3 approval coordinator core in `orchestration/run-actor-handlers.ts`; every public symbol is
  * re-exported here unchanged. `RunActor` and the concrete `RunTier3ApprovalCoordinator` stay here.
@@ -56,11 +56,7 @@ export {
   TERMINAL_RUN_ACTOR_STATES,
 } from './orchestration/run-actor-types.ts'
 export type {
-  AssignmentMetricsContext,
-  FloorMetricsContext,
   OrphanedRejectionLogEntry,
-  PhaseRequestState,
-  RequestBudgetSnapshot,
   RunActorDisposeOptions,
   RunActorOptions,
   RunActorState,
@@ -75,7 +71,6 @@ export type {
 export {
   installRunActorRejectionGuard,
   isOrphanedRunAbortError,
-  PhaseRequestBudgetTracker,
   TaskSupervisor,
 } from './orchestration/run-actor-state.ts'
 export {
@@ -85,13 +80,10 @@ export {
   PHASE_A_FLOOR_MAX_WALL_CLOCK_MS,
   PHASE_A_FLOOR_MIN_WALL_CLOCK_MS,
   PHASE_A_FLOOR_WALL_CLOCK_SHARE,
-  recordRunAssignmentMetrics,
-  recordRunFloorMetrics,
   resolveAutoApprovalDecidedBy,
   resolvePhaseAFloorWallClockMs,
   resolveRunTenantId,
   rollbackRejectedWorkerSpawn,
-  trackDetLeadFactForRun,
 } from './orchestration/run-actor-helpers.ts'
 
 const DEFAULT_HISTORY_LIMIT = 64

@@ -491,8 +491,8 @@ function routeLedger() {
     target: ORIGIN,
     counter: (n, d = 1) => void (counters[n] = (counters[n] ?? 0) + d),
     personas: [
-      { id: 'principal_a', authenticated: true, tenant: 't1', role: 'member' },
-      { id: 'principal_b', authenticated: true, tenant: 't2', role: 'member' },
+      { id: 'principal_a', authenticated: true },
+      { id: 'principal_b', authenticated: true },
     ],
     onAnomaly: a => void posted.push(a),
   })

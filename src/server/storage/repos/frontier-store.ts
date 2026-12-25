@@ -15,13 +15,9 @@ export interface FrontierItem<P = unknown> {
   readonly itemKey: string
   /** Record kind: obligation `lead`s, retained `observation`s, or the owner's `meta` checkpoint rows. */
   readonly lane: string
-  readonly protocol: string
   readonly origin: string
   readonly classSig: string
   readonly status: string
-  /** Class-independent base priority. */
-  readonly score: number
-  /** Stable tie-break (ascending) for equal scores, so `$0` cassette playback stays deterministic. */
   readonly tieKey: string
   readonly features: Readonly<Record<string, FrontierFeatureValue>>
   readonly payload: P
@@ -46,15 +42,15 @@ const matches = (it: Pick<FrontierItem, 'lane' | 'status' | 'classSig'>, f: Fron
   !f || ((f.lane === undefined || it.lane === f.lane) && (f.status === undefined || it.status === f.status) && (f.classSig === undefined || it.classSig === f.classSig))
 
 interface FrontierRow {
-  id: number; item_key: string; lane: string; protocol: string; origin: string; class_sig: string; status: string
-  score: number; tie_key: string; features_json: string; payload_json: string; attempts: number
+  id: number; item_key: string; lane: string; origin: string; class_sig: string; status: string
+  tie_key: string; features_json: string; payload_json: string; attempts: number
 }
 
 const frontierCodec: RowCodec<FrontierRow> = {
   source: FRONTIER_ITEMS_TABLE,
   columns: {
-    id: sqlNumber, item_key: sqlText, lane: sqlText, protocol: sqlText, origin: sqlText, class_sig: sqlText,
-    status: sqlText, score: sqlNumber, tie_key: sqlText, features_json: sqlText, payload_json: sqlText,
+    id: sqlNumber, item_key: sqlText, lane: sqlText, origin: sqlText, class_sig: sqlText,
+    status: sqlText, tie_key: sqlText, features_json: sqlText, payload_json: sqlText,
     attempts: sqlNumber,
   },
 }
@@ -92,12 +88,13 @@ export class FrontierStore<P = unknown> implements FrontierBacking<P> {
   }
 
   private prepare() {
-    const t = FRONTIER_ITEMS_TABLE, cols = 'id, item_key, lane, protocol, origin, class_sig, status, score, tie_key, features_json, payload_json, attempts'
+    const t = FRONTIER_ITEMS_TABLE, cols = 'id, item_key, lane, origin, class_sig, status, tie_key, features_json, payload_json, attempts'
     return {
+      // `protocol` / `score` are retired NOT NULL columns of existing stores: written as constants, never read.
       upsert: this.db.prepare(`INSERT INTO ${t} (run_id, item_key, lane, protocol, origin, class_sig, status, score, tie_key, features_json, payload_json, attempts, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (run_id, item_key) DO UPDATE SET lane = excluded.lane, protocol = excluded.protocol, origin = excluded.origin, class_sig = excluded.class_sig,
-          status = excluded.status, score = excluded.score, tie_key = excluded.tie_key, features_json = excluded.features_json, payload_json = excluded.payload_json,
+        VALUES (?, ?, ?, '', ?, ?, ?, 0, ?, ?, ?, ?, ?)
+        ON CONFLICT (run_id, item_key) DO UPDATE SET lane = excluded.lane, origin = excluded.origin, class_sig = excluded.class_sig,
+          status = excluded.status, tie_key = excluded.tie_key, features_json = excluded.features_json, payload_json = excluded.payload_json,
           attempts = excluded.attempts, updated_at = excluded.updated_at`),
       get: this.db.prepare(`SELECT ${cols} FROM ${t} WHERE run_id = ? AND item_key = ?`),
       scan: this.db.prepare(`SELECT ${cols} FROM ${t} WHERE run_id = ? AND id > ? ORDER BY id ASC LIMIT ?`),
@@ -106,7 +103,7 @@ export class FrontierStore<P = unknown> implements FrontierBacking<P> {
 
   put(item: FrontierItem<P>): void {
     const attempts = Math.max(0, Math.floor(item.attempts))
-    this.stmts.upsert.run(this.runId, item.itemKey, item.lane, item.protocol, item.origin, item.classSig, item.status, item.score,
+    this.stmts.upsert.run(this.runId, item.itemKey, item.lane, item.origin, item.classSig, item.status,
       item.tieKey, JSON.stringify(item.features), JSON.stringify(item.payload), attempts, Date.now())
   }
 
@@ -146,20 +143,10 @@ export class FrontierStore<P = unknown> implements FrontierBacking<P> {
 
   private fromRow(row: FrontierRow): FrontierItem<P> {
     return {
-      itemKey: row.item_key, lane: row.lane, protocol: row.protocol, origin: row.origin, classSig: row.class_sig, status: row.status,
-      score: row.score, tieKey: row.tie_key, features: JSON.parse(row.features_json) as Record<string, FrontierFeatureValue>,
+      itemKey: row.item_key, lane: row.lane, origin: row.origin, classSig: row.class_sig, status: row.status,
+      tieKey: row.tie_key, features: JSON.parse(row.features_json) as Record<string, FrontierFeatureValue>,
       payload: JSON.parse(row.payload_json) as P, attempts: row.attempts,
     }
   }
 }
 
-export type FrontierProtocol = 'rest' | 'graphql' | 'trpc' | 'next_action'
-
-/** Wire protocol of an operation key (`trpc:` / `graphql:` / `next_action:` prefixes or multiplexed `#gql:` / `#next-action:` fragments). */
-export function frontierProtocol(operationKey: string): FrontierProtocol {
-  const k = operationKey.trim().toLowerCase()
-  if (k.startsWith('trpc:') || k.includes('#trpc:')) return 'trpc'
-  if (k.startsWith('graphql:') || k.includes('#gql:') || k.includes('#graphql:')) return 'graphql'
-  if (k.startsWith('next_action:') || k.includes('#next-action:')) return 'next_action'
-  return 'rest'
-}

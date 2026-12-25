@@ -30,10 +30,7 @@ import {
 } from '../src/server/engine/coding-swarm/run-stop-gate.ts'
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { renderSwarmBoardEvent, SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import {
-  proportionalByteShares,
-  renderSharedPlaneFacts,
-} from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
+import { renderSharedPlaneFacts } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { SESSION_OPENING_TAIL } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import {
   boardSectionTitle,
@@ -142,21 +139,6 @@ describe('RunStopGate (typed trips, OperatorBudget, dispose teardown)', () => {
     assert.equal(runStopReason(null, true, null), 'engine_error')
     assert.equal(runStopReason(null, false, { rootExit: 'empty_response' }), 'root_empty_response')
     assert.equal(runStopReason(null, false, { rootExit: null }), 'finished')
-  })
-})
-
-describe('proportionalByteShares', () => {
-  const sec = (overhead: number, body: number) => ({ overhead, body })
-  it('grants every whole need when the sections fit', () => {
-    assert.deepEqual(proportionalByteShares(100, [sec(5, 5), sec(5, 0), sec(5, 25)]), [10, 0, 30])
-  })
-  it('keeps each overhead and shares the rest by body bytes when they overflow', () => {
-    const shares = proportionalByteShares(100, [sec(10, 300), sec(10, 0), sec(10, 100)])
-    assert.deepEqual(shares, [70, 0, 30])
-    assert.ok(shares.reduce((a, n) => a + n, 0) <= 100)
-  })
-  it('shares whole needs proportionally when even the overheads overflow', () => {
-    assert.deepEqual(proportionalByteShares(10, [sec(15, 15), sec(5, 5)]), [7, 2])
   })
 })
 
