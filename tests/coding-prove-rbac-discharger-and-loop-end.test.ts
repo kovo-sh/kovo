@@ -122,16 +122,19 @@ async function startApp(t: TestContext, twin: Twin) {
       ? [403, { error: 'forbidden' }]
       : [200, report]
   }
-  const { origin } = await listenDisposable(t, async (req: IncomingMessage, res: ServerResponse) => {
-    const who = Object.keys(PERSONAS).find(id => bearerOf(id) === req.headers.authorization)
-    const url = new URL(req.url ?? '/', 'http://app-a.test')
-    const gql = url.pathname === '/graphql' ? await gqlRequestOf(req) : null
-    const [status, body] = gql === null ? reply(who, url) : gqlReply(who, gql)
-    const line = gql === null ? req.url : `${gql.kind} ${gql.id}${gql.exported ? ' export' : ''}`
-    wire.push(`${who ?? 'anon'} ${req.method} ${line} ${status}`)
-    res.writeHead(status, { 'content-type': 'application/json' })
-    res.end(JSON.stringify(body))
-  })
+  const { origin } = await listenDisposable(
+    t,
+    async (req: IncomingMessage, res: ServerResponse) => {
+      const who = Object.keys(PERSONAS).find(id => bearerOf(id) === req.headers.authorization)
+      const url = new URL(req.url ?? '/', 'http://app-a.test')
+      const gql = url.pathname === '/graphql' ? await gqlRequestOf(req) : null
+      const [status, body] = gql === null ? reply(who, url) : gqlReply(who, gql)
+      const line = gql === null ? req.url : `${gql.kind} ${gql.id}${gql.exported ? ' export' : ''}`
+      wire.push(`${who ?? 'anon'} ${req.method} ${line} ${status}`)
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    },
+  )
   return { origin, wire }
 }
 
@@ -163,10 +166,7 @@ const tacticLinesOf = (out: { readonly hint?: string | undefined }): string[] =>
 async function withRun(
   t: TestContext,
   twin: Twin,
-  body: (
-    prove: (script: string) => ReturnType<typeof proveOnce>,
-    origin: string,
-  ) => Promise<void>,
+  body: (prove: (script: string) => ReturnType<typeof proveOnce>, origin: string) => Promise<void>,
   recon: string | null = ROLE_ORDER,
 ): Promise<void> {
   const { origin, wire } = await startApp(t, twin)
@@ -280,7 +280,12 @@ describe('M3d: a GraphQL POST read is re-sent by its decoded operation', () => {
   const SHARED_ID = SHARED.split('/').at(-1)!
   const scriptsOf = (origin: string, query: string) => {
     const post = (who: string, id: string, extra: Readonly<Record<string, string>> = {}) => {
-      const headers = { 'content-type': 'application/json', origin, referer: `${origin}/`, ...extra }
+      const headers = {
+        'content-type': 'application/json',
+        origin,
+        referer: `${origin}/`,
+        ...extra,
+      }
       const init = { method: 'POST', headers, body: JSON.stringify({ query, variables: { id } }) }
       return `await kovo.user('${who}').fetch('/graphql', ${JSON.stringify(init)})`
     }
