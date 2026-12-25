@@ -7,10 +7,11 @@
  *   - `locateOwnedRowKeys`: the rows of one table a persona's live anchors reach through declared FKs, the candidates its
  *     live custody walk (`lab-db-seed-adoption-fk-walk.ts`) can prove, however many (a composite-key row by its
  *     `compositeRowPk`). It proves nothing: the caller captures the ones it claims.
- *   - `scanGrantRowsOf`: every row of every table (keyed or not) of every database, for the caller to reduce host-side before anything is signed.
+ *   - `scanGrantRowsOf`: every row of every table (keyed or not) of every database, for the caller to reduce host-side
+ *     before anything is signed; a keyless table the grant walk cannot hop through is named, never claimed covered.
  * Never throws (a typed refusal; an aborted read is `read_aborted`) and never branches on a table or column name.
  */
-import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
+import type { DbOmittedTable, DbRowObservation } from '../../host-db-snapshot-log.ts'
 import type { DbForeignKey, DbPlant, DbRowRef, DbSchemaGraph, DbTableSchema } from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'
 import type { CreatePlant } from './db-row-create-scan.ts'
@@ -102,9 +103,12 @@ export async function locateAddressedRow(
 }
 
 /**
- * Every row of every one of `plants`, host-side only (module doc). No table is left out: one declaring no primary key may
- * hold a grant too, its rows keyed by their whole cell tuple (`readTableRows`). A row of a database other than `home`
- * carries that database's index in its table name, so two databases' rows never share one key.
+ * Every row of every one of `plants`, host-side only (module doc). A table declaring no primary key may hold a grant
+ * too, its rows keyed by their whole cell tuple (`readTableRows`). No cell carries such a key, so the grant walk
+ * (`carriesToken`) reaches a keyless row only through a cell spelling a keyed row's key, and never walks on from it
+ * through any other value: a keyless table one of whose rows shares such a value with another row may join it unwalked
+ * (`unwalkableKeyless`), so it is named in `omittedTables` (`no_primary_key`) and its rows are left out. A row of a database other than `home` carries that
+ * database's index in its table name, so two databases' rows never share one key.
  */
 export async function scanGrantRowsOf(
   plants: readonly CreatePlant[],
@@ -114,16 +118,62 @@ export async function scanGrantRowsOf(
   const scans = await Promise.all(
     plants.map(async p => ({
       at: p.plantIndex,
+      graph: p.graph,
       read: await readTableRows(p.plant, p.graph, [...p.graph.tables.keys()], signal),
     })),
   )
   const rows: DbRowObservation[] = []
-  for (const { at, read } of scans) {
+  const keyless = new Set<string>()
+  for (const { at, graph, read } of scans) {
     if (read.kind !== 'complete') return read
-    for (const r of read.rows)
-      rows.push(at === home ? r : { ...r, table: JSON.stringify(['lab_db', at, r.table]) })
+    const placed = (table: string): string =>
+      at === home ? table : JSON.stringify(['lab_db', at, table])
+    for (const [table, schema] of graph.tables)
+      if (schema.primaryKey.length === 0) keyless.add(placed(table))
+    for (const r of read.rows) rows.push({ ...r, table: placed(r.table) })
   }
-  return { kind: 'complete', rows, links: [], omittedTables: [] }
+  const omitted = unwalkableKeyless(rows, keyless)
+  return {
+    kind: 'complete',
+    rows: rows.filter(r => !omitted.has(r.table)),
+    links: [],
+    omittedTables: [...omitted]
+      .sort(byText)
+      .map((table): DbOmittedTable => ({ table, reason: 'no_primary_key' })),
+  }
+}
+
+/** `s` lower-cased, its letters and digits alone: an app may join on any case or separator spelling of one value. */
+function joinFold(s: string): string {
+  let out = ''
+  for (const ch of s.toLowerCase())
+    if (ch !== ch.toUpperCase() || (ch >= '0' && ch <= '9')) out += ch
+  return out
+}
+
+/**
+ * The `keyless` tables a row of which holds a value (`joinFold`) another row holds too, unless the cell spells the key
+ * of a keyed table's row: the walk reaches both rows through that row, so that join is walked.
+ */
+function unwalkableKeyless(
+  rows: readonly DbRowObservation[],
+  keyless: ReadonlySet<string>,
+): Set<string> {
+  const keys = new Set(rows.filter(r => !keyless.has(r.table)).map(r => r.pk))
+  const texts = (r: DbRowObservation): string[] =>
+    r.cells.flatMap(c => (c.value.kind === 'text' ? [c.value.spelling] : []))
+  const holders = new Map<string, number>()
+  for (const r of rows)
+    for (const v of new Set(texts(r).map(joinFold))) holders.set(v, (holders.get(v) ?? 0) + 1)
+  const out = new Set<string>()
+  for (const r of rows) {
+    if (!keyless.has(r.table)) continue
+    const joins = texts(r)
+      .filter(t => !keys.has(t))
+      .map(joinFold)
+    if (joins.some(v => v !== '' && holders.get(v)! > 1)) out.add(r.table)
+  }
+  return out
 }
 
 /** One declared FK `from` of table `via`, walked from the row it references to the rows of `via` holding it. */

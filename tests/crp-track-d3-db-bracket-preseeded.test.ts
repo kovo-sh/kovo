@@ -496,6 +496,20 @@ describe('CRP D3: a pre-seeded row as the DB write bracket target', () => {
     assertNeverBracketed(r, 'actor_linked')
   })
 
+  it('pmr-baf70646dfab: a grant through keyless team tables the walk cannot hop through: refused', async t => {
+    const seed = `
+      CREATE TABLE crew_shares (subject TEXT, crew_id TEXT);
+      CREATE TABLE crews (id TEXT, label TEXT);
+      CREATE TABLE crew_members (crew_id TEXT, member TEXT);
+      INSERT INTO crew_shares VALUES ('${bob.record}', 'crew-1');
+      INSERT INTO crews VALUES ('crew-1', 'Ops');
+      INSERT INTO crew_members VALUES ('crew-1', '${alice.user}')`
+    assertNeverBracketed(
+      await prove(t, { app: 'vulnerable', seed }),
+      'frontier.db_row_diff_snapshot_truncated',
+    )
+  })
+
   /** 600 more records of an uninvolved user: a table hundreds of rows deep. */
   const CROWD = `
     INSERT INTO orgs (id, name) VALUES ('org-crowd', 'Crowd');
