@@ -314,6 +314,7 @@
     "src/server/kernel/support/compute-expr-wire.ts",
     "src/server/kernel/support/conserved-balance-window.ts",
     "src/server/kernel/support/conversion-guards.ts",
+    "src/server/kernel/support/credential-redemption-own-value.ts",
     "src/server/kernel/support/csrf-browser-delivery.ts",
     "src/server/kernel/support/custody-channels.ts",
     "src/server/kernel/support/custody-reject-map.ts",
@@ -4873,6 +4874,16 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/credential-redemption-own-value.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
       ]
     },
     {

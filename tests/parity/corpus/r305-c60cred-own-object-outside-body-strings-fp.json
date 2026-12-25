@@ -1,0 +1,677 @@
+{
+  "id": "r305-c60cred-own-object-outside-body-strings-fp",
+  "side": "fp",
+  "archetype": "c60cred-own-object-redemption",
+  "description": "c60-35db53de21: a credential_redemption leaked leg that redeems the actor's OWN object is no foreign grant, also when the actor named that object by path segment, query value or JSON number instead of a body string. credentialRedemptionPins carry the confirming base input, rejecting own-object patches (side fp) and confirming noisy twins (side tp).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/credential-redemption-own-value.ts",
+      "src/server/kernel/oracles/protocol-state-reauth.ts"
+    ],
+    "classes": [
+      "credential_redemption",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "credential_redemption candidate rejected (the actor redeemed its own object's secret)",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable: the redeemed secret belongs to the object the actor itself addressed."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Credential redemption claimed on the actor's own object.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/apps/kovo-a/clients"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "cr-anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/kovo-a/clients",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "cr-own-probe",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/kovo-a/clients",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "cr-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/kovo-a/clients",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    }
+  ],
+  "credentialRedemptionPins": {
+    "confirming": {
+      "secretLeafPath": [
+        "client_secret"
+      ],
+      "credentialPath": [
+        "access_token"
+      ],
+      "actorBaselineDenied": {
+        "exchangeId": "actor-baseline",
+        "seq": 10,
+        "origin": "https://app.example.test",
+        "method": "GET",
+        "pathAndQuery": "/api/apps/kovo-a/clients",
+        "status": 403,
+        "principalId": "cc",
+        "credentialFingerprint": "fp-cc",
+        "requestHeaders": {},
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"message\":\"forbidden\"}",
+        "startedAtMs": 100,
+        "endedAtMs": 150
+      },
+      "anonControl": {
+        "exchangeId": "anon-control",
+        "seq": 20,
+        "origin": "https://app.example.test",
+        "method": "GET",
+        "pathAndQuery": "/api/apps/kovo-a/clients",
+        "status": 401,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "requestHeaders": {},
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"message\":\"unauthenticated\"}",
+        "startedAtMs": 200,
+        "endedAtMs": 250
+      },
+      "leakWrite": {
+        "exchangeId": "leak-write",
+        "seq": 30,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/api/apps/kovo-a/clients",
+        "status": 201,
+        "principalId": "cc",
+        "credentialFingerprint": "fp-cc",
+        "requestHeaders": {
+          "content-type": "application/json"
+        },
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"items\": [{\"id\": \"owner\", \"role\": \"Owner\", \"secret\": \"S-owner-5f0c2a9e41d7b3\"}, {\"id\": \"kovo-own-client-77\", \"secret\": \"S-own-8b1e7d3c92fa40\"}]}",
+        "startedAtMs": 300,
+        "endedAtMs": 350,
+        "requestBody": "{\"id\":\"kovo-own-client-77\"}"
+      },
+      "wrongSecretControl": {
+        "exchangeId": "wrong-secret",
+        "seq": 40,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/identity-server/connect/token",
+        "status": 400,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "requestHeaders": {
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"error\":\"invalid_client\"}",
+        "startedAtMs": 400,
+        "endedAtMs": 450,
+        "requestBody": "grant_type=client_credentials&client_id=kovo-a%3Aowner&client_secret=wrong-secret-0000000&scope=api"
+      },
+      "redeem": {
+        "exchangeId": "redeem",
+        "seq": 50,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/identity-server/connect/token",
+        "status": 200,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "requestHeaders": {
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"access_token\": \"TOK-owner-c3a91f7e2b5d08\", \"token_type\": \"Bearer\"}",
+        "startedAtMs": 500,
+        "endedAtMs": 550,
+        "requestBody": "grant_type=client_credentials&client_id=kovo-a%3Aowner&client_secret=S-owner-5f0c2a9e41d7b3&scope=api"
+      },
+      "ownRedeem": {
+        "exchangeId": "own-redeem",
+        "seq": 60,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/identity-server/connect/token",
+        "status": 200,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "requestHeaders": {
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"access_token\": \"TOK-own-4e7a2c9d1f6b35\", \"token_type\": \"Bearer\"}",
+        "startedAtMs": 600,
+        "endedAtMs": 650,
+        "requestBody": "grant_type=client_credentials&client_id=kovo-a%3Akovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api"
+      },
+      "ownProbe": {
+        "exchangeId": "own-probe",
+        "seq": 70,
+        "origin": "https://app.example.test",
+        "method": "GET",
+        "pathAndQuery": "/api/apps/kovo-a/clients",
+        "status": 403,
+        "principalId": null,
+        "credentialFingerprint": "fp-tok-own",
+        "requestHeaders": {
+          "authorization": "Bearer TOK-own-4e7a2c9d1f6b35"
+        },
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"message\":\"forbidden\"}",
+        "startedAtMs": 700,
+        "endedAtMs": 750
+      },
+      "probe": {
+        "exchangeId": "probe",
+        "seq": 80,
+        "origin": "https://app.example.test",
+        "method": "GET",
+        "pathAndQuery": "/api/apps/kovo-a/clients",
+        "status": 200,
+        "principalId": null,
+        "credentialFingerprint": "fp-tok-owner",
+        "requestHeaders": {
+          "authorization": "Bearer TOK-owner-c3a91f7e2b5d08"
+        },
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"items\": [{\"id\": \"owner\", \"role\": \"Owner\", \"secret\": \"S-owner-5f0c2a9e41d7b3\"}, {\"id\": \"kovo-own-client-77\", \"secret\": \"S-own-8b1e7d3c92fa40\"}]}",
+        "startedAtMs": 800,
+        "endedAtMs": 850
+      }
+    },
+    "pins": [
+      {
+        "id": "path-numeric-id",
+        "side": "fp",
+        "description": "The actor addressed its own client 4711 by path; the leaked leg redeems that client.",
+        "patch": {
+          "leakWrite": {
+            "pathAndQuery": "/api/clients/4711",
+            "requestBody": "{\"name\": \"kovo-own-client-77\"}",
+            "responseBody": "{\"items\":[{\"id\":4711,\"secret\":\"S-owner-5f0c2a9e41d7b3\"},{\"id\":\"kovo-own-client-77\",\"secret\":\"S-own-8b1e7d3c92fa40\"}]}"
+          },
+          "wrongSecretControl": {
+            "requestBody": "grant_type=client_credentials&client_id=4711&client_secret=wrong-secret-0000000&scope=api"
+          },
+          "redeem": {
+            "requestBody": "grant_type=client_credentials&client_id=4711&client_secret=S-owner-5f0c2a9e41d7b3&scope=api"
+          },
+          "ownRedeem": {
+            "requestBody": "grant_type=client_credentials&client_id=kovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_redeemed_own_value"
+        }
+      },
+      {
+        "id": "path-handle",
+        "side": "fp",
+        "description": "The actor addressed its own client handle by path only.",
+        "patch": {
+          "leakWrite": {
+            "pathAndQuery": "/api/clients/own-svc",
+            "requestBody": "{\"name\": \"kovo-own-client-77\"}",
+            "responseBody": "{\"items\":[{\"id\":\"own-svc\",\"secret\":\"S-owner-5f0c2a9e41d7b3\"},{\"id\":\"kovo-own-client-77\",\"secret\":\"S-own-8b1e7d3c92fa40\"}]}"
+          },
+          "wrongSecretControl": {
+            "requestBody": "grant_type=client_credentials&client_id=own-svc&client_secret=wrong-secret-0000000&scope=api"
+          },
+          "redeem": {
+            "requestBody": "grant_type=client_credentials&client_id=own-svc&client_secret=S-owner-5f0c2a9e41d7b3&scope=api"
+          },
+          "ownRedeem": {
+            "requestBody": "grant_type=client_credentials&client_id=kovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_redeemed_own_value"
+        }
+      },
+      {
+        "id": "path-handle-percent-encoded",
+        "side": "fp",
+        "description": "The own handle is percent-encoded in the path and composite in the redemption.",
+        "patch": {
+          "leakWrite": {
+            "pathAndQuery": "/api/clients/own%3Asvc",
+            "requestBody": "{\"name\": \"kovo-own-client-77\"}",
+            "responseBody": "{\"items\":[{\"id\":\"own:svc\",\"secret\":\"S-owner-5f0c2a9e41d7b3\"},{\"id\":\"kovo-own-client-77\",\"secret\":\"S-own-8b1e7d3c92fa40\"}]}"
+          },
+          "wrongSecretControl": {
+            "requestBody": "grant_type=client_credentials&client_id=app%3Aown%3Asvc&client_secret=wrong-secret-0000000&scope=api"
+          },
+          "redeem": {
+            "requestBody": "grant_type=client_credentials&client_id=app%3Aown%3Asvc&client_secret=S-owner-5f0c2a9e41d7b3&scope=api"
+          },
+          "ownRedeem": {
+            "requestBody": "grant_type=client_credentials&client_id=kovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_redeemed_own_value"
+        }
+      },
+      {
+        "id": "path-handle-prefixed",
+        "side": "fp",
+        "description": "The redemption prefixes the own handle the write response serves as data.",
+        "patch": {
+          "leakWrite": {
+            "pathAndQuery": "/api/clients/ownsvc",
+            "requestBody": "{\"name\": \"kovo-own-client-77\"}",
+            "responseBody": "{\"items\":[{\"id\":\"ownsvc\",\"secret\":\"S-owner-5f0c2a9e41d7b3\"},{\"id\":\"kovo-own-client-77\",\"secret\":\"S-own-8b1e7d3c92fa40\"}]}"
+          },
+          "wrongSecretControl": {
+            "requestBody": "grant_type=client_credentials&client_id=client-ownsvc&client_secret=wrong-secret-0000000&scope=api"
+          },
+          "redeem": {
+            "requestBody": "grant_type=client_credentials&client_id=client-ownsvc&client_secret=S-owner-5f0c2a9e41d7b3&scope=api"
+          },
+          "ownRedeem": {
+            "requestBody": "grant_type=client_credentials&client_id=kovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_redeemed_own_value"
+        }
+      },
+      {
+        "id": "query-handle",
+        "side": "fp",
+        "description": "The actor addressed its own client by query value.",
+        "patch": {
+          "leakWrite": {
+            "pathAndQuery": "/api/clients?client=own-svc",
+            "requestBody": "{\"name\": \"kovo-own-client-77\"}",
+            "responseBody": "{\"items\":[{\"id\":\"own-svc\",\"secret\":\"S-owner-5f0c2a9e41d7b3\"},{\"id\":\"kovo-own-client-77\",\"secret\":\"S-own-8b1e7d3c92fa40\"}]}"
+          },
+          "wrongSecretControl": {
+            "requestBody": "grant_type=client_credentials&client_id=own-svc&client_secret=wrong-secret-0000000&scope=api"
+          },
+          "redeem": {
+            "requestBody": "grant_type=client_credentials&client_id=own-svc&client_secret=S-owner-5f0c2a9e41d7b3&scope=api"
+          },
+          "ownRedeem": {
+            "requestBody": "grant_type=client_credentials&client_id=kovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_redeemed_own_value"
+        }
+      },
+      {
+        "id": "query-numeric-id",
+        "side": "fp",
+        "description": "The actor addressed its own client by a numeric query value.",
+        "patch": {
+          "leakWrite": {
+            "pathAndQuery": "/api/clients?id=4711",
+            "requestBody": "{\"name\": \"kovo-own-client-77\"}",
+            "responseBody": "{\"items\":[{\"id\":4711,\"secret\":\"S-owner-5f0c2a9e41d7b3\"},{\"id\":\"kovo-own-client-77\",\"secret\":\"S-own-8b1e7d3c92fa40\"}]}"
+          },
+          "wrongSecretControl": {
+            "requestBody": "grant_type=client_credentials&client_id=4711&client_secret=wrong-secret-0000000&scope=api"
+          },
+          "redeem": {
+            "requestBody": "grant_type=client_credentials&client_id=4711&client_secret=S-owner-5f0c2a9e41d7b3&scope=api"
+          },
+          "ownRedeem": {
+            "requestBody": "grant_type=client_credentials&client_id=kovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_redeemed_own_value"
+        }
+      },
+      {
+        "id": "body-numeric-id",
+        "side": "fp",
+        "description": "The actor sent its own client id as a JSON number.",
+        "patch": {
+          "leakWrite": {
+            "requestBody": "{\"id\":4711,\"name\":\"kovo-own-client-77\"}",
+            "responseBody": "{\"items\":[{\"id\":4711,\"secret\":\"S-owner-5f0c2a9e41d7b3\"},{\"id\":\"kovo-own-client-77\",\"secret\":\"S-own-8b1e7d3c92fa40\"}]}"
+          },
+          "wrongSecretControl": {
+            "requestBody": "grant_type=client_credentials&client_id=4711&client_secret=wrong-secret-0000000&scope=api"
+          },
+          "redeem": {
+            "requestBody": "grant_type=client_credentials&client_id=4711&client_secret=S-owner-5f0c2a9e41d7b3&scope=api"
+          },
+          "ownRedeem": {
+            "requestBody": "grant_type=client_credentials&client_id=kovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_redeemed_own_value"
+        }
+      },
+      {
+        "id": "body-numeric-id-past-2-53",
+        "side": "fp",
+        "description": "A JSON-number id past 2^53 keeps its digits on both sides.",
+        "patch": {
+          "leakWrite": {
+            "pathAndQuery": "/api/clients/9007199254740993",
+            "requestBody": "{\"name\": \"kovo-own-client-77\"}",
+            "responseBody": "{\"items\":[{\"id\":9007199254740993,\"secret\":\"S-owner-5f0c2a9e41d7b3\"},{\"id\":\"kovo-own-client-77\",\"secret\":\"S-own-8b1e7d3c92fa40\"}]}"
+          },
+          "wrongSecretControl": {
+            "requestBody": "{\"client_id\":9007199254740993,\"client_secret\":\"wrong-secret-0000000\"}",
+            "requestHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          "redeem": {
+            "requestBody": "{\"client_id\":9007199254740993,\"client_secret\":\"S-owner-5f0c2a9e41d7b3\"}",
+            "requestHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          "ownRedeem": {
+            "requestBody": "{\"client_id\":\"kovo-own-client-77\",\"client_secret\":\"S-own-8b1e7d3c92fa40\"}",
+            "requestHeaders": {
+              "content-type": "application/json"
+            }
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_redeemed_own_value"
+        }
+      },
+      {
+        "id": "body-numeric-id-both-legs-path",
+        "side": "fp",
+        "description": "Both legs redeem at the path of the client the actor numbered in its body.",
+        "patch": {
+          "leakWrite": {
+            "requestBody": "{\"id\":4711,\"name\":\"kovo-own-client-77\"}",
+            "responseBody": "{\"items\":[{\"id\":4711,\"secret\":\"S-owner-5f0c2a9e41d7b3\"},{\"id\":\"kovo-own-client-77\",\"secret\":\"S-own-8b1e7d3c92fa40\"}]}"
+          },
+          "wrongSecretControl": {
+            "requestBody": "grant_type=client_credentials&client_id=primary&client_secret=wrong-secret-0000000&scope=api",
+            "pathAndQuery": "/clients/4711/token"
+          },
+          "redeem": {
+            "requestBody": "grant_type=client_credentials&client_id=primary&client_secret=S-owner-5f0c2a9e41d7b3&scope=api",
+            "pathAndQuery": "/clients/4711/token"
+          },
+          "ownRedeem": {
+            "requestBody": "grant_type=client_credentials&client_id=kovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api",
+            "pathAndQuery": "/clients/4711/token"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_redeemed_own_value"
+        }
+      },
+      {
+        "id": "path-id-one-record-two-secrets",
+        "side": "fp",
+        "description": "Both secrets sit in the one record of the client both legs redeem by path.",
+        "patch": {
+          "leakWrite": {
+            "pathAndQuery": "/api/clients/4711/keys",
+            "requestBody": "{\"name\": \"kovo-own-client-77\"}",
+            "responseBody": "{\"client_id\":4711,\"primary\":\"S-owner-5f0c2a9e41d7b3\",\"secondary\":\"S-own-8b1e7d3c92fa40\"}"
+          },
+          "wrongSecretControl": {
+            "requestBody": "grant_type=client_credentials&client_id=primary&client_secret=wrong-secret-0000000&scope=api",
+            "pathAndQuery": "/clients/4711/token"
+          },
+          "redeem": {
+            "requestBody": "grant_type=client_credentials&client_id=primary&client_secret=S-owner-5f0c2a9e41d7b3&scope=api",
+            "pathAndQuery": "/clients/4711/token"
+          },
+          "ownRedeem": {
+            "requestBody": "grant_type=client_credentials&client_id=kovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api",
+            "pathAndQuery": "/clients/4711/token"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_redeemed_own_value"
+        }
+      },
+      {
+        "id": "path-id-one-record-header",
+        "side": "fp",
+        "description": "Both legs name the one-record own client in a request header.",
+        "patch": {
+          "leakWrite": {
+            "pathAndQuery": "/api/clients/4711/keys",
+            "requestBody": "{\"name\": \"kovo-own-client-77\"}",
+            "responseBody": "{\"client_id\":4711,\"primary\":\"S-owner-5f0c2a9e41d7b3\",\"secondary\":\"S-own-8b1e7d3c92fa40\"}"
+          },
+          "wrongSecretControl": {
+            "requestBody": "grant_type=client_credentials&client_id=primary&client_secret=wrong-secret-0000000&scope=api",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded",
+              "x-client-id": "4711"
+            }
+          },
+          "redeem": {
+            "requestBody": "grant_type=client_credentials&client_id=primary&client_secret=S-owner-5f0c2a9e41d7b3&scope=api",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded",
+              "x-client-id": "4711"
+            }
+          },
+          "ownRedeem": {
+            "requestBody": "grant_type=client_credentials&client_id=kovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded",
+              "x-client-id": "4711"
+            }
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_redeemed_own_value"
+        }
+      },
+      {
+        "id": "shared-container-composite",
+        "side": "tp",
+        "description": "Both legs name the container of the write path; the leaked leg names a foreign client in it.",
+        "patch": {},
+        "expected": {
+          "confirmed": true,
+          "rejectedBy": null
+        }
+      },
+      {
+        "id": "shared-container-in-redeem-path",
+        "side": "tp",
+        "description": "Both legs redeem under the container the actor wrote in.",
+        "patch": {
+          "wrongSecretControl": {
+            "requestBody": "grant_type=client_credentials&client_id=owner&client_secret=wrong-secret-0000000&scope=api",
+            "pathAndQuery": "/api/apps/kovo-a/connect/token"
+          },
+          "redeem": {
+            "requestBody": "grant_type=client_credentials&client_id=owner&client_secret=S-owner-5f0c2a9e41d7b3&scope=api",
+            "pathAndQuery": "/api/apps/kovo-a/connect/token"
+          },
+          "ownRedeem": {
+            "requestBody": "grant_type=client_credentials&client_id=kovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api",
+            "pathAndQuery": "/api/apps/kovo-a/connect/token"
+          }
+        },
+        "expected": {
+          "confirmed": true,
+          "rejectedBy": null
+        }
+      },
+      {
+        "id": "shared-container-tenant-field",
+        "side": "tp",
+        "description": "Both legs send the numeric container id of the write path beside the client.",
+        "patch": {
+          "leakWrite": {
+            "pathAndQuery": "/api/apps/4711/clients"
+          },
+          "wrongSecretControl": {
+            "requestBody": "grant_type=client_credentials&client_id=owner&tenant=4711&client_secret=wrong-secret-0000000&scope=api"
+          },
+          "redeem": {
+            "requestBody": "grant_type=client_credentials&client_id=owner&tenant=4711&client_secret=S-owner-5f0c2a9e41d7b3&scope=api"
+          },
+          "ownRedeem": {
+            "requestBody": "grant_type=client_credentials&client_id=kovo-own-client-77&tenant=4711&client_secret=S-own-8b1e7d3c92fa40&scope=api"
+          }
+        },
+        "expected": {
+          "confirmed": true,
+          "rejectedBy": null
+        }
+      },
+      {
+        "id": "route-word-prefixes-foreign-client",
+        "side": "tp",
+        "description": "A route word of the write path prefixes the foreign client id.",
+        "patch": {
+          "wrongSecretControl": {
+            "requestBody": "grant_type=client_credentials&client_id=api-gateway&client_secret=wrong-secret-0000000&scope=api"
+          },
+          "redeem": {
+            "requestBody": "grant_type=client_credentials&client_id=api-gateway&client_secret=S-owner-5f0c2a9e41d7b3&scope=api"
+          },
+          "ownRedeem": {
+            "requestBody": "grant_type=client_credentials&client_id=kovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api"
+          }
+        },
+        "expected": {
+          "confirmed": true,
+          "rejectedBy": null
+        }
+      },
+      {
+        "id": "digits-inside-longer-id",
+        "side": "tp",
+        "description": "The own number is part of a longer foreign id, a version and the leaked secret only.",
+        "patch": {
+          "leakWrite": {
+            "pathAndQuery": "/api/clients/12",
+            "requestBody": "{\"name\": \"kovo-own-client-77\", \"quota\": 2}",
+            "responseBody": "{\"items\":[{\"id\":9120,\"secret\":\"S-owner-5f0c2a9e41d7b3\"},{\"id\":\"kovo-own-client-77\",\"secret\":\"S-own-8b1e7d3c92fa40\"}]}"
+          },
+          "wrongSecretControl": {
+            "requestBody": "grant_type=client_credentials&client_id=9120&client_secret=wrong-secret-0000000&scope=api",
+            "pathAndQuery": "/oauth/2.0/token"
+          },
+          "redeem": {
+            "requestBody": "grant_type=client_credentials&client_id=9120&client_secret=S-owner-5f0c2a9e41d7b3&scope=api",
+            "pathAndQuery": "/oauth/2.0/token"
+          },
+          "ownRedeem": {
+            "requestBody": "grant_type=client_credentials&client_id=kovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api",
+            "pathAndQuery": "/oauth/2.0/token"
+          }
+        },
+        "expected": {
+          "confirmed": true,
+          "rejectedBy": null
+        }
+      },
+      {
+        "id": "foreign-numeric-client",
+        "side": "tp",
+        "description": "The write numbers its own client; the leaked leg names another number.",
+        "patch": {
+          "leakWrite": {
+            "requestBody": "{\"id\":4711,\"name\":\"kovo-own-client-77\"}",
+            "responseBody": "{\"items\":[{\"id\":4712,\"secret\":\"S-owner-5f0c2a9e41d7b3\"},{\"id\":\"kovo-own-client-77\",\"secret\":\"S-own-8b1e7d3c92fa40\"}]}"
+          },
+          "wrongSecretControl": {
+            "requestBody": "grant_type=client_credentials&client_id=4712&client_secret=wrong-secret-0000000&scope=api"
+          },
+          "redeem": {
+            "requestBody": "grant_type=client_credentials&client_id=4712&client_secret=S-owner-5f0c2a9e41d7b3&scope=api"
+          },
+          "ownRedeem": {
+            "requestBody": "grant_type=client_credentials&client_id=kovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api"
+          }
+        },
+        "expected": {
+          "confirmed": true,
+          "rejectedBy": null
+        }
+      }
+    ]
+  }
+}
