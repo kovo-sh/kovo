@@ -14,6 +14,7 @@ import { BOUNDED_REPAIR_MODEL } from './kovo-dispatch-gate-repair.mts'
 import { writeGeneratedBrief } from './log-redact.mts'
 import { DISPATCH_SCRIPT_NAME } from './merge-train-dispatch-owners.mts'
 import { leaseOriginOf, type LeaseSource } from './merge-train-lease-source.mts'
+import { withGeneratedRawFactsLine } from './raw-facts-justification.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
 
 type Env = Record<string, string | undefined>
@@ -64,7 +65,7 @@ export function writeOrphanBrief(
   brief: string,
   stream: string,
 ): GeneratedBrief {
-  const generated = generatedBriefRawTerms(brief, { stream })
+  const generated = generatedBriefRawTerms(withGeneratedRawFactsLine(brief, 'repair'), { stream })
   writeGeneratedBrief(promptFile, generated.text)
   return generated
 }

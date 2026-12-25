@@ -18,7 +18,11 @@ const { neutralizeSecurityBriefText, lintDispatchJobs } = (await import(
   neutralizeSecurityBriefText(text: string): string
   lintDispatchJobs(
     jobs: { stream: string; promptFile: string }[],
-    options: { isClaudeJob: () => boolean; readFile: (path: string) => string },
+    options: {
+      isClaudeJob: () => boolean
+      readFile: (path: string) => string
+      leaseOf: () => readonly string[]
+    },
   ): {
     jobs: {
       status: 'pass' | 'allowed' | 'fail' | 'unreadable'
@@ -58,6 +62,7 @@ export function briefLintSkip(item: BacklogItem, claudeJob: boolean): BriefLintS
   const [verdict] = lintDispatchJobs([{ stream: item.id, promptFile: file }], {
     isClaudeJob: () => claudeJob,
     readFile: path => (source.kind === 'file' ? readFileSync(path, 'utf8') : source.text),
+    leaseOf: () => item.files, // compileDag's node lease
   }).jobs
   if (verdict?.status !== 'fail') return null
   const findings = (verdict.findings ?? []).map(f => `${f.id}@L${f.line}`)

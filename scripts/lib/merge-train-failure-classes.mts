@@ -34,6 +34,7 @@ import { withFileLockSync } from './file-lock.mts'
 import { repairFailureFingerprint } from './kovo-dispatch-repair-brief.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
 import type { QueueEntry } from './merge-train-orphan-sweep.mts'
+import { generatedRawFactsLine } from './raw-facts-justification.mts'
 import { neutralizeBriefWording } from './worker-brief-neutral.mts'
 import { writeGeneratedBrief } from './log-redact.mts'
 
@@ -161,6 +162,8 @@ function briefText(cls: FailureClass, examples: readonly Observation[], branches
   return neutralizeBriefWording(
     [
       `# Systemic fix: repeat merge-train failure class ${cls.key}`,
+      '',
+      generatedRawFactsLine('repair'),
       '',
       `One failure class failed ${branches} distinct branches in the last 24h. AGENTS.md "Systemic fixes over`,
       'point patches" rule 6: fix the class at its source, not with another point repair per branch.',

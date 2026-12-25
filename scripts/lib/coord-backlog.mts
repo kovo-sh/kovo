@@ -14,6 +14,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { writeFileAtomic } from './atomic-write.mts'
 import { withFileLockSync } from './file-lock.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
+import { generatedRawFactsLine, touchesRawFactsScope } from './raw-facts-justification.mts'
 import { WORKER_SELF_CHECK_VERIFICATION_LINE } from './worker-self-check-contract.mts'
 
 export const BACKLOG_FILENAME = 'coord-backlog.jsonl'
@@ -570,6 +571,7 @@ export function generatedBrief(i: BacklogItem): string {
     '## Goal',
     i.summary,
     '',
+    ...(i.files.some(touchesRawFactsScope) ? [generatedRawFactsLine('backlog'), ''] : []),
     '## Context',
     `- Backlog item \`${i.id}\` filed by ${i.source} at ${i.createdAt}.`,
     ...(i.ref ? [`- Reference: ${i.ref}`] : []),

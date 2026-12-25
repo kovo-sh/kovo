@@ -33,6 +33,7 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync } from 'node:fs'
 import { writeGeneratedBrief } from './log-redact.mts'
 import { dirname, join } from 'node:path'
+import { generatedRawFactsLine } from './raw-facts-justification.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import {
   type FlakyRow,
@@ -123,6 +124,8 @@ export function buildFlakyBrief(row: FlakyTestRow, stream: string): string {
     `# Fix flaky test ${row.test}`,
     '',
     byOrigin.goal,
+    '',
+    generatedRawFactsLine('repair'),
     '',
     '## Evidence (flaky ledger)',
     `- test: ${row.test}`,
