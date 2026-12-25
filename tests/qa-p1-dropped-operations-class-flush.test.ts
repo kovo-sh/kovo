@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 import { newProject, newRun } from '../src/domain.ts'
 import { operationLedgerForRun } from '../src/server/boundary/ledger/operation-ledger.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
@@ -24,9 +24,12 @@ import { declaredSpecDocumentOperations } from '../src/server/discovery/graph/wo
 import { finalizePhase0DiscoverySurface } from '../src/server/discovery/providers/index.ts'
 import { ingestDeclaredSurface } from '../src/server/discovery/providers/phase0/declared-surface.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
+import { closeSharedUntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { buildStaticWorkspaceSnapshot } from '../src/server/static-workspace-snapshot.ts'
 import { Store } from '../src/server/store.ts'
+
+after(closeSharedUntrustedComputePool)
 
 const ops = (doc: Record<string, unknown>): string[] =>
   declaredSpecDocumentOperations(doc)
