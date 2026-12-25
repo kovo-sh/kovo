@@ -479,7 +479,7 @@ interface HopFact {
   readonly origin: string
   /** Target session credential values this hop minted: target-origin Set-Cookie values and carried header values. */
   readonly minted: string[]
-  /** Target-reaching (`Domain`) cookie values a NON-target response set: bound only on the attested sign-in chain. */
+  /** Target-reaching (`Domain`, or same host on another port) cookie values a NON-target response set: sign-in chain only. */
   readonly domainMinted: string[]
   readonly idTokens: IdTokenClaims[]
   /** A bare IdP-session read: only broker jar cookies rode it (no script header, body or query bytes). */
@@ -646,14 +646,14 @@ function withTargetHeaders(
   return { ...req, headers }
 }
 
-/** RFC-6265 reach of a jar entry to `url`'s origin (host-only issuer or covering `Domain`, `Secure` honored). */
+/** RFC-6265 reach of a jar entry to `url` (its host on any port or covering `Domain`, `Secure` honored). */
 function cookieReaches(entry: JarCookieEntry, url: URL): boolean {
   return jarredCookieAdmits(entry, url) && jarCookieRidesToOrigin(entry.cookie, url)
 }
 
 /**
  * The jar entries the broker's own eligibility predicate (`selectEligibleJarCookies`: host / `Domain`, expiry,
- * `Secure`, `Path`) sends on a hop to `url`, read as cross-origin so a `SameSite` cookie never counts (fail closed).
+ * `Secure`, `Path`) sends on a hop to `url`, read as cross-site so a `SameSite` cookie never counts (fail closed).
  */
 function ridingCookies(
   jar: FlowJar,
@@ -663,7 +663,7 @@ function ridingCookies(
   return selectEligibleJarCookies({
     cookies: jar.cookies.values(),
     url,
-    isCrossOriginHop: true,
+    isCrossSiteHop: true,
     activeMethod: method,
   })
 }

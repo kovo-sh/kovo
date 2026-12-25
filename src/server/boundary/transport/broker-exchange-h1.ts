@@ -11,6 +11,7 @@ import { boundSignal, httpResponse } from './pipeline.ts'
 import type { ExchangeCtx, ExchangeHooks } from './spi.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { nextRedirectHop } from '../egress/redirect-transition.ts'
+import { isSchemefulSameSite } from '../../public-suffix.ts'
 import {
   type BrokerHttpRequest,
   buildWireCredentialProvenance,
@@ -43,6 +44,8 @@ interface H1HopState extends ExchangeHopState {
   activeBody: PreparedHttp['preparedBody']
   activeHeaders: Record<string, string>
   isCrossOriginHop: boolean
+  /** Latched: the chain left the initial schemeful site at some hop, so no later hop is same-site again. */
+  isCrossSiteHop: boolean
   vaultHeaderNames: VaultHeaderNames
   cookies: HopCookieBinding
   hopBody: string | Buffer | undefined
@@ -74,6 +77,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     const fresh: Partial<H1HopState> = {
       ...this.newExchangeHopState(grant),
       isCrossOriginHop: false,
+      isCrossSiteHop: false,
       redirectPaths: [],
       redirectHopArmIdentities: [],
       csrfCarriers: [],
@@ -247,6 +251,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         this.checkH1Hop(s, req, grant)
         s.redirectOrigins.add(s.url.origin)
         s.isCrossOriginHop = s.url.origin !== s.initialOrigin
+        s.isCrossSiteHop ||= !isSchemefulSameSite(s.url, new URL(s.initialOrigin))
         // Hard invariant: NEVER forward persona credentials across cross-origin redirects.
         if (s.isCrossOriginHop) {
           s.includePersona = false
@@ -297,7 +302,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
 
         s.cookies = this.bindHopCookies(s, req, grant, {
           personaCookieRaw,
-          isCrossOriginHop: s.isCrossOriginHop,
+          isCrossSiteHop: s.isCrossSiteHop,
           activeMethod: s.activeMethod,
           deny,
         })

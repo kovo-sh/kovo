@@ -31,7 +31,8 @@ const runProveAuthHandshake = (
 ): Promise<AuthHandshakeResult> => runUnderSignal(session, raw, new AbortController().signal)
 
 const TARGET = 'http://127.0.0.1:41001'
-const IDP = 'http://127.0.0.1:41002'
+// Another host, not another port: cookies are port-blind (RFC 6265 §8.5), so a same-host IdP's cookie reaches the target.
+const IDP = 'http://localhost:41002'
 const ROGUE = 'http://127.0.0.1:41999'
 const PASSWORD = 'vault-pw-0f3a9c1e7b'
 

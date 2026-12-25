@@ -298,7 +298,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     grant: Grant,
     hop: {
       personaCookieRaw: string | undefined
-      isCrossOriginHop: boolean
+      isCrossSiteHop: boolean
       activeMethod: BrokerHttpRequest['method']
       deny: (message: string) => never
     },
@@ -317,7 +317,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     const { binding, vaultCookies, personaUpdatedAtMs } = mergeHopCookies({
       ...{ jarCookies, jarVaultRefreshedAtMs: jar?.vaultRefreshedAt ?? 0 },
       ...{ personaCookieRaw: hop.personaCookieRaw, persona, login: s.effectivePersona },
-      ...{ url, isCrossOriginHop: hop.isCrossOriginHop, activeMethod: hop.activeMethod },
+      ...{ url, isCrossSiteHop: hop.isCrossSiteHop, activeMethod: hop.activeMethod },
     })
     s.vaultCookies = vaultCookies
     // A session cookie is the server's handle on one identity. Two different personas presenting
@@ -350,7 +350,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       const one = {
         cookies: [entry],
         url,
-        isCrossOriginHop: hop.isCrossOriginHop,
+        isCrossSiteHop: hop.isCrossSiteHop,
         activeMethod: hop.activeMethod,
       }
       if (selectEligibleJarCookies(one).size === 0) continue

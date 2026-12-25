@@ -536,7 +536,7 @@ describe('DJ-RCP S2 pure lineage rules', () => {
           vaultRefreshedAt: undefined,
         },
       )
-      const key = `host:${origin}\0/\0tok`
+      const key = `host:${new URL(origin).hostname}\0/\0tok`
       jar.cookies.set(key, {
         key,
         origin,
@@ -615,7 +615,7 @@ describe('DJ-RCP S2 pure lineage rules', () => {
 
   test('CE-3/CE-4/CE-23: sent sources key the jar by entry and the vault by value; ambiguity stamps a gap', () => {
     const entry = (value: string, path = '/'): JarCookieEntry => ({
-      key: `host:${origin}\0${path}\0pref`,
+      key: `host:${new URL(origin).hostname}\0${path}\0pref`,
       origin,
       cookie: cookieOf('pref', value, path),
       setAt: 0,

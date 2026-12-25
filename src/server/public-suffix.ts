@@ -181,6 +181,22 @@ export function registrableDomain(hostname: string): string | null {
 }
 
 /**
+ * Schemeful site of `url` (HTML "obtain a site", port-blind): scheme plus registrable domain, or plus the exact host when
+ * it has none (an IP literal, `localhost`, a public suffix). Serialized as Chromium spells a top-level site.
+ */
+export function schemefulSite(url: Pick<URL, 'protocol' | 'hostname'>): string {
+  return `${url.protocol}//${registrableDomain(url.hostname) ?? url.hostname}`
+}
+
+/** Whether `a` and `b` are schemefully same-site: `http:` and `https:` of one host are two sites. */
+export function isSchemefulSameSite(
+  a: Pick<URL, 'protocol' | 'hostname'>,
+  b: Pick<URL, 'protocol' | 'hostname'>,
+): boolean {
+  return schemefulSite(a) === schemefulSite(b)
+}
+
+/**
  * ICANN-only registrable domain (ignoring PSL PRIVATE section rules).
  * Useful for identifying the underlying vendor/platform apex of a CNAME target even
  * when the vendor itself is listed in the PSL PRIVATE section (e.g. `hosting.gitbook.io`
