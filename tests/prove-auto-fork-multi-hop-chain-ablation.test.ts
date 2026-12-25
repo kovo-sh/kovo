@@ -47,7 +47,9 @@ function recordingSend(factLog: HostFactLog): CodingProveHostOptions['send'] {
     const pathAndQuery = `${url.pathname}${url.search}`
     const method = req.method.toUpperCase()
     const attestation = persona === 'anonymous' ? null : fakeBrokerPersonaAttestation(persona)
-    const auth = attestation ? { authorization: `Bearer loopback-${persona}` } : {}
+    const auth: Record<string, string> = attestation
+      ? { authorization: `Bearer loopback-${persona}` }
+      : {}
     const requestHeaders = { ...(req.headers ?? {}), ...auth }
     const startedAt = tick()
     const res = await fetch(`${req.forkDial?.loopbackOrigin ?? url.origin}${pathAndQuery}`, {

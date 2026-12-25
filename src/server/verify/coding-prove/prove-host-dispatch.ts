@@ -15,7 +15,11 @@ import { hopJarLineageOf } from '../../boundary/transport/broker-response-custod
 import { sendWithOriginDownResend } from './auto-armer/engine.ts'
 import { classifyTargetLoadStatus } from '../../target-load-policy.ts'
 import { chainAblationStamper, proveExchangeStamper } from './prove-exchange-custody.ts'
-import { ChainAblationNotSent, resolveProveWire, sendChainDecoyFirst } from './prove-chain-ablation.ts'
+import {
+  ChainAblationNotSent,
+  resolveProveWire,
+  sendChainDecoyFirst,
+} from './prove-chain-ablation.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { anonTargetRoutingHeaders } from './prove-anon-replay-headers.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
