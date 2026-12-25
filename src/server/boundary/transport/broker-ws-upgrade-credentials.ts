@@ -55,7 +55,13 @@ export interface WsUpgradeCredentials {
  * credential-free control of its probe.
  */
 const NO_WS_CREDENTIALS: WsUpgradeCredentials = Object.freeze({
-  ...{ headers: new Map(), vaultCookieNames: [], jarCookieNames: [], session: null, isolated: false },
+  ...{
+    headers: new Map(),
+    vaultCookieNames: [],
+    jarCookieNames: [],
+    session: null,
+    isolated: false,
+  },
   secrets: [],
 })
 
@@ -105,7 +111,11 @@ export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
     const jarCookies = [...(jar?.cookies.values() ?? [])]
     const { binding } = mergeHopCookies({
       ...{ jarCookies, jarVaultRefreshedAtMs: jar?.vaultRefreshedAt ?? 0 },
-      ...{ personaCookieRaw: headers.get('cookie'), persona: grant.personas?.get(personaHandle), login },
+      ...{
+        personaCookieRaw: headers.get('cookie'),
+        persona: grant.personas?.get(personaHandle),
+        login,
+      },
       // A browser never attaches a `SameSite=Strict` cookie to an upgrade a cross-site page opens.
       ...{ url, isCrossOriginHop: req.originAttestation?.kind === 'host_minted_cross_site' },
       activeMethod: 'GET',
