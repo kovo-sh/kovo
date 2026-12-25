@@ -4,6 +4,11 @@
  * `scripts/static-invariants/tier3-source-evidence-isolation.mts`, `NEUTRAL_HELPERS`).
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import {
+  lookupVulnTaxonomy,
+  vulnTaxonomyKey,
+  type TaxonomyReviewScope,
+} from '../../../vuln-taxonomy.ts'
 import { isAuthBoundaryTerminalLabel, resolveTerminalContractKind } from '../../oracle-spec.ts'
 import type { SpanCitation } from './span-attestor.ts'
 import {
@@ -301,7 +306,7 @@ export type SourceReviewFacts = {
  * Whether the reviewed class is an access-control class. When it is not (e.g. an injection sink), no caller restriction
  * exists to describe, so the four access-control facts offer exactly `not_applicable`.
  */
-export type FactScope = 'access_control' | 'not_access_control'
+export type FactScope = TaxonomyReviewScope
 
 type FactValues = { readonly [K in SourceFactKey]: readonly SourceReviewFacts[K][] }
 
@@ -358,18 +363,15 @@ export const missingCitationRoleOf = (
       !citations.some(c => c.role === role),
   ) ?? null
 
-/**
- * Whether a host vulnerability class is an access-control class: the oracle route's own `nonAuthz` declaration, else
- * the registered terminal contract of the class. A class neither registry knows is `access_control` (fail closed: it
- * answers the full fact set).
- */
-export function factScopeOf(vulnClass: string): FactScope {
-  const route = resolveOracleRoute(vulnClass)
-  if (route !== null) return routeSettlesNonAuthz(route) ? 'not_access_control' : 'access_control'
-  const label = vulnClass.trim().toLowerCase()
+/** The class of a board lead that names no oracle (the word the case file uses for an unstated mode). */
+export const UNSPECIFIED_CLASS = 'unspecified'
+
+/** The scope a registered terminal contract settles for `label` (`null`: no contract is registered for it). */
+function terminalScopeOf(label: string): FactScope | null {
   const contract = resolveTerminalContractKind(label)
   switch (contract) {
     case null:
+      return null
     case 'access_control':
     case 'v8_dual_tenant':
     case 'v8_temporal':
@@ -390,13 +392,64 @@ export function factScopeOf(vulnClass: string): FactScope {
 }
 
 /**
- * The contract one review of `vulnClass` argues: every access-control class is the one question of who may run the
- * operation (`bola` and `intra_tenant_rbac` are one review), any other class is its own route's oracle.
+ * The class whose taxonomy entry declares another defect than the `access_control` contract the kernel settles it under
+ * (`mass_assignment`: which fields a permitted write accepts; `csrf`: whether a request proves its own origin), else
+ * `null`. Who may call the operation answers neither, so the declaration wins.
  */
-export function reviewedContractOf(vulnClass: string): string {
-  if (factScopeOf(vulnClass) === 'access_control') return 'access_control'
-  return resolveOracleRoute(vulnClass)?.canonical ?? vulnClass.trim().toLowerCase()
+function splitClassOf(vulnClass: string | undefined): string | null {
+  const entry = lookupVulnTaxonomy(vulnClass)
+  return entry?.reviewScope === 'not_access_control' &&
+    resolveTerminalContractKind(entry.id) === 'access_control'
+    ? entry.id
+    : null
 }
+
+/** What one review of a class argues: the facts it answers, and the contract its verdict settles. */
+interface ReviewClass {
+  readonly scope: FactScope
+  readonly contract: string
+}
+
+const ACCESS_CONTROL_REVIEW: ReviewClass = Object.freeze({
+  scope: 'access_control',
+  contract: 'access_control',
+})
+
+/**
+ * The one resolution behind {@link factScopeOf} and {@link reviewedContractOf}, first match wins:
+ *   1. a class {@link splitClassOf} names, by its own name or as the kernel class of its route;
+ *   2. the oracle route's own `nonAuthz` declaration;
+ *   3. the registered terminal contract of the class;
+ *   4. the `reviewScope` its taxonomy entry declares;
+ *   5. `access_control` for a class no registry knows (fail closed: it answers the full fact set).
+ */
+function reviewClassOf(vulnClass: string): ReviewClass {
+  // A registered class resolves alike however it is spelled (`mass-assignment`).
+  const label = vulnTaxonomyKey(vulnClass) ?? vulnClass.trim().toLowerCase()
+  const entry = lookupVulnTaxonomy(label)
+  const route = resolveOracleRoute(label)
+  const split = splitClassOf(label) ?? splitClassOf(route?.kernelVulnClass)
+  if (split !== null) return { scope: 'not_access_control', contract: split }
+  const ownReview = (scope: FactScope, contract: string): ReviewClass =>
+    scope === 'access_control' ? ACCESS_CONTROL_REVIEW : { scope, contract }
+  if (route !== null)
+    return ownReview(
+      routeSettlesNonAuthz(route) ? 'not_access_control' : 'access_control',
+      route.canonical,
+    )
+  const terminal = terminalScopeOf(label)
+  if (terminal !== null) return ownReview(terminal, label)
+  return entry === null ? ACCESS_CONTROL_REVIEW : ownReview(entry.reviewScope, entry.id)
+}
+
+/** Whether a host vulnerability class is reviewed as an access-control class. */
+export const factScopeOf = (vulnClass: string): FactScope => reviewClassOf(vulnClass).scope
+
+/**
+ * The contract one review of `vulnClass` argues: every access-control class is the one question of who may run the
+ * operation (`bola` and `intra_tenant_rbac` are one review), any other class is its own route's oracle or its own class.
+ */
+export const reviewedContractOf = (vulnClass: string): string => reviewClassOf(vulnClass).contract
 
 /**
  * The actors one access-control review argues about, read from its oracle route's declared persona pairing:

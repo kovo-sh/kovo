@@ -64,6 +64,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-639',
     cweFamily: AUTHORIZATION_CWE_FAMILY,
     dedupeFamily: 'authorization',
+    reviewScope: 'access_control',
     owaspCategory: 'broken-access-control',
     label: 'broken object-level authorization',
     impact: 'An authenticated actor read or changed a resource owned by another tenant or user.',
@@ -76,6 +77,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-639',
     cweFamily: AUTHORIZATION_CWE_FAMILY,
     dedupeFamily: 'authorization',
+    reviewScope: 'access_control',
     owaspCategory: 'broken-access-control',
     label: 'cross-tenant ABAC authorization bypass',
     impact:
@@ -96,6 +98,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-639',
     cweFamily: AUTHORIZATION_CWE_FAMILY,
     dedupeFamily: 'authorization',
+    reviewScope: 'access_control',
     owaspCategory: 'broken-access-control',
     label: 'cross-tenant data access',
     impact:
@@ -130,6 +133,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
       'CWE-1220',
     ],
     dedupeFamily: 'authorization',
+    reviewScope: 'access_control',
     owaspCategory: 'broken-access-control',
     label: 'broken function-level authorization',
     impact: 'A lower-privileged actor invoked a privileged function that should be role-gated.',
@@ -141,6 +145,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-915',
     cweFamily: ['CWE-915', 'CWE-285', 'CWE-863'],
     dedupeFamily: 'mass_assignment',
+    reviewScope: 'not_access_control',
     owaspCategory: 'broken-access-control',
     label: 'mass assignment',
     impact: 'An over-posted field persisted a value the actor was not allowed to set.',
@@ -159,6 +164,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-22',
     cweFamily: ['CWE-22', 'CWE-23', 'CWE-73'],
     dedupeFamily: 'path_traversal',
+    reviewScope: 'not_access_control',
     owaspCategory: 'broken-access-control',
     label: 'path traversal',
     impact: 'Path input escaped the intended base directory on the server.',
@@ -171,6 +177,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-22',
     cweFamily: ['CWE-22', 'CWE-23', 'CWE-73'],
     dedupeFamily: 'path_traversal',
+    reviewScope: 'not_access_control',
     owaspCategory: 'broken-access-control',
     label: 'archive entry traversal',
     impact:
@@ -204,6 +211,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     // One-directional: specific SQLi receipts accept generic CWE-74 proposals, never the reverse.
     cweFamily: ['CWE-89', 'CWE-564', 'CWE-74'],
     dedupeFamily: 'sqli',
+    reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'SQL injection',
     impact:
@@ -218,6 +226,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     // One-directional: specific NoSQLi receipts accept generic CWE-74 proposals, never CWE-89.
     cweFamily: ['CWE-943', 'CWE-74'],
     dedupeFamily: 'nosqli',
+    reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'NoSQL injection',
     impact: 'Injected query operators or predicates altered a server-side NoSQL query.',
@@ -230,6 +239,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-1336',
     cweFamily: ['CWE-1336', 'CWE-94', 'CWE-74'],
     dedupeFamily: 'ssti',
+    reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'server-side template injection',
     impact: 'Untrusted input was evaluated by a server-side template engine.',
@@ -251,6 +261,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-78',
     cweFamily: ['CWE-78', 'CWE-77', 'CWE-94', 'CWE-74'],
     dedupeFamily: 'cmdi',
+    reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'command injection',
     impact: 'Injected input altered a server-side OS command execution.',
@@ -265,6 +276,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     // satisfy a specific confirmed CWE-89/CWE-78/CWE-1336/CWE-943 drift check on reverify.
     cweFamily: ['CWE-74'],
     dedupeFamily: 'injection_generic',
+    reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'injection',
     impact:
@@ -278,6 +290,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-611',
     cweFamily: ['CWE-611'],
     dedupeFamily: 'xxe',
+    reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'XML external entity injection',
     impact: 'The XML parser resolved an attacker-supplied external entity or out-of-band canary.',
@@ -300,6 +313,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-444',
     cweFamily: ['CWE-444', 'CWE-436', 'CWE-525', 'CWE-524'],
     dedupeFamily: 'parser_cache',
+    reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'parser / cache differential boundary bypass',
     impact:
@@ -326,6 +340,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-79',
     cweFamily: ['CWE-79', 'CWE-80', 'CWE-83'],
     dedupeFamily: 'xss',
+    reviewScope: 'not_access_control',
     owaspCategory: 'cors-client-side',
     label: 'cross-site scripting',
     impact:
@@ -339,6 +354,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-352',
     cweFamily: ['CWE-352'],
     dedupeFamily: 'csrf',
+    reviewScope: 'not_access_control',
     owaspCategory: 'cors-client-side',
     label: 'cross-site request forgery',
     impact:
@@ -352,6 +368,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-346',
     cweFamily: ['CWE-346', 'CWE-942'],
     dedupeFamily: 'cors',
+    reviewScope: 'not_access_control',
     owaspCategory: 'cors-client-side',
     label: 'insecure postMessage origin validation',
     impact: 'A client-side postMessage handler trusted messages from an unverified origin.',
@@ -364,6 +381,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-942',
     cweFamily: ['CWE-942', 'CWE-346'],
     dedupeFamily: 'cors',
+    reviewScope: 'not_access_control',
     owaspCategory: 'cors-client-side',
     label: 'permissive CORS configuration',
     impact:
@@ -377,6 +395,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-693',
     cweFamily: ['CWE-693', 'CWE-1021'],
     dedupeFamily: 'security_headers',
+    reviewScope: 'not_access_control',
     owaspCategory: 'misconfig-exposure',
     label: 'missing or weak security headers',
     impact:
@@ -390,6 +409,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-614',
     cweFamily: ['CWE-614', 'CWE-1004', 'CWE-1275'],
     dedupeFamily: 'cookie_flags',
+    reviewScope: 'not_access_control',
     owaspCategory: 'crypto-tls-transport',
     label: 'insecure cookie attributes',
     impact: 'Session cookies lacked Secure, HttpOnly, or SameSite attributes.',
@@ -402,6 +422,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-319',
     cweFamily: ['CWE-319', 'CWE-295', 'CWE-327'],
     dedupeFamily: 'transport_crypto',
+    reviewScope: 'not_access_control',
     owaspCategory: 'crypto-tls-transport',
     label: 'weak transport or cryptographic posture',
     impact: 'Traffic or secrets relied on weak TLS/cipher settings or unencrypted transport.',
@@ -413,6 +434,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-918',
     cweFamily: ['CWE-918'],
     dedupeFamily: 'ssrf',
+    reviewScope: 'not_access_control',
     owaspCategory: 'ssrf-redirects',
     label: 'server-side request forgery',
     impact: 'The target fetched an attacker-supplied destination or out-of-band canary.',
@@ -425,6 +447,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-918',
     cweFamily: ['CWE-918', 'CWE-284', 'CWE-639'],
     dedupeFamily: 'ssrf',
+    reviewScope: 'access_control',
     owaspCategory: 'ssrf-redirects',
     label: 'cross-surface multi-hop privilege pivot',
     impact:
@@ -438,6 +461,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-601',
     cweFamily: ['CWE-601'],
     dedupeFamily: 'open_redirect',
+    reviewScope: 'not_access_control',
     owaspCategory: 'ssrf-redirects',
     label: 'open redirect',
     impact: 'An attacker-controlled redirect target sent users to an untrusted external origin.',
@@ -450,6 +474,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-345',
     cweFamily: ['CWE-345', 'CWE-347', 'CWE-287'],
     dedupeFamily: 'auth_bypass',
+    reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'webhook signature forgery',
     impact:
@@ -463,6 +488,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     canonicalCwe: 'CWE-347',
     cweFamily: ['CWE-347', 'CWE-287', 'CWE-345'],
     dedupeFamily: 'auth_bypass',
+    reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'JWT / token forgery authentication bypass',
     impact:

@@ -4,6 +4,12 @@ import type { OwaspCategory } from './domain.ts'
 export const UNCLASSIFIED_TAXONOMY_KEY = 'unclassified' as const
 export type TaxonomyCategory = OwaspCategory | typeof UNCLASSIFIED_TAXONOMY_KEY
 
+/**
+ * What a post-loop review of a class argues: who may run the operation (`access_control`), or a defect in how the code
+ * treats its input or state (`not_access_control`).
+ */
+export type TaxonomyReviewScope = 'access_control' | 'not_access_control'
+
 export interface VulnTaxonomyEntry {
   readonly id: string
   readonly aliases: readonly string[]
@@ -11,6 +17,11 @@ export interface VulnTaxonomyEntry {
   readonly cweFamily: readonly string[]
   /** Canonical semantic dedupe family key derived directly into `DEDUPE_CWE_FAMILIES_BY_CWE`. */
   readonly dedupeFamily: string
+  /**
+   * The review scope of every name of this class that no oracle route and no terminal contract decides. Authorization,
+   * authentication and disclosure classes are `access_control`: their review must cite the restriction it says is broken.
+   */
+  readonly reviewScope: TaxonomyReviewScope
   readonly owaspCategory: OwaspCategory
   readonly label: string
   readonly impact: string
