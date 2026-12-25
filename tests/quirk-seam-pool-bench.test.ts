@@ -320,7 +320,9 @@ describe('matrix runner clean-twin gate', () => {
   after(() => pool.dispose())
 
   /** `BOLA_READ` whose substrate answers the cross-tenant probe with `onProbe` before its guard runs. */
-  const preempted = (onProbe: (req: QuirkRequest) => ReturnType<QuirkApp['http']>): MatrixDefect => ({
+  const preempted = (
+    onProbe: (req: QuirkRequest) => ReturnType<QuirkApp['http']>,
+  ): MatrixDefect => ({
     ...BOLA_READ,
     app: (mode, ctx) => {
       const inner = BOLA_READ.app(mode, ctx)
@@ -411,7 +413,13 @@ describe('in_process_only seam pool', () => {
             onRawResponse: raw => void (whole = raw.wholeBytes?.length),
             runId: `lane-${randomUUID()}`,
           },
-          { origin: lease.origin, tier: 3, allowLocalLab: true, canRead: () => true, audit: () => undefined },
+          {
+            origin: lease.origin,
+            tier: 3,
+            allowLocalLab: true,
+            canRead: () => true,
+            audit: () => undefined,
+          },
           new AbortController().signal,
         )
       } finally {
