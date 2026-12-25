@@ -635,7 +635,9 @@ test('6b. a denial party is a handle and a tenant: no privilege tier and no role
 })
 
 test('7. the two-pillar standard names its clean-twin acquittals in the attorney system prompt', () => {
-  for (const surface of [defenseAttorneySystemPromptOf()].map(s => s.replace(/\s+/g, ' '))) {
+  for (const surface of [defenseAttorneySystemPromptOf('access_control')].map(s =>
+    s.replace(/\s+/g, ' '),
+  )) {
     for (const acquittal of [
       'public resources',
       'read-open / write-restricted',
@@ -651,7 +653,10 @@ test('7. the two-pillar standard names its clean-twin acquittals in the attorney
     )
     assert.match(surface, /violationCase[^]*steelmanDefense/)
   }
-  assert.match(defenseAttorneySystemPromptOf(), /never\s+tests, comments, docs, or OpenAPI text/)
+  assert.match(
+    defenseAttorneySystemPromptOf('access_control'),
+    /never\s+tests, comments, docs, or OpenAPI text/,
+  )
 })
 
 test('8. the pass wall is monotonic in the lead count and stays within the registered ceiling', () => {

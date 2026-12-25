@@ -216,7 +216,7 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
         )
   const flat = (s: string) => s.replace(/\s+/g, ' ')
   for (const text of [
-    flat(defenseAttorneySystemPromptOf()),
+    flat(defenseAttorneySystemPromptOf('access_control')),
     submitVerdictTool(offerOf(OFFERED)).description,
   ])
     for (const phrase of [

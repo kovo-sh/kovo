@@ -189,7 +189,7 @@ const evalSpec = {
     {
       id: 'attorney-offline-inline',
       label: 'production offline attorney prompt + inline-source single-turn note',
-      systemPrompt: [defenseAttorneySystemPromptOf(), HARNESS_NOTE].join('\n\n'),
+      systemPrompt: [defenseAttorneySystemPromptOf('access_control'), HARNESS_NOTE].join('\n\n'),
       promptCard: '',
     },
   ],

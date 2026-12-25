@@ -294,7 +294,7 @@ export function briefOfCase(
   const offer: VerdictOffer = { labels: call.labels, ...premise }
   return {
     leadId: call.leadId,
-    system: defenseAttorneySystemPromptOf(),
+    system: defenseAttorneySystemPromptOf(offer.scope),
     caseFile: projectDefenseCaseFile(doc),
     verdictTool: submitVerdictTool(offer),
     ...offer,

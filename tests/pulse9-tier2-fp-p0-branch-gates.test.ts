@@ -186,7 +186,9 @@ test('the system prompt states the executed-branch facts and that the open value
     .properties
   assert.deepEqual(props.executedBranchData!.enum, [...EXECUTED_BRANCH_DATA])
   assert.deepEqual(props.executedBranchPolicy!.enum, [...EXECUTED_BRANCH_POLICIES])
-  for (const [name, text] of [['system prompt', flat(defenseAttorneySystemPromptOf())]] as const)
+  for (const [name, text] of [
+    ['system prompt', flat(defenseAttorneySystemPromptOf('access_control'))],
+  ] as const)
     for (const phrase of [
       'executedBranchData',
       'public_lookup_or_form_defaults',

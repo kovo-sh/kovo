@@ -41,7 +41,7 @@ test('judged prompts carry no identifier declared by a fixture app', () => {
     'the fixture walk must see the platform-admin fixture identifiers',
   )
   for (const [name, text] of [
-    ['attorney system prompt', defenseAttorneySystemPromptOf()],
+    ['attorney system prompt', defenseAttorneySystemPromptOf('access_control')],
     ['submit_verdict description', submitVerdictTool(offerOf(OFFERED)).description],
     ['source reviewer system prompt', sourceReviewerSystemPromptOf('access_control')],
     [

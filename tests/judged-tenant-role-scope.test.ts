@@ -41,7 +41,9 @@ const PLATFORM_CLEAN_TWIN = 'workspace-platform-superuser-doc'
 
 test('the attorney system prompt (the one verdict standard) bound a tenant-scoped role to the actor own tenant', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
-  for (const [name, text] of [['system prompt', flat(defenseAttorneySystemPromptOf())]] as const) {
+  for (const [name, text] of [
+    ['system prompt', flat(defenseAttorneySystemPromptOf('access_control'))],
+  ] as const) {
     for (const phrase of [
       'a matched collaborator/ACL/role grant for this actor',
       "A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority only within the actor's own tenant",

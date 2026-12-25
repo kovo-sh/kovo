@@ -211,6 +211,7 @@ describe('vulnerable twins: the owner named somebody else, or nobody', () => {
   test('a non-authz claim never rests on who may read the object', () => {
     const gap = { ...roundOf({ sent: { to: 3 }, identities: ['3'] }), custody: 'host_gap' }
     const claim = { ...gap, oracle: 'browser_exec' } as KernelInputSnapshotV1
-    assert.equal(thinWireEffectOf(claim, WIRE_ONLY).kind, ADMITTED)
+    // Not refused as the actor's own object; its bare body alone is argued from source, never as Tier 2.
+    assert.equal(thinWireEffectOf(claim, WIRE_ONLY).kind, 'source_only')
   })
 })

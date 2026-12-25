@@ -105,7 +105,7 @@ export async function runG4GateBypassed(
     }
     const invocation = await argued(port, {
       leadId: lead.id,
-      system: defenseAttorneySystemPromptOf(),
+      system: defenseAttorneySystemPromptOf(offer.scope),
       caseFile: projectDefenseCaseFile(doc),
       verdictTool: submitVerdictTool(offer),
       ...offer,

@@ -64,6 +64,7 @@ import type { HostDraw } from './host-draw.ts'
 import type { RunAuthority } from './state-pollution.ts'
 import {
   settleWitnessEffect,
+  unprovedWireOf,
   type LiveEffectWitness,
   type SealedEffectSource,
   type ThinWireRefusalReason,
@@ -424,9 +425,7 @@ function decideLead(
     case 'refused':
       return unsettleable ? unproved(thinWire.detail) : refused(veto ?? thinWire)
     case 'source_only':
-      return unproved(
-        `The probe was answered ${thinWire.witness.status} with no disclosed data and no observed state change.`,
-      )
+      return unproved(`The probe was answered ${unprovedWireOf(thinWire.witness)}.`)
     case 'live_effect': {
       const oracle = kisOracleIdentityOf(snapshot)
       return {

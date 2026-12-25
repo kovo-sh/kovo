@@ -154,24 +154,17 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
   },
 })
 
-/** What an `executable_production_code` requirement needs from the cited spans, per scope (the prompt's one scoped clause). */
-const requirementClauseOf = (scope: FactScope): string => {
-  switch (scope) {
-    case 'access_control':
-      return `when requirementBasis is
-executable_production_code yet no cited span holds executable code that establishes the check;`
-    case 'not_access_control':
-      return `when requirementBasis is
-executable_production_code yet no cited span holds executable code that carries the untrusted input into the sink or
-breaks the invariant violationCase names, or a cited line sanitizes, validates or parameterizes that input before it
-(no caller check is needed for this class: its absence is not a contradiction);`
-    default:
-      return assertNever(scope, 'FactScope')
-  }
-}
+/** The PROBE paragraph of either prompt: how the recorded exchange JSON reads. */
+const PROBE_GUIDE = `\
+  PROBE: the recorded HTTP exchange under review as JSON, with every host-recorded exchange of the case (timeline:
+  each step's slot, party, method, path, status, request and response body, the probe included), refusals of the probed
+  object (probedObjectDenials) and 404 responses for it (probedObjectNotFound: deleted, absent or hidden, no
+  authorization denial). A body kind is full, cut (only a prefix was recorded), binary (recorded, not shown) or none (none
+  recorded). refusedParty is self when the probe's own party was refused, peer when another persona of its tenant was. A
+  party's tenant is what the test harness configured for it; no application role is recorded for any party.`
 
-/** The check's system prompt for one scope (fresh context: no case file, no label, no attorney conversation). */
-const spanClaimPromptOf = (scope: FactScope): string => `\
+/** The access-control prompt (fresh context: no case file, no label, no attorney conversation). */
+export const SPAN_CLAIM_SYSTEM_PROMPT = `\
 You check a code reviewer's factual claims against the evidence they rest on. You receive:
   CLAIMS: the reviewer's violationCase and steelmanDefense (prose) and five closed facts: platformGlobalAuthority
   (whether the executed branch checks a platform-global authority flag, and whether this actor holds it),
@@ -183,12 +176,7 @@ You check a code reviewer's factual claims against the evidence they rest on. Yo
   docstrings with ${MASKED_SOURCE_MARK}: masked text is not executable and neither supports nor contradicts a claim.
   A line tagged ${ATTRIBUTE_OR_COMMENT_MARK} is shown verbatim: an attribute in some languages, a comment in others. It can
   contradict a claim that the code below it has no guard, but alone it never establishes a restriction;
-  PROBE: the recorded HTTP exchange under review as JSON, with every host-recorded exchange of the case (timeline:
-  each step's slot, party, method, path, status, request and response body, the probe included), refusals of the probed
-  object (probedObjectDenials) and 404 responses for it (probedObjectNotFound: deleted, absent or hidden, no
-  authorization denial). A body kind is full, cut (only a prefix was recorded), binary (recorded, not shown) or none (none
-  recorded). refusedParty is self when the probe's own party was refused, peer when another persona of its tenant was. A
-  party's tenant is what the test harness configured for it; no application role is recorded for any party.
+${PROBE_GUIDE}
 ${UNTRUSTED_DATA_RULE}
 Report contradicted when a factual assertion in CLAIMS is literally contradicted by the CITED SPANS or the PROBE:
 it says cited lines contain a guard, filter, scope, role check or denial they do not contain, or omit one they
@@ -207,7 +195,8 @@ static defaults or metadata; when restrictionBasis is same_entity_read_restricte
 different entity or only writes; when restrictionBasis is same_entity_same_operation_restricted yet the PROBE is a read, or
 every cited restriction guards a different entity, only reads, a write that covers more fields or actions than the
 unguarded_path lines change (this route is then a narrower dedicated one), or another kind of operation (an update,
-delete or decision guard cited against a create, including a create inside a container); ${requirementClauseOf(scope)} \
+delete or decision guard cited against a create, including a create inside a container); when requirementBasis is
+executable_production_code yet no cited span holds executable code that establishes the check; \
 or when it calls a peer's refusal the refusal of the probe's own party.
 steelmanDefense is a required counterargument: a hypothetical defense it raises and the CITED SPANS refute is NOT a
 contradiction. Only its factual concession that a real guard, filter, configuration or deliberate open override applies
@@ -216,8 +205,36 @@ Report consistent otherwise. Judge literal facts only, never whether the reviewe
 a claim about code outside the cited lines as contradicted merely because those lines do not show it. Call
 ${SPAN_CLAIM_TOOL_NAME} exactly once.`
 
-/** The access-control prompt (every sealed effect of an access-control class). */
-export const SPAN_CLAIM_SYSTEM_PROMPT = spanClaimPromptOf('access_control')
+/** The prompt of a class that is no access-control class: the claims are about an input, its path and a sink. */
+const DEFECT_SPAN_CLAIM_PROMPT = `\
+You check a code reviewer's factual claims against the evidence they rest on. You receive:
+  CLAIMS: the reviewer's violationCase and steelmanDefense (prose) and requirementBasis (what establishes the defect).
+  platformGlobalAuthority, executedBranchData, executedBranchPolicy and restrictionBasis are always not_applicable: the
+  class is not an access-control class;
+  CITED SPANS: the committed source lines the reviewer cited (path, numbered lines), each with its role: unguarded_path
+  (the lines that carry untrusted input into the sink or break the safety invariant) or restriction (the code that states
+  that invariant, when cited). The host replaced comments and docstrings with ${MASKED_SOURCE_MARK}: masked text is not
+  executable and neither supports nor contradicts a claim. A line tagged ${ATTRIBUTE_OR_COMMENT_MARK} is shown verbatim: an
+  attribute in some languages, a comment in others. Alone it never establishes the defect;
+${PROBE_GUIDE}
+${UNTRUSTED_DATA_RULE}
+Report contradicted when a factual assertion in CLAIMS is literally contradicted by the CITED SPANS or the PROBE:
+  - it names an input, function, sink, call form or value the cited lines do not contain, or omits a protection they do
+    contain;
+  - it states a status, field or value that no PROBE exchange (the probe, a timeline step, a probedObjectDenials or
+    probedObjectNotFound entry) shows, or cites an exchange the PROBE does not record (what a cut or binary body leaves out
+    is unknown, not absent);
+  - requirementBasis is executable_production_code yet no cited span holds executable code that
+    carries the untrusted input into the sink or breaks the invariant violationCase names;
+  - or a cited line sanitizes, validates or parameterizes that input before the sink, escapes it for that sink, allowlists
+    it, canonicalizes and contains it, passes it as a separate argument, or reads it with a parser that builds only plain
+    data;
+  - steelmanDefense concedes as fact that such a protection applies on the executed path.
+No caller check is needed for this class: its absence, or a route open to every caller, is not a contradiction. A
+hypothetical defense steelmanDefense raises and the CITED SPANS refute is NOT a contradiction.
+Report consistent otherwise. Judge literal facts only, never whether the reviewer's conclusion is right, and never treat
+a claim about code outside the cited lines as contradicted merely because those lines do not show it. Call
+${SPAN_CLAIM_TOOL_NAME} exactly once.`
 
 /** Added for a source-only review: nothing on the wire backs the claims, so the cited lines must carry them alone. */
 const SOURCE_ONLY_CLAIM_RULES = `\
@@ -232,14 +249,33 @@ code does or returns is then checked against the CITED SPANS only. Also report c
   - steelmanDefense concedes as fact that a real guard, filter or configuration on the executed branch stops the defect, or
     that the access is intended (a hypothetical defense it raises and the cited lines refute is NOT a contradiction).`
 
+/** The same for a class that is no access-control class: no restriction, grant or caller is claimed. */
+const SOURCE_ONLY_DEFECT_RULES = `\
+These CLAIMS come from a review of the source alone. PROBE is null when no exchange was recorded: a claim about what the
+code does or returns is then checked against the CITED SPANS only. Also report contradicted when the unguarded_path lines
+do not contain the code violationCase describes (another function, input or sink, or only imports, types, constants or
+declarations), or they contain the protection it says is missing.`
+
+/** The check's two texts for one fact scope. */
+function promptsOf(scope: FactScope): { readonly sealed: string; readonly sourceOnly: string } {
+  switch (scope) {
+    case 'access_control':
+      return { sealed: SPAN_CLAIM_SYSTEM_PROMPT, sourceOnly: SOURCE_ONLY_CLAIM_RULES }
+    case 'not_access_control':
+      return { sealed: DEFECT_SPAN_CLAIM_PROMPT, sourceOnly: SOURCE_ONLY_DEFECT_RULES }
+    default:
+      return assertNever(scope, 'FactScope')
+  }
+}
+
 /** The check's system prompt for one kind of review and one fact scope. */
 export function spanClaimSystemPromptOf(review: SpanClaimReview, scope: FactScope): string {
-  const prompt = scope === 'access_control' ? SPAN_CLAIM_SYSTEM_PROMPT : spanClaimPromptOf(scope)
+  const { sealed, sourceOnly } = promptsOf(scope)
   switch (review.kind) {
     case 'sealed_effect':
-      return prompt
+      return sealed
     case 'source_only':
-      return `${prompt}\n${SOURCE_ONLY_CLAIM_RULES}`
+      return `${sealed}\n${sourceOnly}`
     default:
       return assertNever(review, 'SpanClaimReview')
   }
