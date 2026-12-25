@@ -388,7 +388,8 @@ export type PriorRunGrants =
 /**
  * The writes recorded before an explore capsule's probe, on a universe whose state the probe may have read, that name,
  * target or return the probe's actor or an id it names (`probeReachOf`): the run-wide siblings a sealed round carries as
- * `claims.priorRunGrants`. Bodies are read one exchange at a time and only the touching ones are kept.
+ * `claims.priorRunGrants`. Bodies are read one exchange at a time and only the touching ones are kept. Each
+ * carries its record position as `seq`, so a case timeline shows it before the capsule's own unsequenced reads.
  */
 export function priorRunGrantsOf(
   store: Pick<RunWireStore, 'getExchange' | 'readBlob'>,
@@ -407,7 +408,7 @@ export function priorRunGrantsOf(
     if (!statusMayHaveLanded(r.status) || !mayShareState(r.forkId, at.forkId)) continue
     const fact = hydrateWireFact(store, runId, r.id)
     if (fact === null) return { kind: 'unreadable' }
-    if (reach.actor(fact) || reach.object(fact)) facts.push(fact)
+    if (reach.actor(fact) || reach.object(fact)) facts.push({ ...fact, seq: r.wireSeq })
   }
   return { kind: 'read', facts }
 }

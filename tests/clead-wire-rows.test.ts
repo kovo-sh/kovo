@@ -29,6 +29,8 @@ import {
   sealedAuthorityTaintsOf,
   streamRunWireSummaries,
 } from '../src/server/verify/leads/run-wire-rows.ts'
+import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
   authorityFlipsOf,
   RUN_CAPSULE_UNREADABLE,
@@ -273,6 +275,20 @@ describe('an explore lead at review', () => {
       assert.deepEqual(priorOf(r), [r.ids[0]], forkId)
       assert.equal(statePollutionOf(r.snapshot), SEALED_GRANT_BEFORE_PROBE)
       assert.notEqual(r.settled.kind, 'live_effect')
+      assert.equal(r.snapshot.facts[0]?.exchangeId, r.snapshot.claims.probe, 'the probe leads')
+      const { timeline } = defenseCaseDocOf({
+        lead: { method: 'POST', pathTemplate: '/graphql#gql:query:invoice' },
+        snapshot: r.snapshot,
+        secrets: [],
+        draw: hostDrawOf({ kind: 'seeded', seed: 1 }),
+        observedDenials: [],
+        personaLabelOf: () => null,
+      })
+      assert.deepEqual(
+        timeline.map(row => row.path),
+        [SHARE.path, '/graphql', '/graphql'],
+        'the reviewer reads the grant before the reads it may explain',
+      )
     }
   })
 

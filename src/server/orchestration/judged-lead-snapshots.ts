@@ -145,7 +145,8 @@ function exploreUnprovedSnapshotOf(
   if (prior.kind === 'unreadable')
     return explore.reasonCode === null ? underCode(explore, RUN_CAPSULE_UNREADABLE) : explore
   if (prior.facts.length === 0) return explore
-  const all = [...prior.facts, ...explore.facts]
+  // The served probe stays the capsule's first fact, as a lead cites it.
+  const all = [...explore.facts, ...prior.facts]
   return {
     ...explore,
     facts: all,
