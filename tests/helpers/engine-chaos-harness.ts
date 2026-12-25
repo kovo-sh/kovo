@@ -10,7 +10,7 @@
  * Outer-boundary fault hooks beside the provider wire: `flakyTarget` is a real `127.0.0.1` target whose transport the
  * test faults (connection resets, 502s, a listener restart on the same port), and `labForkSource` is the lab's fork
  * checkout boundary (`ProveForkUniversePort['port']`) whose teardown (`dispose`) fails on a schedule; `exploreOnFork`
- * drives one explore round's fork lifecycle through the REAL `releaseExploreFork`.
+ * drives one explore round's fork lifecycle through the REAL `releaseRoundFork`.
  */
 import { randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
@@ -35,7 +35,7 @@ import {
   type V9TurnTimeoutOverrides,
 } from '../../src/server/engine/live-turn-driver.ts'
 import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
-import { releaseExploreFork } from '../../src/server/verify/coding-prove/prove-fork-universe.ts'
+import { releaseRoundFork } from '../../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { newRoundForkLedger } from '../../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { NO_FORK_DB, NO_WARM_RESET } from './fork-db-ports.ts'
 import type {
@@ -334,7 +334,7 @@ export function labForkSource(
 
 /**
  * One explore round's fork lifecycle: check a fork out on the round's first hop, run `body` against its origin, then
- * release it through the REAL `releaseExploreFork` (teardown faults surface on `onCounter`, never void the round).
+ * release it through the REAL `releaseRoundFork` (teardown faults surface on `onCounter`, never void the round).
  */
 export async function exploreOnFork<T>(
   source: LabForkSource,
@@ -350,7 +350,7 @@ export async function exploreOnFork<T>(
     if (out.kind !== 'forked') throw new Error(`fork unavailable: ${out.reason}`)
     return await body(out.fork.origin)
   } finally {
-    await releaseExploreFork(state, { onCounter })
+    await releaseRoundFork(state, { onCounter })
   }
 }
 

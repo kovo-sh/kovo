@@ -110,6 +110,6 @@ Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
   - 'oob_custody': a kovo.mint('oobCanary') value reaches the host's OOB listener
   - 'timing_dose': a kovo.mint('timingDose', opts) delay the response time tracks
   Families it never infers (cross-site, other kernel v8 families) still name their oracle (catalog --help).
-A script calling kovo.prove(...) runs TWICE on the live target with fresh mints and no reset in between: write ONE
+A script calling kovo.prove(...) runs TWICE with fresh mints, on its own forked copy or the live target: write ONE
 round that creates the records it probes. Any other script explores once. A rejection's failedStage / reasonCode / hint name
 the gap: fix exactly it and resubmit.`

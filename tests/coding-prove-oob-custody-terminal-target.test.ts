@@ -259,6 +259,7 @@ async function proveOob(
     sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
     kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
+    forkRoleWitnesses: { kind: 'unavailable', reason: 'test_no_role_denial_ledger' },
     browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
     sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
     originQuiesce: proveHostTestPorts().originQuiesce,
@@ -468,6 +469,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
+      forkRoleWitnesses: { kind: 'unavailable', reason: 'test_no_role_denial_ledger' },
       browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
       sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
       originQuiesce: proveHostTestPorts().originQuiesce,
@@ -643,6 +645,7 @@ describe('(d) RBAC missing-premise diagnostic', () => {
         { id: 'member1', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
       ]),
       getRoleDenialWitnesses: boundRoleWitnessTestPort(() => []),
+      forkRoleWitnesses: { kind: 'unavailable', reason: 'test_no_role_denial_ledger' },
       send: async () => ({ status: 200, headers: {}, body: '{"ok":true}' }),
     })
     const outcome = await host.runProofScript({

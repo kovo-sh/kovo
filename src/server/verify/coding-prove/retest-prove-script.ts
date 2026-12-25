@@ -457,6 +457,7 @@ export async function retestProveScript(
     personas: deps.personas,
     evidence: deps.evidence,
     getRoleDenialWitnesses: deps.getRoleDenialWitnesses,
+    forkRoleWitnesses: { kind: 'unavailable', reason: 'retest_no_lab_fork' },
     kernel: deps.kernel,
     endSession: deps.endSession,
     // A Gate-6 / replay retest drives a trial lab (its own personas), never the live run broker's shared sessions.

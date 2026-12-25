@@ -138,7 +138,7 @@ import { openLivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import { openPlaywrightRoundRecorder } from './prove-playwright-round-recorder.ts'
 import { appendChainHop, bindChainValueFromHop, declareRoundChain } from './prove-chain-ledger.ts'
 import { chainPlaneBindPortsOf } from './prove-chain-plane-capture.ts'
-import { assertCanonicalUniverse, exploreForkStateOf, runInFork } from './prove-fork-universe.ts'
+import { assertCanonicalUniverse, autoForkPlanOf, runInFork } from './prove-fork-universe.ts'
 import { newRoundForkLedger } from './prove-fork-round-ledger.ts'
 import { roundSessionPlan } from './prove-round-session-plan.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
@@ -278,8 +278,8 @@ export function openRoundSandbox(
     caller: input.caller ?? RUN_SESSION_CALLER,
     bindings: newProveRoundBindings(input.args ?? {}),
     ...newRoundExecLedgers(),
-    // DJBLH S1: an explore round on a forkable lab dials one disposable `S_0` fork from its first canonical hop.
-    fork: newRoundForkLedger(exploreForkStateOf(core, round === 0)),
+    // DJBLH S1 / M5: every round on a forkable lab dials one disposable `S_0` fork from its first canonical hop.
+    fork: newRoundForkLedger(autoForkPlanOf(core)),
     settlementIntent: roundSettlementIntentOf(round, input),
     retryAfter: roundRetryAfterPolicyOf(round, input),
     ...(input.settlementSource === undefined ? {} : { settlementSource: input.settlementSource }),
@@ -629,7 +629,7 @@ export function openRoundSandbox(
         maskMinted: t => scrubMintedSecretsFromBody(t, state),
         plane: chainPlaneBindPortsOf(core, state),
       }),
-    // P5C: `kovo.fork` runs the callback's hops on a fresh lab fork of the booted target.
+    // P5C: `kovo.fork` runs the callback's hops on a lab fork of the booted target (a proof round's own auto-fork).
     fork: (fn: unknown) =>
       callGate(async () =>
         unboxRealmValue(await runInFork(core, state, fn, f => callScript(f, []))),

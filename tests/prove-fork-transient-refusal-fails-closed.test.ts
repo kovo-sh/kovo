@@ -400,7 +400,11 @@ describe('only the attested witness puts a write on the live target', () => {
     it(`${name}: twins and the guarded write fail closed`, async t => {
       const lab = await labOf(t, universe)
       await assert.rejects(runTwins(lab), /fork_unavailable/)
-      assert.match(await patchBob(lab), /fork_scope_unsupported/)
+      // A target proven forkable refuses the hop itself; on any other the live-write seal refuses the write.
+      const refused = name.includes('attested forkable')
+        ? /fork_unavailable/
+        : /fork_scope_unsupported/
+      assert.match(await patchBob(lab), refused)
       assert.deepEqual(lab.live.writes, [])
     })
 

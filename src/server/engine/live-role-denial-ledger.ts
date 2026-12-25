@@ -19,6 +19,7 @@ import {
   type LiveDynamicDenialWitness,
 } from '../verify/inline/live-dynamic-role-premises.ts'
 import { isRoleDenialWitness } from '../verify/inline/live-dynamic-role-premises-helpers.ts'
+import { ForkRoleDenialLedgers } from './live-role-denial-forks.ts'
 import { PersonaLoginIdentities } from './live-persona-login-identity.ts'
 import {
   aliveAdmission,
@@ -165,6 +166,8 @@ export class LiveRoleDenialLedger {
     { readonly seq: number; readonly sentAfter: number }
   >()
   private seq = 0
+  /** The ledgers of the forks this run's proof rounds dial: never merged into this (canonical) one. */
+  readonly forks: ForkRoleDenialLedgers
 
   constructor(opts: LiveRoleDenialLedgerOptions) {
     this.count = opts.count ?? (() => undefined)
@@ -174,6 +177,7 @@ export class LiveRoleDenialLedger {
     this.windows = new LiveDenialAliveWindows(truncated)
     this.markup = new MarkupAliveObserver(k => this.identities.custodyFor(k), truncated)
     this.transcript = new SameOriginTranscriptLog(truncated)
+    this.forks = new ForkRoleDenialLedgers(() => new LiveRoleDenialLedger(opts))
   }
 
   /** Host order stamp: read synchronously when a request is handed to the transport (feeds `dispatchedAfter`). */
@@ -348,6 +352,7 @@ export class LiveRoleDenialLedger {
   }
 
   dispose(): void {
+    this.forks.dispose()
     for (const m of [this.index, this.pairAt, this.softAt]) m.clear()
     this.records.length = 0
     this.softCandidates.length = 0

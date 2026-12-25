@@ -101,6 +101,7 @@ import {
   factActorWitnessOf,
   recordLiveRoleDenialWitness,
   stampLiveEgressExchange,
+  roleDenialLedgerOf,
   type LiveRoleDenialSink,
 } from './live-egress-witness-fields.ts'
 import type { ExchangeOriginKind } from '../evidence-provenance.ts'
@@ -717,7 +718,10 @@ export const createV9BrokerTransport =
     // n14: ledger host order read synchronously at send (before any quiesce park: earlier = conservative).
     const sent0 = {
       atMs: e.host.runtime.wallNow(),
-      ledgerOrder: e.liveRoleDenial?.ledger.dispatchOrder() ?? 0,
+      ledgerOrder: e.liveRoleDenial
+        ? (roleDenialLedgerOf(e.liveRoleDenial, egressUniverseOf(req.forkDial))?.dispatchOrder() ??
+          0)
+        : 0,
     }
     // Dispatch-order mark: `queued` at send, re-stamped when the quiesce barrier admits the hop (parked = off the wire).
     const slot: { dispatch: OriginDispatch | null } = { dispatch: null }

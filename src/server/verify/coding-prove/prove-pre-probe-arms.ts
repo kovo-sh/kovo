@@ -24,6 +24,7 @@
  *
  * The probe hop is a `kovo.diff` probe phase's first hop (`claimDiffProbeHop`) or a host arm tagged `probe`.
  */
+import { roundRoleWitnessesOf } from './prove-fork-round-ledger.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
@@ -120,7 +121,11 @@ export async function brokerPreProbeArms(
     decoded.transport === 'rest' &&
     !decoded.isReadOperation
   ) {
-    const deps = { ...rbacRunScopedDeps(core), memberAlive: memberAliveProbeOf(core, state) }
+    const roles = roundRoleWitnessesOf(state.fork, core.roleWitnesses)
+    const deps = {
+      ...rbacRunScopedDeps(core, roles),
+      memberAlive: memberAliveProbeOf(core, state),
+    }
     const probe = {
       origin: hop.resolvedUrl.origin,
       pathAndQuery: `${hop.resolvedUrl.pathname}${hop.resolvedUrl.search}`,

@@ -52,7 +52,7 @@ import {
   type ProveExploreOutcome,
 } from './prove-explore.ts'
 import { refusedExploreOutcome } from './prove-explore-refused.ts'
-import { releaseExploreFork } from './prove-fork-universe.ts'
+import { releaseRoundFork } from './prove-fork-universe.ts'
 import {
   CANONICAL_PROVE_ORACLES,
   oracleNotRoutableHint,
@@ -573,7 +573,7 @@ export class CodingProveHost {
       if (opened !== undefined) {
         this.core.wire.endSession(opened.session)
         // DJBLH S1: the round drained (cleanups included): give up its explore fork (kept warm only if read-only).
-        await releaseExploreFork(opened, this.core)
+        await releaseRoundFork(opened, this.core)
       }
     }
   }

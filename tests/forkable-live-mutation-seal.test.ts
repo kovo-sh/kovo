@@ -20,6 +20,8 @@ import {
   createCodingProveHost,
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/prove-host.ts'
+import { pinCanonicalRound } from '../src/server/verify/coding-prove/prove-auto-fork.ts'
+import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
 import {
   attestedPersonas,
@@ -144,19 +146,32 @@ async function labOf(t: TestContext, lab: Lab) {
     host.runProofScript({ oracle: 'intra_tenant_rbac', script, timeoutMs: 4_000 })
   const refusals = () =>
     counters.filter(c => c === 'coding_prove.fork.live_principal_write_refused').length
-  return { live, forks, disposed, opts, host, identify, prove, refusals }
+  /** A proof round pinned to the live target, as one that opened a page first is. */
+  const pinnedRound = () => {
+    const core = buildProveHostCore(opts)
+    const [io, ids] = [{ args: {} }, new Set<string>()]
+    const { state } = openRoundSandbox(core, 1, 1, io, ids, new Map(), [], PROOF_ROUND_IO, null)
+    pinCanonicalRound(state.fork)
+    const send = (persona: string, url: string, method = 'GET', json: object = {}) =>
+      dispatchExchange(core, state, persona, {
+        ...{ url, method },
+        ...(method === 'GET' ? {} : { json }),
+      })
+    return { send, role: (role: string) => send('admin', BOB, 'PATCH', { role }) }
+  }
+  return { live, forks, disposed, opts, host, identify, prove, refusals, pinnedRound }
 }
 
 const setRole = (role: string) =>
   `await kovo.http('admin', '${BOB}', { method: 'PATCH', json: { role: '${role}' } })`
 
 describe('a forkable target: a shared principal is never changed on the live target', () => {
-  it('the live PATCH of a proof round is refused before the wire, so no fork-side revert is ever owed', async t => {
+  it('the PATCH of a proof round lands on its own fork, so no live revert is ever owed', async t => {
     const lab = await labOf(t, 'forkable')
     await lab.identify()
     const out = await lab.prove(setRole('admin'))
     assert.equal(out.confirmed, false)
-    assert.match(JSON.stringify(out), /fork_scope_unsupported.*kovo\.fork/)
+    assert.ok(lab.forks.some(f => f.bobRole() === 'admin'))
     const revert = await lab.host.runExploreScript({ script: setRole('member'), timeoutMs: 4_000 })
     assert.equal(revert.ok, true, JSON.stringify(revert.error))
     assert.deepEqual(
@@ -165,7 +180,7 @@ describe('a forkable target: a shared principal is never changed on the live tar
       'the revert died with its fork; the live target owed none',
     )
     assert.equal(lab.live.bobRole(), 'member')
-    assert.equal(lab.refusals(), 1)
+    assert.equal(lab.refusals(), 0)
   })
 
   it('inside kovo.fork the write and its revert share one fork, and the live target sees neither', async t => {
@@ -181,11 +196,11 @@ describe('a forkable target: a shared principal is never changed on the live tar
 
   it("a run that never forked still refuses on its target's attestation, launching no fork to find out", async t => {
     const lab = await labOf(t, 'forkable')
-    await lab.prove(`
-      for (const p of ['admin', 'bob']) await kovo.http(p, '/api/me')
-      ${setRole('admin')}`)
+    const round = lab.pinnedRound()
+    for (const p of ['admin', 'bob']) await round.send(p, '/api/me')
+    await assert.rejects(round.role('admin'), /fork_scope_unsupported.*kovo\.fork/)
     assert.deepEqual(lab.live.writes, [])
-    assert.ok(lab.refusals() >= 1)
+    assert.equal(lab.refusals(), 1)
     assert.equal(lab.forks.length, 0)
   })
 
@@ -224,7 +239,8 @@ describe('a forkable target: a shared principal is never changed on the live tar
   it('a checkout that breaks is no proof the target cannot fork: the write fails closed', async t => {
     const lab = await labOf(t, 'checkout_throws')
     await lab.identify()
-    await lab.prove(setRole('admin'))
+    assert.match(JSON.stringify(await lab.prove(setRole('admin'))), /fork_unavailable/)
+    await assert.rejects(lab.pinnedRound().role('admin'), /fork_scope_unsupported/)
     assert.deepEqual(lab.live.writes, [])
     assert.equal(lab.refusals(), 1)
   })
@@ -235,7 +251,7 @@ describe('clean twins: the seal refuses nothing else', () => {
     const lab = await labOf(t, 'forkable')
     await lab.identify()
     const before = lab.forks.length
-    await lab.prove(`await kovo.http('admin', '/api/notes/n-1', { method: 'PATCH', json: {} })`)
+    await lab.pinnedRound().send('admin', '/api/notes/n-1', 'PATCH')
     assert.ok(lab.live.writes.includes('PATCH /api/notes/n-1'))
     assert.equal(lab.forks.length, before)
     assert.equal(lab.refusals(), 0)
@@ -252,10 +268,10 @@ describe('clean twins: the seal refuses nothing else', () => {
 
   it('a write admitted before the principal was attested can still be reverted by its own round', async t => {
     const lab = await labOf(t, 'forkable')
-    await lab.prove(`
-      ${setRole('admin')}
-      for (const p of ['admin', 'bob']) await kovo.http(p, '/api/me')
-      ${setRole('member')}`)
+    const round = lab.pinnedRound()
+    await round.role('admin')
+    for (const p of ['admin', 'bob']) await round.send(p, '/api/me')
+    await round.role('member')
     assert.ok(lab.live.writes.length >= 2, 'the write and its revert both reached the live target')
     assert.equal(lab.live.bobRole(), 'member')
     assert.equal(lab.refusals(), 0)

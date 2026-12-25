@@ -450,7 +450,7 @@ export interface TierRows {
 export async function openTwoRoleRun(
   t: Pick<TestContext, 'after'>,
   host: SeamScanSharedHost,
-  fx: TwoRoleFixture,
+  fx: Omit<TwoRoleFixture, 'forkUniverse'> & { readonly forkUniverse: ProveForkUniversePort },
   view: 'whitebox' | 'blackbox' = 'whitebox',
 ) {
   const repoDir = view === 'whitebox' ? fx.repoDir : null

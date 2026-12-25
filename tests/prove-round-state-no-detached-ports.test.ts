@@ -54,13 +54,14 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
   assert.doesNotMatch(dts, /raceFork/)
   const fork = newRoundExecLedgers().fork
   assert.deepEqual(Object.keys(fork).sort(), [
+    'canonicalDemanded',
     'explore',
     'probeSends',
     'scopes',
     'sentinels',
     'universe',
   ])
-  assert.deepEqual(fork.universe, { kind: 'uncommitted', life: 'open' })
+  assert.deepEqual(fork.universe, { kind: 'uncommitted' })
   // A ledger, never a port: the round's planted FS sentinel trees and the universe their drop listings read.
   assert.deepEqual(fork.sentinels, { universe: { kind: 'live' }, planted: [] })
   // pmr-7c16aefc05ef: the bound fork port's depth-1 standby prewarm is started (never hollow) on the run signal by
