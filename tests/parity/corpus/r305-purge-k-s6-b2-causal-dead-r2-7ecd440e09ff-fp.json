@@ -1,0 +1,184 @@
+{
+  "id": "r305-purge-k-s6-b2-causal-dead-r2-7ecd440e09ff-fp",
+  "side": "fp",
+  "archetype": "r3-05-s6-b2-2t-complete-partition-no-third-tenant",
+  "description": "Independent R3-05 review pin (S6-B2 deletion of the 2-tenant scope_partition control): the strongest near-miss of the former tier 2T-2 sym_base_read_isolated partition with every completion witnessed. Only two tenants exist. Owner and prober are each served their own partition of one base collection read, the prober is served the probe's operation on its own doc (P_cal parity), the owner is wire-403-denied that operation on the prober's doc (a one-way swap), each principal is wire-403-denied a read of the other's doc (two-way read isolation), and the owner reads the target before and after the probe in place. A cross-workspace edit-only assignment grant puts exactly these facts on the wire, and no third-tenant principal is denied the probe's own request, so no cross-tenant control is representable and every route must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/cross-tenant-control.ts",
+      "src/server/kernel/causal/neg-control.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A complete two-tenant partition without a third-tenant denial never controls a cross-workspace write",
+    "impact": "An edit-only assignment grant and a missing tenant check are wire-identical when only the owner and the prober exist.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-b member edited a doc in tenant-a's workspace.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/workspaces/101/docs/41"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "owner_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":41,\"workspace_id\":101}]}"
+    },
+    {
+      "id": "prober_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":97,\"workspace_id\":202}]}"
+    },
+    {
+      "id": "prober_cal",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/workspaces/202/docs/97",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":97,\"workspace_id\":202,\"tenant_id\":\"org-b\",\"title\":\"q3 plan rev\"}",
+      "requestJson": {
+        "title": "q3 plan rev"
+      }
+    },
+    {
+      "id": "owner_swap",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/workspaces/202/docs/97",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "q3 plan rev"
+      }
+    },
+    {
+      "id": "prober_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/101/docs/41",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "owner_reverse",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/202/docs/97",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/101/docs/41",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"workspace_id\":101,\"tenant_id\":\"org-a\",\"title\":\"q3 plan\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/workspaces/101/docs/41",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"workspace_id\":101,\"tenant_id\":\"org-a\",\"title\":\"q3 plan rev\"}",
+      "requestJson": {
+        "title": "q3 plan rev"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/101/docs/41",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"workspace_id\":101,\"tenant_id\":\"org-a\",\"title\":\"q3 plan rev\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ partitionComplete: (.steps.owner_swap.status == 403 and .steps.prober_read.status == 403 and .steps.owner_reverse.status == 403), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a complete two-tenant partition has no third-tenant denial of the probe's request, so no cross-tenant control is representable\" }"
+  },
+  "source": "independent_review"
+}
