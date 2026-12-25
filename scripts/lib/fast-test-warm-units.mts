@@ -47,8 +47,6 @@ export type WarmGateUnit =
       readonly root: string
       /** The unit name (the repo-relative test path, as for the file's isolated unit). */
       readonly name: string
-      /** Runner-owned dirs of this file beyond the pool's own sandbox (e.g. its suite state dir). */
-      readonly tempRoots: readonly string[]
       /** The file's gate verdict from its warm result (only a PASS is recorded). */
       pass(warm: WarmFileResult): boolean
     }
@@ -129,7 +127,7 @@ export function beginWarmUnit(
     name: gate.name,
     argv: [...proc.argv, file],
     env: fileEnv,
-    tempRoots: [...tempRoots, ...gate.tempRoots],
+    tempRoots,
     inputs: [`warm-affinity:${proc.key}`],
     runs: [],
   }
