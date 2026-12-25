@@ -84,9 +84,21 @@ export interface DbSnapshotReadOutcome {
   readonly unresolvedParties: readonly string[]
 }
 
-/** Where one host canary sits: the ONE keyed row holding it, or why no single row can be named. */
+/**
+ * How many of one row's cells may hold a canary for the row to be named: `one` (a read bracket: exactly one cell), or
+ * `any_in_one_row` (a write bracket or the owner-create span: ONE fresh row may carry its canary in several cells, e.g.
+ * a title and a body). Several rows refuse under either; the kernel re-judges the row.
+ */
+export type CanaryCellPolicy = 'one' | 'any_in_one_row'
+
+/** Where one host canary sits: the ONE keyed row holding it and its lab database, or why no single row can be named. */
 export type CanaryLocation =
-  | { readonly kind: 'row'; readonly table: string; readonly pk: string }
+  | {
+      readonly kind: 'row'
+      readonly table: string
+      readonly pk: string
+      readonly plantIndex: number
+    }
   | { readonly kind: 'refused'; readonly reason: 'row_absent' | 'row_unkeyed' }
   /** Several rows / cells / databases hold it: `cause` types why (still refused, never narrowed by the cause). */
   | { readonly kind: 'refused'; readonly reason: 'row_ambiguous'; readonly cause: AmbiguousCause }
@@ -124,6 +136,11 @@ export type OwnedRowKeys =
   | { readonly kind: 'complete'; readonly pks: readonly string[] }
   | DbLocateFailure
 
+/** One whole-scope read of every lab database holding a table, by plant index (`complete`: every one read whole). */
+export type DbScopeRead =
+  | { readonly kind: 'complete'; readonly byPlant: ReadonlyMap<number, DbSnapshotReadOutcome> }
+  | DbLocateFailure
+
 /**
  * The run's lab DB row snapshot reader as the prove host consumes it (`ProveDbSnapshotPort`). `bound`: `capture` and
  * `locate` never throw (a failed read is a `refused` / `truncated` read, a refused location). `unavailable`: no lab DB.
@@ -140,9 +157,10 @@ export type DbSnapshotPort =
         canaries: readonly DbCanary[],
         ownership: DbSnapshotOwnershipContext,
         signal: AbortSignal,
+        cells: CanaryCellPolicy,
       ) => Promise<readonly CanaryLocation[]>
-      /** KU-3: one whole-scope read of the ONE lab database (`captureDbScopeSnapshot`). */
-      readonly captureScope: (signal: AbortSignal) => Promise<DbSnapshotReadOutcome>
+      /** KU-3: one whole-scope read of every lab database holding a table (`captureDbScopeSnapshot` each). */
+      readonly captureScope: (signal: AbortSignal) => Promise<DbScopeRead>
       /** P40: every row of EVERY verified lab database as one host-only digest (`db-row-digest-stream.ts`). */
       readonly digestScope: (signal: AbortSignal) => Promise<DbScopeDigest>
       /** Ends the port's read sessions, settling once their clients are gone: before a reset or removal of its DBs. */
@@ -162,7 +180,10 @@ export type DbSnapshotPort =
       ) => Promise<OwnedRowKeys>
       /** Settles the run's catalog discovery under the caller's own signal, before any per-read bound starts. */
       readonly discover: (signal: AbortSignal) => Promise<DbDiscovery>
-      /** `capture` on the ONE database a post-create read located its row in (`DbCreatePostRead.plantIndex`). */
+      /**
+       * `capture` on the ONE database a locate named (`plantIndex`). A target whose table only another verified database
+       * holds is a row of that database, so it is not read here; a table no database holds still refuses.
+       */
       readonly capturePlant: (
         plantIndex: number,
         targets: readonly DbRowTarget[],

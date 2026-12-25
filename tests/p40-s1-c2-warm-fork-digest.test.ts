@@ -26,6 +26,7 @@ import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { FORK_ALIVE, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { loneScopeOf } from './helpers/db-scope-read.ts'
 
 const ORIGIN = 'http://127.0.0.1:4021'
 const PERSONAS = attestedPersonas([
@@ -197,12 +198,12 @@ describe('P40 S1: a read-only round keeps its warm fork past the sealed-capture 
       assert.equal(l.forks.checkedOut.length, 1)
       assert.deepEqual(l.forks.disposed, [])
       assert.ok(!l.counters.some(c => c.includes('db_unattested')), String(l.counters))
-      // The sealed capture reads the wide lab whole and still refuses to choose between two databases.
+      // The whole-scope read covers every tabled database, each its own read.
       const sealed = await boundPort(l.ports[0]).captureScope(new AbortController().signal)
       if (stack === 'wide') {
-        assert.equal(sealed.capture.kind, 'complete')
-        assert.ok(sealed.capture.kind === 'complete' && sealed.capture.rows.length >= WIDE_ROWS)
-      } else assert.deepEqual(sealed.capture, { kind: 'refused', reason: 'lab_db_ambiguous' })
+        const { capture } = loneScopeOf(sealed)
+        assert.ok(capture.kind === 'complete' && capture.rows.length >= WIDE_ROWS)
+      } else assert.equal(sealed.kind === 'complete' && sealed.byPlant.size, 2)
       await l.host.closeExploreForks()
       assert.deepEqual(l.forks.disposed, l.forks.checkedOut)
     })

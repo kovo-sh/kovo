@@ -266,7 +266,8 @@ async function prove(
     ? {
         kind: 'bound',
         capture: (targets, ownership, signal) => lab.capture(targets, ownership, signal),
-        locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),
+        locate: (canaries, ownership, signal, cells) =>
+          lab.locate(canaries, ownership, signal, cells),
         captureScope: signal => lab.captureScope(signal),
         digestScope: signal => lab.digestScope(signal),
         drainSessions: () => lab.drainSessions(),

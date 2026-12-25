@@ -18,6 +18,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { grantClosureOf } from '../src/server/verify/coding-prove/prove-db-grant-closure.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { loneScopeOf } from './helpers/db-scope-read.ts'
 
 const INVOICE = '5e0b7c21-d9a4-4b6e-8c3f-1a2b3c4d5e6f'
 const OWNER = '2e7a6d5c-3b58-4fa4-9d7a-9c8eaf1b2c3d'
@@ -128,7 +129,7 @@ describe('R5C-03: the grant scan over tables with no primary key', () => {
   })
 
   it('the insert bracket scope still leaves a keyless table out and names it', async () => {
-    const { capture } = await labOf(ROWS + SHARE).captureScope(signal)
+    const { capture } = loneScopeOf(await labOf(ROWS + SHARE).captureScope(signal))
     assert.ok(capture.kind === 'complete', JSON.stringify(capture))
     assert.deepEqual(capture.omittedTables, [
       { table: 'invoice_shares', reason: 'no_primary_key' },

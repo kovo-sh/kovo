@@ -124,7 +124,7 @@ async function scopeRefusal(t: TestContext, peers: ReadonlySet<string> | null): 
   })
   const snapshot = session.dbSnapshot
   if (snapshot.kind !== 'bound') return assert.fail(`snapshot port ${snapshot.kind}`)
-  const { capture } = await snapshot.captureScope(AbortSignal.timeout(4_000))
+  const capture = await snapshot.captureScope(AbortSignal.timeout(4_000))
   return capture.kind === 'refused' ? capture.reason : assert.fail(capture.kind)
 }
 

@@ -10,7 +10,8 @@
  * zero candidates verified. A candidate discovery itself could not reach (`KovoLabDbDiscovery.gaps`) is unverified the
  * same way: keyed reads a verified database holds still answer, every whole-lab read refuses naming it. One unintrospectable auxiliary database never blanks out a verified database that holds
  * the read, nor relabels a verified database's `row_absent` locate answer (a refused location arms nothing either
- * way). The owner-create span reads every verified database holding a table (`captureCreatePre` / `captureCreatePost`)
+ * way). A located row names its database (`plantIndex`), and `capturePlant` reads a bracket there.
+ * The owner-create span reads every verified database holding a table (`captureCreatePre` / `captureCreatePost`)
  * and then only the one its canary landed in (`capturePlant`), so two databases sharing a table name never blur it; its
  * caller settles discovery first (`discover`), outside the per-read bound. A failed discovery is not cached: the next read retries it. The port never throws: every failure is a typed
  * refusal, and a `database_unverified` location names its cause (`detail`). D3's key-scoped locate and grant scan span
@@ -45,6 +46,7 @@ import {
   type DbDiscovery,
   type DbKeyScanFailure,
   type DbRowRead,
+  type DbScopeRead,
   type DbSnapshotPort,
   type DbSnapshotReadOutcome,
   type OwnedRowKeys,
@@ -114,17 +116,6 @@ function onlyOf<T>(resolved: Resolved, held: readonly T[]): { readonly one: T } 
   const [one, ...more] = held
   if (one === undefined) return unansweredReason(resolved)
   return more.length > 0 ? 'lab_db_ambiguous' : { one }
-}
-
-/**
- * The ONE tabled lab database a whole-DB read rides, or why there is none. That read claims every row of the lab, so,
- * unlike a read naming its own tables or canary, a skipped candidate (it may be the app's) still refuses it.
- */
-function onlyPlant(resolved: Resolved): { readonly one: CreatePlant } | string {
-  const only = onlyOf(resolved, tabledPlants(resolved))
-  if (typeof only !== 'string' && resolved.skipped.length > 0)
-    return unverifiedReason(resolved.skipped)
-  return only
 }
 
 /** The bound snapshot port over the run's lab databases (module doc). */
@@ -216,13 +207,20 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       if (typeof only === 'string') return refusedRead(tables, only)
       return captureDbRowSnapshot(only.one.plant, targets, ownership, signal, only.one.graph)
     },
-    // KU-3: every row of the ONE verified lab database (an unverified candidate may be the one the app writes).
-    captureScope: async (signal): Promise<DbSnapshotReadOutcome> => {
-      const r = await resolvedUnder(signal)
-      if (r.kind !== 'resolved') return failedCapture([], r)
-      const only = onlyPlant(r.resolved)
-      if (typeof only === 'string') return refusedRead([], only)
-      return captureDbScopeSnapshot(only.one.plant, only.one.graph, signal)
+    // KU-3: every row of every tabled lab database, each its own read. One that is not read whole, or a skipped
+    // candidate (it may be the one the app writes), refuses them all.
+    captureScope: async (signal): Promise<DbScopeRead> => {
+      const r = await everyPlant(signal)
+      if (r.kind !== 'plants') return failedRead(r)
+      const reads = await Promise.all(
+        r.plants.map(p => captureDbScopeSnapshot(p.plant, p.graph, signal)),
+      )
+      const byPlant = new Map<number, DbSnapshotReadOutcome>()
+      for (const [i, read] of reads.entries()) {
+        if (read.capture.kind !== 'complete') return read.capture
+        byPlant.set(r.plants[i]!.plantIndex, read)
+      }
+      return { kind: 'complete', byPlant }
     },
     // P40: host-only, never sealed, so EVERY tabled verified database is digested (no row ceiling, no ONE-DB rule); a
     // skipped candidate (it may be the one the app writes) still attests nothing. The catalog is read afresh every time:
@@ -274,7 +272,14 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       if (r.kind !== 'resolved') return failedCapture(tables, r)
       const at = r.resolved.plants[plantIndex]
       if (at === undefined) return refusedRead(tables, 'lab_db_plant_unknown')
-      return captureDbRowSnapshot(at.plant, targets, ownership, signal, at.graph)
+      // A table this database may hold unread stays asked for, so the capture refuses it by name.
+      const elsewhere = (table: string): boolean =>
+        !at.tables.has(table) &&
+        !at.graph.unreadableTables.has(table) &&
+        r.resolved.plants.some(p => p.tables.has(table))
+      const here = targets.filter(t => !elsewhere(t.table))
+      if (here.length === 0) return refusedRead(tables, 'lab_db_tables_unmatched')
+      return captureDbRowSnapshot(at.plant, here, ownership, signal, at.graph)
     },
     // DB-BINDING S2: the owner-create span reads every lab database holding a table; its canary names the one it cites.
     captureCreatePre: async (canary, ownership, signal): Promise<DbCreatePreRead> => {
@@ -287,7 +292,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       if (r.kind !== 'plants') return failedKeys(r)
       return captureCreatePostSnapshot(r.plants, canary, ownership, signal)
     },
-    locate: async (canaries, ownership, signal): Promise<readonly CanaryLocation[]> => {
+    locate: async (canaries, ownership, signal, cells): Promise<readonly CanaryLocation[]> => {
       // Every refusal here fails closed with its cause named (`detail`), never an erased exception.
       const all = (detail: string) =>
         canaries.map((): CanaryLocation => ({ kind: 'refused', reason: unverified, detail }))
@@ -310,7 +315,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
           canaries,
           ownership,
           signal,
-          'one',
+          cells,
           resolved.plants.map(p => p.graph),
         )
       } catch (err) {

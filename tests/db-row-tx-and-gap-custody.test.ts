@@ -102,7 +102,7 @@ describe('one snapshot transaction per database', () => {
         [lab.at.graph],
       )
     lab.writeMidSnapshot('DELETE FROM note_revs; DELETE FROM notes WHERE id = 2;')
-    assert.deepEqual(await locate(), [{ kind: 'row', table: 'notes', pk: '2' }])
+    assert.deepEqual(await locate(), [{ kind: 'row', table: 'notes', pk: '2', plantIndex: 0 }])
     assertOneTransaction(lab)
     assert.deepEqual(await locate(), [{ kind: 'refused', reason: 'row_absent' }])
   })
@@ -213,19 +213,20 @@ describe('discovery gaps', () => {
     const files = [dbFile(`INSERT INTO notes VALUES (2, 102, '${canary}');`)]
     const port = portOf(files, [GAP])
     assert.equal((await keyed(port, 'notes')).kind, 'complete')
-    assert.deepEqual(await port.locate([{ owner: 'bob', plaintext: canary }], OWNERSHIP, live()), [
-      { kind: 'row', table: 'notes', pk: '2' },
-    ])
+    assert.deepEqual(
+      await port.locate([{ owner: 'bob', plaintext: canary }], OWNERSHIP, live(), 'one'),
+      [{ kind: 'row', table: 'notes', pk: '2', plantIndex: 0 }],
+    )
     const refused = { kind: 'refused', reason: NAMED }
     assert.deepEqual(await keyed(port, 'invoices'), refused)
-    assert.deepEqual((await port.captureScope(live())).capture, refused)
+    assert.deepEqual(await port.captureScope(live()), refused)
     assert.deepEqual(await port.locateAddressedRows(['1'], live()), refused)
     assert.deepEqual(await port.scanGrantRows(0, live()), refused)
     assert.match(JSON.stringify(await port.digestScope(live())), /database_unverified/)
 
     // The twin whose discovery reached everything answers the same whole-lab reads.
     const whole = portOf(files, [])
-    assert.equal((await whole.captureScope(live())).capture.kind, 'complete')
+    assert.equal((await whole.captureScope(live())).kind, 'complete')
     assert.equal((await whole.scanGrantRows(0, live())).kind, 'complete')
     assert.doesNotMatch(JSON.stringify(await whole.digestScope(live())), /unverified/)
   })
@@ -234,10 +235,10 @@ describe('discovery gaps', () => {
     const port = portOf([], [GAP])
     const refused = { kind: 'refused', reason: NAMED }
     assert.deepEqual(await keyed(port, 'notes'), refused)
-    assert.deepEqual((await port.captureScope(live())).capture, refused)
+    assert.deepEqual(await port.captureScope(live()), refused)
     const bob = { owner: 'bob', plaintext: canary }
     assert.deepEqual(await port.captureCreatePre(bob, OWNERSHIP, live()), refused)
-    assert.deepEqual(await port.locate([bob], OWNERSHIP, live()), [
+    assert.deepEqual(await port.locate([bob], OWNERSHIP, live(), 'one'), [
       { kind: 'refused', reason: 'database_unverified', detail: `${GAP.reason}: ${GAP.detail}` },
     ])
   })

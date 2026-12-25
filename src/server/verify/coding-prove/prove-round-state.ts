@@ -390,7 +390,7 @@ export type DbBracketPhase =
 export interface DbBracketScope extends BracketAddress {
   readonly targets: readonly DbRowTarget[]
   readonly ownership: DbSnapshotOwnershipContext
-  /** The lab database every read of the bracket rides: a pre-seeded target pins the one it was located in. */
+  /** The lab database every read of the bracket rides: a located or pre-seeded target pins the one it sits in. */
   readonly plant: DbPlantChoice
   /** The broker seq cursor opened on the round's lease right before `s0PreControl` (DBOP M2). */
   readonly cursor: DbBracketQuiesceCursor

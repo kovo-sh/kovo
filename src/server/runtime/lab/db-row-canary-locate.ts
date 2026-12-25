@@ -10,7 +10,12 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import type { DbPlant, DbRowRef, DbSchemaGraph } from './db-plant.ts'
 import { fkColumnsOf, singlePkOf } from './db-plant-reads.ts'
-import type { CanaryLocation, DbCanary, DbSnapshotOwnershipContext } from './db-row-snapshot.ts'
+import type {
+  CanaryCellPolicy,
+  CanaryLocation,
+  DbCanary,
+  DbSnapshotOwnershipContext,
+} from './db-row-snapshot.ts'
 import {
   anchoredCustodyOf,
   fkEdgesOf,
@@ -222,20 +227,17 @@ async function hitsIn(
   return { hits, unkeyed }
 }
 
-/**
- * How many of one row's cells may hold a canary for the row to be named: `one` (every sibling bracket: exactly one cell),
- * or `any_in_one_row` (the owner-create span only: ONE fresh row may carry its canary in several cells, e.g. a title and
- * a body; several rows still refuse). The kernel re-judges the row either way (`attestDbOwnerCreate`).
- */
-export type CanaryCellPolicy = 'one' | 'any_in_one_row'
-
-/** A request pick as a canary location: a hit names its row only when its cells hold the canary as `cells` admits. */
-function locationOf(pick: RequestPick<CanaryHitVerdict>, cells: CanaryCellPolicy): CanaryLocation {
+/** A pick in database `plantIndex` as a location: a hit names its row only when its cells hold the canary as `cells` admits. */
+function locationOf(
+  pick: RequestPick<CanaryHitVerdict>,
+  cells: CanaryCellPolicy,
+  plantIndex: number,
+): CanaryLocation {
   switch (pick.kind) {
     case 'hit': {
       const held = pick.hit.verdict.cellsHolding
       return held === 1 || (cells === 'any_in_one_row' && held > 1)
-        ? { kind: 'row', table: pick.hit.ref.table, pk: pick.hit.ref.pk }
+        ? { kind: 'row', table: pick.hit.ref.table, pk: pick.hit.ref.pk, plantIndex }
         : { kind: 'refused', reason: 'row_ambiguous', cause: 'multiple_cells' }
     }
     case 'absent':
@@ -248,11 +250,6 @@ function locationOf(pick: RequestPick<CanaryHitVerdict>, cells: CanaryCellPolicy
       return assertNever(pick, 'RequestPick')
   }
 }
-
-/** A canary location naming the database its ONE row sits in (`plantIndex`: its place among the scanned databases). */
-type PlantedCanaryLocation =
-  | (Extract<CanaryLocation, { readonly kind: 'row' }> & { readonly plantIndex: number })
-  | Exclude<CanaryLocation, { readonly kind: 'row' }>
 
 /**
  * One database's hits of every canary (aligned with `canaries`; a plaintext holding no kernel token has none), read
@@ -285,7 +282,7 @@ export async function canaryHitsIn(
 
 /**
  * Each canary's ONE row over every database's {@link canaryHitsIn} (`plantIndex`: the index into `byPlant`): the row
- * holding its kernel token in exactly one cell, DB-wide unique, or the FK-dominant root of an all-owned set
+ * holding its kernel token (in the cells `cells` admits), DB-wide unique, or the FK-dominant root of an all-owned set
  * (`requestVerdict`: a foreign copy refuses `row_ambiguous` with its typed `AmbiguousCause`; a `no_owner_fk` copy beside
  * an owned row stays refused as `owned_plus_no_fk_copy`, CE-12). Rows in several databases are ambiguous
  * (`multiple_databases`). `cells` (`CanaryCellPolicy`) names how many of the one row's cells may hold it; `narrowing` how
@@ -296,8 +293,8 @@ export async function settleCanaryLocations(
   byPlant: readonly (readonly CanaryHits[])[],
   cells: CanaryCellPolicy,
   narrowing: OwnerNarrowing<CanaryHitVerdict>,
-): Promise<PlantedCanaryLocation[]> {
-  const out: PlantedCanaryLocation[] = []
+): Promise<CanaryLocation[]> {
+  const out: CanaryLocation[] = []
   for (const c of canaries.keys()) {
     const [db, ...more] = byPlant.flatMap((found, plantIndex) => {
       const { hits, unkeyed } = found[c]!
@@ -312,8 +309,7 @@ export async function settleCanaryLocations(
       continue
     }
     const pick = await requestVerdict(db.hits, db.unkeyed, v => v.standing, narrowing)
-    const location = locationOf(pick, cells)
-    out.push(location.kind === 'row' ? { ...location, plantIndex: db.plantIndex } : location)
+    out.push(locationOf(pick, cells, db.plantIndex))
   }
   return out
 }
@@ -340,7 +336,5 @@ export async function locateDbCanaries(
       ),
     ),
   )
-  const narrowing = { kind: 'fk_dominance_only' } as const
-  const located = await settleCanaryLocations(canaries, byPlant, cells, narrowing)
-  return located.map(l => (l.kind === 'row' ? { kind: 'row', table: l.table, pk: l.pk } : l))
+  return settleCanaryLocations(canaries, byPlant, cells, { kind: 'fk_dominance_only' })
 }
