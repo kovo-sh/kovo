@@ -10,6 +10,7 @@ import {
   repairStalePromotedFindingSync,
 } from './store-facade-schema.ts'
 import { BROKER_EXCHANGE_ATTRIBUTION_DDL } from './broker-exchange-attribution.ts'
+import { rekeyFoldedFindingFingerprints } from './store-facade-migrations-fingerprints.ts'
 import {
   sqliteMigrationContext,
   withBusyRetry,
@@ -56,11 +57,12 @@ function ensureKernelInputSnapshotTables(ctx: MigrationContext): void {
  */
 export function repairKnownSchemaDrift(
   client: DatabaseSync,
+  directory: string,
   installConfirmationGuards: (ctx: MigrationContext) => void,
 ): void {
   withBusyRetry(() => client.exec('BEGIN EXCLUSIVE'))
   try {
-    applyKnownSchemaDriftRepairs(sqliteMigrationContext(client), installConfirmationGuards)
+    applyKnownSchemaDriftRepairs(sqliteMigrationContext(client), directory, installConfirmationGuards)
     withBusyRetry(() => client.exec('COMMIT'))
   } catch (error) {
     try {
@@ -74,6 +76,7 @@ export function repairKnownSchemaDrift(
 
 function applyKnownSchemaDriftRepairs(
   ctx: MigrationContext,
+  directory: string,
   installConfirmationGuards: (ctx: MigrationContext) => void,
 ): void {
   const { client } = ctx
@@ -145,6 +148,8 @@ function applyKnownSchemaDriftRepairs(
     }
   } // C3-P1 S6/KIS + C10 principal fingerprint + C47 wireSeq/worker attribution (additive, idempotent)
   if (ctx.tableExists('runs')) ensureKernelInputSnapshotTables(ctx)
+  // Before the guards: the re-key lifts the confirmation UPDATE guard and relies on the reinstall below.
+  rekeyFoldedFindingFingerprints(ctx, directory)
   // Always ensure confirmation triggers match the current strict R2-12 SQL definition.
   installConfirmationGuards(ctx)
 }

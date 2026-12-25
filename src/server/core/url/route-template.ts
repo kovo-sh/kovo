@@ -31,9 +31,10 @@ export interface RouteTemplateOptions {
    */
   collapseConcreteIds?: boolean
   /**
-   * Fold a `<word>[_-]<token>` prefixed ID only when its token is all digits (`org-1`, `usr_123`), so digit-bearing
-   * static route words (`search-v2`, `upload-s3`, `login-2fa`) stay literal; the opaque-token shapes likewise skip a
-   * {@link isNumberedWords} segment (`oauth2callback`, `search-results-v10`). Lead operation identity mode, where a
+   * Fold a `<words>[_-]<token>` prefixed ID only when its token is all digits (`org-1`, `sales-order-1042`), so static
+   * route words with a digit inside a word (`search-v2`, `upload-s3`, `login-2fa`) stay literal; the opaque-token shapes
+   * likewise skip a {@link isNumberedWords} segment (`oauth2callback`, `search-results-v10`). A static route that ends in
+   * a separate number (`export-report-2024`) has the shape of an id and folds. Lead operation identity mode, where a
    * folded `:id` is a coverage wildcard. Default `false`.
    */
   literalDigitBearingWords?: boolean
@@ -142,6 +143,8 @@ const PROTOCOL_LITERAL_NUMBERS: Readonly<Record<string, string>> = {
 /** Pre-release labels of a `v<n>` version segment (`v2-beta`, `v1_rc3`). */
 const PRE_RELEASE_LABELS: Readonly<Record<string, true>> = { alpha: true, beta: true, rc: true }
 const isDigits = (v: string): boolean => v.length > 0 && every(v, isDigit)
+/** The `_`/`-` separated parts of a segment (an empty part for a leading, trailing or doubled separator). */
+const wordsOf = (v: string): string[] => v.replaceAll('_', '-').split('-')
 const withoutOptionalSep = (v: string): string => (v.length > 0 && isIdSep(v[0]!) ? v.slice(1) : v)
 
 /** `v<n>` optionally followed by `[_-]alpha|beta|rc<n?>` (input already ASCII-lowercased). */
@@ -188,13 +191,17 @@ function isPrefixedOrBareHex(v: string): boolean {
 
 /**
  * `<1-12 letters>[_-]` then `[0-9a-z_-]*` whose first digit precedes its first separator (`inv_2024a`, `job-7`);
- * with `digitsOnly`, one word of any length then an all-digit token (`job-7`, never `search-v2` / `login-2fa`).
+ * with `digitsOnly`, letter words then an all-digit token (`job-7`, `sales-order-7`, never `search-v2` / `login-2fa`).
  */
 function isPrefixedDigitId(v: string, digitsOnly: boolean): boolean {
+  if (digitsOnly) {
+    const words = wordsOf(v)
+    const token = words.pop()!
+    return words.length > 0 && words.every(w => w.length > 0 && every(w, isLetter)) && isDigits(token)
+  }
   const prefix = leadRun(v, isLetter)
   if (prefix < 1 || !isIdSep(v[prefix] ?? '')) return false
   const rest = v.slice(prefix + 1)
-  if (digitsOnly) return isDigits(rest)
   return prefix <= 12 && every(rest, isAlnumOrSep) && leadRun(rest, isAlnum) > leadRun(rest, isLetter)
 }
 
@@ -206,28 +213,27 @@ function isPrefixedMixedCaseId(v: string): boolean {
   return rest.length >= 4 && every(rest, isAlnum) && some(rest, isUpper) && some(rest, isLower)
 }
 
-/** A year is the longest number a route word carries (`export-report-2024`); a longer digit run is an id. */
+/** A year is the longest number a route word carries (`report2024export`); a longer digit run is an id. */
 const YEAR_DIGITS = 4
 
 /**
- * Words that carry a number rather than a random token: one digit run in the whole text (`oauth2callback`,
- * `export-report-2024`), or a number only at the end of each `_`/`-` separated word (`oauth2-callback-v2`), never longer
- * than a year. Random tokens interleave digits and letters (`a1b2c3d4e5f6`), and compound ids carry a second bare number
- * (`order-2024-0012`) or a long one (`cm1234567890abcd`).
+ * Words that carry a number inside a word rather than a random token: one digit run in the whole text
+ * (`oauth2callback`), or a number only at the end of each `_`/`-` separated word (`oauth2-callback-v2`), never longer
+ * than a year. Random tokens interleave digits and letters (`a1b2c3d4e5f6`); an id carries a separate number part
+ * (`sales-order-1042`, `order-2024-0012`) or a long one (`cm1234567890abcd`).
  */
 function isNumberedWords(v: string): boolean {
+  const words = wordsOf(v)
+  if (words.some(isDigits)) return false
   const digitRuns = [...v].flatMap((ch, i) =>
     isDigit(ch) && !isDigit(v[i - 1] ?? '') ? [leadRun(v.slice(i), isDigit)] : [],
   )
   if (digitRuns.some(length => length > YEAR_DIGITS)) return false
   if (digitRuns.length <= 1) return true
-  return v
-    .replaceAll('_', '-')
-    .split('-')
-    .every(word => {
-      const letters = leadRun(word, isLetter)
-      return letters > 0 && every(word.slice(letters), isDigit)
-    })
+  return words.every(word => {
+    const letters = leadRun(word, isLetter)
+    return letters > 0 && every(word.slice(letters), isDigit)
+  })
 }
 
 /**
@@ -238,11 +244,7 @@ function isNumberedWords(v: string): boolean {
  * a 12-15 character numbered word (`google-oauth2callback`) is no token either.
  */
 function isPrefixedOpaqueId(v: string, literalWords: boolean): boolean {
-  const words: string[] = ['']
-  for (const ch of v) {
-    if (isIdSep(ch)) words.push('')
-    else words[words.length - 1] += ch
-  }
+  const words = wordsOf(v)
   const token = words.pop()!
   if (words.length === 0 || !words.every(w => w.length > 0 && every(w, isLetter))) return false
   if (!every(token, isAlnum)) return false
