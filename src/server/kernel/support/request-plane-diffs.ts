@@ -418,19 +418,35 @@ interface TextMultipart {
 
 /** RFC 7578 §4.4: the types a part's text reads under as plain UTF-8 text (an absent type is `text/plain`). */
 const PLAIN_TEXT_PART_TYPES: readonly string[] = ['text/plain', 'text/plain;charset=utf-8']
+/** The only two header lines a plain text part carries, each led by its name and colon with no whitespace. */
+const PLAIN_TEXT_PART_HEADERS: readonly string[] = ['content-disposition:', 'content-type:']
+
+/** The parts of `m` framed as RFC 2046 writes them under the one delimiter `line`: CRLF everywhere, no padding, no preamble. */
+const framedUnder = (line: string, m: TextMultipart): string =>
+  `${m.parts.map(x => `${line}\r\n${x.raw}\r\n`).join('')}${line}--${m.epilogue}`
+
+/** Every line of a part's header block ends in CRLF (no bare CR or LF) and opens with a plain text part's header name. */
+const strictPartHeaders = (rawHeaders: string): boolean =>
+  rawHeaders.split('\r\n').every(line => {
+    const l = line.toLowerCase()
+    return (
+      ![...'\r\n'].some(c => l.includes(c)) && PLAIN_TEXT_PART_HEADERS.some(h => l.startsWith(h))
+    )
+  })
 
 /**
  * V6C-N2: THE one field reading of a `multipart/form-data` body, over the shared RFC 2046 codec: every part a named
  * plain text field, in wire order (a repeated name keeps every copy; the caller decides). `null` = more than one
  * reading or an unread part: a boundary the `Content-Type` does not itself declare, an unclosed envelope, text outside
- * the parts, bare-LF framing, a nameless, file, non-text or otherwise-headed part, an escaped part header (parsers
- * unescape differently) or a value that spells the delimiter.
+ * the parts, a nameless, file, non-text or otherwise-headed part, an escaped part header (parsers unescape differently),
+ * a value that spells the delimiter, or any framing byte that is not canonical: the shared decoder also accepts a bare LF
+ * or padding on each delimiter line, where a strict parser reads other fields, so the body must equal its parts re-framed.
  */
 export function textMultipartOf(contentType: string, body: string): TextMultipart | null {
   if (!hasMediaType({ 'content-type': contentType }, 'multipart/form-data')) return null
   const env = decodeMultipartEnvelope(contentType, body)
-  if (env === null || env.boundarySource !== 'header' || env.eol !== '\r\n') return null
-  if (env.preamble !== '' || (env.epilogue !== '' && env.epilogue !== '\r\n')) return null
+  if (env === null || env.boundarySource !== 'header') return null
+  if (env.epilogue !== '' && env.epilogue !== '\r\n') return null
   const parts: TextPart[] = []
   for (const p of env.parts) {
     const type = p.partContentType?.toLowerCase().replaceAll(' ', '')
@@ -440,11 +456,13 @@ export function textMultipartOf(contentType: string, body: string): TextMultipar
       type === undefined ? heads === 0 : heads === 1 && PLAIN_TEXT_PART_TYPES.includes(type)
     if (p.name === null || p.filename !== undefined || !plain) return null
     if (p.headerValues.length !== heads + 1 || p.rawHeaders.includes('\\')) return null
+    if (!strictPartHeaders(p.rawHeaders)) return null
     if (p.headerSeparator !== '\r\n\r\n' || p.rawBody.includes(`--${env.boundary}`)) return null
     const raw = `${p.rawHeaders}${p.headerSeparator}${p.rawBody}`
     parts.push({ name: p.name, value: p.rawBody, raw })
   }
-  return parts.length === 0 ? null : { parts, epilogue: env.epilogue }
+  const read: TextMultipart = { parts, epilogue: env.epilogue }
+  return parts.length > 0 && body === framedUnder(`--${env.boundary}`, read) ? read : null
 }
 
 /** Every recorded `Content-Type` value of the plane (a repeated header keeps each copy). */
@@ -495,8 +513,7 @@ function replaysVerbatim(m: TextMultipart, source: string): boolean {
   const line = source.slice(0, Math.max(source.indexOf('\r\n'), 0))
   if (!line.startsWith('--') || line.length < 3 || m.parts.some(x => x.raw.includes(line)))
     return false
-  const framed = m.parts.map(x => `${line}\r\n${x.raw}\r\n`).join('')
-  return source === `${framed}${line}--${m.epilogue}`
+  return source === framedUnder(line, m)
 }
 
 /**

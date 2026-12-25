@@ -33,6 +33,7 @@ const FP_CASES = [
   'r305-r6k2-binary-part-fp',
   'r305-r6k2-encoding-confusion-fp',
   'r305-r6k2-proto-part-fp',
+  'r305-p0-k2-multipart-later-delimiter-framing-8bad32527eaa-fp',
 ] as const
 const TP_CASE = 'r305-r6k2-multipart-csrf-tp'
 const corpus = (id: string): Corpus =>
@@ -141,6 +142,8 @@ describe('the one multipart field reading (@kernel)', () => {
   it('refuses framing that server parsers read differently', () => {
     const ok = field('bio', 'c')
     assert.equal(textMultipartOf(TYPE, envelope(ok))?.parts.length, 1)
+    // A bare LF inside a value is data, not framing.
+    assert.equal(textMultipartOf(TYPE, envelope(field('bio', 'a\nb'), ok))?.parts[0]?.value, 'a\nb')
     const encoded = ok.replace('\r\n\r\n', '\r\nContent-Transfer-Encoding: base64\r\n\r\n')
     const json = ok.replace('\r\n\r\n', '\r\nContent-Type: application/json\r\n\r\n')
     for (const body of [
@@ -150,6 +153,15 @@ describe('the one multipart field reading (@kernel)', () => {
       envelope(field('bio', `c\n--${B}\nx`)),
       envelope(field('b\\"io', 'c')),
       envelope(encoded),
+      // P0 0db9b694f9: the shared decoder accepts a bare LF or padding on every delimiter line, not only the first.
+      envelope(ok, field('b', 'd')).replace(`d\r\n--${B}--`, `d\n--${B}--`),
+      envelope(ok, field('b', 'd')).replace(`c\r\n--${B}\r\n`, `c\r\n--${B}\n`),
+      envelope(ok, field('b', 'd')).replace(`c\r\n--${B}\r\n`, `c\r\n--${B}\t\r\n`),
+      envelope(ok).replace(`--${B}\r\n`, `--${B} \r\n`),
+      envelope(ok.replace('\r\n\r\n', '\nContent-Type: text/plain\r\n\r\n')),
+      envelope(ok.replace('\r\n\r\n', '\r\nContent-Type: text/plain\r\r\n\r\n')),
+      envelope(` ${ok}`),
+      envelope(ok.replace('Disposition:', 'Disposition :')),
       envelope(json),
     ])
       assert.equal(textMultipartOf(TYPE, body), null, JSON.stringify(body))
