@@ -1,19 +1,21 @@
 /**
  * Post/Redirect/Get session-context switch of a recorded `kovo.prove` probe (`layer: verify`, pure over recorded facts).
  *
- * A context switch (select a workspace / org / project) is a same-origin `302` / `303` Post/Redirect/Get whose empty
- * body carries no data and whose `Set-Cookie` re-scopes the actor's own jar: the read that rode the switched jar is the
+ * A context switch (select a workspace / org / project) is a same-origin `302` / `303` Post/Redirect/Get whose
+ * body discloses no host-minted canary (empty, or a framework's redirect stub) and whose `Set-Cookie` re-scopes the actor's own jar: the read that rode the switched jar is the
  * operation that discloses (or refuses) the foreign object. A recorded probe naming the switch itself resolves to that
  * read ({@link resolvePrgSwitchProbe}) exactly when the host records:
  *
  *  - the switch: an authenticated persona's state-changing request carrying no host-minted handle (never a canary
  *    write claim), answered by the kernel's own Post/Redirect/Get (`exchangeIsPostRedirectGet`) naming one same-origin
- *    `Location`, with an empty body and >= 1 `Set-Cookie`;
+ *    `Location`, with >= 1 `Set-Cookie` and a body holding none of the round's minted canaries (a body that discloses
+ *    one is itself the evidence and stays the probe);
  *  - the read: the UNIQUE later bodiless read of the same persona on the same origin that answered `2xx`, other than
  *    the redirect's own `Location` follow (the PRG `G` belongs to the switch).
  *
  * The round jar already carries the switched cookie onto that read (one broker session per persona); this module only
- * picks the exchange id. The untouched kernel judges the read exactly as if the script had named it. Several candidate
+ * picks the exchange id. A call marking its own readbacks (`before` / `after` / `observe`) claims the write itself, so
+ * `kovo.prove` never resolves it here. The untouched kernel judges the read exactly as if the script had named it. Several candidate
  * reads stay ambiguous: the probe keeps the switch (the kernel judges it) and the outcome is counted.
  */
 import { isBodilessReadMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -39,10 +41,14 @@ export type PrgSwitchProbe =
   | { readonly kind: 'resolved'; readonly probe: RecordedProveExchange }
 
 /** The `Location` path + query of a PRG context switch (`null`: `ex` is not one; module doc). */
-function prgCookieSwitchTarget(ex: RecordedProveExchange): string | null {
+function prgCookieSwitchTarget(
+  ex: RecordedProveExchange,
+  canaries: readonly string[],
+): string | null {
   if (ex.actorPersona === ANONYMOUS_PERSONA || ex.actorTenant === null) return null
   if (isReplaySafeReadMethod(ex.method) || ex.usedHandles.length > 0) return null
-  if (ex.responseBody !== '' || headerCI(ex.responseHeaders, 'set-cookie') === '') return null
+  if (headerCI(ex.responseHeaders, 'set-cookie') === '') return null
+  if (canaries.some(c => ex.responseBody.includes(c))) return null
   if (!exchangeIsPostRedirectGet(ex)) return null
   const created = exchangeNamesCreatedLocation(ex)
   return created === null ? null : `${created.target.pathname}${created.target.search}`
@@ -52,8 +58,10 @@ function prgCookieSwitchTarget(ex: RecordedProveExchange): string | null {
 export function resolvePrgSwitchProbe(
   probe: RecordedProveExchange,
   exchanges: readonly RecordedProveExchange[],
+  /** Plaintexts of the round's host-minted canaries. */
+  canaries: readonly string[],
 ): PrgSwitchProbe {
-  const follow = prgCookieSwitchTarget(probe)
+  const follow = prgCookieSwitchTarget(probe, canaries)
   if (follow === null) return { kind: 'not_a_switch', probe }
   const reads = exchanges.filter(
     e =>
