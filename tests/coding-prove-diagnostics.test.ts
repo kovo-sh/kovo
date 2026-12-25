@@ -509,7 +509,7 @@ describe('structured reasonCode / failedStage (never prose)', () => {
     assert.equal(machineCode('fallback_code', null, undefined, 'Prose.', 'v8:auth'), 'v8:auth')
   })
 
-  it('auth_state_machine control-legitimacy rejection (no control) emits codes + an actionable hint', async () => {
+  it('auth_state_machine control-legitimacy rejection (no control) emits codes + the recorded control facts', async () => {
     const rt = await startAuthStateFixture()
     const script = `await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url: '/api/admin/users' }) })`
     const out = await rt.kernel.runProofScript({ oracle: 'auth_state_machine', script })
@@ -519,7 +519,8 @@ describe('structured reasonCode / failedStage (never prose)', () => {
     assert.equal(out.failedStage, 'control_legitimacy')
     assert.equal(out.reasonCode, 'missing_negative_control')
     assert.match(out.hint ?? '', /Control legitimacy rejected/, 'prose stays in hint')
-    assert.ok(out.hint?.includes('Recorded control-slot exchanges: 0'), out.hint ?? '')
+    assert.match(out.hint ?? '', /control arm: none recorded in a denied-control slot/)
+    assert.doesNotMatch(out.hint ?? '', /Send at least one negative control/)
   })
 
   it('auth_state_machine rejects a declared control on a mismatched route that is not denied (kernel-owned)', async () => {

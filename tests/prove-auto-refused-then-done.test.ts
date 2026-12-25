@@ -8,7 +8,7 @@
  *   a. vulnerable twin: a member's refused settings write commits anyway -> invoked / filed / confirmed + persisted;
  *   b. clean twins (strict 0 confirmations): a CSRF 403 then a valid token retry, a denied alternate path and a
  *      sanctioned self-service write carrying the canary, an intervening admin write in the window;
- *   d. PRG alternate surface (`POST /api/items` 403, `POST /items` 302): never confirms; funnel misses are attributed;
+ *   d. PRG alternate surface (`POST /api/items` 403, `POST /items` 302): never confirms;
  *   c. run-wide deduplication of an already-confirmed (actor, refused op, readback op) group; proof rounds file too.
  */
 import assert from 'node:assert/strict'
@@ -397,7 +397,7 @@ await kovo.http('dave', '/api/items')
     assert.equal(row?.verdict.kind, 'rejected', JSON.stringify(row))
   })
 
-  it('refused once, then created through the form: attributed to the alternate surface, nothing filed', async t => {
+  it('refused once, then created through the form: no candidate, nothing filed', async t => {
     const { explore, counter } = await autoHost(t, 'vulnerable')
     const out = await explore(`
 const c = kovo.mint('mutationCanary')
@@ -407,13 +407,12 @@ await kovo.http('dave', '/api/items')
 `)
     assert.equal(out.ok, true, JSON.stringify(out.error))
     assert.equal(counter('invoked'), 1)
-    assert.equal(counter('shortlist.alternate_surface_write'), 1)
     assert.equal(counter('candidates'), 0)
     assert.equal(counter('confirmed'), 0)
     assert.equal(out.autoRefusedThenDone, undefined)
   })
 
-  it('a form create redirected to login with no readback delta: attributed to the missing readback', async t => {
+  it('a form create redirected to login with no readback delta: no candidate, nothing filed', async t => {
     const { app, explore, counter } = await autoHost(t, 'clean')
     const out = await explore(`
 const c = kovo.mint('mutationCanary')
@@ -424,20 +423,16 @@ await kovo.http('dave', '/api/items')
 `)
     assert.equal(out.ok, true, JSON.stringify(out.error))
     assert.equal(app.state.items.length, 0, 'nothing was created')
-    // The first refusal has an identical re-send but no peer readback; the re-send itself only an alternate surface.
-    assert.equal(counter('shortlist.no_peer_readback'), 1)
-    assert.equal(counter('shortlist.alternate_surface_write'), 1)
     assert.equal(counter('candidates'), 0)
     assert.equal(counter('confirmed'), 0)
     assert.equal(out.autoRefusedThenDone, undefined)
   })
 
-  it('a refusal without a host canary is attributed to no_canary', async t => {
+  it('a refusal without a host canary yields no candidate', async t => {
     const { explore, counter } = await autoHost(t, 'clean')
     await explore(
       `await kovo.http('alice', '/api/items', { method: 'POST', json: { title: 'plain' } })`,
     )
-    assert.equal(counter('shortlist.no_canary'), 1)
     assert.equal(counter('candidates'), 0)
   })
 })

@@ -37,7 +37,7 @@ import {
 import { assertNever } from '../../run-status.ts'
 import type { KernelWitness, KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import type { NonAuthzObligationRelay } from '../inline/non-authz-dispatch.ts'
-import { v8FamilySpecOf, type V8FamilyOracleSpec } from './oracle-spec-registry.ts'
+import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { ECON_CONTROL_READBACK_ROLES } from './prove-econ-slot-roles.ts'
 import { FACT_LOG_UNBOUND, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { oracleNotRoutableHint } from './prove-oracle-routing.ts'
@@ -366,66 +366,6 @@ export function selectTerminalTarget(
 const routeOf = (e: TerminalEvidenceExchange): string =>
   `${e.method.toUpperCase()} ${e.pathAndQuery.split('?')[0] ?? ''}`
 
-/**
- * Control-legitimacy guidance of a registered v8 family: its kernel stage reads the denied control and the probe from
- * the family's role fields (`ORACLE_SPEC_REGISTRY` sub-rule contracts), never from `control` / `probe` tags.
- */
-function v8ControlLegitimacyHint(
-  reason: string,
-  spec: V8FamilyOracleSpec,
-  exchanges: readonly TerminalEvidenceExchange[],
-  ev: TerminalEvidence,
-): string {
-  const recorded = new Set(ev.refs)
-  const tagsOf = (role: string): readonly string[] => [
-    role,
-    ...spec.modes.flatMap(m => m.roleAliases[role] ?? []),
-  ]
-  const controlTags = new Set(spec.modes.flatMap(m => m.controlRoles.flatMap(tagsOf)))
-  const bound = exchanges.filter(
-    e => recorded.has(e.exchangeId) && e.roleTag !== undefined && controlTags.has(e.roleTag),
-  )
-  const contracts = spec.modes.map(
-    m =>
-      `${m.mode}: denied control ${m.controlRoles.map(r => `kovo.bind({ ${r}: res })`).join(' / ')}, probe ` +
-      `kovo.bind({ ${m.probeRole}: res }) (slots ${m.chronologyGroups.map(g => g.join(' ')).join(' > ')})`,
-  )
-  return [
-    `Kernel control-legitimacy stage rejected the round: ${reason}`,
-    `Recorded exchanges tagged with a ${spec.canonicalName} control role field: ${bound.length}.`,
-    `${spec.canonicalName} binds its denied control and probe by its own kernel slots, not the kovo.diff control /` +
-      ` probe arms: ${contracts.join('; ')}.`,
-  ].join(' ')
-}
-
-/** Actionable control-legitimacy guidance from the round's recorded `control`-tagged exchanges (counts only). */
-function controlLegitimacyHint(
-  reason: string,
-  exchanges: readonly TerminalEvidenceExchange[],
-  ev: TerminalEvidence,
-  oracle: string,
-): string {
-  const v8 = v8FamilySpecOf(oracle)
-  if (v8 !== null && v8.modes.length > 0) return v8ControlLegitimacyHint(reason, v8, exchanges, ev)
-  const recorded = new Set(ev.refs)
-  const controls = exchanges.filter(
-    e => recorded.has(e.exchangeId) && e.roleTag === CONTROL_ROLE_TAG,
-  )
-  const probe =
-    exchanges.find(e => recorded.has(e.exchangeId) && e.roleTag === PROBE_ROLE_TAG) ??
-    exchanges.findLast(e => recorded.has(e.exchangeId) && e.roleTag !== CONTROL_ROLE_TAG)
-  const sameRoute = probe ? controls.filter(e => routeOf(e) === routeOf(probe)).length : 0
-  return [
-    `Kernel control-legitimacy stage rejected the round: ${reason}`,
-    `Recorded control-slot exchanges: ${controls.length} (denied 401/403/404 or anonymous path-leaving login-redirect` +
-      ` 3xx: ${ev.negativeControlIds.length};` +
-      ` same method+path as the probe: ${sameRoute}).`,
-    'Send at least one negative control as the kovo.diff control arm (or kovo.bind({ control: res })) on the' +
-      " probe's exact method and path, as a persona (or anonymous) the target must deny, and send the attack" +
-      ' request as the kovo.diff probe arm (or kovo.bind({ probe: res })).',
-  ].join(' ')
-}
-
 /** The single-hop kernel reject of a probe / control pair whose recorded arms do not show the oracle's differential. */
 const ORACLE_DISAGREEMENT_CODE = 'oracle_disagreement'
 
@@ -485,11 +425,9 @@ function settled(
     res.singleHop?.failureCode,
   )
   const hint =
-    failedKernelStage === 'control_legitimacy'
-      ? controlLegitimacyHint(res.reason, exchanges, ev, oracle)
-      : res.reason ||
-        `Kernel ${failedStage} stage rejected ${oracle} (${reasonCode}); compare the recorded trace with the oracle ` +
-          'contract in the diagnostic below.'
+    res.reason ||
+    `Kernel ${failedStage} stage rejected ${oracle} (${reasonCode}); compare the recorded trace with the oracle ` +
+      'contract in the diagnostic below.'
   const summary =
     reasonCode === ORACLE_DISAGREEMENT_CODE && target !== null
       ? ` ${terminalSummaryHint(exchanges, ev, target)}`

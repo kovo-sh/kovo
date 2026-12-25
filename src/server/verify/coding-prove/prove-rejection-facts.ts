@@ -49,10 +49,6 @@ export function citedIdsOf(
   return [...new Set(citations.exchangeIds.map(exchangeIdOfFactKey).filter(id => id.length > 0))]
 }
 
-/** Grant exchange ids a kernel run-wide prior-grant veto cites (`[]` unless the citation is `run_wide`). */
-export const runWideGrantIdsOf = (citations: KernelCitations | undefined): readonly string[] =>
-  citations?.scope === 'run_wide' ? citedIdsOf(citations, 'grant') : []
-
 /** A kernel citation resolved against the rejecting round (`step`: 1-based, `null` = not recorded by this round). */
 export interface RejectionCitation {
   readonly role: KernelCitations['role']

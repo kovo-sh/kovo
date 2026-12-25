@@ -124,7 +124,7 @@ describe('--dry-run registry contract on v8 families', () => {
 })
 
 describe('v8 control-legitimacy hint', () => {
-  it('names the registry control and probe role fields, not role:control', () => {
+  it('relays the kernel reason verbatim, with no control-slot recipe', () => {
     const reason = 'zero resolvable negative-control exchanges for denied-control spec'
     const kernel = {
       terminalOracles: { listRegisteredV8Families: () => [...FAMILIES] },
@@ -165,12 +165,6 @@ describe('v8 control-legitimacy hint', () => {
     )
     assert.equal(out.confirmed, false)
     assert.equal(out.failedStage, 'control_legitimacy')
-    assert.match(out.hint ?? '', /kovo\.bind\(\{ primaryDeniedCheck: res \}\)/)
-    assert.match(out.hint ?? '', /probe kovo\.bind\(\{ secondarySuccess: res \}\)/)
-    assert.match(out.hint ?? '', /control role field: 1\./)
-    assert.doesNotMatch(
-      out.hint ?? '',
-      /Send at least one negative control as the kovo\.diff control arm/,
-    )
+    assert.equal(out.hint, reason)
   })
 })

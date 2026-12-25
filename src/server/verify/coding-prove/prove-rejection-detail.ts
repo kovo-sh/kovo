@@ -3,12 +3,9 @@
  * author learns WHY a setup-level reject tripped without reading raw wire data:
  *   - `intervening_share_or_grant`: the offending grant hop(s) the kernel reason names (matched by host exchange id)
  *     and the redeemer probe, each as `#step persona [roleTag] METHOD masked-path -> status carriers[...]`, where every
- *     token-shaped path segment / query value / request JSON string leaf renders only as `<charset-class:length>`; a
+ *     token-shaped path segment / query value / request JSON string leaf renders only as `<opaque:length>`; a
  *     named grant outside the round (a run-wide / earlier-round grant) resolves off the run fact log as
  *     `run-wide <exchangeId> actor METHOD masked-path -> status` (the path only, never its query or body);
- *     A kernel run-wide prior-grant veto (`run-wide grant <id>`) appends a `grant scope:` clause to the redeemer
- *     (else last) line: the grant seats the shared persona pair run-wide, so a fresh-resource re-anchor repeats the
- *     veto (`witness.citation.scope` of `ProveRejectionDiff` v1);
  *   - `guard_anchor_*` binding stages: the probe operation's nearest host-VERIFIED route guard (`relPath:line`, symbol,
  *     required role) from a mounted guard-anchor port plus the live wire-premise route, else the resolver's unresolved
  *     reason (production mounts the port `unavailable`: no guard line);
@@ -18,7 +15,6 @@
  *   - a `control_legitimacy` stage reject: every recorded denied-control arm's status and route parity with the probe;
  *   - a `terminal_oracle` `oracle_disagreement` reject: each control arm (status, route parity, credential presence)
  *     and the probe arm (status, media type, JSON shape incl. empty collections, request delta vs its control);
- *   - an `oob_custody` stage reject: which round exchanges carried a minted handle and the host OOB binding recipe;
  *   - any reject whose direct probe was denied (`401` / `403` / `404`): a reflection-safe host canary sweep over the run
  *     fact log (`canary_seen_in=<exchangeId> #step METHOD masked-path`, see {@link canarySweepLines}).
  * Request headers (credentials) are never rendered; the canary sweep only tests them for canary containment. Each line
@@ -41,15 +37,8 @@ import {
   type RecordedProveExchange,
   type RejectedRoundResult,
 } from './prove-rejection-diagnostics.ts'
-import { citedIdsOf, runWideGrantIdsOf } from './prove-rejection-facts.ts'
-import {
-  everyCode,
-  isDigitCode,
-  isHexCode,
-  isUrlTokenCode,
-  markupTextOf,
-  someCode,
-} from './prove-rejection-trace.ts'
+import { citedIdsOf } from './prove-rejection-facts.ts'
+import { isDigitCode, markupTextOf, someCode } from './prove-rejection-trace.ts'
 
 /** The kernel reject of a share/grant (or owner-issued handle) that reached the caller inside the proof window. */
 const GRANT_CONTAMINATION_CODE = 'intervening_share_or_grant'
@@ -66,45 +55,17 @@ export interface ProveRejectionDetailInput {
   readonly evidence: ProveEvidenceBinding
 }
 
-/** `value` is the canonical `8-4-4-4-12` hex UUID layout (charset syntax only). */
-function isUuidShape(value: string): boolean {
-  if (value.length !== 36) return false
-  for (let i = 0; i < 36; i++) {
-    const c = value.charCodeAt(i)
-    if (i === 8 || i === 13 || i === 18 || i === 23 ? c !== 45 : !isHexCode(c)) return false
-  }
-  return true
-}
-
-/** Three non-empty `A-Za-z0-9_-` parts joined by `.` (a compact JWS / JWT layout). */
-function isDotted3Shape(value: string): boolean {
-  const parts = value.split('.')
-  return parts.length === 3 && parts.every(p => p.length > 0 && everyCode(p, isUrlTokenCode))
-}
-
 /** Whitespace / control code unit (`<= 0x20`, NBSP). */
 const isSpaceCode = (c: number): boolean => c <= 32 || c === 160
 
 /**
- * Charset class + length of a token-shaped value (`<uuid:36>`, `<hex:32>`, `<dotted3:180>`), never the value itself;
- * `null` for short / spaced / digit-free short values (enum literals, words) that are not opaque tokens. Classes are
- * charset syntax read off code units (no class-label regex ladder).
+ * Masked length of a token-shaped value (`<opaque:36>`), never the value itself; `null` for short / spaced /
+ * digit-free short values (enum literals, words) that are not opaque tokens.
  */
 function tokenShapeOf(value: string): string | null {
   if (value.length < 8 || someCode(value, isSpaceCode)) return null
   if (!someCode(value, isDigitCode) && value.length < 16) return null
-  const cls = isUuidShape(value)
-    ? 'uuid'
-    : isDotted3Shape(value)
-      ? 'dotted3'
-      : everyCode(value, isDigitCode)
-        ? 'digits'
-        : everyCode(value, isHexCode)
-          ? 'hex'
-          : everyCode(value, isUrlTokenCode)
-            ? 'base64url'
-            : 'opaque'
-  return `<${cls}:${value.length}>`
+  return `<opaque:${value.length}>`
 }
 
 /**
@@ -115,14 +76,14 @@ function tokenShapeOf(value: string): string | null {
 const isPathIdSegment = (seg: string): boolean =>
   normalizePathTemplate(`/${seg}`) === '/:id' || someCode(seg, isDigitCode)
 
-/** The request path with every id/token-shaped (raw, still %-encoded) segment masked to its charset shape. */
+/** The request path with every id/token-shaped (raw, still %-encoded) segment masked to its length. */
 const maskedPathOf = (path: string): string =>
   path
     .split('/')
     .map(seg => (isPathIdSegment(seg) ? (tokenShapeOf(seg) ?? seg) : seg))
     .join('/')
 
-/** Token-shaped request carriers (query values, JSON string leaves, a bare token body) as `where=<class:len>`. */
+/** Token-shaped request carriers (query values, JSON string leaves, a bare token body) as `where=<opaque:len>`. */
 function tokenCarriersOf(ex: RecordedProveExchange): string[] {
   const out: string[] = []
   for (const [key, value] of Object.entries(ex.query)) {
@@ -202,15 +163,6 @@ function grantContaminationLines(
   const probe = probeExchangeOf(exchanges)
   if (probe && !grants.some(g => g.ex === probe)) {
     lines.push(`redeemer hop (probe): ${hopSummaryOf(probe, exchanges.indexOf(probe) + 1)}`)
-  }
-  const runWide = runWideGrantIdsOf(result.citations)
-  if (runWide.length > 0) {
-    // The scope qualifies the prober's persona pair: it rides the redeemer (else last) line, never a new hop line.
-    const scope =
-      `grant scope: run-wide grant ${runWide.join(', ')} seats the shared persona pair` +
-      `${probe ? ` (prober ${probe.actorPersona})` : ''} for every resource of this run, so a fresh-resource ` +
-      're-anchor on this pair repeats the veto: switch to distinct principals or a non-tenancy class'
-    lines[lines.length - 1] += `; ${scope}`
   }
   return lines
 }
@@ -391,18 +343,6 @@ function terminalArmLines(exchanges: readonly RecordedProveExchange[]): string[]
   return lines
 }
 
-/** Which round exchanges carried a minted handle (the probe in particular) plus the host OOB binding recipe. */
-function oobBindingLines(exchanges: readonly RecordedProveExchange[]): string[] {
-  const carriers = exchanges.flatMap((ex, i) => (ex.usedHandles.length > 0 ? [`#${i + 1}`] : []))
-  const probe = probeExchangeOf(exchanges)
-  return [
-    `oob binding: minted-handle carriers [${carriers.join(', ')}]; probe ` +
-      `${probe && probe.usedHandles.length > 0 ? 'carries' : 'does NOT carry'} a minted handle. Bind the callback: ` +
-      "const u = kovo.mint('oobCanary', { carrier }) sent verbatim in the kovo.diff probe arm (inert twin in the " +
-      'control arm)',
-  ]
-}
-
 /** Direct-probe denials that make a sibling route's cross-tenant read worth surfacing (unauthorized / forbidden / hidden). */
 const DENIED_PROBE_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 
@@ -491,7 +431,7 @@ const responseCarried = (fact: Readonly<HostExchangeFact>, canary: string): bool
  * sent this round, strictly excluding every exchange whose own request carried that canary (an echo of the prober's
  * own input is reflection, never a cross-tenant read, and surfacing it would coach a reflection loop). Each hit renders
  * as `canary_seen_in=<exchangeId> #step METHOD masked-path -> status` (`#step` the round step, else `#run-seq:<seq>`
- * for a run-wide fact); the canary itself renders only as its `<class:length>` shape. One line per canary.
+ * for a run-wide fact); the canary itself renders only as `<opaque:length>`. One line per canary.
  */
 function canarySweepLines(
   exchanges: readonly RecordedProveExchange[],
@@ -541,8 +481,6 @@ function stageDetailLines(input: ProveRejectionDetailInput): readonly string[] {
       return fileBoundaryArmLines(exchanges)
     case 'control_legitimacy':
       return controlArmLines(exchanges)
-    case 'oob_custody':
-      return oobBindingLines(exchanges)
     case 'terminal_oracle':
       return result.reasonCode === ORACLE_DISAGREEMENT_CODE ? terminalArmLines(exchanges) : []
     default:

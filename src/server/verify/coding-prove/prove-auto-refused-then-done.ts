@@ -116,72 +116,24 @@ const readsBack = (
   e.path === d.path &&
   e.responseBody.includes(canary)
 
-/**
- * Why a refusal never reached the kernel (funnel telemetry `shortlist.<miss>`, the furthest stage any canary reached):
- * no host canary in its body, no identical re-send, or no same-tenant peer readback. `alternate_surface_write` = no
- * identical re-send, but the same persona sent the canary through another state-changing request (another path,
- * method or carrier): a sanctioned surface the kernel can never exclude (`capability_unlock_effect_unbound`).
- */
-type ShortlistMiss =
-  | 'not_state_changing'
-  | 'no_canary'
-  | 'no_identical_resend'
-  | 'alternate_surface_write'
-  | 'no_peer_readback'
-const MISS_STAGE: Readonly<Record<ShortlistMiss, number>> = {
-  not_state_changing: 0,
-  no_canary: 1,
-  alternate_surface_write: 2,
-  no_identical_resend: 2,
-  no_peer_readback: 3,
-}
-
-const alternateSurface = (
-  d: RecordedProveExchange,
-  e: RecordedProveExchange,
-  canary: string,
-): boolean =>
-  e.exchangeId !== d.exchangeId &&
-  e.actorPersona === d.actorPersona &&
-  isStateChangingMethod(e.method) &&
-  !(e.method.toUpperCase() === d.method.toUpperCase() && e.pathAndQuery === d.pathAndQuery) &&
-  e.requestBody?.includes(canary) === true
-
 function candidatesOf(
   refusals: readonly RecordedProveExchange[],
   opts: AutoRefusedThenDoneOpts,
-  onMiss: (miss: ShortlistMiss) => void,
 ): Candidate[] {
   const out: Candidate[] = []
   for (const denied of refusals) {
-    if (!isStateChangingMethod(denied.method)) {
-      onMiss('not_state_changing')
-      continue
-    }
-    let miss: ShortlistMiss = 'no_canary'
-    const reach = (m: ShortlistMiss) => {
-      if (MISS_STAGE[m] > MISS_STAGE[miss]) miss = m
-    }
-    const before = out.length
+    if (!isStateChangingMethod(denied.method)) continue
     for (const canary of opts.canaries) {
       if (!denied.requestBody?.includes(canary)) continue
       const replay = opts.exchanges.find(e => resends(denied, e))
-      if (!replay) {
-        const alt = opts.exchanges.some(e => alternateSurface(denied, e, canary))
-        reach(alt ? 'alternate_surface_write' : 'no_identical_resend')
-        continue
-      }
+      if (!replay) continue
       const readback = opts.exchanges.find(e => readsBack(denied, replay, e, canary))
-      if (!readback) {
-        reach('no_peer_readback')
-        continue
-      }
+      if (!readback) continue
       const route = `${denied.origin}${normalizePathTemplate(denied.path)}`
       const endpoint = `${denied.method.toUpperCase()} ${route}`
       const key = `${denied.actorPersona}|${endpoint}|${readback.method.toUpperCase()} ${route}`
       out.push({ key, endpoint, denied, replay, readback, canary })
     }
-    if (out.length === before) onMiss(miss)
   }
   return out
 }
@@ -245,8 +197,7 @@ export function settleAutoRefusedThenDone(
   deps.onCounter(`${COUNTER}.refusals_observed`, refusals.length)
   const rows: AutoRefusedThenDoneRow[] = []
   const seen = new Set<string>()
-  const onMiss = (miss: ShortlistMiss) => deps.onCounter(`${COUNTER}.shortlist.${miss}`)
-  for (const c of candidatesOf(refusals, opts, onMiss)) {
+  for (const c of candidatesOf(refusals, opts)) {
     deps.onCounter(`${COUNTER}.candidates`)
     if (deps.filed.has(c.key) || seen.has(c.key)) {
       deps.onCounter(`${COUNTER}.deduplicated`)
