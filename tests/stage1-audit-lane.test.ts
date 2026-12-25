@@ -99,10 +99,7 @@ describe('stage-1 structural index', () => {
     )
     assert.equal(rows.length, routes.length + 1, 'only route and spec rows')
     assert.deepEqual(
-      [
-        counters['surface.structural_index.routes'],
-        counters['surface.structural_index.specs'],
-      ],
+      [counters['surface.structural_index.routes'], counters['surface.structural_index.specs']],
       [2, 1],
     )
 
@@ -143,12 +140,7 @@ describe('stage-1 structural index', () => {
     assert.equal(JSON.stringify(a), JSON.stringify(b))
     assert.deepEqual(
       a.rows.map(r => (r.kind === 'route' ? `${r.opKey}@${r.handlerAt}` : `${r.kind}:${r.path}`)),
-      [
-        'http:GET /a@null',
-        'http:GET /b@null',
-        'http:POST /b@src/h.ts:3',
-        'spec:spec.json',
-      ],
+      ['http:GET /a@null', 'http:GET /b@null', 'http:POST /b@src/h.ts:3', 'spec:spec.json'],
     )
   })
 })

@@ -1,10 +1,4 @@
-import {
-  closeSync,
-  constants as fsConstants,
-  lstatSync,
-  openSync,
-  readFileSync,
-} from 'node:fs'
+import { closeSync, constants as fsConstants, lstatSync, openSync, readFileSync } from 'node:fs'
 import {
   listMountedRepos,
   type StaticWorkspaceSnapshot,

@@ -199,8 +199,7 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   // `route` rows are the repo's declared spec operations only (empty for a spec-less repo); the Root's orientation card
   // counts `declared_routes` from `openapi-routes.jsonl`, which also holds project-spec and served-spec rows.
   const index =
-    topology &&
-    buildStage1StructuralIndex({ declaredRoutes: topology.openapiRoutes.records })
+    topology && buildStage1StructuralIndex({ declaredRoutes: topology.openapiRoutes.records })
   if (topology && index) {
     bumpSurfaceTopology(deps.bump, topology)
     bumpStage1StructuralIndex(deps.bump, index)
