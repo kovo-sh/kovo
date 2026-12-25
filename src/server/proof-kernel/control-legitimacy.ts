@@ -16,7 +16,10 @@ import { foldStatus, outcomeIsClientRejection } from '../kernel/support/typed-ou
 import { sealLiveEvidenceView } from '../kernel/evidence-view/seal.ts'
 import type { TimelineEpoch } from '../kernel/evidence-view/types.ts'
 import { repeatsJsonKey } from '../kernel/support/json-leaves.ts'
-import { collectJsonLeavesBounded, type BoundedJsonResult } from '../kernel/support/bounded-json-walk.ts'
+import {
+  collectJsonLeavesBounded,
+  type BoundedJsonResult,
+} from '../kernel/support/bounded-json-walk.ts'
 import {
   custodyAuthHeaderPredicate,
   livenessAblated,
@@ -242,7 +245,12 @@ function collectBodyEntries(value: unknown): BoundedJsonResult<Entry[]> {
  */
 type SealedBody =
   | { readonly kind: 'none' }
-  | { readonly kind: 'read'; readonly text: string; readonly value: unknown; readonly entries: readonly Entry[] }
+  | {
+      readonly kind: 'read'
+      readonly text: string
+      readonly value: unknown
+      readonly entries: readonly Entry[]
+    }
   | { readonly kind: 'ambiguous'; readonly text: string }
   | { readonly kind: 'unobserved' }
 interface SealedRequest {
@@ -261,12 +269,15 @@ function bodyOf(text: string): SealedBody {
   try {
     value = JSON.parse(text) as unknown
   } catch (err) {
-    if (err instanceof SyntaxError) return { kind: 'read', text, value: text, entries: formEntries(text) }
+    if (err instanceof SyntaxError)
+      return { kind: 'read', text, value: text, entries: formEntries(text) }
     throw err
   }
   if (typeof value === 'string') return { kind: 'read', text, value, entries: formEntries(value) }
   const entries = collectBodyEntries(value)
-  return entries.kind === 'ok' ? { kind: 'read', text, value, entries: entries.value } : { kind: 'ambiguous', text }
+  return entries.kind === 'ok'
+    ? { kind: 'read', text, value, entries: entries.value }
+    : { kind: 'ambiguous', text }
 }
 
 /**

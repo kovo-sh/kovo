@@ -235,7 +235,8 @@ export function findBfsField<T>(
   skipMatched: boolean,
 ): T | undefined {
   if (root == null || typeof root !== 'object') return undefined
-  if (walkJsonBounded(root, leafVisitor(() => undefined)).kind === 'budget_exhausted') return undefined
+  const whole = walkJsonBounded(root, leafVisitor(() => undefined))
+  if (whole.kind === 'budget_exhausted') return undefined
   const keySet = skipMatched ? new Set(keys) : null,
     queue: unknown[] = [root]
   for (let head = 0; head < queue.length; head += 1) {

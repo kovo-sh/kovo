@@ -194,7 +194,9 @@ export type FlatJsonReading =
 
 export function flattenJsonPathExact(value: unknown): FlatJsonReading {
   const walk = walkFlatJson(value)
-  return walk.exhausted || walk.collided ? { kind: 'exhausted' } : { kind: 'path_exact', flat: walk.flat }
+  return walk.exhausted || walk.collided
+    ? { kind: 'exhausted' }
+    : { kind: 'path_exact', flat: walk.flat }
 }
 
 /** Strip HTML comments (`<!-- ... -->`) in linear O(n) time. */
@@ -462,7 +464,7 @@ function collectJsonLeavesWithPaths(
   const paths = collectJsonLeavesBounded(value)
   if (walk.kind === 'budget_exhausted' || paths.kind === 'exhausted') return false
   outLeaves.push(...leaves)
-  for (const l of paths.value) outParams[l.path ? `body:${l.path}` : 'body:$'] = String(l.value)
+  for (const l of paths.value) outParams[`body:${l.path || '$'}`] = String(l.value)
   return true
 }
 
@@ -649,7 +651,8 @@ function ingestCarrierBody(
         const bodyParams: Record<string, string> = {}
         const value = body.kind === 'json' ? body.value : (JSON.parse(rawBody) as unknown)
         // S7-N19: a body past the registered walk budget reads as `unwalked` (raw text only, malformed carrier).
-        if (!collectJsonLeavesWithPaths(value, leaves, bodyParams)) out.setMalformed('request_body_unwalked')
+        if (!collectJsonLeavesWithPaths(value, leaves, bodyParams))
+          out.setMalformed('request_body_unwalked')
         Object.assign(out.params, bodyParams)
         Object.assign(out.wireParams, bodyParams)
         for (const leaf of leaves) pushInput(leaf, false, false)
