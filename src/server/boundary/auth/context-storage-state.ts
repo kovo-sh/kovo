@@ -1,12 +1,11 @@
+import type { AuthBrowserContext, AuthBrowserPage } from './auth-browser-driver.ts'
 import { appSessionStorage, sessionStorageInitScript } from '../custody/session-snapshot-codec.ts'
 import type { PlaywrightStorageState } from '../custody/vault-types.ts'
-import type { PlaywrightContextLike, PlaywrightPageLike } from './browser-session-auth-types.ts'
 
 /** `sessionStorage` of the page's current document; empty when the page cannot be read (an opaque origin). */
 async function readSessionStorage(
-  page: PlaywrightPageLike,
+  page: Pick<AuthBrowserPage, 'evaluate'>,
 ): Promise<Array<{ name: string; value: string }>> {
-  if (typeof page.evaluate !== 'function') return []
   try {
     const values: unknown = await page.evaluate(() => ({ ...window.sessionStorage }))
     if (values === null || typeof values !== 'object') return []
@@ -26,8 +25,8 @@ async function readSessionStorage(
  * cookies and localStorage are then read alone and the loss is named.
  */
 export async function readContextStorageState(
-  context: PlaywrightContextLike,
-  page: PlaywrightPageLike,
+  context: Pick<AuthBrowserContext, 'storageState'>,
+  page: Pick<AuthBrowserPage, 'evaluate' | 'url'>,
 ): Promise<PlaywrightStorageState> {
   const state = await context.storageState({ indexedDB: true }).catch(async (err: unknown) => {
     const plain = await context.storageState()
@@ -45,7 +44,7 @@ export async function readContextStorageState(
 
 /** Seed `state`'s `sessionStorage`, which `newContext({ storageState })` ignores, before any page of `context` opens. */
 export async function seedContextSessionStorage(
-  context: PlaywrightContextLike,
+  context: Pick<AuthBrowserContext, 'addInitScript'>,
   state: PlaywrightStorageState,
 ): Promise<void> {
   const script = sessionStorageInitScript(

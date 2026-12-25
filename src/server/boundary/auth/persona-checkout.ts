@@ -8,6 +8,7 @@
  * fake through the lab gate and never Stripe itself; any other page ends the step. What the payment did is for the
  * caller to read from the fake: this module reports only what the browser saw.
  */
+import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { z } from 'zod'
 import type { LabVendorRoutes, payPersonaCheckoutSchema } from '../../../domain.ts'
 import { canonicalPersonaLoginAdapter, personaSignsInWith } from '../../../domain.ts'
@@ -19,7 +20,6 @@ import { isBrowserSessionConfig, personaSecrets, resolveRunPersonas } from '../c
 import { matchLabVendorHost } from '../egress/lab-vendor-route.ts'
 import type { PersonaAuthManager } from './persona-auth.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-import type { PlaywrightFormPage } from './persona-auth-types.ts'
 import { personaSignInFailureError, sanitizedOriginPath } from './session-liveness-refusal.ts'
 import { navigationStatus } from './sign-in-observation.ts'
 
@@ -61,7 +61,7 @@ type LabCheckoutOutcome = Extract<PersonaCheckoutResult, { kind: 'no_checkout' |
 const withoutHash = (url: string): string => url.split('#', 1)[0] ?? url
 
 /** The HTTP status of every response the page got, by URL (`page.on('response')`). */
-function recordStatuses(page: PlaywrightFormPage): ReadonlyMap<string, number> {
+function recordStatuses(page: AuthBrowserPage): ReadonlyMap<string, number> {
   const seen = new Map<string, number>()
   page.on?.('response', (response: unknown) => {
     const status = navigationStatus(response)
@@ -91,7 +91,7 @@ const firstLine = (error: unknown): string =>
  * the outcome of the step it happened on.
  */
 export async function payLabCheckout(
-  page: PlaywrightFormPage,
+  page: AuthBrowserPage,
   input: {
     readonly startUrl: string
     readonly routes: LabVendorRoutes

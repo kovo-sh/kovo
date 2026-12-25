@@ -1,11 +1,9 @@
 /**
  * Generic headless `storageState` auto-refresh (split from `browser-session-auth.ts`; ZERO IdP-specific code).
  *
- * The unattended refresher fails closed without a host-derived ScopePolicy or the run-modification guard
- * inputs, then loads the persisted `storageState` into a fresh headless context and lets the app's own JS
- * SDK rotate its short-lived session material. Every egress hop is admitted by the facade-owned strict
- * browser-session guards passed in as {@link BrowserSessionRefreshHost} (scope/egress policy, loopback
- * proxy, context guards, Chromium launcher, and the hardened refresher context).
+ * The unattended refresher takes only an {@link AdmittedRefreshTarget}, which exists once a host-derived ScopePolicy and
+ * the run's modified paths admitted its verify path. It loads the persisted `storageState` into a fresh headless context
+ * (`auth-browser-session.ts`) and lets the app's own JS SDK rotate its short-lived session material.
  */
 import {
   commitCapturedSession,
@@ -17,31 +15,26 @@ import {
 import type { PlaywrightStorageState } from '../custody/vault.ts'
 import { readContextStorageState, seedContextSessionStorage } from './context-storage-state.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
-import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import { canonicalPathAndQuery, normalizeScopeOrigin } from '../../core/scope/policy.ts'
-import { buildPlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
+import type { ScopePolicy } from '../../core/scope/policy.ts'
+import { BROWSER_REFRESH_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
+import { browserSessionPorts, openAuthBrowserSession } from './auth-browser-session.ts'
+import type { AuthBrowserSession } from './auth-browser-session.ts'
 import {
   admitBrowserHttpUrl,
   isLabCredentialOrigin,
   livenessEvidenceOrigin,
+  resolveAuthOriginPolicy,
 } from './auth-origin-policy.ts'
 import type { AuthPolicyCell } from './auth-loopback-proxy.ts'
-import type { AuthOriginPolicy, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
+import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import { createAuthWireObserver, mergeRefreshObservedHeaders } from './auth-wire-observer.ts'
 import type {
-  BrowserSessionChromiumLaunchOptions,
-  PlaywrightBrowserLike,
-  PlaywrightContextLike,
-  PlaywrightPageLike,
   RefreshBrowserSessionOptions,
   RefreshedBrowserSession,
 } from './browser-session-auth-types.ts'
 import { BrowserSessionRefreshBlockedError } from './browser-session-auth-types.ts'
-import {
-  createOrderedRefreshTeardown,
-  normalizeRefreshAbortError,
-  throwIfRefreshAborted,
-} from './refresh-abort.ts'
+import { normalizeRefreshAbortError, throwIfRefreshAborted } from './refresh-abort.ts'
 import { attestIssuedSameSite } from './issued-same-site.ts'
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { deriveExpRefreshSchedule } from './observed-custody-manifest.ts'
@@ -71,33 +64,6 @@ function boundDocumentStatus(document: unknown, settledUrl: string): number | un
   return bound.href === settled.href ? response?.status?.() : undefined
 }
 
-/** Facade-owned strict egress/scope guards and tunables the unattended refresher routes through. */
-export interface BrowserSessionRefreshHost {
-  readonly resolveAuthOriginPolicy: typeof resolveAuthOriginPolicy
-  readonly createAuthBrowserProxy: (
-    cell: AuthPolicyCell,
-    opts: {
-      readonly resolveHost: ((hostname: string) => Promise<string[]>) | undefined
-      readonly timeoutMs: number | undefined
-    },
-  ) => Promise<EgressLoopbackProxy>
-  readonly installAuthContextGuards: (
-    context: PlaywrightContextLike,
-    cell: AuthPolicyCell,
-  ) => Promise<void>
-  readonly launchDefaultBrowserSessionChromium: (
-    opts: BrowserSessionChromiumLaunchOptions,
-  ) => Promise<PlaywrightBrowserLike>
-  /** Hardened refresher context (service workers blocked, CSP/TLS never bypassed, loopback proxy only). */
-  readonly newRefreshBrowserContext: (
-    browser: PlaywrightBrowserLike,
-    storageState: PlaywrightStorageState,
-    proxy: EgressLoopbackProxy,
-  ) => Promise<PlaywrightContextLike>
-  readonly DEFAULT_REFRESH_SETTLE_MS: number
-  readonly DEFAULT_REFRESH_TIMEOUT_MS: number
-}
-
 /**
  * The ONE refresh verify-path resolver: an explicit operator `verifyPath`, else the path of a same-origin captured
  * liveness calibration URL. It never falls back to `loginUrl` (a login page renders `2xx` for a dead session) or `/`:
@@ -119,72 +85,98 @@ export function resolveRefreshVerifyPath(
   )
 }
 
-/**
- * Load a persisted Playwright `storageState` into a fresh headless Chromium context routed
- * through `EgressGateway.createLoopbackProxy`, navigate to `targetOrigin + verifyPath`, wait
- * briefly so the app's own JS SDK rotates any short-lived JWT/session cookies, persist the
- * refreshed `storageState` back to disk (`0600`), and return fresh `MintedPersonaSession` material.
- */
-export async function refreshBrowserSessionWith(
-  host: BrowserSessionRefreshHost,
-  options: RefreshBrowserSessionOptions,
-): Promise<RefreshedBrowserSession> {
-  const {
-    resolveAuthOriginPolicy,
-    createAuthBrowserProxy,
-    installAuthContextGuards,
-    launchDefaultBrowserSessionChromium,
-    newRefreshBrowserContext,
-    DEFAULT_REFRESH_SETTLE_MS,
-    DEFAULT_REFRESH_TIMEOUT_MS,
-  } = host
-  const { signal } = options
-  throwIfRefreshAborted(signal, 'before start')
-  const allowLocalLab = Boolean(options.allowLocalLab)
-  const targetUrl = admitBrowserHttpUrl(options.targetOrigin, allowLocalLab, 'targetOrigin')
-  // R3-08 / R4-H-3: ScopePolicy is ALWAYS required unconditionally (zero test-only bypass flags).
-  const effectiveScopePolicy = options.scopePolicy
-  if (
-    options.requireScopePolicy !== true ||
-    !effectiveScopePolicy ||
-    typeof effectiveScopePolicy !== 'object'
-  ) {
+/** What `admitRefreshTarget` judges: every field is required, so an absent guard input is a compile error. */
+export interface RefreshTargetCandidate {
+  readonly targetOrigin: string
+  readonly allowLocalLab: boolean
+  /** Host-derived project/run ScopePolicy, enforced on the refresher's proxy and browser routes. */
+  readonly scopePolicy: ScopePolicy
+  /** Paths or URLs the active run is known to have modified. */
+  readonly modifiedPaths: readonly string[] | ReadonlySet<string>
+  /** Path the client JS SDK refreshes tokens on; when absent, the same-origin calibration URL's. */
+  readonly verifyPath: string | undefined
+  readonly livenessCalibration: BrowserLivenessCalibration | undefined
+}
+
+const admittedTargets = new WeakSet<object>()
+declare const admittedRefreshTargetBrand: unique symbol
+
+/** A refresh destination: only {@link admitRefreshTarget} mints one, and a look-alike object is refused at run time. */
+export interface AdmittedRefreshTarget {
+  readonly [admittedRefreshTargetBrand]: true
+  readonly targetUrl: URL
+  readonly verifyUrl: URL
+  readonly verifyPath: string
+  readonly allowLocalLab: boolean
+  readonly scopePolicy: ScopePolicy
+  /** The captured calibration, when it was taken on exactly this verify URL. */
+  readonly livenessCalibration: BrowserLivenessCalibration | undefined
+}
+
+function assertAdmittedRefreshTarget(target: AdmittedRefreshTarget): void {
+  if (target !== null && typeof target === 'object' && admittedTargets.has(target)) return
+  throw new BrowserSessionRefreshBlockedError(
+    'Refusing browser session refresh: its target was not admitted by admitRefreshTarget.',
+    'TARGET_NOT_ADMITTED',
+  )
+}
+
+/** Admit a refresh destination, or throw a typed refusal. The inputs may come from untyped callers, so both are checked. */
+export function admitRefreshTarget(candidate: RefreshTargetCandidate): AdmittedRefreshTarget {
+  const { allowLocalLab, scopePolicy, modifiedPaths } = candidate
+  const targetUrl = admitBrowserHttpUrl(candidate.targetOrigin, allowLocalLab, 'targetOrigin')
+  if (!scopePolicy || typeof scopePolicy !== 'object') {
     throw new BrowserSessionRefreshBlockedError(
       'Refusing unattended browser session refresh without a host-derived ScopePolicy.',
       'SCOPE_POLICY_REQUIRED',
     )
   }
-  // R3-08: Fail closed unconditionally when required run-modification guard inputs are absent.
-  if (options.modifiedPaths == null || typeof options.verifyPathModifiedByRun !== 'boolean') {
+  if (modifiedPaths == null) {
     throw new BrowserSessionRefreshBlockedError(
-      'Refusing automated browser session refresh: modifiedPaths and verifyPathModifiedByRun are required.',
+      'Refusing automated browser session refresh: modifiedPaths is required.',
       'VERIFY_PATH_MODIFIED',
     )
   }
   const verifyPath = resolveRefreshVerifyPath(
-    options.verifyPath,
-    options.livenessCalibration,
+    candidate.verifyPath,
+    candidate.livenessCalibration,
     targetUrl.origin,
   )
-  if (
-    options.verifyPathModifiedByRun ||
-    isVerifyPathModifiedByRun(verifyPath, targetUrl.origin, options.modifiedPaths)
-  ) {
+  if (isVerifyPathModifiedByRun(verifyPath, targetUrl.origin, modifiedPaths)) {
     throw new BrowserSessionRefreshBlockedError(
       `Refusing automated browser session refresh on "${verifyPath}": path was modified by the active run.`,
     )
   }
-
   const verifyUrl = new URL(verifyPath, targetUrl.origin)
-  const livenessCalibration =
-    options.livenessCalibration?.url === verifyUrl.href ? options.livenessCalibration : undefined
+  const calibration = candidate.livenessCalibration
+  const target = Object.freeze({
+    ...{ targetUrl, verifyUrl, verifyPath, allowLocalLab, scopePolicy },
+    livenessCalibration: calibration?.url === verifyUrl.href ? calibration : undefined,
+  }) as AdmittedRefreshTarget
+  admittedTargets.add(target)
+  return target
+}
+
+/**
+ * Load a persisted Playwright `storageState` into a fresh headless Chromium context routed
+ * through `EgressGateway.createLoopbackProxy`, navigate to the admitted verify URL, wait until the app's own JS SDK has
+ * rotated any short-lived JWT/session cookies and fallen silent, persist the refreshed `storageState` back to disk
+ * (`0600`), and return fresh `MintedPersonaSession` material.
+ */
+export async function refreshBrowserSession(
+  options: RefreshBrowserSessionOptions,
+): Promise<RefreshedBrowserSession> {
+  const { signal, target } = options
+  throwIfRefreshAborted(signal, 'before start')
+  assertAdmittedRefreshTarget(target)
+  const { targetUrl, verifyUrl, verifyPath, allowLocalLab, livenessCalibration } = target
   const settleMs = Math.max(
     200,
-    Math.min(10_000, Math.floor(options.settleMs ?? DEFAULT_REFRESH_SETTLE_MS)),
+    Math.min(10_000, Math.floor(options.settleMs ?? BROWSER_REFRESH_BUDGET.settleDeadlineMs)),
   )
   const timeoutMs = Math.max(
     2_000,
-    Math.min(60_000, Math.floor(options.timeoutMs ?? DEFAULT_REFRESH_TIMEOUT_MS)),
+    Math.min(60_000, Math.floor(options.timeoutMs ?? BROWSER_REFRESH_BUDGET.navigationTimeoutMs)),
   )
   const originAllowlist =
     options.originAllowlist && options.originAllowlist.length > 0
@@ -198,7 +190,7 @@ export async function refreshBrowserSessionWith(
     allowlist: originAllowlist,
     idpOrigins: options.idpOrigins,
     assetOrigins: undefined,
-    scopePolicy: effectiveScopePolicy,
+    scopePolicy: target.scopePolicy,
     custodyManifest: options.custodyManifest,
   })
   const thirdParty = { allowThirdPartyCookies: options.allowThirdPartyCookies }
@@ -217,32 +209,23 @@ export async function refreshBrowserSessionWith(
     publicHeaders: [],
   })
 
-  let proxy: EgressLoopbackProxy | undefined
-  let browser: PlaywrightBrowserLike | undefined
-  let context: PlaywrightContextLike | undefined
-  let page: PlaywrightPageLike | undefined
-
-  const launch = options.launchBrowser ?? launchDefaultBrowserSessionChromium
-  const teardown = createOrderedRefreshTeardown(() => ({
-    chromium: [page, context, browser],
-    proxy,
-  }))
-  const onAbort = () => void teardown.close({ includeProxy: false }) // Chromium only; proxy closes in `finally`
-  signal?.addEventListener('abort', onAbort, { once: true })
-
+  const cell: AuthPolicyCell = { current: egressPolicy }
+  const ports = browserSessionPorts({
+    ...{ cell, timeoutMs, launchBrowser: options.launchBrowser, resolveHost: options.resolveHost },
+  })
+  let browserSession: AuthBrowserSession | undefined
   try {
-    const cell: AuthPolicyCell = { current: egressPolicy }
-    proxy = await createAuthBrowserProxy(cell, { resolveHost: options.resolveHost, timeoutMs })
-    throwIfRefreshAborted(signal, 'during proxy setup')
-    browser = await launch(buildPlaywrightChromiumLaunchOptions())
-    throwIfRefreshAborted(signal, 'during browser launch')
-    context = await newRefreshBrowserContext(browser, filteredInputStorageState, proxy)
-    throwIfRefreshAborted(signal, 'during context setup')
-    await installAuthContextGuards(context, cell)
-    await seedContextSessionStorage(context, filteredInputStorageState)
-    page = await context.newPage()
-    throwIfRefreshAborted(signal, 'during page setup')
-    observer.attach(page)
+    browserSession = await openAuthBrowserSession({
+      ...ports,
+      guard: async (opened, pins) => {
+        const guard = await ports.guard(opened, pins)
+        await seedContextSessionStorage(opened, filteredInputStorageState)
+        return guard
+      },
+      ...{ policy: egressPolicy, extraHosts: [], observer, timers: options.timers, signal },
+      contextOptions: { storageState: filteredInputStorageState },
+    })
+    const { context, page, activity } = browserSession
     const verifyPage = page
     const tracksDocuments = Boolean(verifyPage.on && verifyPage.mainFrame)
     const latestDocumentNow = () => observer.snapshot().latestDocument
@@ -261,13 +244,8 @@ export async function refreshBrowserSessionWith(
       navigationEpochNow() === verifyEpoch && verifyPage.url() === landedUrl && isSameDocument()
     throwIfRefreshAborted(signal, 'during navigation')
 
-    // Wait briefly for networkidle + client-side JS SDK background token refresh (e.g. Clerk/Auth0/Supabase/NextAuth).
-    if (typeof page.waitForLoadState === 'function') {
-      await page
-        .waitForLoadState('networkidle', { timeout: Math.min(settleMs, 4_000) })
-        .catch(() => undefined)
-    }
-    await page.waitForTimeout(Math.min(settleMs, 1_500))
+    // The app's own JS SDK refreshes its tokens in the background: go on once the loaded page has fallen silent.
+    await activity.quiet(signal ?? new AbortController().signal, settleMs)
     throwIfRefreshAborted(signal, 'while settling')
     // Behavioral liveness: login redirect / login shell / 401 / GraphQL UNAUTHENTICATED / MFA never yield `refreshed`.
     await assertBrowserSessionLive({
@@ -429,8 +407,7 @@ export async function refreshBrowserSessionWith(
     }
     throw normalizeRefreshAbortError(err, signal) // abort-racing teardown noise -> typed cancellation
   } finally {
-    signal?.removeEventListener('abort', onAbort)
-    await teardown.close({ includeProxy: true })
+    await browserSession?.close()
   }
 }
 

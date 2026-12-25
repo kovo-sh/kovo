@@ -18,69 +18,35 @@
  * 2. Generic Headless `storageState` Auto-Refresh (`refreshBrowserSession`):
  *    - Loads the persisted `storageState` into a fresh headless Playwright context routed through
  *      `EgressGateway.createLoopbackProxy`.
- *    - Navigates to `targetOrigin + (verifyPath || '/')` and waits briefly (`networkidle` / ~2–4s)
+ *    - Navigates to the admitted verify URL (`admitRefreshTarget`) and waits for the page to fall silent
  *      so the app's own client-side JS SDK automatically refreshes short-lived JWTs/cookies.
  *    - Captures updated cookies + `localStorage` + observed `Authorization` headers, atomically
  *      persists the updated `CaptureSnapshot` back to disk (`0600`), and returns fresh
  *      `MintedPersonaSession` material.
  *
- * Module layout: this file is the backward-compatible facade and binds the auth context guards, the auth
- * loopback proxy, and the exported tunables into host ports for the split-out siblings. Egress/scope verdicts live
- * in `auth-origin-policy.ts` (one policy per `AuthEgressProfile`); request/header/bearer observation lives in
- * `auth-wire-observer.ts`. Siblings: `browser-session-auth-types.ts` (shared types), `-interactive.ts` (navigation
- * error surfacing + origin classification), `-capture.ts` (capture session runner), `-capture-input.ts` (CDP mouse/keyboard
- * forwarding), `-escrow.ts` (capture escrow + capture registry), `-persona.ts` (persona persistence), and
- * `-refresh.ts` (unattended `storageState` refresh).
+ * Module layout: this file is the import surface. Setup and teardown of the browser live in `auth-browser-session.ts` over
+ * the driver types of `auth-browser-driver.ts`; egress/scope verdicts in `auth-origin-policy.ts` (one policy per
+ * `AuthEgressProfile`); request/header/bearer observation in `auth-wire-observer.ts`. Siblings: `-types.ts` (shared
+ * types), `-interactive.ts` (navigation error surfacing + origin classification), `-capture.ts` (capture session runner),
+ * `-capture-input.ts` (CDP mouse/keyboard forwarding), `-escrow.ts` (capture escrow + capture registry), `-persona.ts`
+ * (persona persistence), and `-refresh.ts` (refresh-target admission + unattended `storageState` refresh).
  */
-import { constantTimeStringEqual } from '../../safety-primitives.ts'
-import {
-  formatChromiumSandboxError,
-  installBrowserContextEgressGuards,
-  launchPlaywrightChromium,
-  newHardenedBrowserContext,
-} from '../browser/launch.ts'
-export { formatChromiumSandboxError as formatChromiumSandboxLaunchError }
-import { defaultEgressBoundary as egressBoundary } from '../egress/spi.ts'
-import type { EgressLoopbackProxy } from '../egress/gateway.ts'
+import type { ScopePolicy } from '../../core/scope/policy.ts'
+import type { AuthBrowserDriver } from './auth-browser-driver.ts'
 import type {
+  BrowserSessionChromiumLaunchOptions,
+  CaptureSessionState,
+} from './browser-session-auth-types.ts'
+
+export { formatChromiumSandboxError as formatChromiumSandboxLaunchError } from '../browser/launch.ts'
+export type {
   CaptureSnapshot,
   PlaywrightStorageCookie,
   PlaywrightStorageOrigin,
   PlaywrightStorageState,
 } from '../custody/vault.ts'
-
-export type {
-  CaptureSnapshot,
-  PlaywrightStorageCookie,
-  PlaywrightStorageOrigin,
-  PlaywrightStorageState,
-}
-import { INTERACTIVE_CAPTURE_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
-import type { ScopePolicy } from '../../core/scope/policy.ts'
-import { runInteractiveLoginCapture } from './browser-session-auth-capture.ts'
-import { bindCaptureEscrowHost } from './browser-session-auth-escrow.ts'
-import { refreshBrowserSessionWith } from './browser-session-auth-refresh.ts'
-import type { BrowserSessionRefreshHost } from './browser-session-auth-refresh.ts'
-import { classifyCapturedOriginsWithIdpHosts } from './browser-session-auth-interactive.ts'
-import { credentialMintingOrigins } from './observed-custody-manifest.ts'
-import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
-import { authWsRelayOf, createAuthLoopbackProxy, type AuthPolicyCell } from './auth-loopback-proxy.ts'
-import { admitBrowserHttpUrl, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
-import type {
-  BrowserSessionChromiumLaunchOptions,
-  CaptureSessionState,
-  InteractiveCaptureMetadata,
-  InteractiveLoginCaptureSession,
-  PlaywrightBrowserLike,
-  PlaywrightContextLike,
-  RefreshBrowserSessionOptions,
-  RefreshedBrowserSession,
-} from './browser-session-auth-types.ts'
-export type {
-  CaptureKeyInput,
-  CaptureMouseInput,
-  PlaywrightCdpSessionLike,
-} from './browser-session-auth-capture-input.ts'
+export type { CaptureKeyInput, CaptureMouseInput } from './browser-session-auth-capture-input.ts'
+export { startInteractiveLoginCapture } from './browser-session-auth-capture.ts'
 export {
   BrowserCaptureManager,
   CaptureEscrowStore,
@@ -91,11 +57,17 @@ export {
   updateBrowserSessionPersonaFromAction,
 } from './browser-session-auth-persona.ts'
 export {
+  classifyInteractiveCapturedOrigins,
   formatInteractiveNavigationError,
   summarizeCapture,
 } from './browser-session-auth-interactive.ts'
 export { wwwSiblingOrigin } from './auth-origin-policy.ts'
-export { isVerifyPathModifiedByRun } from './browser-session-auth-refresh.ts'
+export {
+  admitRefreshTarget,
+  isVerifyPathModifiedByRun,
+  refreshBrowserSession,
+} from './browser-session-auth-refresh.ts'
+export type { AdmittedRefreshTarget } from './browser-session-auth-refresh.ts'
 export type {
   BrowserSessionChromiumLaunchOptions,
   BrowserSessionRefreshBlockedCode,
@@ -105,44 +77,11 @@ export type {
   EscrowedCapture,
   InteractiveCaptureMetadata,
   InteractiveLoginCaptureSession,
-  PlaywrightBrowserLike,
-  PlaywrightContextLike,
-  PlaywrightPageLike,
-  PlaywrightRouteLike,
-  PlaywrightWebSocketRouteLike,
   RefreshBrowserSessionOptions,
   RefreshedBrowserSession,
   ScreencastFrame,
 } from './browser-session-auth-types.ts'
 export { BrowserSessionRefreshBlockedError } from './browser-session-auth-types.ts'
-
-// ---------------------------------------------------------------------------
-// Constants & Types
-// ---------------------------------------------------------------------------
-
-export const DEFAULT_CAPTURE_TTL_MS = 5 * 60 * 1000 // 5 minutes
-export const MAX_CAPTURE_TTL_MS = 5 * 60 * 1000
-export const DEFAULT_CAPTURE_ESCROW_TTL_MS = 5 * 60 * 1000 // 5 minutes
-export const MAX_CAPTURE_ESCROW_TTL_MS = 5 * 60 * 1000
-export const MAX_CAPTURE_ESCROW_ENTRIES = INTERACTIVE_CAPTURE_BUDGET.maxEscrowEntries
-export const CAPTURE_TOKEN_PREFIX = 'cap_tok_'
-export const DEFAULT_CAPTURE_VIEWPORT = { width: 1280, height: 800 } as const
-export const DEFAULT_SCREENCAST_QUALITY = INTERACTIVE_CAPTURE_BUDGET.screencastJpegQuality
-export const DEFAULT_REFRESH_SETTLE_MS = 2_500
-export const DEFAULT_REFRESH_TIMEOUT_MS = 20_000
-export const MAX_CONCURRENT_CAPTURES = INTERACTIVE_CAPTURE_BUDGET.maxConcurrentCaptures
-
-bindCaptureEscrowHost(
-  Object.freeze({
-    DEFAULT_CAPTURE_ESCROW_TTL_MS,
-    MAX_CAPTURE_ESCROW_TTL_MS,
-    MAX_CAPTURE_ESCROW_ENTRIES,
-    CAPTURE_TOKEN_PREFIX,
-    MAX_CONCURRENT_CAPTURES,
-    constantTimeStringEqual,
-    startInteractiveLoginCapture,
-  }),
-)
 
 export interface StartInteractiveCaptureOptions {
   projectId: string
@@ -161,155 +100,6 @@ export interface StartInteractiveCaptureOptions {
   /** Optional callback invoked when the capture transitions to expired/canceled/completed. */
   onClosed?: (id: string, state: CaptureSessionState) => void
   /** Injectable browser launcher / DNS resolver for deterministic testing. */
-  launchBrowser?: (opts: BrowserSessionChromiumLaunchOptions) => Promise<PlaywrightBrowserLike>
+  launchBrowser?: (opts: BrowserSessionChromiumLaunchOptions) => Promise<AuthBrowserDriver>
   resolveHost?: (hostname: string) => Promise<string[]>
-}
-
-async function launchDefaultBrowserSessionChromium(
-  opts: BrowserSessionChromiumLaunchOptions,
-): Promise<PlaywrightBrowserLike> {
-  return await launchPlaywrightChromium<PlaywrightBrowserLike>({
-    headless: true,
-    chromiumSandbox: opts.chromiumSandbox,
-    args: opts.args,
-  })
-}
-
-/**
- * The ONE auth-browser context guard: every context request, WebSocket upgrade, and plaintext `ws:` decision is
- * admitted by `cell.current` (the interactive capture swaps operator grants into the cell; refresh never does).
- */
-async function installAuthContextGuards(context: PlaywrightContextLike, cell: AuthPolicyCell): Promise<void> {
-  const allow = (url: URL, method: string) =>
-    cell.current.evaluateEgress({ origin: url.origin, method, url }).allowed
-  const interactive = cell.current.profile === 'interactive_capture'
-  await installBrowserContextEgressGuards(context, {
-    blockedReason: interactive ? 'Blocked by Kovo browser session policy.' : 'Blocked by Kovo browser session scope.',
-    allowPlaintextWebSocket: () => cell.current.allowLocalLab,
-    allowWebSocket: url => allow(url, 'GET'),
-    requestGate: {
-      passthroughPrefixes: interactive ? ['about:', 'data:', 'blob:'] : ['about:'],
-      allow: (parsed, method) => allow(parsed, method),
-    },
-    wsRelay: authWsRelayOf(cell),
-  })
-}
-
-/** The facade-owned auth loopback proxy (default egress boundary; refresh-timeout default). */
-async function createAuthBrowserProxy(
-  cell: AuthPolicyCell,
-  opts: {
-    readonly resolveHost: ((hostname: string) => Promise<string[]>) | undefined
-    readonly timeoutMs: number | undefined
-  },
-): Promise<EgressLoopbackProxy> {
-  return await createAuthLoopbackProxy(cell, {
-    egress: egressBoundary,
-    timeoutMs: opts.timeoutMs ?? DEFAULT_REFRESH_TIMEOUT_MS,
-    resolveHost: opts.resolveHost,
-    labVendorUpstreams: new Map(),
-    onDenied: undefined,
-  })
-}
-
-/**
- * Classify origins visited/observed during interactive sign-in into:
- * - `verifyOrigin` + `verifyPath`: exact signed-in origin & path (e.g. `https://app.app-a.example` + `/dashboard`)
- * - `capturedAppOrigins`: visited first-party app origins (same apex or initial allowlist)
- * - `capturedIdpOrigins`: visited auth/IdP origins approved by the human operator during sign-in
- */
-export function classifyInteractiveCapturedOrigins(
-  params: Parameters<typeof classifyCapturedOriginsWithIdpHosts>[1] & {
-    /** Login-capture custody manifest: its credential-minting origins are the observed IdP/auth origins. */
-    custodyManifest?: ObservedCustodyManifest | undefined
-  },
-): InteractiveCaptureMetadata {
-  const { custodyManifest, ...rest } = params
-  const minting = credentialMintingOrigins(custodyManifest)
-  return classifyCapturedOriginsWithIdpHosts(origin => minting.has(origin), rest)
-}
-
-// ---------------------------------------------------------------------------
-// 1. Interactive Login Capture via Embedded CDP Screencast
-// ---------------------------------------------------------------------------
-
-/** Facade-owned egress/scope guards the interactive capture runner routes every proxy/route/navigation through. */
-export interface InteractiveCaptureHost {
-  readonly launchDefaultBrowserSessionChromium: typeof launchDefaultBrowserSessionChromium
-  readonly classifyInteractiveCapturedOrigins: typeof classifyInteractiveCapturedOrigins
-  readonly createAuthBrowserProxy: typeof createAuthBrowserProxy
-  readonly installAuthContextGuards: typeof installAuthContextGuards
-}
-
-const INTERACTIVE_CAPTURE_HOST: InteractiveCaptureHost = Object.freeze({
-  launchDefaultBrowserSessionChromium,
-  classifyInteractiveCapturedOrigins,
-  createAuthBrowserProxy,
-  installAuthContextGuards,
-})
-
-/**
- * Start a single-use, TTL-bounded interactive Chromium login capture session.
- * Human-driven interactive sign-in allows public HTTPS navigation & subresources (SSO providers,
- * Clerk JS, Turnstile, CDNs, `www.` redirects) while STILL routing 100% through
- * `EgressGateway.createLoopbackProxy` to enforce SSRF/private-IP/metadata/loopback protection
- * (`allowLocalLab` required for loopback) and keeping `chromiumSandbox: true` + `serviceWorkers: 'block'`.
- */
-export async function startInteractiveLoginCapture(
-  options: StartInteractiveCaptureOptions,
-): Promise<InteractiveLoginCaptureSession> {
-  const allowLocalLab = Boolean(options.allowLocalLab)
-  const targetUrl = admitBrowserHttpUrl(options.targetOrigin, allowLocalLab, 'targetOrigin')
-  const viewport = {
-    width: Math.max(320, Math.min(1920, Math.floor(options.viewport?.width ?? DEFAULT_CAPTURE_VIEWPORT.width))),
-    height: Math.max(240, Math.min(1200, Math.floor(options.viewport?.height ?? DEFAULT_CAPTURE_VIEWPORT.height))),
-  }
-  const jpegQuality = Math.max(25, Math.min(95, Math.floor(options.jpegQuality ?? DEFAULT_SCREENCAST_QUALITY)))
-  const ttlMs = Math.max(1_000, Math.min(MAX_CAPTURE_TTL_MS, Math.floor(options.ttlMs ?? DEFAULT_CAPTURE_TTL_MS)))
-  const geometry = { allowLocalLab, targetUrl, viewport, jpegQuality, ttlMs }
-  return await runInteractiveLoginCapture(INTERACTIVE_CAPTURE_HOST, options, geometry)
-}
-
-// ---------------------------------------------------------------------------
-// 2. Generic Headless `storageState` Auto-Refresh (ZERO IdP-specific code!)
-// ---------------------------------------------------------------------------
-
-/** R3-H-6: the unattended refresher context blocks service workers and never bypasses CSP/TLS or the proxy. */
-async function newRefreshBrowserContext(
-  browser: PlaywrightBrowserLike,
-  storageState: PlaywrightStorageState,
-  proxy: EgressLoopbackProxy,
-): Promise<PlaywrightContextLike> {
-  return await newHardenedBrowserContext(browser, {
-    storageState,
-    ignoreHTTPSErrors: false,
-    javaScriptEnabled: true,
-    bypassCSP: false,
-    serviceWorkers: 'block',
-    proxy: proxy.proxyConfig,
-  })
-}
-
-/**
- * Load a persisted Playwright `storageState` into a fresh headless Chromium context routed
- * through `EgressGateway.createLoopbackProxy`, navigate to `targetOrigin + verifyPath`, wait
- * briefly so the app's own JS SDK rotates any short-lived JWT/session cookies, persist the
- * refreshed `storageState` back to disk (`0600`), and return fresh `MintedPersonaSession` material.
- * Runs `browser-session-auth-refresh.ts` through the facade-owned strict egress/scope guards.
- */
-export async function refreshBrowserSession(
-  options: RefreshBrowserSessionOptions,
-): Promise<RefreshedBrowserSession> {
-  // R3-08: the host is built here (not a module const) so the strict egress/scope guards stay directly
-  // AST-reachable from this production entry (`resolveAuthOriginPolicy` -> `createAuthLoopbackProxy`).
-  const host: BrowserSessionRefreshHost = Object.freeze({
-    resolveAuthOriginPolicy,
-    createAuthBrowserProxy,
-    installAuthContextGuards,
-    launchDefaultBrowserSessionChromium,
-    newRefreshBrowserContext,
-    DEFAULT_REFRESH_SETTLE_MS,
-    DEFAULT_REFRESH_TIMEOUT_MS,
-  })
-  return await refreshBrowserSessionWith(host, options)
 }

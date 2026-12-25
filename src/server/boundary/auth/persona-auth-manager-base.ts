@@ -4,23 +4,21 @@
  * loopback proxy), session-clone + reauth coordination, and run-refresher lifecycle. The `persona-auth.ts` facade
  * subclass supplies adapter resolution, provider discovery, and the drizzle-backed refresher scope inputs.
  */
+import type { AuthBrowserDriver } from './auth-browser-driver.ts'
+import { pinnedHostResolver } from './auth-browser-session.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
   PersonaAuthStrategyDeps,
   PersonaSessionClone,
   PersonaSessionRegistration,
-  PlaywrightFormBrowserLike,
   RunRefresherControllerEntry,
   RunRefresherStopScope,
   CredentialTargetScope,
   ValidatedCredentialTarget,
 } from './persona-auth-types.ts'
 import type { PersonaAuthManagerOptions } from './persona-auth.ts'
-import type {
-  BrowserSessionChromiumLaunchOptions,
-  PlaywrightBrowserLike,
-} from './browser-session-auth.ts'
+import type { BrowserSessionChromiumLaunchOptions } from './browser-session-auth.ts'
 import type { AuthAdapterRegistry } from './spi.ts'
 import { resolveRunPersonas } from '../custody/vault.ts'
 import type { MintedPersonaSession } from '../custody/vault.ts'
@@ -108,9 +106,9 @@ export abstract class PersonaAuthManagerBase {
   private readonly resolveHostInjected: boolean
   private readonly launchBrowser: (
     pinnedHosts?: ReadonlyMap<string, readonly string[]>,
-  ) => Promise<PlaywrightFormBrowserLike>
+  ) => Promise<AuthBrowserDriver>
   private readonly launchBrowserSession:
-    | ((opts: BrowserSessionChromiumLaunchOptions) => Promise<PlaywrightBrowserLike>)
+    | ((opts: BrowserSessionChromiumLaunchOptions) => Promise<AuthBrowserDriver>)
     | undefined
   private readonly timeoutMs: number
   private readonly resolveHost: (hostname: string) => Promise<string[]>
@@ -495,11 +493,7 @@ export abstract class PersonaAuthManagerBase {
       {
         egress: this.egress,
         timeoutMs: this.timeoutMs,
-        resolveHost: async hostname => {
-          const pinned = pinnedHosts.get(normalizeHostname(hostname))
-          if (pinned && pinned.length > 0) return [...pinned]
-          return await this.resolveHost(hostname)
-        },
+        resolveHost: pinnedHostResolver(pinnedHosts, this.resolveHost),
         labVendorUpstreams,
         onDenied,
       },

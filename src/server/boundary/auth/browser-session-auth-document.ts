@@ -1,4 +1,4 @@
-import type { PlaywrightPageLike } from './browser-session-auth-types.ts'
+import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import { matchesLoginUrl, SessionLivenessError, verifySessionLiveness } from './session-liveness.ts'
 import type {
   AuthLivenessSignature,
@@ -15,7 +15,7 @@ export interface BrowserDocumentResponse {
 }
 
 export function mainFrameNavigationResponse(
-  page: PlaywrightPageLike,
+  page: Pick<AuthBrowserPage, 'mainFrame'>,
   value: unknown,
 ): BrowserDocumentResponse | undefined {
   const response = value as BrowserDocumentResponse

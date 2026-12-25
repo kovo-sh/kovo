@@ -3,6 +3,7 @@
  * "Google", "Microsoft" or its OpenID Connect provider, and the lab gate answers for that host. The persona's password
  * never goes there: the browser submits the persona's email and {@link labIdpProof}, computed here for that one page.
  */
+import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { LabVendorRoutes, MailSignIn, PersonaLoginConfig } from '../../../domain.ts'
 import {
   LAB_IDP_FIELDS,
@@ -13,7 +14,6 @@ import {
 } from '../../core/auth/lab-idp-challenge.ts'
 import { matchLabVendorHost } from '../egress/lab-vendor-route.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-import type { PlaywrightFormPage } from './persona-auth-types.ts'
 import type { PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
 
 /** The provider's sign-in form, as a Playwright selector. */
@@ -78,7 +78,7 @@ export function signInProviderOrigin(signIn: PersonaSignIn, raw: string): string
 
 /** Sign the persona in on the page `request` came from, and wait until the provider sent the browser back to the app. */
 export async function answerLabIdp(
-  page: PlaywrightFormPage,
+  page: AuthBrowserPage,
   routes: LabVendorRoutes,
   request: string,
   persona: { readonly email: string; readonly password: string },

@@ -1,3 +1,5 @@
+import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { writeCaptureCredential } from './helpers/persona-capture-file.ts'
 import { randomUUID } from 'node:crypto'
@@ -14,7 +16,7 @@ import {
   startInteractiveLoginCapture,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
-import type { PlaywrightBrowserLike, PlaywrightStorageState } from '../src/server/boundary/auth/browser-session-auth.ts'
+import type { PlaywrightStorageState } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { parseCurlCommand, parseCurlOrHeaderInput, tokenizeCurlArgs } from '../src/shared/curl-parse.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import type { ObservedCustodyManifest } from '../src/server/boundary/auth/observed-custody-manifest.ts'
@@ -436,7 +438,7 @@ test('Interactive capture enforces strict TTL, single-use session ID, and zero l
   let pageCloses = 0
   let cdpCommands: Array<{ method: string; params?: Record<string, unknown> }> = []
 
-  const mockLaunch = async (): Promise<PlaywrightBrowserLike> => ({
+  const mockLaunch = async (): Promise<AuthBrowserDriver> => asAuthBrowserDriver({
     async newContext() {
       let currentUrl = 'https://app.mock.example/'
       const page = {

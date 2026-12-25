@@ -13,6 +13,12 @@
  *   6. `host-minted-oracle-stamps` (`verifyReceipt` + `HostMintedOracle`)
  *   7. `scripts/check-security-optional.ts` AST lint, test-helper import boundary, and removal-only baseline
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import type {
+  AuthBrowserDriver,
+  AuthBrowserRoute,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -27,13 +33,12 @@ import {
   type ApprovalLeaseAuthorizer,
 } from '../src/server/boundary/transport/approval-judge.ts'
 import {
+  admitRefreshTarget,
   BrowserSessionRefreshBlockedError,
   isVerifyPathModifiedByRun,
   refreshBrowserSession,
   registerBrowserSessionPersonaFromAction,
   type BrowserSessionChromiumLaunchOptions,
-  type PlaywrightBrowserLike,
-  type PlaywrightRouteLike,
   type PlaywrightStorageState,
   type RefreshBrowserSessionOptions,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
@@ -62,12 +67,12 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 function makeStubBrowser(capture: {
   launches: number
-  routeHandlers: Array<(route: PlaywrightRouteLike) => Promise<void> | void>
+  routeHandlers: Array<(route: AuthBrowserRoute) => Promise<void> | void>
   visited: string[]
 }) {
-  return async (_opts: BrowserSessionChromiumLaunchOptions): Promise<PlaywrightBrowserLike> => {
+  return async (_opts: BrowserSessionChromiumLaunchOptions): Promise<AuthBrowserDriver> => {
     capture.launches += 1
-    return {
+    return asAuthBrowserDriver({
       newContext: async () => ({
         addInitScript: async () => undefined,
         route: async (_pattern, handler) => { capture.routeHandlers.push(handler) },
@@ -104,7 +109,7 @@ function makeStubBrowser(capture: {
         close: async () => undefined,
       }),
       close: async () => undefined,
-    }
+    })
   }
 }
 
@@ -125,50 +130,38 @@ async function readStreamText(stream: ReadableStream<Uint8Array>): Promise<strin
 // 1. browser-session-refresher (PersonaAuthManager.authenticatePersona -> refreshBrowserSession)
 // ============================================================================
 describe('R3-08 entry guard: browser-session-refresher', () => {
-  test('refreshBrowserSession unconditionally fails closed when scopePolicy, modifiedPaths, or verifyPathModifiedByRun is omitted', async () => {
-    const capture = { launches: 0, routeHandlers: [] as Array<(route: PlaywrightRouteLike) => Promise<void> | void>, visited: [] as string[] }
-    const stubLauncher = makeStubBrowser(capture)
-    const state: PlaywrightStorageState = { cookies: [], origins: [] }
+  test('admitRefreshTarget fails closed without scopePolicy or modifiedPaths, and refreshBrowserSession takes no other target', async () => {
+    const capture = { launches: 0, routeHandlers: [] as Array<(route: AuthBrowserRoute) => Promise<void> | void>, visited: [] as string[] }
+    const origin = 'https://app.northstar.example'
+    const candidate = {
+      targetOrigin: origin,
+      allowLocalLab: false,
+      scopePolicy: buildTestBrowserRefreshScopePolicy({ targetOrigin: origin }),
+      modifiedPaths: [] as string[],
+      verifyPath: '/settings',
+      livenessCalibration: undefined,
+    }
+    const blocked = (code: string) => (err: unknown) => err instanceof BrowserSessionRefreshBlockedError && err.code === code
+    const without = (field: 'scopePolicy' | 'modifiedPaths') => ({ ...candidate, [field]: undefined }) as unknown as typeof candidate
 
-    // Even with allowLocalLab: true AND stub launcher AND legacy test flag, missing scopePolicy MUST fail closed.
-    await assert.rejects(
-      () => refreshBrowserSession({
-        storageState: state,
-        targetOrigin: 'http://127.0.0.1:4100',
-        allowLocalLab: true,
-        allowUnscopedRefreshForTest: true,
-        modifiedPaths: [],
-        verifyPathModifiedByRun: false,
-        launchBrowser: stubLauncher,
-      } as unknown as RefreshBrowserSessionOptions),
-      err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'SCOPE_POLICY_REQUIRED',
-    )
-
+    assert.throws(() => admitRefreshTarget(without('scopePolicy')), blocked('SCOPE_POLICY_REQUIRED'))
     // Missing modifiedPaths MUST fail closed (never treated as empty).
-    await assert.rejects(
-      () => refreshBrowserSession({
-        storageState: state,
-        targetOrigin: 'https://app.northstar.example',
-        scopePolicy: buildTestBrowserRefreshScopePolicy({ targetOrigin: 'https://app.northstar.example' }),
-        requireScopePolicy: true,
-        verifyPathModifiedByRun: false,
-        launchBrowser: stubLauncher,
-      } as unknown as RefreshBrowserSessionOptions),
-      err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
-    )
+    assert.throws(() => admitRefreshTarget(without('modifiedPaths')), blocked('VERIFY_PATH_MODIFIED'))
+    assert.throws(() => admitRefreshTarget({ ...candidate, modifiedPaths: ['/settings'] }), blocked('VERIFY_PATH_MODIFIED'))
 
-    // Missing verifyPathModifiedByRun MUST fail closed.
-    await assert.rejects(
-      () => refreshBrowserSession({
-        storageState: state,
-        targetOrigin: 'https://app.northstar.example',
-        scopePolicy: buildTestBrowserRefreshScopePolicy({ targetOrigin: 'https://app.northstar.example' }),
-        requireScopePolicy: true,
-        modifiedPaths: [],
-        launchBrowser: stubLauncher,
-      } as unknown as RefreshBrowserSessionOptions),
-      err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
-    )
+    // Neither an absent target nor a copy of an admitted one is admitted.
+    const admitted = admitRefreshTarget(candidate)
+    for (const target of [undefined, null, { ...admitted }, { ...candidate }]) {
+      await assert.rejects(
+        () => refreshBrowserSession({
+          target,
+          timers: liveHostRuntime,
+          storageState: { cookies: [], origins: [] },
+          launchBrowser: makeStubBrowser(capture),
+        } as unknown as RefreshBrowserSessionOptions),
+        blocked('TARGET_NOT_ADMITTED'),
+      )
+    }
 
     // Direct isVerifyPathModifiedByRun with nullish modifiedPaths fails closed (no `if (!modifiedPaths) return false`).
     assert.throws(
@@ -226,7 +219,7 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
       ['/admin/danger'],
     )
 
-    const capture = { launches: 0, routeHandlers: [] as Array<(route: PlaywrightRouteLike) => Promise<void> | void>, visited: [] as string[] }
+    const capture = { launches: 0, routeHandlers: [] as Array<(route: AuthBrowserRoute) => Promise<void> | void>, visited: [] as string[] }
     const authManager = new PersonaAuthManager({
       launchBrowserSession: makeStubBrowser(capture),
       resolveHost: async () => ['93.184.216.34'],

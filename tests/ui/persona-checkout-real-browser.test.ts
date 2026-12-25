@@ -8,6 +8,7 @@
  * Outer edges only: a 127.0.0.1 CONNECT proxy stands in for the lab gate and a 127.0.0.1 HTTPS server (its leaf issued by
  * the CLI's real lab CA code) for the layer's HTTPS front.
  */
+import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -26,7 +27,6 @@ import {
   launchDefaultChromium,
   PersonaAuthManager,
 } from '../../src/server/boundary/auth/persona-auth.ts'
-import type { PlaywrightFormBrowserLike } from '../../src/server/boundary/auth/persona-auth.ts'
 import { payPersonaCheckout } from '../../src/server/boundary/auth/persona-checkout.ts'
 import { registerLabVendorRoutes } from '../../src/server/boundary/custody/lab-vendor-routes.ts'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
@@ -43,7 +43,7 @@ const EMAIL = 'ada@app-a.test'
 const PASSWORD = 'real-checkout-pass-91e0'
 /** Why Playwright's Chromium cannot start with the production sign-in launch options here; null when it can. */
 const chromiumGap = await launchDefaultChromium(undefined, {
-  launch: async options => (await chromium.launch(options)) as unknown as PlaywrightFormBrowserLike,
+  launch: async options => (await chromium.launch(options)) as unknown as AuthBrowserDriver,
 }).then(
   async browser => {
     await browser.close()

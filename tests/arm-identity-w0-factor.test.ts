@@ -3,6 +3,7 @@
  * goes through the one spent-step record; a code is drawn as its request is sent, with the period and digits its
  * `otpauth://` seed names; and a `factors_only` substitution refuses every other secret by itself.
  */
+import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -18,7 +19,6 @@ import {
   type FactorSender,
 } from '../src/server/boundary/auth/factor-custody.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import type { PlaywrightFormBrowserLike } from '../src/server/boundary/auth/persona-auth.ts'
 import { parseTotpSeed } from '../src/server/boundary/auth/totp.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
@@ -114,7 +114,7 @@ test('a time step is spent by the sender of its code, and by its owner for every
 })
 
 /** A sign-in page (the Playwright edge) that asks for a one-time code after the password; records the codes typed. */
-function otpSignInBrowser(origin: string, codes: string[]): PlaywrightFormBrowserLike {
+function otpSignInBrowser(origin: string, codes: string[]): AuthBrowserDriver {
   let step: 'password' | 'otp' | 'done' = 'password'
   const locator = (selector: string) => {
     const kind = selector.includes('one-time-code')
@@ -152,7 +152,7 @@ function otpSignInBrowser(origin: string, codes: string[]): PlaywrightFormBrowse
   return {
     newContext: async () => context,
     close: async () => undefined,
-  } as unknown as PlaywrightFormBrowserLike
+  } as unknown as AuthBrowserDriver
 }
 
 function signInFixture(t: TestContext, totpSeed: string) {

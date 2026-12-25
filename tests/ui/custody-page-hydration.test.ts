@@ -12,7 +12,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright-core'
-import type { PlaywrightContextLike } from '../../src/server/boundary/auth/browser-session-auth-types.ts'
 import { readContextStorageState } from '../../src/server/boundary/auth/context-storage-state.ts'
 import {
   type PlaywrightBrowserLike,
@@ -77,7 +76,7 @@ test('real Chromium: a page of the persona opens signed in on every client-reada
   const login = await context.newPage()
   await login.goto(`${origin}/login`)
   await login.waitForFunction(() => document.title === 'ready')
-  const state = await readContextStorageState(context as unknown as PlaywrightContextLike, login)
+  const state = await readContextStorageState(context, login)
   const dir = mkdtempSync(join(tmpdir(), 'kovo-custody-ui-'))
   const store = new Store(dir)
   t.after(() => {

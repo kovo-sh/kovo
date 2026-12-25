@@ -20,6 +20,8 @@ import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { CaptureSummary, InteractiveCaptureMetadata } from './browser-session-auth-types.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
+import { credentialMintingOrigins } from './observed-custody-manifest.ts'
+import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
 
 // ---------------------------------------------------------------------------
 // Interactive Human Sign-In Egress (Separate from Strict Unattended Refresher)
@@ -61,21 +63,20 @@ export async function detectInteractiveProxyResponseError(
  * - `capturedAppOrigins`: visited first-party app origins (same apex or initial allowlist)
  * - `capturedIdpOrigins`: visited auth/IdP origins approved by the human operator during sign-in
  *
- * `isCredentialMintingOrigin` is the facade-owned custody-manifest predicate (`classifyInteractiveCapturedOrigins`):
- * an origin whose response minted a credential the app then sent is an observed auth/IdP origin.
+ * An origin whose response minted a credential the app then sent (`custodyManifest`) is an observed auth/IdP origin.
  */
-export function classifyCapturedOriginsWithIdpHosts(
-  isCredentialMintingOrigin: (origin: string) => boolean,
-  params: {
-    targetOrigin: string
-    initialAllowedOrigins?: readonly string[]
-    finalUrl: string
-    visitedDocOrigins: ReadonlySet<string>
-    observedRequestOrigins?: ReadonlySet<string>
-    storageState?: PlaywrightStorageState | undefined
-    allowLocalLab: boolean
-  },
-): InteractiveCaptureMetadata {
+export function classifyInteractiveCapturedOrigins(params: {
+  targetOrigin: string
+  initialAllowedOrigins?: readonly string[]
+  finalUrl: string
+  visitedDocOrigins: ReadonlySet<string>
+  observedRequestOrigins?: ReadonlySet<string>
+  storageState?: PlaywrightStorageState | undefined
+  allowLocalLab: boolean
+  custodyManifest?: ObservedCustodyManifest | undefined
+}): InteractiveCaptureMetadata {
+  const minting = credentialMintingOrigins(params.custodyManifest)
+  const isCredentialMintingOrigin = (origin: string): boolean => minting.has(origin)
   const {
     targetOrigin,
     initialAllowedOrigins = [],
@@ -202,13 +203,28 @@ export function classifyCapturedOriginsWithIdpHosts(
 }
 
 /**
- * Refuse a sign-in by hand that holds no credential of the app (no cookie, auth header or app-origin web storage)
+ * A capture keeps the web storage of `verifyOrigin` alone: what an identity provider or a sibling app stores in the same
+ * browser is not this session's. Cookies stay whole (a refresh needs the provider's), and each dropped origin is named.
+ */
+export function keepVerifyOriginStorage(
+  state: PlaywrightStorageState,
+  verifyOrigin: string,
+): PlaywrightStorageState {
+  const kept = state.origins.filter(entry => normalizeScopeOrigin(entry.origin) === verifyOrigin)
+  const dropped = state.origins.filter(entry => !kept.includes(entry)).map(entry => entry.origin)
+  if (dropped.length > 0)
+    console.info(JSON.stringify({ type: 'auth.capture_storage.dropped', verifyOrigin, dropped }))
+  return { ...state, origins: kept }
+}
+
+/**
+ * Refuse a sign-in by hand that holds no credential of the app (no cookie, auth header or `verifyOrigin` web storage)
  * because the browser dropped its `Secure` cookie over plain HTTP: the operator reads that reason, not a later
  * "session expired".
  */
 export function assertNoSessionLostToSecureCookie(
   capture: CaptureSnapshot,
-  { capturedAppOrigins }: InteractiveCaptureMetadata,
+  { capturedAppOrigins, verifyOrigin }: InteractiveCaptureMetadata,
   exchanges: readonly CapturedExchange[],
   policy: AuthOriginPolicy,
 ): void {
@@ -218,10 +234,10 @@ export function assertNoSessionLostToSecureCookie(
     capture.cookies.some(cookie =>
       cookieMatchesAllowedOrigins(recordedDomainOf(cookie), appOrigins),
     ) ||
-    // A session kept in an app origin's web storage is usable as is (`scopeToPersona` admits it).
+    // A session kept in the verify origin's web storage is usable as is (`scopeToPersona` admits it).
     Object.entries(capture.origins).some(
       ([origin, { localStorage, sessionStorage, indexedDB }]) =>
-        appOrigins.has(origin) &&
+        origin === verifyOrigin &&
         Object.keys(localStorage).length + Object.keys(sessionStorage).length + indexedDB.length >
           0,
     )

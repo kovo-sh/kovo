@@ -12,6 +12,11 @@
  * 4. A `browser_session` password login minting a JWT carries a refresh cadence; an expired warm session refreshes
  *    proactively at run start.
  */
+import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import type {
+  AuthBrowserDriver,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -23,10 +28,6 @@ import { join } from 'node:path'
 import { after, before, test, type TestContext } from 'node:test'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
-import type {
-  PlaywrightFormBrowserLike,
-  PlaywrightFormPage,
-} from '../src/server/boundary/auth/persona-auth-types.ts'
 import { LOGIN_AFFORDANCES } from '../src/server/boundary/auth/login-affordances.ts'
 import {
   fingerprintLoginShell,
@@ -561,7 +562,7 @@ async function formLoginApp(t: TestContext, sid: string): Promise<string> {
 const sids = new Map<string, string>()
 
 /** The Playwright edge: one page rendering the identifier + password form, submitting to the real app. */
-function formLoginBrowser(appOrigin: string): PlaywrightFormBrowserLike {
+function formLoginBrowser(appOrigin: string): AuthBrowserDriver {
   const fields = { email: '', password: '' }
   let cookie: string | null = null
   let url = ''
@@ -595,7 +596,7 @@ function formLoginBrowser(appOrigin: string): PlaywrightFormBrowserLike {
     }
     return locator
   }
-  const page: PlaywrightFormPage = {
+  const page: AuthBrowserPage = {
     goto: async target => void (url = target),
     waitForTimeout: async () => {},
     waitForLoadState: async () => {},
@@ -613,7 +614,7 @@ function formLoginBrowser(appOrigin: string): PlaywrightFormBrowserLike {
     evaluate: async <T>() => [] as T,
     close: async () => {},
   }
-  return {
+  return asAuthBrowserDriver({
     newContext: async () => ({
       route: async () => {},
       addInitScript: async () => {},
@@ -624,5 +625,5 @@ function formLoginBrowser(appOrigin: string): PlaywrightFormBrowserLike {
       close: async () => {},
     }),
     close: async () => {},
-  }
+  })
 }
