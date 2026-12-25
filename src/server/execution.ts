@@ -162,7 +162,7 @@ function dialFixture(
           return
         }
         readCappedResponseBody({
-          wire: res, headers, cap: o.cap, wholeBodyMaxBytes: o.wholeBodyMaxBytes, label: 'Fixture HTTP/1.1 response', isDone: () => done,
+          wire: res, exchange: { method: o.method, status: base.status }, headers, cap: o.cap, wholeBodyMaxBytes: o.wholeBodyMaxBytes, label: 'Fixture HTTP/1.1 response', isDone: () => done,
           wireComplete: () => res.complete, cancelWire: () => res.destroy(), trailers: () => res.trailers, fail,
           settle: read => {
             done = true

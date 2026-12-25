@@ -101,6 +101,7 @@ function readCapped(
     let done = false
     readCappedResponseBody({
       wire,
+      exchange: { method: 'GET', status: 200 },
       headers,
       cap,
       wholeBodyMaxBytes: null,
