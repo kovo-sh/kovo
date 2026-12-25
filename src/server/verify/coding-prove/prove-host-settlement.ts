@@ -16,7 +16,7 @@
  * Declared and universal rounds settle through the ONE `HostGoal` tactic loop (`opengoal-tactic-engine.ts`): a pass
  * confirming NOTHING discharges a candidate's open goal through its live broker (`opengoal-settlement-brokers.ts`, each
  * tactic at most once per round) and the whole pass settles again over the grown transcript (a universal re-run never
- * bypasses `ambiguous_multi_oracle`).
+ * bypasses `ambiguous_multi_oracle`). A rejected round carries why the loop stopped (`withTacticLoopEnd`).
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { dispatchArmedSettlement } from './auto-armer/engine.ts'
@@ -48,6 +48,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { NON_AUTHZ_PREMISE_MINTS } from './prove-non-authz-mints.ts'
+import { withTacticLoopEnd } from './prove-reject-facts-types.ts'
 import { sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
 import { burstReleasesOf } from './prove-burst.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
@@ -86,7 +87,7 @@ export async function settleRound(
     onCounter,
   }
   if (!isUniversalProveOracle(called.oracle)) {
-    const { settled } = await runOpenGoalTactics({
+    const loop = await runOpenGoalTactics({
       scope: 'coding_prove.opengoal',
       pass: async () => {
         const c = await settleDeclared(round, called, usedPlaintexts)
@@ -94,7 +95,7 @@ export async function settleRound(
       },
       onCounter,
     })
-    return settled.out
+    return withTacticLoopEnd(loop.settled.out, loop)
   }
   // Only the ONE confirmed oracle's consumed plaintexts merge back (a rejected or ambiguous round consumes none).
   const consume = (
@@ -172,12 +173,12 @@ export async function settleRound(
     const settled = candidates.flatMap(c => settledOf.get(c.oracle) ?? [])
     return { ...universalPassOf(out, settled), plaintexts }
   }
-  const { settled } = await runOpenGoalTactics({
+  const loop = await runOpenGoalTactics({
     scope: 'coding_prove.universal.opengoal',
     pass,
     onCounter,
   })
-  return consume(settled.out, settled.plaintexts)
+  return withTacticLoopEnd(consume(loop.settled.out, loop.settled.plaintexts), loop)
 }
 
 /**

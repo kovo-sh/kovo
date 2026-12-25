@@ -14,8 +14,17 @@ import { after, before, describe, it, type TestContext } from 'node:test'
 import type { AutoArmerPlan } from '../src/server/verify/coding-prove/auto-armer/types.ts'
 import {
   type GoalState,
+  type TacticLoopEnd,
   goalStateOf,
 } from '../src/server/verify/coding-prove/opengoal-tactic-engine.ts'
+import {
+  type RejectedTacticEnd,
+  withTacticLoopEnd,
+} from '../src/server/verify/coding-prove/prove-reject-facts-types.ts'
+import {
+  rejectedProofOutcome,
+  type RejectedRoundRecord,
+} from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
@@ -95,6 +104,9 @@ const NEXT_ROUND = `${ROLE_ORDER}
 
 const TACTIC = 'NeedRoleDominanceWitness'
 const LOOP = 'coding_prove.opengoal'
+const SURFACED = `${LOOP}.end_surfaced`
+const tacticLinesOf = (out: { readonly hint?: string | undefined }): string[] =>
+  (out.hint ?? '').split('\n').filter(l => l.startsWith('host_tactics:'))
 
 /** One run on `twin`, whose ledger already holds the other handler's witness. */
 async function withRun(
@@ -157,10 +169,16 @@ describe('G5: a missing same-handler denial opens the role-dominance discharger'
       assert.equal(first.out.reasonCode, 'missing_role_restriction_premise', first.dump)
       // The reject names the next missing leg, no longer the witness the host just recorded.
       assert.match(first.out.hint ?? '', /unresolved=read_premise_no_specificity_control/)
+      assert.deepEqual(tacticLinesOf(first.out), [
+        `host_tactics: end=llm_owned_move code=missing_role_restriction_premise sent=[${TACTIC}]`,
+      ])
+      assert.equal(first.counted(SURFACED), 1, first.dump)
 
       const next = await prove(NEXT_ROUND)
       assert.equal(next.out.confirmed, true, next.dump)
       assert.equal(next.out.reasonCode, 'kernel_confirmed', next.dump)
+      assert.equal(next.counted(SURFACED), 0, next.dump)
+      assert.deepEqual(tacticLinesOf(next.out), [])
       // The recorded witness is spent, never minted again; nothing is left to discharge.
       assert.ok(!next.wire.includes(`boss GET ${LOCKED} 200`), next.dump)
       assert.equal(next.counted(`${LOOP}.${TACTIC}.sent`), 0, next.dump)
@@ -191,6 +209,10 @@ describe('G5: a missing same-handler denial opens the role-dominance discharger'
       const r = await prove(probeOnly(SHARED))
       assert.equal(r.counted(`${LOOP}.end.unavailable.${TACTIC}`), 1, r.dump)
       assert.equal(r.wire.filter(w => w === `dan GET ${SHARED} 200`).length, 1, r.dump)
+      assert.deepEqual(tacticLinesOf(r.out), [
+        `host_tactics: end=unavailable tactic=${TACTIC} reason=no_new_role_witness sent=[]`,
+      ])
+      assert.equal(r.counted(SURFACED), 1, r.dump)
       assert.equal(r.out.confirmed, false, r.dump)
     })
   })
@@ -223,5 +245,81 @@ describe('G5: the goal state of the same-handler premise gap', () => {
       ['GET', 'read_premise_no_custody_residue'],
     ] as const)
       assert.equal(stateOf(method, reason).kind, 'refuted', `${method} ${reason}`)
+  })
+})
+
+describe('G5: the loop end a rejected round carries', () => {
+  const rejected: RoundExecutionResult = {
+    confirmed: false,
+    failedStage: 'premise',
+    reasonCode: 'missing_role_restriction_premise',
+    hint: 'settlement hint',
+  }
+  const record: RejectedRoundRecord = {
+    exchanges: [],
+    probeAdjudication: null,
+    mintKinds: [],
+    browserRoleTags: [],
+    boundParams: [],
+    console: [],
+    scrub: text => text,
+  }
+  const render = (end: TacticLoopEnd, discharged: readonly (typeof TACTIC)[]) => {
+    const counters: string[] = []
+    const result = withTacticLoopEnd(rejected, { end, discharged })
+    const out = rejectedProofOutcome({
+      round: 1,
+      round1: record,
+      input: { oracle: 'intra_tenant_rbac', script: '' },
+      result,
+      notes: new Map(),
+      onCounter: name => void counters.push(name),
+      detail: [],
+    })
+    return { result, out, surfaced: counters.filter(c => c === SURFACED).length }
+  }
+
+  it('never carries thrown error text, and leaves the verdict fields alone', () => {
+    const { result, out, surfaced } = render(
+      {
+        kind: 'unavailable',
+        tactic: TACTIC,
+        reason: 'host_send_failed: connect ECONNREFUSED internal-db: raw text',
+      },
+      [],
+    )
+    const end: RejectedTacticEnd = {
+      kind: 'unavailable',
+      tactic: TACTIC,
+      reason: 'host_send_failed',
+    }
+    assert.deepEqual(result, { ...rejected, tacticLoop: { end, discharged: [] } })
+    assert.doesNotMatch(JSON.stringify([result, out]), /ECONNREFUSED|internal-db|raw text/)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, rejected.reasonCode)
+    assert.deepEqual(tacticLinesOf(out), [
+      `host_tactics: end=unavailable tactic=${TACTIC} reason=host_send_failed sent=[]`,
+    ])
+    assert.equal(surfaced, 1)
+  })
+
+  it('renders a re-opened tactic, and a plain kernel reject only once a tactic was sent', () => {
+    const plain: TacticLoopEnd = {
+      kind: 'refuted',
+      refutation: { kind: 'kernel_reject', reasonCode: rejected.reasonCode },
+    }
+    assert.deepEqual(tacticLinesOf(render({ kind: 'no_progress', tactic: TACTIC }, [TACTIC]).out), [
+      `host_tactics: end=no_progress tactic=${TACTIC} sent=[${TACTIC}]`,
+    ])
+    assert.deepEqual(tacticLinesOf(render(plain, [TACTIC]).out), [
+      `host_tactics: end=kernel_reject code=${rejected.reasonCode} sent=[${TACTIC}]`,
+    ])
+    const silent = render(plain, [])
+    assert.deepEqual([tacticLinesOf(silent.out), silent.surfaced], [[], 0])
+  })
+
+  it('a confirmed round carries no loop end', () => {
+    const confirmed: RoundExecutionResult = { confirmed: true, reasonCode: 'kernel_confirmed' }
+    assert.equal(withTacticLoopEnd(confirmed, { end: { kind: 'qed' }, discharged: [] }), confirmed)
   })
 })
