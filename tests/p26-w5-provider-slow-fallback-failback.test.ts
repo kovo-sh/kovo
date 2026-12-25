@@ -39,7 +39,6 @@ function pinOnFallback(leadLatencyMs: number, fallbackLatencyMs: number) {
   return env
 }
 
-const PROVIDER_FAILBACK_BACKOFF_FLOOR = RUN_SHARED_COOLDOWN_POLICY.failback.floorMs
 
 /** Advance past the lead's failback demotion with the lead CLOSED. */
 const pastDemotion = (clock: { t: number }) => {
@@ -48,7 +47,6 @@ const pastDemotion = (clock: { t: number }) => {
 
 test('registered fallback pin bounds ride the run-shared policy', () => {
   assert.equal(RUN_SHARED_COOLDOWN_POLICY.fallbackPin, PROVIDER_FALLBACK_PIN_BOUNDS)
-  assert.equal(PROVIDER_FALLBACK_PIN_BOUNDS.fallbackPinMaxMs, 120_000)
   assert.equal(PROVIDER_FALLBACK_PIN_BOUNDS.slowFallbackLatencyRatio, 2)
 })
 
@@ -82,7 +80,7 @@ test('a single 20s transient blip past the rolling p99 demotes but never trips O
   router.recordFailure('fallback', {
     kind: 'stall_timeout',
     isStallTimeout: true,
-    stallDurationMs: 31_000,
+    stallDurationMs: RUN_SHARED_COOLDOWN_POLICY.stallTimeoutMs,
   })
   assert.equal(router.getProviderState('fallback'), 'OPEN')
 })
@@ -112,26 +110,21 @@ test('turn-boundary failback releases a slow fallback pin: median(pinned) >= 2x 
   assert.equal(router.orderCandidates(POOL, SESSION).failbackReleased, null)
 })
 
-test('turn-boundary failback releases an aged fallback pin: now - pinnedAtMs >= fallbackPinMaxMs', () => {
+test('pin age alone never releases a healthy fallback pin (no KV-warm bounce)', () => {
   const { clock, router } = pinOnFallback(5_000, 6_000)
   pastDemotion(clock)
-  // Healthy, young fallback: stays pinned (KV-warm); repeated successes never restart the pin age.
-  assert.deepEqual(
-    router.orderCandidates(POOL, SESSION).ordered.map(c => c.id),
-    ['fallback', 'lead'],
-  )
-  router.recordSuccess('fallback', SESSION, { latencyMs: 6_000 })
-  clock.t += PROVIDER_FALLBACK_PIN_BOUNDS.fallbackPinMaxMs - PROVIDER_FAILBACK_BACKOFF_FLOOR - 2
-  assert.equal(router.orderCandidates(POOL, SESSION).failbackReleased, null)
-  clock.t += 1
-  const routed = router.orderCandidates(POOL, SESSION)
-  assert.deepEqual(
-    routed.ordered.map(c => c.id),
-    ['lead', 'fallback'],
-  )
-  assert.equal(routed.failbackReleased?.reason, 'pin_age')
-  assert.equal(routed.failbackReleased?.pinAgeMs, PROVIDER_FALLBACK_PIN_BOUNDS.fallbackPinMaxMs)
+  for (let turn = 0; turn < 10; turn++) {
+    clock.t += 60_000
+    const routed = router.orderCandidates(POOL, SESSION)
+    assert.equal(routed.failbackReleased, null)
+    assert.deepEqual(
+      routed.ordered.map(c => c.id),
+      ['fallback', 'lead'],
+    )
+    router.recordSuccess('fallback', SESSION, { latencyMs: 6_000 })
+  }
 })
+
 test('sticky pin is preserved while the lead is still demoted or OPEN', () => {
   const demoted = pinOnFallback(5_000, 20_000)
   // Lead still inside its failback demotion window: slow fallback keeps the pin.
@@ -145,11 +138,11 @@ test('sticky pin is preserved while the lead is still demoted or OPEN', () => {
   open.router.recordFailure('lead', {
     kind: 'stall_timeout',
     isStallTimeout: true,
-    stallDurationMs: 40_000,
+    stallDurationMs: RUN_SHARED_COOLDOWN_POLICY.stallTimeoutMs,
   })
   assert.equal(open.router.getProviderState('lead'), 'OPEN')
-  // Pin age is now exactly `fallbackPinMaxMs` while the lead's 120s stall cooldown still has 1ms left.
-  open.clock.t += PROVIDER_FALLBACK_PIN_BOUNDS.fallbackPinMaxMs - 1
+  // The slow fallback keeps the pin while the lead's stall cooldown still has 1ms left.
+  open.clock.t += RUN_SHARED_COOLDOWN_POLICY.stallCooldownMs - 1
   const stillOpen = open.router.orderCandidates(POOL, SESSION)
   assert.equal(stillOpen.failbackReleased, null)
   assert.deepEqual(
@@ -164,7 +157,7 @@ test('routers without the fallbackPin policy keep every routable pin (no failbac
   const router = new ProviderCircuitBreakerRouter({ now: () => clock.t })
   router.recordSuccess('lead', undefined, { latencyMs: 1_000 })
   router.recordSuccess('fallback', SESSION, { latencyMs: 50_000 })
-  clock.t += 10 * PROVIDER_FALLBACK_PIN_BOUNDS.fallbackPinMaxMs
+  clock.t += 1_200_000
   const routed = router.orderCandidates(POOL, SESSION)
   assert.equal(routed.failbackReleased, null)
   assert.equal(routed.ordered[0]?.id, 'fallback')

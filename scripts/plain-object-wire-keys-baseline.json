@@ -584,15 +584,6 @@
         ]
       }
     ],
-    "src/server/engine/provider-circuit-breaker.ts": [
-      {
-        "symbol": "ProviderCircuitBreakerRouter.getSnapshot",
-        "binding": "providers",
-        "uses": [
-          "providers[id] ="
-        ]
-      }
-    ],
     "src/server/orchestration/telemetry/telemetry.ts": [
       {
         "symbol": "sanitizeTelemetryProperties",
@@ -689,6 +680,15 @@
         "binding": "clean",
         "uses": [
           "clean[id] ="
+        ]
+      }
+    ],
+    "src/server/runtime/llm/provider-circuit.ts": [
+      {
+        "symbol": "ProviderCircuitBreakerRouter.getSnapshot",
+        "binding": "providers",
+        "uses": [
+          "providers[id] ="
         ]
       }
     ],
