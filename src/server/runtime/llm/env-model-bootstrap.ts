@@ -142,9 +142,6 @@ function buildEnvProfile(entry: ModelEnvProviderKey, modelOverride: string | nul
       healthState: 'closed',
       cooldownUntil: null,
       lastError: null,
-      failureKind: null,
-      failureHard: null,
-      failureStatus: null,
     },
   }
 }

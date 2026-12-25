@@ -28,7 +28,6 @@ import {
 } from './model-providers.ts'
 import { assertSafeCredentialId } from './model-settings-credentials.ts'
 import { normalizeModelProfilePricingInput } from './model-settings-pricing.ts'
-import { persistWorkspaceProfileFailureMeta, readWorkspaceProfileFailureMap } from './model-settings-profile-failures.ts'
 import type { Store } from '../../store.ts'
 import type { ModelProfileRow } from '../../storage/repos/model-profiles.ts'
 import type { ModelProviderRow } from '../../storage/repos/model-providers.ts'
@@ -47,9 +46,6 @@ export interface ResolvedModelProfile extends ProviderSettings {
   healthState: 'closed' | 'open' | 'half_open'
   cooldownUntil: number | null
   lastError: string | null
-  failureKind?: ProviderFailureCode | null
-  failureHard?: boolean | null
-  failureStatus?: number | null
 }
 
 let lastTest: { digest: string; expires: number } | undefined
@@ -146,7 +142,6 @@ export function inspectModelProfileLoad(
     keys.set(provider.id, loaded)
     return loaded
   }
-  const persistedFailures = readWorkspaceProfileFailureMap(storage)
   const resolved: ResolvedModelProfile[] = []
   const errors: string[] = []
   for (const row of rows) {
@@ -173,7 +168,6 @@ export function inspectModelProfileLoad(
       cachedInputCostPerMtok: row.cachedInputCostPerMtok,
       outputCostPerMtok: row.outputCostPerMtok,
     })
-    const persistedFailure = row.lastError ? (persistedFailures[row.id] ?? null) : null
     resolved.push({
       id: row.id,
       name: row.name,
@@ -193,9 +187,6 @@ export function inspectModelProfileLoad(
       healthState,
       cooldownUntil,
       lastError: row.lastError,
-      failureKind: persistedFailure?.kind ?? null,
-      failureHard: persistedFailure?.hard ?? null,
-      failureStatus: persistedFailure?.status ?? null,
     })
   }
   return { profiles: resolved, enabledRows: rows.length, errors }
@@ -273,7 +264,6 @@ export function selectProfilePool(
 
 export function recordProfileSuccess(profileId: string, storage: Store = defaultStore()): void {
   transientFailures.delete(profileId)
-  persistWorkspaceProfileFailureMeta(storage, profileId, null)
   storage.modelProfileRows.setHealth(profileId, { healthState: 'closed', cooldownUntil: null, lastError: null })
   recordProviderKeySuccess(storage, profileId)
 }
@@ -290,7 +280,7 @@ export function recordProfileFailure(
   const safeError = redact(rawMessage)
   const nowMs = now()
   const errKind = typeof err === 'object' && err !== null && 'kind' in err
-    ? (err as { kind?: unknown; status?: unknown; retryAfterMs?: unknown })
+    ? (err as { kind?: unknown; retryAfterMs?: unknown })
     : null
   const classifiedAtOrigin = !meta?.kind && !(errKind && isProviderFailureCode(errKind.kind))
     ? classifyProviderFailure(err, { profileId })
@@ -300,11 +290,6 @@ export function recordProfileFailure(
     : errKind && isProviderFailureCode(errKind.kind)
       ? errKind.kind
       : classifiedAtOrigin?.kind ?? null
-  const resolvedStatus: number | null = typeof meta?.status === 'number'
-    ? meta.status
-    : typeof errKind?.status === 'number'
-      ? errKind.status
-      : classifiedAtOrigin?.status ?? null
   const resolvedRetryAfterMs: number | null =
     typeof meta?.retryAfterMs === 'number' && Number.isFinite(meta.retryAfterMs)
       ? meta.retryAfterMs
@@ -326,21 +311,6 @@ export function recordProfileFailure(
     retryAfterMs: resolvedRetryAfterMs,
     cooldownUntilMs: resolvedCooldownUntilMs,
   })
-
-  persistWorkspaceProfileFailureMeta(
-    storage,
-    profileId,
-    resolvedKind
-      ? {
-          kind: resolvedKind,
-          hard,
-          status: resolvedStatus,
-          retryAfterMs: resolvedRetryAfterMs,
-          cooldownUntilMs: cooldownUntil,
-          recordedAt: nowMs,
-        }
-      : null,
-  )
   storage.modelProfileRows.setHealth(profileId, { healthState, cooldownUntil, lastError: safeError })
   // HTTP 401/402 are key failures: shown once on the provider, which every model on it shares.
   recordProviderKeyFailure(storage, profileId, resolvedKind, rawMessage)
@@ -535,11 +505,8 @@ export async function saveModelProfile(
     else storage.modelProfileRows.insert(profileId, values)
   })
   transientFailures.delete(profileId)
-  persistWorkspaceProfileFailureMeta(storage, profileId, null)
   return { ok: true as const, id: profileId, provider }
 }
-
-export const saveModelSettings = saveModelProfile
 
 export function setModelProfileEnabled(
   profileId: string,

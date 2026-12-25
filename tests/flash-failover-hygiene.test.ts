@@ -467,3 +467,24 @@ test('a cold failback gets the full uncached-prefill allowance, and the switch w
     'a live turn never waits past its no-token watchdog',
   )
 })
+
+test('the idle switch window floors at rolling p99 on every tier, and never exceeds the policy idle window', () => {
+  const policies = [
+    resolveProviderRuntimePolicy(
+      { model: 'm', thinkingLevel: 'off', roleAffinity: 'fast' },
+      { env: {} },
+    ),
+    resolveProviderRuntimePolicy({ model: 'm', thinkingLevel: 'high' }, { env: {} }),
+  ]
+  for (const policy of policies) {
+    const { idleSwitchMs } = tiers[policy.timeoutTier]
+    const idle = (rollingLatencyP99Ms: number | null) =>
+      resolveTurnTimeouts(policy, { hasBackup: true, rollingLatencyP99Ms }).idleTimeoutMs
+    const slower = idleSwitchMs + 1_000
+    assert.ok(slower < policy.idleTimeoutMs, policy.timeoutTier)
+    assert.equal(idle(null), idleSwitchMs, 'no served turn yet: the tier window')
+    assert.equal(idle(1_000), idleSwitchMs, 'a quick profile keeps the tier window')
+    assert.equal(idle(slower), slower, 'a mid-turn pause within the rolling p99 is not a stall')
+    assert.equal(idle(10_000_000), policy.idleTimeoutMs, 'never above the policy idle window')
+  }
+})

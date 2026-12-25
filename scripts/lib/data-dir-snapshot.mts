@@ -2,7 +2,7 @@
  * Lock-free, read-only snapshot of a Kovo data dir (shared by `recall-canary` preflight, `arena-race` startup, and
  * `run-cell`): the source dir may be held by a live server (`process-lock.sqlite` under `BEGIN EXCLUSIVE`), so nothing
  * here ever opens a `Store` on it. `kovo.sqlite` is copied through a read-only `VACUUM INTO` (consistent even mid-write
- * under WAL), plus the profile breaker metadata and the regular files of `credentials/` at mode 600. `process-lock*`
+ * under WAL), plus the regular files of `credentials/` at mode 600. `process-lock*`
  * is never read or touched, and the source `kovo.sqlite` stays byte-identical.
  */
 import {
@@ -16,9 +16,6 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-
-/** Top-level data-dir files the snapshot carries besides `kovo.sqlite` (profile breaker metadata). */
-const SNAPSHOT_EXTRA_FILES = Object.freeze(['.model-profile-failures.json'])
 
 export interface DataDirSnapshot {
   /** Owner-only (0700) snapshot dir under the caller's scratch root. */
@@ -58,8 +55,6 @@ export function snapshotDataDir(
       }
       chmodSync(dest, 0o600)
     }
-    for (const f of SNAPSHOT_EXTRA_FILES)
-      if (existsSync(join(sourceDir, f))) copyOwnerOnly(join(sourceDir, f), join(dir, f))
     const creds = join(sourceDir, 'credentials')
     if (existsSync(creds)) {
       mkdirSync(join(dir, 'credentials'), { mode: 0o700 })
