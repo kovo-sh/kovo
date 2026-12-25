@@ -36,7 +36,13 @@ const HASHED = [
 const REPEATED_KEY = '{"note":"quarterly","note":"monthly"}'
 
 /** Every hop runs on one host-attested fork, so nothing is set aside as foreign. */
-function hop(n: number, who: keyof typeof WHO | null, path: string, json: unknown, o: Partial<Hop>): Hop {
+function hop(
+  n: number,
+  who: keyof typeof WHO | null,
+  path: string,
+  json: unknown,
+  o: Partial<Hop>,
+): Hop {
   return {
     exchangeId: `h${n}`,
     seq: n,
@@ -135,7 +141,12 @@ describe('RequestPlaneReading arms over the sealed request payload', () => {
     const r = redeemer({ requestHeaders: { cookie: key }, attestedAuthHeaders: ['cookie'] })
     const f = buildOracleFactGraph([r]).exchanges[0]!
     const own = (q: RequestPlaneReading) =>
-      classifyOwnCredOnly(f, q, s => [s], (_, v) => [v]).kind
+      classifyOwnCredOnly(
+        f,
+        q,
+        s => [s],
+        (_, v) => [v],
+      ).kind
     assert.equal(own({ kind: 'empty', planes: [key] }), 'auth_header_only')
     for (const kind of ['opaque_binary', 'unobserved'] as const) {
       assert.equal(readablePlanes({ kind }), null)
