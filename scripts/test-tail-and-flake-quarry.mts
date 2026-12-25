@@ -7,6 +7,7 @@ import { main as coordBacklog } from './coord-backlog.mts'
 import { defaultBacklogPath, readBacklog, type BacklogItem } from './lib/coord-backlog.mts'
 import { SAFE_TEST_PATH_RE } from './lib/gate-shard-balance.mts'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
+import './lib/script-beacon.mts' // [stale-watch]
 
 const USAGE = `usage: node scripts/test-tail-and-flake-quarry.mts [--logs-dir <dir>] [--since-hours 24]
        [--slow-ms 5000] [--min-flakes 2] [--json] [--dry-run] [--file-backlog]

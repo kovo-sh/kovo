@@ -38,6 +38,7 @@ import { assertNever } from '../src/shared/run-status.ts'
 import { lookupVulnTaxonomy } from '../src/vuln-taxonomy.ts'
 import { deriveVerifiedCvss31, type CvssActorTier } from '../src/server/verify/cvss-v31.ts'
 import { decodeTpScenarioBytes, formatTpScenarioDecodeError } from './lib/tp-scenario.ts'
+import './lib/script-beacon.mts' // [stale-watch]
 
 interface AuditRow {
   db: string

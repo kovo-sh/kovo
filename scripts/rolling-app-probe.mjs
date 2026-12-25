@@ -63,6 +63,7 @@ import {
 import { FARM_SCRIPT_REL, SCAN_TIMEOUT_MS } from './warm-farm-cassette-replay.mjs'
 import { homeNodeFor, loadWarmFarmTopology } from './lib/warm-farm-topology.mjs'
 import { scanEnvPairs, withFarmPeakRssLease } from './lib/warm-farm-placement.mjs'
+import './lib/script-beacon.mts' // [stale-watch]
 
 export const SELF = fileURLToPath(import.meta.url)
 export const REPO_ROOT = resolve(dirname(SELF), '..')

@@ -23,6 +23,7 @@ import {
   runFastTestWorkerPool,
   spawnIsolatedFastTest,
 } from './lib/fast-test-worker-pool.mts'
+import './lib/script-beacon.mts' // [stale-watch]
 
 const BOOT_SAMPLES = 3
 const DEFAULT_FILE_TIMEOUT_MS = 60_000

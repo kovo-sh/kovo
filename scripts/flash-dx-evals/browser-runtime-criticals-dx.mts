@@ -27,6 +27,7 @@ import {
   KOVO_SDK_ORACLE_DOCS,
   oracleDocPathOf,
 } from '../../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
+import '../lib/script-beacon.mts' // [stale-watch]
 
 function oracleDoc(canonical: string): string {
   const path = oracleDocPathOf(canonical)

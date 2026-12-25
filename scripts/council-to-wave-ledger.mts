@@ -47,6 +47,7 @@ import {
   type WaveLaunchJob,
   type WaveLedger,
 } from './wave-ledger.mts'
+import './lib/script-beacon.mts' // [stale-watch]
 
 interface BriefLintRow {
   stream: string

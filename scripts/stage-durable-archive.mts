@@ -36,6 +36,7 @@ import {
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import './lib/script-beacon.mts' // [stale-watch]
 
 const TAG = '[stage-durable-archive]'
 const DIR_MODE = 0o700
