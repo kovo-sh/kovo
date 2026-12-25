@@ -198,6 +198,20 @@ test('a refresh reads its state only after the page has answered requests and fa
   ])
 })
 
+test('a refresh waits for a request the page sends a second after it loaded', async () => {
+  const browser = scripted({
+    onGoto: ({ emit }) => {
+      setTimeout(() => emit('request', pageRequest), 1_000)
+      setTimeout(() => {
+        browser.log.push('token rotated')
+        emit('requestfinished', pageRequest)
+      }, 1_200)
+    },
+  })
+  await refreshBrowserSession(refreshOptions(browser, 4_000))
+  assert.deepEqual(browser.log.slice(0, 2), ['token rotated', 'snapshot'])
+})
+
 test('a page that never falls silent is read at the settle deadline', async () => {
   const browser = scripted({ onGoto: ({ emit }) => emit('request', pageRequest) })
   await refreshBrowserSession(refreshOptions(browser, 200))
