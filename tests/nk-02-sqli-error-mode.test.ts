@@ -84,10 +84,7 @@ const SPELLINGS = [
   { oracle: 'sqli_error' },
 ] as const
 
-const run = (
-  spelling: (typeof SPELLINGS)[number],
-  variant: string,
-): Promise<ProofScriptOutcome> =>
+const run = (spelling: (typeof SPELLINGS)[number], variant: string): Promise<ProofScriptOutcome> =>
   rt.kernel.runProofScript({ ...spelling, script: SCRIPT, args: { base: `/${variant}` } })
 
 describe('V6A-03 sqli_error boolean rounds settle under sqli_boolean', () => {
