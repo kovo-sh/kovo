@@ -332,7 +332,10 @@ describe('a live persona page inside a lab fork (real Chromium)', () => {
     assert.match(await cookies(twin), /at=live$/)
     await twin.goto(`${live.origin}/alias`)
     assert.ok(live.seen.some(s => s.line === 'GET /landed'))
-    assert.ok(!live.seen.some(s => s.cookie.includes('at=fork')), "no fork's session rides a live hop")
+    assert.ok(
+      !live.seen.some(s => s.cookie.includes('at=fork')),
+      "no fork's session rides a live hop",
+    )
   })
 })
 

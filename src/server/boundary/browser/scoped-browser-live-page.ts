@@ -225,8 +225,7 @@ export async function openIsolatedLivePage(
   signal: AbortSignal,
 ): Promise<LivePageSession> {
   const { universe } = req
-  const grant =
-    universe.kind === 'fork' ? forkConfinedGrant(pageGrant, universe.dial) : pageGrant
+  const grant = universe.kind === 'fork' ? forkConfinedGrant(pageGrant, universe.dial) : pageGrant
   const tier = assertBrowserTierEnabled(grant)
   signal.throwIfAborted()
   const round = req.jar.jar === 'round' ? req.jar.tap : null

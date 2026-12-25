@@ -88,8 +88,7 @@ export class CdpNavRequestListener {
     await session.send('Page.enable')
     const tree = cdpObj(cdpObj(await session.send('Page.getFrameTree')).frameTree)
     const id = cdpStr(cdpObj(tree.frame).id)
-    if (id === null || id === '')
-      return { kind: 'unavailable', reason: 'main_frame_id_unreadable' }
+    if (id === null || id === '') return { kind: 'unavailable', reason: 'main_frame_id_unreadable' }
     this.mainFrameId = id
     return { kind: 'attached' }
   }

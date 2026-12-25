@@ -57,7 +57,10 @@ export function livePageJarOf(
         }
       const session = leaseSessionHandle()
       // A `kovo.diff` phase fork already names the round as its parent; a page outside one forks it under `default`.
-      const scope = { forkFromRound: tap.scopeRef, ...liveJarScopeOf(runId, tap, session, universe) }
+      const scope = {
+        forkFromRound: tap.scopeRef,
+        ...liveJarScopeOf(runId, tap, session, universe),
+      }
       return { session, scope, owner: 'lease' }
     }
     default:

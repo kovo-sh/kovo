@@ -168,10 +168,7 @@ function harness(runId: string, respHeaders: Record<string, string>) {
     onDenied: () => undefined,
     onRecord: () => undefined,
   })
-  const load = async (
-    persona: string | undefined,
-    forkDial?: RuntimeForkDial,
-  ): Promise<string> => {
+  const load = async (persona: string | undefined, forkDial?: RuntimeForkDial): Promise<string> => {
     let body = ''
     const route: WireTapRoute = {
       request: () => ({

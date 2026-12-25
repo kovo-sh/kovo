@@ -730,6 +730,9 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
       /live_page_round_jar_unbound: test_no_round_broker/,
     )
     // A `lease` jar keys its own session handle (no round assignment).
-    assert.deepEqual(liveJarScopeOf(null, null, 'lp_x', CANONICAL_LOGIN), { runId: undefined, session: 'lp_x' })
+    assert.deepEqual(liveJarScopeOf(null, null, 'lp_x', CANONICAL_LOGIN), {
+      runId: undefined,
+      session: 'lp_x',
+    })
   })
 })

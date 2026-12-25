@@ -178,7 +178,9 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
   })
 
   test('clean twin: one page (one jarRef) as both variant and control still rejects (0 FP)', () => {
-    const page = custodyOf(livePageJarOf(RUN, { jar: 'round', tap: roundTap() }, null, CANONICAL_LOGIN).session)
+    const page = custodyOf(
+      livePageJarOf(RUN, { jar: 'round', tap: roundTap() }, null, CANONICAL_LOGIN).session,
+    )
     assert.equal(armBinding(page, page), 'redirect_browser_nav_witness_not_isolated_chromium')
     // Two credentialed pages share the round jar: never reported isolated.
     const tap = roundTap()

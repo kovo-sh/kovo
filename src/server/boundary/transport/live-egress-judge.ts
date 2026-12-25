@@ -103,10 +103,7 @@ function reachesTarget(dial: LiveDial, target: URL): boolean {
 }
 
 /** The live origin the hop reaches (`null`: none of the target's): a sealed one, else any loopback service. */
-function liveOriginOf(
-  dial: LiveDial,
-  seal: RunEgressSeal,
-): string | null {
+function liveOriginOf(dial: LiveDial, seal: RunEgressSeal): string | null {
   const sealed = seal.approvedOrigins.find(origin => reachesTarget(dial, new URL(origin)))
   if (sealed !== undefined) return sealed
   return dialsLoopback(dial) ? dial.origin : null
@@ -126,9 +123,17 @@ export function brokerDialOf(hop: {
   if (forkDial !== null && url.origin === forkDial.canonicalOrigin)
     return { kind: 'fork', forkId: forkDial.forkId }
   const { origin } = url
-  const dial = { kind: 'pinned', origin, address: address.address, port: Number(portOf(url)) } as const
+  const dial = {
+    kind: 'pinned',
+    origin,
+    address: address.address,
+    port: Number(portOf(url)),
+  } as const
   const target = forkDial === null ? null : new URL(forkDial.canonicalOrigin)
-  return forkDial !== null && target !== null && url.host !== target.host && reachesTarget(dial, target)
+  return forkDial !== null &&
+    target !== null &&
+    url.host !== target.host &&
+    reachesTarget(dial, target)
     ? { kind: 'fork_escape', forkId: forkDial.forkId, origin }
     : dial
 }
