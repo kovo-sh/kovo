@@ -193,6 +193,7 @@ describe('owner_create / owner_readback', () => {
     const cases: ReadonlyArray<readonly [Hop, BindingLedgerRefusalCode]> = [
       [{ ...CREATE, method: 'GET' }, 'method_mismatch'],
       [{ ...CREATE, status: 403 }, 'status_mismatch'],
+      [{ ...CREATE, status: 302, responseHeaders: { location: '/login' } }, 'status_mismatch'],
       [{ ...CREATE, fp: null }, 'principal_not_host_attested'],
       [{ ...CREATE, persona: 'mallory' }, 'principal_not_host_attested'],
       [{ ...CREATE, tenant: 'tenant-b' }, 'principal_not_host_attested'],
@@ -209,6 +210,20 @@ describe('owner_create / owner_readback', () => {
       refusalOf(ledgerOf([]), { kind: 'owner_create', create: 'create' }),
       'exchange_unknown',
     )
+  })
+
+  it('keeps a queued, cross-origin or PRG create: its readback, not its status, proves the write', () => {
+    const answers: readonly Partial<Hop>[] = [
+      { status: 202 },
+      { status: 302, responseHeaders: { location: 'https://app.example.test/items/9' } },
+      { status: 303, responseHeaders: { location: '/items/9' } },
+    ]
+    for (const over of answers) {
+      const l = recordAll(ledgerOf([{ ...CREATE, ...over }]), [
+        { kind: 'owner_create', create: 'create' },
+      ])
+      assert.equal(l.entries.length, 1, JSON.stringify(over))
+    }
   })
 
   it('refuses an unauthenticated persona even with a recorded credential', () => {

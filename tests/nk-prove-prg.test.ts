@@ -76,6 +76,7 @@ async function startApp(t: T, twin: Twin): Promise<string> {
         ? send(201, notice)
         : send(303, {}, { location: '/admin/ops/notices?saved=1' })
     }
+    if (!tenant && url.pathname === '/admin/ops/users') return send(302, {}, { location: '/login' })
     if (!tenant) return send(401, { error: 'unauthorized' })
     if (/^\/(admin|api)\/ops\/users$/.test(url.pathname) && post)
       return send(201, { id: randomUUID() })
@@ -264,11 +265,15 @@ describe('R5A-05: Location-only container creates', () => {
 
 describe('R5A-08: sibling-guard broker on a PRG anonymous create', () => {
   const sent: string[] = []
+  const counted: string[] = []
+  let anonAnswer: Partial<RecordedProveExchange> = { status: 401 }
   const ports = {
     replayAs: async (persona: string) => {
       sent.push(persona)
-      return { kind: 'sent', status: persona === 'anonymous' ? 401 : 201 }
+      const over = persona === 'anonymous' ? anonAnswer : { status: 201 }
+      return { kind: 'sent', exchange: ex('g', 2, '/admin/ops/users', { method: 'POST', ...over }) }
     },
+    onCounter: (name: string) => void counted.push(name),
     peerReplay: {
       personaMap: new Map([
         [
@@ -305,6 +310,22 @@ describe('R5A-08: sibling-guard broker on a PRG anonymous create', () => {
       null,
       ['anonymous', 'principal_a'],
     ])
+  })
+
+  it('reads the sibling refusal off the whole exchange: a login bounce guards, a success redirect never does', async () => {
+    counted.length = 0
+    anonAnswer = located('/login?next=/admin/ops/users', 302)
+    assert.deepEqual(await broker('/admin/ops/notices/7', 303), [
+      null,
+      ['anonymous', 'principal_a'],
+    ])
+    assert.deepEqual(counted, ['coding_prove.missing_auth.guard.auth_redirect'])
+    anonAnswer = located('/admin/ops/users/9', 303)
+    assert.deepEqual(await broker('/admin/ops/notices/7', 303), [
+      'no_guarded_sibling_observed',
+      ['anonymous'],
+    ])
+    assert.equal(counted.length, 1)
   })
 
   it('sends nothing for a login bounce or a canonical move', async () => {

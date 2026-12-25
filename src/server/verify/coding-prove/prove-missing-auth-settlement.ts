@@ -14,7 +14,6 @@
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assessMissingAuthenticationDifferential } from '../../kernel/index.ts'
 import { pathOf } from '../../kernel/support/missing-authentication-anon-carriers.ts'
-import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
 import type { ImpactStep } from '../../oracle-invariants.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProjectorSettlementContext } from './oracle-module-contract.ts'
@@ -28,7 +27,7 @@ import {
 import type { ProveHostCore } from './prove-host-core.ts'
 import { FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
+import { decodedRequestOf } from './prove-request-targets.ts'
 import { inferPathTemplate, type RoundExecutionResult } from './prove-round-state.ts'
 import {
   confirmedSettlement,
@@ -37,6 +36,7 @@ import {
   withObligationUnsat,
 } from './prove-terminal-evidence.ts'
 import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
+import { isServedOrPrg } from './support/wire-reading.ts'
 
 type DifferentialInput = Parameters<typeof assessMissingAuthenticationDifferential>[0]
 
@@ -58,10 +58,8 @@ export type PreparedAnonymousCreate =
       readonly bracket: DbInsertBracketArming
     })
 
-const isServed = (e: RecordedProveExchange): boolean =>
-  isHttp2xx(e.status) || exchangeIsPostRedirectGet(e)
 const isServedWrite = (e: RecordedProveExchange): boolean =>
-  isServed(e) && !decodedRequestOf(e).isReadOperation
+  isServedOrPrg(e) && !decodedRequestOf(e).isReadOperation
 
 /** One origin, exact route and decoded operation (the kernel's `operation_mismatch` rule). */
 const sameOperation = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
@@ -83,7 +81,7 @@ function armsOf(recorded: readonly RecordedProveExchange[]): {
   const probe = recorded.find(e => e.roleTag === 'probe') ?? anon.find(isServedWrite) ?? anon[0]
   if (tagged !== undefined) return { control: tagged, probe }
   const authed = recorded.filter(
-    e => e.actorPersona !== ANONYMOUS_PERSONA && e !== probe && isServed(e),
+    e => e.actorPersona !== ANONYMOUS_PERSONA && e !== probe && isServedOrPrg(e),
   )
   const twin = probe && authed.find(e => sameOperation(e, probe))
   return { control: twin ?? authed.find(isServedWrite), probe }
