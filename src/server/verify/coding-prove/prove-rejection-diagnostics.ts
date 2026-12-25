@@ -134,13 +134,14 @@ function decisiveProbeOf(
   round: RoundProbeSource<RecordedProveExchange>,
 ): ProofDecisiveProbe | null {
   const probe = probeExchangeOf(round)
-  if (probe === undefined) return null
+  const anchor = roundProbeAnchorOf(round)
+  if (probe === undefined || anchor.kind === 'ambiguous') return null
   const { method, dispatch } = dispatchIdentityOf(probe)
   return {
     probeMethod: method,
     dispatch,
     wireRoute: wireRouteOf(probe),
-    probeAnchor: roundProbeAnchorOf(round).kind,
+    probeAnchor: anchor.kind,
     persona: probe.actorPersona,
     protocolOp: protocolOpOf(probe),
   }

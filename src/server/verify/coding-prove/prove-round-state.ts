@@ -648,11 +648,13 @@ export function tenancyVerdictResult(
  * RACE-ENDPOINT-ATTRIBUTION: the exchange a round's finding is attributed to: the round's probe anchor (its `probe`
  * slot, `kovo.diff`'s included, else a tag-free settlement's adjudicated probe: `prove-round-probe.ts`), else the
  * first `parallel` race arm (the raced operation, never its `afterRead` readback), else the last recorded exchange.
+ * Several `probe` tags attribute it to none (`undefined`).
  */
 export function roundProbeOf<E extends { readonly exchangeId: string; readonly roleTag?: string }>(
   round: RoundProbeSource<E>,
 ): E | undefined {
   const anchor = roundProbeAnchorOf(round)
+  if (anchor.kind === 'ambiguous') return undefined
   if (anchor.kind !== 'none') return anchor.exchange
   return round.exchanges.find(e => e.roleTag === 'parallel') ?? round.exchanges.at(-1)
 }
