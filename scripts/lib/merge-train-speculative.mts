@@ -1,6 +1,7 @@
 /**
  * Speculative (pipelined) merge-train batches for `runQueuedBatch()` in scripts/merge-batch.mjs (GitHub merge
- * queue / Zuul style, depth 2: at most the head candidate and one speculative candidate are in flight).
+ * queue / Zuul style, depth 2: at most the head candidate and one speculative candidate are in flight;
+ * merge-train-pipeline-depth.mts `TRAIN_PIPELINE_DEPTH` names it for readers outside the consumer).
  *
  * From head batch N's first gate on its candidate C_N = <base> + N (the first full-group gate of N's merge-batch pass)
  * until N's whole pass settles (gate, post-gate checks, landing; a red head gate stops it), tickets that become

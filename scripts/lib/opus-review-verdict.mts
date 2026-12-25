@@ -9,7 +9,7 @@ import { isExpectedModel } from './dispatch-frame-inspector.mts'
 import { AUTH_MISSING_REASON } from './opus-diff-review-remote.mts'
 import { parseOpusQuotaOutage } from './opus-quota-outage.mts'
 import { REVIEWER_OUTAGE_REASON } from './review-proxy-outage.mts'
-import { SEAM_ADVISORY_RULE_IDS, SEAM_RULE_IDS } from './seam-rules-contract.mts'
+import { SEAM_RULE_IDS, seamFindingSeverity } from './seam-rules-contract.mts'
 
 export type ReviewerFailover = 'auth' | 'outage'
 
@@ -123,17 +123,18 @@ export function parseReviewerStdout(
   const findings: ReviewFinding[] = obj.findings.flatMap((f: any, i: number): ReviewFinding[] => {
     const ruleId = String(f?.ruleId || '').toUpperCase()
     const severity = String(f?.severity || '').toUpperCase()
-    if (!SEAM_RULE_IDS.includes(ruleId) || !['P0', 'P1'].includes(severity)) {
+    if (!SEAM_RULE_IDS.includes(ruleId) || (severity !== 'P0' && severity !== 'P1')) {
       droppedSeverities.push(severity)
       invalid.push(
         `finding #${i} has invalid ruleId/severity (${ruleId || '?'}/${severity || '?'})`,
       )
       return []
     }
+    const file = normalizeFile(f.file, cwd)
     const out: ReviewFinding = {
-      severity: SEAM_ADVISORY_RULE_IDS.includes(ruleId) ? 'P1' : severity,
+      severity: seamFindingSeverity(ruleId, file, severity),
       ruleId,
-      file: normalizeFile(f.file, cwd),
+      file,
       line: Number.isInteger(f.line) ? f.line : null,
       proof: String(f.proof || ''),
     }

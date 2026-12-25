@@ -457,7 +457,23 @@ test('blindness: a case carrying any prior judgment does not typecheck', () => {
   const evidence: SealedEffectCase = { ...blind, evidence: {} }
   // @ts-expect-error nor a board post
   const board: SealedEffectCase = { ...blind, boardLeads: [] }
-  assert.equal([reject, admit, missing, hint, evidence, board].length, 6)
+  // @ts-expect-error nor the kernel's raw reason code
+  const reason: SealedEffectCase = { ...blind, reasonCode: 'x' }
+  // @ts-expect-error nor a verifier's notes
+  const notes: SealedEffectCase = { ...blind, verifierNotes: 'x' }
+  // @ts-expect-error nor the spans it read
+  const spans: SealedEffectCase = { ...blind, verifierSpans: [] }
+  // @ts-expect-error nor its own acquittal
+  const acquittal: SealedEffectCase = { ...blind, verifierAcquittal: 'x' }
+  const brief = briefOfCase(blind, {
+    leadId: c.id,
+    network: { kind: 'offline' },
+    labels: DEFENSE_ATTORNEY_LABELS,
+  })
+  // @ts-expect-error and the brief built from the case is closed the same way
+  const briefed: AttorneyBrief = { ...brief, verifierSummary: 'x' }
+  const withheld = [reject, admit, missing, hint, evidence, board, reason, notes, spans, acquittal]
+  assert.equal([...withheld, briefed].length, 11)
   assert.deepEqual(Object.keys(blind).sort(), ['bearing', 'doc', 'effect', 'kind', 'premise'])
 })
 

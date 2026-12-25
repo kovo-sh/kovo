@@ -48,6 +48,7 @@ import { observedDenialIndexOf } from './judged-observed-denials.ts'
 import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import { leadSnapshotSource } from './judged-lead-snapshots.ts'
+import { sealedWireVetoesOf } from './run-session-leads.ts'
 import {
   runTier2JudgedPass,
   settlePostRun,
@@ -144,24 +145,26 @@ const replyDetailOf = (reply: DefenseAttorneyReply | null): Record<string, unkno
   citations: reply?.citations ?? null,
 })
 
-const sealedAbstainDetailOf = ({ lead, assessment, reply }: LeadAbstention) => ({
+const sealedAbstainDetailOf = ({ lead, assessment, reply, acquittalKey }: LeadAbstention) => ({
   review: 'sealed_effect',
   leadId: lead.id,
   operation: assessment.operation,
   reason: assessment.reason,
   detail: assessment.detail,
   packetSha256: assessment.packetSha256,
+  acquittalKey,
   ...replyDetailOf(reply),
   ciExitPolicy: assessment.ciExitPolicy,
 })
 
-const sourceAbstainDetailOf = ({ subject, settlement, reply }: SourceAbstention) => ({
+const sourceAbstainDetailOf = ({ subject, settlement, reply, acquittalKey }: SourceAbstention) => ({
   review: 'source_only',
   leadId: subject.sourceLeadRef,
   operation: `${subject.method.toUpperCase()} ${subject.pathTemplate}`,
   reason: settlement.reason,
   detail: settlement.detail,
   packetSha256: settlement.packetSha256,
+  acquittalKey,
   ...replyDetailOf(reply),
   ciExitPolicy: settlement.ciExitPolicy,
 })
@@ -188,6 +191,17 @@ function recordAbstentions(
   return { ...counts, sourceOnly: sourceOnly.length }
 }
 
+/** The acquittal keys every earlier close of the run recorded on its `lead_abstained` events. */
+function acquittedKeysOf(session: Tier2JudgedSession): ReadonlySet<string> {
+  const rows = session.graph.storage.client
+    .prepare(
+      `SELECT json_extract(detail, '$.acquittalKey') AS key FROM events
+       WHERE run_id = ? AND kind = ? AND json_extract(detail, '$.acquittalKey') IS NOT NULL`,
+    )
+    .all(session.run.id, TIER2_JUDGED_EVENT.leadAbstained)
+  return new Set(rows.map(({ key }) => String(key)))
+}
+
 /**
  * The pass's activation counters: what it argued and on which sealed effects, how many sandboxes were open at once, what
  * the span-claim check reported on would-be convictions, and the rows each tier persisted.
@@ -201,6 +215,11 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.effect.db_row', db_row)
   trace.count('policy.review.source_only', summary.sourceOnly.length)
   trace.count('policy.review.candidates_argued', summary.argued)
+  for (const reason of ['refuted_on_wire', 'already_acquitted'] as const)
+    trace.count(
+      `policy.review.excluded.${reason}`,
+      summary.outcomes[`source_excluded.${reason}`] ?? 0,
+    )
   trace.count('policy.review.peak_sandboxes', summary.peakSandboxes)
   trace.count('policy.review.span_claim.consistent', consistent)
   trace.count('policy.review.span_claim.contradicted', contradicted)
@@ -309,6 +328,12 @@ function sourceFactsOf(session: Tier2JudgedSession, { boardLeads }: Tier2JudgedP
         vulnClass: classOfLead.get(leadId) ?? null,
       })),
     reviewed: storage.listSourceEvidencedFindingsForRun(runId),
+    // Only a board lead is ever excluded on a veto.
+    wireVetoes:
+      boardLeads.length === 0
+        ? []
+        : sealedWireVetoesOf(storage, runId, session.confirmedOperations),
+    acquitted: acquittedKeysOf(session),
     routes: judgedRoutesOf(session),
     approvedOrigins: session.approvedCandidateOrigins,
   }

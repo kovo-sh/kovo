@@ -239,7 +239,8 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
 
   const tmp = makeTempStore()
   t.after(() => tmp.close())
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
+  // An explicit 32-cookie ceiling: the 40 cookies `/bake-many` mints must evict past it (the production default is larger).
+  const broker = new SealedRunBroker({ rejectUnauthorized: false, maxCookiesPerJar: 32 })
   const sig = AbortSignal.timeout(15_000)
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {

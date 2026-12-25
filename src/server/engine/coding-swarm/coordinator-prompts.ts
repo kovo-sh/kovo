@@ -111,7 +111,7 @@ export function renderRootBrief(f: RootBriefFacts): string {
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
       'any time).',
     'Default split (yours to change; same tools): finders read disjoint areas and post kovo-board leads; provers ' +
-      'settle leads, first by source triage, then with a kovo.prove script (plain `kovo-run`, no flag) for each survivor.',
+      'triage leads in source, then settle them with a kovo.prove script (plain `kovo-run`, no flag).',
     'Worker briefs: a finder gets an area; a prover gets one or more leads or hypotheses (handler, exact HTTP verb). ' +
       'Spawned with lead: N it opens on that lead and its source lines; put further leads in its brief or send them ' +
       'with message_worker.',
