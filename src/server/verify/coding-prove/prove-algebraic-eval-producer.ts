@@ -5,9 +5,10 @@
  *  - `NsSpan`: the round's host order stamps (`prove-host-order.ts`: one strictly increasing per-round reading at
  *    send and at completion, the same clock the `compute_expr` kernel orders by) on one round epoch; an unstamped arm
  *    carries an empty reading, which the adapter rejects (`span_not_monotonic`);
- *  - `EvalRequest`: the host's single-pass decode (canonical `METHOD pathname` route, `query:` leaves, the canonical
- *    body leaves of `extractWireLeafSet` or, for a body no media decoder reads, the whole body as one `body` leaf, and
- *    every raw plane: request line, header lines, body);
+ *  - `EvalRequest`: the host's single-pass decode (the method as `route`, one `path:<i>` leaf per decoded path segment,
+ *    `query:` leaves, the canonical body leaves of `extractWireLeafSet` or, for a body no media decoder reads, the whole
+ *    body as one `body` leaf, and every raw plane: request line, header lines, body); a malformed path escape has no
+ *    decoded reading, so its request is `truncated`;
  *  - the slot: the one decoded leaf of challenge A's request holding both host-minted operands; each challenge's
  *    `prefix` / `separator` / `suffix` is its host-minted expression around its operands, and the leaf text around
  *    challenge A's expression (a serialized-JSON or markup string leaf) is the round's leaf `frame` (the effect fails a
@@ -35,7 +36,7 @@ import {
   outcomeIsAuthDenial,
   outcomeIsOk,
 } from '../../kernel/support/typed-outcome.ts'
-import { extractWireLeafSet, wireHeaderValues } from '../../kernel/wire-leaves.ts'
+import { decodeComponentOrNull, extractWireLeafSet, wireHeaderValues } from '../../kernel/wire-leaves.ts'
 import type { ComputeExprActorBoundary } from './prove-compute-expr-actor-boundary.ts'
 import { toOutcomeOracleExchange, type ComputeExprExchange } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -86,9 +87,21 @@ interface Decoded {
   readonly leaves: readonly DecodedLeaf[] | null
 }
 
+/** Each path segment decoded once as a `path:<i>` leaf, or `null` when any segment holds a malformed escape. */
+function pathLeavesOf(pathname: string): DecodedLeaf[] | null {
+  const leaves: DecodedLeaf[] = []
+  for (const [i, raw] of pathname.slice(1).split('/').entries()) {
+    const value = decodeComponentOrNull(raw)
+    if (value === null) return null
+    leaves.push({ path: `path:${i}`, value })
+  }
+  return leaves
+}
+
 function decode(ex: ComputeExprExchange, state: RoundState, epoch: OrderEpochId): Decoded {
   const url = new URL(ex.pathAndQuery, 'http://round.invalid')
-  const route = `${ex.method.toUpperCase()} ${url.pathname}`
+  const route = ex.method.toUpperCase()
+  const pathLeaves = pathLeavesOf(url.pathname)
   const headers = wireHeaderValues(ex.requestHeaders)
   const body = ex.requestBody ?? null
   const read = extractWireLeafSet({
@@ -102,9 +115,10 @@ function decode(ex: ComputeExprExchange, state: RoundState, epoch: OrderEpochId)
     ? [{ path: 'body', value: body }]
     : read.leaves.map(l => ({ path: l.path, value: l.value }))
   const leaves =
-    (read.truncated && !opaque) || headers.malformed
+    (read.truncated && !opaque) || headers.malformed || pathLeaves === null
       ? null
       : [
+          ...pathLeaves,
           ...[...url.searchParams].map(([k, v]) => ({ path: `query:${k}`, value: v })),
           ...bodyLeaves,
         ]
