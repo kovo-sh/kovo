@@ -1,14 +1,14 @@
 {
   "schema": "kovo.bl-heuristic-baseline/v1",
   "root": "src/server",
-  "total": { "regexHits": 2988, "wordlistSets": 117 },
+  "total": { "regexHits": 2987, "wordlistSets": 117 },
   "debt": {
     "rejectedSyntacticTags": 54,
     "V2_map_entries": 30,
     "V3_split_literal": 95,
     "V4_probed_binding": 111,
     "V5_inline_probed_array": 63,
-    "lookup_record": 235
+    "lookup_record": 234
   },
   "subdirs": {
     "<root>": { "regexHits": 171, "wordlistSets": 10 },
@@ -26,7 +26,7 @@
     "runtime": { "regexHits": 198, "wordlistSets": 0 },
     "session-query": { "regexHits": 0, "wordlistSets": 0 },
     "storage": { "regexHits": 33, "wordlistSets": 0 },
-    "verify": { "regexHits": 97, "wordlistSets": 6 }
+    "verify": { "regexHits": 96, "wordlistSets": 6 }
   },
   "files": {
     "regexHits": {
@@ -276,9 +276,8 @@
       "verify/inline/non-authz-custody-observations.ts": 1, "verify/inline/race-twin-request-identity.ts": 2,
       "verify/inline/role-premise-coverage.ts": 1, "verify/inline/role-premise-projection.ts": 2,
       "verify/leads/lead-admission.ts": 2, "verify/policy-corroboration/denial-object-binding.ts": 1,
-      "verify/replay/composite-grant-account-aliases.ts": 5, "verify/replay/composite-grant-helpers.ts": 1,
-      "verify/replay/kis-sanitize.ts": 2, "verify/replay/kis-v3-store-codec.ts": 1,
-      "worker-session-reader.ts": 1
+      "verify/replay/composite-grant-account-aliases.ts": 5, "verify/replay/kis-sanitize.ts": 2,
+      "verify/replay/kis-v3-store-codec.ts": 1, "worker-session-reader.ts": 1
     },
     "wordlistSets": {
       "core/http/auth-custody-facts.ts": 2, "core/http/credential-headers.ts": 3,
