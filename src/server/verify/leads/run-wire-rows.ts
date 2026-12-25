@@ -25,6 +25,7 @@ import {
   type SealedAuthorityTaint,
 } from '../policy-corroboration/state-pollution.ts'
 import {
+  argumentValuesOf,
   decodedRequestOf,
   emptyJsonRootOf,
   isAnonymousKisFact,
@@ -43,6 +44,8 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import { kisLosslessPathOf, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
+import { splitPathAndQuery } from '../replay/kis-extended-capsules.ts'
 
 /** What one recorded request names: its concrete path and, on a multiplexed endpoint, its calls and their object. */
 export interface WireTarget {
@@ -141,15 +144,13 @@ const NO_CAPSULE: KernelInputSnapshotV1 = {
 }
 
 function factOf(row: WireRow, status: number): KisFact {
-  const [target = ''] = row.pathAndQuery.split('#', 1)
-  const cut = target.indexOf('?')
   return {
     exchangeId: '',
     seq: null,
     origin: row.origin,
     method: row.method,
-    path: cut === -1 ? target : target.slice(0, cut),
-    ...(cut === -1 ? {} : { query: Object.fromEntries(new URLSearchParams(target.slice(cut))) }),
+    // Every copy of a repeated name is kept: `?id=1&id=2` never reads as `?id=2`.
+    ...(splitPathAndQuery(row.pathAndQuery) ?? { path: row.pathAndQuery }),
     ...(row.requestHeaders ? { requestHeaders: row.requestHeaders } : {}),
     requestBody: row.requestBody,
     status,
@@ -168,7 +169,7 @@ function callsOf(f: KisFact): Pick<WireTarget, 'calls' | 'document'> {
   const slots = inspectGraphqlRequestSlots({
     origin: f.origin,
     method: f.method,
-    path: f.path,
+    path: kisLosslessPathOf(f),
     ...(f.query ? { query: f.query } : {}),
     ...(f.requestHeaders ? { headers: f.requestHeaders } : {}),
     body: f.requestBody,
@@ -184,9 +185,10 @@ function callsOf(f: KisFact): Pick<WireTarget, 'calls' | 'document'> {
 }
 
 /** The request alone, without its bodies: a REST read names its object in the path and the query. */
-const requestLineOf = ({ origin, method, path, query, status }: KisFact): KisFact => ({
+const requestLineOf = ({ origin, method, path, query, queryPairs, status }: KisFact): KisFact => ({
   ...{ exchangeId: '', seq: null, origin, method, path, status },
   ...(query ? { query } : {}),
+  ...(queryPairs ? { queryPairs } : {}),
   ...{ actorPersona: null, actorTenant: null },
 })
 
@@ -194,17 +196,12 @@ function targetOf(f: KisFact): WireTarget {
   const { calls, document } = callsOf(f)
   const isCall = calls.length > 0
   const object = isCall ? probedObjectOf(NO_CAPSULE, f) : { kind: 'path' as const }
-  const query = Object.entries(f.query ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))
+  const query = [...kisQueryPairsOf(f)].sort(([a], [b]) => (a === b ? 0 : a < b ? -1 : 1))
   const objectKey = JSON.stringify([f.path, query, object])
   const base = { path: f.path, calls, objectKey, document }
   const requestLine = isCall ? null : requestLineOf(f)
   if (object.kind === 'path') return { ...base, requestLine, values: null }
-  const values = new Set<string>()
-  JSON.parse(object.key, (_key, v: unknown) => {
-    if (v === null || typeof v !== 'object') values.add(String(v))
-    return v
-  })
-  return { ...base, requestLine, values }
+  return { ...base, requestLine, values: argumentValuesOf(object.key) }
 }
 
 /**
@@ -388,7 +385,7 @@ export function hydrateWireFact(
   const request = requestBodyOf(store, runId, x)
   if (request.kind === 'unreadable') return null
   const url = new URL(x.pathAndQuery, x.origin)
-  const query = Object.fromEntries(url.searchParams)
+  const { query, queryPairs } = splitPathAndQuery(`${url.pathname}${url.search}`) ?? {}
   const sealed = x.sealedBody
   const complete = sealed.kind === 'complete'
   const body = sealed.kind === 'complete' ? sealed.text : sealed.preview.clippedText
@@ -400,7 +397,8 @@ export function hydrateWireFact(
     origin: x.origin,
     method: x.method.toUpperCase(),
     path: url.pathname,
-    ...(Object.keys(query).length > 0 ? { query } : {}),
+    ...(query ? { query } : {}),
+    ...(queryPairs ? { queryPairs } : {}),
     requestHeaders: x.reqHeaders,
     ...(request.kind === 'text' ? { requestBody: request.text } : {}),
     status: x.status,

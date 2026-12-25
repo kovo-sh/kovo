@@ -1,0 +1,239 @@
+/**
+ * Host facts a blind reviewer lost before adjudication (rung 1, pure, `<5s`). Each defect has its true-positive case and
+ * a clean twin that differs by one recorded fact and still earns nothing.
+ *   - the probe of a missing-authentication capsule is itself anonymous: it stays named `probe`;
+ *   - a sibling refusal recorded under a trailing slash still names its object, and never another one;
+ *   - a repeated query name keeps every copy in a decoded broker row;
+ *   - an anonymous protocol call served another object does not make the probed one public;
+ *   - an ECMAScript `#member` line is code.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { decodedWireOf, namesObjectOf } from '../src/server/verify/leads/run-wire-rows.ts'
+import {
+  defenseCaseDocOf,
+  probeObjectSiblingDenied,
+  projectDefenseCaseFile,
+} from '../src/server/verify/policy-corroboration/case-file.ts'
+import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { probedObjectServedAnonymously } from '../src/server/verify/policy-corroboration/wire-facts.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisClaims,
+  KisFact,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
+
+const ORIGIN = 'http://app-a.test'
+const JSON_TYPE = { 'content-type': 'application/json' }
+
+const fact = (exchangeId: string, who: string, over: Partial<KisFact> = {}): KisFact => ({
+  exchangeId,
+  seq: null,
+  origin: ORIGIN,
+  method: 'GET',
+  path: '/items/7',
+  requestHeaders: JSON_TYPE,
+  status: 200,
+  responseHeaders: JSON_TYPE,
+  responseBody: '{"id":7}',
+  actorPersona: who,
+  actorTenant: who === 'anonymous' ? null : 'tenant-a',
+  ...over,
+})
+
+const gapOf = (
+  oracle: string,
+  facts: readonly KisFact[],
+  claims: Partial<KisClaims> = {},
+  mint?: string,
+): KernelInputSnapshotV1 =>
+  captureHostGapSnapshot(
+    {
+      oracle,
+      reasonCode: 'host_gap',
+      reason: 'host rejected the round',
+      missingFact: null,
+      facts: [...facts],
+      claims: {
+        probe: 'probe',
+        anonControls: facts.filter(f => f.actorPersona === 'anonymous').map(f => f.exchangeId),
+        controls: [],
+        transcript: facts.map(f => f.exchangeId),
+        ...claims,
+      },
+      canaries:
+        mint === undefined
+          ? []
+          : [
+              {
+                value: mint,
+                purpose: 'read_disclosure',
+                ownerPersona: 'owner_a',
+                ownerTenant: 'tenant-a',
+                mintedInExchangeId: null,
+                mintedSeq: null,
+              },
+            ],
+    },
+    {
+      personas: ['member_a', 'owner_a'].map(handle => ({
+        handle,
+        tenantRef: 'tenant-a',
+        role: 'member',
+      })),
+    },
+  )
+
+const docOf = (snapshot: KernelInputSnapshotV1) =>
+  defenseCaseDocOf({
+    lead: { method: 'GET', pathTemplate: '/items/{id}' },
+    snapshot,
+    secrets: [],
+    draw: hostDrawOf({ kind: 'seeded', seed: 3 }),
+    observedDenials: [],
+  })
+
+describe('the probe keeps its slot', () => {
+  test('TP: an anonymous probe sealed among the anonymous controls is shown as the probe', () => {
+    const doc = docOf(
+      gapOf('missing_authentication', [fact('probe', 'anonymous'), fact('owner', 'owner_a')]),
+    )
+    const probe = spanClaimProbeOf(doc)
+    assert.ok(probe !== null)
+    assert.equal(probe.status, 200)
+    assert.deepEqual(probe.party, { persona: 'anonymous', tenant: 'none' })
+    assert.deepEqual(probe.timeline.map(s => s.slot).toSorted(), ['other', 'probe'])
+  })
+
+  test('clean twin: a member probe leaves the anonymous exchange a control, and no label leaks', () => {
+    const doc = docOf(
+      gapOf('tenancy_canary', [fact('probe', 'member_a'), fact('anon', 'anonymous', { status: 401 })]),
+    )
+    const slots = doc.exchanges.map(r => `${r.slot} ${r.status}`).toSorted()
+    assert.deepEqual(slots, ['control 401', 'probe 200'])
+    const text = projectDefenseCaseFile(doc)
+    for (const hidden of ['member_a', 'owner_a', 'tenant-a', 'host_gap', 'host rejected'])
+      assert.ok(!text.includes(hidden), hidden)
+  })
+})
+
+describe('a sibling refusal under a trailing slash', () => {
+  const lead = { origin: ORIGIN, method: 'GET', pathTemplate: '/items/{id}/' }
+  const denialsOf = (refusedPath: string, servedPath: string) =>
+    observedDenialIndexOf({
+      rows: [
+        { personaHandle: 'member_a', status: 403, pathAndQuery: refusedPath },
+        { personaHandle: 'owner_a', status: 200, pathAndQuery: servedPath },
+      ].map(r => ({ origin: ORIGIN, method: 'DELETE', ...r })),
+      routes: [{ origin: ORIGIN, method: 'DELETE', pathTemplate: '/items/{itemId}/' }],
+      personas: new Map([
+        ['member_a', { tenantRef: 'tenant-a' }],
+        ['owner_a', { tenantRef: 'tenant-a' }],
+      ]),
+    })(lead)
+  const snapshot = gapOf('tenancy_canary', [fact('probe', 'member_a', { path: '/items/7/' })])
+
+  test('TP: it is the refusal of the probed object, whichever spelling each side used', () => {
+    for (const served of ['/items/7/', '/items/7']) {
+      const denials = denialsOf('/items/7/', served)
+      assert.equal(denials.length, 1)
+      assert.equal(probeObjectSiblingDenied(denials, snapshot, lead), true)
+    }
+  })
+
+  test('clean twin: another object is never paired, nor taken for the probed one', () => {
+    assert.deepEqual(denialsOf('/items/8/', '/items/7/'), [])
+    assert.equal(probeObjectSiblingDenied(denialsOf('/items/8/', '/items/8/'), snapshot, lead), false)
+  })
+})
+
+describe('a decoded broker row keeps every copy of a repeated query name', () => {
+  const targetOf = (pathAndQuery: string) => {
+    const wire = decodedWireOf({
+      ...{ origin: ORIGIN, method: 'GET', pathAndQuery, personaHandle: 'member_a', status: 200 },
+      ...{ responseHeaders: JSON_TYPE, responseBody: '{"id":7}' },
+    })
+    assert.ok(wire !== null)
+    return wire.target
+  }
+
+  test('two requests that differ in one copy are two objects', () => {
+    const [both, last] = [targetOf('/items?id=1&id=2'), targetOf('/items?id=2')]
+    assert.notEqual(both.objectKey, last.objectKey)
+    assert.equal(namesObjectOf(both, last), false)
+  })
+
+  test('clean twin: the same request, and the order of distinct names, stay one object', () => {
+    assert.equal(namesObjectOf(targetOf('/items?id=1&id=2'), targetOf('/items?id=1&id=2')), true)
+    assert.equal(targetOf('/items?a=1&b=2').objectKey, targetOf('/items?b=2&a=1').objectKey)
+  })
+})
+
+describe('an anonymous protocol call vetoes only the object it was served', () => {
+  const MINT = `kovo_tc_${'5b1e90cd'.repeat(4)}`
+  const doc = (id: string, args = `id: "${id}"`): Partial<KisFact> => ({
+    method: 'POST',
+    path: '/graphql',
+    requestBody: JSON.stringify({ query: `{ doc(${args}) { id body } }` }),
+    responseBody: JSON.stringify({ data: { doc: { id, body: 'text' } } }),
+  })
+  const probe = fact('probe', 'member_a', {
+    ...doc('d-7'),
+    responseBody: JSON.stringify({ data: { doc: { id: 'd-7', body: MINT } } }),
+  })
+  const isPublic = (over: Partial<KisFact>): boolean =>
+    probedObjectServedAnonymously(
+      gapOf('tenancy_canary', [probe, fact('anon', 'anonymous', over)], {}, MINT),
+      probe,
+    )
+
+  test('TP: a public sibling record leaves the probed one under review', () => {
+    assert.equal(isPublic(doc('d-1')), false)
+  })
+
+  test('clean twins: the same record, an unread answer, or one showing the mint keep the veto', () => {
+    assert.equal(isPublic(doc('d-7')), true)
+    assert.equal(isPublic(doc('d-7', 'id: "d-7", first: 5')), true, 'a view argument')
+    assert.equal(
+      isPublic({ ...doc('d-1'), responseHeaders: {}, responseBody: undefined }),
+      true,
+      'no body custody',
+    )
+    assert.equal(
+      isPublic({ ...doc('d-1'), responseBody: JSON.stringify({ data: { doc: { body: MINT } } }) }),
+      true,
+      'the probed data itself was public',
+    )
+  })
+
+  test('clean twin: a REST query argument may be a mere filter, so the path stays public', () => {
+    const rest = fact('probe', 'member_a', { path: '/items', query: { page: '2' } })
+    const anon = fact('anon', 'anonymous', { path: '/items', query: { page: '1' } })
+    assert.equal(probedObjectServedAnonymously(gapOf('tenancy_canary', [rest, anon]), rest), true)
+  })
+})
+
+describe('an ECMAScript private member is executable', () => {
+  const CLASS = 'class A {\n  #guard(user) {\n  }\n  #limit = 1\n}\n'
+
+  test('TP: its line is live and shown verbatim', () => {
+    for (const path of ['src/a.ts', 'src/a.mjs', 'src/A.vue']) {
+      assert.deepEqual(
+        LEXICAL_SPAN_LIVENESS.liveLines(path, CLASS),
+        [true, true, false, true, false, false],
+        path,
+      )
+      assert.deepEqual(LEXICAL_SPAN_LIVENESS.maskedLines(path, CLASS), CLASS.split('\n'), path)
+    }
+  })
+
+  test('clean twin: `#` stays a comment in any other grammar, and a hashbang or `# ` in every one', () => {
+    assert.deepEqual(LEXICAL_SPAN_LIVENESS.liveLines('app/a.py', '#guard(user)\n'), [false, false])
+    for (const line of ['#!/usr/bin/env node', '# guard(user)', '// #guard(user)', '#[guard]'])
+      assert.deepEqual(LEXICAL_SPAN_LIVENESS.liveLines('src/a.ts', line), [false], line)
+  })
+})

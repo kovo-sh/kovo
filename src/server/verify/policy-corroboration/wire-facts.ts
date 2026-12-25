@@ -335,14 +335,40 @@ export function probedObjectServedAnonymously(
 
 /**
  * {@link servesAnonymously} scoped to `probe`'s own calls: an anonymous JSON-RPC batch refused (typed) a call the
- * probe was served, disclosing nothing that names it, never served the probe's object (`anonBatchWithholdsProbedCalls`).
+ * probe was served, disclosing nothing that names it, never served the probe's object (`anonBatchWithholdsProbedCalls`),
+ * nor did an anonymous protocol call served another object of the endpoint ({@link servedAnotherObject}).
  */
 export function servesProbeAnonymously(
   snapshot: KernelInputSnapshotV1,
   f: KisFact,
   probe: KisFact,
 ): boolean {
-  return servesAnonymously(f) && !anonBatchWithholdsProbedCalls(f, probe, mintedValuesOf(snapshot))
+  return (
+    servesAnonymously(f) &&
+    !anonBatchWithholdsProbedCalls(f, probe, mintedValuesOf(snapshot)) &&
+    !servedAnotherObject(snapshot, f, probe)
+  )
+}
+
+/**
+ * The anonymous protocol call `f` names another object than `probe` (`argumentsMayCoincide`) and its whole JSON answer
+ * carries no host mint. An answer that shows one, or that the host cannot read whole, may hold the probed record (an
+ * open list under another page size), and a REST query argument may be a mere filter: those keep the veto.
+ */
+function servedAnotherObject(
+  snapshot: KernelInputSnapshotV1,
+  f: KisFact,
+  probe: KisFact,
+): boolean {
+  const [mine, theirs] = [probedObjectOf(snapshot, f), probedObjectOf(snapshot, probe)]
+  if (mine.kind !== 'args' || theirs.kind !== 'args') return false
+  if (argumentsMayCoincide(argumentValuesOf(mine.key), argumentValuesOf(theirs.key))) return false
+  if (carriesBrokerCutMark(f.responseHeaders)) return false
+  const answer = responseLeavesOf(f)
+  return (
+    answer.kind === 'json' &&
+    !mintedValuesOf(snapshot).some(mint => leafCarries(answer.leaves, mint))
+  )
 }
 
 export interface Principal {
@@ -405,6 +431,20 @@ export function probedObjectOf(snapshot: KernelInputSnapshotV1, f: KisFact): Pro
   const key = stableCanonicalJson(maskMinted(args, mintedValuesOf(snapshot)))
   return key === null ? { kind: 'path' } : { kind: 'args', key }
 }
+
+/** Every scalar a decoded argument key (`ProbedObject`) names. */
+export function argumentValuesOf(key: string): ReadonlySet<string> {
+  const values = new Set<string>()
+  JSON.parse(key, (_key, v: unknown) => {
+    if (v === null || typeof v !== 'object') values.add(String(v))
+    return v
+  })
+  return values
+}
+
+/** Two argument lists are proven to name different objects only when each holds a value the other does not. */
+const argumentsMayCoincide = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+  [...a].every(v => b.has(v)) || [...b].every(v => a.has(v))
 
 /**
  * `f` names the probe's concrete object: the same request path, and every decoded argument `f` carries equal to the
@@ -833,7 +873,5 @@ export function mayNameSameObject(a: WireTarget, b: WireTarget): boolean {
   if (a.path !== b.path) return false
   if (a.calls.length > 0 && b.calls.length > 0 && !a.calls.some(c => b.calls.includes(c)))
     return false
-  const [va, vb] = [a.values, b.values]
-  if (va === null || vb === null) return true
-  return [...va].every(v => vb.has(v)) || [...vb].every(v => va.has(v))
+  return a.values === null || b.values === null || argumentsMayCoincide(a.values, b.values)
 }
