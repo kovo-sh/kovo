@@ -6,6 +6,7 @@
  * through `Object.getOwnPropertySymbols`, the values behind it are not.
  */
 import type { CrossSiteHostSpan } from '../../boundary/browser/cross-site-wire-recorder.ts'
+import type { RuntimeJarSnapshotHandle } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { ScriptCallCapture } from './unsat-callsite-table.ts'
 
 const HOST_HOP: unique symbol = Symbol('kovo.hostHop')
@@ -18,11 +19,12 @@ export type HostHopSpan =
   | { readonly kind: 'stamped'; readonly sentOrder: number; readonly doneOrder: number }
   | { readonly kind: 'unstamped'; readonly reason: 'cdp_observed' }
 
-/** One hop's host facts. The two `kovo.*` call facts land after the commit returns, each write-once (first wins). */
+/** One hop's host facts. The jar snapshot and the two `kovo.*` call facts land after the commit, each write-once. */
 export class HostHop {
   readonly #span: HostHopSpan
   #callSpan: CrossSiteHostSpan | null = null
   #callsite: ScriptCallCapture | null = null
+  #jarSnapshot: RuntimeJarSnapshotHandle | null = null
 
   constructor(span: HostHopSpan) {
     this.#span = span
@@ -48,6 +50,15 @@ export class HostHop {
 
   stampCallsite(capture: ScriptCallCapture): void {
     this.#callsite ??= capture
+  }
+
+  /** The broker's opaque snapshot of the jar a persona read presented (`null`: the broker took none of this hop). */
+  get jarSnapshot(): RuntimeJarSnapshotHandle | null {
+    return this.#jarSnapshot
+  }
+
+  stampJarSnapshot(snapshot: RuntimeJarSnapshotHandle): void {
+    this.#jarSnapshot ??= snapshot
   }
 }
 

@@ -23,37 +23,29 @@ const CONTROL_BEFORE_OBSERVE_COUNTER = 'coding_prove.read_observe.control_first'
 /** Live counter: a round was replayed without its pre-probe `observe`. */
 const OBSERVE_FREE_REPLAY_COUNTER = 'coding_prove.read_observe.observe_free_replay'
 
-/**
- * What the host did with the pre-probe `observe` of a proof, keyed by the proof call's own `usedPlaintexts` ledger (one
- * fresh set per two-round proof, shared by both rounds; weak, so nothing outlives the proof call): `sent` by a host-run
- * phase, or `ablated` for the rest of the proof. A readback the script sent itself has no entry: no replay can drop it.
- */
-const preProbeObserve = new WeakMap<Set<string>, 'sent' | 'ablated'>()
-
 /** Whether a differential with an `observe` runs it before the probe (asked right before that phase would run). */
-export function observesBeforeProbe(proof: Set<string>): boolean {
-  if (preProbeObserve.get(proof) === 'ablated') return false
-  preProbeObserve.set(proof, 'sent')
+export function observesBeforeProbe(state: Pick<RoundState, 'preProbeObserve'>): boolean {
+  if (state.preProbeObserve === 'ablated') return false
+  state.preProbeObserve = 'sent'
   return true
 }
 
 /**
- * Whether a settled round is replayed without its pre-probe `observe` (module doc); `true` ablates it for the rest of the
- * proof, so a proof replays at most once.
+ * Whether a settled round is replayed without its pre-probe `observe` (module doc). The caller opens that replay, and
+ * every later round of the proof, `ablated`; an ablated round never sends one, so a proof replays at most once.
  */
 export function replaysWithoutObserve(
   core: ProveHostCore,
-  proof: Set<string>,
   settled: {
     readonly result: RoundExecutionResult
     readonly exchanges: readonly RecordedProveExchange[]
+    readonly out: Pick<RoundState, 'preProbeObserve'>
   },
 ): boolean {
   if (settled.result.reasonCode !== 'intervening_victim_mutation') return false
-  if (preProbeObserve.get(proof) !== 'sent') return false
+  if (settled.out.preProbeObserve !== 'sent') return false
   if (!settled.exchanges.some(e => e.roleTag === 'beforeRead' && !isReadOperationRequest(e)))
     return false
-  preProbeObserve.set(proof, 'ablated')
   core.onCounter?.(OBSERVE_FREE_REPLAY_COUNTER)
   return true
 }

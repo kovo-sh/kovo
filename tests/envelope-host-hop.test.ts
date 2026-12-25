@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Script } from 'node:vm'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import type { RuntimeJarSnapshotHandle } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   exchangeHostSpanOf,
@@ -125,6 +126,22 @@ test('every copy of a hop keeps its call span and call site; both are write-once
     assert.deepEqual(exchangeHostSpanOf(copy), { sent: 1, done: 9 })
     assert.deepEqual(scriptFrameOf(copy), { kind: 'unattributed_frame', callee: 'kovo.http' })
   }
+})
+
+test('every copy of a hop keeps the jar snapshot it presented, write-once; a rebuilt hop has none', () => {
+  const state = round()
+  const ex = commit(state, 'http')
+  assert.equal(hostHopOf(ex)?.jarSnapshot, null)
+  const [first, later] = [{}, {}] as RuntimeJarSnapshotHandle[]
+  const bound = retagRecordedExchange({ ...ex, responseBody: 'masked' }, 'beforeRead')
+  hostHopOf(ex)?.stampJarSnapshot(first!)
+  hostHopOf(bound)?.stampJarSnapshot(later!)
+  for (const copy of [ex, bound]) assert.equal(hostHopOf(copy)?.jarSnapshot, first)
+  const replay = commitRoundExchange(core, state, {
+    channel: 'cdp_observed',
+    build: stamp => ({ ...bound, ...stamp }),
+  })
+  assert.equal(hostHopOf(replay)?.jarSnapshot, null)
 })
 
 test('a rebuilt hop never inherits the plane of the exchange it was copied from', () => {
