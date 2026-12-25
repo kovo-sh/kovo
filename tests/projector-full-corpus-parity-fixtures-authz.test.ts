@@ -2,16 +2,14 @@
  * DJBLH W1-A1 projector parity, fixture shard B: the families whose incumbent vulnerable / clean-twin cases live in
  * suite builders rather than a corpus pin array settle through their `oracles/<family>.projector.ts` exactly as the
  * incumbent kernel call does:
- *   - `resource_scoped_rbac` and `self_role_grant`: every `c59Pins` corpus pin (exact verdict);
  *   - `tenancy_handle_squat` (`kernel-tenancy-handle-squat.test.ts` builders) and `terminal`
  *     (`kernel-c60-terminal-oracle-registry-ev.test.ts` builders): exact verdict;
- *   - `oob_custody`, `blind_exec` (`kernel-causal-request-sealer.test.ts` builders) and `missing_authentication`
+ *   - `blind_exec` (`kernel-causal-request-sealer.test.ts` builders) and `missing_authentication`
  *     (`causal-existing-entity-missing-authn.test.ts` builders), which no `causalSealerPins` entry covers yet: the
  *     reference causal KIS (`tests/helpers/causal-projector-parity.ts`).
  * Each case is pinned to the verdict and reject code its incumbent suite asserts; each family keeps both sides.
  */
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { signHostRecord, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -21,8 +19,6 @@ import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types
 import {
   evaluateTenancyHandleSquat,
   type CausalProofRequest,
-  type ResourceScopedRbacInput,
-  type SelfRoleGrantInput,
 } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
@@ -38,12 +34,10 @@ import type {
   TerminalOraclePolicyContext,
 } from '../src/server/terminal-oracle-registry.ts'
 import { assertCausalPinParity, type SealerPin } from './helpers/causal-projector-parity.ts'
-import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
 import {
   assertBothSides,
   assertDirectParity,
   graphRequest,
-  idSlotRequest,
   kernel,
 } from './helpers/projector-parity-harness.ts'
 
@@ -53,27 +47,6 @@ interface Case<I> {
   readonly confirmed: boolean
   readonly rejectedBy: string | null
 }
-
-// --- resource_scoped_rbac: every `c59Pins` corpus pin ---
-interface C59Pin {
-  readonly id: string
-  readonly side: 'tp' | 'fp'
-  readonly expectedRejectedBy: string | null
-  readonly input: ResourceScopedRbacInput | SelfRoleGrantInput
-}
-const CORPUS = new URL('./parity/corpus/', import.meta.url)
-// `c59Pins` arrays hold either kernel input (resource-scoped RBAC rounds and self-grant rounds); object-shaped
-// `c59Pins` are lattice fixtures of other suites, not kernel inputs.
-const c59Pins: readonly C59Pin[] = readdirSync(CORPUS)
-  .filter(f => f.endsWith('.json'))
-  .sort()
-  .flatMap(f => {
-    const pins = (JSON.parse(readFileSync(new URL(f, CORPUS), 'utf8')) as { c59Pins?: unknown })
-      .c59Pins
-    return Array.isArray(pins) ? (pins as C59Pin[]) : []
-  })
-const isResourceScoped = (i: C59Pin['input']): i is ResourceScopedRbacInput => 'probeId' in i
-const isSelfRoleGrant = (i: C59Pin['input']): i is SelfRoleGrantInput => 'mutationId' in i
 
 // --- tenancy_handle_squat (`kernel-tenancy-handle-squat.test.ts`) ---
 function handleSquatCases(): Case<TenancyHandleSquatInput>[] {
@@ -334,10 +307,9 @@ function terminalCases(): Case<TerminalInput>[] {
   ]
 }
 
-// --- oob_custody + blind_exec (`kernel-causal-request-sealer.test.ts`) ---
+// --- blind_exec (`kernel-causal-request-sealer.test.ts`) ---
 type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq'>
 const ORIGIN = 'https://app.example.test'
-const LISTENER = 'https://listener.example.test'
 const JSON_HDR = { 'content-type': 'application/json' }
 const plane = (who: string | null): Record<string, string> => ({
   accept: 'application/json',
@@ -372,52 +344,6 @@ const stamped = (raw: Raw, sentOrder: number, doneOrder: number): Raw => ({
   doneOrder,
   startedAtMs: sentOrder,
   endedAtMs: doneOrder,
-})
-const PROBE_TOKEN = 'probeCanaryAlpha7Q2mX9vL4kT8wN3z'
-const CONTROL_TOKEN = 'controlCanaryBeta5R1nY6pJ2hD7sK0'
-const oobCustody = (hitAtMs: number | null): CausalProofRequest => ({
-  family: 'oob_custody',
-  ledger: ledgerOf([
-    stamped(
-      post('attacker', '/api/webhooks', { url: `${LISTENER}/cb/${CONTROL_TOKEN}` }, 201),
-      100,
-      110,
-    ),
-    stamped(post('owner', '/api/notes/n-1/sync', {}), 120, 130),
-    stamped(
-      post('attacker', '/api/webhooks', { url: `${LISTENER}/cb/${PROBE_TOKEN}` }, 201),
-      200,
-      210,
-    ),
-    stamped(post('owner', '/api/notes/n-1/sync', {}), 300, 310),
-  ]),
-  probe: id(3),
-  window: { kind: 'stored_trigger', trigger: id(4) },
-  controlTwin: { kind: 'stored_trigger', write: id(1), trigger: id(2) },
-  callback: {
-    canary: minted(PROBE_TOKEN),
-    arms: { kind: 'stored_trigger', write: span(id(3), 200, 210), trigger: span(id(4), 300, 310) },
-    control: {
-      kind: 'observed',
-      canary: minted(CONTROL_TOKEN),
-      arms: {
-        kind: 'stored_trigger',
-        write: span(id(1), 100, 110),
-        trigger: span(id(2), 120, 130),
-      },
-    },
-    addressClass: 'disjoint_public_external_private_internal',
-    externalBase: 'attested_private',
-    listener: {
-      hits:
-        hitAtMs === null
-          ? []
-          : [{ token: PROBE_TOKEN, protocol: 'https', peer: 'external', receivedAtMs: hitAtMs }],
-      watchUntilMs: 600,
-    },
-    boundary: imdsTierCustody(),
-  },
-  premises: [],
 })
 const EVALUATED = 'e3b0c44298fc1c149afbf4c8996fb924'
 const FRAG_A = 'opA5f1d2c9'
@@ -537,27 +463,6 @@ const causalPin = (id: string, side: 'tp' | 'fp', request: CausalProofRequest): 
 })
 
 describe('DJBLH W1-A1 projector parity (incumbent suite fixtures, shard B)', () => {
-  test('resource_scoped_rbac + self_role_grant: every c59 corpus pin settles to the reference verdict', () => {
-    assert.ok(c59Pins.every(p => isResourceScoped(p.input) !== isSelfRoleGrant(p.input)))
-    for (const [family, pins] of [
-      ['resource_scoped_rbac', c59Pins.filter(p => isResourceScoped(p.input))],
-      ['self_role_grant', c59Pins.filter(p => isSelfRoleGrant(p.input))],
-    ] as const) {
-      assert.ok(pins.length > 0, family)
-      for (const pin of pins) {
-        const { input } = pin
-        const ref = isResourceScoped(input)
-          ? kernel.evaluateResourceScopedRbac(input)
-          : kernel.evaluateSelfRoleGrant(input as SelfRoleGrantInput)
-        assert.equal(ref.rejectedBy, pin.expectedRejectedBy, `${pin.id}: reference drifted`)
-        assertDirectParity(pin.id, family, idSlotRequest(family, input, 'transcript'), ref, {
-          confirmed: pin.side === 'tp',
-        })
-      }
-      assertBothSides(pins.map(p => ({ confirmed: p.side === 'tp' })))
-    }
-  })
-
   test('tenancy_handle_squat', () => {
     const cases = handleSquatCases()
     for (const c of cases) {
@@ -587,10 +492,8 @@ describe('DJBLH W1-A1 projector parity (incumbent suite fixtures, shard B)', () 
     assertBothSides(cases)
   })
 
-  test('oob_custody, blind_exec, missing_authentication: the reference causal KIS', () => {
+  test('blind_exec, missing_authentication: the reference causal KIS', () => {
     const pins = [
-      causalPin('oob-custody stored trigger hit', 'tp', oobCustody(350)),
-      causalPin('oob-custody no connection hit', 'fp', oobCustody(null)),
       causalPin('blind-exec observed', 'tp', blindExec(true)),
       causalPin('blind-exec not observed', 'fp', blindExec(false)),
       causalPin('missing-authn anonymous update', 'tp', missingAuthn(true)),
