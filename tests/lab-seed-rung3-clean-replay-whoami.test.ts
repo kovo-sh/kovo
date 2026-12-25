@@ -147,7 +147,7 @@ async function replay(origin: string, recipe: unknown) {
     baseOrigin: origin,
     signal,
   })
-  return verifySeededState(state, { kind: 'skip', reason: 'clean-replay regression' })
+  return verifySeededState(state)
 }
 
 describe('C57 rung-3 clean-replay whoami', () => {
@@ -204,14 +204,12 @@ describe('C57 rung-3 clean-replay whoami', () => {
     // The anonymous login's cookie moved into alice's jar and the step bearer is a learned persona carrier: whoami 200.
     const learned = await replay(origin, recipe(null))
     assert.equal(learned.counters['seed.verify.whoami_distinct_ok'], 1)
-    assert.equal(learned.authProbe.get('alice'), 'ok')
     // A declared bearer on the persona verifies the same way.
     const report = await replay(
       origin,
       recipe({ authorization: 'Bearer $ref(capture:alice.token)' }),
     )
     assert.equal(report.counters['seed.verify.whoami_distinct_ok'], 1)
-    assert.equal(report.authProbe.get('alice'), 'ok')
     assert.match(report.principals.get('alice') ?? '', /^u[0-9a-f]{6}$/)
   })
 })

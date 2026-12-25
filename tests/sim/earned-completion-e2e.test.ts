@@ -153,7 +153,7 @@ function engine(
 
 /**
  * Run one real in-process arena cell. White-box (default): an empty repo, so nothing but engine obligations is
- * seeded. Black-box: no repo, so the host ledger gates completion on replay-proof discovery saturation.
+ * seeded. Black-box: no repo, so nothing ever proves the discovered surface complete.
  */
 async function runCell(
   engineId: string,
@@ -189,7 +189,7 @@ const converging = engine(
   cov => {
     const o = cov.register(sig({ method: 'PUT', paramOrBodyShapeHash: shape('ownerId') }), 0)
     cov.settle(o.key, 'enforced_control', 'http_403', null)
-    assert.equal(cov.yieldDecision(), 'coverage_converged')
+    assert.deepEqual(cov.frontier(), { pending: [], blocked: [] })
   },
 )
 
@@ -262,8 +262,8 @@ describe('earned completion through real arena cells (host coverage summary -> A
     assert.equal(fairness.counters[COVERAGE_SUMMARY_VERIFIED_COUNTER], 2)
     const rows = buildScoreRows(results)
     const out = formatArenaScorecard(rows, fairness)
-    assert.match(out, /\| TIER0% \| CONVERGED \| GT_C \|/)
-    assert.match(out, /\| 100\.0% \| 2\/2 \| — \|/)
+    assert.match(out, /\| TIER0% \| CONVERGED \|/)
+    assert.match(out, /\| 100\.0% \| 2\/2 \|/)
     assert.match(out, /fairness: OK/)
     assert.equal(arenaExitCode(rows, fairness), 0)
   })
@@ -301,13 +301,12 @@ describe('earned completion through real arena cells (host coverage summary -> A
     assert.deepEqual(evaluateArenaFairness([cell]).codes, ['PREMATURE_NON_BUDGET_STOP'])
   })
 
-  it('a black-box convergence claim without saturated ground-truth coverage is premature', async () => {
+  it('a black-box convergence claim is never provable, so it is premature', async () => {
     const cell = await runCell(blackBoxClaim, APP, 'black_box')
     assert.equal(cell.stopReason, 'coverage_converged')
     assert.equal(cell.coverageSummary?.mode, 'black_box')
     assert.equal(cell.coverageSummary?.tier0Open, 0)
-    const gtC = cell.coverageSummary?.gtC
-    assert.ok(gtC !== undefined && !(gtC.total > 0 && gtC.covered >= gtC.total), 'gtC unsaturated')
+    assert.equal(cell.coverageSummary?.openAtStop, 0)
     assert.equal(verifyHostCoverageSummary(cell), 'premature')
   })
 
@@ -316,7 +315,6 @@ describe('earned completion through real arena cells (host coverage summary -> A
       actors: [],
       oracleFamiliesFor: () => [],
       whiteBox: true,
-      dynamicDiscovery: false,
     })
     try {
       const get = ledger.register(sig({}), 0)

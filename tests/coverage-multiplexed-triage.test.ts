@@ -16,7 +16,6 @@ import {
   detectOperationProtocol,
   extractRouteFamily,
   normalizeRouteShape,
-  type PrioritizedObligation,
 } from '../src/server/core/coverage/obligation-priority.ts'
 import type { RuntimeWireTemplate } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
@@ -87,7 +86,7 @@ function seededBinding() {
   return { binding, counters, dir }
 }
 
-const familyOf = (o: Pick<PrioritizedObligation, 'pathTemplate'>) =>
+const familyOf = (o: { readonly pathTemplate: string }) =>
   extractRouteFamily(o.pathTemplate, undefined)
 
 describe('multiplexed wire templates seed the host coverage ledger', () => {

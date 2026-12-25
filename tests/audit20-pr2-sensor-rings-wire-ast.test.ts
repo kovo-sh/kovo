@@ -10,7 +10,10 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { readSensorFactEnvelope } from '../src/server/core/ports/kernel-host-ports.ts'
+import {
+  readSensorFactEnvelope,
+  signSensorFactEnvelope,
+} from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { LAB_DB_TAP_SCRIPT } from '../src/server/runtime/lab/lab-db-tap-sidecar.ts'
@@ -55,7 +58,7 @@ function factOf(protocol: 'postgres' | 'mysql', sql: string) {
       ? { protocol, message: 'query', sql }
       : { protocol, command: 'query', sql },
   )
-  const [fact, ...rest] = journal.records('db_wire_ast')
+  const [fact, ...rest] = journal.envelopeFor('db_wire_ast').records
   assert.ok(fact !== undefined && rest.length === 0)
   return fact
 }
@@ -68,7 +71,7 @@ test('a flood of one sensor kind evicts only its own ring and truncates only its
     observe(journal, { protocol: 'postgres', message: 'query', sql: `SELECT ${i}` })
   const last = mail(journal, 2)
   assert.ok(journal.telemetry().evictedEntries > 0, 'the flood overflowed its ring')
-  assert.deepEqual(journal.records('smtp_delivery'), [first, last])
+  assert.deepEqual(journal.envelopeFor('smtp_delivery').records, [first, last])
   assert.equal(journal.status('smtp_delivery'), 'complete')
   assert.equal(journal.status('db_wire_ast'), 'truncated')
   assert.equal(journal.silenceControl('smtp_delivery', secret).kind, 'silent')
@@ -77,8 +80,14 @@ test('a flood of one sensor kind evicts only its own ring and truncates only its
   assert.equal(journal.envelopeFor('db_wire_ast').status, 'truncated')
   assert.equal(journal.envelopeFor('smtp_delivery').status, 'complete')
   const log = new HostFactLog({ signingKey: KEY, orderClock: processHostOrderClock() })
-  assert.equal(log.admitSensorEnvelope(journal.seal('smtp_delivery', KEY)).kind, 'admitted')
-  assert.equal(log.admitSensorEnvelope(journal.seal('db_wire_ast', KEY)).kind, 'admitted')
+  assert.equal(
+    log.admitSensorEnvelope(signSensorFactEnvelope(journal.envelopeFor('smtp_delivery'), KEY)).kind,
+    'admitted',
+  )
+  assert.equal(
+    log.admitSensorEnvelope(signSensorFactEnvelope(journal.envelopeFor('db_wire_ast'), KEY)).kind,
+    'admitted',
+  )
 })
 
 test('a sensor gap truncates only the kinds that sensor feeds', () => {
@@ -132,7 +141,7 @@ test('a command with no one certain reading is unread, and NoSQL commands yield 
   })
   observe(journal, { protocol: 'redis', args: ['GET', 'k'] })
   assert.deepEqual(
-    journal.records('db_wire_ast').map(r => r.content.kind),
+    journal.envelopeFor('db_wire_ast').records.map(r => r.content.kind),
     ['unread', 'unread'],
   )
 })
@@ -253,10 +262,10 @@ test('a tapped lab run records live db_wire_ast facts on the process host order 
     pgMessage('B', bind),
     pgMessage('X', Buffer.alloc(0)),
   ])
-  await untilTrue(() => journal.records('db_wire_ast').length >= 2)
+  await untilTrue(() => journal.envelopeFor('db_wire_ast').records.length >= 2)
   const after = BigInt(clock.stamp().monotonicNs)
 
-  const facts = journal.records('db_wire_ast')
+  const facts = journal.envelopeFor('db_wire_ast').records
   assert.equal(facts.length, 2)
   const [query, parse] = facts
   assert.ok(query !== undefined && parse !== undefined)
@@ -277,7 +286,7 @@ test('a tapped lab run records live db_wire_ast facts on the process host order 
   assert.ok(witnesses.length >= 4)
   assert.ok(witnesses.every(w => w.detail.orderEpochId === clock.orderEpochId))
 
-  const signed = journal.seal('db_wire_ast', KEY)
+  const signed = signSensorFactEnvelope(journal.envelopeFor('db_wire_ast'), KEY)
   assert.equal(JSON.stringify(signed).includes(canary), false)
   const trust = { kind: 'host_signed', signingKey: KEY } as const
   assert.equal(readSensorFactEnvelope(signed, clock.orderEpochId, trust).kind, 'admitted')
@@ -286,7 +295,11 @@ test('a tapped lab run records live db_wire_ast facts on the process host order 
   const seen = events.length
   await talk(tapPort, [pgStartup(), pgMessage('Q', cstr('SELECT 2'))])
   await untilTrue(() => events.length >= seen + 2)
-  assert.equal(journal.records('db_wire_ast').length, 2, 'a detached journal records nothing more')
+  assert.equal(
+    journal.envelopeFor('db_wire_ast').records.length,
+    2,
+    'a detached journal records nothing more',
+  )
 })
 
 async function untilListening(port: number): Promise<void> {

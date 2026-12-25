@@ -2,7 +2,8 @@
  * Universal target log reader (`layer: runtime`): the ONE host path from a lab target's server stdout / stderr and its
  * database query log to a caller, always through the log-only sanitizer (`log-sanitizer.ts`). Engine primitives only,
  * every argv admitted by SANDBOX-RULE (role `lab`), no framework or app knowledge:
- *   - server: `docker logs --timestamps --tail <n> <ctr>` through a bounded tail-keep ring, host-side RFC 3339
+ *   - server: `docker logs --timestamps --tail <n + 1> <ctr>` through a bounded tail-keep ring (the extra line tells a
+ *     cut window from an exact one, reported as `truncated`), host-side RFC 3339
  *     filtering (`sinceEpochMs` / cursor) and a case-insensitive literal `grep` matched on the SANITIZED line (so a
  *     grep can never probe a redacted value); a `none` log driver is the typed `log_driver_none`;
  *   - secrets: before any line leaves, the reader resolves the target's facts (`discoverTargetLogFacts`): its server
@@ -518,7 +519,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
   }
   let sanitizer: LogSanitizerPort | null = null
 
-  /** `logs --timestamps --tail <n>` of `container`, sanitized per line through `sanitize`. */
+  /** The newest `tail` lines of `container`, sanitized per line; one more is requested to report an older-line cut. */
   const containerLines = async (
     container: string,
     tail: number,
@@ -531,14 +532,12 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       signal,
     )
     if (driver.trim() === 'none') throw new TargetLogUnavailable('log_driver_none')
-    const argv = ['logs', '--timestamps', '--tail', String(tail), container]
+    const argv = ['logs', '--timestamps', '--tail', String(tail + 1), container]
     assertSandboxRuleArgv(argv, 'lab')
     const out = await engine.run(argv, signal, TARGET_LOG_SPILL_MAX_BYTES)
     const stream = createLogLineStream(sanitize, { headTruncated: out.truncated })
-    return {
-      lines: stampLines(channel, [...stream.push(out.bytes), ...stream.end(false)]),
-      truncated: out.truncated,
-    }
+    const lines = stampLines(channel, [...stream.push(out.bytes), ...stream.end(false)])
+    return { lines: lines.slice(-tail), truncated: out.truncated || lines.length > tail }
   }
 
   const readMysql = async (

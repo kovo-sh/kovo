@@ -30,7 +30,6 @@ export interface LabProxyRunArgsInput {
   user: string
   targetHost: string
   targetPort: number
-  socketMode: '600' | '666'
   memoryLimit?: string
   cpus?: string
   pidsLimit?: number
@@ -39,16 +38,6 @@ export interface LabProxyRunArgsInput {
    * proxy while its owner process is live. Required — an unstamped proxy reads as ownerless and is reapable.
    */
   ownerLabels: Readonly<Record<string, string>>
-}
-
-/**
- * Decide the handshake socket mode. The handshake dir is 0700 and owned by the lab container uid
- * (createLabProxyDir rejects a non-root uid mismatch), so a 0600 socket is always connectable by
- * the host relay. The '666' branch is retained for operator-supplied dirs that intentionally widen
- * access.
- */
-export function labProxySocketMode(_containerUser?: string): '600' | '666' {
-  return '600'
 }
 
 /** Atomically retarget the proxy (used on start and after a patch rebuild). */

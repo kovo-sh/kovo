@@ -2,8 +2,7 @@
  * A loopback AF_UNIX stand-in for the host `kovo-sensor-bpf` daemon's wire (the external boundary of
  * `lab-ebpf-sensor-collector.ts`): it answers every request in order exactly as the daemon contract in
  * `ops/kovo-sensor-bpf/kovo-sensor-bpf.c` does (`watch_add` -> `watch_added`, `watch_remove` -> `watch_removed`,
- * `fence` -> `fenced`, `uprobe_add` -> `uprobe_failed` errno EPERM: a loopback cannot attach a uprobe). Tests write
- * event frames on the client socket themselves.
+ * `fence` -> `fenced`). Tests write event frames on the client socket themselves.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import type { Socket } from 'node:net'
@@ -16,8 +15,6 @@ export interface SensorRequest {
   readonly op: string
   readonly cgroupIds?: string[]
   readonly seq?: string
-  readonly offset?: string
-  readonly path?: string
 }
 
 export interface LoopbackSensorDaemon {
@@ -35,8 +32,6 @@ export interface LoopbackSensorOptions {
   readonly before?: (request: SensorRequest, socket: Socket) => void
 }
 
-const EPERM = 1
-
 export const sensorFrame = (value: Record<string, unknown>): string =>
   `${JSON.stringify({ v: 1, ...value })}\n`
 
@@ -48,8 +43,6 @@ function answer(request: SensorRequest): string {
       return sensorFrame({ type: 'watch_removed', cgroupIds: request.cgroupIds })
     case 'fence':
       return sensorFrame({ type: 'fenced', seq: request.seq })
-    case 'uprobe_add':
-      return sensorFrame({ type: 'uprobe_failed', offset: request.offset, errno: EPERM })
     default:
       throw new Error(`loopback sensor daemon: unknown op ${request.op}`)
   }

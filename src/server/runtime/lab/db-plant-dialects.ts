@@ -37,7 +37,6 @@ interface Introspection {
    * order): a partial index (`... WHERE deleted_at IS NULL`) constrains only its predicate's rows, never the table.
    */
   readonly uniqueKeys: string
-  readonly rowPolicies: string | null
 }
 
 const hex = (value: string): string => Buffer.from(value, 'utf8').toString('hex')
@@ -196,9 +195,6 @@ const POSTGRES: Dialect = {
       'WHERE i.indisunique AND NOT i.indisprimary AND i.indexprs IS NULL AND i.indpred IS NULL ' +
       'AND k.seq <= i.indnkeyatts ' +
       `AND cl.relnamespace = ${PG_CURRENT_NAMESPACE}`,
-    rowPolicies:
-      "SELECT COALESCE(json_agg(json_build_object('t', tablename, 'name', policyname, 'cmd', cmd, 'q', qual)), " +
-      "'[]'::json) FROM pg_policies WHERE schemaname = current_schema()",
   },
 }
 
@@ -261,7 +257,6 @@ const MYSQL: Dialect = {
       "WHERE s.TABLE_SCHEMA = DATABASE() AND s.NON_UNIQUE = 0 AND s.INDEX_NAME <> 'PRIMARY' " +
       'AND NOT EXISTS (SELECT 1 FROM information_schema.STATISTICS AS x WHERE x.TABLE_SCHEMA = s.TABLE_SCHEMA ' +
       'AND x.TABLE_NAME = s.TABLE_NAME AND x.INDEX_NAME = s.INDEX_NAME AND x.COLUMN_NAME IS NULL)',
-    rowPolicies: null,
   },
 }
 
@@ -301,7 +296,6 @@ const SQLITE: Dialect = {
       "WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND il.\"unique\" = 1 " +
       "AND il.partial = 0 AND il.origin <> 'pk' " +
       'AND NOT EXISTS (SELECT 1 FROM pragma_index_info(il.name) AS x WHERE x.name IS NULL)',
-    rowPolicies: null,
   },
 }
 

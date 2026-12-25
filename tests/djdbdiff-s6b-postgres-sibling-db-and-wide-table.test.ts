@@ -109,7 +109,7 @@ function pgExec(pg: PgServer): DbPlantExecutor {
         if (pg.listFails) throw new Error('psql: permission denied for table pg_database')
         return JSON.stringify([...pg.files.keys()].filter(n => n !== database).map(n => ({ n })))
       }
-      if (sql.includes('pg_policies') || sql.includes('pg_index')) return '[]'
+      if (sql.includes('pg_index')) return '[]'
       if (sql.includes("contype = 'f'")) return '[]'
       if (sql.includes("contype = 'p'"))
         return JSON.stringify(database === 'app_default' ? [{ t: 'wide', c: 'id', seq: 1 }] : [])

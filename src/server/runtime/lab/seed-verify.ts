@@ -9,18 +9,15 @@
  * (3) every declared audience member reads each `shared` object.
  * Any failure throws a typed `SEED_RECIPE_DRIFT` and nothing is published.
  *
- * NON-INTERFERENCE: the optional cross-tenant readback (`foreignReadAtSeed`) never fails seeding — the target may be
- * deliberately vulnerable — and is returned only as host telemetry, never as part of the published manifest.
+ * Cross-tenant reads are never probed here: the target may be deliberately vulnerable, and that is the scan's question.
  * Like `seed-apply.ts`, this module must stay free of `src/server/engine/**` and LLM-provider imports.
  */
-import type { PersonaAuthTestOutcome } from '../../../domain/persona.ts'
 import { collectRecipeRefs, type SeedRecipeObject } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   captureScalar,
   expectContains,
   expectStatus,
-  interpolate,
   parseJsonBody,
   readJsonPointer,
   recordCaptures,
@@ -46,13 +43,6 @@ function isNonConsumingMethod(method: SeedRecipeObject['readback']['method']): b
   }
 }
 
-export type SeedForeignReadMode = { kind: 'probe' } | { kind: 'skip'; reason: string }
-
-export type ForeignReadAtSeed =
-  | { slug: string; reader: string; outcome: 'exposed' | 'isolated' }
-  | { slug: string; reader: string; outcome: 'probe_failed'; detail: string }
-  | { slug: string; reader: null; outcome: 'skipped_finite_use' | 'no_foreign_persona' | 'skipped' }
-
 export type SeedVerifyCounter =
   | 'seed.verify.whoami_distinct_ok'
   | 'seed.verify.owner_canaries_ok'
@@ -62,10 +52,7 @@ export type SeedVerifyCounter =
 export interface SeedVerifyReport {
   /** `handle -> whoami principal id`. */
   readonly principals: ReadonlyMap<string, string>
-  readonly authProbe: ReadonlyMap<string, PersonaAuthTestOutcome>
   readonly counters: Readonly<Record<SeedVerifyCounter, number>>
-  /** Host-only telemetry; must never reach `seed-manifest.json`. */
-  readonly hostOnly: { readonly foreignReadAtSeed: readonly ForeignReadAtSeed[] }
 }
 
 type Readback = SeedRecipeObject['readback']
@@ -95,12 +82,9 @@ function canaryRawsOf(obj: SeedRecipeObject, path: string): string[] {
 }
 
 /** Check (1): distinct whoami principals + anonymous differential per persona. */
-async function verifyWhoami(
-  state: SeedApplyState,
-): Promise<{ principals: Map<string, string>; authProbe: Map<string, PersonaAuthTestOutcome> }> {
+async function verifyWhoami(state: SeedApplyState): Promise<Map<string, string>> {
   const principals = new Map<string, string>()
   const owners = new Map<string, string>()
-  const authProbe = new Map<string, PersonaAuthTestOutcome>()
   for (const [index, persona] of state.recipe.personas.entries()) {
     const path = `$.personas[${index}].whoami`
     const { whoami } = persona
@@ -145,9 +129,8 @@ async function verifyWhoami(
         path,
         `${persona.handle} is indistinguishable from anonymous`,
       )
-    authProbe.set(persona.handle, 'ok')
   }
-  return { principals, authProbe }
+  return principals
 }
 
 function bareSharesPrincipal(bare: SeedResponse, pointer: string, principal: string): boolean {
@@ -233,76 +216,18 @@ async function verifySharedAudience(state: SeedApplyState): Promise<number> {
   return ok
 }
 
-/** Optional cross-tenant readback of every canary-bearing private object; NEVER throws. */
-async function probeForeignReads(
-  state: SeedApplyState,
-  mode: SeedForeignReadMode,
-): Promise<ForeignReadAtSeed[]> {
-  const out: ForeignReadAtSeed[] = []
-  const tenantOf = new Map(state.recipe.personas.map(p => [p.handle, p.tenantRef]))
-  for (const [index, obj] of state.recipe.objects.entries()) {
-    if (obj.visibility !== 'private') continue
-    const path = `$.objects[${index}].readback`
-    const canaries = canaryRawsOf(obj, path)
-    if (canaries.length === 0) continue
-    if (mode.kind === 'skip') {
-      out.push({ slug: obj.slug, reader: null, outcome: 'skipped' })
-      continue
-    }
-    if (obj.uses !== undefined) {
-      out.push({ slug: obj.slug, reader: null, outcome: 'skipped_finite_use' })
-      continue
-    }
-    const ownerTenant = tenantOf.get(obj.ownerHandle) ?? null
-    const readers = state.recipe.personas.filter(
-      p => p.tenantRef !== null && p.tenantRef !== ownerTenant,
-    )
-    if (readers.length === 0)
-      out.push({ slug: obj.slug, reader: null, outcome: 'no_foreign_persona' })
-    for (const reader of readers) {
-      try {
-        const res = await readAs(state, obj.readback, reader.handle, path, 'owner_readback')
-        const exposed = canaries.some(raw =>
-          res.text.includes(
-            interpolate(state, raw, path, 'owner_readback', {
-              kind: 'persona',
-              handle: reader.handle,
-            }),
-          ),
-        )
-        out.push({
-          slug: obj.slug,
-          reader: reader.handle,
-          outcome: exposed ? 'exposed' : 'isolated',
-        })
-      } catch (err) {
-        // Non-interference: a foreign-read failure is recorded as telemetry, never a seeding failure.
-        const detail = err instanceof Error ? err.message : String(err)
-        out.push({ slug: obj.slug, reader: reader.handle, outcome: 'probe_failed', detail })
-      }
-    }
-  }
-  return out
-}
-
-/** Runs the triad (fail-closed) then the optional host-only foreign readback (never fails). */
-export async function verifySeededState(
-  state: SeedApplyState,
-  foreignRead: SeedForeignReadMode,
-): Promise<SeedVerifyReport> {
-  const { principals, authProbe } = await verifyWhoami(state)
+/** Runs the triad (fail-closed). */
+export async function verifySeededState(state: SeedApplyState): Promise<SeedVerifyReport> {
+  const principals = await verifyWhoami(state)
   const owner = await verifyOwnerReadbacks(state)
   const shared = await verifySharedAudience(state)
-  const foreignReadAtSeed = await probeForeignReads(state, foreignRead)
   return {
     principals,
-    authProbe,
     counters: {
       'seed.verify.whoami_distinct_ok': principals.size,
       'seed.verify.owner_canaries_ok': owner.canaries,
       'seed.verify.owner_readback_ok': owner.readbacks,
       'seed.verify.shared_audience_ok': shared,
     },
-    hostOnly: { foreignReadAtSeed },
   }
 }

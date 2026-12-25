@@ -168,13 +168,8 @@ describe('C57 rung-3 $ref(cookie:…) binds double-submit CSRF cookies into form
     for (const round of [1, 2]) {
       const app = await startApp(t)
       const state = await apply(app.origin, RECIPE_STEPS)
-      const report = await verifySeededState(state, {
-        kind: 'skip',
-        reason: 'rung-3 double-submit csrf regression',
-      })
+      const report = await verifySeededState(state)
       assert.equal(report.counters['seed.verify.whoami_distinct_ok'], 2, `round ${round}`)
-      assert.equal(report.authProbe.get('alice'), 'ok')
-      assert.equal(report.authProbe.get('bob'), 'ok')
       const posts = app.seen.filter(s => s.method === 'POST')
       assert.equal(posts.length, 6, `round ${round}: sign-up + sign-in + item per persona`)
       assert.ok(

@@ -1,20 +1,20 @@
 {
   "schema": "kovo.bl-heuristic-baseline/v1",
   "root": "src/server",
-  "total": { "regexHits": 2980, "wordlistSets": 117 },
+  "total": { "regexHits": 2978, "wordlistSets": 117 },
   "debt": {
     "rejectedSyntacticTags": 54,
     "V2_map_entries": 30,
     "V3_split_literal": 94,
     "V4_probed_binding": 110,
     "V5_inline_probed_array": 63,
-    "lookup_record": 236
+    "lookup_record": 235
   },
   "subdirs": {
     "<root>": { "regexHits": 171, "wordlistSets": 10 },
     "app": { "regexHits": 51, "wordlistSets": 0 },
     "boundary": { "regexHits": 207, "wordlistSets": 0 },
-    "core": { "regexHits": 278, "wordlistSets": 8 },
+    "core": { "regexHits": 276, "wordlistSets": 8 },
     "discovery": { "regexHits": 37, "wordlistSets": 0 },
     "engine": { "regexHits": 65, "wordlistSets": 0 },
     "experiments": { "regexHits": 2, "wordlistSets": 0 },
@@ -72,7 +72,7 @@
       "compose-parse.ts": 9, "core/auth/declared-role-rank.ts": 3,
       "core/auth/principal-binding.ts": 2, "core/budgets/run-safety-budgets-bounds.ts": 2,
       "core/compose/compose-parse-oci.ts": 10, "core/compose/compose-parse-yaml.ts": 1,
-      "core/coverage/coverage-summary.ts": 1, "core/coverage/obligation-priority.ts": 5,
+      "core/coverage/coverage-summary.ts": 1, "core/coverage/obligation-priority.ts": 3,
       "core/dedup/composite-chain-dedup-signature.ts": 2, "core/dedup/finding-codec.ts": 1,
       "core/dedup/finding-fingerprint.ts": 9, "core/dedup/origin-policy.ts": 1,
       "core/discovery/harvest-route-class.ts": 1, "core/fs/scoped-path.ts": 2,
