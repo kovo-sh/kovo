@@ -399,9 +399,9 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
    * kept so the next `recoverAll` reaps it (and its `/28` subnet) instead of leaking it unrecorded.
    */
   reapSyncAll(deadlineAtMs: number = exitReapDeadline()): void {
-    const engine = (args: string[]): string => {
+    const engine = (args: string[], timeoutMs = 5_000): string => {
       const remainingMs = deadlineAtMs - Date.now()
-      return remainingMs > 0 ? spawnDockerSync(args, Math.min(5_000, remainingMs)) : ''
+      return remainingMs > 0 ? spawnDockerSync(args, Math.min(timeoutMs, remainingMs)) : ''
     }
     const removedSync = (args: string[], name: string): boolean =>
       name !== '' && engine(args).trim().split(/\s+/).includes(name)

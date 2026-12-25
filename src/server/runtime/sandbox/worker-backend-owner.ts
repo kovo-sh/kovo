@@ -115,7 +115,11 @@ export function isOwnerReapable(
     case 'alive':
       return false
     case 'foreign_ns':
-      return owner.ageMs !== null && Number.isFinite(owner.ageMs) && owner.ageMs >= options.foreignOwnerTtlMs
+      return (
+        owner.ageMs !== null &&
+        Number.isFinite(owner.ageMs) &&
+        owner.ageMs >= options.foreignOwnerTtlMs
+      )
     default:
       return assertNever(liveness, 'Unexpected OwnerLiveness')
   }

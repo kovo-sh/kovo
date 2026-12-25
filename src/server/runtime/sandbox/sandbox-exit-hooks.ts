@@ -50,7 +50,8 @@ export interface LabSignalHookOptions {
 /** Bind the reaping pass to the exit signals and `exit`; the defaults are the registered reapers on `process`. */
 export function bindLabSignalHooks(options: LabSignalHookOptions = {}): { dispose(): void } {
   const reap = options.reap ?? reapRegistered
-  const reraise = options.reraise ?? ((signal: ExitSignal) => void process.kill(process.pid, signal))
+  const reraise =
+    options.reraise ?? ((signal: ExitSignal) => void process.kill(process.pid, signal))
   const target = options.target ?? process
   const signalHandlers = EXIT_SIGNALS.map(signal => {
     const handler = () => {
@@ -98,14 +99,15 @@ export function labContainerRmArgs(...targets: string[]): string[] {
 
 /**
  * Batched exit-time removal. `rm --force` alone waits the runtime's stop grace (Podman: 10s), so every batch is
- * killed first with an explicit zero-grace stop; a failed stop never blocks the `rm`.
+ * killed first with an explicit zero-grace stop; a failed stop never blocks the `rm`, which alone may use the full
+ * container-removal timeout (`engine` clamps every call to the pass deadline).
  */
 export function removeContainersSync(
   targets: Iterable<string>,
-  engine: (argv: string[]) => string,
+  engine: (argv: string[], timeoutMs?: number) => string,
 ): void {
   for (const batch of dockerArgvBatches([...new Set(targets)])) {
     engine(['container', 'stop', '--time', '0', ...batch])
-    engine(labContainerRmArgs(...batch))
+    engine(labContainerRmArgs(...batch), LAB_CONTAINER_RM_TIMEOUT_MS)
   }
 }

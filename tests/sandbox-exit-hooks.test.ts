@@ -3,7 +3,6 @@
  * against a PATH-shimmed engine CLI, plus the owner-reap predicate and the non-blocking first-open sweep.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -14,6 +13,7 @@ import {
   removeContainersSync,
 } from '../src/server/runtime/sandbox/sandbox-exit-hooks.ts'
 import { LAB_DOCKER_ARGV_BATCH_SIZE } from '../src/server/runtime/sandbox/container-supervisor-contract.ts'
+import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { isOwnerReapable } from '../src/server/runtime/sandbox/worker-backend-owner.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 
@@ -56,11 +56,12 @@ async function endProcess(t: TestContext, signal: NodeJS.Signals | null) {
   chmodSync(join(dir, 'docker'), 0o755)
   const script = join(dir, 'child.mjs')
   writeFileSync(script, childSource(join(dir, 'state'), signal ? 'wait' : 'exit'))
-  const child = spawn(process.execPath, [script], {
+  await using teardown = new AsyncDisposableStack()
+  const { child } = spawnDisposable(teardown, process.execPath, [script], {
     env: { ...process.env, PATH: dir, DOCKER_HOST: 'unix:///run/kovo-test/docker.sock' },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  t.after(() => void child.kill('SIGKILL'))
+  assert.ok(child.stdout && child.stderr)
   let stderr = ''
   child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')))
   const closed = once(child, 'close') as Promise<[number | null, NodeJS.Signals | null]>
