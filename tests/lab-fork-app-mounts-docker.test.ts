@@ -173,7 +173,10 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   const stateDir = scratchDir(t, 'kfmm-state-')
   const io = {
     docker,
-    exec: { run: (argv: readonly string[], s?: AbortSignal) => docker([...argv], s), readSession: HERMETIC_READS },
+    exec: {
+      run: (argv: readonly string[], s?: AbortSignal) => docker([...argv], s),
+      readSession: HERMETIC_READS,
+    },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
   }
   const clones: AttachForkVolumeClone[] = []

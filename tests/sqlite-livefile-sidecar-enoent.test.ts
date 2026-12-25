@@ -332,7 +332,10 @@ test('a PostgreSQL server clone tolerates no vanished journal', async t => {
       servers: [{ container: LIVE_PG.container, aliases: ['db'] }],
     })
     const docker = b.edge(argv => engine.answer(argv) ?? '')
-    const exec = { run: async (argv: readonly string[]) => engine.answer(argv) ?? '', readSession: HERMETIC_READS }
+    const exec = {
+      run: async (argv: readonly string[]) => engine.answer(argv) ?? '',
+      readSession: HERMETIC_READS,
+    }
     const supervisor = new ContainerSupervisor({ docker, stateDir: b.dir, ownerPid: process.pid })
     const live = { live: LIVE_PG, networkName: NETWORK, fronts: () => [], signal: signal() }
     const spec = await inspectClonedServerSpec(PG_ADAPTER, exec, live)

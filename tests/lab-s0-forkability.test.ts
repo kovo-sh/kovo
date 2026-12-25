@@ -1213,7 +1213,10 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     const [web, cache] = [serviceOf(full, 'web'), serviceOf(full, 'cache')]
     for (const query of ['host=db', 'socket=/run/mysqld/mysqld.sock']) {
       const env = [`DATABASE_URL=mysql://app:s3cret@cache/app?${query}`]
-      const exec = { run: dockerShim(t, { ...full, containers: [{ ...web, env }, cache] }).run, readSession: HERMETIC_READS }
+      const exec = {
+        run: dockerShim(t, { ...full, containers: [{ ...web, env }, cache] }).run,
+        readSession: HERMETIC_READS,
+      }
       const meta = await inspectContainerMeta(exec, web.id, t.signal)
       const { anchored, gaps } = await dsnAliasAnchors(exec, [meta ?? assert.fail()], t.signal)
       assert.deepEqual([anchored, gaps.map(g => g.reason)], [[], ['dsn_unread']], query)
@@ -1231,7 +1234,10 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       ['/usr/local/bin:/usr/bin', []],
     ] as const) {
       const env = [`DB_DSN=${value}`]
-      const exec = { run: dockerShim(t, { ...full, containers: [{ ...web, env }, cache] }).run, readSession: HERMETIC_READS }
+      const exec = {
+        run: dockerShim(t, { ...full, containers: [{ ...web, env }, cache] }).run,
+        readSession: HERMETIC_READS,
+      }
       const meta = await inspectContainerMeta(exec, web.id, t.signal)
       const { anchored, gaps } = await dsnAliasAnchors(exec, [meta ?? assert.fail()], t.signal)
       assert.deepEqual([anchored, gaps.map(g => g.reason)], [[], reasons], value)
@@ -1345,7 +1351,11 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
   test('SQLite discovery walks every tmpfs target, and /dev/shm unless the engine mounts none', async t => {
     const web = bootedContainer('web', { tmpfs: { '/tmp': 'rw,size=64m', '/run/app/': '' } })
     const shim = dockerShim(t, bootedTopology(web))
-    const meta = await inspectContainerMeta({ run: shim.run, readSession: HERMETIC_READS }, web.id, t.signal)
+    const meta = await inspectContainerMeta(
+      { run: shim.run, readSession: HERMETIC_READS },
+      web.id,
+      t.signal,
+    )
     assert.ok(meta !== null)
     const roots: string[][] = []
     const exec = {

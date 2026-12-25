@@ -154,7 +154,10 @@ export function engineRun(t: TestContext, engine: EngineProbe) {
       throw new Error(`${bin} ${args.join(' ')} exited ${out.code}: ${out.stderr.trim()}`)
     return out.stdout
   }
-  const exec: DbPlantExecutor = { run: (argv, signal) => docker([...argv], signal), readSession: HERMETIC_READS }
+  const exec: DbPlantExecutor = {
+    run: (argv, signal) => docker([...argv], signal),
+    readSession: HERMETIC_READS,
+  }
   const labelled = (kind: 'container' | 'volume' | 'network'): string[] => {
     const all = kind === 'container' ? ['-a'] : []
     const args = [kind, 'ls', ...all, '-q', '--filter', `label=${runLabel}`]

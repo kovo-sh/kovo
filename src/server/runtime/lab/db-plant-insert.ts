@@ -144,7 +144,11 @@ export function canaryFormatOf(column: DbColumnSchema): ColumnCanaryFormat | nul
 }
 
 /** The SQL literal writing `plaintext` (minted in `format`) into its column: engine-typed for a uuid / json column. */
-export function canaryCellSql(d: DbEngineSql, format: ColumnCanaryFormat, plaintext: string): string {
+export function canaryCellSql(
+  d: DbEngineSql,
+  format: ColumnCanaryFormat,
+  plaintext: string,
+): string {
   switch (format) {
     case 'raw_token':
     case 'bounded_text':
@@ -560,7 +564,9 @@ function siblingCopy(
   const cell = d.ident(name)
   if (c.valueClass !== 'text' && c.valueClass !== 'uuid' && c.valueClass !== 'json') return cell
   const text = d.asText(d.column(name, c.form))
-  const hits = [`${CANARY_PREFIX}%`, `@${MINT_DOMAIN}%`].map(t => `${text} LIKE ${d.literal(`%${t}`)}`)
+  const hits = [`${CANARY_PREFIX}%`, `@${MINT_DOMAIN}%`].map(
+    t => `${text} LIKE ${d.literal(`%${t}`)}`,
+  )
   if (ledger.length > 0) hits.push(`${text} IN (${ledger.map(v => d.literal(v)).join(', ')})`)
   const fits = c.valueClass === 'text' && (c.maxLength === null || c.maxLength >= plaintext.length)
   return `CASE WHEN ${hits.join(' OR ')} THEN ${fits ? d.literal(plaintext) : 'NULL'} ELSE ${cell} END`

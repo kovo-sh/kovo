@@ -215,7 +215,10 @@ test('inspectPgServerSpec fails closed on a root data dir owner, a foreign netwo
     network: LIVE_NET,
     servers: [{ container: LIVE.container, aliases: ['db:5432'] }],
   })
-  const badExec = { run: async (argv: readonly string[]) => bad.answer(argv) ?? '', readSession: HERMETIC_READS }
+  const badExec = {
+    run: async (argv: readonly string[]) => bad.answer(argv) ?? '',
+    readSession: HERMETIC_READS,
+  }
   await assert.rejects(inspectPgServerSpec(badExec, input), /no fork can alias/)
 })
 

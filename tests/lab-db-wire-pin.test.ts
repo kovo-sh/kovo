@@ -273,7 +273,13 @@ describe('every SQLite client rung holds a real snapshot transaction', () => {
       const client = createSqlClient(conn, startup)
       assert.equal(await client.run('SELECT 1', 'read', live()), 'x\n')
       await assert.rejects(client.readSnapshot(live(), body), /startup_one_shot/)
-      assert.equal(await createSqlClient(conn, { run, readSession: HERMETIC_READS }).readSnapshot(live(), body), 'x\n')
+      assert.equal(
+        await createSqlClient(conn, { run, readSession: HERMETIC_READS }).readSnapshot(
+          live(),
+          body,
+        ),
+        'x\n',
+      )
     }
   })
 })

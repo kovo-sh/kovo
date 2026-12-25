@@ -254,7 +254,10 @@ describe('(3) the owner-create span reads under the round clock', () => {
     const core = {
       onCounter: (name: string) => void counters.push(name),
       dbSnapshots: bindLabDbSnapshotPort({
-        exec: { run: () => Promise.reject(new Error('the live DB was read')), readSession: HERMETIC_READS },
+        exec: {
+          run: () => Promise.reject(new Error('the live DB was read')),
+          readSession: HERMETIC_READS,
+        },
         connections: async () => ({ conns: [], gaps: [] }),
       }),
     }

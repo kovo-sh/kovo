@@ -140,7 +140,10 @@ describe('parseNetworkInspectContainers', () => {
 describe('lab sensors over both engines', () => {
   for (const engine of ['docker', 'podman'] as const) {
     it(`${engine}: fork peers bridge only the run relay and refuse the unlabelled sibling`, async () => {
-      const exec = { run: engineCli(engine, containersJson(engine, HOSTS)), readSession: HERMETIC_READS }
+      const exec = {
+        run: engineCli(engine, containersJson(engine, HOSTS)),
+        readSession: HERMETIC_READS,
+      }
       for (const networkName of [NETWORK, NETWORK_ID]) {
         const attested = await attestPgForkPeers(exec, {
           runId: RUN_ID,

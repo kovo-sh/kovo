@@ -103,7 +103,10 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
   const deps = {
     watchForkSensors: async () => async () => undefined,
     docker,
-    exec: { run: (argv: readonly string[], signal: AbortSignal) => docker([...argv], signal), readSession: HERMETIC_READS },
+    exec: {
+      run: (argv: readonly string[], signal: AbortSignal) => docker([...argv], signal),
+      readSession: HERMETIC_READS,
+    },
     discover: async () => ({ kind: 'discovered' as const, conns: [live] }),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
     s0: new S0Ledger(),

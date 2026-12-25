@@ -68,7 +68,11 @@ function harness(t: TestContext, mountArgs: readonly string[]) {
     stateDir: scratch(t),
     ownerPid: process.pid,
   })
-  const io = { docker, exec: { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS }, supervisor }
+  const io = {
+    docker,
+    exec: { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS },
+    supervisor,
+  }
   const input = {
     ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: PRIMARY, servers: [] },
     primaryMounts: readableMountsOfArgs(mountArgs),

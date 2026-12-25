@@ -97,7 +97,9 @@ export async function readSelectMany(
     const values = cells.map((alias, i) => {
       const column = s.columns[i]
       const cell =
-        column === undefined ? d.asText(d.nullOperand()) : cellSql(columnSql(d, graph, s.table, column))
+        column === undefined
+          ? d.asText(d.nullOperand())
+          : cellSql(columnSql(d, graph, s.table, column))
       return `${cell} AS ${alias}`
     })
     const keyCells = s.keyColumns.map(k => columnSql(d, graph, s.table, k))

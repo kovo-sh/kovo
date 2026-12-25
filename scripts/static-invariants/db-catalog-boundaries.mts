@@ -86,7 +86,7 @@ function portViolations(ctx: RepoInvariantContext): string[] {
 
 const executor = (mark: '' | '?'): string =>
   `export interface DbPlantExecutor {\n  run(argv: string[]): Promise<string>\n  readonly readSession${mark}: Reads\n}\n`
-const ARM = "export const arm = \"ALTER SYSTEM SET log_statement = 'all'\"\n"
+const ARM = 'export const arm = "ALTER SYSTEM SET log_statement = \'all\'"\n'
 const SETTINGS = "export const from = 'pg_catalog.pg_settings'\n"
 
 export const invariant: RepoInvariant = {

@@ -314,7 +314,10 @@ async function routerHarness(
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run: async argv => engine.answer(argv) ?? assert.fail(argv.join(' ')), readSession: HERMETIC_READS },
+    exec: {
+      run: async argv => engine.answer(argv) ?? assert.fail(argv.join(' ')),
+      readSession: HERMETIC_READS,
+    },
     discover: async () => opts.discovery,
     supervisor,
     universe,

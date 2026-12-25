@@ -81,7 +81,10 @@ function harness(t: TestContext, engine: ReturnType<typeof mysqlForkEngine>) {
       throw new Error(`engine: exec failed: ${args.join(' ')}`)
     return out ?? ''
   }
-  const exec = { run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s), readSession: HERMETIC_READS }
+  const exec = {
+    run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s),
+    readSession: HERMETIC_READS,
+  }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const io: ForkIo = { docker, exec, supervisor }
   return { io, exec, calls, stateDir }

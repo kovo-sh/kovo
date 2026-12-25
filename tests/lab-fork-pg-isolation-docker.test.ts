@@ -105,7 +105,10 @@ test('scripted: the isolation topology is one-way by construction and stop leave
   }
   const ingress = withForkIngress(fromTest(t), engineCli, CANNED_OK)
   const { docker } = ingress
-  const exec = { run: async (argv: readonly string[]) => engine.answer(argv) ?? '', readSession: HERMETIC_READS }
+  const exec = {
+    run: async (argv: readonly string[]) => engine.answer(argv) ?? '',
+    readSession: HERMETIC_READS,
+  }
   const stateDir = scratchDir(t, 'kfpi-')
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const io: ForkIo = { docker, exec, supervisor }
@@ -293,7 +296,10 @@ test(
 
     const stateDir = scratchDir(t, 'kfpi-live-')
     const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-    const exec = { run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s), readSession: HERMETIC_READS }
+    const exec = {
+      run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s),
+      readSession: HERMETIC_READS,
+    }
     const io: ForkIo = { docker, exec, supervisor }
     const live: PgLiveConnection = {
       engine: 'postgres',

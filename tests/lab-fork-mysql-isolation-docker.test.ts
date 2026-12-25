@@ -222,7 +222,10 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
 
   const stateDir = scratchDir(t, 'kfmi-state-')
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  const exec = { run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s), readSession: HERMETIC_READS }
+  const exec = {
+    run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s),
+    readSession: HERMETIC_READS,
+  }
   const io: ForkIo = { docker, exec, supervisor }
   const adapter = flavor.engine === 'mysql' ? MYSQL_ADAPTER : MARIADB_ADAPTER
   const live: MysqlLiveConnection = {
