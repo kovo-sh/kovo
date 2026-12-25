@@ -58,9 +58,13 @@ import {
 } from './pre-enqueue-phase-ms.mts'
 import { preEnqueueShardCliMode, runPreEnqueueShardCli } from './pre-enqueue-shard-run.mts'
 import { preEnqueueContractFailure } from './pre-enqueue-static-ratchets.mts'
-import type { ForkDiff } from './pre-enqueue-matched-guards.mts'
-import { preEnqueueFloorSuites, selectPreEnqueueScope } from './pre-enqueue-test-scope.mts'
-import { readGateFailureHistory } from './gate-failure-history.mts'
+import { mergedTreeTestScope } from './pre-enqueue-test-scope.mts'
+import {
+  gateFailureShellArgs,
+  gateFailureSource,
+  OWN_STATE,
+  resolveSentGateFailures,
+} from './pre-enqueue-gate-failures.mts'
 import { selectPreEnqueueTests } from './preflight-test-select.ts'
 import {
   formatProviderSecretFinding,
@@ -92,7 +96,6 @@ const TREE_SCRIPT = 'scripts/lib/pre-enqueue-check.mts'
 const SHA_RE = /^[0-9a-f]{40}$/
 /** The impacted fast suites run by default; `0` is the only opt-out (static-only). */
 export const PRE_ENQUEUE_RUN_TESTS_ENV = 'KOVO_PRE_ENQUEUE_RUN_TESTS'
-const STATIC_ONLY = 'static-only'
 /** Failure-body prefix of the compact contract-suite fix-up diagnostics (`preEnqueueContractFailure`). */
 const CONTRACT_FAIL_TAG = 'PRE_ENQUEUE_CONTRACT_FAIL'
 /** Summary-line tags (`formatPreEnqueueLine`) and the dispatcher's log prefix: the perf digest matches these. */
@@ -101,8 +104,6 @@ export const PRE_ENQUEUE_LINE_TAG = {
   fail: 'PRE_ENQUEUE_FAIL',
 } as const
 export const DISPATCH_LOG_PREFIX = '[kovo-dispatch] '
-/** checkMergedTree's selection label of a fixed (here: empty) test list. */
-const PIN_ONLY_SELECTION = 'pin-only:'
 const runsTests = (env: Env): boolean => env[PRE_ENQUEUE_RUN_TESTS_ENV] !== '0'
 /** `node-runtime`: the gate runner (scripts/run-fast-tests.sh, which selects the mise.toml-pinned node itself) still
  * ran off the pin on a host that has the pinned install (infra, never auto-repaired). */
@@ -350,7 +351,10 @@ function checkInScratch(
       setup.lap('checkout')
       const diff = { changed: prep.changedFiles, mainChanged: prep.mainChangedFiles }
       const checked = planTimed(
-        () => testScope(env, deps.tests, stats, { wt, diff }),
+        () => {
+          const tree = { wt, diff, gateFailures: OWN_STATE }
+          return mergedTreeTestScope(runsTests(env), env, deps.tests, stats, tree)
+        },
         scope =>
           memoCheckMergedTree(wt, prep, scope.stats, { ...deps, ...scope, git, env: runEnv }),
       )
@@ -365,37 +369,6 @@ function checkInScratch(
     conclusive: verdict => verdict,
     inconclusive: (fault, detail) => deferToMergeGate(fault, detail, stats),
   })
-}
-
-/**
- * The merged-tree check's test scope: a pinned list as given; else (default) the `tree`'s impacted suites plus its
- * floor suites (`selectPreEnqueueScope`; no tree: checkMergedTree selects); opted out: the floor suites alone
- * (`preEnqueueFloorSuites`), its passing verdict labelled `static-only` when there are none (tsc + static ratchets).
- */
-function testScope(
-  env: Env,
-  tests: readonly string[] | undefined,
-  stats: Stats,
-  tree: { wt: string; diff: ForkDiff } | null,
-): { tests?: readonly string[]; stats: Stats } {
-  if (tests || (runsTests(env) && !tree)) return { tests, stats }
-  const scope = (t: NonNullable<typeof tree>) => {
-    if (runsTests(env))
-      return selectPreEnqueueScope(t.wt, t.diff, env, readGateFailureHistory(t.wt, env))
-    const floor = preEnqueueFloorSuites(t.wt, t.diff, env)
-    const { tests, matchedGuards } = floor
-    return { tests, selection: floor.why || STATIC_ONLY, matchedGuards }
-  }
-  const none = { tests: [], selection: STATIC_ONLY, matchedGuards: 0 }
-  const pick = tree ? scope(tree) : none
-  // Only checkMergedTree's fixed-list label is replaced: docs-lane / failure labels pass through.
-  // Only a scope that matched guards reports a count (an unmatched verdict keeps its shape).
-  const guards = pick.matchedGuards ? { matchedGuards: pick.matchedGuards } : {}
-  const scoped: Stats = (n, deferred, selection) =>
-    selection.startsWith(PIN_ONLY_SELECTION)
-      ? { ...stats(n, 0, pick.selection), ...guards }
-      : stats(n, deferred, selection)
-  return { tests: pick.tests, stats: scoped }
 }
 
 /**
@@ -468,11 +441,15 @@ export function runPlacedPreEnqueueCheck(
       if (p.where === 'unplaced') return unplaced(p.reason)
       if (p.where === 'local') return local(p.why)
       const fanout = runsTests(env)
+      // The node selects the tests, but only this host has the train's failure history: read once, sent to either path.
+      const gateFailures =
+        fanout && !pinned
+          ? resolveSentGateFailures(input.repoRoot, env, input.branch, prep.changedFiles)
+          : null
       const primary = { repo: input.repoRoot, ...prep, primary: p }
       const sharded =
-        fanout &&
-        !pinned &&
-        tryPreEnqueueFanout(primary, stats, {
+        gateFailures &&
+        tryPreEnqueueFanout({ ...primary, gateFailures }, stats, {
           spawn,
           env,
           step,
@@ -487,8 +464,9 @@ export function runPlacedPreEnqueueCheck(
       const prefix = `${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${PRE_ENQUEUE_RUN_TESTS_ENV}=${fanout ? 1 : 0} `
       const mode = pinned ? ' --pinned' : ''
       const files = pinned ? ` --files ${shellQuote(JSON.stringify(pinned))}` : ''
+      const sent = gateFailures ? gateFailureShellArgs(gateFailures) : ''
       // GATE-CPU-PRIORITY: an advisory pre-enqueue check never competes with a landing gate on the node.
-      const tree = `node ${TREE_SCRIPT} tree --main ${prep.main} --tip ${prep.tip}${mode}${files}`
+      const tree = `node ${TREE_SCRIPT} tree --main ${prep.main} --tip ${prep.tip}${mode}${files}${sent}`
       const gateCmd = `${prefix}${laneExecCmd('advisory', tree)}`
       const range = { head: prep.merged, base: prep.main, baseRef: 'main', gateCmd }
       const timeoutMs = PRE_ENQUEUE_REMOTE_TIMEOUT_MS
@@ -518,7 +496,7 @@ export function runPlacedPreEnqueueCheck(
 /**
  * Pool-node entry: `node scripts/lib/pre-enqueue-check.mts tree --main <sha> --tip <sha>` with cwd = a
  * checkout of the merged commit (the remote-gate worktree). `--pinned --files <json>` selects a fixed
- * list for the whole-tree gate. Prints one `PRE_ENQUEUE_RESULT <json>` line;
+ * list for the whole-tree gate; `--gate-failures <json>` is the coordinator's failure history. Prints one `PRE_ENQUEUE_RESULT <json>` line;
  * exit 0 pass, 1 fail, 2 usage, 75 infrastructure fault.
  */
 export function runPreEnqueueTreeCli(
@@ -528,8 +506,9 @@ export function runPreEnqueueTreeCli(
   const flag = (f: string) => (argv.includes(f) ? (argv[argv.indexOf(f) + 1] ?? '') : '')
   const main = flag('--main')
   const tip = flag('--tip')
-  if (argv[0] !== 'tree' || !SHA_RE.test(main) || !SHA_RE.test(tip)) {
-    io.out('usage: pre-enqueue-check.mts tree --main <sha> --tip <sha>')
+  const gateFailures = gateFailureSource(argv)
+  if (argv[0] !== 'tree' || !SHA_RE.test(main) || !SHA_RE.test(tip) || !gateFailures) {
+    io.out('usage: pre-enqueue-check.mts tree --main <sha> --tip <sha> [--gate-failures <json>]')
     return 2
   }
   const started = Date.now()
@@ -564,7 +543,10 @@ export function runPreEnqueueTreeCli(
       ? { kind: 'tsc-and-tests' as const, checksPassed }
       : undefined
   const r = planTimed(
-    () => testScope(io.env, tests, stats, diff && { wt: io.cwd, diff }),
+    () => {
+      const tree = diff && { wt: io.cwd, diff, gateFailures }
+      return mergedTreeTestScope(runsTests(io.env), io.env, tests, stats, tree)
+    },
     scope =>
       memoCheckMergedTree(io.cwd, { main, changedFiles }, scope.stats, {
         git: defaultGit,

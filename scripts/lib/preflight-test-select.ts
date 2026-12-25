@@ -46,9 +46,8 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { liveTimingsLocation, readLiveTimings } from './fast-test-timings-live.mts'
 import {
-  promotedGateFailures,
+  promotableGateFailures,
   readGateFailureHistory,
-  recentFailuresElsewhere,
   type GateFailureHistory,
 } from './gate-failure-history.mts'
 import {
@@ -159,7 +158,7 @@ export interface PreflightTestOptions {
   readonly jobs: number
   /** Expected suite duration (ms), normally `readExpectedTimings(repoRoot)`. */
   readonly expectedMs: (file: string) => number
-  /** Merge-gate failures already recorded (`readGateFailureHistory`; `NO_GATE_FAILURE_HISTORY` without train state). */
+  /** Merge-gate failures already recorded: read from this host's train state, sent by the coordinator, or none. */
   readonly gateFailures: GateFailureHistory
 }
 
@@ -353,10 +352,9 @@ export function selectPreflightTests(
       m => inUniverse.has(m.test) && changed.some(f => m.trigger.test(f)),
     ).map(m => m.test)
     // Recorded gate failures of an overlapping change: must-run like a mandatory pin (outside the budget).
-    const promoted = promotedGateFailures(opts.gateFailures, changed).filter(
-      t => inUniverse.has(t) && !pins.includes(t),
-    )
-    const recent = recentFailuresElsewhere(opts.gateFailures).filter(
+    const recorded = promotableGateFailures(opts.gateFailures, changed)
+    const promoted = recorded.overlap.filter(t => inUniverse.has(t) && !pins.includes(t))
+    const recent = recorded.recent.filter(
       t => inUniverse.has(t) && !pins.includes(t) && !promoted.includes(t),
     )
     // The repo-guard scan runs only for a recent failure the import graph does not already reach.
@@ -404,7 +402,7 @@ export function selectPreflightTests(
     const maxHop = Math.max(...selectedTests.map(t => hopsByTest[t]!))
     const estimatedWallMs = Math.round(totalMs / jobs)
     const pinNote = pins.length ? `, mandatory: ${pins.join(', ')}` : ''
-    const unreadable = opts.gateFailures.unreadable
+    const { unreadable } = recorded
     const promotedNote =
       `; ${promoted.length} promoted from recorded gate failures, ` +
       `${promotedRecent.length} from recent failures of other branches` +
@@ -459,7 +457,7 @@ export function resolveFastTestJobs(
 }
 
 /** `worker-gate.sh --preflight` / pre-enqueue entry: env-resolved budget, runner job count, runner timing model, and
- *  the caller's recorded gate failures (`readGateFailureHistory`). */
+ *  the caller's recorded gate failures (`GateFailureHistory`). */
 export function selectGatePreflightTests(
   root: string,
   changedFiles: readonly string[],

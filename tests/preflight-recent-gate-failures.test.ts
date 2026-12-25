@@ -191,8 +191,9 @@ describe('recent gate failures of other branches (fixture repo)', () => {
       ],
     }
     const state = stateWith(t, { [LEDGER]: { observations: [row], filed: [] } })
-    const { recent } = readGateFailureHistory(root, envFor(state, 1))
-    assert.deepEqual(recent, [{ branch: 'agents/other', test: FAR }])
+    const history = readGateFailureHistory(root, envFor(state, 1))
+    assert.ok(history.kind === 'local')
+    assert.deepEqual(history.recent, [{ branch: 'agents/other', test: FAR }])
   })
 
   test('the real sweep writes rows the selection reads', t => {

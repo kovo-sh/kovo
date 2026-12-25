@@ -59,7 +59,13 @@ function overlap() {
     return f.child
   }
   const out: string[] = []
-  const exit = runPlanOverlap({ main: SHA('a'), tip: SHA('b'), out: l => void out.push(l), spawn })
+  const exit = runPlanOverlap({
+    main: SHA('a'),
+    tip: SHA('b'),
+    gateFailures: { kind: 'own-state' },
+    out: l => void out.push(l),
+    spawn,
+  })
   return { checks, plan, spawned, out, exit }
 }
 

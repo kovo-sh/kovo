@@ -7,6 +7,8 @@
  *   - `--checks`: the fanout's shard-1 entry (`pre-enqueue-sharded.mts` runs it through `pool-scheduler.mjs
  *     remote-gate` in the advisory lane): the plan beside the `tree --checks-only` tsc + static run in the same
  *     checkout (`pre-enqueue-plan-overlap.mts`), so the plan overlaps the checks instead of preceding them.
+ *   - `--gate-failures <json>` (either mode): the recorded gate failures the coordinator resolved for this branch
+ *     (`pre-enqueue-gate-failures.mts`); a pool node has no train state of its own.
  */
 import { spawnSync as nodeSpawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
@@ -22,7 +24,8 @@ import {
   type ShardPlan,
 } from './pre-enqueue-plan-overlap.mts'
 import { selectPreEnqueueScope } from './pre-enqueue-test-scope.mts'
-import { readGateFailureHistory } from './gate-failure-history.mts'
+import type { GateFailureHistory } from './gate-failure-history.mts'
+import { gateFailuresFrom, gateFailureSource } from './pre-enqueue-gate-failures.mts'
 
 type Env = Record<string, string | undefined>
 type GitOut = { code: number; stdout: string; stderr?: string }
@@ -55,8 +58,9 @@ function planShards(
   main: string,
   env: Env,
   spawn: SpawnText,
+  gateFailures: GateFailureHistory,
 ): ShardPlan | null {
-  const pick = selectPreEnqueueScope(wt, diff, env, readGateFailureHistory(wt, env))
+  const pick = selectPreEnqueueScope(wt, diff, env, gateFailures)
   if (!canShardPreEnqueue(pick.tests, env)) return null
   return isDocsLane(main, preEnqueueCommand(wt, env, spawn)) ? null : pick
 }
@@ -73,15 +77,23 @@ export function runPlanCli(
 ): number | Promise<number> {
   const flag = (f: string) => (argv.includes(f) ? (argv[argv.indexOf(f) + 1] ?? '') : '')
   const [main, tip] = [flag('--main'), flag('--tip')]
-  if (!SHA_RE.test(main) || !SHA_RE.test(tip)) {
-    io.out(`usage: ${PLAN_SCRIPT} --main <sha> --tip <sha> [--checks]`)
+  const source = gateFailureSource(argv)
+  if (!SHA_RE.test(main) || !SHA_RE.test(tip) || !source) {
+    io.out(`usage: ${PLAN_SCRIPT} --main <sha> --tip <sha> [--checks] [--gate-failures <json>]`)
     return 2
   }
   if (argv.includes('--checks'))
-    return runPlanOverlap({ main, tip, out: io.out, spawn: overlapSpawn(io.cwd, io.env) })
+    return runPlanOverlap({
+      main,
+      tip,
+      gateFailures: source,
+      out: io.out,
+      spawn: overlapSpawn(io.cwd, io.env),
+    })
   const t0 = performance.now()
   const diff = forkDiff(defaultGit, io.cwd, main, tip)
-  const plan = planShards(io.cwd, diff, main, io.env, nodeSpawnSync as SpawnText)
+  const gateFailures = gateFailuresFrom(source, io.cwd, io.env)
+  const plan = planShards(io.cwd, diff, main, io.env, nodeSpawnSync as SpawnText, gateFailures)
   io.out(formatPlanLine({ plan, planMs: Math.round(performance.now() - t0) }))
   return 0
 }
