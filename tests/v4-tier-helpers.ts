@@ -691,7 +691,6 @@ export async function stopExecution(engine: {
   active?: { size: number }
   coordinator?: { size: number }
   threatModeling?: { size: number }
-  plannerTasks?: { size: number }
   runAuthInFlight?: { size: number }
 }) {
   await engine.stop()
@@ -701,7 +700,6 @@ export async function stopExecution(engine: {
       (engine.active?.size ?? 0) +
       (engine.coordinator?.size ?? 0) +
       (engine.threatModeling?.size ?? 0) +
-      (engine.plannerTasks?.size ?? 0) +
       (engine.runAuthInFlight?.size ?? 0)
     if (busy === 0) break
     await delay(25)

@@ -22,8 +22,6 @@
     "src/server/engine/index.ts:V9Option7ExecutionSeam.onEvent",
     "src/server/engine/index.ts:V9Option7ExecutionSeam.onTurn",
     "src/server/engine/index.ts:V9Option7ExecutionSeam.signal",
-    "src/server/orchestration/assignments/exec-dispatch-runner.ts:DisposeRunStateHooks.onDetLeadConsumedIds",
-    "src/server/orchestration/assignments/exec-dispatch-runner.ts:DisposeRunStateHooks.onStepIds",
     "src/server/orchestration/assignments/oob-drain.ts:FinalizeHost.collectFailureGaps",
     "src/server/orchestration/assignments/oob-drain.ts:FinalizeHost.drain",
     "src/server/orchestration/assignments/oob-drain.ts:FinalizeHost.onError",

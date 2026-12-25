@@ -259,7 +259,7 @@ export function stageFailureTelemetry(result: StageResult<unknown>): {
 /**
  * Advisory stages degrade VISIBLY: for every non-`ok` result, emit ONE secret-free structured event
  * (stage ids, reason codes, error class names — never raw messages) through `emit`, so a silently
- * missing seam (e.g. `policyLeads` / `sdlOperations`) can never masquerade as "nothing found". If the
+ * missing seam (e.g. `routeIr` / `sdlOperations`) can never masquerade as "nothing found". If the
  * sink itself fails, a token-free console line is the terminal fallback. Returns the count reported.
  */
 export function reportDegradedStages(

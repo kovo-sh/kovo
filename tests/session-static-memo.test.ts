@@ -75,6 +75,7 @@ function pass(repoDir: string, opts: { deadlineMs?: number } = {}): Pass {
     run: { id: 'run_static_memo' } as Run,
     assignmentId: 'asg_memo',
     repoDir,
+    mountedRepos: [],
     deadlineMs: opts.deadlineMs ?? Number.POSITIVE_INFINITY,
   })
   return {

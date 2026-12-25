@@ -37,7 +37,6 @@ import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts
 import type { recordWireExchange } from '../verify/exchange-recorder.ts'
 import type { createFindingSink, FindingSink } from '../verify/finding-sink.ts'
 import type { OobTargetScope } from '../verify/coding-prove/oob-round-drain.ts'
-import type { IntraTenantRolePremise } from '../kernel/oracles/intra-tenant-rbac.ts'
 import type { ConfirmedOperationLedger } from '../verify/leads/lead-admission.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 import type { AssetFrontierStoreOptions } from './engine-types.ts'
@@ -166,8 +165,6 @@ export interface LiveRunSession {
   readonly routes: GridRoute[]
   readonly repoDir: string | null
   readonly sdlOperations: readonly GraphqlSdlOperation[]
-  readonly policyLeads: readonly [] // retired static extractor (`SessionStaticSurface.policyLeads`)
-  readonly hostRolePremises: readonly IntraTenantRolePremise[]
   readonly confirmedOperations: ConfirmedOperationLedger // Tier 2: committed Tier 1 confirmations (lead selector)
   /** C32 W1: same-tenant live role-denial evidence (Plane-1 replay + swarm egress taps; both modes share it). */
   readonly liveRoleDenialLedger: LiveRoleDenialLedger

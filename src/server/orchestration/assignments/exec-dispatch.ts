@@ -10,26 +10,18 @@ import {
   extractPrefixedRunId,
   makeBackedMap,
   makeBackedSet,
-  type DisposeRunStateHooks,
   type RunBooleanField,
   type RunOptionalField,
   type RunOrchestrationState,
   type RunSubSetField,
 } from './exec-dispatch-runner.ts'
 
-export type {
-  AssignmentThroughputMetrics, PhaseRequestBudgets, StructuredStepTarget, TurnLatencySummary,
-} from './exec-dispatch-types.ts'
-export {
-  PROVIDER_STALL_TURN_MS, classifyWorkerErrorToStepStatus, percentile, summarizeTurnLatencies,
-} from './exec-dispatch-helpers.ts'
+export type { PhaseRequestBudgets } from './exec-dispatch-types.ts'
+export { classifyWorkerErrorToStepStatus } from './exec-dispatch-helpers.ts'
 export {
   createRunOrchestrationState,
 } from './exec-dispatch-runner.ts'
-export type {
-  DisposeRunStateHooks, RunAgenticLaneJob, RunGapValidationCounts, RunOobDrainSummary, RunOrchestrationState,
-  RunProofObligationCounts,
-} from './exec-dispatch-runner.ts'
+export type { RunOobDrainSummary, RunOrchestrationState } from './exec-dispatch-runner.ts'
 
 /**
  * v6 budget split (Phase-B starvation fix). The run's `budgetRequests` is one shared ledger, but
@@ -82,7 +74,7 @@ export function parseEnvPhaseBConcurrencyOverride(env: NodeJS.ProcessEnv = proce
 /**
  * Cohesive per-run state store backing `Execution`.
  * Exposes live `Map`/`Set` projection views for legacy external adapters while guaranteeing that
- * a single `disposeRun(runId)` call cancels timers/controllers and reclaims every field atomically.
+ * a single `disposeRun(runId)` call aborts in-flight auth and reclaims every field atomically.
  */
 export class RunOrchestrationStateStore {
   private readonly byRun = new Map<string, RunOrchestrationState>()
@@ -101,22 +93,17 @@ export class RunOrchestrationStateStore {
     return state
   }
 
-  /** Single-call atomic cleanup of all per-run orchestration state, timers, and abort controllers. */
-  disposeRun(runId: string, hooks?: DisposeRunStateHooks): boolean {
+  /** Single-call atomic cleanup of all per-run orchestration state and abort controllers. */
+  disposeRun(runId: string): boolean {
     const state = this.byRun.get(runId)
     if (!state) return false
-    try { state.plannerTimerCancel?.() } catch { /* ignore */ }
     try { state.runAuthInFlight?.abort() } catch { /* ignore */ }
-    try { state.agenticLaneJob?.controller.abort(new Error('run disposed')) } catch { /* ignore */ }
-    try { state.runLifecycleUnsub?.() } catch { /* ignore */ }
-    if (state.stepIds && hooks?.onStepIds) hooks.onStepIds(state.stepIds)
-    if (state.detLeadConsumedIds && hooks?.onDetLeadConsumedIds) hooks.onDetLeadConsumedIds(state.detLeadConsumedIds)
     this.byRun.delete(runId)
     return true
   }
 
-  clear(hooks?: DisposeRunStateHooks): void {
-    for (const runId of [...this.byRun.keys()]) this.disposeRun(runId, hooks)
+  clear(): void {
+    for (const runId of [...this.byRun.keys()]) this.disposeRun(runId)
   }
 
   /** Live `Map<runId, V>` projection over an optional field of `RunOrchestrationState`. */

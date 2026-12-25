@@ -36,7 +36,6 @@ describe('(a) seam bridge rt.vault.listConcreteGets', () => {
       },
       v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '{}' }),
       allowedOrigins: [ORIGIN],
-      hostRolePremises: [],
       principals: [],
       wireCatalog: catalog,
       routes: [],

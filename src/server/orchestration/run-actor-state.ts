@@ -2,19 +2,14 @@
  * C15 split of `src/server/run-actor.ts` — per-run supervision state:
  *  - the structured `TaskSupervisor` backed by `RunContext` (`trackTask` + chained `AbortController`s), whose
  *    per-task abort links are owned by a per-task `core/fx` scope that detaches them when the task settles;
- *  - the idempotent process-level `unhandledRejection` safety net for orphaned run aborts;
- *  - the per-run split request budget tracker (Phase A floor / Phase B agents).
+ *  - the idempotent process-level `unhandledRejection` safety net for orphaned run aborts.
  * `run-actor.ts` re-exports every public symbol here unchanged.
  */
-import type { PhaseRequestBudgets } from './assignments/exec-dispatch.ts'
 import { KillSwitchTrippedError } from '../kill-switch.ts'
 import { RunAbortError, RunContext } from '../run-context.ts'
 import { RunScope as NativeRunScope } from '../core/fx/run-scope.ts'
-import type { Run, Store } from '../store.ts'
 import type {
   OrphanedRejectionLogEntry,
-  PhaseRequestState,
-  RequestBudgetSnapshot,
   SpawnTaskOptions,
   SupervisedTask,
   TaskDrainResult,
@@ -290,8 +285,8 @@ export function installRunActorRejectionGuard(
   const listener = (reason: unknown) => {
     const isAbort = isOrphanedRunAbortError(reason)
     if (!isAbort) return
-    const message =
-      reason instanceof Error ? reason.message.slice(0, 240) : String(reason).slice(0, 240)
+    const text: string = reason instanceof Error ? reason.message : String(reason)
+    const message = text.slice(0, 240)
     try {
       logger({
         kind: 'run_actor.orphaned_abort_rejection',
@@ -316,211 +311,5 @@ export function installRunActorRejectionGuard(
       process.off('unhandledRejection', record.listener)
       delete g[REJECTION_GUARD_SYMBOL]
     }
-  }
-}
-
-export class PhaseRequestBudgetTracker {
-  private readonly storage: Store
-  private readonly budgets: PhaseRequestBudgets | null
-  private readonly safeEvent: (
-    runId: string,
-    kind: string,
-    message: string,
-    detail?: Record<string, unknown>,
-  ) => void
-  readonly stateByRun = new Map<string, PhaseRequestState>()
-  readonly terminationReasonByRun = new Map<string, string>()
-
-  constructor(
-    storage: Store,
-    budgets: PhaseRequestBudgets | null,
-    safeEvent: (
-      runId: string,
-      kind: string,
-      message: string,
-      detail?: Record<string, unknown>,
-    ) => void,
-  ) {
-    this.storage = storage
-    this.budgets = budgets
-    this.safeEvent = safeEvent
-  }
-
-  get enabled(): boolean {
-    return this.budgets !== null
-  }
-
-  beginPhase(run: Run, phase: 'floor' | 'agent'): PhaseRequestState | null {
-    if (!this.budgets) return null
-    const existing = this.stateByRun.get(run.id)
-    if (existing) return existing
-    const state: PhaseRequestState = {
-      floorBudget: this.budgets.floor,
-      agentBudget: this.budgets.agent,
-      baselineRequests: run.spentRequests,
-      floorRequests: 0,
-      floorSettled: phase === 'agent',
-      floorBudgetExhausted: false,
-      agentBudgetExhausted: false,
-      agentExhaustedReported: false,
-      floorExhaustedReported: false,
-      agentSettled: false,
-      agentRequests: 0,
-    }
-    this.stateByRun.set(run.id, state)
-    this.safeEvent(
-      run.id,
-      'request_budget.phase_started',
-      phase === 'floor'
-        ? `Phase A request allowance ${state.floorBudget}; Phase B allowance ${state.agentBudget} (split budgets; no borrowing).`
-        : `Phase B request allowance ${state.agentBudget} (no Phase-A floor in this run).`,
-      {
-        phase,
-        floorRequestBudget: state.floorBudget,
-        agentRequestBudget: state.agentBudget,
-        totalRequestBudget: run.budgetRequests > 0 ? run.budgetRequests : null,
-        spentRequestsAtStart: state.baselineRequests,
-      },
-    )
-    return state
-  }
-
-  settleFloor(runId: string, reason: string): void {
-    const state = this.stateByRun.get(runId)
-    if (!state || state.floorSettled) return
-    let run: Run
-    try {
-      run = this.storage.run(runId)
-    } catch {
-      return
-    }
-    state.floorRequests = Math.max(0, run.spentRequests - state.baselineRequests)
-    state.floorSettled = true
-    state.floorBudgetExhausted = state.floorRequests >= state.floorBudget
-    this.safeEvent(
-      runId,
-      'request_budget.floor_settled',
-      `Phase A used ${state.floorRequests}/${state.floorBudget} request(s); Phase B allowance is ${state.agentBudget}.`,
-      {
-        phase: 'floor',
-        reason,
-        floorRequests: state.floorRequests,
-        floorRequestBudget: state.floorBudget,
-        agentRequestBudget: state.agentBudget,
-        totalRequestBudget: run.budgetRequests > 0 ? run.budgetRequests : null,
-        spentRequestsAtStart: state.baselineRequests,
-        spentRequestsAtSettle: run.spentRequests,
-        floorBudgetExhausted: state.floorBudgetExhausted,
-      },
-    )
-    if (state.floorBudgetExhausted && !state.floorExhaustedReported) {
-      state.floorExhaustedReported = true
-      this.safeEvent(
-        runId,
-        'request_budget.floor_exhausted',
-        `Phase A floor exhausted its ${state.floorBudget}-request allowance; Phase B keeps its own allowance.`,
-        {
-          phase: 'floor',
-          floorRequests: state.floorRequests,
-          floorRequestBudget: state.floorBudget,
-        },
-      )
-    }
-  }
-
-  settleAgent(runId: string, reason: string): void {
-    const state = this.stateByRun.get(runId)
-    if (!state || !state.floorSettled || state.agentSettled) return
-    let run: Run
-    try {
-      run = this.storage.run(runId)
-    } catch {
-      return
-    }
-    state.agentRequests = Math.max(
-      0,
-      run.spentRequests - state.baselineRequests - state.floorRequests,
-    )
-    state.agentSettled = true
-    if (state.agentRequests >= state.agentBudget) state.agentBudgetExhausted = true
-    this.safeEvent(
-      runId,
-      'request_budget.phase_ended',
-      `Phase B used ${state.agentRequests}/${state.agentBudget} request(s) (floor ${state.floorRequests}/${state.floorBudget}).`,
-      {
-        phase: 'agent',
-        reason,
-        agentRequests: state.agentRequests,
-        agentRequestBudget: state.agentBudget,
-        floorRequests: state.floorRequests,
-        floorRequestBudget: state.floorBudget,
-        totalRequestBudget: run.budgetRequests > 0 ? run.budgetRequests : null,
-        agentBudgetExhausted: state.agentBudgetExhausted,
-        terminationReason: this.terminationReasonByRun.get(runId) ?? null,
-      },
-    )
-  }
-
-  remaining(run: Run): number | null {
-    const runRemaining =
-      run.budgetRequests > 0 ? Math.max(0, run.budgetRequests - run.spentRequests) : null
-    if (!this.budgets) return runRemaining
-    const state = this.stateByRun.get(run.id)
-    if (!state) return runRemaining
-    const spent = Math.max(0, run.spentRequests - state.baselineRequests)
-    const phaseRemaining = state.floorSettled
-      ? Math.max(0, state.agentBudget - Math.max(0, spent - state.floorRequests))
-      : Math.max(0, state.floorBudget - spent)
-    if (state.floorSettled && phaseRemaining <= 0) state.agentBudgetExhausted = true
-    return runRemaining === null ? phaseRemaining : Math.min(phaseRemaining, runRemaining)
-  }
-
-  snapshot(runId: string, floorReportedRequests: number): RequestBudgetSnapshot {
-    let run: Pick<Run, 'spentRequests' | 'budgetRequests'>
-    try {
-      run = this.storage.run(runId)
-    } catch {
-      run = { spentRequests: 0, budgetRequests: 0 }
-    }
-    const state = this.stateByRun.get(runId) ?? null
-    const totalRequestBudget = run.budgetRequests > 0 ? run.budgetRequests : null
-    const terminationReason = this.terminationReasonByRun.get(runId) ?? null
-    if (!this.budgets) {
-      return {
-        requestBudgetMode: 'single',
-        floorRequests: floorReportedRequests,
-        floorRequestBudget: null,
-        agentRequests: Math.max(0, run.spentRequests - floorReportedRequests),
-        agentRequestBudget: null,
-        totalRequestBudget,
-        floorBudgetExhausted: false,
-        agentBudgetExhausted: false,
-        terminationReason,
-      }
-    }
-    const floorRequests = state?.floorSettled
-      ? state.floorRequests
-      : Math.max(0, run.spentRequests - (state?.baselineRequests ?? run.spentRequests))
-    const agentRequests = state
-      ? state.agentSettled
-        ? state.agentRequests
-        : Math.max(0, run.spentRequests - state.baselineRequests - floorRequests)
-      : 0
-    return {
-      requestBudgetMode: 'split',
-      floorRequests,
-      floorRequestBudget: state?.floorBudget ?? this.budgets.floor,
-      agentRequests,
-      agentRequestBudget: state?.agentBudget ?? this.budgets.agent,
-      totalRequestBudget,
-      floorBudgetExhausted: state?.floorBudgetExhausted ?? false,
-      agentBudgetExhausted: state?.agentBudgetExhausted ?? false,
-      terminationReason,
-    }
-  }
-
-  deleteRun(runId: string): void {
-    this.stateByRun.delete(runId)
-    this.terminationReasonByRun.delete(runId)
   }
 }
