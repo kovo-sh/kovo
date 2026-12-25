@@ -48,7 +48,6 @@
     }
   ],
   "baselinedExports": [
-    "src/server/boundary/transport/broker-origin-remap.ts::createGrantLoopbackOriginRemap",
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTAINER_DIR",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTEXT_ENV",
@@ -74,12 +73,6 @@
     "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential"
   ],
   "ticketedAdditions": [
-    {
-      "key": "src/server/boundary/transport/broker-origin-remap.ts::createGrantLoopbackOriginRemap",
-      "owner": "c58-w0-broker-origin-remap",
-      "ticket": "C58-M6-RETEST-ORIGIN-REMAP-CONSUMER",
-      "expires": "2027-01-11"
-    },
     {
       "key": "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
       "owner": "c58-w0-budgets",
