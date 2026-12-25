@@ -28,7 +28,7 @@ import {
 } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
-import { contractRoleSlotGap } from './prove-role-arity.ts'
+import { arityRoleSlotGap, roleSlotGapReject, type RoleArity } from './prove-role-arity.ts'
 
 /** Canonical `--prove` name of the route (registry row in `oracle-spec-registry.ts`). */
 export const XFF_RATELIMIT_ORACLE = 'xff_ratelimit_bypass'
@@ -36,6 +36,12 @@ const STAGE = XFF_RATELIMIT_ORACLE
 const SINGLE_ROLES = ['spoofed', 'spoofedFollowUp', 'postSpoofControl'] as const
 /** The settlement's own `baseline` arity (the kernel's under-limit baseline run). */
 const MIN_BASELINE_ARMS = 3
+const ROLE_ARITY = {
+  baseline: { min: MIN_BASELINE_ARMS, max: Infinity },
+  spoofed: { min: 1, max: 1 },
+  spoofedFollowUp: { min: 1, max: 1 },
+  postSpoofControl: { min: 1, max: 1 },
+} as const satisfies Record<'baseline' | (typeof SINGLE_ROLES)[number], RoleArity>
 /** Credential identity of a wire the broker attested carried no credential (every arm of an anonymous round). */
 const NO_CREDENTIAL_WIRE = createHash('sha256')
   .update('kovo:no-credential-wire', 'utf8')
@@ -152,32 +158,14 @@ export function settleXffRateLimitRound(
     const tags = new Set(roleTagsWithSynonyms(modes, role))
     return state.exchanges.filter(e => e.roleTag !== undefined && tags.has(e.roleTag))
   }
-  const slotGap = () =>
-    contractRoleSlotGap(core.personaMap.keys(), state.exchanges, modes, {
-      baseline: MIN_BASELINE_ARMS,
-    })
-  const baselineArms = armsOf('baseline')
-  if (baselineArms.length < MIN_BASELINE_ARMS)
-    return withRejectFacts(
-      reject(
-        'missing_witness_role',
-        `Send >= ${MIN_BASELINE_ARMS} baseline arms, each kovo.bind({ baseline: res }) (got ${baselineArms.length}).`,
-      ),
-      slotGap(),
-    )
-  const singles: RecordedProveExchange[] = []
-  for (const role of SINGLE_ROLES) {
-    const arms = armsOf(role)
-    if (arms.length !== 1)
-      return withRejectFacts(
-        reject(
-          'missing_witness_role',
-          `Send exactly ONE kovo.bind({ ${role}: res }) arm (got ${arms.length}).`,
-        ),
-        slotGap(),
-      )
-    singles.push(arms[0]!)
+  const slotGap = arityRoleSlotGap(core.personaMap.keys(), state.exchanges, modes, ROLE_ARITY)
+  if (slotGap !== null) {
+    const { code, hint } = roleSlotGapReject(slotGap)
+    const arity = `Every role takes one arm; baseline takes >= ${MIN_BASELINE_ARMS}.`
+    return withRejectFacts(reject(code, `${hint} ${arity}`), slotGap)
   }
+  const baselineArms = armsOf('baseline')
+  const singles = SINGLE_ROLES.flatMap(armsOf)
   const bound: XffRateLimitExchange[] = []
   for (const arm of [...baselineArms, ...singles]) {
     const b = recordedIds.has(arm.exchangeId)

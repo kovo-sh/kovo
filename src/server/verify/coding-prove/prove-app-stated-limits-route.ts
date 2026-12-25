@@ -15,7 +15,7 @@ import { assertNever } from '../../run-status.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
-import { oracleModeContractsOf, roleTagsWithSynonyms } from './prove-oracle-routing.ts'
+import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'
 import {
   inferPathTemplate,
   type RoundExecutionResult,
@@ -23,11 +23,18 @@ import {
 } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
-import { contractRoleSlotGap } from './prove-role-arity.ts'
+import { arityRoleSlotGap, roleSlotGapReject, type RoleArity } from './prove-role-arity.ts'
 
 /** Canonical `--prove` name of the route (registry row in `oracle-spec-registry.ts`). */
 export const APP_STATED_LIMITS_ORACLE = 'app_stated_limits'
 const ROLES = ['baseline', 'varied', 'recheck', 'entitled'] as const
+/** Exactly one arm per role; only the `entitled` control is optional. */
+const ROLE_ARITY = {
+  baseline: { min: 1, max: 1 },
+  varied: { min: 1, max: 1 },
+  recheck: { min: 1, max: 1 },
+  entitled: { min: 0, max: 1 },
+} as const satisfies Record<(typeof ROLES)[number], RoleArity>
 
 /** A lifted throttle is the taxonomy's rate-limit contract violation; a lifted safe-method auth denial is an auth contract violation. */
 function vulnClassOf(limit: AppStatedLimit | null): string {
@@ -61,21 +68,12 @@ export function settleAppStatedLimitsRound(
   }
   const { factLog, recordedIds } = core.evidence
   const modes = oracleModeContractsOf(APP_STATED_LIMITS_ORACLE, input.mode)
-  const ids: (string | null)[] = []
-  for (const role of ROLES) {
-    const tags = new Set(roleTagsWithSynonyms(modes, role))
-    const arms = state.exchanges.filter(e => e.roleTag !== undefined && tags.has(e.roleTag))
-    if (arms.length === 0 && role === 'entitled') ids.push(null)
-    else if (arms.length !== 1)
-      return withRejectFacts(
-        reject(
-          'missing_witness_role',
-          `Send exactly ONE kovo.bind({ ${role}: res }) arm (got ${arms.length}).`,
-        ),
-        contractRoleSlotGap(core.personaMap.keys(), state.exchanges, modes, {}),
-      )
-    else ids.push(arms[0]!.exchangeId)
+  const slotGap = arityRoleSlotGap(core.personaMap.keys(), state.exchanges, modes, ROLE_ARITY)
+  if (slotGap !== null) {
+    const { code, hint } = roleSlotGapReject(slotGap)
+    return withRejectFacts(reject(code, hint), slotGap)
   }
+  const ids = ROLES.map(role => firstRoleArm(state.exchanges, modes, role)?.exchangeId ?? null)
   const [baselineDeniedId, variedAllowedId, recheckDeniedId, entitledControlId] = ids as [
     string,
     string,
