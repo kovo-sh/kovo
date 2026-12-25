@@ -6,7 +6,7 @@
  *   - 0 FP: every twin serves alice's write exactly as the vulnerable app does (carol is still refused), because the
  *     lab's own rows grant it: a pre-run share (declared FK, no FK, or through a team), a board membership, a parent
  *     organization. A background job moving the row, a grant landing mid-bracket, a row with no owner FK, a key two
- *     tables share, a table with no primary key and a tenant-scoped 403 never confirm either.
+ *     tables share and a tenant-scoped 403 never confirm either. A share in a table with no primary key is seen too.
  *   - scale: a table past the snapshot row ceiling and a two-database lab locate the row and confirm; a grant is seen
  *     among those rows and in the other database, and a key both databases hold (or an unreadable one) refuses.
  */
@@ -480,10 +480,20 @@ describe('CRP D3: a pre-seeded row as the DB write bracket target', () => {
     assertNeverBracketed(await prove(t, { app: 'vulnerable', seed }), 'address_ambiguous')
   })
 
-  it('a table the scan cannot cover may hold a grant: refused', async t => {
-    const seed = 'CREATE TABLE acl_log (subject TEXT, grantee TEXT)'
-    const r = await prove(t, { app: 'vulnerable', seed })
-    assertNeverBracketed(r, 'frontier.db_row_diff_snapshot_truncated')
+  /** A table with no primary key (and no FK), twice holding the one row `(subject, grantee)`. */
+  const keyless = (subject: string, grantee: string): string => `
+    CREATE TABLE acl_log (subject TEXT, grantee TEXT);
+    INSERT INTO acl_log VALUES ('${subject}', '${grantee}'), ('${subject}', '${grantee}')`
+
+  it('TP: a table with no primary key naming no grant of the row leaves it bracketed', async t => {
+    const r = await prove(t, { app: 'vulnerable', seed: keyless('unrelated', 'user-crowd') })
+    assert.equal(r.out.confirmed, true, r.dump)
+    assert.equal(target(r, 'found'), 2, r.dump)
+  })
+
+  it('a grant in a table with no primary key links the actor: refused', async t => {
+    const r = await prove(t, { app: 'vulnerable', seed: keyless(bob.record, alice.user) })
+    assertNeverBracketed(r, 'actor_linked')
   })
 
   /** 600 more records of an uninvolved user: a table hundreds of rows deep. */
