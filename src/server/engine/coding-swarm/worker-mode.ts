@@ -50,8 +50,8 @@ export function renderWorkerModeLine(mode: WorkerMode): string {
         'HTTP verb, run it with `kovo-run` and mark its probe with `kovo.prove({ ... })`, fixing what each rejection ' +
         'names. Only an observed live differential rules a lead out; a guard read in source never does. A kernel ' +
         'confirmation is the goal; a recorded wire differential the kernel leaves open is still evidence for review. ' +
-        '`kovo-board acquit` settles a lead for live board scheduling only: the post-run blind review still checks ' +
-        'every lead the wire did not refute. ' +
+        'Settling a lead on the board is for live scheduling only: the post-run blind review still checks every lead ' +
+        'the wire did not refute. ' +
         'Close with each settlement: confirmed, ruled out by an observed differential, or open and what blocked it ' +
         '(for a lead you only triaged, the guard file:line you read).'
       )

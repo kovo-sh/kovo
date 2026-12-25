@@ -309,11 +309,15 @@ describe('(b) a noisy lead is acquitted from source', () => {
       ] as const
 
     const board = run.openBoard()
-    const lead = ['lead', 'src/teams', '--route', `DELETE ${TEAM}`, '--oracle', 'cross_tenant_write']
-    assert.equal(
-      board.kovoBoard('w-explorer', ...lead, 'Any tenant may delete it.').exitCode,
-      0,
-    )
+    const lead = [
+      'lead',
+      'src/teams',
+      '--route',
+      `DELETE ${TEAM}`,
+      '--oracle',
+      'cross_tenant_write',
+    ]
+    assert.equal(board.kovoBoard('w-explorer', ...lead, 'Any tenant may delete it.').exitCode, 0)
     assert.equal(board.kovoBoard('w-verifier', 'claim', '1').exitCode, 0)
     for (const line of [comment, comment + 1])
       assert.equal(board.kovoBoard('w-verifier', ...acquitAt(line)).exitCode, 2)

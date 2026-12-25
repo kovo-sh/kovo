@@ -24,11 +24,7 @@ import type {
   LeadWireRow,
 } from './board-lead-lifecycle.ts'
 import type { MinimalSwarmRuntime, MinimalWorkerOptions } from './worker-loop.ts'
-import {
-  ROOT_ONLY_LEAD_AREA,
-  UNANCHORED_LEAD,
-  type SwarmBoard,
-} from './swarm-board.ts'
+import { ROOT_ONLY_LEAD_AREA, UNANCHORED_LEAD, type SwarmBoard } from './swarm-board.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { ROUTE_LEDGER_FILE } from './seam-surface-adapter.ts'
 import { renderWireAnomaly, type WireAnomaly } from './seam-surface-anomaly.ts'
