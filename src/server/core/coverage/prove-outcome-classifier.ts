@@ -135,6 +135,12 @@ export function reachedNoProveRound(evidence: ProveOutcomeEvidence): boolean {
 type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>
 
 /**
+ * A code's class. `probe_refusal`: a kernel's one code for ANY non-ok decisive probe, an `enforced_control` unless the
+ * host saw the probe's answer decide no access (`probeRefusalUndecided`).
+ */
+type ReasonClass = SettledClass | 'open' | 'host_unarmed' | 'probe_refusal'
+
+/**
  * Closed table of host-minted rejection codes with a settled meaning. `enforced_control` rows are the host's
  * negative-edge settle reasons (`NegativeEdgeReason`) plus the confirmation kernel's decisive-probe denials, which
  * the kernel only reaches AFTER its control stage passed (tenancy: owner anchor / setup verified; RBAC: host-verified
@@ -147,17 +153,15 @@ type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>
  * map to an explicit `open`, or `host_unarmed` when the host minted them for a round no kernel verdict judged (neither
  * contributes a settled class: `proveGapKindOf` reads the split), and a new code fails to compile until classified.
  */
-export const REASON_CLASS: Readonly<
-  Record<RejectReasonCode, SettledClass | 'open' | 'host_unarmed'>
-> = Object.freeze({
+export const REASON_CLASS: Readonly<Record<RejectReasonCode, ReasonClass>> = Object.freeze({
   invariant_enforced_hardened: 'enforced_control',
   control_blocked_cleanly: 'enforced_control',
   decoy_guard_verified: 'enforced_control',
   control_denied_or_enforced: 'enforced_control',
   enforced_control: 'enforced_control',
-  probe_not_ok_or_empty_data: 'enforced_control',
-  probe_not_ok: 'enforced_control',
-  probe_not_2xx: 'enforced_control',
+  probe_not_ok_or_empty_data: 'probe_refusal',
+  probe_not_ok: 'probe_refusal',
+  probe_not_2xx: 'probe_refusal',
   probe_empty_data: 'enforced_control',
   capability_unlock_after_not_ok: 'enforced_control',
   cross_tenant_denial_not_role_premise: 'enforced_control',
@@ -225,11 +229,12 @@ const ERROR_CLASS: Readonly<Record<ProofScriptErrorClass, ObligationOutcome>> = 
   script_error: 'open',
 })
 
-const reasonClassOf = (code: unknown): SettledClass | 'open' | 'host_unarmed' =>
+const reasonClassOf = (code: unknown): ReasonClass =>
   typeof code === 'string' && isRejectReasonCode(code) ? REASON_CLASS[code] : 'open'
 
 function codeClass(code: unknown): SettledClass | null {
   const cls = reasonClassOf(code)
+  if (cls === 'probe_refusal') return 'enforced_control'
   return cls === 'open' || cls === 'host_unarmed' ? null : cls
 }
 
@@ -352,17 +357,10 @@ export function rolePremiseGapKeptOpen(outcome: ProveOutcomeEvidence): boolean {
   return gap !== null && ROLE_PREMISE_GAP_CLASS[gap.kind] === 'open'
 }
 
-/** The kernels' codes for ANY non-ok decisive probe: a `5xx` or a throttle rejects under them as a denial does. */
-const PROBE_REFUSAL_CODES: ReadonlySet<string | undefined> = new Set<RejectReasonCode>([
-  'probe_not_ok_or_empty_data',
-  'probe_not_ok',
-  'probe_not_2xx',
-])
-
 /** A probe refusal whose host-recorded answer decided no access: a flaky endpoint is no enforced control. */
 const probeRefusalUndecided = (outcome: ProveOutcomeEvidence): boolean =>
   outcome.decisive?.probe?.accessDecision === 'unobserved' &&
-  (PROBE_REFUSAL_CODES.has(outcome.reasonCode) || PROBE_REFUSAL_CODES.has(outcome.failedStage))
+  [outcome.reasonCode, outcome.failedStage].some(c => reasonClassOf(c) === 'probe_refusal')
 
 /** Map one prove verdict to its obligation outcome. Unknown, malformed, or conflicting evidence is `open`. */
 export function classifyProveOutcome(outcome: ProveOutcomeEvidence): ObligationOutcome {
