@@ -238,10 +238,7 @@ test('a stored store -> trigger round replays its live verdict from the persiste
 })
 
 test('an actorless arm never makes a public object of the route an authenticated lead probed', async t => {
-  const round = await storedRound(
-    await storeTarget(t, labelTwin('stored_label_exact')),
-    hostDraw(),
-  )
+  const round = await storedRound(await storeTarget(t, labelTwin('stored_label_exact')), hostDraw())
   const { read } = persisted(
     captureQueryDifferentialSnapshot(round, settleQueryDifferentialRound(round)),
   )
@@ -250,7 +247,12 @@ test('an actorless arm never makes a public object of the route an authenticated
   assert.ok(arm)
   const selectWith = (facts: (typeof arm)[]) => {
     const leads = createWireLeadAccumulator()
-    const probe = { ...arm, exchangeId: 'authed', actorPersona: 'member-b', actorTenant: 'tenant-b' }
+    const probe = {
+      ...arm,
+      exchangeId: 'authed',
+      actorPersona: 'member-b',
+      actorTenant: 'tenant-b',
+    }
     const { anonServeEligibility: _, ...authed } = probe
     const lead = hostGap()
     leads.add({
@@ -273,10 +275,7 @@ test('an actorless arm never makes a public object of the route an authenticated
 })
 
 test('a query-differential arm with no recorded origin or status projects no fact', async t => {
-  const round = await storedRound(
-    await storeTarget(t, labelTwin('stored_label_exact')),
-    hostDraw(),
-  )
+  const round = await storedRound(await storeTarget(t, labelTwin('stored_label_exact')), hostDraw())
   assert.ok('baselines' in round)
   const [first, second] = round.baselines
   const cut = {
@@ -289,7 +288,9 @@ test('a query-differential arm with no recorded origin or status projects no fac
       second,
     ] as const,
   }
-  const { read } = persisted(captureQueryDifferentialSnapshot(cut, settleQueryDifferentialRound(cut)))
+  const { read } = persisted(
+    captureQueryDifferentialSnapshot(cut, settleQueryDifferentialRound(cut)),
+  )
   assert.ok(read.ok)
   const ids = read.snapshot.facts.map(f => f.exchangeId)
   assert.ok(!ids.includes(first.store.exchangeId) && !ids.includes(first.trigger.exchangeId))
@@ -302,7 +303,8 @@ test('causalLeafReasonOf keeps the leaf reason apart from the 3-field verdict', 
       ...{ ok: false, confirmed: false, family: 'browser_exec' },
       ...{ rejectCode: 'causal_boundary_uncontrolled', unsat },
     }) as unknown as CausalProofFacadeResult
-  const primitive = (reason: string) => miss({ kind: 'primitive', primitive: 'neg_control', reason })
+  const primitive = (reason: string) =>
+    miss({ kind: 'primitive', primitive: 'neg_control', reason })
   assert.equal(causalLeafReasonOf(primitive('control_not_denied:x-9')), 'control_not_denied')
   assert.equal(
     causalLeafReasonOf(miss({ kind: 'adapter', family: 'browser_exec', reason: 'twin_fired' })),
