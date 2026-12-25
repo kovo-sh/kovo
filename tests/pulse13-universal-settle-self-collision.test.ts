@@ -22,7 +22,7 @@ import {
   settleUniversalSet,
   type UniversalCandidate,
   universalRoundTwo,
-} from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
+} from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 
 /** The sealed facts fields `settleUniversalSet` reads (one `kovo.prove` call marked the probe). */
 const FACTS = { proveCalls: 1 } as unknown as SealedRoundFacts

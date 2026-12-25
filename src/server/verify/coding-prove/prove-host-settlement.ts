@@ -14,39 +14,42 @@
  * round's used canary plaintexts and fails alone when its own settlement send does; only the one confirmed oracle's additions are merged back.
  * A phase deadline ends only the candidates still unjudged: a sibling's confirmation stands (`standingSettlement`).
  *
- * Declared and universal rounds settle through the ONE `HostGoal` tactic loop (`opengoal-tactic-engine.ts`): a pass
- * confirming NOTHING discharges a candidate's open goal through its live broker (`opengoal-settlement-brokers.ts`, each
+ * Declared and universal rounds settle through the ONE `HostGoal` tactic loop (`choreography/spine.ts`): a pass
+ * confirming NOTHING discharges a candidate's open goal through its live broker (`choreography/dischargers.ts`, each
  * tactic at most once per round) and the whole pass settles again over the grown transcript (a universal re-run never
  * bypasses `ambiguous_multi_oracle`). A rejected round carries why the loop stopped (`withTacticLoopEnd`).
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
-import { dispatchArmedSettlement } from './auto-armer/engine.ts'
-import { resolveAutoArmerPlan } from './auto-armer/plan.ts'
-import { isUniversalProveOracle, UNIVERSAL_PROVE_ORACLE } from './kovo-run-grammar.ts'
-import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import {
-  liveSettlementBrokerPorts,
-  type ProbeResend,
-  settlementBrokersOf,
-} from './opengoal-settlement-brokers.ts'
-import {
+  dispatchArmedSettlement,
+  resolveAutoArmerPlan,
   type DischargerTable,
   runOpenGoalTactics,
   type SettledCandidate,
   settlementTacticTableOf,
   universalPassOf,
-} from './opengoal-tactic-engine.ts'
+  armRouteSettlements,
+} from './choreography/spine.ts'
+import {
+  liveSettlementBrokerPorts,
+  type ProbeResend,
+  settlementBrokersOf,
+} from './choreography/dischargers.ts'
+import {
+  RECORDED_ROLES,
+  type RoleOverlay,
+  roleSlotOverlayOf,
+  settleUniversalSet,
+  universalRoundTwo,
+} from './choreography/universal-set.ts'
+import { isUniversalProveOracle, UNIVERSAL_PROVE_ORACLE } from './kovo-run-grammar.ts'
+import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { GENERATED_ARM_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
 import {
   GENERATED_CANDIDATE_ROLE_SLOTS,
   GENERATED_ROUTE_CAN_SETTLE,
 } from './oracles/generated-oracle-specs.ts'
 import { settlePreparedArm, settleTerminalArm } from './prepared-arm-settlement.ts'
-import {
-  RECORDED_ROLES,
-  type RoleOverlay,
-  roleSlotOverlayOf,
-} from './prove-candidate-role-slots.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { ambiguousProbeTagOf, ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
@@ -63,11 +66,6 @@ import { burstReleasesOf } from './prove-burst.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { settlementTransportRejection } from './prove-transport-error.ts'
 import { recordedProbeModeOf } from './prove-universal-intent.ts'
-import {
-  armRouteSettlements,
-  settleUniversalSet,
-  universalRoundTwo,
-} from './route-settlement-dispatch.ts'
 
 // Fail closed at load: the universal id never names a route, alias, near-miss or kernel v8 family.
 if (

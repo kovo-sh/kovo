@@ -27,17 +27,18 @@ import {
 } from '../src/server/kernel/primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../src/server/kernel/primitives/obligation-types.ts'
 import { sealFactTranscript } from '../src/server/kernel/support/tenancy-wire-primitives.ts'
-import type { AutoArmerPlan } from '../src/server/verify/coding-prove/auto-armer/types.ts'
 import {
-  liveSettlementBrokerPorts,
-  settlementBrokersOf,
-} from '../src/server/verify/coding-prove/opengoal-settlement-brokers.ts'
-import {
+  type AutoArmerPlan,
   runOpenGoalTactics,
   settlementTacticTableOf,
   type SettledCandidate,
   universalPassOf,
-} from '../src/server/verify/coding-prove/opengoal-tactic-engine.ts'
+} from '../src/server/verify/coding-prove/choreography/spine.ts'
+import {
+  liveSettlementBrokerPorts,
+  settlementBrokersOf,
+} from '../src/server/verify/coding-prove/choreography/dischargers.ts'
+import { settleUniversalSet } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 import { toTenancyExchange } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -47,7 +48,6 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import { roundCredentialCustodyOf } from '../src/server/verify/coding-prove/prove-round-credential-custody.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
-import { settleUniversalSet } from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
 import { runDeclaredLoop } from './helpers/opengoal-loop.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {

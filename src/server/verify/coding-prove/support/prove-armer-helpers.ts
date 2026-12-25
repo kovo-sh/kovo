@@ -22,7 +22,7 @@ import {
 } from '../../../core/http/method-semantics.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../persona-aliases.ts'
 import { probeAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
-import type { ForeignPeerReplayPort } from '../tactics/third-tenant-control.tactic.ts'
+import type { ForeignPeerReplayPort } from '../choreography/neg-controls.ts'
 import {
   credentialFingerprintOf,
   type CodingProvePersonaInfo,

@@ -9,7 +9,6 @@ import type {
   ArmSettlementTable,
   ProjectorSettlementIndex,
 } from '../oracle-module-contract.ts'
-import { prepare as auth_state_machine_prepare } from '../preparations/auth-state-machine.ts'
 import { prepare as blind_exec_sentinel_prepare } from '../preparations/blind-exec-sentinel.ts'
 import { prepare as browser_exec_prepare } from '../preparations/browser-exec.ts'
 import { prepare as compute_expr_prepare } from '../preparations/compute-expr.ts'
@@ -65,7 +64,6 @@ const PROJECTOR_SETTLEMENTS = {
 export const GENERATED_PROJECTOR_SETTLEMENTS = Object.freeze(PROJECTOR_SETTLEMENTS)
 
 const ARM_PREPARATIONS = {
-  auth_state_machine: auth_state_machine_prepare,
   blind_exec_sentinel: blind_exec_sentinel_prepare,
   browser_exec: browser_exec_prepare,
   compute_expr: compute_expr_prepare,

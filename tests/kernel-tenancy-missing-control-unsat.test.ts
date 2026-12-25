@@ -33,8 +33,8 @@ import { isKernelRefutation } from '../src/server/verify/leads/reject-lattice.ts
 import {
   goalStateOf,
   type DischargerTactic,
-} from '../src/server/verify/coding-prove/opengoal-tactic-engine.ts'
-import type { AutoArmerPlan } from '../src/server/verify/coding-prove/auto-armer/types.ts'
+  type AutoArmerPlan,
+} from '../src/server/verify/coding-prove/choreography/spine.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   corpusTenancyInput,

@@ -218,7 +218,7 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     // QA 135199366 n9/n10: no host-bound mutation mint / owner afterRead -> host gap (inconclusive, never refuted).
     missing_mutation_canary: 'inconclusive',
     missing_after_readback: 'inconclusive',
-    // A host read that could only disprove the claim (`tactics/causal-refuters.ts`) was never answered: re-run the proof.
+    // A host read that could only disprove the claim (`choreography/refuters.ts`) was never answered: re-run the proof.
     refuter_unsent: 'inconclusive',
     // DJ-W0 unobserved absences (`tenancySettledResult`): a small-int FK reject whose 401 live-session / 5xx no-persist
     // proof is missing (kernel `subReason`), or a canary absence over a non-UTF-8 probe body the text plane never

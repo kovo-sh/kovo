@@ -29,7 +29,7 @@ import {
 } from '../../prove-round-state.ts'
 import type { JudgeBuffer } from '../../projector/judge-buffer.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
-import { armPlannedAnonReplay } from '../../prove-neg-control-planner.ts'
+import { armPlannedAnonReplay } from '../../choreography/neg-controls.ts'
 
 /** Registered lattice code (reused: a host slot gap is never a refutation). */
 const SLOT_GAP = 'missing_exchange'

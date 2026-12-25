@@ -17,7 +17,7 @@ import {
   liveSettlementBrokerPorts,
   type SettlementBrokerPorts,
   settlementBrokersOf,
-} from '../src/server/verify/coding-prove/opengoal-settlement-brokers.ts'
+} from '../src/server/verify/coding-prove/choreography/dischargers.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'

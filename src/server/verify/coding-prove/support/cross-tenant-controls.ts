@@ -10,12 +10,12 @@
  * Every miss is an explicit `unarmed` reason (counted by the caller); the host never judges a status as a verdict.
  */
 import { isNamedTenant, norm } from '../../inline/live-tenancy-baseline-helpers.ts'
-import { armThirdTenantDenialControl } from '../auto-armer/families/auth-and-controls.ts'
-import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import {
+  armThirdTenantDenialControl,
   isControlFirstControlOf,
   type ForeignPeerControlOutcome,
-} from '../tactics/third-tenant-control.tactic.ts'
+} from '../choreography/neg-controls.ts'
+import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import { postControlReReadMiss } from '../prove-causal-small-domain-producer.ts'
 import { type CausalUnarmed, unarmed } from '../causal/producer-kit.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'

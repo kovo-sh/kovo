@@ -45,7 +45,7 @@ import type { ExportedArtifactReadInput } from '../../kernel/causal/effects/expo
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { CausalProofRequest } from '../../kernel/index.ts'
 import { assertNever } from '../../run-status.ts'
-import { withoutForeignAntiForgery } from './tactics/anon-control.tactic.ts'
+import { withoutForeignAntiForgery } from './choreography/anon-control.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {

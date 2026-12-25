@@ -23,17 +23,18 @@ import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-ro
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { differentialSelfIdentity } from '../src/server/kernel/support/rbac-wire-principal.ts'
 import { ensureParentCollectionWitness } from '../src/server/verify/coding-prove/auto-armer/families/rbac.ts'
-import type { AutoArmerPlan } from '../src/server/verify/coding-prove/auto-armer/types.ts'
 import {
-  settlementBrokersOf,
-  type SettlementBrokerPorts,
-} from '../src/server/verify/coding-prove/opengoal-settlement-brokers.ts'
-import {
+  type AutoArmerPlan,
   runOpenGoalTactics,
   settlementTacticTableOf,
   type SettledCandidate,
   universalPassOf,
-} from '../src/server/verify/coding-prove/opengoal-tactic-engine.ts'
+} from '../src/server/verify/coding-prove/choreography/spine.ts'
+import {
+  settlementBrokersOf,
+  type SettlementBrokerPorts,
+} from '../src/server/verify/coding-prove/choreography/dischargers.ts'
+import { settleUniversalSet } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 import {
   probeMemberAlive,
   type RbacMemberAlivePort,
@@ -50,7 +51,6 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
-import { settleUniversalSet } from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
 import { foreignPeerReplayPort } from '../src/server/verify/coding-prove/support/prove-armer-helpers.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'

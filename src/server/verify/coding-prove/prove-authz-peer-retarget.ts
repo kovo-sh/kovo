@@ -41,7 +41,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
-import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
+import { armPlannedAnonReplay } from './choreography/neg-controls.ts'
 
 /**
  * Closed RBAC settlement outcome: the kernel verdict as settled (confirmed or rejected, untouched), or a rejection whose

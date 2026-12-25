@@ -8,9 +8,9 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { describe, test } from 'node:test'
 import ts from 'typescript-v6'
-import { hostAnonControlGateOf } from '../src/server/verify/coding-prove/auto-armer/plan.ts'
+import { hostAnonControlGateOf } from '../src/server/verify/coding-prove/choreography/spine.ts'
+import { planNegControls } from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import { ANY_ANON_CONTROL } from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
-import { planNegControls } from '../src/server/verify/coding-prove/prove-neg-control-planner.ts'
 import { oracleModeContractsOf } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
@@ -52,7 +52,7 @@ function importersOf(names: readonly string[]): string[] {
 describe('protocol_state kovo.diff host legs: one planner path', () => {
   test('only the planner sends a role-bound anonymous control (no bypassing sender)', () => {
     assert.deepEqual(importersOf(['sendRoleAnonControl']), [
-      'src/server/verify/coding-prove/prove-neg-control-planner.ts',
+      'src/server/verify/coding-prove/choreography/neg-controls.ts',
     ])
     const synthesis = importersOf(['prepareExchange', 'dispatchPreparedExchange']).filter(p =>
       p.endsWith('prove-protocol-state-diff-synthesis.ts'),

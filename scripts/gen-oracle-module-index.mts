@@ -13,10 +13,10 @@
  *     and
  *   - `oracles/generated-oracle-settlements.ts`: `GENERATED_PROJECTOR_SETTLEMENTS`, every custody builder
  *     (`export const settle: ProjectorSettle`) keyed by its snake_case settlement arm (`<name>` with `-` -> `_`;
- *     `route-settlement-dispatch.ts` settles that arm there), and `GENERATED_ARM_PREPARATIONS`: every host preparation `preparations/<name>.ts` (`export const prepare: ArmPrepare`)
+ *     `choreography/universal-set.ts` settles that arm there), and `GENERATED_ARM_PREPARATIONS`: every host preparation `preparations/<name>.ts` (`export const prepare: ArmPrepare`)
  *     of such an arm, the step that sends what its builder reads, and
- *   - `oracles/generated-oracle-choreographies.ts`: `GENERATED_CHOREOGRAPHIES`, every host-leg module
- *     `choreography/<name>.choreography.ts` (`export const choreography: Choreography`) by its snake_case key. With no
+ *   - `oracles/generated-oracle-choreographies.ts`: `GENERATED_CHOREOGRAPHIES`, every family module
+ *     `choreography/families/<name>.choreography.ts` (`export const choreography: Choreography`) by its snake_case key. With no
  *     module the output exports nothing (an empty index would be an export nothing reads).
  * `--check` and `checkGeneratedIndex` (the zero-contention kind contract) gate both.
  * A new oracle is one new route row (+ its settlement) plus a regen; no settlement table or hub is hand-edited, so
@@ -30,9 +30,9 @@
  *     no other builder claims;
  *   - every entry of `preparations/` is a `<name>.ts` declaring exactly one top-level `export const prepare`, whose key no
  *     other preparation claims and one builder settles;
- *   - every entry of `choreography/` is a `<name>.choreography.ts` declaring exactly one top-level
- *     `export const choreography`, whose key no other module claims, or a support module `<name>.ts` (`contract.ts`)
- *     declaring none (a choreography under a support name would go unregistered);
+ *   - every entry of `choreography/families/` is a `<name>.choreography.ts` declaring exactly one top-level
+ *     `export const choreography`, whose key no other module claims; every other entry of `choreography/` is a support
+ *     module `<name>.ts` (`contract.ts`) declaring none (a choreography under a support name would go unregistered);
  *   - a directory named after a flat `<name>.variant.ts` or its arm's custody builder
  *     `projector/builders/<name>.ts` is that name's companion helper directory: only `*.obligation.ts`, `*.variant.ts`, `owner-binding.ts` and
  *     `reject-notes.ts` files;
@@ -60,6 +60,8 @@ const ORACLES_DIR_REL = 'src/server/verify/coding-prove/oracles'
 const BUILDERS_DIR_REL = 'src/server/verify/coding-prove/projector/builders'
 const PREPARATIONS_DIR_REL = 'src/server/verify/coding-prove/preparations'
 const CHOREOGRAPHY_DIR_REL = 'src/server/verify/coding-prove/choreography'
+const FAMILIES_DIR = 'families'
+const FAMILIES_DIR_REL = `${CHOREOGRAPHY_DIR_REL}/${FAMILIES_DIR}`
 const SPECS_FILE = 'generated-oracle-specs.ts'
 const SETTLEMENTS_FILE = 'generated-oracle-settlements.ts'
 const CHOREOGRAPHIES_FILE = 'generated-oracle-choreographies.ts'
@@ -108,7 +110,7 @@ export interface DiscoveredOracleIndex {
   readonly projectorSettlements: readonly DiscoveredRouteSettlement[]
   /** Host preparations `preparations/<file>` of projector-settled arms, sorted by key. */
   readonly preparations: readonly DiscoveredRouteSettlement[]
-  /** Host-leg modules `choreography/<file>`, sorted by key. */
+  /** Family modules `choreography/families/<file>`, sorted by key. */
   readonly choreographies: readonly DiscoveredRouteSettlement[]
 }
 
@@ -243,27 +245,12 @@ function scanSettlement(
   return { key: routeSettlementKey(name), file: entry }
 }
 
-/** Every host-leg module of `choreography/`, sorted by key (or the fail-closed reasons of its entries). */
-function scanChoreographies(rootDir: string): {
-  readonly found: readonly DiscoveredRouteSettlement[]
-  readonly errors: readonly string[]
-} {
-  const found: DiscoveredRouteSettlement[] = []
-  const errors: string[] = []
+/** The support modules of `choreography/`: none exports a `choreography` (it would go unregistered). */
+function choreographySupportErrors(rootDir: string): string[] {
   const dir = join(rootDir, CHOREOGRAPHY_DIR_REL)
+  const errors: string[] = []
   for (const entry of existsSync(dir) ? readdirSync(dir).sort(byCodePoint) : []) {
-    if (entry.endsWith(CHOREOGRAPHY_SUFFIX)) {
-      const scanned = scanSettlement(
-        rootDir,
-        CHOREOGRAPHY_DIR_REL,
-        entry,
-        'choreography',
-        CHOREOGRAPHY_SUFFIX,
-      )
-      if ('errors' in scanned) errors.push(...scanned.errors)
-      else found.push(scanned)
-      continue
-    }
+    if (entry === FAMILIES_DIR && statSync(join(dir, entry)).isDirectory()) continue
     const support = flatName(rootDir, CHOREOGRAPHY_DIR_REL, entry, '.ts')
     if (typeof support !== 'string') {
       errors.push(support.error)
@@ -272,8 +259,30 @@ function scanChoreographies(rootDir: string): {
     const rel = `${CHOREOGRAPHY_DIR_REL}/${entry}`
     if (exportedConsts(parse(rel, readFileSync(join(dir, entry), 'utf8')), 'choreography').length)
       errors.push(
-        `${rel}: a module exporting \`choreography\` is named <name>${CHOREOGRAPHY_SUFFIX}`,
+        `${rel}: a module exporting \`choreography\` is ${FAMILIES_DIR}/<name>${CHOREOGRAPHY_SUFFIX}`,
       )
+  }
+  return errors
+}
+
+/** Every module of `choreography/families/`, sorted by key (or the fail-closed reasons of `choreography/`'s entries). */
+function scanChoreographies(rootDir: string): {
+  readonly found: readonly DiscoveredRouteSettlement[]
+  readonly errors: readonly string[]
+} {
+  const found: DiscoveredRouteSettlement[] = []
+  const errors = choreographySupportErrors(rootDir)
+  const dir = join(rootDir, FAMILIES_DIR_REL)
+  for (const entry of existsSync(dir) ? readdirSync(dir).sort(byCodePoint) : []) {
+    const scanned = scanSettlement(
+      rootDir,
+      FAMILIES_DIR_REL,
+      entry,
+      'choreography',
+      CHOREOGRAPHY_SUFFIX,
+    )
+    if ('errors' in scanned) errors.push(...scanned.errors)
+    else found.push(scanned)
   }
   found.sort(byKey)
   for (let i = 1; i < found.length; i++)
@@ -569,7 +578,7 @@ export function renderChoreographiesIndex({ choreographies }: DiscoveredOracleIn
   const doc = [
     ...GENERATED_HEADER,
     '/**',
-    ' * Every host-leg module `choreography/<name>.choreography.ts` (`choreography/contract.ts`), keyed by its snake_case',
+    ' * Every family module `choreography/families/<name>.choreography.ts` (`choreography/contract.ts`), keyed by its snake_case',
     ' * oracle name (sorted). A new choreography is one new module plus a regen, never a hand-edited hub.',
     ' */',
   ]
@@ -578,7 +587,11 @@ export function renderChoreographiesIndex({ choreographies }: DiscoveredOracleIn
     ...doc,
     importLine('ChoreographyIndex', CONTRACT_IMPORT, true),
     ...choreographies.map(c =>
-      importLine(`choreography as ${c.key}_choreography`, `../choreography/${c.file}`, false),
+      importLine(
+        `choreography as ${c.key}_choreography`,
+        `../choreography/${FAMILIES_DIR}/${c.file}`,
+        false,
+      ),
     ),
     '',
     ...satisfiesLiteral(
@@ -587,8 +600,8 @@ export function renderChoreographiesIndex({ choreographies }: DiscoveredOracleIn
       'ChoreographyIndex',
     ),
     '',
-    '/** The host legs of each oracle that leaves any to the host. */',
-    'export const GENERATED_CHOREOGRAPHIES: ChoreographyIndex = Object.freeze(CHOREOGRAPHIES)',
+    '/** Each family that orders its own host sends, as its module declares it (`legs` or `judged`). */',
+    'export const GENERATED_CHOREOGRAPHIES = Object.freeze(CHOREOGRAPHIES)',
     '',
   ].join('\n')
 }

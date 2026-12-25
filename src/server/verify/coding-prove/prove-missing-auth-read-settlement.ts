@@ -12,7 +12,7 @@ import { assertNever } from '../../run-status.ts'
 import type { RouteSettlementContext } from './oracle-module-contract.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import { inferPathTemplate, type RoundExecutionResult } from './prove-round-state.ts'
-import { settleTenancy } from './prove-tenancy-settlement.ts'
+import { GENERATED_CHOREOGRAPHIES } from './oracles/generated-oracle-choreographies.ts'
 import { selectSettlementProbe } from './support/settlement-probe.ts'
 import { openJudgeBuffer, type JudgeBuffer, type SealedRound } from './projector/judge-buffer.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
@@ -35,7 +35,7 @@ async function settleAnonymousRead(
   buffer: JudgeBuffer,
   ctx: RouteSettlementContext,
 ): Promise<RoundExecutionResult> {
-  const { core, state, input, usedPlaintexts } = ctx
+  const { state, input } = ctx
   const pathTemplate = inferPathTemplate(input, state)
   const selected = selectSettlementProbe(state.exchanges, () => false)
   switch (selected.kind) {
@@ -63,16 +63,10 @@ async function settleAnonymousRead(
       'missing_authentication',
     )
   }
-  const settled = await settleTenancy(
-    buffer,
-    core,
-    state,
-    { ...input, mode: MISSING_AUTH_READ_MODE },
-    {
-      kind: 'enabled',
-      usedPlaintexts,
-    },
-  )
+  const settled = await GENERATED_CHOREOGRAPHIES.tenancy.settle(buffer, {
+    ...ctx,
+    input: { ...input, mode: MISSING_AUTH_READ_MODE },
+  })
   if (!settled.confirmed) return settled
   return buffer.relay(settled, r => ({
     ...r,

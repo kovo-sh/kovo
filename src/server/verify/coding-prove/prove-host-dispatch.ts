@@ -12,7 +12,12 @@ import { OWNER_SENDER, type FactorSender } from '../../boundary/auth/factor-cust
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { hopJarLineageOf } from '../../boundary/transport/broker-response-custody.ts'
-import { sendWithOriginDownResend } from './auto-armer/engine.ts'
+import { sendWithOriginDownResend } from './choreography/spine.ts'
+import {
+  closeCredentialFreeRedirect,
+  runIsolatedAnonControl,
+  withoutForeignAntiForgery,
+} from './choreography/anon-control.ts'
 import { classifyTargetLoadStatus } from '../../target-load-policy.ts'
 import { chainAblationStamper, proveExchangeStamper } from './prove-exchange-custody.ts'
 import {
@@ -96,11 +101,6 @@ import {
   roundEphemeralJarSessionKey,
   type RoundEphemeralJarClass,
 } from '../../boundary/transport/broker-jar-csrf-preflight.ts'
-import {
-  closeCredentialFreeRedirect,
-  runIsolatedAnonControl,
-} from './tactics/anon-control.tactic.ts'
-import { withoutForeignAntiForgery } from './tactics/anon-control.tactic.ts'
 import {
   acquireSurfaceCsrfPreWindow,
   anonControlJarOf,

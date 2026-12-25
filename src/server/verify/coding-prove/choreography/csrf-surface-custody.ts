@@ -29,7 +29,7 @@ import type { RoundState } from '../prove-round-state.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import { CSRF_SURFACE_WARM_BUDGETS } from '../../../core/budgets/run-safety-budgets-transport.ts'
 import { diffArmJarForkRole } from '../prove-diff.ts'
-import { attestedRedirectTarget } from '../auto-armer/attested-redirect.ts'
+import { attestedRedirectTarget } from '../prove-request-targets.ts'
 import { assertNever } from '../../../run-status.ts'
 import {
   forkDialWireOf,

@@ -26,7 +26,7 @@ import {
   type JarWireHop,
 } from './prove-auth-jar-atom-algebra.ts'
 import type { ProofCleanupWarning } from '../../core/ports/kovo-scan-runtime.ts'
-import { postVerdictSubRound } from './auto-armer/engine.ts'
+import { postVerdictSubRound } from './choreography/spine.ts'
 import { armerCounterSinkOf } from './support/prove-armer-helpers.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { assertNoPostSyncSerialTwin } from './prove-actor-surface.ts'

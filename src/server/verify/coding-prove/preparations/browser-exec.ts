@@ -2,7 +2,7 @@
  * Host preparation of `browser_exec` (`layer: verify`): the render sweep, live-witness and twin replays that seal the
  * round's judged navigations (`prove-browser-exec-settlement.ts`); an `xss_*` oracle never falls through to a weaker
  * single-hop settlement. A stored round the kernel would refuse is then re-armed by the stored-sink auto-armer
- * (`auto-armer/families/stored-sink.ts`): a `principal_b` render or a low-privilege replant on an isolated sub-round,
+ * (`choreography/stored-sink.ts`): a `principal_b` render or a low-privilege replant on an isolated sub-round,
  * which the builder adopts only on a kernel confirmation.
  */
 import type { ArmPrepare } from '../oracle-module-contract.ts'
@@ -10,7 +10,7 @@ import {
   armStoredSink,
   planStoredSinkArm,
   storedSinkPersonasOf,
-} from '../auto-armer/families/stored-sink.ts'
+} from '../choreography/stored-sink.ts'
 import { judgeBrowserExec, type BrowserExecEvidence } from '../projector/builders/browser-exec.ts'
 import { openJudgeBuffer } from '../projector/judge-buffer.ts'
 import {

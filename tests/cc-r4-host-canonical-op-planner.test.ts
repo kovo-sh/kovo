@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type { ForeignPeerControlOutcome } from '../src/server/verify/coding-prove/tactics/third-tenant-control.tactic.ts'
+import type { ForeignPeerControlOutcome } from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import { thirdTenantControlOf } from '../src/server/verify/coding-prove/support/cross-tenant-controls.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 

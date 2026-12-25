@@ -1,5 +1,5 @@
 /**
- * Foreign-tenant peer arm + persona tenancy derivation (`tactics/third-tenant-control.tactic.ts`): host persona custody only,
+ * Foreign-tenant peer arm + persona tenancy derivation (`choreography/neg-controls.ts`): host persona custody only,
  * a third-tenant `peer_denied` control reused or replayed once, and every miss failing closed.
  */
 import assert from 'node:assert/strict'
@@ -11,7 +11,7 @@ import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.
 import {
   armForeignTenantPeerControl,
   type ForeignPeerReplayPort,
-} from '../src/server/verify/coding-prove/tactics/third-tenant-control.tactic.ts'
+} from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import { derivePersonaTenancy } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'

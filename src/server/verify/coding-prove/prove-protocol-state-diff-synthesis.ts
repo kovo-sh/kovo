@@ -20,7 +20,7 @@
  *    `controlAliveBefore` re-sent verbatim on its own jar with broker auto re-auth disabled (a re-minted session never
  *    answers it), strictly after `victimAfter`.
  *
- * Every leg is planned and sent by the ONE negative-control planner (`prove-neg-control-planner.ts`, family
+ * Every leg is planned and sent by the ONE negative-control planner (`choreography/neg-controls.ts`, family
  * `protocol_state_diff`): it arms only a role its mode row declares a host role (`hostRoles`, the registry contract the
  * `--dry-run` checklist and auto-armer gate print too); this module never sends on its own. Never a verdict, never a forged or re-labelled script exchange: each leg is a fresh host-recorded exchange under its
  * host-owned role tag, and the untouched kernel judges it like any script-bound arm (a refused leg rejects there).
@@ -31,7 +31,7 @@ import type { AnonControlPlan } from './choreography/control-arm-builders.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { causalRoleReceipts } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { armPlannedNegControls, type HostRoleSend } from './prove-neg-control-planner.ts'
+import { armPlannedNegControls, type HostRoleSend } from './choreography/neg-controls.ts'
 import { roleTagsWithSynonyms } from './prove-oracle-routing.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'

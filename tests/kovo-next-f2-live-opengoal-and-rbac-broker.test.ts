@@ -33,15 +33,15 @@ import {
   ensureParentCollectionWitness,
   ensurePreProbeRoleWitness,
 } from '../src/server/verify/coding-prove/auto-armer/families/rbac.ts'
-import type { AutoArmerPlan } from '../src/server/verify/coding-prove/auto-armer/types.ts'
+import {
+  type AutoArmerPlan,
+  goalStateOf,
+  settlementTacticTableOf,
+} from '../src/server/verify/coding-prove/choreography/spine.ts'
 import {
   settlementBrokersOf,
   type SettlementBrokerPorts,
-} from '../src/server/verify/coding-prove/opengoal-settlement-brokers.ts'
-import {
-  goalStateOf,
-  settlementTacticTableOf,
-} from '../src/server/verify/coding-prove/opengoal-tactic-engine.ts'
+} from '../src/server/verify/coding-prove/choreography/dischargers.ts'
 import type {
   CausalArm,
   PreProbeHop,

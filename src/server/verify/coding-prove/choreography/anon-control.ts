@@ -30,12 +30,12 @@ import {
   csrfSurfaceOutcomeOf,
   acquireSurfaceCsrfForControl,
   type CsrfSurfaceHop,
-} from '../choreography/csrf-surface-custody.ts'
+} from './csrf-surface-custody.ts'
 import {
   anonControlPlacedFor,
   anonReplayBodyOf,
   type AnonControlPlan,
-} from '../choreography/control-arm-builders.ts'
+} from './control-arm-builders.ts'
 import { synthesizeChainDecoy } from '../prove-chain-ablation.ts'
 import type { HopDial } from '../prove-fork-universe.ts'
 import { mintHandle } from '../prove-host-mints-nonauthz.ts'
@@ -54,7 +54,7 @@ import { ProveHttpTransportError } from '../prove-transport-error.ts'
 import { replayProveWireBody } from '../prove-recorded-wire-body.ts'
 import { ownerReadAnchorOf } from '../support/prove-armer-helpers.ts'
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
-import { attestedRedirectTarget } from '../auto-armer/attested-redirect.ts'
+import { attestedRedirectTarget } from '../prove-request-targets.ts'
 import { activeDialOf } from '../prove-fork-round-ledger.ts'
 
 /**

@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { postVerdictSubRound } from '../src/server/verify/coding-prove/auto-armer/engine.ts'
+import { postVerdictSubRound } from '../src/server/verify/coding-prove/choreography/spine.ts'
 import { withHostSendScope } from '../src/server/verify/coding-prove/choreography/host-send-scope.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import {

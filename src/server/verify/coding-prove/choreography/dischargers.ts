@@ -33,49 +33,41 @@
  *   - `unauthPrivateWitness` (`NeedUnauthPrivateWitness`) / `siblingGuard` (`NeedSiblingGuardWitness`): the guard denials a
  *     served anonymous read / create of a `missing_authentication` round lacks (`prove-missing-auth-witness.ts`).
  */
-import { roundRoleWitnessesOf } from './prove-fork-round-ledger.ts'
-import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
-import type {
-  HostGoal,
-  SettlementBrokers,
-  TacticDischarge,
-  TacticRefusalCode,
-} from './opengoal-tactic-engine.ts'
-import { resetSandwichLedger } from './choreography/control-arm-builders.ts'
-import { probeDeltaMint } from './prove-causal-authz-settlement.ts'
-import type { ProveHostCore } from './prove-host-core.ts'
-import { dispatchExchange } from './prove-host-dispatch.ts'
-import { roundMintApi } from './prove-host-mints.ts'
-import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
-import { ledgerWitnessesOf } from './prove-rbac-premise-query.ts'
-import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { isHttp2xx, isReadOperationRequest } from './prove-request-targets.ts'
-import type { RoundState } from './prove-round-state.ts'
-import type { ProveHttpRequest } from './prove-sandbox-api.ts'
+import { roundRoleWitnessesOf } from '../prove-fork-round-ledger.ts'
+import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
+import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
+import type { HostGoal, SettlementBrokers, TacticDischarge, TacticRefusalCode } from './spine.ts'
+import { resetSandwichLedger } from './control-arm-builders.ts'
+import { probeDeltaMint } from '../prove-causal-authz-settlement.ts'
+import type { ProveHostCore } from '../prove-host-core.ts'
+import { dispatchExchange } from '../prove-host-dispatch.ts'
+import { roundMintApi } from '../prove-host-mints.ts'
+import type { ProveRoleWitnessPort } from '../prove-host-ports.ts'
+import { ledgerWitnessesOf } from '../prove-rbac-premise-query.ts'
+import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
+import { isHttp2xx, isReadOperationRequest } from '../prove-request-targets.ts'
+import type { RoundState } from '../prove-round-state.ts'
+import type { ProveHttpRequest } from '../prove-sandbox-api.ts'
 import {
   brokerSiblingGuard,
   brokerUnauthPrivateWitness,
   type MissingAuthWitnessPorts,
-} from './prove-missing-auth-witness.ts'
-import { recordedProbeModeOf } from './prove-universal-intent.ts'
-import { ProveHttpBodyError } from './prove-http-body.ts'
-import { replayProveWireBody, retagRecordedExchange } from './prove-recorded-wire-body.ts'
+} from '../prove-missing-auth-witness.ts'
+import { recordedProbeModeOf } from '../prove-universal-intent.ts'
+import { ProveHttpBodyError } from '../prove-http-body.ts'
+import { replayProveWireBody, retagRecordedExchange } from '../prove-recorded-wire-body.ts'
 import {
   type AnonControlOutcome,
   sendCustodiedAnonControl,
   sendWitnessReplay,
-} from './support/anon-control-custody.ts'
+} from '../support/anon-control-custody.ts'
 import {
   foreignPeerReplayPort,
   isReplayableReadProbe,
   liveTenantOf,
   ownerReadAnchorOf,
-} from './support/prove-armer-helpers.ts'
-import {
-  armForeignTenantPeerControl,
-  type ForeignPeerReplayPort,
-} from './tactics/third-tenant-control.tactic.ts'
+} from '../support/prove-armer-helpers.ts'
+import { armForeignTenantPeerControl, type ForeignPeerReplayPort } from './neg-controls.ts'
 
 /** The host seams the brokers send through (production: {@link liveSettlementBrokerPorts}). */
 export interface SettlementBrokerPorts {

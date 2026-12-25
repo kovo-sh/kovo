@@ -1,7 +1,7 @@
 /**
  * Host-sealed round facts (`layer: verify`, pure): the read-only projection of a finished proof round that every
  * auto-discovered route row's `canSettle(facts)` reads to decide whether its oracle is a candidate of a universal
- * `kovo-run --prove` (no `<oracle>` token) set settlement (`route-settlement-dispatch.ts` `settleUniversalSet`).
+ * `kovo-run --prove` (no `<oracle>` token) set settlement (`choreography/universal-set.ts` `settleUniversalSet`).
  *
  * Only host-owned facts: the kinds of the round's host mints, the typed witnesses its `kovo.prove({ witness })` calls
  * declared (`prove-prove-api.ts`), the slots bound by `kovo.prove` / `kovo.diff` / `kovo.bind`, and the single bound

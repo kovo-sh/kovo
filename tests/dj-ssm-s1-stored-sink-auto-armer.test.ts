@@ -30,14 +30,14 @@ import {
   settleSealedBrowserExec,
   type SealedBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
+import { adoptStoredSink } from '../src/server/verify/coding-prove/auto-armer/families/stored-sink.ts'
 import {
-  adoptStoredSink,
   armStoredSink,
   hasCallerAuthHeaders,
   planStoredSinkArm,
   storedSinkPersonasOf,
   type StoredSinkPort,
-} from '../src/server/verify/coding-prove/auto-armer/families/stored-sink.ts'
+} from '../src/server/verify/coding-prove/choreography/stored-sink.ts'
 import {
   captureRenderSweepTwinsBeforeWrite,
   mintBrowserExecNonce,

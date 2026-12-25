@@ -16,7 +16,7 @@ import type {
   TacticLoopOutcome,
   TacticRefusalCode,
   SettlementPass,
-} from './opengoal-tactic-engine.ts'
+} from './choreography/spine.ts'
 import type { CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 import type { SettlementPhaseEndedGap } from './prove-settlement-clock.ts'
 

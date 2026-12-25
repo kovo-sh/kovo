@@ -4,7 +4,7 @@
  * principal_b seeds a shared template; principal_a calls a derived `POST /generate` (201, a NEW object) that copies a
  * template field. When principal_a's own read of the SOURCE object (item card or gallery) already serves the exact
  * canary, the copy is no cross-tenant leak: E2 rejects `attacker_already_entitled`. A field the source read never serves
- * (an owner-only secret) still confirms. The host loopback half proves `tactics/causal-refuters.ts` reads the source
+ * (an owner-only secret) still confirms. The host loopback half proves `choreography/refuters.ts` reads the source
  * object as the prober on a derived `POST` probe. Real 127.0.0.1 REST server -> `CodingProveHost` -> kernel.
  */
 import assert from 'node:assert/strict'

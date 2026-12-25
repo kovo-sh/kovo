@@ -345,7 +345,7 @@ export interface RoundState {
   standingSettlement: StandingSettlement | null
 }
 
-/** Every in-pass tenancy re-arm (`oracles/tenancy/rejection-armer.obligation.ts`). */
+/** Every in-pass tenancy re-arm (`choreography/families/tenancy.choreography.ts`). */
 export type TenancyRearmKind =
   | 'third_tenant_control'
   | 'prg_witness'

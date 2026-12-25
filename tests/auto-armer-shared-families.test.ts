@@ -10,7 +10,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   autoArmTenancyRejection,
   type TenancyRejectionClaim,
-} from '../src/server/verify/coding-prove/oracles/tenancy/rejection-armer.obligation.ts'
+} from '../src/server/verify/coding-prove/choreography/families/tenancy.choreography.ts'
 import { withHostSendScope } from '../src/server/verify/coding-prove/choreography/host-send-scope.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'

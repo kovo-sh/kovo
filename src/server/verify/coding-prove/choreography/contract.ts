@@ -1,21 +1,24 @@
 /**
  * Choreography module contract (`layer: verify`, types only; Golden Architecture Law #8 zero-contention registries).
  *
- * The host legs one oracle's round leaves to the host are one module `choreography/<name>.choreography.ts`
+ * The sends one oracle's round leaves to the host are one module `choreography/families/<name>.choreography.ts`
  * (`export const choreography: Choreography`), never a new row in a per-oracle table. `<name>` is `[a-z][a-z0-9_-]*`, its
  * key is `<name>` with `-` -> `_`, and the key names a settlement arm or a `protocol_state` sub-oracle (any other key is
  * a tsc error in the generated index). `scripts/gen-oracle-module-index.mts --write` discovers every module and
  * regenerates `oracles/generated-oracle-choreographies.ts`.
  *
- * A module declares WHEN each leg goes out; it never settles. A leg only puts a request on the wire and records it: it
- * returns nothing, so the untouched kernel judges every arm. Which roles are the host's stays in the route row's
+ * A `legs` module declares WHEN each leg goes out; it never settles. A leg only puts a request on the wire and records
+ * it: it returns nothing, so the untouched kernel judges every arm. A `judged` module orders sends that depend on the
+ * kernel's last verdict, so it judges as it goes, on the pass's one judge buffer (the arm's builder commits it). Which roles are the host's stays in the route row's
  * `hostRoles`, and a leg sends only a role the round has not bound.
  */
-import type { SettlementArm } from '../auto-armer/types.ts'
+import type { SettlementArm } from './spine.ts'
+import type { RouteSettlementContext } from '../oracle-module-contract.ts'
+import type { JudgeBuffer } from '../projector/judge-buffer.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import type { ProtocolSubOracle } from '../prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
-import type { RoundState } from '../prove-round-state.ts'
+import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
 
 /** What a leg sends on and records into. */
 export interface ChoreographyRound {
@@ -39,9 +42,21 @@ export type ChoreographyLeg =
     }
 
 /** One oracle's host legs, sent in declared order within a hook. */
-export interface Choreography {
+export interface LegChoreography {
+  readonly kind: 'legs'
   readonly legs: readonly ChoreographyLeg[]
 }
+
+/** A family whose next send depends on the kernel's last verdict: every evaluation is made once, on `buffer`. */
+export interface JudgedChoreography {
+  readonly kind: 'judged'
+  readonly settle: (
+    buffer: JudgeBuffer,
+    ctx: RouteSettlementContext,
+  ) => Promise<RoundExecutionResult>
+}
+
+export type Choreography = LegChoreography | JudgedChoreography
 
 /** What a choreography module may be named after. */
 export type ChoreographyKey = SettlementArm | ProtocolSubOracle

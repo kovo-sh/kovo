@@ -1,31 +1,32 @@
 /**
- * Tenancy-family settlement (`layer: verify`; settled through `preparations/tenancy.ts` and its
+ * Tenancy-family choreography (`layer: verify`; settled through `preparations/tenancy.ts` and its
  * `oracles/tenancy-handle-squat.variant.ts`): the cross-tenant canary read / write / delete claim, `secondary_fk_write`
  * / `derived_copy` and `tenancy_handle_squat`, each bound from the round's recorded exchanges and judged by the
  * untouched confirmation kernel. Every kernel evaluation is made once on the pass's `JudgeBuffer`
  * (`projector/judge-buffer.ts`): the host re-arms from its verdict, the custody builder commits its effects.
  */
-import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
-import type { TenancyCanaryInput } from '../../kernel/index.ts'
-import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
-import { adoptedBaselineIneligibleHint } from '../inline/live-tenancy-baseline-helpers.ts'
+import type { JudgedChoreography } from '../contract.ts'
+import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
+import type { TenancyCanaryInput } from '../../../../kernel/index.ts'
+import { isValidBaselineObjectId } from '../../../../kernel/oracles/tenancy-secondary-fk.ts'
+import { adoptedBaselineIneligibleHint } from '../../../inline/live-tenancy-baseline-helpers.ts'
 import {
   settleHandleSquat,
   type HandleSquatSettlementDeps,
-} from './prove-handle-squat-settlement.ts'
+} from '../../prove-handle-squat-settlement.ts'
 import {
   runWideGrantPrincipalOf,
   seedCustodyFactsOf,
   tenancyRejectFactsOf,
   tenancySettledResult,
-} from './prove-tenancy-reject-facts.ts'
-import { tenancySetupGapOf } from '../leads/reject-codes/tenancy.ts'
-import { withRejectFacts } from './prove-reject-facts-types.ts'
-import { privateReadCustodyGapOf } from './prove-custody-gap-facts.ts'
-import { evidenceFactLog } from './prove-host-ports.ts'
-import { planSecondaryFkSettlement } from './prove-secondary-fk-settlement.ts'
-import { secondaryFkBindingsOf } from './prove-explicit-bindings.ts'
-import { planDerivedCopySettlement, roundKernelView } from './prove-derived-copy-plan.ts'
+} from '../../prove-tenancy-reject-facts.ts'
+import { tenancySetupGapOf } from '../../../leads/reject-codes/tenancy.ts'
+import { withRejectFacts } from '../../prove-reject-facts-types.ts'
+import { privateReadCustodyGapOf } from '../../prove-custody-gap-facts.ts'
+import { evidenceFactLog } from '../../prove-host-ports.ts'
+import { planSecondaryFkSettlement } from '../../prove-secondary-fk-settlement.ts'
+import { secondaryFkBindingsOf } from '../../prove-explicit-bindings.ts'
+import { planDerivedCopySettlement, roundKernelView } from '../../prove-derived-copy-plan.ts'
 import {
   adoptedOwnerBinding,
   adoptGetFallbackBinding,
@@ -33,7 +34,7 @@ import {
   bindOwnerCanary,
   formattedOwnerBinding,
   readSeedOf,
-} from './support/owner-canary-binding.ts'
+} from '../../support/owner-canary-binding.ts'
 import {
   missingProbeTagHint,
   RECORDED_AFTER_READ,
@@ -41,16 +42,20 @@ import {
   selectSettlementProbe,
   type SettledAfterRead,
   type SettlementProbeSelection,
-} from './support/settlement-probe.ts'
-import { replayProbeOnBaselineJar, type JarReplayOutcome } from './prove-jar-snapshot-replay.ts'
-import { missingOwnerCanaryDiagnostic } from './prove-missing-owner-diagnostic.ts'
-import { type ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
+} from '../../support/settlement-probe.ts'
+import {
+  replayProbeOnBaselineJar,
+  type JarReplayOutcome,
+  replayAfterReadOnBeforeJar,
+} from '../../prove-jar-snapshot-replay.ts'
+import { missingOwnerCanaryDiagnostic } from '../../prove-missing-owner-diagnostic.ts'
+import type { ProveCanaryMint } from '../../support/prove-exchange-custody-leaves.ts'
 import {
   judgeTenancyCanary,
   sealTenancyCanary,
   tenancyBindingLedgerOf,
   tenancyKernelInputOf,
-} from './prove-tenancy-kernel-input.ts'
+} from '../../prove-tenancy-kernel-input.ts'
 import {
   countGrantSeedOrigin,
   GRANT_SEED_BOUND_COUNTER,
@@ -59,41 +64,45 @@ import {
   grantSeedOwnerMint,
   unattestedReadSeedYields,
   type GrantSeedBinding,
-} from './prove-grant-seed-binding.ts'
-import { armPlannedNegControls } from './prove-neg-control-planner.ts'
-import { smallIntPathControlPremiseOf } from './prove-tenancy-path-int-control.ts'
-import { isSeedVictimMint } from './prove-mint-formats.ts'
-import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
-import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
-import { rejectedSettlement, withObligationUnsat } from './prove-terminal-evidence.ts'
-import { isProtocolReadOverWriteMethod } from './prove-request-targets.ts'
-import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
-import type { JudgeBuffer } from './projector/judge-buffer.ts'
+} from '../../prove-grant-seed-binding.ts'
+import { armPlannedNegControls, armThirdTenantDenialControl } from '../neg-controls.ts'
+import { smallIntPathControlPremiseOf } from '../../prove-tenancy-path-int-control.ts'
+import { isSeedVictimMint } from '../../prove-mint-formats.ts'
+import { ambiguousProbeTagRejection } from '../../prove-probe-tag.ts'
+import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
+import { rejectedSettlement, withObligationUnsat } from '../../prove-terminal-evidence.ts'
+import { isProtocolReadOverWriteMethod } from '../../prove-request-targets.ts'
+import { priorRunGrantsOf, type ProveHostCore } from '../../prove-host-core.ts'
+import type { JudgeBuffer } from '../../projector/judge-buffer.ts'
 import {
   inferPathTemplate,
   type RoundExecutionResult,
   type RoundState,
-} from './prove-round-state.ts'
-import { sealRoundEnvelope } from './prove-round-envelope.ts'
-import { completeTenancyCausalArms } from './tactics/causal-refuters.ts'
-import { settleBracketedDbRowRead, settleOpenDbRowRead } from './prove-db-read-bracket.ts'
+  type TenancyRearmKind,
+} from '../../prove-round-state.ts'
+import { sealRoundEnvelope } from '../../prove-round-envelope.ts'
+import { completeTenancyCausalArms } from '../refuters.ts'
+import { settleBracketedDbRowRead, settleOpenDbRowRead } from '../../prove-db-read-bracket.ts'
 import {
   dispatchCanarylessRound,
   isCommandEnvelopeWriteMiss,
   settleBracketedDbRowDiff,
-} from './prove-canaryless-write-settlement.ts'
-import { vetoConfirmedTenancy } from './support/cross-tenant-controls.ts'
-import type { RejectionArmPolicy } from './support/prove-armer-helpers.ts'
-import { drainPrgFlash } from './prove-prg-flash-drain.ts'
+} from '../../prove-canaryless-write-settlement.ts'
+import { vetoConfirmedTenancy } from '../../support/cross-tenant-controls.ts'
 import {
-  autoArmTenancyRejection,
-  jarReplayOnce,
-  type TenancyResettle,
-} from './oracles/tenancy/rejection-armer.obligation.ts'
-import { roundHopCredentialCustody } from './prove-prior-run-grants.ts'
-import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
-import { roundFirstSightOf, settlementAdoptedBindings } from './prove-auto-infer.ts'
-import { isUnjudged } from './unjudged-reason.ts'
+  type RejectionArmPolicy,
+  armerCounterSinkOf,
+  isReplayableReadProbe,
+  RESETTLED_POLICY,
+  type ArmerCounterSink,
+} from '../../support/prove-armer-helpers.ts'
+import { drainPrgFlash } from '../../prove-prg-flash-drain.ts'
+import { roundHopCredentialCustody } from '../../prove-prior-run-grants.ts'
+import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
+import { roundFirstSightOf, settlementAdoptedBindings } from '../../prove-auto-infer.ts'
+import { isUnjudged } from '../../unjudged-reason.ts'
+import { assertNever } from '../../../../run-status.ts'
+import { recordPrgDisjointWitness, type PrgWitnessClaim } from '../../prove-prg-disjoint-witness.ts'
 
 /**
  * The read-mode seed lane. Only a baseline-id-eligible bound seed (`slug` / `uuid`) the probe addresses demotes to the
@@ -123,7 +132,7 @@ export function readSeedLane(
  * host's replay of a `kovo.bind` probe (`settleBracketedDbRowRead`, G5b: strictly post-fallback, so the replay never
  * duplicates the settlement's one `probe`). A bracket miss leaves the HTTP settlement standing verbatim (KIS by both).
  */
-export async function settleTenancy(
+async function settleTenancy(
   buffer: JudgeBuffer,
   core: ProveHostCore,
   state: RoundState,
@@ -162,6 +171,13 @@ export async function settleTenancy(
     probe: probeOfRound(),
   })
   return db.kind === 'confirmed' ? db.result : result
+}
+
+/** The cross-tenant canary claim as its preparations run it (`preparations/tenancy.ts`, the anonymous private read). */
+export const choreography: JudgedChoreography = {
+  kind: 'judged',
+  settle: (buffer, { core, state, input, usedPlaintexts }) =>
+    settleTenancy(buffer, core, state, input, { kind: 'enabled', usedPlaintexts }),
 }
 
 async function settleTenancyCanary(
@@ -253,7 +269,7 @@ async function settleTenancyCanary(
     e => e.actorTenant !== null && ownerTenants.some(t => t !== null && t !== e.actorTenant),
   )
   const rejectProbe = (
-    s: Exclude<SettlementProbeSelection<RecordedRoundExchange>, { kind: 'probe' }>,
+    s: Exclude<SettlementProbeSelection<RecordedProveExchange>, { kind: 'probe' }>,
   ): RoundExecutionResult =>
     s.kind === 'ambiguous_probe_tag'
       ? ambiguousProbeTagRejection(s, pathTemplate)
@@ -555,4 +571,256 @@ async function settleSecondaryFk(
   return buffer.settle(port =>
     tenancySettledResult(judgeTenancyCanary(port, sealed, () => null).verdict, probe, exchanges),
   )
+}
+
+/*
+ * Tenancy rejection-armer obligation (`layer: verify`, C105 W0 + C104b Change 1; the `tenancy` route settlement's
+ * auto-armer): routes a tenancy settlement's kernel rejection to the ONE host armer that can supply the missing wire
+ * fact, then lets the untouched kernel judge again.
+ *
+ * - `collection_audience_unscoped` (B10a): a listing read whose owner FK the kernel binds only beside a NAMED
+ *   third-tenant denial of the probe's exact request plane, strictly after the probe. The host arms that control
+ *   (`armThirdTenantDenialControl`, anchored at the probe's host seq so only a post-probe denial counts): a principal of
+ *   a tenant that is neither the resource owner's nor the prober's (host persona custody) replays the probe's exact read
+ *   once, recorded on the round as `role: 'control'`; the round is then re-settled ONCE with `RESETTLED_POLICY` (no
+ *   further arming). The kernel still re-checks the whole witness (`scopesAudience`: own credential, 403 / not-found,
+ *   identical non-credential headers and sealed body, host order) and `outsiderServedListing` still vetoes, so a third
+ *   tenant served the listing never scopes it (0 FP). Counts `coding_prove.tenancy.third_tenant_control_brokered` once
+ *   the replay is sent, then exactly one `coding_prove.tenancy.third_tenant_control.<outcome>` terminal counter.
+ * - `victim_object_binding_missing` (P38): a read whose owner create answered Post/Redirect/Get gets the two-create
+ *   injectivity witness once (`prove-prg-disjoint-witness.ts`) and, when it was fully recorded, ONE re-settlement with
+ *   `RESETTLED_POLICY`; only a confirmed one replaces the round's verdict. Exactly one
+ *   `coding_prove.tenancy.prg_witness.<outcome>` terminal counter.
+ * - `readback_operation_mismatch` (recall-074ad9ed52): owner readbacks that differ on session-jar cookies alone. The host
+ *   re-sends the `afterRead` once under the jar its `beforeRead` presented (`prove-jar-snapshot-replay.ts`) and re-settles
+ *   ONCE with that replay in the readback slot; only a confirmed one replaces the round's verdict. The original
+ *   `afterRead` stays on the transcript. Exactly one `coding_prove.tenancy.jar_replay.<outcome>` terminal counter.
+ *
+ * Every armer sends in-pass, at most once per (claim, probe, kind) of a round (`RoundState.tenancyRearms`): a later pass
+ * or a universal sibling finds the B10a control and the P38 witness hops on the transcript its own settlement already
+ * judged, so it keeps that verdict (`coding_prove.tenancy.rearm_spent.<kind>`); a jar replay stands in for another hop,
+ * so the one recorded replay is judged again with no new send.
+ *
+ * Any other rejection, and every settlement under `RESETTLED_POLICY`, keeps the round's own verdict.
+ */
+
+const BROKERED_COUNTER = 'coding_prove.tenancy.third_tenant_control_brokered'
+const PRG_WITNESS_COUNTER_PREFIX = 'coding_prove.tenancy.prg_witness'
+const JAR_REPLAY_COUNTER_PREFIX = 'coding_prove.tenancy.jar_replay'
+const REARM_SPENT_COUNTER_PREFIX = 'coding_prove.tenancy.rearm_spent'
+const AUDIENCE_COUNTER_PREFIX = 'coding_prove.tenancy.third_tenant_control'
+
+/** A rejected tenancy settlement's kernel code and the custody facts its armers read. */
+export interface TenancyRejectionClaim extends PrgWitnessClaim {
+  readonly rejectedBy: string | null
+  readonly probe: RecordedProveExchange
+  /** The owner's pre-probe readback the write / delete kernel anchors on (`undefined`: none recorded). */
+  readonly beforeRead: RecordedProveExchange | undefined
+  /** The owner's post-probe readback the kernel judged (`undefined`: none). */
+  readonly afterRead: RecordedProveExchange | undefined
+  /** The host's replay of a peer read's probe under its `attackerBaseline` jar, sent right after the probe. */
+  readonly probeJarReplay: JarReplayOutcome
+  /** Host-custodied tenant of the bound resource owner (`null`: unattested, never armed). */
+  readonly victimTenant: string | null
+}
+
+/** Re-settles the SAME round (its brokered control or witness included) under `policy`. */
+export type TenancyResettle = (
+  policy: RejectionArmPolicy,
+  afterRead: SettledAfterRead,
+) => Promise<RoundExecutionResult>
+
+/** The armer's verdict: a replacement settlement, or the round keeps its own. */
+export type TenancyAutoArm =
+  | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
+  | { readonly kind: 'kept' }
+
+const KEPT: TenancyAutoArm = Object.freeze({ kind: 'kept' })
+
+/** Why no B10a control was brokered (the `ineligible` counter suffix). */
+type AudienceControlIneligible =
+  | 'non_read_mode'
+  | 'unreplayable_probe'
+  | 'victim_tenant_unattested'
+  | 'control_already_recorded'
+  | 'prober_tenant_unattested'
+  | 'no_foreign_tenant_persona'
+  | 'control_first_peer_missing'
+  | 'replay_failed'
+  | 'peer_placeholder_unfilled'
+
+type AudienceControlOutcome =
+  | { readonly kind: 'resettled'; readonly result: RoundExecutionResult }
+  | { readonly kind: 'outsider_served' }
+  | { readonly kind: 'ineligible'; readonly reason: AudienceControlIneligible }
+
+/**
+ * The (claim, probe, kind) identity of one re-arm: `probe` as that kind's evidence is anchored to it, then the bound
+ * facts its arm reads. A B10a denial and a jar replay count only for the probe exchange they follow, so a re-sent probe
+ * arms its own; the P38 witness is anchored on the owner's create, so any re-send of the probe's operation shares it.
+ */
+const rearmKeyOf = (
+  kind: TenancyRearmKind,
+  probe: readonly string[],
+  claim: readonly (string | null | undefined)[],
+): string => JSON.stringify([kind, probe, claim.map(c => c ?? null)])
+
+/** The probe's operation as its persona sent it: what a host re-send of the same probe repeats. */
+const probeOperation = (p: RecordedProveExchange): readonly string[] => [
+  p.actorPersona,
+  p.method.toUpperCase(),
+  p.origin,
+  p.pathAndQuery,
+]
+
+/** Spends the round's one re-arm of `key`; `false` (counted): an earlier settlement of the round already sent it. */
+function spendRearm(
+  core: ProveHostCore,
+  state: RoundState,
+  kind: 'third_tenant_control' | 'prg_witness',
+  key: string,
+): boolean {
+  const { sent } = state.tenancyRearms
+  if (sent.has(key)) {
+    core.onCounter?.(`${REARM_SPENT_COUNTER_PREFIX}.${kind}`)
+    return false
+  }
+  sent.add(key)
+  return true
+}
+
+/** The round's one jar replay of `later` under `earlier`'s jar for `probe`: sent on first demand, then held. */
+export async function jarReplayOnce(
+  core: ProveHostCore,
+  state: RoundState,
+  kind: 'after_read_jar' | 'probe_jar',
+  probe: RecordedProveExchange,
+  arms: {
+    readonly mode: string
+    readonly earlier: RecordedProveExchange | undefined
+    readonly later: RecordedProveExchange | undefined
+  },
+  send: () => Promise<JarReplayOutcome>,
+): Promise<JarReplayOutcome> {
+  const { jarReplays } = state.tenancyRearms
+  const { mode, earlier, later } = arms
+  const key = rearmKeyOf(kind, [probe.exchangeId], [mode, earlier?.exchangeId, later?.exchangeId])
+  const held = jarReplays.get(key)
+  if (held !== undefined) {
+    if (held.kind === 'replayed') core.onCounter?.(`${REARM_SPENT_COUNTER_PREFIX}.${kind}`)
+    return held
+  }
+  const replay = await send()
+  jarReplays.set(key, replay)
+  return replay
+}
+
+/** Routes a tenancy rejection to its host armer (see the module doc); `RESETTLED_POLICY` never arms. */
+export async function autoArmTenancyRejection(
+  core: ProveHostCore,
+  state: RoundState,
+  claim: TenancyRejectionClaim,
+  policy: RejectionArmPolicy,
+  settle: TenancyResettle,
+): Promise<TenancyAutoArm> {
+  if (policy.kind === 'resettled') return KEPT
+  const onCounter = armerCounterSinkOf(core)
+  const { mode, probe, beforeRead, afterRead } = claim
+  switch (claim.rejectedBy) {
+    case 'collection_audience_unscoped': {
+      const key = rearmKeyOf('third_tenant_control', [probe.exchangeId], [mode, claim.victimTenant])
+      if (!spendRearm(core, state, 'third_tenant_control', key)) return KEPT
+      const outcome = await audienceControlOutcome(core, state, claim, settle)
+      const suffix = outcome.kind === 'ineligible' ? `ineligible.${outcome.reason}` : outcome.kind
+      onCounter(`${AUDIENCE_COUNTER_PREFIX}.${suffix}`)
+      return outcome.kind === 'resettled' ? { kind: 'settled', result: outcome.result } : KEPT
+    }
+    case 'victim_object_binding_missing': {
+      const key = rearmKeyOf('prg_witness', probeOperation(probe), [
+        mode,
+        claim.victimSetup?.exchangeId,
+      ])
+      if (!spendRearm(core, state, 'prg_witness', key)) return KEPT
+      const witness = await recordPrgDisjointWitness(core, state, claim, policy)
+      if (witness.kind === 'ineligible') {
+        onCounter(`${PRG_WITNESS_COUNTER_PREFIX}.ineligible.${witness.reason}`)
+        return KEPT
+      }
+      const result = await settle(RESETTLED_POLICY, RECORDED_AFTER_READ)
+      onCounter(`${PRG_WITNESS_COUNTER_PREFIX}.${result.confirmed ? 'recovered' : 'still_unbound'}`)
+      return result.confirmed ? { kind: 'settled', result } : KEPT
+    }
+    case 'readback_operation_mismatch': {
+      const arms = { mode, earlier: beforeRead, later: afterRead }
+      const send = () => replayAfterReadOnBeforeJar(core, state, claim)
+      const replay = await jarReplayOnce(core, state, 'after_read_jar', probe, arms, send)
+      return jarReplayed(replay, 'jar_replayed', onCounter, settle)
+    }
+    case 'missing_attacker_baseline_control':
+      return jarReplayed(claim.probeJarReplay, 'probe_jar_replayed', onCounter, settle)
+    default:
+      return KEPT
+  }
+}
+
+/** Re-settles the round on the host's jar-ablation replay (`slot`: the hop it stands in for); the kernel judges it. */
+async function jarReplayed(
+  replay: JarReplayOutcome,
+  slot: Exclude<SettledAfterRead['kind'], 'recorded'>,
+  onCounter: ArmerCounterSink,
+  settle: TenancyResettle,
+): Promise<TenancyAutoArm> {
+  if (replay.kind === 'ineligible') {
+    onCounter(`${JAR_REPLAY_COUNTER_PREFIX}.ineligible.${replay.reason}`)
+    return KEPT
+  }
+  const result = await settle(RESETTLED_POLICY, { kind: slot, exchange: replay.exchange })
+  onCounter(`${JAR_REPLAY_COUNTER_PREFIX}.${result.confirmed ? 'recovered' : 'still_rejected'}`)
+  return result.confirmed ? { kind: 'settled', result } : KEPT
+}
+
+async function audienceControlOutcome(
+  core: ProveHostCore,
+  state: RoundState,
+  claim: TenancyRejectionClaim,
+  settle: TenancyResettle,
+): Promise<AudienceControlOutcome> {
+  const onCounter = armerCounterSinkOf(core)
+  const ineligible = (reason: AudienceControlIneligible) =>
+    ({ kind: 'ineligible', reason }) as const
+  const { probe } = claim
+  if (claim.mode !== 'read') return ineligible('non_read_mode')
+  if (!isReplayableReadProbe(probe)) return ineligible('unreplayable_probe')
+  if (claim.victimTenant === null || claim.victimTenant === '')
+    return ineligible('victim_tenant_unattested')
+  const recorded = [...state.exchanges]
+  const control = await armThirdTenantDenialControl(core, state, {
+    ownerTenantId: claim.victimTenant,
+    proberPersona: probe.actorPersona,
+    probe,
+    // B10a credits only a strictly post-probe denial: an earlier one is never reused as the control.
+    anchorSeq: probe.seq,
+    recorded,
+  })
+  const replayed = (exchangeId: string): boolean => !recorded.some(e => e.exchangeId === exchangeId)
+  if (control.ok) {
+    // A post-probe denial the kernel already saw and still refused: re-settling cannot change the verdict.
+    if (control.source === 'recorded') return ineligible('control_already_recorded')
+    onCounter(BROKERED_COUNTER)
+    return { kind: 'resettled', result: await settle(RESETTLED_POLICY, RECORDED_AFTER_READ) }
+  }
+  switch (control.reason) {
+    case 'peer_not_denied':
+      if (replayed(control.exchangeId)) onCounter(BROKERED_COUNTER)
+      // A third tenant served the probed listing: an all-authenticated audience, never scoped (the rejection stands).
+      return { kind: 'outsider_served' }
+    case 'prober_tenant_unattested':
+    case 'no_foreign_tenant_persona':
+    case 'control_first_peer_missing':
+    case 'replay_failed':
+    case 'peer_placeholder_unfilled':
+      return ineligible(control.reason)
+    default:
+      return assertNever(control)
+  }
 }
