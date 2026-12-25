@@ -417,7 +417,7 @@ async function probeOrigin(
     // A followed redirect may end on an origin the run may visit but not test (an auth origin): never its surface.
     if (!grant.canRead(url.origin)) return null
     const document = { path: specSourceName(url), content: text }
-    const delta = extractRuntimeSpecRoutesDelta(url.origin, document, signal)
+    const delta = extractRuntimeSpecRoutesDelta(url.origin, document, grant, signal)
     const exchangeId = sent.get(sentPath) ?? null
     if (delta.endpoints.length === 0 || exchangeId === null) return null
     const persisted = persistRuntimeSpecSurface({ storage, runId, grant, scopeRevision }, delta)

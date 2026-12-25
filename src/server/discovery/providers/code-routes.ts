@@ -8,14 +8,16 @@
  * HTTP operations only; GraphQL root operations (code-first servers included, via their emitted schema) reach the surface through the ONE SDL codec (`phase0/static-routes.ts`), each
  * anchored at its declaring field `file:line`, so this provider never re-projects them. Zero network.
  *
- * Origin attribution: records are attributed only to a single approved origin; multi- or zero-origin targets report
- * the unattributed count as truncation telemetry. Every monorepo workspace unit stays in scope (the host never guesses
- * which sub-app an origin deploys). Extraction ceilings are forwarded as structured truncation records.
+ * Origin attribution (`placeDeclaredRoute`): a declared server naming an origin the grant can read attaches there, any
+ * other record to every approved readable origin (none: the unattributed count is truncation telemetry). Every monorepo
+ * workspace unit stays in scope (the host never guesses which sub-app an origin deploys). Extraction ceilings are forwarded as structured truncation records.
  */
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import type { ParamLocation } from '../../../domain.ts'
+import type { Grant } from '../../boundary/transport/broker.ts'
+import { placeDeclaredRoute } from '../graph/world-graph-openapi.ts'
 import { RepoRootUnreadableError } from '../repo-topology.ts'
-import { extractDeclaredRouteIR } from '../route-ir/declared-spec-routes.ts'
+import { extractDeclaredRouteIR, routeTemplateOf } from '../route-ir/declared-spec-routes.ts'
 import { DECLARED_SPEC_ROUTE_IR_BUDGET } from '../route-ir/walker.ts'
 import { buildSurfaceTopology } from '../surface-topology.ts'
 import type { RouteGuardIRRecord, RouteIRParamLocation, RouteIRResult, RouteIRSourceFile } from '../route-ir/types.ts'
@@ -52,19 +54,35 @@ function canonicalHttpOrigin(raw: string): string | null {
 }
 
 function projectRecord(
-  origin: string, r: RouteGuardIRRecord, providerId: string,
+  origin: string, path: string, r: RouteGuardIRRecord, providerId: string,
 ): { endpoint: EndpointObservation; params: DiscoveredParamCandidate[] } {
   const { method } = r
-  const routeTemplate = normalizeRouteTemplate(r.pathTemplate)
+  const routeTemplate = normalizeRouteTemplate(path)
   const params = r.paramSlots.map(s => ({
     origin, method, routeTemplate, name: s.name, location: SLOT_LOCATION[s.location], source: providerId,
   }))
   return { endpoint: { origin, method, routeTemplate, code: { file: r.sourceFile, line: r.line } }, params }
 }
 
-/** Project a `RouteIRResult` onto a `SurfaceDelta` for the approved origins (pure, no I/O). */
-function routeIRDelta(approvedOrigins: readonly string[], result: RouteIRResult, providerId: string): SurfaceDelta {
-  const origins = [...new Set(approvedOrigins.map(canonicalHttpOrigin).filter((o): o is string => o !== null))]
+/** `canRead` answered once per distinct origin (a live grant reads the run row on every call). */
+function originScope(grant: Pick<Grant, 'canRead'>): (origin: string) => boolean {
+  const answers = new Map<string, boolean>()
+  return origin => {
+    const known = answers.get(origin)
+    if (known !== undefined) return known
+    const readable = grant.canRead(origin)
+    answers.set(origin, readable)
+    return readable
+  }
+}
+
+/** Project a `RouteIRResult` onto a `SurfaceDelta` for the approved origins. */
+function routeIRDelta(
+  approvedOrigins: readonly string[], grant: Pick<Grant, 'canRead'>, result: RouteIRResult, providerId: string,
+): SurfaceDelta {
+  const inScope = originScope(grant)
+  const approved = new Set(approvedOrigins.map(canonicalHttpOrigin).filter((o): o is string => o !== null))
+  const origins = [...approved].filter(inScope)
   const http = result.records.filter(r =>
     (r.protocol === 'http' || r.protocol === 'server_action') && r.pathTemplate.startsWith('/'))
   const truncations: Phase0TruncationRecord[] = result.truncated.map(t => ({
@@ -72,21 +90,23 @@ function routeIRDelta(approvedOrigins: readonly string[], result: RouteIRResult,
   }))
   const endpoints: EndpointObservation[] = []
   const params: DiscoveredParamCandidate[] = []
-  if (http.length > 0 && origins.length !== 1) {
-    truncations.push({
-      providerId, budget: 'originAttribution', limit: 1, dropped: http.length,
-      reason: origins.length === 0 ? 'no approved origin' : 'multi-origin target without a per-route origin mapping',
-    })
-  } else if (http.length > 0) {
-    const seen = new Set<string>()
-    for (const r of http) {
-      const projected = projectRecord(origins[0]!, r, providerId)
-      const key = `${projected.endpoint.method} ${projected.endpoint.routeTemplate}`
+  const seen = new Set<string>()
+  let unattributed = 0
+  for (const r of http) {
+    const { routes } = placeDeclaredRoute(r, origins, inScope)
+    if (routes.length === 0) unattributed += 1
+    for (const { origin, routePath } of routes) {
+      const projected = projectRecord(origin, routeTemplateOf(routePath), r, providerId)
+      const key = `${origin} ${projected.endpoint.method} ${projected.endpoint.routeTemplate}`
       if (seen.has(key)) continue
       seen.add(key)
       endpoints.push(projected.endpoint)
       params.push(...projected.params)
     }
+  }
+  if (unattributed > 0) {
+    const reason = 'no approved readable origin'
+    truncations.push({ providerId, budget: 'originAttribution', limit: origins.length, dropped: unattributed, reason })
   }
   return { endpoints, params, truncations }
 }
@@ -96,10 +116,12 @@ function routeIRDelta(approvedOrigins: readonly string[], result: RouteIRResult,
  * approved origins. Black-box scans attach no repository and never call this. An unreadable root is one cause-coded
  * truncation (Phase-0 goes on without the repository), never a silently empty surface.
  */
-export function extractCodeRoutesDelta(source: CodeRoutesSource, origins: readonly string[], signal: AbortSignal): SurfaceDelta {
+export function extractCodeRoutesDelta(
+  source: CodeRoutesSource, origins: readonly string[], grant: Pick<Grant, 'canRead'>, signal: AbortSignal,
+): SurfaceDelta {
   if (signal.aborted) throw signal.reason ?? new DOMException('discovery aborted', 'AbortError')
   try {
-    return routeIRDelta(origins, buildSurfaceTopology(source.root, signal).openapiRoutes, CODE_ROUTES_PROVIDER_ID)
+    return routeIRDelta(origins, grant, buildSurfaceTopology(source.root, signal).openapiRoutes, CODE_ROUTES_PROVIDER_ID)
   } catch (err) {
     if (!(err instanceof RepoRootUnreadableError)) throw err
     const limit = DECLARED_SPEC_ROUTE_IR_BUDGET.maxFiles
@@ -110,11 +132,13 @@ export function extractCodeRoutesDelta(source: CodeRoutesSource, origins: readon
 
 /**
  * Declared-spec route IR of ONE runtime-served OpenAPI / Swagger document, attributed to the origin that served it
- * (same codec as the repo walk). A body that is not a structural spec document yields an empty delta.
+ * unless a declared server names another readable one (same codec and attribution as the repo walk). A body that is not a structural spec document yields an empty delta.
  */
-export function extractRuntimeSpecRoutesDelta(origin: string, document: RouteIRSourceFile, signal: AbortSignal): SurfaceDelta {
+export function extractRuntimeSpecRoutesDelta(
+  origin: string, document: RouteIRSourceFile, grant: Pick<Grant, 'canRead'>, signal: AbortSignal,
+): SurfaceDelta {
   const result = extractDeclaredRouteIR({ source: { kind: 'files', files: [document] }, signal })
-  return routeIRDelta([origin], result, RUNTIME_SPEC_PROVIDER_ID)
+  return routeIRDelta([origin], grant, result, RUNTIME_SPEC_PROVIDER_ID)
 }
 
 /**

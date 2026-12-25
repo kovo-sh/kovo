@@ -85,8 +85,13 @@ const MONOREPO: Record<string, string> = {
     "import jwt from 'jsonwebtoken'\nexport const check = (t: string) => jwt.verify(t, 'k')\n",
 }
 
-function codeRoutes(root: string, origins: readonly string[]): SurfaceDelta {
-  const delta = extractCodeRoutesDelta({ root }, origins, new AbortController().signal)
+function codeRoutes(
+  root: string,
+  origins: readonly string[],
+  readable: readonly string[] = origins,
+): SurfaceDelta {
+  const grant = { canRead: (o: string) => readable.includes(o) }
+  const delta = extractCodeRoutesDelta({ root }, origins, grant, new AbortController().signal)
   assert.ok(delta)
   return delta
 }
@@ -116,6 +121,46 @@ describe('code-routes workspace scope', () => {
     assert.equal(unscoped.length, 3)
     assert.equal(delta.endpoints.length, unscoped.length)
     assert.ok(!delta.truncations.some(t => t.budget === 'workspaceScope'))
+  })
+})
+
+describe('code-routes multi-origin attribution', () => {
+  const API = 'http://api.test'
+  const rows = (delta: SurfaceDelta) =>
+    delta.endpoints.map(e => `${e.method} ${e.origin}${e.routeTemplate}`).sort()
+
+  test('a multi-origin repo keeps its declared routes on every approved origin', () => {
+    const root = fixture({ 'openapi.json': oas({ '/a': ['get'] }) })
+    const delta = codeRoutes(root, [ORIGIN, API])
+    assert.deepEqual(rows(delta), [`GET ${API}/a`, `GET ${ORIGIN}/a`].sort())
+    assert.deepEqual(delta.truncations, [])
+  })
+
+  test('operation servers pick their origin; an unreadable origin never receives a row', () => {
+    const spec = JSON.stringify({
+      openapi: '3.0.0',
+      servers: [{ url: `${ORIGIN}/v1` }],
+      paths: {
+        '/a': {
+          get: {},
+          post: { servers: [{ url: `${API}/v2` }, { url: 'http://outside.test/v3' }] },
+        },
+      },
+    })
+    const root = fixture({ 'openapi.json': spec })
+    assert.deepEqual(
+      rows(codeRoutes(root, [ORIGIN, API])),
+      [`GET ${ORIGIN}/v1/a`, `POST ${API}/v2/a`].sort(),
+    )
+    // Approved but no longer readable: the grant alone decides.
+    const revoked = codeRoutes(root, [ORIGIN, API], [ORIGIN])
+    assert.ok(revoked.endpoints.every(e => e.origin === ORIGIN))
+    const none = codeRoutes(root, [ORIGIN, API], [])
+    assert.deepEqual(none.endpoints, [])
+    assert.deepEqual(
+      none.truncations.map(t => [t.budget, t.dropped]),
+      [['originAttribution', 2]],
+    )
   })
 })
 

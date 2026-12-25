@@ -3,7 +3,7 @@
  *
  *   - an operator extra header naming one of the persona's own allowlisted origins (`Origin: <target>`) is the target's
  *     public address, never a scrub needle; a non-allowlisted origin and every other extra value stay primary;
- *   - `resolveOpenApiServerMount` never mounts a redaction placeholder (`[persona:...]`) as a path prefix;
+ *   - `resolveOpenApiServerMounts` never mounts a redaction placeholder (`[persona:...]`) as a path prefix;
  *   - `foldServedSpecs` persists a live-captured spec's rows to `openapi-routes.jsonl` even when it was never published;
  *   - `liveRoutes` lists only a route the wire answered live.
  */
@@ -17,7 +17,7 @@ import { afterEach, describe, it } from 'node:test'
 import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { resolveOpenApiServerMount } from '../src/server/discovery/graph/world-graph-openapi.ts'
+import { resolveOpenApiServerMounts } from '../src/server/discovery/graph/world-graph-openapi.ts'
 import { OPENAPI_ROUTES_DOC } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type { ProveExploreExchange } from '../src/server/verify/coding-prove/prove-explore.ts'
@@ -78,19 +78,15 @@ describe('extra-header scrub needles', () => {
   })
 })
 
-describe('resolveOpenApiServerMount redaction placeholders', () => {
+describe('resolveOpenApiServerMounts redaction placeholders', () => {
   it('never mounts a placeholder; a whole-origin placeholder keeps its clean /path', () => {
     assert.deepEqual(
-      resolveOpenApiServerMount({ servers: [{ url: '[persona:u1:secret]/api/v2' }] }),
-      {
-        origin: null,
-        basePrefix: '/api/v2',
-      },
+      resolveOpenApiServerMounts({ servers: [{ url: '[persona:u1:secret]/api/v2' }] }),
+      [{ origin: null, basePrefix: '/api/v2' }],
     )
-    assert.deepEqual(resolveOpenApiServerMount({ servers: [{ url: 'https://[redacted]/api' }] }), {
-      origin: null,
-      basePrefix: '/api',
-    })
+    assert.deepEqual(resolveOpenApiServerMounts({ servers: [{ url: 'https://[redacted]/api' }] }), [
+      { origin: null, basePrefix: '/api' },
+    ])
     for (const url of [
       '/[persona:u1:secret]/api/v2',
       'https://app.example/[persona:u1:secret]/v2',
@@ -98,16 +94,15 @@ describe('resolveOpenApiServerMount redaction placeholders', () => {
       '[persona:u1:secret]//evil.example/x',
       '[persona:u1:secret]/a/[redacted]/b',
     ]) {
-      const mount = resolveOpenApiServerMount({ servers: [{ url }] })
-      assert.deepEqual(mount, { origin: null, basePrefix: '' }, url)
+      const mounts = resolveOpenApiServerMounts({ servers: [{ url }] })
+      assert.deepEqual(mounts, [{ origin: null, basePrefix: '' }], url)
     }
   })
 
   it('a clean server URL is unchanged', () => {
-    assert.deepEqual(resolveOpenApiServerMount({ servers: [{ url: `${TARGET}/api/v1/` }] }), {
-      origin: TARGET,
-      basePrefix: '/api/v1',
-    })
+    assert.deepEqual(resolveOpenApiServerMounts({ servers: [{ url: `${TARGET}/api/v1/` }] }), [
+      { origin: TARGET, basePrefix: '/api/v1' },
+    ])
   })
 })
 

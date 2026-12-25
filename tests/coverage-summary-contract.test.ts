@@ -175,7 +175,12 @@ test('an aborted walk throws and an unreadable root stays one reported truncatio
     err => err === stop,
   )
   const signal = new AbortController().signal
-  const delta = extractCodeRoutesDelta({ root: join(root, 'gone') }, ['http://app.test'], signal)
+  const delta = extractCodeRoutesDelta(
+    { root: join(root, 'gone') },
+    ['http://app.test'],
+    { canRead: () => true },
+    signal,
+  )
   assert.deepEqual(delta.endpoints, [])
   assert.deepEqual(
     delta.truncations.map(x => [x.dropped, x.reason]),
