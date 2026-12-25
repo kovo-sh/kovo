@@ -14,7 +14,6 @@ import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact } from '../../redact.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { NamedSecret } from '../../redact.ts'
-import { seedStorageInitScript } from './session-seed.ts'
 import {
   attachHydrationCspProbe,
   awaitHydrationQuiesceAndCsp,
@@ -40,23 +39,18 @@ import { WsConnectPermits } from './ws-connect-permits.ts'
 import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.ts'
 import { RunScopedGrantCache } from './browser-run-scoped-grant-cache.ts'
 import type { HardenedBrowserContextOptions } from './launch.ts'
-import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
 import { attachPassiveDialogObserver, DIALOG_NONCE_SEEN_EVENT } from './scoped-browser-attestor.ts'
 import type { DialogNonceSeen } from './scoped-browser-attestor.ts'
 import {
-  collectBundleSecrets,
   isUnscopedSubresourceOrigin,
   PassiveSubresourceLedger,
   passiveSubresourceAssetScope,
   passiveSubresourceGrant,
-  resolveBundleAllowedOrigins,
   validateSafeSelector,
   verifySubresourceIntegrity,
   wireTapDeps,
 } from './scoped-browser-request-policy.ts'
 import type { PassiveSubresourceReference } from './scoped-browser-request-policy.ts'
-import { hydrateContextSession } from './scoped-browser-context-capture.ts'
-import { normalizeSeedBundle } from './scoped-browser-session-bundle.ts'
 import { runInteractiveActions } from './scoped-browser-interactive.ts'
 import { assembleProbeVisitResult, captureProbeSnapshot } from './scoped-browser-probe-snapshot.ts'
 import type { VerifiedTraceSinkBuilder } from './scoped-browser-probe-snapshot.ts'
@@ -110,7 +104,6 @@ export interface VisitLoopbackProxyParams {
   tier: number
   allowLocalLab: boolean
   assetScope?: AssetOriginScope | undefined
-  wireVault?: BrowserWirePlaceholderVault
   getBlockedOrigins: () => Set<string>
   /** The context's vendor custody, served by the proxy's lab vendor relay (`lab-vendor-relay.ts`). */
   labVendor: LabVendorCustody
@@ -506,12 +499,6 @@ export async function runIsolatedVisit(
     browserWsPrincipalOf(normalizeRunKey(req.runId ?? grant.scopePolicy?.runId), req.persona),
   )
 
-  // Validated before any browser/proxy exists: an over-budget bundle throws `SessionBundleRejectedError` to the caller
-  // (whole-bundle rejection), so a context is never seeded with a partial or silently dropped persona session.
-  const bundle = req.sessionBundle ? normalizeSeedBundle(req.sessionBundle) : null
-  if (bundle) secrets.push(...collectBundleSecrets(bundle))
-  const allowedOrigins = resolveBundleAllowedOrigins(grant, req.persona, initialOrigin)
-  const wireVault = new BrowserWirePlaceholderVault()
   // One vendor session per context: its routed vendor requests and the relay's unrouted ones share the vendor cookies.
   const labVendor: LabVendorCustody = {
     session: new LabVendorSession(),
@@ -550,7 +537,6 @@ export async function runIsolatedVisit(
   let teardown: Promise<void> | null = null
   const forceClose = (): Promise<void> =>
     (teardown ??= (async () => {
-      wireVault.clear()
       const [openPage, openContext, openProxy] = [ownedPage, ownedContext, ownedProxy]
       if (openPage) await disposeBounded('isolated visit page', () => openPage.close())
       if (openContext) await disposeBounded('isolated visit context', () => openContext.close())
@@ -570,7 +556,6 @@ export async function runIsolatedVisit(
           tier,
           allowLocalLab,
           assetScope: host.assetScopeFor(req),
-          wireVault,
           getBlockedOrigins: () => blockedOrigins,
           labVendor,
           requestGuard: req.requestGuard,
@@ -581,7 +566,7 @@ export async function runIsolatedVisit(
       },
       dispose: proxy => proxy.close(),
     })
-    // A launch / context failure lands in this `try`: `forceClose` releases the proxy + wire-vault placeholders.
+    // A launch / context failure lands in this `try`: `forceClose` releases the proxy.
     const context = await acquireUnderSignal(deadline, {
       acquire: () =>
         host.newContext(
@@ -600,9 +585,6 @@ export async function runIsolatedVisit(
       wsTap,
       wsPermits,
     })
-    const storageSeed = seedStorageInitScript(bundle, initialOrigin)
-    if (storageSeed) await context.addInitScript(storageSeed)
-    await hydrateContextSession(context, bundle, initialOrigin, wireVault, allowedOrigins)
 
     const shouldInstallSinkHook = Boolean(
       req.enableSinkHook ||

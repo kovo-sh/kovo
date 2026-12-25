@@ -68,57 +68,12 @@
         ]
       }
     ],
-    "src/server/boundary/browser/scoped-browser-context-capture.ts": [
-      {
-        "symbol": "hydrateContextSession",
-        "binding": "extraHeaders",
-        "uses": [
-          "extraHeaders[name === 'authorization' ? 'Authorization' : name] ="
-        ]
-      }
-    ],
     "src/server/boundary/browser/scoped-browser-probe-snapshot.ts": [
       {
         "symbol": "visitListTruncation",
         "binding": "out",
         "uses": [
           "out[key] ="
-        ]
-      }
-    ],
-    "src/server/boundary/browser/scoped-browser-session-bundle.ts": [
-      {
-        "symbol": "normalizeSeedBundle.normalizeStorage",
-        "binding": "out",
-        "uses": [
-          "out[k] ="
-        ]
-      },
-      {
-        "symbol": "normalizeSeedBundle",
-        "binding": "headers",
-        "uses": [
-          "headers[k] ="
-        ]
-      }
-    ],
-    "src/server/boundary/browser/scoped-browser-wire-vault.ts": [
-      {
-        "symbol": "BrowserWirePlaceholderVault.prepareSeedBundle",
-        "binding": "placeholderHeaders",
-        "uses": [
-          "placeholderHeaders[lower] ="
-        ]
-      },
-      {
-        "symbol": "BrowserWirePlaceholderVault.substituteWireHeaders",
-        "binding": "out",
-        "uses": [
-          "out[rawKey] =",
-          "out[rawKey] =",
-          "out[rawKey] =",
-          "out[rawKey] =",
-          "out[rawKey] ="
         ]
       }
     ],

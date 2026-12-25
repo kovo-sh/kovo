@@ -1,7 +1,7 @@
 /**
  * Scoped-browser loopback tests: `safe_interactive` WireTap policy (framework RPC POSTs admitted, DELETE and
  * session-destructive operations hard-aborted), structural frame / JS-chunk capture, run-scoped baseline persona
- * jars, persona header hydration, and typed browser-pool launch failures.
+ * jars, and typed browser-pool launch failures.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -24,9 +24,6 @@ import {
   BrowserLaunchUnavailableError,
   launchChromium,
 } from '../src/server/boundary/browser/scoped-browser-launch-guards.ts'
-import { BrowserWirePlaceholderVault } from '../src/server/boundary/browser/scoped-browser-wire-vault.ts'
-import { hydrateContextSession } from '../src/server/boundary/browser/scoped-browser-context-capture.ts'
-import type { PlaywrightContext } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { resolveJarKey } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerExchangeResult,
@@ -243,7 +240,6 @@ describe('WireTap safe_interactive capture', () => {
         rsc: '1',
         cookie: 'sid=secret-cookie',
         authorization: 'Bearer zzz',
-        'x-api-key': 'kovo_ph_hdr_deadbeef',
       },
     })
     await interceptBrowserRequest(route, noopContext, deps, site)
@@ -251,11 +247,6 @@ describe('WireTap safe_interactive capture', () => {
     assert.equal(out.fulfilled, true)
     assert.equal(calls.length, 1)
     assert.equal(calls[0]!.body, body)
-    assert.equal(
-      calls[0]!.headers['x-api-key'],
-      undefined,
-      'host placeholders never reach the broker',
-    )
     assert.equal(frames.length, 1)
     const frame = frames[0]!
     assert.equal(frame.requestBody, body)
@@ -489,48 +480,6 @@ describe('run-scoped baseline persona SessionJar', () => {
       false,
       'explicit isolated clone never sees the run jar',
     )
-  })
-})
-
-describe('persona header hydration', () => {
-  test('every non-context persona header hydrates as an origin-scoped placeholder', async () => {
-    const vault = new BrowserWirePlaceholderVault()
-    let extra: Record<string, string> = {}
-    const context = {
-      setExtraHTTPHeaders: async (h: Record<string, string>) => {
-        extra = h
-      },
-    } as unknown as PlaywrightContext
-    await hydrateContextSession(
-      context,
-      {
-        headers: {
-          Authorization: 'Bearer real-token-123',
-          'X-Team-Id': 'team_7',
-          'x-api-key': 'real-api-key-456',
-          Cookie: 'nope=1',
-        },
-      },
-      APP,
-      vault,
-      [APP],
-    )
-    assert.match(extra.Authorization ?? '', /^Bearer kovo_ph_auth_/)
-    assert.match(extra['x-team-id'] ?? '', /^kovo_ph_hdr_/)
-    assert.match(extra['x-api-key'] ?? '', /^kovo_ph_hdr_/)
-    assert.equal(extra.cookie, undefined)
-    const onOrigin = vault.substituteWireHeaders(new URL(`${APP}/x`), {
-      'x-api-key': extra['x-api-key']!,
-    })
-    assert.equal(onOrigin['x-api-key'], 'real-api-key-456')
-    const offOrigin = vault.substituteWireHeaders(new URL('https://evil.example/x'), {
-      'x-api-key': extra['x-api-key']!,
-    })
-    assert.equal(offOrigin['x-api-key'], undefined)
-    const wrongName = vault.substituteWireHeaders(new URL(`${APP}/x`), {
-      'x-other': extra['x-api-key']!,
-    })
-    assert.equal(wrongName['x-other'], undefined)
   })
 })
 

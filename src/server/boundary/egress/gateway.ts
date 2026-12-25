@@ -203,8 +203,6 @@ export interface LoopbackProxyPolicy
   ) => boolean | { allowed: boolean; reason?: string }
   /** Optional CONNECT port predicate (defaults to 443, allowlisted origin ports, or any valid port in local-lab). */
   allowConnectPort?: (port: number, hostname: string) => boolean
-  /** Optional hook to inject or strip headers on proxied plain-HTTP requests before forwarding. */
-  transformRequestHeaders?: (url: URL, headers: Record<string, string>) => Record<string, string>
   /** Optional hook to inspect or strip headers on proxied plain-HTTP responses before returning to Chromium. */
   transformResponseHeaders?: (url: URL, headers: IncomingHttpHeaders) => IncomingHttpHeaders
   /** Keep the server unref'd so an idle pooled proxy cannot block process exit (default `true`). */

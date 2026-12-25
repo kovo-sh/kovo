@@ -38,10 +38,7 @@ import {
 } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import type { AuthPwRequest, AuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import { refreshPolicy } from './helpers/auth-origin-policy-helpers.ts'
-import {
-  seedStorageInitScript,
-  toPlaywrightSeedCookie,
-} from '../src/server/boundary/browser/session-seed.ts'
+import { toPlaywrightSeedCookie } from '../src/server/boundary/browser/session-seed.ts'
 import { filterCookiesForOrigin } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { BrowserSeedCookie } from '../src/server/boundary/browser/scoped-browser.ts'
 import {

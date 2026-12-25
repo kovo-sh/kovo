@@ -1,5 +1,4 @@
 import type { BrowserBuiltinCheck, CsrfBind } from '../../../replay-spec.ts'
-import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
   RuntimeBrowserBindingChannel,
   RuntimeBrowserDocumentLoad,
@@ -11,7 +10,6 @@ import type {
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
-import type { BrowserSeedCookie } from './scoped-browser.ts'
 import type { HostCdpSession, ObservedDialog } from './scoped-browser-attestor.ts'
 import type { BrowserQuiesceOf, WireTapCapturedFrame, WireTapJsChunk } from './wire-tap.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
@@ -34,20 +32,6 @@ export interface BrowserSameSiteFetchRequest {
   pathAndQuery: string
   method?: 'GET' | 'HEAD' | 'OPTIONS'
   credentials?: 'include' | 'same-origin' | 'omit'
-}
-
-/**
- * Session material for a single persona. The vault is owned by another stream, so this bundle is
- * resolved through an optional hook / structural fields and never requires a schema change here.
- */
-export interface BrowserSessionBundle {
-  cookies?: BrowserSeedCookie[]
-  localStorage?: Record<string, string>
-  sessionStorage?: Record<string, string>
-  /** Pre-built storage hydration init script. */
-  initScript?: string | null
-  /** Per-origin request headers attached to the persona (broker still injects on the wire); a read-only plane. */
-  headers?: HeaderBag
 }
 
 /** Passive CDN/static hydration scope. Active probing never uses this allowance. */
@@ -148,8 +132,6 @@ export interface BrowserVisitRequest {
   /** Caller-requested extra dwell after structural hydration quiescence (absent = none), within the visit budget. */
   waitAfterLoadMs?: number
   secrets?: readonly NamedSecret[]
-  /** Session material (HttpOnly cookies + web storage) for pooled per-persona contexts. */
-  sessionBundle?: BrowserSessionBundle
   /** Per-visit passive asset hydration origins (merged with ScopedBrowserOptions.assetOrigins). */
   assetOrigins?: readonly string[]
   /** Defaults to true: never click form submits or destructive controls. */
@@ -502,7 +484,6 @@ export interface PlaywrightContext {
       expires?: number
     }>,
   ): Promise<void>
-  setExtraHTTPHeaders?(headers: Record<string, string>): Promise<void>
   route(url: string, handler: (route: PlaywrightRoute) => Promise<void> | void): Promise<void>
   routeWebSocket?(
     url: string,

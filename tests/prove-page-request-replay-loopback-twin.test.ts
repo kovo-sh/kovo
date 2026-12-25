@@ -165,7 +165,7 @@ describe('CT-2: replay resolution fails closed before any wire hop', () => {
     )
   })
 
-  it('strips credentials, framing, fetch metadata, vault placeholders and the owner anti-forgery token', async () => {
+  it('strips credentials, framing, fetch metadata and the owner anti-forgery token', async () => {
     const req = await capturedRequest({
       headers: {
         authorization: 'Bearer owner-bearer-aaaaaaaaaaaaaaaa',
@@ -176,7 +176,6 @@ describe('CT-2: replay resolution fails closed before any wire hop', () => {
         'x-session-token': 'owner-session-token-1',
         'x-csrftoken': OWNER_CSRF,
         'x-custom-token': OWNER_CSRF,
-        'x-tenant-hint': 'kovo_ph_hdr_1234',
         'if-none-match': '"etag-1"',
         'content-length': '58',
         host: '127.0.0.1:7',
@@ -276,7 +275,6 @@ describe('CT-2: replay resolution fails closed before any wire hop', () => {
           body: Buffer.from(`x${OWNER_CSRF}x`),
         },
       ],
-      [{ name: 'tenant', body: Buffer.from('kovo_ph_body_1234') }],
     ]) {
       const req = await capturedRequest({ headers: ct, body: multipartBody('b0', parts) })
       assert.throws(

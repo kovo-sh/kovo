@@ -4,7 +4,6 @@
  *   capture's read-only `HeaderBag` (never the capture object itself), else the exchange's redacted `respHeaders`
  *   when the capture carries no plane;
  * - `BrowserActionOutcome` is a discriminated union: a failure always names why and never carries action output;
- * - `BrowserSessionBundle.headers` is a read-only (or absent) `HeaderBag`;
  * - persona routing-header validation and layering read the extra / routing bags through `HeaderBag` (frozen or
  *   absent bags accepted; frame headers still win a case-insensitive collision).
  */
@@ -13,10 +12,7 @@ import { test } from 'node:test'
 
 import type { PlaywrightContextLike } from '../src/server/boundary/auth/browser-session-auth-types.ts'
 import { readContextStorageState } from '../src/server/boundary/auth/context-storage-state.ts'
-import type {
-  BrowserActionOutcome,
-  BrowserSessionBundle,
-} from '../src/server/boundary/browser/scoped-browser-types.ts'
+import type { BrowserActionOutcome } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import {
   pageResponseOf,
   type RawUpstreamResponse,
@@ -77,15 +73,6 @@ test('a failed browser action always names why and never carries output', () => 
   // @ts-expect-error a failure never carries action output
   const leaky: BrowserActionOutcome = { type: 'click', ok: false, detail: 'x', data: { html: '' } }
   assert.equal(silent.ok || leaky.ok, false)
-})
-
-test('a browser session bundle carries a read-only or absent header plane', () => {
-  const headers = Object.freeze({ 'X-Csrf': 'c' })
-  const bundles: BrowserSessionBundle[] = [{ headers }, { headers: null }, {}]
-  assert.deepEqual(
-    bundles.map(b => Object.keys(b.headers ?? {}).length),
-    [1, 0, 0],
-  )
 })
 
 test('routing-header validation reads frozen or absent extra-header bags', () => {
