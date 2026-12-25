@@ -90,7 +90,9 @@ function carries(t: ts.TypeNode | undefined, names: ReadonlySet<string>): boolea
   }
   if (!ts.isTypeReferenceNode(t)) return false
   const name = t.typeName.getText()
-  return names.has(name) || ARRAYS.has(name) || (VIEWS.has(name) && carries(t.typeArguments?.[0], names))
+  return (
+    names.has(name) || ARRAYS.has(name) || (VIEWS.has(name) && carries(t.typeArguments?.[0], names))
+  )
 }
 
 /** The carrier type names of one file: the two bedrock types, their import aliases and local type aliases. */
@@ -108,7 +110,7 @@ function carrierNames(sf: ts.SourceFile): ReadonlySet<string> {
     ts.isTypeAliasDeclaration(d)
       ? carries(d.type, names)
       : (d.heritageClauses ?? []).some(h => h.types.some(x => names.has(x.expression.getText())))
-  for (let size = -1; size !== names.size; ) {
+  for (let size = -1; size !== names.size;) {
     size = names.size
     for (const d of aliases) if (isCarrier(d)) names.add(d.name.text)
   }
