@@ -31,6 +31,9 @@ import {
   sameSegments,
 } from './object-binding-prg-arms.ts'
 import type { PrgCreated, PrgPage, PrgSealedCase } from './object-binding-prg-arms.ts'
+import { pkFact } from './object-binding-path-swap.ts'
+import type { PkFact } from './object-binding-path-swap.ts'
+import { addressSlotsOf, selectorKey } from './object-binding-selector-custody.ts'
 import {
   isSuccess,
   requestCarries,
@@ -398,12 +401,40 @@ export function prgSource(c: PrgSealedCase, mint: BindingExchange): PrgSource | 
   return site === null ? null : { ...site, custody: idCustody(site.page) }
 }
 
+/**
+ * P1-8: the create's own PRG site may start the leg. A path id (`/notes/<id>`) is the `Location`'s own declaration of the
+ * node. An F-18 query value (the site index lies past the `Location` path) may equally be a toast, flash or request
+ * nonce (`/dashboard?toast=<hex>`), so it is the node's id only once a non-flash owner lineage readback of the
+ * `Location` path selects it in its ONE query / form slot ({@link selectorKey}); unread, it is no source and the later
+ * sources, the HTML fallbacks and the sealed creation bracket decide (it never refuses them as a final PRG).
+ */
+function directSite(
+  c: PrgSealedCase,
+  mint: BindingExchange,
+  reads: readonly BindingExchange[],
+): PrgPage | null {
+  const site = redirectSite(c.view, mint)
+  if (site === null || !freshPrgMint({ ...c, mint, sites: [site] })) return null
+  if (site.index !== prgLocationSegments(c.view, mint)?.length) return site
+  const route = site.segments.slice(0, site.index)
+  const id = siteId(site)
+  const planes = (f: PkFact) => addressSlotsOf(f.x.request)
+  const anchored = reads.some(x => {
+    const segs = pathOf(x)
+    return (
+      segs !== null &&
+      sameSegments(segs, route) &&
+      selectorKey(pkFact(x), pkFact(x), id, planes) !== null
+    )
+  })
+  return anchored ? site : null
+}
+
 function firstPrgSite(c: PrgSealedCase, mint: BindingExchange): PrgSite | null {
   const line = lineageReads(c, mint)
   const { lineage, reads } = line
-  const direct = redirectSite(c.view, mint)
-  if (direct !== null && freshPrgMint({ ...c, mint, sites: [direct] }))
-    return { page: direct, lineage, reads, at: null }
+  const direct = directSite(c, mint, reads)
+  if (direct !== null) return { page: direct, lineage, reads, at: null }
   const coll = collectionPage(c.view, mint, line.sightings)
   if (coll !== null && freshPrgMint({ ...c, mint, sites: coll.sites }))
     return { page: coll.page, lineage, reads, at: coll.at }
