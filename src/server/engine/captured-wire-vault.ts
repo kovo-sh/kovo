@@ -22,7 +22,7 @@ import {
   type CapturedWireVaultCounters,
   type CapturedWireVaultPort,
 } from '../core/ports/run-graph.ts'
-import { decodeURIComponentSafe } from '../core/dedup/dedupe.ts'
+import { decodeURIComponentSafe } from '../core/url/decode-uri-component.ts'
 import { defaultRuntimeEnv, type RuntimeEnv } from '../core/fx/index.ts'
 import { ATTESTED_AUTH_DIGEST_PREFIX } from '../core/http/attested-auth-digest.ts'
 import { ANTI_FORGERY_HEADER_NAMES } from '../core/http/credential-headers.ts'

@@ -6,7 +6,7 @@
  * are rewritten (never a substring). A pointer that pairs A's value with two different B values is ambiguous and
  * never remaps. The untouched kernel still requires both distinct challenges to evaluate (0 FP).
  */
-import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
+import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
 import { createdLocationDocument } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 

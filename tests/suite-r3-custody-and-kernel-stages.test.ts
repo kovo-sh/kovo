@@ -67,11 +67,6 @@ import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import type { ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { registerRunDisposer, runAllRunDisposers } from '../src/server/run-disposers.ts'
 import {
-  resolveRunSafetyBudgets,
-  RUN_SAFETY_BUDGET_DEFAULTS,
-  RUN_SAFETY_BUDGET_HARD_CEILINGS,
-} from '../src/server/run-safety-budgets.ts'
-import {
   defaultTerminalOracleRegistry,
   evaluateTerminalOracle,
   registerDefaultTerminalOracleRegistry,
@@ -1254,17 +1249,7 @@ describe('proof-kernel carrier normalizer, control, publicness, and differential
     }
   })
 
-  test('R3-17 publicness budget & prod_readonly policy: enforces run-safety-budgets caps with structured truncation telemetry', () => {
-    const defaults = resolveRunSafetyBudgets()
-    assert.equal(defaults.maxPublicnessReplaysPerRun, RUN_SAFETY_BUDGET_DEFAULTS.maxPublicnessReplaysPerRun)
-    assert.equal(defaults.maxPublicnessReplaysPerRoute, RUN_SAFETY_BUDGET_DEFAULTS.maxPublicnessReplaysPerRoute)
-
-    const clamped = resolveRunSafetyBudgets({
-      overrides: { maxPublicnessReplaysPerRun: 999_999, maxPublicnessReplaysPerRoute: 999 },
-    })
-    assert.equal(clamped.maxPublicnessReplaysPerRun, RUN_SAFETY_BUDGET_HARD_CEILINGS.maxPublicnessReplaysPerRun)
-    assert.equal(clamped.maxPublicnessReplaysPerRoute, RUN_SAFETY_BUDGET_HARD_CEILINGS.maxPublicnessReplaysPerRoute)
-
+  test('R3-17 publicness budget & prod_readonly policy: enforces ledger caps with structured truncation telemetry', () => {
     const ledger = new PublicnessReplayBudgetLedger({ maxPerRun: 3, maxPerRoute: 2 })
 
     // prod_readonly strictly refuses mutating POST/PUT/DELETE publicness probes

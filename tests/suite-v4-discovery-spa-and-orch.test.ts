@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { normalizeEndpointTemplate } from '../src/server/core/dedup/dedupe.ts'
+import { normalizeEndpointTemplate } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { declaredSpecDocumentOperations } from '../src/server/discovery/graph/world-graph-openapi.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
 

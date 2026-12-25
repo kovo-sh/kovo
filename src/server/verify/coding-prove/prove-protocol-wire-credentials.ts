@@ -9,7 +9,7 @@
  */
 import { parseCookieHeaderNames, type HostExchangeFact } from '../../host-fact-log.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
-import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
+import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import { queryPairsOfPathAndQuery } from './prove-exchange-views.ts'
 import { requestBodyViewOf } from './prove-csrf-token-carrier.ts'
