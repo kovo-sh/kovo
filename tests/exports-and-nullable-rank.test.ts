@@ -66,6 +66,7 @@ function ledgerAlerts(actor: string, hits: readonly ForeignCanaryHit[]): WireAno
   ledger.foldExplore({
     workerId: 'w1',
     roundId: 'r1',
+    personaCount: 2,
     plane: dir,
     exchanges: [row],
   })

@@ -1,7 +1,7 @@
 /**
- * A differential is opened by the answer that completes it, whichever lane drew it: a floor, proof-round or direct-send
- * hop opens the same lead an explore round does, and the next round on the operation returns it as a fact, each once
- * (hermetic, `$0`, < 5s).
+ * An explore round opens every differential its operations hold, whichever lane drew the answers first: a split a floor,
+ * proof-round or direct-send hop already saw is one lead and one fact of the next round there, each once. The hops alone
+ * post nothing (a proof's own controls are no new work). Hermetic, `$0`, < 5s.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -64,36 +64,32 @@ function harness(t: TestContext) {
       const body = { bytes: 2, preview: '{}', bodyDigest: `sha256:${exchangeId}` }
       return { exchangeId, persona, status, method, path: PATH, ...body, foreignCanaryHits: [] }
     })
-    return adapter.foldExplore({ workerId: 'w1', roundId, exchanges, plane })
+    return adapter.foldExplore({ workerId: 'w1', roundId, exchanges, personaCount: 2, plane })
   }
   return { adapter, posted, counters, hop, explore }
 }
 
-describe('an enforcing split a non-explore hop completed', () => {
+describe('an enforcing split a non-explore hop saw first', () => {
   for (const [name, lane, handle] of LANES)
-    test(`${name}: one lead at once, one fact on the next round, neither again`, t => {
+    test(`${name}: one lead and one fact on the next round, neither again`, t => {
       const { posted, hop, explore } = harness(t)
-      hop(['admin', 200], lane)
-      assert.equal(posted.length, 0, 'one answer is no differential')
-      hop(['member', 403], lane)
+      const sends: readonly Send[] = [
+        ['admin', 200],
+        ['member', 403],
+      ]
+      for (const s of sends) hop(s, lane)
+      assert.equal(posted.length, 0, 'the hops alone post nothing')
+
+      assert.equal(
+        renderRouteLedgerDiff(explore('r1', sends)),
+        `${OP}: principal status split (admin 200 ${handle}, member 403 ${handle})`,
+      )
       assert.deepEqual(
         posted.map(a => [a.kind, a.route, a.exchangeIds]),
         [['principal_split', OP, ['x1', 'x2']]],
       )
-      const text = renderWireAnomaly(posted[0]!)
-      assert.ok(text.includes(`sent by ${handle}`), text)
-      assert.doesNotMatch(text, /--from/, 'no explore script exists to replay')
-
-      const again: readonly Send[] = [
-        ['admin', 200],
-        ['member', 403],
-      ]
-      const first = explore('r1', again)
-      assert.equal(
-        renderRouteLedgerDiff(first),
-        `${OP}: principal status split (admin 200 ${handle}, member 403 ${handle})`,
-      )
-      assert.deepEqual(explore('r2', again).facts, [])
+      assert.match(renderWireAnomaly(posted[0]!), /replays it with --from w1:r1$/)
+      assert.deepEqual(explore('r2', sends).facts, [])
       assert.equal(posted.length, 1)
     })
 
@@ -125,10 +121,11 @@ describe('an enforcing split a non-explore hop completed', () => {
     )
   })
 
-  test('a two-persona 2xx write in a proof opens its own lead', t => {
-    const { posted, hop } = harness(t)
+  test('a two-persona 2xx write a proof made opens on the next round', t => {
+    const { posted, hop, explore } = harness(t)
     hop(['admin', 200, 'DELETE'], PROOF)
     hop(['member', 200, 'DELETE'], PROOF)
+    explore('r1', [['member', 200, 'DELETE']])
     assert.deepEqual(
       posted.map(a => a.kind),
       ['multi_persona_write'],
@@ -136,7 +133,7 @@ describe('an enforcing split a non-explore hop completed', () => {
   })
 
   test('an operation a confirmation already settled opens no lead', t => {
-    const { adapter, posted, hop } = harness(t)
+    const { adapter, posted, hop, explore } = harness(t)
     adapter.settleProve(
       proveDispositionOf(
         { oracle: 'cross_tenant_read', opId: OP },
@@ -145,6 +142,7 @@ describe('an enforcing split a non-explore hop completed', () => {
     )
     hop(['admin', 200], PROOF)
     hop(['member', 403], PROOF)
+    explore('r1', [['member', 403]])
     assert.deepEqual(posted, [])
   })
 })

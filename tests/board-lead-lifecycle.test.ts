@@ -152,6 +152,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
       routeLedger.foldExplore({
         workerId,
         roundId,
+        personaCount: 2,
         plane: hostPlane.hostDir,
         exchanges: answers.map(([persona, op, status]): ExploreScriptExchange => {
           const [method = '', path = ''] = op.split(' ')

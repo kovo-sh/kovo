@@ -176,6 +176,7 @@ describe('RunSurfaceAdapter', () => {
       workerId: 'w1',
       roundId: 'r1',
       exchanges: [ex('/api/invoices', 200), ex('/missing-page', 404)],
+      personaCount: 1,
       plane: tmp(),
     })
     assert.deepEqual(

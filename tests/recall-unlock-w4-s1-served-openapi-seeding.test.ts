@@ -194,7 +194,7 @@ describe('a served document belongs to the origin that served it (real explore r
     })
     for (const [i, { persona, status, exchangeId }] of exchanges.entries())
       ledger.recordHop(tappedHop({ url: urls[i]!, persona, status, exchangeId, round: 0 }))
-    ledger.foldExplore({ workerId: 'w1', roundId: 'r1', exchanges, plane })
+    ledger.foldExplore({ workerId: 'w1', roundId: 'r1', exchanges, personaCount: 1, plane })
     ledger.foldServedSpecs({ exchanges, exchangesDir: join(scratchDir, 'exchanges'), plane })
     const served = placedOps(ledger)
     const mounts = ledger.coverage().mounts.map(m => [m.origin, m.path])

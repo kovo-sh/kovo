@@ -726,6 +726,7 @@ export async function openTwoRoleRun(
         fold: (workerId: string, roundId: string, exchanges: readonly ExploreScriptExchange[]) =>
           routeLedger.foldExplore({
             ...{ workerId, roundId, exchanges, plane: hostPlane.hostDir },
+            personaCount: Object.keys(TWO_ROLE_PERSONAS).length,
           }),
       }
     },

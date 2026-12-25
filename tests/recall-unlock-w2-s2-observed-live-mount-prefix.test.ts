@@ -93,7 +93,7 @@ describe('dynamic surfacing', () => {
     })
     const plane = tmp()
     const fold = (exchanges: ExploreScriptExchange[], roundId: string) =>
-      ledger.foldExplore({ workerId: 'w1', roundId, exchanges, plane })
+      ledger.foldExplore({ workerId: 'w1', roundId, exchanges, personaCount: 1, plane })
     fold([ex('/ctx/api/v1/items', 200), ex('/api/v1/orders', 404)], 'r1')
     fold([ex('/ctx/api/v1/users', 403), ex('/ctx/api/v1/orders', 302), ex('/api/v1/x', 404)], 'r2')
     // A folded exchange no hop tap saw proves no concrete path; a refusal is no live route.

@@ -76,7 +76,7 @@ function harness() {
         foreignCanaryHits: [],
       }
     })
-    ledger.foldExplore({ workerId: 'w1', roundId, exchanges, plane: shared })
+    ledger.foldExplore({ workerId: 'w1', roundId, exchanges, personaCount: 2, plane: shared })
   }
   /** Capture `frames` through the real browser sink, then fold the wire index it wrote. */
   const browse = (frames: WireTapCapturedFrame[]) => {

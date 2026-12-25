@@ -95,6 +95,7 @@ describe('RunSurfaceAdapter.coverage: raw route x persona facts', () => {
     ledger.foldExplore({
       workerId: 'w1',
       roundId: 'r1',
+      personaCount: 3,
       plane,
       exchanges: [
         ex('owner', 'GET', '/api/beta', 200),
