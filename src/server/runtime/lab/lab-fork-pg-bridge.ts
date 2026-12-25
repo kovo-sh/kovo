@@ -19,6 +19,7 @@
 import { chownSync, mkdtempSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { removeDockerArtifact } from '../sandbox/container-supervisor-proxy-denial.ts'
+import type { WorkerPortabilityPlan } from '../sandbox/container-runtime-profile.ts'
 import { startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
 import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
@@ -32,6 +33,7 @@ export interface LabForkSinkholeSpec {
   readonly sensorDir: string
   readonly image: string
   readonly user: string
+  readonly portability: WorkerPortabilityPlan
   readonly emit: (kind: string, message: string, detail: Record<string, unknown>) => void
 }
 
@@ -130,6 +132,7 @@ export async function startForkSinkhole(
     sensorDir,
     image: spec.image,
     user: spec.user,
+    portability: spec.portability,
     ownerLabels: io.supervisor.ownerExtraLabels(),
     signal: input.signal,
     onContainerNamed: name => {

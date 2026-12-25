@@ -2,6 +2,7 @@ import { chmodSync, chownSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { awaitOriginRecovery, recordOriginBootFacts } from './boundary/transport/origin-recovery-probe.ts'
+import { relayHostArgs } from './runtime/sandbox/worker-backend-portability.ts'
 import { parseComposeDocument } from './compose-parse.ts'
 import { runEngineArgv, runEngineArgvSync } from './runtime/lab/container-engine-runner.ts'
 import type { SandboxRuleRole } from './runtime/lab/sandbox-rule.ts'
@@ -392,7 +393,11 @@ export function buildLabProxyRunArgs(input: LabProxyRunArgsInput): string[] {
     '--name', input.containerName,
     '--network', input.networkName,
     ...serves.network,
-    '--user', containerUser,
+    ...relayHostArgs(input.portability, {
+      user: containerUser,
+      bind: `type=bind,source=${input.proxyDir},target=/kovo-proxy`,
+      access: 'owner_only',
+    }),
     '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges',
     '--log-driver', 'none',
@@ -406,7 +411,6 @@ export function buildLabProxyRunArgs(input: LabProxyRunArgsInput): string[] {
     '--label', `${LAB_LABELS.run}=${input.runId}`,
     '--label', `${LAB_LABELS.role}=${serves.role}`,
     ...labOwnerLabelArgs(input.ownerLabels),
-    '--mount', `type=bind,source=${input.proxyDir},target=/kovo-proxy`,
     ...serves.env,
     '--',
     image,

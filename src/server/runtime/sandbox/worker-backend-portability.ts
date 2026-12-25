@@ -222,7 +222,7 @@ export interface EngineCli {
 }
 
 /**
- * The plan's engine CLI for worker argv: `docker`, or the `podman` binary resolved on the CLI env `PATH` with
+ * The plan's engine CLI for worker and relay argv: `docker`, or the `podman` binary resolved on the CLI env `PATH` with
  * `CONTAINER_HOST` pinned to the same validated endpoint the engine was classified through. A Podman engine without
  * a `podman` CLI fails closed (`PODMAN_CLI_UNAVAILABLE`): the Docker CLI rejects `--userns keep-id`.
  */
@@ -235,7 +235,7 @@ export function workerEngineCli(plan: WorkerPortabilityPlan, cliEnv: NodeJS.Proc
       if (binary === null) {
         throw new WorkerSandboxStartupError(
           'PODMAN_CLI_UNAVAILABLE',
-          'the worker endpoint is a Podman Engine (`/version`), but no executable `podman` CLI is on PATH; ' +
+          'the container endpoint is a Podman Engine (`/version`), but no executable `podman` CLI is on PATH; ' +
             'install podman (the Docker CLI rejects `--userns keep-id`).',
         )
       }
@@ -275,6 +275,55 @@ export function withBindRelabel(
   relabel: WorkerPortabilityPlan['bindRelabel'],
 ): string {
   return relabel === 'private' && spec.startsWith('type=bind,') ? `${spec},relabel=private` : spec
+}
+
+/** How a relay container uid reaches its bind-mounted socket dir (`LabSocketDirAccess`: 0700 or 0711 + 0666 sockets). */
+export type RelayBindAccess = 'owner_only' | 'foreign_uid_peer'
+
+/**
+ * The host-facing argv of one `relay` container: `--user`, the user-namespace remap and the bind `--mount`, built
+ * together so the `keep-id` ids are always the `--user` ids. Rootless Podman maps the invoking user (the owner of the
+ * dir) onto that uid:gid. An engine with no safe mapping throws for an `owner_only` dir, before any container is
+ * created; a `foreign_uid_peer` dir admits any uid by design and needs no mapping there.
+ */
+export function relayHostArgs(
+  plan: WorkerPortabilityPlan,
+  input: { readonly user: string; readonly bind: string; readonly access: RelayBindAccess },
+): string[] {
+  const { user, bind, access } = input
+  return [
+    '--user',
+    user,
+    ...relayUsernsArgs(plan, user, access),
+    '--mount',
+    withBindRelabel(bind, plan.bindRelabel),
+  ]
+}
+
+function relayUsernsArgs(
+  plan: WorkerPortabilityPlan,
+  user: string,
+  access: RelayBindAccess,
+): string[] {
+  const identity = plan.identity
+  switch (identity.kind) {
+    case 'shared_group':
+      return []
+    case 'keep_id': {
+      const [uid, gid, ...rest] = user.split(':')
+      if (!uid || !gid || rest.length > 0)
+        throw new Error(`Relay container user "${user}" must be a numeric uid:gid.`)
+      return ['--userns', `keep-id:uid=${uid},gid=${gid}`]
+    }
+    case 'unsupported':
+      if (access === 'foreign_uid_peer') return []
+      throw new WorkerSandboxStartupError(
+        identity.code,
+        `relay container user ${user} cannot reach its owner-only socket dir: ${identity.detail}`,
+      )
+    default:
+      return assertNever(identity)
+  }
 }
 
 function assertNever(value: never): never {
