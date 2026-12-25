@@ -7,6 +7,8 @@ export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
   nonAuthz: true,
   effectPlane: 'state',
+  anonControlPolicy: 'none',
+  preProbeIntent: 'none',
   menuRank: 260,
   personas: 'distinct_principals',
   route: ['xss_stored', 'browser_exec', 'browser_exec'],

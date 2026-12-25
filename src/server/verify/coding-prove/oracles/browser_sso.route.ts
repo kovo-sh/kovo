@@ -11,6 +11,8 @@ export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
   effectPlane: 'state',
+  anonControlPolicy: 'none',
+  preProbeIntent: 'none',
   menuRank: 257,
   personas: 'any',
   route: ['browser_sso', 'terminal', 'sso_credential_leak'],

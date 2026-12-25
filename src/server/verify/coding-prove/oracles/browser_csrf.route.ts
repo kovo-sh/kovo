@@ -10,6 +10,8 @@ export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
   effectPlane: 'state',
+  anonControlPolicy: 'none',
+  preProbeIntent: 'none',
   menuRank: 255,
   personas: 'any',
   route: ['browser_csrf', 'terminal', 'csrf'],

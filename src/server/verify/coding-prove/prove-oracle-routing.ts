@@ -17,12 +17,20 @@ import {
   type OracleSpec,
   resolveReceiptRule,
 } from '../../oracle-spec.ts'
-import type { OracleModeSpec, ProveSettlementKind, RouteOracleSpec } from './oracle-spec-compile.ts'
+import {
+  compileRoutePolicy,
+  type OracleModeSpec,
+  type ProveSettlementKind,
+  type RouteOracleSpec,
+  type RoutePolicy,
+} from './oracle-spec-compile.ts'
 import type { RouteEffectPlane } from './oracle-spec-row-helpers.ts'
 import { ROUTE_ORACLE_SPECS, v8FamilySpecOf } from './oracle-spec-registry.ts'
+import { GENERATED_ROUTE_SPECS } from './oracles/generated-oracle-specs.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG, type ProveDialectEntry } from './prove-dialects-catalog.ts'
 
-export interface ProveOracleRoute {
+/** One route plus its compiled control policies ({@link RoutePolicy}). */
+export interface ProveOracleRoute extends RoutePolicy {
   readonly canonical: string
   readonly settlement: ProveSettlementKind
   readonly aliases: readonly string[]
@@ -40,9 +48,14 @@ export interface ProveOracleRoute {
  * Load-time invariant over a route row's own declarations: an OOB-class route (canonical taxonomy, `isOobLabel`) settles
  * only on a host-minted OOB canary callback, so it is round-unique (`token_unique`) and non-AuthZ. A row that declares
  * otherwise throws at module load (never a silently mis-leased or mis-tallied route). So does an AuthZ row on the
- * `response` effect plane: a write it claims must leave a state change, whatever its answer echoes.
+ * `response` effect plane: a write it claims must leave a state change, whatever its answer echoes. So does a non-AuthZ
+ * row that declares pre-probe arms: only the tenancy / RBAC kernels judge them.
  */
-function checkedRouteSpec(spec: RouteOracleSpec): RouteOracleSpec {
+function checkedRoutePolicy(spec: RouteOracleSpec): RoutePolicy {
+  const row = GENERATED_ROUTE_SPECS[spec.canonicalName]
+  if (row === undefined)
+    throw new TypeError(`oracle routing: route "${spec.canonicalName}" has no discovered row`)
+  const policy = compileRoutePolicy(row, spec)
   if (
     isOobLabel(spec.kernelVulnClass) &&
     (spec.isolation.kind !== 'token_unique' || !spec.nonAuthz)
@@ -54,11 +67,16 @@ function checkedRouteSpec(spec: RouteOracleSpec): RouteOracleSpec {
     throw new TypeError(
       `oracle routing: AuthZ route "${spec.canonicalName}" must declare effectPlane state`,
     )
-  return spec
+  if (policy.preProbeIntent !== 'none' && spec.nonAuthz)
+    throw new TypeError(
+      `oracle routing: route "${spec.canonicalName}" brokers ${policy.preProbeIntent} pre-probe arms and must declare nonAuthz false`,
+    )
+  return policy
 }
 
 const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze(
-  ROUTE_ORACLE_SPECS.map(checkedRouteSpec).map((spec): ProveOracleRoute => ({
+  ROUTE_ORACLE_SPECS.map((spec): ProveOracleRoute => ({
+    ...checkedRoutePolicy(spec),
     canonical: spec.canonicalName,
     settlement: spec.settlement,
     aliases: spec.aliases,
