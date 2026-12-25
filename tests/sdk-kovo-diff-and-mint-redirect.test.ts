@@ -18,6 +18,7 @@ import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts
 import { kovoUsersApi } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import { kovoDiffApi, type KovoDiffDeps } from '../src/server/verify/coding-prove/prove-diff.ts'
+import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { KovoPage } from '../src/server/verify/coding-prove/prove-playwright-page.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -29,7 +30,7 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 /** A host-side `kovo.diff` round: every request is recorded on the enclosing exchange scopes, like the round framer. */
 function diffRound() {
   const log: string[] = []
-  const bound: Record<string, string>[] = []
+  const bound: ProveSlotMap[] = []
   let seq = 0
   const send = async (method: string, path: string): Promise<RecordedProveExchange> => {
     const ex = {
@@ -46,7 +47,7 @@ function diffRound() {
     gate: op => op(),
     callScript: async (fn, args) => fn(...args),
     onCounter: undefined,
-    bind: slots => void bound.push({ ...slots }),
+    bind: slots => void bound.push(slots),
     view: recorded => ({ view: recorded.exchangeId }),
     isOwnerCanary: () => false,
     afterControl: async () => {},
@@ -91,8 +92,8 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
     ])
     // No dispatcher claims the probe hop here: the staged slots bind with the probe slot, afterRead on its own.
     assert.deepEqual(r.bound, [
-      { control: 'ex3', beforeRead: 'ex4', probe: 'ex5' },
-      { afterRead: 'ex6' },
+      { single: { beforeRead: 'ex4', probe: 'ex5' }, controls: ['ex3'] },
+      { single: { afterRead: 'ex6' }, controls: [] },
     ])
     assert.deepEqual(out, { setup: { id: 7 }, control: { view: 'ex3' }, probe: { view: 'ex5' } })
     assert.ok(Object.isFrozen(out))

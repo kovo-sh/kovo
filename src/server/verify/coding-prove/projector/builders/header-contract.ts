@@ -18,6 +18,7 @@ import type {
 import { assertNever } from '../../../../run-status.ts'
 import { captureHeaderContractSnapshot } from '../../../replay/kernel-input-snapshot.ts'
 import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
+import { CONTROL_SLOT, type ProveSlotMap } from '../../prove-explicit-binding-keys.ts'
 import { openRedirectScriptPageRound } from '../../prove-header-contract-settlement.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { nonAuthzMintLedgerOf } from '../../prove-host-mints.ts'
@@ -189,11 +190,14 @@ function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionRes
   const { mode, canary, variant, control, scripted } = headerContractArmsOf(ctx)
   const missingArms = (
     hint: string,
-    slots: Readonly<Record<string, RecordedProveExchange | undefined>>,
+    { single, controls }: ProveSlotMap<RecordedProveExchange | undefined>,
   ): RoundExecutionResult =>
     withRejectFacts(
       rejectedSettlement(pathTemplate, 'missing_header_contract_arms', hint, STAGE),
-      roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', slots),
+      roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', {
+        ...single,
+        ...Object.fromEntries(controls.map(arm => [CONTROL_SLOT, arm])),
+      }),
     )
   if (mode === 'cors_credentialed_read') {
     if (canary === undefined)
@@ -207,7 +211,7 @@ function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionRes
     if (!variant)
       return missingArms(
         'cors_credentialed_read needs an authenticated kovo.bind({ variant: res }); the host sends the anonymous control itself.',
-        { variant },
+        { single: { variant }, controls: [] },
       )
     // The host's own anon arm was armed and still left no distinct anonymous control: the anon leg is missing.
     return withRejectFacts(
@@ -255,7 +259,7 @@ function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionRes
     'open_redirect needs a kovo.bind({ variant: res }) carrying the redirect canary in a query or form parameter (the host ' +
       'sends its benign "/" twin as the control), or a canary-entry script page then a benign same-path ' +
       'script page.',
-    { variant, control },
+    { single: { variant }, controls: [control] },
   )
 }
 

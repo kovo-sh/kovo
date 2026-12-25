@@ -142,6 +142,7 @@ import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts
 import { autoSettleOfExploreRound } from '../src/server/verify/coding-prove/prove-auto-settle.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import { kovoDiffApi, type DiffCallRecord } from '../src/server/verify/coding-prove/prove-diff.ts'
+import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { oobMintCarrierOf } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import { SDK_MINT_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
@@ -397,12 +398,12 @@ test('kovo.diff optional control: kovo.d.ts, runtime and auto-settle agree (NC-A
   )
   // Runtime: the same call shape runs; the control slot is never bound and is recorded `null`.
   const calls: DiffCallRecord[] = []
-  const bound: Record<string, string>[] = []
+  const bound: ProveSlotMap[] = []
   const diff = kovoDiffApi({
     gate: op => op(),
     callScript: async (fn, args) => fn(...args),
     onCounter: undefined,
-    bind: slots => void bound.push({ ...slots }),
+    bind: slots => void bound.push(slots),
     view: recorded => recorded.exchangeId,
     isOwnerCanary: () => false,
     afterControl: async () => {},
@@ -416,7 +417,7 @@ test('kovo.diff optional control: kovo.d.ts, runtime and auto-settle agree (NC-A
     probe: async () => recordScopedExchange(probeEx as unknown as RecordedProveExchange),
   })
   assert.deepEqual(out, { setup: undefined, control: null, probe: 'p1' })
-  assert.deepEqual(bound, [{ probe: 'p1' }])
+  assert.deepEqual(bound, [{ single: { probe: 'p1' }, controls: [] }])
   assert.equal(calls[0]?.control, null)
   assert.throws(() => diff({ control: () => 1 }), /kovo\.diff: probe is required/)
   // Auto-settle reads a control-less call as no cross-principal match: never a promote (fail closed).
