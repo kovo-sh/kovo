@@ -3,7 +3,7 @@
  *
  * The Tier-3 Safety Judge (`boundary/transport/approval-judge.ts`) needs one tool-less completion
  * stream on the routed `fast` model pool plus typed provider-failure classification, but the
- * provider stack (`ModelPool`, runtime policy, `classifyProviderFailure`) lives in
+ * provider stack (`providerPool`, runtime policy, `classifyProviderFailure`) lives in
  * `runtime/llm/provider.ts`. That module registers its adapter here at load time, so boundary code
  * reaches it without an upward import. The provider usage/failure contract types live here (single
  * definition) and `runtime/llm/provider.ts` re-exports them for its existing importers.

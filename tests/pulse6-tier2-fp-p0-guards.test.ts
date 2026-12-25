@@ -14,6 +14,7 @@
  *   3. the live Flash spec (`scripts/flash-dx-evals/pulse6-tier2-fp-p0.mts`: 2 clean twins + 1 TP control) loads in the
  *      real `flash-dx-eval --dry-run` process ($0, no model) and its grader flags a twin conviction as a clean-twin FP.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -87,7 +88,7 @@ test('both clean twins are acquitted; the host floor and a false held-authority 
   const conviction =
     (platformGlobalAuthority: string): G4Attorney =>
     caseOfLead => ({
-      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => ({
         kind: 'submitted',
         args: {

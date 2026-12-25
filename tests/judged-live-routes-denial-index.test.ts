@@ -6,6 +6,7 @@
  *   2. clean control: the same broker rows with no persisted route index nothing (`observedDenialCount: 0`, visible);
  *   3. session-open Phase-0 catalog routes are kept beside the live-discovered ones.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -154,7 +155,7 @@ async function judge(
     },
   } as unknown as JudgedPassSession
   const attorney: AttorneyPort = {
-    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: brief => {
       cases.push(brief.caseFile)
       return Promise.resolve({ kind: 'failed', detail: 'stub abstains' })

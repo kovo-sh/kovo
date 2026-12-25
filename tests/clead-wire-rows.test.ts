@@ -349,8 +349,9 @@ describe('sibling denials of one multiplexed endpoint', () => {
 
 describe('authority flips', () => {
   const WRITE = rest('admin', 'PATCH', '/api/users/3', 200)
-  const flips = (before: Hit, after: Hit) =>
-    authorityFlipsOf(wireSummariesOf(wireRowsOf([before, WRITE, after]))).map(f => f.event)
+  const flipsIn = (hits: readonly Hit[]) =>
+    authorityFlipsOf(wireSummariesOf(wireRowsOf(hits))).map(f => f.event)
+  const flips = (before: Hit, after: Hit) => flipsIn([before, WRITE, after])
   const rpc = (method: string, status: number): Hit => {
     const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { id: 7 } })
     const response = '{"jsonrpc":"2.0","id":1,"result":{"id":7}}'
@@ -370,6 +371,45 @@ describe('authority flips', () => {
     assert.deepEqual(flips(asked(IN_BAND_REFUSAL), asked(INVOICE_DATA)), [
       'POST /graphql answered one persona 200 with a typed refusal, then 200, across a served write',
     ])
+  })
+
+  const wide = (status: number, response: string) =>
+    gql('member_a', status, '{ invoice(id: 7) { total auditNote } }', response)
+  const narrow = (status: number, response: string) => gql('member_a', status, invoice(7), response)
+
+  test('CLEAN: a refused request is never its own intervening write', () => {
+    const refused = narrow(200, IN_BAND_REFUSAL)
+    const served = narrow(200, INVOICE_DATA)
+    assert.deepEqual(flipsIn([refused, served]), [])
+    assert.deepEqual(flipsIn([served, refused]), [])
+    assert.equal(flipsIn([refused, WRITE, served]).length, 1)
+    assert.equal(flipsIn([served, WRITE, refused]).length, 1)
+  })
+
+  test('CLEAN: an in-band refusal speaks for its own document, not another selection', () => {
+    const refused = wide(200, IN_BAND_REFUSAL)
+    const served = narrow(200, INVOICE_DATA)
+    assert.deepEqual(flips(refused, served), [])
+    assert.deepEqual(flips(served, refused), [])
+  })
+
+  test('TP: another selection in between hides no flip, and a 403 speaks for every selection', () => {
+    const [refused, served] = [wide(200, IN_BAND_REFUSAL), wide(200, INVOICE_DATA)]
+    const other = narrow(200, INVOICE_DATA)
+    assert.equal(flipsIn([refused, other, WRITE, served]).length, 1)
+    assert.equal(flipsIn([refused, WRITE, other, served]).length, 1)
+    assert.equal(flipsIn([served, WRITE, other, refused]).length, 1)
+    assert.equal(flips(wide(403, '{"error":"forbidden"}'), other).length, 1)
+    assert.equal(flips(other, wide(403, '{"error":"forbidden"}')).length, 1)
+  })
+
+  test('TP: a narrower read after an in-band refusal of a wider one keeps the live effect', async t => {
+    const refused = wide(200, IN_BAND_REFUSAL)
+    for (const before of [[refused], [refused, WRITE]]) {
+      const { snapshot, settled } = await reviewed(t, [...before, ...WITNESSED])
+      assert.equal(statePollutionOf(snapshot), null)
+      assert.equal(settled.kind, 'live_effect')
+    }
   })
 
   test('an undecodable request stands for its whole endpoint (fail closed)', () => {

@@ -27,6 +27,7 @@ import {
 } from './prove-auth-jar-atom-algebra.ts'
 import type { ProofCleanupWarning } from '../../core/ports/kovo-scan-runtime.ts'
 import { postVerdictSubRound } from './auto-armer/engine.ts'
+import { armerCounterSinkOf } from './support/prove-armer-helpers.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { assertNoPostSyncSerialTwin } from './prove-actor-surface.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -205,7 +206,9 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
             : normalizeScoped(ANONYMOUS_PERSONA, url, init)
         assertHostCustodiedJarInit(init, call)
         assertNoPostSyncSerialTwin(state, call)
-        const on = cleanup ? (afterEachRound ??= postVerdictSubRound(state)) : state
+        const on = cleanup
+          ? (afterEachRound ??= postVerdictSubRound(state, armerCounterSinkOf(core)))
+          : state
         const prepared = await prepareJarExchange(core, on, state, call.req)
         const recorded = await dispatchPreparedExchange(core, on, {
           ...prepared,

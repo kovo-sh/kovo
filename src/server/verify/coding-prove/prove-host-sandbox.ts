@@ -33,6 +33,7 @@ import {
 } from './prove-round-lifecycle.ts'
 import { roundSettleApi } from './prove-round-settle-api.ts'
 import { postVerdictSubRound } from './auto-armer/engine.ts'
+import { armerCounterSinkOf } from './support/prove-armer-helpers.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { kovoFetchPageBundles } from './prove-page-bundles.ts'
@@ -342,7 +343,9 @@ export function openRoundSandbox(
       const call = normalize(...args)
       assertNoPostSyncSerialTwin(state, call)
       await readBeforeFirstArm(state, call)
-      const on = cleanup ? (afterEachRound ??= postVerdictSubRound(state)) : state
+      const on = cleanup
+        ? (afterEachRound ??= postVerdictSubRound(state, armerCounterSinkOf(core)))
+        : state
       // 3A: a captured cross-site callback token may ride this anonymous dispatch as `Authorization: Bearer`.
       offerCrossSiteTokensBeforeDispatch(core, input.oracle, state, on, call.persona, call.req.url)
       const sentAt = crossSiteHostNow()
@@ -395,7 +398,9 @@ export function openRoundSandbox(
     return callGate(async () => {
       divertRaceProbe()
       // An `afterEach` barrier rides the post-verdict sub-round (never the settled transcript), like `kovo.http`.
-      const on = cleanup ? (afterEachRound ??= postVerdictSubRound(state)) : state
+      const on = cleanup
+        ? (afterEachRound ??= postVerdictSubRound(state, armerCounterSinkOf(core)))
+        : state
       return runKovoSync(thunks, {
         state: on,
         callScript,

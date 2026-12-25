@@ -17,6 +17,7 @@ import {
   diagnoseLocalMutation400,
   extractConciseProviderErrorDetail,
   failureFromHttpStatus,
+  failureFromKind,
   isQuotaResponseBody,
   KOVO_PROVIDER_FAILURE_MESSAGES as KOVO_MSG,
   notifyUsageObserver,
@@ -52,7 +53,11 @@ import {
   verifyOutboundProviderRequestIntegrity,
 } from './provider-stream.ts'
 import { createProviderStreamDeadline } from './provider-stream-deadline.ts'
-import { SseResponseSignalTracker, StreamFault } from './provider-stream-inbound.ts'
+import {
+  SseResponseSignalTracker,
+  sseFrameProgress,
+  StreamFault,
+} from './provider-stream-inbound.ts'
 import { runProviderResponseCooldownHooks } from './provider-transport-hooks.ts'
 import {
   prepareOutboundPayload,
@@ -60,7 +65,6 @@ import {
   withoutRejectedKnob,
 } from './provider-wire-capabilities.ts'
 import { peekGroupedToolReplay } from './responses-grouped-tool-replay.ts'
-import { isStreamErrorFrame, isSubstantiveStreamFrame } from './stream-substance.ts'
 import type { ProviderUsageTelemetryOutcome } from './token-telemetry.ts'
 
 /**
@@ -279,7 +283,7 @@ export function makeFetch(
         onTotalAbortHook?.()
       }
       totalSignal.addEventListener('abort', onTotalAbort, { once: true })
-      // Enforce firstEventTimeoutMs until the first SUBSTANTIVE frame (`isSubstantiveStreamFrame`): `response.created` /
+      // Enforce firstEventTimeoutMs until the first non-idle frame (`sseFrameProgress`): `response.created` /
       // keepalives never disarm it; once output flows only the idle timer runs, so healthy streams never abort mid-body.
       const fetchSignal = AbortSignal.any([
         totalSignal,
@@ -603,8 +607,9 @@ export function makeFetch(
           secrets: getSecrets,
           responseLimit,
           onFrame: data => {
-            if (isSubstantiveStreamFrame(data)) {
-              if (!isStreamErrorFrame(data)) attempt.outputStarted = true
+            const progress = sseFrameProgress(data)
+            if (progress !== 'idle') {
+              if (progress === 'output') attempt.outputStarted = true
               ttftMs ??= Math.round(runtime.monotonicNow() - attemptStartMs)
               clearFirstEventTimer()
               armIdleTimer()
@@ -614,31 +619,14 @@ export function makeFetch(
             usageAccumulator.feedData(data)
             responseSignals.feedData(data)
             argTracker.feedData(data)
-            if (data && data !== '[DONE]') {
-              if (isStreamErrorFrame(data)) {
-                sawErrorFrame = true
-                if (!attempt.failure) {
-                  const frameMsg =
-                    typeof (data.error as { message?: unknown } | undefined)?.message === 'string'
-                      ? (data.error as { message: string }).message
-                      : typeof (data.response as { error?: { message?: unknown } } | undefined)
-                            ?.error?.message === 'string'
-                        ? (data.response as { error: { message: string } }).error.message
-                        : KOVO_MSG.streamFailed
-                  attempt.failure =
-                    classifyProviderFailure(frameMsg, {
-                      emitted: attempt.outputStarted,
-                      profileId,
-                      ...structuredFrameFailure(data),
-                    }) ??
-                    new ProviderFailureError(frameMsg, {
-                      kind: 'stream_drop',
-                      emitted: attempt.outputStarted,
-                      retryable: true,
-                      hard: false,
-                      profileId,
-                    })
-                }
+            if (progress === 'error' && data !== '[DONE]') {
+              sawErrorFrame = true
+              if (!attempt.failure) {
+                const { message, ...wire } = structuredFrameFailure(data)
+                const context = { emitted: attempt.outputStarted, profileId }
+                attempt.failure =
+                  classifyProviderFailure(message, { ...context, ...wire }) ??
+                  failureFromKind('stream_drop', message, context)
               }
             }
           },
@@ -658,7 +646,7 @@ export function makeFetch(
               failStream(typed)
               return
             }
-            if (firstEventTimer === undefined) armIdleTimer() // else armed by the first substantive frame
+            if (firstEventTimer === undefined) armIdleTimer() // else armed by the first non-idle frame
           },
           transform(chunk, controller) {
             armIdleTimer()

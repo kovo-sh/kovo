@@ -10,6 +10,7 @@ import { normalizeRunKey } from '../transport/broker-types.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker-types.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
+import { CANONICAL_LOGIN, type LoginUniverse } from '../../broker-session-isolation.ts'
 import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact } from '../../redact.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -42,6 +43,7 @@ import type { HardenedBrowserContextOptions } from './launch.ts'
 import { attachPassiveDialogObserver, DIALOG_NONCE_SEEN_EVENT } from './scoped-browser-attestor.ts'
 import type { DialogNonceSeen } from './scoped-browser-attestor.ts'
 import {
+  forkConfinedGrant,
   isUnscopedSubresourceOrigin,
   PassiveSubresourceLedger,
   passiveSubresourceAssetScope,
@@ -101,6 +103,8 @@ export const KOVO_SHORT_EXECUTION_ATTESTATION_BINDING = mintShortExecutionBindin
 /** Per-visit loopback proxy policy inputs (`ScopedBrowser.createVisitLoopbackProxy`). */
 export interface VisitLoopbackProxyParams {
   grant: Grant
+  /** Which copy of the target the visit reaches: the live one, or ONE lab fork (never both). */
+  universe: LoginUniverse
   tier: number
   allowLocalLab: boolean
   assetScope?: AssetOriginScope | undefined
@@ -452,9 +456,12 @@ function visitOutcomeOf(
 export async function runIsolatedVisit(
   host: IsolatedBrowserHost,
   req: BrowserVisitRequest,
-  grant: Grant,
+  visitGrant: Grant,
   signal: AbortSignal,
 ): Promise<BrowserVisitResult> {
+  const { forkDial } = req
+  const universe: LoginUniverse = forkDial ? { kind: 'fork', dial: forkDial } : CANONICAL_LOGIN
+  const grant = forkDial ? forkConfinedGrant(visitGrant, forkDial) : visitGrant
   const { tier, initialOrigin, targetUrl, actions, validatedFetch } = validateIsolatedVisit(
     host,
     req,
@@ -553,6 +560,7 @@ export async function runIsolatedVisit(
       acquire: () =>
         host.createVisitLoopbackProxy({
           grant,
+          universe,
           tier,
           allowLocalLab,
           assetScope: host.assetScopeFor(req),
@@ -621,6 +629,7 @@ export async function runIsolatedVisit(
           runId: req.runId,
           assignmentId: req.assignmentId,
           traceId: req.traceId,
+          forkDial,
         },
         quiesceOf: req.quiesceOf ?? HOP_LEASE_ONLY,
         requestGuard: req.requestGuard,

@@ -1,7 +1,7 @@
 /**
  * The `submit_verdict` handling of ONE live Defense-Attorney conversation: the structural decoder
- * (`checkSubmitVerdictCall`, resubmission after every malformed call), a sticky self-contradiction, and exactly ONE
- * span-verification resubmission.
+ * (`checkSubmitVerdictCall`, resubmission after every malformed call), the same resubmission for a conviction citing
+ * nothing, a sticky self-contradiction, and exactly ONE span-verification resubmission.
  *
  * A conviction that contradicts its own structured fact (`selfContradictionOf`, e.g. `checked_and_held`) admits the
  * access is open. The admission stands: the call is rejected once, and any later conviction, or a second contradiction,
@@ -29,8 +29,10 @@ import {
 } from './span-attestor.ts'
 import {
   decodeSubmitVerdict,
+  missingRoleRejectionOf,
   selfContradictionOf,
   SUBMIT_VERDICT_TOOL_NAME,
+  submitVerdictRejectionText,
 } from './submit-verdict.ts'
 import { replyGapOf } from './reviewer-reply.ts'
 
@@ -83,8 +85,8 @@ const stickyContradiction = (detail: string): SubmitVerdictCall => ({
 })
 
 /**
- * One conversation's submissions: resubmission after every malformed call, one rejection for a self-contradiction (then
- * sticky), at most one span-verification resubmission.
+ * One conversation's submissions: resubmission after every malformed call or uncited conviction, one rejection for a
+ * self-contradiction (then sticky), at most one span-verification resubmission.
  */
 export function createVerdictSubmissions(
   brief: AttorneyBrief,
@@ -112,13 +114,26 @@ export function createVerdictSubmissions(
       // A conviction that only lacks a citation role is still a conviction (nothing else earns that reason).
       const convicts =
         (decoded?.kind === 'parsed' && decoded.reply.label === 'EXPLICIT_RESTRICTION_VIOLATED') ||
-        (decoded?.kind === 'branch_fact_rejected' && decoded.reason === 'missing_citation_role')
+        (decoded?.kind === 'fact_rejected' && decoded.fault === 'missing_role')
       if (admission.kind === 'admitted' && (admitted !== null || convicts))
         return stickyContradiction(admission.detail)
       if (admitted !== null) admission = { kind: 'admitted', detail: admitted }
       if (checked.kind === 'rejected') {
         lastRejected = checked.invocation
         return checked
+      }
+      // The decoder leaves a conviction citing nothing to the host gate (`no_citation`); while the model can still
+      // answer, it is told which roles are missing, exactly like a conviction citing one side.
+      const uncited =
+        decoded?.kind === 'parsed' ? missingRoleRejectionOf(decoded.reply, brief.scope) : null
+      if (uncited !== null) {
+        const { invocation } = checked
+        lastRejected = invocation
+        return {
+          kind: 'rejected',
+          toolResult: submitVerdictRejectionText(uncited, brief),
+          invocation,
+        }
       }
       if (spanRetry === 'spent' || checked.invocation.kind !== 'submitted') return checked
       const retry = spanRetryTextOf(brief, source, checked.invocation.args)

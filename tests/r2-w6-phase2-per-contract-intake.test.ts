@@ -260,7 +260,7 @@ test('the live run threads the class from the sink and the store into the review
               citations: [cite],
             },
           }),
-          spanClaims: { kind: 'model', verify: async () => ({ kind: 'consistent' }) },
+          spanClaims: { verify: async () => ({ kind: 'consistent' }) },
         },
         close: async () => undefined,
         spendUsd: () => 0,

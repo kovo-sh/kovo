@@ -23,7 +23,10 @@ import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import {
+  newRoundOrderClock,
+  recordHostOrder,
+} from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -189,6 +192,7 @@ async function liveRound(app: RequestListener): Promise<LiveRound> {
       onCounter: undefined,
     } as unknown as ProveHostCore
     const state = {
+      hostClock: newRoundOrderClock(),
       round: 1,
       exchanges,
       canaries: [],

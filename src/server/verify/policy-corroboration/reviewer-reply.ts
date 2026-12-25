@@ -1,12 +1,19 @@
 /**
  * What ONE blind review conversation answers, whichever case it was shown: the three labels, the decoded `submit_verdict`
- * reply, and the reply's own gap (label, steelman, citations). Neutral by construction: it imports no tier file, so the
- * Tier 2 gate (`verdict.ts`) and the Tier 3 mint (`tier3-verdict-mint.ts`) read one reply without importing each other
+ * reply, the reply's own gap (label, steelman, citations), and the ONE conviction gate both tiers mint behind
+ * (`settleAdjudicatedConviction`). Neutral by construction: it imports no tier file, so the Tier 2 gate (`verdict.ts`)
+ * and the Tier 3 mint (`tier3-verdict-mint.ts`) read one reply without importing each other
  * (guard: `scripts/static-invariants/tier3-source-evidence-isolation.mts`, `NEUTRAL_HELPERS`).
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { CitedSpan, SpanVerification } from './span-attestor.ts'
-import type { RoledCitation, SourceReviewFacts } from './verdict-facts-shared.ts'
+import type { SpanClaimFinding } from './span-claim-check.ts'
+import {
+  nonConvictingKeyOf,
+  type ReviewPremise,
+  type RoledCitation,
+  type SourceReviewFacts,
+} from './verdict-facts-shared.ts'
 
 /** The three labels the Defense-Attorney chooses from (offered in a per-call host-drawn permutation). */
 export const DEFENSE_ATTORNEY_LABELS = [
@@ -47,7 +54,7 @@ export type ParsedDefenseAttorneyReply =
   | { readonly kind: 'parsed'; readonly reply: DefenseAttorneyReply }
   | { readonly kind: 'malformed'; readonly reason: MalformedReplyReason; readonly detail: string }
 
-/** What a host gate settles: the reviewer's outcome plus the intake-commit verification of every citation. */
+/** One finished conversation: the reviewer's outcome plus the intake-commit verification of every citation. */
 export type AttorneyOutcome =
   | { readonly kind: 'failed'; readonly detail: string }
   | {
@@ -60,6 +67,14 @@ export type AttorneyOutcome =
       /** One check per `reply.citations` entry, in the same order. */
       readonly checks: readonly SpanVerification[]
     }
+
+/** What either tier mint settles: a reply carries the independent check of its cited spans, never optionally. */
+export type AdjudicatedOutcome =
+  | Exclude<AttorneyOutcome, { kind: 'replied' }>
+  | (Extract<AttorneyOutcome, { kind: 'replied' }> & {
+      /** `consistent` is the only finding that keeps a conviction. */
+      readonly spanClaim: SpanClaimFinding
+    })
 
 /** Why a reply convicts nothing on its own (either tier abstains with this code). */
 export type ReplyGapReason =
@@ -105,4 +120,91 @@ export function replyGapOf(
     verified.push(check.span)
   }
   return { verified }
+}
+
+/** Why the shared gate withholds a conviction, whichever tier asked. */
+export type ConvictionGapReason =
+  | ReplyGapReason
+  | 'blank_argument'
+  /** A structured fact lies outside the convicting tuple of the class. */
+  | 'fact_rejected'
+  /** An access-control conviction whose requirement resolved onto no executable source. */
+  | 'no_restriction_span'
+  /** The fresh-context check found the argued facts contradicted by the cited lines or the probe. */
+  | 'span_claim_mismatch'
+  /** That check returned no usable report, or none ran. */
+  | 'span_claim_check_failed'
+
+export interface ConvictionInput {
+  readonly reply: DefenseAttorneyReply
+  readonly checks: readonly SpanVerification[]
+  readonly premise: ReviewPremise
+  /** The pinned intake commit every cited span must have been read at. */
+  readonly intakeCommitSha: string
+}
+
+export type ConvictionSettlement =
+  | { readonly kind: 'gap'; readonly reason: ConvictionGapReason; readonly detail: string }
+  | { readonly kind: 'convicted'; readonly spans: readonly [CitedSpan, ...CitedSpan[]] }
+
+/**
+ * Every condition of a conviction except the span-claim check (pure), so the review pass asks that check only about a
+ * conviction nothing else already refuses.
+ */
+export function convictionBeforeSpanClaimOf(input: ConvictionInput): ConvictionSettlement {
+  const { reply, checks, premise, intakeCommitSha } = input
+  const gapOf = (reason: ConvictionGapReason, detail: string): ConvictionSettlement => ({
+    kind: 'gap',
+    reason,
+    detail,
+  })
+  const own = replyGapOf(reply, checks)
+  // An acquittal keeps its own reason, whatever else the reply lacks.
+  if (reply.label !== 'EXPLICIT_RESTRICTION_VIOLATED' && 'reason' in own)
+    return gapOf(own.reason, own.detail)
+  if (intakeCommitSha.trim() === '') return gapOf('blank_argument', 'intakeCommitSha is blank')
+  if (reply.violationCase.trim() === '') return gapOf('blank_argument', 'violationCase is blank')
+  const contradiction = nonConvictingKeyOf(reply, premise)
+  if (contradiction !== null)
+    return gapOf('fact_rejected', `${contradiction} ${reply[contradiction]}`)
+  if (
+    premise.scope === 'access_control' &&
+    reply.citations.length > 0 &&
+    !checks.some((c, i) => c.kind === 'verified' && reply.citations[i]?.role === 'restriction')
+  )
+    return gapOf(
+      'no_restriction_span',
+      'no restriction citation resolved onto executable source' +
+        ('reason' in own ? ` (${own.detail})` : ''),
+    )
+  if ('reason' in own) return gapOf(own.reason, own.detail)
+  const elsewhere = own.verified.find(s => s.commitSha !== intakeCommitSha)
+  if (elsewhere !== undefined)
+    return gapOf(
+      'span_unverified',
+      `${elsewhere.path}: resolved at ${elsewhere.commitSha}, not the pinned ${intakeCommitSha}`,
+    )
+  const [first, ...rest] = own.verified
+  return first === undefined
+    ? gapOf('no_citation', 'no verified span')
+    : { kind: 'convicted', spans: [first, ...rest] }
+}
+
+/** The ONE conviction gate (pure) both tier mints settle behind: `convicted` only on every condition above it. */
+export function settleAdjudicatedConviction(
+  input: ConvictionInput & { readonly spanClaim: SpanClaimFinding },
+): ConvictionSettlement {
+  const argued = convictionBeforeSpanClaimOf(input)
+  if (argued.kind === 'gap') return argued
+  const { spanClaim } = input
+  switch (spanClaim.kind) {
+    case 'consistent':
+      return argued
+    case 'contradicted':
+      return { kind: 'gap', reason: 'span_claim_mismatch', detail: spanClaim.detail }
+    case 'unverifiable':
+      return { kind: 'gap', reason: 'span_claim_check_failed', detail: spanClaim.detail }
+    default:
+      return assertNever(spanClaim, 'SpanClaimFinding')
+  }
 }

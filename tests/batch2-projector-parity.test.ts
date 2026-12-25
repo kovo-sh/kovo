@@ -9,6 +9,7 @@
  *     `sensitive_disclosure` rounds, whose kernel reads credential / principal custody the loopback runtime does not hold
  *     (its redacted readback credential is pinned as `credential_weak` in `tests/na-t1-file-authsm-header.test.ts`).
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -344,6 +345,7 @@ async function settleRecorded(
     onCounter: name => counters.push(name),
   })
   const state = {
+    hostClock: newRoundOrderClock(),
     ...{ round: 1, explore: false, mints: new Map(), deltaMints: new Map(), deferred: [] },
     ...{ canaries: [{ handle: HANDLE, kind: 'victimCanary', plaintext: CANARY }], oobMints: [] },
     ...{ exchanges, seq: 100, notes: new Map(), proveCalls: [] },
@@ -497,6 +499,7 @@ describe('projector settlement structure', () => {
     for (const arm of ARMS) {
       assert.equal(Object.hasOwn(GENERATED_ROUTE_SETTLEMENTS, arm), false, arm)
       const state = {
+        hostClock: newRoundOrderClock(),
         ...{ round: 1, mints: new Map(), exchanges: [], canaries: [], seq: 1 },
         ...{ bindings: { explicit: false, adopted: [], cliArgs: {}, params: new Map() } },
       } as unknown as RoundState
@@ -509,7 +512,12 @@ describe('projector settlement structure', () => {
   })
 
   it('a timing_dose round the host never timed fails loudly, never as a verdict', () => {
-    const state = { round: 1, exchanges: [], seq: 1 } as unknown as RoundState
+    const state = {
+      hostClock: newRoundOrderClock(),
+      round: 1,
+      exchanges: [],
+      seq: 1,
+    } as unknown as RoundState
     assert.throws(
       () =>
         GENERATED_PROJECTOR_SETTLEMENTS.timing_dose({

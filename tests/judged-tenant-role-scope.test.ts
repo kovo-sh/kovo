@@ -12,6 +12,7 @@
  *      `platformGlobalAuthority: checked_and_held` is rejected by the `submit_verdict` decoder (never judged), while the
  *      same citations under `bypassed_or_misapplied` pass the host floor (the guard, not the span gate, refuses it).
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -105,7 +106,7 @@ test('inline platform-global admin branch: acquitted; a held-authority convictio
   const convicting =
     (platformGlobalAuthority: string): G4Attorney =>
     caseOfLead => ({
-      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => ({
         kind: 'submitted',
         args: {

@@ -42,7 +42,7 @@ import {
 export { verifyOutboundProviderRequestIntegrity } from './provider-stream-integrity.ts'
 export { redactExactSecrets, redactProviderText, resolveSecretSource } from './provider-stream-scrub.ts'
 export type { SecretSource } from './provider-stream-scrub.ts'
-export { SseUsageAccumulator, extractChatCompletionsToolCallDeltas } from './provider-stream-usage.ts'
+export { SseUsageAccumulator } from './provider-stream-usage.ts'
 
 export const defaultStreamResponseLimit = 16 * 1024 * 1024
 const maxStreamResponseLimit = 32 * 1024 * 1024

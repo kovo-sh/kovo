@@ -9,6 +9,7 @@
  * (b) The host's own grant-window taint of one sealed attempt reaches an `explore_unproved` read only when a grant of it
  *     touches that read; a kernel-attested grant veto, and a grant naming the read's actor or object, still abstain.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -123,7 +124,7 @@ async function scan(t: TestContext, deadline: 'passed' | 'ahead'): Promise<Scan>
 function attorney(): { binder: Tier2AttorneyBinder; bound: AbortSignal[] } {
   const bound: AbortSignal[] = []
   const port: AttorneyPort = {
-    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async () => ({ kind: 'failed', detail: 'scripted abstain' }),
   }
   const binder: Tier2AttorneyBinder = input => {

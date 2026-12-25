@@ -4,10 +4,7 @@
  * series) and a tagged probe custody (an outsider's string replay id and tenant edges), and the host-declared other
  * writes. Any other shape (a pre-S1-C capsule without the mint / probe custody tags included) is refused.
  */
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-const isStr = (v: unknown): v is string => typeof v === 'string'
-const isStrList = (v: unknown): boolean => Array.isArray(v) && v.every(isStr)
+import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
 
 const ARMS = [
   'plant',

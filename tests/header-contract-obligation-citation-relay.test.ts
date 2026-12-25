@@ -4,6 +4,7 @@
  * result's `citations`, resolving to exactly those recorded arms. A confirming round and a reject that rests on no
  * order leg carry none.
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -25,6 +26,7 @@ interface Arm {
 
 function round(arms: (canary: string) => readonly Arm[]) {
   const state = {
+    hostClock: newRoundOrderClock(),
     round: 1,
     exchanges: [] as unknown[],
     canaries: [],
