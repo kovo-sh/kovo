@@ -1,6 +1,6 @@
 /**
  * The one-dialect `kovo.*` guards: `scripts/static-invariants/no-legacy-sdk-dialect-in-docs.mts` (which rendered text it
- * flags, and its shrink-only pins) and the `scripts/flash-dx-evals/post-2role-sdk-ergonomics.mts` spec, whose graders
+ * flags) and the `scripts/flash-dx-evals/post-2role-sdk-ergonomics.mts` spec, whose graders
  * must accept a correct script and name each stumble before anyone spends on a live run (real CLI, loopback provider).
  */
 import assert from 'node:assert/strict'
@@ -12,8 +12,7 @@ import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createRepoContext, type FixtureFiles } from '../scripts/check-repo-invariants.mts'
-import { afterDts, ARMS, grade } from '../scripts/flash-dx-evals/post-2role-sdk-ergonomics.mts'
-import { sdkDeclarationDiagnostics } from '../scripts/lib/flash-dx-eval-graders.mts'
+import { ARMS, grade } from '../scripts/flash-dx-evals/post-2role-sdk-ergonomics.mts'
 import {
   invariant,
   legacyDialectsIn,
@@ -71,23 +70,9 @@ describe('no-legacy-sdk-dialect-in-docs', () => {
     assert.match(added('export const D = `kovo.mint.${m}()`\n').join(), /fresh\.ts: 1 /)
     assert.match(added("f(`${x ? 'kovo.mint.expr()' : ''}`)\n").join(), /fresh\.ts: 1 /)
   })
-
-  test('a pin admits no growth and goes stale with its last hit', t => {
-    const clean = invariant.fixtures.clean
-    const rel = `${VERIFY}/prove-chain-plane-capture.ts`
-    const line = "export const HINT = 'kovo.mint.canary()'\n"
-    assert.deepEqual(violations(t, { ...clean, [rel]: line }), [])
-    const grown = violations(t, { ...clean, [rel]: line + line })
-    assert.match(grown.join(), /2 rendered `mint-namespace` spelling\(s\), 1 pinned/)
-    const gone = violations(t, { ...clean, [rel]: "export const HINT = 'migrated'\n" })
-    assert.match(
-      gone.join(),
-      /^stale pin: .*prove-chain-plane-capture\.ts renders no `mint-namespace`/,
-    )
-  })
 })
 
-/** Correct scripts per scenario; both arms' SDKs run each of them. */
+/** Correct scripts per scenario, on either arm. */
 const GOOD: Readonly<Record<string, string>> = {
   'redirect-explore': `const bob = kovo.user('bob')
 const first = await bob.fetch('/go/latest')
@@ -137,12 +122,8 @@ const edit = (scenario: string, from: string, to: string): string => {
 }
 
 describe('post-2role-sdk-ergonomics spec', () => {
-  test('the after SDK compiles, holds no retired spelling, and is a fixed point', () => {
-    const after = ARMS.find(a => a.id === 'after')!
-    assert.deepEqual(sdkDeclarationDiagnostics(after.dts), [])
-    assert.deepEqual(legacyDialectsIn(after.dts + after.notes), [])
-    // Once the SDK itself lands the one dialect, both arms read the same declarations.
-    assert.equal(afterDts(after.dts), after.dts)
+  test('neither arm teaches a retired spelling', () => {
+    for (const arm of ARMS) assert.deepEqual(legacyDialectsIn(arm.notes), [], arm.id)
   })
 
   test('correct scripts pass on both arms', () => {
@@ -164,7 +145,7 @@ await kovo.prove({
     for (const { id: arm } of ARMS) assert.deepEqual(failuresOf(arm, 'masked-field', code), [], arm)
   })
 
-  test('a call only the one-dialect SDK takes fails today and passes after', () => {
+  test('slot names, a jar redirect mode and kovo.http by user pass on both arms', () => {
     const cases: readonly (readonly [string, string])[] = [
       [
         'redirect-explore',
@@ -180,23 +161,23 @@ await kovo.prove({
         ),
       ],
     ]
-    for (const [scenario, code] of cases) {
-      assert.match(failuresOf('today', scenario, code).join(), /^sandbox_api_misuse/, scenario)
-      assert.deepEqual(failuresOf('after', scenario, code), [], scenario)
-    }
+    for (const { id: arm } of ARMS)
+      for (const [scenario, code] of cases)
+        assert.deepEqual(failuresOf(arm, scenario, code), [], `${arm}/${scenario}`)
   })
 
-  test('a retired spelling fails the after arm', () => {
+  test('a retired spelling fails both arms', () => {
     const legacy = edit(
       'strict-slug-seed',
       "kovo.mint('victimCanary', {",
       "kovo.mint.canary({ kind: 'owner',",
     )
-    assert.deepEqual(failuresOf('today', 'strict-slug-seed', legacy), [])
-    assert.match(failuresOf('after', 'strict-slug-seed', legacy).join(), /TS2339.*retired spelling/)
-    // The retired mint's own name is never read as the `.expr` operand it returns.
-    const minted = edit('stored-evaluation', "kovo.mint('mathChallenge', ", 'kovo.mint.expr(')
-    assert.deepEqual(failuresOf('today', 'stored-evaluation', minted), [])
+    for (const { id: arm } of ARMS)
+      assert.match(
+        failuresOf(arm, 'strict-slug-seed', legacy).join(),
+        /TS2339.*retired spelling/,
+        arm,
+      )
   })
 
   test('each setup gap, shape and misuse stumble is named', () => {

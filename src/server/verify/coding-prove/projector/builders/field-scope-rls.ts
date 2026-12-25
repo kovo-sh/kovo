@@ -10,7 +10,7 @@
  * `(objectId, fieldPath)`. Never decides a verdict; relays the kernel's verdict verbatim.
  *
  * `mode: 'membership'` instead hands the kernel the ABBA membership witness: the outsider's six tagged arms
- * `b0 > t1 > f1 > f2 > t2 > b1`, the two sealed `kovo.mint.membershipDecoy` lineages (owner canary, host decoy, index
+ * `b0 > t1 > f1 > f2 > t2 > b1`, the two sealed `membershipDecoy` lineages (owner canary, host decoy, index
  * permutation; mint order) paired with the script's `objectIds`, and the owner mints of those two canaries.
  *
  * The causal `sensitive_disclosure` route shares this settlement kind: its round arrives prepared as a `disclosure` and

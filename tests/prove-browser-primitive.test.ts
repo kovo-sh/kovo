@@ -336,7 +336,7 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
     assert.ok(!JSON.stringify(explore).includes(SESSION_CANARY))
 
     const denied = await wired.runExploreScript({
-      script: "await kovo.browser.visit('mallory', '/app')",
+      script: "const id = ['mal', 'lory'].join(''); await kovo.browser.visit(id, '/app')",
     })
     assert.equal(denied.error?.reasonCode, 'browser_persona_denied')
 

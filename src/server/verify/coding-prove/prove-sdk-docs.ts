@@ -69,8 +69,8 @@ const usersAndFetch = (): string =>
     'a hoisted `function` that reads an outer slot loses the narrowing.',
     '`kovo.users` is a fixed slot map, NOT an array and NOT keyed by persona id: `kovo.users.find(...)` and',
     "`kovo.users.<personaId>` throw. By id: `kovo.user('<personaId>')` (`'anonymous'` is the `anon` slot); iterate or",
-    'search: `kovo.users.all.find(...)` / `kovo.users.all.map(...)`. `kovo.personas` entries are metadata only (no',
-    '`fetch`): send through `kovo.users.*` or `kovo.user(id)`.',
+    'search: `kovo.users.all.find(...)` / `kovo.users.all.map(...)`. `kovo.personas` is that same list, so',
+    "each entry sends too. `kovo.user` also takes a slot name (`kovo.user('owner')`); an unfilled slot throws.",
     '',
     ...fence(
       'const { owner, outsider, anon } = kovo.users',
@@ -127,24 +127,21 @@ const mintAndHandles = (): string =>
       "kovo.bind({ victimSetup: await owner.fetch('/api/notes', { method: 'POST', json: { body: canary } }) })",
     ),
     '',
-    'Strict fields (slug / email / uuid / httpsUrl) take a formatted mint. `kovo.mint.canary` requires its `kind`:',
-    "`'owner'` for the owner's seed, `'mutation'` for the probe's write value:",
+    "Strict fields (slug / email / uuid / httpsUrl) take a formatted mint: `victimCanary` is the owner's seed,",
+    "`mutationCanary` the probe's write value:",
     '',
     ...fence(
-      "const slug = kovo.mint.canary({ kind: 'owner', format: 'slug' })",
+      "const slug = kovo.mint('victimCanary', { format: 'slug' })",
       "kovo.bind({ victimSetup: await owner.fetch('/api/teams', { method: 'POST', json: { slug } }) })",
     ),
     '',
-    'Typed methods (fixed by the host, see `KovoMint` in `kovo.d.ts`):',
-    ...Object.entries(SDK_SURFACE_SPEC.typedMints).map(
-      ([method, t]) => `- \`kovo.mint.${method}\`: ${t.doc}`,
-    ),
-    '',
-    `Keyed kinds: ${Object.keys(SDK_SURFACE_SPEC.mints)
+    `Kinds (options and results: \`KovoMintCatalog\` in \`kovo.d.ts\`): ${Object.keys(
+      SDK_SURFACE_SPEC.mints,
+    )
       .map(k => `\`${k}\``)
       .join(', ')}.`,
-    'Both sets are closed. Never invent a domain mint name (`kovo.mint.invoice()` is not a function): mint a',
-    '`kovo.mint.canary({ kind })` and put it in the field you need. Unknown kinds or options fail closed as',
+    "The set is closed: for a value in any domain field mint `kovo.mint('victimCanary')` or",
+    "`kovo.mint('mutationCanary')` and put it in the field you need. Unknown kinds or option keys fail closed as",
     '`sandbox_api_misuse`. Never hard-code ids: read them from a response.',
   )
 
@@ -251,7 +248,7 @@ const cleanupAfterEach = (): string =>
     ...fence(
       'const { setup, control, probe } = await kovo.diff({',
       '  setup: async () => {',
-      "    const name = kovo.mint.canary({ kind: 'owner' })",
+      "    const name = kovo.mint('victimCanary')",
       "    const res = await owner.fetch('/api/items', { method: 'POST', json: { name } })",
       '    const item = (await res.json()) as { id: string }',
       "    afterEach(() => owner.fetch('/api/items/' + item.id, { method: 'DELETE' }))",
@@ -307,7 +304,7 @@ const browserPlaywright = (): string =>
       '}',
       'const { control, probe } = await kovo.diff({',
       '  setup: async () => {',
-      "    const title = kovo.mint.canary({ kind: 'owner' })",
+      "    const title = kovo.mint('victimCanary')",
       "    const res = await owner.fetch('/api/notes', { method: 'POST', json: { title } })",
       '    return (await res.json()) as { id: string }',
       '  },',
@@ -435,11 +432,11 @@ const verdictAndSettlement = (): string =>
     ),
     '',
     "A value the hop mailed (or posted to a `/sink/<canary>` webhook) binds with `{ from: 'smtp' | 'webhook' }` when",
-    "the hop sent your own `kovo.mint.canary({ kind: 'mutation', format: 'email' })` address; pointers: `/headers/<name>`,",
+    "the hop sent your own `kovo.mint('mutationCanary', { format: 'email' })` address; pointers: `/headers/<name>`,",
     '`/body/<pointer>`, `/links/<idx>[/<searchParam>]` (SMTP).',
     '',
     ...fence(
-      "const inbox = kovo.mint.canary({ kind: 'mutation', format: 'email' })",
+      "const inbox = kovo.mint('mutationCanary', { format: 'email' })",
       "const sent = await outsider.fetch('/api/password/forgot', { method: 'POST', json: { email: inbox } })",
       'kovo.hop(sent)',
       "const token = kovo.bindFromHop(sent, '/links/0/token', { from: 'smtp' })",

@@ -1,5 +1,5 @@
 /**
- * Rung-1 (<5s, $0) end-to-end: `kovo.mint.membershipDecoy({ permutes: c })` makes the `field_scope_rls` `membership`
+ * Rung-1 (<5s, $0) end-to-end: `kovo.mint('membershipDecoy', { permutes: c })` makes the `field_scope_rls` `membership`
  * mode confirmable. The VERBATIM registry example runs through the real `createSeamScanRuntime` -> `CodingProveHost`
  * -> untouched kernel against a 127.0.0.1 docs app whose outsider list filters by a field it masks (vuln) and confirms;
  * the clean twin (the filter only scans the caller's own docs) rejects (0 FP); a script that sends its own decoy text
@@ -101,13 +101,13 @@ describe('field_scope_rls membership mode settles through the real host + untouc
   it('pure kovo.bind of the six arms (zero role tags) confirms on the leak; its clean twin rejects (0 FP)', async () => {
     const script = `
       const { owner, peer } = kovo.users
-      const c = [kovo.mint.canary({ kind: 'owner' }), kovo.mint.canary({ kind: 'owner' })]
+      const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
       const ids = []
       for (const notes of c)
         ids.push(String((await (await owner.fetch('/fixture-a/docs', { method: 'POST', json: { notes } })).json()).id))
       kovo.bind({ params: { objectIds: ids } })
       for (const u of [owner, peer]) await u.fetch('/fixture-a/docs')
-      const d = c.map(permutes => kovo.mint.membershipDecoy({ permutes }))
+      const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
       const arms = []
       for (const notes of ['none', c[0], d[0], d[1], c[1], 'none'])
         arms.push(await peer.fetch('/fixture-a/docs', { query: { notes } }))
@@ -123,7 +123,7 @@ describe('field_scope_rls membership mode settles through the real host + untouc
 
   it('script-supplied decoy text (no host mint) never confirms on the leaky filter', async () => {
     const forged = membershipExample().replace(
-      'c.map(permutes => kovo.mint.membershipDecoy({ permutes }))',
+      "c.map(permutes => kovo.mint('membershipDecoy', { permutes }))",
       "['kovo_tc_forged_decoy_one', 'kovo_tc_forged_decoy_two']",
     )
     assert.notEqual(forged, membershipExample(), 'the forgery rewrote the decoy mint')
@@ -132,12 +132,9 @@ describe('field_scope_rls membership mode settles through the real host + untouc
     assert.match(out.reasonCode ?? '', /missing_victim_canary/, out.hint ?? '')
   })
 
-  it('kovo.mint.membershipDecoy refuses a value that is not a round-minted owner canary', async () => {
-    for (const permutes of [
-      "kovo.mint.canary({ kind: 'mutation' })",
-      "'kovo_tc_not_minted_here'",
-    ]) {
-      const script = `kovo.mint.membershipDecoy({ permutes: ${permutes} })`
+  it('the membershipDecoy mint refuses a value that is not a round-minted owner canary', async () => {
+    for (const permutes of ["kovo.mint('mutationCanary')", "'kovo_tc_not_minted_here'"]) {
+      const script = `kovo.mint('membershipDecoy', { permutes: ${permutes} })`
       const out = await prove(script, 'vuln')
       assert.equal(out.confirmed, false)
       assert.match(

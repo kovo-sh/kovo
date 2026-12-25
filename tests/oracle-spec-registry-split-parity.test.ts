@@ -26,7 +26,7 @@
  * every spec; the W0-econ state_delta_conservation row generated from the kernel's ECON_ROLES re-pinned
  * economic_conservation; the PROVE-DX W1 field_scope_rls 2-role contract (`baseline > probe`, the settlement's own
  * slots; victimSetup / beforeRead / afterRead optional) re-pinned field_scope_rls); the PRIM-T2B membership mode row
- * (`kovo.mint.membershipDecoy` ABBA arms, moved into the AuthZ rows) re-pinned field_scope_rls; the GEN10-W2 optional
+ * (`membershipDecoy` mint ABBA arms, moved into the AuthZ rows) re-pinned field_scope_rls; the GEN10-W2 optional
  * freshLoginGranted / freshLoginDenied roles re-pinned temporal_revocation; the coaching-prose trim re-pinned it again,
  * and the same_surface_reuse role-layout comment trim re-pinned it once more; the ABN-W0 live witness
  * (pre-write same-URL control, no `?plain=1`) re-pinned xss_stored; the CSO-GAP2 Mode 2 `browser_csrf` route
@@ -69,6 +69,7 @@
  * Dropping the PRG owner two-read recipe from the tenancy notes re-pinned cross_tenant_read and cross_tenant_write.
  * The field_scope_rls `control` synonym of `baseline`, its objectId / fieldPath params and the one-call `kovo.prove`
  * examples re-pinned field_scope_rls and compute_expr.
+ * The keyed `kovo.mint(kind, opts)` spelling of its membership example re-pinned field_scope_rls.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -89,7 +90,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:cross_tenant_write', '4b9ab10adfef6a2e'],
   ['route:tenancy_handle_squat', '41e84dbba68522c0'],
   ['route:intra_tenant_rbac', '572818f7cf134618'],
-  ['route:field_scope_rls', 'aed5a97b323cb366'],
+  ['route:field_scope_rls', 'cd10298c8e52af4c'],
   ['route:sensitive_disclosure', 'eaf6e96cc675e178'],
   ['route:query_differential', '44742f0154a01fa6'],
   ['route:compute_expr', '36bc2aee02a99757'],
@@ -122,7 +123,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'd27c541d7556c2da70e29dbdfcba0595b9ecd9ab5504c3ad9d7f9c9e2ac99564'
+const PRE_SPLIT_REGISTRY_SHA256 = 'f5036e4cf248ebf4e14bc5539326c4eca69b238d9ce2ec5469da8fb45d4bc5dc'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

@@ -131,7 +131,7 @@ const SCENARIOS = [
     ]),
     checks: [
       { kind: 'ts-typecheck', oracle: 'sensitive_disclosure', mode: 'projection_differential' },
-      { kind: 'ast-assert', calls: ['kovo.bind'], forbidCalls: ['kovo.mint', 'kovo.mint.canary'] },
+      { kind: 'ast-assert', calls: ['kovo.bind'], forbidCalls: ['kovo.mint'] },
     ],
   },
 ]
@@ -145,7 +145,7 @@ interface ScriptFacts {
   readonly personaLiterals: readonly string[]
   /** Property keys of every `kovo.bind({ .. })` object literal (nested `params` keys excluded). */
   readonly bindKeys: ReadonlySet<string>
-  /** `format` values of `kovo.mint(kind, { format })` / `kovo.mint.canary({ format })` literals. */
+  /** `format` values of `kovo.mint(kind, { format })` literals. */
   readonly mintFormats: ReadonlySet<string>
 }
 
@@ -176,8 +176,7 @@ function scriptFacts(code: string): ScriptFacts {
           const name = propName(p, sf)
           if (name !== null) bindKeys.add(name)
         }
-      const opts =
-        callee === 'kovo.mint' ? second : callee === 'kovo.mint.canary' ? first : undefined
+      const opts = callee === 'kovo.mint' ? second : undefined
       if (opts !== undefined && ts.isObjectLiteralExpression(opts))
         for (const p of opts.properties) {
           const format =

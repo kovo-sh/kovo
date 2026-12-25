@@ -6,6 +6,7 @@
  *   - the `--prove` preflight refuses only call-shape, V8 compile, `kovo.d.ts` misuse and undefined-global call facts;
  *     option typos and strictness noise are the round's own runtime errors, never a static guess.
  */
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunReplayStore } from '../src/server/engine/coding-swarm/run-replay-store.ts'
@@ -43,6 +44,7 @@ const lint = (script: string) =>
       routesOracle: () => true,
       oracleCapabilityStatus: () => ({ available: true }),
       tenantCount: 2,
+      personas: UNBOUND_PERSONAS,
       peerPairTenantCount: 0,
     },
   )
@@ -98,7 +100,7 @@ describe('script preflight: only facts the runtime is certain to throw on', () =
   it('refuses a script V8 cannot compile with its script line, before any send', () => {
     const out = lint(`const r = await kovo.http('alice', '/a')\nconst = r\nreturn r`)
     assert.equal(out?.diagnostic.code, 'script_error')
-    assert.equal(out?.scriptError, true)
+    assert.equal(out?.kind, 'script_error')
     assert.equal(out?.diagnostic.errorLine, 2)
     assert.match(out!.diagnostic.observed, /^preflight: SyntaxError at line 2/)
   })
@@ -106,7 +108,7 @@ describe('script preflight: only facts the runtime is certain to throw on', () =
   it('refuses an unguarded call of a name the realm does not define, before any send', async () => {
     const script = `const r = await kovo.http('alice', '/a')\nsetTimeout(() => r, 10)\nawait ko.http('alice', 'GET /b')`
     const out = lint(script)
-    assert.equal(out?.scriptError, true)
+    assert.equal(out?.kind, 'script_error')
     assert.equal(out?.diagnostic.errorLine, 2)
     assert.match(out!.diagnostic.observed, /'setTimeout' is not defined in the proof-script realm/)
     assert.match(out!.diagnostic.fix.join('\n'), /kovo\.settle/)
@@ -118,10 +120,15 @@ describe('script preflight: only facts the runtime is certain to throw on', () =
     assert.deepEqual(sent, [])
   })
 
-  it('never refuses option typos, implicit globals or strictness noise (no static guess)', () => {
+  it('refuses an option typo, never an implicit global or a computed init (no static guess)', () => {
+    for (const key of ['data', 'followRedirects'])
+      assert.equal(
+        lint(`await kovo.http('alice', '/x', { ${key}: true })`)?.kind,
+        'sandbox_api_misuse',
+        key,
+      )
     for (const script of [
-      `await kovo.http('alice', '/x', { method: 'POST', data: { a: 1 } })`,
-      `await kovo.http('alice', '/x', { followRedirects: true })`,
+      `const init = { data: { a: 1 } }; await kovo.http('alice', '/x', { ...init })`,
       `tmp = 1; return tmp`,
     ])
       assert.equal(lint(script), null, script)

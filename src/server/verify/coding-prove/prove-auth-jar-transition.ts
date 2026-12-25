@@ -5,7 +5,7 @@
  * disposed deterministically in `state.deferred` at round end. `jar.fetch(url, init?)` routes through the round's
  * normal `prepareExchange` -> `dispatchPreparedExchange` pipeline as `anonymous` on that isolated session key with
  * `disableAutoReauth: true` and refuses any script-injected cookies or principal credential headers (`CREDENTIAL_HEADERS`)
- * as well as `followRedirects`: every credential riding the jar must originate from a wire `Set-Cookie` transition.
+ * as well as `redirect: 'follow'`: every credential riding the jar must originate from a wire `Set-Cookie` transition.
  * A login replay may carry the persona's vault values through `user.secret(slot)` placeholders in its headers / body:
  * the host substitutes them on the wire only (`prepareJarExchange`; the round records the labeled form) and the ledger
  * marks the hop, so a vault value never rides `beforeRead` or `afterRead` of a sealed transition.
@@ -30,6 +30,7 @@ import { postVerdictSubRound } from './auto-armer/engine.ts'
 import { armerCounterSinkOf } from './support/prove-armer-helpers.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { assertNoPostSyncSerialTwin } from './prove-actor-surface.ts'
+import { refuseRedirectResponse } from './prove-fetch-init.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchPreparedExchange, prepareJarExchange } from './prove-host-dispatch.ts'
 import { roundHostOrder } from './prove-host-order.ts'
@@ -54,7 +55,7 @@ export const KOVO_AUTH_JAR_DECLARATIONS = [
   '/** Isolated host-custodied anonymous cookie jar for login / step-up transitions (no manual cookies or auth headers; user.secret(slot) placeholders resolve in headers / body on the wire only). */',
   'interface KovoAuthJar {',
   '  readonly id: string',
-  "  fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects' | 'cookies'>): Promise<KovoResponse>",
+  "  fetch(url: string, init?: Omit<KovoFetchInit, 'cookies' | 'redirect'> & { redirect?: 'manual' | 'error' }): Promise<KovoResponse>",
   '}',
   '',
 ].join('\n')
@@ -139,7 +140,7 @@ export interface RoundAuthJarsDeps {
   readonly cleanupWarnings: ProofCleanupWarning[]
 }
 
-/** Reject `cookies` / `followRedirects` / principal credential headers so jar custody comes solely from the wire. */
+/** Reject `cookies` / `redirect: 'follow'` / principal credential headers so jar custody comes solely from the wire. */
 function assertHostCustodiedJarInit(init: unknown, call: NormalizedProveHttpCall): void {
   if (init !== undefined) {
     const snapped = snapshotRealmInput(init, 'init', NO_REALM_HANDLES, jarMisuse)
@@ -152,9 +153,9 @@ function assertHostCustodiedJarInit(init: unknown, call: NormalizedProveHttpCall
       throw jarMisuse('fetch refuses manual cookies; kovo.jar() cookies are host-custodied')
     }
   }
-  if (call.followRedirects) {
+  if (call.redirect === 'follow') {
     throw jarMisuse(
-      'fetch refuses followRedirects; follow redirects explicitly to keep hop custody',
+      "fetch refuses redirect: 'follow'; send each Location hop yourself to keep hop custody",
     )
   }
   for (const name of Object.keys(call.req.headers ?? {})) {
@@ -231,7 +232,9 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
             record.vaultSecretExchangeIds.add(recorded.exchangeId)
           ledger.byExchangeId.set(recorded.exchangeId, record)
         }
-        return framed(recorded)
+        const res = framed(recorded)
+        refuseRedirectResponse(call.redirect, recorded.status)
+        return res
       })
     }
 

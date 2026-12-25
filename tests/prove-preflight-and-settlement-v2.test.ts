@@ -11,6 +11,7 @@
  *   - registry role synonyms (`variant`<-`probe`, `benignControl`<-`control`, `probe`<-`transition`, ...).
  * Every vulnerable confirmation has a clean twin that must reject (0 FP).
  */
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -217,6 +218,7 @@ const ROUTES = {
   routesOracle: () => true,
   oracleCapabilityStatus: () => ({ available: true as const }),
   tenantCount: 2,
+  personas: UNBOUND_PERSONAS,
   peerPairTenantCount: 0,
 }
 const lint = (script: string, oracle = 'csrf_bypass', mode?: string) =>

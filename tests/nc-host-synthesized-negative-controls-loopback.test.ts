@@ -731,7 +731,7 @@ function redirectApp(twin: RedirectTwin): Route {
 }
 
 const REDIRECT_VARIANT = `
-  const canary = kovo.mint.redirect()
+  const canary = kovo.mint('redirectCanary')
   kovo.bind({ variant: await kovo.http('anonymous', '/go?next=' + encodeURIComponent(canary + '/landing')) })
 `
 /** A scripted benign same-path control (a control-less round gets the host's benign `'/'` twin instead). */

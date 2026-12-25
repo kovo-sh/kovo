@@ -263,7 +263,7 @@ export type ProveOobCustodyPort =
        * `internal*`) can mint on a verified private/loopback OS address; `tls` gates `internal_https`.
        */
       readonly internalSentinel: () => InternalSentinelPort
-      /** `reply`: what the live readback serves (`secret`, or a `kovo.mint.callback({ reply })` declared body). */
+      /** `reply`: what the live readback serves (`secret`, or a `kovo.mint('oobCanary', { reply })` declared body). */
       readonly mintOobCallback: (carrier: ProveOobCarrier, reply: ReadbackReplyBody) => ProveOobMint
       readonly drainOobEvents: (
         tokens: readonly string[],

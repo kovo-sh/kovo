@@ -54,6 +54,8 @@ import { buildSurfaceTopology, type SurfaceTopology } from '../../discovery/surf
 import type { RouteGuardIRRecord } from '../../discovery/route-ir/types.ts'
 import type { LiveRoleDenialPair } from '../live-role-denial-ledger.ts'
 import { redact } from '../../redact.ts'
+import { RUN_SHARED_SDK_DIRNAME } from '../../runtime/sandbox/worker-backend-mounts.ts'
+import { renderRunKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
 import {
   sandboxPersonaViews,
   type CodingProvePersonaInfo,
@@ -61,6 +63,7 @@ import {
 import { countHostMarkers, publishSeedManifest, type SeedManifest } from './shared-plane-surface.ts'
 import { resolveCodeGraphStageWaitMs } from '../../core/budgets/run-safety-budgets-code-graph.ts'
 import { stageCodeGraph } from './code-graph-plane.ts'
+import { KOVO_SDK_DTS_FILE } from './kovo-run-render.ts'
 import { OPENAPI_ROUTES_DOC } from './shared-plane-readme.ts'
 
 export { OPENAPI_ROUTES_DOC } from './shared-plane-readme.ts'
@@ -330,6 +333,8 @@ export function personaLabelOf(
  * Atomically publish `<sharedDir>/personas.json` (`{ personas: SandboxPersonaView[] }`, the whole-roster projection
  * `kovo.personas` scopes per round). `exploreSendable` follows `sharedReconExplorePersonasOf` (P25-3b: elevated
  * `shared_any` accounts are explore-sendable; explicit `prove_lane` / `round_disposable_pool` seats never are).
+ * The same ids bind `<sharedDir>/kovo-sdk/kovo.d.ts` (`KovoPersonaId` = this run's roster), the one place per-run persona
+ * literals live: the prompt and the slim index never carry them.
  * Fails closed BEFORE any write when the serialized body still holds a host canary marker.
  */
 export function publishPlanePersonas(
@@ -346,5 +351,9 @@ export function publishPlanePersonas(
   mkdirShared(sharedDir)
   const hostPath = join(sharedDir, PLANE_PERSONAS_FILE)
   writeFileAtomic(hostPath, body, SHARED_FILE_MODE)
+  const sdkDir = join(sharedDir, RUN_SHARED_SDK_DIRNAME)
+  mkdirShared(sdkDir)
+  const dts = renderRunKovoSdkDts(personas.map(p => p.id))
+  writeFileAtomic(join(sdkDir, KOVO_SDK_DTS_FILE), dts, SHARED_FILE_MODE)
   return { hostPath, personas: views.length }
 }

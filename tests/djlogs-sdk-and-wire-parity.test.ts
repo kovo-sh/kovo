@@ -261,7 +261,7 @@ describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-s
       script: `
         const foreign = await kovo.targetLogs({ since: 'not-a-cursor-this-reader-minted' })
         let misuse = null
-        try { await kovo.targetLogs({ since: 'round', regex: '.*' }) } catch (e) { misuse = e.reasonCode }
+        try { const opts = { since: 'round', regex: '.*' }; await kovo.targetLogs(opts) } catch (e) { misuse = e.reasonCode }
         console.log(JSON.stringify({ foreign, misuse }))
       `,
     })

@@ -21,6 +21,7 @@
  * template) is appended to the run-shared `har.wireIndex` (`/kovo-shared/wire-index.jsonl`,
  * `browser.wiretap_ops_indexed`) and rides its exchange, so multiplexed RPC calls never collapse into `POST /page`.
  */
+import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { types } from 'node:util'
 import type {
   RuntimeBrowserAttestation,
@@ -147,7 +148,11 @@ export interface CreateProveBrowserApiOptions {
   readonly scratch?: Omit<RuntimeBrowserScratch, 'onCounter'>
 }
 
-function misuse(problem: string, usage: string, reasonCode = 'sandbox_api_misuse'): never {
+function misuse(
+  problem: string,
+  usage: string,
+  reasonCode: ProveSandboxMisuseCode = 'sandbox_api_misuse',
+): never {
   throw new ProveSandboxApiMisuseError(problem, usage, reasonCode)
 }
 

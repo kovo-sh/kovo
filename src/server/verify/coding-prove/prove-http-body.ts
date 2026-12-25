@@ -9,6 +9,7 @@
  * (`buildMultipartParts`) or canonical `bodyBase64` (`canonicalBodyBase64`), so PNG / PDF / ZIP bytes are sent as raw
  * `Buffer`s, byte-identical.
  */
+import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { isAnyArrayBuffer } from 'node:util/types'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -36,8 +37,8 @@ export interface ProveMultipartPart {
 
 /** Structured body-shaping refusal; `reasonCode` is surfaced to the script and the verdict. */
 export class ProveHttpBodyError extends TypeError {
-  readonly reasonCode: string
-  constructor(reasonCode: string, message: string) {
+  readonly reasonCode: ProveSandboxMisuseCode
+  constructor(reasonCode: ProveSandboxMisuseCode, message: string) {
     super(message)
     this.name = 'ProveHttpBodyError'
     this.reasonCode = reasonCode

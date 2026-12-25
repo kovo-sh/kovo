@@ -1,12 +1,12 @@
 /**
- * `kovo.mint.callback({ reply })` (`layer: verify`): the host reads a realm `new Response(body, init)` as its
+ * `kovo.mint('oobCanary', { reply })` (`layer: verify`): the host reads a realm `new Response(body, init)` as its
  * construction-time snapshot (`prove-sandbox-response.ts`), interpolates the round's sealed mint handles into the body
- * bytes, and seals the result as the live readback's declared reply. Only the round's `oobCanary` handles (a callback's
- * `.url` / `.inertUrl`) interpolate: an owner / password / FS canary handle is refused, so the broker never serves a
+ * bytes, and seals the result as the live readback's declared reply. Only the round's `oobCanary` handles (live or
+ * `inert`) interpolate: an owner / password / FS canary handle is refused, so the broker never serves a
  * principal's secret plaintext to whoever fetches the live URL. The broker serves exactly those bytes (no dynamic
  * code on the listener) and records a digest-free `readback_served` receipt: the reply is Stage-1 provenance only, so
  * a 2-stage proof (an external DTD naming a second callback) still confirms only from Stage-2 broker evidence vs the
- * `inertUrl` twin in the untouched kernel `oob_custody` oracle.
+ * `inert` twin in the untouched kernel `oob_custody` oracle.
  */
 import {
   declaredReplyRejection,
@@ -20,13 +20,13 @@ import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { realmResponseSnapshotOf } from './prove-sandbox-response.ts'
 
 const REPLY_USAGE =
-  "kovo.mint.callback({ reply: new Response(body, { headers: { 'content-type': 'application/xml-dtd' } }) }): " +
-  'status 200, a content-type and no other header; the body may embed only kovo.mint.callback handles (a second ' +
-  "callback's .url / .inertUrl); the live .url then serves it verbatim. " +
+  "kovo.mint('oobCanary', { reply: new Response(body, { headers: { 'content-type': 'application/xml-dtd' } }) }): " +
+  'status 200, a content-type and no other header; the body may embed only oobCanary handles ' +
+  '(live or inert); the live URL then serves it verbatim. ' +
   OOB_MINT_USAGE
 
 const refuse = (why: string): never => {
-  throw new ProveSandboxApiMisuseError(`kovo.mint.callback: reply ${why}`, REPLY_USAGE)
+  throw new ProveSandboxApiMisuseError(`kovo.mint("oobCanary"): reply ${why}`, REPLY_USAGE)
 }
 
 /** The round mint-ledger fields a declared reply reads: the mint kind gates interpolation, the plaintext fills it. */
@@ -35,7 +35,7 @@ interface ReplyMintEntry {
   readonly plaintext: string
 }
 
-/** The only mint kind a declared reply interpolates: a callback URL / inert twin (never a principal's secret). */
+/** The only mint kind a declared reply interpolates: a live callback URL or an inert twin (never a principal's secret). */
 const REPLY_INTERPOLATED_KIND = 'oobCanary'
 
 /**
@@ -77,9 +77,7 @@ function declaredReplyOf(
   const secret = named.filter(h => mints.get(h)?.kind !== REPLY_INTERPOLATED_KIND)
   if (secret.length > 0) {
     const kinds = [...new Set(secret.map(h => mints.get(h)!.kind))].join(', ')
-    return refuse(
-      `may embed only kovo.mint.callback handles (.url / .inertUrl), got a ${kinds} handle`,
-    )
+    return refuse(`may embed only oobCanary handles, got a ${kinds} handle`)
   }
   const latin1Mints = new Map(
     [...mints]

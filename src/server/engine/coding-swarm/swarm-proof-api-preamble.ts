@@ -42,7 +42,7 @@ export const KOVO_SDK_RECIPE_LINES: readonly string[] = [
 export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scripts, host sandbox):
 - A script is the BODY of an async function with kovo as a global: NEVER top-level import / export or require().
   Live HTTP goes through user.fetch. A user by persona id: const alice = kovo.user('<id>') (ids come from
-  kovo.personas: metadata only, no fetch); kovo.users.anon is the unauthenticated '${ANONYMOUS_PERSONA}' user.
+  kovo.personas, i.e. kovo.users.all); kovo.users.anon is the unauthenticated '${ANONYMOUS_PERSONA}' user.
   await alice.fetch(url, { method, json }) returns a Response.
 - Explore user.fetch sends as any persona on a lab fork; without a fork, [prove-only] personas send only inside
   kovo.prove(...).

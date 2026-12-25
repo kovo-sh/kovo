@@ -41,7 +41,6 @@ import { requestRoundFsSentinelHold } from './prove-round-origin-lease.ts'
 import { mintBrowserExecNonce } from './prove-browser-exec-settlement.ts'
 import { mintBlindExecChallenge } from './prove-blind-exec-mints.ts'
 import { mathTemplateOptOf, renderMathExpr } from './prove-math-expr-template.ts'
-import { withTypedMintMethods } from './prove-mint-namespace.ts'
 import { mintMembershipDecoy } from './prove-membership-decoy-mint.ts'
 import { mintStepUpFactor } from './prove-step-up-factor-mint.ts'
 import type {
@@ -436,7 +435,28 @@ export function mintPrgWitnessCanary(
   return handle
 }
 
-/** The sandbox `kovo.mint(kind, opts?)` entry point (+ typed `kovo.mint.*` methods) bound to one round's state and plaintext ledger. */
+/** The option bag of `kovo.mint(kind, opts?)`: absent, or a plain object carrying only the kind's own `optionKeys`. */
+function mintOptionsOf(kind: ProveMintKind, raw: unknown): Record<string, unknown> | undefined {
+  if (raw === undefined) return undefined
+  const keys: readonly string[] = SDK_MINT_SPECS[kind].optionKeys
+  const usage =
+    keys.length > 0 ? `kovo.mint("${kind}", { ${keys.join(', ')} })` : `kovo.mint("${kind}")`
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
+    throw new ProveSandboxApiMisuseError(
+      `kovo.mint("${kind}"): options must be a plain object`,
+      usage,
+    )
+  const opts = raw as Record<string, unknown>
+  const unknown = Object.keys(opts).filter(k => !keys.includes(k))
+  if (unknown.length > 0)
+    throw new ProveSandboxApiMisuseError(
+      `kovo.mint("${kind}"): unsupported option(s) ${unknown.join(', ')}`,
+      usage,
+    )
+  return opts
+}
+
+/** The sandbox `kovo.mint(kind, opts?)` entry point bound to one round's state and plaintext ledger. */
 export function roundMintApi(
   core: ProveHostCore,
   state: RoundState,
@@ -445,14 +465,14 @@ export function roundMintApi(
 ) {
   // A proof round on a shared lab sentinel mount holds its lock from round open (released at round end).
   if (!state.explore) requestRoundFsSentinelHold(core, state.session, inputMode)
-  // `kovo.mint(kind, opts)` plus its typed `kovo.mint.*` spellings, all over this one keyed closure.
-  return withTypedMintMethods((kind: ProveMintKind, mintOpts?: Record<string, unknown>) => {
+  return (kind: ProveMintKind, rawOpts?: Record<string, unknown>) => {
     if (!isSdkMintKind(kind)) {
       throw new ProveSandboxApiMisuseError(
         `kovo.mint: unsupported mint kind "${String(kind)}"`,
         kovoMintUsage(Object.keys(SDK_MINT_SPECS)),
       )
     }
+    const mintOpts = mintOptionsOf(kind, rawOpts)
     if (kind === 'booleanOperands') {
       core.onCounter?.('coding_prove.mint.booleanOperands')
       const rec = mintBooleanOperandsRecord(
@@ -538,7 +558,7 @@ export function roundMintApi(
     }
     if (kind === 'oobCanary') {
       // A bound broker substitutes `oobCanary` to its real callback URL / inert token (see `OOB_MINT_USAGE`).
-      // `reply` (`kovo.mint.callback({ reply })`): the live readback's declared Stage-1 body, sealed at mint.
+      // `reply` (`{ reply: new Response(...) }`): the live readback's declared Stage-1 body, sealed at mint.
       const { reply, carrierOpts } = oobReplyOptionOf(mintOpts, state.mints)
       const carrier = oobMintCarrierOf(carrierOpts)
       const oob = !state.explore ? mintRoundOobCanary(core.oobCustody, carrier, reply) : null
@@ -606,5 +626,5 @@ export function roundMintApi(
       },
       '.base / .trueArm / .falseArm',
     )
-  })
+  }
 }

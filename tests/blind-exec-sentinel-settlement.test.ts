@@ -317,7 +317,7 @@ describe('direct blind_exec_sentinel settlement over real host mints', () => {
     assert.throws(() => mint('blindExecChallenge', { template: '{a}*{a}' }), /exactly once/)
     assert.throws(
       () => mint('blindExecChallenge', { template: '{{ {a}*{b} }}', control: 'hello' }),
-      /host mints the inert control literal/,
+      /unsupported option\(s\) control/,
     )
     const c = mint('blindExecChallenge', { template: '{{ {a}*{b} }}' }) as Record<string, string>
     const rec = blindExecChallengesOf(state).at(-1)!

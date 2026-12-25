@@ -130,20 +130,9 @@ describe('inverted RBAC pair', () => {
 })
 
 describe('kovo.http ergonomics', () => {
-  it('accepts { path } as the url alias; url + path together is a misuse', async t => {
-    const { prove } = await harness(t)
-    const ok = await prove(`
-      const r = await kovo.http('admin_p', { path: '/api/me' })
-      console.log('status', r.status)`)
-    assert.match(notesOf(ok), /^status 200$/m, JSON.stringify(ok))
-    const both = await prove(`await kovo.http('admin_p', { url: '/api/me', path: '/api/me' })`)
-    assert.equal(both.reasonCode, 'sandbox_api_misuse')
-    assert.match(both.hint ?? '', /"url" or its alias "path", not both/)
-  })
-
   it('swapped (url, persona) arguments fail immediately with the signature', async t => {
     const { counters, prove } = await harness(t)
-    const out = await prove(`await kovo.http('/api/me', 'admin_p')`)
+    const out = await prove(`const args = ['/api/me', 'admin_p']; await kovo.http(...args)`)
     assert.equal(out.reasonCode, 'unknown_persona')
     assert.match(
       out.hint ?? '',
@@ -151,16 +140,15 @@ describe('kovo.http ergonomics', () => {
     )
     assert.match(out.hint ?? '', /kovo\.http\(persona, url, opts\?\)/)
     assert.ok(counters.includes('coding_prove.persona_url_swapped'))
-    const plain = await prove(`await kovo.http('nobody', '/api/me')`)
+    const plain = await prove(`const args = ['nobody', '/api/me']; await kovo.http(...args)`)
     assert.doesNotMatch(plain.hint ?? '', /swapped/)
   })
 })
 
 describe('kovo.d.ts documents the friction fixes', () => {
-  it('renders persona rank, the { path } alias and the kovo.ws signature + recipe', () => {
+  it('renders persona rank and the kovo.ws signature + recipe', () => {
     const dts = renderKovoSdkDts()
     assert.match(dts, /readonly rank: number \| null/)
-    assert.match(dts, /\{ path: string \}/)
     assert.match(dts, /Signature: kovo\.ws\(persona, url/)
     assert.match(dts, /Recipe: `const out = await kovo\.ws\(/)
   })

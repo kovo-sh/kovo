@@ -162,16 +162,17 @@ describe('3. kovo.users.anon routing headers and kovo.personas[i].fetch', () => 
     for (const s of anon) assert.equal(s.headers['x-platform'], 'acme')
   })
 
-  it('kovo.personas[i].fetch fails fast with the kovo.user(id) fix; keys and JSON stay metadata', async () => {
+  it('kovo.personas[i] is the kovo.users.all user: it fetches, while its keys and JSON stay metadata', async () => {
     const { out, sent } = await run(
       `console.log(JSON.stringify(Object.keys(kovo.personas[0])))
       await kovo.personas[0].fetch('/fixture-a/items')`,
       [persona('alice', 't-a', {})],
     )
-    assert.equal(sent.length, 0)
+    assert.deepEqual(
+      sent.map(s => s.persona),
+      ['alice'],
+    )
     const text = JSON.stringify(out)
-    assert.match(text, /kovo\.personas entries are metadata only \(no fetch\)/)
-    assert.match(text, /kovo\.user\(\\"alice\\"\)\.fetch\(url, init\)/)
     assert.match(
       text,
       /\[\\"id\\",\\"tenant\\",\\"role\\",\\"authenticated\\",\\"rank\\",\\"label\\",\\"custody\\",\\"exploreSendable\\",\\"plantedRowCount\\"\]/,

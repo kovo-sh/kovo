@@ -452,7 +452,8 @@ test('broker refusals are catchable script errors and surface a structured reaso
       script: `
         const codes = []
         try { await kovo.http('anonymous', 'http://203.0.113.9/api') } catch (e) { codes.push(e.reasonCode) }
-        try { await kovo.http('mallory', '/api/health') } catch (e) { codes.push(e.reasonCode) }
+        const stranger = ['mal', 'lory'].join('')
+        try { await kovo.http(stranger, '/api/health') } catch (e) { codes.push(e.reasonCode) }
         try { await kovo.ws({ url: '/ws' }) } catch (e) { codes.push(e.code) }
         return codes
       `,
@@ -467,7 +468,9 @@ test('broker refusals are catchable script errors and surface a structured reaso
     assert.equal(uncaught.error?.errorClass, 'http_error')
     assert.equal(uncaught.error?.reasonCode, 'off_scope_origin')
 
-    const persona = await host.runExploreScript({ script: `await kovo.http('mallory', '/x')` })
+    const persona = await host.runExploreScript({
+      script: `const id = ['mal', 'lory'].join(''); await kovo.http(id, '/x')`,
+    })
     assert.equal(persona.error?.reasonCode, 'unknown_persona')
   } finally {
     await lb.close()

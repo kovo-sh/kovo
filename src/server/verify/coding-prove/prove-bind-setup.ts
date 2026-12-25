@@ -1,6 +1,6 @@
 /**
  * `kovo.bind({ setup: res })` (`layer: verify`, selection only): the in-bind spelling of `kovo.prove`'s / `kovo.diff`'s
- * ONE setup rule. A recorded owner canary-planting write (`kovo.mint.canary({ kind: 'owner' })`) binds the host
+ * ONE setup rule. A recorded owner canary-planting write (`kovo.mint('victimCanary')`) binds the host
  * `victimSetup` custody slot; any other recorded preparation stays unbound (the round ledger already holds it). The
  * id must be a recorded exchange of this round, and a `victimSetup` beside it must name the same exchange, else the
  * call fails closed (`ProveSandboxApiMisuseError`) before any slot binds. The kernel still judges every binding.

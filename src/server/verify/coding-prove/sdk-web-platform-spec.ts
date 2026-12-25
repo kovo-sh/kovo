@@ -58,12 +58,13 @@ type KovoBodyInit = BodyInit | ArrayBufferView
 /** Fetch \`HeadersInit\`: a \`Headers\`, a record or \`[name, value]\` pairs (repeated names join with \`, \`). */
 type KovoHeadersInit = HeadersInit | Record<string, string | number | boolean> | ReadonlyArray<readonly [string, string]>
 /**
- * \`user.fetch\` init (a DOM \`RequestInit\` is assignable): the Fetch fields \`method\`, \`headers\`, \`body\`, \`redirect\` plus
+ * The init of every sender, \`user.fetch\`, \`kovo.http\` and \`kovo.jar().fetch\` (a DOM \`RequestInit\` is assignable): the
+ * Fetch fields \`method\`, \`headers\`, \`body\`, \`redirect\` plus
  * the kovo carriers (\`json\`, \`form\`, \`multipart\`, ...); any other \`RequestInit\` key is refused at run time.
  * \`redirect\` defaults to \`'manual'\` (a 3xx is the response); \`'error'\` rejects a 3xx with a TypeError; \`'follow'\` is
  * explore-only (a proof exchange pairs one request with its own response).
  */
-type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body' | 'headers'> & {
+type KovoFetchInit = Omit<KovoHttpOptions, 'body' | 'headers'> & {
   headers?: KovoHeadersInit; body?: KovoBodyInit | null; redirect?: RequestRedirect
 }
 `

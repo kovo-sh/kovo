@@ -7,18 +7,24 @@
  *   - topology: a tenancy write / delete / secondary-FK / derived-copy mode on a run with no owner principal
  *     (< 2 tenants and no same-tenant peer pair); tenancy `read` always passes (anonymous probes);
  *   - compile: a script V8 cannot compile on the rounds' exact compile path;
- *   - SDK surface: `kovo.d.ts` misuse `tsc --strict` proves (an unknown `kovo` member or a missing required SDK argument)
- *     and an unguarded call of a name the sandbox realm does not define (`setTimeout`, `new AbortController()`),
+ *   - SDK surface: `kovo.d.ts` misuse `tsc --strict` proves (`sandbox_api_misuse`: an unknown member or option key, a
+ *     refused string literal such as an unknown persona id, a missing required argument) and an unguarded call
+ *     of a name the sandbox realm does not define (`setTimeout`, `new AbortController()`),
  *     `prove-ts-preflight.ts`; every other strict diagnostic is an advisory line of the refusal, or of the round's own
  *     later `script_error` ({@link preflightAdvisoriesOf}).
+ * An explore round's script passes the same compile + SDK surface check ({@link preflightExploreScript}).
  * Everything else (strictness, missing arms) is the round's own runtime error or the kernel's
  * raw rejection facts. `proofRegistryContractOf` is the `dryRun` view: the (oracle, mode) registry contract verbatim.
  */
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  ExploreScriptErrorInfo,
+  ProofScriptInput,
+} from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
-import { compileProveScript, scriptLineOf } from './prove-explore.ts'
+import { compileProveScript, describeProveScriptError, scriptLineOf } from './prove-explore.ts'
 import {
   describeOracles,
   explicitModesOf,
@@ -30,11 +36,13 @@ import {
 import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
 import {
   preflightProofTypeScript,
+  type ScriptForm,
   type TsPreflightFinding,
   type TsPreflightHardError,
   type TsPreflightResult,
   tsPreflightLineOf,
 } from './prove-ts-preflight.ts'
+import type { KovoPersonaBinding } from './sdk-persona-ids.ts'
 
 const KOVO_RUN_USAGE_LINE = 'kovo-run --help prints every --prove flag'
 
@@ -42,11 +50,17 @@ const KOVO_RUN_USAGE_LINE = 'kovo-run --help prints every --prove flag'
 const proveCommandOf = (oracle: string): string =>
   isUniversalProveOracle(oracle) ? 'kovo-run --prove' : `kovo-run --prove ${oracle}`
 
-/** A pre-flight rejection: the diagnostic, and whether it faults the script text (vs the call's oracle / args). */
-export interface ProvePreflightRejection {
-  readonly diagnostic: ProveDiagnostic
-  readonly scriptError: boolean
-}
+/**
+ * A pre-flight rejection by what it faults: the call (`call_shape`: oracle, mode, args, topology), or the script text,
+ * either as code the realm cannot run (`script_error`: a V8 `SyntaxError`, a call of an undefined global) or as a
+ * proven misuse of the `kovo.d.ts` surface (`sandbox_api_misuse`, the code the same misuse throws at run time).
+ */
+export type ProvePreflightRejection =
+  | { readonly kind: 'call_shape'; readonly diagnostic: ProveDiagnostic }
+  | { readonly kind: ScriptFaultCode; readonly diagnostic: ScriptFaultDiagnostic }
+
+type ScriptFaultCode = 'script_error' | Extract<ProveSandboxMisuseCode, 'sandbox_api_misuse'>
+type ScriptFaultDiagnostic = ProveDiagnostic & { readonly code: ScriptFaultCode }
 
 /** Machine code of a preflight refusal for an oracle the host cannot settle on this run (no request sent). */
 export const ORACLE_CAPABILITY_UNAVAILABLE = 'oracle_capability_unavailable'
@@ -63,6 +77,8 @@ export interface ProvePreflightOracles {
   readonly tenantCount: number
   /** Tenants holding an equal-rank, non-elevated authenticated persona pair (`peerPairTenantCountOf`). */
   readonly peerPairTenantCount: number
+  /** The run's persona ids (`KovoPersonaId`). */
+  readonly personas: KovoPersonaBinding
 }
 
 /** Distinct non-null tenants of the run's personas (an unlabelled persona is never a tenant). */
@@ -186,7 +202,7 @@ function syntaxColumnOf(err: SyntaxError): number | undefined {
 }
 
 /** The V8 `SyntaxError` of a script, verbatim with its script line / column (the rounds' exact compile path). */
-function syntaxDiagnostic(input: ProofScriptInput, err: SyntaxError): ProveDiagnostic {
+function syntaxDiagnostic(input: ProofScriptInput, err: SyntaxError): ScriptFaultDiagnostic {
   const line = scriptLineOf(err, COMPILE_FILENAME)
   const column = syntaxColumnOf(err)
   const source = line === undefined ? undefined : input.script.split('\n')[line - 1]?.trim()
@@ -211,14 +227,19 @@ const advisoryLineOf = (w: TsPreflightFinding): string =>
  * The preflight's advisory warnings as rejection detail lines of a round whose script threw (`script_error`): the static
  * check admitted the script, but its warnings often name the line that threw. `[]` for any other rejection.
  */
-export function preflightAdvisoriesOf(script: string, reasonCode: string): readonly string[] {
+export function preflightAdvisoriesOf(
+  script: string,
+  reasonCode: string,
+  personas: KovoPersonaBinding,
+): readonly string[] {
   return reasonCode === 'script_error'
-    ? preflightProofTypeScript(script).warnings.map(advisoryLineOf)
+    ? preflightProofTypeScript(script, 'body', personas).warnings.map(advisoryLineOf)
     : []
 }
 
-/** The headline, contract and repair of the first hard error. */
+/** The code, headline, contract and repair of the first hard error. */
 function hardErrorTextOf(e: TsPreflightHardError): {
+  readonly code: ScriptFaultCode
   readonly lead: string
   readonly expected: string
   readonly repair: string
@@ -226,12 +247,15 @@ function hardErrorTextOf(e: TsPreflightHardError): {
   switch (e.kind) {
     case 'sdk_misuse':
       return {
+        code: 'sandbox_api_misuse',
         lead: 'kovo.d.ts misuse',
-        expected: 'every kovo.* member and call arity exactly as /kovo-sdk/kovo.d.ts declares it',
+        expected:
+          'every kovo.* member, option key and argument exactly as /kovo-sdk/kovo.d.ts declares it',
         repair: 'fix the kovo.* call against /kovo-sdk/kovo.d.ts',
       }
     case 'undefined_global':
       return {
+        code: 'script_error',
         lead: 'ReferenceError',
         expected:
           'only globals the proof-script realm defines (kovo, afterEach, console and the Web classes of ' +
@@ -249,12 +273,12 @@ function hardErrorTextOf(e: TsPreflightHardError): {
 function sdkMisuseDiagnostic(
   input: ProofScriptInput,
   checked: Extract<TsPreflightResult, { ok: false }>,
-): ProveDiagnostic {
+): ScriptFaultDiagnostic {
   const [first] = checked.hardErrors
-  const { lead, expected, repair } = hardErrorTextOf(first)
+  const { code, lead, expected, repair } = hardErrorTextOf(first)
   const source = input.script.split('\n')[first.at.line - 1]?.trim()
   return {
-    code: 'script_error',
+    code,
     observed:
       `preflight: ${lead} at line ${first.at.line}:${first.at.column}: ${first.message}; ` +
       'no round ran, no request sent',
@@ -280,16 +304,55 @@ export function lintProofScriptBeforeRun(
   oracles: ProvePreflightOracles,
 ): ProvePreflightRejection | null {
   const callShape = callShapeRejection(input, oracles)
-  if (callShape) return { diagnostic: callShape, scriptError: false }
+  if (callShape) return { kind: 'call_shape', diagnostic: callShape }
   try {
     compileProveScript(input.script, COMPILE_FILENAME, false)
   } catch (err) {
-    if (err instanceof SyntaxError)
-      return { diagnostic: syntaxDiagnostic(input, err), scriptError: true }
+    if (err instanceof SyntaxError) return scriptFault(syntaxDiagnostic(input, err))
     throw err
   }
-  const checked = preflightProofTypeScript(input.script)
-  return checked.ok ? null : { diagnostic: sdkMisuseDiagnostic(input, checked), scriptError: true }
+  const checked = preflightProofTypeScript(input.script, 'body', oracles.personas)
+  return checked.ok ? null : scriptFault(sdkMisuseDiagnostic(input, checked))
+}
+
+const scriptFault = (diagnostic: ScriptFaultDiagnostic): ProvePreflightRejection => ({
+  kind: diagnostic.code,
+  diagnostic,
+})
+
+/**
+ * The same compile + SDK surface check of an explore round's script (a body, or a one-line expression whose value is the
+ * round's), before a sandbox, a fork or a broker session opens: the refused round's error, or `null` to run it. An empty
+ * or non-string script is `runExploreRound`'s own refusal.
+ */
+export function preflightExploreScript(
+  script: unknown,
+  personas: KovoPersonaBinding,
+): ExploreScriptErrorInfo | null {
+  if (typeof script !== 'string' || script.trim().length === 0) return null
+  let form: ScriptForm
+  try {
+    form = compileProveScript(script, COMPILE_FILENAME, true).expression ? 'expression' : 'body'
+  } catch (err) {
+    if (err instanceof SyntaxError)
+      return describeProveScriptError(err, COMPILE_FILENAME, 'script_error')
+    throw err
+  }
+  const checked = preflightProofTypeScript(script, form, personas)
+  if (checked.ok) return null
+  const [first, ...rest] = checked.hardErrors
+  const { code, lead, repair } = hardErrorTextOf(first)
+  return {
+    name: first.kind === 'sdk_misuse' ? 'TypeError' : 'ReferenceError',
+    message: [
+      `preflight: ${lead} at line ${first.at.line}:${first.at.column}: ${first.message}; no round ran, no request sent`,
+      ...rest.map(tsPreflightLineOf),
+      repair,
+    ].join('\n'),
+    line: first.at.line,
+    errorClass: 'script_error',
+    ...(code === 'script_error' ? {} : { reasonCode: code }),
+  }
 }
 
 /** The `dryRun` view of a preflighted call: the registry contract, never checked against the script text. */

@@ -219,8 +219,8 @@ describe('user.loginAs: a fresh host sign-in resolves a new kovo.users entry', (
         const failed = await anon.loginAs({ label: 'nocookie', steps: [
           { request: { method: 'GET', url: '/no-cookie' }, capture: { kind: 'set_cookie' } },
         ] }).then(() => 'resolved', e => [e.name, e.code, e.status, e.message.includes('/no-cookie -> 200')].join(':'))
-        const misuse = await anon.loginAs('alice').then(() => 'resolved', e => String(e.message))
-        const extraKey = await anon.loginAs({ label: 'k', steps: [], mode: 'persona_login' })
+        const misuse = await anon.loginAs(JSON.parse('"alice"')).then(() => 'resolved', e => String(e.message))
+        const extraKey = await anon.loginAs(JSON.parse('{"label":"k","steps":[],"mode":"persona_login"}'))
           .then(() => 'resolved', e => String(e.message))
         return { user: [sso.id, sso.tenant, sso.authenticated, typeof sso.loginAs, me.status],
           failed, misuse, extraKey, all: kovo.users.all.length }`,

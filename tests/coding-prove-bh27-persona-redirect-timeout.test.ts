@@ -99,7 +99,8 @@ describe('BH27 phantom-persona identity laundering', () => {
     })
     const unknown = await host.runProofScript({
       oracle: 'tenancy_canary',
-      script: `await kovo.http('tenant-b-admin', { method: 'GET', url: '/api/x' });`,
+      // A computed id: the preflight already refuses a literal one.
+      script: `const id = ['tenant', 'b', 'admin'].join('-'); await kovo.http(id, { method: 'GET', url: '/api/x' });`,
     })
     assert.equal(unknown.confirmed, false)
     assert.equal(unknown.failedStage, 'sandbox_api_misuse')

@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 
 type Preflight = typeof import('../src/server/verify/coding-prove/prove-ts-preflight.ts')
 
@@ -32,7 +33,7 @@ async function freshVerdict(
   url.searchParams.set('fresh', name)
   const mod = (await import(url.href)) as Preflight
   assert.notEqual(mod.preflightProofTypeScript, preflightProofTypeScript)
-  return mod.preflightProofTypeScript(SCRIPTS[name])
+  return mod.preflightProofTypeScript(SCRIPTS[name], 'body', UNBOUND_PERSONAS)
 }
 
 test('a reused preflight gives every script its fresh verdict, also after it changes and changes back', async () => {
@@ -47,5 +48,9 @@ test('a reused preflight gives every script its fresh verdict, also after it cha
   // Then every ordered pair, so each script is checked right after each other one.
   const pairs = names.flatMap(a => names.flatMap(b => [a, b]))
   for (const [i, n] of [...changedAndBack, ...pairs].entries())
-    assert.deepEqual(preflightProofTypeScript(SCRIPTS[n]), fresh.get(n), `call ${i}: ${n}`)
+    assert.deepEqual(
+      preflightProofTypeScript(SCRIPTS[n], 'body', UNBOUND_PERSONAS),
+      fresh.get(n),
+      `call ${i}: ${n}`,
+    )
 })

@@ -270,7 +270,9 @@ describe('production seam credential vault: persona_login / user.secret', () => 
     t.after(h.close)
     // A persona outside the run (`mallory`) has no `kovo.users` entry, so its vault is unreachable by construction:
     // `loginAs` takes a host-built user (never a persona id string) and fails closed before any login.
-    const login = await h.explore("await kovo.users.anon.loginAs('mallory')")
+    const login = await h.explore(
+      "const id = ['mal', 'lory'].join(''); await kovo.users.anon.loginAs(id)",
+    )
     assert.equal(login.ok, false, JSON.stringify(login))
     assert.ok(
       JSON.stringify(login).includes('user.loginAs takes a kovo.users entry'),

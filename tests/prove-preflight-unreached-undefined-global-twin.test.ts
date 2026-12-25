@@ -3,6 +3,7 @@
  * reaches and whose `ReferenceError` fails the round. TP twins (code that may never run, or a throw a `.catch()` /
  * `catch` absorbs) are admitted with an advisory warning; clean twins (an unconditional uncaught call) stay refused.
  */
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
@@ -23,7 +24,7 @@ describe('undefined_global refuses only reached, uncaught calls', () => {
       `await (async () => { new AbortController() })().catch(() => null)\n${SEND}`,
       `try { await new Promise(r => setTimeout(r, 1)) } catch { console.log('none') }`,
     ]) {
-      const out = preflightProofTypeScript(script)
+      const out = preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS)
       assert.equal(out.ok, true, `${script}\n${JSON.stringify(out.hardErrors)}`)
       assert.ok(
         out.warnings.some(w => /is not defined in the proof-script realm/.test(w.message)),
@@ -43,7 +44,7 @@ describe('undefined_global refuses only reached, uncaught calls', () => {
       `try { performance.now() } finally { console.log('done') }`,
       `const r = ${SEND.slice(6)}\nawait kovo.prove({ setup: r, probe: () => fetch(new Request('/x')) })`,
     ]) {
-      const out = preflightProofTypeScript(script)
+      const out = preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS)
       assert.deepEqual(
         out.hardErrors.map(e => e.kind),
         ['undefined_global'],
