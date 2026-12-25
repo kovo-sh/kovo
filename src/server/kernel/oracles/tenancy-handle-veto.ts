@@ -32,7 +32,6 @@ import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import {
   extractMailboxes,
   isDottedCodeIdentifier,
-  isReleaseVersion,
   unrelatedThirdPersonas,
 } from '../support/tenancy-grant-provenance.ts'
 import { type FactCustodyView, sealFactCustodyView } from '../support/scoped-capability-lattice.ts'
@@ -57,6 +56,7 @@ import { priorRoundIdSlot } from '../support/tenancy-prior-round-id-slot.ts'
 import { preAnchorUnborn } from '../support/handle-veto-pre-anchor.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from '../support/clean-wire-refusal.ts'
 import { asJson, repeatsJsonKey, stableCanonicalJson } from '../support/json-leaves.ts'
+import { isNonNoiseToken, rfc3339Parts } from '../support/rfc3339-token.ts'
 import { isMixedCaseHandle, refusalIssuerReading } from '../support/refusal-request-echo.ts'
 import {
   classifyOwnCredOnly,
@@ -149,22 +149,32 @@ const envelopeOf = (cx: Custody, f: FactExchange): ResponseEnvelope =>
 const PCT_ESC = /%([0-9a-f]{2})/gi
 const pctDecode = (s: string): string =>
   s.replace(PCT_ESC, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
-const pctSteps = (s: string): string => {
-  if (!s.includes('%')) return s
-  let cur = s,
-    out = s.replace(PCT_ESC, ' ')
-  for (let i = 0; i < 4 && cur.includes('%'); i += 1) {
+const pctLayers = (s: string): string[] => {
+  const out = [s]
+  for (let cur = s, i = 0; i < 4 && cur.includes('%'); i += 1) {
     const next = pctDecode(cur)
     if (next === cur) break
-    out += ` ${next}`
+    out.push(next)
     cur = next
   }
   return out
 }
+const pctSteps = (s: string): string =>
+  pctLayers(s)
+    .map((l, i) => (i === 0 ? l.replace(PCT_ESC, ' ') : l))
+    .join(' ')
+/** 4D-01 (R3-05): each percent layer first cuts its standalone RFC 3339 literals whole (`rfc3339Parts`), so neither `:` nor
+ * the raw half's `%3A` separator splits a timestamp into same-hour `2026-12-24t15` / `00.000z` fragments. */
 const splitToks = (s: string, dot = true): string[] =>
-  pctSteps(s)
-    .split(/[^\w~.+-]+/)
-    .flatMap(c => [c, ...(dot || !isDottedCodeIdentifier(c) ? c.split(/[.+-]/) : [])])
+  pctLayers(s).flatMap((layer, i) =>
+    rfc3339Parts(layer).flatMap(p =>
+      p.kind === 'rfc3339'
+        ? [p.token]
+        : (i === 0 ? p.text.replace(PCT_ESC, ' ') : p.text)
+            .split(/[^\w~.+-]+/)
+            .flatMap(c => [c, ...(dot || !isDottedCodeIdentifier(c) ? c.split(/[.+-]/) : [])]),
+    ),
+  )
 const toks = (s: string, floor = false, dot = true): string[] =>
   splitToks(s, dot)
     .filter(t => (floor ? t.length >= 6 && (/\d/.test(t) || /[a-z][A-Z]/.test(t)) : t.length > 0))
@@ -338,15 +348,6 @@ function rawReq(cx: Custody, ex: TenancyCanaryExchange, f: FactExchange): string
       ]
     : null
 }
-/** Residual Heuristic (Debt): a pure ISO-8601 calendar date token (`2026-12-12`), public wall-clock time with a few thousand values
- * per decade, read as never an issued handle by shape, not provenance. A date glued to an opaque suffix (`2026-12-12-x9k2m`) stays one whole token and is still matched; an RFC 9110
- * IMF-fixdate header (`Sat, 12 Dec 2026 10:00:00 GMT`) has no token past the floor. */
-const ISO_DATE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/
-/** Transport addressing, never an issued handle: an IPv4 address literal (`127.0.0.1` loopback, a lab bridge address; at most 32
- * bits, routed, not presented as a credential) or the exchange's own recorded origin hostname. Only the WHOLE host token goes: the
- * labels of a named host (`ws7hq3k9` in `ws7hq3k9.example.test`) and anything after the authority stay scanned. EP-W1 (M2b): value
- * provenance only, never a header by name (a subdomain tenant handle in `Host`, `t9k2q7.app.local`, stays a redeem token). */
-const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/
 const originHost = (origin: string): string =>
   URL.canParse(origin) ? new URL(origin).hostname.toLowerCase() : ''
 const reqCt = (f: FactExchange): [string, string] | undefined =>
@@ -610,7 +611,7 @@ function redeemPlanes(
     ]),
   )
   const host = originHost(ex.origin),
-    keep = (t: string) => t !== host && !IPV4.test(t) && !ISO_DATE.test(t) && !isReleaseVersion(t)
+    keep = (t: string) => isNonNoiseToken(host, t)
   const rawKeys = [...qs.flatMap(([, k]) => k), ...bk]
   const keyOnly = new Set(ft(rawKeys).filter(t => !vals.has(t)))
   const hiK = new Set(
@@ -1448,8 +1449,6 @@ export function victimIssuedHandle(
       got = respToks(cx, f, new Set()),
       ownReq = rawReq(cx, ex, f),
       host = originHost(ex.origin),
-      nonNoise = (t: string) =>
-        t !== host && !IPV4.test(t) && !ISO_DATE.test(t) && !isReleaseVersion(t),
       isRedir =
         outcomeIsRedirect(foldStatus(f.status)) ||
         respHdr(f, 'location').length > 0 ||
@@ -1470,7 +1469,7 @@ export function victimIssuedHandle(
         (ok(f) &&
           ![safeSerialize(f.responseJson ?? text), ...Object.values(f.responseHeaders)]
             .flatMap(s => toks(s, true))
-            .some(t => nonNoise(t) && isIssued(t))))
+            .some(t => isNonNoiseToken(host, t) && isIssued(t))))
     )
   }
   const creds = relayableCreds([...seen, [probe, pf] as const])
