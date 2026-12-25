@@ -69,8 +69,8 @@ const usersAndFetch = (): string =>
     'a hoisted `function` that reads an outer slot loses the narrowing.',
     '`kovo.users` is a fixed slot map, NOT an array and NOT keyed by persona id: `kovo.users.find(...)` and',
     "`kovo.users.<personaId>` throw. By id: `kovo.user('<personaId>')` (`'anonymous'` is the `anon` slot); iterate or",
-    'search: `kovo.users.all.find(...)` / `kovo.users.all.map(...)`. `kovo.personas` entries are metadata only (no',
-    '`fetch`): send through `kovo.users.*` or `kovo.user(id)`.',
+    'search: `kovo.users.all.find(...)` / `kovo.users.all.map(...)`. `kovo.personas` is that same list, so',
+    "each entry sends too. `kovo.user` also takes a slot name (`kovo.user('owner')`); an unfilled slot throws.",
     '',
     ...fence(
       'const { owner, outsider, anon } = kovo.users',

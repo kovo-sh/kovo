@@ -12,6 +12,7 @@
  * a host-attested barrier (never a model claim). Two arms never carry one persona's valid step-up code: it is good
  * for one request, so the second arm would have to leave a time step later.
  */
+import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { TARGET_LOAD_POLICY_HARD_CEILINGS } from '../../run-safety-budgets.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { releaseRoundQuiesce, roundQuiesceLeaseOf } from './prove-round-origin-lease.ts'
@@ -47,7 +48,7 @@ export interface ProveBurstArm {
   readonly redirect: FetchRedirectMode
 }
 
-const syncFailure = (problem: string, code: string) =>
+const syncFailure = (problem: string, code: ProveSandboxMisuseCode) =>
   new ProveSandboxApiMisuseError(`kovo.sync: ${problem}`, KOVO_SYNC_BARRIER_USAGE, code)
 
 /** Per-round ordinal of explore bursts (each holds its own quiesce lease key). */

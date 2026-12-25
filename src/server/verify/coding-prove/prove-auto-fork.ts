@@ -21,6 +21,7 @@
  * Fail closed: a checkout that fails on a target that forked before, or is attested forkable, is `fork_unavailable`,
  * never a live hop, and an explicit `kovo.fork` never falls back to the live target.
  */
+import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { checkoutFork, FORK_COUNTER, targetProvenForkable } from './prove-fork-checkout.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
@@ -56,7 +57,7 @@ export const forkMisuse = (
   entry: string,
   problem: string,
   usage: string,
-  code = 'sandbox_api_misuse',
+  code: ProveSandboxMisuseCode = 'sandbox_api_misuse',
 ): ProveSandboxApiMisuseError => new ProveSandboxApiMisuseError(`${entry}: ${problem}`, usage, code)
 
 type AutoForkCore = Pick<

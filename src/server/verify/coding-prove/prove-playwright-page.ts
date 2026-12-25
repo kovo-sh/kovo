@@ -12,6 +12,7 @@
  * leaving the page is masked back to handles (`prove-playwright-page-io.ts`). The `KovoPage` / `KovoLocator` wrapper
  * itself lives in `prove-playwright-page-wrap.ts` and is shared with `kovo.crossSite().newPage()`.
  */
+import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import type {
   HostScopedLivePage,
   ScopedLivePage,
@@ -195,7 +196,7 @@ function boundUserPages(port: RoundBrowserPort, deps: RoundUserPagesDeps): Round
   })
 }
 
-const pageError = (problem: string, code: string): ProveSandboxApiMisuseError =>
+const pageError = (problem: string, code: ProveSandboxMisuseCode): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`live page: ${problem}`, PAGE_USAGE, code)
 
 /** A run without a rendered browser: every page entry rejects with the typed `browser_unavailable` misuse. */

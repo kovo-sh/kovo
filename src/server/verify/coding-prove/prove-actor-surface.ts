@@ -45,6 +45,7 @@ keeps round 1's), never in `kovo.personas` / `all` / the slots; `undefined` when
  * awaits its arms one by one, in thunk order or reversed, on that twin's own fresh fork of `S_0`.
  * `Promise.all` stays the untouched language intrinsic.
  */
+import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { ADMIN_RANK } from '../../core/auth/declared-role-rank.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -346,7 +347,7 @@ export function kovoUserApi(
   }
 }
 
-const syncMisuse = (problem: string, code = 'sandbox_api_misuse'): ProveSandboxApiMisuseError =>
+const syncMisuse = (problem: string, code: ProveSandboxMisuseCode = 'sandbox_api_misuse'): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.sync: ${problem}`, KOVO_SYNC_USAGE, code)
 
 /** One thunk's capture slot: `capturing` until its one request is captured, then `released` (requests run live). */

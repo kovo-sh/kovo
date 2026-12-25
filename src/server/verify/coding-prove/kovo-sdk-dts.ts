@@ -2,7 +2,7 @@
  * The proof-script SDK declaration file (`kovo.d.ts`) a worker reads from the run-shared plane
  * (`/kovo-shared/kovo-sdk/kovo.d.ts`, `layer: verify`): `SDK_SURFACE_SPEC` (the `kovo.*` sandbox API
  * `openRoundSandbox` builds) rendered as an ambient `declare global { const kovo: KovoSandbox }` module, with one
- * keyed `kovo.mint(kind, opts)` overload per mint kind and the oracle / dialect / mode unions joined from the ONE
+ * `KovoMintCatalog` entry per mint kind and the oracle / dialect / mode unions joined from the ONE
  * oracle manifest (`describeOracles()` over `ORACLE_SPEC_REGISTRY`). Each oracle's contract (modes, roles, mints,
  * params, example) and the docs of the role tags its modes read live in `/kovo-sdk/oracles/<canonical>.md`
  * (`kovo-sdk-oracle-docs.ts`), never here.
@@ -26,6 +26,7 @@ import {
   renderProveSdkDocs,
 } from './prove-sdk-docs.ts'
 import { KOVO_AUTH_JAR_DECLARATIONS } from './prove-auth-jar-transition.ts'
+import { personaIdDeclaration, UNBOUND_PERSONAS } from './sdk-persona-ids.ts'
 import { KOVO_CORE_MEMBERS } from './sdk-prove-spec.ts'
 
 const docComment = (lines: readonly string[], indent = ''): string =>
@@ -79,8 +80,8 @@ const supportDeclarations = (decl: string): string => {
   return decl.replace(JAR_FETCH, JAR_FETCH.replace('url: string', 'url: string | KovoPageRequest'))
 }
 
-/** Render the run's `kovo.d.ts` (deterministic: same catalogs, same bytes). */
-export function renderKovoSdkDts(): string {
+/** The static `kovo.d.ts` with `personaIds` as its one per-run declaration (deterministic: same catalogs, same bytes). */
+function sdkDts(personaIds: string): string {
   const oracles = describeOracles()
   const dialects = oracles.flatMap(r => r.dialects)
   const modes = [
@@ -140,8 +141,10 @@ export function renderKovoSdkDts(): string {
     ' * The set is closed: an unknown kind or option key is refused.',
     ' */',
     'interface KovoMint {',
-    "  <K extends KovoMintOptsRequired>(kind: K, opts: KovoMintCatalog[K]['opts']): KovoMintCatalog[K]['returns']",
-    "  <K extends Exclude<KovoMintKind, KovoMintOptsRequired>>(kind: K, opts?: KovoMintCatalog[K]['opts']): KovoMintCatalog[K]['returns']",
+    '  <K extends KovoMintKind>(',
+    '    kind: K,',
+    "    ...opts: K extends KovoMintOptsRequired ? [opts: KovoMintCatalog[K]['opts']] : [opts?: KovoMintCatalog[K]['opts']]",
+    "  ): KovoMintCatalog[K]['returns']",
     '}',
     '',
     docComment([
@@ -153,6 +156,7 @@ export function renderKovoSdkDts(): string {
     ]),
     `type KovoExchangeRole = ${unionOf([...new Set([...Object.keys(SDK_SURFACE_SPEC.exchangeRoles), ...REGISTRY_ROLES])].sort())}`,
     supportDeclarations(SDK_SURFACE_SPEC.supportDeclarations),
+    personaIds,
     ARCHIVE_DECLARATIONS,
     KOVO_PAGE_DECLARATIONS,
     KOVO_CROSS_SITE_DECLARATIONS,
@@ -176,6 +180,16 @@ export function renderKovoSdkDts(): string {
   ].join('\n')
 }
 
+/** The generated `kovo.d.ts` of no particular run (docs, evals): `KovoPersonaId` is any string. */
+export const renderKovoSdkDts = (): string => sdkDts(personaIdDeclaration(UNBOUND_PERSONAS))
+
+/** One run's `kovo.d.ts` (the run-shared plane's `kovo-sdk/kovo.d.ts`): `KovoPersonaId` is its closed roster union. */
+export const renderRunKovoSdkDts = (personaIds: readonly string[]): string =>
+  sdkDts(personaIdDeclaration({ kind: 'run', ids: personaIds }))
+
+/** The run-independent declarations: every type but `KovoPersonaId` (the preflight declares it in a file of its own). */
+export const renderKovoSdkBaseDts = (): string => sdkDts('')
+
 /** The full declarations, relative to the slim index at `/kovo-shared/kovo.d.ts` (`/kovo-shared/kovo-sdk/kovo.d.ts`). */
 const FULL_DTS_FROM_SHARED = './kovo-sdk/kovo.d.ts'
 
@@ -184,7 +198,7 @@ const FULL_DTS_FROM_SHARED = './kovo-sdk/kovo.d.ts'
  * `SDK_SURFACE_SPEC` type), the `KovoCanonicalOracle` names, the mint kinds, and the topic doc files. It
  * re-declares the `KovoSandbox` members over a `/// <reference>` to the full declarations, so a type-checked index fails
  * on any drift between the two (`tests/kovo-sdk-dts-contract.test.ts`).
- * Supporting `Kovo*` types, `kovo.mint` overloads and every doc comment stay in `/kovo-sdk/kovo.d.ts` and
+ * Supporting `Kovo*` types, `KovoMintCatalog` and every doc comment stay in `/kovo-sdk/kovo.d.ts` and
  * `/kovo-shared/docs/*.md`.
  */
 export function renderSlimKovoSdkDts(): string {
@@ -197,7 +211,7 @@ export function renderSlimKovoSdkDts(): string {
     docComment([
       'Kovo proof-script SDK index (generated at run start; read-only): the `kovo.*` members with their exact types.',
       `Core (with \`user.fetch\` / \`user.newPage()\`): ${KOVO_CORE_MEMBERS.join(', ')}; the rest serve the oracles that name them.`,
-      'Full declarations (every `Kovo*` type, `kovo.mint` overloads, member docs): /kovo-sdk/kovo.d.ts.',
+      'Full declarations (every `Kovo*` type, `KovoMintCatalog`, member docs): /kovo-sdk/kovo.d.ts.',
       `Topic docs (/kovo-shared/${PROVE_SDK_DOCS_DIRNAME}/): ${docs.join(', ')}.`,
       `Oracle contracts: /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md. Run every script with ONE command:`,
       `  kovo-run ${renderKovoRunArgs()} <<'EOF' ... EOF`,
