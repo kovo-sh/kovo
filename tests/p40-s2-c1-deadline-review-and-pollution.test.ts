@@ -131,7 +131,6 @@ function attorney(): { binder: Tier2AttorneyBinder; bound: AbortSignal[] } {
     return {
       kind: 'bound',
       model: 'scripted',
-      network: { kind: 'offline' },
       port,
       close: async () => undefined,
       spendUsd: () => 0,
@@ -152,11 +151,10 @@ function closeUnsettled(s: Scan, binder: Tier2AttorneyBinder): Promise<void> | n
       partialReport: true,
       threatModel: null,
       sweep: null,
-      adjudicator: { kind: 'unavailable', reason: 'session_disposed' },
     },
     () => undefined,
     null,
-    (session, _adjudicator, parent) =>
+    (session, parent) =>
       startPostLoopReview(
         session,
         (rs, plan, intake, wall) => startTier2JudgedPass(rs, plan, intake, wall, binder),

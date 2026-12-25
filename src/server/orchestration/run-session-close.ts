@@ -1,6 +1,6 @@
 /**
  * The ONE close path of the shared `RunSession` (`run-session.ts`), for BOTH turn sources: world state, persona clones,
- * refreshers, worker row, live claim, origin coverage, threat model, sweep coverage, seeded steps and run status, plus
+ * refreshers, forks, worker row, live claim, origin coverage, threat model, sweep coverage, seeded steps and run status, plus
  * the `seam.breaker.observed` / `seam.frontier.persisted` / `seam.session.closed` counters. `closeUnsettledRun` is
  * `Execution`'s backstop for a session that ended without settling its run row.
  */
@@ -10,7 +10,6 @@ import {
   type Phase2AbortSignal,
 } from '../core/lifecycle/phase-signals.ts'
 import { type LiveRunGraph, type LiveRunSessionClose } from '../engine/live-adapters.ts'
-import { stoppedAtSessionDeadline } from '../engine/live-adjudicator-egress.ts'
 import {
   persistV9ThreatModel,
   recordV9OriginCoverage,
@@ -21,12 +20,12 @@ import type { RunCoverageSummary } from '../../domain.ts'
 import { FrontierStore } from '../storage/repos/frontier-store.ts'
 import { collectRunCoverageSummary } from './run-coverage-summary.ts'
 import type { RunSession } from './run-session.ts'
-import {
-  disposePostWorkerAdjudicator,
-  type PostWorkerAdjudicator,
-} from '../core/ports/post-worker-adjudicator.ts'
 import { settleRunSessionLeads } from './run-session-leads.ts'
-import { sessionOwnsRun, supersededRevisionDetail } from './run-revision-ownership.ts'
+import {
+  sessionOwnsRun,
+  stoppedAtSessionDeadline,
+  supersededRevisionDetail,
+} from './run-revision-ownership.ts'
 import { isSqliteBusyError } from '../core/result/stage-result.ts'
 import {
   pinRepoIntake,
@@ -47,6 +46,7 @@ import type { Run } from '../store.ts'
 
 /** Every fallible close step, named so a failure is attributable in `seam.close.step_failed`. */
 type CloseStep =
+  | 'release_world_state'
   | 'dispose_clones'
   | 'stop_refreshers'
   | 'settle_worker'
@@ -62,7 +62,6 @@ type CloseStep =
   | 'settle_run_status'
   | 'read_run_ownership'
   | 'start_post_loop_review'
-  | 'dispose_post_worker_adjudicator'
   | 'settle_post_loop_review'
   | 'session_closed_event'
   | 'close_unsettled_run'
@@ -225,15 +224,29 @@ export function startPostLoopReview(
   })()
 }
 
-/** Phase 2 as the run session starts it: the live pass over the scan's post-worker adjudicator. */
+/** Resolves once `released` settled or `signal` aborted. */
+const releasedOrAborted = (released: Promise<void>, signal: AbortSignal): Promise<void> =>
+  new Promise(resolve => {
+    if (signal.aborted) return resolve()
+    signal.addEventListener('abort', () => resolve(), { once: true })
+    void released.then(resolve, resolve)
+  })
+
+/**
+ * Phase 2 as the run session starts it: the offline pass, bound once the run's live targets are gone (`targetsReleased`).
+ * A teardown that hangs spends the review's own wall, never more.
+ */
 export const startLivePostLoopReview = (
   session: Tier2JudgedSession,
-  adjudicator: PostWorkerAdjudicator,
   parent: Phase2AbortSignal,
+  targetsReleased: Promise<void>,
 ): Promise<void> | null =>
   startPostLoopReview(
     session,
-    (s, plan, intake, wall) => startLiveUnifiedReviewPass(s, plan, intake, wall, adjudicator),
+    async (s, plan, intake, wall) => {
+      await releasedOrAborted(targetsReleased, wall.signal)
+      await startLiveUnifiedReviewPass(s, plan, intake, wall)
+    },
     parent,
   )
 
@@ -343,17 +356,20 @@ export function holdDrainForDeadlineUnwind(
 }
 
 /**
- * ONE finalizer for both turn sources, in three phases:
- *   1. settle   sealed run facts (origin coverage, breaker counters, frontier, threat model, sweep, seeded steps, the
- *               review leads) — nothing is torn down yet;
- *   2. review   the one blind post-loop review (`startPostLoopReview`), only under a mandate (`postLoopReviewMandateOf`:
- *               THIS session still owns a run it is about to settle, or Phase 1 stopped on the run's deadline); it
- *               runs while clones / refreshers / the live claim are still live, bounded by its one registered wall; a fault is a `policy.tier2_judged.failed` event, and a fault of the coordinator itself
- *               is the failed `settle_post_loop_review` step;
- *   3. teardown the post-worker adjudicator (the read-only live broker, released once the review settled), world
- *               state, clones, refreshers, worker row, live claim, run status + report, `seam.session.closed`.
- * Returns `null` when the close finished synchronously, else the promise the session's `dispose` awaits before it
- * drains the run scope. `startReview` is the session's Phase 2 starter (`startLivePostLoopReview` in production).
+ * ONE close for both turn sources, in four phases:
+ *   1. settle             sealed run facts (origin coverage, breaker counters, frontier, threat model, sweep, seeded
+ *                         steps, the review leads);
+ *   2. releaseLiveTargets world state, persona clones, refreshers and forks: nothing after it reaches the target, so its
+ *                         containers and sessions are not held through the review;
+ *   3. review             the one blind offline review (`startPostLoopReview`), only under a mandate
+ *                         (`postLoopReviewMandateOf`: THIS session still owns a run it is about to settle, or Phase 1
+ *                         stopped on the run's deadline), bounded by its one registered wall; a fault is a
+ *                         `policy.tier2_judged.failed` event, and a fault of the coordinator itself is the failed
+ *                         `settle_post_loop_review` step;
+ *   4. finalizeRun        worker row, live claim, run status + report (Tier 2 / 3 rows included), `seam.session.closed`.
+ * Returns `null` when nothing was reviewable and the close finished synchronously (the forks' teardown still settles in
+ * the session's `dispose`), else the promise `dispose` awaits before it drains the run scope. `startReview` is the
+ * session's Phase 2 starter (`startLivePostLoopReview` in production).
  */
 export function closeRunSession(
   session: RunSession,
@@ -362,8 +378,8 @@ export function closeRunSession(
   releaseLiveClaim: (() => void) | null,
   startReview: (
     session: RunSession,
-    adjudicator: PostWorkerAdjudicator,
     parent: Phase2AbortSignal,
+    targetsReleased: Promise<void>,
   ) => Promise<void> | null,
 ): Promise<void> | null {
   const { graph, run, assignment, secrets } = session
@@ -412,6 +428,20 @@ export function closeRunSession(
     guard('settle_seeded_steps', () => settleV9SeededSteps(storage, run, assignment.id))
   // Tier 2: every worker settled; select + persist review leads from sealed facts BEFORE the report is written.
   guard('settle_review_leads', () => settleRunSessionLeads(graph, run, session.confirmedOperations))
+  const releaseLiveTargets = (): Promise<void> => {
+    guard('release_world_state', () => releaseV9RunWorldState(run.id, session.wireCatalog))
+    guard('dispose_clones', disposeClones)
+    // Refreshers are run-keyed and lane-owned (`runAuthStarted`): only the owning session may stop them. A superseded
+    // session unwinding late would tear down its successor's refreshers while the lane's key says they are live; the
+    // wake reconcile / actor disposal stop a paused or stopped run's refreshers with consistent bookkeeping. A read
+    // fault fails closed (refreshers retained, step reported).
+    guard('stop_refreshers', () => {
+      if (sessionOwnsRun(run, storage.run(run.id)))
+        graph.personaAuth.stopRunRefreshers(run.id, 'run')
+    })
+    return session.releaseForks()
+  }
+  const targetsReleased = releaseLiveTargets()
   // Phase 2 review: a session that still owns the run it settles, or one Phase 1 stopped on its deadline; advisory, CI exit 0.
   const mandate =
     guard('read_run_ownership', () =>
@@ -422,9 +452,8 @@ export function closeRunSession(
     mandate === null
       ? null
       : (guard('start_post_loop_review', () =>
-          startReview(session, input.adjudicator, mandate.signal),
+          startReview(session, mandate.signal, targetsReleased),
         ) ?? null)
-  // The read-only live broker outlives `engine.run` only for Phase 2: released once it settled, before teardown.
   const releaseReview = (): void => {
     if (mandate?.kind === 'deadline_stop') {
       mandate.release()
@@ -436,19 +465,8 @@ export function closeRunSession(
           { assignmentId: assignment.id },
         )
     }
-    guard('dispose_post_worker_adjudicator', () => disposePostWorkerAdjudicator(input.adjudicator))
   }
-  const teardown = (): void => {
-    releaseV9RunWorldState(run.id, session.wireCatalog)
-    guard('dispose_clones', disposeClones)
-    // Refreshers are run-keyed and lane-owned (`runAuthStarted`): only the owning session may stop them. A superseded
-    // session unwinding late would tear down its successor's refreshers while the lane's key says they are live; the
-    // wake reconcile / actor disposal stop a paused or stopped run's refreshers with consistent bookkeeping. A read
-    // fault fails closed (refreshers retained, step reported).
-    guard('stop_refreshers', () => {
-      if (sessionOwnsRun(run, storage.run(run.id)))
-        graph.personaAuth.stopRunRefreshers(run.id, 'run')
-    })
+  const finalizeRun = (): void => {
     guard('settle_worker', () => settleWorkerRow(storage, assignment.id, input))
     if (releaseLiveClaim) guard('release_live_claim', releaseLiveClaim)
     if (input.runStatus) {
@@ -476,7 +494,7 @@ export function closeRunSession(
   }
   if (review === null) {
     releaseReview()
-    teardown()
+    finalizeRun()
     return null
   }
   const settled = review.catch((err: unknown) => {
@@ -484,7 +502,7 @@ export function closeRunSession(
       throw err
     })
   })
-  return settled.finally(releaseReview).then(teardown)
+  return settled.finally(releaseReview).then(finalizeRun)
 }
 
 /** Settle the session's worker row (a terminal row only gains its turn count). */

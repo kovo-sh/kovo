@@ -10,7 +10,7 @@
  *   `<item>.kernel_reject`  the blinded wire projection of the item's synthetic capsule, cut to a bare success status
  *                           (`servedOnlyCapsule`): the only sealed lead production reviews from source.
  * Both go through the production `selectUnifiedReviewCandidates` -> `projectSourceCase`, under the production
- * `sourceReviewerSystemPromptOf({ kind: 'offline' })` and `submit_verdict` schema (host-drawn label order). The single-turn harness has no tools, so the app's committed source is inlined and the model answers with the
+ * `sourceReviewerSystemPromptOf` and `submit_verdict` schema (host-drawn label order). The single-turn harness has no tools, so the app's committed source is inlined and the model answers with the
  * tool arguments as one JSON block.
  *
  * Grader (`grade`): the reply decodes through the production `decodeSubmitVerdict`; a defect its own facts refuse
@@ -262,10 +262,7 @@ const evalSpec = {
     {
       id: 'source-reviewer-offline-inline',
       label: 'production offline source-reviewer prompt + inline-source single-turn note',
-      systemPrompt: [
-        sourceReviewerSystemPromptOf({ kind: 'offline' }, 'access_control'),
-        HARNESS_NOTE,
-      ].join('\n\n'),
+      systemPrompt: [sourceReviewerSystemPromptOf('access_control'), HARNESS_NOTE].join('\n\n'),
       promptCard: '',
     },
   ],

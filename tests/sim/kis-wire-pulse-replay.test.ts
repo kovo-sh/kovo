@@ -186,7 +186,6 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
       snapshotOf: l => (l.kisSnapshotId === 'kis-aggregate' ? snapshot : null),
       observedDenialsOf: () => UNRELATED_REFUSALS,
       personaLabelOf: () => null,
-      network: { kind: 'offline' },
       record: l => void recorded.push(l.id),
       attorney: {
         spanClaims: { kind: 'unwired', reason: 'offline_replay' },

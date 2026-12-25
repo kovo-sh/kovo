@@ -116,7 +116,6 @@ async function closingScan(
   const binder: Tier2AttorneyBinder = () => ({
     kind: 'bound',
     model: 'scripted',
-    network: { kind: 'offline' },
     port: {
       spanClaims: { kind: 'unwired', reason: 'offline_replay' },
       argue: async (_brief, signal) => {
@@ -157,11 +156,10 @@ async function closingScan(
           partialReport: true,
           threatModel: null,
           sweep: null,
-          adjudicator: { kind: 'unavailable', reason: 'session_disposed' },
         },
         () => undefined,
         null,
-        (s, _adjudicator, parent) =>
+        (s, parent) =>
           startPostLoopReview(
             s,
             (rs, plan, intake, wall) => startTier2JudgedPass(rs, plan, intake, wall, binder),

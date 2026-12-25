@@ -130,7 +130,6 @@ async function siblingRun(
       spanClaims: CONSISTENT,
     },
     effects: WIRE_ONLY,
-    network: { kind: 'offline' },
     personaLabelOf: () => null,
     record: () => undefined,
     liveness: LEXICAL_SPAN_LIVENESS,
@@ -237,7 +236,6 @@ test('the attorney pass reviews and stores the served alternate of a refused own
         spanClaims: CONSISTENT,
       },
       effects: WIRE_ONLY,
-      network: { kind: 'offline' },
       personaLabelOf: () => null,
       record: () => assert.fail('no live effect exists'),
       liveness: LEXICAL_SPAN_LIVENESS,
@@ -412,7 +410,6 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
       startTier2JudgedPass(s, plan, intake, wall, () => ({
         kind: 'bound',
         model: 'scripted',
-        network: { kind: 'offline' },
         port: {
           argue: async brief => ({
             kind: 'submitted',

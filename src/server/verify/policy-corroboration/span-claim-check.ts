@@ -5,9 +5,8 @@
  * `span-attestor.ts`, comments and docstrings masked), and the probe's recorded exchange as JSON with the
  * host-recorded wire facts the attorney's case file showed: its full `timeline`
  * (every recorded step, slot, party, status and body) and its observed denials, split by object relation
- * (`probed_object` vs `unrelated_object`). Requests the attorney itself sent after the scan are listed apart
- * (`postRunExchanges`) and never support a probe-time restriction. It never sees the case file prose, the label, the
- * system prompt or the attorney's conversation.
+ * (`probed_object` vs `unrelated_object`). It never sees the case file prose, the label, the system prompt or the
+ * attorney's conversation.
  *
  * The check answers one literal question through its one tool (`report_span_check`): does any factual assertion
  * contradict the cited bytes or the probe, or treat a refusal of a different object as a denial on the probed object?
@@ -27,7 +26,6 @@ import {
   type CaseSlot,
   type DefenseCaseDoc,
 } from './case-file.ts'
-import type { PostRunExchange } from './post-run-exchanges.ts'
 import { ATTRIBUTE_OR_COMMENT_MARK, MASKED_SOURCE_MARK } from './span-attestor.ts'
 import type { CitationRole, FactScope, SourceReviewFacts } from './verdict-facts-shared.ts'
 
@@ -85,8 +83,6 @@ export interface SpanClaimCheckInput extends SourceReviewFacts {
   readonly citedSpans: readonly SpanClaimSpan[]
   /** `null`: no exchange was recorded (the check then reports on the spans alone). */
   readonly probe: SpanClaimProbe | null
-  /** The attorney's own live requests, sent after the scan (`[]`: none, or an offline attorney). */
-  readonly postRunExchanges: readonly Pick<PostRunExchange, 'method' | 'path' | 'status'>[]
 }
 
 /** The check's settled report: only `consistent` lets a verdict settle `judged`. */
@@ -204,8 +200,7 @@ You check a code reviewer's factual claims against the evidence they rest on. Yo
   (probedObjectDenials: each refused request names the probed object), refusals of OTHER objects
   (unrelatedObjectDenials: each refused request names a different object) and 404 responses for the probed object
   (probedObjectNotFound: deleted, absent or hidden, no authorization denial). refusedRank is the refused persona's rank
-  relative to the probe's party (self, lower, equal, higher, unknown);
-  POST-RUN: requests the reviewer sent after the scan ended, when the application's state may have changed.
+  relative to the probe's party (self, lower, equal, higher, unknown).
 ${UNTRUSTED_DATA_RULE}
 Report contradicted when a factual assertion in CLAIMS is literally contradicted by the CITED SPANS or the PROBE:
 it says cited lines contain a guard, filter, scope, role check or denial they do not contain, or omit one they
@@ -226,9 +221,7 @@ different entity or only writes; when restrictionBasis is same_entity_same_opera
 every cited restriction guards a different entity, only reads, a write that covers more fields or actions than the
 unguarded_path lines change (this route is then a narrower dedicated one), or another kind of operation (an update,
 delete or decision guard cited against a create, including a create inside a container); ${requirementClauseOf(scope)} \
-when it calls a lower or unknown refusedRank an equal-or-higher-ranked refusal; or
-when it rests a restriction or denial at probe time on a POST-RUN request, or presents one as recorded by the scan (a
-claim that only mentions a POST-RUN request as a later observation is not contradicted).
+or when it calls a lower or unknown refusedRank an equal-or-higher-ranked refusal.
 steelmanDefense is a required counterargument: a hypothetical defense it raises and the CITED SPANS refute is NOT a
 contradiction. Only its factual concession that a real guard, filter, configuration or deliberate open override applies
 to the executed branch contradicts the violation.
@@ -250,8 +243,7 @@ code does or returns is then checked against the CITED SPANS only. Also report c
   - executedBranchPolicy is restricted_or_bypassed yet the cited lines grant this caller the access (a role, scope,
     membership, share, token or visibility rule);
   - steelmanDefense concedes as fact that a real guard, filter or configuration on the executed branch stops the defect, or
-    that the access is intended (a hypothetical defense it raises and the cited lines refute is NOT a contradiction);
-  - a POST-RUN request for the claimed operation was refused where violationCase says it is served.`
+    that the access is intended (a hypothetical defense it raises and the cited lines refute is NOT a contradiction).`
 
 /** The check's system prompt for one kind of review and one fact scope. */
 export function spanClaimSystemPromptOf(review: SpanClaimReview, scope: FactScope): string {
@@ -291,11 +283,6 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
     '',
     'PROBE',
     JSON.stringify(input.probe, null, 2),
-    '',
-    'POST-RUN',
-    ...(input.postRunExchanges.length === 0
-      ? ['(none)']
-      : input.postRunExchanges.map(x => JSON.stringify(x))),
   ].join('\n')
 }
 

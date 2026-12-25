@@ -43,7 +43,6 @@ import { compileSecretMatcher, redactJsonValue, redactWithMatcher } from '../../
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
 import { HostQuarantinedError } from '../../boundary/transport/origin-budget-breaker.ts'
 import { socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
-import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import type { V9BrokerHttpTransport, V9Option7ExecutionSeam } from '../index.ts'
 import type { V9EngineHttpRequest, V9QuiesceHold } from '../live-egress.ts'
 import { projectExactScrubbedWireView } from '../live-wire-body.ts'
@@ -267,7 +266,7 @@ function resolveSendPersona(
 
 /**
  * `broker.send` over a run broker transport (approval grant, `prod_readonly`, origin budget breaker): the scan's
- * `seam.v9Transport`, or the post-worker adjudicator's own egress (`seam.v9AdjudicatorTransportOf`).
+ * `seam.v9Transport`.
  * `personaIds`: every configured persona id (any other but anonymous is refused). `observe` taps every answered hop with its
  * scrubbed `RouteHop` (`null`: a host-internal hop, which no route ledger may see).
  */
@@ -294,9 +293,6 @@ export function createSeamSend(
   ): Promise<RuntimeHttpResponse> => {
     const url = new URL(req.url)
     if (req.skipOrigin) refuse(new SeamBrokerRefusal('SKIP_ORIGIN_UNSUPPORTED', url.origin, null))
-    // The post-worker adjudicator is read-only: any other method is refused before the wire (never sent, never recorded).
-    if (req.caller?.kind === 'post_worker_adjudicator' && !isBodilessReadMethod(req.method))
-      refuse(new SeamBrokerRefusal('ADJUDICATOR_READ_ONLY', url.origin, req.method.toUpperCase()))
     // Prove-host hops are single-hop unless an explore hop opts in; a custody-stamped (proof) exchange never follows.
     const follow = proveHop && req.followRedirects === true
     if (follow && custody) {

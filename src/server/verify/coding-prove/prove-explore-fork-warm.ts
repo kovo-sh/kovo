@@ -17,7 +17,7 @@
  *     app's persistent mounts yet, so a round that sent any other method than `GET` / `HEAD` still leaves them
  *     `mutated` (cold). Anything else disposes the fork when the round drains, so no write reaches a later round.
  *   - Bounded: an idle fork is disposed when its worker stops or its session ends, and every one at run close.
- *     Callers without a session of their own (run session, host probe, adjudicator) never keep a fork.
+ *     Callers without a session of their own (run session, host probe) never keep a fork.
  *   - Pod policy (`lab-fork-warm-pod.ts`): each kept fork counts the rounds its app heap served (`heapEpoch`); only an
  *     explore round ever checks a warm one out, and a spent round's fork is reused, reset to `S_0`, or torn down as
  *     the pod decides (a drifted fork with no bound reset port, or a round spent for any other reason, goes cold).
@@ -119,7 +119,6 @@ function warmForkOwnerOf(caller: RuntimeRoundCaller): WarmForkOwner | null {
     case 'root_agent':
       return { workerId: caller.workerId, ends: [] } // the Root's session is the run: released at run close
     case 'run_session':
-    case 'post_worker_adjudicator':
       return null
     default:
       return assertNever(caller, 'RuntimeRoundCaller')

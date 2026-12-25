@@ -212,9 +212,6 @@ function liveSeam(recordEvent: (kind: string, detail: unknown) => void): {
     hostRuntime: liveHostRuntime,
     ...seamFieldsFor(createTestCodingSwarmSeam()),
     storage,
-    v9AdjudicatorTransportOf: () => {
-      throw new Error('replay-gate2: the KIS tap never opens an adjudicator egress')
-    },
     v9CrossOriginRead: null,
     v9CrossSiteOrigin: null,
     v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },

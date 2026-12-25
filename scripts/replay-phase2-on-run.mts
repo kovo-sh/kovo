@@ -32,8 +32,6 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { AppRuntime } from '../src/server/app-runtime.ts'
-import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import {
   getOrCreatePrincipalCustodyStore,
   mergeRunSecretsWithCustody,
@@ -43,14 +41,9 @@ import { readTier2AttorneyConfig } from '../src/server/core/config/index.ts'
 import { kovoCredentialsDir } from '../src/server/core/config/kovo-paths.ts'
 import { resolveWhiteBoxRepoRoot } from '../src/server/core/fs/white-box-repo-root.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import type { PostWorkerAdjudicator } from '../src/server/core/ports/post-worker-adjudicator.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
-import { createPostWorkerAdjudicator } from '../src/server/engine/coding-swarm/post-worker-adjudicator.ts'
-import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import { buildV9LiveSeam } from '../src/server/engine/live-adapters.ts'
 import { bootstrapV9Routes } from '../src/server/engine/live-bootstrap.ts'
-import { Execution } from '../src/server/execution.ts'
-import { approvedOriginsSet, permitted } from '../src/server/orchestration/execution-grants.ts'
+import { approvedOriginsSet } from '../src/server/orchestration/execution-grants.ts'
 import { attorneyPoolOf } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import { startPostLoopReview } from '../src/server/orchestration/run-session-close.ts'
 import {
@@ -60,8 +53,6 @@ import {
   type Tier2AttorneyBinder,
   type Tier2JudgedSession,
 } from '../src/server/orchestration/run-session-judged.ts'
-import { createNullTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
-import { openRunSession } from '../src/server/orchestration/run-session.ts'
 import { RunWallClockBudgets } from '../src/server/orchestration/run-wallclock-helper.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
@@ -88,8 +79,6 @@ Replays Phase 2 (intake, thin wire, Defense-Attorney, Tier 2/3 mint) of a record
   --run-id <uuid>      the run to replay (default: the latest run in the store)
   --model <id|model>   attorney model profile: a profile id, name or model of the recorded store
                        (default: KOVO_TIER2_ATTORNEY_PROFILE, else the run's own pool)
-  --live-origin <url>  let the attorney send read-only GET/HEAD requests to this approved origin of the run
-                       (default: offline, source and recorded wire only)
   --dry-run            intake breakdown only: no model, no network, $0
   --json               print the scorecard as one JSON line
   --keep-tmp           keep the cloned store (its path is printed to stderr)
@@ -103,7 +92,7 @@ export class ReplayInputError extends Error {}
 
 export type Phase2ReplayMode =
   | { readonly kind: 'dry_run' }
-  | { readonly kind: 'live'; readonly model: string | null; readonly liveOrigin: string | null }
+  | { readonly kind: 'live'; readonly model: string | null }
 
 export interface Phase2ReplayOptions {
   readonly db: string
@@ -312,7 +301,6 @@ const maxDurationMsOf = (storage: Store, run: Run): number =>
 const DRY_RUN_BINDER: Tier2AttorneyBinder = () => ({
   kind: 'bound',
   model: 'none',
-  network: { kind: 'offline' },
   port: {
     argue: async () => ({ kind: 'failed', detail: 'dry run: no attorney is bound' }),
     spanClaims: { kind: 'unwired', reason: 'offline_replay' },
@@ -344,62 +332,6 @@ function attorneyConfigOf(storage: Store, model: string | null) {
   if (config.kind !== 'off' && attorneyPoolOf(config, profiles).length === 0)
     throw new ReplayInputError(`no attorney model profile can be loaded (${detail})`)
   return { config, profiles }
-}
-
-/** The scan's own read-only adjudicator over a fresh broker, for one origin the recorded run was approved for. */
-function openLiveAdjudicator(
-  storage: Store,
-  run: Run,
-  liveOrigin: string,
-  signal: AbortSignal,
-  backend: WorkerBackend,
-  cleanup: AsyncDisposableStack,
-): PostWorkerAdjudicator {
-  const origin = URL.parse(liveOrigin)?.origin
-  const approved = [...approvedOriginsSet(run)]
-  // Persona credentials go only where the run's operator approved them.
-  if (origin === undefined || !approved.includes(origin))
-    throw new ReplayInputError(
-      `--live-origin ${liveOrigin} is no approved origin of the run (approved: ${approved.join(', ') || 'none'})`,
-    )
-  const runtime = new AppRuntime({
-    dataDir: storage.directory,
-    store: storage,
-    maintenance: false,
-  })
-  cleanup.defer(async () => void (await runtime.dispose()))
-  const engine = new Execution(storage, { runtime, backend })
-  cleanup.defer(() => engine.stop())
-  const source = createNullTurnSource()
-  const session = openRunSession(
-    composeRun(
-      {
-        storage,
-        signal,
-        permitted,
-        profiles: [],
-        broker: engine.broker,
-        personaAuth: engine.personaAuth,
-        canaryBroker: engine.canaryBroker,
-        maxDurationMs: maxDurationMsOf(storage, run),
-      },
-      run,
-    ),
-    run,
-    source,
-  )
-  cleanup.defer(async () => void (await session.dispose()))
-  const seam = buildV9LiveSeam(session, { kind: 'disabled_no_llm' })
-  const adjudicator = createPostWorkerAdjudicator({
-    seam,
-    runId: run.id,
-    allowedOrigins: [origin],
-    personas: resolvePersonas(seam).prove,
-  })
-  cleanup.defer(() => {
-    if (adjudicator.kind === 'live') adjudicator.dispose()
-  })
-  return adjudicator
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -564,12 +496,8 @@ export async function runPhase2Replay(
     const { config, profiles } = attorneyConfigOf(storage, mode.model)
     const { backend, close } = edges.openBackend(storage)
     cleanup.defer(close)
-    const adjudicator: PostWorkerAdjudicator =
-      mode.liveOrigin === null
-        ? { kind: 'unavailable', reason: 'session_disposed' }
-        : openLiveAdjudicator(storage, run, mode.liveOrigin, signal, backend, cleanup)
     reviewer = { backend, profiles }
-    binder = input => bindLiveAttorney({ ...input, config }, adjudicator)
+    binder = input => bindLiveAttorney({ ...input, config })
   }
   const session = sessionOf(storage, run, repoDir, signal, reviewer)
   const cursor = lastEventId(storage)
@@ -617,7 +545,6 @@ function parseCli(argv: readonly string[]): CliCommand {
         repo: text,
         'run-id': text,
         model: text,
-        'live-origin': text,
         'dry-run': flag,
         json: flag,
         'keep-tmp': flag,
@@ -629,11 +556,8 @@ function parseCli(argv: readonly string[]): CliCommand {
   }
   if (values.help) return { kind: 'help' }
   const model = values.model ?? null
-  const liveOrigin = values['live-origin'] ?? null
-  if (values['dry-run'] && (model !== null || liveOrigin !== null))
-    throw new ReplayInputError(
-      '--dry-run calls no model and no target: drop --model / --live-origin',
-    )
+  if (values['dry-run'] && model !== null)
+    throw new ReplayInputError('--dry-run calls no model: drop --model')
   return {
     kind: 'replay',
     json: values.json,
@@ -641,7 +565,7 @@ function parseCli(argv: readonly string[]): CliCommand {
       db: dbOf(values['run-dir'], values.db),
       repo: values.repo ?? null,
       runId: values['run-id'] ?? null,
-      mode: values['dry-run'] ? { kind: 'dry_run' } : { kind: 'live', model, liveOrigin },
+      mode: values['dry-run'] ? { kind: 'dry_run' } : { kind: 'live', model },
       keepTmp: values['keep-tmp'],
     },
   }

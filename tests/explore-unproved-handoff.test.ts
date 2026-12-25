@@ -304,7 +304,6 @@ const abstainingAttorney = (cases: string[]): Tier2AttorneyBinder => {
   return () => ({
     kind: 'bound',
     model: 'scripted',
-    network: { kind: 'offline' },
     port,
     close: async () => undefined,
     spendUsd: () => 0,

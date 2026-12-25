@@ -153,7 +153,6 @@ const scripted = (
     return {
       kind: 'bound',
       model: 'scripted',
-      network: { kind: 'offline' },
       port,
       close: async () => undefined,
       spendUsd: () => 0,

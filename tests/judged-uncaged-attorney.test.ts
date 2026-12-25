@@ -127,7 +127,6 @@ const boundBinder =
   () => ({
     kind: 'bound',
     model: 'scripted',
-    network: { kind: 'offline' },
     port,
     close: async () => undefined,
     spendUsd: () => 0,
@@ -208,8 +207,8 @@ function judgedSession(
   }
 }
 
-describe('1. pre-teardown ordering', () => {
-  test('the pass runs before clones / refreshers / run status are torn down, then the close completes', async t => {
+describe('1. close ordering', () => {
+  test('live targets are released before the pass, the run is settled after it', async t => {
     const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     const dir = mkdtempSync(join(tmpdir(), 'kovo-tier2-order-'))
     const storage = new Store(dir)
@@ -263,7 +262,6 @@ describe('1. pre-teardown ordering', () => {
         runStatus: 'complete',
         threatModel: null,
         sweep: null,
-        adjudicator: { kind: 'unavailable', reason: 'engine_failed' },
       },
       () => {
         clonesDisposed = true
@@ -277,11 +275,10 @@ describe('1. pre-teardown ordering', () => {
           }),
         ),
     )
-    assert.ok(pending !== null, 'a running pass defers the teardown tail')
-    assert.equal(clonesDisposed, false)
-    await pending
-    assert.deepEqual(seenDuringPass, [[false, 0, 'running']])
+    assert.ok(pending !== null, 'a running pass defers the settlement of the run')
     assert.equal(clonesDisposed, true)
+    await pending
+    assert.deepEqual(seenDuringPass, [[true, 1, 'running']])
     assert.deepEqual(stops, [runId])
     assert.equal(storage.run(runId).status, 'complete')
   })

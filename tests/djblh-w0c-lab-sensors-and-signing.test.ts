@@ -101,10 +101,7 @@ async function driveLiveRun(
       bindingKind = session.labSensors.binding.kind
       const seam = buildV9LiveSeam(session, { kind: 'disabled_no_llm' })
       drive(session, seam)
-      seam.onComplete?.({ turnsExecuted: 0, assets: [], confirmedFindings: [] } as never, {
-        kind: 'unavailable',
-        reason: 'session_disposed',
-      })
+      seam.onComplete?.({ turnsExecuted: 0, assets: [], confirmedFindings: [] } as never)
     },
   })
   const events = storage

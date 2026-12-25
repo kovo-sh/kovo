@@ -11,7 +11,6 @@ export const SEAM_BROKER_REFUSAL_CODES = [
   'PRINCIPAL_SCOPE_DENIED',
   'UNKNOWN_PERSONA',
   'SKIP_ORIGIN_UNSUPPORTED',
-  'ADJUDICATOR_READ_ONLY',
 ] as const
 export type SeamBrokerRefusalCode = (typeof SEAM_BROKER_REFUSAL_CODES)[number]
 

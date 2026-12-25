@@ -141,7 +141,6 @@ test('1+2: coding swarm turns persist to the worker session sqlite and round-tri
       const seam = createTestExecutionSeam({
         hostRuntime: liveHostRuntime,
         storage,
-        v9AdjudicatorTransportOf: () => () => Promise.reject(new Error('fixture: no adjudicator egress')),
         v9Transport: async (req: EngineHttpRequest): Promise<EngineHttpResponse> => ({
           status: 200, exchangeId: `ex_${++seq}`, headers: { 'content-type': 'application/json' },
           bodyText: `{"orders":[],"path":"${req.path}","session":"${NAMED_SECRET}"}`,

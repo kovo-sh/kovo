@@ -419,7 +419,6 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
   const pending = runJudgedPass(session, () => ({
     kind: 'bound',
     model: 'scripted',
-    network: { kind: 'offline' },
     port: attorney,
     close: async () => undefined,
     spendUsd: () => 0,

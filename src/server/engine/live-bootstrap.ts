@@ -11,7 +11,6 @@ import {
   type HttpMethod,
   type RunCoverageOpenObligation,
 } from '../../domain.ts'
-import type { PostWorkerAdjudicator } from '../core/ports/post-worker-adjudicator.ts'
 import type { PersonaAuthManager } from '../boundary/auth/persona-auth.ts'
 import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
@@ -140,8 +139,6 @@ export interface LiveRunSessionClose {
     readonly completed: boolean
     readonly terminationReason: string
   } | null
-  /** The read-only live broker past `engine.run` (`closeRunSession` disposes it once the Judged pass settled). */
-  readonly adjudicator: PostWorkerAdjudicator
 }
 export interface LiveRunSession {
   readonly graph: LiveRunGraph

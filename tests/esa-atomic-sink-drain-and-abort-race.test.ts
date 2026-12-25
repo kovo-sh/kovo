@@ -247,8 +247,6 @@ async function fileBoundarySeam(
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture_web_root' },
-        v9AdjudicatorTransportOf: () => () =>
-          Promise.reject(new Error('fixture: no adjudicator egress')),
         storage: {
           event: (_runId, kind) => void events.push(kind),
           run: id => ({ id, approvedPersonaIds: [] }),

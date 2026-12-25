@@ -162,6 +162,8 @@ const SEAM_COUNTERS = [
   'policy.review.candidates_argued',
   'policy.review.excluded.already_acquitted',
   'policy.review.excluded.refuted_on_wire',
+  'policy.review.excluded.verifier_acquitted',
+  'policy.blind_judge.offline_only',
   'policy.review.peak_sandboxes',
   'finding.cvss_v31.calibrated',
   ...C22_LLM_SEAM_COUNTERS,

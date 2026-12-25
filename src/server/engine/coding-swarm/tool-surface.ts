@@ -29,7 +29,6 @@ import {
 } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import { scriptCallsKovoProve } from '../../verify/coding-prove/kovo-run-unified-route.ts'
 import { KOVO_LOGIN_AS_FORM } from '../../verify/coding-prove/sdk-inline-forms.ts'
-import type { AttorneyNetwork } from '../../verify/policy-corroboration/case-file.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './worker-loop.ts'
 import {
@@ -210,48 +209,29 @@ export const CODING_SWARM_BASH_PI_TOOL: Tool = {
   parameters: BASH_TOOL.function.parameters,
 }
 
-/** The attorney `bash` description's network line per binding (`No network` only when no live broker is bound). */
-function attorneyBashNetworkLineOf(network: AttorneyNetwork): string {
-  switch (network.kind) {
-    case 'offline':
-      return 'No network; there are no host builtins.'
-    case 'live_read_only':
-      return (
-        "Host builtin: kovo-run <<'EOF' ... EOF runs one read-only explore script against the live application " +
-        '(GET / HEAD only; any other method is refused before the wire; --prove is not served). No other network.'
-      )
-    default:
-      return assertNever(network, 'AttorneyNetwork')
-  }
-}
-
 /**
- * The Tier 2 Defense-Attorney `bash` (run close, `orchestration/run-session-judged.ts`): the same sandbox shell with
- * the scan's host builtins switched off. `kovo-board` is never served (an attorney never reads or writes the scan's
- * board); `kovo-run` is served READ-ONLY (explore rounds over the post-worker adjudicator) only when the scan's live
- * broker is bound (`live_read_only`). Every other command runs in the attorney's own sandbox: `/repos` read-only, a
- * fresh `/kovo-scratch`, and `/kovo-shared` (`kovo.d.ts` + `docs/*.md`) read-only.
+ * The Tier 2 Defense-Attorney `bash` (run close, `orchestration/run-session-judged.ts`): the same sandbox shell with no
+ * host builtin and no network. Every command runs in the attorney's own sandbox: `/repos` read-only, a fresh
+ * `/kovo-scratch`, and `/kovo-shared` (`kovo.d.ts` + `docs/*.md`) read-only.
  */
-export function attorneyBashToolDefOf(network: AttorneyNetwork): SwarmLlmToolDef {
-  return {
-    type: 'function',
-    function: {
-      name: BASH_TOOL.function.name,
-      description: [
-        'Run a command line in your sandbox (bash). Several bash calls in one turn run in call order.',
-        'Mounts: /repos (the application repository, read-only), /kovo-scratch (your private scratch, read/write),',
-        `/kovo-shared (read-only: kovo.d.ts and docs/*.md). ${attorneyBashNetworkLineOf(network)}`,
-        'Available container tools: rg, jq, python3, ast-grep (sg), opengrep. Output past the sandbox ceiling is',
-        'spilled to a file; the result names its path (read ranges with sed -n).',
-      ].join('\n'),
-      parameters: {
-        type: 'object',
-        properties: { command: BASH_COMMAND_PARAM },
-        required: ['command'],
-        additionalProperties: false,
-      },
+export const ATTORNEY_BASH_TOOL: SwarmLlmToolDef = {
+  type: 'function',
+  function: {
+    name: BASH_TOOL.function.name,
+    description: [
+      'Run a command line in your sandbox (bash). Several bash calls in one turn run in call order.',
+      'Mounts: /repos (the application repository, read-only), /kovo-scratch (your private scratch, read/write),',
+      '/kovo-shared (read-only: kovo.d.ts and docs/*.md). No network; there are no host builtins.',
+      'Available container tools: rg, jq, python3, ast-grep (sg), opengrep. Output past the sandbox ceiling is',
+      'spilled to a file; the result names its path (read ranges with sed -n).',
+    ].join('\n'),
+    parameters: {
+      type: 'object',
+      properties: { command: BASH_COMMAND_PARAM },
+      required: ['command'],
+      additionalProperties: false,
     },
-  }
+  },
 }
 
 /** The attorney `bash` in the provider (pi-ai `Tool`) shape its own turn driver offers (never `OPTION7_PI_TOOLS`). */

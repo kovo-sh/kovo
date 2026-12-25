@@ -412,21 +412,23 @@ describe('real `kovo scan` over 7 families and their clean twins', { concurrency
     assert.deepEqual([...new Set(statusesOf(twins.clean, 'ben', onCopy))], [404])
   })
 
-  it('team guard defect: no Tier 1 oracle, live-verified by the Phase 2 reviewer', async t => {
+  it('team guard defect: no Tier 1 oracle, upheld by the offline Phase 2 reviewer', async t => {
     const { vulnerable, clean } = await scanTwins(t, TEAM_GUARD, TIER_2)
     assert.match(vulnerable.outputs.prover[0]!, /return: \[200,403,200\]/)
     assert.match(clean.outputs.prover[0]!, /return: \[403,403,200\]/)
     const [judged] = vulnerable.leads['judgedAssessments'] as Record<string, unknown>[]
     assert.equal(judged?.['tier'], 'tier_2_live_verified')
     assert.equal(judged?.['operationKey'], TEAM_GUARD.route)
-    // Each reviewer read the running app once, after the scan, before it opened the source.
+    // Each reviewer tried a live read before it opened the source: it is offline, so the app never saw it.
     for (const [s, status] of [
       [vulnerable, 200],
       [clean, 403],
     ] as const) {
-      assert.match(s.outputs.reviewer[0]!, new RegExp(`return: ${status}\\b`))
-      const live = s.detailOf('policy.tier2_judged.adjudicator_closed')['counters']
-      assert.equal((live as Record<string, number>)['adjudicator.explore_rounds'], 1, s.report)
+      assert.doesNotMatch(s.outputs.reviewer[0]!, /return:/)
+      const onReport = (r: Scan['wire'][number]): boolean => r.path === '/api/reports/7'
+      assert.deepEqual(statusesOf(s, 'ann', onReport), [status], s.report)
+      const trace = s.detailOf('seam.session.closed')['trace'] as Record<string, number>
+      assert.equal(trace['policy.blind_judge.offline_only'], 1)
     }
   })
 })

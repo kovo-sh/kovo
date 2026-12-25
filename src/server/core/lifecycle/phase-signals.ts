@@ -10,7 +10,7 @@ declare const RUN_PHASE: unique symbol
 /** The run graph's own signal: aborted by a deadline stop, an operator stop or a superseding session. */
 export type Phase1AbortSignal = AbortSignal & { readonly [RUN_PHASE]: 'phase1' }
 
-/** A signal the post-loop review answers to: its mandate, its registered wall or its adjudicator's egress. */
+/** A signal the post-loop review answers to: its mandate or its registered wall. */
 export type Phase2AbortSignal = AbortSignal & { readonly [RUN_PHASE]: 'phase2' }
 
 /** Name `signal` as the run's Phase-1 signal (only the run graph's composition root does). */

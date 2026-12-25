@@ -203,7 +203,6 @@ test('a sealed acquittal is keyed on its evidence, never on the draw', async t =
         spanClaims: { kind: 'unwired', reason: 'offline_replay' },
       },
       effects: WIRE_ONLY,
-      network: { kind: 'offline' },
       personaLabelOf: () => null,
       record: () => assert.fail('nothing convicts'),
       liveness: LEXICAL_SPAN_LIVENESS,
@@ -298,7 +297,6 @@ async function liveRun(t: TestContext) {
         startTier2JudgedPass(s, plan, intake, wall, () => ({
           kind: 'bound',
           model: 'scripted',
-          network: { kind: 'offline' },
           port: { argue, spanClaims: { kind: 'unwired', reason: 'offline_replay' } },
           close: async () => undefined,
           spendUsd: () => 0,

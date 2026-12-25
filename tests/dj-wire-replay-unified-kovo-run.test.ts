@@ -1,6 +1,6 @@
 /**
  * DJ-WIRE-REPLAY-MATRIX S3: ONE `kovo-run` command routed by script shape (`<5s`, `$0`, real production entrypoints
- * over a scripted kernel / adjudicator / loopback provider):
+ * over a scripted kernel / loopback provider):
  *
  *   1. `scriptCallsKovoProve` reads the TypeScript AST: a `kovo.prove(...)` call routes, a comment / string /
  *      template / foreign `.prove` never does; `classifyUnifiedKovoRun` over the real argv parser.
@@ -8,14 +8,12 @@
  *      proof rounds (never an explore round); a comment-only mention explores; an explore round's auto-matrix receipt
  *      boards under the method-exact `GET <path>` subject, so a later `--oracle ... --op 'GET <path>'` re-proof of the
  *      same (oracle, method, route) collapses as `confirmed.duplicate` (board == ledger).
- *   3. The read-only attorney `kovo-run` refuses a `kovo.prove(...)` script before any round (zero explores).
- *   4. `kovo.user` on a reserved persona counts `coding_prove.explore.reserved_persona_refused` and its hint points at
+ *   3. `kovo.user` on a reserved persona counts `coding_prove.explore.reserved_persona_refused` and its hint points at
  *      wrapping the send in `kovo.prove(...)`.
- *   5. The batch scheduler runs an inline-prove call alone (`ordered`), exactly like `--oracle` / `--prove`.
- *   6. `scripts/flash-dx-evals/unified-kovo-run-prove.mts` through the real `flash-dx-eval.mts` CLI over a loopback
+ *   4. The batch scheduler runs an inline-prove call alone (`ordered`), exactly like `--oracle` / `--prove`.
+ *   5. `scripts/flash-dx-evals/unified-kovo-run-prove.mts` through the real `flash-dx-eval.mts` CLI over a loopback
  *      provider: the grader passes correctly routed replies and flags each misroute class.
  */
-import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -31,8 +29,6 @@ import type {
   ProofScriptInput,
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { PostWorkerAdjudicator } from '../src/server/core/ports/post-worker-adjudicator.ts'
-import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import { parseKovoRunArgv } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
@@ -42,7 +38,6 @@ import {
   runMinimalCodingWorker,
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { liveReadOnlyKovoRun } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import {
   classifyUnifiedKovoRun,
   scriptCallsKovoProve,
@@ -295,45 +290,7 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
   })
 })
 
-describe('3. the read-only attorney kovo-run never runs a kovo.prove script', () => {
-  test('refused before any round; an explore script with a kovo.prove comment still runs', async () => {
-    const explored: string[] = []
-    const adjudicator: Extract<PostWorkerAdjudicator, { kind: 'live' }> = {
-      kind: 'live',
-      explore: async req => {
-        explored.push(req.script)
-        return { kind: 'disposed' }
-      },
-      dispose: () => {},
-    }
-    const run = (command: string, stdin?: string) => {
-      const parsed = parseCodingSwarmCommand(command, stdin, 'execute')
-      assert.ok(parsed.kind === 'builtin', command)
-      return liveReadOnlyKovoRun(adjudicator, {
-        nowMs: Date.now,
-        argv: parsed.argv,
-        stdin: parsed.stdin,
-        scriptId: 'r1',
-        leadId: 'lead-1',
-        signal: new AbortController().signal,
-        passDeadlineMs: Date.now() + 5_000,
-        passSignal: livePhase2Signal(),
-      })
-    }
-    for (const out of [
-      await run('kovo-run', PROVE_SCRIPT),
-      await run(`kovo-run -e "await kovo.prove({ probe: () => kovo.users.anon.fetch('/x') })"`),
-      await run('kovo-run --prove', 'console.log(1)'),
-      await run("kovo-run --premise 'GET /a' --as a"),
-    ])
-      assert.match(out, /^kovo-run: read-only: only explore scripts are served here/, out)
-    assert.deepEqual(explored, [])
-    await run('kovo-run', '// kovo.prove later\nconsole.log(1)')
-    assert.equal(explored.length, 1)
-  })
-})
-
-describe('4. kovo.user on a reserved persona: counted and pointed at kovo.prove', () => {
+describe('3. kovo.user on a reserved persona: counted and pointed at kovo.prove', () => {
   test('the refusal records the explore reserved-persona counter and names the kovo.prove wrap', () => {
     const counters: string[] = []
     const users = { all: [{ id: 'recon_r1' }, { id: 'anonymous' }] } as unknown as KovoUsers
@@ -351,7 +308,7 @@ describe('4. kovo.user on a reserved persona: counted and pointed at kovo.prove'
   })
 })
 
-describe('5. the batch scheduler runs every proof call alone', () => {
+describe('4. the batch scheduler runs every proof call alone', () => {
   const schedule = (command: string, stdin?: string) =>
     codingSwarmCallScheduling({
       id: 'c',
@@ -367,7 +324,7 @@ describe('5. the batch scheduler runs every proof call alone', () => {
   })
 })
 
-describe('6. flash-dx-eval unified-kovo-run-prove spec (real CLI over a loopback provider)', () => {
+describe('5. flash-dx-eval unified-kovo-run-prove spec (real CLI over a loopback provider)', () => {
   const CLI = join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts')
   const SPEC = join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'unified-kovo-run-prove.mts')
   const CREDENTIAL_ID = 'loopback-cred'

@@ -666,9 +666,6 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
     ...seamFieldsFor(createTestCodingSwarmSeam()),
     storage,
     v9ProveRoundBroker: { workerId: SESSION_ASSIGNMENT, broker: roundBroker },
-    v9AdjudicatorTransportOf: () => {
-      throw new Error('round-bridge: no adjudicator egress in this test')
-    },
     v9CrossOriginRead: null,
     v9CrossSiteOrigin: null,
     v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },

@@ -3,14 +3,12 @@
  * the coding swarm (`coding-swarm/index.ts`) consumes. Contract types only: callers import implementations from their
  * source modules directly (no barrel re-exports).
  */
-import type { Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { ScopedBrowserRuntime } from '../boundary/browser/scoped-browser-grant.ts'
 import type { CrossSiteOriginOpener, PersonaCrossOriginReader } from './live-seam-browser.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
 import type { KovoConcurrencyTopology, RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
-import type { PostWorkerAdjudicator } from '../core/ports/post-worker-adjudicator.ts'
 import type { ExternalReportIntake } from '../discovery/external-report-intake.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
@@ -23,7 +21,7 @@ import type { NamedSecret } from '../redact.ts'
 import type { EngineHttpResponse, Option7RunResult, Option7TurnDriver } from './engine-contracts.ts'
 import type { AssetFrontierStoreOptions } from './engine-types.ts'
 import type { V9WebSocketTransport } from './live-adapters.ts'
-import type { RunDeadline, V9EngineHttpRequest } from './live-egress.ts'
+import type { V9EngineHttpRequest } from './live-egress.ts'
 import type { Option7TurnRecord } from './live-transcript-writer.ts'
 import type { GridPrincipal, GridRoute } from './proxy-grid.ts'
 import type { WorkerShellPool } from './worker-shell-pool.ts'
@@ -106,15 +104,6 @@ export interface V9Option7ExecutionSeam {
   /** The run's live LLM port: its ONE turn driver + the tactical pool's model and effective context window. */
   readonly v9Llm?: V9SeamLlm | null
   readonly v9Transport?: V9BrokerHttpTransport | null
-  /**
-   * Opens the post-worker adjudicator's OWN egress over the run broker: a fresh run-limit
-   * context bound to the Tier 2 pass `deadline` and review `signal`, never Phase 1's latched `timed_out`, aborted
-   * run signal or `running`-only read scope (same budget, breaker and fact log: `live-adjudicator-egress.ts`).
-   */
-  readonly v9AdjudicatorTransportOf: (
-    deadline: RunDeadline,
-    signal: Phase2AbortSignal,
-  ) => V9BrokerHttpTransport
   readonly v9WebSocketTransport?: V9WebSocketTransport | null
   /** The run's real broker-proxied `ScopedBrowser`, grant-bound to the approved origins (`bindScopedBrowserGrant`). */
   readonly browser: ScopedBrowserRuntime | null
@@ -183,7 +172,6 @@ export interface V9Option7ExecutionSeam {
     readonly elapsedMs: number
     readonly terminationReason: string
   }
-  /** `adjudicator`: the read-only live broker past `engine.run`; the receiver owns (and disposes) it from here on. */
-  readonly onComplete?: (result: Option7RunResult, adjudicator: PostWorkerAdjudicator) => void
+  readonly onComplete?: (result: Option7RunResult) => void
   readonly onError?: (err: unknown) => void
 }

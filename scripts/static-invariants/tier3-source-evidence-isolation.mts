@@ -32,7 +32,6 @@ const NEUTRAL_HELPERS = [
   `${SERVER}/verify/policy-corroboration/verdict-facts-shared.ts`,
   `${SERVER}/verify/policy-corroboration/reviewer-reply.ts`,
   `${SERVER}/verify/policy-corroboration/span-claim-check.ts`,
-  `${SERVER}/verify/policy-corroboration/post-run-exchanges.ts`,
   `${SERVER}/orchestration/run-session-span-claims.ts`,
   `${SERVER}/orchestration/pinned-repo-reviewer.ts`,
 ] as const
