@@ -1,8 +1,8 @@
 /**
  * Two-role doctrine (rung 1, hermetic, `$0`, well under 5s). The Explorer (`finder`) brief asks for leads and no proof;
- * the Verifier (`prover`) brief triages the full call path in source (Step A) before a live proof (Step B). A guard that
- * source cannot settle (black-box, indirect or run-time, contradicted by the wire) still needs a live control-vs-variant
- * differential: that rule rides both the shared static `child_verify` head and the Verifier brief. Neither the briefs
+ * the Verifier (`prover`) brief triages the full call path in source (Step A) to order a live proof (Step B). Source
+ * triage never rules a lead out: only an observed live control-vs-variant differential does, and every `kovo-board`
+ * verb a prompt names is one the host accepts (pmr-16e0d28901de / pmr-b542c2d98798). Neither the briefs
  * nor the head name a framework or a bug pattern, and the role text never enters the KV-shared head.
  */
 import assert from 'node:assert/strict'
@@ -21,11 +21,12 @@ import {
   type SwarmSessionKind,
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { KOVO_BOARD_USAGE } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { renderWorkerModeLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 
 const WIRE_ONLY_SENTENCE =
-  'An indirect or run-time guard, a live response that disagrees with the code, or a run without source ' +
-  'is settled on the wire: send a cheap control-vs-variant differential before ruling it out.'
+  'Source reading orders the work; a suspect check is ruled out only on the wire: send a cheap control-vs-variant ' +
+  'differential before ruling it out.'
 
 const rt: WorkerPromptRuntime = {
   allowedOrigins: ['http://127.0.0.1:9'],
@@ -88,29 +89,42 @@ test('a lead spawn opens on the Verifier brief: source triage, then a live proof
   const triage = VERIFIER.slice(stepA, stepB)
   assert.match(triage, /before any live request, read the full call path/)
   assert.match(triage, /make the strongest case that it is safe/)
-  assert.match(triage, /covers this route and oracle/)
-  assert.match(triage, /`kovo-board acquit <lead #> --basis source --at <file:line> /)
+  assert.match(triage, /covers this route and oracle only moves the lead to the back of your queue/)
   assert.match(VERIFIER.slice(stepB), /real HTTP verb, run it with `kovo-run`.*`kovo\.prove\(/)
 })
 
-test('dynamic, black-box and wire-anomaly suspects are ruled out only by a live differential', () => {
+test('a lead is ruled out only by an observed live differential, never by a guard read in source', () => {
   assert.match(
     VERIFIER,
-    /Never acquit from source on a black-box run, when the guard is indirect, resolved at run time or not seen mounted/,
+    /Only an observed live differential rules a lead out; a guard read in source never does/,
   )
-  assert.match(
-    VERIFIER,
-    /when a live response disagrees with the code: only a live differential rules those out/,
-  )
-  assert.match(VERIFIER, /If the host refuses an acquit, go to Step B/)
+  assert.doesNotMatch(VERIFIER, /acquit|host refuses/)
   assert.ok(WORKER_WORKFLOW_LINE.endsWith(WIRE_ONLY_SENTENCE))
-  assert.ok(staticHead(prompt('child_verify')).includes(WIRE_ONLY_SENTENCE))
+  const head = staticHead(prompt('child_verify'))
+  assert.ok(head.includes(WIRE_ONLY_SENTENCE))
+  assert.ok(head.includes('ruled out (only by an observed live differential)'))
+  assert.doesNotMatch(head, /guard line you read|Source settles/)
   assert.equal(prompt('root').includes(WIRE_ONLY_SENTENCE), false)
+})
+
+test('every kovo-board verb a prompt names is one the host accepts', () => {
+  const accepted = new Set([...KOVO_BOARD_USAGE.matchAll(/kovo-board (\w+)/g)].map(m => m[1]))
+  const surfaces = [
+    prompt('root'),
+    prompt('child_verify'),
+    EXPLORER,
+    VERIFIER,
+    rootBrief,
+    WORKER_WORKFLOW_LINE,
+  ]
+  for (const text of [...surfaces, ...Object.values(SESSION_OPENING_TAIL)])
+    for (const [, verb] of text.matchAll(/`kovo-board (\w+)/g))
+      assert.ok(accepted.has(verb), `kovo-board ${verb} is not a host verb`)
 })
 
 test('role steps stay out of the KV-shared child head', () => {
   const head = staticHead(prompt('child_verify'))
-  for (const roleText of [EXPLORER, VERIFIER, 'Step A', 'Step B', 'kovo-board acquit'])
+  for (const roleText of [EXPLORER, VERIFIER, 'Step A', 'Step B'])
     assert.equal(head.includes(roleText), false, roleText.slice(0, 40))
 })
 
