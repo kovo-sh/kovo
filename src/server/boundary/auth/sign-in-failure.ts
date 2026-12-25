@@ -1,0 +1,124 @@
+/**
+ * What a failed browser sign-in (`persona-auth-login.ts`) reports: the error the caller sees, carrying what the
+ * browser saw on the page it failed on, with every secret the sign-in handled kept out of its text.
+ */
+import type { AuthWireObserver } from './auth-wire-observer.ts'
+import type { CapturedExchange } from './credential-provenance.ts'
+import type { SignInPass } from './issued-session-custody.ts'
+import type { SessionHeaderCandidates } from './issued-session-headers.ts'
+import { signInErrorResponses, withoutSecrets, type SignInResponder } from './login-observation.ts'
+import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
+import type { PlaywrightFormPage } from './persona-auth-types.ts'
+import { otherWayIn, type ProviderSearch } from './provider-control.ts'
+import {
+  candidateHeaders,
+  candidateValues,
+  UnprovenSessionHeadersError,
+} from './session-header-settlement.ts'
+import { blockedSignInReason, type SignInBlockRecorder } from './sign-in-blocked-requests.ts'
+import { OTP_INPUT, SSO_HANDOFF_LINK, type LoginFieldSelector } from './sign-in-fields.ts'
+import { observeSignInPage, refusedBeforeControl, type SignInStep } from './sign-in-observation.ts'
+import { signInRateLimit } from './sign-in-rate-limit.ts'
+
+/** The sign-in as it stood when it failed. */
+interface FailedSignIn {
+  readonly error: unknown
+  readonly page: PlaywrightFormPage
+  readonly step: SignInStep
+  readonly navStatus: number | null
+  readonly observer: AuthWireObserver
+  readonly blocks: SignInBlockRecorder
+  /** Every value typed into the page. */
+  readonly typed: readonly string[]
+  readonly responderOf: (origin: string) => SignInResponder | null
+  readonly candidatesIn: (
+    exchanges: readonly CapturedExchange[],
+  ) => ReadonlyMap<string, SessionHeaderCandidates>
+  readonly pass: SignInPass
+  readonly vendorSecrets: readonly string[]
+  readonly providerSearch: ProviderSearch
+  readonly emailField: LoginFieldSelector
+  readonly passwordField: LoginFieldSelector
+  readonly validatedLoginUrl: string
+}
+
+/** The error to throw for a sign-in that failed on an open page. */
+export async function describeSignInFailure(failed: FailedSignIn): Promise<PersonaAuthError> {
+  const { error, page, step, navStatus, observer, blocks, typed, responderOf } = failed
+  const { candidatesIn, pass, vendorSecrets, providerSearch } = failed
+  const { emailField, passwordField, validatedLoginUrl } = failed
+  const { exchanges } = await observer.settleCustody()
+  // What either sign-in of a pair was issued may be a live token: an error answer never repeats it.
+  const secrets = [
+    ...vendorSecrets,
+    ...(pass.kind === 'second' ? candidateValues(pass.first.byOrigin) : []),
+    ...candidateValues(candidateHeaders(candidatesIn(exchanges))),
+  ]
+  const errorResponses = signInErrorResponses({
+    exchanges,
+    typed,
+    responderOf,
+    secrets,
+  })
+  const blockedRequests = blocks.blockedRequests(secrets)
+  // A request Kovo itself refused is said first, and never reads as a refusal of the credentials.
+  const blocked = blockedSignInReason(blockedRequests, errorResponses)
+  // The app refused what Kovo typed into its password form: the account may be one of the lab's sign-in provider.
+  const formRefused =
+    blocked === null &&
+    typed.length > 0 &&
+    error instanceof PersonaAuthError &&
+    error.code === 'INVALID_CREDENTIALS'
+  const observation = await observeSignInPage(
+    page,
+    step,
+    navStatus,
+    {
+      identifier: emailField.selector,
+      password: passwordField.selector,
+      oneTimeCode: OTP_INPUT,
+      ssoLink: SSO_HANDOFF_LINK,
+    },
+    errorResponses,
+    blockedRequests,
+    async () => (formRefused ? await otherWayIn(page, providerSearch) : null),
+  )
+  const lead = blocked === null ? refusedBeforeControl(observation) : `${blocked} `
+  // The throttled sign-in request itself stays rate limiting, whatever else was refused beside it.
+  if (error instanceof PersonaRateLimitedError)
+    return new PersonaRateLimitedError(
+      lead + withoutSecrets(error.message, secrets),
+      error.retryAfterSec,
+      observation,
+    )
+  // A throttled request explains the failure at any step, and never reads as a refusal of the credentials. An MFA or
+  // origin-policy stop is its own verdict.
+  const limited =
+    blocked === null &&
+    !(
+      error instanceof PersonaAuthError &&
+      (error.code === 'MFA_REQUIRED' || error.code === 'ORIGIN_REFUSED')
+    )
+      ? signInRateLimit({ exchanges, typed, responderOf })
+      : null
+  if (limited !== null)
+    return new PersonaRateLimitedError(
+      withoutSecrets(limited.message, secrets),
+      limited.retryAfterSec,
+      observation,
+    )
+  if (error instanceof UnprovenSessionHeadersError)
+    return new UnprovenSessionHeadersError(`${lead}${error.message}`, observation)
+  if (error instanceof PersonaAuthError) {
+    // The page stayed on its form because Kovo stopped the sign-in: what a refused form may mean is no second cause.
+    if (blocked !== null && error.code === 'INVALID_CREDENTIALS')
+      return new PersonaAuthError('AUTH_FAILED', blocked, observation)
+    return new PersonaAuthError(error.code, `${lead}${error.message}`, observation)
+  }
+  const reason = error instanceof Error ? error.message : String(error)
+  return new PersonaAuthError(
+    'AUTH_FAILED',
+    `${lead}The sign-in browser failed at step ${step} on ${validatedLoginUrl}: ${reason}`,
+    observation,
+  )
+}
