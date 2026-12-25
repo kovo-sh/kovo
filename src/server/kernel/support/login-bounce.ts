@@ -11,8 +11,10 @@ import type { FactExchange } from '../fact-graph/types.ts'
  * `x-action-redirect`), decoded from the wire status and request / response headers alone (the bounce lives there; no
  * body read). A typed structured denial flag never lifts it to an attested authorization denial.
  */
-export const isLoginBounce = (f: FactExchange): boolean =>
-  decodeProtocolResponse(
+export const isLoginBounce = (f: FactExchange): boolean => {
+  const decoded = decodeProtocolResponse(
     { origin: f.origin, method: f.method, path: f.pathAndQuery, headers: f.requestHeaders },
     { status: f.status ?? 0, headers: f.responseHeaders },
-  ).denialReason === 'auth_redirect'
+  )
+  return decoded.outcome === 'denied' && decoded.denial.basis === 'auth_redirect'
+}

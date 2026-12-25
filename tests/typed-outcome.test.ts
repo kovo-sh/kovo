@@ -15,11 +15,12 @@ import { scanStatusLiterals } from '../scripts/check-status-literals.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { isHttp2xx, isHttpAuthDenied, isHttpDeniedOrNotFound, isNotFoundOutcome } from '../src/server/kernel/fact-graph/predicates.ts'
 import {
-  foldOutcome, foldStatus, isUnauthenticatedDenialReason, outcomeHttpStatus, outcomeIsAblationDenial, outcomeIsAuthDenial,
+  foldOutcome, foldStatus, outcomeHttpStatus, outcomeIsAblationDenial, outcomeIsAuthDenial,
   outcomeIsClientRejection, outcomeIsDeniedOrNotFound, outcomeIsMalformedRefusal, outcomeIsOk, outcomeIsRedirect, outcomeIsRefusalControl,
   type TypedOutcome,
 } from '../src/server/kernel/support/typed-outcome.ts'
 import { isDeniedControlStatus } from '../src/server/oracle-invariants.ts'
+import { isUnauthenticatedDenialReason } from '../src/server/protocol/operation-ir.ts'
 import { DENIAL_CODES } from '../src/server/protocol/codecs/rest.ts'
 
 const GQL = { method: 'POST', pathAndQuery: '/graphql', requestHeaders: { 'content-type': 'application/json' }, requestJson: { query: '{ report { id } }' } }

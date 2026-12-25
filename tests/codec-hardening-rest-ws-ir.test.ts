@@ -12,7 +12,6 @@ import {
   decodeProtocolResponse,
   decodeRequestArgsMeta,
   protocolOperationsOverlapForPublicVeto,
-  restResponseServesRecord,
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
 import { jsonValueOf } from '../src/server/protocol/wire-payload.ts'
@@ -25,6 +24,8 @@ import {
 } from '../src/server/protocol/codecs/rest.ts'
 
 const REST_GET: ProtocolRequestInput = { method: 'GET', path: '/api/requests/9' }
+const servesRecord = (res: { status: number; json: unknown }): boolean =>
+  decodeProtocolResponse(REST_GET, res).dataState === 'served_beside_refusal'
 const restOutcome = (json: unknown) =>
   decodeProtocolResponse(REST_GET, { status: 200, json }).outcome
 const gqlReq = (query: string): ProtocolRequestInput => ({
@@ -75,7 +76,7 @@ describe('REST codec: error-envelope classification (RJ-04, RJ-10, WD-15, GQL-14
     ]) {
       const res = { status: 200, json }
       assert.notEqual(restOutcome(json), 'ok', JSON.stringify(json))
-      assert.equal(restResponseServesRecord(REST_GET, res), true, JSON.stringify(json))
+      assert.equal(servesRecord(res), true, JSON.stringify(json))
       const typed = foldOutcome({
         ...res,
         method: 'GET',
@@ -93,7 +94,7 @@ describe('REST codec: error-envelope classification (RJ-04, RJ-10, WD-15, GQL-14
       { success: false, error: 'UNAUTHORIZED', challenge: '0ba19789a896e320' },
     ]) {
       assert.equal(restOutcome(json), 'denied')
-      assert.equal(restResponseServesRecord(REST_GET, { status: 200, json }), false)
+      assert.equal(servesRecord({ status: 200, json }), false)
       const typed = foldOutcome({
         status: 200,
         method: 'GET',
@@ -104,7 +105,7 @@ describe('REST codec: error-envelope classification (RJ-04, RJ-10, WD-15, GQL-14
     }
     // A wire non-2xx is never re-read.
     assert.equal(
-      restResponseServesRecord(REST_GET, { status: 403, json: { id: 1, error: 'FORBIDDEN' } }),
+      servesRecord({ status: 403, json: { id: 1, error: 'FORBIDDEN' } }),
       false,
     )
   })

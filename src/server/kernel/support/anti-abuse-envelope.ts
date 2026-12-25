@@ -29,7 +29,6 @@ import {
   type AuthCustodyRoute,
   type ObservedAuthCustodyFacts,
 } from '../../core/http/auth-custody-facts.ts'
-import { AUTH_DENIAL_CODE_KINDS } from '../../core/http/next-flight.ts'
 import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import {
@@ -64,11 +63,10 @@ export function typedEnvelopeDenial(view: EvidenceView, ref: AttestedExchangeRef
     body: view.read(text),
     json: view.read(json),
   })
-  const code = decoded.denialReason
   return (
     decoded.outcome === 'denied' &&
-    typeof code === 'string' &&
-    Object.hasOwn(AUTH_DENIAL_CODE_KINDS, code)
+    decoded.denial.basis === 'structured_code' &&
+    decoded.denial.isTableCode
   )
 }
 

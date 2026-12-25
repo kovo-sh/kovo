@@ -110,9 +110,20 @@ describe('recall-f31f77a32d (B): call-scoped public veto of a correlated JSON-RP
     assert.equal(vetoed(graphOf(READ_BATCH, [ok(2, NOTICE), err(1, FORBIDDEN)])), false)
     // A typed not-found refusal of the target also serves nothing.
     assert.equal(
-      vetoed(graphOf(READ_BATCH, [err(1, { code: -32004, message: 'gone' }), ok(2, NOTICE)])),
+      vetoed(graphOf(READ_BATCH, [err(1, { code: -32004, message: 'Not found' }), ok(2, NOTICE)])),
       false,
     )
+  })
+
+  test('a bare JSON-RPC server code is no typed refusal (implementation-defined, no table-code message)', () => {
+    for (const error of [
+      { code: -32004, message: 'gone' },
+      { code: -32003, message: 'transaction rejected' },
+      { code: -32001 },
+      { code: -32003, message: 'Not found' },
+      { code: -32000, message: 'Forbidden' },
+    ])
+      keepsVeto(graphOf(READ_BATCH, [err(1, error), ok(2, NOTICE)]), JSON.stringify(error))
   })
 
   test('a sibling naming the owner canary or the target object still vetoes', () => {

@@ -54,7 +54,7 @@ import {
 } from '../effects/sql-containment.ts'
 import { parseDecodedFormUrlEncodedPlane } from '../../../core/http/decoded-param-plane.ts'
 import { unicodeTokens } from '../../../core/text/unicode-tokens.ts'
-import { decodeMultipartEnvelope } from '../../../protocol/codecs/multipart-envelope.ts'
+import { decodeMultipartEnvelope } from '../../../protocol/multipart-envelope.ts'
 import { decodeProtocolRequest } from '../../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../../evidence-view/seal.ts'
 import type { EvidenceView } from '../../evidence-view/types.ts'

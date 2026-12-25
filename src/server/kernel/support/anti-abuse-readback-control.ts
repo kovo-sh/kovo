@@ -15,7 +15,7 @@ import type { AuthCustodyRoute } from '../../core/http/auth-custody-facts.ts'
 import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
-import { foldSealedOutcome, isUnauthenticatedDenialReason } from './typed-outcome.ts'
+import { foldSealedOutcome } from './typed-outcome.ts'
 
 /**
  * One sealed readback-shaped arm: its ref, lower-cased request header names, its canonical target (route identity
@@ -137,7 +137,7 @@ function credentialDenial(view: EvidenceView, ref: AttestedExchangeRef): boolean
     body: view.read(text),
     json: view.read(json),
   })
-  return decoded.outcome === 'denied' && isUnauthenticatedDenialReason(decoded.denialReason)
+  return decoded.outcome === 'denied' && decoded.denial.kind === 'unauthenticated'
 }
 
 /**

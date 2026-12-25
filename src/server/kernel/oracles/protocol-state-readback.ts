@@ -11,7 +11,11 @@ import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
 import { htmlAttributeOf, htmlTokens } from '../../core/http/html-wire-codec.ts'
 import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
-import { decodeProtocolResponse, type DecodedRequest } from '../../protocol/operation-ir.ts'
+import {
+  decodeProtocolResponse,
+  isBatchOperation,
+  type DecodedOperation,
+} from '../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { armIdentityOfRecord } from '../support/arm-identity-relation.ts'
@@ -182,7 +186,7 @@ function sealArm(ex: WireReadArm): SealedArm | null {
 }
 
 /** The arm's operation decoded from its sealed raw request body (`null` = unobserved: unsealable or a lossy body). */
-function sealedOperation(ex: WireReadArm, s: SealedArm | null): DecodedRequest | null {
+function sealedOperation(ex: WireReadArm, s: SealedArm | null): DecodedOperation | null {
   const body = s ? s.view.rawBodyText(s.ref, 'request') : null
   if (!s || !body || ('kind' in body && body.suffix !== 'envelope_absent')) return null
   return requestOperation({
@@ -211,7 +215,7 @@ function sealedResponse(s: SealedArm): { readonly text: string; readonly json: u
 function readView(ex: WireReadArm, t: H.Target): ReadView | null {
   const s = sealArm(ex)
   const d = sealedOperation(ex, s)
-  if (!s || !isObservedOperation(d) || !d.isReadOperation || d.isBatch) return null
+  if (!s || !isObservedOperation(d) || !d.isReadOperation || isBatchOperation(d)) return null
   const res = sealedResponse(s)
   if (d.transport === 'rest') {
     if (!H.isGet(t)) return null

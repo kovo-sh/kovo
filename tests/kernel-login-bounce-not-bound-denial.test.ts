@@ -5,7 +5,7 @@
  *
  *  - victim-setup-idor `isBoundProtocolSemanticDenial`: a Server Action `auth_redirect` (303 `x-action-redirect` to the
  *    sign-in page) binds only an unauthenticated terminal (auth bypass), never an authenticated terminal (IDOR). The
- *    typed `rsc_auth_denial` twin keeps binding.
+ *    typed `rsc_auth_denial` twin keeps binding when it is a refusal (403), never when it names a dead session (401).
  *  - tenancy derived_copy `refused`: principal_a's direct O_b read answered `302 Location: /login` is no direct-read
  *    denial; the `404` twin keeps confirming.
  */
@@ -76,16 +76,12 @@ const term = entry(
 const bounce = entry('bounce', 'control', 303, 'principal_c', '', {
   'x-action-redirect': '/sign-in;replace',
 })
-const typed = entry(
-  'typed',
-  'control',
-  200,
-  'principal_c',
-  '0:["$@1",["dev",null]]\n1:{"error":"Unauthorized"}',
-  {
+const flightDenial = (message: string) =>
+  entry('typed', 'control', 200, 'principal_c', `0:["$@1",["dev",null]]\n1:{"error":"${message}"}`, {
     'content-type': FLIGHT_CT,
-  },
-)
+  })
+const typed = flightDenial('Forbidden')
+const deadSession = flightDenial('Unauthorized')
 const opts = (termAuthd: boolean) => ({
   termAuthd,
   termMintedCred: false,
@@ -99,6 +95,10 @@ describe('victim-setup-idor: a Server Action login bounce never binds an authent
   })
   it('clean twin: the typed rsc_auth_denial control still binds the authenticated terminal', () => {
     assert.equal(isBoundProtocolSemanticDenial(typed, term, opts(true)), true)
+  })
+  it('FP pin: a dead-session (401) Flight denial binds only an unauthenticated terminal', () => {
+    assert.equal(isBoundProtocolSemanticDenial(deadSession, term, opts(true)), false)
+    assert.equal(isBoundProtocolSemanticDenial(deadSession, term, opts(false)), true)
   })
   it('auth-bypass twin: the auth_redirect control still binds an unauthenticated terminal', () => {
     assert.equal(isBoundProtocolSemanticDenial(bounce, term, opts(false)), true)

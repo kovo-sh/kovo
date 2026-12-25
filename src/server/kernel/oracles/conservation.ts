@@ -35,11 +35,7 @@
  * heterogeneous commits fail closed.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
-import {
-  classifyErrorEnvelope,
-  isSemanticDenial,
-  MAX_JSON_PARSE_CHARS,
-} from '../../protocol/operation-ir.ts'
+import { classifyErrorEnvelope, MAX_JSON_PARSE_CHARS } from '../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import {
@@ -55,7 +51,6 @@ import { repeatsJsonKey } from '../support/json-leaves.ts'
 import {
   foldOutcome,
   foldStatus,
-  isUnauthenticatedDenialReason,
   outcomeIsOk,
   outcomeIsRefusalControl,
   type TypedOutcome,
@@ -279,7 +274,7 @@ function conservationCustody(arms: readonly WitnessedWireExchange[]): Conservati
   const hasUnauthenticatedEnvelope = (m: WitnessedWireExchange): boolean =>
     responseJsonItems(m).some(it => {
       const env = classifyErrorEnvelope(it)
-      return env !== null && isSemanticDenial(env) && isUnauthenticatedDenialReason(env.reason)
+      return env?.outcome === 'denied' && env.denial.kind === 'unauthenticated'
     })
   const identity = (m: WitnessedWireExchange): string | null => {
     const body = bodyText(m, 'request')

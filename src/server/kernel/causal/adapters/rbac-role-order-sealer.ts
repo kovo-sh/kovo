@@ -48,7 +48,7 @@ import {
   jsonRpcBatchAllServed,
   readJsonRpcCalls,
   type JsonRpcCallReading,
-} from '../../../protocol/codecs/jsonrpc-reply-ids.ts'
+} from '../../../protocol/operation-ir.ts'
 import {
   assessSealedViewSoftDenial,
   sealedViewTemplate,

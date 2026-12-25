@@ -11,8 +11,11 @@
  * Pure, synchronous, zero I/O.
  */
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { classifyTypedDenialEnvelope } from '../../protocol/typed-denial-envelope.ts'
-import type { DecodedRequest } from '../../protocol/operation-ir.ts'
+import {
+  classifyTypedDenialEnvelope,
+  isBatchOperation,
+  type DecodedOperation,
+} from '../../protocol/operation-ir.ts'
 import { typedOutcomeIsForbidden } from '../fact-graph/predicates.ts'
 import { foldTranscriptEntryOutcome } from './typed-outcome.ts'
 
@@ -23,9 +26,9 @@ import { foldTranscriptEntryOutcome } from './typed-outcome.ts'
 export function isTypedEnvelopeForbidden(
   status: number | null,
   rawBody: string | null,
-  req: DecodedRequest | null,
+  req: DecodedOperation | null,
 ): boolean {
-  if (!req || req.isBatch === true || rawBody === null) return false
+  if (!req || isBatchOperation(req) || rawBody === null) return false
   if (req.transport !== 'graphql' && req.transport !== 'trpc' && req.transport !== 'jsonrpc')
     return false
   const wire = parseWireJsonText(rawBody)

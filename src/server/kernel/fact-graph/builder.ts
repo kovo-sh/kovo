@@ -5,9 +5,16 @@ import {
   decodeProtocolResponse,
   decodeRequestArgsMeta,
   extractSelectorValues,
+  isBatchOperation,
+  jsonRpcRequestWithoutErroredCalls as jsonRpcScrub,
   MAX_JSON_PARSE_CHARS,
-  type DecodedRequest,
+  soleProcedureOf,
+  trpcRequestWithoutFailedInputs as trpcScrub,
+  typedErrorOutcome,
+  type DecodedOperation,
   type DecodedResponse,
+  type FailedCallInputScrub,
+  type ProtocolTransport,
 } from '../../protocol/operation-ir.ts'
 import {
   detectShareOrGrantSignals,
@@ -54,13 +61,10 @@ import { canonicalizeReflectionText } from './text-codecs.ts'
 import { hostOrderOf } from '../support/host-window.ts'
 import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 import { sseVetoLinkScan } from '../wire-event-leaves.ts'
-import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
-import { errorObjMatchesTypedCode } from './typed-error-code.ts'
 import {
   codecRequestBody,
   foldStatus,
   foldTranscriptEntryOutcome,
-  isUnauthenticatedDenialReason,
   outcomeIsNotFound,
   readRequestWireBody,
   requestWireJson,
@@ -80,13 +84,17 @@ import {
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { jsonRpcRequestWithoutErroredCalls as jsonRpcScrub } from '../../protocol/codecs/jsonrpc-reply-ids.ts'
-import { trpcRequestWithoutFailedInputs as trpcScrub } from '../../protocol/codecs/trpc.ts'
-import type { FailedCallInputScrub } from '../../protocol/operation-types.ts'
 import { armIdentityOfRecord } from '../support/arm-identity-relation.ts'
 import { readBodyJson } from '../support/json-leaves.ts'
 
-export { errorObjMatchesTypedCode }
+type TypedRefusal = 'denied' | 'not_found' | 'any'
+const refuses = (transport: ProtocolTransport, err: unknown, want: TypedRefusal): boolean => {
+  const outcome = typedErrorOutcome(transport, err)
+  return outcome !== null && (want === 'any' || outcome === want)
+}
+/** {@link typedErrorOutcome} for an error whose transport the caller never read: no `-3200x` number is a typed code. */
+export const errorObjMatchesTypedCode = (err: unknown, want: TypedRefusal = 'any'): boolean =>
+  refuses('graphql', err, want)
 
 /** 2B-Pre-4k4 (C60): raw stamp custody; any stamp `hostOrderOf` refuses (one-sided, non-integer, `sent >= done`). */
 function hostOrderStampOf(sent: unknown, done: unknown): HostOrderStamp {
@@ -212,7 +220,7 @@ export function mutationMayHaveCommitted(f: FactExchange): boolean {
   // is a commit).
   const refusedIn = (json: unknown): boolean =>
     f.transport === 'graphql'
-      ? gqlCleanlyRefused(json, e => errorObjMatchesTypedCode(e, 'any'))
+      ? gqlCleanlyRefused(json, e => refuses('graphql', e, 'any'))
       : gqlPartialSurvivingData(json, 'control') === null
   return !sealed.readings.every(refusedIn)
 }
@@ -222,24 +230,21 @@ export function mutationMayHaveCommitted(f: FactExchange): boolean {
  */
 export const mayHaveLanded = (f: FactExchange): boolean =>
   servedWithoutRefusal(f) || mutationMayHaveCommitted(f)
-function matchesStructuredTypedCode(
-  t: string,
-  json: unknown,
-  want: 'denied' | 'not_found' | 'any',
-) {
+function matchesStructuredTypedCode(t: ProtocolTransport, json: unknown, want: TypedRefusal) {
   if ((t !== 'graphql' && t !== 'trpc' && t !== 'jsonrpc') || !json || typeof json !== 'object')
     return false
   const items = Array.isArray(json) ? json : [json]
   if (items.length === 0) return false
   return t === 'graphql'
     ? items.some(
-        it =>
-          isObj(it) &&
-          Array.isArray(it.errors) &&
-          it.errors.some(e => errorObjMatchesTypedCode(e, want)),
+        it => isObj(it) && Array.isArray(it.errors) && it.errors.some(e => refuses(t, e, want)),
       )
-    : items.every(it => isObj(it) && errorObjMatchesTypedCode(it.error, want))
+    : items.every(it => isObj(it) && refuses(t, it.error, want))
 }
+/** The reply is a login redirect or an RSC auth denial: structural, no error code to match. */
+const deniesStructurally = (dRes: DecodedResponse): boolean =>
+  dRes.outcome === 'denied' &&
+  (dRes.denial.basis === 'auth_redirect' || dRes.denial.basis === 'rsc_auth_denial')
 /** C70-W1A: non-wire `denied`/`not_found` rests on `code` iff attested by a matching typed code, structural denial, or 2xx REST code hit. */
 function semanticOutcomeBasisOf(
   dRes: DecodedResponse,
@@ -247,11 +252,11 @@ function semanticOutcomeBasisOf(
   status: number | null,
   typed: boolean,
 ): SemanticOutcomeBasis {
-  const { transport, outcome, denialReason } = dRes
+  const { transport, outcome } = dRes
   if (!(outcome === 'denied' || outcome === 'not_found')) return 'code'
   if (outcome === 'denied' ? isHttpAuthDenied(status) : outcomeIsNotFound(foldStatus(status)))
     return 'code'
-  if (denialReason === 'auth_redirect' || denialReason === 'rsc_auth_denial') return 'code'
+  if (deniesStructurally(dRes)) return 'code'
   if (transport !== 'rest')
     return matchesStructuredTypedCode(transport, json, outcome) ? 'code' : 'text'
   if (typed) return 'code'
@@ -259,22 +264,19 @@ function semanticOutcomeBasisOf(
   return env !== null && env.outcome === outcome && env.basis === 'code' ? 'code' : 'text'
 }
 function detectTypedStructuredDenial(
-  dReq: DecodedRequest,
+  dReq: DecodedOperation,
   dRes: DecodedResponse,
   json: unknown,
   status: number | null,
 ): boolean {
-  const { transport, opId } = dReq,
-    { outcome, denialReason } = dRes
-  if (transport === 'next-action')
-    return denialReason === 'auth_redirect' || denialReason === 'rsc_auth_denial'
+  const { transport, fidelity } = dReq
+  if (transport === 'next-action') return deniesStructurally(dRes)
   if (transport === 'rest') {
     const wire = foldStatus(status)
     return (
-      opId !== OVERSIZED_OP_ID &&
-      outcome === 'denied' &&
-      denialReason !== undefined &&
-      !isUnauthenticatedDenialReason(denialReason) &&
+      !(fidelity.kind === 'opaque' && fidelity.reason === 'oversized_body') &&
+      dRes.outcome === 'denied' &&
+      dRes.denial.kind === 'forbidden' &&
       wire.kind === 'refused' &&
       wire.refusal === 'validation'
     )
@@ -583,7 +585,8 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     opId: dReq.opId,
     operationKey: dReq.operationKey,
     isReadOperation: dReq.isReadOperation,
-    isBatch: dReq.isBatch === true,
+    isBatch: isBatchOperation(dReq),
+    procedure: soleProcedureOf(dReq),
     arm: isFactExchangeArm(raw.arm) ? raw.arm : 'other',
     actorPersona,
     canonicalActor,
@@ -627,7 +630,8 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     (!isMasked && servedBesideBatchFailure(fact, dRes.hasSubstantiveData)) ||
     payload === 'truncated' ||
     (!isMasked && vetoTextSub)
-  const vetoLinks = vetoLinkReading(raw, fact, roots, requestWire, dReq.subOperations?.length ?? 0)
+  const procedures = dReq.transport === 'trpc' ? dReq.procedures.length : 0,
+    vetoLinks = vetoLinkReading(raw, fact, roots, requestWire, procedures)
   return { fact, vetoSub, oversizedJson, repeatedHeaders, vetoLinks }
 }
 /**

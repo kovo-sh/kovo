@@ -10,7 +10,7 @@
  * bind), never first-wins / last-wins. A malformed body (a bad `%` escape, an unterminated multipart, a part without a
  * single quoted `form-data` name, a file / non-text part at the field) is `body_undecodable`.
  */
-import type { MultipartPart } from '../../protocol/codecs/multipart-envelope.ts'
+import type { MultipartPart } from '../../protocol/multipart-envelope.ts'
 import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
 import { strictHeaderValue, strictMultipartEnvelope } from '../support/object-address-planes.ts'
 
