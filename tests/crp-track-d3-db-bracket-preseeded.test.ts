@@ -510,6 +510,37 @@ describe('CRP D3: a pre-seeded row as the DB write bracket target', () => {
     )
   })
 
+  /** An unrelated keyless log whose flag and timestamp spell the values of a keyed table's row. */
+  const FLAG_LOG = `
+    CREATE TABLE feature_log (label TEXT, enabled BOOLEAN, at DATETIME);
+    CREATE TABLE jobs (id TEXT PRIMARY KEY, done BOOLEAN, at DATETIME);
+    INSERT INTO feature_log VALUES ('dark-mode', 1, '2026-01-02 03:04:05'), ('beta', 0, '2026-01-02 03:04:05');
+    INSERT INTO jobs VALUES ('job-nightly', 1, '2026-01-02 03:04:05');`
+
+  it('TP 9d5b4aff0: an unrelated keyless table sharing only flags and timestamps leaves it bracketed', async t => {
+    const r = await prove(t, { app: 'vulnerable', seed: FLAG_LOG })
+    assert.equal(r.out.confirmed, true, r.dump)
+    assert.equal(target(r, 'found'), 2, r.dump)
+  })
+
+  it('clean twin 9d5b4aff0: the tenant-scoped 403 beside that table never confirms', async t => {
+    const r = await prove(t, { app: 'clean', seed: FLAG_LOG })
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.match(r.out.hint ?? '', /primitive:db_row_diff_probe_not_served\b/, r.dump)
+  })
+
+  it('9d5b4aff0: a text-joined keyless crew grant whose rows carry flags too: refused', async t => {
+    const seed = `${FLAG_LOG}
+      CREATE TABLE crew_shares (subject TEXT, crew_id TEXT, active BOOLEAN);
+      CREATE TABLE crew_members (crew_id TEXT, member TEXT, active BOOLEAN);
+      INSERT INTO crew_shares VALUES ('${bob.record}', 'crew-1', 1);
+      INSERT INTO crew_members VALUES ('crew-1', '${alice.user}', 1)`
+    assertNeverBracketed(
+      await prove(t, { app: 'vulnerable', seed }),
+      'frontier.db_row_diff_snapshot_truncated',
+    )
+  })
+
   /** 600 more records of an uninvolved user: a table hundreds of rows deep. */
   const CROWD = `
     INSERT INTO orgs (id, name) VALUES ('org-crowd', 'Crowd');
