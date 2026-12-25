@@ -161,12 +161,18 @@ export function createCycleLanding(
         )
       return keep
     },
-    /** dequeueReadyBatch options admitting only cycle-compatible tickets (none before the head claim fixes it). */
+    /**
+     * dequeueReadyBatch options admitting only cycle-compatible tickets (none before the head claim fixes it). A
+     * caller's own `admit` (a timing re-gate's exact-head filter) is ANDed in, never replaced.
+     */
     admission(qo: Record<string, unknown>): Record<string, unknown> {
       if (!cycle) return {}
       const key = landingKey(cycle)
+      const own = qo.admit
+      if (own !== undefined && typeof own !== 'function')
+        throw new Error(`dequeueReadyBatch admit must be a function (got ${typeof own})`)
       const admit = (e: { readonly landing?: unknown }) =>
-        landingKey(ticketLanding(e.landing)) === key
+        (own === undefined || own(e) === true) && landingKey(ticketLanding(e.landing)) === key
       if (!localCycle(cycle)) return { admit }
       const max =
         typeof qo.max === 'number' ? Math.min(qo.max, caps.localCeiling) : caps.localCeiling
