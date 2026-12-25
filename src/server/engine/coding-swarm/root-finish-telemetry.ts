@@ -320,12 +320,12 @@ export interface OpenBoardLead extends LeadAnchor {
   readonly text: string
 }
 
-/** Every `kovo-board lead` note in `events` (board order), as its row without the note's `kind` / `audience` tags. */
+/** Every `kovo-board lead` note in `events` (board order), as its row without the note's `kind` / `audience` tags and posted path. */
 export function boardLeadRows(events: readonly SwarmBoardEvent[]): OpenBoardLead[] {
   const rows: OpenBoardLead[] = []
   for (const e of events)
     if (e.kind === 'note' && e.audience === 'lead') {
-      const { kind: _note, audience: _lead, ...row } = e
+      const { kind: _note, audience: _lead, routePath: _posted, ...row } = e
       rows.push(row)
     }
   return rows

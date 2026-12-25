@@ -117,7 +117,7 @@ function postBoardLead(
   const named = rest[0]!.startsWith('--') ? null : rest[0]!.trim()
   const parsed = leadFlagsOf(named === null ? rest : rest.slice(1))
   if (typeof parsed === 'string') return boardUsageError(`kovo-board lead: ${parsed}`)
-  const { route, oracle, at } = parsed
+  const { route, routePath, oracle, at } = parsed
   if (route === null) return boardUsageError(`kovo-board lead: missing --route: ${LEAD_ROUTE_HINT}`)
   const { method, path } = splitLeadOperationKey(route)
   if (!isExactOperation(method, path))
@@ -137,7 +137,13 @@ function postBoardLead(
   if (!words.trim()) return boardUsageError('kovo-board lead: empty text')
   const anchor = packet === null ? '' : `${packet.path}:${packet.line}`
   const text = packet === null ? words : `at ${anchor}: ${words}`
-  const { kind, event: e } = board.postLead(workerId, targetArea, text, { route, oracle })
+  const { kind, event: e } = board.postLead(
+    workerId,
+    targetArea,
+    text,
+    { route, oracle },
+    routePath,
+  )
   if (packet !== null) sources.followLead(e.seq, packet)
   const registered =
     packet === null
@@ -269,6 +275,8 @@ function acquitBoardLead(
 }
 
 interface LeadFlags extends LeadAnchor {
+  /** The path of `--route` as written (`route` folds its ids). */
+  readonly routePath: string | null
   /** The raw, not yet verified `file:line`. */
   readonly at: string | null
   readonly words: readonly string[]
@@ -277,6 +285,7 @@ interface LeadFlags extends LeadAnchor {
 /** Leading `--route "METHOD /path"` / `--oracle <oracle>` / `--at <file:line>` flags (each at most once), then text. */
 function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
   let route: LeadAnchor['route'] = null
+  let routePath: string | null = null
   let oracle: string | null = null
   let at: string | null = null
   let i = 0
@@ -289,6 +298,7 @@ function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
       if (named === null)
         return `--route '${value}' is not "METHOD /path" (usage: ${KOVO_BOARD_USAGE})`
       route = named
+      routePath = splitLeadOperationKey(value).path
     } else if (flag === '--oracle') {
       if (oracle !== null) return 'duplicate --oracle'
       if (value === '' || value.includes(' ')) return `--oracle '${value}' is not one oracle id`
@@ -298,7 +308,7 @@ function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
       at = value
     } else break
   }
-  return { route, oracle, at, words: tail.slice(i) }
+  return { route, routePath, oracle, at, words: tail.slice(i) }
 }
 
 /** `kovo-board route`: the whole batch, or exit 2 naming every refused row. */

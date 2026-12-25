@@ -257,6 +257,8 @@ export interface RuntimeSourceLead {
   readonly targetArea: string | null
   /** The exact operation the lead names (`METHOD /path/template`); `null` when it names none (or a final reply). */
   readonly route: string | null
+  /** The path as the worker posted it, ids unfolded (`route` folds them); `null`: the lead is known by `route` alone. */
+  readonly routePath: string | null
   /** The oracle id the lead names; `null` when it names none. */
   readonly oracle: string | null
   readonly text: string
