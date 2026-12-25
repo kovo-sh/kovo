@@ -99,7 +99,14 @@ export const FAILURE_POLICY: FailurePolicy = Object.freeze({
     Object.freeze({ statuses: Object.freeze([429]), kind: 'rate_limited', retryable: true, hard: false, carriesRetryAfter: true, message: 'The provider rate limit was reached.' }),
     Object.freeze({ statuses: Object.freeze([404]), kind: 'server', retryable: false, hard: true, carriesRetryAfter: false, message: 'The provider endpoint or model was not found.' }),
     // Request Timeout, Conflict, Too Early: the same request may succeed on a retry or on a sibling profile.
-    Object.freeze({ statuses: Object.freeze([408, 409, 425]), kind: 'server', retryable: true, hard: false, carriesRetryAfter: true, message: null }),
+    Object.freeze({
+      statuses: Object.freeze([408, 409, 425]),
+      kind: 'server',
+      retryable: true,
+      hard: false,
+      carriesRetryAfter: true,
+      message: null,
+    }),
     Object.freeze({ range: Object.freeze([500, 599] as const), kind: 'server', retryable: true, hard: false, carriesRetryAfter: true, message: null }),
   ] as FailureStatusRule[]),
   cooldown: Object.freeze({
