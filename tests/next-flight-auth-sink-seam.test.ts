@@ -57,6 +57,6 @@ test('the canonical positional floor and auth wire grammar still classify', () =
   ]) {
     const d = decodeProtocolResponse(REQ, { status: 302, headers: { location } })
     assert.equal(d.outcome, 'denied', location)
-    assert.equal(d.denialReason, 'auth_redirect', location)
+    assert.equal(d.denial.basis, 'auth_redirect', location)
   }
 })

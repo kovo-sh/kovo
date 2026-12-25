@@ -11,7 +11,7 @@ import {
   decodeProtocolResponse,
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
-import type { DenialReading, OutcomeFacts } from '../src/server/protocol/operation-types.ts'
+import type { DenialEvidence, OutcomeFacts } from '../src/server/protocol/operation-types.ts'
 import { mergeDenials } from '../src/server/protocol/wire-error.ts'
 import { foldOutcome } from '../src/server/protocol/wire-outcome.ts'
 
@@ -77,7 +77,7 @@ describe('Flight denial kind: a dead session is never an authorization refusal',
         const d = action(row)
         assert.equal(d.transport, 'next-action')
         assert.equal(d.outcome, 'denied')
-        assert.equal(d.denialReason, 'rsc_auth_denial') // the class label itself never changes
+        assert.equal(d.denial.basis, 'rsc_auth_denial') // the class itself never changes
         assert.equal(denialKindOfDecoded(d), kind)
         assert.equal(foldAction(row), kind)
       })
@@ -182,10 +182,9 @@ describe('several denials merge whatever their wire order', () => {
     assert.deepEqual(sio, BOTH)
   })
 
-  test('all-refusal sets keep the first reason (clean refusal control)', () => {
-    const refusal = (denialReason: string): DenialReading => ({
-      denial: { kind: 'forbidden', basis: 'transport_envelope' },
-      denialReason,
+  test('all-refusal sets keep the first denial (clean refusal control)', () => {
+    const refusal = (canonicalCode: string): { readonly denial: DenialEvidence } => ({
+      denial: { kind: 'forbidden', basis: 'message_code', canonicalCode },
     })
     const [first, second] = [refusal('ACCESS_DENIED'), refusal('FORBIDDEN')]
     assert.equal(mergeDenials([first, second]), first)
@@ -199,11 +198,14 @@ test('HTTP preamble: WS and Socket.IO read a login redirect and a status refusal
   ]) {
     const at = (status: number, headers = {}) => {
       const d = decodeProtocolResponse(decodeProtocolRequest(req), { status, headers })
-      return [d.outcome, d.denialReason]
+      return [d.outcome, d.outcome === 'denied' ? d.denial : undefined]
     }
-    assert.deepEqual(at(302, { location: '/login' }), ['denied', 'auth_redirect'])
+    assert.deepEqual(at(302, { location: '/login' }), [
+      'denied',
+      { kind: 'unauthenticated', basis: 'auth_redirect' },
+    ])
     assert.deepEqual(at(302, { location: '/home' }), ['error', undefined])
-    assert.deepEqual(at(403), ['denied', 'http_403'])
+    assert.deepEqual(at(403), ['denied', { kind: 'forbidden', basis: 'http_status' }])
     assert.deepEqual(at(404), ['not_found', undefined])
   }
 })

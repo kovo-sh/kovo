@@ -85,7 +85,6 @@ describe('split IR surface', () => {
       semanticHttpStatus(200, {
         outcome: 'denied',
         denial: { kind, basis: 'transport_envelope' },
-        denialReason: 'x',
       })
     assert.equal(denied('unauthenticated'), 401)
     assert.equal(denied('forbidden'), 403)

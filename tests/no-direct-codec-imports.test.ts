@@ -27,7 +27,7 @@ test('each module-edge syntax is one violation; the clean fixture has none', t =
   assert.deepEqual(check(t, invariant.fixtures.clean), [])
 })
 
-test('a new kernel file is not covered by the pending Wave 3a callers', t => {
+test('a kernel file importing a codec is a violation like any other caller', t => {
   const rel = 'src/server/kernel/oracles/new-oracle.ts'
   const found = check(t, { [rel]: "import { x } from '../../protocol/codecs/rest.ts'\n" })
   assert.equal(found.length, 1)

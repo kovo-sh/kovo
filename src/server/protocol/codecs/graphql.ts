@@ -590,7 +590,7 @@ export function decodeGraphqlRequest(
     for (const [k, v] of Object.entries(vars)) setOwn(args, `${prefix}${k}`, v)
     argSlots.push(...slotsFromRecord(vars, location, prefix))
   })
-  // Overflow is never a read (tail may hide a write; cf. jsonrpc-ws), slots fail closed via `truncated`; hashed reads need GET + sha256.
+  // Overflow is never a read (tail may hide a write; cf. jsonrpc), slots fail closed via `truncated`; hashed reads need GET + sha256.
   const isReadOperation =
     !overflow &&
     pairs.every(p =>
@@ -633,7 +633,7 @@ function decodeOne(result: unknown, status: number): OneDecode {
       isRecord(err) && isRecord(err.extensions) ? err.extensions.classification : undefined
     const coded = typeof cls === 'string' || typeof cls === 'number' ? classifyErrorCode(cls) : null
     if (coded !== null) {
-      hits.push(codeFacts(coded, cls as string | number, String(cls).toUpperCase()))
+      hits.push(codeFacts(coded, cls as string | number))
       continue
     }
     const hit = classifyErrorObject(err)

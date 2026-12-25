@@ -33,7 +33,7 @@ import {
   hitFacts,
   httpPreamble,
   isRecord,
-  transportDenial,
+  TRANSPORT_DENIAL,
   worstFacts,
 } from '../wire-error.ts'
 import { bodyJsonOf, bodyTextOf, queryValueOf } from '../wire-payload.ts'
@@ -345,8 +345,7 @@ function classifySocketPacket(p: SocketIoPacket): PacketOutcome {
     case 'CONNECT_ERROR': {
       const hit = classifyErrorObject(p.payload)
       return {
-        facts:
-          hit?.outcome === 'denied' ? hitFacts(hit) : transportDenial('socketio_connect_error'),
+        facts: hit?.outcome === 'denied' ? hitFacts(hit) : TRANSPORT_DENIAL,
       }
     }
     default:

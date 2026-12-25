@@ -190,28 +190,6 @@ export const rpcBatchRefused = (
   op: Pick<CodecRequestMatch<'jsonrpc'>, 'calls' | 'overflowTotal'>,
 ): boolean => op.overflowTotal !== null || op.calls.some(c => c.kind === 'invalid_member')
 
-/** Inverse of `escToken`: a `\` escapes the next character. */
-function unescToken(token: string): string {
-  let out = ''
-  for (let i = 0; i < token.length; i += 1) out += token[i] === '\\' ? (token[++i] ?? '') : token[i]
-  return out
-}
-
-/**
- * Methods of decoded JSON-RPC call op ids (unescaped, in order) — read by the approval-lease scanner until it
- * takes `DecodedOperation.calls` (liveShimUntil cprot-w3c-shim-delete). `null` when any op is not one decodable call: another transport, a batch op id, or a `+invalid` member.
- */
-export function jsonRpcCallMethods(ops: readonly string[]): string[] | null {
-  const methods: string[] = []
-  for (const op of ops) {
-    const token = op.startsWith(RPC_CALL_PREFIX) ? op.slice(RPC_CALL_PREFIX.length) : null
-    if (token === null || token.startsWith(REFUSAL_SIGIL) || op.startsWith(RPC_BATCH_PREFIX))
-      return null
-    methods.push(unescToken(token))
-  }
-  return methods
-}
-
 const hasOwn = Object.prototype.hasOwnProperty
 
 /**

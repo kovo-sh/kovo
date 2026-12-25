@@ -15,7 +15,6 @@ import { parseWireJsonText } from '../src/server/core/json/wire-json.ts'
 import {
   decodeProtocolRequest,
   decodeProtocolResponse,
-  isUnauthenticatedDenialReason,
   MAX_JSON_PARSE_CHARS,
   type ProtocolRequestInput,
   type ProtocolResponseInput,
@@ -365,10 +364,6 @@ describe('decoded response facts a closed union must carry over', () => {
         assert.equal(decoded.transport, transport)
         assert.equal(decoded.outcome, outcome)
         assert.equal(decoded.hasSubstantiveData, substantive === true)
-        assert.equal(decoded.denialReason !== undefined, denial !== undefined)
-        assert.equal(
-          isUnauthenticatedDenialReason(decoded.denialReason),
-          denial === 'unauthenticated',
-        )
+        assert.equal(decoded.outcome === 'denied' ? decoded.denial.kind : undefined, denial)
       })
 })

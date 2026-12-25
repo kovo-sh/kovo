@@ -1,5 +1,5 @@
 /**
- * C51-W1 codecs: the unauthenticated-vs-forbidden split is structural (codec reason grammar partitioned on the
+ * C51-W1 codecs: the unauthenticated-vs-forbidden split is structural (the wire signal partitioned on the
  * `DENIAL_CODES` table / HTTP status, never an English token scan); header reads live in neutral `header-read.ts`;
  * Flight framing lives in `flight-framing.ts`; the JSON parse window is registered in the run-safety registry.
  */
@@ -14,7 +14,6 @@ import {
   DENIAL_CODES,
   classifyErrorCode,
   decodeRestResponse,
-  denialKindOfReason,
   headerCI,
   isAuthRedirect,
 } from '../src/server/protocol/codecs/rest.ts'
@@ -25,15 +24,19 @@ import {
   wireBodyOf,
 } from '../src/server/protocol/wire-payload.ts'
 import { decodeSocketIoResponse } from '../src/server/protocol/codecs/socketio.ts'
-import {
-  decodeProtocolResponse,
-  isUnauthenticatedDenialReason,
-} from '../src/server/protocol/operation-ir.ts'
+import { decodeProtocolResponse } from '../src/server/protocol/operation-ir.ts'
+import type { OutcomeFacts } from '../src/server/protocol/operation-types.ts'
+import { frameTypeFacts } from '../src/server/protocol/wire-error.ts'
 import { foldOutcome, outcomeIsRefusalControl } from '../src/server/kernel/support/typed-outcome.ts'
 
 /** REST / Socket.IO response decodes read the request's operation kind (a read's 2xx answer is the resource). */
 const GENERIC = { kind: 'generic' } as const
 const READ = { isReadOperation: true } as const
+
+/** The minted 401 / 403 kind; `null` when the reply is no denial. */
+const kindOf = (f: OutcomeFacts | null) => (f?.outcome === 'denied' ? f.denial.kind : null)
+/** The kind a WebSocket frame type spells (the one place a compound token is read). */
+const typeKind = (type: string) => kindOf(frameTypeFacts(type))
 
 const UNAUTH = new Set([
   'UNAUTHENTICATED',
@@ -58,23 +61,28 @@ describe('structural denial kind', () => {
         code.replace(/_/g, '-'),
         `trpc_${code}`,
       ])
-        assert.equal(denialKindOfReason(spelling), want, spelling)
+        assert.equal(typeKind(spelling), want, spelling)
     }
   })
 
-  test('status reasons partition on the HTTP status alone; auth redirects are unauthenticated', () => {
-    for (const prefix of ['http', 'status', 'code']) {
-      assert.equal(denialKindOfReason(`${prefix}_401`), 'unauthenticated')
-      assert.equal(denialKindOfReason(`${prefix}_403`), 'forbidden')
-    }
-    assert.equal(denialKindOfReason('auth_redirect'), 'unauthenticated')
+  test('status denials partition on the HTTP status alone', () => {
+    for (const [status, kind] of [
+      [401, 'unauthenticated'],
+      [403, 'forbidden'],
+    ] as const)
+      for (const json of [{ code: status, message: 'x' }, { error: { status } }])
+        assert.equal(
+          kindOf(decodeRestResponse({ status: 200, headers: {}, json }, READ)),
+          kind,
+          JSON.stringify(json),
+        )
     assert.equal(nextFlight.httpAuthDenialKind(401), 'unauthenticated')
     assert.equal(nextFlight.httpAuthDenialKind(403), 'forbidden')
     assert.equal(nextFlight.httpAuthDenialKind(404), null)
     assert.equal(nextFlight.isHttpAuthDeniedStatus(500), false)
   })
 
-  test('clean twins: prose, unknown codes, near-miss statuses and non-codec labels never read unauthenticated', () => {
+  test('clean twins: prose, unknown codes, near-miss statuses and generic labels never read as a denial', () => {
     for (const reason of [
       'please log in',
       'rsc_auth_denial',
@@ -83,20 +91,15 @@ describe('structural denial kind', () => {
       'graphql_error',
       'http_4010',
       'trpc_error',
-      'trpc_FORBIDDEN',
-      'error:forbidden',
-      'access_denied_error',
       'NOT_LOGGED_IN',
       '',
-      undefined,
-      null,
-    ]) {
-      assert.equal(denialKindOfReason(reason), 'forbidden', String(reason))
-      assert.equal(isUnauthenticatedDenialReason(reason), false, String(reason))
-    }
+    ])
+      assert.equal(typeKind(reason), null, reason)
+    for (const type of ['trpc_FORBIDDEN', 'error:forbidden', 'access_denied_error'])
+      assert.equal(typeKind(type), 'forbidden', type)
   })
 
-  test('R3-05: compound WS frame-type reasons read the whole table segments they spell; unauthenticated wins', () => {
+  test('R3-05: compound WS frame types read the whole table segments they spell; unauthenticated wins', () => {
     for (const reason of [
       'error:unauthorized',
       'unauthorized_error',
@@ -106,28 +109,32 @@ describe('structural denial kind', () => {
       'notAuthenticatedError',
       'loginRequiredError',
       'forbidden:unauthorized',
-      // R3-05 (C51-W1-R305-02): every reason the retired token scan read 401 still does (never a 401 -> 403 loosening):
-      // an unauthenticated-only key segment, a 401 status segment, or a whole raw token a camelCase split would break.
+      // R3-05 (C51-W1-R305-02): a refusal code beside a dead-session signal is never a 403: an unauthenticated-only key
+      // segment, a 401 status segment, or a whole raw token a camelCase split would break.
       'login_forbidden',
       'login:access_denied',
+      'error:401:forbidden',
+      'LogIn_forbidden',
+      'unAuthorized_forbidden',
+    ])
+      assert.equal(typeKind(reason), 'unauthenticated', reason)
+    // A dead-session word that spells no table key is no denial at all, so never a refusal control either.
+    for (const type of [
       'auth.login',
       'LOGIN',
       'login please',
-      'error:401:forbidden',
       'xhttp_401',
       'status_401 ',
-      'LogIn_forbidden',
-      'unAuthorized_forbidden',
       'session_invalid_error',
       'sign_in_required_error',
     ])
-      assert.equal(denialKindOfReason(reason), 'unauthenticated', reason)
+      assert.equal(typeKind(type), null, type)
     for (const reason of [
       'error:forbidden',
       'notAuthorizedError',
       'insufficient-permissions:error',
     ])
-      assert.equal(denialKindOfReason(reason), 'forbidden', reason)
+      assert.equal(typeKind(reason), 'forbidden', reason)
   })
 
   test('R3-05: a 2xx WS dead-session reply frame folds unauthenticated, never a forbidden refusal control', () => {
@@ -158,34 +165,21 @@ describe('structural denial kind', () => {
     assert.equal(wsFold('error:forbidden').kind, 'forbidden')
   })
 
-  test('the REST codec mints reasons the partition reads back (envelope code, status, prose message)', () => {
+  test('the REST codec mints the kind of each signal (envelope code, status, redirect, whole-message code)', () => {
     const fold = (status: number, json?: unknown, headers: Record<string, string> = {}) =>
       decodeRestResponse(
         { status, headers, json, bodyText: json === undefined ? '' : JSON.stringify(json) },
         READ,
       )
-    assert.equal(
-      denialKindOfReason(fold(200, { error: { code: 'sessionExpired' } }).denialReason),
-      'unauthenticated',
-    )
-    assert.equal(
-      denialKindOfReason(fold(200, { error: { code: 'ACCESS_DENIED' } }).denialReason),
-      'forbidden',
-    )
-    assert.equal(denialKindOfReason(fold(401).denialReason), 'unauthenticated')
-    assert.equal(
-      denialKindOfReason(fold(302, undefined, { location: '/login' }).denialReason),
-      'unauthenticated',
-    )
+    assert.equal(kindOf(fold(200, { error: { code: 'sessionExpired' } })), 'unauthenticated')
+    assert.equal(kindOf(fold(200, { error: { code: 'ACCESS_DENIED' } })), 'forbidden')
+    assert.equal(kindOf(fold(401)), 'unauthenticated')
+    assert.equal(kindOf(fold(302, undefined, { location: '/login' })), 'unauthenticated')
     // Prose-only error: no table code, so no denial at all (fail closed to `error`, never a denial control).
     const prose = fold(200, { error: 'You must be logged in to continue' })
     assert.equal(prose.outcome, 'error')
-    assert.equal(prose.denialReason, undefined)
-    // A message that is, as a whole, a table code keeps its structural kind (`message:SESSION_EXPIRED`).
-    assert.equal(
-      denialKindOfReason(fold(200, { error: true, message: 'Session expired' }).denialReason),
-      'unauthenticated',
-    )
+    // A message that is, as a whole, a table code keeps its structural kind.
+    assert.equal(kindOf(fold(200, { error: true, message: 'Session expired' })), 'unauthenticated')
   })
 })
 
@@ -207,17 +201,16 @@ describe('one denial-code table behind REST prose, WS frame types and envelope s
         body: JSON.stringify({ error: true, message }),
       })
       assert.equal(d.outcome, 'denied', message)
-      assert.equal(isUnauthenticatedDenialReason(d.denialReason), true, message)
+      assert.equal(d.denial.kind, 'unauthenticated', message)
     }
     for (const message of ['Access denied', 'Insufficient permissions', 'Forbidden']) {
       const d = rest({ error: true, message })
       assert.equal(d.outcome, 'denied', message)
-      assert.equal(denialKindOfReason(d.denialReason), 'forbidden', message)
+      assert.equal(d.denial.kind, 'forbidden', message)
     }
-    // A mixed refusal + dead-session phrase is prose, not a code: `error` with no denial reason (never a refusal control).
+    // A mixed refusal + dead-session phrase is prose, not a code: `error` (never a refusal control).
     const mixed = rest({ error: 'Forbidden: session expired' })
     assert.equal(mixed.outcome, 'error')
-    assert.equal(mixed.denialReason, undefined)
   })
 
   test('every AUTH_DENIAL_CODE_KINDS key as a WS frame type is a denial carrying its table kind', () => {
@@ -226,7 +219,7 @@ describe('one denial-code table behind REST prose, WS frame types and envelope s
         const d = ws({ type })
         assert.equal(d.outcome, 'denied', type)
         assert.equal(d.hasSubstantiveData, false, type)
-        assert.equal(denialKindOfReason(d.denialReason), kind, type)
+        assert.equal(d.denial.kind, kind, type)
       }
     }
     // Generic failure tokens still mark error frames; non-failure data frames stay ok.
@@ -245,10 +238,8 @@ describe('one denial-code table behind REST prose, WS frame types and envelope s
       const tuple = ws(['topic', env])
       assert.equal(bare.outcome, 'denied', JSON.stringify(env))
       assert.equal(bare.hasSubstantiveData, false, JSON.stringify(env))
-      assert.deepEqual(
-        { outcome: bare.outcome, denialReason: bare.denialReason },
-        { outcome: tuple.outcome, denialReason: tuple.denialReason },
-      )
+      assert.ok(tuple.outcome === 'denied', JSON.stringify(env))
+      assert.deepEqual(bare.denial, tuple.denial)
       // Inside a multi-frame envelope the bare record is never ok either.
       assert.equal(ws({ frames: [{ type: 'ack' }, env] }).outcome, 'denied', JSON.stringify(env))
     }
@@ -269,10 +260,7 @@ describe('one denial-code table behind REST prose, WS frame types and envelope s
     ])
       assert.notEqual(rest({ status }).outcome, 'ok', status)
     assert.equal(rest({ status: 'access_denied' }).outcome, 'denied')
-    assert.equal(
-      isUnauthenticatedDenialReason(rest({ status: 'unauthenticated' }).denialReason),
-      true,
-    )
+    assert.equal(kindOf(rest({ status: 'unauthenticated' })), 'unauthenticated')
     // Payload-bearing records keep their own `status` field (no envelope), and success words stay ok.
     assert.equal(rest({ id: 'r1', owner: 'u1', status: 'access_denied' }).outcome, 'ok')
     assert.equal(rest({ status: 'active' }).outcome, 'ok')
@@ -485,10 +473,14 @@ describe('one auth-redirect target + one denial-code table (BL-UNIFY-FLIGHT-REST
         `rest 3xx ${target}`,
       )
       for (const [name, d] of [
-        ['jsonrpc-ws', decodeWsResponse(res, GENERIC)],
+        ['ws', decodeWsResponse(res, GENERIC)],
         ['socketio', decodeSocketIoResponse(res, { ...READ, ackIds: [] })],
       ] as const)
-        assert.equal(d.denialReason === 'auth_redirect', want, `${name} ${target}`)
+        assert.equal(
+          d.outcome === 'denied' && d.denial.basis === 'auth_redirect',
+          want,
+          `${name} ${target}`,
+        )
     }
   })
 

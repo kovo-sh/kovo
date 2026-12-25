@@ -13,32 +13,28 @@
       "to": "src/server/protocol/codecs/jsonrpc.ts",
       "wave": "W5",
       "shimExpiresWave": "W5",
-      "kind": "split",
-      "liveShimUntil": "cprot-w3c-shim-delete"
+      "kind": "split"
     },
     {
       "from": "src/server/protocol/codecs/jsonrpc-ws.ts",
       "to": "src/server/protocol/codecs/ws.ts",
       "wave": "W5",
       "shimExpiresWave": "W5",
-      "kind": "split",
-      "liveShimUntil": "cprot-w3c-shim-delete"
+      "kind": "split"
     },
     {
       "from": "src/server/protocol/codecs/jsonrpc-reply-ids.ts",
       "to": "src/server/protocol/codecs/jsonrpc.ts",
       "wave": "W5",
       "shimExpiresWave": "W5",
-      "kind": "split",
-      "liveShimUntil": "cprot-w3c-shim-delete"
+      "kind": "split"
     },
     {
       "from": "src/server/protocol/codecs/multipart-envelope.ts",
       "to": "src/server/protocol/multipart-envelope.ts",
       "wave": "W5",
       "shimExpiresWave": "W5",
-      "kind": "split",
-      "liveShimUntil": "cprot-w3c-shim-delete"
+      "kind": "split"
     },
     {
       "from": "src/server/protocol/codecs/ws-frame-outcome.ts",

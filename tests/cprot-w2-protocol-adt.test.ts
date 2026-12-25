@@ -14,7 +14,6 @@ import {
   type ProtocolRequestInput,
   type ProtocolResponseInput,
 } from '../src/server/protocol/operation-ir.ts'
-import { denialKindOfReason } from '../src/server/protocol/wire-error.ts'
 import { multiplexedEnvelopeHasPartialData } from '../src/server/protocol/wire-outcome-control.ts'
 import { foldOutcome } from '../src/server/protocol/wire-outcome.ts'
 
@@ -225,24 +224,32 @@ describe('denial evidence', () => {
     })
   })
 
-  test('the label unmigrated kernel readers parse names the same kind as the evidence', () => {
+  test('every codec mints the 401 / 403 kind its wire signal states', () => {
     const gql = (code: string) =>
       decodeProtocolResponse(GQL, ok({ errors: [{ extensions: { code } }] }))
     const frame = (type: string) =>
       decodeProtocolResponse(ws({ type: 'a' }), { status: 101, body: JSON.stringify({ type }) })
-    for (const d of [
-      ...['FORBIDDEN', 'UNAUTHORIZED', 'sessionExpired', 'access_denied'].map(gql),
-      ...['auth:access_denied', 'login_forbidden', 'error:401:forbidden', 'auth_required'].map(
-        frame,
-      ),
-      ...[401, 403].map(status => decodeProtocolResponse(TRPC, { status })),
-      ...[-32001, -32003].map(code => decodeProtocolResponse(TRPC, ok({ error: { code } }))),
-      ...['Forbidden', 'Session expired'].map(message =>
-        decodeProtocolResponse(GQL, ok({ errors: [{ message }] })),
-      ),
-    ]) {
+    const status = (code: number) => decodeProtocolResponse(TRPC, { status: code })
+    const trpc = (code: number) => decodeProtocolResponse(TRPC, ok({ error: { code } }))
+    const prose = (message: string) => decodeProtocolResponse(GQL, ok({ errors: [{ message }] }))
+    for (const [d, kind] of [
+      [gql('FORBIDDEN'), 'forbidden'],
+      [gql('access_denied'), 'forbidden'],
+      [gql('UNAUTHORIZED'), 'unauthenticated'],
+      [gql('sessionExpired'), 'unauthenticated'],
+      [frame('auth:access_denied'), 'forbidden'],
+      [frame('login_forbidden'), 'unauthenticated'],
+      [frame('error:401:forbidden'), 'unauthenticated'],
+      [frame('auth_required'), 'unauthenticated'],
+      [status(401), 'unauthenticated'],
+      [status(403), 'forbidden'],
+      [trpc(-32001), 'unauthenticated'],
+      [trpc(-32003), 'forbidden'],
+      [prose('Forbidden'), 'forbidden'],
+      [prose('Session expired'), 'unauthenticated'],
+    ] as const) {
       assert.ok(d.outcome === 'denied')
-      assert.equal(denialKindOfReason(d.denialReason), d.denial.kind, d.denialReason)
+      assert.equal(d.denial.kind, kind, JSON.stringify(d.denial))
     }
   })
 

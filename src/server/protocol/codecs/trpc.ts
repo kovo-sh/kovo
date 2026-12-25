@@ -201,8 +201,7 @@ export function trpcErrorFacts(
   const code = isRecord(err) ? err.code : undefined
   const numeric =
     typeof code === 'number' && (!hit || hit.basis === 'text') ? NUMERIC_CODES.get(code) : undefined
-  if (numeric)
-    return { facts: codeFacts(numeric[0], numeric[1], `trpc_${numeric[1]}`), basis: 'code' }
+  if (numeric) return { facts: codeFacts(numeric[0], numeric[1]), basis: 'code' }
   return hit ? { facts: hitFacts(hit), basis: hit.basis } : null
 }
 

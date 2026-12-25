@@ -154,8 +154,8 @@ export type DecodedOperation = DecodedOperationBase &
   }
 
 /**
- * {@link DecodedOperation} plus the transport-blind batch view the kernel callers still read (liveShimUntil
- * cprot-w3c-shim-delete): present on every arm so they compile unnarrowed, derived once in `decodeProtocolRequest`.
+ * {@link DecodedOperation} plus the transport-blind batch view, present on every arm and derived once in
+ * `decodeProtocolRequest`: the protocol-state oracles read `isBatch` without narrowing on the transport.
  */
 export type DecodedRequest = DecodedOperation & {
   readonly isBatch?: boolean
@@ -181,33 +181,19 @@ export type DenialEvidence =
     }
   | { readonly kind: AuthDenialKind; readonly basis: 'transport_envelope' }
 
-/**
- * A denial with its codec label. The label is what the kernel callers still read (liveShimUntil cprot-w3c-shim-delete);
- * protocol code decides on `denial` only and never parses the label back.
- */
-export interface DenialReading {
-  readonly denial: DenialEvidence
-  readonly denialReason: string
-}
-
 /** Why a reply is an `error` when no wire signal says so. */
 export type ErrorCause = 'duplicate_key' | 'batch_arity' | 'oversized'
 
-/** No label on any other outcome (liveShimUntil cprot-w3c-shim-delete: lets callers read it unnarrowed). */
-interface Undenied {
-  readonly denialReason?: undefined
-}
-
 /** The outcome of one reply, frame or batch item, with exactly the facts that outcome has. */
 export type OutcomeFacts =
-  | (Undenied & { readonly outcome: 'ok' })
-  | (DenialReading & { readonly outcome: 'denied' })
-  | (Undenied & {
+  | { readonly outcome: 'ok' }
+  | { readonly outcome: 'denied'; readonly denial: DenialEvidence }
+  | {
       readonly outcome: 'not_found'
       readonly basis: 'http_status' | 'structured_code' | 'text'
-    })
-  | (Undenied & { readonly outcome: 'invalid' })
-  | (Undenied & { readonly outcome: 'error'; readonly errorCause?: ErrorCause })
+    }
+  | { readonly outcome: 'invalid' }
+  | { readonly outcome: 'error'; readonly errorCause?: ErrorCause }
 
 /** One codec's decode of one JSON reading of a reply. */
 export type CodecResponseDecode = OutcomeFacts & {

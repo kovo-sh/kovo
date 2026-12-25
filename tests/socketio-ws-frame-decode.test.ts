@@ -195,8 +195,8 @@ describe('socket.io WS conversations: per-frame reply classification', () => {
     ]) {
       const d = decodeProtocolResponse(req, res)
       assert.deepEqual(
-        [d.outcome, d.denialReason, d.hasSubstantiveData],
-        ['denied', 'socketio_connect_error', false],
+        [d.outcome, d.outcome === 'denied' && d.denial.basis, d.hasSubstantiveData],
+        ['denied', 'transport_envelope', false],
       )
     }
     const typed = foldOutcome({

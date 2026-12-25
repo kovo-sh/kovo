@@ -15,20 +15,6 @@ const SCOPE = 'src/server'
 const PROTOCOL = `${SCOPE}/protocol/`
 const CODECS = `${PROTOCOL}codecs/`
 
-/**
- * Kernel callers that still import a codec, moved by the kernel-reviewed `cprot-w3a-kernel-callers`. Named one by one so
- * a new kernel bypass fails at once; `cprot-w3c-shim-delete` deletes the set. Never add to it.
- */
-const PENDING_KERNEL_CALLERS: ReadonlySet<string> = new Set([
-  `${SCOPE}/kernel/causal/adapters/observational-quotient-adapter.ts`,
-  `${SCOPE}/kernel/causal/adapters/rbac-role-order-sealer.ts`,
-  `${SCOPE}/kernel/causal/form-request-body.ts`,
-  `${SCOPE}/kernel/fact-graph/builder.ts`,
-  `${SCOPE}/kernel/fact-graph/jsonrpc-batch-veto-scope.ts`,
-  `${SCOPE}/kernel/oracles/intra-tenant-rbac-twin.ts`,
-  `${SCOPE}/kernel/support/object-address-planes.ts`,
-])
-
 /** The module specifier `n` names, for every syntax that creates a module edge; else `null`. */
 function specifierOf(n: ts.Node): ts.StringLiteralLike | null {
   const spec =
@@ -67,7 +53,7 @@ export const invariant: RepoInvariant = {
     const out: string[] = []
     for (const rel of ctx.files(SCOPE)) {
       if (!/\.tsx?$/.test(rel) || rel.endsWith('.test.ts')) continue
-      if (rel.startsWith(PROTOCOL) || PENDING_KERNEL_CALLERS.has(rel)) continue
+      if (rel.startsWith(PROTOCOL)) continue
       if (!ctx.read(rel).includes('codecs/')) continue
       for (const { line, target } of codecEdges(ctx.sourceFile(rel), rel))
         out.push(

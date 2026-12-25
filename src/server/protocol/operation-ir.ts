@@ -54,7 +54,6 @@ import { lowerHeaders, toRequestView, TRPC_QUERY_ALLOWED } from './operation-arg
 import {
   classifyErrorObject,
   classifyTypedDenialEnvelope,
-  denialKindOfReason,
   httpPreamble,
   isRecord,
   worstFacts,
@@ -215,8 +214,8 @@ function carrierRepeatsKey(view: ProtocolRequestView, transport: ProtocolTranspo
   )
 }
 
-/** The transport-blind batch view the kernel callers read ({@link DecodedRequest}; liveShimUntil cprot-w3c-shim-delete). */
-function legacyBatchView(op: CodecRequestMatch): Pick<DecodedRequest, 'isBatch' | 'subOperations'> {
+/** The transport-blind batch view of a {@link DecodedRequest}. */
+function batchViewOf(op: CodecRequestMatch): Pick<DecodedRequest, 'isBatch' | 'subOperations'> {
   switch (op.transport) {
     case 'jsonrpc':
       return op.isBatch ? { subOperations: op.calls.map(rpcCallOpId) } : {}
@@ -252,7 +251,7 @@ export function decodeProtocolRequest(req: ProtocolRequestInput): DecodedRequest
     : match.fidelity
   return {
     ...match,
-    ...legacyBatchView(match),
+    ...batchViewOf(match),
     fidelity,
     // Only a GraphQL read is read off the document itself; every other read is its HTTP method.
     isReadOperation: match.isReadOperation && !(repeats && match.transport === 'graphql'),
@@ -643,9 +642,4 @@ function rpcOperationsOverlap(
   const anonOps = rpcServedOperations(anon, anonJson, true)
   const served = rpcServedOperations(probe, probeJson, false)
   return [...(served.size > 0 ? served : rpcOpIds(probe))].some(op => anonOps.has(op))
-}
-
-/** Label reader of the kernel callers (liveShimUntil cprot-w3c-shim-delete): a codec denial reason names an unauthenticated (rather than forbidden) denial (structural, no prose scan). */
-export function isUnauthenticatedDenialReason(reason: string | null | undefined): boolean {
-  return denialKindOfReason(reason) === 'unauthenticated'
 }

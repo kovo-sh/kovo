@@ -46,7 +46,6 @@ describe('rest-envelope: opaque_error stays distinct from typed authorization co
     assert.deepEqual(envelopeHitOf(o), { outcome: 'error', basis: 'text' })
     const d = decode(200, json)
     assert.equal(d.outcome, 'error')
-    assert.equal(d.denialReason, undefined)
     assert.equal(d.hasSubstantiveData, false)
   })
 
@@ -62,8 +61,7 @@ describe('rest-envelope: opaque_error stays distinct from typed authorization co
         assert.equal(o.kind, 'opaque_error', JSON.stringify(json))
         assert.deepEqual(envelopeFailureOf(o), { outcome: 'error' })
       }
-      assert.equal(envelopeFailureOf(decodeErrorEnvelope(json, 'frame'))?.denialReason, undefined)
-      assert.equal(decode(200, json).denialReason, undefined)
+      assert.equal(decode(200, json).outcome, 'error')
     }
   })
 
@@ -72,7 +70,7 @@ describe('rest-envelope: opaque_error stays distinct from typed authorization co
     const o = decodeErrorEnvelope(json, 'envelope')
     assert.equal(o.kind, 'classified')
     assert.deepEqual(envelopeFailureOf(o), { outcome: 'error' })
-    assert.equal(decode(200, json).denialReason, undefined)
+    assert.equal(decode(200, json).outcome, 'error')
   })
 
   test('veto monotonicity: a bare prose-only 2xx read is an untyped error, never a clean ok witness', () => {
@@ -90,7 +88,6 @@ describe('rest-envelope: opaque_error stays distinct from typed authorization co
       }
       const read = decode(200, json)
       assert.equal(read.outcome, 'error', JSON.stringify(json))
-      assert.equal(read.denialReason, undefined)
       assert.equal(read.hasSubstantiveData, false)
       // A write's prose acknowledgement stays `ok`: its effect is proven by a readback, never by the ack.
       assert.equal(decode(200, json, false).outcome, 'ok', JSON.stringify(json))
@@ -118,16 +115,15 @@ describe('rest-envelope: opaque_error stays distinct from typed authorization co
       canonicalCode: 'FORBIDDEN',
       isTableCode: true,
     }
-    assert.deepEqual(envelopeFailureOf(o), { outcome: 'denied', denial, denialReason: 'FORBIDDEN' })
+    assert.deepEqual(envelopeFailureOf(o), { outcome: 'denied', denial })
     assert.deepEqual(classifyErrorEnvelope(json), {
       outcome: 'denied',
       denial,
-      reason: 'FORBIDDEN',
       basis: 'code',
     })
     const d = decode(200, json)
     assert.equal(d.outcome, 'denied')
-    assert.equal(d.denialReason, 'FORBIDDEN')
+    assert.deepEqual(d.denial, denial)
   })
 
   test('clean twin: Cloudbox-shaped success envelope with data stays ok', () => {
@@ -187,7 +183,6 @@ describe('rest-envelope: app-shaped HTTP-200 / HTTP-400 envelopes', () => {
     }
     const d = decode(200, json)
     assert.equal(d.outcome, 'error')
-    assert.equal(d.denialReason, undefined)
     assert.equal(d.hasSubstantiveData, false)
     const twin = decode(200, {
       code: 0,
@@ -203,16 +198,20 @@ describe('rest-envelope: app-shaped HTTP-200 / HTTP-400 envelopes', () => {
   test('lemapp-shaped HTTP-400 app code outside the denial table is invalid, never denied', () => {
     const d = decode(400, { error: 'not_a_moderator' })
     assert.equal(d.outcome, 'invalid')
-    assert.equal(d.denialReason, undefined)
   })
 
   test('stump-shaped HTTP-400 typed authorization code is a structured denial; HTTP 401 is a status denial', () => {
     const coded = decode(400, { error: 'UNAUTHORIZED' })
     assert.equal(coded.outcome, 'denied')
-    assert.equal(coded.denialReason, 'UNAUTHORIZED')
+    assert.deepEqual(coded.denial, {
+      kind: 'unauthenticated',
+      basis: 'structured_code',
+      canonicalCode: 'UNAUTHORIZED',
+      isTableCode: true,
+    })
     const status = decode(401, { message: 'Unauthorized' })
     assert.equal(status.outcome, 'denied')
-    assert.equal(status.denialReason, 'http_401')
+    assert.deepEqual(status.denial, { kind: 'unauthenticated', basis: 'http_status' })
   })
 })
 
@@ -246,7 +245,6 @@ describe('frame source: the dedicated frame outcome source', () => {
           canonicalCode: 'status_403',
           isTableCode: false,
         },
-        denialReason: 'status_403',
       })
   })
 
@@ -262,13 +260,17 @@ describe('frame source: the dedicated frame outcome source', () => {
       OK_MEMBERS,
     )
     assert.equal(opaque.envelope.outcome, 'error')
-    assert.equal(opaque.envelope.denialReason, undefined)
     const denied = decodeWsArrayReplyFrame(
       ['r3', { success: false, code: 'FORBIDDEN' }],
       OK_MEMBERS,
     )
     assert.equal(denied.envelope.outcome, 'denied')
-    assert.equal(denied.envelope.denialReason, 'FORBIDDEN')
+    assert.deepEqual(denied.envelope.denial, {
+      kind: 'forbidden',
+      basis: 'structured_code',
+      canonicalCode: 'FORBIDDEN',
+      isTableCode: true,
+    })
   })
 
   test('clean twin: a tuple whose container member is a success envelope stays ok', () => {

@@ -342,7 +342,7 @@ describe('JSON-RPC 2.0 codec (RJ-01, WD-04, RJ-13, RJ-14, RJ-15)', () => {
       headers: { Location: '/login?next=/rpc' },
     })
     assert.equal(res.outcome, 'denied')
-    assert.equal(res.denialReason, 'auth_redirect')
+    assert.equal(res.denial.basis, 'auth_redirect')
     assert.equal(
       decodeProtocolResponse(d, { status: 302, headers: { Location: '/home' } }).outcome,
       'error',

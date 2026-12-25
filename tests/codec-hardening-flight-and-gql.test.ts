@@ -379,7 +379,8 @@ test('graphql: extensions.classification and partial-error empty data are never 
       },
     })
     assert.equal(res.outcome, 'denied', c)
-    assert.equal(res.denialReason, c)
+    assert.ok(res.denial.basis === 'structured_code')
+    assert.equal(res.denial.canonicalCode, c)
   }
   for (const data of [null, {}]) {
     const res = decodeProtocolResponse(req, {

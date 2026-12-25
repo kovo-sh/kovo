@@ -25,7 +25,6 @@ import {
 import type {
   CodecResponseDecode,
   DenialEvidence,
-  DenialReading,
   OutcomeFacts,
   ProtocolResponseView,
   ProtocolTransport,
@@ -91,14 +90,8 @@ export function classifyErrorCode(code: unknown): SemanticOutcome | null {
 /** Canonical code spelling ({@link wireCodeOf}): camelCase split, upper-cased, whitespace / `.` / `-` runs read as `_`. */
 const normalizeErrorCode = wireCodeOf
 
-/** Codec denial reasons carrying an HTTP status (`http_401`, `status_403`, `code_401`). */
-const STATUS_DENIAL_REASON_RE = /^(?:http|status|code)_(\d{3})$/
-const AUTH_REDIRECT_DENIAL_REASON = 'auth_redirect'
-/** RSC digest / login-row denial label: the label names no 401 vs. 403, the decode's own `denialKind` does. */
-const RSC_AUTH_DENIAL_REASON = 'rsc_auth_denial'
-/** Message-phrased denial reason; `message:<AUTH_DENIAL_CODE_KINDS key>` when its words spell a table key. */
-const MESSAGE_REASON = 'message'
-const MESSAGE_CODE_REASON_PREFIX = 'message:'
+/** The Flight auth-sink class of a login redirect row; every other class is an RSC digest denial. */
+const AUTH_REDIRECT_CLASS = 'auth_redirect'
 const CODE_SEGMENT_SPLIT_RE = /[^A-Z0-9]+/
 /** Widest {@link AUTH_DENIAL_CODE_KINDS} key in `_` segments (derived from the table, not a tuned cap). */
 const DENIAL_CODE_SEGMENT_SPAN = Math.max(
@@ -196,61 +189,37 @@ function spellsUnauthenticated(code: string): boolean {
 }
 
 /**
- * Label reader of the kernel callers that still hold only a `denialReason` (liveShimUntil cprot-w3c-shim-delete);
- * protocol code reads the minted {@link DenialEvidence}. Structured kind of a codec `denialReason`, read off the reason grammar the codecs mint: an auth-redirect is
- * `unauthenticated`; a status reason partitions on its HTTP status; an error code (tRPC-named, or a WS frame `type`
- * carried verbatim) is `unauthenticated` when its segments spell an unauthenticated key (camelCase-split or raw, so a
- * split never hides a whole raw token). The ambiguous RSC digest label, `message`, envelope labels, and unknown codes
- * are `forbidden`.
- */
-export function denialKindOfReason(reason: string | null | undefined): AuthDenialKind {
-  if (typeof reason !== 'string') return 'forbidden'
-  if (reason === AUTH_REDIRECT_DENIAL_REASON) return 'unauthenticated'
-  if (reason === RSC_AUTH_DENIAL_REASON) return 'forbidden'
-  const status = STATUS_DENIAL_REASON_RE.exec(reason)
-  if (status) return httpAuthDenialKind(Number(status[1])) ?? 'forbidden'
-  return [normalizeErrorCode(reason), reason.toUpperCase()].some(spellsUnauthenticated)
-    ? 'unauthenticated'
-    : 'forbidden'
-}
-
-/**
  * The one denial of several, whatever their wire order: an `unauthenticated` one wins (a dead session among refusals is
  * never an authorization refusal), else the first.
  */
-export function mergeDenials<D extends Pick<DenialReading, 'denial'>>(
+export function mergeDenials<D extends { readonly denial: DenialEvidence }>(
   denials: readonly [D, ...D[]],
 ): D {
   return denials.find(d => d.denial.kind === 'unauthenticated') ?? denials[0]
 }
 
 /** Denial of a structured code that maps onto one: a table code, or a bare HTTP status number (no table code). */
-function codeDenial(code: string | number, label?: string): DenialReading {
+function codeDenial(code: string | number): DenialEvidence {
   if (typeof code === 'number') return statusHintDenial(statusKind(code), `code_${code}`)
   const canonicalCode = normalizeErrorCode(code)
   const kind = AUTH_DENIAL_CODE_KINDS[canonicalCode] ?? 'forbidden'
-  return {
-    denial: { kind, basis: 'structured_code', canonicalCode, isTableCode: true },
-    denialReason: label ?? canonicalCode,
-  }
+  return { kind, basis: 'structured_code', canonicalCode, isTableCode: true }
 }
 
 /** Denial of a status carried inside an error object: it names a kind but is no code-table entry. */
-const statusHintDenial = (kind: AuthDenialKind, label: string): DenialReading => ({
-  denial: { kind, basis: 'structured_code', canonicalCode: label, isTableCode: false },
-  denialReason: label,
+const statusHintDenial = (kind: AuthDenialKind, canonicalCode: string): DenialEvidence => ({
+  kind,
+  basis: 'structured_code',
+  canonicalCode,
+  isTableCode: false,
 })
 const statusKind = (status: number): AuthDenialKind => httpAuthDenialKind(status) ?? 'forbidden'
 
-/** A failed outcome read off a structured code; `label` keeps a transport's own spelling of a denial. */
-export function codeFacts(
-  outcome: SemanticOutcome,
-  code: string | number,
-  label?: string,
-): OutcomeFacts {
+/** A failed outcome read off a structured code. */
+export function codeFacts(outcome: SemanticOutcome, code: string | number): OutcomeFacts {
   switch (outcome) {
     case 'denied':
-      return { outcome, ...codeDenial(code, label) }
+      return { outcome, denial: codeDenial(code) }
     case 'not_found':
       return { outcome, basis: 'structured_code' }
     case 'ok':
@@ -261,10 +230,9 @@ export function codeFacts(
 }
 
 /** A transport's own refusal signal that carries no code (a Socket.IO `CONNECT_ERROR`). */
-export const transportDenial = (label: string): OutcomeFacts => ({
+export const TRANSPORT_DENIAL: OutcomeFacts = Object.freeze({
   outcome: 'denied',
-  denial: { kind: 'forbidden', basis: 'transport_envelope' },
-  denialReason: label,
+  denial: Object.freeze({ kind: 'forbidden', basis: 'transport_envelope' }),
 })
 
 /**
@@ -278,12 +246,8 @@ export function frameTypeFacts(type: string): OutcomeFacts | null {
   const key = denialCodeOfSegments(type)
   const deadSession = [normalizeErrorCode(type), type.toUpperCase()].some(spellsUnauthenticated)
   if (key === null || (deadSession && AUTH_DENIAL_CODE_KINDS[key] !== 'unauthenticated'))
-    return {
-      outcome,
-      denial: { kind: 'unauthenticated', basis: 'transport_envelope' },
-      denialReason: type,
-    }
-  return { outcome, ...codeDenial(key, type) }
+    return { outcome, denial: { kind: 'unauthenticated', basis: 'transport_envelope' } }
+  return { outcome, denial: codeDenial(key) }
 }
 
 /**
@@ -297,51 +261,33 @@ export function classifyErrorText(text: unknown): SemanticOutcome | null {
 /** Outcome basis: a structured code / status slot (`code`) or English message phrasing (`text`, veto-only). */
 export type EnvelopeOutcomeBasis = 'code' | 'text'
 
-/** One classified envelope hit: the worst recognized error object, or an `error` nothing recognized (no `reason`). */
+/** One classified error hit: the worst recognized error object, or an `error` nothing recognized. */
 export type EnvelopeHit =
   | {
       readonly outcome: 'denied'
       readonly denial: DenialEvidence
-      readonly reason: string
       readonly basis: EnvelopeOutcomeBasis
     }
   | {
       readonly outcome: Exclude<SemanticOutcome, 'denied'>
-      readonly reason?: string
       readonly basis: EnvelopeOutcomeBasis
     }
 
-/** One recognized error object: an {@link EnvelopeHit} whose reason is always known. */
-export type ErrorHit = EnvelopeHit & { readonly reason: string }
-
-const deniedHit = (d: DenialReading, basis: EnvelopeOutcomeBasis): ErrorHit => ({
-  outcome: 'denied',
-  denial: d.denial,
-  reason: d.denialReason,
-  basis,
-})
-
-/** Message-coded hit: a denial message spelling a table key carries `message:<KEY>` (structural 401 vs. 403 kind). */
-function messageHit(text: unknown): ErrorHit | null {
+/** Message-coded hit: a denial message spelling a table key names that key (structural 401 vs. 403 kind). */
+function messageHit(text: unknown): EnvelopeHit | null {
   const outcome = classifyErrorText(text)
   if (outcome === null || typeof text !== 'string') return null
-  if (outcome !== 'denied') return { outcome, reason: MESSAGE_REASON, basis: 'text' }
+  if (outcome !== 'denied') return { outcome, basis: 'text' }
   const canonicalCode = normalizeErrorCode(text)
   const kind = AUTH_DENIAL_CODE_KINDS[canonicalCode] ?? 'forbidden'
-  return deniedHit(
-    {
-      denial: { kind, basis: 'message_code', canonicalCode },
-      denialReason: `${MESSAGE_CODE_REASON_PREFIX}${canonicalCode}`,
-    },
-    'text',
-  )
+  return { outcome, denial: { kind, basis: 'message_code', canonicalCode }, basis: 'text' }
 }
 
-/** The outcome facts of a hit, without its label and basis. */
+/** The outcome facts of a hit, without its basis. */
 export function hitFacts(hit: EnvelopeHit): OutcomeFacts {
   switch (hit.outcome) {
     case 'denied':
-      return { outcome: hit.outcome, denial: hit.denial, denialReason: hit.reason }
+      return { outcome: hit.outcome, denial: hit.denial }
     case 'not_found':
       return { outcome: hit.outcome, basis: hit.basis === 'code' ? 'structured_code' : 'text' }
     case 'ok':
@@ -363,7 +309,7 @@ export function worstOutcome(outcomes: readonly SemanticOutcome[]): SemanticOutc
  * Classify one structured error object (`{ code, message, extensions: { code }, data: { code, httpStatus } }`):
  * structured codes win over status hints, which win over message phrasing; `null` when nothing is recognized.
  */
-export function classifyErrorObject(input: unknown): ErrorHit | null {
+export function classifyErrorObject(input: unknown): EnvelopeHit | null {
   if (typeof input === 'string') return messageHit(input)
   let err = input
   // tRPC-style `{ json: ... }` wrappers unwrap at most MAX_ERROR_JSON_DEPTH levels (never a stack-overflow RangeError).
@@ -377,9 +323,8 @@ export function classifyErrorObject(input: unknown): ErrorHit | null {
   for (const code of [ext?.code, ext?.classification, data?.code, err.code, err.type, err.error]) {
     const o = classifyErrorCode(code)
     if (o === null || (typeof code !== 'string' && typeof code !== 'number')) continue
-    if (o === 'denied') return deniedHit(codeDenial(code), 'code')
-    const reason = typeof code === 'string' ? normalizeErrorCode(code) : `code_${code}`
-    return { outcome: o, reason, basis: 'code' }
+    if (o === 'denied') return { outcome: o, denial: codeDenial(code), basis: 'code' }
+    return { outcome: o, basis: 'code' }
   }
   for (const st of [
     data?.httpStatus,
@@ -391,10 +336,9 @@ export function classifyErrorObject(input: unknown): ErrorHit | null {
     const code = typeof st === 'string' && /^\d{3}$/.test(st) ? Number(st) : st
     const o = classifyErrorCode(code)
     if (o === null || (typeof code !== 'string' && typeof code !== 'number')) continue
-    const reason = `status_${String(st)}`
-    if (o !== 'denied') return { outcome: o, reason, basis: 'code' }
-    const kind = typeof code === 'number' ? statusKind(code) : codeDenial(code).denial.kind
-    return deniedHit(statusHintDenial(kind, reason), 'code')
+    if (o !== 'denied') return { outcome: o, basis: 'code' }
+    const kind = typeof code === 'number' ? statusKind(code) : codeDenial(code).kind
+    return { outcome: o, denial: statusHintDenial(kind, `status_${String(st)}`), basis: 'code' }
   }
   return (
     messageHit(err.message) ??
@@ -422,7 +366,7 @@ export function isAuthRedirect(location: string): boolean {
 
 /** Worst classification over error objects (`error` when none is recognized), basis of the reported hit (REST + WS). */
 export function worstErrorHit(errs: readonly unknown[]): EnvelopeHit {
-  const hits = errs.map(e => classifyErrorObject(e)).filter((h): h is ErrorHit => h !== null)
+  const hits = errs.map(e => classifyErrorObject(e)).filter(h => h !== null)
   if (hits.length === 0) return { outcome: 'error', basis: 'text' }
   const outcome = worstOutcome(hits.map(h => h.outcome))
   const denied = hits.filter(h => h.outcome === 'denied')
@@ -438,10 +382,7 @@ const isNonEmpty = <T>(xs: readonly T[]): xs is readonly [T, ...T[]] => xs.lengt
  */
 export function worstFacts(facts: readonly OutcomeFacts[]): OutcomeFacts {
   const denied = facts.filter(f => f.outcome === 'denied')
-  if (isNonEmpty(denied)) {
-    const { denial, denialReason } = mergeDenials(denied)
-    return { outcome: 'denied', denial, denialReason }
-  }
+  if (isNonEmpty(denied)) return { outcome: 'denied', denial: mergeDenials(denied).denial }
   const outcome = worstOutcome(facts.map(f => f.outcome))
   const worst = facts.find(f => f.outcome === outcome)
   return worst?.outcome === 'not_found'
@@ -458,7 +399,6 @@ export function authRedirectDecode(res: ProtocolResponseView): CodecResponseDeco
   return {
     outcome: 'denied',
     denial: { kind: 'unauthenticated', basis: 'auth_redirect' },
-    denialReason: AUTH_REDIRECT_DENIAL_REASON,
     hasSubstantiveData: false,
   }
 }
@@ -468,11 +408,7 @@ export function statusFacts(status: number): OutcomeFacts {
   const outcome = outcomeFromHttpStatus(status)
   switch (outcome) {
     case 'denied':
-      return {
-        outcome,
-        denial: { kind: statusKind(status), basis: 'http_status' },
-        denialReason: `http_${status}`,
-      }
+      return { outcome, denial: { kind: statusKind(status), basis: 'http_status' } }
     case 'not_found':
       return { outcome, basis: 'http_status' }
     case 'ok':
@@ -496,10 +432,9 @@ export const statusFailureDecode = (status: number): CodecResponseDecode => ({
 export const flightDenialDecode = (cls: string, kind: AuthDenialKind): CodecResponseDecode => ({
   outcome: 'denied',
   denial:
-    cls === AUTH_REDIRECT_DENIAL_REASON
+    cls === AUTH_REDIRECT_CLASS
       ? { kind: 'unauthenticated', basis: 'auth_redirect' }
       : { kind, basis: 'rsc_auth_denial' },
-  denialReason: cls,
   hasSubstantiveData: false,
 })
 

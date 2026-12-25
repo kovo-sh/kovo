@@ -82,7 +82,6 @@ export {
   classifyErrorObject,
   classifyErrorText,
   DENIAL_CODES,
-  denialKindOfReason,
   isAuthRedirect,
   isRecord,
   outcomeFromHttpStatus,

@@ -20,7 +20,6 @@ import {
   type TypedOutcome,
 } from '../src/server/kernel/support/typed-outcome.ts'
 import { isDeniedControlStatus } from '../src/server/oracle-invariants.ts'
-import { isUnauthenticatedDenialReason } from '../src/server/protocol/operation-ir.ts'
 import { DENIAL_CODES } from '../src/server/protocol/codecs/rest.ts'
 
 const GQL = { method: 'POST', pathAndQuery: '/graphql', requestHeaders: { 'content-type': 'application/json' }, requestJson: { query: '{ report { id } }' } }
@@ -186,25 +185,7 @@ describe('trust boundary: re-fold from raw, never a caller-supplied tag', () => 
   })
 })
 
-describe('structured unauthenticated-vs-forbidden denial reasons', () => {
-  /** The retired prose heuristic, kept here ONLY as a parity oracle over codec-producible reasons. */
-  const RETIRED = /UNAUTHENTICATED|UNAUTHORI[SZ]ED|LOGIN|AUTH_REQUIRED|_401|auth_redirect/i
-  const CODEC_REASONS = [
-    'UNAUTHENTICATED', 'UNAUTHORIZED', 'UNAUTHORISED', 'FORBIDDEN', 'ACCESS_DENIED', 'PERMISSION_DENIED', 'NOT_AUTHORIZED', 'NOT_AUTHENTICATED',
-    'AUTH_REQUIRED', 'AUTHENTICATION_REQUIRED', 'LOGIN_REQUIRED', 'INSUFFICIENT_PERMISSIONS', 'SESSION_EXPIRED',
-    'http_401', 'http_403', 'code_401', 'code_403', 'status_401', 'status_403', 'trpc_UNAUTHORIZED', 'trpc_FORBIDDEN', 'auth_redirect', 'rsc_auth_denial',
-    'message', 'graphql_error', 'rpc_error', 'ws_error', 'envelope', 'unauthorized', 'auth.login', 'error:forbidden', '',
-  ]
-  /**
-   * R3-05 review (c8-s1-kernel-outcome-20261204): codec denial codes that mean "not authenticated" which the retired regex
-   * mis-read as `forbidden` (403). A dead/absent-session control is no authorization boundary — these fold `unauthenticated`.
-   */
-  const HARDENED_UNAUTH = new Set(['NOT_AUTHENTICATED', 'AUTHENTICATION_REQUIRED', 'SESSION_EXPIRED'])
-  for (const reason of CODEC_REASONS) {
-    test(`reason ${reason || '(empty)'} matches the retired 401/403 split (hardened authN codes read 401)`, () => {
-      assert.equal(isUnauthenticatedDenialReason(reason), HARDENED_UNAUTH.has(reason) || RETIRED.test(reason))
-    })
-  }
+describe('structured unauthenticated-vs-forbidden denial codes', () => {
   /** Explicit partition of EVERY codec denial code: a new code must be classified here deliberately (no silent 403 drift). */
   const UNAUTH_CODES = ['UNAUTHENTICATED', 'UNAUTHORIZED', 'UNAUTHORISED', 'NOT_AUTHENTICATED', 'AUTH_REQUIRED', 'AUTHENTICATION_REQUIRED', 'LOGIN_REQUIRED', 'SESSION_EXPIRED', 'INVALID_SESSION']
   const FORBIDDEN_CODES = ['FORBIDDEN', 'ACCESS_DENIED', 'PERMISSION_DENIED', 'NOT_AUTHORIZED', 'INSUFFICIENT_PERMISSIONS']
@@ -213,16 +194,11 @@ describe('structured unauthenticated-vs-forbidden denial reasons', () => {
     for (const code of DENIAL_CODES) {
       const unauth = UNAUTH_CODES.includes(code)
       for (const spelling of [code, code.replace(/_/g, ' '), code.replace(/_/g, '-'), code.toLowerCase()]) {
-        assert.equal(isUnauthenticatedDenialReason(spelling.toUpperCase()), unauth, `reason ${spelling}`)
         const o = foldOutcome({ status: 200, ...GQL, responseJson: gqlDenial(spelling) })
         assert.equal(o.kind, unauth ? 'unauthenticated' : 'forbidden', `envelope code ${spelling}`)
         assert.equal(outcomeHttpStatus(o), unauth ? 401 : 403, `envelope code ${spelling} status view`)
       }
     }
-  })
-  test('null / undefined reasons are forbidden, not unauthenticated', () => {
-    assert.equal(isUnauthenticatedDenialReason(undefined), false)
-    assert.equal(isUnauthenticatedDenialReason(null), false)
   })
 })
 

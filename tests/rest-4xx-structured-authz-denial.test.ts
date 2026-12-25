@@ -99,7 +99,12 @@ test('REST codec + fact graph: the coded 400 is a typed structured denial, prose
   const req = decodeProtocolRequest({ origin: ORIGIN, method: 'GET', path: '/api/admin/list' })
   const coded = decodeProtocolResponse(req, { status: 400, json: { error: 'forbidden' } })
   assert.equal(coded.outcome, 'denied')
-  assert.equal(coded.denialReason, 'FORBIDDEN')
+  assert.deepEqual(coded.denial, {
+    kind: 'forbidden',
+    basis: 'structured_code',
+    canonicalCode: 'FORBIDDEN',
+    isTableCode: true,
+  })
   assert.equal(
     decodeProtocolResponse(req, { status: 400, json: { message: 'not authorized' } }).outcome,
     'invalid',
