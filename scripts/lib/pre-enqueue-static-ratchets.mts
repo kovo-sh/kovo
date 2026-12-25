@@ -62,6 +62,7 @@ import {
 } from './static-check-specs.mts'
 import { STATIC_LANE_CONCURRENCY, staticCheckLanes } from './static-check-lanes.mts'
 import { kernelLaneOf } from './kernel-lane.mts'
+import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
 
 type Env = NodeJS.ProcessEnv
 type Run = (cmd: string, args: string[], env: Env, timeout?: number) => SpawnSyncReturns<string>
@@ -94,6 +95,32 @@ const SCRIPT_PATH_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 
 /** The static ratchets run unless the operator opted out (`KOVO_PRE_ENQUEUE_STATIC_CHECKS=0`). */
 const preEnqueueStaticRatchetsEnabled = (env: Env): boolean => env[OPT_OUT_ENV] !== '0'
+
+/** The forbid-local-heavy refusal token (scripts/lib/forbid-local-heavy.mts), here as a deferral, never an exit. */
+const LOCAL_HEAVY_TAG = 'LOCAL_DISABLED_FORBID_HEAVY'
+
+/**
+ * Why `what` (a static-ratchet / fast-guard / pre-R3-05 run) must not start on this host, or null when it may: the
+ * compute-pool registry parks `local` and this process is no placed pool node (kovo-paths `remotePrelude` exports
+ * `KOVO_POOL_REMOTE=1`). The registry is read with the pool-off override stripped (as dispatch-local-lock.mts):
+ * `KOVO_POOL_OFF=1` / `CI` never re-open a parked `local` for heavy checks. `KOVO_ALLOW_LOCAL_HEAVY=1` is the
+ * operator break-glass. An unreadable registry refuses too. Callers return their own inconclusive / fault verdict
+ * (the merge gate decides), never a local run.
+ */
+export function localHeavyDeferral(what: string, env: Env): string | null {
+  if (env.KOVO_POOL_REMOTE === '1' || env.KOVO_ALLOW_LOCAL_HEAVY === '1') return null
+  let parked: boolean
+  try {
+    parked = isLocalNodeDisabled(undefined, { ...env, KOVO_POOL_OFF: undefined, CI: undefined })
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err)
+    return `${LOCAL_HEAVY_TAG} ${what}: compute-pool registry unreadable (${why}); deferred, not run here`
+  }
+  return parked
+    ? `${LOCAL_HEAVY_TAG} ${what}: the compute-pool registry parks \`local\` and this is no placed pool node; ` +
+        'deferred, not run here'
+    : null
+}
 
 type StaticRatchetFailure = PreEnqueueFailure & { reason: 'static' | 'unwired' }
 type CheckFailure = { spec: StaticCheckSpec; output: string }
@@ -642,6 +669,8 @@ export function runKernelFastGuard(
   spawn: SpawnText,
 ): KernelFastGuardVerdict {
   if (!existsSync(join(wt, GATE))) return { kind: 'not-applicable' }
+  const parked = localHeavyDeferral('kernel fast guard', env)
+  if (parked) return { kind: 'fault', detail: parked }
   // A parent `node --test` context would make the suites report into it (exit 0) instead of failing.
   const { NODE_TEST_CONTEXT: _parent, ...childEnv } = env
   const run: Run = (cmd, args, extra, timeout) =>
@@ -717,6 +746,11 @@ function selfCheckMain(argv: readonly string[], env: Env): number {
   if (!root || !base) {
     process.stderr.write('usage: pre-enqueue-static-ratchets.mts --root <checkout> --base <ref>\n')
     return 2
+  }
+  const parked = localHeavyDeferral('static ratchets', env)
+  if (parked) {
+    process.stdout.write(`static ratchets: INCONCLUSIVE (setup): ${parked}\n`)
+    return INFRA_FAULT_EXIT
   }
   const { NODE_TEST_CONTEXT: _parent, ...childEnv } = env
   const run: Run = (cmd, args, extra, timeout) =>

@@ -10,14 +10,21 @@
  *
  * A memo hit runs the static ratchets here, then only the test half (`shard: 'tests'`): `tsc: 'memo-hit'`. A miss runs
  * the full check and records a clean `tsc: 'ok'` pass (a FAIL or a skipped typecheck is never recorded).
+ *
+ * On a host whose registry parks `local` (pre-enqueue-static-ratchets `localHeavyDeferral`: no placed pool node, the
+ * pool-off override stripped) nothing runs: the check is `inconclusive('setup')`, which the scratch caller defers to
+ * the merge gate. A pool node's tree mode (`KOVO_POOL_REMOTE=1`) is unchanged.
  */
 import { spawnSync } from 'node:child_process'
 import { preEnqueueCommand } from './gate-batch-dispatch.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
-import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import { conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import type { PreEnqueueDeps, PreEnqueueResult, PreEnqueueStats } from './pre-enqueue-check.mts'
 import { addPhaseMs } from './pre-enqueue-phase-ms.mts'
-import { startPreEnqueueStaticRatchets } from './pre-enqueue-static-ratchets.mts'
+import {
+  localHeavyDeferral,
+  startPreEnqueueStaticRatchets,
+} from './pre-enqueue-static-ratchets.mts'
 import { GATE_TSC_MEMO, openGateMemo } from './gate-memo.mts'
 import {
   checkMergedTree,
@@ -47,6 +54,8 @@ export function memoCheckMergedTree(
   deps: TreeDeps,
   seams: TreeMemoSeams = SEAMS,
 ): InfraVerdict<PreEnqueueResult> {
+  const parked = localHeavyDeferral('pre-enqueue merged-tree check', deps.env ?? process.env)
+  if (parked) return inconclusive('setup', parked)
   const memo = deps.shard === 'tests' ? null : seams.open(wt, prep.main, deps.env ?? process.env)
   if (!memo?.hit(GATE_TSC_MEMO)) {
     const r = seams.check(wt, prep, stats, deps)
