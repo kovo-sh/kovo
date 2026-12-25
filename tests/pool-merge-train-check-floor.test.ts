@@ -141,7 +141,8 @@ describe('merge-train-check on a CPU-saturated pool', () => {
   it('consecutive floor picks go to different nodes, then share', () => {
     const store = createMemoryLeaseStore()
     const fleet = [node(A, 60), node(B, 28)] // B stays the freer node after the first lease
-    const pick = () => pickWithLeases(fleet, { job: CHECK, leasePid: process.pid }, { store, env: {} })
+    const pick = () =>
+      pickWithLeases(fleet, { job: CHECK, leasePid: process.pid }, { store, env: {} })
     const picks = [pick(), pick(), pick()]
     assert.deepEqual(
       picks.map(p => [p.decision.reason, p.lease?.node]),

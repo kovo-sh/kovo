@@ -697,7 +697,11 @@ export function selectNodeForProfile(
       const minResourceRatio =
         remoteRamFit === true ? Math.min(hv.freeCpuRatio, hv.ioCeiling) : hv.effectiveFreeRatio
       const cpuShortOnly = ramFit && Math.min(hv.freeRamRatio, hv.ioCeiling) >= minRatio
-      return { coresFit, cpuShortOnly, eligible: coresFit && ramFit && minResourceRatio >= minRatio }
+      return {
+        coresFit,
+        cpuShortOnly,
+        eligible: coresFit && ramFit && minResourceRatio >= minRatio,
+      }
     }
     // Live merge-gate cores stay off-limits to lower classes (pool-gate-core-reserve.mts).
     const h = respectsGateCores(workloadClass) ? withGateCoreReserve(raw, inflight) : raw
