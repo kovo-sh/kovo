@@ -4,7 +4,7 @@
  * `SwarmBoard` / worker summary, which `pool.dispose()` / `board.dispose()` clear at run shutdown.
  *
  *   - `board_lead`  -> the worker's OWN lead events read back from the run's one board after a successful
- *                      `kovo-board` command (incremental cursor: each lead persists exactly once; argv never re-parsed).
+ *                      `kovo-board` command (incremental cursor: each lead persists at most once; argv never re-parsed).
  *   - `final_reply` -> a child session's text-only final reply, persisted before its session ends (the Root's
  *                      replies never end its session, so it has none).
  *   - `wire_fact`   -> a host-authored lead (`workerId: 'host'`) for one bound wire anomaly of the run's route ledger
@@ -129,13 +129,19 @@ export class SourceLeadEmitter {
     return out
   }
 
-  /** Persist every lead this worker posted since the previous call, uncut (the board event is display-clipped). */
+  /**
+   * Persist every lead this worker posted since the previous call, uncut (the board event is display-clipped). A
+   * refused-write lead a sibling already ruled out is skipped (`BoardLeadLifecycle.awaitsStore`).
+   */
   private persistOwnLeads(): void {
-    const { cursor, events } = this.o.board.readDeltaSince(this.cursor)
+    const { board } = this.o
+    const { cursor, events } = board.readDeltaSince(this.cursor)
     this.cursor = cursor
     for (const e of events) {
       if (e.kind !== 'note' || e.audience !== 'lead' || e.workerId !== this.o.workerId) continue
-      this.emit('board_lead', e.targetArea, e, e.routePath, this.o.board.uncutTextOf(e))
+      if (!board.leads.awaitsStore(e.seq)) continue
+      this.emit('board_lead', e.targetArea, e, e.routePath, board.uncutTextOf(e))
+      board.leads.markStored(e.seq)
     }
   }
 
@@ -209,4 +215,5 @@ export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
     text,
     source: 'wire_fact',
   })
+  board.leads.markStored(post.event.seq)
 }

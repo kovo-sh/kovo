@@ -26,6 +26,7 @@ import {
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { fromTest, spawnDisposable } from './helpers/disposable.ts'
+import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
 const KEY = 'audit20-host-signing-key'
 const PEER = { kind: 'attested', containerId: 'cid1', containerName: 'app-a' } as const
@@ -208,6 +209,7 @@ test('a tapped lab run records live db_wire_ast facts on the process host order 
     onContainerNamed: () => undefined,
   }
   await sensors.arm(docker, {
+    portability: ROOTFUL_DOCKER_PLAN,
     ...common,
     networkName: 'kovo-lab-a20',
     subnet: '10.220.4.0/28',

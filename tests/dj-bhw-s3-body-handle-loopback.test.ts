@@ -945,7 +945,10 @@ async function proveRecords(
   const counters = new Map<string, number>()
   const lab = bindLabDbSnapshotPort({
     exec: sqliteExecutor(),
-    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+    connections: async () => ({
+      conns: [{ engine: 'sqlite', container: 'lab-db', file }],
+      gaps: [],
+    }),
   })
   assert.equal(lab.kind, 'bound')
   let scope: unknown = null

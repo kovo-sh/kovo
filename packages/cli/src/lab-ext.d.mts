@@ -8,6 +8,6 @@ export function labExtRunArgs(run: {
   readonly name: string
   readonly network: string
   readonly dir: string
-  readonly user: string
+  readonly hostArgs: (bind: string) => string[]
   readonly labels: Readonly<Record<string, string>>
 }): string[]

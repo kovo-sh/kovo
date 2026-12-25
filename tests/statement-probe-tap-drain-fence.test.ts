@@ -19,6 +19,7 @@ import { LabTapStatementLog } from '../src/server/runtime/lab/lab-tap-statement-
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest, spawnDisposable } from './helpers/disposable.ts'
+import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'kovo-drain-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -113,6 +114,7 @@ async function tappedPostgres(
   }
   let log: LabTapStatementLog | null = null
   const tap = await startLabDbTap(docker, {
+    portability: ROOTFUL_DOCKER_PLAN,
     runId: RUN_ID,
     networkName: 'kovo-lab-drain',
     service: 'db',

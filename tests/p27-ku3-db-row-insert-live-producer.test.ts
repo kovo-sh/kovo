@@ -198,7 +198,10 @@ async function proveHost(t: TestContext, variant: Variant) {
   const origin = listener.origin
   const lab = bindLabDbSnapshotPort({
     exec: sqliteExecutor(),
-    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+    connections: async () => ({
+      conns: [{ engine: 'sqlite', container: 'lab-db', file }],
+      gaps: [],
+    }),
   })
   assert.equal(lab.kind, 'bound')
   let reads = 0

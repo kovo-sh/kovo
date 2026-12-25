@@ -237,7 +237,7 @@ describe('a loopback proxy that dials a lab fork', () => {
 })
 
 describe('createLoopbackTargetDial', () => {
-  test('takes a literal loopback http: target and its own forwarder, and nothing else', () => {
+  test('takes a loopback target and its own forwarder of the same scheme, and nothing else', () => {
     const good = {
       forkId: 'f',
       loopbackOrigin: 'http://127.0.0.1:4200',
@@ -245,10 +245,25 @@ describe('createLoopbackTargetDial', () => {
     }
     assert.deepEqual(createLoopbackTargetDial(good), {
       ...{ kind: 'fork_forwarder', forkId: 'f', canonicalOrigin: good.canonicalOrigin },
+      ...{ forwarderOrigin: good.loopbackOrigin, scheme: 'http' },
       ...{ physicalHost: '127.0.0.1', physicalPort: 4200 },
     })
     const v6 = { ...good, canonicalOrigin: 'http://[::1]:4100' }
     assert.ok(createLoopbackTargetDial(v6))
+    // Each fork as the lab router publishes it: its target's scheme and host name, on the address it is bound on.
+    for (const scheme of ['http', 'https'])
+      for (const [host, bind] of [
+        ['127.0.0.1', '127.0.0.1'],
+        ['localhost', '127.0.0.1'],
+        ['[::1]', '::1'],
+      ]) {
+        const [loopbackOrigin, canonicalOrigin] = [4200, 4100].map(p => `${scheme}://${host}:${p}`)
+        const dial = createLoopbackTargetDial({
+          ...{ forkId: 'f', loopbackOrigin: loopbackOrigin!, canonicalOrigin: canonicalOrigin! },
+        })
+        assert.equal(dial?.forwarderOrigin, loopbackOrigin)
+        assert.deepEqual([dial?.physicalHost, dial?.physicalPort], [bind, 4200])
+      }
     for (const bad of [
       { forkId: ' ' },
       { loopbackOrigin: good.canonicalOrigin },
@@ -258,7 +273,7 @@ describe('createLoopbackTargetDial', () => {
       { loopbackOrigin: 'http://10.0.0.1:4200' },
       { loopbackOrigin: 'nope' },
       { canonicalOrigin: 'https://127.0.0.1:4100' },
-      { canonicalOrigin: 'http://localhost:4100' },
+      { canonicalOrigin: 'http://localhost:4200' },
       { canonicalOrigin: 'http://app-a.test:4100' },
       { canonicalOrigin: 'http://127.0.0.1' },
     ])

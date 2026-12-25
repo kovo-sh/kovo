@@ -189,8 +189,8 @@ function runDbSnapshotBinding(
   const exec = createLabDbExecutor(env, prewarmSignal)
   return bindLabDbSnapshotPort({
     exec,
-    // Snapshots cover the discovered DBs; a gap DB has no snapshot (no diff evidence), never a forked write path.
-    connections: async s => (await discoverKovoLabDbConnections(exec, scope, s)).conns,
+    // The gaps ride along: a gap DB has no snapshot, and every read claiming the whole lab refuses naming it.
+    connections: s => discoverKovoLabDbConnections(exec, scope, s),
     prewarmSignal,
   })
 }
@@ -426,7 +426,7 @@ export function openRunSession(
   })
   const coverage = createV9CoverageLedger(graph, run, assignment.id)
   // Tier 2: committed Tier 1 confirmations suppress the pre-close wire selector's leads on their operation.
-  // A resumed run's earlier sessions confirmed theirs too: read back from the durable capsules and superseded leads.
+  // A resumed run's earlier sessions confirmed theirs too: read back from committed receipts and superseded leads.
   const priorConfirmed = priorConfirmedOperationsOf(storage, run.id)
   trace.count('seam.lead.confirmed_observed', priorConfirmed.length)
   const confirmedOperations = createConfirmedOperationLedger(priorConfirmed)

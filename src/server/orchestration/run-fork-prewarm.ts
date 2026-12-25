@@ -48,7 +48,7 @@ export type ForkDbSnapshotBinder = (
  */
 export const labForkDbSnapshots: ForkDbSnapshotBinder = (conns, lifetime) => {
   const exec = forkBoundExecutor(createLabDbExecutor(runtimeConfigEnv(), lifetime.signal), lifetime)
-  const port = bindLabDbSnapshotPort({ exec, connections: async () => conns })
+  const port = bindLabDbSnapshotPort({ exec, connections: async () => ({ conns, gaps: [] }) })
   if (port.kind === 'bound') lifetime.onBeforeTeardown(() => port.drainSessions())
   return port
 }

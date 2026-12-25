@@ -15,12 +15,17 @@
  * - Quarantine is sticky for the run: a later verified restore never re-admits a principal whose earlier restore failed
  *   (fail closed: the kernel's prior-run grant veto keeps it, and its stale denial witnesses stay dropped).
  *
+ * One ledger per universe ({@link roundEpochLedgerOf}): the host core's for the live target, and a forked proof round's
+ * own, dropped with its fork. Every fork is a fresh copy of the frozen `S_0`, so a grant served on one never reaches the
+ * live target or another fork, and a live grant never reaches a fork.
+ *
  * Concurrent rounds (several workers on one host core) share the ledger: each scheduled restore holds a ticket, and a
  * key closes only once every outstanding ticket on it verified and no epoch was opened after the latest ticket.
  */
 import { isHttpAuthDenied } from '../../kernel/fact-graph/predicates.ts'
 import type { PriorGrantEpochFact } from '../../kernel/support/prior-grant-epoch.ts'
 import { assertNever } from '../../run-status.ts'
+import type { RoundForkLedger } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
@@ -89,8 +94,8 @@ export type RestoreSettlement =
   | { readonly kind: 'quarantined'; readonly by: 'custody_anchor' | 'persona' }
 
 /**
- * Run-scoped `(origin, principal)` epoch ledger, one per prove host core (dropped with it). Bounded by the run's
- * configured persona set times its allowed origins.
+ * `(origin, principal)` epoch ledger of one universe: the live target's is dropped with its prove host core, a fork's
+ * with its round. Bounded by the run's configured persona set times its allowed origins.
  */
 export class OriginStateEpochLedger {
   private readonly byOrigin = new Map<string, Map<string, EpochState>>()
@@ -276,7 +281,10 @@ export type GrantRestoreReprobe = (
   persona: string,
 ) => Promise<RecordedProveExchange>
 
-const LEDGERS = new WeakMap<ProveHostCore, OriginStateEpochLedger>()
+/** What a host core's live ledger is keyed on and counts through. */
+type EpochLedgerCore = Pick<ProveHostCore, 'onCounter'>
+
+const LEDGERS = new WeakMap<EpochLedgerCore, OriginStateEpochLedger>()
 
 /** Per-round restore slot: the `deferred` length once the sandbox registered its round-open host teardown. */
 const RESTORE_SLOTS = new WeakMap<RoundState['deferred'], number>()
@@ -289,11 +297,35 @@ export function pinRestoreVerificationSlot(state: Pick<RoundState, 'deferred'>):
   RESTORE_SLOTS.set(state.deferred, state.deferred.length)
 }
 
-/** The prove host core's run-scoped epoch ledger (created on first use, dropped with the core). */
-export function originStateEpochLedgerOf(core: ProveHostCore): OriginStateEpochLedger {
+/** The live target's run-scoped epoch ledger (created on first use, dropped with the core). */
+export function originStateEpochLedgerOf(core: EpochLedgerCore): OriginStateEpochLedger {
   let ledger = LEDGERS.get(core)
   if (!ledger) LEDGERS.set(core, (ledger = new OriginStateEpochLedger(n => core.onCounter?.(n))))
   return ledger
+}
+
+/**
+ * The epoch ledger of the universe the round's wire is committed to, paired with `roundRoleWitnessesOf`: a forked proof
+ * round reads and opens its own fork's; every other round the live target's.
+ */
+export function roundEpochLedgerOf(
+  core: EpochLedgerCore,
+  { universe }: Pick<RoundForkLedger, 'universe'>,
+): OriginStateEpochLedger {
+  switch (universe.kind) {
+    case 'prove_auto_fork':
+    case 'fork_settling':
+      return universe.epochs
+    case 'uncommitted':
+    case 'live':
+    case 'twins_live':
+    case 'fork_scope':
+    case 'explore_fork':
+    case 'fork_spent':
+      return originStateEpochLedgerOf(core)
+    default:
+      return assertNever(universe, 'RoundUniverseState')
+  }
 }
 
 /**
@@ -301,10 +333,9 @@ export function originStateEpochLedgerOf(core: ProveHostCore): OriginStateEpochL
  * the origin under its C50 `principalSelfIdentity` anchor (never a credential key), citing `M`.
  */
 export function principalEpochLedgerOf(
-  core: ProveHostCore,
+  ledger: OriginStateEpochLedger,
   persona: string,
 ): PrincipalEpochLedgerPort {
-  const ledger = originStateEpochLedgerOf(core)
   return {
     invalidatePrincipalEpoch: (anchor, origin, grantExchangeId) =>
       ledger.open(origin, persona, anchor, grantExchangeId),
@@ -312,15 +343,15 @@ export function principalEpochLedgerOf(
 }
 
 /**
- * The run's prior-run grant epochs on `origin`, in host open order: every persona whose grant was never verified
+ * The prior-run grant epochs of `ledger`'s universe on `origin`, in host open order: every persona whose grant was never verified
  * restored (quarantined, or a restore re-probe that never completed: fail closed), citing the grant exchange. Fed to
  * the C59 kernels' grant veto and used to drop the persona's stale denial witnesses.
  */
 export function priorRunGrantEpochFacts(
-  core: ProveHostCore,
+  ledger: OriginStateEpochLedger,
   origin: string,
 ): readonly PriorGrantEpochFact[] {
-  return originStateEpochLedgerOf(core).openEpochs(origin)
+  return ledger.openEpochs(origin)
 }
 
 /**
@@ -329,18 +360,13 @@ export function priorRunGrantEpochFacts(
  * the script's `afterEach` restores and before the exclusive lease releases ({@link OriginStateEpochLedger}).
  */
 export function holdQuietWindowUntilRestored(
-  core: ProveHostCore,
+  ledger: OriginStateEpochLedger,
   state: Pick<RoundState, 'deferred'>,
   origin: string,
   probes: readonly GrantRestoreProbe[],
   reprobe: GrantRestoreReprobe,
 ): void {
-  originStateEpochLedgerOf(core).scheduleRestoreVerification(
-    state.deferred,
-    origin,
-    probes,
-    reprobe,
-  )
+  ledger.scheduleRestoreVerification(state.deferred, origin, probes, reprobe)
 }
 
 function errorCodeOf(err: unknown): string {

@@ -147,7 +147,10 @@ test('a 66-pair Postgres row object never passes more than 100 arguments to one 
 
 test('the snapshot port reads a 65-column row from the sibling catalog database of POSTGRES_DB', async () => {
   const pg = server(false)
-  const port = bindLabDbSnapshotPort({ exec: pgExec(pg), connections: async () => [CONN] })
+  const port = bindLabDbSnapshotPort({
+    exec: pgExec(pg),
+    connections: async () => ({ conns: [CONN], gaps: [] }),
+  })
   assert.equal(port.kind, 'bound')
   if (port.kind !== 'bound') return
   const read = await port.capture(
@@ -170,7 +173,10 @@ test('the snapshot port reads a 65-column row from the sibling catalog database 
 
 test('a server whose databases cannot be listed refuses the capture (fail closed)', async () => {
   const pg = server(true)
-  const port = bindLabDbSnapshotPort({ exec: pgExec(pg), connections: async () => [CONN] })
+  const port = bindLabDbSnapshotPort({
+    exec: pgExec(pg),
+    connections: async () => ({ conns: [CONN], gaps: [] }),
+  })
   if (port.kind !== 'bound') return assert.fail('unbound port')
   const read = await port.capture(
     [{ table: 'wide', pk: '7', owner: null }],
@@ -188,7 +194,10 @@ test('a server whose databases cannot be listed refuses the capture (fail closed
 test('a sibling database reached through two connections is one candidate (no lab_db_ambiguous)', async () => {
   const pg = server(false)
   const twice: DbConnection[] = [CONN, { ...CONN, database: 'app_default' }]
-  const port = bindLabDbSnapshotPort({ exec: pgExec(pg), connections: async () => twice })
+  const port = bindLabDbSnapshotPort({
+    exec: pgExec(pg),
+    connections: async () => ({ conns: twice, gaps: [] }),
+  })
   if (port.kind !== 'bound') return assert.fail('unbound port')
   const read = await port.capture(
     [{ table: 'wide', pk: '7', owner: null }],

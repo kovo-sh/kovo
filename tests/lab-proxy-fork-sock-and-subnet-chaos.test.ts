@@ -54,6 +54,8 @@ import {
 } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest, spawnDisposable } from './helpers/disposable.ts'
+import { cachedWorkerPortabilityPlan } from '../src/server/runtime/sandbox/worker-backend-portability.ts'
+import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
 const execFileAsync = promisify(execFile)
 const MIB = 1024 * 1024
@@ -187,6 +189,7 @@ test('4 MiB Connection: close bodies survive both hops, live and concurrent fork
 test('an attach proxy serves fork.sock alone: no live listener, no egress port, no published port', async t => {
   const dir = scratchDir(t)
   const argv = buildLabProxyRunArgs({
+    portability: ROOTFUL_DOCKER_PLAN,
     containerName: 'kovo-lab-attachproxy-0011aabb',
     networkName: 'kovo-lab-attachhold-0011aabb',
     runId: 'run-attach',
@@ -436,7 +439,9 @@ test('real engine: an attach proxy joined to a fork bridge carries 1 MiB of Conn
     signal,
   )
   const ingress = { kind: 'forks_only' } as const
-  const argv = { containerName: proxy, networkName: holder, runId: id, proxyDir, user, ingress }
+  const portability = cachedWorkerPortabilityPlan(process.env)
+  const names = { containerName: proxy, networkName: holder, runId: id }
+  const argv = { ...names, proxyDir, user, portability, ingress }
   await docker(buildLabProxyRunArgs({ ...argv, ownerLabels: OWNER }), signal, 'relay')
   await docker(['network', 'connect', fork, proxy], signal)
   await waitForLabProxySocket(proxyDir, ['fork.sock'], 15_000, signal)

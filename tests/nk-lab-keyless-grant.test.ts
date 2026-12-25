@@ -58,8 +58,10 @@ function labOf(...seeds: readonly string[]) {
   })
   const port = bindLabDbSnapshotPort({
     exec: executor,
-    connections: async () =>
-      files.map(file => ({ engine: 'sqlite', container: 'lab-db', file }) as const),
+    connections: async () => ({
+      conns: files.map(file => ({ engine: 'sqlite', container: 'lab-db', file }) as const),
+      gaps: [],
+    }),
   })
   if (port.kind !== 'bound') throw new Error(port.reason)
   return port

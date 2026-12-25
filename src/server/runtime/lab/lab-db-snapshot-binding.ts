@@ -7,7 +7,8 @@
  * `locateDbCanaries` across ALL reachable databases. Verification is tracked per database (PULSE13 S3, narrowing
  * DJ-DB-OWNERSHIP-PLANE CE-5): a candidate that fails introspection is unverified, so a capture whose target tables no
  * verified database holds (they may sit in an unverified one) refuses `database_unverified`, as does every read when
- * zero candidates verified; one unintrospectable auxiliary database never blanks out a verified database that holds
+ * zero candidates verified. A candidate discovery itself could not reach (`KovoLabDbDiscovery.gaps`) is unverified the
+ * same way: keyed reads a verified database holds still answer, every whole-lab read refuses naming it. One unintrospectable auxiliary database never blanks out a verified database that holds
  * the read, nor relabels a verified database's `row_absent` locate answer (a refused location arms nothing either
  * way). The owner-create span reads every verified database holding a table (`captureCreatePre` / `captureCreatePost`)
  * and then only the one its canary landed in (`capturePlant`), so two databases sharing a table name never blur it; its
@@ -26,7 +27,6 @@
  */
 import {
   createDbPlant,
-  type DbConnection,
   type DbPlant,
   type DbPlantExecutor,
   type DbSchemaGraph,
@@ -39,10 +39,10 @@ import {
 } from './db-row-create-scan.ts'
 import { digestDbScope, unattestedDigest, type DbScopeDigest } from './db-row-digest-stream.ts'
 import { locateAddressedRow, locateOwnedRowKeys, scanGrantRowsOf } from './db-row-locate.ts'
+import { locateDbCanaries } from './db-row-canary-locate.ts'
 import {
   captureDbRowSnapshot,
   captureDbScopeSnapshot,
-  locateDbCanaries,
   type AddressedRowLocation,
   type CanaryLocation,
   type DbCreatePreRead,
@@ -54,13 +54,16 @@ import {
   type DbSnapshotReadOutcome,
   type OwnedRowKeys,
 } from './db-row-snapshot.ts'
+import { redactSecrets } from './lab-db-anchor.ts'
+import type { KovoLabDbDiscovery } from './lab-db-scope-kovo.ts'
 import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
 import { sharedWork } from './until-aborted.ts'
 
 /** The run's lab DB discovery plus the sandbox-ruled engine executor its reads ride. */
 export interface LabDbSnapshotBindingArgs {
   readonly exec: DbPlantExecutor
-  readonly connections: (signal: AbortSignal) => Promise<readonly DbConnection[]>
+  /** The candidate connections beside every gap that left a candidate database undiscovered (never dropped). */
+  readonly connections: (signal: AbortSignal) => Promise<KovoLabDbDiscovery>
   /** The run's lifetime: when set (and live), discovery starts at bind time instead of on the first read. */
   readonly prewarmSignal?: AbortSignal
 }
@@ -72,7 +75,8 @@ interface Resolved {
     readonly tables: ReadonlySet<string>
   }[]
   /**
-   * Candidates whose catalog introspection failed (`<engine>: <error>`): a read no verified database answers (or every
+   * Candidates discovery could not reach (`<gap reason>: <detail>`), then those whose catalog introspection failed
+   * (`<engine>: <error>`): a read no verified database answers (or every
    * read, when no candidate verified) refuses `database_unverified` naming them.
    */
   readonly skipped: readonly string[]
@@ -134,11 +138,8 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
     signal.throwIfAborted()
     // Every DB server's sibling databases too (an app schema outside the image's default database); a server whose
     // databases cannot all be read is a failed discovery, so a table there can never hide an ambiguous match.
-    const expanded = await expandServerSiblingDatabases(
-      await args.connections(signal),
-      args.exec,
-      signal,
-    )
+    const found = await args.connections(signal)
+    const expanded = await expandServerSiblingDatabases(found.conns, args.exec, signal)
     if (expanded.gaps.length > 0) throw new Error(expanded.gaps.join('; '))
     // Every candidate introspected in parallel; the verified / skipped order stays the discovery order.
     const outcomes = await Promise.all(
@@ -156,7 +157,10 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
     )
     return {
       plants: outcomes.flatMap(o => (o.kind === 'verified' ? [o] : [])),
-      skipped: outcomes.flatMap(o => (o.kind === 'skipped' ? [o.why] : [])),
+      skipped: [
+        ...found.gaps.map(g => redactSecrets(`${g.reason}: ${g.detail}`, found.conns)),
+        ...outcomes.flatMap(o => (o.kind === 'skipped' ? [o.why] : [])),
+      ],
     }
   }
   const resolve = sharedWork(discover)

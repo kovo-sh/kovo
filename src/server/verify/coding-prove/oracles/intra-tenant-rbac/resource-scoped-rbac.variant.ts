@@ -8,14 +8,13 @@
  * The scoped settlement reads the live denial ledger minus every principal with an open grant epoch
  * (`epochFilteredRoleWitnesses`): a stale pre-grant denial never pairs against an unrestored grantee.
  */
-import type { ProveRoleWitnessPort } from '../../prove-host-ports.ts'
-import { roundRoleWitnessesOf } from '../../prove-fork-round-ledger.ts'
+import type { RoundForkLedger } from '../../prove-fork-round-ledger.ts'
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import { isRoleDenialWitness } from '../../../inline/live-dynamic-role-premises-helpers.ts'
 import { epochFilteredRoleWitnesses } from '../../prove-authz-peer-retarget.ts'
 import { withAttestedCredential } from '../../prove-exchange-views.ts'
 import { personaInfoOf, type ProveHostCore } from '../../prove-host-core.ts'
-import { priorRunGrantEpochFacts } from '../../prove-origin-state-epoch.ts'
+import { priorRunGrantEpochFacts, roundEpochLedgerOf } from '../../prove-origin-state-epoch.ts'
 import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
 import { boundPrivilegedControlOf } from '../../prove-rbac-settlement.ts'
 import { withRejectFacts } from '../../prove-reject-facts-types.ts'
@@ -42,15 +41,15 @@ import { armPlannedAnonReplay } from '../../prove-neg-control-planner.ts'
 const SLOT_GAP = 'missing_exchange'
 
 /**
- * The epoch-filtered live ROLE denial witnesses on the probe's origin + tenant (tenant-global dominance / counter-cell
+ * The epoch-filtered ROLE denial witnesses of the round's universe on the probe's origin + tenant (tenant-global dominance / counter-cell
  * input): a `visibility_not_found` witness (per-user ownership 404) never orders the pair.
  */
 export function liveWitnessesOf(
   core: ProveHostCore,
   probe: RecordedProveExchange,
-  roleWitnesses: ProveRoleWitnessPort,
+  fork: Pick<RoundForkLedger, 'universe'>,
 ) {
-  const port = epochFilteredRoleWitnesses(core, roleWitnesses)
+  const port = epochFilteredRoleWitnesses(core, fork)
   if (port.kind !== 'bound' || !probe.actorTenant) return []
   return port
     .witnesses({ origin: probe.origin, tenant: probe.actorTenant })
@@ -98,16 +97,15 @@ export async function settleResourceScopedRound(
     beforeRead: tag('beforeRead'),
     afterRead: tag('afterRead'),
     mutationMarker: state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext,
-    tenantGlobalWitnesses: liveWitnessesOf(
-      core,
-      probe,
-      roundRoleWitnessesOf(state.fork, core.roleWitnesses),
-    ),
+    tenantGlobalWitnesses: liveWitnessesOf(core, probe, state.fork),
     selfTokensOf: (p: string) => [personaInfoOf(core, p).id],
     // Read (and counted) once: the live judgment reuses the window its expected verdict was planned on.
     quiesce: (window: readonly RecordedProveExchange[]) =>
       (held ??= roundQuiesceWindowOf(core, state, window, 'write', 'rbac', [])),
-    priorRunGrantEpochs: priorRunGrantEpochFacts(core, probe.origin),
+    priorRunGrantEpochs: priorRunGrantEpochFacts(
+      roundEpochLedgerOf(core, state.fork),
+      probe.origin,
+    ),
   }
   // Each judgment seals the round in its own turn, on its own counters.
   const judge = (port: JudgePort) =>

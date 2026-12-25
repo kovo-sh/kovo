@@ -76,6 +76,7 @@ import {
 } from '../src/server/runtime/lab/lab-launch-profile.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
 const LIVE_PG = {
   engine: 'postgres',
@@ -589,6 +590,7 @@ test('bootedLabForks forks a sinkhole-armed booted Postgres lab: own sinkhole, b
   const forkResolver: ForkPgResolverPlan = {
     kind: 'fork_sinkhole',
     spec: {
+      portability: ROOTFUL_DOCKER_PLAN,
       sensorDir,
       image: LAB_PROXY_IMAGE_DEFAULT,
       user: '10001:10001',
@@ -714,6 +716,7 @@ test('LabRunWireSensors.frontsOf names a started tap only for the DB container i
     onContainerNamed: () => undefined,
   }
   await sensors.arm(docker, {
+    portability: ROOTFUL_DOCKER_PLAN,
     ...common,
     networkName: 'kovo-lab-runtap-0011aabb',
     subnet: '10.220.0.0/28',

@@ -339,7 +339,10 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     writeFileSync(junk, 'not a database')
     conns.push({ engine: 'sqlite', container: 'lab-sidecar', file: junk })
   }
-  const lab = bindLabDbSnapshotPort({ exec: sqliteExecutor(), connections: async () => conns })
+  const lab = bindLabDbSnapshotPort({
+    exec: sqliteExecutor(),
+    connections: async () => ({ conns: conns, gaps: [] }),
+  })
   assert.equal(lab.kind, 'bound')
   let snapshots = 0
   const dbSnapshots: ProveDbSnapshotPort = {
@@ -613,6 +616,8 @@ describe('DBOP W1: the sealed DB read window (M2, seam edges E8 / E9 / E10)', ()
     for (const c of ['sPost.on_arrival', 'sPost.complete', 'settled_open_first', 'confirmed'])
       assert.equal(r.counters.get(`coding_prove.db_row_read.${c}`), 2, `${c}: ${dump(r)}`)
     assert.equal(r.counters.get('coding_prove.db_row_read.sPost.late'), undefined, dump(r))
+    // M6b: every live bracket read of `notes` seals its declared FK edges.
+    assert.ok((r.counters.get('coding_prove.db_snapshot.fk_edges_sealed') ?? 0) > 0, dump(r))
     // E7: the seq cursor anchored each window on the round's lease (no warmup hop in the script).
     assert.ok(
       (r.counters.get('coding_prove.db_row_read.quiesce_cursor_anchored') ?? 0) >= 2,

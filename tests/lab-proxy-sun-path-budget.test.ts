@@ -18,6 +18,7 @@ import {
   SINKHOLE_SOCKET_FILE,
 } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
 const RUN_ID = 'run-iso-a-0123456789'
 const SLUG = 'runisoa01234'
@@ -84,6 +85,7 @@ test('the dir leaves baseDir only when it must: slug kept, then dropped, then /t
 test('the sinkhole names an over-long sensor dir instead of a bare EINVAL, before any container', async t => {
   await assert.rejects(
     startLabNetSinkhole(async () => assert.fail('no docker call'), {
+      portability: ROOTFUL_DOCKER_PLAN,
       runId: RUN_ID,
       networkName: 'kovo-lab-net',
       subnet: '10.220.4.0/28',

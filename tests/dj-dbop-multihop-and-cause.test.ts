@@ -27,10 +27,8 @@ import {
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
 import { captureCreatePostSnapshot } from '../src/server/runtime/lab/db-row-create-scan.ts'
-import {
-  captureDbRowSnapshot,
-  locateDbCanaries,
-} from '../src/server/runtime/lab/db-row-snapshot.ts'
+import { locateDbCanaries } from '../src/server/runtime/lab/db-row-canary-locate.ts'
+import { captureDbRowSnapshot } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { classifyRowWithFrontier } from '../src/server/runtime/lab/lab-db-row-frontier.ts'
 import {

@@ -4,10 +4,11 @@ import { connect as connectTcp, createServer as createTcpServer } from 'node:net
 import type { AddressInfo, Server as TcpServer, Socket } from 'node:net'
 import { basename, isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import type { WorkerPortabilityPlan } from '../sandbox/container-runtime-profile.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { resolveMysqlFamilyBin } from './lab-db-mysql-client.ts'
-import type { LoopbackBind } from './lab-fork-origin.ts'
+import type { LoopbackBind } from '../../core/ports/universe-dial.ts'
 import { readyOrExit } from './lab-fork-ready.ts'
 import type { LabDatabaseKind } from './lab-proxy-container-args.ts'
 import {
@@ -38,6 +39,8 @@ export interface LabProxyRunArgsInput {
   proxyDir: string
   image?: string
   user: string
+  /** The engine's portability plan (`cachedWorkerPortabilityPlan`): how the relay uid reaches the bind-mounted dir. */
+  portability: WorkerPortabilityPlan
   ingress: LabProxyIngress
   memoryLimit?: string
   cpus?: string

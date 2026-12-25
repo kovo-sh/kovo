@@ -71,6 +71,7 @@ import type { SecretPlaceholderCustody } from './prove-secret-placeholders.ts'
 import type { SettleSeriesRecord } from './prove-settle-poll.ts'
 import type { RegisteredRejectCode } from '../leads/reject-codes/types.ts'
 import type {
+  RejectedTacticLoop,
   RolePremiseGapFacts,
   RolePremisePeerPivot,
   RoundRejectFacts,
@@ -521,6 +522,8 @@ export interface RoundExecutionResult {
   readonly hint?: string | undefined
   /** The settlement's closed typed witness family (`prove-reject-facts-types.ts`); absent: none attached yet. */
   readonly facts?: RoundRejectFacts | undefined
+  /** Set only on a rejected round: why the host's tactic loop stopped (diagnostics only, never a verdict input). */
+  readonly tacticLoop?: RejectedTacticLoop | undefined
   /** C74 M2: the kernel verdict's typed exchange citation (read by the rejection facts / detail, never parsed from `hint`). */
   readonly citations?: KernelCitations | undefined
   /** C85-W1-K1: the kernel's frozen typed UNSAT diff of the obligation a reject rests on (the rejection facts' witness). */
