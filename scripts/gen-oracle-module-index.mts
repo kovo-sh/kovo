@@ -14,7 +14,10 @@
  *   - `oracles/generated-oracle-settlements.ts`: `GENERATED_PROJECTOR_SETTLEMENTS`, every custody builder
  *     (`export const settle: ProjectorSettle`) keyed by its snake_case settlement arm (`<name>` with `-` -> `_`;
  *     `route-settlement-dispatch.ts` settles that arm there), and `GENERATED_ARM_PREPARATIONS`: every host preparation `preparations/<name>.ts` (`export const prepare: ArmPrepare`)
- *     of such an arm, the step that sends what its builder reads.
+ *     of such an arm, the step that sends what its builder reads, and
+ *   - `oracles/generated-oracle-choreographies.ts`: `GENERATED_CHOREOGRAPHIES`, every host-leg module
+ *     `choreography/<name>.choreography.ts` (`export const choreography: Choreography`) by its snake_case key. With no
+ *     module the output exports nothing (an empty index would be an export nothing reads).
  * `--check` and `checkGeneratedIndex` (the zero-contention kind contract) gate both.
  * A new oracle is one new route row (+ its settlement) plus a regen; no settlement table or hub is hand-edited, so
  * parallel oracle lanes never contend (the merge train regenerates the outputs on a conflict).
@@ -27,6 +30,9 @@
  *     no other builder claims;
  *   - every entry of `preparations/` is a `<name>.ts` declaring exactly one top-level `export const prepare`, whose key no
  *     other preparation claims and one builder settles;
+ *   - every entry of `choreography/` is a `<name>.choreography.ts` declaring exactly one top-level
+ *     `export const choreography`, whose key no other module claims, or a support module `<name>.ts` (`contract.ts`)
+ *     declaring none (a choreography under a support name would go unregistered);
  *   - a directory named after a flat `<name>.variant.ts` or its arm's custody builder
  *     `projector/builders/<name>.ts` is that name's companion helper directory: only `*.obligation.ts`, `*.variant.ts`, `owner-binding.ts` and
  *     `reject-notes.ts` files;
@@ -53,14 +59,23 @@ import type { GeneratedIndexCheck, GeneratedIndexDrift } from './lib/zero-conten
 const ORACLES_DIR_REL = 'src/server/verify/coding-prove/oracles'
 const BUILDERS_DIR_REL = 'src/server/verify/coding-prove/projector/builders'
 const PREPARATIONS_DIR_REL = 'src/server/verify/coding-prove/preparations'
+const CHOREOGRAPHY_DIR_REL = 'src/server/verify/coding-prove/choreography'
 const SPECS_FILE = 'generated-oracle-specs.ts'
 const SETTLEMENTS_FILE = 'generated-oracle-settlements.ts'
+const CHOREOGRAPHIES_FILE = 'generated-oracle-choreographies.ts'
+const GENERATED_FILES: ReadonlySet<string> = new Set([
+  SPECS_FILE,
+  SETTLEMENTS_FILE,
+  CHOREOGRAPHIES_FILE,
+])
 const SPECS_REL = `${ORACLES_DIR_REL}/${SPECS_FILE}`
 const SETTLEMENTS_REL = `${ORACLES_DIR_REL}/${SETTLEMENTS_FILE}`
+const CHOREOGRAPHIES_REL = `${ORACLES_DIR_REL}/${CHOREOGRAPHIES_FILE}`
 const OWN_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const ROUTE_SPEC_SUFFIX = '.route.ts'
 const CANDIDATE_SUFFIX = '.candidate.ts'
 const VARIANT_SUFFIX = '.variant.ts'
+const CHOREOGRAPHY_SUFFIX = '.choreography.ts'
 const HELPER_SUFFIXES: readonly string[] = ['.obligation.ts', VARIANT_SUFFIX]
 const HELPER_FILES: ReadonlySet<string> = new Set(['owner-binding.ts', 'reject-notes.ts'])
 const ROW_HELPERS_IMPORT = '../oracle-spec-row-helpers.ts'
@@ -78,7 +93,7 @@ export interface DiscoveredRouteSpec {
   readonly menuRank: number
 }
 
-/** One settlement or preparation module (`projector/builders/`, `preparations/`), keyed by its snake_case settlement arm. */
+/** One settlement, preparation or choreography module, keyed by its snake_case name. */
 export interface DiscoveredRouteSettlement {
   readonly key: string
   readonly file: string
@@ -93,6 +108,8 @@ export interface DiscoveredOracleIndex {
   readonly projectorSettlements: readonly DiscoveredRouteSettlement[]
   /** Host preparations `preparations/<file>` of projector-settled arms, sorted by key. */
   readonly preparations: readonly DiscoveredRouteSettlement[]
+  /** Host-leg modules `choreography/<file>`, sorted by key. */
+  readonly choreographies: readonly DiscoveredRouteSettlement[]
 }
 
 type DiscoveryResult =
@@ -119,6 +136,9 @@ function isRouteSettlementName(name: string): boolean {
 const routeSettlementKey = (name: string): string => name.replaceAll('-', '_')
 
 const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
+const byKey = (a: DiscoveredRouteSettlement, b: DiscoveredRouteSettlement): number =>
+  byCodePoint(a.key, b.key) || byCodePoint(a.file, b.file)
 
 function isExported(stmt: ts.VariableStatement): boolean {
   return (ts.getModifiers(stmt) ?? []).some(m => m.kind === ts.SyntaxKind.ExportKeyword)
@@ -202,14 +222,15 @@ function flatName(
   }
 }
 
-/** One module `<dirRel>/<name>.ts` exporting one `binding` (or its fail-closed reasons). */
+/** One module `<dirRel>/<name><suffix>` exporting one `binding` (or its fail-closed reasons). */
 function scanSettlement(
   rootDir: string,
   dirRel: string,
   entry: string,
-  binding: 'settle' | 'prepare',
+  binding: 'settle' | 'prepare' | 'choreography',
+  suffix: string,
 ): DiscoveredRouteSettlement | { errors: string[] } {
-  const name = flatName(rootDir, dirRel, entry, '.ts')
+  const name = flatName(rootDir, dirRel, entry, suffix)
   if (typeof name !== 'string') return { errors: [name.error] }
   const rel = `${dirRel}/${entry}`
   const n = exportedConsts(parse(rel, readFileSync(join(rootDir, rel), 'utf8')), binding)
@@ -220,6 +241,47 @@ function scanSettlement(
       ],
     }
   return { key: routeSettlementKey(name), file: entry }
+}
+
+/** Every host-leg module of `choreography/`, sorted by key (or the fail-closed reasons of its entries). */
+function scanChoreographies(rootDir: string): {
+  readonly found: readonly DiscoveredRouteSettlement[]
+  readonly errors: readonly string[]
+} {
+  const found: DiscoveredRouteSettlement[] = []
+  const errors: string[] = []
+  const dir = join(rootDir, CHOREOGRAPHY_DIR_REL)
+  for (const entry of existsSync(dir) ? readdirSync(dir).sort(byCodePoint) : []) {
+    if (entry.endsWith(CHOREOGRAPHY_SUFFIX)) {
+      const scanned = scanSettlement(
+        rootDir,
+        CHOREOGRAPHY_DIR_REL,
+        entry,
+        'choreography',
+        CHOREOGRAPHY_SUFFIX,
+      )
+      if ('errors' in scanned) errors.push(...scanned.errors)
+      else found.push(scanned)
+      continue
+    }
+    const support = flatName(rootDir, CHOREOGRAPHY_DIR_REL, entry, '.ts')
+    if (typeof support !== 'string') {
+      errors.push(support.error)
+      continue
+    }
+    const rel = `${CHOREOGRAPHY_DIR_REL}/${entry}`
+    if (exportedConsts(parse(rel, readFileSync(join(dir, entry), 'utf8')), 'choreography').length)
+      errors.push(
+        `${rel}: a module exporting \`choreography\` is named <name>${CHOREOGRAPHY_SUFFIX}`,
+      )
+  }
+  found.sort(byKey)
+  for (let i = 1; i < found.length; i++)
+    if (found[i]!.key === found[i - 1]!.key)
+      errors.push(
+        `choreography key '${found[i]!.key}' is claimed by both ${found[i - 1]!.file} and ${found[i]!.file}`,
+      )
+  return { found, errors }
 }
 
 /** Whether `oracles/<entry>/` is a companion helper directory (of a flat variant or a custody builder). */
@@ -271,7 +333,7 @@ function claimErrors(
   return errors
 }
 
-/** Every route row, candidate, custody builder and host preparation under `rootDir` (fails closed). */
+/** Every route row, candidate, custody builder, host preparation and choreography under `rootDir` (fails closed). */
 export function discoverOracleModules(rootDir: string): DiscoveryResult {
   const oraclesDir = join(rootDir, ORACLES_DIR_REL)
   if (!existsSync(oraclesDir))
@@ -280,7 +342,7 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
   const candidates: string[] = []
   const errors: string[] = []
   for (const entry of readdirSync(oraclesDir).sort(byCodePoint)) {
-    if (entry === SPECS_FILE || entry === SETTLEMENTS_FILE) continue
+    if (GENERATED_FILES.has(entry)) continue
     if (entry.endsWith(ROUTE_SPEC_SUFFIX)) {
       const id = entry.slice(0, -ROUTE_SPEC_SUFFIX.length)
       const rel = `${ORACLES_DIR_REL}/${entry}`
@@ -327,20 +389,18 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
   const projectorSettlements: DiscoveredRouteSettlement[] = []
   const buildersDir = join(rootDir, BUILDERS_DIR_REL)
   for (const entry of existsSync(buildersDir) ? readdirSync(buildersDir).sort(byCodePoint) : []) {
-    const scanned = scanSettlement(rootDir, BUILDERS_DIR_REL, entry, 'settle')
+    const scanned = scanSettlement(rootDir, BUILDERS_DIR_REL, entry, 'settle', '.ts')
     if ('errors' in scanned) errors.push(...scanned.errors)
     else projectorSettlements.push(scanned)
   }
   const preparations: DiscoveredRouteSettlement[] = []
   const preparationsDir = join(rootDir, PREPARATIONS_DIR_REL)
   for (const entry of existsSync(preparationsDir) ? readdirSync(preparationsDir) : []) {
-    const scanned = scanSettlement(rootDir, PREPARATIONS_DIR_REL, entry, 'prepare')
+    const scanned = scanSettlement(rootDir, PREPARATIONS_DIR_REL, entry, 'prepare', '.ts')
     if ('errors' in scanned) errors.push(...scanned.errors)
     else preparations.push(scanned)
   }
   routes.sort((a, b) => a.menuRank - b.menuRank)
-  const byKey = (a: DiscoveredRouteSettlement, b: DiscoveredRouteSettlement): number =>
-    byCodePoint(a.key, b.key) || byCodePoint(a.file, b.file)
   projectorSettlements.sort(byKey)
   preparations.sort(byKey)
   candidates.sort(byCodePoint)
@@ -358,6 +418,8 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
       errors.push(
         `candidate ${id} is also a route row: its route row's canSettle already admits it`,
       )
+  const choreographies = scanChoreographies(rootDir)
+  errors.push(...choreographies.errors)
   return errors.length > 0
     ? { ok: false, errors }
     : {
@@ -366,6 +428,7 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
         candidates,
         projectorSettlements,
         preparations,
+        choreographies: choreographies.found,
       }
 }
 
@@ -501,12 +564,42 @@ export function renderSettlementsIndex({
   ].join('\n')
 }
 
+/** The generated choreography index source (pure; no module: a module that exports nothing). */
+export function renderChoreographiesIndex({ choreographies }: DiscoveredOracleIndex): string {
+  const doc = [
+    ...GENERATED_HEADER,
+    '/**',
+    ' * Every host-leg module `choreography/<name>.choreography.ts` (`choreography/contract.ts`), keyed by its snake_case',
+    ' * oracle name (sorted). A new choreography is one new module plus a regen, never a hand-edited hub.',
+    ' */',
+  ]
+  if (choreographies.length === 0) return [...doc, 'export {}', ''].join('\n')
+  return [
+    ...doc,
+    importLine('ChoreographyIndex', CONTRACT_IMPORT, true),
+    ...choreographies.map(c =>
+      importLine(`choreography as ${c.key}_choreography`, `../choreography/${c.file}`, false),
+    ),
+    '',
+    ...satisfiesLiteral(
+      'CHOREOGRAPHIES',
+      choreographies.flatMap(c => entryLines(c.key, `${c.key}_choreography`)),
+      'ChoreographyIndex',
+    ),
+    '',
+    '/** The host legs of each oracle that leaves any to the host. */',
+    'export const GENERATED_CHOREOGRAPHIES: ChoreographyIndex = Object.freeze(CHOREOGRAPHIES)',
+    '',
+  ].join('\n')
+}
+
 type Rendered = readonly { readonly path: string; readonly text: string }[]
 
 function renderAll(index: DiscoveredOracleIndex): Rendered {
   return [
     { path: SPECS_REL, text: renderSpecsIndex(index) },
     { path: SETTLEMENTS_REL, text: renderSettlementsIndex(index) },
+    { path: CHOREOGRAPHIES_REL, text: renderChoreographiesIndex(index) },
   ]
 }
 
@@ -520,7 +613,7 @@ function driftOf(rootDir: string, rendered: Rendered): GeneratedIndexDrift[] {
 
 /**
  * The zero-contention kind contract (`scripts/lib/zero-contention-kinds.mts`): freshness of every output the kind
- * declares (the two per-oracle indexes).
+ * declares (the per-oracle indexes).
  */
 export async function checkGeneratedIndex(rootDir: string): Promise<GeneratedIndexCheck> {
   const found = discoverOracleModules(rootDir)
@@ -574,13 +667,14 @@ export async function main(argv: readonly string[], io: GeneratorIo = PROCESS_IO
   const ids =
     `routes: ${found.routes.length}; candidates: ${found.candidates.join(', ') || 'none'}; ` +
     `projector settlements: ${found.projectorSettlements.map(r => r.key).join(', ') || 'none'}; ` +
-    `preparations: ${found.preparations.map(r => r.key).join(', ') || 'none'}`
+    `preparations: ${found.preparations.map(r => r.key).join(', ') || 'none'}; ` +
+    `choreographies: ${found.choreographies.map(r => r.key).join(', ') || 'none'}`
   const regen = 'run "node scripts/gen-oracle-module-index.mts --write"'
   if (args.mode === 'write') {
     for (const r of rendered)
       if (drift.some(d => d.path === r.path))
         writeFileSync(join(args.rootDir, r.path), r.text, 'utf8')
-    io.stdout(`oracle-module-index: WROTE ${SPECS_REL} + ${SETTLEMENTS_REL} (${ids})\n`)
+    io.stdout(`oracle-module-index: WROTE ${rendered.map(r => r.path).join(' + ')} (${ids})\n`)
     return 0
   }
   const check = await checkGeneratedIndex(args.rootDir)
