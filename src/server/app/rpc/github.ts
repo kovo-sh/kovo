@@ -97,6 +97,7 @@ async function syncGithubRepositories({ store, vcs }: ActionContext, data: { pro
     const specs = replaceRepoDerivedSpecs(db, data.projectId, repo)
     specsImported += specs.specsImported
     staleSpecsRemoved += specs.staleSpecsRemoved
+    warnings.push(...specs.keptSpecWarnings)
   }
   return {
     repos: synced.map(r => ({

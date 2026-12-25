@@ -42,32 +42,40 @@ function sameCommitSha(a: string | null | undefined, b: string | null | undefine
   return x.startsWith(y) || y.startsWith(x)
 }
 
-/** Delete `<fullName>:*` repo-derived specs for a project, keeping `keepNames`. Returns the removed count. */
-export function purgeRepoDerivedSpecs(
-  db: Pick<Store, 'projectsRepo'>,
-  projectId: string,
-  fullName: string,
-  keepNames?: ReadonlySet<string>,
-): number {
-  return db.projectsRepo.purgeProjectSpecsByPrefix(projectId, `${fullName}:`, keepNames)
+/** Delete every `<fullName>:*` repo-derived spec of a project (unlink). Returns the removed count. */
+export function purgeRepoDerivedSpecs(db: Pick<Store, 'projectsRepo'>, projectId: string, fullName: string): number {
+  return db.projectsRepo.purgeProjectSpecsByPrefix(projectId, `${fullName}:`)
+}
+
+const UNREADABLE_REASON_TEXT: Readonly<Record<SyncedGithubRepo['unreadableSpecs'][number]['reason'], string>> = {
+  oversized: 'is too large to read',
+  unparseable: 'is not valid JSON or YAML',
+  read_failed: 'could not be read',
 }
 
 /**
  * Make a project's `<fullName>:*` specs match a fresh checkout: upsert every spec found in it, then purge the ones
- * that no longer exist upstream.
+ * that no longer exist upstream. A stored spec whose file is present but unreadable is kept as is, with a warning.
  */
 export function replaceRepoDerivedSpecs(
   db: Pick<Store, 'projectsRepo' | 'upsertProjectSpecRaw'>,
   projectId: string,
-  repo: Pick<SyncedGithubRepo, 'fullName' | 'specs'>,
-): { specsImported: number; staleSpecsRemoved: number } {
-  const importedNames = new Set<string>()
+  repo: Pick<SyncedGithubRepo, 'fullName' | 'specs' | 'unreadableSpecs'>,
+): { specsImported: number; staleSpecsRemoved: number; keptSpecWarnings: string[] } {
+  const presentNames = new Set<string>()
   for (const spec of repo.specs) {
     db.upsertProjectSpecRaw(projectId, { name: spec.name, kind: spec.kind, content: spec.content })
-    importedNames.add(spec.name)
+    presentNames.add(spec.name)
   }
-  const staleSpecsRemoved = purgeRepoDerivedSpecs(db, projectId, repo.fullName, importedNames)
-  return { specsImported: repo.specs.length, staleSpecsRemoved }
+  const storedNames = new Set(db.projectsRepo.listProjectSpecs(projectId).map(spec => spec.name))
+  const keptSpecWarnings: string[] = []
+  for (const { name, reason } of repo.unreadableSpecs) {
+    if (presentNames.has(name) || !storedNames.has(name)) continue
+    presentNames.add(name)
+    keptSpecWarnings.push(`Kept stored spec ${name}: the file is still in the repo but ${UNREADABLE_REASON_TEXT[reason]}.`)
+  }
+  const staleSpecsRemoved = db.projectsRepo.purgeProjectSpecsByPrefix(projectId, `${repo.fullName}:`, presentNames)
+  return { specsImported: repo.specs.length, staleSpecsRemoved, keptSpecWarnings }
 }
 
 export async function resyncProjectRepo(
@@ -89,8 +97,8 @@ export async function resyncProjectRepo(
     throw new Error(`Repository "${repoSlug}" could not be synced.`)
   }
   const specsUnchanged = Boolean(skipSpecsIfUnchanged) && sameCommitSha(previousCommitSha, repo.commitSha)
-  const { specsImported, staleSpecsRemoved } = specsUnchanged
-    ? { specsImported: 0, staleSpecsRemoved: 0 }
+  const { specsImported, staleSpecsRemoved, keptSpecWarnings } = specsUnchanged
+    ? { specsImported: 0, staleSpecsRemoved: 0, keptSpecWarnings: [] }
     : replaceRepoDerivedSpecs(db, projectId, repo)
   db.event(null, 'repo.resynced', `Re-synced repository ${repo.fullName}.`, {
     projectId,
@@ -98,6 +106,7 @@ export async function resyncProjectRepo(
     commitSha: repo.commitSha ?? null,
     specsImported,
     staleSpecsRemoved,
+    unreadableSpecsKept: keptSpecWarnings.length,
     specsUnchanged,
   })
   return {
@@ -107,6 +116,6 @@ export async function resyncProjectRepo(
     filesCount: repo.files.length,
     specsImported,
     specsUnchanged,
-    warnings: repo.warnings,
+    warnings: [...repo.warnings, ...keptSpecWarnings],
   }
 }

@@ -14,6 +14,18 @@ export interface SyncedRepoSpec {
   content: string
 }
 
+/** A schema candidate the walk saw in the checkout but could not read: present upstream, so never "deleted". */
+export interface UnreadableRepoFile {
+  path: string
+  reason: 'oversized' | 'unparseable' | 'read_failed'
+}
+
+export interface UnreadableRepoSpec extends UnreadableRepoFile {
+  /** The name this file's spec is stored under when it is readable. */
+  name: string
+}
+
+/** One fully walked checkout. A sync that stops early throws, so it never yields a value specs could be purged against. */
 export interface SyncedGithubRepo {
   fullName: string
   defaultBranch: string
@@ -23,6 +35,8 @@ export interface SyncedGithubRepo {
   treeCount: number
   files: SyncedRepoFile[]
   specs: SyncedRepoSpec[]
+  /** With `specs`, every schema candidate in the checkout; a stored spec in neither list is gone upstream. */
+  unreadableSpecs: UnreadableRepoSpec[]
   warnings: string[]
   mountPath?: string
   localPath?: string

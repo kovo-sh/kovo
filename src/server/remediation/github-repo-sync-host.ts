@@ -12,6 +12,8 @@ export interface GithubRepoSyncHostPort {
   gitProcessEnv(): Pick<NodeJS.ProcessEnv, 'PATH' | 'HOME'>
   /** Caller-injected `fetch`, else the global one (the raw-dialer fallback stays in the allowlisted facade). */
   resolveFetch(fetchImpl: typeof fetch | undefined): typeof fetch
+  /** Stored name of the spec at `path`; imported and unreadable files must agree on it. */
+  repoSpecName(fullName: string, path: string): string
   buildClonedRepoSpecs(fullName: string, schemaFiles: readonly SyncedRepoFile[]): SyncedRepoSpec[]
   skippedDirNames: ReadonlySet<string>
 }

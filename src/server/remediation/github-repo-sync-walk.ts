@@ -9,7 +9,7 @@ import { join, relative, sep } from 'node:path'
 import { isOpenApiDocument } from '../core/http/openapi-document.ts'
 import { parseJsonOrYaml } from '../discovery/providers/phase0/surface-parsers.ts'
 import { type NamedSecret, redact } from '../redact.ts'
-import type { SyncedRepoFile } from './github-repo-sync-types.ts'
+import type { SyncedRepoFile, UnreadableRepoFile } from './github-repo-sync-types.ts'
 import {
   chmodTreeReadable,
   isSymlinkEscapingRoot,
@@ -18,6 +18,7 @@ import {
 } from './github-repo-sync-git.ts'
 import { githubRepoSyncHost } from './github-repo-sync-host.ts'
 
+/** Walk the whole checkout; any directory it cannot list throws, so a returned result is always complete. */
 export function walkClonedRepo(
   rootDir: string,
   secrets: readonly NamedSecret[],
@@ -27,11 +28,13 @@ export function walkClonedRepo(
   treeCount: number
   topLevelDirs: string[]
   schemaFiles: SyncedRepoFile[]
+  unreadableFiles: UnreadableRepoFile[]
 } {
   const { skippedDirNames } = githubRepoSyncHost()
   const resolvedRoot = realpathSync(rootDir)
   const topLevelDirs: string[] = []
   const schemaFiles: SyncedRepoFile[] = []
+  const unreadableFiles: UnreadableRepoFile[] = []
   let treeCount = 0
 
   const visit = (currentDir: string, depth: number) => {
@@ -86,11 +89,17 @@ export function walkClonedRepo(
             ? 'schema'
             : 'JSON/YAML document (not checked for OpenAPI structure)'
           warnings.push(`Skipped oversized ${kind} ${relPath} (${lstat.size} bytes).`)
+          unreadableFiles.push({ path: relPath, reason: 'oversized' })
           continue
         }
         try {
           const raw = readFileSync(fullPath, 'utf8')
-          if (!isGraphql && !isOpenApiDocument(parseJsonOrYaml(raw))) continue
+          if (!isGraphql) {
+            const doc = parseJsonOrYaml(raw)
+            // No warning here: most unparseable YAML is a template that never was a spec. The purge reports stored ones.
+            if (doc === null) unreadableFiles.push({ path: relPath, reason: 'unparseable' })
+            if (!isOpenApiDocument(doc)) continue
+          }
           const { content, truncated } = redactThenTruncate(raw, secrets, maxFileBytes)
           schemaFiles.push({
             path: relPath,
@@ -103,6 +112,7 @@ export function walkClonedRepo(
           warnings.push(
             `Failed to read ${relPath}: ${redact(err instanceof Error ? err.message : String(err), secrets)}`,
           )
+          unreadableFiles.push({ path: relPath, reason: 'read_failed' })
         }
       }
     }
@@ -113,5 +123,6 @@ export function walkClonedRepo(
     treeCount,
     topLevelDirs,
     schemaFiles,
+    unreadableFiles,
   }
 }
