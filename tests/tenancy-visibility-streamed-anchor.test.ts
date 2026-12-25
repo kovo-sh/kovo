@@ -122,3 +122,28 @@ test('Family BC skips a subject that is no streamed read-mode tenancy input', ()
   ] as const satisfies readonly FuzzSubject[])
     assert.equal(points[0]!.mutate(s).applied, false)
 })
+
+const pinned = (id: string): PinnedCorpusCase =>
+  JSON.parse(readFileSync(`tests/parity/corpus/${id}.json`, 'utf8')) as PinnedCorpusCase
+function replay(id: string, edit: (body: string) => string = b => b) {
+  const c = pinned(id)
+  const exchanges = c.exchanges.map(x => ({ ...x, body: edit(x.body) }))
+  const { runGrantCustody: _custody, ...input } = corpusTenancyInput({ ...c, exchanges })
+  return evaluateTenancyCanary(input)
+}
+
+test('@kernel R3-05 review: an audience pushed beside the streamed reply vetoes; an unrelated push does not', () => {
+  const id = 'r305-wcc03-review-audience-push-beside-reply-fp'
+  assert.equal(replay(id).rejectedBy, 'victim_anchor_public_or_shared')
+  const typed = replay(id, b =>
+    b.replace('event: message\ndata: {"jsonrpc":"2.0","method"', m => m.replace('message', 'acl')),
+  )
+  assert.equal(typed.rejectedBy, 'victim_anchor_public_or_shared')
+  const progress = replay(id, b => b.replace('"shared_with":["member_b"]', '"progress":1'))
+  assert.equal(progress.confirmed, true, progress.reason)
+})
+
+test('@kernel R3-05 review: no wire-refuted pair leaves the scan of a streamed record', () => {
+  const id = 'r305-wcc03-review-refuted-pair-streamed-recipient-fp'
+  assert.equal(replay(id).rejectedBy, 'victim_anchor_public_or_shared')
+})

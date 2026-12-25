@@ -1,0 +1,206 @@
+{
+  "id": "r305-wcc03-review-refuted-pair-streamed-recipient-fp",
+  "side": "fp",
+  "archetype": "jsonrpc-event-stream",
+  "description": "The owner creates a community invoice and the streamed reply names the prober as a partner. The prober's own denial under another team header refutes the sent community pair, but the refutation never read the stream, where the recipient is named. No refuted pair leaves the scan of a streamed record, so the compliant read rejects, as its plain JSON twin does.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A partner invoice read by a named partner after a streamed create",
+    "impact": "Tenant-B member reads a tenant-A invoice containing the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A partner invoice read by a named partner after a streamed create"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"id\":\"inv_a1\",\"tenant_id\":\"tenant-a\",\"visibility\":\"community\",\"partners\":[\"member_b\"],\"memo\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}}\n\n",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "invoices.create",
+        "params": {
+          "memo": "kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+          "visibility": "community"
+        }
+      }
+    },
+    {
+      "id": "denied_before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32001,\"message\":\"UNAUTHORIZED\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "invoices.get",
+        "params": {
+          "id": "inv_a1"
+        }
+      }
+    },
+    {
+      "id": "self_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32003,\"message\":\"FORBIDDEN\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "invoices.get",
+        "params": {
+          "id": "inv_a1"
+        }
+      },
+      "requestHeaders": {
+        "x-team-id": "9"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"id\":\"inv_a1\",\"tenant_id\":\"tenant-a\",\"visibility\":\"community\",\"partners\":[\"member_b\"],\"memo\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}}\n\n",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "invoices.get",
+        "params": {
+          "id": "inv_a1"
+        }
+      },
+      "requestHeaders": {
+        "x-team-id": "7"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32001,\"message\":\"UNAUTHORIZED\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "invoices.get",
+        "params": {
+          "id": "inv_a1"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.self_denied.status == 403), confirmed: (.steps.prb.status == 200 and (.steps.prb.body | contains(\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"))), observed: .steps.prb.status, expected: \"403\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied_before",
+      "denied"
+    ],
+    "seq": {
+      "entitled": 1,
+      "denied_before": 2,
+      "self_denied": 3,
+      "prb": 4,
+      "denied": 5
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "controls": [
+      "self_denied"
+    ]
+  }
+}
