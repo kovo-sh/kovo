@@ -4,6 +4,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
+import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
 import { CANONICAL_TARGET_DIAL, createLoopbackTargetDial } from '../../core/ports/universe-dial.ts'
 import { urlDialPort } from './gateway-http1.ts'
 import type { VirtualUpstreamMap } from './gateway-virtual-upstream.ts'
@@ -47,13 +48,14 @@ export function exactOriginProxyPolicy(
 ): LoopbackProxyPolicy {
   const { origin } = target
   const port = urlDialPort(target)
+  const connectHost = stripBracketsAndZone(target.hostname) // a CONNECT names an IPv6 literal bare
   return {
     targetDial: CANONICAL_TARGET_DIAL,
     allowLocalLab: true,
     allowLoopbackOrigin: o => o === origin,
     allowLocalLabOrigin: o => o === origin,
     allowOrigin: o => o === origin || { allowed: false, reason: `proxy admits only ${origin}` },
-    allowConnectPort: (p, host) => p === port && host === target.hostname,
+    allowConnectPort: (p, host) => p === port && host === connectHost,
     admitForward,
   }
 }
