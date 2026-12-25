@@ -168,12 +168,14 @@ export function runFsSentinelBinding(mount: LabFsSentinelMount | undefined): Sea
 
 /**
  * DJ-DBDIFF: a live run's lab DB row snapshot port: the containers its LabRunner booted (`kovo_lab`), else an
- * attachable loopback target's compose project; none -> `unavailable`.
+ * attachable loopback target's compose project; none -> `unavailable`. `bridgePeerIds` (the attached stack's
+ * host-attested sidecars) are no database of the lab: discovery never anchors one, as the attach fork's does not.
  */
 function runDbSnapshotBinding(
   lab: ReturnType<NonNullable<ReturnType<typeof peekSharedLabRunner>>['oobPeerTopologyFor']>,
   runId: string,
   origin: string,
+  bridgePeerIds: ReadonlySet<string>,
   prewarmSignal: AbortSignal,
 ): ProveDbSnapshotPort {
   const env = runtimeConfigEnv()
@@ -188,7 +190,7 @@ function runDbSnapshotBinding(
   return bindLabDbSnapshotPort({
     exec,
     // The gaps ride along: a gap DB has no snapshot, and every read claiming the whole lab refuses naming it.
-    connections: s => discoverKovoLabDbConnections(exec, scope, s),
+    connections: s => discoverKovoLabDbConnections(exec, scope, s, bridgePeerIds),
     prewarmSignal,
   })
 }
@@ -458,6 +460,7 @@ export function openRunSession(
     labRunner?.oobPeerTopologyFor(run.id),
     run.id,
     primaryOrigin,
+    labRunner?.attachBridgePeersOf(run.id) ?? new Set(),
     dbPrewarm.signal,
   )
   let closed = false
