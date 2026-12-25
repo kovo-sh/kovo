@@ -20,7 +20,11 @@
  */
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../../store.ts'
 import type { ProveKernelSnapshotPort } from '../../verify/coding-prove/prove-host-core.ts'
-import type { ProveRoleWitnessPort } from '../../verify/coding-prove/prove-host-ports.ts'
+import type {
+  ProveForkRoleWitnessPort,
+  ProveRoleWitnessPort,
+  SameOriginTranscript,
+} from '../../verify/coding-prove/prove-host-ports.ts'
 import {
   kisSnapshotIdOf,
   liveKernelKisTaps,
@@ -62,6 +66,50 @@ export function createRoleWitnessPort(ledger: RoleWitnessLedger | null): ProveRo
     aliveProbeTarget: (credKey, origin) => ledger.aliveProbeTarget(credKey, origin),
     dispatchOrderOf: ex => ledger.dispatchOrderOf(ex),
     sameOriginExchanges: origin => ledger.sameOriginExchanges(origin),
+  }
+}
+
+/** A fork's transcript plus the live target's, whose hops only veto (`backfilled`); either one cut: `truncated`. */
+function withCanonicalVetoes(
+  fork: SameOriginTranscript,
+  canonical: SameOriginTranscript,
+): SameOriginTranscript {
+  if (fork.kind === 'truncated' || canonical.kind === 'truncated') return { kind: 'truncated' }
+  return {
+    kind: 'complete',
+    exchanges: Object.freeze([...canonical.exchanges, ...fork.exchanges]),
+    backfilled: new Set([...canonical.exchanges.map(e => e.exchangeId), ...fork.backfilled]),
+  }
+}
+
+/**
+ * The role witnesses of one proof round's own fork: every credited denial was refused on that fork
+ * (`LiveRoleDenialLedger.forks`). The live target still vetoes ({@link withCanonicalVetoes}) and names a self read to
+ * send when the fork has seen none; the answer that counts is the fork's.
+ */
+export function createForkRoleWitnessPort(
+  ledger: LiveRoleDenialLedger | null,
+): ProveForkRoleWitnessPort {
+  if (!ledger) return { kind: 'unavailable', reason: 'seam_live_role_denial_ledger_absent' }
+  return {
+    kind: 'bound',
+    open: forkId => {
+      const fork = ledger.forks.open(forkId)
+      return {
+        witnesses: createRoleWitnessPort({
+          witnesses: filter => fork.witnesses(filter),
+          aliveProbeTarget: (credKey, origin) =>
+            fork.aliveProbeTarget(credKey, origin) ?? ledger.aliveProbeTarget(credKey, origin),
+          dispatchOrderOf: ex => fork.dispatchOrderOf(ex),
+          sameOriginExchanges: origin =>
+            withCanonicalVetoes(
+              fork.sameOriginExchanges(origin),
+              ledger.sameOriginExchanges(origin),
+            ),
+        }),
+        close: () => ledger.forks.close(forkId),
+      }
+    },
   }
 }
 

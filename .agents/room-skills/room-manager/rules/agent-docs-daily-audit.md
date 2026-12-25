@@ -2,7 +2,7 @@
 
 - **Owner & cadence:** `@meta-agent-docs-skills`, daily at **~04:47 local** (off-peak). Audits all agent docs and skills to remove out-of-date or contradictory text and cut verbose or repeated explanation. Playbook E in [`hygiene-and-retro/playbooks.md`](../../hygiene-and-retro/playbooks.md#playbook-e--prompt--runtime--skill-drift-audit) owns prompt ↔ runtime drift; this audit owns doc ↔ doc duplication, verbosity, contradictions, and stale repo citations.
 - **Scope:** `AGENTS.md`, `CLAUDE.md`, `.agents/**`, plus `~/foundry/.agents/skills/bench-app-*` (run H3 with `FOUNDRY_DIR`).
-- **Lenses:** one read-only `kovo-dispatch.mjs --dag` of **5 Opus `--mode research --effort high` lenses**:
+- **Lenses:** one read-only `kovo-dispatch.mjs --dag` of **5 Opus `--mode research` lenses**:
   1. `room-manager` (`room-manager/SKILL.md`, `recipes.md`, `rules/*.md`);
   2. councils (`council-plan`, `next-council`, `trajectory-audit`, `bitter-lesson-factory`, `design-jam`);
   3. ops skills (`coordinator`, `merge-train-ci`, `max-throughput`, `bug-hunt-factory`, `shift-left-factory`, `hygiene-and-retro`, `release-kovo`, `perf-velocity-ops`, `foundry-warm-farm-ops`);

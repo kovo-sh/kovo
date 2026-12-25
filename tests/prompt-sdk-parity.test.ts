@@ -21,7 +21,7 @@ import {
 } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { classifyUnifiedKovoRun } from '../src/server/verify/coding-prove/kovo-run-unified-route.ts'
 import {
-  exploreForkStateOf,
+  autoForkPlanOf,
   exploreRoundCustodyOf,
   hopCustodyOf,
   roundHopDialOf,
@@ -76,7 +76,7 @@ describe('fork-vs-live text matches the host fork custody', () => {
   }
   const unbound = { forkUniverse: { kind: 'unavailable' as const, reason: 'off_lab' } }
   const custody = (core: typeof bound | typeof unbound) =>
-    exploreRoundCustodyOf({ explore: exploreForkStateOf(core, true) })
+    exploreRoundCustodyOf({ explore: autoForkPlanOf(core) })
 
   it('explore: every persona on a fork, the recon lane without one', () => {
     assert.equal(custody(bound).exploreSendableAll, true)
@@ -92,14 +92,16 @@ describe('fork-vs-live text matches the host fork custody', () => {
     assert.match(CORE, /any persona on a lab fork; without a fork, \[prove-only\] personas/)
   })
 
-  it('prove: a proof round dials the live target even on a forkable lab', () => {
-    const dial = roundHopDialOf(
-      { fork: newRoundForkLedger(exploreForkStateOf(bound, false)) },
-      origin,
-    )
+  it('prove: a proof round opens on its own fork on a forkable lab, on the live target without one', () => {
+    assert.deepEqual(autoForkPlanOf(bound), { kind: 'fork_on_first_hop', checkout: null })
+    const dial = roundHopDialOf({ fork: newRoundForkLedger(autoForkPlanOf(unbound)) }, origin)
     assert.equal(dial.kind, 'canonical')
     assert.equal(hopCustodyOf({ onCounter: undefined }, false, dial), 'isolated_prove')
-    assert.match(ROUND_TARGET_FACT, /a kovo\.prove round sends to the live target/)
+    assert.match(ROUND_TARGET_FACT, /a kovo\.prove round sends user\.fetch to its own fresh copy/)
+    assert.match(
+      ROUND_TARGET_FACT,
+      /or to the live target when it uses a page, kovo\.ws or user\.loginAs/,
+    )
     assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.prove writes persist on the live target/)
   })
 })
@@ -123,7 +125,7 @@ describe('one kovo-run form, newPage and the 2x-run rule', () => {
     assert.equal(classifyUnifiedKovoRun({}, "await alice.fetch('/')"), 'explore')
     assert.match(
       CORE,
-      /A script calling kovo\.prove\(\.\.\.\) runs TWICE on the live target with fresh mints and no reset/,
+      /A script calling kovo\.prove\(\.\.\.\) runs TWICE with fresh mints, on its own forked copy or the live target/,
     )
     assert.match(CORE, /Any other script explores once\./)
   })
@@ -134,7 +136,10 @@ describe('one kovo-run form, newPage and the 2x-run rule', () => {
     assert.match(CORE, /Pages always load the live target, never a fork/)
     assert.match(dts, /newPage\(\): Promise<KovoPage>/)
     assert.match(dts, /always on the live target, closed at round end/)
-    assert.match(dts, /The script runs twice \(fresh mints, live target, no reset in between\)/)
+    assert.match(
+      dts,
+      /The script runs twice \(fresh mints; a fresh target copy each, or the live target with no reset\)/,
+    )
     assert.doesNotMatch(dts, /Never call account-deletion/)
     assert.ok(Buffer.byteLength(renderSlimKovoSdkDts()) <= 6144)
   })

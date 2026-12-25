@@ -2,7 +2,7 @@
 /**
  * 8-Rule Architecture & Seam Gate (post-merge for the merge train; pre-flight for kovo-dispatch).
  *
- * Reviews `<base>..<head>` with a read-only session pinned to Claude Opus (`claude-opus-5-5`) and a strict
+ * Reviews `<base>..<head>` with a read-only session pinned to Claude Opus (`claude-opus-5-6`) and a strict
  * JSON verdict. The merge train never blocks on it: scripts/lib/post-merge-review.mts runs it detached over each
  * landed range and ledgers every finding (scripts/check-post-merge-review.mts). A timeout, crash, model downgrade,
  * or malformed output degrades to `DEGRADED_ASYNC` (exit 0) and is logged to the review queue.
@@ -25,9 +25,7 @@
  * BatchMode ssh (prompt on stdin, node's own login, reviewed-head worktree), then local `claude` only when this host shows a credential.
  *
  * Usage: node scripts/opus-diff-review.mjs --base <sha> [--head HEAD] [--cwd <dir>] [--timeout-sec 1800]
- *          [--stall-sec 300] [--queue-file <path>] [--json] [--local] [--model <id> --shadow]
- * Shadow (scripts/lib/opus56-shadow-review.mts): `--shadow` reviews on `--model` (any model but the pinned one needs
- * it) and writes NOTHING authoritative: no review-queue entry, no delta state, no proxy outage; its cache is model-keyed.
+ *          [--stall-sec 300] [--queue-file <path>] [--json] [--local]
  * Env:   KOVO_OPUS_REVIEW_CMD     hermetic stub run via `bash -c` instead of `claude` (gets
  *                                KOVO_REVIEW_PROMPT_FILE / KOVO_REVIEW_BASE / KOVO_REVIEW_HEAD /
  *                                KOVO_REVIEW_SHARD=<i>/<n>), once per shard
@@ -43,11 +41,12 @@ import { writeGeneratedBrief } from './lib/log-redact.mts'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { CLAUDE_KILL_SWITCH_ENV, DEFAULT_EXPECTED_MODEL, REVIEW_TOOLS, createStreamParser } from './dispatch-worker.mjs'
+import { CLAUDE_KILL_SWITCH_ENV, REVIEW_TOOLS, createStreamParser } from './dispatch-worker.mjs'
 import {
   RUNAWAY_CEILING_SEC, SHARD_DIFF_BYTES, STALL_TIMEOUT_SEC, armReviewWatchdog, cutAtLine, findDeltaState, planDeltaShard, planDiffShards,
   readShardCache, resolveReviewCacheDir, reviewerIdentity, sha256, shardCacheKey, writeDeltaState, writeShardCache,
 } from './lib/opus-review-cache.mjs'
+import { CLAUDE_EFFORT_LEVELS, effortChoiceError } from './lib/dispatch-velocity-preamble.mts'
 import { AUTH_MISSING_EXIT_CODE, isClaudeAuthMissing } from './lib/dispatch-claude-auth.mts'
 import {
   AUTH_MISSING_REASON, LOCAL_REVIEW_ENV, createReviewRouter, noReviewerReason, reviewRouteEnv,
@@ -60,6 +59,7 @@ import {
 } from './lib/reviewer-spawn.mts'
 import {
   SEAM_RULE_IDS,
+  SEAM_SEVERITY_CONTRACT_TEXT,
   TRAIN_ADVERSARIAL_RULE_TEXT,
   TRAIN_PRODUCTION_RE,
   renderSeamReviewerRules,
@@ -76,9 +76,10 @@ export { applyOverrides, mergeShardFindings }
 export const DEFAULT_TIMEOUT_SEC = RUNAWAY_CEILING_SEC
 /** Per-shard no-output stall watchdog (`--stall-sec`). */
 export const DEFAULT_STALL_SEC = STALL_TIMEOUT_SEC
-export const REVIEW_MODEL = DEFAULT_EXPECTED_MODEL
-/** `--model` values: the authoritative pin, and the shadow-only parity model (requires `--shadow`). */
-const REVIEW_MODELS = Object.freeze([REVIEW_MODEL, 'claude-opus-5-6'])
+/** The one code-review model. Independent of dispatch-worker's coding default (`DEFAULT_EXPECTED_MODEL`). */
+export const REVIEW_MODEL = 'claude-opus-5-6'
+/** Reviewer reasoning effort unless `--effort` names one; never inherit a host default. */
+const DEFAULT_REVIEW_EFFORT = 'medium'
 /** Parse one shard's reviewer stdout (scripts/lib/opus-review-verdict.mts) against the pinned reviewer model. */
 export const parseReviewOutput = (stdout, { cwd = '', expectedModel = REVIEW_MODEL } = {}) =>
   parseReviewerStdout(stdout, { cwd, expectedModel })
@@ -155,7 +156,7 @@ const QUEUE_LOCK_WAIT_SEC = 10
 
 export const USAGE = `Usage: node scripts/opus-diff-review.mjs --base <sha> [--head HEAD] [--cwd <dir>]
          [--timeout-sec ${DEFAULT_TIMEOUT_SEC}] [--stall-sec ${DEFAULT_STALL_SEC}] [--queue-file <path>] [--json] [--local]
-         [--model <${REVIEW_MODELS.join('|')}> --shadow]  (--shadow: non-authoritative, no queue / delta / outage writes)
+         [--effort ${CLAUDE_EFFORT_LEVELS.join('|')}]  (default ${DEFAULT_REVIEW_EFFORT})
 
 8-Rule Architecture & Seam Gate over <base>..<head> (pinned to ${REVIEW_MODEL}); --local skips remote pool reviewers.
 Exit 0 PASS / DEGRADED_ASYNC,
@@ -246,11 +247,7 @@ export function buildPrompt({
 Review ONLY the production diff below (${base}..${head}). Use repo-relative file paths in findings.
 Never quote raw untrusted input or test-vector strings in proofs; refer to them by oracle or input class.
 
-SEVERITY CONTRACT:
-- Reserve P0 strictly for indisputable, concrete correctness or security bugs, broken production wiring,
-  or broken fail-closed invariants. Cite the failing behavior and the code that proves it.
-- Speculative style nitpicks, test-helper preferences, and additive Wave-0 primitives with explicit unit or
-  loopback tests do not justify P0. Classify evidence-backed advisory suggestions as P1, never P0.
+${SEAM_SEVERITY_CONTRACT_TEXT}
 
 VERIFICATION CONTRACT (full depth, no turn budget):
 - Use Read/Grep/Glob as much as you need: read callers, callees and the surrounding module of every symbol the
@@ -306,7 +303,7 @@ ${diff}
 
 /** Review-contract version for the verdict cache: any prompt/contract edit invalidates every cached verdict. */
 export const REVIEW_CONTRACT_VERSION = sha256(
-  [buildPrompt.toString(), REVIEWER_RULES_TEXT, HARNESS_REAL_PROCESS_RULE_TEXT, SHARED_SPINE_RULE_TEXT,
+  [buildPrompt.toString(), SEAM_SEVERITY_CONTRACT_TEXT, REVIEWER_RULES_TEXT, HARNESS_REAL_PROCESS_RULE_TEXT, SHARED_SPINE_RULE_TEXT,
     FRAMEWORK_HEURISTIC_RULE_TEXT, TRAIN_ADVERSARIAL_RULE_TEXT, GOLDEN_ARCH_REVIEWER_TEXT, VERDICT_SHAPE, MAX_PROMPT_DIFF_BYTES,
     REVIEW_MODEL]
     .join('\n'),
@@ -422,10 +419,10 @@ export function appendQueue(queueFile, entries) {
  * Read-only, pinned-model `claude --print` argv for the reviewer. No turn cap: liveness comes from the
  * `stream-json` frames (partial messages included) that feed the stall watchdog.
  */
-export function claudeReviewArgs(model = REVIEW_MODEL) {
+export function claudeReviewArgs(effort = DEFAULT_REVIEW_EFFORT) {
   return [
-    '-p', '--safe-mode', '--tools', REVIEW_TOOLS, '--no-session-persistence', '--model', model,
-    '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+    '-p', '--safe-mode', '--tools', REVIEW_TOOLS, '--no-session-persistence', '--model', REVIEW_MODEL,
+    '--effort', effort, '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
   ]
 }
 
@@ -438,14 +435,14 @@ const liveReviewerGroups = new Set()
  * 'auth' (the CLI login prompt), 'outage' (a typed quota outage in the error result), 'transport' (spawn error,
  * non-zero exit with no output), or null. A failed run's reason keeps the sanitized result text.
  */
-function spawnReviewer({ cmd, args, cwd, env, prompt, stallSec, ceilingSec, model }) {
+function spawnReviewer({ cmd, args, cwd, env, prompt, stallSec, ceilingSec }) {
   return new Promise((done) => {
     let settled = false
     let out = ''
     let sawOutput = false
     let overflow = false
     let watchdog = null
-    const stream = createStreamParser(model)
+    const stream = createStreamParser(REVIEW_MODEL)
     const finish = (result, failover = null) => { if (!settled) { settled = true; watchdog?.clear(); done({ result, failover }) } }
     const bin = resolveSpawnCommand(cmd, env, cwd) // at spawn time: the updater may have re-pointed the PATH symlink
     if (!bin.ok) return finish({ ok: false, reason: unresolvedSpawnReason(cmd, bin.reason, cwd) }, 'transport')
@@ -509,8 +506,7 @@ function settleProxyOutage(env, result, failover) {
  */
 export async function runReviewer({
   cwd, prompt, promptFile, base, head, stallSec = DEFAULT_STALL_SEC, ceilingSec = DEFAULT_TIMEOUT_SEC, env = process.env, shard = '1/1',
-  model = REVIEW_MODEL, shadow = false,
-  router = createReviewRouter({ env, claudeArgs: claudeReviewArgs(model), killSwitchEnv: CLAUDE_KILL_SWITCH_ENV,
+  router = createReviewRouter({ env, claudeArgs: claudeReviewArgs(), killSwitchEnv: CLAUDE_KILL_SWITCH_ENV,
     reviewed: { repoDir: cwd, base, sha: head } }),
 }) {
   const stub = env.KOVO_OPUS_REVIEW_CMD || ''
@@ -522,7 +518,7 @@ export async function runReviewer({
     KOVO_REVIEW_HEAD: head,
     KOVO_REVIEW_SHARD: shard,
   }
-  const run = (cmd, args, env = childEnv) => spawnReviewer({ cmd, args, cwd, env, prompt, stallSec, ceilingSec, model })
+  const run = (cmd, args, env = childEnv) => spawnReviewer({ cmd, args, cwd, env, prompt, stallSec, ceilingSec })
   // `transportError`: the reviewer never ran (spawn failure / silent non-zero exit), so a re-run may succeed.
   // `outage`: the reviewer's account is out of quota (typed API error), so a later replay may succeed.
   const settled = ({ result, failover }) => {
@@ -543,7 +539,7 @@ export async function runReviewer({
       ? { result: { ok: false, reason: setupError }, failover: 'transport' }
       : await run(route.cmd, route.args, reviewRouteEnv(route, childEnv)) // proxy: custody in the child env only
     const { result, failover } = attempt
-    if (route.kind === 'proxy' && !shadow) settleProxyOutage(env, result, failover)
+    if (route.kind === 'proxy') settleProxyOutage(env, result, failover)
     if (result.ok || !reviewRouteFailsOver(route, failover)) return settled(attempt)
     router.markFailed(route.id)
     failed.add(failover)
@@ -569,7 +565,7 @@ function isAncestor(cwd, a, b) {
  * of this lineage exists, else a full shard review. Returns `{ shard, label, parsed, reason, source }`.
  */
 async function reviewShard({ shard, i, shardCount, ctx }) {
-  const { cwd, baseSha, headSha, files, diffStat, tmp, cacheDir, contract, delta, stallSec, timeoutSec, env, router, model, shadow } = ctx
+  const { cwd, baseSha, headSha, files, diffStat, tmp, cacheDir, contract, delta, stallSec, timeoutSec, env, router } = ctx
   const label = `${i + 1}/${shardCount}`
   const commitMessages = shard.files.some(inFrameworkHeuristicScope) ? ctx.commitMessages : ''
   // Commit-only evidence can change the R7 verdict even when the production diff stays the same.
@@ -598,10 +594,10 @@ async function reviewShard({ shard, i, shardCount, ctx }) {
   })
   writeGeneratedBrief(promptFile, prompt)
   let rr = await runReviewer({
-    cwd, prompt, promptFile, base: baseSha, head: headSha, stallSec, ceilingSec: timeoutSec, env, shard: label, router, model, shadow,
+    cwd, prompt, promptFile, base: baseSha, head: headSha, stallSec, ceilingSec: timeoutSec, env, shard: label, router,
   })
   let parsed
-  try { if (rr.ok) parsed = parseReviewOutput(rr.stdout, { cwd, expectedModel: model }) } catch (err) {
+  try { if (rr.ok) parsed = parseReviewOutput(rr.stdout, { cwd }) } catch (err) {
     if (!(err instanceof ReviewerEnvelopeError)) rr = { ok: false, reason: `malformed reviewer output: ${err.message}` }
     else if (err.failover === 'auth') rr = { ok: false, reason: err.message, authMissing: true }
     else if (err.failover === 'outage') rr = { ok: false, reason: err.message, outage: true }
@@ -622,13 +618,8 @@ async function reviewShard({ shard, i, shardCount, ctx }) {
 /** Full review over base..head. Never throws for reviewer failures (those degrade); git/usage errors do throw. */
 export async function runReview({
   base, head = 'HEAD', cwd = process.cwd(), timeoutSec = DEFAULT_TIMEOUT_SEC, stallSec = DEFAULT_STALL_SEC, queueFile = defaultQueueFile(),
-  env = process.env, now = Date.now, model = REVIEW_MODEL, shadow = false,
+  env = process.env, now = Date.now, effort = DEFAULT_REVIEW_EFFORT,
 }) {
-  if (!REVIEW_MODELS.includes(model) || (model !== REVIEW_MODEL && !shadow)) {
-    throw new Error(`--model ${model}: only ${REVIEW_MODEL} is authoritative; ${REVIEW_MODELS.slice(1).join(', ')} needs --shadow`)
-  }
-  // A shadow review never writes the authoritative review queue (P1 / DEGRADED_ASYNC audit entries).
-  const queue = shadow ? () => null : (entries) => appendQueue(queueFile, entries)
   const t0 = now()
   const baseSha = git(cwd, ['rev-parse', '--verify', `${base}^{commit}`]).trim()
   const headSha = git(cwd, ['rev-parse', '--verify', `${head}^{commit}`]).trim()
@@ -641,15 +632,15 @@ export async function runReview({
   const tmp = mkdtempSync(join(tmpdir(), 'kovo-opus-review-'))
   try {
     const cacheDir = touchesKernelManifest(cwd, baseSha, headSha) ? '' : resolveReviewCacheDir(env)
-    const contract = { reviewer: reviewerIdentity(env, model), contractVersion: REVIEW_CONTRACT_VERSION }
+    const contract = { reviewer: `${reviewerIdentity(env, REVIEW_MODEL)}:${effort}`, contractVersion: REVIEW_CONTRACT_VERSION }
     const delta = findDeltaState(cacheDir, { base: baseSha, head: headSha, ...contract, isAncestor: (a, b) => isAncestor(cwd, a, b) })
     const shards = collectDiffShards(cwd, baseSha, headSha, files)
     const diffStat = collectDiffStat(cwd, baseSha, headSha)
     const commitMessages = files.some(inFrameworkHeuristicScope) ? collectFrameworkHeuristicCommitMessages(cwd, baseSha, headSha) : ''
-    const router = createReviewRouter({ env, claudeArgs: claudeReviewArgs(model), killSwitchEnv: CLAUDE_KILL_SWITCH_ENV,
+    const router = createReviewRouter({ env, claudeArgs: claudeReviewArgs(effort), killSwitchEnv: CLAUDE_KILL_SWITCH_ENV,
       reviewed: { repoDir: cwd, base: baseSha, sha: headSha } })
     const ctx = { cwd, baseSha, headSha, files, diffStat, commitMessages, tmp, cacheDir, contract, delta, stallSec, timeoutSec, env,
-      router, model, shadow }
+      router }
     // Every shard starts at once with its own watchdog: no shared deadline, no unstarted shard.
     const results = await Promise.all(shards.map((shard, i) => reviewShard({ shard, i, shardCount: shards.length, ctx })))
     const ok = results.filter((r) => r.parsed)
@@ -673,7 +664,7 @@ export async function runReview({
       ? [{ type: 'DEGRADED_ASYNC', base: baseSha, head: headSha, reason, files: failed.flatMap((r) => r.shard.files), ts }]
       : []
     if (!ok.length) {
-      queue(degradedEntries)
+      appendQueue(queueFile, degradedEntries)
       // No authenticated reviewer anywhere: fail closed (CLI exit AUTH_MISSING_EXIT_CODE), never a silent clean diff.
       const authMissing = failed.every((r) => r.authMissing)
       const flags = authMissing ? { authMissing } : { ...transport, ...outage }
@@ -681,13 +672,13 @@ export async function runReview({
     }
     const applied = applyOverrides(mergeShardFindings(ok.map((r) => r.parsed.findings)), overrides)
     const usedOverrides = overrides.filter((o) => applied.findings.some((f) => f.overrideCommit === o.commit && f.ruleId === o.ruleId))
-    queue([
+    appendQueue(queueFile, [
       ...degradedEntries,
       ...applied.findings.filter((f) => f.severity === 'P1' && !f.overridden).map((f) => ({ type: 'P1_FINDING', base: baseSha, head: headSha, ...f, ts })),
       ...applied.findings.filter((f) => f.overridden).map((f) => ({ type: 'OVERRIDE', base: baseSha, head: headSha, ...f, ts })),
     ])
     // Only a COMPLETE review anchors the next round's delta re-review (a failed shard was never reviewed).
-    if (!failed.length && !shadow) {
+    if (!failed.length) {
       writeDeltaState(cacheDir, { base: baseSha, head: headSha, ...contract, p0: applied.blocking, findings: applied.findings })
     }
     const reviewerVerdict = ok.some((r) => r.parsed.reviewerVerdict === 'BLOCK') ? 'BLOCK' : 'PASS'
@@ -710,7 +701,7 @@ export async function runReview({
 export function parseArgs(argv) {
   const o = {
     base: '', head: 'HEAD', cwd: process.cwd(), timeoutSec: DEFAULT_TIMEOUT_SEC, stallSec: DEFAULT_STALL_SEC,
-    queueFile: '', json: false, local: false, help: false, model: REVIEW_MODEL, shadow: false,
+    queueFile: '', json: false, local: false, help: false, effort: DEFAULT_REVIEW_EFFORT,
   }
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]
@@ -721,7 +712,11 @@ export function parseArgs(argv) {
     else if (flag === '--head') o.head = val()
     else if (flag === '--cwd') o.cwd = resolve(val())
     else if (flag === '--queue-file') o.queueFile = resolve(val())
-    else if (flag === '--timeout-sec') {
+    else if (flag === '--effort') {
+      o.effort = val()
+      const bad = effortChoiceError('--effort', o.effort)
+      if (bad) throw new Error(bad)
+    } else if (flag === '--timeout-sec') {
       o.timeoutSec = Number(val())
       if (!Number.isFinite(o.timeoutSec) || o.timeoutSec <= 0) throw new Error('--timeout-sec must be a positive number')
     } else if (flag === '--stall-sec') {
@@ -729,11 +724,6 @@ export function parseArgs(argv) {
       if (!Number.isFinite(o.stallSec) || o.stallSec <= 0) throw new Error('--stall-sec must be a positive number')
     } else if (flag === '--json') o.json = true
     else if (flag === '--local') o.local = true
-    else if (flag === '--shadow') o.shadow = true
-    else if (flag === '--model') {
-      o.model = val()
-      if (!REVIEW_MODELS.includes(o.model)) throw new Error(`--model must be one of ${REVIEW_MODELS.join(', ')}`)
-    }
     else throw new Error(`unknown argument: ${a}`)
   }
   if (!o.help && !o.base) throw new Error('--base <sha> is required')
@@ -755,10 +745,10 @@ async function main(argv) {
   try { o = parseArgs(argv) } catch (e) { process.stderr.write(`opus-diff-review: ${e.message}\n${USAGE}`); return 2 }
   if (o.help) { process.stdout.write(USAGE); return 0 }
   let r
-  const { base, head, cwd, timeoutSec, stallSec, model, shadow } = o
+  const { base, head, cwd, timeoutSec, stallSec, effort } = o
   const env = o.local ? { ...process.env, [LOCAL_REVIEW_ENV]: '1' } : process.env
   try {
-    r = await runReview({ base, head, cwd, timeoutSec, stallSec, queueFile: o.queueFile || defaultQueueFile(), env, model, shadow })
+    r = await runReview({ base, head, cwd, timeoutSec, stallSec, effort, queueFile: o.queueFile || defaultQueueFile(), env })
   } catch (e) {
     process.stderr.write(`opus-diff-review: ${e.message}\n`)
     return 2

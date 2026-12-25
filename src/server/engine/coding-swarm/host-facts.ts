@@ -37,7 +37,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   active_children: 'running sub-workers',
   active_finders: 'running finders',
   active_provers: 'running provers',
-  unassigned_leads: 'leads with no worker spawned',
+  unassigned_leads: 'unclaimed, unsettled leads',
   idle_worker_slots: 'free sub-worker slots',
   max_children: 'live sub-worker ceiling',
   uncollected_reports: 'reports wait_for_workers has not delivered',

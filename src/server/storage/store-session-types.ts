@@ -160,7 +160,6 @@ export type BoardMemberRow = typeof tables.boardMembers.$inferSelect
 export type BoardMessageRow = typeof tables.boardMessages.$inferSelect
 export type EndpointRow = typeof tables.endpoints.$inferSelect
 export type EndpointParamRow = typeof tables.endpointParams.$inferSelect
-export type ApiDependencyRow = typeof tables.apiDependencies.$inferSelect
 export type SecondOrderCanaryRow = typeof tables.secondOrderCanaries.$inferSelect
 export type LabContainerRow = typeof tables.labContainers.$inferSelect
 export type ResourceSampleTableRow = typeof tables.resourceSamples.$inferSelect

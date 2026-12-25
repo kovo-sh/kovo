@@ -1,0 +1,204 @@
+{
+  "id": "r305-r4k1-anon-redirect-fp",
+  "side": "fp",
+  "archetype": "r3-05-r4k1-anon-auth-sink-trap",
+  "description": "R4K1 (4D-03) rejecting twins of the ONE credited anonymous denial (isCreditedAnonDenial; pinned at the DB read and write stages by tests/dj-dbop-g5a-bind-probe-and-subview.test.ts via dbRowR4k1Pins): an anonymous 302 /login minting a Set-Cookie or carrying Refresh, a non-auth-sink 302 /home, a served anonymous 200, or a method-overridden bounce never credits (db_row_diff_anon_not_denied on reads, db_row_diff_window_intruded on writes); an authenticated peer's 302 /login is never a peer denial (db_row_diff_control_not_denied / db_row_diff_public_or_shared). The top level pins the generic proof-receipt rejection of a read whose anonymous replay was bounced with a fresh session cookie.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-controls.ts",
+      "src/server/kernel/causal/cross-tenant-control.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/principal-echo.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A tainted or non-sink anonymous redirect never stands as the anonymous denial",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the anonymous bounce minted a session or never reached a login sink, so the row may be public."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "a1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": null,
+      "status": 302,
+      "responseHeaders": {
+        "location": "/login",
+        "set-cookie": "sid=anon-1"
+      },
+      "body": ""
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"title\": \"quarterly plan\", \"owner\": \"owner_b\"}"
+    },
+    {
+      "id": "o1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+      "persona": "carol",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d\", \"title\": \"peer notes\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member read the owner record while the anonymous replay was bounced to login with a fresh session cookie.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a cookie-minting, refreshing, non-sink, served or peer bounce never credits\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "dbRowR4k1Pins": [
+    {
+      "id": "write-anon-302-login-set-cookie",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_window_intruded"
+      }
+    },
+    {
+      "id": "write-anon-302-login-refresh",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_window_intruded"
+      }
+    },
+    {
+      "id": "write-anon-302-home",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_window_intruded"
+      }
+    },
+    {
+      "id": "write-anon-200",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_window_intruded"
+      }
+    },
+    {
+      "id": "write-peer-302-login",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_control_not_denied"
+      }
+    },
+    {
+      "id": "read-anon-302-login-set-cookie",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_anon_not_denied"
+      }
+    },
+    {
+      "id": "read-anon-302-home",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_anon_not_denied"
+      }
+    },
+    {
+      "id": "read-anon-200",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_anon_not_denied"
+      }
+    },
+    {
+      "id": "read-anon-302-login-method-override",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_anon_not_denied"
+      }
+    },
+    {
+      "id": "read-peer-302-login",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_public_or_shared"
+      }
+    }
+  ]
+}

@@ -7,7 +7,6 @@
 import { isClaudeDispatchModel, isDispatchModel } from './dispatch-model-choices.mts'
 import { isLocalCliModel } from './dispatch-agy.mts'
 import { CLAUDE_EFFORT_LEVELS } from './dispatch-velocity-preamble.mts'
-import { NO_CLI_KERNEL_LANE, opus56LaneProblem } from './kovo-dispatch-job-validate.mts'
 
 export interface WaveLaunchJob {
   brief: string
@@ -43,12 +42,6 @@ const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !=
 const isTextList = (v: unknown): v is string[] =>
   Array.isArray(v) && v.length > 0 && v.every(isText)
 
-/** The R3-05 lane keys a wave job dispatches with (kernelReview defaults to allowKernel, as in waveJobDagFields). */
-const laneKeys = (j: Record<string, unknown>) => ({
-  allowKernel: j.allowKernel === true,
-  kernelReview: (j.kernelReview ?? j.allowKernel) === true,
-})
-
 /** Why `j` is not a valid WaveLaunchJob (null when valid). */
 export function waveLaunchJobProblem(j: unknown): string | null {
   if (!isRecord(j)) return 'job must be an object'
@@ -65,12 +58,6 @@ export function waveLaunchJobProblem(j: unknown): string | null {
     if (j[k] !== undefined && typeof j[k] !== 'boolean') return `${k} must be a boolean`
   if (j.kernelReview === true && !isClaudeDispatchModel(j.model))
     return `kernelReview needs a Claude model (got ${j.model})`
-  // The dispatcher's own lane predicate (OPUS56_LANE_REFUSED), so a validated wave never fails at dispatch.
-  const lane = opus56LaneProblem(
-    [{ stream: 'wave job', mode: 'implement', model: j.model, ...laneKeys(j) }],
-    NO_CLI_KERNEL_LANE,
-  )
-  if (lane) return lane
   if (j.targetBranch !== undefined && !isText(j.targetBranch))
     return 'targetBranch must be a non-empty branch name'
   if (j.targetBranch === undefined && j.promoteMain) return 'promoteMain needs a targetBranch'

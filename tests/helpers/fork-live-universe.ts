@@ -96,7 +96,8 @@ const opposite = (twin: Twin): Twin => (twin === 'clean' ? 'vulnerable' : 'clean
 
 /**
  * Runs `body` in one universe of a target whose OTHER universe serves the opposite twin, so a hop that leaks across
- * universes flips the verdict. Every checked-out fork is counted against its disposal.
+ * universes flips the verdict. A `live` run binds no fork universe (a proof round of a forkable lab forks by itself).
+ * Every checked-out fork is counted against its disposal.
  */
 export async function universeProve(
   t: TestContext,
@@ -131,7 +132,10 @@ export async function universeProve(
   const { host, factLog } = loopbackProveHost(t, origin, MATRIX_PERSONAS, {
     browserPort: browserBinding(origin),
     sendWebsocket: 'loopback_broker',
-    forkUniverse: boundForkUniverse(port),
+    forkUniverse:
+      universe === 'fork'
+        ? boundForkUniverse(port)
+        : { kind: 'unavailable', reason: 'test_no_lab_fork' },
   })
   const script =
     protocol.prelude + (universe === 'live' ? body : `await kovo.fork(async () => {${body}})`)

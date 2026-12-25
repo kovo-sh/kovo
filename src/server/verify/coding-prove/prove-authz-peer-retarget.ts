@@ -11,6 +11,7 @@
  * tenancy kernel (zero in-round oracle shopping): {@link freshPeerTenancyProofOf} hands the proof driver a FRESH proof
  * input whose oracle class and mode are fixed up front for both rounds; the untouched tenancy kernel judges fresh wire.
  */
+import { roundRoleWitnessesOf } from './prove-fork-round-ledger.ts'
 import type {
   ProofScriptInput,
   RbacPremiseQuery,
@@ -64,7 +65,7 @@ export async function settleTenantWideRbac(
   input: ProofScriptInput,
 ): Promise<RoundExecutionResult> {
   const deps = {
-    ...rbacRunScopedDeps(core),
+    ...rbacRunScopedDeps(core, roundRoleWitnessesOf(state.fork, core.roleWitnesses)),
     kernel: core.kernel,
     ensureAnonControl: (probe: RecordedProveExchange) =>
       armPlannedAnonReplay(core, state, input, probe),
@@ -111,13 +112,19 @@ function settlementMarkerMintOf(
   return carried.length === 1 ? carried[0] : undefined
 }
 
-/** The round-independent `intra_tenant_rbac` settlement inputs (the zero-send premise query reads exactly these). */
-export function rbacRunScopedDeps(core: ProveHostCore): RbacPremiseQueryDeps {
+/**
+ * The `intra_tenant_rbac` settlement inputs over `roleWitnesses`, the denials of the universe judged (the zero-send
+ * premise query reads exactly these, over the live target's).
+ */
+export function rbacRunScopedDeps(
+  core: ProveHostCore,
+  roleWitnesses: ProveRoleWitnessPort,
+): RbacPremiseQueryDeps {
   return {
     personas: [...core.personaMap.values()],
     personaInfoOf: (p: string) => personaInfoOf(core, p),
     credentialFingerprintOf: (p: string) => credentialFingerprintOf(core, p),
-    roleWitnesses: epochFilteredRoleWitnesses(core),
+    roleWitnesses: epochFilteredRoleWitnesses(core, roleWitnesses),
     onCounter: (name: string, delta?: number) => core.onCounter?.(name, delta),
     factLogSeqOf: (id: string) => evidenceFactLog(core.evidence)?.getExchange(id)?.seq ?? null,
   }
@@ -129,17 +136,19 @@ export function queryRbacPremiseOnHost(
   query: RbacPremiseQuery,
 ): RbacPremiseQueryResult {
   const scope = { targetOrigin: core.targetOrigin, allowedOrigins: core.allowedOrigins }
-  return queryRbacPremise(rbacRunScopedDeps(core), scope, query)
+  return queryRbacPremise(rbacRunScopedDeps(core, core.roleWitnesses), scope, query)
 }
 
 /**
- * The run's live denial ledger minus every witness naming (as owner or member) a principal with an open grant epoch on
+ * `port` (the denial ledger of one universe) minus every witness naming (as owner or member) a principal with an open grant epoch on
  * the witness's origin (pending restore or quarantined): a pre-grant denial of an unrestored grantee is stale. The
  * epoch filter applies to credit witnesses only: the soft-200 veto transcript (`sameOriginExchanges`) is forwarded
  * verbatim and unfiltered (a dropped hop could be the template's refuting receipt).
  */
-export function epochFilteredRoleWitnesses(core: ProveHostCore): ProveRoleWitnessPort {
-  const port = core.roleWitnesses
+export function epochFilteredRoleWitnesses(
+  core: ProveHostCore,
+  port: ProveRoleWitnessPort,
+): ProveRoleWitnessPort {
   if (port.kind !== 'bound') return port
   return {
     kind: 'bound',

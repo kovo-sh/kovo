@@ -123,6 +123,8 @@ function sourceCasesOf(
         proved: [],
         corroborated: [],
         reviewed: [],
+        wireVetoes: [],
+        acquitted: new Set(),
         routes: items.map(c => ({ origin, method: c.method, pathTemplate: c.pathTemplate })),
         approvedOrigins: [origin],
       },

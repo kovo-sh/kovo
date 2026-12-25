@@ -77,6 +77,7 @@ import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { V9QuiesceHold } from '../live-egress.ts'
 import { KIS_RUN_STORAGE_CEILING_BYTES } from '../../run-safety-budgets.ts'
 import {
+  createForkRoleWitnessPort,
   createRoleWitnessPort,
   reportSeamVerdict,
   seamKernelSnapshotPort,
@@ -366,6 +367,9 @@ export function createSeamKernelPort(
         }),
     ),
     getRoleDenialWitnesses: createRoleWitnessPort(
+      st.seam.swarmRuntime?.liveRoleDenialLedger ?? null,
+    ),
+    forkRoleWitnesses: createForkRoleWitnessPort(
       st.seam.swarmRuntime?.liveRoleDenialLedger ?? null,
     ),
     sourceRepo: st.seam.v9RepoDir

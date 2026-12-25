@@ -34,6 +34,7 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
+import { UNTRACKED_COVERAGE_FACTS } from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
 import { SharedReceiptCapsules } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
 import {
   CONFIRMED_FINDINGS_FILE,
@@ -130,6 +131,7 @@ function poolOf(o: {
     llm,
     board,
     refusedWrites: new RefusedWriteFrontier(),
+    coverage: UNTRACKED_COVERAGE_FACTS,
     ledger: createSwarmRunLedger(),
     target: `${TARGET}/`,
     sessionPrefix: 'audit10',

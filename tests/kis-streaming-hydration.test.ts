@@ -362,8 +362,10 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
       [
         {
           id: 'lead-1',
+          origin: ORIGIN,
           method: 'post',
           pathTemplate: '/api/orgs/{id}/api-keys/rotate',
+          operationKey: 'POST /api/orgs/:id/api-keys/rotate',
           kisSnapshotId: 'kis-lead',
           evidence: {},
         },
@@ -376,6 +378,7 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
       read: sha => (reads.push(sha), blobs.get(sha) ?? null),
       dispose: () => void (disposed += 1),
     }),
+    client: { prepare: () => ({ all: () => [] }) }, // no earlier close recorded an event
     listBoardLeads: () => [],
     listPolicyCorroboratedAssessmentsForRun: () => [],
     listSourceEvidencedFindingsForRun: () => [],

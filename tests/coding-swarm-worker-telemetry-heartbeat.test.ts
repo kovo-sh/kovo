@@ -14,6 +14,7 @@ import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { renderRootWorkerBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
+import { UNTRACKED_COVERAGE_FACTS } from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   buildWorkerSystemPrompt,
@@ -43,7 +44,7 @@ test('the Root prompt carries progress facts (no solo probe workflow); a sub-wor
   const prompt = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'root')
   assert.equal(buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'root'), prompt)
   assert.ok(prompt.includes(SWARM_IMPACT_GOAL))
-  // The probe-first workflow line is a verify worker's; the Root fans areas out instead of probing solo.
+  // The sub-worker workflow line is a verify worker's; the Root fans areas out instead of probing solo.
   assert.ok(!prompt.includes(WORKER_WORKFLOW_LINE))
   assert.ok(
     buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'child_verify').includes(
@@ -60,7 +61,7 @@ test('the Root prompt carries progress facts (no solo probe workflow); a sub-wor
     area: 'area',
     brief: 'verify a concrete boundary',
   })
-  assert.match(WORKER_WORKFLOW_LINE, /before reading transitive helpers/)
+  assert.match(WORKER_WORKFLOW_LINE, /a suspect check is ruled out only on the wire/)
   assert.equal(
     brief.includes(WORKER_WORKFLOW_LINE),
     false,
@@ -123,6 +124,7 @@ test(
       llm,
       board,
       refusedWrites: new RefusedWriteFrontier(),
+      coverage: UNTRACKED_COVERAGE_FACTS,
       ledger: createSwarmRunLedger(),
       target: 'http://127.0.0.1:9/',
       sessionPrefix: 'c44-test',
@@ -294,6 +296,7 @@ test(
       llm,
       board,
       refusedWrites: new RefusedWriteFrontier(),
+      coverage: UNTRACKED_COVERAGE_FACTS,
       ledger: createSwarmRunLedger(),
       target: `${ORIGIN}/`,
       sessionPrefix: 'run-p27-counters',

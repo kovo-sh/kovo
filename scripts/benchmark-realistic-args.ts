@@ -309,8 +309,8 @@ Agentic runs need a worker-session-capable verifier:
 
 Recon cache (v5.1 inner loop):
   --reuse-recon <dir> snapshots Phase-0 discovery keyed by (app, seed, split, mode,
-  briefing variantHash). A hit seeds the run's Store with endpoints, endpoint_params,
-  api_dependencies, engine-redacted resource samples and persona session handles, then
+  briefing variantHash). A hit seeds the run's Store with endpoints, endpoint_params and
+  persona session handles, then
   lets the engine skip Phase-0 (its own phase0CompletedAt gate). Probing and verification
   always run for real; nothing about findings/facts/replay specs is cached. Cache hits
   replay the cached Phase-0 GET paths as benign requests so the discovery funnel stays

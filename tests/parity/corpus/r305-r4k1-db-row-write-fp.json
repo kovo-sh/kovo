@@ -1,0 +1,230 @@
+{
+  "id": "r305-r4k1-db-row-write-fp",
+  "side": "fp",
+  "archetype": "r3-05-r4k1-db-row-write-acceptance-trap",
+  "description": "R4K1 (4D-NA-01) rejecting twins of the ONE write acceptance (writeAccepted; pinned at the DB row stages by tests/dj-dbop-g5a-bind-probe-and-subview.test.ts via dbRowR4k1Pins): a peer own-row twin answered 202 Accepted (with or without a body), a 302 /login auth sink, a 307, a cross-origin 302, an empty 200, a 204 carrying bytes or a role-gated 403 never discharges (db_row_diff_control_not_denied); a 202 probe is never served (db_row_diff_probe_not_served); a bodyless 204 or PRG probe never meets an HTML interstitial denial (edge_challenge_not_authz -> db_row_diff_control_not_denied). The top level pins the generic proof-receipt rejection of a 204 archive whose peer twin was only 202-queued.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-controls.ts",
+      "src/server/kernel/causal/cross-tenant-control.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/principal-echo.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A 202-queued or redirect-only peer twin never discharges a bodyless DB row write",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: no synchronous peer write proves the peer holds the operation on its own row, so the denial may be a role gate."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"owner\": \"owner_b\", \"archived\": false}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f/archive",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f/archive",
+      "persona": "alice",
+      "status": 204,
+      "responseHeaders": {},
+      "body": "",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"owner\": \"owner_b\", \"archived\": true}"
+    },
+    {
+      "id": "o1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d/archive",
+      "persona": "carol",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true}",
+      "requestJson": {
+        "archived": true
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member archived the owner record with a 204 while a third-tenant peer was refused; the peer twin was only 202-queued.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f/archive"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a 202-queued, auth-sink, 307, cross-origin, empty or role-gated peer twin never discharges\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "dbRowR4k1Pins": [
+    {
+      "id": "write-202-peer",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_control_not_denied"
+      }
+    },
+    {
+      "id": "write-202-bodyless-peer",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_control_not_denied"
+      }
+    },
+    {
+      "id": "write-202-probe",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_probe_not_served"
+      }
+    },
+    {
+      "id": "write-302-login-peer",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_control_not_denied"
+      }
+    },
+    {
+      "id": "write-307-peer",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_control_not_denied"
+      }
+    },
+    {
+      "id": "write-302-cross-origin-peer",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_control_not_denied"
+      }
+    },
+    {
+      "id": "write-empty-200-peer",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_control_not_denied"
+      }
+    },
+    {
+      "id": "write-204-with-bytes-peer",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_control_not_denied"
+      }
+    },
+    {
+      "id": "write-403-role-gated-peer",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_control_not_denied"
+      }
+    },
+    {
+      "id": "write-204-probe-html-denial",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_control_not_denied"
+      }
+    },
+    {
+      "id": "write-303-prg-probe-html-denial",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_control_not_denied"
+      }
+    }
+  ]
+}

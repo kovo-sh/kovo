@@ -24,6 +24,7 @@ import {
   type ConfirmedOperationLedger,
   type WireLeadAccumulator,
   type WireLeadSelection,
+  type WireVetoedOperation,
 } from '../verify/leads/lead-admission.ts'
 import { ALTERNATE_WITNESSES_EVIDENCE_KEY } from '../verify/policy-corroboration/attorney-runner.ts'
 import { readKernelInputSnapshot } from '../verify/replay/kernel-input-snapshot.ts'
@@ -129,6 +130,17 @@ function accumulateSealedRows(
 }
 
 /**
+ * The strict wire vetoes of the run's sealed attempts, re-read from the durable rows (a resumed run's earlier attempts
+ * included). A row that fails to decode names no operation, so it vetoes nothing.
+ */
+export const sealedWireVetoesOf = (
+  storage: LiveRunGraph['storage'],
+  runId: string,
+  confirmed: Pick<ConfirmedOperationLedger, 'operations'>,
+): readonly WireVetoedOperation[] =>
+  accumulateSealedRows(storage, runId).accumulator.select(confirmed.operations()).wireVetoes
+
+/**
  * Pre-close settlement: select from sealed facts and upsert every selected lead into `verification_leads`. A
  * persistence failure is reported as one structured event, never thrown. An unreadable capsule may hide a refutation or
  * an anonymous 2xx on an operation, so it fails the selection closed (zero leads, counted on the settled event).
@@ -144,7 +156,7 @@ export function settleRunSessionLeads(
   )
   const selection: WireLeadSelection =
     unreadable > 0
-      ? { leads: [], drops: new Map(), refutingCapsules: 0 }
+      ? { leads: [], drops: new Map(), refutingCapsules: 0, wireVetoes: [] }
       : accumulator.select(confirmed.operations())
   // An unreadable capsule may hide a sealed attempt on any operation: the explore intake fails closed with it.
   const explore: UnprovedExploreSelection =

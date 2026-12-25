@@ -4,7 +4,8 @@
  *
  * Per case, the host:
  *   1. decides at `$0` what review it earns (`unified-intake.ts`): a sealed LIVE effect and a source-only case are both
- *      argued here, a vetoed or already settled one is not;
+ *      argued here, a vetoed or already settled one is not, nor one an earlier close of the run acquitted on the same
+ *      evidence (`acquittal-cache.ts`);
  *   2. projects the blinded case file (a sealed effect from the ONE witness picked by host wire facts: an endpoint whose
  *      witness settled `abstain.label_intentionally_open` is never re-argued on another draw, no multi-draw conviction
  *      fishing) and draws the per-call `submit_verdict` label permutation (`host-draw.ts`);
@@ -66,6 +67,12 @@ import {
   type LabelPermutation,
 } from './reviewer-reply.ts'
 import {
+  sealedAcquittalKeyOf,
+  sourceAcquittalKeyOf,
+  withoutAcquitted,
+  type AcquittalScope,
+} from './acquittal-cache.ts'
+import {
   settleTier2Assessment,
   thinWireGapOf,
   type AbstainAssessment,
@@ -95,13 +102,15 @@ import {
   type SourceReviewExclusion,
   type SourceReviewFactsOfRun,
   type SourceReviewSubject,
+  type WithholdsPriorJudgment,
 } from './unified-intake.ts'
 
 /**
  * The attorney's ENTIRE input: the shared system prompt, the case file, and this call's verdict tool. The
- * `VerdictOffer` half (label order, fact scope, decoded operation) is what the decoder checks the call against.
+ * `VerdictOffer` half (label order, fact scope, decoded operation) is what the decoder checks the call against. No field
+ * can carry what an earlier judge or worker said about the lead (`WithholdsPriorJudgment`).
  */
-export interface AttorneyBrief extends VerdictOffer {
+export interface AttorneyBrief extends VerdictOffer, WithholdsPriorJudgment {
   readonly leadId: string
   readonly system: string
   readonly caseFile: string
@@ -217,6 +226,8 @@ export interface LeadAbstention {
   readonly lead: StoredVerificationLead
   readonly assessment: AbstainAssessment
   readonly reply: DefenseAttorneyReply | null
+  /** The cache key of a `label_intentionally_open` acquittal; `null` for any other abstain. */
+  readonly acquittalKey: string | null
 }
 
 /** One source-only case's settled abstain (`reply: null`: the conversation failed or its last call was malformed). */
@@ -224,6 +235,8 @@ export interface SourceAbstention {
   readonly subject: SourceReviewSubject
   readonly settlement: Extract<SourceEvidenceSettlement, { kind: 'abstain' }>
   readonly reply: DefenseAttorneyReply | null
+  /** As on {@link LeadAbstention}. */
+  readonly acquittalKey: string | null
 }
 
 export type LeadJudgedOutcome =
@@ -277,6 +290,15 @@ export function alternateWitnessIdsOf(lead: StoredVerificationLead): readonly st
   const raw = lead.evidence[ALTERNATE_WITNESSES_EVIDENCE_KEY]
   return Array.isArray(raw) && raw.every((id): id is string => typeof id === 'string') ? raw : []
 }
+
+/** What this pass's acquittals are keyed on besides the case (an explore lead seals no capsule: its exchanges are). */
+const acquittalScopeOf = ({ repo }: Tier2JudgedPass): AcquittalScope => ({
+  intakeHeadSha: repo.intakeHeadSha,
+  witnessIdsOf: lead =>
+    lead.kisSnapshotId === null
+      ? lead.exchangeIds
+      : [lead.kisSnapshotId, ...alternateWitnessIdsOf(lead)],
+})
 
 /** The brief of one sealed case: a function of the case and the draw alone, so nothing withheld can reach it. */
 export function briefOfCase(
@@ -336,7 +358,7 @@ function refusedOutcome(
     detail,
     packetSha256: sha256Of([lead.id, reason, detail]),
   }
-  return { kind: 'abstain', abstention: { lead, assessment, reply: null } }
+  return { kind: 'abstain', abstention: { lead, assessment, reply: null, acquittalKey: null } }
 }
 
 const operationOf = (lead: StoredVerificationLead): string =>
@@ -347,7 +369,7 @@ const sha256Of = (value: unknown): string =>
 /** Build every brief BEFORE any call (one draw sequence, sealed effects first: a seeded replay is exact). */
 function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
   const { secrets, personaLabelOf, network } = pass
-  const intake = selectUnifiedReviewCandidates(
+  const candidates = selectUnifiedReviewCandidates(
     {
       leads: pass.leads,
       witnessesOf: (lead): LeadWitnesses => {
@@ -371,6 +393,7 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
     },
     draw,
   )
+  const intake = withoutAcquitted(candidates, acquittalScopeOf(pass), pass.source.acquitted)
   const decided: LeadJudgedOutcome[] = []
   const sealed: SealedBrief[] = []
   const sourceCases: SourceOnlyCase[] = []
@@ -499,7 +522,7 @@ type CountSpanClaim = (finding: SpanClaimFinding) => void
 /** Settle one sealed effect: `judged` through the Tier 2 gate, then only on a `consistent` span-claim report. */
 async function judge(
   pass: Tier2JudgedPass,
-  { lead, brief, probe, effect, bearing }: SealedBrief,
+  { lead, question, brief, probe, effect, bearing }: SealedBrief,
   count: CountSpanClaim,
 ): Promise<LeadJudgedOutcome> {
   const { outcome, postRun } = await converse(pass, brief)
@@ -541,7 +564,11 @@ async function judge(
   switch (verdict.tier) {
     case 'abstain': {
       const reply = outcome.kind === 'replied' ? outcome.reply : null
-      return { kind: 'abstain', abstention: { lead, assessment: verdict, reply } }
+      const acquittalKey =
+        verdict.reason === 'label_intentionally_open'
+          ? sealedAcquittalKeyOf(acquittalScopeOf(pass), lead, question)
+          : null
+      return { kind: 'abstain', abstention: { lead, assessment: verdict, reply, acquittalKey } }
     }
     case 'judged':
       pass.record(lead, verdict)
@@ -613,7 +640,11 @@ async function reviewSource(
       return { kind: 'source_evidenced' }
     case 'abstain': {
       const reply = outcome.kind === 'replied' ? outcome.reply : null
-      return { kind: 'source_abstain', abstention: { subject, settlement, reply } }
+      const acquittalKey =
+        settlement.reason === 'label_intentionally_open'
+          ? sourceAcquittalKeyOf(acquittalScopeOf(pass), sourceCase)
+          : null
+      return { kind: 'source_abstain', abstention: { subject, settlement, reply, acquittalKey } }
     }
     default:
       return assertNever(settlement, 'SourceEvidenceSettlement')

@@ -152,7 +152,8 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       }
       res.end(req.headers.cookie ?? '')
     })
-    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    // An explicit 32-cookie ceiling: the 40 cookies `/bake-many` mints must evict past it (the production default is larger).
+    const broker = new SealedRunBroker({ rejectUnauthorized: false, maxCookiesPerJar: 32 }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin)
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
@@ -654,21 +655,6 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     assert.equal(params.length, 2)
     assert.ok(params.some(p => p.name === '_csrf' && Boolean(p.isCsrf ?? p.is_csrf)))
     assert.ok(params.some(p => p.name === 'id' && Boolean(p.isObjectId ?? p.is_object_id)))
-  })
-
-  test('T1-10e: api_dependencies stores hashed sampleResourceIdHash and never raw secret token', async (t) => {
-    const { storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage)
-    const v4 = storage as unknown as V4StoreContract
-    const prod = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'POST', pathTemplate: '/api/orders', source: 'spa_crawl' })
-    const cons = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/orders/:id', source: 'spa_crawl' })
-    v4.recordApiDependency({
-      runId, producerEndpointId: prod.id, consumerEndpointId: cons.id, resourceKey: 'orderId',
-      sampleResourceIdHash: 'sha256:9f86d081', personaHandle: 'persona_a', observedTransitions: ['draft->paid'],
-    })
-    const deps = v4.listApiDependencies(runId)
-    assert.equal(deps.length, 1)
-    assert.equal(deps[0].resourceKey ?? deps[0].resource_key, 'orderId')
   })
 
   // --- Feature 12: kovo-worker:v4 Hardened Offline Toolchain ---
@@ -2531,60 +2517,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
 
   // --- Feature 10: SQLite App State & Producer-Consumer API Graph ---
 
-  test('T2-10c: POST /orders -> GET /orders/{id} producer-consumer dependency inferred from exchanges', async (t) => {
-    const fx = await startHttpFixture(t, (req, _b, res) => {
-      res.setHeader('Content-Type', 'application/json')
-      if (req.method === 'POST' && req.url === '/api/orders') {
-        res.statusCode = 201
-        res.end(JSON.stringify({ order: { id: 'ord_9911' } }))
-        return
-      }
-      res.end(JSON.stringify({ id: 'ord_9911' }))
-    })
-    const { storage } = makeStore(t)
-    const { runId, run, assetIds, personaMap } = await setupApprovedRun(storage, {
-      seeds: [fx.origin],
-      personas: [{ handle: 'persona_a', roleLabel: 'A', authKind: 'bearer', secret: 'tok-a' }],
-    })
-    const v4 = storage as unknown as V4StoreContract
-    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: fx.origin, method: 'POST', pathTemplate: '/api/orders', source: 'spa_crawl' })
-    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: fx.origin, method: 'GET', pathTemplate: '/api/orders/:id', source: 'spa_crawl' })
-
-    const llm = await startMockLlmServer(t, (call) => {
-      const serialized = JSON.stringify(call.body.input ?? [])
-      if (serialized.includes('"c_http_ord"')) {
-        return {
-          type: 'tool_call', callId: 'c_done_ord', name: 'complete_intent',
-          argumentsJson: JSON.stringify({ status: 'partial', summary: 'Observed producer exchange.' }),
-        }
-      }
-      return {
-        type: 'tool_call', callId: 'c_http_ord', name: 'request_http',
-        argumentsJson: JSON.stringify({ origin: fx.origin, method: 'POST', pathAndQuery: '/api/orders', persona: 'persona_a', body: '{}' }),
-      }
-    })
-    await saveModelProfile({
-      name: 'Tac', endpoint: llm.endpoint, model: 'mock-t', protocol: 'responses', key: 'sk-t210c-12345678',
-      priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'tactical',
-      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
-    }, storage, { skipConnectionCheck: true })
-    assert.ok(personaMap.has('persona_a'))
-    storage.addChainStep(run, {
-      title: 'Check /api/orders producer', hypothesis: 'Producer-consumer graph', category: 'broken-access-control',
-      priority: 70, targetAssetIds: assetIds,
-    })
-    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
-    const engine = new Execution(storage)
-    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-      engine.start()
-      engine.wake()
-      const deadline = Date.now() + 10_000
-      while (Date.now() < deadline && v4.listApiDependencies(runId).length === 0) await delay(80)
-      await stopExecution(engine as never)
-    })
-    assert.ok(v4.listApiDependencies(runId).length >= 1)
-  })
-
   test('T2-10d: Store.listEndpoints filters by untestedClass', async (t) => {
     const { storage } = makeStore(t)
     const { runId } = await setupApprovedRun(storage)
@@ -2596,14 +2528,13 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     assert.equal(filtered[0].pathTemplate ?? filtered[0].path_template, '/high')
   })
 
-  test('T2-10e: Store.runDetail exposes endpoints and apiDependencies for Surface Graph UI/API', async (t) => {
+  test('T2-10e: Store.runDetail exposes endpoints for Surface Graph UI/API', async (t) => {
     const { storage } = makeStore(t)
     const { runId } = await setupApprovedRun(storage)
     const v4 = storage as unknown as V4StoreContract
     v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/graph-check', source: 'openapi' })
     const detail = storage.runDetail(runId) as unknown as Record<string, unknown>
     assert.ok(Array.isArray(detail.endpoints), 'Expected runDetail().endpoints array')
-    assert.ok(Array.isArray(detail.apiDependencies), 'Expected runDetail().apiDependencies array')
   })
 
   // --- Feature 12: kovo-worker:v4 Hardened Offline Toolchain ---
@@ -3656,17 +3587,15 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
 
   // --- Feature 28: Drizzle SQLite v4 Schema & Lossless Migration ---
 
-  test('T2-28a: Store CRUD roundtrip for endpoints, endpoint_params, and api_dependencies', async (t) => {
+  test('T2-28a: Store CRUD roundtrip for endpoints and endpoint_params', async (t) => {
     const { storage } = makeStore(t)
     const { runId } = await setupApprovedRun(storage)
     const v4 = storage as unknown as V4StoreContract
     const ep1 = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'POST', pathTemplate: '/api/items', source: 'openapi' })
-    const ep2 = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/items/{id}', source: 'spa_crawl' })
+    v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/items/{id}', source: 'spa_crawl' })
     v4.upsertEndpointParam({ runId, endpointId: ep1.id, name: 'name', location: 'json', inferredType: 'string', source: 'openapi' })
-    v4.recordApiDependency({ runId, producerEndpointId: ep1.id, consumerEndpointId: ep2.id, resourceKey: 'itemId', personaHandle: 'persona_a' })
     assert.equal(v4.listEndpoints(runId).length, 2)
     assert.equal(v4.listEndpointParams(runId, ep1.id).length, 1)
-    assert.equal(v4.listApiDependencies(runId).length, 1)
   })
 
   test('T2-28b: Store CRUD roundtrip for second_order_canaries', async (t) => {
@@ -4419,7 +4348,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
 // ============================================================================
 
 describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 cases)', () => {
-  test('T4-01: SIGKILL crash recovery preserves v4 endpoints, api_dependencies, second_order_canaries, replay_specs.attempt_count and pauses running workers', async (t) => {
+  test('T4-01: SIGKILL crash recovery preserves v4 endpoints, second_order_canaries, replay_specs.attempt_count and pauses running workers', async (t) => {
     const dir = makeTempDir(t, 'kovo-v4-sigkill-')
     let savedRunId = ''
     let savedAid = ''
@@ -4434,9 +4363,8 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
       const { runId, run } = await setupApprovedRun(s1)
       savedRunId = runId
       const v4 = s1 as unknown as V4StoreContract
-      const p = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'POST', pathTemplate: '/api/orders', source: 'spa_crawl' })
-      const c = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/orders/{id}', source: 'spa_crawl' })
-      v4.recordApiDependency({ runId, producerEndpointId: p.id, consumerEndpointId: c.id, resourceKey: 'id', personaHandle: 'persona_a' })
+      v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'POST', pathTemplate: '/api/orders', source: 'spa_crawl' })
+      v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/orders/{id}', source: 'spa_crawl' })
       const aid = randomUUID()
       savedAid = aid
       s1.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
@@ -4464,7 +4392,6 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
     assert.equal(activeLeft.length, 0)
     const v4b = s2 as unknown as V4StoreContract
     assert.equal(v4b.listEndpoints(savedRunId).length, 2)
-    assert.equal(v4b.listApiDependencies(savedRunId).length, 1)
     assert.equal(listSecondOrderCanaryRows(s2, savedRunId).length, 1)
     const rsRow = s2.client.prepare('SELECT attempt_count FROM replay_specs WHERE run_id = ?').get(savedRunId) as { attempt_count: number }
     assert.ok(rsRow.attempt_count >= 2)

@@ -1,7 +1,8 @@
 /**
  * C2-W0 M1 (seam edge E1): the live role-denial ledger is canonical-universe custody. A prove-host fork-dial hop
  * (`kovo.fork`) reaches a lab fork, yet its exchange records the canonical origin; its grants and refusals never
- * enter the ledger (`rbac.live_denial_ledger.fork_excluded` counts each), while canonical hops still pair.
+ * enter the ledger (`rbac.live_denial_ledger.fork_excluded` counts each), while canonical hops still pair. The proof
+ * round on a fork reads that fork's own ledger: only its denials are credited, and live hops only veto.
  *
  * Unmocked: the real broker dials two real loopback apps (canonical + fork) through the real live egress transport,
  * the real host fact log and the real `LiveRoleDenialLedger`.
@@ -26,6 +27,7 @@ import {
   type V9EgressCtx,
   type V9EngineHttpRequest,
 } from '../src/server/engine/live-egress.ts'
+import { createForkRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -180,5 +182,55 @@ describe('fork-dialed exchanges never enter the canonical live role-denial ledge
     assert.ok(h.ledger.pairs().length > 0, 'canonical denial pair recorded')
     const transcript = h.ledger.sameOriginExchanges(h.origin)
     assert.equal(transcript.kind === 'complete' ? transcript.exchanges.length : -1, 2)
+  })
+})
+
+describe("a proof round's own fork ledger", () => {
+  const openFork = (h: Awaited<ReturnType<typeof harness>>, forkId: string) => {
+    const port = createForkRoleWitnessPort(h.ledger)
+    assert.ok(port.kind === 'bound')
+    const roles = port.open(forkId)
+    assert.ok(roles.witnesses.kind === 'bound')
+    return { ...roles, witnesses: roles.witnesses }
+  }
+
+  it('credits the denial seen on that fork, never on the live target or another fork', async t => {
+    const h = await harness(t)
+    const own = openFork(h, 'fork-9f2c')
+    const sibling = openFork(h, 'fork-other')
+    assert.equal(await h.send('ada', 'fork'), 200)
+    assert.equal(await h.send('mia', 'fork'), 403)
+    const [witness] = own.witnesses.witnesses()
+    assert.equal(witness?.kind, 'operation_denial')
+    assert.equal(witness.memberExchange.persona, 'mia')
+    const order = own.witnesses.dispatchOrderOf(witness.memberExchange)
+    assert.ok(order !== null && order.sentAfter > 0, 'the refusal was sent after the grant landed')
+    assert.equal(sibling.witnesses.witnesses().length, 0)
+    assert.equal(h.ledger.pairs().length, 0, 'no live premise')
+    own.close()
+    assert.equal(h.ledger.forks.ledgerOf('fork-9f2c'), null)
+    assert.equal(own.witnesses.witnesses().length, 0, 'closed with its fork')
+  })
+
+  it('a live grant or refusal never completes a fork pair, and its hops only veto there', async t => {
+    const h = await harness(t)
+    const own = openFork(h, 'fork-9f2c')
+    assert.equal(await h.send('ada', 'canonical'), 200)
+    assert.equal(await h.send('mia', 'canonical'), 403)
+    assert.equal(await h.send('mia', 'fork'), 403)
+    assert.equal(own.witnesses.witnesses().length, 0)
+    const seen = own.witnesses.sameOriginExchanges(h.origin)
+    assert.ok(seen.kind === 'complete')
+    assert.equal(seen.exchanges.length, 3)
+    assert.equal(seen.backfilled.size, 2, 'the two live hops are veto-only')
+    h.ledger.markOriginTruncated(h.origin)
+    assert.equal(own.witnesses.sameOriginExchanges(h.origin).kind, 'truncated')
+  })
+
+  it('run close drops every fork ledger still open', async t => {
+    const h = await harness(t)
+    openFork(h, 'fork-9f2c')
+    h.ledger.dispose()
+    assert.equal(h.ledger.forks.ledgerOf('fork-9f2c'), null)
   })
 })

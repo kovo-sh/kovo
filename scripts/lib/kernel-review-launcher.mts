@@ -3,8 +3,8 @@
  * dispatch-worker session; no Gemini reviewer exists).
  *   - Reviewer (default): a fresh dispatch-worker session on the regular Opus standard route (host login) in implement
  *     mode with the reviewer-only args. Opus Cyber (the proxy custody route) is never picked automatically.
- *   - Reviewer, `--reviewer-route cyber`: the same session on Opus Cyber (dispatch-worker `--model opus-cyber`, which
- *     pins its model from the node's cyber custody file). Only the post-merge route ladder asks for it, after this
+ *   - Reviewer, `--reviewer-route cyber`: the same session on Opus Cyber (dispatch-worker `--model opus-cyber-56`, the
+ *     tier that pins the reviewer model from the node's cyber custody file). Only the post-merge route ladder asks for it, after this
  *     review's standard-route session safety-stopped or hit an Opus outage (kernel-review-route.mts). It fails closed
  *     (`proxyModelRefusal`, `proxy-model-mismatch`) when the custody file pins any model but the attributed reviewer
  *     model: a review never runs on another model under this reviewer's `Reviewed-by:` trailer. A missing custody
@@ -22,7 +22,9 @@ import { fileURLToPath } from 'node:url'
 import {
   OPUS_CYBER_MODEL,
   PROXY_MODEL_MISMATCH_REASON,
+  cyberTierPinning,
   loadCyberEnv,
+  workerModelPinArgv,
 } from './dispatch-cyber-env.mts'
 import { KERNEL_REVIEW_MODEL } from './kernel-review-spillover-fallback.mts'
 import { R305_PROMPT_CACHE_TTL } from './r305-review-receipt.mts'
@@ -62,19 +64,18 @@ export function reviewerLaunch(o: {
     return `--reviewer-model must be the Opus reviewer ${KERNEL_REVIEW_MODEL} (every kernel reviewer session is Opus), got "${o.reviewerModel}"`
   // The reviewer model rides the session command: the node's dispatch-worker pins it (Opus: its frame check; Cyber:
   // a custody pin naming another model refuses `proxy-model-mismatch` on the node, a typed Cyber outage).
-  const expect = ['--expected-model', o.reviewerModel]
   if (o.reviewerRoute === undefined)
     return {
       route: 'opus',
       program: DISPATCH_WORKER,
-      flags: [...OPUS_FLAGS, ...expect],
+      flags: [...OPUS_FLAGS, ...workerModelPinArgv(o.reviewerModel)],
       tail: REVIEW_ARGS,
     }
   if (o.reviewerRoute !== 'cyber') return `--reviewer-route must be cyber, got "${o.reviewerRoute}"`
   return {
     route: 'cyber',
     program: DISPATCH_WORKER,
-    flags: [...OPUS_FLAGS, '--model', OPUS_CYBER_MODEL, ...expect],
+    flags: [...OPUS_FLAGS, ...workerModelPinArgv(o.reviewerModel, OPUS_CYBER_MODEL)],
     tail: REVIEW_ARGS,
   }
 }
@@ -90,7 +91,7 @@ export function proxyModelRefusal(
   env: NodeJS.ProcessEnv,
 ): string | null {
   if (launch.route !== 'cyber') return null
-  const custody = loadCyberEnv(OPUS_CYBER_MODEL, env)
+  const custody = loadCyberEnv(cyberTierPinning(OPUS_CYBER_MODEL, reviewerModel), env)
   if (!custody.ok || custody.model === reviewerModel) return null
   return `${PROXY_MODEL_MISMATCH_REASON}: proxy pins ${sanitizeText(custody.model, 80)}, reviewer model is ${reviewerModel}`
 }

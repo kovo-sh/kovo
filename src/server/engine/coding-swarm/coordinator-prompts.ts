@@ -110,10 +110,11 @@ export function renderRootBrief(f: RootBriefFacts): string {
     planePointersLine(f.targetMode),
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
       'any time).',
-    'Default split (yours to change; same tools): finders sweep disjoint areas and post kovo-board leads; as ' +
-      'wait_for_workers or a board update shows a lead, a prover spawned with lead: N opens on it and its source lines.',
-    'Worker briefs: a finder gets an area; a prover gets one focused hypothesis (handler, exact HTTP verb) to ' +
-      'settle with a kovo.prove script (plain `kovo-run`, no flag).',
+    'Default split (yours to change; same tools): finders read disjoint areas and post kovo-board leads; provers ' +
+      'triage leads in source, then settle them with a kovo.prove script (plain `kovo-run`, no flag).',
+    'Worker briefs: a finder gets an area; a prover gets one or more leads or hypotheses (handler, exact HTTP verb). ' +
+      'Spawned with lead: N it opens on that lead and its source lines; put further leads in its brief or send them ' +
+      'with message_worker.',
     ...focusReportLines(f.focusReport),
     ...focusEndpointLines(f.focusEndpoints),
   ].join('\n')

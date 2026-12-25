@@ -4,8 +4,8 @@
  * per-plan executor of the kovo-dispatch CLI, so a single job and every `--dag` node escalate identically (a DAG
  * node reports `exit=0` the moment any tier lands, so its dependents run; only an exhausted ladder fails it).
  *
- * Ladder: opus-56 -> opus -> sol-fast -> sol-6 -> neon -> opencode. A job starts at its own model's rung (a non-kernel
- * implement job with no model starts at opus-56, claude-opus-5-6; OPUS56-NONCYBER-PHASE-IN); an off-ladder model
+ * Ladder: opus -> sol-fast -> sol-6 -> neon -> opencode. A job starts at its own model's rung (`opus-56`, a synonym of
+ * `opus`, starts at the opus rung); an off-ladder model
  * (fable, sol, carbon, ...) never escalates (bar fable's Tier-1.5 cyber hop below). Each retry reuses the same
  * `--stream` (the preserved agents/<stream> worktree + `.kovo-handoff.json`). Every failed sol-fast / sol-6 rung is
  * appended to that handoff's `codexAttempts` ({ model, exit, reason, ts }); `neon` is admitted only by that proof
@@ -107,13 +107,12 @@ export const OPENCODE_WORKER_TIER_ARGS = Object.freeze([
   'opencode',
 ])
 /**
- * OPUS56-NONCYBER-PHASE-IN: the plain (non-cyber) claude-opus-5-6 alias, the default of a non-kernel implement job.
- * It has no cyber tier (`cyberTierFor` is null), so any trigger on it (exit 42, quota) falls straight to `opus`.
+ * Accepted synonym of `opus` (both run claude-opus-5-6). It escalates from the `opus` rung: retrying `opus` itself
+ * would re-run the model that just stopped.
  */
 export const OPUS56_MODEL = 'opus-56'
 /** The default implement ladder, in escalation order. */
 export const AUTO_ESCALATE_LADDER: readonly string[] = Object.freeze([
-  OPUS56_MODEL,
   'opus',
   ...GEMINI_PREREQ_CODEX_RUNGS,
   'neon',
@@ -161,10 +160,11 @@ export function nextEscalationModel(
   { mode, cyberReady }: { mode: string; cyberReady(): boolean },
 ): string | null {
   // Tier 1.5 (`--model opus-cyber|fable-cyber`) stays off AUTO_ESCALATE_LADDER: the shared safety-stop hop only.
-  const cyber = cyberHopTier(model, reason, cyberReady)
+  const rung = model === OPUS56_MODEL ? 'opus' : model
+  const cyber = cyberHopTier(rung, reason, cyberReady)
   if (cyber) return cyber
   if (mode !== 'implement') return null
-  return nextLadderModel(cyberBaseModel(model) ?? model)
+  return nextLadderModel(cyberBaseModel(rung) ?? rung)
 }
 
 /** The typed cyber refusal (custody miss / proxy model mismatch) on the last kovo-dispatch DONE line, else null. */

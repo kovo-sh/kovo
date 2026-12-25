@@ -45,7 +45,10 @@ test('the Root routes to the root head', () => {
 })
 
 test('the opening tail follows the session kind', () => {
-  assert.match(SESSION_OPENING_TAIL[sessionKindOf(child)], /kovo-run, or prove .* kovo\.prove/)
+  assert.match(
+    SESSION_OPENING_TAIL[sessionKindOf(child)],
+    /a finder reads and posts leads; a prover triages in source/,
+  )
   assert.notEqual(SESSION_OPENING_TAIL.root, SESSION_OPENING_TAIL.child_verify)
   assert.match(
     SESSION_OPENING_TAIL.root,

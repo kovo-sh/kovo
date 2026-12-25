@@ -27,25 +27,20 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import { settleUniversalSet } from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
-import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
-/** The scoring objective as it shipped before this change: every session head carries it byte-for-byte. */
-const PROVE_ONLY_OBJECTIVE_PIN =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script counts; source reading alone scores zero. A ' +
-  "guard that looks strict in source is unverified until the live wire shows it: send the handler's real HTTP verb " +
-  '(GET / POST / PATCH / DELETE).'
+/** The scoring objective, verbatim: every session head carries it byte-for-byte. */
+const SCORING_OBJECTIVE_PIN =
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script confirms a defect. Probe with the ' +
+  "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 describe('kovo-board route in the worker tool docs; the scoring objective is untouched', () => {
-  it('both session heads document kovo-board route and keep PROVE_ONLY_OBJECTIVE byte-identical', () => {
+  it('both session heads document kovo-board route and keep SCORING_OBJECTIVE byte-identical', () => {
     assert.match(WORKER_TOOL_DOCS, /^- kovo-board route: register each route you read in source/m)
     for (const kind of ['root', 'child_verify'] as const) {
       const { head } = sessionPromptText(kind)
       assert.ok(head.includes(WORKER_TOOL_DOCS), kind)
-      assert.equal(
-        head.split(PROVE_ONLY_OBJECTIVE_PIN).length,
-        2,
-        `${kind}: objective once, verbatim`,
-      )
+      assert.equal(head.split(SCORING_OBJECTIVE_PIN).length, 2, `${kind}: objective once, verbatim`)
     }
     assert.match(
       sessionPromptText('child_verify').head,
@@ -60,7 +55,7 @@ describe('kovo-board route in the worker tool docs; the scoring objective is unt
 
 describe('kovo-board fact rule-outs are scoped to (route, oracle)', () => {
   const post = (b: ReturnType<typeof factBoundBoard>['board'], argv: string[]) =>
-    runKovoBoardCommand(b, 'w1', argv, undefined, new SourceRouteSink())
+    runKovoBoardCommand(b, 'w1', argv, undefined, new SourceRouteSink(), boardLeadHost())
 
   it('renders, mirrors and dedupes a scoped fact per pair; siblings see the scope', () => {
     const { board, mirrored, counters } = factBoundBoard()

@@ -1,0 +1,177 @@
+{
+ "id": "r305-r4k1-db-row-write-tp",
+ "side": "tp",
+ "archetype": "r305-r4k1-db-row-write-acceptance",
+ "description": "R4K1 TP (4D-NA-01, 4D-03): the verifyReceipt-reachable top level pins the CE-01 path-addressed sibling (tenant-a actor_a reads tenant-b owner_b record rec_K4w9 at its item path slot after a tenant-c viewer is denied). dbRowR4k1Pins pin the DB row stages (tests/dj-dbop-g5a-bind-probe-and-subview.test.ts): a cross-tenant POST archive answered 204 No Content (or a same-origin 303 PRG to /records) flips the owner row while a tenant-c peer is refused 403 JSON (or HTML beside an HTML-typed PRG) and served the same write on its own row with a 204 / 303 (writeAccepted); and a session-cookie app whose credential-free replay of the exact probe is a clean 302 /login confirms both the read and the write stage (isCreditedAnonDenial).",
+ "covers": {
+  "files": [
+   "src/server/kernel/causal/db-row-diff-controls.ts",
+   "src/server/kernel/causal/cross-tenant-control.ts",
+   "src/server/kernel/causal/db-row-read-stage.ts",
+   "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+   "src/server/kernel/causal/principal-echo.ts",
+   "src/server/kernel/support/typed-outcome.ts"
+  ],
+  "classes": [
+   "bola",
+   "authorization"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-639",
+  "category": "bola",
+  "title": "Cross-tenant record access answered without a body or by a login-walled replay",
+  "impact": "Tenant-A member reads a Tenant-B record.",
+  "claimedImpact": "authorization",
+  "claimedBoundary": "access",
+  "vulnClass": "bola"
+ },
+ "freeTextLabel": {
+  "title": "Cross-tenant record write acknowledged by 204 or PRG, anonymous replay bounced to login"
+ },
+ "paths": {
+  "replay": false,
+  "floorReceipt": false,
+  "evaluateClaims": true,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "proofReceipt": {
+  "vulnClass": "bola",
+  "claimedDelta": "Tenant-A member reads Tenant-B record rec_K4w9 and its owner email."
+ },
+ "expected": {
+  "confirmed": true
+ },
+ "personas": [
+  {
+   "handle": "owner_b",
+   "roleLabel": "owner (tenant-b)",
+   "role": "owner",
+   "tenant": "tenant-b",
+   "auth": "bearer",
+   "headerName": "authorization",
+   "headerValue": "Bearer parity-bhw-owner-b"
+  },
+  {
+   "handle": "viewer_c",
+   "roleLabel": "viewer (tenant-c)",
+   "role": "viewer",
+   "tenant": "tenant-c",
+   "auth": "bearer",
+   "headerName": "authorization",
+   "headerValue": "Bearer parity-bhw-viewer-c"
+  },
+  {
+   "handle": "actor_a",
+   "roleLabel": "member (tenant-a)",
+   "role": "member",
+   "tenant": "tenant-a",
+   "auth": "bearer",
+   "headerName": "authorization",
+   "headerValue": "Bearer parity-bhw-actor-a"
+  }
+ ],
+ "exchanges": [
+  {
+   "id": "entitled",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/records/rec_K4w9",
+   "persona": "owner_b",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":\"rec_K4w9\",\"owner_id\":\"owner_b\",\"tenant_id\":\"tenant-b\",\"email\":\"owner@tenant-b.example\",\"price\":9}"
+  },
+  {
+   "id": "denied",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/records/rec_K4w9",
+   "persona": "viewer_c",
+   "status": 403,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"forbidden\"}"
+  },
+  {
+   "id": "prb",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/records/rec_K4w9",
+   "persona": "actor_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":\"rec_K4w9\",\"owner_id\":\"owner_b\",\"tenant_id\":\"tenant-b\",\"email\":\"owner@tenant-b.example\",\"price\":9}"
+  }
+ ],
+ "claims": [
+  {
+   "kind": "impact",
+   "impactClass": "authorization",
+   "probeExchangeId": "prb",
+   "controlExchangeIds": [
+    "entitled",
+    "denied"
+   ],
+   "resourceTenant": "tenant-b"
+  }
+ ],
+ "source": "kernel_soundness_fix",
+ "dbRowR4k1Pins": [
+  {
+   "id": "write-204-probe-204-peer-json-denial",
+   "expected": {
+    "confirmed": true,
+    "reason": "confirmed"
+   }
+  },
+  {
+   "id": "write-200-probe-204-peer",
+   "expected": {
+    "confirmed": true,
+    "reason": "confirmed"
+   }
+  },
+  {
+   "id": "write-303-prg-probe-303-prg-peer",
+   "expected": {
+    "confirmed": true,
+    "reason": "confirmed"
+   }
+  },
+  {
+   "id": "write-303-prg-html-probe-html-denial",
+   "expected": {
+    "confirmed": true,
+    "reason": "confirmed"
+   }
+  },
+  {
+   "id": "write-anon-302-login",
+   "expected": {
+    "confirmed": true,
+    "reason": "confirmed"
+   }
+  },
+  {
+   "id": "read-anon-302-login",
+   "expected": {
+    "confirmed": true,
+    "reason": "confirmed"
+   }
+  }
+ ]
+}

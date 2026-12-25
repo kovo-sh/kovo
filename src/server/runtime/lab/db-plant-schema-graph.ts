@@ -8,6 +8,7 @@ import type {
   DbColumnSchema,
   DbEngine,
   DbSchemaGraph,
+  DbRelation,
   DbTableSchema,
   DbValueClass,
 } from './db-plant.ts'
@@ -43,6 +44,7 @@ function columnFill(row: JsonRow, key: string, what: string): DbColumnFill {
 }
 
 interface MutableTable {
+  relation: DbRelation
   readonly columns: Map<string, DbColumnSchema>
   readonly pk: { column: string; seq: number }[]
   readonly fks: Map<
@@ -63,16 +65,28 @@ export function buildSchemaGraph(
   const tableOf = (name: string): MutableTable => {
     const existing = tables.get(name)
     if (existing) return existing
-    const created: MutableTable = { columns: new Map(), pk: [], fks: new Map(), uniques: new Map() }
+    const created: MutableTable = {
+      relation: { schema: null, name },
+      columns: new Map(),
+      pk: [],
+      fks: new Map(),
+      uniques: new Map(),
+    }
     tables.set(name, created)
     return created
   }
   for (const r of columns) {
     const len = r['len'] === null ? null : num(r, 'len', 'columns')
-    tableOf(str(r, 't', 'columns')).columns.set(str(r, 'c', 'columns'), {
+    const table = tableOf(str(r, 't', 'columns'))
+    // Only an engine with schemas renders the pair; elsewhere the graph key is the table's own name.
+    if (r['ns'] !== undefined)
+      table.relation = { schema: str(r, 'ns', 'columns'), name: str(r, 'rel', 'columns') }
+    table.columns.set(str(r, 'c', 'columns'), {
       declaredType: str(r, 'ty', 'columns'),
       valueClass: valueClass(r, 'cls', 'columns'),
       maxLength: len,
+      // SQLite renders none: its text form reads each cell's own storage class.
+      binary: r['bin'] !== undefined && num(r, 'bin', 'columns') === 1,
       fill: columnFill(r, 'fill', 'columns'),
     })
   }
@@ -106,6 +120,7 @@ export function buildSchemaGraph(
   for (const [name, t] of tables) {
     const single = [...t.fks.values()].filter(parts => parts.length === 1).map(parts => parts[0]!)
     graph.set(name, {
+      relation: t.relation,
       columns: t.columns,
       primaryKey: primaryKeyOf(t),
       foreignKeys: single.map(fk => {

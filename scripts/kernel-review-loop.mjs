@@ -79,7 +79,7 @@ export const DEFAULT_MAX_ROUNDS = 5
 export const MAX_ROUNDS_CAP = 20
 export const DEFAULT_MAX_FUZZ_FIXES = 2
 export const DEFAULT_FUZZ_TEST = 'tests/kernel-property-fn-fp-fuzzer.test.ts'
-export const DEFAULT_REVIEWER_MODEL = 'claude-opus-5-5'
+export const DEFAULT_REVIEWER_MODEL = 'claude-opus-5-6'
 export { CORPUS_DIR, FORMAT_RETRY_BUDGET, buildAuthorPrompt, buildReviewerPrompt }
 /** Files an independent reviewer may commit (negative-control corpus + the parity ratchet it may have to prune). */
 export const REVIEWER_WRITABLE_RE = /^tests\/(?:parity\/|path-parity\.test\.ts$)/
@@ -115,7 +115,7 @@ Options:
   --fuzz-attested <sha>   The caller already ran the fuzz suite green at <sha> on a pool node: the gate is green only
                           while the worktree is exactly <sha> and clean (needs --max-rounds 1 --max-fuzz-fixes 0).
   --reviewer-model <id>   Reviewer model id for the Reviewed-by trailer: the Opus reviewer ${DEFAULT_REVIEWER_MODEL} (the default).
-  --reviewer-route cyber  Run the Opus reviewer on Opus Cyber (dispatch-worker --model opus-cyber; post-merge safety-stop ladder).
+  --reviewer-route cyber  Run the Opus reviewer on Opus Cyber (dispatch-worker --model opus-cyber-56; post-merge safety-stop ladder).
   --review-id <id>        Close this open post-review (Post-review: pending <id>, or expedited-<sha12> for an
                           Expedited-kernel-fix: commit): the reviewer commit must also carry Closes-post-review: <id>,
                           and approval requires check-kernel-review.ts --list-pending to report it closed.

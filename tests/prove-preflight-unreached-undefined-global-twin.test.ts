@@ -1,0 +1,54 @@
+/**
+ * Rung-1 guard (<5s, $0, no network): the `undefined_global` preflight refusal fires only on a call every round run
+ * reaches and whose `ReferenceError` fails the round. TP twins (code that may never run, or a throw a `.catch()` /
+ * `catch` absorbs) are admitted with an advisory warning; clean twins (an unconditional uncaught call) stay refused.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
+
+const SEND = `await kovo.http('alice', 'GET /items')`
+
+describe('undefined_global refuses only reached, uncaught calls', () => {
+  it('admits a call that never runs or whose throw is swallowed', () => {
+    for (const script of [
+      `function unused() { setTimeout(() => 1, 1) }\n${SEND}`,
+      `const later = () => new AbortController()\n${SEND}`,
+      `if (false) performance.now()\n${SEND}`,
+      `const r = ${SEND.slice(6)}\nconst t = r.status === 0 ? performance.now() : 0`,
+      `${SEND}\nreturn\nsetTimeout(() => 1, 1)`,
+      `for (const x of []) new AbortController()\n${SEND}`,
+      `await Promise.resolve().then(() => performance.now()).catch(() => null)\n${SEND}`,
+      `await new Promise(r => setTimeout(r, 1)).catch(() => null)\n${SEND}`,
+      `await (async () => { new AbortController() })().catch(() => null)\n${SEND}`,
+      `try { await new Promise(r => setTimeout(r, 1)) } catch { console.log('none') }`,
+    ]) {
+      const out = preflightProofTypeScript(script)
+      assert.equal(out.ok, true, `${script}\n${JSON.stringify(out.hardErrors)}`)
+      assert.ok(
+        out.warnings.some(w => /is not defined in the proof-script realm/.test(w.message)),
+        script,
+      )
+    }
+  })
+
+  it('still refuses the unconditional uncaught twins', () => {
+    for (const script of [
+      `${SEND}\nawait new Promise(r => setTimeout(r, 500))`,
+      `${SEND}\nawait (new Promise(r => { setTimeout(r, 500) }))`,
+      `const t = (() => performance.now())()`,
+      `await (async () => { new AbortController() })()`,
+      `const r = ${SEND.slice(6)}\nif (r.status !== 200) throw new Error('setup')\nnew AbortController()`,
+      `do { setTimeout(() => 1, 1) } while (false)`,
+      `try { performance.now() } finally { console.log('done') }`,
+      `const r = ${SEND.slice(6)}\nawait kovo.prove({ setup: r, probe: () => fetch(new Request('/x')) })`,
+    ]) {
+      const out = preflightProofTypeScript(script)
+      assert.deepEqual(
+        out.hardErrors.map(e => e.kind),
+        ['undefined_global'],
+        script,
+      )
+    }
+  })
+})

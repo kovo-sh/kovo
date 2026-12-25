@@ -205,7 +205,7 @@ test('M5-5 cli.ts parses v4 local-lab flags cleanly', () => {
   assert.equal(opts.sarifPath, '/tmp/out.sarif')
 })
 
-test('M5-6 Surface Graph SSR route renders endpoints, endpoint_params, and api_dependencies from SQLite', async t => {
+test('M5-6 Surface Graph SSR route renders endpoints and endpoint_params from SQLite', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-m5-surface-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   let runId = ''
@@ -230,7 +230,7 @@ test('M5-6 Surface Graph SSR route renders endpoints, endpoint_params, and api_d
       workerConcurrency: 1,
       workerMaxTurns: 10,
     }).id
-    const producer = storage.upsertEndpoint({
+    storage.upsertEndpoint({
       runId,
       scopeRevision: 1,
       origin: 'https://northstar.example',
@@ -261,14 +261,6 @@ test('M5-6 Surface Graph SSR route renders endpoints, endpoint_params, and api_d
       location: 'query',
       source: 'openapi',
     })
-    storage.recordApiDependency({
-      runId,
-      producerEndpointId: producer.id,
-      consumerEndpointId: consumer.id,
-      resourceKey: 'orderId',
-      personaHandle: 'user_a',
-      observedTransitions: ['draft', 'submitted'],
-    })
     consumerId = consumer.id
     storage.close()
   }
@@ -288,6 +280,4 @@ test('M5-6 Surface Graph SSR route renders endpoints, endpoint_params, and api_d
   assert.match(plain, /\borderId\b/)
   assert.match(plain, /\binclude\b/)
   assert.match(plain, /\b(?:query|path)\b/i)
-  assert.match(plain, /API dependencies/i)
-  assert.match(plain, /(?:GET|POST)\s+\/api\/orders[\s\S]*?(?:→|->)[\s\S]*?\/api\/orders\/\{?orderId\}?/i)
 })

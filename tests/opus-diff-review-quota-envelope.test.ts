@@ -194,7 +194,7 @@ const proxyDeps = (over: ReviewRouteDeps): ReviewRouteDeps => ({
   authWarning: () => null,
   proxyCustody: () => ({
     ok: true,
-    model: 'claude-opus-5-5',
+    model: 'claude-opus-5-6',
     authEnv: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9/proxy', ANTHROPIC_AUTH_TOKEN: 'test-token' },
   }),
   ...over,
@@ -285,7 +285,7 @@ const strayPayload = (stray: Record<string, unknown>) =>
 test('a stray P2 finding beside a valid P0 keeps the P0 (parser level)', () => {
   const parsed = parseReviewerStdout(strayPayload({ severity: 'P2', ruleId: 'R5' }), {
     cwd: process.cwd(),
-    expectedModel: 'claude-opus-5-5',
+    expectedModel: 'claude-opus-5-6',
   })
   assert.equal(parsed.reviewerVerdict, 'BLOCK')
   assert.ok(parsed.findings.some(f => f.severity === 'P0' && f.ruleId === 'R2'))
@@ -294,7 +294,7 @@ test('a stray P2 finding beside a valid P0 keeps the P0 (parser level)', () => {
 test('an unknown ruleId beside a valid P0 keeps the P0 (parser level)', () => {
   const parsed = parseReviewerStdout(strayPayload({ severity: 'P1', ruleId: 'R99' }), {
     cwd: process.cwd(),
-    expectedModel: 'claude-opus-5-5',
+    expectedModel: 'claude-opus-5-6',
   })
   assert.ok(parsed.findings.some(f => f.severity === 'P0' && f.ruleId === 'R2'))
 })
@@ -374,7 +374,7 @@ test('single-shard CLI review with a P0 plus a stray P2 BLOCKs (exit 1), never D
  * out-of-contract ruleId must never parse into a PASS-able finding list. Either the shard fails (caller degrades to
  * DEGRADED_ASYNC, no delta anchor) or the blocker survives; silently dropping it beside a valid P1 turns BLOCK into PASS.
  */
-const dropOpts = { cwd: '', expectedModel: 'claude-opus-5-5' }
+const dropOpts = { cwd: '', expectedModel: 'claude-opus-5-6' }
 const dropValidRule = SEAM_RULE_IDS[0]
 const dropP1 = {
   severity: 'P1',

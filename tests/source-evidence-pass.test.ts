@@ -435,6 +435,7 @@ async function closeScan(
     workerId: 'w1',
     area: 'src',
     role: { kind: 'child', brief: 'read handlers' },
+    scratchDir: tmpdir(),
     ledger: { sourceRoutes: new SourceRouteSink() },
   })
   input.leads({

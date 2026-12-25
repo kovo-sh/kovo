@@ -20,6 +20,7 @@ import { autoReplayErroredReviews } from '../scripts/lib/post-merge-review-auto-
 import {
   type ReviewFn,
   classifyReviewError,
+  reviewTierEnv,
   runPostMergeReview,
 } from '../scripts/lib/post-merge-review.mts'
 import { readOutage } from '../scripts/lib/review-proxy-outage.mts'
@@ -82,7 +83,7 @@ const deps: ReviewRouteDeps = {
   authWarning: () => null,
   proxyCustody: () => ({
     ok: true,
-    model: 'claude-opus-5-5',
+    model: 'claude-opus-5-6',
     authEnv: { ANTHROPIC_BASE_URL: PROXY_URL, ANTHROPIC_AUTH_TOKEN: 'test-token' },
   }),
   proxyOutage: () => ({ kind: 'none' }),
@@ -216,4 +217,27 @@ test('a recorded reviewer outage pauses auto-replay until one probe review re-op
   assert.equal(rest.kind, 'replayed')
   assert.equal(rest.kind === 'replayed' && rest.reviewIds.length, 1)
   assert.notEqual(rest.kind === 'replayed' && rest.reviewIds[0], probed)
+})
+
+test('the safety-stop hop runs the claude-opus-5-6 reviewer on its own cyber custody pin, else fails closed', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'pmr-cyber-tier-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'cyber.env')
+  const tierEnv = (pins: string) => {
+    writeFileSync(file, `ANTHROPIC_BASE_URL=${PROXY_URL}\nANTHROPIC_AUTH_TOKEN=test-token\n${pins}`)
+    return reviewTierEnv('opus-cyber', { KOVO_CYBER_ENV_FILE: file })
+  }
+  // No pin, and a file still carrying only the retired 5-5 key: both run the reviewer model.
+  for (const pins of ['', 'KOVO_CYBER_OPUS_MODEL=claude-opus-5-5\n']) {
+    const r = tierEnv(pins)
+    assert.equal(r.reason, null)
+    assert.equal(r.env?.ANTHROPIC_BASE_URL, PROXY_URL)
+    assert.equal(r.env?.KOVO_OPUS_REVIEW_LOCAL, '1')
+  }
+  const refused = tierEnv('KOVO_CYBER_OPUS56_MODEL=claude-opus-5-5\n')
+  assert.equal(refused.env, null)
+  assert.equal(
+    refused.reason,
+    'opus-cyber: pins claude-opus-5-5, not reviewer model claude-opus-5-6',
+  )
 })

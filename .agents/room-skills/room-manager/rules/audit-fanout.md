@@ -4,5 +4,5 @@
 - **Decompose by real subsystem boundaries:** for codebase-wide audits, shift-left sweeps, or broad QA reviews, fan out **8–16 parallel read-only lenses** (`--mode research`) in ONE `node scripts/kovo-dispatch.mjs --dag <jobs.json> --pool auto` batch across the pool (`kovo-worker-1..3`; `local` only where `compute-pool.json` enables it).
 - **Never cap to 3–4 lenses:** let `scripts/pool-scheduler.mjs` pace admission across the cluster instead of arbitrarily shrinking fan-out.
 - **One model across sharded lenses:** regular `--model opus` (or all-Rush `sol`), never proactive `opus-cyber`/`fable-cyber` ([`routing-ladder.md`](routing-ladder.md)); mix models only in full-problem `council-plan` / `trajectory-audit` seats.
-- **Pin `--effort high` on every Opus lens** (DAG `"effort": "high"`; [`routing-ladder.md`](routing-ladder.md#opus-reasoning-effort-policy---effort-lowmediumhigh)).
+- **Lens effort:** omit `effort` so Opus lenses run at the `medium` default; override per lens only when it needs more ([`routing-ladder.md`](routing-ladder.md#opus-reasoning-effort-policy---effort-lowmediumhigh)).
 - **Structured output only:** lenses return concise `file:line`, failure class, and fix-lease tables — zero raw logs, HTTP bodies, or concrete probe strings.

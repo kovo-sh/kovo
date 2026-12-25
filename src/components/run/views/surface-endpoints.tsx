@@ -5,7 +5,7 @@ import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { Dropdown, FilterBox, matchQ, VList } from '../controls.tsx'
 import { useRun } from '../data.tsx'
-import { EmptyState, KbdGroup, LinkRow, Props, Section, Seg, Tag } from '../display.tsx'
+import { EmptyState, KbdGroup, Props, Section, Seg, Tag } from '../display.tsx'
 import { fmtN, host } from '../format.ts'
 import { Icon } from '../icons.tsx'
 import { useShortcuts } from '../keyboard.tsx'
@@ -82,7 +82,6 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
   const nav = useNav()
   const endpoints = detail.endpoints ?? []
   const params = detail.endpointParams ?? []
-  const deps = detail.apiDependencies ?? []
   const [q, setQ] = useViewState('surface.ep.q', '')
   const [method, setMethod] = useViewState('surface.ep.method', '')
   const [source, setSource] = useViewState('surface.ep.source', '')
@@ -144,17 +143,10 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
   const active = (method ? 1 : 0) + (source ? 1 : 0)
   const height = (it: EpItem) => (it.type === 'head' ? 32 : 36)
 
-  const footer = deps.length > 0
-    ? <div className={cn(RW.listnote, 'pb-3')} title="Producer → consumer dependencies verified by cross-account checks">
-      <Icon name="chain" />{fmtN(deps.length)} endpoint data-flow links · {deps.filter(d => d.testedBola).length} cross-account checks completed. Open an endpoint to inspect its links.
-    </div>
-    : undefined
-
   return <>
     <div className={RW.toolbar}>
       <span className="min-w-0 truncate whitespace-nowrap text-[12px] tabular-nums text-fg-subtle">
         <b className="font-medium text-fg">{fmtN(endpoints.length)}</b> endpoints · {fmtN(params.length)} params
-        {deps.length > 0 ? ` · ${fmtN(deps.length)} links` : ''}
         {' · '}{covered}/{endpoints.length} covered
       </span>
       <span className="min-w-2 flex-1" />
@@ -182,7 +174,6 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
       itemKey={it => it.key}
       height={height}
       scrollToIndex={scrollIdx}
-      footer={vItems.length ? footer : undefined}
       empty={<EmptyState icon="search" title="Nothing matches" style={{ paddingTop: 80 }}>Try a different filter.</EmptyState>}
       render={(it, _i, style) => {
         if (it.type === 'head') {
@@ -217,14 +208,10 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
 export function EndpointInspector({ sel }: InspectorProps) {
   const { detail } = useRun()
   const links = useLinks()
-  const nav = useNav()
   const endpoints = detail.endpoints ?? []
   const ep = endpoints.find(e => e.id === sel.id)
   if (!ep) return <><PaneHeader title="Endpoint" /><PaneBody><EmptyState icon="node" title="Endpoint not found">It may belong to an earlier scope revision.</EmptyState></PaneBody></>
-  const byId = new Map(endpoints.map(e => [e.id, e]))
   const ps = (detail.endpointParams ?? []).filter(p => p.endpointId === ep.id)
-  const deps = (detail.apiDependencies ?? []).filter(d => d.producerEndpointId === ep.id || d.consumerEndpointId === ep.id)
-  const label = (id: string) => { const e = byId.get(id); return e ? e.method + ' ' + e.pathTemplate : id }
   const loc = ep.codeLocation
   return <>
     <PaneHeader title="Endpoint" sub={<span className="font-mono text-[12px]">{ep.method}</span>} />
@@ -247,16 +234,6 @@ export function EndpointInspector({ sel }: InspectorProps) {
           <td className="w-[42%] break-all border-b border-line py-[3px] pr-2.5 align-top text-[11.5px] leading-[17px] text-fg-subtle">{p.name}{' '}</td>
           <td className="break-all border-b border-line py-[3px] align-top text-[11.5px] leading-[17px] text-fg-muted">{p.location}{p.inferredType ? ' · ' + p.inferredType : ''}{p.isObjectId ? ' · object id' : ''}{p.isCsrf ? ' · CSRF' : ''}{' '}</td>
         </tr>)}</tbody></table>
-      </Section>}
-      {deps.length > 0 && <Section title="Cross-account checks" right={deps.length}>
-        {deps.map(d => {
-          const other = d.producerEndpointId === ep.id ? d.consumerEndpointId : d.producerEndpointId
-          return <LinkRow key={d.id} icon="chain" trailing={null} right={<span title="Cross-account object access check">{d.testedBola ? 'Checked' : 'Pending'}</span>}
-            sub={[d.resourceKey, d.personaHandle, d.observedTransitions.join(' → ')].filter(Boolean).join(' · ')}
-            onClick={() => nav.select({ kind: 'endpoint', id: other }, { push: true })}>
-            {d.producerEndpointId === ep.id ? 'Produces for ' : 'Consumes from '}<span className="font-mono text-[12px]">{label(other)}</span>
-          </LinkRow>
-        })}
       </Section>}
     </div></PaneBody>
   </>

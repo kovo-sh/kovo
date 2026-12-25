@@ -224,10 +224,11 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
     assert.equal(clean.reasonCode, 'no_out_of_root_write')
   })
 
-  test('a listing after the fork is gone, or in a fork without the mount, refuses instead of reading the live dir', async () => {
-    const gone = await (await forkedLab(true)).prove(inFork('/vuln', "kovo.mint('fsSnapshot')"))
-    assert.equal(gone.confirmed, false)
-    assert.match(JSON.stringify(gone), /released its fork/)
+  test('a listing after the fork callback still reads the round fork; a fork without the mount refuses, never the live dir', async () => {
+    const lab = await forkedLab(true)
+    const after = await lab.prove(inFork('/vuln', "kovo.mint('fsSnapshot')"))
+    assert.equal(after.confirmed, true, JSON.stringify(after))
+    assert.deepEqual(lab.live, [])
     const unmounted = await (await forkedLab(false)).prove(inFork('/vuln'))
     assert.equal(unmounted.confirmed, false)
     assert.match(JSON.stringify(unmounted), /mounts no FS sentinel dir/)

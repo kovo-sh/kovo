@@ -19,7 +19,8 @@
  *   - narration: a tool-less Root reply is NEVER terminal (one `[host notice]` fact line is appended); a child's
  *     first prose-only reply is warned once (`WorkerTurnShape.endWarning`), its next one ends its session;
  *   - host facts: every Root `[host progress]` line carries the raw `active_children` / `max_children` /
- *     `proves_run` facts (`coding_swarm.root.host_facts_injected`).
+ *     `proves_run` facts (`coding_swarm.root.host_facts_injected`); an Explorer's carries the raw source directories
+ *     nobody has read yet (`coding_swarm.explorer.unread_dirs_injected`).
  */
 import type { Tool } from '@earendil-works/pi-ai'
 import {
@@ -30,6 +31,7 @@ import {
   STOP_WORKER_PI_TOOL,
   WAIT_FOR_WORKERS_PI_TOOL,
 } from './coordinator-tool-surface.ts'
+import type { CoverageFacts } from './root-coverage-frontier.ts'
 import type { RootOrchestrator } from './root-orchestration.ts'
 import { renderRootFooterDelta, type RootFooterDeltaState } from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -41,6 +43,7 @@ import {
   type CodingSwarmToolOutput,
   type ToolCallScheduling,
 } from './tool-surface.ts'
+import type { WorkerMode } from './worker-mode.ts'
 
 /** What one session is: the run's Root (control tools + direct work) or a Root-spawned sub-worker. */
 export type SwarmSessionRole =
@@ -55,6 +58,31 @@ export type SwarmSessionRole =
       /** The full, untruncated Root brief (`renderRootWorkerBrief`), closing its opening facts. */
       readonly brief: string
     }
+  | {
+      /** A child spawned as a `finder`: the same session, plus the run's unread source directories every turn. */
+      readonly kind: 'explorer'
+      readonly brief: string
+      readonly coverage: SourceDirCoverage
+    }
+
+/** The run's source directories with no inspected module, beside the count of every one. */
+type SourceDirCoverage = Pick<CoverageFacts, 'untouchedDirs' | 'sourceModulesProgress'>
+
+/** The session role of a Root-spawned sub-worker. */
+export function childRoleOf(
+  mode: WorkerMode,
+  brief: string,
+  coverage: SourceDirCoverage,
+): SwarmSessionRole {
+  switch (mode) {
+    case 'finder':
+      return { kind: 'explorer', brief, coverage }
+    case 'prover':
+      return { kind: 'child', brief }
+    default:
+      return assertNever(mode, 'WorkerMode')
+  }
+}
 
 /** Run counter sink recording `coding_swarm.<name>`. */
 export type SwarmCounter = (name: string, delta?: number) => void
@@ -85,6 +113,7 @@ export function sessionTools(role: SwarmSessionRole): readonly SwarmLlmToolDef[]
     case 'root':
       return ROOT_SESSION_TOOLS
     case 'child':
+    case 'explorer':
       return CODING_SWARM_TOOLS
     default:
       return assertNever(role, 'SwarmSessionRole')
@@ -106,7 +135,8 @@ export function unseenBoardEvents(
       const delta = board.readDeltaSince(cursor)
       return { cursor: delta.cursor, events: delta.events.filter(e => e.workerId !== workerId) }
     }
-    case 'child': {
+    case 'child':
+    case 'explorer': {
       const delta = board.readScopedDeltaFor(workerId, cursor)
       if (delta.events.length > 0) counter('board.scoped_delivery', delta.events.length)
       return delta
@@ -187,6 +217,7 @@ export function acknowledgeRoleDeliveries(role: SwarmSessionRole): void {
       role.orchestrator.acknowledgeDeliveries()
       return
     case 'child':
+    case 'explorer':
       return
     default:
       return assertNever(role, 'SwarmSessionRole')
@@ -194,8 +225,26 @@ export function acknowledgeRoleDeliveries(role: SwarmSessionRole): void {
 }
 
 /**
- * Role facts appended to the `[host progress]` line (`''` for a child): the
- * Root's footer delta against its session baseline `footer` (`renderRootFooterDelta`), returned with the next baseline.
+ * An Explorer's ` · unread_dirs=<unread>/<total>` fact: every unread directory at the session's first line, later only
+ * the ones read since `footer` (keyed by directory), so the appended text stays linear in the directory count.
+ */
+function unreadDirFacts(
+  coverage: SourceDirCoverage,
+  { prev }: RootFooterDeltaState,
+): { readonly text: string; readonly footer: RootFooterDeltaState } {
+  const unread = new Map(coverage.untouchedDirs().map(dir => [dir, dir]))
+  const footer = { prev: unread }
+  const read = [...prev.keys()].filter(dir => !unread.has(dir))
+  const listed = [...unread.keys()].every(dir => prev.has(dir))
+  if (listed && read.length === 0) return { text: '', footer }
+  const { dirsTotal } = coverage.sourceModulesProgress()
+  const dirs = listed ? ` (read since: ${read.join(', ')})` : `: ${[...unread.keys()].join(', ')}`
+  return { text: ` · unread_dirs=${unread.size}/${dirsTotal}${dirs}`, footer }
+}
+
+/**
+ * Role facts appended to the `[host progress]` line (`''` for a prover child), each against its session baseline
+ * `footer` and returned with the next one: the Root's footer delta (`renderRootFooterDelta`), an Explorer's unread dirs.
  */
 export function roleProgressFacts(
   role: SwarmSessionRole,
@@ -210,6 +259,11 @@ export function roleProgressFacts(
     }
     case 'child':
       return { text: '', footer }
+    case 'explorer': {
+      const facts = unreadDirFacts(role.coverage, footer)
+      if (facts.text !== '') counter('explorer.unread_dirs_injected')
+      return facts
+    }
     default:
       return assertNever(role, 'SwarmSessionRole')
   }
@@ -221,6 +275,7 @@ export function narrationNotice(role: SwarmSessionRole): string | null {
     case 'root':
       return role.orchestrator.narrationOnly().notice
     case 'child':
+    case 'explorer':
       return null
     default:
       return assertNever(role, 'SwarmSessionRole')

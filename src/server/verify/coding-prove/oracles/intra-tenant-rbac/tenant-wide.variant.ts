@@ -6,6 +6,7 @@
  * wire dominance on the probe's resource); anything else falls through to the tenant-wide kernel
  * (`settleTenantWideRbac`, `prove-authz-peer-retarget.ts`; its whitebox guard premise stays the last resort below both).
  */
+import { roundRoleWitnessesOf } from '../../prove-fork-round-ledger.ts'
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import { settleTenantWideRbac } from '../../prove-authz-peer-retarget.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
@@ -38,7 +39,7 @@ async function autoScopedRound(
   const probe = state.exchanges.find(e => e.roleTag === 'probe')
   const sup = boundPrivilegedControlOf(state.exchanges)
   if (!probe || !sup) return null
-  const ledger = liveWitnessesOf(core, probe)
+  const ledger = liveWitnessesOf(core, probe, roundRoleWitnessesOf(state.fork, core.roleWitnesses))
   if (!globalDominanceCounterCell(ledger, sup.actorPersona, probe.actorPersona)) return null
   core.onCounter?.('coding_prove.resource_rbac.auto_routed')
   const scoped = await settleResourceScopedRound(plan, core, state, input)

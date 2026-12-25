@@ -52,6 +52,7 @@ import {
   tapSettlement,
 } from './prove-settlement-tenancy-tap.ts'
 import { drainPageCreateLanding } from './prove-page-create-span.ts'
+import { pinCanonicalRound } from './prove-auto-fork.ts'
 import { enterSettlementFork, releaseRoundFork } from './prove-fork-universe.ts'
 import { settleRoundIsolation } from './prove-round-quiesce.ts'
 import {
@@ -126,6 +127,8 @@ export interface ProveRoundOut {
   quietWindowRace: QuietWindowRaceOut
   /** The round's `afterEach` cleanup failures (snapshot taken once its cleanup phase ended). */
   cleanupWarnings: readonly ProofCleanupWarning[]
+  /** A plane only the live target serves was refused because the host auto-forked the round (`prove-auto-fork.ts`). */
+  canonicalDemanded: boolean
   /** The settled round's firstSight summary (`prove-auto-infer.ts`); `null`: the round never reached settlement. */
   firstSight: RoundFirstSight | null
 }
@@ -145,6 +148,7 @@ const pendingRoundOut = (): ProveRoundOut => ({
   boundParams: [],
   quietWindowRace: 'none',
   cleanupWarnings: [],
+  canonicalDemanded: false,
   firstSight: null,
   scrub: () => {
     throw new Error('prove round scrub read before its round opened')
@@ -163,6 +167,9 @@ export const roundRecordOf = (
   scrub: out.scrub,
 })
 
+/** Where a proof round's HTTP hops run: its own fork wherever one can be checked out, or pinned to the live target. */
+type RoundUniversePlan = 'auto_fork' | 'canonical'
+
 /** One isolated proof round: sandbox, script phase, host settlement, refused-then-done scan, cleanups, quiesce release. */
 async function runIsolatedRound(
   runner: ProveRoundRunner,
@@ -174,6 +181,7 @@ async function runIsolatedRound(
   exchanges: RecordedRoundExchange[],
   roundOut: ProveRoundOut,
   cancel: AbortSignal | null,
+  universe: RoundUniversePlan,
 ): Promise<RoundExecutionResult> {
   const { core } = runner
   const sandbox = openRoundSandbox(
@@ -188,6 +196,7 @@ async function runIsolatedRound(
     cancel,
   )
   const { state, roundAbort, vmContext, scope } = sandbox
+  if (universe === 'canonical') pinCanonicalRound(state.fork)
   // Restore custody re-probes run after the script's `afterEach` restores, before the sandbox's own jar releases.
   pinRestoreVerificationSlot(state)
   roundOut.scrub = t => scrubMintedSecretsFromBody(t, state)
@@ -216,7 +225,7 @@ async function runIsolatedRound(
       tapSettlement(settlementTap, async () => {
         // A live page create still landing its DB reads settles only after they sealed (or voided) its span.
         await drainPageCreateLanding(state)
-        // A `kovo.fork` round settles on the fork its probe ran in (disposed with the round, below).
+        // A forked round settles on the fork its probe ran in (disposed with the round, below).
         enterSettlementFork(state)
         const result = await runner.settle(core, state, input, usedPlaintexts)
         return settleChainReceipt(core, state, result, input.oracle)
@@ -242,6 +251,7 @@ async function runIsolatedRound(
     // grace is retired as an uncertain epoch by the release (`retireUncertainEpoch`).
     await closeAndDrainScope(core.runtime, scope, timeoutMs, core.onCounter)
     await releaseRoundFork(state, core)
+    roundOut.canonicalDemanded = state.fork.canonicalDemanded
     if (releaseQuietWindow(core, state.session))
       countShortCircuit(core, round, 'lazy_quiesce_unacquired')
     releaseRoundQuiesce(core, state.session)
@@ -288,7 +298,10 @@ export async function runRoundInQuietWindow(
   return pairWithRound1(runner.core, round, input, usedPlaintexts, attempt)
 }
 
-/** One round attempt plus its one quiet-window replay (unpaired: the caller pairs Round 2 with Round 1). */
+/**
+ * One round attempt plus its replays (unpaired: the caller pairs Round 2 with Round 1): one on the live target when the
+ * auto-forked round needed a plane no fork serves (its writes went with the fork), and one quiet-window replay.
+ */
 async function quietWindowAttempt(
   runner: ProveRoundRunner,
   round: 1 | 2,
@@ -298,6 +311,7 @@ async function quietWindowAttempt(
   cancel: AbortSignal | null,
 ): Promise<ProveRoundAttempt> {
   const { core } = runner
+  let universe: RoundUniversePlan = 'auto_fork'
   const attempt = async (): Promise<ProveRoundAttempt> => {
     const notes = new Map<string, ProveScriptNote>()
     const [exchanges, out] = [[] as RecordedRoundExchange[], pendingRoundOut()]
@@ -311,10 +325,16 @@ async function quietWindowAttempt(
       exchanges,
       out,
       cancel,
+      universe,
     )
     return { result, notes, exchanges, out }
   }
-  const first = await attempt()
+  let first = await attempt()
+  if (!first.result.confirmed && first.out.canonicalDemanded && !cancel?.aborted) {
+    core.onCounter?.('coding_prove.fork.prove_auto_canonical_replay')
+    universe = 'canonical'
+    first = supersedeAttempt(first, await attempt())
+  }
   const race = first.out.quietWindowRace
   if (first.result.confirmed || race === 'none' || cancel?.aborted) return first
   core.onCounter?.(`coding_prove.quiesce.dry_check.${race}`)

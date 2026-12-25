@@ -10,8 +10,8 @@
  *       runs on a sibling fork that replays the probe fork's earlier hops, so a value-gated consumer confirms while a
  *       value-blind AND a state-gated value-blind clean twin never do (0 FP); a diverged replay refuses the chain; the
  *       decoy never reaches the probe universe; every fork is disposed;
- *   (4) fail closed: a fork round runs its whole wire on forks — no fork universe, nesting, a second fork, a live hop or
- *       non-HTTP plane after fork use, and entry after a live exchange all reject; straddling chains refuse.
+ *   (4) fail closed: a fork round runs its whole wire on one fork — no fork universe, a non-HTTP plane after fork use, and
+ *       entry after a live exchange all reject, a nested or second `kovo.fork` reuses the fork; straddling chains refuse.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -534,6 +534,8 @@ describe('P5C kovo.fork chain ablation isolation (paired vulnerable / clean twin
   it('a round that already touched the live target cannot enter a fork; a straddling chain refuses', async () => {
     const h = chainHarness('gated')
     declareRoundChain(h.state, [], () => {})
+    // A live-only plane ran first: the round is pinned to the live target.
+    assertCanonicalUniverse(h.state, 'kovo.ws')
     appendChainHop(h.state, await hop(h, '/issue', 'anonymous'))
     await assert.rejects(
       runInFork(
@@ -575,7 +577,7 @@ describe('P5C kovo.fork chain ablation isolation (paired vulnerable / clean twin
 })
 
 describe('P5C fail-closed fork scope', () => {
-  it('no fork universe, a nested fork and a non-HTTP plane inside a fork all reject', async () => {
+  it('no fork universe and a non-HTTP plane inside a fork reject; a nested or second kovo.fork reuses the fork', async () => {
     const off = chainHarness('gated', 'unavailable')
     await assert.rejects(
       runInFork(
@@ -592,15 +594,13 @@ describe('P5C fail-closed fork scope', () => {
       h.state,
       async () => {
         assert.throws(() => assertCanonicalUniverse(h.state, 'kovo.ws'), /fork_scope_unsupported/)
-        await assert.rejects(
-          runInFork(
-            h.core,
-            h.state,
-            () => 2,
-            fn => Promise.resolve(fn()),
-          ),
-          /fork_nested/,
+        const nested = await runInFork(
+          h.core,
+          h.state,
+          () => 2,
+          fn => Promise.resolve(fn()),
         )
+        assert.equal(nested, 2)
         return 'done'
       },
       fn => Promise.resolve(fn()),
@@ -608,18 +608,18 @@ describe('P5C fail-closed fork scope', () => {
     assert.equal(inner, 'done')
     assert.equal(h.forks.checkouts.length, 1)
     assert.deepEqual(h.forks.disposed, [], 'held for the settlement')
-    assert.equal(activeDialOf(h.state.fork).kind, 'canonical')
+    assert.equal(activeDialOf(h.state.fork).kind, 'fork', 'later hops stay on the round fork')
     assert.throws(() => assertCanonicalUniverse(h.state, 'kovo.ws'), /fork_scope_unsupported/)
-    await assert.rejects(hop(h, '/issue', 'anonymous'), /fork_scope_unsupported/)
-    await assert.rejects(
-      runInFork(
-        h.core,
-        h.state,
-        () => 3,
-        fn => Promise.resolve(fn()),
-      ),
-      /fork_nested/,
+    await hop(h, '/issue', 'anonymous')
+    const second = await runInFork(
+      h.core,
+      h.state,
+      () => 3,
+      fn => Promise.resolve(fn()),
     )
+    assert.equal(second, 3)
+    assert.equal(h.forks.checkouts.length, 1)
+    assert.equal(h.universes.get('live')!.hits.length, 0)
     await releaseRoundFork(h.state, h.core)
     await releaseRoundFork(h.state, h.core)
     assert.deepEqual(h.forks.disposed, h.forks.checkouts, 'disposed once, with the round')

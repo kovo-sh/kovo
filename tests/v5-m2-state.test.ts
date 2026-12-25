@@ -16,22 +16,6 @@ test('isOpaqueResourceId recognizes every modern opaque-ID shape', () => {
   ]) assert.ok(isOpaqueResourceId(id), `Expected ${id} to classify as an opaque id`)
 })
 
-test('credential-shaped values are never persisted raw', async t => {
-  const { storage } = makeStore(t)
-  const { runId } = await setupApprovedRun(storage)
-  const sample = storage.recordResourceSample({
-    runId,
-    ownerPersona: 'user_a',
-    resourceKey: 'apiKeyId',
-    resourceId: 'sk-or-v1-0123456789abcdef0123456789abcdef',
-    origin,
-    endpoint: '/api/me',
-    method: 'GET',
-  })
-  assert.equal(sample?.resourceId, '[redacted]')
-  assert.ok(!JSON.stringify(storage.listResourceSamples(runId)).includes('sk-or-v1-0123456789abcdef'))
-})
-
 test('noteEndpointProbe records distinct tested classes and never self-registers a 404 route', async t => {
   const { storage } = makeStore(t)
   const { runId } = await setupApprovedRun(storage)

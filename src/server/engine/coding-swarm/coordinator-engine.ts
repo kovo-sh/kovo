@@ -255,6 +255,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       llm,
       board: ctx.board,
       refusedWrites: ctx.refusedWrites,
+      coverage,
       ledger: ctx.ledger,
       target: cfg.target,
       sessionPrefix: srt.runId ?? CODING_SWARM_COORDINATOR_ID,

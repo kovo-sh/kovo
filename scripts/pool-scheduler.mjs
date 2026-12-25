@@ -1797,12 +1797,12 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   // PREENQUEUE-GATE-RESERVE a: a pre-enqueue check (`yieldsGateNodes`) borrows live gate cores only while no merge gate
   // waits; every other class keeps the reservation (lib/pool-gate-reserve-demand.mts).
   const yieldsGateNodes = prof.yieldsGateNodes === true
-  let reserveIdleLine = null
+  let reserveDemandLine = null
   const select = ({ lastPlacedAt, leases, gateDemand }) => {
     seen = leases
     if (yielded) return yielded
     const view = gateReserveInflight(leaseInflight(leases, now), { job, workloadClass, yieldsGateNodes, gateDemand, env })
-    reserveIdleLine = view.line
+    reserveDemandLine = view.line
     return selectNode(withContainerReservations(open, leases, now), job, view.inflight,
       { lastPlacedAt, requiredCap, gateDemand, ...floor })
   }
@@ -1832,7 +1832,7 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     // GATE-SLO-TAIL b: lower-class picks report the live merge-gate core reservation they met (pool-gate-core-reserve).
     const gateCores = formatGateCoreReserve(job, workloadClass, res.decision)
     if (gateCores) scoreLines.push(gateCores)
-    if (reserveIdleLine) scoreLines.push(reserveIdleLine)
+    if (reserveDemandLine) scoreLines.push(reserveDemandLine)
     if (yielded) scoreLines.push(`POOL_PRIORITY_YIELD job=${job} priority=${priority} behind=${yielded.behind}`)
     // A waiter is posted only on nodes that can ever take it: a gateDisabled node refuses a gate class permanently.
     if (priority === 'critical' && !dryRun) postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes: takers, now })

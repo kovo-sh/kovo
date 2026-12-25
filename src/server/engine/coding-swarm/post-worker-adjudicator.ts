@@ -122,6 +122,7 @@ export function createPostWorkerAdjudicator(
     forkUniverse: { kind: 'unavailable', reason: 'post_worker_adjudicator' },
     statementJournal: { kind: 'unavailable', reason: 'post_worker_adjudicator' },
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
+    forkRoleWitnesses: { kind: 'unavailable', reason: 'post_worker_adjudicator' },
     sourceRepo: unavailable,
     kernelSnapshots: unavailable,
     onCounter: (name, delta) => st.bump(name, delta),

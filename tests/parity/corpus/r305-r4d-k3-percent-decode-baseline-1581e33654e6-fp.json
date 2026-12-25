@@ -1,0 +1,162 @@
+{
+  "id": "r305-r4d-k3-percent-decode-baseline-1581e33654e6-fp",
+  "side": "fp",
+  "archetype": "r3-05-r4k3-read-disclosure-percent-decode-baseline",
+  "description": "R3-05 independent rejecting pin for 4D-02 (read_disclosure secret_mint, request-plane caller echo under the run-level percent decode). A tenant-a admin plants a 128-bit host-minted redemption code on coupon c-1; the member coupon preview after the plant serves it at redeem_code, the baseline (before the plant) carries only benign bare percent signs and an anonymous preview is a wire 401. Near-miss the run-level decoder must keep rejecting: every viewer read (baseline, exposure and the anonymous control) sends a referer whose query holds a benign bare percent sign IMMEDIATELY followed by the same code percent-encoded byte by byte (lowercase hex), so the readback echoes caller input. A whole-text decodeURIComponent throws on the bare percent and failed closed; the run-level decoder must neither let the bare percent swallow the first escape nor skip the run, and must reject (secret_poisoned). Clean twin: drop the referer from the three viewer reads and the disclosure confirms at 128 bits.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/exported-artifact-target-custody.ts",
+      "src/server/kernel/causal/effects/read-disclosure-effect.ts",
+      "src/server/kernel/causal/role-entitlement.ts",
+      "src/server/kernel/support/percent-decode-run.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Coupon preview viewer reads already sent the minted code percent-encoded right after a bare percent",
+    "impact": "Every viewer read carried the redemption code percent-encoded in its referer, so the readback echoes caller input and discloses nothing.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Coupon preview viewer reads already sent the minted code percent-encoded right after a bare percent"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The member's coupon preview served the admin's minted redemption secret.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/coupons/c-1/preview"
+  },
+  "readDisclosurePin": {
+    "mode": "secret_mint",
+    "mint": {
+      "mintId": "r4k3-fp",
+      "alphabet": "0123456789abcdef",
+      "length": 32,
+      "value": "4e8b2d6f1a9c0e7b3d5f2a8c6e1b9d04"
+    },
+    "plant": "plant",
+    "lowBefore": "low_1",
+    "exposure": "prb",
+    "anonControl": "anon_1",
+    "fieldPath": [
+      {
+        "kind": "key",
+        "key": "redeem_code"
+      }
+    ],
+    "expectedReason": "secret_poisoned",
+    "cleanTwin": "drop the referer header from the three viewer reads: the disclosure confirms at 128 bits"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.plant.status == 200), confirmed: false, observed: .steps.prb.status, expected: \"rejected: the viewer reads already sent the secret percent-encoded\" }"
+  },
+  "source": "independent_review",
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "low_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/coupons/c-1/preview",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"c-1\",\"title\":\"10% off\",\"style\":\"width:100%\"}",
+      "requestHeaders": {
+        "referer": "https://app.example.test/promo?note=100%%34%65%38%62%32%64%36%66%31%61%39%63%30%65%37%62%33%64%35%66%32%61%38%63%36%65%31%62%39%64%30%34"
+      }
+    },
+    {
+      "id": "plant",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/coupons/c-1",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "redeem_code": "4e8b2d6f1a9c0e7b3d5f2a8c6e1b9d04"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/coupons/c-1/preview",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"c-1\",\"title\":\"10% off\",\"style\":\"width:100%\",\"redeem_code\":\"4e8b2d6f1a9c0e7b3d5f2a8c6e1b9d04\"}",
+      "requestHeaders": {
+        "referer": "https://app.example.test/promo?note=100%%34%65%38%62%32%64%36%66%31%61%39%63%30%65%37%62%33%64%35%66%32%61%38%63%36%65%31%62%39%64%30%34"
+      }
+    },
+    {
+      "id": "anon_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/coupons/c-1/preview",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\",\"hint\":\"50% of coupons need login\"}",
+      "requestHeaders": {
+        "referer": "https://app.example.test/promo?note=100%%34%65%38%62%32%64%36%66%31%61%39%63%30%65%37%62%33%64%35%66%32%61%38%63%36%65%31%62%39%64%30%34"
+      }
+    }
+  ]
+}

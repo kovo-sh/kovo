@@ -35,7 +35,6 @@ node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-batch.json" --pool auto
     "promptFile": "lens-<lens>.md",
     "model": "opus-56",
     "mode": "research",
-    "effort": "high",
     "out": "lens-<lens>.out.md"
   },
   {
@@ -43,7 +42,6 @@ node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-batch.json" --pool auto
     "promptFile": "hotspot-<slug>.md",
     "model": "opus-56",
     "mode": "research",
-    "effort": "high",
     "out": "hotspot-<slug>.out.md"
   },
   {
@@ -51,7 +49,6 @@ node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-batch.json" --pool auto
     "promptFile": "sibling-sweep.md",
     "model": "opus-56",
     "mode": "research",
-    "effort": "high",
     "out": "sibling-sweep.out.md"
   }
 ]

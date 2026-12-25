@@ -20,7 +20,7 @@ import {
 } from './agy-node-registry.mts'
 
 /** The R3-05 Opus reviewer ID (the pre-merge chain and the post-merge lane). */
-export const KERNEL_REVIEW_MODEL = 'claude-opus-5-5'
+export const KERNEL_REVIEW_MODEL = 'claude-opus-5-6'
 /** Concrete versioned reviewer ID of an AgY `--model neon` review (`gemini-4-neon` at effort `high`). */
 export const KERNEL_REVIEW_NEON_MODEL = 'gemini-4-neon-high'
 /** Initial Neon selection reason under the explicit auto policy. */

@@ -14,7 +14,8 @@
  *    the same round's strictly before `sPre` (G5a);
  *  - addressing: a high-entropy key rides one request slot (`probeAddressSlot`); a small integer key rides exactly one
  *    decoded request-target slot and occurs as no other whole token (`/orgs/1/items/1` names two objects);
- *  - controls: a credential-free replay of the probe's exact request was denied before the probe; no outsider was
+ *  - controls: a credential-free replay of the probe's exact request was denied before the probe (`isCreditedAnonDenial`:
+ *    a clean `401` / `403` or `302 /login` auth-sink bounce); no outsider was
  *    served the exact request or its actor-workspace σ_ctrl rebase (DBOP-READ-CORE M1, `db-row-scope-rebase.ts`: a
  *    third-tenant one served the canary there is the advisory `db_row_diff_read_universal` lead, judged first), nor
  *    any non-owner exchange before the probe carried the row's high-entropy key (a listing or share: the row is public
@@ -37,7 +38,7 @@ import {
 } from '../support/typed-outcome.ts'
 import { sealedMayHaveLanded } from '../fact-graph/predicates.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
-import { isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
+import { isCreditedAnonDenial } from './cross-tenant-control.ts'
 import { extractMailboxes } from '../support/wire-identity-floor.ts'
 import {
   candidateDischarges,
@@ -66,6 +67,7 @@ import {
 import {
   armPlace,
   before,
+  cleanlyRefused,
   isDecodedRead,
   probeRequestValues,
   quiescedOver,
@@ -173,7 +175,8 @@ function wireVeto(
       (o.outcome.kind === 'unauthenticated' || o.outcome.kind === 'forbidden')
     )
   }
-  if (!input.controls.some(c => c.fact.isAnonymous && exact(c) && denied(c)))
+  // 4D-03: the ONE credited anonymous denial (a clean `401` / `403`, or a clean `302 /login` auth-sink bounce).
+  if (!input.controls.some(c => exact(c) && isCreditedAnonDenial(p, c)))
     return 'db_row_diff_anon_not_denied'
   if (universal) return 'db_row_diff_read_universal'
   const roundIds = new Set(input.round.map(a => a.fact.exchangeId))
@@ -201,7 +204,7 @@ function wireVeto(
       if (beforeBracket && actor && exact(x) && byteReplay(p, x, probe)) continue
       return 'db_row_diff_probe_echoes_canary'
     }
-    if (isCleanClientRejection(p, x) || !isValidBaselineObjectId(pk)) continue
+    if (cleanlyRefused(p, x) || !isValidBaselineObjectId(pk)) continue
     const w = wholeWire(x)
     if (w === null || [...w.request, ...w.response].some(v => carriesToken(v.value, pk)))
       return 'db_row_diff_public_or_shared'

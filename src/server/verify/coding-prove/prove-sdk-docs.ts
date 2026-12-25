@@ -445,8 +445,9 @@ const verdictAndSettlement = (): string =>
       "const token = kovo.bindFromHop(sent, '/links/0/token', { from: 'smtp' })",
     ),
     '',
-    'Wrap a destructive round in `await kovo.fork(async () => { ... })` (before its first request): its hops run on a',
-    "fresh copy of the booted target (same URLs), each chain decoy on its own copy that replays the fork's earlier hops.",
+    'On a forkable lab a `kovo.prove` round runs its `fetch` hops on its own fresh copy of the booted target (same URLs),',
+    "each chain decoy on its own copy that replays the round's earlier hops. `await kovo.fork(async () => { ... })` reuses",
+    'that copy, and refuses (`fork_unavailable`) instead of reaching the live target when the lab cannot fork.',
   )
 
 /** The eleven topic docs in file order (deterministic: a pure render of the host catalogs). */

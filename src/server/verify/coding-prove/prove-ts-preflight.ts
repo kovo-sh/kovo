@@ -8,8 +8,10 @@
  *   - a call of an SDK-declared function missing an argument every declared signature requires (TS2554 / TS2555 /
  *     TS2575, `kovo.mint()`);
  *   - a call / `new` rooted at a name the realm does not define (`setTimeout(...)`, `new AbortController()`,
- *     `performance.now()`): V8 throws a `ReferenceError` there. A name the script probes (`typeof x`, `x?.()`,
- *     `globalThis.x`), assigns itself, or calls under a `catch` stays a warning.
+ *     `performance.now()`) on a path every round run takes (`failsRound`): V8 throws a `ReferenceError` there that
+ *     fails the round. A name the script probes (`typeof x`, `x?.()`, `globalThis.x`) or assigns itself, and a call
+ *     that may never run (a branch, an uncalled function, a callback) or whose throw a `catch` / `.catch()` absorbs,
+ *     stays a warning.
  * A missing member of a value the SDK returns, or an excess argument, is advisory: the round's realm membrane and the
  * checking callees already refuse those at run time with their own structured `sandbox_api_misuse` usage line.
  * Every other strict diagnostic (strictNullChecks, implicit any, a lib-typed mismatch) is a non-blocking advisory
@@ -255,16 +257,121 @@ function rootsCall(id: ts.Identifier): boolean {
   }
 }
 
-/** A throw at `node` lands in a `catch` of the script (the `try` block of a `try` / `catch` encloses it). */
-function isCaught(node: ts.Node): boolean {
-  for (let n = node; n.parent !== undefined; n = n.parent)
-    if (
-      ts.isTryStatement(n.parent) &&
-      n.parent.tryBlock === n &&
-      n.parent.catchClause !== undefined
+/** `&&` / `||` / `??` and their assignments evaluate the right operand only on some paths. */
+const SHORT_CIRCUIT: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.BarBarToken,
+  ts.SyntaxKind.QuestionQuestionToken,
+  ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+  ts.SyntaxKind.BarBarEqualsToken,
+  ts.SyntaxKind.QuestionQuestionEqualsToken,
+])
+
+/** `n` under `p` runs only on some paths (a branch, a short-circuit operand, a loop body, a handler), or a throw there lands in a `catch`. */
+function isConditionalOrCaught(p: ts.Node, n: ts.Node): boolean {
+  if (ts.isIfStatement(p)) return n !== p.expression
+  if (ts.isConditionalExpression(p)) return n !== p.condition
+  if (ts.isBinaryExpression(p)) return n === p.right && SHORT_CIRCUIT.has(p.operatorToken.kind)
+  if (ts.isWhileStatement(p)) return n === p.statement
+  if (ts.isForStatement(p)) return n === p.statement || n === p.incrementor
+  if (ts.isForInStatement(p) || ts.isForOfStatement(p)) return n !== p.expression
+  if (ts.isTryStatement(p)) return n === p.tryBlock && p.catchClause !== undefined
+  if (ts.isOptionalChain(p)) return n !== p.expression
+  return ts.isCaseBlock(p) || ts.isCatchClause(p) || ts.isClassLike(p)
+}
+
+/**
+ * An earlier statement of `block` than `n` can complete the block before `n`: a `return`, a `break` / `continue` leaving
+ * it, or a `throw` a `catch` inside that statement absorbs (an uncaught throw fails the round on that path anyway).
+ */
+function exitsBefore(block: ts.Block, n: ts.Node): boolean {
+  const exits = (s: ts.Node, nested: boolean, caught: boolean): boolean => {
+    if (ts.isFunctionLike(s) || ts.isClassLike(s)) return false
+    if (ts.isReturnStatement(s)) return true
+    if (ts.isThrowStatement(s)) return caught
+    if (ts.isBreakOrContinueStatement(s)) return !nested || s.label !== undefined
+    const loop = nested || ts.isIterationStatement(s, false) || ts.isSwitchStatement(s)
+    return (
+      ts.forEachChild(s, c => {
+        const inTry = ts.isTryStatement(s) && c === s.tryBlock && s.catchClause !== undefined
+        return exits(c, loop, caught || inTry) || undefined
+      }) ?? false
     )
-      return true
-  return false
+  }
+  const at = block.statements.findIndex(s => s === n)
+  return block.statements.some((s, i) => i < at && exits(s, false, false))
+}
+
+/** `e` with the parentheses wrapping it. */
+function outerOf(e: ts.Node): ts.Node {
+  let n = e
+  while (ts.isParenthesizedExpression(n.parent)) n = n.parent
+  return n
+}
+
+/** The `await` of promise `e` (parenthesized or not): the round sees its rejection there; `null` when nothing awaits it. */
+function awaitOf(e: ts.Expression): ts.AwaitExpression | null {
+  const p = outerOf(e).parent
+  return ts.isAwaitExpression(p) ? p : null
+}
+
+/** The unconditional call of an SDK-declared function taking `arg` directly or as an object-literal argument property. */
+function sdkCallTaking(checker: ts.TypeChecker, arg: ts.Node): ts.CallExpression | null {
+  let a = arg
+  if (ts.isPropertyAssignment(a.parent) && a.parent.initializer === a) a = outerOf(a.parent.parent)
+  const call = a.parent
+  if (!ts.isCallExpression(call) || call.questionDotToken !== undefined) return null
+  if (!call.arguments.some(x => x === a)) return null
+  const callee = ts.isPropertyAccessExpression(call.expression)
+    ? call.expression.name
+    : call.expression
+  return declaredInSdk(checker.getSymbolAtLocation(callee)) ? call : null
+}
+
+/**
+ * Where a throw in the body of nested function `f` surfaces in its caller: the call of a sync IIFE, or the `await` of
+ * an async IIFE / of a `new Promise(executor)` (the standard constructor runs its executor synchronously and turns a
+ * throw into a rejection), or the `await` of a `kovo.*` call handed `f` as an argument or an object-literal argument's
+ * property (`kovo.prove({ probe: () => ... })`: the host runs it and the call rejects with its throw). `null`: nothing
+ * proves `f` runs or its throw escapes (a non-SDK callback, a declared function, a promise left to `.then` / `.catch`).
+ */
+function surfaceOf(checker: ts.TypeChecker, f: ts.SignatureDeclaration): ts.Expression | null {
+  if (!ts.isArrowFunction(f) && !ts.isFunctionExpression(f)) return null
+  if (f.asteriskToken !== undefined) return null
+  const isAsync = f.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false
+  const outer = outerOf(f)
+  const p = outer.parent
+  if (ts.isCallExpression(p) && p.expression === outer && p.questionDotToken === undefined)
+    return isAsync ? awaitOf(p) : p
+  const sdkCall = sdkCallTaking(checker, outer)
+  if (sdkCall !== null) return awaitOf(sdkCall)
+  if (!ts.isNewExpression(p) || p.arguments?.[0] !== outer || isAsync) return null
+  const ctor = checker.getSymbolAtLocation(p.expression)
+  const standard =
+    ctor?.getName() === 'Promise' &&
+    (ctor.declarations ?? []).every(d => d.getSourceFile().fileName !== SCRIPT_FILE)
+  return standard ? awaitOf(p) : null
+}
+
+/**
+ * A throw at `node` fails the round whenever the round runs: every hop up to the round's own async body is unconditional
+ * and uncaught, no earlier statement can leave the block first, and each nested function on the way provably runs with
+ * its throw surfacing in its caller (`surfaceOf`). Code that may never run, or a `.catch()`-swallowed callback, is not.
+ */
+function failsRound(checker: ts.TypeChecker, node: ts.Node): boolean {
+  let n = node
+  for (let p = n.parent; p !== undefined; p = n.parent) {
+    if (ts.isFunctionLike(p)) {
+      if (ts.findAncestor(p.parent, ts.isFunctionLike) === undefined) return true
+      const surface = surfaceOf(checker, p)
+      if (surface === null) return false
+      n = surface
+      continue
+    }
+    if (isConditionalOrCaught(p, n) || (ts.isBlock(p) && exitsBefore(p, n))) return false
+    n = p
+  }
+  return true
 }
 
 const isAssignment = (n: ts.Node): n is ts.BinaryExpression =>
@@ -328,7 +435,7 @@ function classify(
     ...finding,
     message: `'${id.text}' is not defined in the proof-script realm${near}`,
   }
-  return rootsCall(id) && !isCaught(id) && !scriptProbesOrDefines(sf, id.text)
+  return rootsCall(id) && failsRound(checker, id) && !scriptProbesOrDefines(sf, id.text)
     ? { hard: { ...undefinedName, kind: 'undefined_global', name: id.text } }
     : { warning: undefinedName }
 }

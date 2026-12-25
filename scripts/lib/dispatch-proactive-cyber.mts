@@ -15,7 +15,7 @@ export const PROACTIVE_CYBER_OPT_IN_REQUIRED = 'PROACTIVE_CYBER_OPT_IN_REQUIRED'
 export const PROACTIVE_CYBER_MIN_BATCH = 2
 
 export const OPUS_CYBER_56_SEAT_REFUSED = 'OPUS_CYBER_56_SEAT_REFUSED'
-/** The one mode the `claude-opus-5-6` seat runs in (read-only, never commits, never a merge or R3-05 lane). */
+/** The one mode the `opus-cyber-56` seat runs in (read-only, never commits, never a merge or R3-05 lane). */
 const OPUS_CYBER_56_MODE = 'research'
 
 type BatchJob = {
@@ -64,8 +64,8 @@ function seatProblem(job: SeatJob, cli: SeatCli): string | null {
 
 /**
  * OPUS56-REDTEAM-SEAT hard lock: EVERY job (a lone 1-job dispatch too) requesting `opus-cyber-56`
- * (`claude-opus-5-6`) is refused unless it runs `--mode research` with an explicit proactive-cyber opt-in and no
- * kernel / R3-05 lane. Tier 1, the exit-42 hop, post-merge and R3-05 reviews stay on `claude-opus-5-5`.
+ * is refused unless it runs `--mode research` with an explicit proactive-cyber opt-in and no kernel / R3-05 lane.
+ * Every other lane runs the same `claude-opus-5-6` through `opus` and its exit-42 `opus-cyber` hop.
  */
 export function opusCyber56SeatRefusal(jobs: readonly SeatJob[], cli: SeatCli): string | null {
   const offenders = jobs.flatMap(j => {
@@ -74,8 +74,8 @@ export function opusCyber56SeatRefusal(jobs: readonly SeatJob[], cli: SeatCli): 
   })
   if (offenders.length === 0) return null
   return (
-    `${OPUS_CYBER_56_SEAT_REFUSED}: --model ${OPUS_CYBER_56_MODEL} (claude-opus-5-6) is a research-only red-team seat ` +
+    `${OPUS_CYBER_56_SEAT_REFUSED}: --model ${OPUS_CYBER_56_MODEL} is a research-only red-team seat ` +
     `(--mode ${OPUS_CYBER_56_MODE} ${ALLOW_PROACTIVE_CYBER_FLAG}, no --allow-kernel / --kernel-review); refused ` +
-    `${offenders.join('; ')}. Use --model opus (claude-opus-5-5) for implement / review / ops and kernel work.`
+    `${offenders.join('; ')}. Use --model opus (claude-opus-5-6) for implement / review / ops and kernel work.`
   )
 }

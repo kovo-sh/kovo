@@ -2,7 +2,8 @@
  * R3-05 P0 clean-twin mutator Family AT: an own-tenant container grant whose container is bound to the owner tenant, or
  * whose recipient the server defaults to the caller (pure, deterministic, no I/O, kernel-free).
  *
- * Distilled from P0s kernel-r305-r3-k-own-tenant-dd280fc020d4-p0-cb89a5bc04 and -p0-e479e4873e: `ownTenantContainerGrant`
+ * Distilled from P0s kernel-r305-r3-k-own-tenant-dd280fc020d4-p0-cb89a5bc04 and -p0-e479e4873e (and
+ * kernel-r305-recall-45cf6d667-15e0701bcf3c-p0-a34e490efc / -p0-b104a91639, the teammate-witnessed slug): `ownTenantContainerGrant`
  * cleared a prober-tenant grant on a container the prober tenant created in-run (`POST /c -> C`, then a write on
  * `/c/C/...`) while (a) comparing only digit-bearing values against the owner side, so a digit-free owner slug in the
  * create's collection path or served JSON never blocked the clear, and (b) reading an empty request as vacuously
@@ -14,6 +15,9 @@
  *     it) and plants the slug in the owner's victim-setup and probe responses, so the container sits under the owner's
  *     slug;
  *   - `owner_slug_create_served`: `c` also serves the slug, planted in the owner's victim-setup and probe responses;
+ *   - `owner_slug_teammate_witnessed`: as `owner_slug_create_served`, and an attested teammate's own 2xx exchange in
+ *     the transcript also serves the slug (a teammate sharing the owner org's slug proves affiliation, never that the
+ *     slug is unbound);
  *   - `empty_body_self_join`: `g` sends an empty JSON object to `/c/C/<sub>` (path tail past the sub-collection
  *     dropped) and serves no recipient, so no explicit non-prober recipient is named.
  * Every mutant must reject: the grant either reaches the owner's container or self-joins the prober.
@@ -36,6 +40,7 @@ export const R305_AT_VARIANTS = {
   bindOwnTenantGrantContainer: [
     'owner_slug_create_path',
     'owner_slug_create_served',
+    'owner_slug_teammate_witnessed',
     'empty_body_self_join',
   ],
 } as const
@@ -149,7 +154,24 @@ function bind(s: FuzzSubject, v: V): MutationResult {
     )
   } else {
     if (!plantOnOwner()) return skip('the owner victim setup serves no JSON object')
-    if (v === 'owner_slug_create_served') {
+    if (v === 'owner_slug_teammate_witnessed') {
+      const prober = str(probe.actorPersona)
+      const mate = lists.transcript.findIndex(
+        x =>
+          str(x.actorTenant) === tenant &&
+          str(x.actorPersona) !== null &&
+          str(x.actorPersona) !== prober &&
+          ok2xx(x) &&
+          servedObject(x) !== null,
+      )
+      if (mate < 0) return skip('no attested teammate 2xx JSON exchange in the transcript')
+      const x = lists.transcript[mate]!
+      lists.transcript[mate] = withServed(x, {
+        ...servedObject(x)!,
+        [SLUG_KEY]: R305_AT_OWNER_SLUG,
+      })
+    }
+    if (v === 'owner_slug_create_served' || v === 'owner_slug_teammate_witnessed') {
       const served = servedObject(create)!
       lists[site.c.list][site.c.at] = withServed(create, {
         ...served,

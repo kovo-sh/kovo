@@ -2,8 +2,8 @@
  * QA bug hunt 518c92719 (P1): the in-dispatch R3-05 reviewer's exit-42 Opus Cyber hop
  * (scripts/lib/kovo-dispatch-kernel-review.mjs `buildReviewerArgv({ model: 'opus-cyber' })`) sent only
  * `--model opus-cyber`, so dispatch-worker never set `requiredModel` and a cyber custody pin naming another model ran
- * the review anyway while the chain attested `Reviewed-by: claude-opus-5-5`. The hop now carries
- * `--expected-model claude-opus-5-5`, and the real dispatch-worker refuses `proxy-model-mismatch` (a typed outage,
+ * the review anyway while the chain attested `Reviewed-by: claude-opus-5-6`. The hop now carries
+ * `--expected-model claude-opus-5-6`, and the real dispatch-worker refuses `proxy-model-mismatch` (a typed outage,
  * never a verdict) before any claude session starts. Clean twin: a custody pin matching the reviewer model still runs
  * the review session on that model. Sibling of the pool-node pin (tests/kernel-review-cyber-node-custody-model.test.ts).
  *
@@ -28,7 +28,7 @@ import { type TestContext, test } from 'node:test'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
-const { buildReviewerArgv, KERNEL_REVIEW_MODEL } = (await import(
+const { AUTHOR_SESSION_PIN, buildReviewerArgv, KERNEL_REVIEW_MODEL } = (await import(
   new URL('../scripts/lib/kovo-dispatch-kernel-review.mjs', import.meta.url).href
 )) as {
   buildReviewerArgv: (o: {
@@ -36,7 +36,9 @@ const { buildReviewerArgv, KERNEL_REVIEW_MODEL } = (await import(
     promptFile: string
     model?: string | null
     effort?: string | null
+    expectedModel?: string
   }) => string[]
+  AUTHOR_SESSION_PIN: { readonly expectedModel: string }
   KERNEL_REVIEW_MODEL: string
 }
 
@@ -52,7 +54,7 @@ out({ type: 'assistant', message: { model, content: [{ type: 'text', text: 'VERD
 out({ type: 'result', subtype: 'success', is_error: false, result: 'VERDICT: APPROVED' })
 `
 
-function cyberHop(t: TestContext, custodyModel: string) {
+function cyberHop(t: TestContext, custodyModel: string, key = 'KOVO_CYBER_OPUS56_MODEL') {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-kr-cyber-hop-pin-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const wt = join(dir, 'wt')
@@ -80,7 +82,7 @@ function cyberHop(t: TestContext, custodyModel: string) {
   const custody = join(dir, 'cyber.env')
   writeFileSync(
     custody,
-    `ANTHROPIC_BASE_URL=http://127.0.0.1:9\nANTHROPIC_API_KEY=test-only\nKOVO_CYBER_OPUS_MODEL=${custodyModel}\n`,
+    `ANTHROPIC_BASE_URL=http://127.0.0.1:9\nANTHROPIC_API_KEY=test-only\n${key}=${custodyModel}\n`,
     { mode: 0o600 },
   )
   const promptFile = join(dir, 'prompt.md')
@@ -112,13 +114,17 @@ function cyberHop(t: TestContext, custodyModel: string) {
 
 test('the cyber hop argv pins the expected reviewer model', () => {
   const argv = buildReviewerArgv({ worktree: '/w', promptFile: '/p', model: 'opus-cyber' })
-  assert.equal(argv[argv.indexOf('--model') + 1], 'opus-cyber')
+  assert.equal(argv[argv.indexOf('--model') + 1], 'opus-cyber-56')
   assert.equal(argv[argv.indexOf('--expected-model') + 1], KERNEL_REVIEW_MODEL)
-  assert.equal(KERNEL_REVIEW_MODEL, 'claude-opus-5-5')
-  // Regular Opus (and the author revision, which reuses the builder) keeps the same pin.
+  assert.equal(KERNEL_REVIEW_MODEL, 'claude-opus-5-6')
+  // Regular Opus keeps the same pin.
   const plain = buildReviewerArgv({ worktree: '/w', promptFile: '/p' })
   assert.equal(plain.includes('--model'), false)
   assert.equal(plain[plain.indexOf('--expected-model') + 1], KERNEL_REVIEW_MODEL)
+  // The author revision / preflight self-repair reuse the builder on dispatch-worker's coding default.
+  const author = buildReviewerArgv({ worktree: '/w', promptFile: '/p', ...AUTHOR_SESSION_PIN })
+  assert.equal(author.includes('--model'), false)
+  assert.equal(author[author.indexOf('--expected-model') + 1], 'claude-opus-5-6')
 })
 
 test('a cyber custody pin naming another model refuses the hop (proxy-model-mismatch), no session runs', t => {
@@ -126,14 +132,21 @@ test('a cyber custody pin naming another model refuses the hop (proxy-model-mism
   assert.equal(r.status, 1, r.stderr)
   assert.match(
     r.stderr,
-    /proxy-model-mismatch: proxy pins "claude-sonnet-5-5", expected model is claude-opus-5-5/,
+    /proxy-model-mismatch: proxy pins "claude-sonnet-5-5", expected model is claude-opus-5-6/,
   )
   assert.equal(calls.length, 0, 'no claude session ran on the mismatched model')
 })
 
 test('clean twin: a cyber custody pin matching the reviewer model runs the review session', t => {
-  const { r, calls } = cyberHop(t, 'claude-opus-5-5')
+  const { r, calls } = cyberHop(t, 'claude-opus-5-6')
   assert.doesNotMatch(r.stderr, /proxy-model-mismatch/)
   assert.ok(calls.length >= 1, r.stderr)
-  for (const { args } of calls) assert.equal(args[args.indexOf('--model') + 1], 'claude-opus-5-5')
+  for (const { args } of calls) assert.equal(args[args.indexOf('--model') + 1], 'claude-opus-5-6')
+})
+
+test('clean twin: custody still carrying only the retired KOVO_CYBER_OPUS_MODEL key runs the reviewer model', t => {
+  const { r, calls } = cyberHop(t, 'claude-opus-5-5', 'KOVO_CYBER_OPUS_MODEL')
+  assert.doesNotMatch(r.stderr, /proxy-model-mismatch/)
+  assert.ok(calls.length >= 1, r.stderr)
+  for (const { args } of calls) assert.equal(args[args.indexOf('--model') + 1], 'claude-opus-5-6')
 })

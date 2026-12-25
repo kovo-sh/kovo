@@ -30,9 +30,11 @@ import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-
 import { foldIdentityText } from '../../kernel/support/entity-handle.ts'
 import type { PrincipalCustodyKey } from '../../kernel/support/first-sight.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
+import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
 import { plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import type { CodingProvePersonaInfo } from './prove-host-core.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
+import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { pathSegmentsOf } from './prove-request-targets.ts'
 import { credentialStamp } from './prove-round-credential-custody.ts'
@@ -626,12 +628,16 @@ export function sealHostBindingLedger(seal: HostBindingLedgerSeal): SealedHostBi
 }
 
 /**
- * Scalar leaves of `e`'s JSON response, each spelled as its JSON text reads (`[]`: not JSON, a duplicate key, or a walk
- * past the registered ceilings: never a partial candidate set).
+ * Scalars `e`'s response names: the last path segment a created `Location` (`201` or PRG) minted, and every JSON body
+ * leaf spelled as its JSON text reads (none when not JSON, a duplicate key, or a walk past the registered ceilings:
+ * never a partial leaf set).
  */
 function responseScalars(e: RecordedProveExchange): readonly string[] {
+  const creates = e.status === 201 || exchangeIsPostRedirectGet(e)
+  const minted = creates ? mintedLocationSegmentsOf(e).at(-1) : undefined
+  const named = minted === undefined ? [] : [minted.value]
   const doc = parseWireJsonText(e.responseBody)
-  if (doc.kind !== 'unique') return []
+  if (doc.kind !== 'unique') return named
   const out: string[] = []
   const walk = walkJsonBounded(
     doc.value,
@@ -639,14 +645,14 @@ function responseScalars(e: RecordedProveExchange): readonly string[] {
       if (typeof v !== 'boolean') out.push(String(v))
     }),
   )
-  return walk.kind === 'complete' ? out : []
+  return walk.kind === 'complete' ? [...named, ...out] : named
 }
 
 /**
  * OB R4 live containment producer: the `owner_create` / `id_lineage` / `containment_edge` claims of the container chain
  * of child create `child`. A container candidate of a create is an earlier-recorded non-replay-safe exchange by the
- * same sender whose JSON response holds a scalar spelled exactly as one URI-decoded path segment of the create's request
- * target. Only IMMEDIATE containers are claimed (a candidate that is itself a transitive container of another candidate
+ * same sender whose response ({@link responseScalars}) names a scalar spelled exactly as one URI-decoded path segment of
+ * the create's request target. Only IMMEDIATE containers are claimed (a candidate that is itself a transitive container of another candidate
  * of the same create sits further out the chain), each container is walked outward the same way, and every exchange is
  * walked at most once. These are candidates only: the ledger re-checks each claim against host custody (principal, host
  * order, a fresh unsent mint, the target lineage plane) and keeps an unprovable one as a typed refusal, and the kernel's

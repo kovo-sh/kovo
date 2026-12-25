@@ -102,11 +102,10 @@ function workspaceOver(
   return { pool, sandbox: binding.sandbox }
 }
 
-/** `swarm-prompt-doctrine.ts` verbatim: M5 (finder / prover modes) is held, so W2 leaves every role on it. */
-const PROVE_ONLY_OBJECTIVE =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script counts; source reading alone scores zero. A ' +
-  "guard that looks strict in source is unverified until the live wire shows it: send the handler's real HTTP verb " +
-  '(GET / POST / PATCH / DELETE).'
+/** `swarm-prompt-doctrine.ts` verbatim: the one scoring objective every role opens on. */
+const SCORING_OBJECTIVE =
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script confirms a defect. Probe with the ' +
+  "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 type Call = readonly [name: string, args: Readonly<Record<string, unknown>>]
 
@@ -244,7 +243,7 @@ describe('the production engine over the W2 wiring', () => {
     assert.ok(r.transcript.some(text => /spawned w1 .* lead=#\d+/.test(text)))
 
     assert.equal(r.systemPrompts.size, 2, 'one Root prompt, one prompt every child shares')
-    for (const prompt of r.systemPrompts) assert.ok(prompt.includes(PROVE_ONLY_OBJECTIVE))
+    for (const prompt of r.systemPrompts) assert.ok(prompt.includes(SCORING_OBJECTIVE))
   })
 })
 

@@ -42,6 +42,7 @@ import {
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
+import { BoardLeadLifecycle } from './board-lead-lifecycle.ts'
 import { BoardReadCursors } from './board-read-cursors.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
@@ -373,6 +374,8 @@ export type SwarmBoardListener = (event: SwarmBoardEvent) => void
 export class SwarmBoard {
   /** Per-session read cursors: the seq each session's latest served turn had in context. */
   readonly reads = new BoardReadCursors()
+  /** Claim / acquittal / settlement state of every lead, folded from each appended event. */
+  readonly leads = new BoardLeadLifecycle(name => this.count(name))
   private readonly log: SwarmBoardEvent[] = []
   /** Held attempt slot of each running pass@k worker (a worker holds at most one). */
   private readonly attempts = new Map<string, AttemptLease>()
@@ -706,6 +709,7 @@ export class SwarmBoard {
     this.disposed = true
     this.log.length = 0
     this.reads.clear()
+    this.leads.clear()
     this.attempts.clear()
     this.attemptGroupK.clear()
     this.receipts.clear()
@@ -734,6 +738,7 @@ export class SwarmBoard {
     this.assertLive()
     const event = Object.freeze({ ...input, seq: this.log.length + 1 }) as SwarmBoardEvent
     this.log.push(event)
+    this.leads.observe(event)
     this.listener?.(event)
     return event
   }

@@ -22,7 +22,7 @@ import {
   registerPendingSignoff,
   signoffDueLine,
 } from '../pending-signoffs.mts'
-import { OPUS_CYBER_56_MODEL } from './dispatch-cyber-env.mts'
+import { OPUS_CYBER_56_MODEL, OPUS_CYBER_MODEL } from './dispatch-cyber-env.mts'
 import { branchLandedOnMainline } from './kovo-dispatch-dag-landed.mts'
 import { OPUS56_MODEL } from './kovo-dispatch-escalation.mts'
 import { STREAM_BRANCH_PREFIX } from './merge-train-stream-key.mts'
@@ -237,12 +237,22 @@ export interface SettledRow {
   readonly out?: string | null
   readonly log?: string | null
 }
-/** Dispatch aliases (and the pinned id) of the zero-trust model whose audits need a cross-family check. */
-const OPUS56_AUDIT_MODELS: readonly string[] = [
-  OPUS56_MODEL,
-  OPUS_CYBER_56_MODEL,
-  'claude-opus-5-6',
-]
+/** The zero-trust model whose audits need a cross-family check. */
+const OPUS56_AUDIT_MODEL = 'claude-opus-5-6'
+/**
+ * Settled rows carry the job's alias, not the model it ran. These are the aliases kovo-dispatch.mjs `MODEL_MAP` pins to
+ * an Opus model (that module imports this one, so it cannot be read here); kovo-dispatch-opus56-audit-signoff.test.ts
+ * fails when any `MODEL_MAP` alias resolves differently.
+ */
+const RESOLVED_OPUS_MODEL: ReadonlyMap<string, string> = new Map([
+  ['opus', OPUS56_AUDIT_MODEL],
+  [OPUS56_MODEL, OPUS56_AUDIT_MODEL],
+  [OPUS_CYBER_MODEL, OPUS56_AUDIT_MODEL],
+  [OPUS_CYBER_56_MODEL, OPUS56_AUDIT_MODEL],
+])
+/** Whether a row's model (alias or pinned id) resolves to Opus 5.6. */
+const ranOpus56 = (model: string): boolean =>
+  (RESOLVED_OPUS_MODEL.get(model) ?? model) === OPUS56_AUDIT_MODEL
 
 /** Record every clean read-only Opus 5.6 research row as a delivered, still unverified audit. */
 export function recordAuditDeliveries(
@@ -258,7 +268,7 @@ export function recordAuditDeliveries(
   },
 ): void {
   for (const r of rows) {
-    if (r.exit !== 0 || r.mode !== 'research' || !OPUS56_AUDIT_MODELS.includes(r.model)) continue
+    if (r.exit !== 0 || r.mode !== 'research' || !ranOpus56(r.model)) continue
     const report = r.out ?? r.log ?? null
     const where = `stream=${r.stream} model=${r.model} report=${report ?? ''}`
     try {

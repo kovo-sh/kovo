@@ -321,13 +321,13 @@ test('a Cyber launch whose custody file pins another model fails closed (proxy-m
   const custody = (model: string) =>
     writeFileSync(
       env.KOVO_CYBER_ENV_FILE,
-      `ANTHROPIC_BASE_URL=http://127.0.0.1:9\nANTHROPIC_AUTH_TOKEN=t\nKOVO_CYBER_OPUS_MODEL=${model}\n`,
+      `ANTHROPIC_BASE_URL=http://127.0.0.1:9\nANTHROPIC_AUTH_TOKEN=t\nKOVO_CYBER_OPUS56_MODEL=${model}\n`,
     )
   custody('claude-sonnet-5-5')
   const plan = JSON.parse(loop('--reviewer-route', 'cyber', '--dry-run').stdout)
   assert.match(
     plan.dispatchRoute.refusal,
-    /^proxy-model-mismatch: proxy pins claude-sonnet-5-5, reviewer model is claude-opus-5-5$/,
+    /^proxy-model-mismatch: proxy pins claude-sonnet-5-5, reviewer model is claude-opus-5-6$/,
   )
   // The real loop refuses before any session starts: no pool pick, no stand-in run.
   const run = loop('--reviewer-route', 'cyber')
@@ -339,7 +339,7 @@ test('a Cyber launch whose custody file pins another model fails closed (proxy-m
   )
   assert.equal(existsSync(env.KOVO_FAKE_POOL_LOG), false)
   // A matching pin, or no custody file here (the node refuses cyber-env-missing), is not a refusal.
-  custody('claude-opus-5-5')
+  custody('claude-opus-5-6')
   assert.equal(
     JSON.parse(loop('--reviewer-route', 'cyber', '--dry-run').stdout).dispatchRoute.refusal,
     null,

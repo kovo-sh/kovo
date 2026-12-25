@@ -21,12 +21,14 @@
  * cross-tenant claim without a third-tenant denial has no control to discharge and rejects.
  * Tenancy of a control principal is host persona custody (`PersonaTenancy`), never a model claim.
  */
+import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
 import { all, evaluateObligationTree, need } from '../primitives/obligation-core.ts'
 import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'
+import { isSingleOperation } from '../support/declared-policy-binding.ts'
+import { isMethodOverridden } from '../support/tenancy-visibility-helpers.ts'
 import {
   assessBoundDenialControl,
   foldSealedOutcome,
-  outcomeAdmits,
   type CustodyArm,
   type DenialPremise,
   type DenialPremiseGap,
@@ -41,9 +43,11 @@ import {
   needsForgeryPlaneCustody,
   PATH_TWIN,
   scopeRebaseCapability,
+  writeAccepted,
   type CrossTenantPeerTwin,
   type ForgeryPlaneCode,
 } from './principal-echo.ts'
+import { isCleanClientRejection } from './adapters/authz-wire-helpers.ts'
 import { PRINCIPAL_CONTRAST } from './visibility-denial.ts'
 
 /** Host persona custody: the control principal's tenant relative to the probe principal's. */
@@ -124,9 +128,6 @@ const id = (a: CustodyArm): string => a.fact.exchangeId
 
 const premiseMiss = (premise: DenialPremise): Miss =>
   premise.kind === 'bound_denial' ? null : { reason: 'control_not_denied', gap: premise.gap }
-
-const served = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
-  outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'ok', 'credit')
 
 const rejected = (reject: CrossTenantReject): CrossTenantVerdict =>
   Object.freeze({ kind: 'rejected', reject: Object.freeze(reject) })
@@ -214,7 +215,8 @@ function canonicalOpDenied(
     default:
       return assertNeverCrossTenant(twin)
   }
-  return served(p, c.peerOwn) ? null : { reason: 'control_not_served' }
+  // 4D-NA-01: the peer's own-object write is served on the ONE write acceptance (a `204` / PRG too, never a `202`).
+  return writeAccepted(p, c.peerOwn, 'capability_witness') ? null : { reason: 'control_not_served' }
 }
 
 /**
@@ -277,4 +279,33 @@ export function crossTenantWitnessArms(control: CrossTenantControl): readonly Cu
     default:
       return assertNeverCrossTenant(control)
   }
+}
+
+/** Response headers a clean anonymous auth-sink bounce never carries (a minted session or credential, a timed hop, a cut). */
+const AUTH_SINK_TAINTS = ['set-cookie', 'authorization', 'refresh', BROKER_CUT_MARK_HEADER] as const
+
+/**
+ * 4D-03: THE anonymous denial the DB read and write stages credit (never a peer control): a credential-free arm whose
+ * sealed outcome is an authorization denial, cleanly. A `401` / `403` only as a clean client rejection
+ * (`isCleanClientRejection`: complete single-operation REST `4xx`, no override, redirect, `Authorization` or
+ * `Set-Cookie`); a login / SSO auth-sink bounce (`302 /login`) only on a single-operation request with no method
+ * override, none of `AUTH_SINK_TAINTS` on its response, and a complete response envelope (or none, with no declared
+ * non-zero length). A non-sink redirect, a served answer, or an unsealed or foreign arm never credits.
+ */
+export function isCreditedAnonDenial(p: FactEvidenceProjection, c: CustodyArm): boolean {
+  if (!p.owns(c) || !c.fact.isAnonymous) return false
+  const o = foldSealedOutcome(p.view, c.ref)
+  if (o.kind !== 'denied') return false
+  if (o.outcome.kind !== 'redirect') return isCleanClientRejection(p, c)
+  if (!isSingleOperation(c.fact) || isMethodOverridden(c.fact)) return false
+  // An unobserved header plane may carry anything (fail closed).
+  const carries = (name: string, admits: (value: string) => boolean): boolean => {
+    const values = p.view.wireHeaders(c.ref, 'response', name)
+    return 'kind' in values || values.some(v => !admits(p.view.read(v).trim()))
+  }
+  if (AUTH_SINK_TAINTS.some(name => carries(name, () => false))) return false
+  const envelope = p.view.envelope(c.ref).kind
+  return (
+    envelope === 'complete' || (envelope === 'absent' && !carries('content-length', v => v === '0'))
+  )
 }
