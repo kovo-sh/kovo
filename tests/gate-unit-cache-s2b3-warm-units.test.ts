@@ -91,7 +91,6 @@ async function warmRun(
           session,
           root: REPO,
           name: relative(REPO, file),
-          tempRoots: [],
           pass: w => w.kind === 'completed' && w.ok,
         },
       })

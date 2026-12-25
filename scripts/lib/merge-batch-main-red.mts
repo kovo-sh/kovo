@@ -9,10 +9,11 @@
  *     a,b`, per-file wall cap SCOPED_FILE_TIMEOUT_SEC): in a detached worktree here, or, when the pool registry
  *     disables `local`, on one merge-gate-class pool node (merge-batch-base-rerun-place, `--base-ref <base>`); a pool
  *     with no online node (or no gate slot within the budget) is inconclusive `remote`, never a local run.
- *     Only a `TEST_FAIL` verdict counts as reproduced (with the case names it lists). An errored / timed-out /
- *     killed re-run, a per-file TEST_TIMEOUT / OPEN_HANDLE_HANG / INCONCLUSIVE, or a non-zero exit that names no
- *     per-file verdict for some file, is `inconclusive`
- *     (merge-infra-verdict.mts): base state unknown, never "0 failures" (no main-red, no branch blame).
+ *     Only a `TEST_FAIL` verdict counts as reproduced (with the case names it lists). A file whose cases all passed
+ *     but leaked a handle (OPEN_HANDLE_HANG after its own exit) is clean, as the gate's runner reports it. An errored
+ *     / timed-out / killed re-run, a per-file TEST_TIMEOUT / INCONCLUSIVE / wall-cap OPEN_HANDLE_HANG, or a non-zero
+ *     exit that names no per-file verdict for some file, is `inconclusive` (scoped-rerun-verdict.mts,
+ *     merge-infra-verdict.mts): base state unknown, never "0 failures" (no main-red, no branch blame).
  *   - createMainRedClassifier(): red confirmation (FLAKY-TESTS rule a). Each failing file is re-run on base
  *     BASE_CONFIRM_RUNS (3) times: red (locks main) only at N/N (RED_CONFIRM_MIN_FAILS, the count red-revert's
  *     bisect probes confirm with) AND with no open FLAKY ledger record (openFlakyTests: bounded by the record's age,
@@ -49,6 +50,7 @@ import {
 } from './merge-batch-base-rerun-place.mts'
 import { stampRedLock } from './main-red-lock-ownership.mts'
 import { type InfraVerdict, assertNever, conclusive, inconclusive } from './merge-infra-verdict.mts'
+import { type FailedCases, scopedRerunCases } from './scoped-rerun-verdict.mts'
 import { gateFailFile, redLockFields } from './merge-train-red-lock.mts'
 import type { PoolOutcome, SchedulerSpawn } from './post-job-remote-offload.mts'
 import { foldFlakyLedger, readFlakyRows } from './flaky-test-ledger.mts'
@@ -71,10 +73,6 @@ export const MAIN_RED_UNKNOWN = 'MAIN_RED_UNKNOWN'
 export type MainRedFact = typeof MAIN_RED_UNKNOWN
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
-const SCOPED_VERDICT_RE =
-  /^(PASS|TEST_FAIL|TEST_TIMEOUT|OPEN_HANDLE_HANG|INCONCLUSIVE) (tests\/[\w./-]+\.test\.[cm]?[jt]sx?):(?: (.*))?$/
-// fast-test-hang-classifier TEST_FAIL detail: `<n> of <m> test(s) failed: <case>; <case>`.
-const SCOPED_CASES_RE = /^(\d+) of \d+ test\(s\) failed: (.+)$/
 
 /** Sorted unique failing test files named by a gate log (no traversal segments). Pure. */
 export function failingTestFilesFromGateLog(text: string): string[] {
@@ -86,47 +84,6 @@ export function failingTestFilesFromGateLog(text: string): string[] {
   return [...files].sort()
 }
 
-/** One file's scoped-runner verdict that matters on base: a `TEST_FAIL` reproduction (with the case names it
- *  listed, `[]` when its summary named none), or no verdict: `INCONCLUSIVE` (killed / spawn failure / no TAP
- *  summary), `TEST_TIMEOUT` or `OPEN_HANDLE_HANG` (the base run never finished: base state unknown, never clean). */
-export type ScopedFileVerdict =
-  | { readonly kind: 'reproduced'; readonly cases: readonly string[] }
-  | { readonly kind: 'inconclusive'; readonly detail: string }
-
-/** Scoped-runner statuses that are no verdict on base (the file never reached a conclusive TAP summary). */
-const NO_VERDICT_STATUSES: ReadonlySet<string> = new Set([
-  'INCONCLUSIVE',
-  'TEST_TIMEOUT',
-  'OPEN_HANDLE_HANG',
-])
-
-/** file -> verdict for every file the scoped runner classed `TEST_FAIL` or no-verdict (`INCONCLUSIVE` /
- *  `TEST_TIMEOUT` / `OPEN_HANDLE_HANG`); only PASS is absent (clean). A file named both ways stays inconclusive. Pure. */
-export function scopedFileVerdicts(scopedOutput: string): Record<string, ScopedFileVerdict> {
-  const out: Record<string, ScopedFileVerdict> = {}
-  for (const line of String(scopedOutput || '').split('\n')) {
-    const m = SCOPED_VERDICT_RE.exec(line.replace(ANSI_RE, '').trim())
-    if (!m) continue
-    const prev = Object.hasOwn(out, m[2]) ? out[m[2]] : null
-    if (NO_VERDICT_STATUSES.has(m[1])) {
-      const detail = m[1] === 'INCONCLUSIVE' ? (m[3] ?? '') : `${m[1]}${m[3] ? `: ${m[3]}` : ''}`
-      out[m[2]] = { kind: 'inconclusive', detail }
-    }
-    if (m[1] !== 'TEST_FAIL' || prev?.kind === 'inconclusive') continue
-    const c = SCOPED_CASES_RE.exec(m[3] ?? '')
-    const names = c ? c[2].split('; ') : []
-    const complete = c !== null && names.length === Number(c[1])
-    const had = prev?.kind === 'reproduced' ? prev.cases : []
-    out[m[2]] = {
-      kind: 'reproduced',
-      cases: [...new Set([...had, ...(complete ? names : [])])].sort(),
-    }
-  }
-  return out
-}
-
-/** Reproduced file -> failing case names the scoped runner listed (`[]`: failed without a usable case list). */
-export type FailedCases = Readonly<Record<string, readonly string[]>>
 /** One base re-run: conclusive reproduced failures, or inconclusive (base state unknown). */
 export type BaseRerun = InfraVerdict<FailedCases>
 /** Which hosts a base re-run may use: any eligible one, or (second-host confirmation) none of `hosts`. */
@@ -144,51 +101,6 @@ export interface RerunReq {
 export type RerunOnBase = (req: RerunReq) => Promise<BaseRerun>
 const scopeAllows = (scope: RerunScope, host: string): boolean =>
   scope.kind === 'any' || !scope.hosts.includes(host)
-
-/** Reproduced cases of `files` only (a re-run never reproduces a file it was not asked to run), or null when any of them is INCONCLUSIVE (base state unknown). Pure. */
-function reproducedOf(scopedOutput: string, files: readonly string[]): FailedCases | null {
-  const verdicts = scopedFileVerdicts(scopedOutput)
-  const cases: Record<string, readonly string[]> = {}
-  for (const f of files) {
-    if (!Object.hasOwn(verdicts, f)) continue
-    const v = verdicts[f] as ScopedFileVerdict
-    switch (v.kind) {
-      case 'inconclusive':
-        return null
-      case 'reproduced':
-        cases[f] = v.cases
-        break
-      default:
-        return assertNever(v)
-    }
-  }
-  return cases
-}
-
-/** Files the scoped runner named ANY per-file verdict for (PASS / TEST_FAIL / TEST_TIMEOUT / OPEN_HANDLE_HANG). */
-function verdictFiles(scopedOutput: string): Set<string> {
-  const named = new Set<string>()
-  for (const line of String(scopedOutput || '').split('\n')) {
-    const m = SCOPED_VERDICT_RE.exec(line.replace(ANSI_RE, '').trim())
-    if (m) named.add(m[2])
-  }
-  return named
-}
-
-/**
- * A completed scoped-runner exit -> reproduced failures, or null (no verdict) when the runner exited non-zero
- * without naming a per-file verdict for every file (a crashed loader / runner: base state unknown), or named any
- * of them INCONCLUSIVE (killed / no TAP summary). Pure.
- */
-export function scopedRerunCases(
-  code: number,
-  scopedOutput: string,
-  files: readonly string[],
-): FailedCases | null {
-  const named = verdictFiles(scopedOutput)
-  if (code !== 0 && files.some(f => !named.has(f))) return null
-  return reproducedOf(scopedOutput, files)
-}
 
 /** Where a base re-run executes: this host's detached worktree, or one pool node when the registry parks `local`. */
 type RerunPlace =
