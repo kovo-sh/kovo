@@ -57,8 +57,8 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import {
   BACKLOG_FILENAME,
-  doneItems,
   mutateBacklog,
+  settleLandedItems,
   writeFileAtomic,
 } from './lib/coord-backlog.mts'
 import { acquireRunLock } from './lib/boot-safe-lock.mts'
@@ -574,13 +574,8 @@ function backlogMarker(file: string, now: () => Date): OrchestratorDeps['markBac
   return (ids, sha) => {
     try {
       return mutateBacklog(file, items => {
-        const known = new Set(items.map(i => i.id))
-        const missing = ids.filter(id => !known.has(id))
-        if (missing.length > 0) throw new Error(`unknown backlog id(s): ${missing.join(', ')}`)
-        const pending = ids.filter(id => items.find(i => i.id === id)?.status !== 'done')
-        if (pending.length === 0) return { items: null, result: { kind: 'ok', marked: [] } }
-        const next = doneItems(items, pending, sha, now().toISOString())
-        return { items: next.items, result: { kind: 'ok', marked: pending } }
+        const r = settleLandedItems(items, ids, sha, now().toISOString())
+        return { items: r.items, result: { kind: 'ok', marked: r.marked } }
       })
     } catch (err) {
       return { kind: 'error', detail: err instanceof Error ? err.message : String(err) }

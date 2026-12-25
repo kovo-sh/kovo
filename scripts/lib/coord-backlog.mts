@@ -455,6 +455,36 @@ export function doneItems(
   })
 }
 
+/** A row closed before this landing; `landedSha` is null when it was closed without one. */
+export type DoneElsewhere = { readonly id: string; readonly landedSha: string | null }
+
+/**
+ * Post-land settlement of `ids` at landing `sha`: rows not yet done move to done; a done row keeps its recorded sha,
+ * and one recorded at another sha (the drainer records the branch tip, the landing bus the merge commit) is reported in
+ * `doneElsewhere`, never thrown: `done` is terminal, so a retry could not clear it. Unknown ids are still rejected.
+ * `items` is null when no row moved (nothing to write).
+ */
+export function settleLandedItems(
+  items: readonly BacklogItem[],
+  ids: readonly string[],
+  sha: string,
+  now: string,
+): { items: BacklogItem[] | null; marked: string[]; doneElsewhere: DoneElsewhere[] } {
+  const done = new Map(items.flatMap(i => (i.status === 'done' ? [[i.id, i] as const] : [])))
+  const marked = ids.filter(id => !done.has(id))
+  const doneElsewhere = ids.flatMap(id => {
+    const row = done.get(id)
+    return row === undefined || row.landedSha === sha
+      ? []
+      : [{ id, landedSha: row.landedSha ?? null }]
+  })
+  return {
+    items: marked.length > 0 ? doneItems(items, marked, sha, now).items : null,
+    marked,
+    doneElsewhere,
+  }
+}
+
 type GreenMain = { sha: string; committedAtMs: number }
 
 /** Prune stale test-class filings. The newest live filing for a signature represents any older duplicates. */

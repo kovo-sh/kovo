@@ -6,7 +6,8 @@
  * each against the `PostLandSpec` registered for its stream (scripts/lib/postland-contract.mts) and runs the declared
  * actions idempotently:
  *
- *   backlogIds       coord-backlog `done <id> --sha <landed sha>` (re-done at the same sha is a no-op)
+ *   backlogIds       coord-backlog items marked done at the landed sha; one already done at another sha keeps it and is
+ *                    recorded as `doneElsewhere` (it never holds the cursor), an unknown id fails the action
  *   replayCassettes  scripts/proof-gt-replay.mts --fail-on-fp over the latest cassettes (fpP0 + delta vs last report)
  *   verifySlice      typed job into <cache>/verify-queue.jsonl for Foundry's headless verifier (dedup by key):
  *                    `verify-queue-consumer.mjs`'s `{ id, sha, apps, foundrySha?, caseId?, requesterRoom, createdAt }`
@@ -41,8 +42,9 @@ import {
 } from './lib/merge-infra-verdict.mts'
 import {
   defaultBacklogPath,
-  doneItems,
+  type DoneElsewhere,
   mutateBacklog,
+  settleLandedItems,
   writeFileAtomic,
 } from './lib/coord-backlog.mts'
 import {
@@ -83,7 +85,13 @@ interface Paths {
 
 type BacklogOutcome =
   | { readonly kind: 'none' }
-  | { readonly kind: 'done'; readonly ids: readonly string[] }
+  | {
+      readonly kind: 'done'
+      /** Done at this landing's sha. */
+      readonly ids: readonly string[]
+      /** Already done at another sha (the drainer's branch tip, or an unrelated landing). */
+      readonly doneElsewhere: readonly DoneElsewhere[]
+    }
   | { readonly kind: 'failed'; readonly detail: string }
 type ReplayOutcome =
   | { readonly kind: 'none' }
@@ -202,11 +210,12 @@ function readCursor(file: string): Pick<Cursor, 'sha' | 'mergedAt'> | null {
 function runBacklog(plan: PostLandPlan, event: MainLandingEvent, paths: Paths): BacklogOutcome {
   if (plan.backlogIds.length === 0) return { kind: 'none' }
   try {
-    mutateBacklog(paths.backlog, items => {
-      const r = doneItems(items, plan.backlogIds, event.sha, new Date().toISOString())
-      return { items: r.items, result: r.changed }
+    const doneElsewhere = mutateBacklog(paths.backlog, items => {
+      const r = settleLandedItems(items, plan.backlogIds, event.sha, new Date().toISOString())
+      return { items: r.items, result: r.doneElsewhere }
     })
-    return { kind: 'done', ids: plan.backlogIds }
+    const elsewhere = new Set(doneElsewhere.map(d => d.id))
+    return { kind: 'done', ids: plan.backlogIds.filter(id => !elsewhere.has(id)), doneElsewhere }
   } catch (err) {
     return { kind: 'failed', detail: errText(err) }
   }
