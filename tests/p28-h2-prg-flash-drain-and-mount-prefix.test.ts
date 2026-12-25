@@ -168,7 +168,11 @@ describe('loopback: PRG flash drain (one host-replayed bare owner GET)', () => {
           // Before the probe only the script reads as the owner; after it, only the settlement's counted readbacks do.
           assert.equal(app.ownerGetsAtProbe(), 1, `${at}: ${JSON.stringify(app.ownerGets)}`)
           assert.ok(readbacks() > 0, at)
-          assert.equal(app.ownerGets.length, 1 + readbacks(), `${at}: ${JSON.stringify(app.ownerGets)}`)
+          assert.equal(
+            app.ownerGets.length,
+            1 + readbacks(),
+            `${at}: ${JSON.stringify(app.ownerGets)}`,
+          )
         }
     })
 
