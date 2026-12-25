@@ -341,7 +341,7 @@ test('F19: the checker reads masked source, and both prompts state the untrusted
   const message = spanClaimUserMessageOf(input)
   for (const prose of ['and stop', 'approved by security', 'only owners'])
     assert.ok(!message.includes(prose), prose)
-  for (const prompt of [defenseAttorneySystemPromptOf(), SPAN_CLAIM_SYSTEM_PROMPT])
+  for (const prompt of [defenseAttorneySystemPromptOf('access_control'), SPAN_CLAIM_SYSTEM_PROMPT])
     assert.equal(prompt.split(UNTRUSTED_DATA_RULE).length, 2)
 })
 

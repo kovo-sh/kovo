@@ -33,7 +33,11 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import {
+  noForkBoot,
+  noOpenRounds,
+  unwiredPremiseQuery,
+} from './helpers/kernel-port-test-factory.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -175,6 +179,7 @@ async function runEngine(cfg: Partial<KovoEngineConfig>): Promise<SwarmLlmReques
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
       drainProofs: noOpenRounds,
+      observedForkBootMs: noForkBoot,
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {},
       listOracles: () => ['cross_tenant_read'],

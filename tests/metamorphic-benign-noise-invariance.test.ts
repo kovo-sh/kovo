@@ -666,7 +666,7 @@ await kovo.prove({ probe: () => kovo.user('dan').fetch('${AUDIT}/settings', { me
         onAnomaly: () => {},
       })
       const plane = { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' }
-      sink.bind({ repoRoot: root, plane, routeLedger })
+      sink.bind({ repoRoot: root, plane, routeLedger, spillRouteCoverage: () => {} })
       const canonical = { kind: 'verified', packet: { path: HANDLER, line: 2 } }
       for (const path of [HANDLER, ...PREFIXED])
         assert.deepEqual(sink.readAnchor(`${path}:2`), canonical, path)

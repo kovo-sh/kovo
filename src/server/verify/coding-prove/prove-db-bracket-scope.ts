@@ -57,6 +57,7 @@ import { signRoundDbFact, type RoundDbReadSlot } from './prove-db-bracket-seal.t
 import { boundSnapshotPort } from './prove-db-universe-port.ts'
 import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { heldForDbSnapshot } from './prove-db-snapshot-hold.ts'
 import { roundDbUniverseOf } from './prove-fork-round-ledger.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { nextHostTick, roundHostOrder, runAxisDbReadSpan } from './prove-host-order.ts'
@@ -93,7 +94,7 @@ export interface TimedRoundDbRead<R> {
 
 /**
  * Tick, read, tick: one round DB read timed on `axis` (`null`: a `run_axis` read with no run fact log, so no axis to
- * place it on, and nothing is read).
+ * place it on, and nothing is read). The round clock is paused for the read ({@link heldForDbSnapshot}).
  */
 export async function timedRoundDbRead<R>(
   core: ProveHostCore,
@@ -106,7 +107,7 @@ export async function timedRoundDbRead<R>(
   const highWater = (): number => (log === undefined ? 0 : factLogHighWater(log))
   const startWater = highWater()
   const start = nextHostTick(state)
-  const value = await read()
+  const value = await heldForDbSnapshot(core, state.clock, read)
   const end = nextHostTick(state)
   const span =
     axis === 'round_tick'

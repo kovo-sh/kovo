@@ -39,13 +39,13 @@ const SECRETS = personaSecrets(
 )
 
 /** Record one turn for a prompt, play it back over the wire with the same prompt, and close the cell. */
-async function playback(target: string, prompt: string) {
+async function playback(target: string, prompt: string, { url = ORIGIN, secrets = SECRETS } = {}) {
   const body = {
     model: 'kovo-synth',
     input: [{ role: 'user', content: prompt }],
     tools: [{ type: 'function', name: 'http_send', parameters: { type: 'object' } }],
   }
-  const view = parseResponsesRequest({ body, keyOrigins: [ORIGIN] })
+  const view = parseResponsesRequest({ body, keyOrigins: [url] })
   createCassetteRecorder(cellCassettePath(dir, 'solo', target), {
     manifest: { app: target },
   }).recordWireTurn(
@@ -64,8 +64,8 @@ async function playback(target: string, prompt: string) {
     dir,
     engineId: 'solo',
     target,
-    origins: [ORIGIN],
-    secrets: SECRETS,
+    origins: [url],
+    secrets,
     startReplay: async input => {
       const replay = await startReplayLlm(input)
       endpoint = replay.endpoint
@@ -111,3 +111,36 @@ test('playback stays clean when the request names only public persona facts', as
   assert.equal(cassetteTelemetry?.served, 1)
   assert.equal(cassetteTelemetry?.secretLeaksDetected, 0)
 })
+
+const extraHeaderSecrets = (headers: Record<string, string>) =>
+  personaSecrets(parsePersonaMap({ admin: { authKind: 'bearer', secret: BEARER, headers } }))
+
+for (const [name, url, origin] of [
+  ['trailing-slash', `${ORIGIN}/`, ORIGIN],
+  ['base-path', `${ORIGIN}/app`, ORIGIN],
+  ['default-port', 'http://app-a.example.test:80/', 'http://app-a.example.test'],
+] as const) {
+  const secrets = extraHeaderSecrets({ Origin: origin, Referer: `${origin}/login` })
+
+  test(`a target URL with a ${name} still exempts its own public origin`, async () => {
+    const cell = await playback(`url-${name}`, `scan ${origin}/login`, { url, secrets })
+    assert.equal(cell.finalSummary().cassetteTelemetry?.secretLeaksDetected, 0)
+  })
+
+  test(`a target URL with a ${name} still fails on the bearer token`, async () => {
+    const cell = await playback(`leak-${name}`, `scan ${origin} with ${BEARER}`, { url, secrets })
+    assert.throws(() => cell.finalSummary(), { code: CASSETTE_SECRET_LEAK })
+  })
+}
+
+for (const [name, referer] of [
+  ['query', `${ORIGIN}/cb?token=rt-7Hs2kQ9vLx4B`],
+  ['fragment', `${ORIGIN}/cb#token=rt-7Hs2kQ9vLx4B`],
+  ['userinfo', 'http://qa:rt-7Hs2kQ9vLx4B@127.0.0.1:41003/cb'],
+] as const) {
+  test(`a same-origin Referer with a credential in its ${name} stays a registered secret`, async () => {
+    const secrets = extraHeaderSecrets({ Referer: referer })
+    const cell = await playback(`referer-${name}`, `open ${referer}`, { secrets })
+    assert.throws(() => cell.finalSummary(), { code: CASSETTE_SECRET_LEAK })
+  })
+}

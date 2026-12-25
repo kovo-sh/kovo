@@ -4,6 +4,7 @@
  * Re-observing a fact changes nothing (a repeated prove verdict only counts its round), and a malformed observation is
  * refused and counted, never guessed. A resumed run reads its prior run's facts back (`restore`), none of them `live`.
  */
+import { posix } from 'node:path'
 import { toCanonicalOrigin } from '../ports/floor-and-load.ts'
 import {
   operationIdentityOf,
@@ -48,6 +49,10 @@ const answerSlot = (a: SurfaceAnswer): string =>
 const proofSlot = (p: SurfaceProof): string =>
   JSON.stringify([p.phase, p.oracle, p.persona, p.outcome, p.reasonCode, p.receiptId])
 
+/** Whether a spec names the operation: the repo's own, or one the target served. */
+const namedBySpec = ({ sources }: OperationEntry): boolean =>
+  sources.has('declared_spec') || sources.has('served_spec')
+
 const recordOf = (e: OperationEntry): SurfaceOperationRecord => ({
   identity: e.identity,
   sources: [...e.sources],
@@ -59,6 +64,10 @@ const recordOf = (e: OperationEntry): SurfaceOperationRecord => ({
 export class RunSurfaceLedger {
   private readonly operations = new Map<ScopedOperationKey, OperationEntry>()
   private readonly mounts = new Map<string, ObservedMountFact>()
+  /** Repo-relative files holding at least one registered route. */
+  private readonly routeFiles = new Set<string>()
+  /** Every file (repo-relative) of each directory a route file sits in, listed once. */
+  private readonly routeDirs = new Map<string, readonly string[]>()
   private readonly rejected: Record<SurfaceRejection, number> = {
     invalid_origin: 0,
     invalid_operation: 0,
@@ -113,6 +122,16 @@ export class RunSurfaceLedger {
     return { kind: 'recorded', fact }
   }
 
+  /**
+   * A registered route's handler is in `file` (repo-relative). `filesIn` lists the files of its directory, asked only
+   * for a directory not listed yet; when it throws, `file` stays recorded and the next route file there asks again.
+   */
+  recordRouteFile(file: string, filesIn: (dir: string) => readonly string[]): void {
+    this.routeFiles.add(file)
+    const dir = posix.dirname(file)
+    if (!this.routeDirs.has(dir)) this.routeDirs.set(dir, filesIn(dir))
+  }
+
   /** Read checkpointed facts back (`restoredPhaseOf`); their concrete paths are not carried over. */
   restore(prior: Pick<RunSurfaceSnapshot, 'operations' | 'mounts'>): void {
     for (const { identity, sources, answers, proofs } of prior.operations) {
@@ -144,6 +163,10 @@ export class RunSurfaceLedger {
     return {
       operations: [...this.operations.values()].map(recordOf),
       mounts: [...this.mounts.values()],
+      declaredSpecOps: [...this.operations.values()].filter(namedBySpec).length,
+      unanchoredSiblingFiles: [...this.routeDirs.values()]
+        .flatMap(files => files.filter(f => !this.routeFiles.has(f)))
+        .sort(),
       rejected: { ...this.rejected },
     }
   }
@@ -152,6 +175,8 @@ export class RunSurfaceLedger {
   dispose(): void {
     this.operations.clear()
     this.mounts.clear()
+    this.routeFiles.clear()
+    this.routeDirs.clear()
   }
 
   private entryOf(identity: OperationIdentity): OperationEntry {

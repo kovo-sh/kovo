@@ -6,7 +6,7 @@ import { isStructuralCookieValue } from '../identity/cookie-ablation.ts'
 import { classifyDerivedNeedleValue, isFailClosedScrubWordChain } from './derived-needle-gate.ts'
 import { createObservedHeaderVariance } from './observed-header-variance.ts'
 import { buildSecretEncodingVariants, type NamedSecret } from '../../redact.ts'
-import type { PersonaSessionSnapshot } from './persona-session-snapshot.ts'
+import { canonicalOrigin, type PersonaSessionSnapshot } from './persona-session-snapshot.ts'
 import { isBrowserSessionConfig, type ResolvedPersona } from './vault-types.ts'
 import {
   custodyHeaderMap,
@@ -618,10 +618,15 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
   }
 }
 
-/** `value` is one of `allowlist`'s origins or a URL on one (`https://app.example/login`). */
+/**
+ * `value` is a plain URL on one of `allowlist`'s origins (`https://app.example/login`). Both sides compare as
+ * `URL.origin`, so a trailing slash, path or default port never matters. A URL carrying userinfo, a query or a
+ * fragment is never exempt: each can hold a credential.
+ */
 export function namesAllowlistedOrigin(value: string, allowlist: readonly string[]): boolean {
-  const trimmed = value.trim()
-  return allowlist.some(origin => trimmed === origin || trimmed.startsWith(`${origin}/`))
+  const origin = canonicalOrigin(value)
+  if (origin === null || value.includes('?') || value.includes('#')) return false
+  return allowlist.some(entry => canonicalOrigin(entry) === origin)
 }
 
 /**

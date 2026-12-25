@@ -19,7 +19,11 @@
  *     no sub-worker in flight the first valid `finish_scan` is accepted whatever confirmed / tier-0 / budget share.
  */
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
-import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import {
+  noForkBoot,
+  noOpenRounds,
+  unwiredPremiseQuery,
+} from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -107,6 +111,7 @@ function runtime(llm: SwarmLlmPort) {
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
       drainProofs: noOpenRounds,
+      observedForkBootMs: noForkBoot,
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {}, // no durable run board in this harness
       listOracles: () => ['cross_tenant_read'],
@@ -236,7 +241,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
         'active_children=0 active_provers=0 idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
           'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0 ' +
           'route_ledger=0d/1s unsent_operations=0 live_routes=1 ' +
-          'verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) route_coverage=',
+          'verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=0 route_coverage=',
       ),
     )
     assert.equal(counters.get('coding_swarm.peak_concurrency'), 1)
@@ -347,13 +352,13 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const footer = (n: number) =>
       ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0 ` +
       `route_ledger=${n}d/1s unsent_operations=${n} live_routes=1 ` +
-      'verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) route_coverage='
+      `verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=${n} route_coverage=`
     assert.ok(appended(rootTurns, 1).includes(footer(3)))
     assert.ok(appended(rootTurns, 1).endsWith('/route-coverage.json'))
     // After a session's first footer only the runway and changed facts ride the line (DJ-BL5 delta footer).
     assert.match(
       appended(rootTurns, 2),
-      / · left=\S+ \(\d+%\) \/ \S+ route_ledger=4d\/1s unsent_operations=4$/,
+      / · left=\S+ \(\d+%\) \/ \S+ route_ledger=4d\/1s unsent_operations=4 declared_spec_ops=4$/,
     )
     assertRootKvPrefix(seen)
   })
@@ -426,7 +431,8 @@ describe('C87 M2: no reflection, the first finish_scan is accepted', () => {
       root.hostFacts(),
       'left=$1.50 (75%) / 500s active_children=0 active_provers=0 idle_worker_slots=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
         'confirmed=0 (authz=0 non_authz=0) anchored_dirs=0 ' +
-        'route_ledger=0d/0s unsent_operations=0 live_routes=0 verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0)',
+        'route_ledger=0d/0s unsent_operations=0 live_routes=0 verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0) ' +
+        'declared_spec_ops=0',
     )
     assert.deepEqual(await finish(), ACCEPTED)
     assert.equal(root.disposition, 'inconclusive')

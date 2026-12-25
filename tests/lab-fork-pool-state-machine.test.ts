@@ -6,6 +6,7 @@
  * The simulated engine enforces the contract itself: it throws on a second universe start (`lab universe already
  * started`), and records a violation for a container removed while host work still reads it.
  */
+import { testStandbyDepth } from './helpers/fork-db-ports.ts'
 import assert from 'node:assert/strict'
 import { channel } from 'node:diagnostics_channel'
 import { test } from 'node:test'
@@ -145,7 +146,7 @@ function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
     primaryIdOf: () => sim.primary,
     keyOf: () =>
       sim.origin === undefined ? undefined : { id: sim.template, primary: sim.primary },
-    forkMemoryBytes: () => 1024 ** 3,
+    standbyDepth: testStandbyDepth(),
     survey: async () => (await pause(), sim.survey),
     start: async (_runId, signal) => {
       sim.starts += 1

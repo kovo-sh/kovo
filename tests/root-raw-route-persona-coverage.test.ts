@@ -25,7 +25,12 @@ import {
   RunSurfaceAdapter,
   type RunSurfaceAdapterOptions,
 } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import { emptySurfaceHost, EMPTY_TALLY, surfaceRow } from './helpers/root-surface-host.ts'
+import {
+  EMPTY_COVERAGE,
+  emptySurfaceHost,
+  EMPTY_TALLY,
+  surfaceRow,
+} from './helpers/root-surface-host.ts'
 import { discoveredRoutes, liveRoutes, sentRoutes } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://127.0.0.1:9'
@@ -178,11 +183,11 @@ function rootOf(routes: RouteCoverageFacts) {
 }
 
 const OPEN: RouteCoverageFacts = {
+  ...EMPTY_COVERAGE,
   operations: [
     surfaceRow('GET /api/delta/:id', { state: 'sent', liveExemplar: '/api/delta/7' }),
     surfaceRow('POST /api/gamma', { sources: ['declared_spec'] }),
   ],
-  mounts: [],
   anchoredDirs: ['src/admin/'],
 }
 
@@ -196,7 +201,7 @@ describe('Root dynamic observation: raw route summary, remaining wall time, free
     assert.match(footer, /^left=\$1\.50 \(75%\) \/ 480s /)
     assert.match(
       footer,
-      / unsent_operations=1 live_routes=1 verbs_sent\([^)]*\) route_coverage=\/kovo-shared\/route-coverage\.json$/,
+      / unsent_operations=1 live_routes=1 verbs_sent\([^)]*\) declared_spec_ops=0 route_coverage=\/kovo-shared\/route-coverage\.json$/,
     )
     assert.doesNotMatch(footer, /must|should|before finishing|continue/i, 'zero coaching prose')
 

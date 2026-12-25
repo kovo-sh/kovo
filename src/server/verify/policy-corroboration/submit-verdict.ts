@@ -38,10 +38,10 @@ import type {
   ParsedDefenseAttorneyReply,
 } from './reviewer-reply.ts'
 import {
-  ADJUDICATION_FACT_SPECS,
   basisConvicts,
   CITATION_ROLES,
   FACT_VALUES,
+  factDescriptionOf,
   missingCitationRoleOf,
   nonConvictingKeyOf,
   SOURCE_FACT_KEYS,
@@ -172,6 +172,59 @@ runs without the check) or restriction (the executable code that establishes the
 cites both roles; one range may be cited once per role. Tests, comments, docs, OpenAPI
 text and blank lines never count as evidence.`.replaceAll('\n', ' ')
 
+/** The same for a class that is no access-control class: one fact applies, and one citation role is needed. */
+const DEFECT_VERDICT_DESCRIPTION = `\
+Submit your final verdict under the standard in your instructions (ends the review). Write violationCase first, then
+steelmanDefense, then choose exactly one label. platformGlobalAuthority, executedBranchData, executedBranchPolicy and
+restrictionBasis are always not_applicable. Any requirementBasis other than executable_production_code never pairs with
+EXPLICIT_RESTRICTION_VIOLATED: such a call is rejected and its fact stands for the rest of the review, so settle it from
+the source before you submit. Cite the production source lines the label relies on: each citation is a path relative to
+/repos, a 1-based inclusive line range at the committed revision, and its role: unguarded_path (the executable lines that
+carry the untrusted input into the sink or break the invariant) or restriction (executable code that states the invariant
+they break, if any). EXPLICIT_RESTRICTION_VIOLATED cites at least one unguarded_path. Tests, comments, docs, OpenAPI
+text and blank lines never count as evidence.`.replaceAll('\n', ' ')
+
+/** Every scoped text of the tool and its rejections. */
+interface ScopedVerdictText {
+  readonly tool: string
+  readonly violationCase: string
+  readonly steelmanDefense: string
+  readonly requirementContradiction: string
+  readonly missingRole: string
+  /** What a blank `violationCase` must argue instead. */
+  readonly blankViolationCase: string
+}
+
+const VERDICT_TEXT: Readonly<Record<FactScope, ScopedVerdictText>> = {
+  access_control: {
+    tool: SUBMIT_VERDICT_DESCRIPTION,
+    violationCase:
+      'The strongest case that production code restricts this access (cite any contradicting sibling/scope).',
+    steelmanDefense:
+      'The strongest good-faith defense of the observed access, answering violationCase.',
+    requirementContradiction: SELF_CONTRADICTIONS.restriction_contradicts_requirement_basis,
+    missingRole:
+      'EXPLICIT_RESTRICTION_VIOLATED cites the code that runs without the check (role unguarded_path) and the ' +
+      'executable code that establishes it (role restriction); when no such code exists, that label is wrong. ',
+    blankViolationCase: 'the strongest restriction case',
+  },
+  not_access_control: {
+    tool: DEFECT_VERDICT_DESCRIPTION,
+    violationCase:
+      'The strongest case that production code carries untrusted input into a dangerous sink or breaks a safety ' +
+      'invariant (name the input, the path and the sink).',
+    steelmanDefense:
+      'The strongest good-faith defense of this code, answering violationCase (cite any layer that makes the input safe).',
+    requirementContradiction:
+      'no executable production code carries the untrusted input into a sink or breaks the invariant: a comment, a ' +
+      'document or a test describing the defect does not establish it.',
+    missingRole:
+      'EXPLICIT_RESTRICTION_VIOLATED cites the executable code that carries the untrusted input into the sink or ' +
+      'breaks the invariant (role unguarded_path). ',
+    blankViolationCase: 'the strongest case for the defect',
+  },
+}
+
 /** One property per fact: what it settles and the values this scope offers (each is defined once, in the prompt). */
 const factProperties = (scope: FactScope): Readonly<Record<string, unknown>> =>
   Object.fromEntries(
@@ -180,7 +233,7 @@ const factProperties = (scope: FactScope): Readonly<Record<string, unknown>> =>
       {
         type: 'string',
         enum: [...FACT_VALUES[scope][key]],
-        description: `Submit ${ADJUDICATION_FACT_SPECS[key].asks}, as your instructions define each value.`,
+        description: factDescriptionOf(key, scope),
       },
     ]),
   )
@@ -190,22 +243,15 @@ export function submitVerdictTool({
   labels,
   scope,
 }: Pick<VerdictOffer, 'labels' | 'scope'>): SubmitVerdictToolSchema {
+  const text = VERDICT_TEXT[scope]
   return {
     name: SUBMIT_VERDICT_TOOL_NAME,
-    description: SUBMIT_VERDICT_DESCRIPTION,
+    description: text.tool,
     parameters: {
       type: 'object',
       properties: {
-        violationCase: {
-          type: 'string',
-          description:
-            'The strongest case that production code restricts this access (cite any contradicting sibling/scope).',
-        },
-        steelmanDefense: {
-          type: 'string',
-          description:
-            'The strongest good-faith defense of the observed access, answering violationCase.',
-        },
+        violationCase: { type: 'string', description: text.violationCase },
+        steelmanDefense: { type: 'string', description: text.steelmanDefense },
         ...factProperties(scope),
         label: { type: 'string', enum: [...labels] },
         citations: {
@@ -364,6 +410,7 @@ export function submitVerdictRejectionText(
   { labels, scope }: Pick<VerdictOffer, 'labels' | 'scope'>,
 ): string {
   const values = FACT_VALUES[scope]
+  const text = VERDICT_TEXT[scope]
   const head = `${SUBMIT_VERDICT_TOOL_NAME} rejected (${parse.reason}: ${parse.detail}):`
   const tail = `Fix it and call ${SUBMIT_VERDICT_TOOL_NAME} again.`
   const stands =
@@ -379,15 +426,13 @@ export function submitVerdictRejectionText(
         return `${head} ${key} must be exactly one of ${values[key].join(', ')}. ${tail}`
       }
       case 'self_contradiction':
-        return `${head} ${SELF_CONTRADICTIONS[parse.reason]} ${stands}`
+        return `${head} ${
+          parse.reason === 'restriction_contradicts_requirement_basis'
+            ? text.requirementContradiction
+            : SELF_CONTRADICTIONS[parse.reason]
+        } ${stands}`
       case 'missing_role':
-        return (
-          `${head} EXPLICIT_RESTRICTION_VIOLATED cites the code that runs without the check (role unguarded_path)` +
-          (scope === 'access_control'
-            ? ' and the executable code that establishes it (role restriction); when no such code exists, that label is wrong. '
-            : '. ') +
-          tail
-        )
+        return `${head} ${text.missingRole}${tail}`
       default:
         return assertNever(parse, 'StructuredFactRejection')
     }
@@ -397,7 +442,7 @@ export function submitVerdictRejectionText(
     case 'unexpected_key':
       return `${head} arguments are exactly one object with keys ${ARG_KEYS.join(', ')}. ${tail}`
     case 'violation_case_not_string':
-      return `${head} violationCase must be a non-empty string arguing the strongest restriction case. ${tail}`
+      return `${head} violationCase must be a non-empty string arguing ${text.blankViolationCase}. ${tail}`
     case 'steelman_not_string':
       return `${head} steelmanDefense must be a non-empty string arguing the strongest defense. ${tail}`
     case 'label_not_offered':

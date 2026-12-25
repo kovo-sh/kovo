@@ -334,7 +334,7 @@ export function briefOf(c: ScreenCase, armId: ArmId): AttorneyBrief {
   const arm = ARMS[armId]
   return {
     leadId: `${c.key}.${armId}`,
-    system: arm.systemOf(defenseAttorneySystemPromptOf()),
+    system: arm.systemOf(defenseAttorneySystemPromptOf(c.offer.scope)),
     caseFile: c.caseFile,
     verdictTool: arm.toolOf(submitVerdictTool(c.offer)),
     ...c.offer,
@@ -945,7 +945,7 @@ const evalSpec = {
     return {
       id,
       label: id === 'basis_enum' ? 'production verdict facts' : `no ${BASIS} enum`,
-      systemPrompt: ARMS[id].systemOf(defenseAttorneySystemPromptOf()),
+      systemPrompt: ARMS[id].systemOf(defenseAttorneySystemPromptOf('access_control')),
       promptCard: [
         PROBE_NOTE,
         `submit_verdict: ${tool.description}`,

@@ -3,6 +3,7 @@
  * Date.now(), zero Math.random(), zero module-level mutable state, static regex literals only (WS-20).
  */
 import {
+  dataBesideError,
   decodeProtocolResponse,
   protocolOperationsOverlapForPublicVeto,
 } from '../../protocol/operation-ir.ts'
@@ -123,11 +124,12 @@ const normKey = (k: string): string => k.trim().toLowerCase().replace(/[_-]+/g, 
 /** True iff `key` is a non-substantive metadata/envelope key (e.g. `ok`, `status`, `message`, `id`). */
 export const isSubstantiveMetaKey = (key: string): boolean => META_KEYS.has(normKey(key))
 const isDenialRecord = (rec: Record<string, unknown>): boolean =>
-  rec.ok === false ||
-  rec.success === false ||
-  rec.denied === true ||
-  Boolean(rec.error) ||
-  (Array.isArray(rec.errors) && rec.errors.length > 0)
+  Object.entries(rec).some(([k, v]) => {
+    const slot = k.toLowerCase() // PascalCase serializers: `Error` / `Success`
+    if (slot === 'ok' || slot === 'success') return v === false
+    if (slot === 'errors') return Array.isArray(v) && v.length > 0
+    return slot === 'error' ? Boolean(v) : slot === 'denied' && v === true
+  })
 const SUBSTANTIVENESS_RULES: SubstantivenessRules = Object.freeze({
   isMetaKey: (key: string): boolean => META_KEYS.has(normKey(key)),
   isSubstantiveLeaf: (leaf: string | number | boolean): boolean => {
@@ -292,13 +294,20 @@ function readingServes(f: FactExchange, status: number, json: unknown): boolean 
  * parses, may serve one, so it reads served (fail closed). Frame / event transports (WebSocket, Socket.IO, SSE, Server
  * Actions) have no such member grammar here and keep their own veto readers. A served refusal never credits a refusal
  * ({@link isRefusalOutcome}), never drops a public-access veto ({@link servedRecord}) and never closes a commit window.
+ * WCC-05: so does a non-substantive reply whose untyped error member sits beside data ({@link dataBesideError}).
  */
 export const servedBesideRefusal = (f: FactExchange): boolean => {
   if (!SERVED_READING_TRANSPORTS.has(f.transport)) return false
   const status = f.status
-  if (status === null || !isHttp2xx(status) || !(decodesRefusal(f) || f.hasTypedDenialError))
-    return false
+  if (status === null || !isHttp2xx(status)) return false
   const sealed = sealedResponseJsonReadings(f)
+  if (!(decodesRefusal(f) || f.hasTypedDenialError))
+    return (
+      !f.isSubstantive &&
+      (f.transport === 'rest' || f.semanticOutcome === 'ok') &&
+      sealed.kind === 'read' &&
+      sealed.readings.some(r => jsonSubstantiveness(dataBesideError(r)) !== 'empty')
+    )
   if (sealed.kind === 'cut') return true
   if (
     OVERLAP_TRANSPORTS.has(f.transport) &&

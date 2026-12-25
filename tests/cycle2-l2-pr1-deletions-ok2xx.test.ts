@@ -24,7 +24,11 @@ import {
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import {
+  noForkBoot,
+  noOpenRounds,
+  unwiredPremiseQuery,
+} from './helpers/kernel-port-test-factory.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const TARGET = 'http://127.0.0.1:9'
@@ -148,6 +152,7 @@ describe('one ok2xxOps writer', () => {
       broker: { send: async () => assert.fail('no direct send'), factLogCount: () => 0 },
       kernel: {
         drainProofs: noOpenRounds,
+        observedForkBootMs: noForkBoot,
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {},
         listOracles: () => ['bola'],

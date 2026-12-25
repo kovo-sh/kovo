@@ -31,7 +31,9 @@ const INLINE_ADMIN_TWIN = 'platform-admin-inline-branch'
 
 test('the attorney system prompt (the one verdict standard) states the inline platform-admin branch rule beside the tenant-scoped role rule', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
-  for (const [name, text] of [['system prompt', flat(defenseAttorneySystemPromptOf())]] as const) {
+  for (const [name, text] of [
+    ['system prompt', flat(defenseAttorneySystemPromptOf('access_control'))],
+  ] as const) {
     for (const phrase of [
       "A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority only within the actor's own tenant",
       'an inline branch in the handler itself: when it checks a platform-global admin/superuser flag',

@@ -9,6 +9,7 @@
  * a denial reason. The transport owns the code / message / error-object classifiers ({@link EnvelopeClassifiers}), so
  * this module stays a leaf. Pure, synchronous, zero I/O.
  */
+import { isBareEnvelope, isEmptyMember } from '../../core/http/wire-failure-token.ts'
 import type { OutcomeFacts, SemanticOutcome } from '../operation-types.ts'
 import { type EnvelopeHit, hitFacts } from '../wire-error.ts'
 
@@ -229,6 +230,61 @@ const dropsRecord = (
     if (isFailureCarrier(canon) || env[canon] === v) return false
     return typeof v === 'object' && v !== null && cls.substantive(v)
   })
+
+const slotOf = (k: string): string | undefined => ENVELOPE_SLOT_FOLD.get(k.toLowerCase())
+/** An error / error-list member name in any case (`Error`, `ERRORS`). */
+export const isErrorMember = (k: string): boolean => isFailureCarrier(slotOf(k) ?? k)
+/** The record carries a live error member (`error` / `Errors`: any case, neither falsy nor empty). */
+const declaresError = (rec: Record<string, unknown>): boolean =>
+  Object.entries(rec).some(
+    ([k, v]) => isErrorMember(k) && !FALSY_ERROR_VALUES.includes(v) && !isEmptyMember(v),
+  )
+const declaresFailure = (rec: Record<string, unknown>): boolean =>
+  Object.entries(rec).some(
+    ([k, v]) => v === false && (slotOf(k) === 'ok' || slotOf(k) === 'success'),
+  )
+
+/**
+ * WCC-05: the data a JSON body serves beside its error members, or `undefined` when no record at any depth carries one.
+ * An error record, and any bare envelope ({@link isBareEnvelope}), keeps only its `data` member and the members the
+ * envelope grammar does not name, so error objects and `message` / `detail` prose never read as data. A record that also
+ * declares its own failure (`ok: false`) keeps no scalar beside `data` either (a retry countdown is failure metadata).
+ * Iterative and total. An own `__proto__` member stays a data member.
+ */
+export function dataBesideError(json: unknown): unknown {
+  const memo = new Map<object, object>()
+  const work: (readonly [object, object])[] = []
+  let beside = false
+  const copy = (v: unknown): unknown => {
+    if (typeof v !== 'object' || v === null) return v
+    const seen = memo.get(v)
+    if (seen) return seen
+    const out = Array.isArray(v) ? [] : {}
+    memo.set(v, out)
+    work.push([v, out])
+    return out
+  }
+  const root = copy(json)
+  for (let w = work.pop(); w; w = work.pop()) {
+    const [src, out] = w
+    const errored = isRecord(src) && declaresError(src)
+    const enveloped = errored || (isRecord(src) && isBareEnvelope(src))
+    const declared = isRecord(src) && declaresFailure(src)
+    if (errored) beside = true
+    for (const [k, v] of Object.entries(src)) {
+      const named = slotOf(k) !== 'data' && isBareEnvelope({ [k]: v })
+      const metadata = declared && slotOf(k) !== 'data' && typeof v !== 'object'
+      if (enveloped && (named || metadata)) continue
+      Object.defineProperty(out, k, {
+        value: copy(v),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
+  }
+  return beside ? root : undefined
+}
 
 /** Unclassified envelope (`opaque_error`): `error` with no reason (the legacy `worstErrorHit([])` shape). */
 const OPAQUE_ERROR_HIT: EnvelopeHit = Object.freeze({ outcome: 'error', basis: 'text' })

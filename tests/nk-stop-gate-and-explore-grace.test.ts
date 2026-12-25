@@ -52,7 +52,11 @@ function harness() {
       spendUsd: () => 0,
       elapsedSec: () => 0,
     },
-    kernel: { runExploreScript: () => explore.promise, runProofScript: () => proof.promise },
+    kernel: {
+      observedForkBootMs: () => null,
+      runExploreScript: () => explore.promise,
+      runProofScript: () => proof.promise,
+    },
   } as unknown as KovoScanRuntime
   const gate = new RunStopGate(rt, {
     target: 'http://127.0.0.1:9',

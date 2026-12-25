@@ -31,6 +31,14 @@ export const MAX_LAB_CONTAINER_PIDS = 4_096
 // kovo-cap: physical:LAB_CONTAINER_CPU (cgroup cpu quota ceiling)
 export const MAX_LAB_CONTAINER_NANO_CPUS = 4_000_000_000
 
+// ---- warm fork standby pool (`resolveLabForkStandbyDepth`; per-host, unlike the per-container ceiling above) ----
+/**
+ * Share of the host's available memory (`MemAvailable`) one run's idle standby forks may hold together. The other share
+ * stays with checked-out forks, the live target and the worker sandboxes. Live host memory, never a cgroup ceiling.
+ */
+// kovo-cap: physical:LAB_FORK_STANDBY_POOL_MEMORY (host RAM share held by idle warm forks)
+export const LAB_FORK_STANDBY_HOST_MEMORY_SHARE = 0.5
+
 // ---- lab DB plant reads (`runtime/lab/db-plant-reads.ts`: a batch splits losslessly across consecutive engine reads) ----
 /**
  * Branches of one `UNION ALL` read: SQLite's default `SQLITE_MAX_COMPOUND_SELECT` (a 501-term compound SELECT is

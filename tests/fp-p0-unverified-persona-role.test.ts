@@ -271,7 +271,7 @@ test('both reviewers read one fail-closed rule for config roles', () => {
     flat(RESTRICTION_BASIS_GUIDE).includes("read only from that actor's own recorded exchanges"),
   )
   for (const prompt of [
-    defenseAttorneySystemPromptOf(),
+    defenseAttorneySystemPromptOf('access_control'),
     sourceReviewerSystemPromptOf('access_control'),
   ]) {
     assert.ok(prompt.includes(WIRE_READING_GUIDE))

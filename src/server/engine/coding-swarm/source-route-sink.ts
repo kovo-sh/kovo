@@ -4,8 +4,8 @@
  * run's `/repos` checkout (`loadJailedSourceLines`), so no route or lead ever rests on an unverified anchor.
  *
  *   - `registerRoutes` takes a whole batch or nothing: rows go to `/kovo-shared/source-routes.jsonl` and to the route
- *     ledger as `source_attested` (raw coverage telemetry). Never a board note, never a lead: `board_messages` stays
- *     the evidenced-lead queue.
+ *     ledger as `source_attested` with their handler files (raw coverage telemetry). Never a board note, never a lead:
+ *     `board_messages` stays the evidenced-lead queue.
  *   - `readAnchor` verifies one anchor and returns its repo-relative `path:line`.
  *   - `followLead` keeps a posted lead's anchor; `leadPacket` reads the lines around it for the worker spawned on it.
  *   - `anchoredDirs` lists the source directories a verified anchor of the run names (`anchored_dirs`).
@@ -13,6 +13,7 @@
  *
  * Like the board's planes it starts unbound and refuses until the coordinator binds the run (`dispose` unbinds it).
  */
+import { readdirSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import { isHttpMethod } from '../../core/url/exact-operation.ts'
@@ -83,6 +84,8 @@ interface SourceRouteRun {
   readonly repoRoot: string | null
   readonly plane: RunSharedPlane
   readonly routeLedger: RunSurfaceAdapter
+  /** Rewrite `/kovo-shared/route-coverage.json`: a registration changes what it lists. */
+  readonly spillRouteCoverage: () => void
 }
 
 type SinkState =
@@ -108,6 +111,21 @@ const dirOf = (path: string): string => {
   const dir = posix.dirname(path)
   return dir === '.' ? './' : `${dir}/`
 }
+
+/**
+ * The regular files directly inside `dir`, repo-relative, whatever they contain. Symlinks and secret files are left out:
+ * the anchor reader refuses them.
+ */
+const filesInDir =
+  (repoRoot: string) =>
+  (dir: string): string[] =>
+    readdirSync(join(repoRoot, dir), { withFileTypes: true })
+      .filter(e => e.isFile())
+      .map(e => parseRepoRelativePath(posix.join(dir, e.name)))
+      .flatMap(p => (p.kind === 'rejected' ? [] : [p.path]))
+
+/** The handler file of a registered row (`at` without its line). */
+const handlerFileOf = ({ at }: SourceRouteRow): string => at.slice(0, at.lastIndexOf(':'))
 
 const UNBOUND = 'no run is bound to the source-route sink'
 
@@ -194,7 +212,7 @@ export class SourceRouteSink {
     const load = this.loader()
     if (this.state.kind === 'unbound' || typeof load === 'string')
       return { kind: 'refused', reasons: [typeof load === 'string' ? load : UNBOUND] }
-    const { plane, routeLedger } = this.state.run
+    const { repoRoot, plane, routeLedger, spillRouteCoverage } = this.state.run
     const rows: SourceRouteRow[] = []
     const reasons: string[] = []
     for (const [i, raw] of batch.split('\n').entries()) {
@@ -211,15 +229,19 @@ export class SourceRouteSink {
       const lines = [...fresh.values()].map(r => JSON.stringify({ workerId, ...r }))
       mkdirShared(plane.hostDir)
       appendLineShared(join(plane.hostDir, SOURCE_ROUTES_FILE), lines.join('\n'))
-      routeLedger.declareSource([...fresh.values()])
+      const taken = routeLedger.declareSource([...fresh.values()])
+      if (repoRoot !== null)
+        for (const r of fresh.values())
+          if (taken.has(r)) routeLedger.recordRouteFile(handlerFileOf(r), filesInDir(repoRoot))
     }
     for (const [key, r] of fresh) {
       this.rows.add(key)
-      const file = r.at.slice(0, r.at.lastIndexOf(':'))
+      const file = handlerFileOf(r)
       this.dirs.add(dirOf(file))
       const shape = shapeKeyOf(`${r.method} ${r.pathTemplate}`, 'exact')
       if (shape !== null && !this.handlers.has(shape)) this.handlers.set(shape, file)
     }
+    if (fresh.size > 0) spillRouteCoverage()
     const { discovered, wireSent } = routeLedger.tally()
     return {
       kind: 'registered',

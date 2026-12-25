@@ -29,6 +29,8 @@ export type RootFooterKey =
   | 'unsent_operations'
   | 'live_routes'
   | 'verbs_sent'
+  | 'declared_spec_ops'
+  | 'unanchored_sibling_files'
   | 'route_coverage'
 
 /** One-line meaning of every Root footer segment (the static legend; 1:1 with {@link RootFooterKey}, render order). */
@@ -56,9 +58,12 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   unsent_operations: 'discovered operations no request has reached',
   live_routes: 'distinct METHOD /template operations the wire answered 2xx or 3xx',
   verbs_sent: 'sends per HTTP method, all rounds',
+  declared_spec_ops: 'operations a repo or served spec names (0: none seen)',
+  unanchored_sibling_files:
+    'files with no registered route beside a file that has one (kovo-board route)',
   route_coverage:
     'path of route-coverage.json: one operations[] row per operation ({op, origin, state: unsent|sent, sources, ' +
-    'authEvidence (each answer by persona), proofs, liveExemplar}), mounts and anchoredDirs (jq it)',
+    'authEvidence (each answer by persona), proofs, liveExemplar}), mounts, anchoredDirs and each unanchored_sibling_files path (jq it)',
 }
 
 /** Every Root footer key in render order (the legend's own key order: exhaustive by the `Record` type). */

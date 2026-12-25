@@ -39,7 +39,7 @@ interface AdjudicationFactSpec {
 
 /**
  * THE table of the five closed facts of one verdict call, in schema order: the offered values, the host's truth table and
- * each definition, stated once. The reviewer prompts render the definitions (`ADJUDICATION_FACTS_GUIDE`), the tool schema
+ * each definition, stated once. The reviewer prompts render the definitions (`adjudicationFactsGuideOf`), the tool schema
  * only what each fact asks, and the decoder and both mints read `convicts`: a new value needs every column to compile, and
  * none convicts by default.
  */
@@ -210,13 +210,64 @@ export const RESTRICTION_BASIS_GUIDE =
   `${definitionsOf('restrictionBasis')}. An actor class that is an application role, rank or tier is read only from ` +
   "that actor's own recorded exchanges"
 
-/** The definitions of all five facts, one line each: stated once, in the system prompt every reviewer reads. */
-export const ADJUDICATION_FACTS_GUIDE = (Object.keys(ADJUDICATION_FACT_SPECS) as SourceFactKey[])
+/** The definitions of all five facts, one line each, for an access-control class. */
+const ACCESS_CONTROL_FACTS_GUIDE = (Object.keys(ADJUDICATION_FACT_SPECS) as SourceFactKey[])
   .map(key => {
     const guide = key === 'restrictionBasis' ? RESTRICTION_BASIS_GUIDE : definitionsOf(key)
     return `Submit ${specOf(key).asks} as ${key}: ${guide}.`
   })
   .join('\n')
+
+/**
+ * What `requirementBasis` settles for a class that is no access-control class: the same closed values under the same truth
+ * table (`ADJUDICATION_FACT_SPECS` alone says which convict), asked about the defect itself instead of a caller check.
+ */
+const DEFECT_BASIS = {
+  asks: 'what establishes the defect',
+  means: {
+    executable_production_code:
+      'committed production lines carry untrusted input into the dangerous sink, or break the safety invariant, and ' +
+      'nothing on the path prevents it',
+    non_executable_text_only:
+      'only a comment, a docstring, a disabled annotation, a document or a test says so',
+    none_found:
+      'no such lines were found, or the path parameterizes, escapes, allowlists, canonicalizes or otherwise constrains ' +
+      'the input before the sink',
+  } satisfies Readonly<Record<RequirementBasis, string>>,
+} as const
+
+const DEFECT_FACTS_GUIDE =
+  'Submit not_applicable as platformGlobalAuthority, executedBranchData, executedBranchPolicy and restrictionBasis: ' +
+  'they describe access control only.\n' +
+  `Submit ${DEFECT_BASIS.asks} as requirementBasis: ` +
+  `${REQUIREMENT_BASES.map(value => `${value} (${DEFECT_BASIS.means[value]})`).join('; ')}.`
+
+/** The definitions of all five facts for one scope: stated once, in the system prompt every reviewer reads. */
+export function adjudicationFactsGuideOf(scope: FactScope): string {
+  switch (scope) {
+    case 'access_control':
+      return ACCESS_CONTROL_FACTS_GUIDE
+    case 'not_access_control':
+      return DEFECT_FACTS_GUIDE
+    default:
+      return assertNever(scope, 'FactScope')
+  }
+}
+
+/** What the tool schema says of one fact (its values are defined once, in the prompt). */
+export function factDescriptionOf(key: SourceFactKey, scope: FactScope): string {
+  const submit = (asks: string): string => `Submit ${asks}, as your instructions define each value.`
+  switch (scope) {
+    case 'access_control':
+      return submit(specOf(key).asks)
+    case 'not_access_control':
+      return key === 'requirementBasis'
+        ? submit(DEFECT_BASIS.asks)
+        : 'Submit not_applicable: the class under review is not an access-control class.'
+    default:
+      return assertNever(scope, 'FactScope')
+  }
+}
 
 /** The four access-control facts of one verdict call (every consumer reads them together: none is dropped). */
 export interface VerdictFacts {
@@ -446,11 +497,22 @@ export function settlesReviewOf(settled: string, claimed: string): boolean {
   return classNamesOf(settled).some(c => names.includes(c))
 }
 
-/** How to read the projected wire case file (`projectDefenseCaseFile`): stated verbatim to every reviewer shown one. */
-export const WIRE_READING_GUIDE = `\
+/** What every projected wire case file holds, whichever class is reviewed. */
+const CASE_FILE_CONTENTS = `\
 The case file states the contract a differential verifier checked, the operation, the parties (persona and tenant
 tokens), the recorded exchange timeline, and every recorded exchange: status, request body and response body, secrets
-redacted. A body marked cut is only a recorded prefix and a binary one is not shown: what either leaves out is unknown.
+redacted. A body marked cut is only a recorded prefix and a binary one is not shown: what either leaves out is unknown.`
+
+/** The reading guide of a class that is no access-control class: who the caller was settles nothing there. */
+export const DEFECT_WIRE_READING_GUIDE = `\
+${CASE_FILE_CONTENTS}
+The exchanges show what was sent and answered. A success status or an ordinary response body never proves the defect: a
+safe implementation answers the same way. Which party sent a request, its tenant, and any observed denial listed in the
+file describe who may call the operation and say nothing about how the code treats the input.`
+
+/** How to read the projected wire case file (`projectDefenseCaseFile`): stated verbatim to every access-control reviewer. */
+export const WIRE_READING_GUIDE = `\
+${CASE_FILE_CONTENTS}
 config_tenant is the tenant the test harness configured for a persona. No application role, rank or tier is stated for
 any persona, because none was checked against the application: never state one the wire does not show.
 The wire establishes a persona's application role only through that persona's own recorded exchanges: a response body

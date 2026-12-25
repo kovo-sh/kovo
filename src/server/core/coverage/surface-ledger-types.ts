@@ -123,6 +123,13 @@ export type MountRecordResult =
 export interface RunSurfaceSnapshot {
   readonly operations: readonly SurfaceOperationRecord[]
   readonly mounts: readonly ObservedMountFact[]
+  /** Distinct operations a spec names, the repo's or a served one (`0`: the run has seen no spec operation). */
+  readonly declaredSpecOps: number
+  /**
+   * Repo-relative files that sit in the directory of a route's handler file and hold no registered route themselves,
+   * sorted. Raw directory entries, whatever they contain; this session's registrations only.
+   */
+  readonly unanchoredSiblingFiles: readonly string[]
   /** Observations refused, per reason: an empty ledger with rejections is not an empty surface. */
   readonly rejected: Readonly<Record<SurfaceRejection, number>>
 }
