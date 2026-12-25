@@ -1,7 +1,7 @@
 /**
  * Warm standby depth of the lab fork pool (`lab-fork-pool.ts`): a run keeps one standby fork per live
  * checkout (held or waiting), one more once its latest fork boot measured slow (`LAB_FORK_STANDBY_BUDGET`), and never
- * more idle fork memory than `MAX_LAB_CONTAINER_MEMORY_BYTES`. The REAL `LabForkPool` drives a scripted
+ * more idle fork memory than its share of the host's available memory (`LAB_FORK_STANDBY_HOST_MEMORY_SHARE`). The REAL `LabForkPool` drives a scripted
  * engine edge: each launch parks until the test boots it, and the engine's monotonic clock advances by that boot's cost.
  */
 import assert from 'node:assert/strict'
@@ -19,12 +19,12 @@ import type {
 } from '../src/server/runtime/lab/lab-fork-pool-types.ts'
 import {
   LAB_FORK_STANDBY_BUDGET,
+  LAB_FORK_STANDBY_HOST_MEMORY_SHARE,
   LAB_PRIMARY_DEFAULT_MEMORY_BYTES,
-  MAX_LAB_CONTAINER_MEMORY_BYTES,
   resolveLabForkStandbyDepth,
 } from '../src/server/run-safety-budgets.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { pooledLaunch } from './helpers/fork-db-ports.ts'
+import { pooledLaunch, testStandbyDepth } from './helpers/fork-db-ports.ts'
 
 const RUN = 'run-depth-a'
 const FAST_MS = LAB_FORK_STANDBY_BUDGET.slowBootMs
@@ -36,7 +36,8 @@ const settle = (): Promise<void> => new Promise(resolve => setImmediate(resolve)
 
 const GIB = 1024 ** 3
 
-function harness(t: TestContext, forkMemoryBytes = GIB) {
+/** Every booted fork takes `forkBytes` out of the host's `hostBytes`. */
+function harness(t: TestContext, forkBytes = GIB, hostBytes = 64 * GIB) {
   let clock = 0
   let template = 'template-a'
   let poolDrained = false
@@ -57,7 +58,7 @@ function harness(t: TestContext, forkMemoryBytes = GIB) {
     exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
     survey: async () => ({ kind: 'forkable' }),
     keyOf: () => ({ id: template }),
-    forkMemoryBytes: () => forkMemoryBytes,
+    standbyDepth: testStandbyDepth(forkBytes, () => hostBytes - running.size * forkBytes),
     launch: async (
       _runId,
       _started,
@@ -128,8 +129,15 @@ const forkIdOf = (outcome: LabForkOutcome): string => {
   return outcome.fork.forkId
 }
 
-const depthOf = (demand: number, observedBootMs: number | null, forkMemoryBytes = GIB): number =>
-  resolveLabForkStandbyDepth({ demand, observedBootMs, forkMemoryBytes })
+const depthOf = (
+  demand: number,
+  observedBootMs: number | null,
+  forkMemoryBytes = GIB,
+  hostAvailableBytes = 64 * GIB,
+): number => {
+  const memory = { forkMemoryBytes, readyStandbys: 0, hostAvailableBytes }
+  return resolveLabForkStandbyDepth({ demand, observedBootMs, ...memory }).depth
+}
 
 test('depth policy: one standby per live checkout, one more past the slow-boot threshold', () => {
   assert.equal(depthOf(0, null), 1)
@@ -141,27 +149,25 @@ test('depth policy: one standby per live checkout, one more past the slow-boot t
   assert.equal(depthOf(4, Number.POSITIVE_INFINITY), 5)
 })
 
-test('depth policy: memory is the only ceiling, and depth never falls as demand or boot time grows', () => {
+test('depth policy: host memory is the only ceiling, and depth never falls as demand or boot time grows', () => {
+  const hostBytes = 16 * GIB
+  const poolBytes = hostBytes * LAB_FORK_STANDBY_HOST_MEMORY_SHARE
   for (const forkBytes of [GIB / 4, GIB, LAB_PRIMARY_DEFAULT_MEMORY_BYTES, 3 * GIB]) {
-    const fitting = Math.floor(MAX_LAB_CONTAINER_MEMORY_BYTES / forkBytes)
+    const fitting = Math.floor(poolBytes / forkBytes)
     let previous = 0
     for (let demand = 0; demand <= 2 * fitting; demand++) {
-      const fast = depthOf(demand, FAST_MS, forkBytes)
-      const slow = depthOf(demand, SLOW_MS, forkBytes)
+      const fast = depthOf(demand, FAST_MS, forkBytes, hostBytes)
+      const slow = depthOf(demand, SLOW_MS, forkBytes, hostBytes)
       assert.ok(fast >= previous && slow >= fast, `monotonic at demand ${demand}`)
-      assert.ok(slow * forkBytes <= MAX_LAB_CONTAINER_MEMORY_BYTES, 'the idle sets fit the ceiling')
+      assert.ok(slow * forkBytes <= poolBytes, 'the idle sets fit the host share')
       previous = fast
     }
     assert.equal(previous, fitting, 'demand past the ceiling fills it exactly')
   }
-  // A fork as large as the ceiling (or an unusable estimate) still keeps the one default standby.
-  for (const forkBytes of [
-    MAX_LAB_CONTAINER_MEMORY_BYTES,
-    2 * MAX_LAB_CONTAINER_MEMORY_BYTES,
-    0,
-    NaN,
-  ])
-    assert.equal(depthOf(9, SLOW_MS, forkBytes), 1)
+  // A fork larger than the share (or an unusable estimate or host reading) still keeps the one default standby.
+  for (const forkBytes of [poolBytes, 2 * poolBytes, 0, NaN])
+    assert.equal(depthOf(9, SLOW_MS, forkBytes, hostBytes), 1)
+  for (const unread of [0, NaN]) assert.equal(depthOf(9, SLOW_MS, GIB, unread), 1)
 })
 
 test('fast boot, one worker: exactly one standby through back-to-back rounds', async t => {
@@ -216,14 +222,16 @@ test('checkouts waiting on a cold start scale the first refill past two: each cl
   assert.equal(h.launched(), 8, 'four held forks: four standbys warm for the next rounds')
 })
 
-test('concurrent demand never keeps more idle forks than the memory ceiling fits', async t => {
-  const h = harness(t, 3 * GIB)
+test('concurrent demand never keeps more idle forks than the host memory left fits', async t => {
+  const h = harness(t, 3 * GIB, 24 * GIB)
   const { forks } = await concurrentCheckouts(h, 4)
   const cold = 4 // every worker is served: checked-out forks are never capped
   assert.equal(h.launched(), cold)
   for (let at = 1; at <= cold; at++) await h.boot(at, SLOW_MS)
   await Promise.all(forks)
-  assert.equal(h.launched() - cold, Math.floor(MAX_LAB_CONTAINER_MEMORY_BYTES / (3 * GIB)))
+  const leftBytes = (24 - cold * 3) * GIB
+  const fitting = Math.floor((leftBytes * LAB_FORK_STANDBY_HOST_MEMORY_SHARE) / (3 * GIB))
+  assert.equal(h.launched() - cold, fitting)
 })
 
 test('a drained DB pool pauses refill while another standby lives, and the next checkout resumes it', async t => {

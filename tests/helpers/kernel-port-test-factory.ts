@@ -42,6 +42,9 @@ export const unwiredPremiseQuery: KernelPort['queryRbacPremise'] = () =>
 /** The `drainProofs` member of a hand-rolled fake kernel port whose rounds never outlive their caller. */
 export const noOpenRounds: KernelPort['drainProofs'] = async () => {}
 
+/** The `observedForkBootMs` member of a fake kernel port that checks out no fork. */
+export const noForkBoot: KernelPort['observedForkBootMs'] = () => null
+
 export function testKernelPort(overrides: Partial<KernelPort> = {}): KernelPort {
   return {
     listOracles: () => [],
@@ -51,6 +54,7 @@ export function testKernelPort(overrides: Partial<KernelPort> = {}): KernelPort 
     postSourceLead: () => {},
     queryRbacPremise: unwiredPremiseQuery,
     drainProofs: noOpenRounds,
+    observedForkBootMs: noForkBoot,
     ...overrides,
   }
 }

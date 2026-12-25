@@ -14,6 +14,8 @@
  * universe checkout booting its container pauses it the same way ({@link ProveRoundClock.holdForForkWait}), credited
  * from its own bucket (`LAB_COLD_BOOT_DISCOVERY_MAX_MS`), and so does a hop on the wire to the target
  * ({@link ProveRoundClock.holdForHttpWait}, `ORIGIN_QUIESCE_HOLD_MAX_MS`): `timeoutMs` bounds the script, not the target.
+ * The host's own DB-snapshot and target-log reads pause it too ({@link ProveRoundClock.holdForDbSnapshot}, same ceiling):
+ * instrumentation the host adds around a script's write is never script time.
  *
  * The watchdog is only safe in a promise-hook-free process: a drain terminated mid promise job skips Node's
  * promise-after hook, and the next callback-scope pop hard-aborts the process ("async hook stack has become
@@ -31,6 +33,20 @@ import {
 /** Why an armed phase expired: its deadline passed, or a realm drain was terminated at that deadline. */
 export type RoundClockExpiry = 'deadline' | 'realm_microtasks'
 
+/** Where an expired phase's wall clock went: the time credited to each wait kind, and what the budget was charged. */
+export interface RoundClockBreakdown {
+  readonly forkWaitMs: number
+  readonly queueWaitMs: number
+  readonly httpWaitMs: number
+  readonly dbSnapshotMs: number
+  /** Charged time no hold covered: the script's own CPU, sleeps and unheld host work. */
+  readonly scriptMs: number
+  /** Held time past its bucket's ceiling (charged to the budget too). */
+  readonly uncreditedWaitMs: number
+}
+
+type OnRoundClockExpired = (cause: RoundClockExpiry, breakdown: RoundClockBreakdown) => void
+
 /** Wait credit of the last overlapping hold of one kind to end (`0` / `0` while other holds of that kind pend). */
 export interface QueueWaitCredit {
   readonly creditedMs: number
@@ -41,16 +57,18 @@ export interface QueueWaitCredit {
 /**
  * Why a phase is paused: `queue` = queued behind a foreign exclusive origin quiesce hold (`ORIGIN_QUIESCE_WAIT_MAX_MS`),
  * `fork` = a fork universe checkout booting its container (`LAB_COLD_BOOT_DISCOVERY_MAX_MS`), `http_wait` = a hop in
- * flight to the target (`ORIGIN_QUIESCE_HOLD_MAX_MS`, summed over the phase). Each kind has its own credit bucket, so a
- * cold fork boot never spends quiesce credit.
+ * flight to the target (`ORIGIN_QUIESCE_HOLD_MAX_MS`, summed over the phase), `db_snapshot` = a host DB-snapshot or
+ * target-log read (`ORIGIN_QUIESCE_HOLD_MAX_MS`: a bracket's reads all sit inside one origin hold). Each kind has its own
+ * credit bucket, so a cold fork boot never spends quiesce credit.
  */
-type HoldKind = 'fork' | 'queue' | 'http_wait'
+type HoldKind = 'fork' | 'queue' | 'http_wait' | 'db_snapshot'
 
 /** Bucket order is the spill order of an overlapping pause: the fork bucket is credited first. */
 const HOLD_CEILING_MS: Readonly<Record<HoldKind, number>> = Object.freeze({
   fork: LAB_COLD_BOOT_DISCOVERY_MAX_MS,
   queue: ORIGIN_QUIESCE_WAIT_MAX_MS,
   http_wait: ORIGIN_QUIESCE_HOLD_MAX_MS,
+  db_snapshot: ORIGIN_QUIESCE_HOLD_MAX_MS,
 })
 const HOLD_KINDS = Object.keys(HOLD_CEILING_MS) as readonly HoldKind[]
 
@@ -71,8 +89,11 @@ interface ArmedPhase {
   /** Start of the open pause segment (meaningful while any bucket holds). */
   segmentAt: number
   readonly buckets: Record<HoldKind, HoldBucket>
+  readonly armedAt: number
+  /** Held time of the whole phase no bucket could credit. */
+  uncreditedMs: number
   timer: HostTimer | undefined
-  readonly onExpired: (cause: RoundClockExpiry) => void
+  readonly onExpired: OnRoundClockExpired
 }
 
 /**
@@ -104,13 +125,21 @@ export class ProveRoundClock {
   }
 
   /** Start a host phase bounded by `budgetMs`; `onExpired` fires at most once, never after {@link end}. */
-  arm(budgetMs: number, onExpired: (cause: RoundClockExpiry) => void): void {
+  arm(budgetMs: number, onExpired: OnRoundClockExpired): void {
     this.end()
+    const armedAt = this.runtime.monotonicNow()
     const phase: ArmedPhase = {
       kind: 'armed',
-      deadlineAt: this.runtime.monotonicNow() + budgetMs,
+      deadlineAt: armedAt + budgetMs,
       segmentAt: 0,
-      buckets: { fork: emptyBucket(), queue: emptyBucket(), http_wait: emptyBucket() },
+      buckets: {
+        fork: emptyBucket(),
+        queue: emptyBucket(),
+        http_wait: emptyBucket(),
+        db_snapshot: emptyBucket(),
+      },
+      armedAt,
+      uncreditedMs: 0,
       timer: undefined,
       onExpired,
     }
@@ -149,6 +178,14 @@ export class ProveRoundClock {
    */
   holdForHttpWait(): () => QueueWaitCredit {
     return this.#hold('http_wait')
+  }
+
+  /**
+   * Pause the live phase while the host reads its own instrumentation (a DB-snapshot bracket read, a target-log read);
+   * same lifecycle as {@link holdForQueueWait}, credited from its own `ORIGIN_QUIESCE_HOLD_MAX_MS` bucket.
+   */
+  holdForDbSnapshot(): () => QueueWaitCredit {
+    return this.#hold('db_snapshot')
   }
 
   /** Watchdog budget of the next realm drain: `undefined` only for a never-armed (`unarmed`) realm. */
@@ -212,8 +249,10 @@ export class ProveRoundClock {
   }
 
   #expire(s: ArmedPhase, cause: RoundClockExpiry): void {
+    const now = this.runtime.monotonicNow()
+    settleSegment(s, now)
     this.end()
-    s.onExpired(cause)
+    s.onExpired(cause, breakdownOf(s, now))
   }
 }
 
@@ -244,8 +283,22 @@ function settleSegment(s: ArmedPhase, now: number): void {
     s.deadlineAt += credit
     left -= credit
   }
+  s.uncreditedMs += left
   for (const kind of HOLD_KINDS)
     if (s.buckets[kind].holds > 0) s.buckets[kind].windowUncreditedMs += left
+}
+
+/** The phase's time from its arming to `now` (its open segment already settled), in whole milliseconds. */
+function breakdownOf(s: ArmedPhase, now: number): RoundClockBreakdown {
+  const credited = HOLD_KINDS.reduce((sum, kind) => sum + s.buckets[kind].creditedMs, 0)
+  return {
+    forkWaitMs: Math.round(s.buckets.fork.creditedMs),
+    queueWaitMs: Math.round(s.buckets.queue.creditedMs),
+    httpWaitMs: Math.round(s.buckets.http_wait.creditedMs),
+    dbSnapshotMs: Math.round(s.buckets.db_snapshot.creditedMs),
+    scriptMs: Math.round(Math.max(0, now - s.armedAt - credited - s.uncreditedMs)),
+    uncreditedWaitMs: Math.round(s.uncreditedMs),
+  }
 }
 
 function effectiveDeadline(s: ArmedPhase, now: number): number {

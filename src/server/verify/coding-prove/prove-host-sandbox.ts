@@ -365,6 +365,7 @@ export function openRoundSandbox(
     },
     scrub,
     signal: state.signal,
+    clock: state.clock,
     onCounter: core.onCounter,
   })
   const jar = openRoundAuthJars({

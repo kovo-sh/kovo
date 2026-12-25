@@ -266,7 +266,10 @@ describe('the deadline settle ends inside the CLI hard stop', () => {
         spendUsd: () => 0,
         elapsedSec: () => 0,
       },
-      kernel: { runProofScript: () => new Promise(() => undefined) },
+      kernel: {
+        observedForkBootMs: () => null,
+        runProofScript: () => new Promise(() => undefined),
+      },
     } as unknown as KovoScanRuntime
     const gate = new RunStopGate(rt, {
       target: 'http://127.0.0.1:9',

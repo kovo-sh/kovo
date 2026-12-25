@@ -45,6 +45,7 @@ import { exposeFork } from './lab-fork-ingress-proxy.ts'
 import type { ForkIngressBinding } from './lab-fork-ingress-proxy.ts'
 import { forkBoundExecutor, openForkLifetime, readForkVitality } from './lab-fork-lifetime.ts'
 import { LabForkRssLedger, measureForkSetRss } from './lab-fork-memory.ts'
+import { readHostAvailMemBytes } from '../sandbox/worker-backend-docker.ts'
 import type { ForkOriginBase } from './lab-fork-origin.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import {
@@ -339,8 +340,11 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
       keyOf: runId => adapter.keyOf(runId),
       start: (runId, signal, meter) => this.#start(runId, signal, meter),
       survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),
-      forkMemoryBytes: (runId, { pg }, key) =>
-        this.#rss.forkMemoryBytes(runId, adapter.memoryLimitOf(key), pg),
+      standbyDepth: (runId, { pg }, key, demand) =>
+        this.#rss.standbyDepth(runId, adapter.memoryLimitOf(key), pg, {
+          ...demand,
+          hostAvailableBytes: readHostAvailMemBytes(),
+        }),
       launch: (runId, started, key, signal) => this.#launch(runId, started, key, signal),
       dropStarted: (runId, started) => this.#dropStarted(runId, started),
     })

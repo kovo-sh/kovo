@@ -57,6 +57,8 @@ import type {
   PreProbeHop,
 } from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
 import { runPreProbeSpine } from '../src/server/verify/coding-prove/choreography/pre-probe-spine.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
@@ -687,6 +689,7 @@ async function bracketRound(hop: PreProbeHop, peer: 'planted' | 'rowless') {
     ...newRoundExecLedgers(),
     exchanges: [],
     canaries: [],
+    clock: new ProveRoundClock(liveHostRuntime),
     explore: false,
     settlementIntent: { kind: 'tenancy', mode: 'write' },
   } as unknown as RoundState

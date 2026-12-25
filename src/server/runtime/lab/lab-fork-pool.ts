@@ -19,7 +19,6 @@
  */
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
-import { resolveLabForkStandbyDepth } from '../../run-safety-budgets.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { hold } from './lab-fork-lifetime.ts'
 import type {
@@ -787,10 +786,11 @@ export class LabForkPool<
     if (!this.#holds(runId, run.life) || !standbyLive(run) || run.refill.kind !== 'enabled') return
     const key = this.#engine.keyOf(runId)
     if (key === undefined) return
-    const depth = resolveLabForkStandbyDepth({
+    const idle = [...run.standbys.values(), ...run.claims.values()]
+    const depth = this.#engine.standbyDepth(runId, run.started, key, {
       observedBootMs: run.observedBootMs,
       demand: run.leases.size + run.life.waiting,
-      forkMemoryBytes: this.#engine.forkMemoryBytes(runId, run.started, key),
+      readyStandbys: idle.filter(slot => slot.kind === 'ready').length,
     })
     while (run.standbys.size + run.claims.size < depth) this.#launchStandby(runId, run, key)
   }

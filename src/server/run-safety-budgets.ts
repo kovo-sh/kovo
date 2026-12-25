@@ -11,7 +11,7 @@
  * re-exported here, so call sites import from one place and no resolver takes its tables as a parameter.
  */
 import { availableParallelism } from 'node:os'
-import { MAX_LAB_CONTAINER_MEMORY_BYTES } from './core/budgets/run-safety-budgets-lab.ts'
+import { LAB_FORK_STANDBY_HOST_MEMORY_SHARE } from './core/budgets/run-safety-budgets-lab.ts'
 import {
   DEFAULT_MAX_TUNNEL_LIFETIME_MS,
   parseBoundedBudgetEnv,
@@ -254,6 +254,7 @@ export {
   DB_PLANT_READ_SQL_MAX_BYTES,
   LAB_BOOT_SPEC_MAX_BYTES,
   LAB_CACHE_MAX_BYTES,
+  LAB_FORK_STANDBY_HOST_MEMORY_SHARE,
   MAX_LAB_CONTAINER_MEMORY_BYTES,
   MAX_LAB_CONTAINER_NANO_CPUS,
   MAX_LAB_CONTAINER_PIDS,
@@ -520,26 +521,39 @@ export interface LabForkStandbyLoad {
   readonly observedBootMs: number | null
   /** Forks checked out now plus checkouts still waiting for one. */
   readonly demand: number
-  /** Estimated memory of one whole fork container set. */
+  /** Memory of one whole fork container set (measured, else estimated). */
   readonly forkMemoryBytes: number
+  /** Standbys already booted: their memory is no longer in `hostAvailableBytes`, so it is counted back. */
+  readonly readyStandbys: number
+  /** The host's available memory right now (`MemAvailable`). */
+  readonly hostAvailableBytes: number
+}
+
+/** One sizing: the depth kept, the depth asked for, and the memory the idle sets may hold together. */
+export interface LabForkStandbySizing {
+  readonly depth: number
+  readonly wanted: number
+  readonly poolBytes: number
 }
 
 /**
  * Warm standby depth of a run: one per live checkout (plus one on a slow boot), never below `defaultDepth`. The only
- * ceiling is memory: the idle sets together fit `MAX_LAB_CONTAINER_MEMORY_BYTES`. Never decreases as demand or boot
- * time grows. Checked-out forks are never capped, and their memory is not part of the idle bound.
+ * ceiling is host memory: the idle sets together fit what the booted ones hold plus `LAB_FORK_STANDBY_HOST_MEMORY_SHARE`
+ * of what the host has left (a warming set not resident yet is charged to that share). Never decreases as demand or
+ * boot time grows. Checked-out forks are never capped, and their memory is not part of the idle bound.
  */
-export function resolveLabForkStandbyDepth(load: LabForkStandbyLoad): number {
+export function resolveLabForkStandbyDepth(load: LabForkStandbyLoad): LabForkStandbySizing {
   const { defaultDepth, slowBootMs } = LAB_FORK_STANDBY_BUDGET
-  const { observedBootMs, demand, forkMemoryBytes } = load
+  const { observedBootMs, demand, forkMemoryBytes, readyStandbys, hostAvailableBytes } = load
   const slow = observedBootMs !== null && observedBootMs > slowBootMs
   const wanted = Math.max(defaultDepth, demand) + (slow ? 1 : 0)
-  // An unusable estimate bounds nothing: keep the default depth.
-  const fitting =
-    forkMemoryBytes > 0
-      ? Math.floor(MAX_LAB_CONTAINER_MEMORY_BYTES / forkMemoryBytes)
-      : defaultDepth
-  return Math.max(defaultDepth, Math.min(wanted, fitting))
+  const usable = forkMemoryBytes > 0 && hostAvailableBytes > 0
+  // An unusable reading proves no room: keep the default depth.
+  const poolBytes = usable
+    ? readyStandbys * forkMemoryBytes + hostAvailableBytes * LAB_FORK_STANDBY_HOST_MEMORY_SHARE
+    : 0
+  const fitting = usable ? Math.floor(poolBytes / forkMemoryBytes) : defaultDepth
+  return { depth: Math.max(defaultDepth, Math.min(wanted, fitting)), wanted, poolBytes }
 }
 
 // ---- C57 Rung-3: lab service memory defaults (`lab-runner.ts`; clamped by MAX_LAB_CONTAINER_MEMORY_BYTES) ----

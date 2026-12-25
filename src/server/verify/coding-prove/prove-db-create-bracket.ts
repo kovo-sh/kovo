@@ -62,6 +62,7 @@ import {
   type TimedRoundDbRead,
 } from './prove-db-bracket-scope.ts'
 import { signRoundDbFact } from './prove-db-bracket-seal.ts'
+import { heldForDbSnapshot } from './prove-db-snapshot-hold.ts'
 import { boundSnapshotPort, snapshotPortOn } from './prove-db-universe-port.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
@@ -148,8 +149,8 @@ interface BoundedSignal {
 
 /**
  * The span read's signal: the round's, bounded by half of what the running phase's deadline has left. A snapshot of a
- * fixture-heavy database may take seconds, so no fixed read constant fits; whatever a read spends, the hops after it
- * keep at least as much. A round whose clock was never armed has no deadline to share: its signal alone bounds the read.
+ * fixture-heavy database may take seconds, so no fixed read constant fits. The read itself runs with the round clock
+ * paused (`heldForDbSnapshot`), so it spends hold credit first and the hops after it keep at least as much. A round whose clock was never armed has no deadline to share: its signal alone bounds the read.
  */
 function boundedSpanRead(state: Pick<RoundState, 'clock'>, signal: AbortSignal): BoundedSignal {
   const remainingMs = phaseRemainingMs(state.clock, signal)
@@ -242,8 +243,8 @@ export async function bracketDbCreatePreWindow(
   const opener = openerOf(core, state, hop, dial)
   if (opener === null) return NO_PROBE_LEG
   const { port, mint, canary } = opener
-  // Catalog discovery is the run's one-time cost: it spends the round's clock, never the per-read bound.
-  const discovery = await port.discover(signal)
+  // Catalog discovery is the run's one-time cost: held off the round's clock like every read, never per-read bounded.
+  const discovery = await heldForDbSnapshot(core, state.clock, () => port.discover(signal))
   if (discovery.kind !== 'ready') {
     voidSpan(core, state, `pre_${failureTag(discovery)}`)
     return NO_PROBE_LEG
@@ -353,7 +354,9 @@ async function landCreate(
     plaintext: b.plaintext,
     createdWireKeys: createdWireKeysOf(create),
   }
-  const read = await port.captureCreatePost(owned, b.ownership, located.signal)
+  const read = await heldForDbSnapshot(core, state.clock, () =>
+    port.captureCreatePost(owned, b.ownership, located.signal),
+  )
   if (read.kind === 'unlocated') return voidSpan(core, state, unlocatedReason(read))
   if (read.kind !== 'complete')
     return voidSpan(core, state, failedReadReason('post_keys', read, located))

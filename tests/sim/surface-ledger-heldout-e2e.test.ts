@@ -335,6 +335,7 @@ before(async () => {
     }
     const kernel: KovoScanRuntime['kernel'] = {
       ...rt.kernel,
+      observedForkBootMs: () => null,
       drainProofs: () => {
         const draining = rt.kernel.drainProofs()
         atDrain = proofsOn(rt.surfaceLedger.snapshot().operations, side.origin).length
