@@ -514,6 +514,7 @@ export async function startTier2JudgedPass(
     const end = await reviewAll().catch((error: unknown): PassEnd => ({ kind: 'faulted', error }))
     // The pass resolves at the wall abort itself (every lead races the signal): completed verdicts are already persisted.
     recording = false
+    session.graph.trace.count('policy.review.pollution_fork_scoped', snapshots.forkScoped())
     snapshots.dispose()
     denialsOf = null
     wall.end()

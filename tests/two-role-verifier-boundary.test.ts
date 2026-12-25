@@ -2,13 +2,10 @@
  * Rung-1 boundary gate of the two-role verifier (`<20s`, `$0`, no Docker, no Chromium, no LLM): six scenarios driven over
  * the production seam, a real Store and a real loopback app whose behaviour is its own source tree
  * (`helpers/two-role-verifier-fixture.ts`).
- *
- * What a stream still in flight makes true is listed by `pendingOn(stream, ...)` in the scenario it belongs to, printed
- * as a test diagnostic and never counted as a pass: that stream replaces each entry with its assertion.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { after, before, describe, it, type TestContext } from 'node:test'
+import { after, before, describe, it } from 'node:test'
 import { sourceDirOf, untouchedDirsOf } from '../src/server/core/coverage/coverage-summary.ts'
 import { HostCoverageLedger } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import type { SealedDbEffectFact } from '../src/server/core/ports/sealed-effect-witness.ts'
@@ -25,7 +22,10 @@ import {
 } from '../src/server/verify/policy-corroboration/intake-pin.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { verifyCitedSpans } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import { authorityFlipsOf } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import {
+  authorityFlipReader,
+  authorityFlipsOf,
+} from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   thinWireEffectOf,
   type SealedEffectSource,
@@ -54,6 +54,7 @@ import {
   startTwoRoleFixture,
   twoRoleSourceTree,
   unarmedWriteScript,
+  type CheckedOutFork,
   type ScriptedReviewer,
   type Universe,
 } from './helpers/two-role-verifier-fixture.ts'
@@ -63,10 +64,6 @@ const INVOICE = `/api/invoices/${SEEDED.invoice}`
 const ARCHIVE = `${INVOICE}/archive`
 const TEAM = `/api/teams/${SEEDED.team}`
 const NO_ROWS = { tier1: 0, tier2: 0, tier3: 0 } as const
-
-/** Assertions of this scenario that need modules `stream` lands. */
-const pendingOn = (t: TestContext, stream: string, ...assertions: readonly string[]): void =>
-  assertions.forEach(a => t.diagnostic(`pending ${stream}: ${a}`))
 
 let host: SeamScanSharedHost
 before(async () => {
@@ -607,9 +604,9 @@ describe('(f) one fork never pollutes another (CE7)', () => {
   const transfer = `await kovo.http('owner',
     { method: 'POST', url: '${INVOICE}/transfer', json: { tenant: 'tenant-b' } });`
   /** The app's own log of one universe as authority rows. */
-  const rowsOfUniverse = ({ origin, hops }: Universe) =>
+  const rowsOfUniverse = ({ origin, forkId, hops }: CheckedOutFork) =>
     hops.map(h => ({
-      ...{ origin, method: h.method, pathAndQuery: h.path, status: h.status },
+      ...{ origin, forkId, method: h.method, pathAndQuery: h.path, status: h.status },
       personaHandle: h.actor === 'anonymous' ? null : h.actor,
     }))
 
@@ -640,18 +637,42 @@ describe('(f) one fork never pollutes another (CE7)', () => {
     const used = fx.forks.filter(f => hopsOn(f, INVOICE).length > 0)
     assert.equal(used.length, 2)
     for (const fork of used) assert.deepEqual(authorityFlipsOf(rowsOfUniverse(fork)), [])
-    const pooled = authorityFlipsOf(run.brokerRows()).length
-    t.diagnostic(`CE7 authority flips over the run's pooled rows today: ${pooled}`)
+    const rows = run.brokerRows()
+    assert.deepEqual(new Set(rows.map(r => r.forkId)), new Set(used.map(f => f.forkId)))
+    assert.deepEqual(authorityFlipsOf(rows), [], 'no universe of the run flipped')
+    const blind = authorityFlipsOf(rows.map(r => ({ ...r, forkId: null })))
+    assert.equal(blind.length, 1, 'one timeline over both forks fabricates a flip')
 
     await run.explore(onFork(`${member} ${transfer} ${member}`))
     const real = fx.forks.filter(f => hopsOn(f, INVOICE).length > 0).at(-1)
     assert.ok(real !== undefined)
     assert.equal(authorityFlipsOf(rowsOfUniverse(real)).length, 1)
-    pendingOn(
-      t,
-      'w1-s6-fork-id-and-pollution',
-      'broker_exchanges.fork_id holds each fork id, and authorityFlipsOf over the pooled rows is empty',
-      "a sibling fork's transfer never marks a sealed Tier 2 witness PERSONA_AUTHORITY_CHANGED",
+    assert.deepEqual(
+      authorityFlipsOf(run.brokerRows()).map(f => f.forkId),
+      [real.forkId],
     )
+  })
+
+  it("a sibling fork's transfer never demotes a sealed Tier 2 witness", async t => {
+    const fx = await startTwoRoleFixture(t, 'vulnerable')
+    const run = await openTwoRoleRun(t, host, fx)
+    await run.explore(onFork(member))
+    await run.explore(onFork(`${transfer} ${member}`))
+    const out = await run.prove('write', unarmedWriteScript('PATCH', INVOICE))
+    assert.equal(out.confirmed, false)
+    const [sealed] = run.capsules()
+    assert.ok(sealed !== undefined)
+    const rows = run.brokerRows()
+    const universeOf = new Map(rows.map(r => [r.id, r.forkId]))
+    const { probe, transcript } = sealed.snapshot.claims
+    const sealedOn = [...new Set(transcript?.map(id => universeOf.get(id)))]
+    assert.deepEqual(sealedOn, [fx.forks.at(-1)?.forkId], 'the round ran on its own fork')
+    const witness = sealed.snapshot.facts.filter(f => f.exchangeId === probe)
+    const blind = authorityFlipReader(rows.map(r => ({ ...r, forkId: null })))
+    assert.equal(blind(witness).kind, 'flipped', 'a fork-blind reading demotes it')
+
+    await run.close(CONVICTS_UPDATE)
+    assert.equal(run.tiers().tier2, 1)
+    assert.equal(run.counter('policy.review.pollution_fork_scoped'), 1)
   })
 })

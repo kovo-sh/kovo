@@ -164,6 +164,7 @@ const SEAM_COUNTERS = [
   'policy.review.excluded.already_acquitted',
   'policy.review.excluded.refuted_on_wire',
   'policy.review.excluded.verifier_acquitted',
+  'policy.review.pollution_fork_scoped',
   'policy.blind_judge.offline_only',
   'policy.review.peak_sandboxes',
   'finding.cvss_v31.calibrated',

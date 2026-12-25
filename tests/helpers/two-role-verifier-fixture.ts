@@ -537,6 +537,7 @@ export async function openTwoRoleRun(
         reader.dispose()
       }
     },
+    counter: (name: Parameters<typeof trace.get>[0]) => trace.get(name),
     brokerRows: () => storage.findingsRepo.listRunBrokerOriginRows(run.id),
     /**
      * The run's close: settle its leads, then the one post-loop review with `reviewer` behind the attorney port. Returns
