@@ -275,7 +275,10 @@ test('Phase-0 references: operation servers attach only to origins the grant can
   })
   const rows = storage.listEndpoints(runId)
   assert.deepEqual(
-    rows.filter(r => r.source === 'openapi').map(r => `${r.method} ${r.origin}${r.pathTemplate}`).sort(),
+    rows
+      .filter(r => r.source === 'openapi')
+      .map(r => `${r.method} ${r.origin}${r.pathTemplate}`)
+      .sort(),
     [`GET ${APP}/v1/a`, `PUT ${API}/v2/a`].sort(),
   )
   assert.deepEqual(summary.endpointsByOrigin, { [APP]: 1, [API]: 1 })
