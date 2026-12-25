@@ -253,7 +253,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
               origin: input.origin,
               method: input.method,
               pathAndQuery: input.pathAndQuery,
-            })
+            }, input.secrets)
           } catch {
             /* best-effort board resolution */
           }
@@ -271,7 +271,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
           origin: input.origin,
           method: input.method,
           pathAndQuery: input.pathAndQuery,
-        })
+        }, input.secrets)
       }
       if (decision === 'approved') {
         if (signal.aborted || job.controller.signal.aborted) {

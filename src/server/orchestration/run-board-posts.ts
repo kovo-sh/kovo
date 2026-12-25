@@ -122,7 +122,7 @@ export class RunBoardPoster {
   postApprovalCard(
     run: Run,
     input: ApprovalPostTarget & { readonly rationale: string },
-    secrets: readonly NamedSecret[] = [],
+    secrets: readonly NamedSecret[],
   ): BoardMessageRow | null {
     const target = `${input.method.toUpperCase()} ${boardHost(input.origin)}${input.pathAndQuery}`
     return this.post(
@@ -143,16 +143,21 @@ export class RunBoardPoster {
   postApprovalResolution(
     run: Run,
     input: ApprovalPostTarget & { readonly decision: string },
+    secrets: readonly NamedSecret[],
   ): void {
-    this.post(run, {
-      authorHandle: 'broker',
-      authorRole: 'system',
-      kind: 'status',
-      body: `Tier-3 ${input.decision} · ${input.method.toUpperCase()} ${boardHost(input.origin)}${input.pathAndQuery}`,
-      mentions: COORDINATOR,
-      refApprovalId: input.approvalId,
-      sourceOrigins: [input.origin],
-    })
+    this.post(
+      run,
+      {
+        authorHandle: 'broker',
+        authorRole: 'system',
+        kind: 'status',
+        body: `Tier-3 ${input.decision} · ${input.method.toUpperCase()} ${boardHost(input.origin)}${input.pathAndQuery}`,
+        mentions: COORDINATOR,
+        refApprovalId: input.approvalId,
+        sourceOrigins: [input.origin],
+      },
+      secrets,
+    )
   }
 
   /** Release the run's verdict dedupe set on run disposal. */
