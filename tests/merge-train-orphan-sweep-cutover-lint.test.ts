@@ -170,7 +170,13 @@ test('a ticket with a live -r4 rebuild dispatcher is skipped and logged once acr
 })
 
 test('a non-kernel orphan repair omits model; a kernel one pins opus with allowKernel', () => {
-  const base = { stream: 's', promptFile: '/p.md', bounded: false, lease: null, mergePriority: 'normal' as never }
+  const base = {
+    stream: 's',
+    promptFile: '/p.md',
+    bounded: false,
+    lease: null,
+    mergePriority: 'normal' as never,
+  }
   const [plain] = orphanDispatchManifest({ ...base, kernel: false }).jobs
   assert.equal('model' in plain, false)
   assert.equal('allowKernel' in plain, false)
