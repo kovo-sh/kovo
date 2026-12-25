@@ -344,7 +344,8 @@ export function formatWorkerFailure(
 ): string {
   const code = typeof exitCode === 'number' ? `exit ${exitCode}` : 'terminated'
   const detail = stderr.text().trim()
-  const cut = stderr.droppedBytes > 0 ? ` [stderr truncated: ${stderr.droppedBytes} bytes dropped]` : ''
+  const cut =
+    stderr.droppedBytes > 0 ? ` [stderr truncated: ${stderr.droppedBytes} bytes dropped]` : ''
   return `${prefix} (${code})${detail ? `: ${detail}` : ''}${cut}`
 }
 

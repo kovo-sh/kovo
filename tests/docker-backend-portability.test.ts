@@ -31,9 +31,7 @@ import {
   removeContainerConfirmed,
   resolveActiveDockerContextHost,
 } from '../src/server/runtime/sandbox/worker-backend-portability.ts'
-import type {
-  DockerRunner,
-} from '../src/server/runtime/sandbox/worker-backend-types.ts'
+import type { DockerRunner } from '../src/server/runtime/sandbox/worker-backend-types.ts'
 import { sessionNamespace } from '../src/server/runtime/sandbox/worker-backend-types.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -233,7 +231,10 @@ describe('4. shared-GID group mode', () => {
   })
 
   it('the one-shot IPC dir follows a KOVO_WORKER_SHARED_GID override', { skip }, async () => {
-    using _env = withEnv({ KOVO_WORKER_SHARED_GID: String(altGid), KOVO_WORKER_AUTO_PULL: undefined })
+    using _env = withEnv({
+      KOVO_WORKER_SHARED_GID: String(altGid),
+      KOVO_WORKER_AUTO_PULL: undefined,
+    })
     assert.equal(resolveWorkerSharedGid(process.env), altGid)
     let ipc: { gid: number; mode: number } | undefined
     const backend = new facade.LinuxWorkerBackend({

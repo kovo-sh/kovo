@@ -275,12 +275,7 @@ export async function planLabImageBuild(input: {
 }
 
 function buildLabels(runId: string): string[] {
-  return [
-    '--label',
-    `${LAB_LABELS.lab}=1`,
-    '--label',
-    `${LAB_LABELS.run}=${runId}`,
-  ]
+  return ['--label', `${LAB_LABELS.lab}=1`, '--label', `${LAB_LABELS.run}=${runId}`]
 }
 
 /** Admission: sanitized context, Dockerfile inside it, and a Dockerfile clean of every host-fetch violation. */

@@ -209,24 +209,24 @@ class WorkerSessionChannel {
     void Promise.resolve()
       .then(() => readMountedIpcRef(ipcDir, reply.resultRef))
       .then(
-      hydrated => {
-        this.pending.delete(reply.id)
-        const spilled = decodeSpilledReply(hydrated, reply.id)
-        if (spilled.kind === 'result') return waiter.resolve(spilled.payload)
-        if (spilled.kind === 'failure') return waiter.reject(new Error(spilled.error))
-        // Audit 16 D1: a spill naming another request, or with no explicit `ok`, is a forged reply: end the session.
-        const forged = `Worker result spill rejected (${spilled.reason}).`
-        waiter.reject(new Error(forged))
-        this.rejectFrame(forged)
-      },
-      error => {
-        this.pending.delete(reply.id)
-        waiter.reject(error instanceof Error ? error : new Error(String(error)))
-        // A broken pointer indicates a tampered/truncated worker response: end the session.
-        this.failAll(new Error('Worker result pointer could not be verified.'))
-        void this.close()
-      },
-    )
+        hydrated => {
+          this.pending.delete(reply.id)
+          const spilled = decodeSpilledReply(hydrated, reply.id)
+          if (spilled.kind === 'result') return waiter.resolve(spilled.payload)
+          if (spilled.kind === 'failure') return waiter.reject(new Error(spilled.error))
+          // Audit 16 D1: a spill naming another request, or with no explicit `ok`, is a forged reply: end the session.
+          const forged = `Worker result spill rejected (${spilled.reason}).`
+          waiter.reject(new Error(forged))
+          this.rejectFrame(forged)
+        },
+        error => {
+          this.pending.delete(reply.id)
+          waiter.reject(error instanceof Error ? error : new Error(String(error)))
+          // A broken pointer indicates a tampered/truncated worker response: end the session.
+          this.failAll(new Error('Worker result pointer could not be verified.'))
+          void this.close()
+        },
+      )
   }
 
   private handleLine(line: string): void {

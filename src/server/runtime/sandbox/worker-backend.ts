@@ -26,7 +26,8 @@ import type { LinuxWorkerBackendInput } from './worker-backend-exec.ts'
 import { WorkerSessionBackend } from './worker-backend-session.ts'
 import { liveStagedScratchDirRegistry } from '../../core/scratch/live-staged-scratch-dirs.ts'
 import {
-  BoundedDockerStderr, DEFAULT_FOREIGN_OWNER_TTL_MS, DEFAULT_STALE_CREATED_MS, WORKER_OWNER_PID_LABEL, WORKER_OWNER_PID_NS_LABEL, WORKER_OWNER_START_TIME_LABEL,
+  BoundedDockerStderr, DEFAULT_FOREIGN_OWNER_TTL_MS, DEFAULT_STALE_CREATED_MS,
+  WORKER_OWNER_PID_LABEL, WORKER_OWNER_PID_NS_LABEL, WORKER_OWNER_START_TIME_LABEL,
   WORKER_POOL_INSTANCE_LABEL, assignmentNamespace, cellNamespace, createdAtNamespace, runNamespace, sessionNamespace, workerNamespace,
   type ContainerArgsInput, type DockerRunner, type DoodScratchConfig, type PreparedReposMount,
   type InstalledLiveExitHooks, type LiveExitHookOptions, type ShellExecRequest, type ShellExecResult,
@@ -268,7 +269,8 @@ async function docker(args: string[], signal: AbortSignal, input?: string): Prom
       if (code === 0) resolve(Buffer.concat(chunks).toString('utf8'))
       else {
         if (process.env.KOVO_WORKER_DEBUG === '1') {
-          console.error('[worker-docker]', args.slice(0, 3).join(' '), 'exit', code, failure.text().trim().split('\n').slice(0, 2).join(' | '))
+          const head = failure.text().trim().split('\n').slice(0, 2).join(' | ')
+          console.error('[worker-docker]', args.slice(0, 3).join(' '), 'exit', code, head)
         }
         reject(new Error(formatWorkerFailure('The isolated worker failed', failure, code)))
       }

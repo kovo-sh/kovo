@@ -104,15 +104,7 @@ export abstract class WorkerBackendCore {
 
   constructor(input: LinuxWorkerBackendInput, host: WorkerHost) {
     this.host = host
-    const {
-      imageId,
-      sourceHash,
-      workspace,
-      runId,
-      dockerRunner,
-      sessionSpawner,
-      cell,
-    } = input
+    const { imageId, sourceHash, workspace, runId, dockerRunner, sessionSpawner, cell } = input
     this.image = host.resolveWorkerImage(input.image)
     this.customDockerRunner = dockerRunner !== undefined
     this.explicitImageId = imageId !== undefined ? imageId?.trim() || null : undefined

@@ -126,6 +126,8 @@ export function serveComputeWorkerTasks(
   if (isMainThread || !parentPort) return
   const port = parentPort
   port.on('message', (msg: ComputeWorkerTaskRequest) => {
-    void answerComputeTask(msg, execute, serializeError).then(response => port.postMessage(response))
+    void answerComputeTask(msg, execute, serializeError).then(response =>
+      port.postMessage(response),
+    )
   })
 }

@@ -34,12 +34,7 @@ export class RepoStagingQuotaExceededError extends Error {
   readonly limit: number
   readonly offendingPath: string | undefined
 
-  constructor(
-    limitKind: 'bytes' | 'files',
-    actual: number,
-    limit: number,
-    offendingPath?: string,
-  ) {
+  constructor(limitKind: 'bytes' | 'files', actual: number, limit: number, offendingPath?: string) {
     const code =
       limitKind === 'bytes' ? 'REPO_STAGING_BYTES_EXCEEDED' : 'REPO_STAGING_FILES_EXCEEDED'
     const label = limitKind === 'bytes' ? 'staging byte cap' : 'staging file/inode cap'

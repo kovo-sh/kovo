@@ -434,7 +434,8 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       if (networkGone) releaseLabNetworkSubnet(networkName)
       const volumesLeft = state.volumes.filter(v => !removedSync(['volume', 'rm', '--force', v], v))
       const imagesLeft = state.builtImages.filter(
-        image => LAB_IMAGE_REF_RE.test(image) && !removedSync(['image', 'rm', '--force', image], image),
+        image =>
+          LAB_IMAGE_REF_RE.test(image) && !removedSync(['image', 'rm', '--force', image], image),
       )
       safeRemoveLabTempDir(state.handle.sanitizedRepoDir, [LAB_PATHS.repoPrefix])
       safeRemoveLabTempDir(state.proxyDir, [LAB_PATHS.proxyPrefix])
