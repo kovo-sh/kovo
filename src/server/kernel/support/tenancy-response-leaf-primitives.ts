@@ -3,6 +3,7 @@
  * `oracles/tenancy-secondary-fk.ts` and `oracles/tenancy-created-id.ts` (which re-export them for zero caller churn).
  * k2: imports no `kernel/oracles/**` file. Pure, deterministic, zero I/O.
  */
+import { isErrorMember } from '../../protocol/operation-ir.ts'
 import { walkJsonLeaves } from '../wire-leaves.ts'
 import { objectScopeAdmits, type ObjectTouch } from './object-address.ts'
 import { boundedContains } from './tenancy-grant-provenance.ts'
@@ -11,10 +12,9 @@ import { normStr } from './tenant-identity.ts'
 type Rec = Record<string, unknown>
 const isSc = (v: unknown): v is string | number => typeof v === 'string' || typeof v === 'number'
 
-const isErrorKey = (k: string): boolean => k === 'errors' || k === 'error'
 const OWN = { enumerable: true, writable: true, configurable: true } as const
 /**
- * Data view of a response with every `error` / `errors` subtree removed at any depth. Exact and total (iterative, linear,
+ * Data view of a response with every `error` / `errors` subtree (any case) removed at any depth. Exact and total (iterative, linear,
  * shared / cyclic nodes memoized): error subtrees never earn positive data credit, and no data ever drops out of a veto view
  * (an `undefined` / truncated view would fail one of those two callers open).
  */
@@ -32,7 +32,7 @@ export function stripErrorSubtrees(node: unknown): unknown {
     const arr = Array.isArray(w[0])
     // Define, never assign: an own `__proto__` key stays an own data key (assignment re-parents the copy, hiding it).
     for (const [k, v] of Object.entries(w[0]))
-      if (arr || !isErrorKey(k)) Object.defineProperty(w[1], k, { ...OWN, value: copy(v) })
+      if (arr || !isErrorMember(k)) Object.defineProperty(w[1], k, { ...OWN, value: copy(v) })
   }
   return root
 }

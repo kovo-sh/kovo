@@ -84,7 +84,7 @@ export { trpcRequestWithoutFailedInputs } from './codecs/trpc.ts'
 export { classifyTypedDenialEnvelope } from './wire-error.ts'
 export { encodeWsFramesJson, joinWsFrameTexts } from './codecs/ws.ts'
 export { MAX_JSON_PARSE_CHARS } from './wire-payload.ts'
-export { ENVELOPE_SLOT_FOLD } from './codecs/rest-envelope.ts'
+export { dataBesideError, ENVELOPE_SLOT_FOLD, isErrorMember } from './codecs/rest-envelope.ts'
 export {
   canonicalArgShape,
   decodeRequestArgsMeta,
