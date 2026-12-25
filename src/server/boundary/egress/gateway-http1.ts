@@ -11,7 +11,11 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { SseCaptureSummary, WireBodyCapture } from '../../core/http/wire-contracts.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
-import { createPinnedLookup, resolveAndValidateHost, stripBracketsAndZone } from './gateway-address.ts'
+import {
+  createPinnedLookup,
+  resolveAndValidateHost,
+  stripBracketsAndZone,
+} from './gateway-address.ts'
 import {
   bindEgressKillSwitchSignal,
   DEFAULT_MAX_RESPONSE_BYTES,

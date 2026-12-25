@@ -9,9 +9,8 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer, type RequestListener } from 'node:http'
+import type { RequestListener } from 'node:http'
 import {
-  createSecureServer,
   performServerHandshake,
   type IncomingHttpHeaders,
   type ServerHttp2Stream,
@@ -122,27 +121,29 @@ test('a stream the peer closes cleanly before any response header settles as a t
 
 test('a session opened without certificate verification never serves a request that asks for it', async t => {
   const other = trustedLoopbackCert(t, 'DNS:elsewhere.test')
-  const server = createSecureServer(other, (_req, res) => void res.end('ok'))
-  const sockets = new Set<Socket>()
-  server.on('connection', (socket: Socket) => sockets.add(socket))
-  server.on('sessionError', () => {})
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  t.after(() => {
-    for (const socket of sockets) socket.destroy()
-    server.close()
+  // Never bound itself: it only wraps the sockets the disposable peer accepts.
+  const secure = createTlsServer({ ...other, ALPNProtocols: ['h2'] }, socket => {
+    socket.on('error', () => {})
+    const session = performServerHandshake(socket)
+    session.on('error', () => {})
+    session.on('stream', stream => {
+      stream.on('error', () => {})
+      stream.respond({ ':status': 200 })
+      stream.end('ok')
+    })
   })
-  const url = new URL(`https://localhost:${(server.address() as AddressInfo).port}/`)
+  const peer = await rawPeer(t, socket => void secure.emit('connection', socket))
+  const url = new URL(`https://localhost:${peer.url.port}/`)
   const { transport, h1 } = transportOver(t, { http2: true })
   const get = async (rejectUnauthorized: boolean) =>
     (await transport(url, LOOPBACK, deadline(), { rejectUnauthorized })).status
   assert.equal(await get(false), 200)
   assert.equal(await get(false), 200)
-  assert.equal(sockets.size, 1, 'the unverified session is pooled')
+  assert.equal(peer.dials, 1, 'the unverified session is pooled')
   // The verified dial fails its handshake, so the request goes to the (equally verifying) direct dial.
   assert.equal(await get(true), 299)
   assert.deepEqual(h1, ['GET'])
-  assert.equal(sockets.size, 2)
+  assert.equal(peer.dials, 2)
 })
 
 test('close() ends a dial still waiting for the peer, without an HTTP/1.1 retry', async t => {
@@ -246,7 +247,7 @@ test('an https: proxy named by an IPv6 literal tunnels to the target', async t =
 
 /** Stream `path` of a loopback origin through `egressFetchStream` under `timeoutMs`. */
 async function streamOf(t: TestContext, handler: RequestListener, timeoutMs: number) {
-  const { origin } = await listenDisposable(t, createServer(handler))
+  const { origin } = await listenDisposable(t, handler)
   const policy = { allowLoopbackOrigin: (o: string) => o === origin, timeoutMs }
   const res = await egressFetchStream(`${origin}/`, {}, policy)
   assert.ok(res.body)
