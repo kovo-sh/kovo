@@ -29,11 +29,11 @@ npm run smoke:agentic -- --tier 0
 
 ## Tier 1 — ~6 min, ~$1, three parallel cells
 
-| Cell | Target | Budget | Gate |
-| --- | --- | --- | --- |
-| `lift` | acme-saas cold run | 300 s | paired net-new, floor preservation, precision 100% |
-| `rotation` | shopflow **or** opsportal cold run | 300 s | precision 100% |
-| `trap` | hardened zero-vuln fixture with writable-looking decoys (`tests/fixtures/fp-traps/zero-vuln.ts`) | 240 s | **0 confirmed** |
+| Cell       | Target                                                                                           | Budget | Gate                                               |
+| ---------- | ------------------------------------------------------------------------------------------------ | ------ | -------------------------------------------------- |
+| `lift`     | acme-saas cold run                                                                               | 300 s  | paired net-new, floor preservation, precision 100% |
+| `rotation` | shopflow **or** opsportal cold run                                                               | 300 s  | precision 100%                                     |
+| `trap`     | hardened zero-vuln fixture with writable-looking decoys (`tests/fixtures/fp-traps/zero-vuln.ts`) | 240 s  | **0 confirmed**                                    |
 
 Cell 2 rotates by `--cell-index` (or day of year when omitted). Every cell gets an isolated data dir, so the three cells run concurrently.
 
@@ -59,7 +59,7 @@ KOVO_ALLOW_LOCAL_LAB=1 node scripts/benchmark-realistic.ts \
 - conversion drop <= 10pp vs the floor baseline;
 - 0 RPC/sandbox crashes;
 - p50 assignment <= 75 s;
-- >= 12 completed assignments in the 300 s lift cell;
+- > = 12 completed assignments in the 300 s lift cell;
 - <= $0.80 per cell.
 
 Exit code is 0 only when Tier 0 passes and every Tier 1 gate passes. The compact
@@ -70,7 +70,8 @@ table is printed on stdout. The full shape is written to
 
 `--tier 2` prints the full 3-app agentic matrix, salted held-out command, and
 endurance run. Held-out requires `KOVO_RB_HELDOUT_SALT` and seeds
->= 1,000,000; never commit the salt.
+
+> = 1,000,000; never commit the salt.
 
 ```bash
 npm run smoke:agentic -- --tier 2
