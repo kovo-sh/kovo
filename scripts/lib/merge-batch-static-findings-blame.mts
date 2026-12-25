@@ -1,6 +1,6 @@
 /**
  * Line evidence for a red batch gate's typecheck / static-check findings (merge-batch-static-findings
- * `redGateOwnership`): a finding `{ file, line }` on the merged tip belongs to a member ONLY when that member's own
+ * `lineOwnership`): a finding `{ file, line }` on the merged tip belongs to a member ONLY when that member's own
  * change covers the cited line. Touching the file is necessary, never sufficient: a file's sole toucher whose change
  * sits on other lines is not named (a caller's stale signature, a base-red line, a sibling's import fallout).
  *

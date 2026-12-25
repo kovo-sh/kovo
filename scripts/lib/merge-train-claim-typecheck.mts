@@ -8,7 +8,7 @@
  *     diagnostic (TS2307 / TS2305 / TS2724) -> the ONE member deleting / renaming away the relative module it names.
  *     Any error no member owns, or one 2+ members own, keeps today's path (`kept`), never a guess.
  *   - Red merge-batch gates (typecheck and static-check findings) are attributed by merge-batch-static-findings.mts
- *     `redGateOwnership` on `tscErrorFiles` positions.
+ *     `lineOwnership` on `tscErrorFiles` positions.
  *   - The queued recheck (merge-train-queued-recheck.mts): `foldTypecheckGroup` merges every mergeable queued ticket
  *     onto <base> as ONE tree (git plumbing), `groupTypecheckScript` typechecks it in the recheck batch through the
  *     repo's own entry (`scripts/lib/incremental-tsc.mts`: the gate's base-keyed warm buildinfo cache on that node,
@@ -16,7 +16,7 @@
  *     owners of its error files (a red <base> typecheck, or every member owning an error file, blames nobody).
  *     Owners are only candidates (`regate`): the REST of the group (folded again without them) is typechecked in a
  *     second batch, and `restTypecheckVerdict` settles them `STATIC_COLLISION` only on a green rest (batch-gate parity,
- *     merge-batch-static-findings `redGateOwnership`): a sibling that broke an owner's file keeps the rest red.
+ *     merge-batch-static-findings `lineOwnership`): a sibling that broke an owner's file keeps the rest red.
  * Every ejection note names the error files and the <base> sha / siblings the member conflicted with.
  */
 import { isAbsolute, posix } from 'node:path'
@@ -241,7 +241,7 @@ export function foldTypecheckGroup(
 }
 
 /** stdin = `worker-gate.sh --print-parallelism` JSON; stdout = its tsc heap (MB), empty when the gate inherits one. */
-const HEAP_PLAN_JS =
+export const HEAP_PLAN_JS =
   "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{" +
   "const h=JSON.parse(s.trim().split('\\n').pop()).tscHeapMb;" +
   "if(h!==null&&!Number.isSafeInteger(h))throw new Error('tscHeapMb '+h);process.stdout.write(h===null?'':String(h))})"

@@ -114,11 +114,13 @@ describe('merge-batch decision ledger', () => {
         isLanded: r => landed.has(r.group[0]!.name),
       })
     }
-    await runBlameEjection(own, group, {
+    await runBlameEjection({ kind: 'tests', own, note: () => '' }, group, {
       record: o => ledger.blame(o, 'base0'),
       regate: async () => assert.fail('ambiguous never re-gates'),
       isPass: () => false,
       gated: () => [],
+      attribute: async () => assert.fail('ambiguous never attributes another round'),
+      alone: async () => assert.fail('ambiguous ejects nobody'),
       blame: () => assert.fail('ambiguous never blames'),
       land: async () => assert.fail('ambiguous never lands'),
       fanout,

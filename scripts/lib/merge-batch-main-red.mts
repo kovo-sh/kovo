@@ -58,7 +58,7 @@ import {
   createBaseCheckClassifier,
   failedGatePhases,
 } from './merge-batch-main-red-checks.mts'
-export { rerunChecksOnBase } from './merge-batch-main-red-checks.mts'
+export { rerunChecksAtCommits, rerunChecksOnBase } from './merge-batch-main-red-checks.mts'
 import { resolveMergeGateHangBudget } from '../../src/server/core/budgets/run-safety-budgets-merge-gate.ts'
 
 export const MAIN_RED_LOCK_SOURCE = 'merge_batch_main_red'

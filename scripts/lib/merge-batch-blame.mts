@@ -16,7 +16,7 @@
  * reach them (direct touch or import closure), so merge-batch ejects that set and re-gates the rest as one group
  * instead of a solo fan-out.
  *
- * merge-batch-static-findings `redGateOwnership` feeds a red gate's typecheck / static-check `file:line` findings
+ * merge-batch-static-findings `lineOwnership` feeds a red gate's typecheck / static-check `file:line` findings
  * through `attributeFindings` + `planOpusEjection` (line evidence picks the owner of a file 2+ members touch).
  *
  * `git(cwd, args, { allowFail })` => `{ ok, out }` is injected by the caller (scripts/merge-batch.mjs).
@@ -338,17 +338,20 @@ export type MemberReachSummary =
       readonly claimed: readonly string[]
     }
 
+/** The owner set that leaves a red batch (never every member), and the failing files it was named for. */
+export interface EjectOwners<B> {
+  readonly kind: 'eject'
+  readonly owners: readonly TestOwner<B>[]
+  readonly tests: readonly string[]
+}
+
 /**
  * Failing-test ownership of a red batch gate: `eject` carries every member that reaches a failing test file (the
  * owner set, ejected together; the rest re-gates as one group), `ambiguous` keeps the solo fan-out. `reach` holds the
  * per-member reach computed before the doubt (empty when attribution stopped before any reach was computed).
  */
 export type TestOwnership<B> =
-  | {
-      readonly kind: 'eject'
-      readonly owners: readonly TestOwner<B>[]
-      readonly tests: readonly string[]
-    }
+  | EjectOwners<B>
   | {
       readonly kind: 'ambiguous'
       readonly reason: string

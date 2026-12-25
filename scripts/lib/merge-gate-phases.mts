@@ -199,7 +199,7 @@ type LaneStatus = 'PASS' | 'FAIL' | 'INFRA' | 'ABORTED'
  * --incremental exits 2 (DiagnosticsPresent_OutputsGenerated) on type errors and incremental-tsc.mts passes it through;
  * run_typecheck_incremental's fail-closed missing-helper path returns 2. Faults (75, 124, 126 / 127, > 128) stay INFRA.
  */
-const GATE_PHASE_EXITS = verdictExits({ 0: 'pass', 1: 'fail', 2: 'fail' })
+export const GATE_PHASE_EXITS = verdictExits({ 0: 'pass', 1: 'fail', 2: 'fail' })
 
 /** One worker-gate rc token (`<n>` | `ABORTED` | `CRASHED`) -> its status under `exits`. */
 function laneStatus(

@@ -11,7 +11,7 @@
  * untyped legacy `.mjs` modules.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { TestOwnership } from './merge-batch-blame.mts'
+import type { EjectOwners, TestOwnership } from './merge-batch-blame.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 
 /** One placement slot: a pinned pool host (bisect parity: `local` pins the local node) or the gate's own placement. */
@@ -167,51 +167,144 @@ export function formatSoloFanoutLine(s: {
   return `${SOLO_FANOUT_TAG} batch=${s.batch} nodes=${s.nodes} passed=${s.passed} failed=${s.failed} wall_ms=${s.wallMs}`
 }
 
+/** Who leaves a typecheck / static-only red gate (merge-batch-static-attribution), always a proper subset of it. */
+export type StaticEjection<M> =
+  | {
+      /** The gate log's line evidence names the owners. */
+      readonly kind: 'line'
+      readonly own: EjectOwners<M>
+      readonly note: (owner: M, files: readonly string[]) => string
+    }
+  /** The failed checks pass on base and fail on base + each of these members alone. */
+  | { readonly kind: 'rerun'; readonly culprits: readonly M[] }
+
+/** The attribution of a red batch gate: a static ejection, else the failing-test owner set. */
+export type RedAttribution<M> =
+  | StaticEjection<M>
+  | {
+      readonly kind: 'tests'
+      readonly own: TestOwnership<M>
+      readonly note: (owner: M, tests: readonly string[]) => string
+    }
+
 export interface BlameEjectionIo<M, R> {
-  /** Gate the batch minus the ejected owner set, together (one gate on the current base). */
+  /** Gate the batch minus the ejected members, together (one gate on the current base). */
   readonly regate: (rest: readonly M[]) => Promise<R>
   /** Did the re-gate pass with >= 1 gated member? */
   readonly isPass: (result: R) => boolean
   /** Members the re-gate actually gated (conflict / NOOP drops excluded). */
   readonly gated: (result: R) => readonly M[]
+  /** Attribute a red re-gate of round `round` (>= 2); `kept` when it is not static-only or names no culprit. */
+  readonly attribute: (
+    red: R,
+    round: number,
+  ) => Promise<StaticEjection<M> | { readonly kind: 'kept' }>
   /** The failed-ticket path for a proven owner: red with it, green without it, on the failing files only it reaches. */
-  readonly blame: (owner: M, tests: readonly string[]) => void
+  readonly blame: (owner: M, tests: readonly string[], note: string) => void
   /** Land the green re-gate. */
   readonly land: (result: R) => Promise<void>
   /** Today's solo fan-out over `group`. */
   readonly fanout: (group: readonly M[]) => Promise<void>
+  /** Gate each member on its own (never two together) and settle it on that gate. */
+  readonly alone: (members: readonly M[]) => Promise<void>
   /** Decision-ledger sink (merge-batch-decision-ledger `blame_eject` / `blame_ambiguous`), before acting on `own`. */
   readonly record: (own: TestOwnership<M>) => void
 }
 
+/** A green re-gate without `own`: land it, blame each owner of an exclusive file, gate the shared owners solo. */
+async function settleProvenOwners<M, R>(
+  own: EjectOwners<M>,
+  note: (owner: M, files: readonly string[]) => string,
+  green: R,
+  io: BlameEjectionIo<M, R>,
+): Promise<void> {
+  for (const o of own.owners)
+    if (o.exclusive.length) io.blame(o.member, o.exclusive, note(o.member, o.exclusive))
+  await io.land(green)
+  const shared = own.owners.filter(o => !o.exclusive.length).map(o => o.member)
+  if (shared.length) await io.fanout(shared)
+}
+
 /**
- * SPLIT-COST b, the one attribution path of a red batch (`attributeFailingTests`, lib/merge-batch-blame.mts):
- *  - `ambiguous`: today's solo fan-out over the whole group;
- *  - `eject`: the owner set leaves the batch and the rest re-gates as ONE group. A green re-gate lands; then each
- *    owner reaching a failing file no other member reaches is blamed (red with it, green without it) and owners
- *    whose files are all shared are gated solo (the re-gate proves only that the set holds the culprit). A red /
- *    unplaced re-gate proves nothing about the owners: they and every gated member fall back to the solo fan-out.
+ * SPLIT-COST b, the one attribution path of a red batch:
+ *  - `tests` / `ambiguous`: today's solo fan-out over the whole group;
+ *  - `tests` / `eject` (`attributeFailingTests`, lib/merge-batch-blame.mts): the owner set leaves the batch and the
+ *    rest re-gates as ONE group. A green re-gate lands; then each owner reaching a failing file no other member reaches
+ *    is blamed (red with it, green without it) and owners whose files are all shared are gated solo (the re-gate proves
+ *    only that the set holds the culprit). A red / unplaced re-gate proves nothing about the owners: they and every
+ *    gated member fall back to the solo fan-out;
+ *  - `line` / `rerun` (typecheck / static checks only): `ejectInRounds`, one re-gate per round of culprits.
  */
 export async function runBlameEjection<M, R>(
-  own: TestOwnership<M>,
+  first: RedAttribution<M>,
   group: readonly M[],
   io: BlameEjectionIo<M, R>,
 ): Promise<void> {
-  io.record(own)
-  switch (own.kind) {
-    case 'ambiguous':
-      return io.fanout(group)
-    case 'eject': {
+  switch (first.kind) {
+    case 'line':
+      io.record(first.own)
+      return ejectInRounds(first, group, io)
+    case 'rerun':
+      return ejectInRounds(first, group, io)
+    case 'tests': {
+      const { own, note } = first
+      io.record(own)
+      if (own.kind === 'ambiguous') return io.fanout(group)
       const ejected = new Set(own.owners.map(o => o.member))
       const again = await io.regate(group.filter(m => !ejected.has(m)))
       if (!io.isPass(again)) return io.fanout([...ejected, ...io.gated(again)])
-      for (const o of own.owners) if (o.exclusive.length) io.blame(o.member, o.exclusive)
-      await io.land(again)
-      const shared = own.owners.filter(o => !o.exclusive.length).map(o => o.member)
-      return shared.length ? io.fanout(shared) : undefined
+      return settleProvenOwners(own, note, again, io)
     }
     default:
-      return assertNever(own)
+      return assertNever(first)
+  }
+}
+
+function culpritsOf<M>(e: StaticEjection<M>): readonly M[] {
+  switch (e.kind) {
+    case 'line':
+      return e.own.owners.map(o => o.member)
+    case 'rerun':
+      return e.culprits
+    default:
+      return assertNever(e)
+  }
+}
+
+/**
+ * Eject a static-only red gate's culprits and re-gate the rest together; a re-gate red for another static-only reason
+ * is attributed and ejected the same way. Every round removes >= 1 member, so the rounds end without a cap.
+ *  - Green: the rest lands. First-round line owners settle as proven (red with them, green without them). Any other
+ *    culprit has no such proof (a later round was red without it too, a check re-run is no gate): it gates alone.
+ *  - Red and unattributed: only the members still gated take the solo fan-out; the culprits found so far gate alone.
+ */
+async function ejectInRounds<M, R>(
+  first: StaticEjection<M>,
+  group: readonly M[],
+  io: BlameEjectionIo<M, R>,
+): Promise<void> {
+  const culprits = new Set<M>()
+  let found = first
+  let gated = group
+  for (let round = 1; ; round++) {
+    for (const m of culpritsOf(found)) culprits.add(m)
+    const rest = gated.filter(m => !culprits.has(m))
+    if (!rest.length || rest.length === gated.length)
+      throw new Error(`static ejection round ${round}: ${rest.length} of ${gated.length} left`)
+    const again = await io.regate(rest)
+    if (io.isPass(again)) {
+      if (round === 1 && first.kind === 'line')
+        return settleProvenOwners(first.own, first.note, again, io)
+      await io.land(again)
+      return io.alone([...culprits])
+    }
+    gated = io.gated(again)
+    const next = gated.length ? await io.attribute(again, round + 1) : { kind: 'kept' as const }
+    if (next.kind === 'kept') {
+      if (gated.length) await io.fanout(gated)
+      return io.alone([...culprits])
+    }
+    found = next
   }
 }
 
