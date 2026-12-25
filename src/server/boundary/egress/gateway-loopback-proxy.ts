@@ -16,8 +16,8 @@ import type {
   LoopbackProxyContextBinding,
   LoopbackProxyCredentials,
 } from './gateway-types.ts'
-import { forkConfinementOf } from './gateway-virtual-upstream.ts'
-import type { LoopbackProxyPolicy } from './gateway.ts'
+import { contextPolicyOf } from './gateway-target-dial.ts'
+import type { LoopbackProxyPatch, LoopbackProxyPolicy } from './gateway.ts'
 
 // ---------------------------------------------------------------------------
 // Proxy Credentials
@@ -51,19 +51,9 @@ function parseBasicProxyAuthorization(
   return { username: decoded.slice(0, colonIdx), password: decoded.slice(colonIdx + 1) }
 }
 
-/**
- * `policy` as it may apply where `held` does: a fork confinement is inherited by every binding of its proxy and outlives
- * every patch; replacing it is an error, never a silent way back to the live target.
- */
-function keepForkConfinement<P extends Partial<LoopbackProxyPolicy>>(
-  held: LoopbackProxyPolicy,
-  policy: P,
-): P {
-  const fork = forkConfinementOf(held.virtualUpstreams)
-  if (fork === null) return { ...policy }
-  if (policy.virtualUpstreams !== undefined && policy.virtualUpstreams !== fork)
-    throw new Error(`Loopback proxy is confined to lab fork ${fork.forkId}; its routes are fixed.`)
-  return { ...policy, virtualUpstreams: fork }
+/** Apply `patch` to a live policy; its dial stays, whatever an untyped caller put in the patch. */
+function patchPolicy(state: LoopbackProxyPolicy, patch: LoopbackProxyPatch): void {
+  Object.assign(state, { ...patch, targetDial: state.targetDial })
 }
 
 // ---------------------------------------------------------------------------
@@ -187,7 +177,7 @@ export async function startLoopbackProxy(
     },
     registerContextPolicy(policy: LoopbackProxyPolicy): LoopbackProxyContextBinding {
       const ctxAuth = mintLoopbackProxyCredentials()
-      const ctxState: LoopbackProxyPolicy = keepForkConfinement(defaultState, policy)
+      const ctxState = contextPolicyOf(defaultState.targetDial, policy)
       contextPolicies.set(ctxAuth.credentials.username, {
         credentials: ctxAuth.credentials,
         state: ctxState,
@@ -200,8 +190,8 @@ export async function startLoopbackProxy(
           username: ctxAuth.credentials.username,
           password: ctxAuth.credentials.password,
         },
-        updatePolicy(patch: Partial<LoopbackProxyPolicy>): void {
-          Object.assign(ctxState, keepForkConfinement(ctxState, patch))
+        updatePolicy(patch: LoopbackProxyPatch): void {
+          patchPolicy(ctxState, patch)
         },
         severAll(): void {
           severBinding(ctxState)
@@ -212,8 +202,8 @@ export async function startLoopbackProxy(
         },
       }
     },
-    updatePolicy(patch: Partial<LoopbackProxyPolicy>): void {
-      Object.assign(defaultState, keepForkConfinement(defaultState, patch))
+    updatePolicy(patch: LoopbackProxyPatch): void {
+      patchPolicy(defaultState, patch)
     },
     async close(): Promise<void> {
       if (closed) return

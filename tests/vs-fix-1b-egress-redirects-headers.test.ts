@@ -20,6 +20,7 @@ import {
   isLoopbackOriginGranted,
   resolveAndValidateHost,
 } from '../src/server/boundary/egress/gateway-address.ts'
+import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import { createLoopbackProxy, type EgressPolicy } from '../src/server/boundary/egress/gateway.ts'
 import { EgressDeniedError } from '../src/server/boundary/egress/gateway-types.ts'
 import {
@@ -125,6 +126,7 @@ describe('granted loopback egress (exact origin, fail-closed siblings)', () => {
 
   test('CONNECT tunnel (ws:// over proxy) honours the exact http: loopback grant only', async () => {
     const proxy = await createLoopbackProxy({
+      targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
       allowLoopbackOrigin: o => o === origin,
     })

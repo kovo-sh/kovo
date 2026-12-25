@@ -34,6 +34,7 @@ import { CREDENTIAL_HEADERS } from '../src/server/core/http/credential-headers.t
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import { EgressDeniedError, EgressGateway, classifyAddress, classifyDetailedAddress, createLoopbackProxy, createPinnedLookup, egressFetch, egressRawHttp1, isMetadataOrLinkLocalAddress, isPublicIpAddress } from '../src/server/boundary/egress/gateway.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { buildChromiumLaunchArgs } from '../src/server/boundary/browser/launch.ts'
@@ -433,6 +434,7 @@ describe('EgressGateway: createLoopbackProxy HTTP + CONNECT enforcement', () => 
       origin === 'https://169.254.169.254' ||
       origin === 'https://rebound.local'
     const proxy = await createLoopbackProxy({
+      targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
       allowLocalLab: true,
       allowOrigin: labOrigins,
@@ -513,6 +515,7 @@ describe('EgressGateway: createLoopbackProxy HTTP + CONNECT enforcement', () => 
 
   test('CONNECT refuses private IPv4 and IPv6 ULA when allowLocalLab is false', async t => {
     const proxy = await createLoopbackProxy({
+      targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
       allowLocalLab: false,
       allowOrigin: () => true,

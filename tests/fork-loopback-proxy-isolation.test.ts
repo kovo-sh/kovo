@@ -17,11 +17,11 @@ import {
 } from '../src/server/boundary/egress/gateway.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
 import { nextRedirectHop } from '../src/server/boundary/egress/redirect-transition.ts'
+import { parseConnectAuthority } from '../src/server/boundary/egress/wire-target.ts'
 import {
-  forkDialContextOf,
-  forkVirtualUpstreamsOf,
-  parseConnectAuthority,
-} from '../src/server/boundary/egress/wire-target.ts'
+  CANONICAL_TARGET_DIAL,
+  createLoopbackTargetDial,
+} from '../src/server/core/ports/universe-dial.ts'
 import { admitAnyForward } from './helpers/admit-any-forward.ts'
 
 type Denial = Parameters<NonNullable<EgressPolicy['onDenied']>>[0]
@@ -64,6 +64,7 @@ async function openProxy(
 ): Promise<{ proxy: EgressLoopbackProxy; denied: Denial[] }> {
   const denied: Denial[] = []
   const proxy = await createLoopbackProxy({
+    targetDial: CANONICAL_TARGET_DIAL,
     admitForward: admitAnyForward,
     onDenied: event => denied.push(event),
     ...policy,
@@ -72,10 +73,10 @@ async function openProxy(
   return { proxy, denied }
 }
 
-function routesOf(forkId: string, loopbackOrigin: string, canonicalOrigin: string) {
-  const fork = forkDialContextOf({ forkId, loopbackOrigin, canonicalOrigin })
+function dialOf(forkId: string, loopbackOrigin: string, canonicalOrigin: string) {
+  const fork = createLoopbackTargetDial({ forkId, loopbackOrigin, canonicalOrigin })
   assert.ok(fork)
-  return forkVirtualUpstreamsOf(fork)
+  return fork
 }
 
 async function get(
@@ -111,7 +112,7 @@ async function tunnel(
   return { socket, head: String(head) }
 }
 
-/** A policy that would dial anything on loopback, so only the fork's routes can refuse. */
+/** A policy that would dial anything on loopback, so only the fork's dial can refuse. */
 const OPEN = { allowLocalLab: true, allowHttp: true, allowOrigin: () => true } as const
 
 describe('fork-bound loopback proxy', () => {
@@ -122,7 +123,7 @@ describe('fork-bound loopback proxy', () => {
       forks.map((f, i) =>
         openProxy(t, {
           ...OPEN,
-          virtualUpstreams: routesOf(`fork-${i + 1}`, f.origin, live.origin),
+          targetDial: dialOf(`fork-${i + 1}`, f.origin, live.origin),
         }),
       ),
     )
@@ -150,63 +151,48 @@ describe('fork-bound loopback proxy', () => {
     ])
     const { proxy, denied } = await openProxy(t, {
       ...OPEN,
-      virtualUpstreams: routesOf('fork-1', fork.origin, live.origin),
+      targetDial: dialOf('fork-1', fork.origin, live.origin),
     })
     // A sibling port of the canonical host, the forwarder's own address, and two other names.
     const refusals = [
-      [other.origin, 'virtual_upstream_port_mismatch'],
-      [fork.origin, 'virtual_upstream_port_mismatch'],
-      [`http://localhost:${other.port}`, 'fork_origin_not_served'],
-      ['http://app-b.test', 'fork_origin_not_served'],
+      [other.origin, 'fork_off_target_origin'],
+      [fork.origin, 'fork_physical_origin_forbidden'],
+      [`http://localhost:${other.port}`, 'fork_off_target_origin'],
+      ['http://app-b.test', 'fork_off_target_origin'],
     ] as const
     for (const [origin, code] of refusals) {
       const answer = await get(proxy, `${origin}/`)
       assert.deepEqual([answer.status, answer.code], [403, code], origin)
     }
     const refused = await tunnel(proxy, `localhost:${other.port}`)
-    assert.match(refused.head, /^HTTP\/1\.1 403 [^]*fork_origin_not_served/)
-    // The forwarder speaks plain HTTP: no tunnel reaches the fork, and none falls through to the live target.
-    const own = await tunnel(proxy, `127.0.0.1:${live.port}`)
-    assert.match(own.head, /^HTTP\/1\.1 403 /)
-    assert.equal(denied.length, 6)
+    assert.match(refused.head, /^HTTP\/1\.1 403 [^]*fork_off_target_origin/)
+    assert.equal(denied.length, 5)
     assert.deepEqual([live.seen, fork.seen, other.seen], [[], [], []])
 
     const unbound = await openProxy(t, OPEN)
     assert.equal((await get(unbound.proxy, `${other.origin}/`)).body, 'other')
   })
 
-  test('context bindings inherit the fork, and no patch or binding can leave it', async t => {
+  test('a context states the same fork, and no patch or binding can leave it', async t => {
     const [live, fork] = await Promise.all([startCopy(t, 'live'), startCopy(t, 'fork')])
-    const routes = routesOf('fork-1', fork.origin, live.origin)
-    const { proxy } = await openProxy(t, { ...OPEN, virtualUpstreams: routes })
+    const targetDial = dialOf('fork-1', fork.origin, live.origin)
+    const { proxy } = await openProxy(t, { ...OPEN, targetDial })
     const open = { ...OPEN, admitForward: admitAnyForward }
-    const binding = proxy.registerContextPolicy(open)
+    const binding = proxy.registerContextPolicy({ ...open, targetDial: { ...targetDial } })
     const read = async () => (await get(proxy, `${live.origin}/`, binding.authorizationHeader)).body
     assert.equal(await read(), 'fork')
-    binding.updatePolicy({ virtualUpstreams: undefined, timeoutMs: 5_000 })
+    // The patch type names no dial; one smuggled past it changes nothing.
+    const smuggled = { targetDial: CANONICAL_TARGET_DIAL, timeoutMs: 5_000 }
+    binding.updatePolicy(smuggled)
+    proxy.updatePolicy(smuggled)
     assert.equal(await read(), 'fork')
-    proxy.updatePolicy({ virtualUpstreams: undefined })
     assert.equal((await get(proxy, `${live.origin}/`)).body, 'fork')
-    const elsewhere = { virtualUpstreams: new Map() }
-    assert.throws(() => proxy.updatePolicy(elsewhere), /confined to lab fork fork-1/)
-    assert.throws(() => binding.updatePolicy(elsewhere), /confined to lab fork fork-1/)
-    assert.throws(() => proxy.registerContextPolicy({ ...open, ...elsewhere }), /confined/)
+    for (const elsewhere of [CANONICAL_TARGET_DIAL, { ...targetDial, forkId: 'fork-2' }])
+      assert.throws(
+        () => proxy.registerContextPolicy({ ...open, targetDial: elsewhere }),
+        /confined to lab fork fork-1/,
+      )
     assert.equal(live.seen.length, 0)
-  })
-
-  test('only a literal loopback forwarder with a port is a fork dial', () => {
-    const canonicalOrigin = 'http://app-a.test'
-    const of = (loopbackOrigin: string) =>
-      forkDialContextOf({ forkId: 'f', loopbackOrigin, canonicalOrigin })
-    assert.equal(of('http://127.0.0.1:4100')?.physicalPort, 4100)
-    for (const bad of [
-      'http://127.0.0.1',
-      'https://127.0.0.1:4100',
-      'http://localhost:4100',
-      'http://10.0.0.1:4100',
-      'nope',
-    ])
-      assert.equal(of(bad), null, bad)
   })
 })
 

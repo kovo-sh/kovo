@@ -171,12 +171,13 @@ describe('a scoped browser visit inside a lab fork (real Chromium)', () => {
       assert.deepEqual(fork.lines().slice(0, 2), ['GET /enter', 'GET /home'])
       assert.ok(fork.seen.every(s => s.host === new URL(live.origin).host))
       const later = fork.seen.filter(s => s.line.startsWith('GET /report'))
+      assert.ok(fork.lines().includes('UPGRADE /socket'), "the page's socket reaches its own fork")
       assert.ok(later.length > 0 && later.every(s => s.cookie === `at=${name}`), 'its own jar')
       assert.deepEqual(fork.reports(), {
         binary: [...BINARY].join('.'),
         latin1: [...LATIN1].join('.'),
         sibling: 'refused',
-        socket: 'refused',
+        socket: 'open',
       })
     }
     assert.deepEqual([live.seen, other.seen], [[], []])

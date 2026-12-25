@@ -63,8 +63,11 @@ import {
   urlDialPort,
 } from './gateway-http1.ts'
 import { startLoopbackProxy } from './gateway-loopback-proxy.ts'
+import { openedPolicyOf } from './gateway-target-dial.ts'
 import { nextRedirectHop } from './redirect-transition.ts'
-import type { VirtualUpstreamRoutes } from './gateway-virtual-upstream.ts'
+import type { LoopbackTargetDial } from '../../core/ports/universe-dial.ts'
+import type { VirtualUpstreamMap } from './gateway-virtual-upstream.ts'
+import type { LoopbackRoutes } from './wire-target.ts'
 import type { ConnectTunnelTap } from './ws-handshake-wire-observer.ts'
 import type {
   EgressDenyCode,
@@ -192,6 +195,11 @@ export interface EgressRawHttp1Options<TTls = unknown> {
  */
 export interface LoopbackProxyPolicy
   extends Omit<EgressPolicy, 'allowLocalLab' | 'allowOrigin' | 'allowedOrigins' | 'maxResponseBytes'> {
+  /**
+   * Which copy of the target the proxy's sockets reach (`gateway-target-dial.ts`), fixed for its life. Every check reads
+   * the canonical URL first; a fork's dial refuses each destination but its canonical origin and `virtualUpstreams`.
+   */
+  readonly targetDial: LoopbackTargetDial
   /** Static or dynamically evaluated local-lab flag (supports pooled browser contexts). */
   allowLocalLab?: boolean | (() => boolean)
   /** Static or dynamically evaluated origin allowlist. */
@@ -213,9 +221,8 @@ export interface LoopbackProxyPolicy
   /**
    * Host-owned virtual upstreams keyed by exact canonical `scheme://host:port`: evaluated after proxy auth, the kill
    * switch and `Proxy-Authorization` stripping; dials only the registered `127.0.0.1:<port>` (`gateway-virtual-upstream.ts`).
-   * A fork's routes (`forkVirtualUpstreamsOf`) refuse every other destination and stay fixed for the proxy's life.
    */
-  virtualUpstreams?: VirtualUpstreamRoutes
+  virtualUpstreams?: VirtualUpstreamMap
   /**
    * Read-only tap on an established `CONNECT host:port` tunnel: receives a copy of each chunk of either
    * direction, in order and before it is forwarded, or `null` to leave that tunnel unobserved. It never alters, delays
@@ -224,11 +231,24 @@ export interface LoopbackProxyPolicy
   tapConnectTunnel?: (authority: string) => ConnectTunnelTap | null
   /**
    * Host admission of one already validated hop, awaited before any of its bytes leave (never asked for a host-owned
-   * virtual upstream; asked for a lab fork's copy of the target). A rejection answers a CONNECT `403` and severs every other hop unanswered: no status a page or a wire
-   * recorder could read as the target's.
+   * virtual upstream; asked for a lab fork's copy of the target). A rejection answers a CONNECT `403` and severs every
+   * other hop unanswered: no status a page or a wire recorder could read as the target's.
    */
   admitForward: (hop: LoopbackForwardHop) => Promise<void>
 }
+
+/** A live policy's changes: what it dials is not one of them. */
+export type LoopbackProxyPatch = Partial<Omit<LoopbackProxyPolicy, 'targetDial'>>
+
+/**
+ * What a proxy is opened with. The second form hands `browserRoutesIn`'s dial and upstreams over as one value under
+ * `virtualUpstreams`: only `scoped-browser.ts` still does, until it spreads them itself.
+ */
+export type LoopbackProxyOpenPolicy =
+  | LoopbackProxyPolicy
+  | (Omit<LoopbackProxyPolicy, 'targetDial' | 'virtualUpstreams'> & {
+      readonly virtualUpstreams: LoopbackRoutes
+    })
 
 // ---------------------------------------------------------------------------
 // Facade-Pinned Primitives (redirect caps, env proxy, kill switch, loopback policy)
@@ -463,10 +483,10 @@ export function egressRawHttp1<TTls = unknown>(
  * Requires per-instance (or per-context) random `Proxy-Authorization` credentials, rejecting
  * unauthenticated local connections with `407 Proxy Authentication Required`.
  * Every plain HTTP request and every CONNECT tunnel passes through `resolveAndValidateHost`,
- * `allowConnectPort`, `scopePolicy`, and dials ONLY the validated pinned IP.
+ * `allowConnectPort`, `scopePolicy`, and dials ONLY the validated pinned IP (or its `targetDial`'s fork forwarder).
  */
-export function createLoopbackProxy(initialPolicy: LoopbackProxyPolicy): Promise<EgressLoopbackProxy> {
-  return startLoopbackProxy(GATEWAY_HOST, initialPolicy)
+export function createLoopbackProxy(initialPolicy: LoopbackProxyOpenPolicy): Promise<EgressLoopbackProxy> {
+  return startLoopbackProxy(GATEWAY_HOST, openedPolicyOf(initialPolicy))
 }
 
 // ---------------------------------------------------------------------------

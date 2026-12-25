@@ -27,6 +27,7 @@ import {
   type BrowserWireGuardEvent,
 } from '../../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { WsConnectPermits } from '../../src/server/boundary/browser/ws-connect-permits.ts'
+import { CANONICAL_TARGET_DIAL } from '../../src/server/core/ports/universe-dial.ts'
 import { createCrossSiteLoopbackProxy } from '../../src/server/boundary/browser/cross-site-proxy.ts'
 import { openExactOriginProxy } from '../helpers/exact-origin-proxy.ts'
 import { defaultEgressBoundary } from '../../src/server/boundary/egress/spi.ts'
@@ -344,6 +345,7 @@ describe('plaintext tunnel gate', () => {
       { allowLoopbackOrigin: (o: string) => twins.includes(o) },
     ]) {
       const proxy = await defaultEgressBoundary.createLoopbackProxy({
+        targetDial: CANONICAL_TARGET_DIAL,
         ...grant,
         allowConnectPort: () => true,
         admitForward: seal(guard).admit,
@@ -478,7 +480,7 @@ describe('plaintext tunnel gate', () => {
     ] as const) {
       const proxy = await createCrossSiteLoopbackProxy(
         new URL(app.origin),
-        new Map(),
+        { targetDial: CANONICAL_TARGET_DIAL, virtualUpstreams: new Map() },
         { kind: 'unobserved' },
         custody,
       )

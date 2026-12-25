@@ -8,11 +8,11 @@
  * target would (CSRF / CORS origin checks, host-bound cookies). An absolute `Location` naming the forwarder is mapped
  * back to the canonical origin before redirect handling reads it.
  *
- * The dial itself is the shared `ForkDialContext` (`egress/wire-target.ts`). The canonical end must also be a literal
- * loopback HTTP origin (`127.0.0.1` / `[::1]`) with an explicit port; anything else fails closed. The forwarder is
+ * The dial itself is the shared `createLoopbackTargetDial` (`core/ports/universe-dial.ts`): both ends are literal
+ * loopback HTTP origins with an explicit port; anything else fails closed. The forwarder is
  * dial-only: a hop addressing it directly is denied.
  */
-import { type ForkDialContext, forkDialContextOf } from '../egress/wire-target.ts'
+import { createLoopbackTargetDial } from '../../core/ports/universe-dial.ts'
 import {
   BrokerDenied,
   type BrokerHttpRequest,
@@ -35,18 +35,6 @@ export interface BrokerForkDial {
   readonly address: PublicAddress
 }
 
-/** A literal loopback address only, never a DNS name: `localhost` resolution is not attested. */
-const isLiteralLoopback = (hostname: string): boolean =>
-  hostname === '127.0.0.1' || hostname === '[::1]'
-
-function assertLiteralLoopbackCanonical({ canonical }: ForkDialContext): void {
-  const { protocol, hostname, port } = new URL(canonical.origin)
-  if (protocol !== 'http:' || !isLiteralLoopback(hostname) || port === '')
-    throw new BrokerDenied(
-      'Fork dial refused: the canonical origin must be a literal loopback http: origin with an explicit port.',
-    )
-}
-
 /**
  * The fork dial of one hop, `null` when the host stamped none. The forwarder serves only the canonical target: another
  * allowed origin's hop would be answered by the fork of the primary target yet recorded as that origin's exchange
@@ -61,14 +49,13 @@ export function brokerForkDialOf(
     throw new BrokerDenied(
       "Fork dial refused: the hop is not on the fork's canonical target origin.",
     )
-  const fork = forkDialContextOf(forkDial)
+  const fork = createLoopbackTargetDial(forkDial)
   if (fork === null)
-    throw new BrokerDenied('Fork dial refused: the dial names no loopback forwarder.')
-  assertLiteralLoopbackCanonical(fork)
-  const canonicalHost = new URL(fork.canonical.origin).host
+    throw new BrokerDenied(
+      'Fork dial refused: it needs a literal loopback http: canonical origin with an explicit port and its own forwarder.',
+    )
+  const canonicalHost = new URL(fork.canonicalOrigin).host
   const forwarderHost = `${fork.physicalHost}:${fork.physicalPort}`
-  if (canonicalHost === forwarderHost)
-    throw new BrokerDenied('Fork dial refused: the forwarder is the canonical origin itself.')
   return { canonicalHost, forwarderHost, address: { address: fork.physicalHost, family: 4 } }
 }
 

@@ -15,7 +15,7 @@ import {
   recordFactCredentialCustody,
 } from '../verify/fact-credential-custody.ts'
 import { assertNever } from '../../shared/run-status.ts'
-import type { EgressUniverse } from '../core/ids/exchange-universe.ts'
+import type { EgressUniverse } from '../core/ports/universe-dial.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 
 /** Same-tenant live role-denial store: fed every fact-logged exchange. */

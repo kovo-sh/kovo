@@ -24,6 +24,7 @@ import { after, before, describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { Browser, BrowserContext } from 'playwright-core'
 import type { LabVendorRoutes } from '../../src/domain.ts'
+import { CANONICAL_TARGET_DIAL } from '../../src/server/core/ports/universe-dial.ts'
 import { EgressGateway } from '../../src/server/boundary/egress/gateway.ts'
 import type { EgressLoopbackProxy } from '../../src/server/boundary/egress/gateway.ts'
 import type { VirtualUpstreamMap } from '../../src/server/boundary/egress/gateway-virtual-upstream.ts'
@@ -278,6 +279,7 @@ describe('redirects to faked vendor hosts never leave the lab (real Chromium)', 
   ) {
     const origins = new Set([app.origin, ...extraOrigins])
     const proxy: EgressLoopbackProxy = await EgressGateway.createLoopbackProxy({
+      targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
       allowLocalLab: true,
       allowLoopbackOrigin: o => o === app.origin,
