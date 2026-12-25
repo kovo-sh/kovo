@@ -100,7 +100,8 @@ export async function settleTenantWideRbac(
 
 /**
  * The round's `mutationCanary` mint the RBAC settlement judges: the sole mint (as before), or, when the round minted a
- * control marker beside the probe's own, the one mint the round's tagged probe carried (none or several, of mints or of tagged probes: no marker).
+ * control marker beside the probe's own, the one mint the round's tagged probe carried (none or several, of mints or of
+ * tagged probes: no marker).
  */
 function settlementMarkerMintOf(
   canaries: readonly ProveCanaryMint[],
