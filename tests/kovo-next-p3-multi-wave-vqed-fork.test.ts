@@ -28,8 +28,8 @@ const EMPTY_ROUTES: RouteCoverageFacts = {
   untouchedDirs: [],
   unprobedRoutes: [],
   notFoundOnlyRoutes: [],
-  observedLivePrefixes: [],
-  unprefixedNotFoundOnly: [],
+  unprobedRoutesByOrigin: {},
+  liveRoutes: [],
   thrashRoutes: [],
 }
 

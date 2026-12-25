@@ -266,11 +266,10 @@ describe('SwarmRouteLedger declared-spec seeding', () => {
     assert.deepEqual(ledger.coverage().unprobedRoutes, ['POST /api/docs', 'GET /api/docs'])
   })
 
-  it('a probe under a mounted context path covers the prefix-stripped declared route, never a spec-spelled prefix', () => {
-    const counts = new Map<string, number>()
+  it('a probe under a mounted context path covers its own shape only, never a prefix-stripped declared route', () => {
     const ledger = new SwarmRouteLedger({
       target: TARGET,
-      counter: (n, d = 1) => void counts.set(n, (counts.get(n) ?? 0) + d),
+      counter: () => {},
       personas: PERSONAS,
       onAnomaly: () => {},
     })
@@ -291,13 +290,16 @@ describe('SwarmRouteLedger declared-spec seeding', () => {
       personaCount: 5,
       plane: tmp(),
     })
+    const { unprobedRoutes, liveRoutes } = ledger.probeCoverage()
+    assert.deepEqual(unprobedRoutes, [
+      'GET /api/v1/items/:id',
+      'GET /users/{userId}',
+      'GET /{slug}',
+    ])
     assert.deepEqual(
-      ledger.probeCoverage().unprobedRoutes,
-      // `/admin` is a prefix the spec itself spells (a route segment, not a stripped mount) and a bare `/{id}` suffix
-      // never matches: both stay unprobed.
-      ['GET /users/{userId}', 'GET /{slug}'],
+      liveRoutes.map(r => r.op),
+      ['GET /app-context/api/v1/items/:id', 'GET /admin/users/:id', 'GET /app-context/:id'],
     )
-    assert.equal(counts.get('route_ledger.mount_suffix_covered'), 1)
   })
 })
 
@@ -370,8 +372,8 @@ const FACTS: RouteCoverageFacts = {
   untouchedDirs: ['lib', 'src/admin'],
   unprobedRoutes: [],
   notFoundOnlyRoutes: [],
-  observedLivePrefixes: [],
-  unprefixedNotFoundOnly: [],
+  unprobedRoutesByOrigin: {},
+  liveRoutes: [],
   thrashRoutes: [],
 }
 
@@ -412,8 +414,8 @@ describe('Root route-coverage spill and footer', () => {
       untouchedDirs: ['lib'],
       unprobedRoutes: [],
       notFoundOnlyRoutes: [],
-      observedLivePrefixes: [],
-      unprefixedNotFoundOnly: [],
+      unprobedRoutesByOrigin: {},
+      liveRoutes: [],
       thrashRoutes: [],
     })
     root.bindSharedPlane({ hostDir: tmp(), mountedAt: '/kovo-shared' })

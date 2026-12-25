@@ -166,7 +166,7 @@ describe('(a) refused or gap-ended writes stay unprobed', () => {
     assert.deepEqual(ledger.unprobedRouteFamilies(), [])
   })
 
-  test('a refused write under a mount still attests the mount and stays listed once', () => {
+  test('a refused write under a mount leaves the mount-less declared spellings verbatim', () => {
     const { ledger, round } = harness()
     ledger.seedDeclaredRoutes([
       declared('GET', '/a'),
@@ -180,7 +180,8 @@ describe('(a) refused or gap-ended writes stay unprobed', () => {
       ex('alice', 'GET', '/ctx/c', 200),
       ex('alice', 'POST', '/ctx/a', 422),
     ])
-    assert.deepEqual(ledger.probeCoverage().unprobedRoutes, ['POST /ctx/a'])
+    const { unprobedRoutes } = ledger.probeCoverage()
+    assert.deepEqual(unprobedRoutes, ['GET /a', 'GET /b', 'GET /c', 'POST /a'])
   })
 })
 
@@ -246,7 +247,7 @@ describe('(b) seen_before round footer', () => {
 })
 
 describe('(c) observed_read_only_id_route per shape', () => {
-  test('a discovered write silences its own shape only, under a mount too', () => {
+  test('a declared write silences its own exact shape only', () => {
     const { ledger, round } = harness()
     round('r1', [
       ex('alice', 'GET', '/ctx/api/notes/1', 200),
@@ -255,6 +256,8 @@ describe('(c) observed_read_only_id_route per shape', () => {
     const observed = () => observedReadOnlyIdRoutesOf(ledger.coverage())
     assert.deepEqual(observed(), ['GET /ctx/api/notes/:id', 'GET /ctx/api/tags/:id'])
     ledger.seedDeclaredRoutes([declared('PATCH', '/api/tags/{tagId}')])
+    assert.equal(observed().length, 2, 'a mount-less spelling is another shape')
+    ledger.seedDeclaredRoutes([declared('PATCH', '/ctx/api/tags/{tagId}')])
     assert.deepEqual(observed(), ['GET /ctx/api/notes/:id'])
   })
 })

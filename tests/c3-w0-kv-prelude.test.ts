@@ -196,8 +196,8 @@ describe('idle wakes carry the unprobed write routes as a delta', () => {
     untouchedDirs: [],
     unprobedRoutes,
     notFoundOnlyRoutes: [],
-    observedLivePrefixes: [],
-    unprefixedNotFoundOnly: [],
+    unprobedRoutesByOrigin: {},
+    liveRoutes: [],
     thrashRoutes: [],
   })
   const wake = (writeRouteDeltas: UnprobedWriteRouteDeltas, rows: readonly string[], active = 0) =>

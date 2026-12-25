@@ -1,7 +1,7 @@
 /**
  * C3 W1 (Rung 1, hermetic, `$0`, < 5s), over the REAL `SwarmRouteLedger` and hop tap: each discovered route carries one
- * origin, only the declared spec is the spec side of mount inference, a source-read route never attests a mount and drains
- * once the wire only answers it `404`, and every origin has a live production producer (pmr-32273f09af78; the producer of
+ * origin, only a spec says which writes a shape has, every unprobed route stays spelled as its origin spells it and stays
+ * owed on a bare `404`, and every origin has a live production producer (pmr-32273f09af78; the producer of
  * `source_attested` is `kovo-board route`).
  */
 import assert from 'node:assert/strict'
@@ -12,9 +12,8 @@ import { after, describe, test } from 'node:test'
 
 import {
   admitRoute,
-  declaredShapesOf,
-  mountEvidenceOf,
   specShapesOf,
+  unprobedRoutesByOriginOf,
 } from '../src/server/engine/coding-swarm/route-provenance.ts'
 import {
   type DiscoveredRouteOrigin,
@@ -97,15 +96,14 @@ describe('origin precedence', () => {
         }
   })
 
-  test('each derived set reads only its own origins', () => {
+  test('spec shapes and the unprobed split read each route under its own origin', () => {
     const map = new Map(ORDER.map(origin => [`GET /${origin}`, origin] as const))
-    assert.deepEqual([...declaredShapesOf(map)], ['GET /declared_spec'])
     assert.deepEqual([...specShapesOf(map)], ['GET /declared_spec', 'GET /served_spec'])
-    assert.deepEqual(mountEvidenceOf(map), [
-      'GET /served_spec',
-      'GET /wire_index',
-      'GET /html_form',
-    ])
+    assert.deepEqual(
+      unprobedRoutesByOriginOf([...map.keys()], map),
+      Object.fromEntries(ORDER.map(origin => [origin, [`GET /${origin}`]])),
+    )
+    assert.deepEqual(unprobedRoutesByOriginOf([], map), {})
   })
 
   test('a route named twice is one discovered operation', () => {
@@ -116,50 +114,52 @@ describe('origin precedence', () => {
   })
 })
 
-describe('mount inference', () => {
-  const API = ['GET /api/items', 'GET /api/users', 'DELETE /api/items/{id}']
-  const MOUNTED = ['GET /ctx/api/items', 'GET /ctx/api/users']
+describe('spec and source spellings beside a live mount', () => {
+  const API = ['GET /items', 'PATCH /items/:id']
 
-  test('browser frames on a mount project the unprobed declared spec under it', () => {
-    const browser = ledgerOf(API)
-    browser.browse(MOUNTED)
-    assert.deepEqual(browser.unprobed(), [...MOUNTED, 'DELETE /ctx/api/items/{id}'])
-  })
-
-  test('the same spellings read out of source attest no mount, unsent or answered 404', () => {
-    const source = ledgerOf(API)
-    source.ledger.declareSource(rowsOf(MOUNTED))
-    assert.deepEqual(source.unprobed(), [...API, ...MOUNTED])
-    for (const op of MOUNTED) source.send('GET', op.slice('GET '.length), 404)
-    assert.deepEqual(source.unprobed(), API)
-  })
+  for (const origin of ['declared_spec', 'source_attested'] as const)
+    test(`${origin} routes stay verbatim through live mounted traffic and a bare 404`, () => {
+      const h = ledgerOf(origin === 'declared_spec' ? API : [])
+      if (origin === 'source_attested') h.ledger.declareSource(rowsOf(API))
+      h.browse(['GET /app-ctx/v2/items', 'GET /app-ctx/v2/users'])
+      h.send('GET', '/app-ctx/v2/items', 200)
+      h.send('GET', '/app-ctx/v2/items/7', 200)
+      h.send('GET', '/items', 404)
+      h.send('PATCH', '/items/7', 404)
+      const cov = h.ledger.probeCoverage()
+      assert.deepEqual(cov.unprobedRoutesByOrigin, {
+        [origin]: API,
+        wire_index: ['GET /app-ctx/v2/users'],
+      })
+      assert.deepEqual([...h.unprobed()].sort(), [...API, 'GET /app-ctx/v2/users'].sort())
+      assert.deepEqual(h.notFound(), API)
+      assert.deepEqual(
+        cov.liveRoutes.map(r => r.liveExemplar),
+        ['/app-ctx/v2/items', '/app-ctx/v2/items/7'],
+      )
+    })
 })
 
 describe('source-read routes on the wire', () => {
-  test('a route answered only 404 drains from the owed list and stays a 404-only row', () => {
+  test('a route answered only 404 stays owed and is a 404-only row too', () => {
     const { ledger, counters, send, unprobed, notFound } = ledgerOf([])
     ledger.declareSource(rowsOf(['POST /old/items', 'GET /items']))
     assert.equal(counters.get('route_ledger.source_routes_registered'), 2)
-    assert.deepEqual(unprobed(), ['POST /old/items', 'GET /items'])
     send('POST', '/old/items', 404)
-    assert.deepEqual(unprobed(), ['GET /items'])
+    assert.deepEqual(unprobed(), ['POST /old/items', 'GET /items'])
     assert.deepEqual(notFound(), ['POST /old/items'])
   })
 
-  test('a sibling method that answered live keeps the 404 route owed', () => {
-    const { ledger, send, unprobed } = ledgerOf([])
-    ledger.declareSource(rowsOf(['POST /items']))
-    send('POST', '/items', 404)
-    assert.deepEqual(unprobed(), [])
-    send('GET', '/items', 200)
-    assert.deepEqual(unprobed(), ['POST /items'])
-  })
-
-  test('a declared route answered only 404 is never drained as a dead source path', () => {
-    const { ledger, send, unprobed } = ledgerOf(['POST /items'])
-    ledger.declareSource(rowsOf(['POST /items']))
-    send('POST', '/items', 404)
-    assert.deepEqual(unprobed(), ['POST /items'])
+  test('only a write a spec declares on a shape silences its read-only id row', () => {
+    const readOnly = (h: ReturnType<typeof ledgerOf>) =>
+      h.ledger.routeStrataGaps().some(g => g.kind === 'observed_read_only_id_route')
+    const spec = ledgerOf(['PATCH /items/{id}'])
+    spec.send('GET', '/items/7', 200)
+    assert.equal(readOnly(spec), false)
+    const source = ledgerOf([])
+    source.ledger.declareSource(rowsOf(['PATCH /items/{id}']))
+    source.send('GET', '/items/7', 200)
+    assert.equal(readOnly(source), true)
   })
 })
 

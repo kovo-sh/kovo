@@ -56,18 +56,11 @@ import {
   routeShapeKeyOf,
   unprobedRoutesOf,
   expandMountPrefixAncestors,
-  observedLivePrefixCoverageOf,
   specProbePrefixesOf,
   type MountPrefixEvidence,
 } from './route-mount-prefix.ts'
-import {
-  admitRoute,
-  declaredOpOf,
-  declaredShapesOf,
-  owedRoutesOf,
-  specShapesOf,
-  stratumOf,
-} from './route-provenance.ts'
+import { admitRoute, declaredOpOf, specShapesOf, stratumOf } from './route-provenance.ts'
+import { unprobedRoutesByOriginOf } from './route-provenance.ts'
 import { RoundRepeats } from './route-ledger-repeats.ts'
 import { hopFactsOf, type RouteHop, RoutePriorIndex } from './swarm-hop-tap.ts'
 import { isLiveWriteFoothold, wireRetiresRoute } from './route-write-siblings.ts'
@@ -81,7 +74,7 @@ import { servedSpecOpsOf, type ServedSpecFold, type ServedSpecScan } from './ser
 import { probeObservedMountSpecs, type MountSpecProbePort } from './served-openapi-ops.ts'
 import { assertNever } from './seam-contracts.ts'
 import { MountPrefixSingleFlight } from './mount-prefix-single-flight.ts'
-import { liveFrontierGapsOf } from './route-live-frontier.ts'
+import { liveFrontierGapsOf, liveRoutesOf } from './route-live-frontier.ts'
 import { hopTemplateOf, operationShapeKeyOf, transportOf } from './route-ledger-operation.ts'
 import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
 import type {
@@ -242,7 +235,7 @@ export class SwarmRouteLedger {
     this.counter('route_ledger.declared_routes_seeded', rows.length)
   }
 
-  /** Seed `discovered` with routes a worker read in the source (telemetry only; `owedRoutesOf` drains dead ones). */
+  /** Seed `discovered` with routes a worker read in the source (raw telemetry only, spelled as the source spells them). */
   declareSource(rows: readonly NamedRoute[]): void {
     for (const r of rows) admitRoute(this.discovered, declaredOpOf(r), 'source_attested')
     this.counter('route_ledger.source_routes_registered', rows.length)
@@ -307,7 +300,6 @@ export class SwarmRouteLedger {
   private admitServedOps(ops: readonly { op: string; row: OpenapiRouteRow }[], dir: string): void {
     const rows: OpenapiRouteRow[] = []
     for (const { op, row } of ops) {
-      // A served op is a live mounted spelling, never a map shape: it drives the declared-mount projection.
       const known = admitRoute(this.discovered, op, 'served_spec')
       if (known === null || known === 'source_attested') rows.push(row)
     }
@@ -459,11 +451,8 @@ export class SwarmRouteLedger {
       ),
     ]
     const out: RouteStrataGap[] = []
-    const declares = declaredPathMatcher(
-      specShapesOf(this.discovered),
-      declaredShapesOf(this.discovered),
-    )
-    const index = declaredTemplateIndexOf(unprobedRoutes, declares)
+    const specShapes = specShapesOf(this.discovered)
+    const index = declaredTemplateIndexOf(unprobedRoutes, declaredPathMatcher(specShapes))
     const sentWrites = [...this.routes.keys()].filter(isStateChangingOp)
     const joinedReads = new Set<RouteEntry>()
     for (const [op, entry] of this.routes) {
@@ -482,16 +471,14 @@ export class SwarmRouteLedger {
       if (foothold.templateJoined.length > 0) joinedReads.add(entry)
       for (const write of foothold.templateJoined) this.countTemplateJoin(`${op} ${write}`)
     }
-    // Per shape: a write discovered on a GET's own shape is the join above; one on another shape says nothing about it.
-    const joined = discoveredWriteShapeMatcher(
-      this.discovered.keys(),
-      declaredShapesOf(this.discovered),
-    )
+    // Per shape: a write a spec declares on a GET's own shape is the join above. A write seen in a browser frame, a form
+    // or the source does not say the shape's other writes were all discovered, so it never silences this row.
+    const joined = discoveredWriteShapeMatcher(specShapes)
     const specless = [...this.routes.values()].filter(
       e => !joinedReads.has(e) && !joined(e.pathTemplate),
     )
     out.push(...observedReadOnlyIdRoutesOf(specless, this.settlement.ops()))
-    return [...out, ...liveFrontierGapsOf(probe, this.routes, this.html.shown())]
+    return [...out, ...liveFrontierGapsOf(unprobedRoutes, this.routes, this.html.shown())]
   }
 
   /** Count one template join once per run, however often the coverage is read. */
@@ -501,21 +488,18 @@ export class SwarmRouteLedger {
     this.counter('route_ledger.template_joined_write_siblings')
   }
 
-  /** Unprobed discovered routes (dead source paths drained), `404`-only explored routes (+ strata), live base prefix. */
+  /** Unprobed discovered routes (verbatim, also by origin), `404`-only explored routes (+ strata), live routes. */
   probeCoverage(): RouteLedgerProbeCoverage {
     const retired = [...this.routes].filter(([, e]) => wireRetiresRoute(e)).map(([op]) => op)
     const proved = this.settlement.ops()
-    const { sent, ...owed } = owedRoutesOf(this.discovered, this.routes)
     const unprobedRoutes = unprobedRoutesOf({
-      ...owed,
+      discovered: this.discovered.keys(),
       // An answered operation covers itself and the bare transport a declared spec names, never a sibling operation.
       coveredShapes: [...retired, ...proved].flatMap(op => [
         operationShapeKeyOf(op),
         routeShapeKeyOf(op),
       ]),
-      wireShapes: [...sent, ...proved].map(routeShapeKeyOf),
       operationKeyOf: operationShapeKeyOf,
-      counter: this.counter,
     })
     const notFoundOnlyRoutes: NotFoundOnlyRoute[] = []
     for (const [op, entry] of this.routes) {
@@ -524,8 +508,12 @@ export class SwarmRouteLedger {
       const strata = sightings.map(s => stratumOf(this.roster.get(s.persona), s.persona))
       notFoundOnlyRoutes.push({ op, strata: [...new Set(strata)] })
     }
-    const live = observedLivePrefixCoverageOf(this.routes, notFoundOnlyRoutes, unprobedRoutes)
-    return { notFoundOnlyRoutes, ...live }
+    return {
+      unprobedRoutes,
+      unprobedRoutesByOrigin: unprobedRoutesByOriginOf(unprobedRoutes, this.discovered),
+      notFoundOnlyRoutes,
+      liveRoutes: liveRoutesOf(this.routes),
+    }
   }
 
   private countVerb(method: string): void {

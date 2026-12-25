@@ -2,8 +2,8 @@
  * P42 A4 (Rung 1, hermetic, `$0`, < 5s): the live frontier the Root reads, over the REAL ledger, hop tap and engine.
  *   (a) links and forms of received pages no round sent are named on the idle surface, one row per operation, and links
  *       never enter `unprobedRoutes`;
- *   (b) unprobed operations under the observed live prefix rank ahead of unprefixed `404`-only ones and carry a concrete
- *       live path holding their ids;
+ *   (b) unprobed operations stay verbatim in discovery order beside the concrete live paths, and carry the one holding
+ *       their ids;
  *   (c) one engine run delivers both through `wait_for_workers`.
  * The KV prefix is pinned by `swarm-prompt-kv-prefix.test.ts`; none of these facts is rendered into a prompt.
  */
@@ -124,14 +124,15 @@ describe('(a) unsent HTML affordances', () => {
   })
 })
 
-describe('(b) unprobed operations under the observed live prefix', () => {
+describe('(b) raw live paths beside verbatim unprobed operations', () => {
   const declared = [
     ['DELETE', '/legacy/users/{id}'],
-    ['GET', '/other/{id}'],
+    ['PATCH', '/items/{id}'],
     ['GET', '/ctx/api/items/{id}/notes/{noteId}'],
     ['DELETE', '/ctx/api/teams/{id}'],
     ['GET', '/ctx/api/status'],
   ] as const
+  const names = declared.map(([m, p]) => `${m} ${p}`)
   const seeded = (t: TestContext) => {
     const h = harness(t)
     h.ledger.seedDeclaredRoutes(
@@ -141,26 +142,47 @@ describe('(b) unprobed operations under the observed live prefix', () => {
     return h
   }
 
-  test('rank ahead of unprefixed 404-only routes and carry a live exemplar', t => {
+  test('live traffic neither reorders nor rewrites the unprobed list', t => {
     const { ledger, send, idle, facts } = seeded(t)
-    const names = declared.map(([m, p]) => `${m} ${p}`)
-    assert.deepEqual(ledger.probeCoverage().unprobedRoutes, names, 'no live prefix: ledger order')
     for (const path of ['/ctx/api/items', '/ctx/api/items/7', '/ctx/api/users'])
       send('GET', path, 200)
     const cov = ledger.probeCoverage()
-    assert.deepEqual(cov.observedLivePrefixes, ['/ctx/api'])
+    assert.deepEqual(cov.unprobedRoutes, names)
     assert.deepEqual(
-      cov.unprefixedNotFoundOnly.map(r => r.op),
+      cov.notFoundOnlyRoutes.map(r => r.op),
       ['DELETE /legacy/users/:id'],
     )
-    assert.deepEqual(cov.unprobedRoutes, [names[2], names[3], names[4], names[1], names[0]])
-    assert.deepEqual(unprobedWriteRoutesOf(facts()), [names[3], names[0]])
+    assert.deepEqual(unprobedWriteRoutesOf(facts()), [names[0], names[1], names[3]])
     const s = idle()
-    assert.deepEqual(s.observedLivePrefixes, ['/ctx/api'])
+    assert.deepEqual(s.unprobedWriteRoutes.added, [names[0], names[1], names[3]])
+    assert.deepEqual(s.observedLivePaths, {
+      total: 3,
+      added: ['/ctx/api/items', '/ctx/api/items/7', '/ctx/api/users'],
+    })
     assert.deepEqual(s.unprobedLivePrefixOps, {
       total: 1,
       added: [{ op: names[2], liveExemplar: '/ctx/api/items/7' }],
     })
+  })
+
+  test('one live id path is enough: no dominant prefix gates its exemplar', t => {
+    const { send, idle } = seeded(t)
+    send('GET', '/ctx/api/teams/3', 200)
+    assert.deepEqual(idle().unprobedLivePrefixOps.added, [
+      { op: names[3], liveExemplar: '/ctx/api/teams/3' },
+    ])
+  })
+
+  test('a later result names only new live paths, a fresh conversation all of them', t => {
+    const { send, idle, deltas } = seeded(t)
+    send('GET', '/ctx/api/items/7', 200)
+    idle()
+    send('GET', '/ctx/api/items/8', 200)
+    send('GET', '/ctx/api/users', 200)
+    send('GET', '/ctx/api/orders', 403)
+    assert.deepEqual(idle().observedLivePaths, { total: 2, added: ['/ctx/api/users'] })
+    deltas.reset()
+    assert.deepEqual(idle().observedLivePaths.added, ['/ctx/api/items/7', '/ctx/api/users'])
   })
 
   test('an id no live path carried is never invented', t => {
@@ -224,7 +246,7 @@ test('(c) one engine run delivers both facts through wait_for_workers', async t 
   })
   const waited = transcript.map(m => String(m.content ?? '')).find(c => c.includes('"idleSurface"'))
   assert.ok(waited, 'wait_for_workers answered')
-  assert.match(waited, /"observedLivePrefixes": \[\s*"\/ctx\/api"\s*\]/)
+  assert.match(waited, /"observedLivePaths": \{\s*"total": 4,[^\]]*"\/ctx\/api\/items\/7"/)
   assert.match(
     waited,
     /"op": "POST \/ctx\/api\/items\/:id\/share",\s*"liveExemplar": "\/ctx\/api\/items\/7"/,

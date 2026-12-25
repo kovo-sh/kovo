@@ -7,8 +7,8 @@
  *       segments before its leaf (`/ctx/api/v1/auth` -> `/ctx/api/v1`);
  *   (b) `resolvePersonaAuthPaths`: attested persona auth URLs reduce to in-scope pathnames (query / fragment stripped);
  *   (c) the Root `[orientation card]` surfaces `Observed live base prefix(es): ...` whether or not a spec declared
- *       routes, and `SwarmRouteLedger.probeCoverage` (`route-coverage.json`) exposes `observedLivePrefixes` plus every
- *       unprefixed `404`-only route.
+ *       routes, and `SwarmRouteLedger.probeCoverage` (`route-coverage.json`) lists the live and the `404`-only routes
+ *       as sent, with no inferred prefix.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -125,7 +125,7 @@ describe('dynamic surfacing', () => {
     assert.match(both, /declared_routes=1 /)
   })
 
-  test('route-coverage observedLivePrefixes track live non-404 traffic and unprefixed 404s', () => {
+  test('route-coverage lists live and 404-only routes as sent, never an inferred prefix', () => {
     const ledger = new SwarmRouteLedger({
       target: 'http://app-a.test',
       counter: () => {},
@@ -148,18 +148,22 @@ describe('dynamic surfacing', () => {
     const fold = (exchanges: ExploreScriptExchange[], roundId: string) =>
       ledger.foldExplore({ workerId: 'w1', roundId, exchanges, personaCount: 1, plane })
     fold([ex('/ctx/api/v1/items', 200), ex('/api/v1/orders', 404)], 'r1')
-    assert.deepEqual(ledger.probeCoverage().observedLivePrefixes, [])
-    fold([ex('/ctx/api/v1/users', 403), ex('/ctx/api/v1/orders', 401), ex('/api/v1/x', 404)], 'r2')
+    fold([ex('/ctx/api/v1/users', 403), ex('/ctx/api/v1/orders', 302), ex('/api/v1/x', 404)], 'r2')
     const cov = ledger.probeCoverage()
-    assert.deepEqual(cov.observedLivePrefixes, ['/ctx/api/v1'])
-    assert.deepEqual(cov.unprefixedNotFoundOnly, [
-      { op: 'GET /api/v1/orders', livePrefix: '/ctx/api/v1', mountedLive: null },
-      { op: 'GET /api/v1/x', livePrefix: '/ctx/api/v1', mountedLive: null },
+    // A folded exchange no hop tap saw proves no concrete path; a refusal is no live route.
+    assert.deepEqual(cov.liveRoutes, [
+      { op: 'GET /ctx/api/v1/items', statuses: [200], liveExemplar: null },
+      { op: 'GET /ctx/api/v1/orders', statuses: [302], liveExemplar: null },
     ])
-    fold([ex('/ctx/api/v1/api/v1/x', 200)], 'r3')
-    const mounted = ledger
-      .probeCoverage()
-      .unprefixedNotFoundOnly.find(r => r.op === 'GET /api/v1/x')
-    assert.equal(mounted?.mountedLive, 'GET /ctx/api/v1/api/v1/x')
+    assert.deepEqual(cov.notFoundOnlyRoutes, [
+      { op: 'GET /api/v1/orders', strata: ['tenant=t1,role=member'] },
+      { op: 'GET /api/v1/x', strata: ['tenant=t1,role=member'] },
+    ])
+    assert.deepEqual(Object.keys(cov).sort(), [
+      'liveRoutes',
+      'notFoundOnlyRoutes',
+      'unprobedRoutes',
+      'unprobedRoutesByOrigin',
+    ])
   })
 })

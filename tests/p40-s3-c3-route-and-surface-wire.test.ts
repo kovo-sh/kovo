@@ -120,6 +120,7 @@ describe('the idle wait_for_workers surface names untouched dirs and the live pr
         routeStrataGaps: [],
         unprobedRoutes: [],
         notFoundOnlyRoutes: [],
+        liveRoutes: [],
         redirected_writes: [],
         untouchedDirs: ['src/admin', 'src/templates'],
         thrashRoutes: [],

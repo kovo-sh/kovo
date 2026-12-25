@@ -86,12 +86,12 @@ describe('slug paths join their declared write siblings', () => {
     )
   })
 
-  test('a mounted slug read joins under the inferred mount', () => {
+  test('a mounted slug read is no join of a mount-less template: the host names none', () => {
     const { send, rows } = ledgerOf([...REPO_OPS, 'GET /health', 'GET /version'])
     send('GET', '/ctx/health', 200)
     send('GET', '/ctx/version', 200)
     send('GET', '/ctx/orgs/acme/repos/core', 200)
-    assert.deepEqual(rows()[0]?.unsentWriteSiblings, [`PATCH /ctx${REPO}`, `DELETE /ctx${REPO}`])
+    assert.deepEqual(rows(), [])
   })
 })
 

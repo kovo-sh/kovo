@@ -5,8 +5,8 @@
  *   - `slots: 'idle'` (a worker slot is free): open tier-0 obligations, `unprovedLive2xxOps` verbatim, the unprobed
  *     write routes new since the previous idle result, risk-first (`UnprobedWriteRouteDeltas`), every live-`2xx` GET joined with its unsent write siblings
  *     (spec-less: the live-`2xx` id GETs no write was sent on, `observedReadOnlyIdRoutes`),
- *     the observed live prefix with the unprobed ops under it that a live path carries ids for, the received pages' links
- *     and forms no round sent (both as deltas like the write routes),
+ *     the concrete live `2xx` paths, the unprobed ops a live path carries ids for, the received pages' links and forms no
+ *     round sent (all as deltas like the write routes),
  *     unprobed route families, 404-only routes and the prove thrash rows (a read row joined with its unsent write
  *     siblings). The flat `unprobedRoutes` list stays in `/kovo-shared/route-coverage.json` (its count and path here);
  *   - `slots: 'busy'` (every slot taken) with a live-`2xx` GET whose write siblings were never sent: those rows only
@@ -51,15 +51,23 @@ export interface LiveFrontierDelta<K extends LiveFrontierKind> {
   readonly added: readonly Omit<LiveFrontierRows[K], 'kind'>[]
 }
 
+/** The concrete `2xx` paths of `RouteCoverageFacts.liveRoutes`, as a delta over the Root's current conversation. */
+export interface LivePathDelta {
+  readonly total: number
+  /** Paths the previous idle result did not count, complete. */
+  readonly added: readonly string[]
+}
+
 interface LiveFrontierRows {
   readonly unprobed_live_prefix_op: UnprobedLivePrefixOpGap
   readonly unsent_html_affordance: UnsentHtmlAffordanceGap
 }
 type LiveFrontierKind = keyof LiveFrontierRows
 
-/** Which unprobed write routes and live-frontier rows the Root's current conversation was already given (one per run). */
+/** Which unprobed write routes, live paths and live-frontier rows the Root's current conversation was already given (one per run). */
 export class UnprobedWriteRouteDeltas {
   private delivered: ReadonlySet<string> = new Set()
+  private livePaths: ReadonlySet<string> = new Set()
   private readonly frontier = new Map<LiveFrontierKind, ReadonlySet<string>>()
 
   /** The rows of `routes` new since the previous call; they count as delivered from here on. */
@@ -68,6 +76,14 @@ export class UnprobedWriteRouteDeltas {
     const added = rows.filter(op => !this.delivered.has(op))
     this.delivered = new Set(rows)
     return { total: rows.length, added, file }
+  }
+
+  /** The concrete live paths of `routes` new since the previous call; they count as delivered from here on. */
+  nextLivePaths(routes: RouteCoverageFacts): LivePathDelta {
+    const paths = new Set(routes.liveRoutes.flatMap(r => r.liveExemplar ?? []))
+    const added = [...paths].filter(p => !this.livePaths.has(p))
+    this.livePaths = paths
+    return { total: paths.size, added }
   }
 
   /** The `kind` rows of `routes` new since the previous call; they count as delivered from here on. */
@@ -87,6 +103,7 @@ export class UnprobedWriteRouteDeltas {
   /** The Root opened a fresh conversation: it holds no earlier result, so the next one names every row again. */
   reset(): void {
     this.delivered = new Set()
+    this.livePaths = new Set()
     this.frontier.clear()
   }
 }
@@ -182,9 +199,9 @@ export interface RootIdleSlotSurface {
    */
   readonly unprovedLive2xxOps: readonly UnprovedLive2xxOp[]
   readonly unprobedWriteRoutes: UnprobedWriteRouteDelta
-  /** The observed live base prefix (`[]`: none dominant yet). */
-  readonly observedLivePrefixes: readonly string[]
-  /** Unprobed operations under it, each with a concrete `2xx` path carrying ids for it. */
+  /** Concrete paths that answered `2xx`, one per route: where the deployment really serves its routes. */
+  readonly observedLivePaths: LivePathDelta
+  /** Unprobed operations, each with a concrete `2xx` path carrying ids for it. */
   readonly unprobedLivePrefixOps: LiveFrontierDelta<'unprobed_live_prefix_op'>
   /** Same-origin links and forms received pages showed that no round sent, one row per operation. */
   readonly unsentHtmlAffordances: LiveFrontierDelta<'unsent_html_affordance'>
@@ -255,7 +272,7 @@ export function rootIdleSurfaceOf(i: RootIdleSurfaceInput): RootIdleSurfaceFacts
     tier0Open: i.tier0Open(),
     unprovedLive2xxOps: routes.unprovedLive2xxOps,
     unprobedWriteRoutes: i.writeRouteDeltas.next(routes, i.routeCoverageFile),
-    observedLivePrefixes: routes.observedLivePrefixes,
+    observedLivePaths: i.writeRouteDeltas.nextLivePaths(routes),
     unprobedLivePrefixOps: i.writeRouteDeltas.nextFrontier(routes, 'unprobed_live_prefix_op'),
     unsentHtmlAffordances: i.writeRouteDeltas.nextFrontier(routes, 'unsent_html_affordance'),
     noWriteSiblingOps,
