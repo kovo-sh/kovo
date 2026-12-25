@@ -450,18 +450,13 @@ export function sealCrossSiteMessageDelivery(
     case 'none':
       return null
     case 'unarmed':
-      return { kind: 'settled', result: rejectedSettlement(path, built.reason, MESSAGE_HINT) }
+      return { kind: 'settled', result: rejectedSettlement(path, built.reason, '') }
     case 'armed':
-      return { ...built, path, nextStep: () => MESSAGE_HINT }
+      return { ...built, path, reasonFacts: () => null }
     default:
       return assertNever(built)
   }
 }
-
-const MESSAGE_HINT =
-  'A cross-site page (kovo.crossSite + xs.newPage) executed the round sink nonce in a target-origin frame. Post the ' +
-  'nonce-calling payload with frame.postMessage from the xs page (no nonce in the frame URL, fragment or name), ' +
-  'leave the page on its embedder URL, and let the host replay its inert-token twin.'
 
 function assertNever(x: never): never {
   throw new TypeError(`unknown message delivery ${JSON.stringify(x)}`)

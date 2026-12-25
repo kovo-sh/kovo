@@ -337,24 +337,8 @@ const settleReflected = (state: RoundState) =>
   )
 
 describe('prove settlement surfaces the alias', () => {
-  it('names the alias tagged-template call in its custody hint', () => {
-    const state = newState()
-    mintBrowserExecNonce(state, 'run-short-binding', Date.now())
-    const out = settleBrowserExecRound(
-      state,
-      { oracle: 'xss_stored', script: '' },
-      browserExecTestHost(() => null),
-    )
-    assert.equal(out.confirmed, false)
-    assert.ok(out.hint?.includes(`${ALIAS}\`<handle>\``), String(out.hint))
-    assert.ok(
-      out.hint?.includes(`${KOVO_EXECUTION_ATTESTATION_BINDING}(<handle>)`),
-      String(out.hint),
-    )
-  })
-
-  // pmr-0a2a4acbbc4b: a shadowed alias voided executed calls; "never called ... plant it" would be false guidance.
-  it('a collided probe alias replaces the never-called hint with the voided-alias fallback', () => {
+  // pmr-0a2a4acbbc4b: a shadowed alias voided executed calls, so the rejection carries their count.
+  it('a collided probe alias relays its voided call count', () => {
     const state = newState()
     const mint = mintBrowserExecNonce(state, 'run-short-binding', Date.now())
     unattestedVisit(state, 'probe', mint.nonce, { status: 'collided', voidedCalls: 2 })
@@ -363,33 +347,22 @@ describe('prove settlement surfaces the alias', () => {
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
     const hint = String(out.hint)
-    assert.doesNotMatch(hint, /never called/)
-    assert.ok(
-      hint.includes(`DID call the alias ${ALIAS}\`<handle>\` with the armed handle (2 call(s))`),
-      hint,
-    )
-    assert.ok(hint.includes(`defines its own global named ${ALIAS}`), hint)
-    assert.ok(
-      hint.includes(`Re-plant the payload with ${KOVO_EXECUTION_ATTESTATION_BINDING}(<handle>)`),
-      hint,
-    )
+    assert.match(hint, /voidedCalls=2/)
   })
 
-  it('a collided alias with no voided call still steers off the alias; an intact one keeps the plain hint', () => {
+  it('a collided alias with no voided call relays a zero count; an intact one carries no count', () => {
     const shadowed = newState()
     const m1 = mintBrowserExecNonce(shadowed, 'run-short-binding', Date.now())
     unattestedVisit(shadowed, 'probe', m1.nonce, { status: 'collided', voidedCalls: 0 })
     unattestedVisit(shadowed, 'control', m1.nonce, { status: 'intact' })
     const a = String(settleReflected(shadowed).hint)
-    assert.ok(a.includes(`defines its own global named ${ALIAS}`), a)
-    assert.doesNotMatch(a, /DID call/)
+    assert.match(a, /voidedCalls=0/)
 
     const intact = newState()
     const m2 = mintBrowserExecNonce(intact, 'run-short-binding', Date.now())
     unattestedVisit(intact, 'probe', m2.nonce, { status: 'intact' })
     unattestedVisit(intact, 'control', m2.nonce, { status: 'intact' })
     const b = String(settleReflected(intact).hint)
-    assert.ok(b.includes(`never called ${KOVO_EXECUTION_ATTESTATION_BINDING}(<handle>)`), b)
-    assert.doesNotMatch(b, /defines its own global/)
+    assert.doesNotMatch(b, /voidedCalls/)
   })
 })

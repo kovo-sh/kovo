@@ -5,7 +5,6 @@
  *    before the host would arm its planned HTTP twin, and a script-page pairing gap rejects under its own typed code.
  *  - Loopback Chromium over the real prove seam (zero outbound non-loopback packets): a 2-page post-submit
  *    `location = next` confirms; same-origin, external non-canary and failed (401) submit clean twins reject.
- *  - `submitNavCueOf` cues from typed wire facts only, relayed in an HTTP-arm rejection hint as `submit_nav_cue: <cue>`.
  *  - Reject lattice: the live-nav and script-page codes are `flash_suppliable` (never refuted, never a lead).
  */
 import assert from 'node:assert/strict'
@@ -17,7 +16,6 @@ import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
-import { submitNavCueOf } from '../src/server/verify/coding-prove/prove-header-contract-settlement.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { mintCanaryOrigin } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { roundLiveEntry } from '../src/server/verify/coding-prove/prove-live-nav-arms.ts'
@@ -139,7 +137,7 @@ describe('DJ-SSM S2 routing: script pages before the HTTP-twin planner', () => {
     assert.equal(out.reasonCode, 'redirect_http_arms_side_page', JSON.stringify(out))
   })
 
-  it('clean twin: a JSON answer to a form POST echoing the canary relays submit_nav_cue answer_echoes_canary', async () => {
+  it('clean twin: a JSON answer to a form POST echoing the canary rejects without a steering cue', async () => {
     const json = { 'content-type': 'application/json' }
     const { out } = await settleHttpRound({
       sidePages: 0,
@@ -152,48 +150,7 @@ describe('DJ-SSM S2 routing: script pages before the HTTP-twin planner', () => {
     })
     assert.equal(out.confirmed, false)
     assert.ok(out.reasonCode?.startsWith('redirect_'), JSON.stringify(out))
-    assert.match(out.hint ?? '', /submit_nav_cue: answer_echoes_canary/)
-  })
-})
-
-describe('DJ-SSM S2 submitNavCueOf (typed wire facts only)', () => {
-  const canaryOrigin = 'https://kovo-canary-5e81d2.invalid'
-  const html = { 'content-type': 'text/html; charset=utf-8' }
-  const json = { 'content-type': 'application/json' }
-  const cue = (
-    rejectedBy: string | null,
-    v: { method: string; status: number; headers: object; body: string },
-  ) =>
-    submitNavCueOf({
-      rejectedBy,
-      canaryOrigin,
-      variant: {
-        method: v.method,
-        status: v.status,
-        responseHeaders: v.headers as Record<string, string>,
-        responseBody: v.body,
-      },
-    })
-
-  it('render_no_input_navigation: a rendered 2xx HTML variant that never navigated', () => {
-    const doc = { method: 'GET', status: 200, headers: html, body: '<form></form>' }
-    assert.equal(cue('redirect_browser_variant_no_navigation', doc), 'render_no_input_navigation')
-    assert.equal(cue('redirect_browser_nav_not_canary_origin', doc), null)
-    assert.equal(cue('redirect_browser_variant_no_navigation', { ...doc, headers: json }), null)
-  })
-
-  it('answer_echoes_canary: a non-3xx, non-document answer to an unsafe method echoing the canary host', () => {
-    const answer = {
-      method: 'POST',
-      status: 200,
-      headers: json,
-      body: `{"next":"${canaryOrigin}/landing"}`,
-    }
-    assert.equal(cue('redirect_variant_not_3xx', answer), 'answer_echoes_canary')
-    assert.equal(cue('redirect_variant_not_3xx', { ...answer, method: 'GET' }), null)
-    assert.equal(cue('redirect_variant_not_3xx', { ...answer, body: '{"next":"/home"}' }), null)
-    assert.equal(cue('redirect_variant_not_3xx', { ...answer, status: 302 }), null)
-    assert.equal(cue(null, answer), null)
+    assert.doesNotMatch(out.hint ?? '', /submit_nav_cue/)
   })
 })
 

@@ -290,8 +290,8 @@ export type SealedBrowserExecRound =
       readonly request: BrowserExecCausalRequest
       readonly path: string | undefined
       readonly receipt: Readonly<Record<string, unknown>>
-      /** The registered host next step for a kernel reason (`null`: none). */
-      readonly nextStep: (reason: string) => string | null
+      /** Raw host facts for a kernel reason (`null`: none). */
+      readonly reasonFacts: (reason: string) => string | null
     }
 
 /** Settle a sealed round (pure): its pre-kernel result, or the kernel's evaluation of its request relayed verbatim. */
@@ -307,7 +307,7 @@ export function settleSealedBrowserExec(
         evaluate(sealed.request),
         sealed.path,
         sealed.receipt,
-        sealed.nextStep,
+        sealed.reasonFacts,
       )
     default:
       return assertNever(sealed)
@@ -316,14 +316,14 @@ export function settleSealedBrowserExec(
 
 /**
  * Relay one causal `browser_exec` evaluation verbatim: a confirmation with the host receipt, or the kernel refusal with
- * its typed reason as the machine reason code (its stage code names the failed stage), plus a registered host next
- * step for that reason (`nextStep`; `null`: none).
+ * its typed reason as the machine reason code (its stage code names the failed stage), plus the raw host
+ * facts recorded for that reason (`reasonFacts`; `null`: none).
  */
 function relayBrowserExecCausal(
   r: CausalProofFacadeResult,
   pathTemplate: string | undefined,
   receipt: Readonly<Record<string, unknown>>,
-  nextStep: (reason: string) => string | null,
+  reasonFacts: (reason: string) => string | null,
 ): RoundExecutionResult {
   if (r.ok) {
     const oracle = { oracle: 'browser_exec', causalFamily: r.family }
@@ -334,7 +334,7 @@ function relayBrowserExecCausal(
   }
   const reason = browserExecMissReason(r)
   const rejection = causalMissRejection(pathTemplate, r, r.rejectCode)
-  const next = nextStep(reason)
-  const hint = next === null ? rejection.hint : `${rejection.hint}. ${next}`
+  const facts = reasonFacts(reason)
+  const hint = facts === null ? rejection.hint : `${rejection.hint}. ${facts}`
   return { ...rejection, reasonCode: machineCode(r.rejectCode, reason), hint }
 }

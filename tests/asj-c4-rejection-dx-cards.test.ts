@@ -1,8 +1,7 @@
 /**
  * ASJ-C4 Rung-1 guard (<5s, `$0`, no network): the compact tag-free rejection DX a worker reads verbatim in the
  * `kovo-run --prove` verdict:
- *   1. the `protocol_state` witness lines (`Fix first`, `Cited arms`, sibling oracles) teach pure SDK v2: slots named
- *      only by `kovo.bind` / `kovo.diff` keys, never a `role:'<tag>'` ritual;
+ *   1. the `protocol_state` `Cited arms` witness line names each bound slot, never a `role:'<tag>'` ritual;
  *   2. every `/kovo-sdk/examples/*.ts` sends through a `KovoUser` jar (zero `kovo.http(persona, ..)` calls) and only a
  *      `kovo.browser.visit` navigation names a slot in its options (AST, never text search).
  */
@@ -10,14 +9,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import ts from 'typescript-v6'
 import { KOVO_SDK_DOCS } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
-import {
-  armGapLines,
-  citedArmsOf,
-  custodyGapFacts,
-} from '../src/server/verify/coding-prove/prove-protocol-state-witness.ts'
-import { PROTOCOL_STATE_CONTRACTS } from '../src/server/verify/coding-prove/prove-protocol-state-contracts.ts'
+import { citedArmsOf } from '../src/server/verify/coding-prove/prove-protocol-state-witness.ts'
 import { shapeStepUp } from '../src/server/verify/coding-prove/prove-protocol-step-up-settlement.ts'
-import { roleSlotArmOf } from '../src/server/verify/coding-prove/prove-rejection-browser-checklist.ts'
 import {
   type RecordedProveExchange,
   type RejectedRoundResult,
@@ -27,28 +20,11 @@ import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { StepUpSettlementParams } from '../src/server/verify/coding-prove/prove-protocol-step-up-settlement.ts'
 
-const ROLE_TAG = /\brole\s*:\s*['"]/
-
 /** A host-recorded exchange carrying only the fields the witness lines read. */
 const exchange = (roleTag: string, method: string, path: string): RecordedProveExchange =>
   ({ roleTag, method, path }) as unknown as RecordedProveExchange
 
 describe('ASJ-C4 rejection witness and guidance lines: tag-free SDK v2', () => {
-  it('protocol_state Fix first lines name each missing slot by the statement that fills it', () => {
-    const lines = armGapLines('csrf_bypass', [
-      { gap: 'role_arm_missing', role: 'control' },
-      { gap: 'role_arm_missing', role: 'unauthControl' },
-      { gap: 'mint_missing', kinds: ['mutationCanary'] },
-    ])
-    assert.deepEqual(lines, [
-      'missing kovo.diff({ control: () => user.fetch(url, init), ... }); ' +
-        'kovo.bind({ unauthControl: await user.fetch(url, init) })',
-      "each `probe` slot request body must carry its own kovo.mint('mutationCanary') handle " +
-        "(const c = kovo.mint('mutationCanary'); json: { FIELD: c })",
-    ])
-    for (const line of lines) assert.doesNotMatch(line, ROLE_TAG, line)
-  })
-
   it('Cited arms name each bound slot, method and redacted path (no role tag)', () => {
     assert.equal(
       citedArmsOf([
@@ -104,38 +80,6 @@ describe('ASJ-C4 /kovo-sdk/examples: KovoUser jars only', () => {
 
 describe('ASJ sign-off fix 4: rejection-DX and example bugs', () => {
   const emptyRound = { exchanges: [] } as unknown as RoundState
-
-  it('sibling protocol_state oracles name the registry key and never list the round oracle itself', () => {
-    const aliased = [...PROTOCOL_STATE_CONTRACTS].filter(([name, c]) => name !== c.mode)
-    assert.ok(aliased.length > 0, 'a sub-oracle whose registry mode name differs from its key')
-    for (const [oracle, contract] of aliased) {
-      const facts = custodyGapFacts(oracle as Parameters<typeof custodyGapFacts>[0], emptyRound)
-      assert.ok(!facts.includes(`${oracle} needs`), facts)
-      assert.ok(!facts.includes(`${contract.mode} needs`), facts)
-      for (const [sibling] of PROTOCOL_STATE_CONTRACTS)
-        if (sibling !== oracle)
-          assert.ok(facts.includes(`${sibling} needs`), `${oracle}: ${sibling}`)
-    }
-  })
-
-  it('a multi-exchange slot is filled by array kovo.bind syntax, never a bare exchange', () => {
-    assert.equal(
-      roleSlotArmOf('parallel'),
-      'kovo.bind({ parallel: await kovo.sync([() => user.fetch(url, init), () => user.fetch(url, init)]) })',
-    )
-    assert.equal(
-      roleSlotArmOf('serial'),
-      'kovo.bind({ serial: [await user.fetch(url, init), await user.fetch(url, init)] })',
-    )
-    assert.equal(
-      roleSlotArmOf('controls'),
-      'kovo.bind({ controls: [await user.fetch(url, init), await user.fetch(url, init)] })',
-    )
-    assert.equal(
-      roleSlotArmOf('wrongFactor'),
-      'kovo.bind({ wrongFactor: await user.fetch(url, init) })',
-    )
-  })
 
   it('an in-script kovo.bind({ params }) settlement param is not flagged missing', () => {
     const paramGaps = (boundParams: readonly string[]) =>

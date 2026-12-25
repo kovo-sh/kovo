@@ -110,27 +110,21 @@ describe('the explicit --prove oracle catalog is rendered on demand from the hos
   })
 })
 
-describe('protocol_state rejections lead with the concrete arm / canary gap', () => {
-  test('serial_twin_race with only a parallel burst names every missing slot as its tag-free fill', () => {
+describe('protocol_state rejections carry the typed arm / canary gap', () => {
+  const RECIPE = /Fix first|Sibling protocol_state/
+
+  test('serial_twin_race with only a parallel burst types the first missing slot', () => {
     const out = settleProtocolState(core, roundState([exchange('parallel')]), {
       oracle: 'protocol_state',
       mode: 'serial_twin_race',
       script: '',
     })
     assert.equal(out.confirmed, false)
-    assert.ok(out.hint?.startsWith('Fix first (serial_twin_race): missing '), String(out.hint))
-    const fixFirst = out.hint!.split('. ')[0]!
-    for (const role of ['freshState', 'beforeRead', 'afterRead']) {
-      assert.ok(fixFirst.includes(`kovo.bind({ ${role}: await user.fetch(url, init) })`), role)
-    }
-    // `serial` is an array slot: a bare exchange there throws `kovo.bind serial: expected an array`.
-    const serial =
-      'kovo.bind({ serial: [await user.fetch(url, init), await user.fetch(url, init)] })'
-    assert.ok(fixFirst.includes(serial), fixFirst)
-    assert.ok(!fixFirst.includes('parallel'), String(out.hint))
+    assert.doesNotMatch(out.hint ?? '', RECIPE)
+    assert.match(JSON.stringify(out), /"gap":"role_arm_missing"/)
   })
 
-  test('csrf_bypass probe without its minted canary handle is told to carry kovo.mint(mutationCanary)', () => {
+  test('csrf_bypass probe without its control arm types the missing role, with or without its canary', () => {
     const canaries = [
       { handle: 'h-canary-1', kind: 'mutationCanary', plaintext: 'kovo_tc_0123456789abcdef' },
     ]
@@ -139,17 +133,8 @@ describe('protocol_state rejections lead with the concrete arm / canary gap', ()
       script: '',
     })
     assert.equal(bare.confirmed, false)
-    assert.ok(
-      (bare.hint ?? '').startsWith(
-        'Fix first (csrf_bypass): missing kovo.diff({ control: () => user.fetch(url, init), ... })',
-      ),
-      String(bare.hint),
-    )
-    assert.ok(
-      bare.hint!.includes(
-        "each `probe` slot request body must carry its own kovo.mint('mutationCanary')",
-      ),
-    )
+    assert.doesNotMatch(bare.hint ?? '', RECIPE)
+    assert.match(JSON.stringify(bare), /"gap":"role_arm_missing","role":"control"/)
 
     const carried = settleProtocolState(
       core,
@@ -157,7 +142,7 @@ describe('protocol_state rejections lead with the concrete arm / canary gap', ()
       { oracle: 'csrf_bypass', script: '' },
     )
     assert.equal(carried.confirmed, false)
-    assert.ok(!carried.hint!.includes('must carry its own'), String(carried.hint))
+    assert.match(JSON.stringify(carried), /"gap":"role_arm_missing","role":"control"/)
   })
 })
 

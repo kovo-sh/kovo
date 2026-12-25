@@ -390,12 +390,11 @@ describe('Tier-B IMDS carrier loopback (blind fetcher vs clean twin)', () => {
     const { outcome, factLog } = await proveOob('oob-imds-blind-live', 'blind', 'live')
     assertTierBImdsConfirmed(outcome, factLog.listOobEvents())
   })
-  it('without an internal metadata base the blind diagnostic points at readback instead', async () => {
+  it('without an internal metadata base the blind rejection states the sentinel is unavailable', async () => {
     const { outcome } = await proveOob('oob-imds-blind-none', 'blind', 'live', noImdsBroker())
     assert.equal(outcome.confirmed, false)
     assert.match(outcome.reasonCode ?? '', /oob_external_blind_webhook_only/)
-    assert.match(outcome.hint ?? '', /KOVO_OOB_IMDS_BASE_URL/)
-    assert.match(outcome.hint ?? '', /carrier: 'json'/)
+    assert.match(outcome.hint ?? '', /internalSentinelAvailable=false/)
   })
 
   it('blind fetcher + imds carrier confirms the probe-exclusive sentinel past the settled control watch', async () => {

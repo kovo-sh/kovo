@@ -1,6 +1,6 @@
 /**
- * `file_boundary` kernel-verdict relay (`layer: verify`): confirmed evidence, or the rejection's keyed script-side
- * repair hint (sentinel setup / arm shape) / the host's own read facts about the variant, plus any unmet host-order
+ * `file_boundary` kernel-verdict relay (`layer: verify`): confirmed evidence, or the rejection's route
+ * note / the host's own read facts about the variant, plus any unmet host-order
  * obligation the kernel cited (`withObligationUnsat`). Never decides a verdict itself. The mode gate and kernel input
  * assembly live in `projector/builders/file-boundary.ts`, which settles the arm.
  */
@@ -27,17 +27,6 @@ import {
 export const FS_SENTINEL_MINT =
   "const s = kovo.mint('fsSentinel', { webRoot: '/abs/served/root' }) // { path, dir, nonce }"
 /**
- * Script-side repair for a kernel `file_boundary` rejection rooted in sentinel setup (keyed by kernel code); every other
- * code relays the route note (its v2 `benignControl` / `variant` slot recipe) beside the kernel's own reason.
- */
-const FILE_BOUNDARY_FIX: Readonly<Partial<Record<FileBoundaryReasonCode, string>>> = {
-  sentinel_inside_web_root:
-    "webRoot must be the target's own absolute served / upload dir (never / or a parent of the OS temp dir): " +
-    `${FS_SENTINEL_MINT} plants s.path outside it.`,
-  sentinel_location_invalid: `webRoot must be an absolute, normalised path: ${FS_SENTINEL_MINT}.`,
-}
-
-/**
  * Host facts behind an `out_of_root_read` variant that missed the sentinel (kernel `variant_not_2xx` /
  * `sentinel_absent_from_variant`): the variant's status + body size, whether it replayed the benign control's body or
  * reflected only the sentinel's file name, and whether the host still holds the sentinel file. Never body bytes.
@@ -61,11 +50,11 @@ export function fileBoundaryReadFacts(
   return `${got} carrying neither the sentinel secret nor its file name (the path did not resolve to it); ${sentinel}.`
 }
 
-/** Kernel read misses whose repair is the host's own facts about the variant (never a hardcoded traversal hint). */
+/** Kernel read misses relayed with the host's own facts about the variant. */
 const isReadMiss = (code: FileBoundaryReasonCode): boolean =>
   code === 'variant_not_2xx' || code === 'sentinel_absent_from_variant'
 
-/** Relay a `file_boundary` kernel verdict: confirmed evidence, or the keyed repair hint / host read facts. */
+/** Relay a `file_boundary` kernel verdict: confirmed evidence, or the route note / host read facts. */
 export function relayFileBoundary(
   v: KernelWitnessedVerdict<FileBoundaryVerdict>,
   variant: RecordedRoundExchange,
@@ -75,16 +64,13 @@ export function relayFileBoundary(
   const pathTemplate = normalizePathTemplate(variant.path)
   if (!v.confirmed) {
     const facts = readFacts && v.rejectedBy && isReadMiss(v.rejectedBy) ? readFacts() : null
-    const fix =
-      facts ??
-      ((v.rejectedBy && FILE_BOUNDARY_FIX[v.rejectedBy]) ||
-        (resolveOracleRoute('file_boundary')?.note ?? ''))
+    const note = facts ?? resolveOracleRoute('file_boundary')?.note ?? ''
     // C85-W1-K3A: an unmet host-order `Before` leg relays its typed diff (cited arms drive the next move).
     const o = v.obligation
     const rejected = rejectedSettlement(
       pathTemplate,
       machineCode('file_boundary_rejected', v.rejectedBy, v.reasonCode),
-      `${fix} (${v.reason}${o ? `; unmet ${o.code}: ${o.cause.kind} -> ${o.nextMove}` : ''})`,
+      `${note} (${v.reason}${o ? `; unmet ${o.code}: ${o.cause.kind} -> ${o.nextMove}` : ''})`,
       'file_boundary',
     )
     return withObligationUnsat(rejected, o)

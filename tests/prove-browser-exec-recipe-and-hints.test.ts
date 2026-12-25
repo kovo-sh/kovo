@@ -122,16 +122,16 @@ describe('browser_exec recipe names the executing attestation call', () => {
 })
 
 describe('browser_exec settlement hints', () => {
-  it('a custody rejection (no probe navigation) teaches the executing call', () => {
+  it('a custody rejection (no probe navigation) is its bare host code', () => {
     const state = newState()
     mintBrowserExecNonce(state, RUN_ID, Date.now())
     const out = settle(state)
     assert.equal(out.confirmed, false)
     assert.match(String(out.reasonCode), /browser_exec_missing_probe_navigation/)
-    assert.ok(out.hint?.includes(CALL), String(out.hint))
+    assert.equal(out.hint, '')
   })
 
-  it('binding_not_invoked relays the kernel reason verbatim, then names the executing call', () => {
+  it('binding_not_invoked relays the kernel reason verbatim, without a choreography recipe', () => {
     const state = newState()
     const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
     silentVisit(state, 'probe', mint.nonce, `/search?q=${mint.nonce}`)
@@ -143,7 +143,7 @@ describe('browser_exec settlement hints', () => {
       String(out.hint),
       /^causal causal_effect_unwitnessed \(primitive:binding_not_invoked\)/,
     )
-    assert.ok(out.hint?.includes(`never called ${CALL}`), String(out.hint))
+    assert.ok(!out.hint?.includes(CALL), String(out.hint))
   })
 })
 

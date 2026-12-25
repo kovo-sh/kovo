@@ -337,8 +337,11 @@ describe('browser_sso 3A callback sender provenance', () => {
     for (const baseline of [wireWith(RELAY), CLEAN_WIRE]) {
       const out = judge(viaMessage, wireWith(RP), baseline)
       assert.deepEqual(
-        [out?.judgement.confirmed, out?.judgement.reasonCode],
-        [false, 'sso_baseline_invalid'],
+        [
+          out?.judgement.confirmed,
+          /kernelRejectCodes=\[.*\bsso_baseline_invalid\b.*\]/.test(out?.judgement.reason ?? ''),
+        ],
+        [false, true],
       )
     }
   })

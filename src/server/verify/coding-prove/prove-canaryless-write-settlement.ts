@@ -231,18 +231,6 @@ export async function settleCanarylessCausalWrite(
   }
 }
 
-/**
- * P27-KU1: the remedy of a probe the round's DB write bracket did not wrap: a write marked as the probe after an earlier
- * write of the round opened the bracket on itself (a recorded `probe` response is named only after its send).
- */
-const UNBRACKETED_PROBE_REMEDY =
-  ' The DB bracket wrapped an earlier write of this round, not the bound probe: send the probe write as' +
-  " a thunk, await kovo.prove({ probe: () => user.fetch(url, init) }) (or as the round's first cross-tenant write) so the host brackets it live."
-
-/** The actionable remedy a named host producer miss carries (empty: its reason alone is the diagnostic). */
-const remedyOf = (reason: string): string =>
-  reason === 'db_bracket_probe_unbracketed' ? UNBRACKETED_PROBE_REMEDY : ''
-
 /** A host producer miss: `causal_write_unarmed` naming the missing arm (with the round's causal transition gap facts). */
 function unarmedSettlement(
   core: ProveHostCore,
@@ -252,7 +240,7 @@ function unarmedSettlement(
   reason: string,
 ): CanarylessWriteSettlement {
   core.onCounter?.(`coding_prove.causal_write.unarmed.${reason}`)
-  const hint = `Host custody could not arm the canary-less causal write: ${reason}.${remedyOf(reason)}`
+  const hint = `Host custody could not arm the canary-less causal write: ${reason}.`
   const rejected = rejectedSettlement(pathTemplate, 'causal_write_unarmed', hint)
   const facts = causalTransitionGapOf(state.exchanges, probe, reason)
   return { kind: 'settled', result: withRejectFacts(rejected, facts) }

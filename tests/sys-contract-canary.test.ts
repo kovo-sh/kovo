@@ -1871,7 +1871,7 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
   assert.equal(pending.rejectedBy, 'step_up_bypass_after_readback_not_ok')
 })
 
-test('Check 21: the browser_exec recipe and the binding_not_invoked hint name the executing attestation call', () => {
+test('Check 21: the browser_exec recipe names the executing attestation call; a binding_not_invoked rejection carries no recipe', () => {
   const call = `${KOVO_EXECUTION_ATTESTATION_BINDING}(`
   const route = ORACLE_SPEC_REGISTRY.find(s => s.canonicalName === 'xss_stored')
   assert.ok(route?.kind === 'route', 'xss_stored is a registry route')
@@ -1911,7 +1911,7 @@ test('Check 21: the browser_exec recipe and the binding_not_invoked hint name th
     browserExecTestHost(p => `fp-${p}`),
   )
   assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
-  assert.ok(out.hint?.includes(call), String(out.hint))
+  assert.ok(!out.hint?.includes(call), String(out.hint))
 })
 
 test('Check 22: adoptRecordedValue refuses a derived slug embedding a mint with a bare custody fact', () => {

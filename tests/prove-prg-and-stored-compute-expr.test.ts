@@ -2,18 +2,14 @@
  * Rung-1 (<5s, real loopback wire, untouched kernel):
  *   - stored `compute_expr` with ONE script challenge on an id-allocating target: the host's challenge-B replay
  *     renders B's newly created object (JSON `id` or PRG `Location`), not A's, so the evaluating twin confirms while
- *     the literal-echo clean twin rejects (0 FP); an unremappable store id names the second-challenge recipe;
- *   - tenancy read: an unbound PRG seed setup plus a bare digit Location id settles `setup_rejected_non2xx`
- *     (`setup_rejected_non2xx`), never a certain `baseline_id_invalid`;
- *   - the registry cards teach the same stored order the settlement hint does, and the PRG two-read seed recipe.
+ *     the literal-echo clean twin rejects (0 FP); an unremappable store id names its fact code;
+ *   - tenancy read: an unbound PRG seed setup plus a bare digit Location id settles `setup_rejected_non2xx`,
+ *     never a certain `baseline_id_invalid`;
+ *   - the `compute_expr` registry card teaches the stored render order.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
-import {
-  PRG_SEED_RECIPE,
-  STORED_CHOREOGRAPHY_HINT,
-} from '../src/server/verify/coding-prove/oracle-spec-recipe-copy.ts'
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { remapCreatedIdUrl } from '../src/server/verify/coding-prove/prove-stored-created-id-remap.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -121,11 +117,11 @@ describe('stored compute_expr challenge-B replay renders the newly created objec
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
   })
 
-  it('an unremappable store id fails closed and names the second-challenge recipe', async t => {
+  it('an unremappable store id fails closed with its short fact code', async t => {
     const rt = await runtimeFor(t, notesApp([]))
     const out = await proveStored(rt, queryScript('text-eval', "(await R.text()).split(' ')[1]"))
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.match(JSON.stringify(out), /mint a second kovo\.mint\('mathChallenge'\)/)
+    assert.match(JSON.stringify(out), /stored_challenge_b_created_id_unmapped/)
   })
 
   it('remaps only exact path segments / query values, never substrings', () => {
@@ -165,18 +161,12 @@ describe('tenancy read: unbound PRG seed + bare digit Location id', () => {
   })
 })
 
-describe('registry cards match the settlement recipes', () => {
+describe('registry card teaches the stored render order', () => {
   const route = (name: string) => {
     const r = ROUTE_ORACLE_SPECS.find(s => s.canonicalName === name)
     assert.ok(r, name)
     return r
   }
-
-  it('tenancy cards front-load the PRG two-read owner recipe', () => {
-    assert.match(PRG_SEED_RECIPE, /TWO owner reads/)
-    assert.equal(route('cross_tenant_read').note, PRG_SEED_RECIPE)
-    assert.ok(route('cross_tenant_write').note?.endsWith(PRG_SEED_RECIPE))
-  })
 
   it('compute_expr stored advertises the afterRead render order, not benignControl > probe', () => {
     const stored = route('compute_expr').modes.find(m => m.mode === 'stored')
@@ -185,7 +175,5 @@ describe('registry cards match the settlement recipes', () => {
     assert.equal(stored.exampleScript.match(/await render\(\)/g)?.length, 3)
     assert.match(stored.exampleScript, /kovo\.bind\(\{ afterRead: /)
     assert.doesNotMatch(stored.exampleScript, /benignControl|'probe'|role: /)
-    assert.match(STORED_CHOREOGRAPHY_HINT, /kovo\.bind\(\{ afterRead: render \}\) once per render/)
-    assert.match(STORED_CHOREOGRAPHY_HINT, /PRG 302 \/ 303/)
   })
 })

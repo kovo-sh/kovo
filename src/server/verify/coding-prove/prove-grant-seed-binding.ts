@@ -143,8 +143,7 @@ export function grantSeedTierRefusalHint(
   return (
     `grant seed tier refused: owner ${b.ownerPersona} (role ${role(b.ownerRole)}) read its planted marker, but the ` +
     `same-tenant probe ${b.probePersona} (role ${role(b.probeRole)}) is neither its equal-tier peer nor a ranked ` +
-    'prober below an off-ladder holder (an outranking or unequal-role read is tier visibility); probe as another ' +
-    "tenant's persona or an equal-role peer of the owner"
+    'prober below an off-ladder holder'
   )
 }
 
