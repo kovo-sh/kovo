@@ -244,30 +244,31 @@ const profileOf = (endpoint: string): ResolvedModelProfile => ({
 })
 
 /** The container exec boundary: the reviewer's own fixture-reading commands over the exported `/repos` tree. */
-const execBoundary = (mounts: string[]): WorkerBackend => stubWorkerBackend({
-  openSession: async (_id, _signal, options) => {
-    const reposDir = options!.reposDir!
-    mounts.push(reposDir)
-    return {
-      shellExec: async ({ command }) => {
-        const ran = spawnSync('sh', ['-c', command.replaceAll('/repos', reposDir)], {
-          encoding: 'utf8',
-        })
-        return {
-          exitCode: ran.status ?? 1,
-          signal: null,
-          timedOut: false,
-          durationMs: 1,
-          totalBytes: Buffer.byteLength(ran.stdout) + Buffer.byteLength(ran.stderr),
-          truncated: false,
-          stdout: ran.stdout,
-          stderr: ran.stderr,
-        }
-      },
-      close: async () => undefined,
-    }
-  },
-})
+const execBoundary = (mounts: string[]): WorkerBackend =>
+  stubWorkerBackend({
+    openSession: async (_id, _signal, options) => {
+      const reposDir = options!.reposDir!
+      mounts.push(reposDir)
+      return {
+        shellExec: async ({ command }) => {
+          const ran = spawnSync('sh', ['-c', command.replaceAll('/repos', reposDir)], {
+            encoding: 'utf8',
+          })
+          return {
+            exitCode: ran.status ?? 1,
+            signal: null,
+            timedOut: false,
+            durationMs: 1,
+            totalBytes: Buffer.byteLength(ran.stdout) + Buffer.byteLength(ran.stderr),
+            truncated: false,
+            stdout: ran.stdout,
+            stderr: ran.stderr,
+          }
+        },
+        close: async () => undefined,
+      }
+    },
+  })
 
 interface Scan {
   readonly storage: Store

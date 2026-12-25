@@ -62,7 +62,11 @@ after(() => {
 const bashSandbox: RuntimeSandboxPort = {
   async execBash({ command }) {
     const child = spawnSync('bash', ['-c', command], { encoding: 'utf8', timeout: 2_000 })
-    return inlineSandboxExecResult({ exitCode: child.status ?? 1, stdout: child.stdout, stderr: child.stderr })
+    return inlineSandboxExecResult({
+      exitCode: child.status ?? 1,
+      stdout: child.stdout,
+      stderr: child.stderr,
+    })
   },
 }
 

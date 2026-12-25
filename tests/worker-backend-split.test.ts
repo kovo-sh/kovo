@@ -217,7 +217,7 @@ describe('worker-backend split facade', () => {
     const signal = new AbortController().signal
     for (let i = 0; i < 2; i += 1) await (await backend.openSession(`a${i}`, signal)).close()
     assert.equal(sweeps, 1, 'later opens never sweep again')
-    const job = { assignmentId: 'a2', files: [], command: 'true', outputs: [] }
+    const job = { assignmentId: crypto.randomUUID(), files: [], command: 'true', outputs: [] }
     assert.equal((await backend.run(job, signal)).stdout, 'ok')
     assert.equal(sweeps, 2)
     assert.equal(backend.supportsVerifyScript, true)

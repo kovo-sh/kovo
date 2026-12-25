@@ -475,9 +475,7 @@ function sandboxSpillMarker(
  */
 export function renderSandboxResult(r: RuntimeSandboxExecOutcome): string {
   // The head ends with its own newline, which the join below supplies.
-  const spill = r.truncated
-    ? [r.head.replace(/\n$/, ''), sandboxSpillMarker(r), r.tail]
-    : []
+  const spill = r.truncated ? [r.head.replace(/\n$/, ''), sandboxSpillMarker(r), r.tail] : []
   const parts = [
     r.stdout,
     r.stderr ? `[stderr]\n${r.stderr}` : '',

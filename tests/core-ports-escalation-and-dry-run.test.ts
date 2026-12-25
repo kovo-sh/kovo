@@ -18,10 +18,7 @@ import {
   KOVO_SHARED_DIR,
   RECEIPT_CAPSULES_SUBDIR,
 } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
-import {
-  inlineSandboxExecResult,
-  spilledSandboxExecResult,
-} from './helpers/sandbox-exec-result.ts'
+import { inlineSandboxExecResult, spilledSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 function escalationPort() {
   return createConfirmedEscalation({
