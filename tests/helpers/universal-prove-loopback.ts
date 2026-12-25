@@ -221,6 +221,8 @@ export interface LoopbackProveHostPorts {
   readonly forkUniverse?: CodingProveHostOptions['forkUniverse']
   /** `unavailable` unless bound: the lab DB snapshot port the round's DB brackets read. */
   readonly dbSnapshots?: CodingProveHostOptions['dbSnapshots']
+  /** `unavailable` unless bound: the live lab's DB statement journals a SQL containment probe brackets. */
+  readonly statementJournal?: CodingProveHostOptions['statementJournal']
   /** `loopback_broker`: `kovo.ws` rides {@link loopbackWsSend}; `unavailable` otherwise. */
   readonly sendWebsocket?: 'loopback_broker'
 }
