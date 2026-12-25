@@ -219,6 +219,13 @@ function attachLeadRoute(
   })
   if (out.kind === 'refused') return refuse(out.reason)
   const { lead, state } = out.routed
+  // The claim moved under its holder, who learns the new number before its next turn.
+  if (state.kind === 'claimed' && state.workerId !== workerId)
+    board.postMessage(
+      workerId,
+      state.workerId,
+      `#${seq} is now lead #${lead.seq} on [${route}]; you hold the claim on #${lead.seq}`,
+    )
   const source = sources.leadPacket(seq)
   const packet = source.kind === 'read' ? source.packet : null
   if (packet !== null) sources.followLead(lead.seq, packet)
