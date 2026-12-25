@@ -116,7 +116,7 @@ export {
   readReconCache,
 } from './benchmark-realistic-recon-cache.ts'
 export type {
-  ReconCacheKeyInputs, CachedEndpoint, CachedEndpointParam, CachedApiDependency, CachedResourceSample,
+  ReconCacheKeyInputs, CachedEndpoint, CachedEndpointParam,
   CachedPersonaSessionHandle, ReconCacheFile, ReconCacheMeta, ReconCacheLoad,
 } from './benchmark-realistic-recon-cache.ts'
 export {

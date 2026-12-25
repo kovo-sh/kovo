@@ -234,14 +234,11 @@ export async function applyCellReconCache(input: {
           recon.surface = {
             endpoints: applied.endpoints,
             endpointParams: applied.endpointParams,
-            apiDependencies: applied.apiDependencies,
-            resourceSamples: applied.resourceSamples,
             personaSessionHandles: loaded.snapshot.auth.length,
           }
           notes.push(
             `recon cache hit (${recon.key?.slice(0, 12)}): seeded ${applied.endpoints} endpoints, ` +
-              `${applied.endpointParams} params, ${applied.apiDependencies} dependencies, ` +
-              `${applied.resourceSamples} resource samples; Phase-0 discovery skipped in ${recon.applyMs}ms`,
+              `${applied.endpointParams} params; Phase-0 discovery skipped in ${recon.applyMs}ms`,
           )
           // Real, benign GET replay of the cached discovery routes keeps the benchmark's
           // "entry route touched" funnel stage honest without re-running the crawler.
@@ -350,7 +347,6 @@ export function createCellReconCapture(input: {
       recon.surface = counts
       notes.push(
         `recon cache snapshot written: ${counts.endpoints} endpoints, ${counts.endpointParams} params, ` +
-          `${counts.apiDependencies} dependencies, ${counts.resourceSamples} redacted resource samples, ` +
           `${counts.personaSessionHandles} persona session handles (no secret values)`,
       )
     } catch (error) {

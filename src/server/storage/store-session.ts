@@ -37,7 +37,6 @@ export {
 } from '../core/ports/store-primitives.ts'
 export type {
   AgentScriptProofRecord,
-  ApiDependencyRow,
   AppendTenantAuditLogInput,
   ApprovalLeaseRow,
   ApprovalRequest,

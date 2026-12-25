@@ -169,7 +169,6 @@ function makeFakeDetail(overrides: Partial<Detail> = {}): Detail {
     coverageEntries: [],
     endpoints: [],
     endpointParams: [],
-    apiDependencies: [],
     openProofGaps: [],
     patchProposals: [],
     replaySpecs: [],
