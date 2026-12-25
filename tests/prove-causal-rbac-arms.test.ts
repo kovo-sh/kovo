@@ -202,7 +202,6 @@ async function markupScenario(page: 'vulnerable' | 'stable_csrf_clean_twin') {
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses,
       ensureAnonControl: async () => undefined,
-      scriptGuardAnchor: null,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       onCounter: (k: string, d = 1) => void counters.set(k, (counters.get(k) ?? 0) + d),
       hostOrder: sequentialRoundHostOrder(() => round),
@@ -317,7 +316,6 @@ describe('C93 M4 fresh-proof peer tenancy retarget', () => {
       unresolved: 'owner_does_not_outrank_probe',
       writeDenialWitnesses: 0,
       writeDenialRoutes: [],
-      autoGuardUnresolved: null,
       peerPivot,
       crossTenantPivot: null,
       aliveProbe: { kind: 'not_probed' },
@@ -379,7 +377,6 @@ describe('C93 M4 fresh-proof peer tenancy retarget', () => {
       script: 'kovo.http(...)',
       mode: 'write',
       rolePremise: { kind: 'x' },
-      guardAnchor: { anchor: 'a.ts:1', scope: 'target' as const },
     }
     const fresh = freshPeerTenancyProofOf(called, r1, count)
     assert.deepEqual(fresh, { oracle: 'cross_tenant_read', script: 'kovo.http(...)', mode: 'read' })

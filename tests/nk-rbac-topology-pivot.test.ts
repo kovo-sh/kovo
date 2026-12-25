@@ -100,7 +100,6 @@ async function settle(hops: readonly Hop[]) {
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
       ensureAnonControl: async () => undefined,
-      scriptGuardAnchor: null,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       onCounter: n => void counters.push(n),
       hostOrder: sequentialRoundHostOrder(() => exchanges),

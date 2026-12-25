@@ -353,7 +353,6 @@ async function collectionGateScenario(ownerReplayStatus: 200 | 403) {
         credentialFingerprintOf: p => `fp-${p}`,
         roleWitnesses,
         ensureAnonControl: async () => undefined,
-        scriptGuardAnchor: null,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
         onCounter: (k: string, d = 1) => void counters.set(k, (counters.get(k) ?? 0) + d),
         hostOrder: sequentialRoundHostOrder(() => round),

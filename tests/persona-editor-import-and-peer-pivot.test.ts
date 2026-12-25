@@ -229,7 +229,6 @@ async function settle(ledger: LiveRoleDenialLedger, exchanges: RecordedProveExch
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: createRoleWitnessPort(ledger),
       ensureAnonControl: async () => undefined,
-      scriptGuardAnchor: null,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       onCounter: name => void counters.push(name),
       hostOrder: () => ({ sentOrder: null, doneOrder: null }),

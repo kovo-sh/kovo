@@ -355,9 +355,6 @@ interface KovoBindSlots extends KovoBindParamKeys, Partial<Record<KovoBindSlot, 
   control?: KovoExchangeRef
   /** Preparation write: binds \`victimSetup\` when it planted an owner canary, else stays unbound. */
   setup?: KovoExchangeRef
-  /** Source role guard \`relPath:line\` (advisory: it never binds a verdict). */
-  guardAnchor?: string
-  guardScope?: 'target' | 'sibling'
 ${KOVO_BIND_ARRAY_LINES}
   params?: KovoBindParams
 }

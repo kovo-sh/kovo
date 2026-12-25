@@ -15,7 +15,7 @@ import {
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
-import { bindHostRolePremise } from '../src/server/verify/leads/premise-substitution.ts'
+import { applyCounterfactualEdits } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   canonicalLeadOperationKey,
   leadOperationKeyCovers,
@@ -118,8 +118,17 @@ test('KIS replay fidelity: redacted credentials never collapse distinct personas
   }
   // The premise bound to the kernel's own operation key (the restored-premise twin).
   const stripped = captureIntraTenantRbacSnapshot(input(null), evaluateIntraTenantRbac(input(null)))
-  const effect = { effectKind: 'api_key_rotation', changedField: 'keys' }
-  const bound = bindHostRolePremise(stripped, () => effect)!.policyPremise
+  const unverified = {
+    kind: 'role_defining_mutation',
+    hostVerified: false,
+    operationKey: '',
+    requiredRole: 'owner',
+    effectKind: 'api_key_rotation',
+    changedField: 'keys',
+  } as const
+  const bound = applyCounterfactualEdits({ ...stripped, policyPremise: unverified }, [
+    'bindHostRolePremise',
+  ])!.policyPremise
   assert.equal(
     evaluateIntraTenantRbac(input(bound)).confirmed,
     true,

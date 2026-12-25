@@ -288,32 +288,27 @@ export type RolePremiseGapStageOf<S extends string> = RolePremiseGapStage extend
     : never
   : never
 
-/** The host's `role_premise_gap` rejection fact fields the classifier reads (`null`: the round attached none). */
-function rolePremiseObservationOf(
+/** The denial witness count of the host's `role_premise_gap` rejection fact (`null`: the round attached none). */
+function denialWitnessCountOf(
   outcome: ProveOutcomeEvidence,
-): { readonly denialWitnessCount: number; readonly autoGuardUnresolved: string | null } | null {
+): number | null {
   const witness: unknown = outcome.rejectionFacts?.witness
   if (typeof witness !== 'object' || witness === null || !('fact' in witness)) return null
   const fact: unknown = witness.fact
   if (typeof fact !== 'object' || fact === null) return null
-  const f = fact as { kind?: unknown; denialWitnessCount?: unknown; autoGuardUnresolved?: unknown }
+  const f = fact as { kind?: unknown; denialWitnessCount?: unknown }
   if (f.kind !== 'role_premise_gap' || typeof f.denialWitnessCount !== 'number') return null
-  const unresolved = f.autoGuardUnresolved
-  return {
-    denialWitnessCount: f.denialWitnessCount,
-    autoGuardUnresolved: typeof unresolved === 'string' ? unresolved : null,
-  }
+  return f.denialWitnessCount
 }
 
 /**
  * The kernel's own premise miss: `premise_absent` only when the host actually checked restriction evidence (>= 1
- * denial witness and a resolved auto-guard); zero witnesses or an auto-guard miss leave it `premise_unobserved`.
+ * denial witness); zero witnesses leave it `premise_unobserved`.
  */
 function kernelPremiseMissOf(outcome: ProveOutcomeEvidence): RolePremiseGap {
-  const seen = rolePremiseObservationOf(outcome)
-  if (seen === null || (seen.denialWitnessCount > 0 && seen.autoGuardUnresolved === null))
-    return { kind: 'premise_absent' }
-  return { kind: 'premise_unobserved', ...seen }
+  const denialWitnessCount = denialWitnessCountOf(outcome)
+  if (denialWitnessCount === null || denialWitnessCount > 0) return { kind: 'premise_absent' }
+  return { kind: 'premise_unobserved', denialWitnessCount }
 }
 
 /**

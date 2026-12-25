@@ -1,10 +1,10 @@
 /**
- * Canonical ascending persona rank + named guard-anchor soundness (Rung 1, hermetic, 127.0.0.1 loopback):
+ * Canonical ascending persona rank + witness-less RBAC premise soundness (Rung 1, hermetic, 127.0.0.1 loopback):
  *   (a) `core/auth/persona-rank.ts` is the host's ASCENDING nomination ladder (superadmin > owner > admin > manager >
  *       member > viewer/guest, opaque = -1; WRU-K4c: kernel RBAC keeps no role-name ladder) and the persona order
  *       never reads a handle spelling;
- *   (b) the static AST guard verifier is retired: a named `intra_tenant_rbac` guard anchor never binds a premise, on
- *       the prove host and the real hosted runtime alike (advisory `guard_anchor_unavailable` fallthrough).
+ *   (b) without a live wire denial witness no `intra_tenant_rbac` premise binds, on the prove host and the real hosted
+ *       runtime alike (`missing_role_restriction_premise`).
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -216,22 +216,14 @@ describe('intra_tenant_rbac named guard anchors never bind (retired verifier, lo
     const prove = (input: Omit<ProofScriptInput, 'oracle'>) =>
       host.runProofScript({ oracle: 'intra_tenant_rbac', ...input })
 
-    const noAnchor = await prove({ script: script('/api/members/m1/role') })
-    assert.equal(noAnchor.confirmed, false, 'no premise without an anchor or witness')
-    // Production: the hosted runtime mounts the retired (`unavailable`) guard port, so a named anchor never binds.
-    const retired = await rt.kernel.runProofScript!({
+    const witnessless = await prove({ script: script('/api/members/m1/role') })
+    assert.equal(witnessless.confirmed, false, 'no premise without a witness')
+    assert.equal(witnessless.reasonCode, 'missing_role_restriction_premise', JSON.stringify(witnessless))
+    const hosted = await rt.kernel.runProofScript!({
       oracle: 'intra_tenant_rbac',
       script: script('/api/members/m1/role'),
-      guardAnchor: { anchor: 'src/routes.ts:5', scope: 'target' },
     })
-    assert.equal(retired.confirmed, false, JSON.stringify(retired))
-    assert.equal(retired.failedStage, 'guard_anchor_unavailable', JSON.stringify(retired))
-    const named = await prove({
-      script: script('/api/members/m1/role'),
-      guardAnchor: { anchor: 'src/routes.ts:5', scope: 'target' },
-    })
-    assert.equal(named.confirmed, false, JSON.stringify(named))
-    assert.equal(named.reasonCode, 'missing_role_restriction_premise', JSON.stringify(named))
-    assert.equal(named.failedStage, 'guard_anchor_unavailable', JSON.stringify(named))
+    assert.equal(hosted.confirmed, false, JSON.stringify(hosted))
+    assert.equal(hosted.reasonCode, 'missing_role_restriction_premise', JSON.stringify(hosted))
   })
 })

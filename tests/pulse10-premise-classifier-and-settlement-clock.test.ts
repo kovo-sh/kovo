@@ -1,7 +1,7 @@
 /**
  * Rung-1 (<5s) pins for PULSE10-P0 stream 2:
  *   - a kernel `missing_role_restriction_premise` whose `role_premise_gap` fact shows the restriction was never checked
- *     (zero denial witnesses, or an auto-guard miss) stays an `open` (retryable) obligation; it retires to
+ *     (zero denial witnesses) stays an `open` (retryable) obligation; it retires to
  *     `not_applicable` only when restriction evidence was checked and absent;
  *   - the swarm session prompt token pins still hold;
  *   - a `settlement_phase_ended` rejection carries the clock's `end` and the bounding `budgetKind` as durable typed
@@ -25,7 +25,7 @@ import { settlementTransportRejection } from '../src/server/verify/coding-prove/
 import { checkSessionPromptTokenBudget } from '../scripts/lib/session-prompt-token-budget.mts'
 
 const premiseMiss = (
-  fact: { denialWitnessCount: number; autoGuardUnresolved: string | null } | null,
+  fact: { denialWitnessCount: number } | null,
   failedStage = 'missing_role_restriction_premise',
 ): ProveOutcomeEvidence => ({
   confirmed: false,
@@ -50,26 +50,20 @@ const premiseMiss = (
 
 describe('kernel role-premise miss: retire only checked evidence', () => {
   it('zero denial witnesses keeps the obligation open', () => {
-    const ev = premiseMiss({ denialWitnessCount: 0, autoGuardUnresolved: null })
-    assert.equal(classifyProveOutcome(ev), 'open')
-    assert.equal(rolePremiseGapKeptOpen(ev), true)
-  })
-
-  it('an unresolved auto-guard keeps the obligation open even with denial witnesses', () => {
-    const ev = premiseMiss({ denialWitnessCount: 2, autoGuardUnresolved: 'no_route_guard_bound' })
+    const ev = premiseMiss({ denialWitnessCount: 0 })
     assert.equal(classifyProveOutcome(ev), 'open')
     assert.equal(rolePremiseGapKeptOpen(ev), true)
   })
 
   it('checked-and-absent restriction evidence still retires to not_applicable', () => {
-    const ev = premiseMiss({ denialWitnessCount: 1, autoGuardUnresolved: null })
+    const ev = premiseMiss({ denialWitnessCount: 1 })
     assert.equal(classifyProveOutcome(ev), 'not_applicable')
     assert.equal(rolePremiseGapKeptOpen(ev), false)
   })
 
   it('a host pre-kernel slot gap stays open regardless of facts', () => {
     const ev = premiseMiss(
-      { denialWitnessCount: 3, autoGuardUnresolved: null },
+      { denialWitnessCount: 3 },
       'resource_scoped_rbac.premise_unbound',
     )
     assert.equal(classifyProveOutcome(ev), 'open')

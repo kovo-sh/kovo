@@ -16,7 +16,7 @@ import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
-import { bindHostRolePremise } from '../src/server/verify/leads/premise-substitution.ts'
+import { applyCounterfactualEdits } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   captureIntraTenantRbacSnapshot,
   type KernelInputSnapshotV1,
@@ -90,8 +90,17 @@ function rotationSnapshot(premise: 'stripped' | 'bound'): KernelInputSnapshotV1 
     },
   )
   if (premise === 'stripped') return stripped
-  const effect = { effectKind: 'api_key_rotation', changedField: 'keys' }
-  const bound = bindHostRolePremise(stripped, () => effect)!.policyPremise
+  const unverified = {
+    kind: 'role_defining_mutation',
+    hostVerified: false,
+    operationKey: '',
+    requiredRole: 'owner',
+    effectKind: 'api_key_rotation',
+    changedField: 'keys',
+  } as const
+  const bound = applyCounterfactualEdits({ ...stripped, policyPremise: unverified }, [
+    'bindHostRolePremise',
+  ])!.policyPremise
   const live = evaluateIntraTenantRbac(input(bound))
   assert.equal(live.confirmed, true, 'fixture: the restored premise confirms on the current kernel')
   return captureIntraTenantRbacSnapshot(input(bound), live, { personas })

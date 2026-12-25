@@ -25,12 +25,6 @@ export type ProofCleanupWarning =
       readonly message: string
     }
 
-/** `kovo.bind({ guardAnchor, guardScope })`: a named source role guard (never binds: the static verifier is retired). */
-export interface ProofScriptGuardAnchor {
-  readonly anchor: string
-  readonly scope: 'target' | 'sibling'
-}
-
 /**
  * `kovo-run --premise '<METHOD> <path>' --as <persona>`: a zero-send query running the intra_tenant_rbac premise
  * cascade on one operation.
@@ -92,8 +86,6 @@ export interface ProofScriptInput {
   readonly mode?: string
   /** Host-supplied role premise for `intra_tenant_rbac` (never forged by untrusted proof scripts). */
   readonly rolePremise?: Readonly<Record<string, unknown>> | null
-  /** `intra_tenant_rbac` source guard anchor; host-verified per round (never trusted as a premise as-is). */
-  readonly guardAnchor?: ProofScriptGuardAnchor
   /** Per-round wall-clock timeout in ms (defaults to >= 30_000 ms). */
   readonly timeoutMs?: number
   /** Optional read-only arguments injected into `kovo.args`. */

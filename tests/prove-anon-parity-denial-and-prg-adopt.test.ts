@@ -64,10 +64,7 @@ const ex = (
   }
 }
 
-async function settleRbac(
-  exchanges: RecordedProveExchange[],
-  guard: { cli: string; script: string } | null = null,
-) {
+async function settleRbac(exchanges: RecordedProveExchange[]) {
   const calls = { kernel: 0, counters: [] as string[] }
   const real = createKernel()
   const kernel = {
@@ -85,7 +82,6 @@ async function settleRbac(
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: boundRoleWitnessTestPort(() => []),
       ensureAnonControl: async () => undefined,
-      scriptGuardAnchor: guard ? { anchor: guard.script, scope: 'target' } : null,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       onCounter: name => calls.counters.push(name),
       hostOrder: () => ({ sentOrder: null, doneOrder: null }),
@@ -97,11 +93,7 @@ async function settleRbac(
       originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
     },
     exchanges,
-    {
-      oracle: 'intra_tenant_rbac',
-      script: '',
-      ...(guard ? { guardAnchor: { anchor: guard.cli, scope: 'target' as const } } : {}),
-    },
+    { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
     undefined,
     [],
@@ -159,12 +151,6 @@ describe('a) intra_tenant_rbac: a probe answered like the anonymous control sett
     })
   }
 
-  test('two differing advisory guard anchors never abort: the kernel judges the round (0 FP)', async () => {
-    const [, round] = anonLike[0]!
-    const { out, calls } = await settleRbac(round, { cli: 'src/a.ts:1', script: 'src/b.ts:2' })
-    assert.equal(out.confirmed, false)
-    assert.equal(calls.kernel, 1)
-  })
 })
 
 describe('b) PRG owner creates: Location adoption and echoing-read setups', () => {

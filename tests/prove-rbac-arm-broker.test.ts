@@ -205,7 +205,6 @@ async function settleTagged(round: RecordedProveExchange[]) {
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: boundRoleWitnessTestPort(() => [ownerOverMember]),
       ensureAnonControl: async () => undefined,
-      scriptGuardAnchor: null,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       onCounter: name => void counters.push(name),
       hostOrder: sequentialRoundHostOrder(() => round),

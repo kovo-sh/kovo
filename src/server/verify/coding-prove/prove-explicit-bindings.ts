@@ -12,12 +12,9 @@
  *     tenant's foreign key; it becomes the kernel's `secondaryFkField` verbatim (no host name canonicalization).
  *   - `params` (and the same keys top-level: `fkLeafPath`, `statePath`, ...) is the settlement-param store
  *     `normalizeConfigureInput` builds: it overlays `--args`; a value disagreeing with it or an earlier bind fails closed.
- *   - `kovo.bind({ guardAnchor: 'relPath:line', guardScope?: 'target' | 'sibling' })` is the in-script spelling of
- *     `--guard-anchor` / `--guard-scope`: the RBAC settlement host-verifies it per round exactly like the flag.
  *
  * The untouched confirmation kernel still judges every binding (tenancy, ordering, publicness, readbacks).
  */
-import type { ProofScriptGuardAnchor } from '../../core/ports/kovo-scan-runtime.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import {
   ARRAY_SLOTS,
@@ -37,16 +34,12 @@ import { retagRecordedExchange } from './prove-recorded-wire-body.ts'
 export { ARRAY_SLOTS, SINGLE_SLOTS } from './prove-explicit-binding-keys.ts'
 
 const PARAMS_KEY = 'params'
-/** Non-slot `kovo.bind` keys (control alias, the secondary-FK leaf, the RBAC guard anchor, settlement params). */
+/** Non-slot `kovo.bind` keys (control alias, the secondary-FK leaf, settlement params). */
 const EXTRA_BIND_KEYS: ReadonlySet<string> = new Set([
   CONTROL_SLOT,
-  'guardAnchor',
-  'guardScope',
   PARAMS_KEY,
   ...CONFIGURE_PARAM_KINDS.keys(),
 ])
-type GuardScope = ProofScriptGuardAnchor['scope']
-const GUARD_SCOPES: Readonly<Record<GuardScope, true>> = { target: true, sibling: true }
 export const KOVO_BIND_USAGE =
   'kovo.bind({ <slot>? (any KovoBindSlot of kovo.d.ts: a settlement role tag such as probe, privilegedControl), control?, ' +
   'setup? (an owner canary-planting write binds victimSetup; other preparation stays unbound), ' +
@@ -66,8 +59,6 @@ export interface ProveAdoptedValue {
 export interface ProveRoundBindings {
   /** True once `kovo.bind` assigned at least one slot or control (settlement counter). */
   explicit: boolean
-  /** `kovo.bind({ guardAnchor, guardScope })`: the round's script-named RBAC source guard (host-verified per round). */
-  guardAnchor?: ProofScriptGuardAnchor
   readonly adopted: ProveAdoptedValue[]
   /** The CLI `--args` of the run (frozen): script params that disagree with them fail closed. */
   readonly cliArgs: Readonly<Record<string, unknown>>
@@ -211,10 +202,6 @@ export function applyProveBindCall(
   }
   // `control: res` is the single-exchange alias of `controls: [res]`.
   if (raw[CONTROL_SLOT] !== undefined) assign(CONTROL_SLOT, 'controls', raw[CONTROL_SLOT])
-  if (raw['guardAnchor'] !== undefined || raw['guardScope'] !== undefined) {
-    bindings.guardAnchor = guardAnchorOf(raw['guardAnchor'], raw['guardScope'])
-    bindings.explicit = true
-  }
 }
 
 /** The settlement params of one `kovo.bind` call: `params` plus the top-level keys; a key given twice must agree. */
@@ -365,24 +352,4 @@ export function secondaryFkBindingsOf(bindings: ProveRoundBindings): SecondaryFk
     if (!(err instanceof ProveSandboxApiMisuseError)) throw err
     return { kind: 'rejected', reasonCode: 'missing_fk_leaf_path', hint: `--args ${err.message}` }
   }
-}
-
-/**
- * `kovo.bind({ guardAnchor, guardScope })`: a non-empty `relPath:line` anchor and an optional `target` (default) /
- * `sibling` scope. The anchor's shape and AST guard are verified by the host at settlement, never trusted here.
- */
-function guardAnchorOf(rawAnchor: unknown, rawScope: unknown): ProofScriptGuardAnchor {
-  if (typeof rawAnchor !== 'string' || rawAnchor.trim().length === 0) {
-    throw new ProveSandboxApiMisuseError(
-      "kovo.bind guardAnchor: expected a non-empty 'relPath:line' string (guardScope needs a guardAnchor)",
-      KOVO_BIND_USAGE,
-    )
-  }
-  if (rawScope !== undefined && !isOwnKey(GUARD_SCOPES, rawScope)) {
-    throw new ProveSandboxApiMisuseError(
-      "kovo.bind guardScope: expected 'target' or 'sibling'",
-      KOVO_BIND_USAGE,
-    )
-  }
-  return { anchor: rawAnchor.trim(), scope: isOwnKey(GUARD_SCOPES, rawScope) ? rawScope : 'target' }
 }

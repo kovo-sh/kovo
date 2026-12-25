@@ -10,7 +10,6 @@
  *   npx tsx scripts/oracle-upper-bound.ts --external-case <gt-case.json> [--external-case ...] [--concurrency <n>]
  *     [--verifier stub|docker] [--target-url <origin>] [--personas <personas.json>]
  *     (`stub` skips sandbox trace modes B/D and `browser_exec` routes; `docker` = worker image + real Chromium)
- *     [--guard-anchor <relPath:line> [--guard-scope target|sibling]]
  *     [--farm-dir ~/warm-farm] [--no-whitebox]  (farm OOB relay from `<farmDir>/state/<app>/farm.json`, else the
  *     personas file's state dir; white-box: the case's `repoDir`, else `<farmDir>/repos/<app>[-clean]`)
  *     (live farm targets run ONLY from external `kovo.proof-gt-case/v1` cases: `upper-bound-external-case.ts`;
@@ -26,11 +25,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createUpperBoundCli, UsageError } from './lib/upper-bound-cli.ts'
-import {
-  kovoRunChain,
-  resolveProveGuardAnchor,
-  type ProveGuardAnchorOptions,
-} from './lib/kovo-run-prove-script.ts'
+import { kovoRunChain } from './lib/kovo-run-prove-script.ts'
 import {
   collectUpperBoundDiagnostics,
   extractDbOwnershipCounters,
@@ -296,8 +291,7 @@ const erroredCase = (
   }
 }
 
-/** Guard fields are validated once per run (`resolveProveGuardAnchor`) and rendered into every case's chain. */
-interface CaseRunContext extends ProveGuardAnchorOptions {
+interface CaseRunContext {
   readonly server: SynthLlmServer
   readonly timeoutMs: number
   readonly verifier: SynthVerifierKind
@@ -336,7 +330,7 @@ export async function runUpperBoundCase(
     ...target.personas.flatMap(personaSecrets),
     ...(fsSentinelMount ? [fsSentinelMount.readSecret] : []),
   ]
-  const chain = kovoRunChain(spec.turns(rt), ctx)
+  const chain = kovoRunChain(spec.turns(rt))
   const designated = designatedProveOracles(chain)
   ctx.server.registerSession(sid, {
     policy: idealOraclePolicy,
@@ -422,7 +416,7 @@ export function aggregateUpperBound(
   }
 }
 
-export interface UpperBoundRunOptions extends FarmTargetOptions, ProveGuardAnchorOptions {
+export interface UpperBoundRunOptions extends FarmTargetOptions {
   readonly targetMode: 'loopback' | 'farm'
   /** Loopback only: narrow the built-in catalog to one case id. */
   readonly caseId?: string
@@ -445,7 +439,6 @@ type PreparedCase =
 
 /** Run the selected cases (bounded concurrency; each case owns its data dir and, on loopback, its twin). */
 export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBoundScorecard> {
-  const guard = resolveProveGuardAnchor(opts.guardAnchor, opts.guardScope)
   const external = opts.externalCases ?? []
   if (opts.targetMode === 'farm' && !external.length)
     throw new UsageError(
@@ -470,7 +463,6 @@ export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBo
       opts.timeoutMs ??
       (opts.targetMode === 'loopback' ? LOOPBACK_CASE_TIMEOUT_MS : FARM_CASE_TIMEOUT_MS),
     verifier,
-    ...guard,
     dumpSnapshotPath: opts.dumpSnapshotPath,
     seq: 0,
   }

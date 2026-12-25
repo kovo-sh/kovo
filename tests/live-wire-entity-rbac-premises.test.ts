@@ -170,7 +170,6 @@ async function settle(twin: Twin) {
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses,
       ensureAnonControl: async () => undefined,
-      scriptGuardAnchor: null,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       onCounter: (k: string) => void counters.set(k, (counters.get(k) ?? 0) + 1),
       hostOrder: sequentialRoundHostOrder(() => round),

@@ -66,8 +66,6 @@ export interface RolePremiseGapFacts {
   readonly unresolved: DynamicPremiseUnresolvedReason | null
   readonly writeDenialWitnesses: number
   readonly writeDenialRoutes: readonly string[]
-  /** Why the mounted repo auto-bound no route guard (`null`: bound, or no repo / fact view). */
-  readonly autoGuardUnresolved: string | null
   readonly peerPivot: RolePremisePeerPivot | null
   /** Advisory: another tenant's recorded refusal on the probe's operation, settled by tenancy (`null`: none recorded). */
   readonly crossTenantPivot: TenancyTopologyGapFacts | null
