@@ -84,7 +84,7 @@ const settleRejected = (ledger: SwarmRouteLedger, opId: string): void =>
   )
 
 describe('(a) a read prove never retires the state-changing methods on the same resource', () => {
-  test('unprobedRouteFamilies keeps /api/items until every sent method is settled', () => {
+  test('unprobedRouteFamilies keeps /api/items until every sent method is confirmed', () => {
     const { ledger, fold } = ledgerOf()
     fold([
       ex('alice', 'GET', '/api/items/1', 200),
@@ -103,7 +103,7 @@ describe('(a) a read prove never retires the state-changing methods on the same 
       ledger.settleProve(
         proveDispositionOf(
           { oracle: 'cross_tenant_read', opId: `${method} /api/items/1` },
-          { confirmed: false, reasonCode: 'not_applicable' },
+          { confirmed: true, receiptId: 'rc-1' },
         ),
       )
     settle('DELETE')
