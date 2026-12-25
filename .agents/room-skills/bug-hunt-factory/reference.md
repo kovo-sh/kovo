@@ -69,8 +69,8 @@ Every lens prompt MUST:
   concrete probe strings);
 - return structured rows only:
   `{ severity: P0|P1|P2, file, line, symbol, class, summary, failureScenario, confidence }`
-  (`class` = short kebab-case failure class: `lost-update`, `lease-leak`, `silent-catch`, `unbounded-cap`, `over-veto`, ...;
-  `over-veto` rows also carry `tpTwin` and `cleanTwin`: one-line exchange summaries of the rejected true positive and its clean twin).
+  (`class` = short kebab-case failure class: `lost-update`, `lease-leak`, `silent-catch`, `unbounded-cap`, `over-veto`, `recall-drop`, ...;
+  `over-veto` and `recall-drop` rows also carry `tpTwin` and `cleanTwin`: one-line exchange summaries of the rejected true positive and its clean twin).
 
 ## 3c. Proof-Carrying Lens
 
@@ -79,7 +79,7 @@ node scripts/kovo-dispatch.mjs --stream "bh-proof-<slug>-<short-sha>" --prompt-f
   --model opus --mode implement --hold
 ```
 
-**Over-veto rows (TP-twin proof):** inline this task in the proof brief, since remote workers cannot see scratch files.
+**Over-veto and recall-drop rows (TP-twin proof):** inline this task in the proof brief, since remote workers cannot see scratch files.
 
 1. Read the veto or reject path at HEAD and at the parent commit (`git show <parent>:<path>`); the true positive must be a real flaw on a real-shaped app with clean, host-attested wire evidence.
 2. Write the smallest domain-named test under `tests/` (< 5 s, existing corpus or fixture helpers) with both arms: the TP twin asserts it confirms (fails on HEAD if the candidate is right), and the clean twin (flaw removed) asserts it rejects (must pass on HEAD).
@@ -87,7 +87,7 @@ node scripts/kovo-dispatch.mjs --stream "bh-proof-<slug>-<short-sha>" --prompt-f
 4. Commit the test even though it fails, so the fix stream can reuse it, and end the commit body and final message with one line:
 
    ```text
-   Proof-verdict: {"verdict":"CONFIRMED|REFUTED|INCONCLUSIVE","kind":"over-veto","test":"<path>","failingAssertion":"<one line>","confirmsAtParent":true|false|null,"cleanTwinRejects":true|false,"notes":"<<=3 lines>"}
+   Proof-verdict: {"verdict":"CONFIRMED|REFUTED|INCONCLUSIVE","kind":"over-veto|recall-drop","test":"<path>","failingAssertion":"<one line>","confirmsAtParent":true|false|null,"cleanTwinRejects":true|false,"notes":"<<=3 lines>"}
    ```
 
    `CONFIRMED` needs the TP arm to fail on HEAD and the clean twin to reject on HEAD; `REFUTED` if the true positive is not a real flaw or its evidence is not wire-attested.

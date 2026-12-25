@@ -50,7 +50,7 @@ Dispatch per the Pool column below ([`reference.md` §2](reference.md#2-batch-ma
 | Sibling sweep        | `--pool auto`                | Covers `siblingSweeps` — every P0/P1 fixed since the last audit gets a whole-repo sweep for the same defect shape on its first hit |
 | D (soaks)            | `$0` CLI                     | 50-seed Synth-LLM soak (`chaos-fuzzer` + `adversarial-liar`, 25 seeds each)                                                        |
 
-- **`over-veto` rows** (Lens A `delta`): when a delta adds or tightens a veto or reject path, also report class `over-veto`, a realistic true positive the new veto rejects, with its TP twin and clean twin ([`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)); every such row goes to Step 3c.
+- **False-negative rows** (Lens A `delta`): every delta also reports the recall it may lose: class `over-veto` (a new or tightened veto or reject path rejects a realistic true positive) or `recall-drop` (a silent fail-closed drop, a narrowed matcher, or a dropped header, signal or param), each with its TP twin and clean twin ([`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)); every such row goes to Step 3c.
 - **`golden-arch` lens** (in `LENSES`): audits the 9 [AGENTS.md](../../../AGENTS.md#golden-architecture) tenets; rows use class `golden-arch-t<N>-*` with an AST, `rg`, or failing-test repro; proven rows → coord-backlog `systemic`; recurring classes → Step 3d.
 
 ```bash
@@ -62,7 +62,7 @@ Inspect soak output with a short `node -e` over `ok`, `invariantViolations`, and
 
 ## Step 3 — On-demand milestone sweep
 
-Only on explicit operator ask or post-council landing: add 2 cross-family read-only Gemini seats (`--model carbon` + `--model neon-xhigh`, `--mode research --allow-gemini-research`) and a 100-seed soak (`--seeds 50` per policy).
+Only on explicit operator ask or post-council landing: run [dual-model-recall-audit](../dual-model-recall-audit/SKILL.md) (one `opus-cyber` false-negative hunt plus a Neon High falsifier) and a 100-seed soak (`--seeds 50` per policy).
 
 ## Step 3b — Prosecutor pass
 
@@ -74,7 +74,7 @@ concrete failing scenario, then either promote to P1 (record it, route to Step 3
 For each P1 candidate, dispatch one `opus` `--mode implement` job with `--hold` on a throwaway `bh-proof-<sha>` branch to
 write a failing test or a base-vs-head harness. Its result decides confirmation, the test is reused by the fix stream, and
 the throwaway branch never merges ([`reference.md` §3c](reference.md#3c-proof-carrying-lens)).
-Every `over-veto` row gets a TP-twin proof; only a `CONFIRMED` verdict makes it P1.
+Every `over-veto` or `recall-drop` row gets a TP-twin proof; only a `CONFIRMED` verdict makes it P1.
 
 ## Step 3d — Recurring-class escalation
 
