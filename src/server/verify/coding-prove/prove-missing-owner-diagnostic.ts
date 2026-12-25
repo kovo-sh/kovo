@@ -7,11 +7,7 @@
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../run-status.ts'
-import {
-  deferredSetupLine,
-  redirectCreatedSetupOf,
-  redirectedSetupLine,
-} from './prove-redirect-create.ts'
+import { redirectCreatedSetupOf } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   ineligibleTargetedIdNote,
@@ -165,11 +161,10 @@ function missingVictimHop(
     return {
       reasonCode: 'setup_rejected_non2xx',
       hint:
-        redirectedSetupLine(exchanges, setups, seeds) ??
         `The target rejected the owner setup carrying victimCanary (${setups.map(e => stepOf(exchanges, e)).join(', ')}` +
-          `${otherNote}); a 4xx / 5xx step's trace err: tag carries its structured error. ` +
-          'A rejected write never seeds victim state. Keep the existing mint and fix the setup request (required fields, ' +
-          `CSRF) until it returns 2xx; ${setupStrictFormatAdvice(mode)}.`,
+        `${otherNote}); a 4xx / 5xx step's trace err: tag carries its structured error. ` +
+        'A rejected write never seeds victim state. Keep the existing mint and fix the setup request (required fields, ' +
+        `CSRF) until it returns 2xx; ${setupStrictFormatAdvice(mode)}.`,
     }
   }
   if (seedSends.length > 0 && ownerSends.length === 0) {
@@ -192,7 +187,6 @@ function missingVictimHop(
   return {
     reasonCode: 'missing_host_victim_canary',
     hint:
-      (deferredSetupLine(exchanges, seeds) ?? '') +
       (mode === 'write' ? '' : mutationSeedKindLine(canaries, exchanges)) +
       (mode === 'delete' ? deleteSeedPairLine(canaries, exchanges) : '') +
       ineligibleTargetedIdNote(exchanges) +

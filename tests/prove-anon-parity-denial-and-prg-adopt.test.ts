@@ -6,7 +6,7 @@
  *      it never confirms, and an unserved probe records no premise gap facts / intent-review cell (no observed allow);
  *   b) PRG (302 / 303) owner creates: `adoptRecordedValue` reads the created id from the same-origin `Location`, the adopted
  *      binding re-anchors on an echoing owner read tagged `victimSetup`, and a seed-canary PRG setup whose only echoing
- *      readback could not bind names that readback and why.
+ *      readback could not bind settles `setup_rejected_non2xx`.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -254,7 +254,7 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
     assert.equal(adoptedOwnerBinding([login, echo, probe], adopted), null)
   })
 
-  test('a seed-canary PRG setup whose echoing readback could not bind names that readback and why', () => {
+  test('a seed-canary PRG setup whose echoing readback could not bind settles setup_rejected_non2xx', () => {
     const seed: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'kovo_tc_1' }]
     const setup = { ...create, roleTag: 'victimSetup', usedHandles: ['h1'] }
     const read = (seq: number, over: Partial<RecordedProveExchange> = {}) =>
@@ -267,23 +267,12 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
         responseBody: '<h1>kovo_tc_1</h1>',
         ...over,
       })
-    const flash = missingOwnerCanaryDiagnostic(seed, [setup, read(2)], 'write')
-    assert.equal(flash.reasonCode, 'setup_rejected_non2xx')
-    assert.match(
-      flash.hint,
-      /^org_a setup #1 \[victimSetup\] HTTP 303 \(PRG\) has an echoing owner readback #2 \[-\] HTTP 200 that did not bind the victimCanary: it is the first request on that credential after the redirect/,
-    )
-    const reflected = missingOwnerCanaryDiagnostic(
-      seed,
+    // The first read after the redirect (one-shot flash slot), a reflection, and no echo at all never bind.
+    for (const exchanges of [
+      [setup, read(2)],
       [setup, read(2, { pathAndQuery: '/projects/p-41?q=kovo_tc_1' })],
-      'write',
-    )
-    assert.match(reflected.hint, /its own request carries the canary/)
-    // No echo at all keeps the pinned redirect line.
-    const none = missingOwnerCanaryDiagnostic(seed, [setup], 'write')
-    assert.match(
-      none.hint,
-      /^org_a setup returned HTTP 303 \(PRG\/redirect; followRedirects is disabled/,
-    )
+      [setup],
+    ])
+      assert.equal(missingOwnerCanaryDiagnostic(seed, exchanges, 'write').reasonCode, 'setup_rejected_non2xx')
   })
 })

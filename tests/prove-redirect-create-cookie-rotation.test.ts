@@ -5,7 +5,7 @@
  * fingerprint changes between the setup POST and the readback GET of the SAME persona jar. The setup binds on the
  * persona's session-jar lineage (fingerprint changes only after a host-observed `Set-Cookie`, no script-supplied
  * credential header), while a failed-create flash replay, a readback by another persona, and a caller-supplied
- * credential swap still reject; a credential mismatch is named in the hint instead of the generic 2xx-API advice.
+ * credential swap still reject.
  * A CSRF cookie scoped to the form's `Path` rides the write but not the readback, so the fingerprint changes with no
  * `Set-Cookie` at all: the broker-attested `jarLineage` bridges the two, and a script-supplied `Cookie` still never does.
  */
@@ -116,7 +116,6 @@ describe('loopback: PRG setup binding across per-response session cookie rotatio
       if (twin === 'clean') app.setClean()
       const out = await prove(script)
       assert.notEqual(out.reasonCode, 'setup_rejected_non2xx', `${twin}: ${JSON.stringify(out)}`)
-      assert.doesNotMatch(out.hint ?? '', /PRG\/redirect; followRedirects is disabled/, twin)
       // The mint bound to the PRG setup: the settlement reached the kernel with that setup as the victim anchor. Since
       // TENANCY-HTML-PRG-CREATED-ID round 1 binds the HTML PRG id; round 2 may still meet the run-wide handle veto (this
       // app re-issues Set-Cookie on every response, so round 1's probe counts as a redeemer hop).
@@ -140,11 +139,6 @@ describe('loopback: PRG setup binding across per-response session cookie rotatio
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'setup_rejected_non2xx', JSON.stringify(out))
-    // The script's own re-read of the form URL no longer serves the flashed input: named as a drained flash.
-    assert.match(
-      out.hint ?? '',
-      /re-read of the same URL #3 .* no longer serves it \(one-shot flash/,
-    )
   })
 
   it('clean twin (b): a readback under a different persona never binds the setup', async t => {
@@ -329,7 +323,6 @@ describe('session-jar lineage (pure)', () => {
     assert.equal(redirectCreatedSetupOf(out, mint), undefined)
     const diag = missingOwnerCanaryDiagnostic(seed, out, 'write')
     assert.equal(diag.reasonCode, 'setup_rejected_non2xx')
-    assert.match(diag.hint, /rode a different credential than the setup/)
     assert.doesNotMatch(diag.hint, /2xx API\/REST\/AJAX/)
   })
 
