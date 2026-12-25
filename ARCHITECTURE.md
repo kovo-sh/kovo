@@ -138,7 +138,7 @@ flowchart TD
 **Phase 0: Recon.** `phase0-recon.ts` (5.8k LOC) crawls and extracts routes from static framework
 patterns, JS request shapes, tRPC procedures, OpenAPI/GraphQL specs and manifests
 (`extractStaticFrameworkRoutes`, `harvestJsRequestParams`, `rankAndClusterAstRoutes`).
-`exec-recon-planner.ts` turns the result into lanes and ready steps. Checkpoint: `ExecutionCheckpoint = 'phase0'`.
+`exec-recon-planner.ts` turns the result into lanes and ready steps.
 
 **Phase A: code-first + floor.** It runs before any agent dispatch, with its own wall-clock share
 (`PHASE_A_FLOOR_WALL_CLOCK_SHARE`) and a split request budget
@@ -203,7 +203,7 @@ slices only (see `AGENTS.md`).
 
 | File                               |  LOC | Role                                                                                                                                                                                 | Key symbols                                                                                     |
 | ---------------------------------- | ---: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| `src/server/execution.ts`          | 4363 | Run lifecycle, phase sequencing, budgets, finalize                                                                                                                                   | `Execution`, `execution`, `ExecutionCheckpoint`, `resolvePhaseAFloorWallClockMs`                |
+| `src/server/execution.ts`          | 4363 | Run lifecycle, phase sequencing, budgets, finalize                                                                                                                                   | `Execution`, `execution`, `resolvePhaseAFloorWallClockMs`                |
 | `src/server/exec-dispatch.ts`      | 3596 | Scheduling policy, origin-unavailability reconciliation, per-run orchestration state store                                                                                           | `RunOrchestrationStateStore`, `reconcileUnavailableOriginSteps`, `resolvePhaseRequestBudgets`   |
 | `src/server/exec-worker-runner.ts` |   50 | Terminal assignment handoff + persona-clone disposal (v5–v8 worker plumbing deleted in KILL-DEAD-ENGINE Tier A)                                                                      | `ExecWorkerRunner`, `ExecWorkerHost`                                                            |
 | `src/server/exec-verify.ts`        | 2769 | Bridges agent submissions to the proof kernel                                                                                                                                        | `ExecVerifier`, `runAgentScriptProof`, `syncVerifyArtifactsToLedger`, `extractAgentProofTarget` |

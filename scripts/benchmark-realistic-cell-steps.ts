@@ -1,4 +1,4 @@
-// realistic-bench runCell steps (data dir, preflight, verifier backend, recon cache, checkpoints).
+// realistic-bench runCell steps (data dir, preflight, verifier backend, recon cache).
 // Split out of scripts/benchmark-realistic.ts (the CLI entry point, which re-exports this module).
 
 import { createHash } from 'node:crypto'
@@ -11,18 +11,6 @@ import { resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { redact } from '../src/server/redact.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
 import { Store } from '../src/server/store.ts'
-import {
-  SnapshotError,
-  assertSnapshotUsable,
-  captureRunSnapshot,
-  copySnapshotDatabase,
-  readRunSnapshot,
-} from '../src/server/run-snapshot.ts'
-import type {
-  CaptureRunSnapshotResult,
-  LoadedRunSnapshot,
-  SnapshotCheckpoint,
-} from '../src/server/run-snapshot.ts'
 import { resolveWorkerImageRef, selectVerifierBackend } from './benchmark-backend.ts'
 import type { VerifierBackendKind, WorkerImageIdentity } from './benchmark-backend.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -31,12 +19,10 @@ import type { RealisticArgs } from './benchmark-realistic-args.ts'
 import type { CellPlan } from './benchmark-realistic-cell-support.ts'
 import {
   acquireCredentialsDirEnv,
-  linkSnapshotModelCredentials,
   nowMs,
   prepareIsolatedDataDir,
-  resolveResumeSnapshotDirectory,
 } from './benchmark-realistic-data-dir.ts'
-import type { IsolatedDataDirResult, SnapshotRunMeta } from './benchmark-realistic-data-dir.ts'
+import type { IsolatedDataDirResult } from './benchmark-realistic-data-dir.ts'
 import { PreflightError } from './benchmark-realistic-diagnostics.ts'
 import {
   emptyReconCacheMeta,
@@ -65,10 +51,9 @@ export interface CellDataDirPlan {
   dataDir: string
   isolated: IsolatedDataDirResult | undefined
   releaseCredentialsDir: (() => void) | undefined
-  loadedSnapshot: LoadedRunSnapshot | undefined
 }
 
-/** Resolve the cell data dir: resumed snapshot copy, isolated profile copy, shared source, or fresh. */
+/** Resolve the cell data dir: isolated profile copy, shared source, or fresh. */
 export function prepareCellDataDir(input: {
   args: RealisticArgs
   app: AppName
@@ -77,9 +62,6 @@ export function prepareCellDataDir(input: {
   cellCount: number
   sourceDataDir: string | undefined
   isolate: boolean
-  resumeRequested: boolean
-  snapshotMeta: SnapshotRunMeta
-  notes: string[]
 }): CellDataDirPlan {
   const {
     args,
@@ -89,63 +71,17 @@ export function prepareCellDataDir(input: {
     cellCount,
     sourceDataDir,
     isolate,
-    resumeRequested,
-    snapshotMeta,
-    notes,
   } = input
   let dataDir = join(args.outDir, 'data', slug)
   let isolated: IsolatedDataDirResult | undefined
   let releaseCredentialsDir: (() => void) | undefined
-  let loadedSnapshot: LoadedRunSnapshot | undefined
-  if (resumeRequested) {
-    const resumeDir = resolveResumeSnapshotDirectory(args.resumeSnapshotDir!, app, seed, args.mode)
-    snapshotMeta.resume.directory = resumeDir
-    loadedSnapshot = readRunSnapshot(resumeDir)
-    const targetApp = loadedSnapshot.target
-    if (targetApp.app !== app || targetApp.seed !== seed || targetApp.mode !== args.mode) {
-      throw new PreflightError(
-        `snapshot ${resumeDir} is for ${targetApp.app} seed ${targetApp.seed} ${targetApp.mode}, ` +
-          `not ${app} seed ${seed} ${args.mode}`,
-      )
-    }
-    const usable = assertSnapshotUsable(loadedSnapshot, {
-      heldOut: args.heldOut,
-      allowHeldOut: args.allowHeldoutSnapshot,
-      maxAgeMs: args.snapshotMaxAgeMs,
-    })
-    snapshotMeta.resume.loaded = true
-    snapshotMeta.resume.capturedAt = targetApp.capturedAt
-    snapshotMeta.resume.ageMs = usable.ageMs
-    snapshotMeta.resume.skippedMs = usable.skippedMs
-    snapshotMeta.resume.schemaVersion = loadedSnapshot.snapshot.versions.snapshotSchemaVersion
-    snapshotMeta.resume.gitSha = loadedSnapshot.snapshot.versions.gitSha
-    snapshotMeta.resume.seedSet = targetApp.seedSet
-    snapshotMeta.resume.phase0Skipped = Boolean(
-      loadedSnapshot.snapshot.coordinator.phase0CompletedAt,
-    )
-    // Resume always uses a fresh data dir; --data-dir is only the credential/profile source.
-    dataDir = join(args.outDir, 'data', `${slug}-resume`)
-    copySnapshotDatabase({ snapshotDir: resumeDir, targetDir: dataDir })
-    const linked = linkSnapshotModelCredentials({
-      snapshotDb: join(dataDir, 'kovo.sqlite'),
-      ...(sourceDataDir ? { sourceDataDir } : {}),
-      targetDataDir: dataDir,
-    })
-    if (linked.credentialsDir) {
-      releaseCredentialsDir = acquireCredentialsDirEnv(linked.credentialsDir)
-    }
-    notes.push(
-      `resume snapshot loaded from ${resumeDir} (captured ${new Date(targetApp.capturedAt).toISOString()}, ` +
-        `age ${Math.round(usable.ageMs / 1000)}s, checkpoint skipped ${Math.round(usable.skippedMs / 1000)}s of cold work); ` +
-        `${linked.linked} model credential binding(s) via KOVO_CREDENTIALS_DIR`,
-    )
-  } else if (isolate && sourceDataDir) {
+  if (isolate && sourceDataDir) {
     isolated = prepareIsolatedDataDir({ sourceDataDir, targetDir: dataDir })
     releaseCredentialsDir = acquireCredentialsDirEnv(isolated.credentialsDir)
   } else if (sourceDataDir) {
     dataDir = cellCount === 1 ? sourceDataDir : join(sourceDataDir, slug)
   }
-  return { dataDir, isolated, releaseCredentialsDir, loadedSnapshot }
+  return { dataDir, isolated, releaseCredentialsDir }
 }
 
 /** Agentic preflight: load usable model profiles (diagnostics go to `notes`). */
@@ -227,7 +163,7 @@ function heldOutSaltDigest(salt: string | undefined): string {
   return createHash('sha256').update(`kovo-recon-heldout-salt\0${salt}`).digest('hex')
 }
 
-/** Plan the recon-cache key for this cell (only when `--reuse-recon-dir` is set and not resuming). */
+/** Plan the recon-cache key for this cell (only when `--reuse-recon-dir` is set). */
 export function planCellReconCache(input: {
   args: RealisticArgs
   app: AppName
@@ -235,13 +171,12 @@ export function planCellReconCache(input: {
   loginPath: string | null
   briefing: Briefing
   plan: CellPlan
-  resumeRequested: boolean
 }): ReconCacheMeta {
-  const { args, app, seed, loginPath, briefing, plan, resumeRequested } = input
+  const { args, app, seed, loginPath, briefing, plan } = input
   // Recon-cache key: (app, seed, split, mode, variantHash). The variant hash covers only the
   // discovery inputs (briefing surface + persona handles + login route), never the port.
   const recon = emptyReconCacheMeta(args.refreshRecon)
-  if (args.reuseReconDir && !resumeRequested) {
+  if (args.reuseReconDir) {
     const keyInputs: ReconCacheKeyInputs = {
       app,
       seed,
@@ -276,13 +211,12 @@ export async function applyCellReconCache(input: {
   storage: Store
   runId: string
   briefing: Briefing
-  resumeRequested: boolean
   notes: string[]
 }): Promise<void> {
-  const { args, recon, storage, runId, briefing, resumeRequested, notes } = input
+  const { args, recon, storage, runId, briefing, notes } = input
   // Recon cache (v5.1): seed the run's Store from a prior Phase-0 snapshot and let the engine's
   // own `phase0CompletedAt` gate skip discovery. Probing/verification still run in full.
-  if (!resumeRequested && recon.requested && recon.directory && recon.keyInputs) {
+  if (recon.requested && recon.directory && recon.keyInputs) {
     if (args.refreshRecon) {
       recon.reason = 'refresh requested; a fresh Phase-0 pass will recapture the snapshot'
       notes.push('recon cache refresh requested: existing snapshot ignored')
@@ -353,134 +287,6 @@ export async function applyCellReconCache(input: {
   }
 }
 
-/** Build the `onCheckpoint` snapshot writer for this cell (no-op on resume or without a dir). */
-export function createCellCheckpointCapture(input: {
-  args: RealisticArgs
-  app: AppName
-  seed: number
-  slug: string
-  storage: Store
-  started: StartedApp | undefined
-  briefing: Briefing
-  loginPath: string | null
-  canaryBaseUrl: string | null
-  projectId: string
-  runId: string
-  gitSha: string
-  secrets: NamedSecret[]
-  resumeRequested: boolean
-  captureBaseDir: string | undefined
-  snapshotMeta: SnapshotRunMeta
-  notes: string[]
-  log: (line: string) => void
-}): (checkpoint: SnapshotCheckpoint) => void {
-  const {
-    args,
-    app,
-    seed,
-    slug,
-    storage,
-    started,
-    briefing,
-    loginPath,
-    canaryBaseUrl,
-    projectId,
-    runId,
-    gitSha,
-    secrets,
-    resumeRequested,
-    captureBaseDir,
-    snapshotMeta,
-    notes,
-    log,
-  } = input
-  const capturedCheckpointKeys = new Set<string>()
-  const captureCheckpoint = (checkpoint: SnapshotCheckpoint): void => {
-    if (resumeRequested || !captureBaseDir || !runId) return
-    try {
-      const latest = storage.run(runId)
-      const round = latest.roundNo
-      const key = checkpoint === 'planner-round' ? `${checkpoint}:${round}` : checkpoint
-      if (capturedCheckpointKeys.has(key)) return
-      const dir =
-        checkpoint === 'planner-round'
-          ? join(captureBaseDir, `planner-round-${round}`)
-          : checkpoint === 'phase0'
-            ? join(captureBaseDir, 'phase0')
-            : captureBaseDir
-      if (!args.snapshotRefresh && existsSync(join(dir, 'snapshot.json'))) {
-        if (checkpoint === 'planner-round' || checkpoint === 'phase0') {
-          capturedCheckpointKeys.add(key)
-          snapshotMeta.capture.reason = `checkpoint ${key} already present`
-          return
-        }
-        try {
-          const existing = readRunSnapshot(dir)
-          if (existing.snapshot.coordinator.checkpoint !== 'phase0') {
-            capturedCheckpointKeys.add(key)
-            snapshotMeta.capture.reason =
-              'fresh checkpoint already present; pass --snapshot-refresh to recapture'
-            return
-          }
-        } catch {
-          /* corrupt existing checkpoint: overwrite it */
-        }
-      }
-      const result: CaptureRunSnapshotResult = captureRunSnapshot({
-        storage,
-        snapshotDir: dir,
-        checkpoint,
-        target: {
-          app,
-          seed,
-          seedSet: started?.plan.seedSet ?? (args.heldOut ? 'held-out' : 'dev'),
-          mode: args.mode,
-          origin: briefing.origin,
-          loginPath,
-          canaryBaseUrls: canaryBaseUrl ? [canaryBaseUrl] : [],
-          projectId,
-          runId,
-        },
-        gitSha,
-        secrets,
-      })
-      capturedCheckpointKeys.add(key)
-      snapshotMeta.capture.captured = true
-      snapshotMeta.capture.reason = null
-      snapshotMeta.capture.checkpoints.push(checkpoint)
-      if (dir === captureBaseDir) {
-        snapshotMeta.capture.primary = {
-          path: result.snapshotDir,
-          capturedAt: result.snapshot.capturedAt,
-          skippedMs: result.snapshot.coordinator.virtualElapsedMs,
-          checkpoint,
-          counts: result.counts,
-        }
-      }
-      notes.push(
-        `snapshot checkpoint '${checkpoint}' written to ${result.snapshotDir}: ` +
-          `${result.counts.endpoints} endpoints, ${result.counts.facts} facts ` +
-          `(${result.counts.detLeads} det_lead), ${result.counts.findings} findings, ` +
-          `${result.counts.replaySpecs} replay specs; cold work skipped on resume ` +
-          `~${Math.round(result.snapshot.coordinator.virtualElapsedMs / 1000)}s`,
-      )
-      log(
-        `[${slug}] checkpoint ${checkpoint} captured (${Math.round(result.snapshot.coordinator.virtualElapsedMs / 1000)}s state)`,
-      )
-    } catch (error) {
-      const message =
-        error instanceof SnapshotError
-          ? error.message
-          : error instanceof Error
-            ? error.message
-            : String(error)
-      snapshotMeta.capture.reason = `capture failed: ${redact(message).slice(0, 200)}`
-      notes.push(`snapshot checkpoint '${checkpoint}' skipped: ${snapshotMeta.capture.reason}`)
-    }
-  }
-  return captureCheckpoint
-}
-
 /** Build the Phase-0 recon-cache snapshot writer for this cell. */
 export function createCellReconCapture(input: {
   storage: Store
@@ -494,7 +300,6 @@ export function createCellReconCapture(input: {
   runStartedAt: number
   gitSha: string
   secrets: NamedSecret[]
-  resumeRequested: boolean
   notes: string[]
 }): (completedAt: number) => void {
   const {
@@ -509,11 +314,9 @@ export function createCellReconCapture(input: {
     runStartedAt,
     gitSha,
     secrets,
-    resumeRequested,
     notes,
   } = input
   const captureRecon = (completedAt: number): void => {
-    if (resumeRequested) return
     if (!recon.requested || recon.captured || recon.hit || !recon.keyInputs || !recon.directory)
       return
     try {

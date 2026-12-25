@@ -748,7 +748,7 @@ footer { color: var(--ink-3); font-size: 12.5px; padding: 30px 0 0; }
   ]
   function M(id, path, loc, group, role, syms, deps, extra) { return { id: id, path: path, loc: loc, group: group, role: role, syms: syms, deps: deps || [], retiring: !!(extra && extra.retiring) } }
   var MODS = [
-    M('execution', 'src/server/execution.ts', 4363, 'orch', 'Run lifecycle: phase sequencing, budgets, finalize.', ['Execution', 'ExecutionCheckpoint', 'resolvePhaseAFloorWallClockMs', 'settleCodeAuditSuspects', 'promoteSemanticAuditSuspects'],
+    M('execution', 'src/server/execution.ts', 4363, 'orch', 'Run lifecycle: phase sequencing, budgets, finalize.', ['Execution', 'resolvePhaseAFloorWallClockMs', 'settleCodeAuditSuspects', 'promoteSemanticAuditSuspects'],
       ['exec-dispatch', 'exec-floor-lane', 'exec-worker-runner', 'exec-verify', 'exec-recon-planner', 'agent-session', 'graph-coordinator', 'broker', 'canary-broker', 'dedupe', 'derived-custody', 'lab-runner', 'patch-workflow', 'persona-vault', 'redact', 'replay-verifier', 'schema', 'scope-policy', 'static-workspace-snapshot', 'store', 'worker-backend']),
     M('exec-dispatch', 'src/server/exec-dispatch.ts', 3596, 'orch', 'Scheduling policy, probe selection, frontier wave control.', ['FrontierWaveController', 'evaluateDispatchStop', 'resolvePhaseRequestBudgets', 'formatHopCheckpointForAssignment'],
       ['agent-prompts', 'agent-session', 'capability-ledger', 'dedupe', 'frontier-scheduler', 'graph-coordinator', 'schema', 'store']),

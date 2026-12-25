@@ -31,7 +31,6 @@
     "src/server/orchestration/assignments/exec-dispatch.ts": 3,
     "src/server/protocol/slot-codec-framings.ts": 1,
     "src/server/remediation/spi.ts": 1,
-    "src/server/run-snapshot.ts": 2,
     "src/server/runtime/llm/provider-core-pool.ts": 1,
     "src/server/runtime/llm/provider-core-tool-args.ts": 1,
     "src/server/runtime/sandbox/untrusted-compute-pool-core.ts": 2,

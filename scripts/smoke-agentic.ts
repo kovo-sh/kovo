@@ -49,16 +49,13 @@ export {
   assignmentP50Ms,
   confirmedVulnerabilityCounts,
   latestRunState,
-  runtimeConfirmedFindingIds,
   spentUsd,
 } from './lib/smoke-agentic-sqlite.ts'
 export {
-  bestSnapshotDir,
   computeCellAccounting,
   confirmedSiteIds,
   conversionOf,
   countCrashes,
-  hasSnapshot,
   preservedSiteIds,
   readJson,
   resolveLiftBaseline,
@@ -104,11 +101,10 @@ Tier 0 (<90 s, $0):
   archetype must be dismissed; if any confirms, Tier 0 exits non-zero.
 
 Tier 1 (~6 min, ~$1, three parallel cells):
-  1. paired lift       acme-saas post-floor snapshot, 300 s agentic; reports net-new
+  1. paired lift       acme-saas cold run, 300 s agentic; reports net-new
                        vs the floor and floor preservation.
-  2. rotating app      shopflow or opsportal post-floor snapshot, 300 s; rotates by
-                       --cell-index or deterministically from seed/SHA. Missing snapshot
-                       falls back to a cold run and captures a snapshot for next time.
+  2. rotating app      shopflow or opsportal cold run, 300 s; rotates by
+                       --cell-index or deterministically from seed/SHA.
   3. precision trap    hardened zero-vuln target with writable-looking decoys, 240 s;
                        any confirmed vulnerability finding fails the cell.
 
@@ -125,7 +121,8 @@ Flags:
   --out-dir <path>          artifacts (default .kovo/smoke-battery)
   --data-dir <path>         Kovo data dir (default $KOVO_DATA_DIR or
                             $HOME/guardian-data)
-  --snapshot-root <path>    post-floor checkpoints (default <out-dir>/snapshots)
+  --snapshot-root <path>    holds baseline/<app>-seed<n>-grey-box.json floor scorecards
+                            (default <out-dir>/snapshots)
   --floor-scorecard <path>  pinned baseline floor scorecard used for net-new/preservation
                             (required with or instead of --lift-baseline; otherwise UNMEASURED)
   --lift-baseline <n>       explicit prior agentic net-new baseline (no default; UNMEASURED if omitted without pinned --floor-scorecard)
@@ -377,10 +374,8 @@ async function runTierOne(opts: SmokeArgs, report: SmokeReport): Promise<void> {
     floorScorecard: opts.floorScorecard,
     snapshotRoot: opts.snapshotRoot,
     defaultSnapshotRoot: join(DEFAULT_OUT, 'snapshots'),
-    snapshotDir: liftPlan.snapshot,
     app: liftPlan.app,
     seed: opts.seed,
-    liftTargets: lift.cell.targets,
   })
   const hasPinnedBaseline = Boolean(opts.floorScorecard && baseline?.source === 'floor-scorecard')
   report.gates = evaluateGates({

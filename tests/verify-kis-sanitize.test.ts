@@ -335,3 +335,34 @@ test('own `__proto__` keys survive sanitization as own properties, with their va
   assert.match(nested.password, /^kis-fp:[0-9a-f]{16}$/)
   assert.equal(JSON.stringify(body.list), '[{"__proto__":"x"}]')
 })
+
+test('secrets at depth 40 are redacted, shared references stay sanitized and a cycle fails closed', () => {
+  const deep = (leaf: unknown): unknown => {
+    let out = leaf
+    for (let i = 0; i < 40; i += 1) out = i % 2 === 0 ? { child: out } : [out]
+    return out
+  }
+  const shared = { password: 'hunter2-shared' }
+  const out = sanitizeKernelInputSnapshot(
+    snapshot([
+      fact({
+        exchangeId: 'x1',
+        requestBody: deep({ password: 'hunter2-deep', note: `saw ${JWT}`, title: CANARY }),
+        responseJson: [shared, shared],
+      }),
+    ]),
+  )
+  const json = JSON.stringify(out.facts)
+  for (const secret of ['hunter2-deep', 'hunter2-shared', JWT])
+    assert.equal(json.includes(secret), false, secret)
+  assert.ok(json.includes(CANARY), 'the canary leaf survives at depth 40')
+  assert.equal(json.match(/"password":"kis-fp:/g)?.length, 3)
+
+  const cyclic: Record<string, unknown> = { password: 'hunter2-cycle' }
+  cyclic.self = cyclic
+  assert.throws(
+    () =>
+      sanitizeKernelInputSnapshot(snapshot([fact({ exchangeId: 'x1', requestBody: cyclic })])),
+    /cyclic/,
+  )
+})

@@ -118,26 +118,30 @@ function addNonEmptyStrings(out: Set<string>, values: readonly unknown[]): void 
   }
 }
 
-function collectNestedEvidenceIds(value: unknown, out: Set<string>, depth = 0): void {
-  if (depth > 10 || value == null || typeof value !== 'object') return
-  if (Array.isArray(value)) {
-    for (const item of value) collectNestedEvidenceIds(item, out, depth + 1)
-    return
-  }
-  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    if (entry == null) continue
-    if (NESTED_EVIDENCE_KEY_RE.test(key)) {
-      if (typeof entry === 'string' && entry.trim().length > 0) {
-        out.add(entry.trim())
-        continue
-      }
-      if (Array.isArray(entry)) {
-        addNonEmptyStrings(out, entry)
-        continue
-      }
+/** Every cited ID at any depth: an iterative walk, so no nesting level is dropped and none overflows the stack. */
+function collectNestedEvidenceIds(root: unknown, out: Set<string>): void {
+  const seen = new WeakSet<object>()
+  const stack: unknown[] = [root]
+  while (stack.length > 0) {
+    const value = stack.pop()
+    if (value == null || typeof value !== 'object' || seen.has(value)) continue
+    seen.add(value)
+    if (Array.isArray(value)) {
+      for (const item of value) stack.push(item)
+      continue
     }
-    if (typeof entry === 'object') {
-      collectNestedEvidenceIds(entry, out, depth + 1)
+    for (const [key, entry] of Object.entries(value)) {
+      if (NESTED_EVIDENCE_KEY_RE.test(key)) {
+        if (typeof entry === 'string') {
+          addNonEmptyStrings(out, [entry])
+          continue
+        }
+        if (Array.isArray(entry)) {
+          addNonEmptyStrings(out, entry)
+          continue
+        }
+      }
+      stack.push(entry)
     }
   }
 }

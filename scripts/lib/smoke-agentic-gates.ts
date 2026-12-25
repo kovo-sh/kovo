@@ -8,7 +8,7 @@ export interface CellMetrics {
   id: string
   kind: 'lift' | 'rotation' | 'trap'
   app: string
-  source: 'snapshot' | 'cold' | 'local'
+  source: 'cold' | 'local'
   targets: number
   confirmed: number
   precision: number

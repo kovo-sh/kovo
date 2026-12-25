@@ -240,12 +240,6 @@ export interface ExecutionOptions extends ExecutionWallClockOptions {
    */
   maxDurationMs?: number
   /**
-   * Phase/planner-round boundary hook (v5.1 snapshot resume). Called *outside* SQLite
-   * transactions with a run id and a boundary label; the harness may capture a checkpoint here.
-   * Throwing is swallowed so a best-effort snapshot can never disturb the engine.
-   */
-  onCheckpoint?: (event: { runId: string; checkpoint: ExecutionCheckpoint }) => void
-  /**
    * v6 budget split: per-phase request allowances (see `PhaseRequestBudgets`). Omit both to keep
    * the legacy single shared `run.budgetRequests` behavior. `KOVO_FLOOR_REQUEST_BUDGET` /
    * `KOVO_AGENT_REQUEST_BUDGET` are the env equivalents.
@@ -269,8 +263,6 @@ export interface ExecutionOptions extends ExecutionWallClockOptions {
   /** Engine collaborator, defaulting to the production coding swarm in both turn-source modes. */
   engine?: KovoEngine
 }
-
-export type ExecutionCheckpoint = 'phase0' | 'deterministic-lane' | 'post-floor' | 'planner-round'
 
 /**
  * The scheduler facade: owns run state, collaborators and composition wiring, and composes the standalone
@@ -346,7 +338,6 @@ export class Execution {
   activeDetLeadRunId: string | null = null
   readonly detLeadConsumed = new Set<string>()
   readonly detLeadConsumedByRun = this.runState.mapView('detLeadConsumedIds')
-  readonly onCheckpoint?: (event: { runId: string; checkpoint: ExecutionCheckpoint }) => void
   private readonly workerConcurrencyOverride?: number
   private readonly turnTimeouts?: V9TurnTimeoutOverrides
   private readonly engine: KovoEngine
@@ -385,7 +376,6 @@ export class Execution {
       mountedRepoCount: projectId => this.projectReposMount(projectId).mountedRepos.length,
       event: (id, k, m, d) => this.safeEvent(id, k, m, d),
     }, options.maxDurationMs, options.requestedMaxDurationMs)
-    this.onCheckpoint = options.onCheckpoint
     if (options.turnTimeouts) this.turnTimeouts = { ...options.turnTimeouts }
     const concOverride = Number(options.workerConcurrencyOverride)
     this.workerConcurrencyOverride = Number.isFinite(concOverride) && concOverride > 0

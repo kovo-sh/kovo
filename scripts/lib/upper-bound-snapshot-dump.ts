@@ -37,6 +37,7 @@ const canonical = (name: string): string => resolveOracleRoute(name)?.canonical 
 /** Every persisted `kernel_input_snapshots.oracle` capsule family (closed: a new family must declare its scope). */
 type PersistedKisOracle =
   | KisKernelFamily
+  | 'header_contract'
   | 'matrix_sweep'
   | 'oob_custody'
   | typeof KIS_CAUSAL_ORACLE

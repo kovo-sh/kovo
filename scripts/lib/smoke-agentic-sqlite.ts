@@ -26,24 +26,6 @@ function readDb<T>(dbPath: string, read: (db: DatabaseSync) => T): DbRead<T> {
   }
 }
 
-/**
- * Active `runtime_confirmed` finding IDs from a `kovo.sqlite` DB (snapshot or resumed). Used to attribute
- * `claimed_without_impact` rows on `--resume-snapshot` scorecards strictly to findings that were already
- * `runtime_confirmed` at snapshot capture — never to unverified post-resume claims. An unreadable DB credits
- * nothing (preserved floor sites only ever lower the gated conversion when missing).
- */
-export function runtimeConfirmedFindingIds(dbPath: string): Set<string> {
-  const r = readDb(dbPath, db => {
-    const rows = db
-      .prepare(
-        "select id from findings where verification_class = 'runtime_confirmed' and superseded_by_finding_id is null",
-      )
-      .all() as Array<{ id?: string }>
-    return new Set(rows.map(row => String(row.id ?? '')).filter(Boolean))
-  })
-  return r.kind === 'ok' ? r.value : new Set()
-}
-
 /** p50 of assignment wall time from worker.started/complete/failed/canceled events (`null` fails the p50 gate). */
 export function assignmentP50Ms(dbPath: string): number | null {
   const r = readDb(dbPath, db => {

@@ -1,6 +1,6 @@
 /**
  * QA held-out integrity guard: `--held-out --reuse-recon` must never reuse a Phase-0 recon snapshot
- * across held-out salts. The CLI refuses it (SNAPSHOT_HELDOUT_REFUSED, same as the run-snapshot path)
+ * across held-out salts. The CLI refuses it (SNAPSHOT_HELDOUT_REFUSED)
  * without `--allow-heldout-snapshot`; with the flag, the cache key is bound to the salt.
  */
 import assert from 'node:assert/strict'
@@ -61,7 +61,6 @@ test('held-out recon cache key is bound to the salt (black-box: no routes in the
         loginPath: null,
         briefing: { apiReference: undefined } as unknown as Briefing,
         plan: { personas: [{ handle: 'p1' }] } as unknown as CellPlan,
-        resumeRequested: false,
       })
     } finally {
       if (previous === undefined) delete process.env.KOVO_RB_HELDOUT_SALT

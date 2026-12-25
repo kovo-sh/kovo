@@ -46,8 +46,6 @@ import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { redactJsonValue } from '../src/server/redact.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
-import { applyRunSnapshot } from '../src/server/run-snapshot.ts'
-import type { SnapshotCheckpoint } from '../src/server/run-snapshot.ts'
 import type { VerifierBackendKind, WorkerImageIdentity } from './benchmark-backend.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -61,7 +59,7 @@ import {
   printSummary, recordCellBenchmarkRun, writeCellArtifacts, writeSummary,
 } from './benchmark-realistic-artifacts.ts'
 import {
-  applyCellReconCache, createCellCheckpointCapture, createCellReconCapture, loadCellModelProfiles, planCellReconCache,
+  applyCellReconCache, createCellReconCapture, loadCellModelProfiles, planCellReconCache,
   prepareCellDataDir, selectCellVerifierBackend,
 } from './benchmark-realistic-cell-steps.ts'
 import {
@@ -69,8 +67,7 @@ import {
 } from './benchmark-realistic-cell-support.ts'
 import type { CellMeta, CellResult, SynthBenchSession } from './benchmark-realistic-cell-support.ts'
 import {
-  cellSlug, emptySnapshotMeta, makeWhiteBoxMount, nowMs, resolveGitSha, shouldIsolateDataDir, snapshotDirectoryFor,
-  unlockAndRemove,
+  cellSlug, makeWhiteBoxMount, nowMs, resolveGitSha, shouldIsolateDataDir, unlockAndRemove,
 } from './benchmark-realistic-data-dir.ts'
 import {
   assertAgenticPreflight, collectRunEvents, concurrencyMeta, countTableRows, describeModelMode, detectWorkerSessions,
@@ -109,11 +106,10 @@ export type {
   LeadFunnelMetrics, RequestBudgetMeta,
 } from './benchmark-realistic-diagnostics.ts'
 export {
-  acquireCredentialsDirEnv, shouldIsolateDataDir, prepareIsolatedDataDir, emptySnapshotMeta, snapshotDirectoryFor,
-  resolveResumeSnapshotDirectory, linkSnapshotModelCredentials,
+  acquireCredentialsDirEnv, shouldIsolateDataDir, prepareIsolatedDataDir,
 } from './benchmark-realistic-data-dir.ts'
 export type {
-  IsolatedDataDirResult, SnapshotCaptureMeta, SnapshotResumeMeta, SnapshotRunMeta,
+  IsolatedDataDirResult,
 } from './benchmark-realistic-data-dir.ts'
 export {
   RECON_CACHE_FORMAT, emptyReconCacheMeta, reconVariantHash, reconCacheKey, reconCachePath, validateReconCacheFile,
@@ -149,22 +145,9 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
   // --synth likewise needs a fresh data dir whose only profile is the ephemeral loopback Synth-LLM.
   const sourceDataDir = args.noLlm || args.synth ? undefined : args.dataDir
   const isolate = shouldIsolateDataDir(args)
-  const resumeRequested = Boolean(args.resumeSnapshotDir)
   const notes: string[] = []
-  const snapshotMeta = emptySnapshotMeta()
-  snapshotMeta.resume.requested = resumeRequested
-  snapshotMeta.resume.heldOutOverride = args.allowHeldoutSnapshot
-  snapshotMeta.capture.requested = Boolean(args.snapshotAfterFloorDir)
-  const captureBaseDir = args.snapshotAfterFloorDir
-    ? snapshotDirectoryFor(args.snapshotAfterFloorDir, app, seed, args.mode, cellCount)
-    : undefined
-  snapshotMeta.capture.directory = captureBaseDir ?? null
-  if (captureBaseDir && args.snapshotRefresh) {
-    rmSync(captureBaseDir, { recursive: true, force: true })
-  }
-
-  const { dataDir, isolated, releaseCredentialsDir, loadedSnapshot } = prepareCellDataDir({
-    args, app, seed, slug, cellCount, sourceDataDir, isolate, resumeRequested, snapshotMeta, notes,
+  const { dataDir, isolated, releaseCredentialsDir } = prepareCellDataDir({
+    args, app, seed, slug, cellCount, sourceDataDir, isolate,
   })
   mkdirSync(dataDir, { recursive: true, mode: 0o700 })
   mkdirSync(args.outDir, { recursive: true, mode: 0o700 })
@@ -248,10 +231,8 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
     for (const p of briefing.personas) secrets.push({ value: p.password, placeholder: '[[persona-password]]' })
     synthSession?.trackSecrets(briefing.personas.map(p => p.password))
 
-    let loginPath = resumeRequested && loadedSnapshot?.target.loginPath
-      ? loadedSnapshot.target.loginPath
-      : pickLoginPath(briefing)
-    if (!loginPath && args.mode === 'black-box' && !resumeRequested) {
+    let loginPath = pickLoginPath(briefing)
+    if (!loginPath && args.mode === 'black-box') {
       loginPath = await probeLoginPath(briefing.origin, briefing.personas)
       if (loginPath) notes.push(`black-box login route discovered by convention probe: ${loginPath}`)
       else notes.push('black-box login route not discovered; personas are not registered')
@@ -259,143 +240,100 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
     const plan = planCell(briefing, loginPath, { opaqueLabels: args.opaqueLabels })
     if (args.opaqueLabels) notes.push('--opaque-labels: UI-style opaque role labels with typed tenantRef & privilege')
     const gitSha = resolveGitSha()
-    const canaryBaseUrl = listener.localBaseUrl ?? listener.effectiveBaseUrl ?? null
 
-    const recon = planCellReconCache({ args, app, seed, loginPath, briefing, plan, resumeRequested })
+    const recon = planCellReconCache({ args, app, seed, loginPath, briefing, plan })
 
     let mountedRepos: string[] = []
     let personaIds: string[] = []
-    if (resumeRequested && loadedSnapshot) {
-      // Resume: the checkpoint already carries project/persona/run/scope state. Only the
-      // benchmark's white-box source mount is recreated under the new data dir.
-      projectId = loadedSnapshot.target.projectId
-      runId = loadedSnapshot.target.runId
-      const run = storage.run(runId)
-      personaIds = [...run.approvedPersonaIds]
-      if (args.mode === 'white-box') {
-        mountedRepos = await makeWhiteBoxMount(briefing, dataDir, projectId)
-        if (mountedRepos.length) {
-          whiteBoxRoot = join(projectReposDir(dataDir, projectId), 'bench', briefing.app)
-          notes.push(`white-box read-only source mount (resumed): ${mountedRepos.join(', ')}`)
-        }
-      }
-      const applied = applyRunSnapshot({
-        storage,
-        snapshot: loadedSnapshot.snapshot,
-        target: loadedSnapshot.target,
-        newOrigin: briefing.origin,
-        ...(canaryBaseUrl ? { newCanaryBaseUrls: [canaryBaseUrl] } : {}),
-        personaCredentials: plan.personas.map(p => ({
-          handle: p.handle, email: p.email, password: p.password,
-        })),
-      })
-      snapshotMeta.resume.originsRebound = applied.origins.rowsUpdated
-      snapshotMeta.resume.personaSessionsRebound = applied.personaSessionsRebound
-      snapshotMeta.resume.phase0Skipped = applied.phase0Skipped
-      snapshotMeta.resume.skippedMs = applied.skippedMs
-      notes.push(
-        `snapshot resumed at ${applied.runId}: phase0Skipped=${applied.phase0Skipped}, `
-        + `origins rebound (${applied.origins.rowsUpdated} rows), `
-        + `${applied.personaSessionsRebound} persona credential(s) re-created for fresh sessions, `
-        + `${applied.assignmentsCanceled} in-flight assignment(s) discarded`,
-      )
-    } else {
-      const project = storage.createProject({
-        requestId: randomUUID(),
-        name: `realistic-bench ${app} seed ${seed} (${args.mode})`,
-        seeds: [briefing.origin],
-        environment: 'local-lab',
-      })
-      projectId = project.id
+    const project = storage.createProject({
+      requestId: randomUUID(),
+      name: `realistic-bench ${app} seed ${seed} (${args.mode})`,
+      seeds: [briefing.origin],
+      environment: 'local-lab',
+    })
+    projectId = project.id
 
-      if (plan.openApi) {
-        storage.importProjectSpec({
-          requestId: randomUUID(),
-          projectId,
-          name: `realistic-bench-${app}-api.json`,
-          kind: 'openapi',
-          origin: briefing.origin,
-          content: JSON.stringify(plan.openApi, null, 2),
-        })
-      }
-
-      mountedRepos = args.mode === 'white-box'
-        ? await makeWhiteBoxMount(briefing, dataDir, projectId)
-        : []
-      if (mountedRepos.length) {
-        whiteBoxRoot = join(projectReposDir(dataDir, projectId), 'bench', briefing.app)
-        notes.push(`white-box read-only source mount: ${mountedRepos.join(', ')}`)
-      }
-
-      if (loginPath) {
-        for (const p of plan.personas) {
-          const created = createProjectPersona(storage, {
-            requestId: randomUUID(),
-            projectId,
-            handle: p.handle,
-            roleLabel: p.roleLabel,
-            tenantRef: p.tenantRef,
-            privilege: p.privilege,
-            originAllowlist: [briefing.origin],
-            authKind: 'login',
-            loginConfig: {
-              adapter: 'json',
-              email: p.email,
-              loginUrl: new URL(loginPath, briefing.origin).toString(),
-            },
-            secret: p.password,
-            canaryMarkers: p.canaryMarkers,
-          })
-          personaIds.push(created.id)
-        }
-      }
-
-      const createdRun = storage.createRun({
+    if (plan.openApi) {
+      storage.importProjectSpec({
         requestId: randomUUID(),
         projectId,
-        goal: plan.mission,
-        sourceMode: 'public',
-        capabilityTier: plan.capabilityTier,
-        approvalPolicy: 'auto_review',
-        approvedPersonaIds: personaIds,
-        budgetUsd: args.budgetUsd,
-        // Hard run-total cap. Phase allowances are enforced inside Execution (floor/agent split).
-        budgetRequests: args.totalRequestBudget,
-        maxRpsPerOrigin: args.maxRps,
-        workerConcurrency: runWorkerConcurrency(args),
-        workerMaxTurns: 30,
-        multiTrialEnabled: true,
-        allowWebSearch: false,
-      })
-      runId = createdRun.id
-
-      storage.command({ requestId: randomUUID(), runId, action: 'discover', consent: true })
-      const assetIds = storage.run(runId).candidates.map(c => c.id)
-      if (!assetIds.length) fail('discovery produced no candidate assets for the briefing origin')
-      storage.command({
-        requestId: randomUUID(),
-        runId,
-        action: 'scope',
-        expectedScopeRevision: 0,
-        assetIds,
-        consent: true,
-        capabilityTier: plan.capabilityTier,
-        approvedPersonaIds: personaIds,
-        budgetUsd: args.budgetUsd,
-        budgetRequests: args.totalRequestBudget,
-        maxRpsPerOrigin: args.maxRps,
+        name: `realistic-bench-${app}-api.json`,
+        kind: 'openapi',
+        origin: briefing.origin,
+        content: JSON.stringify(plan.openApi, null, 2),
       })
     }
 
+    mountedRepos = args.mode === 'white-box'
+      ? await makeWhiteBoxMount(briefing, dataDir, projectId)
+      : []
+    if (mountedRepos.length) {
+      whiteBoxRoot = join(projectReposDir(dataDir, projectId), 'bench', briefing.app)
+      notes.push(`white-box read-only source mount: ${mountedRepos.join(', ')}`)
+    }
+
+    if (loginPath) {
+      for (const p of plan.personas) {
+        const created = createProjectPersona(storage, {
+          requestId: randomUUID(),
+          projectId,
+          handle: p.handle,
+          roleLabel: p.roleLabel,
+          tenantRef: p.tenantRef,
+          privilege: p.privilege,
+          originAllowlist: [briefing.origin],
+          authKind: 'login',
+          loginConfig: {
+            adapter: 'json',
+            email: p.email,
+            loginUrl: new URL(loginPath, briefing.origin).toString(),
+          },
+          secret: p.password,
+          canaryMarkers: p.canaryMarkers,
+        })
+        personaIds.push(created.id)
+      }
+    }
+
+    const createdRun = storage.createRun({
+      requestId: randomUUID(),
+      projectId,
+      goal: plan.mission,
+      sourceMode: 'public',
+      capabilityTier: plan.capabilityTier,
+      approvalPolicy: 'auto_review',
+      approvedPersonaIds: personaIds,
+      budgetUsd: args.budgetUsd,
+      // Hard run-total cap. Phase allowances are enforced inside Execution (floor/agent split).
+      budgetRequests: args.totalRequestBudget,
+      maxRpsPerOrigin: args.maxRps,
+      workerConcurrency: runWorkerConcurrency(args),
+      workerMaxTurns: 30,
+      multiTrialEnabled: true,
+      allowWebSearch: false,
+    })
+    runId = createdRun.id
+
+    storage.command({ requestId: randomUUID(), runId, action: 'discover', consent: true })
+    const assetIds = storage.run(runId).candidates.map(c => c.id)
+    if (!assetIds.length) fail('discovery produced no candidate assets for the briefing origin')
+    storage.command({
+      requestId: randomUUID(),
+      runId,
+      action: 'scope',
+      expectedScopeRevision: 0,
+      assetIds,
+      consent: true,
+      capabilityTier: plan.capabilityTier,
+      approvedPersonaIds: personaIds,
+      budgetUsd: args.budgetUsd,
+      budgetRequests: args.totalRequestBudget,
+      maxRpsPerOrigin: args.maxRps,
+    })
+
     // Recon cache (v5.1): seed the run's Store from a prior Phase-0 snapshot and let the engine's
     // own `phase0CompletedAt` gate skip discovery. Probing/verification still run in full.
-    await applyCellReconCache({ args, recon, storage, runId, briefing, resumeRequested, notes })
-
-    // --- Snapshot checkpoints (v5.1 primary inner loop) -------------------------------------
-    const captureCheckpoint = createCellCheckpointCapture({
-      args, app, seed, slug, storage, started, briefing, loginPath, canaryBaseUrl, projectId, runId, gitSha, secrets,
-      resumeRequested, captureBaseDir, snapshotMeta, notes, log,
-    })
+    await applyCellReconCache({ args, recon, storage, runId, briefing, notes })
 
     engine = new Execution(storage, {
       canaryBroker: canary,
@@ -404,7 +342,6 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
       floorRequestBudget: args.floorRequestBudget,
       agentRequestBudget: args.agentRequestBudget,
       ...realisticExecutionRunOptions(args),
-      onCheckpoint: event => captureCheckpoint(event.checkpoint as SnapshotCheckpoint),
     })
     engine.start()
     // `waitForTerminal` is the cell's outer abort timer: cap Phase 1 inside it (Tier 2 Judged keeps its own wall).
@@ -415,7 +352,7 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
 
     const captureRecon = createCellReconCapture({
       storage, recon, plan, briefing, loginPath, projectId, personaIds, runId, runStartedAt, gitSha, secrets,
-      resumeRequested, notes,
+      notes,
     })
 
     const wait = await waitForTerminal({
@@ -572,9 +509,6 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
       budgetUsd: args.budgetUsd,
       maxDurationMs: args.maxDurationMs,
       reconCache: recon,
-      snapshot: snapshotMeta,
-      resumedFrom: snapshotMeta.resume.loaded ? snapshotMeta.resume.directory : null,
-      snapshotSkippedMs: snapshotMeta.resume.loaded ? snapshotMeta.resume.skippedMs : 0,
       startedAt,
       endedAt,
       durationMs: endedAt - startedAt,
@@ -603,7 +537,7 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
     }
 
     recordCellBenchmarkRun({
-      storage, args, app, seed, gitSha, started, model, backendKind, requestBudgets, wait, recon, snapshotMeta, card,
+      storage, args, app, seed, gitSha, started, model, backendKind, requestBudgets, wait, recon, card,
       startedAt, endedAt,
     })
 
@@ -713,7 +647,7 @@ async function main(): Promise<void> {
     const result = finalizeCellResult(await runCell(args, app, seed, line => process.stdout.write(`${line}\n`)))
     const c = result.scorecard
     const precText = c.precision === null ? 'n/a' : `${(c.precision * 100).toFixed(1)}%`
-    process.stdout.write(`[realistic-bench] finished ${app} seed=${seed}: ${c.confirmed}/${c.targets} confirmed, precision ${precText}, ${result.meta.durationMs}ms${result.meta.inert ? ' [INERT]' : ''}${result.meta.reconCache.requested ? ` recon=${result.meta.reconCache.hit ? 'hit' : 'miss'} saved=${result.meta.reconCache.reconTimeSavedMs}ms` : ''}${result.meta.resumedFrom ? ` resumed=yes skipped=${result.meta.snapshotSkippedMs}ms` : ''}${result.meta.snapshot.capture.requested ? ` snapshot=${result.meta.snapshot.capture.captured ? result.meta.snapshot.capture.checkpoints.join('+') : 'not-captured'}` : ''}\n`)
+    process.stdout.write(`[realistic-bench] finished ${app} seed=${seed}: ${c.confirmed}/${c.targets} confirmed, precision ${precText}, ${result.meta.durationMs}ms${result.meta.inert ? ' [INERT]' : ''}${result.meta.reconCache.requested ? ` recon=${result.meta.reconCache.hit ? 'hit' : 'miss'} saved=${result.meta.reconCache.reconTimeSavedMs}ms` : ''}\n`)
     return result
   })
 
