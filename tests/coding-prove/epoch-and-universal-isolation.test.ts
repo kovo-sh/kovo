@@ -462,9 +462,12 @@ describe('an eager refuter the target did not answer is unsent, never a pass', (
     t: TestContext,
     code: Code,
     replies: readonly (number | 'drop_connection')[],
+    probeStatus = 200,
   ) {
     const wire = { armed: false, reads: 0 }
     const app = itemsApp(BASE, false, req => {
+      if (!wire.armed && req.actor === 'attacker' && probeStatus !== 200)
+        return [probeStatus, { error: 'injected' }]
       if (!wire.armed || !isRefuterRead(code, req)) return null
       const reply = replies[wire.reads++]
       if (reply === undefined || reply === 'drop_connection') return reply ?? null
@@ -486,12 +489,15 @@ describe('an eager refuter the target did not answer is unsent, never a pass', (
         : { method: 'GET', url: `${BASE}/${id}` }),
       role: 'probe',
     })
-    assert.equal(probe.status, 200)
+    assert.equal(probe.status, probeStatus)
     wire.armed = true
     const plan = { mode: 'read', owner, beforeRead: undefined, afterRead: undefined } as const
     const settle = () => completeTenancyCausalArms(core, state, probe, plan)
     const resent = () => round.count('coding_prove.refuters.origin_down_resend')
-    return { settle, resent, wire }
+    /** The host's replay of the probe request (as a jar replay sends it), answered by the app. */
+    const replayProbe = () =>
+      dispatchExchange(core, state, 'attacker', { method: 'GET', url: probe.pathAndQuery })
+    return { settle, resent, wire, replayProbe }
   }
 
   const CODES: readonly Code[] = ['owner_probe_readback', 'prober_listing', 'prober_source_read']
@@ -529,6 +535,18 @@ describe('an eager refuter the target did not answer is unsent, never a pass', (
       assert.deepEqual([wire.reads, resent()], [1, 0])
     })
   }
+
+  test('a probe that was never served owes no veto: the kernel names its refusal', async t => {
+    const { settle, wire } = await arms(t, 'prober_listing', [503, 503], 503)
+    assert.equal((await settle()).kind, 'completed')
+    assert.equal(wire.reads, 2)
+  })
+
+  test('a served replay of a refused probe owes the veto again', async t => {
+    const { settle, replayProbe } = await arms(t, 'prober_listing', [503, 503], 503)
+    assert.equal((await replayProbe()).status, 200)
+    assert.equal((await settle()).kind, 'refuter_unsent')
+  })
 
   /** The whole prove host over the items app; `steps`: the prober's own reads before the create / after it. */
   async function prove(

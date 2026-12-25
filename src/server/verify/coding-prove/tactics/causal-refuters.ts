@@ -200,6 +200,19 @@ const sameProbeRequest = (e: RecordedRoundExchange, probe: RecordedRoundExchange
 const isProberExchange = (e: RecordedRoundExchange, probe: RecordedRoundExchange): boolean =>
   e.actorPersona === probe.actorPersona && e.actorTenant === probe.actorTenant
 
+/**
+ * The target served the prober this probe's read, so a missing refuter could hide a veto. Any served send of the request
+ * counts: a jar replay of the probe may be judged in its place without a new refuter. A read never served can only be
+ * rejected, and the kernel names why (its refusal decides whether the obligation stays owed).
+ */
+const probeReadServed = (
+  exchanges: readonly RecordedRoundExchange[],
+  probe: RecordedRoundExchange,
+): boolean =>
+  exchanges.some(
+    e => isProberExchange(e, probe) && sameProbeRequest(e, probe) && isHttp2xx(e.status),
+  )
+
 /** The prober's own `GET` of `path` that could show the object: served, and sequenced after the owner's anchor. */
 const isServedProberRead = (
   e: RecordedRoundExchange,
@@ -409,7 +422,7 @@ function proberSourceReadOf(
 }
 
 /**
- * The broker's result: every refuter was answered (`afterRead`: the host-brokered owner readback the settlement hands
+ * The broker's result: every refuter was answered or the probe's read was never served (`afterRead`: the host-brokered owner readback the settlement hands
  * the kernel, `null`: none sent), or one was not, so the claim must not be judged (`hint` names each unsent read).
  */
 export type TenancyArmsOutcome =
@@ -468,7 +481,8 @@ export async function completeTenancyCausalArms(
     onCounter(`${ARM_COUNTER_FAMILY[o.arm.code]}.${outcomeSuffixOf(o)}`)
     if (o.arm.code === 'after_read_replay' && o.kind !== 'failed') afterRead = o.exchange
   }
-  const unsent = vetoes.flatMap(o => (o.kind === 'failed' ? [unsentReadOf(o)] : []))
+  const vetoOwed = probeReadServed(state.exchanges, probe)
+  const unsent = vetoes.flatMap(o => (vetoOwed && o.kind === 'failed' ? [unsentReadOf(o)] : []))
   const kind = unsent.length > 0 ? 'refuter_unsent' : 'completed'
   onCounter(`coding_prove.causal_arm.tenancy.${kind}`)
   if (kind === 'completed') return { kind, afterRead }
