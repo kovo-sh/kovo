@@ -432,9 +432,11 @@ function worktreeKernelCheck(job, argv, { spawnSync, opts }) {
     timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
     clock: wallClock,
     env: opts.env ?? process.env,
-    runLocal: (a, cwd) => {
-      const r = spawnSync(a[0], a.slice(1), { ...opts, cwd })
-      return { status: r.status ?? null, stdout: `${r.stdout ?? ''}`, stderr: `${r.stderr ?? ''}` }
+    runLocal: (a, cwd, bounds) => {
+      const r = spawnSync(a[0], a.slice(1), { ...opts, cwd, ...bounds })
+      // The spawn error (a timeout's ETIMEDOUT included) is named in the failed gate's detail.
+      const stderr = [r.stderr, r.error?.message].filter(Boolean).join('\n')
+      return { status: r.status ?? null, stdout: `${r.stdout ?? ''}`, stderr }
     },
     scheduler: spawnPoolScheduler,
     say: line => void process.stderr.write(`${line}\n`),
@@ -939,7 +941,11 @@ function reviewChain(job, deps) {
     const fuzzHead = () => branchHeadSha(repoRoot, branch, spawnSync)
     const fuzzDeps = { say, spawnSync, env: opts.env, head: fuzzHead, clock: wallClock }
     // A spent pool capacity wait throws KernelCheckUnplacedError: runKernelReviewChain settles it.
-    const fuzz = cleanTwinFuzzPrecheck(job, { ...fuzzDeps, scheduler: spawnPoolScheduler })
+    const fuzz = cleanTwinFuzzPrecheck(job, {
+      ...fuzzDeps,
+      scheduler: spawnPoolScheduler,
+      timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
+    })
     if (fuzz) return fuzz
     // Deterministic receipt BEFORE the session: the reviewer never idles on full suites (r305-review-receipt.mts).
     const receiptAt = {
