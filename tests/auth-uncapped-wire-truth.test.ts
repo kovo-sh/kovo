@@ -66,7 +66,10 @@ test('a 10 KB bearer sent over loopback is captured whole and leaves no raw byte
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  t.after(() => server.close())
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
   const observer = createAuthWireObserver({
