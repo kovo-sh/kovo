@@ -18,6 +18,7 @@ import { roundDbUniverseOf } from '../src/server/verify/coding-prove/prove-fork-
 import {
   enterSettlementFork,
   openPageDialOf,
+  pageHopDialOf,
   releaseRoundFork,
   runInFork,
   runTwinForks,
@@ -29,6 +30,7 @@ import type {
   ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import { forkPageGuard } from '../src/server/verify/coding-prove/prove-round-browser.ts'
 import { FORK_ALIVE, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -109,7 +111,11 @@ async function labOf(t: TestContext, twin: Twin = 'vulnerable', checkout: Checko
 }
 
 /** One open proof round over the lab, driven hop by hop. */
-async function roundOf(t: TestContext, checkout: Checkout = 'forks') {
+async function roundOf(
+  t: TestContext,
+  checkout: Checkout = 'forks',
+  approved: readonly 'second'[] = ['second'],
+) {
   const lab = await labOf(t, 'vulnerable', checkout)
   const counters: string[] = []
   const second = await serveUniverse(t, 'vulnerable')
@@ -118,7 +124,7 @@ async function roundOf(t: TestContext, checkout: Checkout = 'forks') {
     forkUniverse: lab.forkUniverse,
     runId: 'prove-auto-fork',
     targetOrigin: lab.live.origin,
-    allowedOrigins: [lab.live.origin, second.origin],
+    allowedOrigins: [lab.live.origin, ...approved.map(() => second.origin)],
     personas: loopbackPersonaInfos(PERSONAS),
     onCounter: name => void counters.push(name),
     // The wire edge: a real socket to the universe the hop's own dial names.
@@ -274,24 +280,44 @@ describe('a hop or page no fork serves keeps the live target', () => {
     assert.deepEqual(later.second.hops, [])
   })
 
-  const LOGIN = `await kovo.users.anon.loginAs({ label: 'idp', steps: [{ request: { method: 'POST', url: '/login' } }] })`
   it('the runner replays an auto-forked round once on the live target; an explicit fork is never replayed', async t => {
     const lab = await labOf(t)
+    const second = await serveUniverse(t, 'vulnerable')
     const { host, counters } = loopbackProveHost(t, lab.live.origin, PERSONAS, {
       forkUniverse: lab.forkUniverse,
+      allowedOrigins: [lab.live.origin, second.origin],
     })
+    // The scripted broker grants the target alone, so the live replay's own hop there is refused: caught, never sent.
+    const elsewhere = `await kovo.http('bob', '${second.origin}/login')`
     const replays = () => counters.get('coding_prove.fork.prove_auto_canonical_replay') ?? 0
-    const explicit = `await kovo.fork(async () => {${readNote(LOGIN)}})`
+    const explicit = `await kovo.fork(async () => {${readNote(elsewhere)}})`
     const refused = await host.runProofScript({ ...READ, script: explicit })
     assert.equal(refused.reasonCode, 'fork_scope_unsupported', JSON.stringify(refused))
     assert.equal(replays(), 0)
     assert.deepEqual(lab.live.hops, [])
 
-    const out = await host.runProofScript({ ...READ, script: readNote(LOGIN) })
+    const out = await host.runProofScript({ ...READ, script: readNote(elsewhere) })
     assert.notEqual(out.reasonCode, 'fork_scope_unsupported', JSON.stringify(out))
     assert.ok(replays() >= 1)
-    assert.deepEqual(lab.live.hops.slice(0, 2), ['bob POST /notes', 'anonymous POST /login'])
+    assert.equal(lab.live.hops[0], 'bob POST /notes')
     assert.equal(lab.disposed.length, lab.forks.length)
+  })
+})
+
+describe('a page lives on the round fork alone', () => {
+  it('its hops are noted on that fork, and a mint only the live target witnesses asks for the live replay', async t => {
+    const r = await roundOf(t, 'forks', [])
+    const page = await openPageDialOf(r.core, r.state)
+    assert.ok(page.kind === 'fork' && r.counters.includes('coding_prove.fork.browser_auto_forked'))
+    const noted = t.mock.method(r.core.warmExploreForks, 'noteHop')
+    await forkPageGuard(r.core, r.state, page).admit({ method: 'POST', url: `${r.live.origin}/x` })
+    assert.deepEqual(noted.mock.calls[0]?.arguments, [F1, 'POST'])
+    assert.equal(r.state.fork.canonicalDemanded, false)
+    r.state.oobMints.push({} as (typeof r.state.oobMints)[number])
+    const late = pageHopDialOf(r.core, r.state, page, r.live.origin)
+    await assert.rejects(late, REFUSED)
+    assert.equal(r.state.fork.canonicalDemanded, true)
+    assert.deepEqual(r.live.hops, [])
   })
 })
 

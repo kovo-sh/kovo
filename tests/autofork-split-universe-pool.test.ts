@@ -77,6 +77,7 @@ function exploreLab(forkable: boolean) {
     personas: attestedPersonas([
       testProvePersona('alice', 'tenant-a'),
       testProvePersona('bob', 'tenant-b'),
+      { ...testProvePersona('carol', 'tenant-c'), custody: 'prove_lane' },
     ]),
     browserPort: {
       kind: 'bound',
@@ -150,6 +151,25 @@ describe('every plane of an explore round reads the one universe of the round', 
       assert.deepEqual(lab.admissions, planesOn('live', 'shared_explore'))
     })
   }
+})
+
+describe('a persona reserved for proof rounds opens pages on a fork alone', () => {
+  const RESERVED = `
+    const code = async fn => { try { await fn(); return 'opened' } catch (e) { return e.reasonCode ?? e.message } }
+    return [
+      await code(() => kovo.browser.visit('carol', '/a')),
+      await code(() => kovo.user('carol').newPage()),
+    ]`
+  for (const [forkable, answer, universe] of [
+    [true, 'page opened', ['visit', 'page'].map(p => `${p}@fork-1:isolated_fork_explore`)],
+    [false, 'persona_reserved_for_prove', []],
+  ] as const)
+    it(`${forkable ? 'a forkable lab opens both' : 'the shared live target refuses both'}`, async () => {
+      const lab = exploreLab(forkable)
+      const out = await lab.host.runExploreScript({ script: RESERVED, timeoutMs: 4_000 })
+      assert.deepEqual(out.returnValue, [answer, answer], JSON.stringify(out.error))
+      assert.deepEqual(lab.admissions, universe)
+    })
 })
 
 const RUN = 'run-a'

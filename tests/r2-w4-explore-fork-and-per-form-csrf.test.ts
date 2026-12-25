@@ -162,8 +162,8 @@ const CODE = `const code = async (id, req) => { try { return (await kovo.http(id
 const SIGN_IN = `await kovo.users.anon.loginAs({ label: 'sso', steps: [
   { request: { method: 'POST', url: '/login' }, capture: { kind: 'set_cookie' } }] })`
 
-describe('F-11: a canonical-only plane that runs first pins the explore universe', () => {
-  it('loginAs -> fetch stays on the target that holds the session, under shared recon custody', async t => {
+describe('F-11: a sign-in and every later hop share the one explore universe', () => {
+  it('loginAs -> fetch stays on the fork that holds the session, under isolated fork custody', async t => {
     const lab = await exploreLab(t)
     const got = await lab.explore(`${CODE}
       const fresh = ${SIGN_IN}
@@ -174,16 +174,18 @@ describe('F-11: a canonical-only plane that runs first pins the explore universe
       }`)
     assert.deepEqual(got, {
       me: 200,
-      destructive: 'destructive_refused',
-      reserved: 'persona_reserved_for_prove',
+      // The fork answers both (no session there): a write and a reserved persona reach only the disposable copy.
+      destructive: 401,
+      reserved: 401,
     })
-    assert.equal(lab.checkouts(), 0)
-    assert.deepEqual(lab.fork.hits, [])
-    assert.deepEqual(lab.live.hits, ['POST /login', 'GET /api/me'])
-    assert.ok(lab.custody.every(c => c === 'shared_explore'))
+    assert.equal(lab.checkouts(), 1)
+    const hits = ['POST /login', 'GET /api/me', 'DELETE /api/v1/notes/1', 'GET /api/me']
+    assert.deepEqual(lab.fork.hits, hits)
+    assert.deepEqual(lab.live.hits, [])
+    assert.ok(lab.custody.every(c => c === 'isolated_fork_explore'))
   })
 
-  it('fetch -> loginAs still refuses, and an off-target hop first does not pin the round', async t => {
+  it('fetch -> loginAs signs in on that same fork, and an off-target hop first does not pin the round', async t => {
     const lab = await exploreLab(t)
     const got = await lab.explore(`${CODE}
       const asset = await code('recon_r1', '${lab.assets.origin}/app.js')
@@ -192,9 +194,9 @@ describe('F-11: a canonical-only plane that runs first pins the explore universe
       try { ${SIGN_IN} } catch (e) { signIn = e.reasonCode ?? e.message }
       return { asset, reserved, signIn }`)
     // Both copies answer 401 (no session): the reserved persona reached the disposable fork.
-    assert.deepEqual(got, { asset: 401, reserved: 401, signIn: 'fork_scope_unsupported' })
+    assert.deepEqual(got, { asset: 401, reserved: 401, signIn: 'signed_in' })
     assert.equal(lab.checkouts(), 1)
-    assert.deepEqual(lab.fork.hits, ['GET /api/me'])
+    assert.deepEqual(lab.fork.hits, ['GET /api/me', 'POST /login'])
     assert.deepEqual(lab.live.hits, [])
   })
 })

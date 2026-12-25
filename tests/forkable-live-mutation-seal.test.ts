@@ -212,6 +212,7 @@ describe('a forkable target: a shared principal is never changed on the live tar
     const core = buildProveHostCore(lab.opts)
     const [io, ids] = [{ args: {} }, new Set<string>()]
     const { state } = openRoundSandbox(core, 1, 1, io, ids, new Map(), [], PROOF_ROUND_IO, null)
+    pinCanonicalRound(state.fork)
     const pageWrite = (method: string) =>
       openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL).beforeSend({
         ...{ persona: 'admin', method, url: new URL(BOB, lab.live.origin) },
@@ -227,6 +228,7 @@ describe('a forkable target: a shared principal is never changed on the live tar
     const core = buildProveHostCore(lab.opts)
     const [io, ids] = [{ args: {} }, new Set<string>()]
     const { state } = openRoundSandbox(core, 1, 1, io, ids, new Map(), [], PROOF_ROUND_IO, null)
+    pinCanonicalRound(state.fork)
     const recorder = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
     const send = recorder.beforeSend({
       ...{ persona: 'admin', method: 'PATCH', url: new URL(BOB, lab.live.origin) },
