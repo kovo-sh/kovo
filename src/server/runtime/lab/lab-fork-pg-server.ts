@@ -27,6 +27,7 @@ import { authEnv } from './db-plant-read-session.ts'
 import { snapshotLivePrimary } from './lab-fork-live-primary.ts'
 import { pgConfigArgs } from './lab-fork-pg-config.ts'
 import {
+  PG_PARAMETER_JOURNAL_SQL,
   clonePgServerArgs,
   pgCtlOptions,
   pgJournalRoleFenceSql,
@@ -83,6 +84,8 @@ interface PgEngineFacts {
   /** The live settings each clone starts with, and the ones the offline `S_0` restore server starts with. */
   readonly passthroughArgs: readonly string[]
   readonly restoreArgs: readonly string[]
+  /** The clone's statement journal, with the settings the live server has. */
+  readonly journalArgs: readonly string[]
 }
 
 /** One live PostgreSQL server as the engine and the server itself attest it. */
@@ -213,6 +216,7 @@ async function inspectPgEngine(input: {
     ...{ bootstrapRole, rolePasswords, hba, serverBin },
     passthroughArgs: clonePgServerArgs(args),
     restoreArgs: restorePgServerArgs(args),
+    journalArgs: pgStatementJournalArgs(await sql(PG_PARAMETER_JOURNAL_SQL, 'read', signal)),
   }
   return { port, dataDirectory, socketDirs, facts }
 }
@@ -283,7 +287,7 @@ export const PG_ADAPTER: ClonedServerAdapter<PgLiveConnection, PgEngineFacts> = 
     entrypoint: spec.serverBin,
     args: [
       ...spec.passthroughArgs,
-      ...pgStatementJournalArgs(),
+      ...spec.journalArgs,
       ...['-D', spec.dataDirectory, '-p', String(spec.port), '-c', 'listen_addresses=*'],
     ],
   }),

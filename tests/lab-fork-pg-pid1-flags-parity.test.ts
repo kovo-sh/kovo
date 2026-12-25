@@ -384,7 +384,8 @@ test('mysql: a saved value the live server does not run (PERSIST_ONLY, load OFF)
   }
 })
 
-// The engine helper fails any read of the persistence tables these servers do not have.
+// The engine helper fails any read of a table or variable these servers do not have (persistence, `mysql.role_edges`,
+// `print_identified_with_as_hex`).
 for (const [name, flavor] of [
   ['mariadb', 'mariadb'],
   ['mysql 5.7', 'mysql'],

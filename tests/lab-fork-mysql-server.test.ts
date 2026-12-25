@@ -171,7 +171,7 @@ test('MariaDB 11.4: mariadb* ladder, PID 1 server, socket dir, root admin login,
     !engine.queries.some(q => q.includes('mysqlx_socket')),
     'MariaDB is never asked mysqlx_socket',
   )
-  assert.ok(!engine.queries.some(q => q.includes('print_identified_with_as_hex')))
+  assert.ok(!engine.queries.some(q => q.includes('SET SESSION print_identified_with_as_hex')))
 
   // Step 1: bootstrap drops, the live plugin, roles, then CREATE USER (live hashes), root@localhost and self excluded.
   const pre = lines(staged.get('/kovo-my-pre-users.sql'))
