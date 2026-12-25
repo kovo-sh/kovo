@@ -42,7 +42,7 @@ import {
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../src/server/run-safety-budgets.ts'
 import {
   SseToolCallArgTracker,
-  TOOL_CALL_JSON_REPAIR_HINT,
+  TOOL_CALL_ARGS_ERROR_PREFIX,
 } from '../../src/server/runtime/llm/provider.ts'
 import type { Run, Store as StoreType } from '../../src/server/store.ts'
 import { Store } from '../../src/server/store.ts'
@@ -696,45 +696,19 @@ test('3b: malformed / truncated tool-call JSON yields actionable diagnostics, ne
     script: 'await ctx.http_send("/api/v1/echo", { method: "POST" })',
     secretHandle: 'cap:hop_1:k',
   })
-  const corruptions: Array<{ label: string; raw: string; truncated: boolean }> = [
-    {
-      label: 'truncated mid-string',
-      raw: valid.slice(0, Math.floor(valid.length / 2)),
-      truncated: true,
-    },
-    { label: 'truncated after key', raw: '{"script":', truncated: true },
-    { label: 'trailing comma', raw: '{"a":1,}', truncated: false },
-    { label: 'single quotes', raw: "{'a': 1}", truncated: false },
-    { label: 'array not object', raw: '[1,2,3]', truncated: false },
-    { label: 'bare string', raw: '"just a string"', truncated: false },
-    { label: 'unquoted key', raw: '{a: 1}', truncated: false },
+  const corruptions: Array<{ label: string; raw: string }> = [
+    { label: 'truncated mid-string', raw: valid.slice(0, Math.floor(valid.length / 2)) },
+    { label: 'truncated after key', raw: '{"script":' },
+    { label: 'trailing comma', raw: '{"a":1,}' },
+    { label: 'single quotes', raw: "{'a': 1}" },
+    { label: 'array not object', raw: '[1,2,3]' },
+    { label: 'bare string', raw: '"just a string"' },
+    { label: 'unquoted key', raw: '{a: 1}' },
   ]
-  // Seeded truncations: a cut INSIDE a string literal must classify as truncated_json; a cut on a
-  // structural boundary (after `,` / `:`) is still a crisp repair diagnostic but may read as malformed_json
-  // because classification keys off the V8 SyntaxError wording.
-  const insideString = (prefix: string): boolean => {
-    let inStr = false
-    for (let k = 0; k < prefix.length; k += 1) {
-      if (prefix[k] === '\\' && inStr) {
-        k += 1
-        continue
-      }
-      if (prefix[k] === '"') inStr = !inStr
-    }
-    return inStr
-  }
   for (let i = 0; i < 24; i += 1) {
     const cut = 1 + Math.floor(rng() * (valid.length - 2))
-    corruptions.push({
-      label: `seeded truncation @${cut}`,
-      raw: valid.slice(0, cut),
-      truncated: insideString(valid.slice(0, cut)),
-    })
+    corruptions.push({ label: `seeded truncation @${cut}`, raw: valid.slice(0, cut) })
   }
-  assert.ok(
-    corruptions.filter(c => c.label.startsWith('seeded') && c.truncated).length >= 6,
-    'fuzz covers many in-string truncations',
-  )
   for (const [i, c] of corruptions.entries()) {
     const tracker = new SseToolCallArgTracker()
     // Stream the raw arguments in 3 deltas, as a Responses-API provider would.
@@ -760,14 +734,12 @@ test('3b: malformed / truncated tool-call JSON yields actionable diagnostics, ne
     const diag = tracker.diagnosticForToolCall({ id: `call_${i}`, name: 'kovo_verify' }, 0)
     assert.ok(diag, `${c.label}: must produce a diagnostic (never silently {} )`)
     assert.ok(
-      diag.errorMessage.startsWith(TOOL_CALL_JSON_REPAIR_HINT),
-      `${c.label}: carries repair hint`,
+      diag.errorMessage.startsWith(TOOL_CALL_ARGS_ERROR_PREFIX),
+      `${c.label}: carries the error prefix`,
     )
     assert.equal(diag.rawBytes, Buffer.byteLength(c.raw))
-    if (c.truncated)
-      assert.equal(diag.kind, 'truncated_json', `${c.label}: classified as truncated`)
-    else
-      assert.ok(['truncated_json', 'malformed_json'].includes(diag.kind), `${c.label}: classified`)
+    // Truncation is the wire's finish reason, never a guess from the parser's wording.
+    assert.equal(diag.kind, 'malformed_json', `${c.label}: no truncation signal on the wire`)
     assert.ok(
       diag.parseError.length > 0 && diag.parseError.length <= 160,
       `${c.label}: bounded parse error`,

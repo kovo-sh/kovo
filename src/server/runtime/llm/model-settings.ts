@@ -7,10 +7,9 @@ import { preserveExistingContextWindow, resolveProfilePricing } from '../../prov
 import { classifyProviderFailure, ProviderFailureError, QuotaExhaustedError, testProvider } from './provider.ts'
 import { discoverContextWindow } from './discover-context-window.ts'
 import { decideProfileCooldown } from './failure-policy.ts'
-import { consumeProfileCooldownHandoff } from './provider-stream.ts'
+import type { ProviderFailureCallbackMeta } from './provider-core-options.ts'
 import { redact } from '../../redact.ts'
 import {
-  consumeLatestProviderFailureForProfile,
   isProviderFailureCode,
   type ProviderFailureCode,
 } from './retry-backoff.ts'
@@ -284,51 +283,36 @@ export function recordProfileFailure(
   err: string | Error,
   hard: boolean,
   storage: Store = defaultStore(),
-  meta?: {
-    failureKind?: ProviderFailureCode | null
-    status?: number | null
-    retryAfterMs?: number | null
-    cooldownUntilMs?: number | null
-    burstExhausted?: boolean
-  },
+  meta?: ProviderFailureCallbackMeta,
   now: () => number = liveHostRuntime.wallNow,
 ): void {
   const rawMessage = err instanceof Error ? err.message : String(err)
   const safeError = redact(rawMessage).slice(0, 300)
   const nowMs = now()
-  const handedOff = consumeLatestProviderFailureForProfile(profileId, nowMs)
-  const handedOffCooldown = consumeProfileCooldownHandoff(profileId, nowMs)
   const errKind = typeof err === 'object' && err !== null && 'kind' in err
     ? (err as { kind?: unknown; status?: unknown; retryAfterMs?: unknown })
     : null
-  const classifiedAtOrigin = !meta?.failureKind && !(errKind && isProviderFailureCode(errKind.kind)) && !handedOff
+  const classifiedAtOrigin = !meta?.kind && !(errKind && isProviderFailureCode(errKind.kind))
     ? classifyProviderFailure(err, { profileId })
     : null
-  const resolvedKind: ProviderFailureCode | null = isProviderFailureCode(meta?.failureKind)
-    ? meta.failureKind
+  const resolvedKind: ProviderFailureCode | null = isProviderFailureCode(meta?.kind)
+    ? meta.kind
     : errKind && isProviderFailureCode(errKind.kind)
       ? errKind.kind
-      : handedOff?.kind ?? classifiedAtOrigin?.kind ?? null
+      : classifiedAtOrigin?.kind ?? null
   const resolvedStatus: number | null = typeof meta?.status === 'number'
     ? meta.status
     : typeof errKind?.status === 'number'
       ? errKind.status
-      : handedOff?.status ?? classifiedAtOrigin?.status ?? null
+      : classifiedAtOrigin?.status ?? null
   const resolvedRetryAfterMs: number | null =
     typeof meta?.retryAfterMs === 'number' && Number.isFinite(meta.retryAfterMs)
       ? meta.retryAfterMs
       : typeof errKind?.retryAfterMs === 'number' && Number.isFinite(errKind.retryAfterMs)
         ? errKind.retryAfterMs
-        : typeof handedOffCooldown?.retryAfterMs === 'number' && Number.isFinite(handedOffCooldown.retryAfterMs)
-          ? handedOffCooldown.retryAfterMs
-          : null
-  const resolvedCooldownUntilMs: number | null =
-    typeof meta?.cooldownUntilMs === 'number' && Number.isFinite(meta.cooldownUntilMs)
-      ? meta.cooldownUntilMs
-      : typeof handedOffCooldown?.cooldownUntilMs === 'number' && Number.isFinite(handedOffCooldown.cooldownUntilMs)
-        ? handedOffCooldown.cooldownUntilMs
         : null
-  const isBurstExhausted = Boolean(meta?.burstExhausted || handedOffCooldown?.burstExhausted)
+  const resolvedCooldownUntilMs: number | null =
+    typeof meta?.cooldownUntilMs === 'number' && Number.isFinite(meta.cooldownUntilMs) ? meta.cooldownUntilMs : null
   // W1-C: the persisted circuit decision is the single `FAILURE_POLICY` cooldown table; only the streak state lives here.
   const streak = hard ? 0 : (transientFailures.get(profileId) ?? 0) + 1
   if (hard) transientFailures.delete(profileId)
@@ -337,7 +321,7 @@ export function recordProfileFailure(
     now: nowMs,
     hard,
     kind: resolvedKind,
-    burstExhausted: isBurstExhausted,
+    burstExhausted: meta?.burstExhausted === true,
     streak,
     retryAfterMs: resolvedRetryAfterMs,
     cooldownUntilMs: resolvedCooldownUntilMs,

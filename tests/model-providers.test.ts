@@ -279,7 +279,7 @@ test('rotating a provider key updates every model on it and retires the old key 
   )
 
   recordProfileFailure(first.id, 'HTTP 401 invalid key', true, storage, {
-    failureKind: 'auth',
+    kind: 'auth',
     status: 401,
   })
   assert.equal(
@@ -545,7 +545,7 @@ test('a 401 marks the provider key rejected and the next success clears it', asy
     },
   )
   recordProfileFailure(saved.id, 'HTTP 503 upstream', false, storage, {
-    failureKind: 'server',
+    kind: 'server',
     status: 503,
   })
   assert.deepEqual(
@@ -554,7 +554,7 @@ test('a 401 marks the provider key rejected and the next success clears it', asy
     'model errors stay on the model',
   )
   recordProfileFailure(saved.id, 'HTTP 402 no credit', true, storage, {
-    failureKind: 'quota',
+    kind: 'quota',
     status: 402,
   })
   const health = listModelProviders(storage)[0]!.keyHealth

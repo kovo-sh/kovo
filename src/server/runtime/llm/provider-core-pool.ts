@@ -5,7 +5,6 @@
 import type { Api, ProviderStreams } from '@earendil-works/pi-ai'
 import { createModels, createProvider } from '@earendil-works/pi-ai/models'
 import { obj, str } from '@earendil-works/pi-schema'
-import { EgressDeniedError } from '../../boundary/egress/gateway.ts'
 import { ProviderCircuitBreakerRouter } from '../../engine/provider-circuit-breaker.ts'
 import { providerOptionsFor } from '../../provider-runtime-policy.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
@@ -29,6 +28,7 @@ import {
   providerId,
   type CallRecorder,
   type ProviderConfig,
+  type AttemptAwareHost,
   type ProviderCoreHost,
   type ProviderOptions,
   type ProviderTestSeams,
@@ -38,10 +38,10 @@ import {
   llmConcurrencyGovernorFor,
   type LlmConcurrencyGovernor,
 } from './llm-concurrency-governor.ts'
-import { noteProfileCooldownHandoff, resolveSecretSource } from './provider-stream.ts'
+import { resolveSecretSource } from './provider-stream.ts'
 import { HardFailedProfiles, PoolExhaustionFailure } from './pool-hard-failures.ts'
 import type { ProviderResponseCooldown } from './provider-transport-hooks.ts'
-import { noteLatestProviderFailureForProfile, spreadSiblingWakeMs } from './retry-backoff.ts'
+import { spreadSiblingWakeMs } from './retry-backoff.ts'
 
 /** Provider back-pressure of one failed pool attempt: an HTTP 429 and the backoff slept before its same-profile retry. */
 interface PoolAttemptBackPressure {
@@ -90,7 +90,7 @@ function reportPoolCandidateFailureHelper(
   session: string | null,
   governor: LlmConcurrencyGovernor,
 ): number | null {
-  const { recordedAt: nowMs, cooldownUntilMs } = pool.noteFailure(candidate.id, typed)
+  const cooldownUntilMs = pool.noteFailure(candidate.id, typed)
   // C26 W0: provider back-pressure shrinks the profile's AIMD in-flight limit.
   if (typed.status === 429 || typed.kind === 'rate_limited') governor.noteThrottle('http_429')
   circuitRouter.recordFailure(
@@ -98,21 +98,11 @@ function reportPoolCandidateFailureHelper(
     { kind: typed.kind, status: typed.status, retryAfterMs: typed.retryAfterMs, hard: typed.hard },
     session,
   )
-  noteLatestProviderFailureForProfile(candidate.id, {
-    kind: typed.kind,
-    hard: typed.hard,
-    status: typed.status ?? null,
-    recordedAt: nowMs,
-  })
-  noteProfileCooldownHandoff(candidate.id, {
-    retryAfterMs: typed.retryAfterMs ?? null,
-    cooldownUntilMs,
-    recordedAt: nowMs,
-  })
   onProfileFailure?.(candidate.id, typed.message, typed.hard, {
     kind: typed.kind,
     status: typed.status ?? null,
     retryAfterMs: typed.retryAfterMs ?? null,
+    cooldownUntilMs,
   })
   return cooldownUntilMs
 }
@@ -753,7 +743,7 @@ export function providerPoolWithHost(
 }
 
 export async function testProviderWithHost(
-  host: ProviderCoreHost,
+  { host, lastEgressDenial }: AttemptAwareHost,
   settings: ProviderConfig,
   record: CallRecorder | undefined,
   testSeams: ProviderTestSeams,
@@ -772,11 +762,7 @@ export async function testProviderWithHost(
   const stream = models.stream(model, {
     systemPrompt: 'Kovo connection test. Call kovo_connection with status ready. Do not add prose.',
     messages: [
-      {
-        role: 'user',
-        content: 'Check the Kovo connection.',
-        timestamp: liveHostRuntime.wallNow(),
-      },
+      { role: 'user', content: 'Check the Kovo connection.', timestamp: liveHostRuntime.wallNow() },
     ],
     tools: [
       {
@@ -792,14 +778,9 @@ export async function testProviderWithHost(
   }
   const result = await stream.result()
   if (result.stopReason === 'error' || result.stopReason === 'aborted') {
+    const denied = lastEgressDenial()
+    if (denied) throw denied
     const error = redact(result.errorMessage ?? '').slice(0, 350)
-    if (
-      /(?:Egress host|Egress origin|Plaintext HTTP egress|SSRF policy|never permitted|explicit loopback allowlist|redirect)/i.test(
-        error,
-      )
-    ) {
-      throw new EgressDeniedError('scope_denied', error)
-    }
     const typed = host.classifyProviderFailure(error, { profileId: settings.id })
     if (typed) throw typed
     throw new Error('The provider connection failed. Check the base URL, model, key, and protocol.')

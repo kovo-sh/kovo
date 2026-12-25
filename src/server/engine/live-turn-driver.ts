@@ -329,10 +329,10 @@ async function runCandidateAttempt(
         spend.record({ usd: u.costUsd, tokens, turns: 1 }) // a refused write stays in the fail-closed in-memory backlog
       },
       onProfileSuccess: id => { try { recordProfileSuccess(id, deps.storage) } catch { /* ignore */ } },
-      onProfileFailure: (id, err, hard) => {
+      onProfileFailure: (id, err, hard, meta) => {
         if (oneShotPlanner && !hard) return
         profileFailureRecorded = true
-        try { recordProfileFailure(id, err, hard, deps.storage, undefined, deps.runtime.wallNow) } catch { /* ignore */ }
+        try { recordProfileFailure(id, err, hard, deps.storage, meta, deps.runtime.wallNow) } catch { /* ignore */ }
       },
     }), deps.providerSeams ?? noProviderTestSeams)
     const replay = toV9PiMessages(req.messages, model, callOrigins.of(sessionKey), deps.runtime.wallNow)
@@ -627,9 +627,9 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         }
         if (!outcome.profileFailureRecorded) {
           // A driver-level stall abort carries no typed failure: hand `stall` over so the persisted circuit opens.
-          const failureKind = outcome.providerFailure?.kind ?? (kind === 'stall_timeout' ? 'stall' : null)
+          const typedKind = outcome.providerFailure?.kind ?? (kind === 'stall_timeout' ? 'stall' : null)
           try {
-            const meta = { failureKind, status: outcome.status ?? null }
+            const meta = { kind: typedKind, status: outcome.status ?? null, retryAfterMs: outcome.retryAfterMs ?? null }
             recordProfileFailure(candidate.id, cleanMsg, outcome.hard ?? false, deps.storage, meta, deps.runtime.wallNow)
           } catch { /* ignore */ }
         }

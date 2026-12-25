@@ -4,6 +4,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { ProviderSettings, RoleAffinity, ThinkingLevel } from '../../../domain.ts'
+import type { EgressDeniedError } from '../../boundary/egress/gateway.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { ProviderFailureKind, UsageCallback } from '../../core/ports/llm-judge.ts'
 import type { ProviderCircuitBreakerRouter } from '../../engine/provider-circuit-breaker.ts'
@@ -16,15 +17,10 @@ import {
 import { assertNever } from '../../run-status.ts'
 import { clampRateLimitCooldownMs } from './failure-policy.ts'
 import type { LlmConcurrencyGovernor } from './llm-concurrency-governor.ts'
-import type { ProviderFailureError } from './provider-core-errors.ts'
+import { ProviderFailureError } from './provider-core-errors.ts'
 import type { SseToolCallArgTracker } from './provider-core-tool-args.ts'
-import {
-  noteProfileCooldownHandoff,
-  type ProviderStreamTelemetry,
-  type SecretSource,
-} from './provider-stream.ts'
+import type { ProviderStreamTelemetry, SecretSource } from './provider-stream.ts'
 import type { ProviderResponseCooldown } from './provider-transport-hooks.ts'
-import { noteLatestProviderFailureForProfile } from './retry-backoff.ts'
 import {
   recordProviderUsageTelemetry,
   recordTurnContext,
@@ -72,9 +68,11 @@ export type ProviderConfig = Pick<ProviderSettings, 'endpoint' | 'model' | 'prot
   Partial<ProviderSettings>
 
 export interface ProviderFailureCallbackMeta {
-  kind?: ProviderFailureKind
+  kind?: ProviderFailureKind | null
   status?: number | null
   retryAfterMs?: number | null
+  /** Absolute cooldown the producer already applied (pool / burst headers). */
+  cooldownUntilMs?: number | null
   burstExhausted?: boolean
 }
 
@@ -372,6 +370,13 @@ export interface ResolvedSessionAffinity {
   readonly sessionId?: string
 }
 
+/** What failed the latest attempt, captured before `pi-ai` flattens throws to text. */
+export interface AttemptFailureState {
+  error?: ProviderFailureError
+  /** The gateway's own denial: never a provider failure, so it is carried apart from `error`. */
+  egressDenied?: EgressDeniedError
+}
+
 export interface MakeFetchInternalOptions {
   /** Charge logical turn budget (`callCounter.count++`) inside `makeFetch` (true for single `provider()`, false for `providerPool()`). */
   chargeLogicalTurn?: boolean
@@ -382,7 +387,7 @@ export interface MakeFetchInternalOptions {
   /** Optional per-attempt marker set when `makeFetch` emits telemetry for this HTTP attempt. */
   attemptTelemetryState?: { recorded: boolean }
   /** Optional per-attempt typed failure carrier populated by `makeFetch` for `providerPool` / callers. */
-  attemptFailureState?: { error?: ProviderFailureError }
+  attemptFailureState?: AttemptFailureState
   /** Optional per-attempt proactive cooldown carrier populated by transport hooks from 2xx headers. */
   attemptBurstCooldownState?: { cooldown?: ProviderResponseCooldown }
   /** Session affinity (merged hook headers + compacted session id) resolved ONCE per call by `makeCallContext`. */
@@ -419,11 +424,20 @@ export interface ProviderCoreHost {
   ) => ProviderFailureError | null
 }
 
-const STALL_ERROR_RE = /stall|timed?\s*out|no token/i
+/**
+ * Single-profile `ProviderCoreHost` keeping its latest attempt's typed failure (HTTP status, in-stream `error` /
+ * `response.failed` frame, drop, stall) and egress gateway denial.
+ */
+export interface AttemptAwareHost {
+  readonly host: ProviderCoreHost
+  readonly lastFailure: () => ProviderFailureError | null
+  readonly lastEgressDenial: () => EgressDeniedError | null
+}
 
+/** A typed provider stall, or the DOM `TimeoutError` of an expired deadline; never the abort reason's wording. */
 export function isStallAbortReason(reason: unknown): boolean {
-  if (reason instanceof Error) return STALL_ERROR_RE.test(reason.message)
-  return typeof reason === 'string' && STALL_ERROR_RE.test(reason)
+  if (reason instanceof ProviderFailureError) return reason.kind === 'stall'
+  return reason instanceof Error && reason.name === 'TimeoutError'
 }
 
 export function createTelemetryEmitter(
@@ -494,22 +508,11 @@ export function notifyProactiveBurstCooldown(
 ): number {
   const cooldownUntilMs = now + clampRateLimitCooldownMs(burst.cooldownMs)
   if (profileId) {
-    noteLatestProviderFailureForProfile(profileId, {
-      kind: 'rate_limited',
-      hard: false,
-      status,
-      recordedAt: now,
-    })
-    noteProfileCooldownHandoff(profileId, {
-      retryAfterMs: burst.cooldownMs,
-      cooldownUntilMs,
-      burstExhausted: true,
-      recordedAt: now,
-    })
     onProfileFailure?.(profileId, burst.reason, false, {
       kind: 'rate_limited',
       status,
       retryAfterMs: burst.cooldownMs,
+      cooldownUntilMs,
       burstExhausted: true,
     })
   }
