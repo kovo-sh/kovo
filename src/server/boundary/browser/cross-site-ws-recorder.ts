@@ -24,7 +24,11 @@
  */
 import { createHash } from 'node:crypto'
 import type { ObservedWsHandshake } from '../egress/ws-handshake-wire-observer.ts'
-import { attachCdpWitnessBus, type CdpWitnessBus } from './browser-witness-cdp.ts'
+import {
+  attachCdpWitnessBus,
+  type CdpMainDocument,
+  type CdpWitnessBus,
+} from './browser-witness-cdp.ts'
 import {
   cdpHeaderLines,
   crossSiteCookieHmac,
@@ -119,8 +123,15 @@ export type CrossSiteWsRecord =
   | { readonly kind: 'overflow'; readonly omitted: number }
 
 export interface CrossSiteWsRecorder {
-  /** Feed one CDP event of the page's session (non-WebSocket events are ignored). */
-  ingest(method: string, params: Readonly<Record<string, unknown>>): void
+  /**
+   * Feed one CDP event of the page's session (non-WebSocket events are ignored). A created socket keeps `mainDocument` as
+   * its initiator, whose origin is read with the record: a socket may precede the frame tree that names it.
+   */
+  ingest(
+    method: string,
+    params: Readonly<Record<string, unknown>>,
+    mainDocument: CdpMainDocument,
+  ): void
   /** `requestId` names a WebSocket (its HTTP-side events belong to no HTTP exchange record). */
   isWebSocket(requestId: string): boolean
   /** Sockets still awaiting their handshake outcome (an open or half-closed socket is not pending). */
@@ -139,7 +150,7 @@ const num = (v: unknown): number | null => (typeof v === 'number' ? v : null)
 interface MutableSocket {
   readonly requestId: string
   readonly wsUrl: string
-  readonly initiatorOrigin: string
+  readonly initiator: CdpMainDocument
   sendHeaders: Json | null
   wireHeaders: Json | null
   responseHeaders: Json | null
@@ -247,7 +258,6 @@ function outcomeOf(
 
 /**
  * The WebSocket recorder of one cross-site page: feed it the page CDP session's `Network.webSocket*` events.
- * `initiatorOrigin()` reads the origin of the document committed in the page's main frame when a socket is created.
  */
 export function createCrossSiteWsRecorder(deps: {
   readonly browserContextId: string
@@ -255,7 +265,6 @@ export function createCrossSiteWsRecorder(deps: {
   /** The wire recorder's header-line codec (multi-value lines split, `Cookie` values HMAC'd). */
   readonly headerLines: (raw: unknown) => CrossSiteHeaderLine[]
   readonly hostNow: () => number
-  readonly initiatorOrigin: () => string
   /** The session proxy's wire record of the upgrade carrying this `Sec-WebSocket-Key` (cookies HMAC'd by `hmac`). */
   readonly lookupWsHandshake: (secWebSocketKey: string) => ObservedWsHandshake | null
 }): CrossSiteWsRecorder {
@@ -285,7 +294,7 @@ export function createCrossSiteWsRecorder(deps: {
       hostSpan: { sent: at, done: at },
     })
   }
-  const ingest = (method: string, p: Json): void => {
+  const ingest = (method: string, p: Json, mainDocument: CdpMainDocument): void => {
     const id = str(p.requestId)
     if (id === null) return
     if (method === 'Network.webSocketCreated') {
@@ -295,7 +304,7 @@ export function createCrossSiteWsRecorder(deps: {
       sockets.set(id, {
         requestId: id,
         wsUrl: url,
-        initiatorOrigin: deps.initiatorOrigin(),
+        initiator: mainDocument,
         sendHeaders: null,
         wireHeaders: null,
         responseHeaders: null,
@@ -342,7 +351,7 @@ export function createCrossSiteWsRecorder(deps: {
       capture: {
         requestId: s.requestId,
         browserContextId: deps.browserContextId,
-        initiatorOrigin: s.initiatorOrigin,
+        initiatorOrigin: s.initiator.origin,
         wsUrl: s.wsUrl,
         handshakeHeaders:
           raw === null ? { kind: 'truncated' } : { kind: 'lossless', lines: deps.headerLines(raw) },
@@ -437,23 +446,24 @@ export async function attachCrossSiteWireRecorder(
   lookupWsHandshake: (secWebSocketKey: string) => ObservedWsHandshake | null,
 ): Promise<CrossSiteWireRecorder> {
   const hmac = (v: string) => crossSiteCookieHmac(sessionKey, v)
-  const bus = await attachCdpWitnessBus(context, page, browserContextId, hmac)
   const ws = createCrossSiteWsRecorder({
     browserContextId,
     hmac,
     headerLines: raw => cdpHeaderLines(raw, hmac),
     lookupWsHandshake,
     hostNow: crossSiteHostNow,
-    initiatorOrigin: () => bus.mainFrameOrigin(),
   })
-  await bus.join({
-    instrument: () => Promise.resolve(),
-    // A frame's own sockets are not the page's: the recorder names the main document as every socket's initiator.
-    onEvent: (session, method, params) => {
-      if (session.target === 'page') ws.ingest(method, params)
+  // On the bus before it opens: a popup already running may open sockets while the attach is still in flight.
+  const bus = await attachCdpWitnessBus(context, page, browserContextId, hmac, [
+    {
+      instrument: () => Promise.resolve(),
+      // A frame's own sockets are not the page's: the recorder names the main document as every socket's initiator.
+      onEvent: (session, method, params, mainDocument) => {
+        if (session.target === 'page') ws.ingest(method, params, mainDocument)
+      },
+      onDetached: () => undefined,
     },
-    onDetached: () => undefined,
-  })
+  ])
   return {
     bus,
     exchanges: () => bus.wireLog().exchanges,
