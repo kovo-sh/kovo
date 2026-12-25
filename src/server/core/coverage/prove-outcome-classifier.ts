@@ -245,9 +245,8 @@ const GUARD_ANCHOR_STAGE_NAMESPACE = 'guard_anchor_'
 const ROLE_PREMISE_GAP_CODE: RejectReasonCode = 'missing_role_restriction_premise'
 
 /**
- * A white-box guard-anchor premise candidate the host rejected (`failedStage` = `guard_anchor_<reason>`, the advisory
- * stage the RBAC settlement keeps after falling through): the route's role restriction is unresolved, not absent.
- * Kept until W2-A1 deletes the advisory stage's producer.
+ * A white-box guard-anchor premise candidate the host rejected (`failedStage` = `guard_anchor_<reason>`): the route's
+ * role restriction is unresolved, not absent. No live settlement mints the stage any more; only recorded rounds carry it.
  */
 function anchorCandidateRejected(outcome: ProveOutcomeEvidence): boolean {
   return (

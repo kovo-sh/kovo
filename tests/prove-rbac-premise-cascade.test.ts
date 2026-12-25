@@ -155,7 +155,9 @@ describe('RBAC premise cascade: the live wire denial witness is the only premise
     assert.equal(res.out.reasonCode, 'missing_role_restriction_premise')
     assert.equal(res.out.failedStage, 'missing_role_restriction_premise')
     assert.doesNotMatch(res.out.hint ?? '', /guard_anchor/)
-    assert.equal(classifyProveOutcome(res.out), 'open')
+    // The prove host relays the settlement's typed gap facts as the rejection witness the classifier reads.
+    const witness = { kind: 'typed_fact', fact: res.out.facts }
+    assert.equal(classifyProveOutcome({ ...res.out, rejectionFacts: { witness } }), 'open')
     assert.equal('premise' in res.inputs[0]!, false)
     assert.equal('targetTenant' in res.inputs[0]!, false, 'no premise, so no tenant claim')
   })
@@ -217,7 +219,7 @@ describe('RBAC premise cascade: the live wire denial witness is the only premise
   })
 })
 
-describe('coverage classifier: missing role premise is open only when an anchor candidate was rejected', () => {
+describe('coverage classifier: a recorded guard_anchor_* stage keeps a missing role premise open', () => {
   const code = 'missing_role_restriction_premise'
   it('missing premise + guard_anchor_* stage -> open', () => {
     assert.equal(
