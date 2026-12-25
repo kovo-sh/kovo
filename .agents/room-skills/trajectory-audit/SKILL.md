@@ -51,7 +51,7 @@ Use when live recall drops and the broken link is unknown. Walk one missed findi
 6. **Rejection cards:** whether a rejection told the agent how to recover.
 7. **Over-strict kernel vetoes:** whether a sound claim died in the kernel.
 
-- **Localize first:** when recorded artifacts already show the broken link, audit only that link; never run all 7 lenses blind. Spawn read-only Opus `--effort high` lenses only for links still unlocalized, one per link, per [`audit-fanout.md`](../room-manager/rules/audit-fanout.md).
+- **Localize first:** when recorded artifacts already show the broken link, audit only that link; never run all 7 lenses blind. Spawn read-only Opus lenses only for links still unlocalized, one per link, per [`audit-fanout.md`](../room-manager/rules/audit-fanout.md).
 - **Delete the cage first:** every lens opens with the Subsystem Deletion Check from [proactive reflex #23](../room-manager/rules/proactive-reflexes.md).
 - **Cross-family falsification before code:** a fresh Gemini Neon High pass re-checks every proposed fix against live `HEAD` and the strict `0.0%` FP bar before any coding DAG starts. Live-run discipline stays in [`benchmark-discipline/SKILL.md`](../../skills/benchmark-discipline/SKILL.md).
 
