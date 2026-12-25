@@ -20,7 +20,7 @@ import {
   BudgetExceededError, classifyProviderFailure, ProviderFailureError, providerPool,
 } from '../runtime/llm/provider.ts'
 import { defaultTransportRetryBaseMs, noProviderTestSeams, type ProviderTestSeams } from '../runtime/llm/provider-core-options.ts'
-import { toolChoiceOptionOf } from '../runtime/llm/forced-tool-choice.ts'
+import { toolChoiceOptionOf } from '../runtime/llm/provider-wire-capabilities.ts'
 import { HardFailedProfiles } from '../runtime/llm/pool-hard-failures.ts'
 import type { Run, Store } from '../store.ts'
 import { createKvPrefixGuard, type KvPrefixTelemetry } from './live-turn-kv-prefix.ts'

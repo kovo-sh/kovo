@@ -12,7 +12,7 @@ import type {
 } from '../core/ports/kovo-scan-runtime.ts'
 import type { JarLineage } from '../core/ports/kernel-host-ports.ts'
 import type { NamedSecret } from '../redact.ts'
-import type { TurnToolChoice } from '../runtime/llm/forced-tool-choice.ts'
+import type { TurnToolChoice } from '../runtime/llm/provider-wire-capabilities.ts'
 import type { SecurityInvariantKind } from './engine-types.ts'
 import type { ProviderCircuitRouterSnapshot } from './provider-circuit-breaker.ts'
 import type { InvestigatorAction, Option7ToolMixCounts } from './tools/index.ts'

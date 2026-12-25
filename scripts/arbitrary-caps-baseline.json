@@ -138,7 +138,6 @@
     "src/server/runtime/llm/model-pool.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/runtime/llm/provider-core-options.ts": { "ALIASED-CAP-CONST": 2 },
     "src/server/runtime/llm/provider-stream.ts": { "ALIASED-CAP-CONST": 2 },
-    "src/server/runtime/llm/reasoning-capability.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/runtime/llm/token-telemetry.ts": { "COUNT-CAP-CONST": 4 },
     "src/server/runtime/sandbox/worker-backend-docker.ts": { "ALIASED-CAP-CONST": 1 },
     "src/server/runtime/sandbox/worker-backend.ts": { "ARBITRARY-SLICE": 5 },
