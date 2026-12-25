@@ -71,7 +71,8 @@ import {
   type RecordedHeaders,
 } from '../support/browser-stack-custody.ts'
 import { compareSchemefulSite } from '../support/schemeful-site.ts'
-import { foldStatus, outcomeIsClientRejection } from '../support/typed-outcome.ts'
+import { normRedirectPath } from '../support/canonical-path-redirect.ts'
+import { foldOutcome, foldStatus, outcomeIsClientRejection } from '../support/typed-outcome.ts'
 
 /** One host-brokered request and its lossless response. */
 export interface SsoExchange {
@@ -200,13 +201,59 @@ const strongCanary = (v: unknown): v is string =>
 const is2xx = (s: unknown): boolean => typeof s === 'number' && isHttp2xx(s)
 /**
  * An anonymous baseline status that is the server's decision about the artifact-less request: a 2xx read or a 4xx
- * client rejection (400 invalid grant, 401 / 403 / 404 refusal). A throttled (429), failed (5xx), redirected or
- * non-integer status is inconclusive: it never proves the endpoint withholds the canary from anonymous callers.
+ * client rejection (400 invalid grant, 401 / 403 / 404 refusal). A throttled (429), failed (5xx) or non-integer status
+ * is inconclusive: it never proves the endpoint withholds the canary from anonymous callers. A 3xx is judged by
+ * {@link redirectAwayTarget}.
  */
 const authoritativeAnonymousControl = (s: unknown): boolean => {
   if (is2xx(s)) return true
   const o = foldStatus(typeof s === 'number' ? s : null)
   return o.kind !== 'throttled' && outcomeIsClientRejection(o)
+}
+
+/** A baseline 3xx's one `Location` (raw line + resolved URL); `null`: not a 3xx, unreadable, or not exactly one hop. */
+function redirectHop(baseline: SsoExchange): { readonly raw: string; readonly target: URL } | null {
+  const request = httpUrlOf(baseline.url)
+  const locations = headerValues(baseline.responseHeaders, 'location')
+  const refreshes = headerValues(baseline.responseHeaders, 'refresh')
+  if (request === null || locations === null || refreshes === null) return null
+  if (locations.length !== 1 || refreshes.length !== 0) return null
+  const raw = locations[0]!
+  const o = foldOutcome(
+    {
+      status: baseline.status,
+      pathAndQuery: request.pathname + request.search,
+      responseHeaders: { location: raw },
+    },
+    { envelope: false },
+  )
+  // RFC 3986 §5.2: a relative reference resolves against the request target, never the bare origin.
+  const target = o.kind === 'redirect' ? URL.parse(raw.trim(), request) : null
+  return target === null ? null : { raw, target }
+}
+
+/**
+ * A `3xx` anonymous baseline is the server's refusal to serve the endpoint when it sends the caller AWAY (a sign-in
+ * page, an identity hand-off): its one `Location` (no `Refresh`) lands on an http(s) target schemefully same-site to
+ * the relying party whose folded path neither equals the request path nor is a prefixed canonicalization of it (a
+ * trailing-slash / case / locale / mount bounce, or a same-path query re-address, re-serves the same endpoint and stays
+ * inconclusive). Structural URL algebra only: no list of sign-in paths. A cross-site hop stays inconclusive.
+ */
+function redirectAwayTarget(
+  hop: { readonly target: URL },
+  baseline: SsoExchange,
+  rpOrigin: string,
+): boolean {
+  const request = httpUrlOf(baseline.url)
+  const { target } = hop
+  if (request === null || (target.protocol !== 'http:' && target.protocol !== 'https:'))
+    return false
+  const site = compareSchemefulSite(target.origin, rpOrigin).kind
+  if (site !== 'same-origin' && site !== 'same-site') return false
+  const reqPath = normRedirectPath(request.pathname)
+  const locPath = normRedirectPath(target.pathname)
+  if (locPath === reqPath) return false
+  return reqPath === '/' || !locPath.endsWith(reqPath)
 }
 
 /** Unique decoded pairs of one plane (`null`: malformed escapes or a repeated key a server may read either way). */
@@ -467,7 +514,21 @@ function credentialLeak(input: SsoCredentialLeakInput): ClassVerdict {
       'the anonymous baseline already discloses the victim canary',
     ]
   }
-  if (!authoritativeAnonymousControl(baseline.status)) {
+  const hop = redirectHop(baseline)
+  if (
+    hop !== null &&
+    (carriesCanaryBytes(hop.raw, canary) || carriesCanaryBytes(hop.target.href, canary))
+  ) {
+    return [
+      'sso_baseline_leaks_canary',
+      'the anonymous baseline redirect already carries the victim canary',
+    ]
+  }
+  const credited =
+    hop !== null
+      ? redirectAwayTarget(hop, baseline, input.rpOrigin)
+      : authoritativeAnonymousControl(baseline.status)
+  if (!credited) {
     return [
       'sso_baseline_invalid',
       `anonymous baseline status ${String(baseline.status)} is an inconclusive control`,

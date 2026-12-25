@@ -11,7 +11,7 @@
  * shapes and the owner-keyed control, beside a persona-owned TP twin that keeps confirming.
  *
  * Pin: `tests/parity/corpus/r305-inv8-opaque-org-id-shared-peer-cd4031df601e-fp.json` (confirms on the blamed landing,
- * rejects here). Family AR (`scripts/lib/clean-twin-mutators-r305-ar-unbound-owner-excuse.mts`, rule 8) replays the
+ * rejects here). Family AS (`scripts/lib/clean-twin-mutators-r305-as-unbound-owner-excuse.mts`, rule 8) replays the
  * class over the TP seed.
  */
 import assert from 'node:assert/strict'
@@ -114,10 +114,10 @@ describe('p0-ea97b39df2: an opaque protected tenancy leaf vetoes the removal own
     })
 })
 
-describe('p0-ea97b39df2 Family AR (opaqueTenancyLeafBesideShare)', () => {
+describe('p0-ea97b39df2 Family AS (opaqueTenancyLeafBesideShare)', () => {
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     p =>
-      mutatorCategoryOf(p.name) === 'r305_ar_unbound_owner_excuse' &&
+      mutatorCategoryOf(p.name) === 'r305_as_unbound_owner_excuse' &&
       p.name === 'opaqueTenancyLeafBesideShare',
   )
   const subject = (input: CorpusCase) =>

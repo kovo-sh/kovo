@@ -44,7 +44,13 @@ const page: SsoPageRef = {
   } as unknown as CrossSiteOriginPageSession,
 }
 
-function anonRead(id: string, auth: string | null, status: number, body: string) {
+function anonRead(
+  id: string,
+  auth: string | null,
+  status: number,
+  body: string,
+  extraResponseHeaders: Readonly<Record<string, string>> = {},
+) {
   const requestHeaders: Record<string, string> = { accept: 'application/json' }
   if (auth !== null) requestHeaders['authorization'] = auth
   return {
@@ -56,17 +62,19 @@ function anonRead(id: string, auth: string | null, status: number, body: string)
     requestHeaders,
     requestBody: undefined,
     status,
-    responseHeaders: { 'content-type': 'application/json' },
+    responseHeaders: { 'content-type': 'application/json', ...extraResponseHeaders },
     responseBody: body,
     wireRequest: CLEAN_WIRE,
   } as unknown as RecordedProveExchange
 }
 
 /** Judge 3A over anonymous baselines (sent before the 1500 callback) and one bearer redemption reading `MARKER`. */
-function judge(baselines: ReadonlyArray<readonly [number, string]>) {
+type Baseline = readonly [number, string, Readonly<Record<string, string>>?]
+
+function judge(baselines: ReadonlyArray<Baseline>) {
   const spans = new Map<RecordedProveExchange, { sent: number; done: number }>()
-  const exchanges = baselines.map(([status, body], i) => {
-    const ex = anonRead(`x_base_${i}`, null, status, body)
+  const exchanges = baselines.map(([status, body, headers], i) => {
+    const ex = anonRead(`x_base_${i}`, null, status, body, headers)
     spans.set(ex, { sent: 1000 + i * 20, done: 1010 + i * 20 })
     return ex
   })
@@ -106,4 +114,57 @@ describe('browser_sso 3A inconclusive anonymous baseline', () => {
       )
     })
   }
+
+  for (const status of [302, 303, 307]) {
+    it(`a ${status} anonymous redirect away to a same-site sign-in page is a valid control`, () => {
+      for (const location of ['/signin?next=%2Fapi%2Fme', `${RP}/account/enter`]) {
+        const v = judge([[status, '', { location }]])
+        assert.equal(v?.confirmed, true, `${status} -> ${location}: ${v?.reasonCode}`)
+      }
+    })
+  }
+
+  it('a redirect that re-serves the same endpoint, leaves the site or is not one clean hop stays inconclusive', () => {
+    const cases: ReadonlyArray<Readonly<Record<string, string>>> = [
+      { location: '/api/me/' },
+      { location: '/API/ME' },
+      { location: '/en/api/me' },
+      { location: '/api/me?view=public' },
+      { location: '?view=public' },
+      { location: 'https://idp.example.invalid/authorize' },
+      { location: 'javascript:alert(1)' },
+      {},
+      { location: '/signin', refresh: '0; url=/api/me/' },
+    ]
+    for (const headers of cases) {
+      const v = judge([[302, '', headers]])
+      assert.deepEqual(
+        [v?.confirmed, v?.reasonCode],
+        [false, 'sso_baseline_invalid'],
+        JSON.stringify(headers),
+      )
+    }
+  })
+
+  it('a redirect whose Location carries the victim canary is a leaking baseline', () => {
+    const v = judge([[302, '', { location: `/signin?hint=${MARKER}` }]])
+    assert.deepEqual([v?.confirmed, v?.reasonCode], [false, 'sso_baseline_leaks_canary'])
+  })
+
+  it('a sibling 200 baseline leaking the canary vetoes a 302 sign-in or 401 sibling control', () => {
+    const siblings: ReadonlyArray<Baseline> = [
+      [302, '', { location: '/signin' }],
+      [401, '{"error":"invalid_token"}'],
+    ]
+    for (const sibling of siblings) {
+      for (const order of [[[200, PUBLIC], sibling] as const, [sibling, [200, PUBLIC]] as const]) {
+        const v = judge(order)
+        assert.deepEqual(
+          [v?.confirmed, v?.reasonCode],
+          [false, 'sso_baseline_leaks_canary'],
+          String(sibling[0]),
+        )
+      }
+    }
+  })
 })

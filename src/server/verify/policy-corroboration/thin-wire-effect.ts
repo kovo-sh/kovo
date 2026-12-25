@@ -6,7 +6,9 @@
  * Refused as a live effect:
  *   - `anonymous_public_object`: an access-control / tenancy claim on an object a sealed anonymous fact was served;
  *   - `db_sensor_confirmed_noop`: a clean, complete DB sensor bracket saw the write change no row;
- *   - `own_object_disclosed`: the only host mint in the served body is the actor's own;
+ *   - `own_object_disclosed`: the only host mint in the served body is the actor's own, or the owner's anchor write
+ *     assigned one of the actor's host-attested identifiers (`to=<actor id>`, `prober-recipient.ts`): the object was
+ *     addressed to the actor. A non-authz claim never rests on who may access the object;
  *   - `wire_read_lacks_counterparty_data`: an `explore_unproved` read (raw crawl rows, no prove round) with no
  *     equal-or-higher-rank same-tenant peer refused the same object: without this floor every crawl `200` is a lead; or
  *     any access-control / tenancy read (`anonVetoScopeOf`) whose body carries no counterparty mint and that no recorded
@@ -41,6 +43,7 @@ import {
 } from '../coding-prove/support/json-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
+import { anchorNamesProber } from './prober-recipient.ts'
 import { statePollutionOf, surelyBefore } from './state-pollution.ts'
 import {
   anonVetoScopeOf,
@@ -256,6 +259,11 @@ export function thinWireEffectOf(
 ): ThinWireSettlement {
   const settled = obtainedEffectOf(snapshot, effects)
   if (settled.kind === 'refused') return settled
+  if (settled.kind === 'live_effect' && isAddressedToProber(snapshot))
+    return refuse(
+      'own_object_disclosed',
+      "the owner's anchor write names the actor by a host-attested identifier: the object was addressed to it",
+    )
   const pollution = statePollutionOf(snapshot)
   if (pollution !== null)
     return refuse(
@@ -268,6 +276,16 @@ export function thinWireEffectOf(
         "no counterparty mint in the served body, and no recorded exchange attests that its data is not the actor's own",
       )
     : settled
+}
+
+/** An access-control / tenancy claim on an object whose owner named the prober as it set the object up. */
+function isAddressedToProber(snapshot: KernelInputSnapshotV1): boolean {
+  const probe = probeOf(snapshot)
+  return (
+    probe !== undefined &&
+    anonVetoScopeOf(snapshot) !== 'non_authz' &&
+    anchorNamesProber(snapshot, probe)
+  )
 }
 
 /**

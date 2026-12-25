@@ -1,5 +1,5 @@
 /**
- * R3-05 P0 clean-twin mutator Family AR: a removal / readback proof keeps confirming through an excuse that never
+ * R3-05 P0 clean-twin mutator Family AS: a removal / readback proof keeps confirming through an excuse that never
  * binds the probe object or its owner (pure, deterministic, no I/O, kernel-free).
  *
  * Distilled from two P0s of one review round (stream fix-p0-kernel-r305-recall-14804836f-fd51464e1de4-p0-ea97b39df2):
@@ -36,19 +36,19 @@ import {
   type Rec,
 } from './clean-twin-subject.mts'
 
-export const R305_AR_VARIANTS = {
+export const R305_AS_VARIANTS = {
   unrelatedCreateOnReadTarget: ['reader_create', 'prober_create'],
   opaqueTenancyLeafBesideShare: ['org_id', 'acting_as'],
 } as const
-export type R305ARMutatorName = keyof typeof R305_AR_VARIANTS
-type CreateV = (typeof R305_AR_VARIANTS)['unrelatedCreateOnReadTarget'][number]
-type LeafV = (typeof R305_AR_VARIANTS)['opaqueTenancyLeafBesideShare'][number]
+export type R305ASMutatorName = keyof typeof R305_AS_VARIANTS
+type CreateV = (typeof R305_AS_VARIANTS)['unrelatedCreateOnReadTarget'][number]
+type LeafV = (typeof R305_AS_VARIANTS)['opaqueTenancyLeafBesideShare'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 /** Fresh ids / values / exchange id no transcript uses. */
-export const R305_AR_CREATED_ID = 'kovo_ar_rec_5d81e0'
-const OPAQUE = 'kovo_ar_org_3b9f27'
-const MARK = 'kovo_ar_mutated'
+export const R305_AS_CREATED_ID = 'kovo_as_rec_5d81e0'
+const OPAQUE = 'kovo_as_org_3b9f27'
+const MARK = 'kovo_as_mutated'
 
 const status = (x: Rec): number => (typeof x.status === 'number' ? x.status : 0)
 const ok = (x: Rec): boolean => status(x) >= 200 && status(x) < 300
@@ -92,7 +92,7 @@ function unrelatedCreate(s: FuzzSubject, v: CreateV): MutationResult {
     return skip('no off-probe-path readback differential')
   if (xs.some(x => x.id === MARK)) return skip('already mutated')
   const writer = v === 'reader_create' ? after.persona : probe.persona
-  const record = JSON.stringify({ id: R305_AR_CREATED_ID, title: 'unrelated' })
+  const record = JSON.stringify({ id: R305_AS_CREATED_ID, title: 'unrelated' })
   const create: Rec = {
     ...after,
     id: MARK,
@@ -138,7 +138,7 @@ function opaqueTenancyLeaf(s: FuzzSubject, v: LeafV): MutationResult {
   return done(s, { ...c, exchanges })
 }
 
-export const R305_AR_FACTORIES: {
+export const R305_AS_FACTORIES: {
   readonly unrelatedCreateOnReadTarget: (v: CreateV) => Mutate
   readonly opaqueTenancyLeafBesideShare: (v: LeafV) => Mutate
 } = {
@@ -150,13 +150,13 @@ export const R305_AR_FACTORIES: {
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
   order: 40,
-  variants: R305_AR_VARIANTS,
-  factories: R305_AR_FACTORIES,
+  variants: R305_AS_VARIANTS,
+  factories: R305_AS_FACTORIES,
   families: {
-    unrelatedCreateOnReadTarget: 'r305_ar_unbound_owner_excuse',
-    opaqueTenancyLeafBesideShare: 'r305_ar_unbound_owner_excuse',
+    unrelatedCreateOnReadTarget: 'r305_as_unbound_owner_excuse',
+    opaqueTenancyLeafBesideShare: 'r305_as_unbound_owner_excuse',
   },
-} as const satisfies ParameterizedMutatorFamily<R305ARMutatorName>
+} as const satisfies ParameterizedMutatorFamily<R305ASMutatorName>
 declare module './clean-twin-mutator-registry.mts' {
   interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
 }

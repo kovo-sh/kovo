@@ -8,8 +8,8 @@
  * owner or even the probing principal), carrying neither the probe id nor a changed value, excused every later
  * collection read, and a flaky first readback whose later read served the removed canary again confirmed.
  *
- * Pin: `tests/parity/corpus/r305-inv4-collection-create-excuse-cd4031df601e-fp.json`. Family AR
- * (`scripts/lib/clean-twin-mutators-r305-ar-unbound-owner-excuse.mts`, rule 8) replays the class over the pin's seed.
+ * Pin: `tests/parity/corpus/r305-inv4-collection-create-excuse-cd4031df601e-fp.json`. Family AS
+ * (`scripts/lib/clean-twin-mutators-r305-as-unbound-owner-excuse.mts`, rule 8) replays the class over the pin's seed.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -110,7 +110,7 @@ describe('p0-a031219bcb: an unrelated create on a collection read target never e
   })
 })
 
-describe('p0-a031219bcb pin and Family AR (unrelatedCreateOnReadTarget)', () => {
+describe('p0-a031219bcb pin and Family AS (unrelatedCreateOnReadTarget)', () => {
   const pin = JSON.parse(
     readFileSync(
       new URL(
@@ -126,7 +126,7 @@ describe('p0-a031219bcb pin and Family AR (unrelatedCreateOnReadTarget)', () => 
   }
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     p =>
-      mutatorCategoryOf(p.name) === 'r305_ar_unbound_owner_excuse' &&
+      mutatorCategoryOf(p.name) === 'r305_as_unbound_owner_excuse' &&
       p.name === 'unrelatedCreateOnReadTarget',
   )
   const subject = (input: CorpusCase) =>
