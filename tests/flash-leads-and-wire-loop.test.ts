@@ -20,6 +20,7 @@ import type {
   ExploreScriptExchange,
   RuntimeSourceLead,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { boardLeadHost } from './helpers/swarm-board-test-factory.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { boardLeadRows } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import type { SwarmConfirmationInput } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
@@ -86,6 +87,7 @@ describe('D1–D7 lead pipeline', () => {
       workerId: 'w2',
       area: 'src/web',
       role: { kind: 'child', brief: 'verify' },
+      scratchDir: tmpdir(),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })
     emitter.finalReply('orders handler skips the owner check')
@@ -148,7 +150,14 @@ describe('D1–D7 lead pipeline', () => {
       'owner',
       'check',
     ]
-    const out = runKovoBoardCommand(board, 'w9', argv, undefined, new SourceRouteSink())
+    const out = runKovoBoardCommand(
+      board,
+      'w9',
+      argv,
+      undefined,
+      new SourceRouteSink(),
+      boardLeadHost(),
+    )
     assert.equal(out.exitCode, 0, out.text)
     const lines = board.readDeltaSince(0).events.map(renderSwarmBoardEvent)
     assert.deepEqual(lines, ['#1 lead (w9) -> src/api [PATCH /items/:id bola]: no owner check'])
@@ -159,6 +168,7 @@ describe('D1–D7 lead pipeline', () => {
         ['lead', 'a', '--route', 'items', 'x'],
         undefined,
         new SourceRouteSink(),
+        boardLeadHost(),
       ).exitCode,
       2,
     )

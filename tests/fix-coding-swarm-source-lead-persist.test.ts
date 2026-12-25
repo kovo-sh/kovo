@@ -260,6 +260,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       workerId: 'w1',
       area: 'src/views',
       role: { kind: 'child', brief: 'read templates' },
+      scratchDir: tmpdir(),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })
     const leadText =
@@ -394,6 +395,7 @@ describe('source-lead inert encoding keeps heuristic credential redaction custod
       workerId: 'w1',
       area: 'src/views',
       role: { kind: 'child', brief: 'read config' },
+      scratchDir: tmpdir(),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })
     const json = 'fixturejsonvalueQ1'

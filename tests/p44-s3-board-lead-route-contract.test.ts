@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { boardLeadHost } from './helpers/swarm-board-test-factory.ts'
 import {
   KOVO_BOARD_USAGE,
   runKovoBoardCommand,
@@ -41,7 +42,8 @@ function harness(t: TestContext) {
   const board = new SwarmBoard(() => undefined)
   return {
     board,
-    run: (...argv: string[]) => runKovoBoardCommand(board, 'w1', argv, undefined, sources),
+    run: (...argv: string[]) =>
+      runKovoBoardCommand(board, 'w1', argv, undefined, sources, boardLeadHost()),
     leadRoutes: () =>
       board
         .readDeltaSince(0)
