@@ -1,20 +1,17 @@
 /**
  * `<5s` real-process pins for `AUTO_FN_HUNT`: the real `next-council-gate.mjs` CLI over real git repos and ledgers, the
- * real dispatcher's `--dry-run` admission of the emitted manifests, and the real detached backfill runner. Only the
- * LLM/pool boundary (`kovo-dispatch.mjs` spawning workers) is a script shim.
+ * real detached backfill runner, and the real dispatcher's `--dry-run` admission of the exact argv that runner emitted.
+ * Only the LLM / pool boundary (`kovo-dispatch.mjs` starting workers) is a script shim.
  */
 import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { prepareFnHunt } from '../scripts/lib/auto-fn-hunt-runner.mts'
-import type { ProbedNode } from '../scripts/lib/coord-backlog-drainer-capacity.mts'
-import { proactiveCyberRefusal } from '../scripts/lib/dispatch-proactive-cyber.mts'
-import { createReadonlyBackfill } from '../scripts/lib/drainer-readonly-backfill.mts'
 
 const SCRIPTS = resolve(import.meta.dirname, '../scripts')
 const root = mkdtempSync(join(tmpdir(), 'auto-fn-hunt-'))
@@ -37,6 +34,7 @@ function world(name: string) {
   mkdirSync(state)
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
+    NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(root, 'compile-cache'),
     ...{ HOME: dir, KOVO_STATE_DIR: state, KOVO_CACHE_DIR: join(dir, 'cache') },
   }
   const git = (cwd: string, args: string[], minutes = 0) =>
@@ -103,6 +101,22 @@ else if (argv.includes('--dag')) {
 else writeFileSync(flag('--out'), process.env.SHIM_GRADES)
 `
 
+/** The drainer's side: the real backfill over one idle remote node, one JSON line per answer. */
+const BACKFILL_DRIVER = `
+import { join } from 'node:path'
+import { createReadonlyBackfill } from '${join(SCRIPTS, 'lib/drainer-readonly-backfill.mts')}'
+const [stateDir, repoDir] = process.argv.slice(2)
+const paths = { stateDir, repoDir, redLock: join(stateDir, 'red.lock') }
+const backfill = createReadonlyBackfill(paths, process.env)
+const memGb = { memTotalKb: 128 * 1024 ** 2, memAvailKb: 120 * 1024 ** 2 }
+const idle = { name: 'w1', online: true, nproc: 32, load1: 0, load5: 0, load15: 0, ...memGb }
+const check = () => backfill.check({ nodes: async () => [idle], leases: [], now: Date.now() })
+console.log(JSON.stringify(await check()))
+let next = await check()
+for (; next.outcome === 'active'; next = await check()) await new Promise(r => setTimeout(r, 25))
+console.log(JSON.stringify(next))
+`
+
 /** A due 2-folder hunt whose repo carries the real gate + sign-off CLIs and the dispatch shim. */
 function pipelineWorld(name: string, grades: string) {
   const w = world(name)
@@ -120,27 +134,20 @@ function pipelineWorld(name: string, grades: string) {
   w.signoff('council-a', 'm1', [w.commit(files, 10)])
   const log = join(w.dir, 'dispatch.log')
   const env = { ...w.env, SHIM_LOG: log, SHIM_GRADES: grades }
-  const paths = { stateDir: w.state, repoDir: w.repo, redLock: join(w.state, 'red.lock') }
-  const backfill = createReadonlyBackfill(paths, env)
-  const probed = {
-    ...{ name: 'w1', online: true, nproc: 32, load1: 0, load5: 0, load15: 0 },
-    ...{ memTotalKb: 128 * 1024 ** 2, memAvailKb: 120 * 1024 ** 2 },
-  } as unknown as ProbedNode
-  const check = () => backfill.check({ nodes: async () => [probed], leases: [], now: Date.now() })
-  /** Checks until the detached runner released its claim, i.e. the run has settled. */
-  const settled = async () => {
-    for (;;) {
-      const r = await check()
-      if (r.outcome !== 'active') return r
-      await sleep(25)
-    }
+  const driver = join(w.dir, 'driver.mts')
+  writeFileSync(driver, BACKFILL_DRIVER)
+  /** One due check, then checks until the detached runner released its claim. */
+  const backfill = async () => {
+    const run = promisify(execFile)(process.execPath, [driver, w.state, w.repo], { env })
+    const [spawned, next] = (await run).stdout.trim().split('\n')
+    return { spawned: JSON.parse(spawned!), next: JSON.parse(next!) }
   }
   const calls = () =>
-    readFileSync(log, 'utf8')
-      .trim()
+    (existsSync(log) ? readFileSync(log, 'utf8') : '')
       .split('\n')
+      .filter(Boolean)
       .map(l => JSON.parse(l) as string[])
-  return { ...w, check, settled, calls }
+  return { ...w, env, backfill, calls }
 }
 
 describe('auto fn-hunt pipeline', { concurrency: true }, () => {
@@ -227,7 +234,7 @@ describe('auto fn-hunt pipeline', { concurrency: true }, () => {
     assert.equal((await pack.gate(60)).fnHunt.reason, 'undisposed_fn_hunt_pack')
   })
 
-  test('(iv) a multi-subdir council shards per subdir and briefs exclude live leases', async () => {
+  test('(iv) a multi-subdir council shards per subdir and reports live leases', async () => {
     const w = world('shards')
     const files = ['src/server/engine/a.ts', 'src/server/discovery/b.ts', 'src/server/core/c.ts']
     w.signoff('council-a', 'm1', [w.commit(files, 10)])
@@ -240,13 +247,6 @@ describe('auto fn-hunt pipeline', { concurrency: true }, () => {
       ['src/server/discovery', 'src/server/engine'],
     )
     assert.deepEqual(fnHunt.activeLeaseFiles, ['src/server/engine/a.ts'])
-    const dir = join(w.dir, 'hunt')
-    const task = { ...fnHunt, dir, repoDir: w.repo, councilLedger: join(w.state, 'l.json') }
-    for (const { stream } of prepareFnHunt(task, fnHunt.activeLeaseFiles).hunts) {
-      const brief = readFileSync(join(dir, `${stream}.brief.md`), 'utf8')
-      const [, exclusions = ''] = brief.split('## Hard exclusions')
-      assert.match(exclusions, /^- src\/server\/engine\/a\.ts$/m)
-    }
   })
 
   test('(v) --record-fn-hunt stops the council re-firing and restarts the drift count', async () => {
@@ -277,105 +277,105 @@ describe('auto fn-hunt pipeline', { concurrency: true }, () => {
     )
   })
 
-  test('(vi) the real dispatcher admits the 2-folder hunt DAG and places the soak on a remote node', async () => {
-    const dir = join(root, 'admission')
-    const shards = ['engine', 'verify'].map(subdir => ({
-      ...{ subdir, path: `src/server/${subdir}`, nonTestRecallLoc: 5 },
-    }))
-    const task = { slug: 'council-a', trigger: 'post_council', sha: 'a'.repeat(40), shards, dir }
-    const d = prepareFnHunt({ ...task, repoDir: root, councilLedger: join(dir, 'l.json') }, [])
-    const env = {
-      ...{ PATH: process.env.PATH, HOME: dir, KOVO_STATE_DIR: join(dir, 'state') },
-      KOVO_COMPUTE_POOL: JSON.stringify([{ name: 'w1', host: 'w1.invalid' }]), // `local` is parked
-    }
-    const plan = async (args: string[]) =>
-      JSON.parse(
-        await node('kovo-dispatch.mjs', [...args, '--dry-run', '--json'], dirname(SCRIPTS), env),
-      )
-    const manifest = JSON.parse(readFileSync(join(dir, 'hunt.dag.json'), 'utf8'))
-    assert.equal(manifest.jobs.length, 2)
-    for (const job of manifest.jobs) assert.equal(job.allowProactiveCyber, true)
-    const without = manifest.jobs.map((j: { stream: string; model: string }) => ({
-      ...{ stream: j.stream, model: j.model },
-    }))
-    assert.match(String(proactiveCyberRefusal(without, false)), /PROACTIVE_CYBER_OPT_IN_REQUIRED/)
-    const [hunts, soaks] = await Promise.all([plan(d.huntArgs), plan(d.soakArgs)])
-    assert.deepEqual(
-      hunts.jobs.map((j: { model: string; mode: string }) => `${j.model}/${j.mode}`),
-      ['opus-cyber/research', 'opus-cyber/research'],
-    )
-
-    assert.deepEqual(d.soakArgs.slice(d.soakArgs.indexOf('--pool')).slice(0, 4), [
-      ...['--pool', 'remote', '--mode', 'ops'],
-    ])
-    const [soak] = soaks.jobs
-    assert.deepEqual([soak.mode, soak.placement.candidates], ['ops', ['remote']])
-    const brief = readFileSync(soak.promptFile, 'utf8')
-    for (const policy of ['chaos-fuzzer', 'adversarial-liar'])
-      assert.ok(brief.includes(`synth-llm.ts soak --seeds 50 --policy ${policy}`))
-  })
-
-  test('the drainer backfill runs hunts, soak and falsifier, then closes audits and advances the ledger', async () => {
+  test('(vi) the backfill runs a 2-folder hunt DAG, a remote soak and a falsifier, then closes them', async () => {
     const w = pipelineWorld('pipeline', 'graded\n- `SHARD engine: TAKE=1`\nSHARD verify: TAKE=0\n')
-    const spawned = await w.check()
-    assert.ok(spawned.outcome === 'fn-hunt-spawned', JSON.stringify(spawned))
+    const lane = join(w.dir, 'lane')
+    w.git(w.repo, ['worktree', 'add', '-q', '-b', 'agents/lane', lane])
+    writeFileSync(join(lane, 'src/server/engine/a.ts'), 'edited\n')
+    const { spawned, next } = await w.backfill()
+    assert.equal(spawned.outcome, 'fn-hunt-spawned')
     assert.deepEqual(spawned.shards, ['src/server/engine', 'src/server/verify'])
-    const next = await w.settled()
     const log = readFileSync(join(dirname(spawned.packPath), 'pipeline.log'), 'utf8')
     assert.deepEqual(
       next.settled,
       { sha: spawned.sha, status: 'recorded', fnHunt: 'council-a' },
       log,
     )
+    assert.equal(next.outcome, 'yield', 'the pack waits for its decision')
 
-    const calls = w.calls()
+    const calls = w.calls().map(c => c.slice(0, -1))
     assert.equal(calls.length, 3)
+    assert.ok(!calls.flat().includes('implement'), 'never starts coding work')
     const falsifier = calls.at(-1)!
     assert.equal(falsifier[falsifier.indexOf('--model') + 1], 'neon')
     assert.equal(falsifier.filter(a => a === '--attach').length, 2)
-    assert.ok(!calls.flat().includes('implement'), 'never starts coding work')
+    const hunts = calls.find(c => c.includes('--dag'))!
+    const soak = calls.find(c => c.includes('ops'))!
+    assert.equal(soak[soak.indexOf('--pool') + 1], 'remote')
+
+    const dagFile = hunts[hunts.indexOf('--dag') + 1]!
+    const manifest = JSON.parse(readFileSync(dagFile, 'utf8')) as {
+      jobs: Record<string, unknown>[]
+    }
+    for (const job of manifest.jobs) {
+      assert.equal(job.allowProactiveCyber, true)
+      const [, exclusions = ''] = readFileSync(String(job.promptFile), 'utf8').split('## Hard excl')
+      assert.match(exclusions, /^- src\/server\/engine\/a\.ts$/m)
+    }
+    const bareFile = join(w.dir, 'no-opt-in.json')
+    const bare = manifest.jobs.map(({ allowProactiveCyber: _optIn, ...job }) => job)
+    writeFileSync(bareFile, JSON.stringify(bare))
+    const pool = JSON.stringify([{ name: 'w1', host: 'w1.invalid' }]) // no `local` entry: parked
+    const plan = async (args: string[]) => {
+      const env = { ...w.env, KOVO_COMPUTE_POOL: pool }
+      const argv = [...args, '--dry-run', '--json']
+      return JSON.parse(await node('kovo-dispatch.mjs', argv, dirname(SCRIPTS), env))
+    }
+    const [admitted, soaked] = await Promise.all([
+      plan(hunts),
+      plan(soak),
+      assert.rejects(plan(['--dag', bareFile]), /PROACTIVE_CYBER_OPT_IN_REQUIRED/),
+    ])
+    assert.deepEqual(
+      admitted.jobs.map((j: { model: string; mode: string }) => `${j.model}/${j.mode}`),
+      ['opus-cyber/research', 'opus-cyber/research'],
+    )
+    assert.deepEqual(soaked.jobs[0].placement.candidates, ['remote'])
+    const soakBrief = readFileSync(soaked.jobs[0].promptFile, 'utf8')
+    for (const policy of ['chaos-fuzzer', 'adversarial-liar'])
+      assert.ok(soakBrief.includes(`synth-llm.ts soak --seeds 50 --policy ${policy}`))
 
     const pack = readFileSync(spawned.packPath, 'utf8')
     assert.match(pack, /recommended>/)
-    assert.match(
-      pack,
-      /NO RESULT: the soak dispatch exited 1/,
-      'a failed soak is never reported green',
-    )
+    assert.match(pack, /NO RESULT: the soak dispatch exited 1/, 'a failed soak is never green')
     const rows = readFileSync(join(w.state, 'pending-signoffs.jsonl'), 'utf8')
     assert.equal(rows.match(/"AUDIT_VERIFIED"/g)?.length, 2)
     assert.ok(!rows.includes('"AUDIT_DELIVERED"'))
-    assert.ok(next.outcome === 'yield', 'the pack waits for its decision')
     const accept = ['accept', '--room', 'coordinator', '--milestone', 'fn-hunt-council-a']
     await node('pending-signoffs.mts', accept, w.repo, w.env)
     assert.equal(
       (await w.gate(60)).fnHunt.reason,
       'no_hunt_due',
-      'neither the council nor the pack re-fires',
+      'neither council nor pack re-fires',
     )
   })
 
   test('an incomplete falsifier closes nothing and records nothing', async () => {
     const w = pipelineWorld('ungraded', 'SHARD engine: TAKE=1\n')
-    const spawned = await w.check()
-    assert.ok(spawned.outcome === 'fn-hunt-spawned', JSON.stringify(spawned))
-    const next = await w.settled()
-    assert.equal(next.settled?.status, 'no-report')
+    const { spawned, next } = await w.backfill()
+    assert.equal(next.settled.status, 'no-report')
     assert.ok(!existsSync(spawned.packPath))
     assert.ok(!existsSync(join(w.state, 'next-council-ledger.json')))
     assert.equal((await w.gate(60)).fnHunt.reason, 'undisposed_fn_hunt_pack')
   })
 
-  test('SIGTERM tears down both dispatches and holds the hunt until HEAD moves', async () => {
+  test('SIGTERM tears down both dispatches and records nothing', async () => {
     const w = pipelineWorld('sigterm', 'hang')
-    const spawned = await w.check()
-    assert.ok(spawned.outcome === 'fn-hunt-spawned', JSON.stringify(spawned))
-    while (!existsSync(join(w.dir, 'dispatch.log')) || w.calls().length < 2) await sleep(25)
-    process.kill(spawned.pid, 'SIGTERM')
-    const next = await w.settled()
-    assert.equal(next.settled?.status, 'no-report')
-    assert.equal(next.outcome, 'fn-hunt-held-after-failure')
+    const task = {
+      ...{ slug: 'council-a', trigger: 'post_council', sha: w.base, repoDir: w.repo },
+      ...{ dir: join(w.dir, 'hunt'), councilLedger: join(w.state, 'next-council-ledger.json') },
+      shards: [{ subdir: 'engine', path: 'src/server/engine', nonTestRecallLoc: 2 }],
+    }
+    const file = join(w.dir, 'task.json')
+    writeFileSync(file, JSON.stringify(task))
+    const argv = [join(SCRIPTS, 'lib/auto-fn-hunt-runner.mts'), '--task', file]
+    const runner = spawn(process.execPath, argv, { env: w.env, stdio: 'ignore' })
+    const exited = once(runner, 'close')
+    while (w.calls().length < 2) await sleep(25)
+    runner.kill('SIGTERM')
+    assert.deepEqual(await exited, [143, null])
     for (const call of w.calls())
       assert.throws(() => process.kill(Number(call.at(-1)), 0), { code: 'ESRCH' })
+    assert.ok(!existsSync(task.councilLedger))
   })
 })

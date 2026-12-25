@@ -71,7 +71,7 @@ import { canonicalFleet } from './lib/warm-farm-topology.mjs'
 import { renderSummary } from './next-council-summary.mts'
 import { pendingSignoffsPath } from './pending-signoffs.mts'
 
-export { countCouncils, netLocAcrossCouncils, parsePrioritiesCouncilState } from './lib/next-council-ledger.mjs'
+export { countCouncils, parsePrioritiesCouncilState } from './lib/next-council-ledger.mjs'
 export { renderSummary } from './next-council-summary.mts'
 
 export const SCHEMA = 'kovo.next-council-gate/v1'
@@ -671,7 +671,10 @@ function numFlag(raw, flag, { min = 0, int = true } = {}) {
   return n
 }
 
-const MUTATION_FLAGS = ['record-proposal', 'snooze', 'mark-sweep', 'record-bl-audit', 'record-fn-hunt']
+const MUTATION_FLAGS = [
+  ...['record-proposal', 'snooze', 'mark-sweep'],
+  ...['record-bl-audit', 'record-fn-hunt'],
+]
 const OPTIONS = {
   json: { type: 'boolean', default: false },
   ledger: { type: 'string', default: join(STATE_DIR, 'next-council-ledger.json') },
