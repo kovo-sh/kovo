@@ -67,7 +67,7 @@ export const BASELINE_EMPTY_CATCH_BY_FILE: Readonly<Record<string, number>> = Ob
   'src/server/orchestration/planner/exec-recon-planner-state.ts': 2,
   'src/server/run-actor.ts': 4,
   'src/server/run-disposers.ts': 0,
-  'src/server/verify/inline/exec-verify.ts': 1,
+  'src/server/verify/inline/exec-verify.ts': 0,
   'src/server/verify/inline/exec-verify-finding-store.ts': 0,
 })
 

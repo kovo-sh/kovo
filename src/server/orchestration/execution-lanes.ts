@@ -1,6 +1,6 @@
 /**
  * `Execution` lane helpers: run persona authentication, effective run-config telemetry (one floor-policy
- * resolution), multi-trial sibling cancellation and the phase request budget reader.
+ * resolution) and the phase request budget reader.
  */
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type { ExecutionContext } from './execution-contract.ts'
@@ -229,65 +229,4 @@ export function ensureRunPersonasAuthenticated(ctx: ExecutionContext, run: Run):
     { controller },
   )
   if (!spawned.started) releaseOwnedTaskSlot(ctx.runAuthInFlight, run.id, controller)
-}
-
-/**
- * The ONE sibling-trial early stop, shared by declarative replay confirmation and worker
- * `kovo_verify` full/terminal composite confirmation: cancels queued/running siblings in the
- * winning step's trial group (never the winning step or the winner assignment) and aborts their
- * live workers. Steps outside the trial group are untouched. Returns the canceled step ids.
- */
-export function cancelSiblingTrialsForStep(
-  ctx: ExecutionContext,
-  run: Run,
-  winningStepId: string | null,
-  winnerAssignmentId?: string | null,
-  findingId?: string,
-): string[] {
-  const steps = winningStepId ? ctx.storage.listChainSteps(run.id, run.goalRevision) : []
-  const winningStep = steps.find(s => s.id === winningStepId)
-  const siblings = winningStep?.trialGroupId
-    ? steps.filter(
-        s =>
-          s.trialGroupId === winningStep.trialGroupId &&
-          s.id !== winningStep.id &&
-          !(winnerAssignmentId && s.assignedWorkerId === winnerAssignmentId) &&
-          ['pending', 'ready', 'running'].includes(s.status),
-      )
-    : []
-  const canceledStepIds: string[] = []
-  for (const sib of siblings) {
-    ctx.storage.updateChainStep(sib.id, { status: 'canceled' })
-    canceledStepIds.push(sib.id)
-    if (!sib.assignedWorkerId) continue
-    ctx.active.get(sib.assignedWorkerId)?.controller.abort('trial.early_stopped')
-    try {
-      const w = ctx.storage.worker(sib.assignedWorkerId)
-      if (w.status === 'running' || w.status === 'queued' || w.status === 'waiting_approval') {
-        ctx.storage.updateWorker(w.id, {
-          status: 'canceled',
-          lease: null,
-          leaseExpiresAt: null,
-          outcome: 'Canceled via multi-trial early stopping after sibling confirmation.',
-        })
-      }
-    } catch {
-      /* sibling worker row already gone */
-    }
-  }
-  if (canceledStepIds.length > 0 && winningStep) {
-    ctx.storage.event(
-      run.id,
-      'trial.early_stopped',
-      `Early-stopped ${canceledStepIds.length} sibling trial(s) in group ${winningStep.trialGroupId} after ${winnerAssignmentId ? 'composite proof' : 'Zero-LLM'} confirmation.`,
-      {
-        trialGroupId: winningStep.trialGroupId,
-        winningStepId: winningStep.id,
-        winnerAssignmentId: winnerAssignmentId ?? null,
-        findingId: findingId ?? null,
-        canceledStepIds,
-      },
-    )
-  }
-  return canceledStepIds
 }

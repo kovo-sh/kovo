@@ -38,7 +38,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { normalizeRouteTemplate } from '../src/server/core/url/route-template.ts'
-import { agentProofAttribution } from '../src/server/verify/inline/exec-verify.ts'
+import { agentProofAttribution } from '../src/server/verify/inline/exec-verify-finding-identity.ts'
 import {
   receiptRuleFor,
   verifyReceipt,
