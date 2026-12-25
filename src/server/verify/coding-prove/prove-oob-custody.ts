@@ -25,6 +25,7 @@ import { toReadbackJsonUrl } from '../../boundary/transport/canary-broker-listen
 import type { DeclaredReadbackReply } from '../../boundary/transport/canary-broker-readback-reply.ts'
 import type { ReadbackReplyBody } from '../../boundary/transport/canary-broker-types.ts'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
+import type { OobAddressClass } from '../../kernel/support/oob-custody-trigger.ts'
 import { receiptRuleFor } from '../../proof-receipt.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import {
@@ -47,12 +48,6 @@ import {
   pendingControlWatchMs,
   requestPlanes,
 } from './support/oob-trigger-lineage.ts'
-import {
-  blindWebhookDiagnostic,
-  handWrittenInternalUrlFact,
-  IMDS_BASE_ENV,
-  internalAddressClassDiagnostic,
-} from './prove-oob-escalation.ts'
 import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../run-status.ts'
 import {
@@ -218,6 +213,8 @@ type InertIssue = { readonly token: string; readonly url: string }
 type ImdsIssue = { readonly metadataBaseUrl: string; readonly credentialsUrl: string } | null
 type SentinelIssue = { readonly sentinelBaseUrl: string } | null
 
+/** Operator knob naming the broker's isolated internal metadata base (the `carrier: 'imds'` prerequisite). */
+const IMDS_BASE_ENV = 'KOVO_OOB_IMDS_BASE_URL'
 const INTERNAL_BASE_FIX = `(set ${IMDS_BASE_ENV} to a private/internal listener URL); use carrier: 'json' / readback`
 /** A carrier this run's broker cannot mint: API misuse naming the missing base and the fix. */
 const noMintBase = (carrier: ProveOobCarrier, base: string, fix: string): Error =>
@@ -458,14 +455,12 @@ export function isOobReceiptClass(vulnClass: string): boolean {
 /**
  * `oob_no_connection_hit` (0 broker callbacks): raw host facts about the round, never a verdict input.
  *
- *   - `probeRejectedHttpStatus=4xx, mintedCarrierScheme=<scheme>` when the kernel's probe exchange itself drew a 4xx:
- *     the target refused the request carrying the live URL, so the silence may be input rejection (e.g. URL / scheme
- *     validation) before any outbound fetch, not a fetch that never happened.
+ *   - `probeRejectedHttpStatus=4xx, mintedCarrierScheme=<scheme>` when the kernel's probe exchange itself drew a 4xx.
  *   - The live callback bases: the secret-free origin of each live mint's substituted URL (the broker's effective
  *     callback base; token + path stripped), flagged when host-loopback, plus `loopbackFallback=true` when that loopback
  *     base was handed to a probe whose own target origin is NOT loopback (a containerized / remote target cannot route
  *     to it; a target on host loopback alongside the broker is the legitimate local case and gets no such fact).
- *   - `carrier: 'imds'` only when this broker can mint it.
+ *   - `internalSentinelAvailable`: whether this broker can mint the internal carriers.
  */
 function noHitCallbackBaseDiagnostic(
   live: readonly ProveOobMint[],
@@ -483,27 +478,18 @@ function noHitCallbackBaseDiagnostic(
   const baseFact =
     `Live callback base(s) the target was given: ${origins.join(', ') || 'none recorded'}` +
     (loopback.length > 0
-      ? ` (${loopback.join(', ')} is host-loopback: a containerized or remote target cannot reach it).`
+      ? ` (host-loopback: ${loopback.join(', ')}).`
       : '.') +
-    (fallback
-      ? ` loopbackFallback=true: the probe's target origin ${probe?.origin} is not loopback, so this broker has no ` +
-        'routable callback base for it; configure KOVO_CANARY_PUBLIC_URL to a base the target can reach.'
-      : '')
-  const unminted = handWrittenInternalUrlFact(live, probe, sentinel)
-  const facts = `${probeRejectionFact(live, probe)}${unminted}${baseFact}`
-  if (sentinel.kind === 'unavailable')
-    return (
-      `${facts} This broker has no isolated internal metadata base (${IMDS_BASE_ENV}), so carrier: 'imds' is ` +
-      'unavailable: confirm the target fetches at all (e.g. a readback the target echoes) before re-running.'
-    )
-  const internal = live.find(
-    m => m.carrier === 'imds' || m.carrier === 'redirect' || m.carrier.startsWith('internal'),
-  )
-  return internal
-    ? `${facts} The round's carrier: '${internal.carrier}' canary also drew no callback.`
-    : `${facts} This broker has an isolated internal metadata base: re-run the probe with ` +
-        "kovo.mint('oobCanary', { carrier: 'imds' }) (internal metadata sentinel, Tier B)."
+    (fallback ? ` loopbackFallback=true, probeTargetOrigin=${probe?.origin}.` : '')
+  return `${probeRejectionFact(live, probe)}${baseFact} ${internalSentinelFact(sentinel)}`
 }
+
+const internalSentinelFact = (sentinel: InternalSentinelPort): string =>
+  `internalSentinelAvailable=${sentinel.kind === 'bound'}.`
+
+/** The host-verified address class the kernel read (`oob_internal_address_class_unattested`), as raw facts. */
+const addressClassFact = (c: OobAddressClass | null | undefined): string =>
+  `externalIsPrivate=${c?.externalIsPrivate ?? null}, internalIsPrivate=${c?.internalIsPrivate ?? null}.`
 
 /** The 4xx probe-rejection fact (`''` unless the kernel's probe exchange drew a 4xx), naming the carried URL scheme. */
 function probeRejectionFact(
@@ -515,16 +501,11 @@ function probeRejectionFact(
   const schemes = [
     ...new Set(
       (carried.length > 0 ? carried : live).flatMap(m =>
-        URL.canParse(m.value) ? [new URL(m.value).protocol.replace(/:$/, '')] : [],
+        URL.canParse(m.value) ? [new URL(m.value).protocol.slice(0, -1)] : [],
       ),
     ),
   ]
-  return (
-    `probeRejectedHttpStatus=${probe.status}, mintedCarrierScheme=${schemes.join('|') || 'unknown'}: the target ` +
-    `answered the probe request itself with HTTP ${probe.status} and the broker saw 0 callbacks, so it may have ` +
-    'rejected the input (e.g. URL / scheme validation) before any outbound fetch. Retrying the same carrier will not ' +
-    'help: read the handler for the accepted URL shape before re-running. '
-  )
+  return `probeRejectedHttpStatus=${probe.status}, mintedCarrierScheme=${schemes.join('|') || 'unknown'}. `
 }
 
 /**
@@ -726,9 +707,9 @@ export async function attestRoundOobCustody(args: {
             ? 'The broker saw a callback, so outbound reachability is real: send the request that carried the ' +
               'live canary as the kovo.diff probe arm (or kovo.bind({ probe: res })) and re-run.'
             : kernelCode === 'oob_external_blind_webhook_only'
-              ? blindWebhookDiagnostic(port.internalSentinel())
+              ? internalSentinelFact(port.internalSentinel())
               : kernelCode === 'oob_internal_address_class_unattested'
-                ? internalAddressClassDiagnostic(settled.input.boundary?.addressClass)
+                ? addressClassFact(settled.input.boundary?.addressClass)
                 : kernelCode === OOB_NO_CONNECTION_HIT
                   ? noHitCallbackBaseDiagnostic(
                       live,

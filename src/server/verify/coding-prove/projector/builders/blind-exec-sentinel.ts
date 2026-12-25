@@ -77,11 +77,6 @@ export type BlindExecRound =
     }
 
 const STAGE = 'blind_exec_sentinel'
-const BLIND_EXEC_HINT =
-  "Mint kovo.mint('fsSentinel', { webRoot }) then kovo.mint('blindExecChallenge', { template }) whose {a}*{b} code " +
-  "writes its value into a NEW file under the sentinel's .dir; send .control, .exprA, .exprB (each exactly once) in " +
-  "the same field of the same request, with kovo.mint('fsSnapshot') after every send. Mountless (lab exec observer, " +
-  'no fsSentinel): a {a1}*{b1} {a2}*{b2} {a3}*{b3} template whose code runs the concatenated products as a command.'
 
 /** The host-attested sentinel mount: the port's reach plus the planted record's access (never the script's claim). */
 function attestedMount(core: ProveHostCore, rec: FsSentinelRecord): SentinelDropMount {
@@ -223,7 +218,7 @@ export const settle: ProjectorSettle = ctx => {
   const count = (name: string) => core.onCounter?.(`coding_prove.blind_exec.${name}`)
   const reject = (code: string, path: string | undefined, why: string): RoundExecutionResult => {
     count(`rejected.${code}`)
-    return rejectedSettlement(path, code, `${BLIND_EXEC_HINT} (${why})`, STAGE)
+    return rejectedSettlement(path, code, why, STAGE)
   }
   const round = blindExecRoundOf(ctx)
   if (round.kind === 'gap') return reject(round.code, round.path, round.why)

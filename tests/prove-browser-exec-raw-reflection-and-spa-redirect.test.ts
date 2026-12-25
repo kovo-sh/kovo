@@ -264,7 +264,7 @@ describe('browser_exec raw reflection is a host-computed fact', () => {
     const out = await prove(round(INERT, '/comments/'))
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
-    assert.match(String(out.hint), /^[^\n]*rawReflection: /)
+    assert.match(String(out.hint), /^[^\n]*rawReflection=true/)
   })
 
   it('the same payload escaped into a text node stays binding_not_invoked (no live markup)', async () => {
@@ -305,16 +305,13 @@ describe('single-visit redirect attributes the executing page to the attesting f
     assert.equal(fp.reasonCode, 'binding_not_invoked', JSON.stringify(fp))
   })
 
-  it('an attesting frame on neither visited page fails closed with a visit hint, not a steps hint', async () => {
+  it('an attesting frame on neither visited page fails closed as an unattributed page', async () => {
     twin = 'vulnerable'
     frameOverride = '/elsewhere'
     try {
       const out = await prove(round(EXECUTING, '/spa/'))
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.match(String(out.reasonCode), /browser_exec_executing_page_unattributed/)
-      const text = JSON.stringify(out)
-      assert.match(text, /armed visit redirected/)
-      assert.doesNotMatch(text, /navigate steps/)
     } finally {
       frameOverride = null
     }

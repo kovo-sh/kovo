@@ -152,7 +152,7 @@ function countingHost(port: ProveBrowserPort | null = null) {
 }
 
 describe('browser_exec settlement guidance matches the --prove browser contract', () => {
-  it('xss_no_sink_witness never prescribes domSnapshot and names the visit domHtml', () => {
+  it('xss_no_sink_witness never prescribes a DOM inspection step', () => {
     const state = roundState()
     const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
     silentVisit(state, 'probe', mint.nonce, `/search?q=${mint.nonce}`)
@@ -165,7 +165,7 @@ describe('browser_exec settlement guidance matches the --prove browser contract'
     assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
     const hint = String(out.hint)
     assert.ok(!hint.includes('domSnapshot'), hint)
-    assert.ok(hint.includes('domHtml'), hint)
+    assert.ok(!hint.includes('domHtml'), hint)
   })
 })
 

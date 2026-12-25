@@ -5,7 +5,6 @@
  * validation) at their fixed routing-table positions, keyed here by canonical route name.
  */
 import type { PersonaPairing } from './oracle-spec-persona-preamble.ts'
-import { PRG_SEED_RECIPE } from './oracle-spec-recipe-copy.ts'
 
 /**
  * The `auth_state_machine` mode the C55-K2 identity-binding kernel settles: after an owner persona's
@@ -151,7 +150,6 @@ export const AUTHZ_ROUTE_ROWS = Object.freeze({
     aliases: ['tenancy_canary', 'bola', 'idor'],
     summary: "An attacker reads a victim-tenant object carrying the victim's minted canary.",
     defaultMode: 'read',
-    note: PRG_SEED_RECIPE,
     modes: [
       {
         spec: 'tenancy_read read | victimCanary +anon | victimSetup > probe ? attackerBaseline control',
@@ -167,8 +165,7 @@ export const AUTHZ_ROUTE_ROWS = Object.freeze({
     defaultMode: 'write',
     note:
       'singleton_subresource_write settles as mode write: an id-less /<collection>/<id>/<sub> sub-resource ' +
-      'binds through its victim-created parent (created before the beforeRead). ' +
-      PRG_SEED_RECIPE,
+      'binds through its victim-created parent (created before the beforeRead).',
     modes: [
       {
         spec: `tenancy_write write | victimCanary mutationCanary +anon | ${TENANCY_ROLES}`,

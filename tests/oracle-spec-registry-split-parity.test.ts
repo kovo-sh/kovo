@@ -66,6 +66,7 @@
  * canonical name) re-pinned every route, the rest of each spec byte-identical.
  * The FN-R3-14 per-route `effectPlane` declaration (whether the claimed effect shows in the probe's own answer or in
  * target state) re-pinned every route, the rest of each spec byte-identical.
+ * Dropping the PRG owner two-read recipe from the tenancy notes re-pinned cross_tenant_read and cross_tenant_write.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -82,8 +83,8 @@ const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex
 
 /** Pre-split digests (first 16 hex of sha256(JSON.stringify(spec))), in registry order. */
 const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
-  ['route:cross_tenant_read', '9c6765e29bdc93d6'],
-  ['route:cross_tenant_write', '09c7df3772c1b060'],
+  ['route:cross_tenant_read', 'f3d90aa76a473f49'],
+  ['route:cross_tenant_write', '4b9ab10adfef6a2e'],
   ['route:tenancy_handle_squat', '41e84dbba68522c0'],
   ['route:intra_tenant_rbac', '572818f7cf134618'],
   ['route:field_scope_rls', '34f10e1c12a6f026'],
@@ -119,7 +120,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'a73fce169b554efba85a0d1962434accda16e70f59e7d90f4c3eebc171d7283f'
+const PRE_SPLIT_REGISTRY_SHA256 = '9dcaa8472161e414a0997e3c119492da55acaaa1ca096f62774833b6d532afca'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

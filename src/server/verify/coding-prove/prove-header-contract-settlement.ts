@@ -1,18 +1,15 @@
 /**
  * `header_contract` / `open_redirect` pure round reading (`layer: verify`, synchronous, zero sends): the script-page arms
- * and the submit-navigation cue the custody builder (`projector/builders/header-contract.ts`) uses.
+ * the custody builder (`projector/builders/header-contract.ts`) uses.
  *
  * Script pages (Gap 2B Track 5A): a round whose `open_redirect` arms are plain Playwright script pages instead of
  * role-tagged `kovo.http` exchanges is paired by `pairScriptPageArms` (`prove-live-nav-arms.ts`: the canary-carrying
  * entry first, a canary-free same-path entry after it) and judged once, with its minted `live_submit_nav` witness.
  */
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { OpenRedirectInput } from '../../kernel/oracles/header-contract.ts'
 import type { WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
-import { rendersAsBrowserDocument } from './prove-explore-redirect-canary.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { pairScriptPageArms, type ScriptArmGap } from './prove-live-nav-arms.ts'
-import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { roundWireAuthCustodyOf } from './support/seal-round-exchange.ts'
 
@@ -70,42 +67,4 @@ export function openRedirectScriptPageRound(
     variantPath: variant.path,
     exchangeIds: [control.hostWitness.signedExchangeId, variant.hostWitness.signedExchangeId],
   }
-}
-
-/**
- * A rejected HTTP-arm `open_redirect` round whose typed wire facts say the redirect may only follow a form submit, so the
- * worker can resend it as plain script pages (`/kovo-sdk/examples/a01-open-redirect-submit.ts`). A hint only, never
- * a verdict input:
- *   - `render_no_input_navigation`: the live render of a sealed 2xx HTML variant never navigated (no input ran);
- *   - `answer_echoes_canary`: a non-3xx, non-document answer to an unsafe-method variant echoes the canary host.
- */
-export type SubmitNavCue = 'render_no_input_navigation' | 'answer_echoes_canary'
-
-export interface SubmitNavCueInput {
-  /** The kernel's rejection code of the round (`null` when it confirmed). */
-  readonly rejectedBy: string | null
-  readonly variant: Pick<
-    RecordedProveExchange,
-    'method' | 'status' | 'responseHeaders' | 'responseBody'
-  >
-  readonly canaryOrigin: string
-}
-
-export function submitNavCueOf(input: SubmitNavCueInput): SubmitNavCue | null {
-  const { rejectedBy, variant } = input
-  if (rejectedBy === null) return null
-  const document = rendersAsBrowserDocument(variant)
-  if (rejectedBy === 'redirect_browser_variant_no_navigation' && document)
-    return 'render_no_input_navigation'
-  const host = URL.parse(input.canaryOrigin)?.host
-  const redirected = variant.status >= 300 && variant.status <= 399
-  if (
-    host &&
-    !redirected &&
-    !document &&
-    !isReplaySafeReadMethod(variant.method) &&
-    variant.responseBody.toLowerCase().includes(host.toLowerCase())
-  )
-    return 'answer_echoes_canary'
-  return null
 }

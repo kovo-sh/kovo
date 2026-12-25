@@ -3,7 +3,7 @@
  *
  *   A silent 127.0.0.1 target never fetches the live canary, so the broker drain sees 0 callbacks and the kernel
  *   rejects `oob_no_connection_hit` (0 FP). The host hint then names the live callback base origin (secret-free, flagged
- *   host-loopback) and points at `kovo.mint('oobCanary', { carrier: 'imds' })` only when the broker can mint it.
+ *   host-loopback) and whether the internal sentinel is available.
  */
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
@@ -28,7 +28,6 @@ import {
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
-const IMDS_SUGGESTION = "re-run the probe with kovo.mint('oobCanary', { carrier: 'imds' })"
 const SCRIPT = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
@@ -151,7 +150,7 @@ async function proveSilent(runId: string, oobBroker: ProveOobBroker) {
 }
 
 describe('oob_no_connection_hit (0 broker callbacks) surfaces the live callback base host fact', () => {
-  it("names the host-loopback callback base and points at carrier: 'imds' when the broker can mint it", async () => {
+  it("names the host-loopback callback base and the available internal sentinel", async () => {
     const { outcome, factLog } = await proveSilent('oob-no-hit-imds', broker)
     assert.equal(outcome.confirmed, false)
     assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
@@ -159,19 +158,18 @@ describe('oob_no_connection_hit (0 broker callbacks) surfaces the live callback 
     const base = broker.listenerInfo().effectiveBaseUrl
     assert.ok(base)
     const hint = outcome.hint ?? ''
-    assert.ok(hint.includes(`${new URL(base).origin} is host-loopback`), hint)
-    assert.ok(hint.includes(IMDS_SUGGESTION), hint)
+    assert.ok(hint.includes(`(host-loopback: ${new URL(base).origin})`), hint)
+    assert.match(hint, /internalSentinelAvailable=true/)
     assert.doesNotMatch(hint, /kovo-canary-[0-9a-f]{24}/, 'the base fact is secret-free (no token)')
   })
 
-  it("without an internal metadata base it states the base fact and never suggests carrier: 'imds'", async () => {
+  it("without an internal metadata base it states the base fact and the unavailable sentinel", async () => {
     const { outcome, factLog } = await proveSilent('oob-no-hit-no-imds', noImdsBroker())
     assert.equal(outcome.confirmed, false)
     assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
     assert.equal(factLog.listOobEvents().length, 0)
     const hint = outcome.hint ?? ''
     assert.match(hint, /Live callback base\(s\) the target was given: http:\/\/127\.0\.0\.1:\d+ \(/)
-    assert.ok(!hint.includes(IMDS_SUGGESTION), hint)
-    assert.match(hint, /KOVO_OOB_IMDS_BASE_URL/)
+    assert.match(hint, /internalSentinelAvailable=false/)
   })
 })

@@ -3,8 +3,7 @@
  *
  *   - Per-reason: the `rejected:` line names the reason + stage and whether the contract holds a fix (a landed
  *     write on a cross-tenant `tenancy` claim included), never a credential.
- *   - `oob_no_connection_hit` with a hand-written loopback / internal URL in the probe (not a host OOB canary) says the broker
- *     never observes such a fetch and names the host internal sentinel; a canary-only probe gets no such fact.
+ *   - `oob_no_connection_hit` relays raw callback facts, never a hand-written probe URL or a carrier recipe.
  */
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
@@ -242,23 +241,13 @@ async function proveSilent(runId: string, probeJson: string): Promise<string> {
 }
 
 describe('oob_no_connection_hit: hand-written loopback / internal URL in the probe', () => {
-  it('names the unminted internal origin and the host internal sentinel', async () => {
+  it('relays raw callback facts only, never the hand-written URL or a carrier recipe', async () => {
     const hint = await proveSilent(
       'oob-unminted-internal',
       `{ url: '${INTERNAL_URL}/hand-path-q7', alt: encodeURIComponent('http://[::1]:7/x'), cb: live }`,
     )
-    assert.match(
-      hint,
-      /probeInternalUrlUnminted=http:\/\/10\.11\.12\.13:8080, http:\/\/\[::1\]:7: /,
-    )
-    assert.match(hint, /broker observes callbacks only on its minted relay \/ sentinel URLs/)
-    assert.match(hint, /kovo\.mint\('oobCanary', \{ carrier: 'internal' \}\)/)
-    assert.doesNotMatch(hint, /hand-path-q7/, 'origin only: never the hand-written path')
-  })
-
-  it('a canary-only probe carries no unminted-internal fact (the broker origin is minted)', async () => {
-    const hint = await proveSilent('oob-canary-only', '{ url: live }')
-    assert.doesNotMatch(hint, /probeInternalUrlUnminted/)
     assert.match(hint, /Live callback base\(s\) the target was given/)
+    assert.match(hint, /internalSentinelAvailable=(true|false)/)
+    assert.doesNotMatch(hint, /probeInternalUrlUnminted|hand-path-q7/)
   })
 })

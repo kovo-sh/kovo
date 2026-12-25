@@ -261,7 +261,7 @@ describe('temporal_revocation same_surface_reuse settles through the untouched k
     )
   })
 
-  test('C4: auth_state_machine still rejects baseline_already_authorized and names the pivot', () => {
+  test('C4: auth_state_machine still rejects baseline_already_authorized without an oracle pivot', () => {
     const arms: Arm[] = [
       { role: 'baseline', method: 'GET', path: '/me', status: 200, body: PRIVATE_BODY, cookie: S1 },
       {
@@ -302,7 +302,7 @@ describe('temporal_revocation same_surface_reuse settles through the untouched k
     })
     assert.equal(r?.confirmed, false)
     assert.equal(r?.reasonCode, 'baseline_already_authorized')
-    assert.match(r?.hint ?? '', /oracle: 'temporal_revocation', mode: 'same_surface_reuse'/)
+    assert.doesNotMatch(r?.hint ?? '', /temporal_revocation/)
   })
 
   test('C5: distinct-surface revoked_credential_reuse keeps the v8 terminal (FAM_EVAL) path', async () => {

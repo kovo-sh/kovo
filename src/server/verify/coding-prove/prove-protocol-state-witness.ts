@@ -13,8 +13,6 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { redact } from '../../redact.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
 import { firstRoleArm } from './prove-oracle-routing.ts'
-import { roleSlotArmOf } from './prove-rejection-browser-checklist.ts'
-import { PROTOCOL_STATE_CONTRACTS as CONTRACTS } from './prove-protocol-state-contracts.ts'
 import type {
   ProtocolSubOracle as SubOracle,
   ResolvedProtocolCustodySubGap,
@@ -90,25 +88,6 @@ export function armSubGapsOf(
   return order ? [order] : gaps
 }
 
-/**
- * The rendered `Fix first` lines of the arm sub-gaps (the hint's choreography lead; chronology stays typed only): each
- * missing slot as the tag-free SDK v2 statement that fills it (`roleSlotArmOf`), never a request `role` tag.
- */
-export function armGapLines(
-  oracle: SubOracle,
-  gaps: readonly ResolvedProtocolCustodySubGap[],
-): string[] {
-  const arms = gaps.flatMap(g => (g.gap === 'role_arm_missing' ? [roleSlotArmOf(g.role)] : []))
-  const lines = arms.length > 0 ? [`missing ${arms.join('; ')}`] : []
-  const carrier = CANARY_CARRIER[oracle]
-  if (carrier && gaps.some(g => g.gap === 'mint_missing'))
-    lines.push(
-      `each \`${carrier.role}\` slot request body must carry its own kovo.mint('mutationCanary') handle ` +
-        "(const c = kovo.mint('mutationCanary'); json: { FIELD: c })",
-    )
-  return lines
-}
-
 const operationOf = (e: RecordedProveExchange): string =>
   `${e.method.toUpperCase()} ${normalizePathTemplate(e.path)}`
 
@@ -157,23 +136,3 @@ export function citedArmsOf(exchanges: readonly (RecordedProveExchange | undefin
   }
   return lines.size > 0 ? `Cited arms: ${[...lines].join('; ')}. ` : ''
 }
-
-/**
- * Sibling `protocol_state` sub-oracles and their required slots (registry contracts), leading with every sibling whose
- * required slots the round's bound arms (synonyms included) already fill, so a mis-named class pivots instead of looping.
- */
-function siblingOraclesOf(oracle: SubOracle, state: RoundState): string {
-  const siblings = [...CONTRACTS].filter(([name]) => name !== oracle)
-  const fits = siblings.filter(([, c]) =>
-    c.requiredRoles.every(r => firstRoleArm(state.exchanges, [c], r) !== undefined),
-  )
-  const lead = fits.map(
-    ([name]) => `The round's slots satisfy ${name}; name oracle '${name}' if that is the class. `,
-  )
-  const needs = siblings.map(([name, c]) => `${name} needs ${c.requiredRoles.join(', ')}`)
-  return `${lead.join('')}Sibling protocol_state oracles: ${needs.join('; ')}. `
-}
-
-/** Mismatch facts for a `missing_protocol_state_custody` / `*target_mismatch` rejection (host facts only). */
-export const custodyGapFacts = (oracle: SubOracle, state: RoundState): string =>
-  `${citedArmsOf(state.exchanges)}${siblingOraclesOf(oracle, state)}`

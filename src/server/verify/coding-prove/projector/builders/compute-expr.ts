@@ -16,7 +16,6 @@ import type {
   PreparedSettlementContext,
   ProjectorSettlementContext,
 } from '../../oracle-module-contract.ts'
-import { STORED_CHOREOGRAPHY_HINT } from '../../oracle-spec-recipe-copy.ts'
 import {
   produceAlgebraicEvalRound,
   type AlgebraicEvalProducerInput,
@@ -142,7 +141,7 @@ function storedRoundOf(
 ): ComputeExprRound {
   const gap = (reasonCode: string, path: string | undefined): ComputeExprRound => ({
     kind: 'gap',
-    result: rejectedSettlement(path, reasonCode, STORED_CHOREOGRAPHY_HINT),
+    result: rejectedSettlement(path, reasonCode, ''),
   })
   const storeOf = (handle: string): RecordedRoundExchange | undefined =>
     state.exchanges.find(e => !isBoundReadback(e) && e.usedHandles.includes(handle))

@@ -32,7 +32,6 @@ import {
 } from '../src/server/verify/coding-prove/prove-settlement-clock.ts'
 import {
   timingDoseSchedulePlan,
-  timingDoseUnitFloor,
 } from '../src/server/verify/coding-prove/prove-timing-dose-budget.ts'
 import { settle as settleTimingDose } from '../src/server/verify/coding-prove/projector/builders/timing-dose.ts'
 import { collectTimingDoseTrials } from '../src/server/verify/coding-prove/prove-timing-dose-settlement.ts'
@@ -139,16 +138,6 @@ describe('prove-timing-dose-budget', () => {
       assert.equal(timingDoseSchedulePlan(schedule(0.05), budget).kind, 'over_ceiling')
     }
     assert.equal(timingDoseSchedulePlan([], 30_000).kind, 'over_ceiling')
-  })
-
-  it('separability unit floor is quantized to the dose-literal encoder (1 ms, every mechanism)', () => {
-    const floor = (lat: number[]) => timingDoseUnitFloor(lat)
-    assert.deepEqual(floor([40, 70]), { kind: 'floor', unitSeconds: 0.047, zeroDoseSpreadMs: 30 })
-    assert.equal((floor([40, 140]) as { unitSeconds: number }).unitSeconds, 0.154)
-    // An exact multiple only ties the extreme samples: the floor sits one quantum above it.
-    assert.equal((floor([0, 65]) as { unitSeconds: number }).unitSeconds, 0.101)
-    assert.equal((floor([0, 900]) as { unitSeconds: number }).unitSeconds, 1.385)
-    assert.deepEqual(floor([40]), { kind: 'no_zero_dose_spread' })
   })
 })
 

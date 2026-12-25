@@ -1,8 +1,8 @@
 /**
  * Rung-1 (<5s, $0) `protocol_state` mismatch diagnostics through the real `createSeamScanRuntime` -> `CodingProveHost`
  * -> untouched protocol-state kernel against a 127.0.0.1 cookie-session app. A `target_mismatch` rejection echoes each
- * cited arm as `<slot> METHOD /path` (no `role:` tag ritual), and a `missing_protocol_state_custody` rejection names the
- * sibling sub-oracle whose required slots the round's arms already fill; both stay rejected and secret-free.
+ * cited arm as `<slot> METHOD /path` (no `role:` tag ritual), and a `missing_protocol_state_custody` rejection cites
+ * its bound arms beside the sub-oracle contract; both stay rejected and secret-free.
  */
 import assert from 'node:assert/strict'
 import type { ServerResponse } from 'node:http'
@@ -80,7 +80,7 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
     assertSecretFree(hint)
   })
 
-  it('a missing_protocol_state_custody rejection names the sibling class the role shape fits', async t => {
+  it('a missing_protocol_state_custody rejection cites the bound arms and its contract', async t => {
     const prove = await runtimeFor(t)
     // csrf_bypass-shaped arms submitted under credential_redemption: no `leakWrite` arm, so custody is unavailable.
     // (Under step_up_bypass the `control` arm IS its wrong-factor control: the registry `wrongFactor <- control` synonym.)
@@ -98,12 +98,7 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
     assert.equal(out.confirmed, false, brief(out))
     assert.match(out.reasonCode ?? '', /missing_protocol_state_custody/, brief(out))
     const hint = out.hint ?? ''
-    assert.ok(hint.includes('kovo.bind({ leakWrite: await user.fetch(url, init) })'), brief(out))
-    assert.ok(
-      hint.includes("The round's slots satisfy csrf_bypass; name oracle 'csrf_bypass'"),
-      brief(out),
-    )
-    assert.match(hint, /Sibling protocol_state oracles: .*csrf_bypass needs control, /, brief(out))
+    assert.doesNotMatch(hint, /Fix first|Sibling protocol_state/, brief(out))
     assert.ok(hint.includes('probe POST /api/b'), brief(out))
     assert.ok(hint.includes('credential_redemption: arms actorBaselineDenied'), brief(out))
     assertSecretFree(hint)
