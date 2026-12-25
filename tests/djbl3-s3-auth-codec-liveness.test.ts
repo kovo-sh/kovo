@@ -19,7 +19,6 @@ import {
   cookieCodec,
   earliestJwtExpMs,
 } from '../src/server/boundary/auth/auth-credential-codec.ts'
-import { detectSessionExpiry } from '../src/server/boundary/auth/persona-auth.ts'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
 import {
@@ -28,6 +27,7 @@ import {
 } from '../src/server/boundary/auth/persona-refresh-flight.ts'
 import { collectRunModifiedPaths } from '../src/server/boundary/auth/run-modified-paths.ts'
 import {
+  detectSessionExpiry,
   PersonaSessionKeeper,
   stableAuthDocument,
 } from '../src/server/boundary/auth/session-liveness.ts'
@@ -145,17 +145,25 @@ test("stableAuthDocument('diff') keeps digits and principal payload, drops nonce
   assert.equal(stableAuthDocument(a, 'fingerprint'), stableAuthDocument(richer, 'fingerprint'))
 })
 
-test('the sign-in probe signal: vendor signed-out header is classifyAuthState clerk_signed_out; a non-login 200 is not', () => {
+test('the sign-in probe signal: a 200 is never expiry on a vendor header alone; an RPC redirect to the login URL is', () => {
   const request = { method: 'GET', pathAndQuery: '/api/me' }
-  const signedOut = detectSessionExpiry({
+  const vendorHeader = detectSessionExpiry({
     status: 200,
     request,
     headers: { 'X-Clerk-Auth-Status': ' Signed-Out ' },
     body: '{"user":null}',
     requestOrigin: APP,
   })
-  assert.equal(signedOut.expired, true)
-  assert.equal(signedOut.reason, 'clerk_signed_out')
+  assert.deepEqual(vendorHeader, { expired: false, reason: null })
+  const signedOut = detectSessionExpiry({
+    status: 200,
+    request,
+    headers: { 'x-action-redirect': '/login;push' },
+    body: '{"user":null}',
+    requestOrigin: APP,
+    loginUrl: `${APP}/login`,
+  })
+  assert.equal(signedOut.reason, 'rpc_login_redirect')
   const alive = detectSessionExpiry({
     status: 200,
     request,
@@ -215,21 +223,15 @@ function probeFixture(
   return { storage, broker, input: { projectId, personaId: created.id, origin, path: '/api/me' } }
 }
 
-test('testPersonaAuth: a vendor signed-out 200 is expired via classifyAuthState; its clean twin signs in', async t => {
-  const expired = probeFixture(t, {
-    'x-clerk-auth-status': 'signed-out',
-    'x-clerk-auth-reason': 'session-token-expired',
-  })
-  const res = await testPersonaAuth(expired.storage, expired.broker, expired.input)
-  assert.equal(res.ok, false)
-  assert.equal(res.outcome, 'expired')
-  assert.match(res.authHint, /Session expired \(clerk_signed_out\)/)
-
-  const twin = probeFixture(t, {})
-  const ok = await testPersonaAuth(twin.storage, twin.broker, twin.input)
-  assert.equal(ok.ok, true)
-  assert.equal(ok.outcome, 'ok')
-  assert.match(ok.authHint, /diff vs anonymous \(HTTP 401\)/)
+test('testPersonaAuth: a signed-in 200 carrying a vendor signed-out header still signs in, like its twin', async t => {
+  const answers: Record<string, string>[] = [{ 'x-clerk-auth-status': 'signed-out' }, {}]
+  for (const headers of answers) {
+    const { storage, broker, input } = probeFixture(t, headers)
+    const res = await testPersonaAuth(storage, broker, input)
+    assert.equal(res.ok, true)
+    assert.equal(res.outcome, 'ok')
+    assert.match(res.authHint, /diff vs anonymous \(HTTP 401\)/)
+  }
 })
 
 test('codec: bearerOf is the RFC 6750 token68 grammar; earliestJwtExpMs reads the earliest exp', () => {

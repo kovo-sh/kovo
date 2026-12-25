@@ -3,7 +3,7 @@
  *
  * - A refresh whose verify probe lands on a login route, renders a 200 login shell, answers 401, or
  *   returns a GraphQL UNAUTHENTICATED envelope is a typed `dead` verdict (never `refreshed`).
- * - MFA / CAPTCHA interstitials are a typed `blocked` verdict.
+ * - MFA / CAPTCHA / lockout codes classify credential responses only; they never gate a live probe verdict.
  * - Wire-observed bearers (opaque or JWT) beat storage tokens; access tokens beat `id_token`; a
  *   credential observed on one origin never binds to a sibling origin.
  * - `revokePersona` fails closed synchronously.
@@ -16,6 +16,7 @@ import {
   classifyStorageToken,
   collectStorageTokenCandidates,
   fingerprintLoginShell,
+  loginInterstitialOf,
   observeWireBearer,
   selectLoginWireTruthBearers,
   selectWireTruthCredential,
@@ -28,8 +29,7 @@ import {
 import { isPersonaRevoked, personaRevocationEpoch, revokePersona } from '../src/server/boundary/custody/vault.ts'
 import type { BrowserSessionChromiumLaunchOptions, PlaywrightBrowserLike, PlaywrightStorageState } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { startInteractiveLoginCapture } from '../src/server/boundary/auth/browser-session-auth.ts'
-import { detectSessionExpiry } from '../src/server/boundary/auth/persona-auth.ts'
-import { calibrationForRequest } from '../src/server/boundary/auth/session-liveness.ts'
+import { calibrationForRequest, detectSessionExpiry } from '../src/server/boundary/auth/session-liveness.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
@@ -63,7 +63,7 @@ test('liveness: login redirect, 200 login shell, 401 and GraphQL UNAUTHENTICATED
     [{ status: 200, finalUrl: `${APP}/dashboard`, body: LOGIN_SHELL_HTML }, 'login_shell'],
     [{ status: 401, finalUrl: `${APP}/dashboard`, body: '{"error":"unauthorized"}' }, 'unauthorized_status'],
     [{ status: 200, finalUrl: `${APP}/dashboard`, body: '{"data":null,"errors":[{"message":"denied","extensions":{"code":"UNAUTHENTICATED"}}]}' }, 'graphql_unauthenticated'],
-    [{ status: 401, finalUrl: `${APP}/dashboard`, headers: { 'WWW-Authenticate': 'Bearer error="token_revoked"' } }, 'revoked'],
+    [{ status: 401, finalUrl: `${APP}/dashboard`, headers: { 'WWW-Authenticate': 'Bearer error="token_revoked"' } }, 'unauthorized_status'],
   ]
   for (const [result, reason] of cases) {
     const signature = { ...SIGNATURE, loginShellFp: fingerprintLoginShell(LOGIN_SHELL_HTML)! }
@@ -86,15 +86,21 @@ test('liveness: login redirect, 200 login shell, 401 and GraphQL UNAUTHENTICATED
   )
 })
 
-test('liveness: MFA / CAPTCHA / lockout interstitials are typed blocked verdicts', async () => {
-  const cases: Array<[LivenessProbeResult, string]> = [
-    [{ status: 200, finalUrl: `${APP}/account/mfa`, body: '{"ok":false,"error":"mfa_required"}' }, 'mfa'],
-    [{ status: 200, finalUrl: `${APP}/dashboard`, body: '{"ok":false,"code":"needs_second_factor"}' }, 'mfa'],
-    [{ status: 403, finalUrl: `${APP}/dashboard`, body: '{"code":"captcha_required"}' }, 'captcha'],
-    [{ status: 423, finalUrl: `${APP}/dashboard` }, 'lockout'],
-  ]
-  for (const [result, reason] of cases) {
-    assert.deepEqual(await verifySessionLiveness(probe(result), SIGNATURE), { status: 'blocked', reason }, reason)
+test('MFA / CAPTCHA / lockout answers block a credential response but never decide a live probe', async () => {
+  const cases = [
+    [200, '{"ok":false,"error":"mfa_required"}', 'mfa', 'alive'],
+    [403, '{"code":"captcha_required"}', 'captcha', 'inconclusive'],
+    [403, '{"error":"account_locked"}', 'lockout', 'inconclusive'],
+    [423, '', 'lockout', 'inconclusive'],
+    [200, '{"error":"mfa_required"}', null, 'alive'],
+    [403, '{"code":"mfa_required","error":"captcha_required"}', null, 'inconclusive'],
+    [403, '{"error":"invalid_token"}', null, 'inconclusive'],
+  ] as const
+  for (const [status, body, interstitial, live] of cases) {
+    const label = `${status} ${body}`
+    assert.equal(loginInterstitialOf(status, body), interstitial, label)
+    const verdict = await verifySessionLiveness(probe({ status, finalUrl: `${APP}/dashboard`, body }), SIGNATURE)
+    assert.equal(verdict.status, live, label)
   }
 })
 
@@ -211,8 +217,8 @@ test('refreshBrowserSession never returns refreshed for login redirect / login s
     })
   }
   await assert.rejects(
-    refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: '{"ok":false,"code":"mfa_required"}' })),
-    (err: unknown) => err instanceof SessionLivenessError && err.code === 'SESSION_BLOCKED' && err.verdict.reason === 'mfa',
+    refresh(mockBrowser({ status: 200, finalUrl: `${APP}/account/mfa`, html: '{"ok":false,"code":"mfa_required"}' })),
+    (err: unknown) => err instanceof SessionLivenessError && err.code === 'SESSION_INCONCLUSIVE' && err.verdict.reason === 'unexpected_status',
   )
   await assert.rejects(refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: AUTHED_HTML }), { isRevoked: () => true }), (err: unknown) =>
     err instanceof SessionLivenessError && err.verdict.reason === 'revoked')

@@ -5,8 +5,8 @@
  * 1. Production `Execution` run custody (`ExecutionPersonaCustody`): ONE run binding rotates the session pool on an
  *    adopted (escrowed) credential, with the adopted token's OWN `exp`, and a concurrent session-file write never
  *    clobbers the adopted token (`mtimeMs` / `ino` pinned at adopt).
- * 2. Liveness parity with `session-liveness.ts`: a `302` login redirect, a soft-200 login shell, a `407` and a `403`
- *    session-expired answer on the liveness GET each confirm death and re-mint (never `alive` / drift / inconclusive).
+ * 2. Liveness parity with `session-liveness.ts`: a `302` login redirect, a soft-200 login shell, a `419` and a `403`
+ *    `invalid_token` challenge on the liveness GET each confirm death and re-mint (never `alive` / drift / inconclusive).
  * 3. A shared re-auth flight heals the custody generation exactly once; a joiner of another origin rebuilds its own
  *    headers instead of replaying the leader's.
  * 4. A `browser_session` password login minting a JWT carries a refresh cadence; an expired warm session refreshes
@@ -69,7 +69,7 @@ const SHELL_HTML =
   '<!doctype html><html><body><form action="/login"><input type="password"></form></body></html>'
 
 /** How the app answers a persona whose session died, on the liveness route `/app`. */
-type DeadAnswer = '302' | 'shell' | '407' | '403'
+type DeadAnswer = '302' | 'shell' | '419' | '403'
 
 /** Loopback app: bearer JWTs in `valid`; `/app` (HTML) is the liveness route, anonymous always `401`. */
 const valid = new Set<string>()
@@ -104,10 +104,11 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
         case 'shell':
           res.writeHead(200, { 'content-type': 'text/html' })
           return res.end(SHELL_HTML)
-        case '407':
-          return json(407, { error: 'reauthenticate' })
+        case '419':
+          return json(419, { error: 'reauthenticate' })
         case '403':
-          return json(403, { error: 'session_expired' })
+          res.setHeader('www-authenticate', 'Bearer error="invalid_token"')
+          return json(403, { error: 'forbidden' })
       }
     }
     if (!alive) return json(401, { error: 'unauthenticated' })
@@ -230,7 +231,7 @@ test('1. production run custody rotates the pool with the adopted JWT exp; a con
   assert.equal(persona.session?.value, adopted)
 })
 
-for (const answer of ['302', 'shell', '407', '403'] as const) {
+for (const answer of ['302', 'shell', '419', '403'] as const) {
   test(`2. liveness GET answering ${answer} confirms death and re-mints (never alive / drift)`, async t => {
     deadAnswer = answer
     const runId = `p1-liveness-${answer}-${randomUUID()}`

@@ -117,7 +117,10 @@ test('R3-H-3: browser-session proxy policy denies arbitrary public HTTPS origins
     custodyManifest: {
       v: 1,
       capturedAt: 1_000,
-      refreshTuples: [{ origin: 'https://api.northstar.example', method: 'POST', path: '/v1/refresh' }],
+      refreshTuples: [
+        { origin: 'https://api.northstar.example', method: 'POST', path: '/v1/refresh' },
+        { origin: 'https://auth.idp.example', method: 'POST', path: '/oauth/token' },
+      ],
       loginEntryRoutes: [],
       sessionEndRoutes: [],
       truncated: false,
@@ -138,11 +141,11 @@ test('R3-H-3: browser-session proxy policy denies arbitrary public HTTPS origins
     false,
     'custody manifest admits only exact tuples, not sibling token paths',
   )
-  assert.equal(
-    egressVerdict(policy, 'https://auth.idp.example', 'POST', new URL('https://auth.idp.example/oauth/token')).allowed,
-    true,
-    'operator-approved IdP origin may accept token POSTs',
-  )
+  const idpPost = (from: typeof policy, path: string) =>
+    egressVerdict(from, 'https://auth.idp.example', 'POST', new URL(path, 'https://auth.idp.example')).allowed
+  assert.equal(idpPost(manifestPolicy, '/oauth/token'), true, 'the captured IdP minter accepts its POST')
+  assert.equal(idpPost(manifestPolicy, '/oauth/revoke'), false, 'an approved IdP origin is no write grant')
+  assert.equal(idpPost(policy, '/oauth/token'), false, 'no custody manifest: no IdP mutation')
   assert.equal(
     egressVerdict(policy, 'https://auth.idp.example', 'CONNECT', new URL('https://auth.idp.example')).allowed,
     true,
@@ -463,6 +466,10 @@ test('R3-H-3: refreshBrowserSession strips third-party cookies, sets serviceWork
     targetOrigin: 'https://app.northstar.example',
     originAllowlist: ['https://app.northstar.example'],
     idpOrigins: ['https://auth.idp.example'],
+    custodyManifest: {
+      ...{ v: 1, capturedAt: 1_000, loginEntryRoutes: [], sessionEndRoutes: [], truncated: false },
+      refreshTuples: [{ origin: 'https://auth.idp.example', method: 'POST', path: '/oauth/token' }],
+    },
     verifyPath: '/auth/health',
     settleMs: 200,
     launchBrowser: makeMockBrowser(capture),
@@ -497,6 +504,7 @@ test('R3-H-3: refreshBrowserSession strips third-party cookies, sets serviceWork
   assert.deepEqual(await evalRoute('https://exfil.attacker.example/steal', 'POST'), { aborted: true, continued: false })
   assert.deepEqual(await evalRoute('https://app.northstar.example/api/me', 'GET'), { aborted: false, continued: true })
   assert.deepEqual(await evalRoute('https://auth.idp.example/oauth/token', 'POST'), { aborted: false, continued: true })
+  assert.deepEqual(await evalRoute('https://auth.idp.example/oauth/revoke', 'POST'), { aborted: true, continued: false })
 
   // 5. WebSocket guard closes out-of-scope wss:// exfil sockets
   assert.ok(capture.wsHandler, 'Expected context.routeWebSocket guard to be installed')

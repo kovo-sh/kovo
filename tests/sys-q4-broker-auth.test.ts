@@ -1,9 +1,9 @@
 /**
  * Systemic Quality Move Q4 Regression Suite:
  *  1. Broker session-expiry auto-reauth via `detectSessionExpiry()` across HTTP 401,
- *     pre-redirect 3xx `/login` redirects, HTTP 403 session-expired bodies / WWW-Authenticate,
- *     and Clerk `X-Clerk-Auth-Status: signed-out` (both HTTP/1.1 and HTTP/2), bounded to
- *     prevent re-auth loops, without false-triggering on RBAC 403 or intentional `/logout`.
+ *     pre-redirect 3xx `/login` redirects and HTTP 403 `invalid_token` Bearer challenges (both
+ *     HTTP/1.1 and HTTP/2), bounded to prevent re-auth loops, without false-triggering on 403
+ *     bodies, vendor auth-status headers or intentional `/logout`.
  *  2. First-rotation `Set-Cookie` superseding stale Persona Vault cookies immediately on
  *     the VERY FIRST server-issued rotation (`writeCount === 1`) on HTTP/1.1 and HTTP/2,
  *     while untouched Vault cookies stay intact and post-reauth / fresher Vault refreshes
@@ -141,7 +141,7 @@ test('broker keeper records only complete calibrated success on the exact wire t
   assert.equal(broker.keeperStats().successes, 1)
 })
 
-test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 session-expired, Clerk signed-out, and stays bounded', async t => {
+test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect) and 403 invalid_token challenges, never on app bodies or vendor headers, and stays bounded', async t => {
   const seenPaths: string[] = []
   let activeToken = 'stale_tok_v1_abcdef1234'
   let reauthCalls = 0
@@ -244,14 +244,14 @@ test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 sessio
     persona.session = { headerType: 'bearer', value: activeToken, adapterUsed: 'json' }
   }
 
-  // 2. 403 with session_expired JSON body triggers reauth once
+  // 2. 403 with a session_expired JSON body is the app's own denial: no reauth
   resetStale()
   const expBody = await broker.executeHttp({
     hopCustody: 'host_choreography',
     egress: { plane: 'script_http', roundId: null },
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/expired-body', persona: 'member_a' }, grant, sig)
-  assert.equal(expBody.status, 200)
-  assert.equal(reauthCalls, 1)
+  assert.equal(expBody.status, 403)
+  assert.equal(reauthCalls, 0)
 
   // 3. 403 with WWW-Authenticate invalid_token triggers reauth once
   resetStale()
@@ -262,14 +262,14 @@ test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 sessio
   assert.equal(expWww.status, 200)
   assert.equal(reauthCalls, 1)
 
-  // 4. Clerk X-Clerk-Auth-Status: signed-out triggers reauth once
+  // 4. A vendor auth-status header on a 200 is no session verdict: no reauth
   resetStale()
   const clerk = await broker.executeHttp({
     hopCustody: 'host_choreography',
     egress: { plane: 'script_http', roundId: null },
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/clerk-signed-out', persona: 'member_a' }, grant, sig)
   assert.equal(clerk.status, 200)
-  assert.equal(reauthCalls, 1)
+  assert.equal(reauthCalls, 0)
 
   // 5. Normal RBAC 403 MUST NOT trigger reauth!
   resetStale()
