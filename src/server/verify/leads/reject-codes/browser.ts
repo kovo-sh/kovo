@@ -88,7 +88,7 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
   },
   host: HOST,
   refuted: {
-    binding_not_invoked: true,
+    binding_not_invoked: 'target_safe',
     witness_not_isolated_binding: true,
     witness_out_of_navigation: true,
     sink_nonce_weak: true,

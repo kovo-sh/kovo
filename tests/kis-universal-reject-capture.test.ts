@@ -24,7 +24,7 @@ import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { createWireLeadAccumulator } from '../src/server/verify/leads/lead-admission.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
-  anonVetoScopeOf,
+  publicServeRefutes,
   isAnonymousKisFact,
 } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import { captureQueryDifferentialSnapshot } from '../src/server/verify/replay/kis-query-differential-capsule.ts'
@@ -179,7 +179,7 @@ test('judgeKernelWithKis captures query_differential live: replayable, secret-fr
     const { confirmed, rejectedBy, reason } = snapshot.verdict
     const replay = evaluateSnapshot(snapshot)
     assert.deepEqual([replay?.confirmed, replay?.rejectedBy], [confirmed, rejectedBy], reason)
-    assert.equal(anonVetoScopeOf(snapshot), 'non_authz')
+    assert.equal(publicServeRefutes(snapshot), false)
     assert.ok(!JSON.stringify(inlineKernelInputSnapshot(snapshot)).includes(TOKEN))
     assert.deepEqual(reread(inlineKernelInputSnapshot(snapshot)), { ...read, storage: 'v2_tagged' })
     leads.add({ id: row.id, snapshot })
@@ -398,9 +398,9 @@ test('a host_gap capsule round-trips losslessly, replays as nothing and is refus
   assert.deepEqual(read.snapshot, sanitizeKernelInputSnapshot(gap))
   assert.deepEqual(read.snapshot, gap)
   assert.equal(evaluateSnapshot(read.snapshot), null)
-  assert.equal(anonVetoScopeOf(gap), 'access_control_or_tenancy')
-  const as = (oracle: string) => anonVetoScopeOf({ ...gap, oracle } as KernelInputSnapshotV1)
-  assert.equal(as('query_differential'), 'non_authz')
+  assert.equal(publicServeRefutes(gap), true)
+  const as = (oracle: string) => publicServeRefutes({ ...gap, oracle } as KernelInputSnapshotV1)
+  assert.equal(as('query_differential'), false)
 
   const { reasonCode, verdict, claims } = gap
   for (const [name, patch] of Object.entries({

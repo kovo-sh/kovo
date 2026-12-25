@@ -110,6 +110,9 @@ describe('dynamic surfacing', () => {
     assert.deepEqual(Object.keys(ledger.coverage()), [
       'operations',
       'mounts',
+      'unproved_source_routes',
+      'unproved_cross_persona_2xx',
+      'unproved_delete_beside_collection_403',
       'declared_spec_ops',
       'unanchored_sibling_files',
       'unvisited_graph_dirs',

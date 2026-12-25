@@ -4,7 +4,8 @@
  * PASSED candidate stacked on it keeps its claims (no `released` requeue) until the re-gated head lands:
  *   - lands the same tip: the kept verdict is reused (`SPECULATIVE_REUSE`), the candidate never gates again;
  *   - a non-timing (assertion) failure: the candidate is discarded and released as before (`head_not_landed`);
- *   - the re-gate lands a different tip: the kept candidate is discarded (`base_mismatch`) and released.
+ *   - the re-gate lands a different tip: the kept candidate is discarded (`base_mismatch`) and released;
+ *   - an operator `--fast-lane` waits: no re-gate, the cycle ends with both tickets queued (pmr-d362f55edecd).
  * Hermetic: temp queue dir, the real queue lib, gate logs on disk; no git, pool or network.
  */
 import assert from 'node:assert/strict'
@@ -16,6 +17,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
 import { createCycleLanding, withCycleLanding } from '../scripts/lib/merge-batch-ticket-landing.mts'
+import { clearFastLaneWait, writeFastLaneWait } from '../scripts/lib/merge-train-fast-lane-wait.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -50,11 +52,16 @@ interface Scenario {
   readonly headLog: string
   /** The re-gated head lands a different commit than the one its candidate stacked on. */
   readonly regateMovesTip: boolean
+  /** When an operator fast lane starts waiting: never, or while the candidate gates before / after the head settled. */
+  readonly fastLane: 'none' | 'before_head_settles' | 'after_head_settles'
 }
 
 async function pipeline(t: TestContext, sc: Scenario) {
   const dir = seedThisHostTrainRecord(mkdtempSync(join(tmpdir(), 'kovo-spec-timing-keep-')))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  t.after(() => {
+    clearFastLaneWait(dir)
+    rmSync(dir, { recursive: true, force: true })
+  })
   const file = join(dir, 'merge-train-queue.json')
   const logPath = join(dir, 'head-gate.log')
   writeFileSync(logPath, sc.headLog)
@@ -83,6 +90,7 @@ async function pipeline(t: TestContext, sc: Scenario) {
   const specGates: string[][] = []
   const logs: string[] = []
   let main = 'm0'
+  let headSettled = false
   const io: SpeculativeIo = {
     runMergeBatch: async (opts, deps) => {
       const branches = opts.branches as string[]
@@ -142,7 +150,18 @@ async function pipeline(t: TestContext, sc: Scenario) {
       } satisfies BatchSummary
     },
     gate: async req => {
-      specGates.push([...req.branches])
+      if (sc.fastLane === 'after_head_settles') {
+        specGates.push([...req.branches])
+        while (!headSettled) await delay(1)
+        await delay(20) // the pipeline now awaits this verdict to decide on the timing re-gate
+      }
+      if (sc.fastLane !== 'none')
+        writeFastLaneWait(dir, {
+          since: new Date(NOW).toISOString(),
+          branches: ['agents/fast'],
+          holderPid: process.pid,
+        })
+      if (sc.fastLane !== 'after_head_settles') specGates.push([...req.branches])
       return { ok: true }
     },
     selectMember: async () => ({ kind: 'unavailable', reason: 'loopback rig' }),
@@ -159,8 +178,11 @@ async function pipeline(t: TestContext, sc: Scenario) {
       criticalClaimable: (_f, scope) => q.criticalClaimable(file, scope),
       passRate: lane => ({ lane, p: 0.9, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file }),
-      applyBatchResults: (claims, results, o) =>
-        q.applyBatchResults(claims, results, { ...o, file }),
+      applyBatchResults: (claims, results, o) => {
+        const settled = q.applyBatchResults(claims, results, { ...o, file })
+        headSettled = true
+        return settled
+      },
     },
     redLockPath: join(dir, 'main-red.lock'),
     recordCriticalLane: () => {},
@@ -176,7 +198,7 @@ async function pipeline(t: TestContext, sc: Scenario) {
 }
 
 test('timing-only head failure, re-gate lands the same tip: the kept candidate verdict is reused', async t => {
-  const r = await pipeline(t, { headLog: TIMING_LOG, regateMovesTip: false })
+  const r = await pipeline(t, { headLog: TIMING_LOG, regateMovesTip: false, fastLane: 'none' })
   const text = r.logs.join('\n')
   assert.ok(
     r.logs.includes(
@@ -202,7 +224,7 @@ test('timing-only head failure, re-gate lands the same tip: the kept candidate v
 })
 
 test('non-timing head failure: the candidate is discarded and released as before', async t => {
-  const r = await pipeline(t, { headLog: ASSERT_LOG, regateMovesTip: false })
+  const r = await pipeline(t, { headLog: ASSERT_LOG, regateMovesTip: false, fastLane: 'none' })
   const text = r.logs.join('\n')
   assert.ok(!r.logs.some(l => l.startsWith('SPECULATIVE_KEEP')), text)
   assert.ok(
@@ -221,7 +243,7 @@ test('non-timing head failure: the candidate is discarded and released as before
 })
 
 test('timing-only head failure whose re-gate lands a different tip: the kept candidate is discarded', async t => {
-  const r = await pipeline(t, { headLog: TIMING_LOG, regateMovesTip: true })
+  const r = await pipeline(t, { headLog: TIMING_LOG, regateMovesTip: true, fastLane: 'none' })
   const text = r.logs.join('\n')
   assert.ok(
     r.logs.some(l => l.startsWith('SPECULATIVE_KEEP reason=head_timing_regate gate=2')),
@@ -237,6 +259,22 @@ test('timing-only head failure whose re-gate lands a different tip: the kept can
   assert.equal(r.released(CAND), 1, 'released once the re-gate landed elsewhere')
   assert.equal(r.entry(HEAD).state, 'landed')
 })
+
+for (const fastLane of ['before_head_settles', 'after_head_settles'] as const)
+  test(`timing-only head failure with a fast lane waiting (${fastLane}): no re-gate, the fast lane goes next`, async t => {
+    const r = await pipeline(t, { headLog: TIMING_LOG, regateMovesTip: false, fastLane })
+    const text = r.logs.join('\n')
+    assert.deepEqual(r.heads, [[HEAD]], `the flock is released after the failed head pass\n${text}`)
+    assert.deepEqual(r.specGates, [[CAND]])
+    assert.ok(!r.logs.some(l => l.startsWith('SPECULATIVE_KEEP')), text)
+    assert.ok(
+      r.logs.some(l => l.startsWith('PIPELINE_END reason=fast_lane_wait gate=2')),
+      text,
+    )
+    assert.equal(r.released(CAND), 1, 'the candidate went back to the queue uncharged')
+    assert.equal(r.entry(HEAD).state, 'queued')
+    assert.equal(r.entry(CAND).state, 'queued')
+  })
 
 // The production io (merge-batch.mjs `withCycleLanding`) must AND the re-gate's exact-head `admit` with the cycle
 // landing filter, never replace it (post-merge review pmr-cb898319d53a).

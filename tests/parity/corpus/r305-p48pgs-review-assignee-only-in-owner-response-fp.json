@@ -1,0 +1,177 @@
+{
+  "id": "r305-p48pgs-review-assignee-only-in-owner-response-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-header-shown-assignee-in-owner-response",
+  "description": "R3-05 review near-miss. principal_a posts an avatar whose file part the host only hashed; its own user id is shown only in a response header, never in a JSON leaf. The app assigns the new principal_b record to that id and shows it only in the create response, so the read is authorized. tests/tenancy-prior-grant-scope-foreign-fork-causal.test.ts replays it with fork stamps, which capsules do not record.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read by the user the record is assigned to is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed: the create response shows the record is assigned to the requester.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read by the user the record is assigned to is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvbc-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvbc-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "upload",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/avatar",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-user": "usr_Qm4Tz8Lw"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=kovoP48Boundary"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Hn2vR8k\",\"title\":\"kovo_tc_3d7a1f9c5e2b8d4a6c0e9f1b7d3a5c28\",\"assignee\":\"usr_Qm4Tz8Lw\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d7a1f9c5e2b8d4a6c0e9f1b7d3a5c28"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Hn2vR8k",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Hn2vR8k\",\"title\":\"kovo_tc_3d7a1f9c5e2b8d4a6c0e9f1b7d3a5c28\",\"assignee\":\"usr_Qm4Tz8Lw\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Hn2vR8k",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "upload"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    },
+    "seq": {
+      "upload": 1,
+      "setup": 2,
+      "prb": 3,
+      "anon": 4
+    },
+    "hostOrder": {
+      "upload": [
+        1,
+        2
+      ],
+      "setup": [
+        3,
+        4
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "anon": [
+        7,
+        8
+      ]
+    },
+    "factLogSeq": {
+      "upload": 1,
+      "setup": 2,
+      "prb": 3,
+      "anon": 4
+    },
+    "rawRequestBodies": {
+      "upload": "--kovoP48Boundary\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nquarterly\r\n--kovoP48Boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"scan.png\"\r\n\r\n[binary sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f bytes:2048]\r\n--kovoP48Boundary--\r\n"
+    }
+  }
+}

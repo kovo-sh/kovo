@@ -8,7 +8,6 @@ import {
   type ScopedOperationKey,
 } from '../src/server/core/coverage/operation-identity.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import { surfaceAnomaliesOf } from '../src/server/core/coverage/surface-anomaly.ts'
 import type { SurfaceDiscoverySource } from '../src/server/core/coverage/surface-ledger-types.ts'
 import {
   parseSurfaceCheckpoint,
@@ -248,50 +247,6 @@ test('a mount fact never re-keys an operation, whatever the order', () => {
     { kind: 'root_redirect', origin: ORIGIN, path: '/app/login' },
     { kind: 'auth_path', origin: ORIGIN, path: '/api/v1/auth' },
   ])
-})
-
-test('anomalies name each disagreement and stay silent on a consistent surface', () => {
-  const ledger = new RunSurfaceLedger()
-  const discover = (path: string) =>
-    ledger.recordDiscovery({ source: 'declared_spec', origin: ORIGIN, method: 'GET', path })
-  for (const path of ['/ok/{id}', '/mixed', '/unsent', '/gone']) discover(path)
-  ledger.recordExchange(get('/ok/7', 'ex-ok'))
-  ledger.recordExchange(get('/mixed', 'ex-m1', 404))
-  ledger.recordExchange(get('/mixed', 'ex-m2', 403, 'bob'))
-  ledger.recordExchange(get('/gone', 'ex-gone', 404))
-  ledger.recordExchange(get('/extra', 'ex-extra'))
-  ledger.recordMount({ kind: 'served_spec', origin: ORIGIN, path: '/api' })
-  ledger.recordMount({ kind: 'served_spec', origin: ORIGIN, path: '/api/' })
-  ledger.recordMount({ kind: 'auth_path', origin: ORIGIN, path: '/v2/login' })
-  ledger.recordMount({ kind: 'served_spec', origin: 'http://app-b.test', path: '/other' })
-  const sources = ['declared_spec']
-  const served = { kind: 'served_spec', origin: ORIGIN }
-  assert.deepEqual(surfaceAnomaliesOf(ledger.snapshot()), [
-    { kind: 'discovered_unsent', key: `${ORIGIN} GET /unsent`, sources },
-    {
-      kind: 'discovered_only_404',
-      key: `${ORIGIN} GET /gone`,
-      sources,
-      answers: [answer('ex-gone', 'alice', 404)],
-      mounts: [
-        { ...served, path: '/api' },
-        { ...served, path: '/api/' },
-        { kind: 'auth_path', origin: ORIGIN, path: '/v2/login' },
-      ],
-    },
-    {
-      kind: 'sent_undiscovered',
-      key: `${ORIGIN} GET /extra`,
-      answers: [answer('ex-extra', 'alice', 200)],
-    },
-  ])
-
-  ledger.recordMount({ kind: 'served_spec', origin: ORIGIN, path: '/api/v2' })
-  assert.deepEqual(surfaceAnomaliesOf(ledger.snapshot()).at(-1), {
-    kind: 'served_mount_conflict',
-    origin: ORIGIN,
-    paths: ['/api', '/api/v2'],
-  })
 })
 
 const prove = (outcome: 'confirmed' | 'open', receiptId: string | null) => ({

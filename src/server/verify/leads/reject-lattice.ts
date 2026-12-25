@@ -276,10 +276,10 @@ export function isKernelRefutation(code: string): boolean {
   return isClassifiedRejectCode(code) && classifyKernelRejectCode(code) === 'refuted'
 }
 
-/** True for a refuted literal that names a defect of the attempt, not a safe answer of the target (`RefutedReading`). */
-export function isAttemptDefectCode(code: string): boolean {
+/** True only for a refuted literal registered as the target's own safe answer (`RefutedReading`). */
+export function isTargetSafeCode(code: string): boolean {
   const c = bareKernelRejectCode(code.trim().toLowerCase())
-  return own(REFUTED_KERNEL_REJECT_CODES, c) && REFUTED_KERNEL_REJECT_CODES[c] === 'attempt_defect'
+  return own(REFUTED_KERNEL_REJECT_CODES, c) && REFUTED_KERNEL_REJECT_CODES[c] === 'target_safe'
 }
 
 /**

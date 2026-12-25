@@ -77,7 +77,7 @@ import {
 import { projectSourceCase, sourceReviewerSystemPromptOf } from './source-only-case.ts'
 import type { RunAuthority } from './state-pollution.ts'
 import type { SealedEffectSource, ThinWireSettlement } from './thin-wire-effect.ts'
-import { asksSameQuestion, type FactScope, type ReviewedQuestion } from './verdict-facts-shared.ts'
+import { asksSameQuestion, type FactScope, type ReviewQuestion } from './verdict-facts-shared.ts'
 import {
   settleSourceEvidencedVerdict,
   type SettledSourceEvidence,
@@ -304,7 +304,7 @@ type BriefedCase = {
   | {
       readonly kind: 'sealed_effect'
       readonly lead: StoredVerificationLead
-      readonly question: ReviewedQuestion
+      readonly question: ReviewQuestion
       readonly shownDenials: readonly string[]
       readonly effect: SealedEffectCase['effect']
       readonly bearing: SealedEffectCase['bearing']

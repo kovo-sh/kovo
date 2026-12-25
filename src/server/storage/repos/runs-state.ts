@@ -108,6 +108,23 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       .all()
   }
 
+  /** Every event of the given kinds, oldest first. */
+  eventsOfKinds(runId: string, kinds: readonly string[]) {
+    this.assertTenantRun(runId)
+    return this.session.db
+      .select({ kind: tables.events.kind, detail: tables.events.detail })
+      .from(tables.events)
+      .where(
+        and(
+          eq(tables.events.workspaceId, this.session.workspace.id),
+          eq(tables.events.runId, runId),
+          inArray(tables.events.kind, [...kinds]),
+        ),
+      )
+      .orderBy(asc(tables.events.id))
+      .all()
+  }
+
   /** Canonical derived RunActivity for a run (separates live work from parked approvals). */
   runActivity(runId: string): RunActivity {
     const run = this.session.db

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
-  anonVetoScopeOf,
+  publicServeRefutes,
   probedObjectServedAnonymously,
 } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
@@ -63,7 +63,7 @@ describe('host-gap anonymous veto follows the sealed route', () => {
     it(`a ${called} gap (sealed as ${sealedNameOf(called)}) is a non-authz claim`, () => {
       const gap = gapOf(sealedNameOf(called))
       assert.equal(gap.oracle, 'protocol_state')
-      assert.equal(anonVetoScopeOf(gap), 'non_authz')
+      assert.equal(publicServeRefutes(gap), false)
       assert.equal(probedObjectServedAnonymously(gap, probe), false)
     })
   }
@@ -71,11 +71,11 @@ describe('host-gap anonymous veto follows the sealed route', () => {
   it('clean twin: an access-control gap on the same wire facts stays vetoed', () => {
     const gap = gapOf(sealedNameOf('cross_tenant_read'))
     assert.equal(gap.oracle, 'tenancy_canary')
-    assert.equal(anonVetoScopeOf(gap), 'access_control_or_tenancy')
+    assert.equal(publicServeRefutes(gap), true)
     assert.equal(probedObjectServedAnonymously(gap, probe), true)
   })
 
   it('an unknown oracle name stays vetoable (fail closed)', () => {
-    assert.equal(anonVetoScopeOf(gapOf('no_such_route')), 'access_control_or_tenancy')
+    assert.equal(publicServeRefutes(gapOf('no_such_route')), true)
   })
 })

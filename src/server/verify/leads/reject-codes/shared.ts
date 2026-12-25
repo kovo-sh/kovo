@@ -21,7 +21,7 @@ export type SharedSettlementRejectCode = keyof typeof HOST
 const REFUTED = {
   after_readback_not_ok: true,
   after_readback_persona_mismatch: true,
-  anon_public_veto: true,
+  anon_public_veto: 'target_safe',
   artifact_not_minted: true,
   artifact_not_validated: true,
   artifact_principal_leak: true,

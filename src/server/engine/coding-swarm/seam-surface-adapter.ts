@@ -69,6 +69,14 @@ import {
   type ServedSpecScan,
 } from './served-openapi-ops.ts'
 import { hopFactsOf, RoutePriorIndex, type RouteHop, type RouteUniverse } from './swarm-hop-tap.ts'
+import {
+  unprovedOperationsOf,
+  unprovedTallyOf,
+  type CrossPersonaRow,
+  type RefusedCollectionRow,
+  type UnprovedOperationRow,
+  type UnprovedTally,
+} from './unproved-operations.ts'
 import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
 
 /** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
@@ -100,6 +108,10 @@ export interface SurfaceOperationRow {
 export interface SurfaceCoverage {
   readonly operations: readonly SurfaceOperationRow[]
   readonly mounts: readonly ObservedMountFact[]
+  /** `UnprovedOperations`, spelled as the footer spells each count. */
+  readonly unproved_source_routes: readonly UnprovedOperationRow[]
+  readonly unproved_cross_persona_2xx: readonly CrossPersonaRow[]
+  readonly unproved_delete_beside_collection_403: readonly RefusedCollectionRow[]
   /** `RunSurfaceSnapshot.declaredSpecOps`, spelled as the footer spells it. */
   readonly declared_spec_ops: number
   /** `RunSurfaceSnapshot.unanchoredSiblingFiles`: every path the footer's count stands for. */
@@ -110,8 +122,10 @@ export interface SurfaceCoverage {
   readonly unvisited_graph_files: readonly string[] | null
 }
 
-/** Raw surface counts (the footer's `route_ledger` through `unanchored_sibling_files`). */
+/** Raw surface counts (the footer's `unproved_*`, and `route_ledger` through `unvisited_graph_files`). */
 export interface RouteLedgerTally {
+  /** Operations no kernel round has judged yet, by what is known of them. */
+  readonly unproved: UnprovedTally
   /** Distinct operations something named. */
   readonly discovered: number
   /** Distinct operations a request reached. */
@@ -447,6 +461,7 @@ export class RunSurfaceAdapter {
       operations.filter(is).length
     const graph = this.codeGraph.unvisited(this.ledger.anchoredFiles())
     return {
+      unproved: unprovedTallyOf(unprovedOperationsOf(operations)),
       discovered: count(o => o.sources.length > 0),
       wireSent: count(wasSent),
       unsent: count(o => !wasSent(o)),
@@ -470,6 +485,7 @@ export class RunSurfaceAdapter {
   coverage(): SurfaceCoverage {
     const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = this.ledger.snapshot()
     const graph = this.codeGraph.unvisited(this.ledger.anchoredFiles())
+    const unproved = unprovedOperationsOf(operations)
     return {
       operations: operations.map(o => ({
         op: o.identity.operation.key,
@@ -481,6 +497,9 @@ export class RunSurfaceAdapter {
         liveExemplar: o.liveExemplar,
       })),
       mounts,
+      unproved_source_routes: unproved.sourceRoutes,
+      unproved_cross_persona_2xx: unproved.crossPersona2xx,
+      unproved_delete_beside_collection_403: unproved.deleteBesideCollection403,
       declared_spec_ops: declaredSpecOps,
       unanchored_sibling_files: unanchoredSiblingFiles,
       unvisited_graph_dirs: graph?.dirs ?? null,

@@ -73,13 +73,14 @@ import {
 } from './thin-wire-effect.ts'
 import type { SourceEvidenceWireWitness } from './tier3-verdict-mint.ts'
 import {
-  UNSPECIFIED_CLASS,
   factScopeOf,
   answersQuestion,
   asksSameQuestion,
   refutesQuestion,
+  reviewLabelOf,
+  reviewTermsOf,
   reviewedQuestionOf,
-  type ReviewedQuestion,
+  type ReviewQuestion,
   settlesReviewOf,
   type ReviewPremise,
 } from './verdict-facts-shared.ts'
@@ -173,7 +174,7 @@ export type ReviewIntake =
       readonly lead: StoredVerificationLead
       readonly case: SealedEffectCase
       /** The question this review argues (the witness's own oracle): host routing, never shown to the reviewer. */
-      readonly question: ReviewedQuestion
+      readonly question: ReviewQuestion
       /** The sibling denials the case shows (`shownDenialKeysOf`): evidence of its acquittal key, never shown as such. */
       readonly shownDenials: readonly string[]
     }
@@ -465,7 +466,7 @@ export const coversOperation = (a: ReviewedOperationRef, b: ReviewedOperationRef
 
 /** An operation and the question a sealed review argues on it. */
 interface AnsweredQuestionRef extends ReviewedOperationRef {
-  readonly question: ReviewedQuestion
+  readonly question: ReviewQuestion
 }
 
 /** The one object of an operation the wire refuted a question on. */
@@ -555,8 +556,6 @@ function sourceCaseOfLead(source: SourceReviewFactsOfRun, u: UnprovedLead): Sour
   }
 }
 
-const classOfPost = ({ oracle }: BoardLeadPost): string => oracle ?? UNSPECIFIED_CLASS
-
 type PostGroup = readonly [BoardLeadPost, ...BoardLeadPost[]]
 
 /** The reviewed operation of a board lead, or why it has none (a stored lead may name no route, or a wildcard one). */
@@ -596,11 +595,10 @@ function sourceCaseOfPosts(
   const refuted = refutedOnWire.filter(o => coversOperation(o, operation))
   const sealed = sealedSources.filter(o => isExactlyOperation(o, operation))
   const coverOf = (post: BoardLeadPost): SourceReviewExclusion | null => {
-    const vulnClass = classOfPost(post)
-    const settled = settledExclusionOf(source, operation, vulnClass)
+    const settled = settledExclusionOf(source, operation, reviewLabelOf(post.oracle))
     if (settled !== null) return settled
     // Only a sealed review of the same contract and actors argues the post's claim: anything else is its own case.
-    const question = reviewedQuestionOf(vulnClass)
+    const question = reviewedQuestionOf(post.oracle)
     if (sealed.some(o => answersQuestion(o.question, question))) return 'covered_by_kernel_reject'
     return refuted.some(
       o => o.reaches(o.question, question) && namesRefutedObject(post, o, source.routes),
@@ -615,15 +613,15 @@ function sourceCaseOfPosts(
   if (lead === undefined) return excluded(first.id, covers[0]!)
   const subject = { ...operation, sourceLeadRef: lead.id }
   // The posts share one question: the first class any of them names labels the case.
-  const vulnClass = classOfPost(open.find(p => p.oracle !== null) ?? lead)
+  const { oracle } = open.find(p => p.oracle !== null) ?? lead
   return {
     kind: 'source_review',
     case: {
       kind: 'source_only',
       subject,
-      vulnClass,
+      vulnClass: reviewLabelOf(oracle),
       premise: {
-        scope: factScopeOf(vulnClass),
+        scope: factScopeOf(oracle),
         // A named route is a read only by a safe method; any other claim states nothing.
         operation: isSafeMethod(subject.method) ? 'read' : 'unstated',
       },
@@ -643,7 +641,7 @@ function groupPosts(posts: readonly BoardLeadPost[]): PostGroup[] {
   for (const post of posts) {
     const { method, path } = splitLeadOperationKey(post.route ?? '')
     const operation = method === '' ? post.id : canonicalLeadOperationKey(method, path)
-    const { contract, actor } = reviewedQuestionOf(classOfPost(post))
+    const { contract, actor } = reviewTermsOf(reviewedQuestionOf(post.oracle))
     const key = JSON.stringify([operation, contract, actor])
     const group = groups.get(key)
     if (group === undefined) groups.set(key, [post])

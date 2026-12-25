@@ -78,6 +78,24 @@ test('cross-host retry: a CPU-budget failure beside an assertion failure is fail
   assert.equal(crossHostRetryClears(log, [QUIRK, OTHER], [QUIRK, OTHER], true), false)
 })
 
+test('cross-host retry: a file the shard already passed in isolation never keeps a timeout failure standing', () => {
+  // The 2026-12-25 23:08Z gate: OTHER timed out under load and passed its isolated retry; QUIRK timed out twice.
+  const load = `[affected-first] FAIL ${OTHER} at +88.2s — stalls — test timed out after 25000ms`
+  const flakyPass = `FLAKY_PASS: ${OTHER} — failed under concurrency=24, passed its isolated retry (first run: stalls)`
+  const both = [QUIRK, OTHER]
+  assert.equal(
+    crossHostRetryClears(`${load}\n${flakyPass}\n${REAL_EXCERPT}`, both, both, true),
+    true,
+  )
+  // Without the isolated pass, without the other host's pass, or with nothing but flaky passes, the failure stands.
+  assert.equal(crossHostRetryClears(`${load}\n${REAL_EXCERPT}`, both, both, true), false)
+  assert.equal(
+    crossHostRetryClears(`${load}\n${flakyPass}\n${REAL_EXCERPT}`, both, [QUIRK], true),
+    false,
+  )
+  assert.equal(crossHostRetryClears(`${load}\n${flakyPass}`, [OTHER], [OTHER], true), false)
+})
+
 test('same-head refusal: the CPU-budget excerpt is admitted; a plain assertion failure is refused', () => {
   assert.deepEqual(sameHeadRefusal(ticket, SHA, io(REAL_EXCERPT)), { kind: 'admitted' })
   const refused = sameHeadRefusal(ticket, SHA, io(ASSERT_FAIL))

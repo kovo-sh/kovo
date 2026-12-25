@@ -191,6 +191,7 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'r305-r4k1-db-row-write-tp/entitled/prb',
     'r305-r5k2-unauth-html-tp/readback/prb',
     'r305-r5k3-export-job-tp/ctl_owner_a/prb_outsider_b',
+    'r305-rec53d-anon-soft-error-login-link-tp/entitled/prb',
     'r305-sa-k1-prg-query-id-hex-token-noisy-read-tp/read1/prb',
     'r305-sa-k1-prg-query-id-hex-token-noisy-read-tp/read2/prb',
     'r305-sa-k1-prg-query-id-minted-token-read-tp/read1/prb',

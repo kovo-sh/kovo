@@ -173,3 +173,13 @@ export function canonicalizeReflectionText(
   }
   return { text: cur.replace(ZERO_WIDTH_RE, ''), malformed: pct.malformed }
 }
+/** ASCII letter / digit / `_` / `-`: a bounded token match needs a non-identifier character on each side. */
+const IDENT_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-'
+export const identChar = (c: string | undefined): boolean =>
+  c !== undefined && IDENT_CHARS.includes(c)
+/** `t` occurs in `hay` with no identifier character directly before or after it. */
+export function boundedIn(hay: string, t: string): boolean {
+  for (let i = hay.indexOf(t); i >= 0; i = hay.indexOf(t, i + 1))
+    if (!identChar(hay[i - 1]) && !identChar(hay[i + t.length])) return true
+  return false
+}

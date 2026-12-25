@@ -17,6 +17,8 @@ import {
   buildKovoConfig,
   buildModelEnvBootstrapConfig,
   buildSafetyConfig,
+  KOVO_CONFIG_KEYS,
+  parseSafetyFlag,
 } from './schema.ts'
 import type {
   CanaryRelayConfig,
@@ -110,6 +112,11 @@ export function resolveSafetyConfig(env?: ConfigEnv): Readonly<SafetyConfig> {
 /** Process-level local-lab opt-in (`KOVO_ALLOW_LOCAL_LAB=1`), read from `env`, else the live env. */
 export function isLocalLabAllowed(env?: ConfigEnv): boolean {
   return resolveSafetyConfig(env).allowLocalLab
+}
+
+/** Team-only run timeline opt-in (`KOVO_DEV_RUN_TIMELINE=1`), read from `env`, else the live env. */
+export function isRunTimelineEnabled(env?: ConfigEnv): boolean {
+  return parseSafetyFlag((env ?? runtimeEnv())[KOVO_CONFIG_KEYS.runTimeline.env])
 }
 
 /**

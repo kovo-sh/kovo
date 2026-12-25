@@ -50,8 +50,8 @@ const REFUTED = {
   timing_dose_intentional_code_slot: true,
   timing_dose_missing_zero_baseline: true,
   timing_dose_non_interleaved_order: true,
-  timing_dose_non_monotonic_medians: true,
-  timing_dose_not_significant: true,
+  timing_dose_non_monotonic_medians: 'target_safe',
+  timing_dose_not_significant: 'target_safe',
   timing_dose_poor_linear_fit: true,
   timing_dose_slope_out_of_bounds: true,
 } as const satisfies Partial<Record<TimingDoseRejectCode, RefutedReading>>

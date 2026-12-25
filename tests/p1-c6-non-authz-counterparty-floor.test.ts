@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import { anonVetoScopeOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
+import { publicServeRefutes } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
 import type {
   KernelInputSnapshotV1,
@@ -113,20 +113,20 @@ describe('P1-C6: counterparty-witness floor on a non-authz session-invalidation 
   })
 })
 
-/** The floor is scoped like the anonymous-public veto (`anonVetoScopeOf`), on a single mint-less read as well. */
-describe('P1-C6: the floor follows anonVetoScopeOf on a lone read', () => {
+/** The floor is scoped like the anonymous-public veto (`publicServeRefutes`), on a single mint-less read as well. */
+describe('P1-C6: the floor follows publicServeRefutes on a lone read', () => {
   const body = { id: 41, state: 'archived', title: 'quarterly-notes' }
   const lone = [fact('probe', 1, 'GET', '/api/items/41', 200, body)]
 
   test('a non-authz claim with a mint-less disclosure is not refused for lacking a counterparty', () => {
     const s = hostGap('protocol_state', lone)
-    assert.equal(anonVetoScopeOf(s), 'non_authz')
+    assert.equal(publicServeRefutes(s), false)
     assert.equal(settle(s), 'source_only')
   })
 
   test('clean twin: the same mint-less read under a tenancy claim keeps the counterparty floor', () => {
     const s = hostGap('tenancy_canary', lone)
-    assert.equal(anonVetoScopeOf(s), 'access_control_or_tenancy')
+    assert.equal(publicServeRefutes(s), true)
     assert.equal(settle(s), 'wire_read_lacks_counterparty_data')
   })
 })

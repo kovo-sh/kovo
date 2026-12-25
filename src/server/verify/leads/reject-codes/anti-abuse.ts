@@ -19,13 +19,13 @@ const REFUTED = {
   inconsistent_burst_status: true,
   insufficient_invalid_burst: true,
   invalid_target: true,
-  lockout_detected: true,
+  lockout_detected: 'target_safe',
   non_auth_failure_in_burst: true,
   principal_not_fixed: true,
-  ratelimit_remaining_decay: true,
+  ratelimit_remaining_decay: 'target_safe',
   retry_after_present: true,
   server_error_in_burst: true,
-  tarpit_backoff_detected: true,
+  tarpit_backoff_detected: 'target_safe',
 } as const satisfies Record<string, RefutedReading>
 
 const KERNEL = {

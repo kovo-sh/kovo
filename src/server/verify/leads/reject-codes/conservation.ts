@@ -26,7 +26,7 @@ const ECON_RECORD_CHECK_CODES: Readonly<Record<string, NonRefutedRejectClass>> =
 
 const REFUTED = {
   async_mutation_unsettled: true,
-  burst_conserved: true,
+  burst_conserved: 'target_safe',
   burst_delta_not_unit_multiple: true,
   burst_delta_outside_admitted_range: true,
   burst_insufficient_successes: true,

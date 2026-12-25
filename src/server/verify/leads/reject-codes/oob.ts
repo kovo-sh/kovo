@@ -59,7 +59,7 @@ const REFUTED = {
   oob_internal_writer_privileged: true,
   oob_internal_control_overlap: true,
   // Silent target: no connecting listener receipt on the probe canary (and none on any round canary).
-  oob_no_connection_hit: true,
+  oob_no_connection_hit: 'target_safe',
   // A callback before the trigger is no consequence of the trigger (a create-time prefetcher, an unrelated fetch).
   oob_pre_trigger_hit: true,
   oob_readback_echo_not_isolated: true,

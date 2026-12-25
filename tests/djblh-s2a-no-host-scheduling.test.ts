@@ -195,6 +195,7 @@ describe('(c) raw reject facts ride confirmed-findings.jsonl', () => {
       kind: 'not_applicable',
       operation: operationKey('GET /api/orders/:id'),
       origin: null,
+      targetPath: null,
       oracle: 'cross_tenant_read',
       reasonCode: 'enforced_control',
       scope: { kind: 'actor', persona: 'bob' },

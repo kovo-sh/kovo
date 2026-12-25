@@ -5,7 +5,7 @@ const REFUTED = {
   // An ambient / by-design leak off a non-probe token: the egress is not caused by the probe.
   egress_exfil_control_echo: true,
   // The probe's attested callbacks were observed and none carried a principal_b secret.
-  egress_exfil_no_victim_echo: true,
+  egress_exfil_no_victim_echo: 'target_safe',
   // principal_a supplied or could read the secret, so its egress crosses no boundary.
   egress_exfil_secret_public: true,
   // Only principal_a's own secret egressed (self-egress, the by-design webhook shape).
