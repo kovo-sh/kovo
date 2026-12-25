@@ -51,6 +51,7 @@ import { quietWindowHoldOf } from '../src/server/verify/coding-prove/prove-quiet
 import {
   NO_SESSION_JARS,
   attestedPersonas,
+  boundKernelSnapshotTestPort,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
 import {
@@ -232,6 +233,7 @@ async function proveEgress(
   callbackContainer = container
   notes.clear()
   const counters: string[] = []
+  const judged: (readonly string[])[] = []
   const factLog = createProveHostFactLog()
   const recording = bindRecordedEvidence(factLog, loopbackSend(factLog))
   const ports = proveHostTestPorts()
@@ -246,7 +248,9 @@ async function proveEgress(
     redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, scope, hostNow),
     sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
-    kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
+    kernelSnapshots: boundKernelSnapshotTestPort({
+      onDirectKernelEvaluated: ids => void judged.push(ids),
+    }),
     browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
     sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
     ...{
@@ -264,7 +268,7 @@ async function proveEgress(
   // A silent probe token otherwise waits out the full 15s drain window.
   using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(400)
   const outcome = await host.runProofScript({ oracle: 'egress_exfil', script })
-  return { outcome, counters }
+  return { outcome, counters, judged }
 }
 
 describe('egress_exfil routing: broker watchedSecretEchoes -> assessEgressExfil', () => {
@@ -335,13 +339,21 @@ describe('egress_exfil routing: broker watchedSecretEchoes -> assessEgressExfil'
   })
 
   it('rejects a probe with no silent twin fail closed before draining', async () => {
-    const { outcome } = await proveEgress('egress-no-twin', 'vulnerable', NO_TWIN_SCRIPT)
+    const { outcome, judged } = await proveEgress('egress-no-twin', 'vulnerable', NO_TWIN_SCRIPT)
+    assert.deepEqual(judged, [], 'refused before the kernel: nothing to account for')
     assert.equal(outcome.confirmed, false)
     assert.equal(outcome.reasonCode, 'missing_egress_exfil_arms', JSON.stringify(outcome))
   })
 
   it('an owner-checking clean twin never confirms (0 FP)', async () => {
-    const { outcome } = await proveEgress('egress-clean', 'owner_checked', CROSS_TENANT_SCRIPT)
+    const { outcome, counters, judged } = await proveEgress(
+      'egress-clean',
+      'owner_checked',
+      CROSS_TENANT_SCRIPT,
+    )
+    assert.equal(judged.length, 1, 'the kernel reject is accounted for once')
+    assert.match(String(judged[0]), /^egress-clean:x\d+$/, 'by its probe exchange')
+    assert.ok(counters.includes('kis.direct.egress_exfil_evaluated'))
     assert.equal(outcome.confirmed, false)
     assert.equal(outcome.reasonCode, 'egress_exfil_no_victim_echo', JSON.stringify(outcome))
   })
