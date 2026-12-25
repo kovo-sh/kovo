@@ -26,8 +26,10 @@ import type { EvidenceView } from '../evidence-view/types.ts'
 import * as EH from '../support/entity-handle.ts'
 import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
 import * as HO from '../support/host-order.ts'
+import type { HydratableEntry } from '../ir/transcript-entry.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
 import {
+  credentialHeaderEntries,
   credentialPlaneMatch,
   exchangeAuthHeaderPredicate,
   nonCredHeadersMatch,
@@ -542,6 +544,41 @@ export function protocolControlArgsMatch(
   }
   return diffs <= 1 ? { matched: true, isSibling: diffs === 1 } : NO_ARG_MATCH
 }
+/** The custody this proof reads; the signed runtime entry carries it (`HOST_WIRE_BINDING_KEYS`). */
+type CustodyEntry = HostTranscriptEntry & Pick<HydratableEntry, 'exchangeId' | 'wireAuthCustody'>
+/**
+ * P0 3bea5cea61: `c` sent exactly the credentials the succeeding terminal sent, so `c`'s session was live and signed in
+ * and a refusal of `c` is no sign-in wall. Sealed broker custody proves it when both arms rode the same pre-run persona
+ * vault. Without any broker custody only an identical, cookie-free `Authorization` plane does: a recorded cookie never
+ * tells a session from a preference, nor a guest session from one a later login upgraded. All else fails closed.
+ */
+function sendsTerminalLiveCredential(c: CustodyEntry, termEx: CustodyEntry): boolean {
+  const [cp, tp] = [headerPlaneOf(c), headerPlaneOf(termEx)]
+  if (cp === null || tp === null || !nonCredHeadersMatch(cp, tp)) return false
+  const [cw, tw] = [c.wireAuthCustody, termEx.wireAuthCustody]
+  if (!cw && !tw) {
+    if (c.wireCredentialProvenance || termEx.wireCredentialProvenance) return false
+    const names = credentialHeaderEntries(tp).map(([n]) => n.trim().toLowerCase())
+    return (
+      names.includes('authorization') &&
+      !names.includes('cookie') &&
+      credentialPlaneMatch(tp, cp, 'identical')
+    )
+  }
+  if (!cw || !tw || cw.livenessAblatedAtomHmac !== null || tw.livenessAblatedAtomHmac !== null)
+    return false
+  const [cb, tb] = [cw.hostPersonaBinding, tw.hostPersonaBinding]
+  if (cb.kind !== 'persona' || tb.kind !== 'persona' || cb.personaHandle !== tb.personaHandle)
+    return false
+  const atomsOf = (w: typeof cw): string =>
+    JSON.stringify(
+      w.wireCredentialAtoms.map(a => [a.carrier, a.name, a.valueHmac].join('\n')).sort(),
+    )
+  const sent = new Set(cw.wireCredentialAtoms.map(a => a.valueHmac))
+  return (
+    cb.atomHmacs.length > 0 && cb.atomHmacs.every(h => sent.has(h)) && atomsOf(cw) === atomsOf(tw)
+  )
+}
 /** Unified fail-closed semantic-denial binding for multiplexed protocols (`next-action`, `graphql`, `trpc`, `jsonrpc`). */
 export function isBoundProtocolSemanticDenial(
   c: HostTranscriptEntry | undefined,
@@ -596,7 +633,12 @@ export function isBoundProtocolSemanticDenial(
       (cRes.denial.basis === 'rsc_auth_denial' || cRes.denial.basis === 'auth_redirect') &&
       // c60-01c1ec334f: a Server Action login bounce or dead-session Flight reply (`;401`) is an authentication refusal
       // only: it controls an unauthenticated terminal (auth bypass), never an authenticated one's object authorization.
-      (cRes.denial.kind === 'forbidden' || !opts.termAuthd)
+      // A 403 row that only says "Unauthorized" controls it only for a session proven live on the terminal.
+      (cRes.denial.kind === 'forbidden' ||
+        !opts.termAuthd ||
+        (cRes.denial.basis === 'rsc_auth_denial' &&
+          cRes.denial.refusesLiveSession &&
+          sendsTerminalLiveCredential(c, termEx)))
     )
   }
   return (

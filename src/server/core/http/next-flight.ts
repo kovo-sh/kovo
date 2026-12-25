@@ -5,7 +5,12 @@
  * ref-amplified, or dangling-ref streams never read as `success` data.
  */
 import { authWireGrammarSink } from './auth-sink-custody.ts'
-import { bareNavigationDirective, navigationMembers, rowDenialKind } from './flight-row-classify.ts'
+import {
+  bareNavigationDirective,
+  navigationMembers,
+  type RowDenialKind,
+  rowDenialKind,
+} from './flight-row-classify.ts'
 import { resolveFlightRefs, readFlightRows } from './flight-framing.ts'
 import {
   type HeaderBag,
@@ -391,6 +396,7 @@ interface FlightScanResult {
   sawAuthRedirect: boolean
   sawRscAuthDenial: boolean
   sawUnauthenticatedDenial: boolean // some auth denial names a dead / absent session (401)
+  sawRefusedOrDeadDenial: boolean // some 403 row says "Unauthorized": the reply alone names neither kind
   sawStructuredAuthErrorFrame: boolean
   sawRscError: boolean
   sawDataRow: boolean
@@ -398,9 +404,10 @@ interface FlightScanResult {
   firstDataValue: unknown
 }
 
-function noteAuthDenial(res: FlightScanResult, kind: AuthDenialKind | null): void {
+function noteAuthDenial(res: FlightScanResult, kind: RowDenialKind | null): void {
   res.sawRscAuthDenial = true
   res.sawUnauthenticatedDenial ||= kind === 'unauthenticated'
+  res.sawRefusedOrDeadDenial ||= kind === 'refused_or_dead'
 }
 
 function scanFlightErrorFrame(
@@ -486,6 +493,7 @@ function scanFlightBody(
     sawAuthRedirect: false,
     sawRscAuthDenial: false,
     sawUnauthenticatedDenial: false,
+    sawRefusedOrDeadDenial: false,
     sawStructuredAuthErrorFrame: false,
     sawRscError: false,
     sawDataRow: false,
@@ -714,11 +722,12 @@ export function hasNextActionRequestDifferential(
 
 /**
  * {@link classifyNextActionResponse} plus, for its two denial classes only, the denial kind the label cannot name: an
- * `auth_redirect` and any dead-session (401) Flight signal are `unauthenticated`, every other denial is `forbidden`.
+ * `auth_redirect` and any dead-session (401) Flight signal are `unauthenticated`, a 403 row that only says
+ * "Unauthorized" is `refused_or_dead`, every other denial is `forbidden`.
  */
 export function readNextActionResponse(input: NextActionResponseInput): {
   readonly cls: NextActionResponseClass
-  readonly denialKind: AuthDenialKind | null
+  readonly denialKind: RowDenialKind | null
 } {
   const flightCt = isFlightMediaType(input.headers)
   const scan = flightCt ? scanFlightBody(input.body, input.requestOrigin) : null
@@ -728,7 +737,8 @@ export function readNextActionResponse(input: NextActionResponseInput): {
   const dead =
     scan?.sawUnauthenticatedDenial === true ||
     httpAuthDenialKind(input.status ?? null) === 'unauthenticated'
-  return { cls, denialKind: dead ? 'unauthenticated' : 'forbidden' }
+  if (dead) return { cls, denialKind: 'unauthenticated' }
+  return { cls, denialKind: scan?.sawRefusedOrDeadDenial ? 'refused_or_dead' : 'forbidden' }
 }
 
 /** Strict, fail-closed Next.js Server Action response classifier. */
