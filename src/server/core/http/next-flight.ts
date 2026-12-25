@@ -8,6 +8,7 @@ import { authWireGrammarSink } from './auth-sink-custody.ts'
 import {
   bareNavigationDirective,
   isBareFailureRow,
+  isUndeclaredRecordRow,
   namesAuthDenial,
   navigationMembers,
   type RowDenialKind,
@@ -365,6 +366,9 @@ function classifyFlightObjectRow(
       ? 'error'
       : 'data'
   if (explicitlySucceeded || hasNonEmptyDataPayload(obj)) return 'error'
+  // A second failure member (`error`, `message`, `validationErrors`) never turns a served record into a credited denial.
+  const declared = explicitlyFailed || hasExplicitAuthFlag || isHttpAuthStatus
+  if (isUndeclaredRecordRow(obj, declared)) return 'error'
   return hasExplicitAuthSignal ? 'auth_denial' : 'error'
 }
 

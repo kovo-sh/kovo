@@ -63,6 +63,18 @@ export function isBareFailureRow(row: Readonly<Record<string, unknown>>): boolea
   )
 }
 
+/**
+ * True when a row carries a record member and does not declare its own failure (`ok: false`, an auth flag, a 401 / 403
+ * status). Its denial words may be the record's own fields (`{"id":"d_1","status":"failed","error":"Forbidden"}`), so the
+ * row is never a credited denial: the REST codec's `mixed` envelope rule.
+ */
+export function isUndeclaredRecordRow(
+  row: Readonly<Record<string, unknown>>,
+  declaresFailure: boolean,
+): boolean {
+  return !declaresFailure && !isBareEnvelope(row)
+}
+
 // @syntactic-regex: wire-grammar RFC 9110 §15.5.2 reason phrase of 401 (both spellings), not a semantic wordlist
 const HTTP_401_REASON_PHRASES: ReadonlySet<string> = new Set(['UNAUTHORIZED', 'UNAUTHORISED'])
 
