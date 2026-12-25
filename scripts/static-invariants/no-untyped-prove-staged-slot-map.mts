@@ -14,8 +14,7 @@ const SCOPE = 'src/server/verify/coding-prove'
 const SLOT_MAP_NAMES: ReadonlySet<string> = new Set(['staged', 'slots'])
 const WRAPPERS: ReadonlySet<string> = new Set(['Readonly', 'Partial'])
 
-const isString = (t: ts.TypeNode | undefined): boolean =>
-  t?.kind === ts.SyntaxKind.StringKeyword
+const isString = (t: ts.TypeNode | undefined): boolean => t?.kind === ts.SyntaxKind.StringKeyword
 
 function isFlatStringMap(t: ts.TypeNode): boolean {
   if (ts.isParenthesizedTypeNode(t)) return isFlatStringMap(t.type)
@@ -53,7 +52,8 @@ const FIXTURE = `${SCOPE}/prove-diff.ts`
 
 export const invariant: RepoInvariant = {
   id: 'no-untyped-prove-staged-slot-map',
-  description: 'prove settlement slots are a ProveSlotMap { single, controls }, never a flat string map',
+  description:
+    'prove settlement slots are a ProveSlotMap { single, controls }, never a flat string map',
   check(ctx) {
     const out: string[] = []
     for (const rel of ctx.files(SCOPE)) {

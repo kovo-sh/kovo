@@ -39,8 +39,7 @@ function diffRound() {
     const claimed = claimDiffProbeHop()
     const id = `ex${++seq}`
     hops.push(`${id} ${persona} ${method} ${path}${claimed ? ' [probe hop]' : ''}`)
-    if (claimed)
-      hops.push(`  bound before the probe hop: ${JSON.stringify(bound)}`)
+    if (claimed) hops.push(`  bound before the probe hop: ${JSON.stringify(bound)}`)
     const ex = { exchangeId: id, method, path, actorPersona: persona, usedHandles: handles }
     recordScopedExchange(ex as unknown as RecordedProveExchange)
     return ex
