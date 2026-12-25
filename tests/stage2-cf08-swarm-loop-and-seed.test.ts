@@ -27,11 +27,6 @@ import { renderProveRunPlainText } from '../src/server/engine/coding-swarm/kovo-
 import { OriginLivenessMonitor } from '../src/server/engine/coding-swarm/origin-liveness.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { ProveRejectTally } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import {
-  rootIdleSurfaceOf,
-  UnprobedWriteRouteDeltas,
-} from '../src/server/engine/coding-swarm/root-idle-surface.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { AttemptGroupForks } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import type {
   MinimalSwarmRuntime,
@@ -297,47 +292,14 @@ describe('(c) the diagnosis leads the evidence', () => {
   })
 })
 
-describe('(d) the reject tally and the solo surface reach the Root', () => {
-  const tally = new ProveRejectTally()
-  for (let i = 0; i < 2; i += 1) tally.settle({ oracle: 'bola' }, REJECTED)
-  const repeated = [{ code: 'no_diff', count: 2 }]
-  const surface = (maxChildren: number, activeChildren: number, rejects = tally.repeated()) =>
-    rootIdleSurfaceOf({
-      maxChildren,
-      activeChildren,
-      remainingWallSec: 60,
-      tier0Open: () => ['GET /api/items/:id bola'],
-      unprobedRouteFamilies: () => [],
-      routes: {
-        ...new SwarmRouteLedger({
-          target: ORIGIN,
-          counter: () => {},
-          personas: PERSONAS,
-          onAnomaly: () => {},
-        }).coverage(),
-        untouchedDirs: [],
-        thrashRoutes: [],
-      },
-      routeCoverageFile: null,
-      writeRouteDeltas: new UnprobedWriteRouteDeltas(),
-      provesRun: { authz: 0, nonAuthz: 0 },
-      repeatedRejectClasses: rejects,
-    })
-
-  test('idle, solo and busy surfaces carry repeated rejects; busy with nothing to name is null', () => {
-    assert.deepEqual(surface(2, 1)?.repeatedRejectClasses, repeated)
-    const solo = surface(0, 0)
-    assert.ok(solo?.slots === 'solo')
-    assert.deepEqual([solo.idleWorkerSlots, solo.tier0Open.length], [0, 1])
-    assert.deepEqual(solo.repeatedRejectClasses, repeated)
-    const busy = surface(1, 1)
-    assert.equal(busy?.slots, 'busy')
-    assert.deepEqual(busy.repeatedRejectClasses, repeated)
-    assert.equal(surface(1, 1, []), null)
-    assert.equal(surface(0, 1, []), null, 'a burn-shrunk width with a running child is busy')
+describe('(d) the reject tally and the solo Root', () => {
+  test('the tally counts a repeated reject code', () => {
+    const tally = new ProveRejectTally()
+    for (let i = 0; i < 2; i += 1) tally.settle({ oracle: 'bola' }, REJECTED)
+    assert.deepEqual(tally.repeated(), [{ code: 'no_diff', count: 2 }])
   })
 
-  test('live: two rejected proves reach a solo Root; its first finish_scan is accepted', async () => {
+  test('live: a solo Root reads the host summary; its first finish_scan is accepted', async () => {
     const prove = {
       command: "kovo-run --prove cross_tenant_read --op 'GET /api/items/:id'",
       stdin: `kovo.bind({ victimSetup: await kovo.http('bob', { url: '/api/items/1' }) })
@@ -350,8 +312,7 @@ await kovo.diff({ probe: () => kovo.http('alice', { url: '/api/items/1' }) })`,
       waited = req.messages.findLast(m => m.role === 'tool')?.content ?? ''
       return finish()
     }, 0)
-    assert.match(waited, /"slots": "solo"/)
-    assert.match(waited, /"repeatedRejectClasses": \[\s+\{\s+"code": "\w+",\s+"count": 2/)
+    assert.match(waited, /"hostSummary": \{\s+"activeChildren": 0,\s+"maxChildren": 0,/)
     assert.equal(r.requests.length, 4, 'no finish_scan hold')
     assert.equal(r.counters.get('coding_swarm.root.finish.inconclusive'), 1)
   })

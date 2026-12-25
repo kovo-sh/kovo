@@ -281,7 +281,6 @@ describe('deleted prompt boilerplate stays deleted', () => {
   const brief = renderRootBrief({
     target: 'http://127.0.0.1:9/',
     targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: 'http://127.0.0.1:9' },
-    orientationCard: 'card',
     maxChildren: 4,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })

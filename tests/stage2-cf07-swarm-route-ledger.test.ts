@@ -20,6 +20,7 @@ import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-reje
 import type { WireAnomaly } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { type HopSpec, tappedHop } from './helpers/route-hops.ts'
+import { answered2xxOps, discoveredOps } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://app-a.test'
 const dirs: string[] = []
@@ -40,8 +41,8 @@ function harness() {
     target: TARGET,
     counter: (n, d = 1) => void (counters[n] = (counters[n] ?? 0) + d),
     personas: [
-      { id: 'alice', authenticated: true, tenant: 't1', role: 'member' },
-      { id: 'bob', authenticated: true, tenant: 't2', role: 'member' },
+      { id: 'alice', authenticated: true },
+      { id: 'bob', authenticated: true },
     ],
     onAnomaly: a => void posted.push(a),
   })
@@ -99,10 +100,9 @@ function harness() {
           : { confirmed: false, reasonCode },
       ),
     )
-  const unprobed = () => ledger.probeCoverage().unprobedRoutes
-  const unproved = () => ledger.unprovedLive2xxOps().map(r => r.op)
+  const answered = () => answered2xxOps(ledger)
   const postedOps = () => posted.map(a => `${a.kind} ${a.method} ${a.pathTemplate}`)
-  return { ledger, counters, send, explore, browse, settle, unprobed, unproved, postedOps }
+  return { ledger, counters, send, explore, browse, settle, answered, postedOps }
 }
 
 function frame(
@@ -164,55 +164,26 @@ describe('(a) not_applicable never retires a raw differential', () => {
   })
 })
 
-describe('(b) a failed GET leaves its route owed', () => {
-  test('refused, setup-gap, transient and not_applicable GET proves close no route and no family', () => {
-    const { ledger, send, settle, unprobed } = harness()
-    ledger.seedDeclaredRoutes([{ method: 'GET', pathTemplate: '/api/docs/{docId}' }])
-    send('GET', '/api/docs/5', { status: 404 })
-    for (const code of ['enforced_control', 'no_isolated_id', 'not_applicable'])
-      settle('cross_tenant_read', 'GET /api/docs/5', code)
-    ledger.settleProve(
-      proveDispositionOf(
-        { oracle: 'cross_tenant_read', opId: 'GET /api/docs/5' },
-        { confirmed: false, errorClass: 'http_error' },
-      ),
-    )
-    assert.deepEqual(unprobed(), ['GET /api/docs/{docId}'])
-    assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/docs'])
-    settle('cross_tenant_read', 'GET /api/docs/5', null)
-    assert.deepEqual(unprobed(), [])
-    assert.deepEqual(ledger.unprobedRouteFamilies(), [])
-  })
-
-  test('a 404 / 422 / 500 read nothing; a 200, a redirect or a 401 / 403 did', () => {
-    const { ledger, send, unprobed } = harness()
-    const statuses = [200, 302, 401, 403, 404, 422, 500]
-    ledger.seedDeclaredRoutes(statuses.map(s => ({ method: 'GET', pathTemplate: `/api/s${s}` })))
-    for (const status of statuses) send('GET', `/api/s${status}`, { status })
-    assert.deepEqual(unprobed(), ['GET /api/s404', 'GET /api/s422', 'GET /api/s500'])
-  })
-})
-
 describe('(c) the browser operationKey survives the wire-index tail', () => {
   const READ = 'POST /graphql#gql:mutation:rename'
   const WIPE = 'POST /graphql#gql:mutation:wipe'
 
-  test('each multiplexed operation is discovered, posted and covered on its own', () => {
-    const { send, browse, unprobed, postedOps } = harness()
+  test('each multiplexed operation is discovered, posted and answered on its own', () => {
+    const { ledger, send, browse, answered, postedOps } = harness()
     send('POST', '/graphql', { operationKey: READ })
     browse([gql('rename'), gql('wipe')])
     assert.deepEqual(postedOps(), [`unexplored_template ${WIPE}`])
-    assert.deepEqual(unprobed(), [WIPE])
+    assert.deepEqual(discoveredOps(ledger), [READ, WIPE])
+    assert.deepEqual(answered(), [READ])
     send('POST', '/graphql', { operationKey: WIPE })
-    assert.deepEqual(unprobed(), [])
+    assert.deepEqual(answered(), [READ, WIPE])
   })
 
   test('a REST frame is still covered by its explored route', () => {
-    const { send, browse, unprobed, postedOps } = harness()
+    const { send, browse, postedOps } = harness()
     send('GET', '/api/items/7')
     browse([frame('GET', '/api/items/8?tab=open')])
     assert.deepEqual(postedOps(), [])
-    assert.deepEqual(unprobed(), [])
   })
 })
 
@@ -220,8 +191,8 @@ describe('(d) front-controller dispatch keys actions, REST queries never fragmen
   const REMOVE = 'POST /index.php?action=remove'
   const EXPORT = 'POST /index.php?action=export'
 
-  test('two actions on one entry script settle one at a time, whatever their object id', () => {
-    const { send, settle, unproved } = harness()
+  test('two actions on one entry script are two operations, whatever their object id', () => {
+    const { send, answered } = harness()
     for (const persona of ['alice', 'bob'])
       for (const path of [
         '/index.php?action=remove&id=7',
@@ -229,21 +200,17 @@ describe('(d) front-controller dispatch keys actions, REST queries never fragmen
         '/index.php?action=export',
       ])
         send('POST', path, { persona })
-    assert.deepEqual(unproved(), [REMOVE, EXPORT])
-    settle('cross_tenant_write', 'POST /index.php', null)
-    assert.deepEqual(unproved(), [REMOVE, EXPORT], 'a bare entry script names no action')
-    settle('cross_tenant_write', 'POST /index.php?action=remove&id=7', null)
-    assert.deepEqual(unproved(), [EXPORT])
+    assert.deepEqual(answered(), [REMOVE, EXPORT])
   })
 
-  test('a browser action no round sent stays unprobed beside a sent one', () => {
-    const { send, browse, unprobed, postedOps } = harness()
+  test('a browser action no round sent is posted beside a sent one', () => {
+    const { ledger, send, browse, postedOps } = harness()
     send('POST', '/index.php?action=export')
     browse([
       frame('POST', '/index.php?action=export'),
       frame('POST', '/index.php?action=remove&id=3'),
     ])
-    assert.deepEqual(unprobed(), [REMOVE])
+    assert.deepEqual(discoveredOps(ledger), [EXPORT, REMOVE])
     assert.deepEqual(postedOps(), [`unexplored_template ${REMOVE}`])
   })
 
@@ -270,10 +237,6 @@ describe('(d) front-controller dispatch keys actions, REST queries never fragmen
 
 describe('(e) a method override is recorded under its effective verb', () => {
   const FORM = 'application/x-www-form-urlencoded'
-  const seed = [
-    { method: 'POST', pathTemplate: '/api/items/{id}' },
-    { method: 'DELETE', pathTemplate: '/api/items/{id}' },
-  ]
 
   test('header, form and multipart carriers cover the DELETE, never the POST', () => {
     const carriers: NonNullable<HopSpec['req']>[] = [
@@ -282,19 +245,17 @@ describe('(e) a method override is recorded under its effective verb', () => {
       { multipartParts: [{ name: '_method', value: 'DELETE' }] },
     ]
     for (const req of carriers) {
-      const { ledger, send, unprobed } = harness()
-      ledger.seedDeclaredRoutes(seed)
+      const { send, answered } = harness()
       send('POST', '/api/items/7', { req })
-      assert.deepEqual(unprobed(), ['POST /api/items/{id}'], JSON.stringify(req))
+      assert.deepEqual(answered(), ['DELETE /api/items/:id'], JSON.stringify(req))
     }
   })
 
   test('an override on a GET, or to a read, changes nothing', () => {
-    const { ledger, send } = harness()
-    ledger.seedDeclaredRoutes(seed)
+    const { send, answered } = harness()
     send('GET', '/api/items/7', { req: { headers: { 'x-http-method-override': 'DELETE' } } })
     send('POST', '/api/items/7', { req: { headers: { 'x-http-method-override': 'GET' } } })
-    assert.deepEqual(ledger.probeCoverage().unprobedRoutes, ['DELETE /api/items/{id}'])
+    assert.deepEqual(answered(), ['GET /api/items/:id', 'POST /api/items/:id'])
   })
 
   test('a browser form override joins the explored override of the same operation', () => {
@@ -307,7 +268,7 @@ describe('(e) a method override is recorded under its effective verb', () => {
 
 describe('(f) live mounted traffic never rewrites the declared spec', () => {
   test('every declared route stays verbatim beside the live mounted paths', () => {
-    const { ledger, send, unprobed } = harness()
+    const { ledger, send } = harness()
     ledger.seedDeclaredRoutes([
       { method: 'GET', pathTemplate: '/api/items' },
       { method: 'GET', pathTemplate: '/api/users' },
@@ -315,9 +276,9 @@ describe('(f) live mounted traffic never rewrites the declared spec', () => {
     ])
     send('GET', '/ctx/api/items')
     send('GET', '/ctx/api/users')
-    assert.deepEqual(unprobed(), ['GET /api/items', 'GET /api/users', 'POST /api/users'])
+    assert.deepEqual(discoveredOps(ledger), ['GET /api/items', 'GET /api/users', 'POST /api/users'])
     assert.deepEqual(
-      ledger.probeCoverage().liveRoutes.map(r => r.liveExemplar),
+      ledger.coverage().liveRoutes.map(r => r.liveExemplar),
       ['/ctx/api/items', '/ctx/api/users'],
     )
   })

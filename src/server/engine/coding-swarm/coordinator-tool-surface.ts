@@ -85,7 +85,7 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
   name: 'wait_for_workers',
   description:
     'Block until the next swarm event (at once when one is pending or no worker is running), then return JSON ' +
-    '{wokeOn, reports, workers, active_finders, active_provers, openLeadCount, openLeads, idleSurface}. wokeOn ' +
+    '{wokeOn, reports, workers, active_finders, active_provers, openLeadCount, openLeads, hostSummary}. wokeOn ' +
     'lists what woke it since your previous call: worker_exit, board_post (a worker board note), confirmed (a kernel confirmation) or heartbeat ' +
     '(bounded host timer). reports are workers settled since your previous call (each frees its slot), each ' +
     '{workerId, area, mode, status, turns, wireHops, proves, confirmed, elapsedSec, summary}; workers are the raw live ' +
@@ -93,16 +93,9 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     '(wireHops: host-recorded wire exchanges; proves: host-run prove rounds; confirmed: kernel ' +
     'confirmations so far). openLeadCount counts every kovo-board lead note posted so far (the host ' +
     'never marks a lead covered: judge that from reports and confirmations); openLeads lists only the leads posted ' +
-    'since your previous call that no board update has shown you yet. idleSurface ' +
-    '(slots idle, or solo when max_children is 0) names the untouched surface: idleWorkerSlots, remainingWallSec, tier0Open, unprovedLive2xxOps, ' +
-    'unprobedWriteRoutes (unprobed METHOD /template writes: total, added = the ones new since your previous idle ' +
-    'result, live-2xx siblings first, file = route-coverage.json with every unprobed route), noWriteSiblingOps ' +
-    '(live-2xx GETs with their unsentWriteSiblings, liveExemplar = a concrete path that answered 2xx), ' +
-    'unprobedRouteFamilies, unprobedRouteCount, routeCoverageFile, ' +
-    'notFoundOnlyRoutes, thrashRoutes (with unsentWriteSiblings), untouchedDirs (source directories no module read ' +
-    'touched), provesRun ({authz, nonAuthz} kernel proves so far) and repeatedRejectClasses (reject codes 2+ proves ' +
-    'ended on, {code, count}); while every slot is busy only noWriteSiblingOps, observedReadOnlyIdRoutes and ' +
-    'repeatedRejectClasses (slots busy; null when all are empty). ' +
+    'since your previous call that no board update has shown you yet. hostSummary ' +
+    'is {activeChildren, maxChildren, unassignedLeads, liveRoutes (a count), routeCoverageFile (route-coverage.json: ' +
+    'the raw live, sent and discovered route lists), spendUsd, budgetUsd, secondsLeft}. ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
     type: 'object',
@@ -174,8 +167,8 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
         description:
           'Use verified when high-value areas have been proven or ruled out (ruled out = an observed live wire ' +
           'differential, never a source reading): while runway remains, first check ' +
-          'the untouched surface in [host progress] (dirs_touched, tier0_open, unprobed_route_families, ' +
-          'unprobed_routes, unprobed_write_routes, no_write_sibling; route_coverage is the jq-able file of full lists).',
+          'the open surface in [host progress] (unassigned_leads, dirs_touched, tier0_open, live_routes; ' +
+          'route_coverage is the jq-able file of the raw route lists).',
       },
       summary: { type: 'string', description: 'What was covered, confirmed and left open.' },
     },

@@ -21,7 +21,6 @@ import {
   UNTRACKED_COVERAGE_FACTS,
   withRefusedWriteFrontier,
 } from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
-import type { RootIdleSurfaceFacts } from '../src/server/engine/coding-swarm/root-idle-surface.ts'
 import {
   callerWorkerIdOf,
   roundCancelOf,
@@ -52,6 +51,7 @@ import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../src/server/run-safety-budgets.ts'
+import { noHostSummary } from './helpers/host-summary.ts'
 
 const FORKABLE = { kind: 'fork_available' } as const
 
@@ -92,17 +92,11 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
     personaExchanges: () => [],
     openFrontier: () => ({ tier0Open: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    unprobedRouteFamilies: () => [],
     routeCoverage: () => ({
-      redirected_writes: [],
-      unprovedLive2xxOps: [],
-      routeStrataGaps: [],
+      sentRoutes: [],
+      discoveredRoutes: [],
       untouchedDirs: [],
-      unprobedRoutes: [],
-      notFoundOnlyRoutes: [],
-      unprobedRoutesByOrigin: {},
       liveRoutes: [],
-      thrashRoutes: [],
     }),
     spendUsd: () => 0.25,
     elapsedSec: () => 30,
@@ -408,7 +402,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     )
   })
 
-  it('wait_for_workers delivers each lead once, idle or busy slots alike (no host re-surfacing)', async () => {
+  it('wait_for_workers delivers each lead once (no host re-surfacing)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'w5-5-idle-'))
     const controller = new AbortController()
     const board = new SwarmBoard(() => {})
@@ -443,10 +437,8 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
         throw err
       },
     })
-    const idle = { slots: 'idle' } as RootIdleSurfaceFacts
-    const busy = { slots: 'busy', noWriteSiblingOps: [] } as unknown as RootIdleSurfaceFacts
-    const leadsOf = async (surface: RootIdleSurfaceFacts | null) => {
-      const r = JSON.parse((await pool.waitForWorkers(0.01, () => surface)).text) as {
+    const leadsOf = async () => {
+      const r = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
         openLeadCount: number
         openLeads: { seq: number }[]
       }
@@ -454,10 +446,8 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     }
     try {
       board.postLead('w9', 'src/billing', 'tenant id flows unchecked')
-      assert.deepEqual(await leadsOf(null), [1, [1]], 'a new lead is delivered once')
-      assert.deepEqual(await leadsOf(busy), [1, []], 'busy slots: no re-delivery')
-      assert.deepEqual(await leadsOf(null), [1, []])
-      assert.deepEqual(await leadsOf(idle), [1, []], 'an idle slot re-delivers nothing')
+      assert.deepEqual(await leadsOf(), [1, [1]], 'a new lead is delivered once')
+      assert.deepEqual(await leadsOf(), [1, []], 'no re-delivery')
       assert.deepEqual(counters.filter(n => n === 'root.idle_open_leads_resurfaced').length, 0)
     } finally {
       controller.abort()
@@ -465,11 +455,11 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     }
   })
 
-  it('the KV-cached session prompts stay at the exact token budget (2647/2074)', () => {
+  it('the KV-cached session prompts stay at the exact token budget (2437/2072)', () => {
     const r = spawnSync(process.execPath, ['scripts/lib/session-prompt-token-budget.mts'], {
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":2647,"child_verify":2074/)
+    assert.match(r.stdout, /"root":2437,"child_verify":2072/)
   })
 })

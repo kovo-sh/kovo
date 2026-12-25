@@ -152,15 +152,7 @@ const fullFacts: RootFooterFacts = {
   tier0Open: 3,
   sourceModules: { inspected: 1, total: 4, dirsTouched: 1, dirsTotal: 2 },
   routeLedger: { discovered: 3, wireSent: 2, verbsSent: { GET: 4, POST: 1 } },
-  unprobedRouteFamilies: 1,
-  redirectedWrites: 1,
-  unproved2xxOps: 2,
-  untestedStrataOps: 1,
-  unprobedRoutes: 4,
-  unprobedWriteRoutes: 2,
-  notFoundOnlyRoutes: 1,
-  noWriteSiblingOps: 2,
-  topThrash: '3(GET /a)',
+  liveRoutes: 5,
   routeCoverageFile: '/kovo-shared/route-coverage.json',
 }
 
@@ -175,31 +167,23 @@ describe('typed Root footer legend + delta footer', () => {
     assert.equal(new Set(ROOT_FOOTER_KEYS).size, ROOT_FOOTER_KEYS.length)
   })
 
-  /** `fullFacts`' standing segments after `idle_worker_slots`, in render order (`unprobed_write_routes` split out). */
-  const STANDING =
-    'unprobed_write_routes=2 redirected_writes=1 verbs_sent(GET=4 POST=1 PUT=0 PATCH=0 DELETE=0) no_write_sibling=2'
-  const PROVES = 'proves_run=3 (authz=2 non_authz=1)'
-
-  test('first footer full, then left, the standing segments and only changed ones, a dropped segment reads none', () => {
+  test('first footer full, then left and only changed segments, a dropped segment reads none', () => {
     const footer = renderRootFooter(fullFacts)
     const left = footer.slice(0, footer.indexOf(' active_children='))
     const first = renderRootFooterDelta(footer, FRESH_ROOT_FOOTER)
     assert.equal(first.text, footer)
     assert.equal(first.state.prev.size, ROOT_FOOTER_KEYS.length - 1)
-    // Spend moved (left only) and nothing else: the delta is the runway and the standing facts.
+    // Spend moved (left only) and nothing else: the delta is the runway alone.
     const spent = renderRootFooter({ ...fullFacts, spendUsd: 4 })
     assert.equal(
       renderRootFooterDelta(spent, first.state).text,
-      `${spent.slice(0, spent.indexOf(' active_children='))} unassigned_leads=1 idle_worker_slots=2 ${PROVES} dirs_touched=1/2 ${STANDING}`,
+      spent.slice(0, spent.indexOf(' active_children=')),
     )
     const changed = renderRootFooterDelta(
-      renderRootFooter({ ...fullFacts, activeChildren: 3, unproved2xxOps: 0 }),
+      renderRootFooter({ ...fullFacts, activeChildren: 3, boardLeads: 0 }),
       first.state,
     )
-    assert.equal(
-      changed.text,
-      `${left} active_children=3 unassigned_leads=1 idle_worker_slots=1 ${PROVES} dirs_touched=1/2 ${STANDING} unproved_2xx_ops=none`,
-    )
+    assert.equal(changed.text, `${left} active_children=3 idle_worker_slots=1 board_leads=none`)
     // A fresh baseline (checkpoint reset) renders every segment again.
     assert.equal(renderRootFooterDelta(footer, FRESH_ROOT_FOOTER).text, first.text)
   })
@@ -214,7 +198,7 @@ test('wait_for_workers documents every SwarmWaitResult field', () => {
     active_provers: true,
     openLeadCount: true,
     openLeads: true,
-    idleSurface: true,
+    hostSummary: true,
   }
   for (const field of Object.keys(fields))
     assert.ok(WAIT_FOR_WORKERS_PI_TOOL.description.includes(field), field)

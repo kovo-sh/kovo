@@ -1,59 +1,12 @@
 /**
- * Root orientation card class balance (hermetic, `$0`):
- * - the Root starts directly on warm host facts: the card carries no Turn-0 sub-agent (`repo-map.json`) line in either
- *   mode;
- * - the retired `$0` lead-doc pointers (`ast-guard-asymmetry.txt`, `entrypoint-sink-index.jsonl`) never render;
- * - the card stays within `resolveSwarmSessionBriefMaxBytes`;
- * - the Root brief carries no class-balance cue, lane split or fan-out shape (DJBLH S2a: the Root owns the full loop)
- *   and never points at a retired `/kovo-shared/repo-map.json`.
+ * The Root brief carries no class-balance cue, lane split or fan-out shape (DJBLH S2a: the Root owns the full loop), no
+ * inlined orientation card, and never points at a retired `/kovo-shared/repo-map.json` (hermetic, `$0`).
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
-import { resolveSwarmSessionBriefMaxBytes } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
+import { describe, test } from 'node:test'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import { buildRootOrientationCard } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 
-const dirs: string[] = []
-after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
-})
-const plane = (): string => {
-  const d = mkdtempSync(join(tmpdir(), 'kovo-orient-balance-'))
-  dirs.push(d)
-  return d
-}
-
-const maxBytes = resolveSwarmSessionBriefMaxBytes(128_000)
-const card = (planeHostDir: string, whitebox: boolean) =>
-  buildRootOrientationCard({
-    whitebox,
-    planeHostDir,
-    observed: [],
-    authPaths: [],
-    personas: [],
-    maxBytes,
-  })
-
-describe('Root orientation card class balance', () => {
-  test('white- and black-box cards carry no Turn-0 sub-agent line and no retired lead-doc pointer', () => {
-    const dir = plane()
-    for (const c of [card(dir, true), card(dir, false)]) {
-      for (const retired of [
-        'repo map',
-        'repo-map.json',
-        'ast-guard-asymmetry.txt',
-        'entrypoint-sink-index.jsonl',
-        'entrypoint_rows',
-      ])
-        assert.equal(c.text.includes(retired), false, retired)
-      assert.ok(!c.text.includes('deterministic floor'), c.text)
-      assert.ok(c.bytes > 0 && c.bytes <= maxBytes, `${c.bytes} > ${maxBytes}`)
-    }
-  })
-
+describe('Root brief class balance', () => {
   test('the Root brief carries no class-balance cue, lane split or fan-out shape (DJBLH S2a)', () => {
     const origin = 'http://127.0.0.1:9'
     const brief = (whitebox: boolean) =>
@@ -62,7 +15,6 @@ describe('Root orientation card class balance', () => {
         targetMode: whitebox
           ? { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: origin }
           : { kind: 'blackbox', liveBaseUrl: origin },
-        orientationCard: 'Host deterministic floor (already ran): floor ok',
         maxChildren: 4,
         wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
       })
@@ -73,6 +25,8 @@ describe('Root orientation card class balance', () => {
       assert.doesNotMatch(b, /Prefer fewer, deeper workers/)
       assert.doesNotMatch(b, /\b(must|required|mandatory)\b/i)
       assert.match(b, /own the full loop/)
+      assert.doesNotMatch(b, /orientation card/)
+      assert.match(b, /^Shared plane pointers: .*\/kovo-shared\/observed-surface\.jsonl/m)
     }
     for (const b of [white, black]) assert.equal(b.includes('Audit workers (mode=audit)'), false)
     for (const b of [white, black]) assert.equal(b.includes('repo-map.json'), false)

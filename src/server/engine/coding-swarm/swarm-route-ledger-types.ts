@@ -4,14 +4,7 @@
  */
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
 import type { ExplorePriorRow, ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
-import type { RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
-import type { UnprobedLivePrefixOpGap } from './route-live-frontier.ts'
 import type { RouteUniverse } from './swarm-hop-tap.ts'
-import type {
-  ObservedReadOnlyIdRouteGap,
-  RedirectedWrite,
-  WriteFootholdJoin,
-} from './route-write-siblings.ts'
 
 /**
  * How the run learned of a discovered operation: the repo's declared spec, a spec document served live, a browser frame,
@@ -47,32 +40,28 @@ export interface RouteSighting {
 export interface LedgerPersona {
   readonly id: string
   readonly authenticated: boolean
-  /** Host-attested tenant / role of the persona's principal (`null`: anonymous or unresolved, never guessed). */
-  readonly tenant: string | null
-  readonly role: string | null
 }
 
-/** Unproved `METHOD /template` with an anonymous, >= 2 strata or single-stratum write (`isLiveWriteFoothold`) `2xx`. */
-export interface UnprovedLive2xxOp {
+/** One route the wire answered `2xx` / `3xx`. */
+export interface LiveRoute {
   readonly op: string
-  /** The distinct strata (`stratumOf`) answered `2xx`, first-seen order. */
-  readonly strata2xx: readonly string[]
-  /** Every `2xx` sighting (`renderSighting`), first-seen order. */
-  readonly sightings: readonly string[]
+  /** Its distinct `2xx` / `3xx` statuses, first-seen order. */
+  readonly statuses: readonly number[]
+  /** The first concrete path that answered `2xx` (`null`: none recorded, or a host-owned value was scrubbed from it). */
+  readonly liveExemplar: string | null
 }
 
-/**
- * One untested boundary on an observed operation: configured authenticated strata no sighting came from, a live-`2xx`
- * `GET` whose discovered state-changing siblings on its shape were never sent, one per method (`writeFootholdJoinOf`),
- * or, with no write route a spec declares on its shape, a live-`2xx` id `GET` no write was sent on
- * (`observedReadOnlyIdRoutesOf`), or an unprobed op with a live path carrying its ids
- * (`unprobedLivePrefixOpsOf`).
- */
-export type RouteStrataGap =
-  | { readonly kind: 'missing_strata'; readonly op: string; readonly missing: readonly string[] }
-  | ({ readonly kind: 'no_write_sibling'; readonly op: string } & WriteFootholdJoin)
-  | ObservedReadOnlyIdRouteGap
-  | UnprobedLivePrefixOpGap
+/** One operation a round sent and each distinct answer it drew, first-seen order. */
+export interface SentRoute {
+  readonly op: string
+  readonly sightings: readonly Pick<RouteSighting, 'persona' | 'status' | 'locationTemplate'>[]
+}
+
+/** One discovered operation, spelled as its strongest origin spells it. */
+export interface DiscoveredRoute {
+  readonly op: string
+  readonly origin: DiscoveredRouteOrigin
+}
 
 /** Raw counts of the run's route ledger (the footer's `route_ledger=<discovered>d/<wire_sent>s` and `verbs_sent`). */
 export interface RouteLedgerTally {
@@ -84,12 +73,11 @@ export interface RouteLedgerTally {
   readonly verbsSent: Readonly<Record<string, number>>
 }
 
-/** The ledger's raw route-coverage queries (complete, unclipped; never a gate). */
-export interface RouteLedgerCoverage extends RouteLedgerProbeCoverage {
-  readonly unprovedLive2xxOps: readonly UnprovedLive2xxOp[]
-  readonly routeStrataGaps: readonly RouteStrataGap[]
-  /** Writes answered `3xx` and never `2xx`, no prove settled (`redirectedWritesOf`). */
-  readonly redirected_writes: readonly RedirectedWrite[]
+/** The ledger's raw route lists (complete, unclipped, first-seen order; nothing joined or subtracted, never a gate). */
+export interface RouteLedgerCoverage {
+  readonly liveRoutes: readonly LiveRoute[]
+  readonly sentRoutes: readonly SentRoute[]
+  readonly discoveredRoutes: readonly DiscoveredRoute[]
 }
 
 export type WireAnomalyKind =
@@ -134,8 +122,7 @@ export interface RouteLedgerRoundFold {
  */
 export type StatusSplitKind = 'authentication_split' | 'principal_split'
 
-/** `redirect_split` (one write, personas redirected to different targets) is a raw delta fact, never an anomaly. */
-export type RouteLedgerFactKind = StatusSplitKind | 'redirect_split' | 'multi_persona_write'
+export type RouteLedgerFactKind = StatusSplitKind | 'multi_persona_write'
 
 /** One cross-round differential on one exact `(method, pathTemplate)`; `sightings` in first-seen order. */
 export interface RouteLedgerFact {
@@ -145,17 +132,10 @@ export interface RouteLedgerFact {
   readonly sightings: readonly RouteSighting[]
 }
 
-/** One `METHOD /template` a round sent again: each `(persona, status)` an earlier round drew, as first sighted. */
-export interface RouteLedgerRepeat {
-  readonly op: string
-  readonly firstSightings: readonly RouteSighting[]
-}
-
-/** The differentials one fold newly opened (`[]`: nothing changed across rounds) and the sightings it repeated. */
+/** The differentials one fold newly opened (`[]`: nothing changed across rounds). */
 export interface RouteLedgerDelta {
   readonly roundId: string
   readonly facts: readonly RouteLedgerFact[]
-  readonly seenBefore: readonly RouteLedgerRepeat[]
   /** What the run had drawn on the round's operations before it, from every tapped hop (floor and proofs included). */
   readonly prior: readonly ExplorePriorRow[]
   /** The universes the round's sends reached (`RoundHops.universes`). */

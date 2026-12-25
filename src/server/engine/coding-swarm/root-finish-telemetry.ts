@@ -16,25 +16,16 @@ import {
   SHARED_FILE_MODE,
   writeFileAtomic,
 } from '../../core/scratch/shared-plane-files.ts'
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
-import { ROOT_FOOTER_KEYS, STANDING_FOOTER_KEYS, type RootFooterKey } from './host-facts.ts'
+import { ROOT_FOOTER_KEYS, type RootFooterKey } from './host-facts.ts'
 import { renderPersonaAuth401Counts, type PersonaSendTally } from './persona-auth-401-rate.ts'
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import type { SourceModulesProgress } from './root-orchestration.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
-import {
-  isStateChangingOp,
-  opShapeOf,
-  writeSiblingShapesOf,
-  templateOf,
-  type WriteFootholdJoin,
-} from './route-write-siblings.ts'
-import type { RouteLedgerCoverage, RouteLedgerTally, RouteStrataGap } from './swarm-route-ledger.ts'
+import type { RouteLedgerCoverage, RouteLedgerTally } from './swarm-route-ledger.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
-import type { ThrashRoute } from './root-route-probe-coverage.ts'
 import type { WorkerModeCounts } from './worker-mode.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
@@ -179,24 +170,8 @@ export interface RootFooterFacts {
   readonly sourceModules: SourceModulesProgress
   /** Raw route-ledger operation counts, shown even at zero (`route_ledger`; `null`: no ledger bound). */
   readonly routeLedger: RouteLedgerTally | null
-  /** Route families observed on the wire that no settled prove named (`SwarmRouteLedger.unprobedRouteFamilies`). */
-  readonly unprobedRouteFamilies: number
-  /** `RouteCoverageFacts.unprovedLive2xxOps` rows (`unproved_2xx_ops`). */
-  readonly unproved2xxOps: number
-  /** Distinct operations with a `missing_strata` `RouteCoverageFacts.routeStrataGaps` row (`untested_strata_ops`). */
-  readonly untestedStrataOps: number
-  /** `RouteCoverageFacts.unprobedRoutes` rows (`unprobed_routes`). */
-  readonly unprobedRoutes: number
-  /** The `unprobedRoutes` rows whose method is not `GET` / `HEAD` / `OPTIONS` (`unprobed_write_routes`). */
-  readonly unprobedWriteRoutes: number
-  /** `RouteCoverageFacts.redirected_writes` rows (`redirected_writes`). */
-  readonly redirectedWrites: number
-  /** `RouteCoverageFacts.notFoundOnlyRoutes` rows (`notfound_only_routes`). */
-  readonly notFoundOnlyRoutes: number
-  /** Distinct `no_write_sibling` + `observed_read_only_id_route` `routeStrataGaps` ops (`no_write_sibling`). */
-  readonly noWriteSiblingOps: number
-  /** The first `RouteCoverageFacts.thrashRoutes` row as `N(op)` (`prove_thrash_max`; `null`: none). */
-  readonly topThrash: string | null
+  /** `RouteCoverageFacts.liveRoutes` rows (`live_routes`). */
+  readonly liveRoutes: number
   /** Path commands read the latest `route-coverage.json` spill at (`null`: none written yet). */
   readonly routeCoverageFile: string | null
 }
@@ -225,54 +200,6 @@ function renderVerbsSent(t: RouteLedgerTally | null): string {
   return `verbs_sent(${verbs.map(m => `${m}=${t.verbsSent[m] ?? 0}`).join(' ')})`
 }
 
-/** Any `route-coverage.json` list the footer counts, `untouchedDirs` included, is non-empty (its `route_coverage` pointer is worth reading). */
-const routeCoverageOpen = (f: RootFooterFacts): boolean =>
-  f.unproved2xxOps +
-    f.untestedStrataOps +
-    f.unprobedRoutes +
-    f.redirectedWrites +
-    f.notFoundOnlyRoutes +
-    f.noWriteSiblingOps >
-    0 ||
-  f.sourceModules.dirsTouched < f.sourceModules.dirsTotal ||
-  f.topThrash !== null
-
-const isWriteOp = (op: string): boolean => !isReplaySafeReadMethod(op.split(' ', 1)[0])
-
-/** A live-`2xx` GET and its discovered-but-unsent state-changing siblings, one `METHOD /template` per method. */
-export interface NoWriteSiblingRow extends WriteFootholdJoin {
-  readonly op: string
-}
-
-/** `METHOD /template` rows whose method is not a replay-safe read (GET / HEAD / OPTIONS): `unprobed_write_routes`. */
-export const unprobedWriteRouteCount = (routes: readonly string[]): number =>
-  routes.filter(isWriteOp).length
-
-/** `METHOD /shape` of one op: the method-exact shape key two spellings of one operation share. */
-const opShapeKey = (op: string): string => `${op.slice(0, op.indexOf(' '))} ${opShapeOf(op)}`
-
-/**
- * The `unprobed_write_routes` rows by name (`METHOD /template`, complete), risk-first: (a) parameterized write
- * siblings of a live-`2xx` GET that is also a repeated non-confirming read prove (`thrashRoutes`), (b) every other
- * live-`2xx`-anchored write sibling (`no_write_sibling` rows), (c) the remaining unprobed writes; each group in
- * ledger order. An ordering only, never a filter or a gate.
- */
-export function unprobedWriteRoutesOf(f: RouteCoverageFacts): string[] {
-  const live = new Set(noWriteSiblingRowsOf(f).flatMap(r => r.unsentWriteSiblings.map(opShapeKey)))
-  const thrashedShapes = new Set(
-    f.thrashRoutes
-      .filter(t => !isStateChangingOp(t.op))
-      .flatMap(t => writeSiblingShapesOf(templateOf(t.op))),
-  )
-  const groupOf = (op: string): number => {
-    if (!live.has(opShapeKey(op))) return 2
-    const shape = opShapeOf(op)
-    return thrashedShapes.has(shape) && shape.includes('{id}') ? 0 : 1
-  }
-  const writes = f.unprobedRoutes.filter(isWriteOp)
-  return [0, 1, 2].flatMap(g => writes.filter(op => groupOf(op) === g))
-}
-
 /** One rendered footer segment: its key and its exact text (`key=value`, `key(...)` or the runway). */
 interface RootFooterSegment {
   readonly key: RootFooterKey
@@ -290,10 +217,8 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
 /**
  * The footer's segments in render order. Elided segments (`active_finders`, `active_provers`, `unassigned_leads`,
  * `uncollected_reports`, `transport_error_unresolved`, `reject_split`, `status_403`,
- * `board_leads`, `unprobed_route_families`, `unproved_2xx_ops`, `untested_strata_ops`,
- * `unprobed_routes`, `unprobed_write_routes`, `notfound_only_routes`, `no_write_sibling`, `prove_thrash_max`) are lossless `0`s / `none` (`route_coverage` is elided with all of
- * them and every source directory touched, or before the first spill). `proves_run`, `dirs_touched` (`0/0` on a black-box
- * run), `redirected_writes` and `verbs_sent` always render, zeros included.
+ * `board_leads`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill). `proves_run`,
+ * `dirs_touched` (`0/0` on a black-box run), `live_routes` and `verbs_sent` always render, zeros included.
  */
 function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
   const { forbidden: s, rejectSplit: r } = f
@@ -336,19 +261,9 @@ function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     { key: 'source_modules', text: `source_modules=${inspected}/${total}` },
     { key: 'dirs_touched', text: `dirs_touched=${dirsTouched}/${dirsTotal}` },
     { key: 'route_ledger', text: renderRouteLedger(f.routeLedger) },
-    ...counted('unprobed_route_families', f.unprobedRouteFamilies),
-    ...counted('unproved_2xx_ops', f.unproved2xxOps),
-    ...counted('untested_strata_ops', f.untestedStrataOps),
-    ...counted('unprobed_routes', f.unprobedRoutes),
-    ...counted('unprobed_write_routes', f.unprobedWriteRoutes),
-    { key: 'redirected_writes', text: `redirected_writes=${f.redirectedWrites}` },
+    { key: 'live_routes', text: `live_routes=${f.liveRoutes}` },
     { key: 'verbs_sent', text: renderVerbsSent(f.routeLedger) },
-    ...counted('notfound_only_routes', f.notFoundOnlyRoutes),
-    ...counted('no_write_sibling', f.noWriteSiblingOps),
-    ...(f.topThrash === null
-      ? []
-      : [{ key: 'prove_thrash_max' as const, text: `prove_thrash_max=${f.topThrash}` }]),
-    ...(!routeCoverageOpen(f) || f.routeCoverageFile === null
+    ...(f.routeCoverageFile === null
       ? []
       : [{ key: 'route_coverage' as const, text: `route_coverage=${f.routeCoverageFile}` }]),
   ]
@@ -386,15 +301,10 @@ export interface RootFooterDeltaState {
 /** A fresh session's baseline: its first `[host progress]` footer carries every segment. */
 export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
 
-/** Segments repeated on every delta while present ({@link STANDING_FOOTER_KEYS}). */
-const isStandingSegment = (key: RootFooterKey): boolean =>
-  STANDING_FOOTER_KEYS.some(standing => standing === key)
-
 /**
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
- * `left` runway (remaining budget % and wall) and the standing segments ({@link isStandingSegment}) ride EVERY delta, changed or not:
- * the raw facts the Root weighs each turn are never elided into an older turn's footer.
+ * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not.
  */
 export function renderRootFooterDelta(
   footer: string,
@@ -408,7 +318,7 @@ export function renderRootFooterDelta(
       continue
     }
     next.set(seg.key, seg.text)
-    if (isStandingSegment(seg.key) || state.prev.get(seg.key) !== seg.text) out.push(seg.text)
+    if (state.prev.get(seg.key) !== seg.text) out.push(seg.text)
   }
   for (const key of state.prev.keys()) if (!next.has(key)) out.push(`${key}=none`)
   return { text: out.join(' '), state: { prev: next } }
@@ -467,46 +377,10 @@ export function writeFinishFacts<Lead>(plane: RunSharedPlane, facts: FinishFacts
 /** The route-coverage spill on the run-shared plane (`/kovo-shared/route-coverage.json`, latest round fold / finish). */
 export const ROUTE_COVERAGE_FILE = 'route-coverage.json'
 
-/**
- * The run's raw route-coverage matrix: the ledger's queries, the untouched source directories and the prove thrash
- * tally (`ProveThrashTally.routes`), unclipped.
- */
+/** The run's raw route lists and the source directories no session read a module in, unclipped. */
 export interface RouteCoverageFacts extends RouteLedgerCoverage {
   readonly untouchedDirs: readonly string[]
-  readonly thrashRoutes: readonly ThrashRoute[]
 }
-
-/** Distinct operations carrying a `kind` strata gap row (raw: complete, never a gate). */
-const strataGapOps = (f: RouteLedgerCoverage, kind: RouteStrataGap['kind']): string[] => [
-  ...new Set(f.routeStrataGaps.filter(g => g.kind === kind).map(g => g.op)),
-]
-
-const strataGapOpCount = (f: RouteLedgerCoverage, kind: RouteStrataGap['kind']): number =>
-  strataGapOps(f, kind).length
-
-/** Distinct operations missing a configured stratum (the footer's `untested_strata_ops`). */
-export const untestedStrataOpCount = (f: RouteLedgerCoverage): number =>
-  strataGapOpCount(f, 'missing_strata')
-
-/** Distinct live-`2xx` GETs with a discovered write sibling never sent, by name (`GET /template`). */
-export const noWriteSiblingOpsOf = (f: RouteLedgerCoverage): string[] =>
-  strataGapOps(f, 'no_write_sibling')
-
-/** Every live-`2xx` GET joined with its unsent write siblings (`no_write_sibling` rows, ledger order). */
-export const noWriteSiblingRowsOf = (f: RouteLedgerCoverage): NoWriteSiblingRow[] =>
-  f.routeStrataGaps.flatMap(g => {
-    if (g.kind !== 'no_write_sibling') return []
-    const { kind: _kind, ...row } = g
-    return [row]
-  })
-
-/** Spec-less live-`2xx` id GETs no state-changing method was sent on (`observed_read_only_id_route` rows). */
-export const observedReadOnlyIdRoutesOf = (f: RouteLedgerCoverage): string[] =>
-  strataGapOps(f, 'observed_read_only_id_route')
-
-/** Distinct live-`2xx` GETs with an unsent (discovered or, spec-less, wire-observed) write sibling (`no_write_sibling`). */
-export const noWriteSiblingOpCount = (f: RouteLedgerCoverage): number =>
-  noWriteSiblingOpsOf(f).length + observedReadOnlyIdRoutesOf(f).length
 
 /** Atomically (re)write `route-coverage.json` (every field of `facts`); returns the path commands read it at. */
 export function writeRouteCoverage(plane: RunSharedPlane, facts: RouteCoverageFacts): string {

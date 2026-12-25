@@ -18,7 +18,6 @@ import {
 import { exploreExchangesHostDir } from '../../verify/coding-prove/prove-explore.ts'
 import { foldExploreRound } from './kovo-run-diff.ts'
 import { proveDispositionOf, settledOracleOf } from './prove-rejection-disposition.ts'
-import { ProveThrashTally } from './root-route-probe-coverage.ts'
 import { RoundProjections } from './round-projections.ts'
 import { callerWorkerIdOf } from './seam-worker-identity.ts'
 import { rejectedProveOf } from './shared-plane-receipts.ts'
@@ -50,20 +49,15 @@ export interface RunRoundLedgerDeps {
 export class RunRoundLedger {
   readonly transportErrors = new ProveTransportErrorLedger()
   readonly rejects = new ProveRejectTally()
-  private readonly thrash = new ProveThrashTally()
   private readonly d: RunRoundLedgerDeps
 
   constructor(d: RunRoundLedgerDeps) {
     this.d = d
   }
 
-  /** The run's raw route-coverage matrix: ledger queries, untouched directories and the prove thrash tally. */
+  /** The run's raw route-coverage lists and the untouched source directories. */
   routeCoverage(): RouteCoverageFacts {
-    return {
-      ...this.d.routeLedger.coverage(),
-      untouchedDirs: this.d.untouchedDirs(),
-      thrashRoutes: this.thrash.routes(),
-    }
+    return { ...this.d.routeLedger.coverage(), untouchedDirs: this.d.untouchedDirs() }
   }
 
   /** The run's runtime with observed rounds; a round no worker identity is stamped on ran as `sessionWorkerId`. */
@@ -101,13 +95,10 @@ export class RunRoundLedger {
       const rejected = rejectedProveOf(input, outcome, disposition, workerId)
       if (rejected !== null) receiptCapsules.recordReject(rejected)
     })
-    // Run-wide `settledOps`; the round's hops were sighted off the wire by the hop tap.
+    // The round's hops were sighted off the wire by the hop tap.
     projections.run('route_ledger', undefined, () => routeLedger.settleProve(disposition))
     projections.run('refused_writes', undefined, () => refusedWrites.settleProveHops(hops))
-    projections.run('reject_tally', undefined, () => {
-      this.thrash.settle(disposition)
-      this.rejects.settle(input, outcome)
-    })
+    projections.run('reject_tally', undefined, () => this.rejects.settle(input, outcome))
     projections.run('route_coverage', undefined, this.d.spillRouteCoverage)
     return outcome
   }

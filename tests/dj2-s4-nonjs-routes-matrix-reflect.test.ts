@@ -1,8 +1,7 @@
 /**
  * DJ-2 S4 (< 5s, hermetic):
  *   (a) (retired) the route-IR walk is declared-spec only; source navigation is the agent's (`rg`, warm repo plane);
- *   (b) a designed role-partitioned `principal_split` (each attested role one answer, denials 401 / 403) posts no board
- *       lead, while a same-role cross-tenant split, an anonymous 2xx, and a 404 split still do;
+ *   (b) every `principal_split` / `authentication_split` posts a board lead, role-gated ones included;
  *   (c) the live doctrine reads every stratum through the v2 `kovo.users.all` idiom (never the purged v1
  *       `kovo.matrix`), cues signed-in personas on redirect sinks, and (source-mounted runs only) the unscoped-twin grep.
  *
@@ -38,10 +37,10 @@ const tempDir = (): string => {
 
 const TARGET = 'http://127.0.0.1:9'
 const ROSTER: readonly LedgerPersona[] = [
-  { id: 'adminA', authenticated: true, tenant: 'a', role: 'admin' },
-  { id: 'memberA', authenticated: true, tenant: 'a', role: 'member' },
-  { id: 'memberB', authenticated: true, tenant: 'b', role: 'member' },
-  { id: 'anonymous', authenticated: false, tenant: null, role: null },
+  { id: 'adminA', authenticated: true },
+  { id: 'memberA', authenticated: true },
+  { id: 'memberB', authenticated: true },
+  { id: 'anonymous', authenticated: false },
 ]
 let seq = 0
 const ex = (
@@ -62,24 +61,21 @@ const ex = (
 })
 
 function ledger() {
-  const counters: Record<string, number> = {}
   const leads: WireAnomaly[] = []
   const l = new SwarmRouteLedger({
     target: TARGET,
-    counter: (name, delta = 1) => {
-      counters[name] = (counters[name] ?? 0) + delta
-    },
+    counter: () => {},
     personas: ROSTER,
     onAnomaly: a => void leads.push(a),
   })
   const plane = tempDir()
   const fold = (exchanges: ExploreScriptExchange[]) =>
     l.foldExplore({ workerId: 'w1', roundId: 'r1', exchanges, personaCount: ROSTER.length, plane })
-  return { counters, leads, fold }
+  return { leads, fold }
 }
 
-describe('(b) role-partitioned principal_split demotion', () => {
-  it('a designed admin-2xx / member-403 split stays a raw delta fact and posts no lead', () => {
+describe('(b) every raw split posts a lead', () => {
+  it('an admin-2xx / member-403 split posts one lead, never suppressed by the host', () => {
     const h = ledger()
     const delta = h.fold([
       ex('adminA', 'GET', '/api/admin/users', 200),
@@ -90,11 +86,13 @@ describe('(b) role-partitioned principal_split demotion', () => {
       delta.facts.map(f => f.kind),
       ['principal_split'],
     )
-    assert.deepEqual(h.leads, [])
-    assert.equal(h.counters['route_ledger.status_split_role_partitioned'], 1)
+    assert.deepEqual(
+      h.leads.map(l => `${l.kind} ${l.method} ${l.pathTemplate}`),
+      ['principal_split GET /api/admin/users'],
+    )
   })
 
-  it('a same-role cross-tenant split, an anonymous 2xx, and a 404 split still post leads', () => {
+  it('a same-role cross-tenant split, an anonymous 2xx, and a 404 split post leads', () => {
     const h = ledger()
     h.fold([ex('memberA', 'GET', '/api/items/1', 200), ex('memberB', 'GET', '/api/items/1', 403)])
     h.fold([ex('adminA', 'GET', '/api/report', 200), ex('anonymous', 'GET', '/api/report', 401)])
@@ -107,7 +105,6 @@ describe('(b) role-partitioned principal_split demotion', () => {
         'principal_split GET /api/files/:id',
       ],
     )
-    assert.equal(h.counters['route_ledger.status_split_role_partitioned'], undefined)
   })
 
   it('a later same-role sighting that breaks a held role partition posts the lead in any arrival order', () => {

@@ -56,7 +56,7 @@ export const WORKER_TOOL_DOCS = `\
 Worker tools (Root and sub-workers):
 - bash: rg / jq / sed -n / ls / find over /repos (source), /kovo-scratch (spills/HARs) and read-only /kovo-shared;
   white-box: kovo-graph overview|callers|decorated|subclasses (/kovo-shared/code-graph.md).
-- kovo-board route: register each route you read in source; the route ledger lists it unprobed until a round sends it.`
+- kovo-board route: register each route you read in source; route-coverage.json lists it under discoveredRoutes.`
 
 /**
  * Which universe each round's sends reach (`prove-fork-universe.ts`): a run-constant `Run facts` line, conditional on
@@ -235,9 +235,8 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
  */
 export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
   root:
-    'If your orientation card lists multiple disjoint areas and idle_worker_slots > 0, make THIS turn several ' +
-    'spawn_worker calls (one disjoint area each, mode finder) with no bash read first; then spawn a prover per ' +
-    'kovo-board lead worth proving.',
+    'If the target has multiple disjoint areas and idle_worker_slots > 0, make several spawn_worker calls in one turn ' +
+    '(one disjoint area each, mode finder); then spawn a prover per kovo-board lead worth proving.',
   child_verify:
     'Act on your brief now: probe your area live with kovo-run, or prove a differential a round shows with kovo.prove.',
 }

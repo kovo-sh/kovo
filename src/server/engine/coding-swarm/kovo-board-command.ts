@@ -184,7 +184,7 @@ function registerSourceRoutes(
     exitCode: 0,
     text:
       `registered ${r.added} source-attested route(s)${known} -> ${KOVO_SHARED_DIR}/${SOURCE_ROUTES_FILE} ` +
-      `(route_ledger=${r.discovered}d/${r.wireSent}s unprobed_write_routes=${r.unprobedWrites})`,
+      `(route_ledger=${r.discovered}d/${r.wireSent}s)`,
   }
 }
 

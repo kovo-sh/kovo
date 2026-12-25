@@ -104,7 +104,6 @@ test('renderRootBrief: --focus-report appends exactly 2 report lines after a byt
   const facts: RootBriefFacts = {
     target: `${ORIGIN}/`,
     targetMode: { kind: 'blackbox', liveBaseUrl: ORIGIN },
-    orientationCard: '[orientation card] floor',
     maxChildren: 2,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   }

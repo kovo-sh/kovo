@@ -15,10 +15,6 @@ import {
   KOVO_BOARD_USAGE,
   runKovoBoardCommand,
 } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
-import {
-  rootIdleSurfaceOf,
-  UnprobedWriteRouteDeltas,
-} from '../src/server/engine/coding-swarm/root-idle-surface.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { WORKER_TOOL_DOCS } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { renderSwarmBoardEvent } from '../src/server/engine/coding-swarm/swarm-board.ts'
@@ -104,36 +100,6 @@ describe('kovo-board fact rule-outs are scoped to (route, oracle)', () => {
     assert.equal(post(board, ['fact', '--at', 'src/a.ts:1', 'x']).exitCode, 2)
     assert.equal(post(board, ['fact', '--prelude', '--oracle', 'ssti', 'x']).exitCode, 2)
     assert.deepEqual(mirrored, [])
-  })
-})
-
-describe('the idle wait_for_workers surface names untouched dirs and the live prove split', () => {
-  it('projects routes.untouchedDirs and provesRun { authz, nonAuthz }', () => {
-    const surface = rootIdleSurfaceOf({
-      maxChildren: 2,
-      activeChildren: 0,
-      remainingWallSec: 300,
-      tier0Open: () => [],
-      unprobedRouteFamilies: () => [],
-      routes: {
-        unprovedLive2xxOps: [],
-        routeStrataGaps: [],
-        unprobedRoutes: [],
-        notFoundOnlyRoutes: [],
-        liveRoutes: [],
-        redirected_writes: [],
-        untouchedDirs: ['src/admin', 'src/templates'],
-        thrashRoutes: [],
-      } as unknown as Parameters<typeof rootIdleSurfaceOf>[0]['routes'],
-      routeCoverageFile: null,
-      writeRouteDeltas: new UnprobedWriteRouteDeltas(),
-      provesRun: { authz: 33, nonAuthz: 2 },
-      repeatedRejectClasses: [],
-    })
-    if (surface?.slots !== 'idle')
-      return assert.fail(`idle surface expected: ${JSON.stringify(surface)}`)
-    assert.deepEqual(surface.untouchedDirs, ['src/admin', 'src/templates'])
-    assert.deepEqual(surface.provesRun, { authz: 33, nonAuthz: 2 })
   })
 })
 

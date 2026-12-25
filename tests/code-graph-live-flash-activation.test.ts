@@ -169,26 +169,17 @@ describe('opening turn: children see the code graph inline, the Root keeps the p
       [],
     )
 
-  it('child_verify opens with the turn-1 kovo-graph imperative above the inline code-graph.md', () => {
-    for (const kind of ['child_verify'] as const) {
-      const text = turn(kind)
-      const header =
-        'Code graph READY (inline below — do NOT cat code-graph.md). Start THIS turn by running 1-2 `kovo-graph` ' +
-        'queries in bash (e.g. `kovo-graph subclasses <Base>`, `kovo-graph symbols <fn>`, ' +
-        '`kovo-graph decorated <Dec> --without <Guard>`, `kovo-graph callers <sym> --depth 3`) to map your area ' +
-        'before `ls`/`rg`:'
-      const line = codeGraphOpeningLine(plane, kind)
-      assert.equal(line, `${header}\n${summary.trimEnd()}`, kind)
-      assert.ok(text.includes(line), kind)
-      assert.doesNotMatch(text, /^Code graph: kovo-graph overview/m, kind)
-    }
+  it('child_verify opens with the pointer above the inline code-graph.md, no turn-1 imperative', () => {
+    const line = codeGraphOpeningLine(plane, 'child_verify')
+    assert.equal(line, `${codeGraphOpeningLine(plane, 'root')}\n${summary.trimEnd()}`)
+    assert.ok(turn('child_verify').includes(line))
+    assert.doesNotMatch(line, /Start THIS turn|READY/)
   })
 
-  it('the Root keeps the one-line pointer (its orientation card carries the summary)', () => {
+  it('the Root keeps the one-line pointer', () => {
     const line = codeGraphOpeningLine(plane, 'root')
     assert.equal(line.split('\n').length, 1)
     assert.match(line, /^Code graph: kovo-graph overview .*\/kovo-shared\/code-graph\.md$/)
-    assert.ok(!line.includes('Code graph READY'))
     assert.ok(!turn('root').includes('# code graph ·'))
   })
 })

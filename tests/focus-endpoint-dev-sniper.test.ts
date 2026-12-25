@@ -119,7 +119,6 @@ test('intake: a focused run is stamped scoredBenchmarkEligible=false; unfocused 
 const FACTS: RootBriefFacts = {
   target: `${ORIGIN}/`,
   targetMode: { kind: 'blackbox', liveBaseUrl: ORIGIN },
-  orientationCard: '[orientation card] floor',
   maxChildren: 2,
   wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
 }

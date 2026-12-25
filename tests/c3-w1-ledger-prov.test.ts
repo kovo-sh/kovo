@@ -1,7 +1,6 @@
 /**
  * C3 W1 (Rung 1, hermetic, `$0`, < 5s), over the REAL `SwarmRouteLedger` and hop tap: each discovered route carries one
- * origin, only a spec says which writes a shape has, every unprobed route stays spelled as its origin spells it and stays
- * owed on a bare `404`, and every origin has a live production producer (pmr-32273f09af78; the producer of
+ * origin, every discovered route stays spelled as its origin spells it whatever the wire answers, and every origin has a live production producer (pmr-32273f09af78; the producer of
  * `source_attested` is `kovo-board route`).
  */
 import assert from 'node:assert/strict'
@@ -10,11 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
-import {
-  admitRoute,
-  specShapesOf,
-  unprobedRoutesByOriginOf,
-} from '../src/server/engine/coding-swarm/route-provenance.ts'
+import { admitRoute } from '../src/server/engine/coding-swarm/route-provenance.ts'
 import {
   type DiscoveredRouteOrigin,
   SwarmRouteLedger,
@@ -38,8 +33,8 @@ function ledgerOf(declared: readonly string[]) {
     target: TARGET,
     counter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
     personas: [
-      { id: 'alice', authenticated: true, tenant: 't1', role: 'member' },
-      { id: 'bob', authenticated: true, tenant: 't2', role: 'member' },
+      { id: 'alice', authenticated: true },
+      { id: 'bob', authenticated: true },
     ],
     onAnomaly: () => {},
   })
@@ -65,9 +60,7 @@ function ledgerOf(declared: readonly string[]) {
     writeFileSync(wireIndexFile, `${lines.join('\n')}\n`)
     ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: [], wireIndexFile })
   }
-  const unprobed = () => [...ledger.probeCoverage().unprobedRoutes]
-  const notFound = () => ledger.probeCoverage().notFoundOnlyRoutes.map(r => r.op)
-  return { ledger, counters, send, browse, unprobed, notFound }
+  return { ledger, counters, send, browse }
 }
 
 const ORDER: readonly DiscoveredRouteOrigin[] = [
@@ -95,21 +88,14 @@ describe('origin precedence', () => {
         }
   })
 
-  test('spec shapes and the unprobed split read each route under its own origin', () => {
-    const map = new Map(ORDER.map(origin => [`GET /${origin}`, origin] as const))
-    assert.deepEqual([...specShapesOf(map)], ['GET /declared_spec', 'GET /served_spec'])
-    assert.deepEqual(
-      unprobedRoutesByOriginOf([...map.keys()], map),
-      Object.fromEntries(ORDER.map(origin => [origin, [`GET /${origin}`]])),
-    )
-    assert.deepEqual(unprobedRoutesByOriginOf([], map), {})
-  })
-
   test('a route named twice is one discovered operation', () => {
-    const { ledger, browse, unprobed } = ledgerOf(['GET /items'])
+    const { ledger, browse } = ledgerOf(['GET /items'])
     browse(['GET /items', 'POST /items'])
     assert.equal(ledger.tally().discovered, 2)
-    assert.deepEqual(unprobed(), ['GET /items', 'POST /items'])
+    assert.deepEqual(ledger.coverage().discoveredRoutes, [
+      { op: 'GET /items', origin: 'declared_spec' },
+      { op: 'POST /items', origin: 'wire_index' },
+    ])
   })
 })
 
@@ -125,41 +111,20 @@ describe('spec and source spellings beside a live mount', () => {
       h.send('GET', '/app-ctx/v2/items/7', 200)
       h.send('GET', '/items', 404)
       h.send('PATCH', '/items/7', 404)
-      const cov = h.ledger.probeCoverage()
-      assert.deepEqual(cov.unprobedRoutesByOrigin, {
-        [origin]: API,
-        wire_index: ['GET /app-ctx/v2/users'],
-      })
-      assert.deepEqual([...h.unprobed()].sort(), [...API, 'GET /app-ctx/v2/users'].sort())
-      assert.deepEqual(h.notFound(), API)
+      const cov = h.ledger.coverage()
+      assert.deepEqual(
+        cov.discoveredRoutes.filter(r => r.origin === origin).map(r => r.op),
+        API,
+      )
+      assert.deepEqual(
+        cov.sentRoutes.filter(r => API.includes(r.op)).map(r => [r.op, r.sightings[0]?.status]),
+        API.map(op => [op, 404]),
+      )
       assert.deepEqual(
         cov.liveRoutes.map(r => r.liveExemplar),
         ['/app-ctx/v2/items', '/app-ctx/v2/items/7'],
       )
     })
-})
-
-describe('source-read routes on the wire', () => {
-  test('a route answered only 404 stays owed and is a 404-only row too', () => {
-    const { ledger, counters, send, unprobed, notFound } = ledgerOf([])
-    ledger.declareSource(rowsOf(['POST /old/items', 'GET /items']))
-    assert.equal(counters.get('route_ledger.source_routes_registered'), 2)
-    send('POST', '/old/items', 404)
-    assert.deepEqual(unprobed(), ['POST /old/items', 'GET /items'])
-    assert.deepEqual(notFound(), ['POST /old/items'])
-  })
-
-  test('only a write a spec declares on a shape silences its read-only id row', () => {
-    const readOnly = (h: ReturnType<typeof ledgerOf>) =>
-      h.ledger.routeStrataGaps().some(g => g.kind === 'observed_read_only_id_route')
-    const spec = ledgerOf(['PATCH /items/{id}'])
-    spec.send('GET', '/items/7', 200)
-    assert.equal(readOnly(spec), false)
-    const source = ledgerOf([])
-    source.ledger.declareSource(rowsOf(['PATCH /items/{id}']))
-    source.send('GET', '/items/7', 200)
-    assert.equal(readOnly(source), true)
-  })
 })
 
 describe('every discovered-route origin has a live production producer', () => {

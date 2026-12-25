@@ -1,9 +1,8 @@
 /**
  * Universal Root Agent prompts (C47-MWPI W1-S4 cutover of the C43 Coordinator prompts): pure renders of raw host facts.
  *
- *   - `renderRootBrief()` — the Root's assignment, appended once after its opening facts: target mode, the Turn-0
- *     orientation card (`buildRootOrientationCard`: live prefixes, declared + observed routes and, white-box,
- *     top directory rows, on-disk topology pointers + the code-graph summary; checkpoint resets re-deliver it verbatim), the resolved
+ *   - `renderRootBrief()` — the Root's assignment, appended once after its opening facts: target mode (checkpoint
+ *     resets re-deliver the brief verbatim), the resolved
  *     sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the shared plane pointers and the
  *     run-shared wire index. The Root owns the full loop (read, explore, prove) and spawns only on its own judgment:
  *     no lens, lane or class cue and no Turn-0 fan-out imperative, only the timing fact that initial spawns made before
@@ -48,8 +47,6 @@ function targetModeLine(mode: TargetMode): string {
 export interface RootBriefFacts {
   readonly target: string
   readonly targetMode: TargetMode
-  /** The Turn-0 orientation card text (`buildRootOrientationCard`). */
-  readonly orientationCard: string
   /** Resolved sub-worker ceiling (`0` = solo Root: `spawn_worker` stays offered and is refused). */
   readonly maxChildren: number
   /** Model-visible path of the run-shared wire index (its frame count is a settlement fact, never a Turn-0 one). */
@@ -104,7 +101,6 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'independent source area, route family or role to a parallel sub-worker while you investigate another, ' +
       'wait_for_workers joins its report, message_worker steers it, stop_worker cancels it.',
     targetModeLine(f.targetMode),
-    f.orientationCard,
     `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children - active_children; ` +
       'the host facts of every turn carry the live max_children, re-sized from the realized $ per agent-second against ' +
       'the remaining budget and window; spawn_worker is refused with raw host facts when no slot is free).',

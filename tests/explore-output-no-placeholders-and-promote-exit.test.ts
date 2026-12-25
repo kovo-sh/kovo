@@ -45,7 +45,6 @@ const outcomeOf = (autoSettle: ExploreAutoSettle): ExploreScriptOutcome => ({
         personas: ['bob'],
         roleTags: [],
         universes: [],
-        seenBefore: [],
       }),
     },
   ],

@@ -148,8 +148,8 @@ describe('(b) explore paths carry no canary and no handle', () => {
       target: origin,
       counter: () => {},
       personas: [
-        { id: 'alice', authenticated: true, tenant: 't-a', role: 'member' },
-        { id: 'bob', authenticated: true, tenant: 't-b', role: 'member' },
+        { id: 'alice', authenticated: true },
+        { id: 'bob', authenticated: true },
       ],
       onAnomaly: () => {},
     })
@@ -169,7 +169,7 @@ describe('(b) explore paths carry no canary and no handle', () => {
     assert.equal(new Set(sent).size, 2, 'each round sent its own minted plaintext')
     assert.deepEqual([...paths], ['/api/rows/:id/tags/:id?q=:id'])
     assert.deepEqual(
-      ledger.unprovedLive2xxOps().map(r => r.op),
+      ledger.coverage().liveRoutes.map(r => r.op),
       ['GET /api/rows/:id/tags/:id'],
     )
   })
@@ -209,15 +209,7 @@ describe('(c) uncollected_reports footer fact', () => {
     tier0Open: 0,
     sourceModules: { inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 },
     routeLedger: null,
-    unprobedRouteFamilies: 0,
-    redirectedWrites: 0,
-    unproved2xxOps: 0,
-    untestedStrataOps: 0,
-    unprobedRoutes: 0,
-    unprobedWriteRoutes: 0,
-    notFoundOnlyRoutes: 0,
-    noWriteSiblingOps: 0,
-    topThrash: null,
+    liveRoutes: 0,
     routeCoverageFile: null,
   })
 

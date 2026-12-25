@@ -501,8 +501,8 @@ function routeLedger() {
     target: ORIGIN,
     counter: (n, d = 1) => void (counters[n] = (counters[n] ?? 0) + d),
     personas: [
-      { id: 'principal_a', authenticated: true, tenant: 't1', role: 'member' },
-      { id: 'principal_b', authenticated: true, tenant: 't2', role: 'member' },
+      { id: 'principal_a', authenticated: true },
+      { id: 'principal_b', authenticated: true },
     ],
     onAnomaly: a => void posted.push(a),
   })
@@ -641,11 +641,6 @@ describe('inconclusive auto-matrix sweeps', () => {
       autoMatrix: second.autoMatrix ?? [],
       wireIndexFile: null,
     })
-    assert.deepEqual(
-      ledger.unprovedLive2xxOps().map(r => r.op),
-      ['GET /api/docs/:id'],
-      'an inconclusive sweep judged nothing: the operation stays unproved',
-    )
     assert.ok(posted.every(a => a.kind !== 'wire_leak_unconfirmed'))
   })
 })

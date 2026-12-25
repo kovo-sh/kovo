@@ -169,7 +169,6 @@ export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
   'qa-9d39-d-swarm-stop-and-round-cancel': 1,
   'qa-p1-systemic-5c6f57584f-hop-custody-required': 1,
   'rbac-wire-auth-custody-projection': 1,
-  'recall-unlock-w2-s2-observed-live-mount-prefix': 1,
   'recall-unlock-w2-s3-db-bracket-live-reverify-and-batch': 1,
   'remediation-registry-policy-hops': 1,
   'remediation-repo-exec-sl3': 1,

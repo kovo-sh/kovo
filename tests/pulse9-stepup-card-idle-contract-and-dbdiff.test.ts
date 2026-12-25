@@ -2,9 +2,7 @@
  * PULSE9-P0 Stream 3 (`<5s`, `$0`, zero LLM):
  *   1. The `step_up_bypass` mode card lists both in-session effects and `session_elevation`'s login-stage contract
  *      (`enrollmentWitness`, `wrongFactorReadback`, `identityPath`, the single `kovo.jar()` transition).
- *   2. `WAIT_FOR_WORKERS_PI_TOOL` documents the `idleSurface` write gaps the orchestrator emits
- *      (`unprobedWriteRoutes`, `noWriteSiblingOps`).
- *   3. A seed-owner write whose probe carries its `mutationCanary` and answers a `{ ok: false }` command envelope (the
+ *   2. A seed-owner write whose probe carries its `mutationCanary` and answers a `{ ok: false }` command envelope (the
  *      legacy HTTP canary kernel's `probe_not_ok_or_empty_data`) falls through to the bracketed DB row diff
  *      (`settleBracketedDbRowDiff`) over a real SQLite lab behind a real 127.0.0.1 app (real broker, real `HostFactLog`,
  *      untouched `createKernel()`). The kernel's db_row_diff controls stay untouched: it refuses the unserved probe
@@ -25,7 +23,6 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
-import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
@@ -55,13 +52,6 @@ describe('PULSE9 step_up_bypass mode card: in_session AND session_elevation', ()
       ...STEP_UP_SESSION_ELEVATION_CONTRACT.jarTransition,
     ])
       assert.ok(effect.summary.includes(word), `mode card names ${word}: ${effect.summary}`)
-  })
-})
-
-describe('PULSE9 wait_for_workers documents every idleSurface field the orchestrator emits', () => {
-  it('names unprobedWriteRoutes and noWriteSiblingOps', () => {
-    for (const field of ['unprobedWriteRoutes', 'noWriteSiblingOps'])
-      assert.ok(WAIT_FOR_WORKERS_PI_TOOL.description.includes(field), field)
   })
 })
 

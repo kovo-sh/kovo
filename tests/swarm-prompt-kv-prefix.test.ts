@@ -164,7 +164,7 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
     )
     assert.ok(head.includes(ROOT_RUNWAY_FRAMING), 'static runway framing sits in the Root head')
     assert.equal(staticHead(child).includes(ROOT_RUNWAY_FRAMING), false, 'children get no framing')
-    assert.match(head, /unproved_2xx_ops: .*untested_strata_ops: .*route_coverage: /s)
+    assert.match(head, /route_ledger: .*live_routes: .*route_coverage: /s)
   })
 
   test('opening tails are one-line kickers: every doctrine line rides the KV-shared static head', () => {

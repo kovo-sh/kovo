@@ -196,8 +196,8 @@ export interface SeamSurfaceBinding {
 export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   const topology = deps.repoRoot === null ? null : buildSurfaceTopology(deps.repoRoot)
   // Stage-1 structural index: a pure projection of the same walk (no second walk, no framework extractor). Its
-  // `route` rows are the repo's declared spec operations only (empty for a spec-less repo); the Root's orientation card
-  // counts `declared_routes` from `openapi-routes.jsonl`, which also holds project-spec and served-spec rows.
+  // `route` rows are the repo's declared spec operations only (empty for a spec-less repo);
+  // `openapi-routes.jsonl` also holds project-spec and served-spec rows.
   const index =
     topology && buildStage1StructuralIndex({ declaredRoutes: topology.openapiRoutes.records })
   if (topology && index) {

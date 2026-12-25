@@ -22,6 +22,7 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import { settleFromRealm } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { tappedHop } from './helpers/route-hops.ts'
+import { discoveredOps } from './helpers/route-coverage.ts'
 
 const ORIGIN = 'https://app-a.example'
 
@@ -175,19 +176,9 @@ describe('source route parameter normalization', () => {
       assert.equal(placeholderName(raw), undefined, raw)
   })
 
-  it('one route in two spellings is one row, and a wire hop covers it', t => {
+  it('one route in two spellings is one row', t => {
     const { ledger, register } = boundSink(t)
     assert.deepEqual(register(['/items/<int:item_id>', '/items/{item_id}']), ['/items/:item_id'])
-    assert.deepEqual([...ledger.probeCoverage().unprobedRoutes], ['GET /items/:item_id'])
-    ledger.recordHop(
-      tappedHop({
-        exchangeId: 'x1',
-        persona: 'alice',
-        method: 'GET',
-        url: `${ORIGIN}/items/7`,
-        status: 200,
-      }),
-    )
-    assert.deepEqual([...ledger.probeCoverage().unprobedRoutes], [])
+    assert.deepEqual(discoveredOps(ledger), ['GET /items/:item_id'])
   })
 })
