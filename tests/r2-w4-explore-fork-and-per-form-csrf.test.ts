@@ -31,9 +31,11 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
 
-let env: ReturnType<typeof withEnv>
-before(() => void (env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })))
-after(() => env[Symbol.dispose]())
+let env: Disposable | undefined
+before(() => {
+  env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+})
+after(() => env?.[Symbol.dispose]())
 
 type Handler = (req: IncomingMessage, url: URL, body: string, res: ServerResponse) => void
 const listen = (t: TestContext, handler: Handler) =>
@@ -244,7 +246,7 @@ async function formLab(t: TestContext, manyForms = 0) {
     personas: new Map(['alice', 'bob'].map(h => [h, persona(h)])),
   }
   const broker = new SealedRunBroker({ rejectUnauthorized: false })
-  const send = (who: string, method: string, path: string, body?: string) => {
+  const send = (who: string, method: 'GET' | 'POST', path: string, body?: string) => {
     const req: BrokerHttpRequest = {
       ...{ hopCustody: 'isolated_prove', egress: { plane: 'script_http', roundId: null } },
       ...{ origin, method, pathAndQuery: path, persona: who, session: 'round-1', csrfBind: true },
@@ -308,13 +310,21 @@ describe('F-16: per-form action-keyed CSRF custody', () => {
     const lab = await formLab(t)
     const page = await lab.send('alice', 'GET', '/items/1/edit')
     const foreign = shownToken(String(page.body), '/items/1')
-    const unarmed = await lab.submit('bob', '/items/1', String(new URLSearchParams({ _token: foreign })))
+    const unarmed = await lab.submit(
+      'bob',
+      '/items/1',
+      String(new URLSearchParams({ _token: foreign })),
+    )
     assert.equal(unarmed.token, foreign, 'an empty jar leaves it literal')
     await lab.send('bob', 'GET', '/items/1/edit')
     const body = String(new URLSearchParams({ _token: foreign, nonce: foreign }))
     const armed = await lab.submit('bob', '/items/1', body)
     assert.equal(armed.token, `${EDIT}-bob`, "the carrier slot holds bob's own token")
-    assert.equal(new URLSearchParams(armed.wire).get('nonce'), foreign, 'any other field is literal')
+    assert.equal(
+      new URLSearchParams(armed.wire).get('nonce'),
+      foreign,
+      'any other field is literal',
+    )
     assert.ok(!armed.wire.includes('alice'))
   })
 

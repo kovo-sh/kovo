@@ -26,7 +26,7 @@ import {
   type SessionJar,
   type StoredCsrfToken,
 } from './broker-jar.ts'
-import { formActionCsrfKey } from './broker-jar-form-csrf.ts'
+import { formActionCsrfKey } from './broker-jar-csrf.ts'
 import type { BrowserRequestInitiator, RawHttpResponse } from './broker-types.ts'
 import {
   allSetCookiesToleratedForJar,

@@ -24,6 +24,7 @@ import {
   csrfCustodyKey,
   csrfMapsOf,
   csrfSlotKey,
+  isFormActionCsrfKey,
   jarHoldsOriginCsrf,
   lookupCsrfCustody,
   restampCsrfPairsSince,
@@ -31,7 +32,6 @@ import {
   stampCsrfPair,
   workerCsrfHandle,
 } from './broker-jar-csrf.ts'
-import { isFormActionCsrfKey } from './broker-jar-form-csrf.ts'
 import { BrokerDenied, type BrokerHttpRequest, normalizeRunKey } from './broker-types.ts'
 import { sessionScopeOf } from '../../core/auth/principal-binding.ts'
 import { invokeBrokerReauth, reauthSurface } from './broker-reauth-recovery.ts'
