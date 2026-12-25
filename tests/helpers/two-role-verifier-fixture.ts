@@ -18,6 +18,7 @@
  * Everything between the listener and the store is production code (`seam-scan-runtime.ts`). The stand-ins are the outer
  * process edges only: the lab's container checkout, its in-container `sqlite3` CLI, and the reviewer model.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -500,7 +501,7 @@ export async function openTwoRoleRun(
           kind: 'bound',
           model: 'scripted',
           port: {
-            spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+            spanClaims: SCRIPTED_SPAN_CLAIMS,
             argue: async brief => {
               briefs.push(brief)
               return { kind: 'submitted', args: reviewer(brief) }

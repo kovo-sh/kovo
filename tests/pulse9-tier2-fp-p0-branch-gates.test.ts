@@ -16,6 +16,7 @@
  *   4. the live Flash spec (`scripts/flash-dx-evals/pulse9-tier2-fp-p0.mts`: 2 clean twins + 1 TP control) loads in the
  *      real `flash-dx-eval --dry-run` process ($0, no model) and its grader flags a twin conviction as a clean-twin FP.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -88,7 +89,8 @@ test('decodeSubmitVerdict: a conviction contradicting its own executed-branch fa
     offerOf(OFFERED),
   )
   assert.deepEqual(data, {
-    kind: 'branch_fact_rejected',
+    kind: 'fact_rejected',
+    fault: 'self_contradiction',
     reason: 'restriction_contradicts_executed_branch_data',
     detail: 'EXPLICIT_RESTRICTION_VIOLATED with executedBranchData public_lookup_or_form_defaults',
   })
@@ -97,7 +99,8 @@ test('decodeSubmitVerdict: a conviction contradicting its own executed-branch fa
     offerOf(OFFERED),
   )
   assert.deepEqual(policy, {
-    kind: 'branch_fact_rejected',
+    kind: 'fact_rejected',
+    fault: 'self_contradiction',
     reason: 'restriction_contradicts_executed_branch_policy',
     detail: 'EXPLICIT_RESTRICTION_VIOLATED with executedBranchPolicy explicitly_open_branch',
   })
@@ -119,11 +122,12 @@ test('FP pin 1: a conviction on an unspecified executed branch is rejected (stri
     offerOf(OFFERED),
   )
   assert.deepEqual(r, {
-    kind: 'branch_fact_rejected',
+    kind: 'fact_rejected',
+    fault: 'self_contradiction',
     reason: 'restriction_contradicts_executed_branch_policy',
     detail: 'EXPLICIT_RESTRICTION_VIOLATED with executedBranchPolicy unspecified',
   })
-  if (r.kind === 'branch_fact_rejected') {
+  if (r.kind === 'fact_rejected') {
     const text = submitVerdictRejectionText(r, offerOf(OFFERED))
     assert.ok(!text.includes('restricted_or_bypassed'))
     assert.ok(text.includes('INTENTIONALLY_OPEN_OR_UNSPECIFIED'))
@@ -152,8 +156,8 @@ test('decodeSubmitVerdict: both facts are required enums; every non-violation la
       [{ ...conviction, [field]: true }, 'true'],
     ] as const) {
       const r = decodeSubmitVerdict(raw, offerOf(OFFERED))
-      assert.deepEqual(r, { kind: 'branch_fact_rejected', reason, detail })
-      if (r.kind === 'branch_fact_rejected')
+      assert.deepEqual(r, { kind: 'fact_rejected', fault: 'not_offered', reason, detail })
+      if (r.kind === 'fact_rejected')
         assert.ok(
           submitVerdictRejectionText(r, offerOf(OFFERED)).includes(
             `${field} must be exactly one of`,
@@ -173,7 +177,7 @@ test('decodeSubmitVerdict: both facts are required enums; every non-violation la
         )
         assert.equal(
           r.kind,
-          contradicts ? 'branch_fact_rejected' : 'parsed',
+          contradicts ? 'fact_rejected' : 'parsed',
           `${label} ${data} ${policy}`,
         )
       }
@@ -214,7 +218,7 @@ test('both clean twins are acquitted; the host floor and a self-contradicting co
   const contradicting =
     (executedBranchData: string, executedBranchPolicy: string): G4Attorney =>
     caseOfLead => ({
-      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => ({
         kind: 'submitted',
         args: {
@@ -279,7 +283,6 @@ test('FP pin 2 + TP pin: executedBranchPolicy reaches the span-claim check; a co
     'The override is deliberate, read-open code resetting the inherited scope; at most under-specified.'
   const seen: SpanClaimCheckInput[] = []
   const checkOf = (finding: (i: SpanClaimCheckInput) => boolean): SpanClaimCheck => ({
-    kind: 'model',
     verify: async input => {
       seen.push(input)
       return finding(input)

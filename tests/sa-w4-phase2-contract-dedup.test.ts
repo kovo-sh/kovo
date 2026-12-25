@@ -85,7 +85,6 @@ const verdictArgs = (label: string, scope: string, cites: readonly Cite[]) => {
   }
 }
 const CONSISTENT: AttorneyPort['spanClaims'] = {
-  kind: 'model',
   verify: async () => ({ kind: 'consistent' }),
 }
 
