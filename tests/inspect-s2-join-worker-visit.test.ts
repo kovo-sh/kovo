@@ -1,5 +1,5 @@
 /**
- * INSPECT-W12 S2: deterministic `kovo inspect` joins.
+ * INSPECT-W12 S2: deterministic session-query joins.
  *
  *   - Live egress (`createV9BrokerTransport` -> `recordV9Exchange`): every recorded exchange's `worker_id` attribution
  *     is the hop's own per-worker broker assignment (`${session}::w:<workerId>`), so concurrent swarm workers never

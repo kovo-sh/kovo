@@ -167,7 +167,7 @@ export interface KisModeReport {
   readonly topRejectTuples: readonly KisRejectTuple[]
 }
 /**
- * Every snapshot in scope in `(run_id, attempt_index)` order, decoded per run by the `kovo inspect` query core
+ * Every snapshot in scope in `(run_id, attempt_index)` order, decoded per run by the session-query core
  * (`readKisSnapshots`); the scan stops at `MAX_SNAPSHOTS` rows and a clipped run or skipped run reports `truncated`.
  */
 function readSnapshots(db: DatabaseSync, runId: string | undefined): { snapshots: KernelInputSnapshotV1[]; invalid: number; truncated: boolean } {

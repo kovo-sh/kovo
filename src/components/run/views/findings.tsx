@@ -32,7 +32,6 @@ import { useToast } from '../toast.tsx'
 import { cn, runBtn, runDdItem, RW } from '../tw.ts'
 import { FindingInspector } from './findings-inspector.tsx'
 import { LeadsView } from './leads.tsx'
-import { DevRowBadge } from './dev-overlay.tsx'
 import { getTriageStatusMeta } from './triage-draft.ts'
 import type { FindingWithTriage } from './triage-draft.ts'
 
@@ -244,7 +243,6 @@ function FindingRowView({ r, group, showFix, density, cur, onClick, style }: {
       <FindingTitle title={displayTitle(f.title)} />
     </span>
     <FindingTriageBadges triage={triage} />
-    <DevRowBadge kind="finding" findingId={f.id} />
     {showFix && <span className="flex w-[124px] flex-none"><FixStatePill state={r.fix} /></span>}
     {f.category && group !== 'category' && <span className={cn('min-w-0 max-w-[155px] shrink truncate text-[12px] text-fg-subtle max-[1360px]:hidden', (badges || showFix) && 'max-[1440px]:hidden')} title={humanizeCategory(f.category)}>{humanizeCategory(f.category)}</span>}
     {group !== 'origin' && <span className="w-[150px] min-w-0 shrink truncate text-right font-mono text-[12px] text-fg-subtle max-[1320px]:w-[120px] max-[1180px]:hidden" title={host(f.origin) || undefined}>{host(f.origin)}</span>}

@@ -435,13 +435,9 @@ test('session: >100 KB turn content round-trips byte-identical with timing, mode
   assert.equal(second.usage, null)
   assert.equal(second.toolCalls[0]!.result.kind, 'pending')
 
-  const turn = sq.turn(h.sessionId, 1)
-  assert.equal(turn.kind, 'found')
-  assert.equal(sq.turn(h.sessionId, 9).kind, 'not_found')
   const missing = parseSessionId('no-such-session')
   assert.ok(missing)
   assert.equal(sq.session(missing).kind, 'absent')
-  assert.equal(sq.turn(missing, 1).kind, 'session_absent')
 })
 
 test('readWorkerSession delegates to session-query and keeps its clipped, redacted UI preview contract', t => {
@@ -668,26 +664,9 @@ test('writer -> reader: real explore + browser sidecar writers resolve through S
   assert.deepEqual([unknown.turn.kind, unknown.rounds, unknown.visits], ['not_found', [], []])
 })
 
-test('summary / timeline / diff read the run DB verbatim', t => {
+test('diff reads the run DB verbatim', t => {
   const h = harness(t)
   const sq = createSessionQuery(h.dataDir)
-  const summary = sq.summary(h.runId)
-  assert.equal(summary.kind, 'found')
-  if (summary.kind === 'found') {
-    assert.deepEqual(
-      summary.value.workers.map(w => [w.workerId, w.sessionId]),
-      [[h.workerId, h.sessionId]],
-    )
-    assert.equal(summary.value.counts.exchanges, 2)
-    assert.deepEqual(summary.value.counts.kisByOutcome, { confirmed: 1, rejected: 3 })
-  }
-  assert.equal(sq.summary('no-such-run').kind, 'not_found')
-  const timeline = sq.timeline(h.runId, { kind: null, afterId: null, limit: null })
-  assert.deepEqual(
-    timeline.map(e => e.id),
-    [...timeline.map(e => e.id)].sort((a, b) => a - b),
-  )
-
   const diff = sq.diff(h.runId, 'ex-a', 'ex-b')
   assert.equal(diff.kind, 'found')
   if (diff.kind === 'found') {
@@ -719,10 +698,7 @@ test('read-only: no query creates -wal / -shm files or changes either SQLite fil
   const mtimes = [statSync(sessionPath).mtimeMs, statSync(runPath).mtimeMs]
   const sq = createSessionQuery(h.dataDir)
   sq.session(h.sessionId)
-  sq.turn(h.sessionId, 1)
   sq.toolCall(h.sessionId, h.scratch, 'call-1')
-  sq.summary(h.runId)
-  sq.timeline(h.runId, { kind: null, afterId: null, limit: null })
   sq.exchange(h.runId, 'ex-a', h.scratch)
   sq.diff(h.runId, 'ex-a', 'ex-b')
   sq.why(h.runId, { oracle: null, opSubstring: null, limit: null })

@@ -672,11 +672,8 @@ export function installHostUncaughtExceptionGuard(options: HostUncaughtGuardOpti
   }
 }
 
-/**
- * The vite SSR bundle `<buildDir>/server/server.js` (`npm run build`), the one loader of both `kovo serve` (the repo's
- * `build/`) and `kovo inspect serve` (`--ui-build`, scripts/lib/inspect-ui-host.ts).
- */
-export async function importBuildServer(buildDir: string): Promise<Record<string, unknown>> {
+/** The vite SSR bundle `<buildDir>/server/server.js` (`npm run build`); `kovo serve` loads the repo's `build/`. */
+async function importBuildServer(buildDir: string): Promise<Record<string, unknown>> {
   return await import(pathToFileURL(join(buildDir, 'server', 'server.js')).href) as Record<string, unknown>
 }
 

@@ -44,7 +44,7 @@ export const ALLOWED_LAZY_RUNTIME_COLUMNS: Readonly<
 
 /**
  * How the live schema reached `verifyStoreSchema`. `migrated`: a writable open ran every ordered migration and
- * `applyAdditiveStoreTables`, so every Drizzle table must exist. `read_only_snapshot`: `kovo inspect` opened a store it
+ * `applyAdditiveStoreTables`, so every Drizzle table must exist. `read_only_snapshot`: a `readOnly` Store opened a DB it
  * must never write, possibly last opened by an older kovo, so an additive table that older kovo never created may be
  * absent (its repository reads it as empty); every table that IS present is still verified column by column.
  */
