@@ -10,7 +10,10 @@ import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
-import type { KernelInputSnapshotV1, KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisFact,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const CANARY = 'cnry-owner-5be1c2'
@@ -91,7 +94,12 @@ function roundOf(r: Round): KernelInputSnapshotV1 {
       },
     ],
     policyPremise: null,
-    verdict: { confirmed: false, reasonCode: REJECT_CODE, rejectedBy: REJECT_CODE, reason: 'rejected' },
+    verdict: {
+      confirmed: false,
+      reasonCode: REJECT_CODE,
+      rejectedBy: REJECT_CODE,
+      reason: 'rejected',
+    },
     runGrantCustody: {
       wireAuthCustody: { kind: 'unattested', reason: 'no_persona_vault_binding_recorded' },
       proberIdentity:

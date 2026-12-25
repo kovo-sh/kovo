@@ -72,9 +72,7 @@ function selfRecordIdsOf(
     .filter(f => f.actorPersona === handle)
     .flatMap(own => {
       const others = reads
-        .filter(
-          f => f.actorPersona !== handle && f.origin === own.origin && f.path === own.path,
-        )
+        .filter(f => f.actorPersona !== handle && f.origin === own.origin && f.path === own.path)
         .map(standaloneRecordsOf)
       return [...standaloneRecordsOf(own)].flatMap(([path, record]) => {
         const texts = Object.values(record).map(selfIdNorm)
