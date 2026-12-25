@@ -454,8 +454,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: 'a9acded94c26eef3a794a1b66c59cec994aad31e97c69f80451fe07007f71440',
-    child_verify: '35b67413a8d4ccbb445df353c030ddffdcdd1aee4f2926cd95acab92ff1bb906',
+    root: '6683044b09393adfd37f5a7576ed2f0bb6262abb3d4e4b51b5fa9b54254326b2',
+    child_verify: 'a274822e4a7bec0b6b84d7d9e1a6fc3a1a774370dc91345d68355f97528de7a9',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2223,4 +2223,16 @@ test('Check 34: stepUpFactor is ONE contract across the host mint table, kovo.d.
   assert.match(mintsLine, /second options argument: .*'stepUpFactor'/)
   for (const call of ["kovo.mint('stepUpFactor', { persona: alice.id })", 'decoy: true'])
     assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.includes(call), call)
+})
+
+test('Check 35: the swarm preamble carries the universal kovo.prove signature and zero AuthZ-only recipes', () => {
+  const core = CODING_SWARM_PROOF_API_PREAMBLE
+  assert.ok(core.includes('await kovo.prove({ setup?, probe, observe?, control?, witness?, twins? })'))
+  assert.doesNotMatch(core, /Cross-tenant (?:read|write)|RBAC|\/api\/admin|kovo\.mint\('(?:victim|mutation)Canary'\)/)
+  // The families the prompt no longer (or never) spells out stay reachable from the generated SDK declarations.
+  const dts = renderKovoSdkDts()
+  assert.match(dts, /type KovoCanonicalOracle = [^\n]*"compute_expr"/)
+  for (const kind of ['mathChallenge', 'victimCanary', 'mutationCanary']) assert.ok(dts.includes(`\n  ${kind}: {`), kind)
+  for (const kind of PROVE_WITNESS_KINDS) assert.ok(dts.includes(`"${kind}"`), kind)
+  assert.ok(dts.includes('/kovo-sdk/examples/index.md'))
 })
