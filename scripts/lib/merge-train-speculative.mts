@@ -29,7 +29,8 @@
  * head in the same cycle (`PIPELINE_CONTINUE gate=<k> on=<main> branches=...`) instead of ending it; a red main, a dry
  * run, a re-queued ticket or a branch already gated in this cycle (`PIPELINE_END reason=branch_in_cycle:<b>`) ends it.
  * A waiting operator `--fast-lane` (merge-train-fast-lane-wait.mts) ends it too, at every in-cycle claim point
- * (`SPECULATIVE_YIELD_FAST_LANE`, `SPECULATIVE_DISCARD reason=fast_lane_wait`, `PIPELINE_END reason=fast_lane_wait`).
+ * (`SPECULATIVE_YIELD_FAST_LANE`, `PIPELINE_END reason=fast_lane_wait`). A candidate already gated on the main its head
+ * just landed still lands first when its gate passes; any other verdict is `SPECULATIVE_DISCARD reason=fast_lane_wait`.
  * A candidate gate's post-gate checks start beside it (merge-batch-spec-checks.mts) and ride its reused verdict.
  *
  * Log lines (stderr): `SPECULATIVE gate=<k> on=<C_N sha> ...`, `SPECULATIVE_REUSE gate=<k> on=<sha> ...`,
@@ -905,9 +906,13 @@ export async function runSpeculativeBatches(
     const spec = await consume(next)
     if (spec) {
       const actual = io.revParse(o.repo, o.base)
+      // A waiting fast lane takes the flock only once this gate drained, so a pass lands first (its verdict is good on
+      // exactly this main); a red one is released instead of being split while the fast lane waits.
+      const yields = fastLaneWaitBeside(io.redLockPath) !== null
+      if (yields) await drain(spec)
       const why = existsSync(io.redLockPath)
         ? 'main_red_lock'
-        : fastLaneWaitBeside(io.redLockPath) // the fast lane takes the flock next: main moves under this verdict
+        : yields && (await spec.result)?.ok !== true
           ? 'fast_lane_wait'
           : o.dryRun
             ? 'dry_run'
