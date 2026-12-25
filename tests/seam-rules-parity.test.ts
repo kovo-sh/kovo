@@ -54,3 +54,12 @@ test('both surfaces state the raw-facts, duplicate-helper and WeakMap rules with
         assert.ok(text.includes(c), `${name} ${id} is missing: ${c}`)
     }
 })
+
+test('R6 keeps its fail-closed clauses and drops the retired --no-llm mode on both surfaces', () => {
+  for (const [name, s] of Object.entries(surfaces)) {
+    const text = unwrap(s.rule('R6').join('\n'))
+    for (const c of ['catch {}', '{} tool-arg fallback'])
+      assert.ok(text.replaceAll('`', '').includes(c), `${name} R6 is missing: ${c}`)
+    assert.doesNotMatch(text, /--no-llm|mode parity/i, `${name} R6 still cites the retired mode`)
+  }
+})
