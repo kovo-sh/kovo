@@ -41,6 +41,8 @@ interface AppPersona {
   readonly org: string
   /** A sub-group of the org (`null`: none). */
   readonly team: string | null
+  /** How the persona presents its token (absent: a bearer header; `cookie`: the `session` cookie). */
+  readonly carrier?: 'bearer' | 'cookie'
 }
 
 /** Two ranks of one tenant beside two foreign tenants. */
@@ -57,8 +59,10 @@ export interface Family {
   /** SQL run on the app's empty database before it starts. */
   readonly seed: string
   /**
-   * `on(method, pattern, (user, params, body, query) => [status, json])` rows; `GUARD` stands for the twin's line. A
-   * `null` json answers an empty body with the row's third member as its headers.
+   * `on(method, pattern, (user, params, body, query) => [status, body, headers])` rows; `GUARD` stands for the twin's
+   * line. A string body is HTML, `null` is an empty body and anything else JSON; `headers` go out with all three. `body`
+   * holds the request's JSON, url-encoded or multipart fields. Reassigning `signedOut` (`path => [status, body,
+   * headers]`) replaces the `401` an unknown caller gets.
    */
   readonly routes: string
   readonly guard: Readonly<Record<Twin, string>>
@@ -107,6 +111,7 @@ const table = []
 const on = (method, pattern, handle) => table.push({ method, parts: pattern.split('/'), handle })
 const forbidden = [403, { error: 'forbidden' }]
 const missing = [404, { error: 'not_found' }]
+let signedOut = _path => [401, { error: 'unauthorized' }]
 
 on('GET', '/api/me', user => [200, { id: user.id, role: user.role }])
 ${family.routes.replace('GUARD', () => family.guard[twin])}
@@ -122,22 +127,36 @@ function match(method, pathname) {
   return null
 }
 
+async function fieldsOf(type, bytes) {
+  if (bytes.length === 0) return {}
+  if (!/^(application\\/x-www-form-urlencoded|multipart\\/form-data)\\b/i.test(type)) return JSON.parse(bytes)
+  return Object.fromEntries(await new Response(bytes, { headers: { 'content-type': type } }).formData())
+}
+
 const server = createServer(async (req, res) => {
-  let text = ''
-  for await (const chunk of req) text += chunk
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
   const url = new URL(req.url, 'http://app')
-  const user = users[(req.headers.authorization ?? '').slice('Bearer '.length)]
+  const session = /(?:^|; *)session=([^;]*)/.exec(req.headers.cookie ?? '')?.[1]
+  const user = users[req.headers.authorization?.slice('Bearer '.length) ?? session]
   const send = ([status, body, headers = {}]) => {
     if (body === null) return res.writeHead(status, headers).end()
     const html = typeof body === 'string'
-    res.writeHead(status, { 'content-type': html ? 'text/html; charset=utf-8' : 'application/json' })
+    const type = html ? 'text/html; charset=utf-8' : 'application/json'
+    res.writeHead(status, { 'content-type': type, ...headers })
     res.end(html ? body : JSON.stringify(body))
   }
   const hit = match(req.method, url.pathname)
   if (url.pathname === '/' && !hit) return send([200, { ok: true }])
-  if (!user) return send([401, { error: 'unauthorized' }])
+  if (!user) return send(signedOut(url.pathname))
   if (!hit) return send(missing)
-  return send(hit.handle(user, hit.params, text ? JSON.parse(text) : {}, url.searchParams))
+  let fields
+  try {
+    fields = await fieldsOf(req.headers['content-type'] ?? '', Buffer.concat(chunks))
+  } catch (error) {
+    return send([400, { error: 'malformed_body', detail: String(error) }])
+  }
+  return send(hit.handle(user, hit.params, fields, url.searchParams))
 })
 server.listen(Number(process.env.PORT), '127.0.0.1', () => console.log(server.address().port))
 `
@@ -195,7 +214,10 @@ async function writeOperatorFiles(lab: Lab, family: Family, out: string, modelUr
   const personas = join(lab.dir, 'personas.json')
   const entries = family.cast.map(p => ({
     ...{ handle: p.handle, privilege: p.privilege, roleLabel: p.privilege, tenantRef: p.org },
-    ...{ authKind: 'bearer', secret: tokenOf(p), originAllowlist: [lab.origin] },
+    ...(p.carrier === 'cookie'
+      ? { authKind: 'cookie', secret: `session=${tokenOf(p)}` }
+      : { authKind: 'bearer', secret: tokenOf(p) }),
+    originAllowlist: [lab.origin],
   }))
   writeFileSync(personas, JSON.stringify({ version: 1, personas: entries }), { mode: 0o600 })
   mkdirSync(join(out, 'data'), { recursive: true, mode: 0o700 })
@@ -419,6 +441,8 @@ interface WireRow {
   /** `null`: an anonymous request. */
   readonly persona: string | null
   readonly status: number
+  /** The recorded response headers. */
+  readonly headers: Readonly<Record<string, string>>
 }
 
 /** What one finished CLI process left behind (the store is reopened: only persisted rows count). */
@@ -443,6 +467,17 @@ export interface Scan {
   readonly leftovers: readonly string[]
   /** What a failed assertion needs to be read. */
   readonly report: string
+}
+
+/** The app itself refused `persona` with `status` on every request `on` selects (at least one reached the wire). */
+export function assertRefused(
+  s: Scan,
+  persona: string,
+  on: (r: WireRow) => boolean,
+  status: number,
+): void {
+  const seen = s.wire.filter(r => r.persona === persona && on(r)).map(r => r.status)
+  assert.deepEqual([...new Set(seen)], [status], s.report)
 }
 
 export async function scanFamily(t: TestContext, family: Family, twin: Twin): Promise<Scan> {
@@ -493,7 +528,7 @@ export async function scanFamily(t: TestContext, family: Family, twin: Twin): Pr
     const recorded = [JSON.stringify([events, summary, leads]), ...transcript].join('\n')
     const wire = store.client
       .prepare(
-        'SELECT method, path_and_query, persona_handle, status FROM broker_exchanges WHERE run_id = ?',
+        'SELECT method, path_and_query, persona_handle, status, resp_headers FROM broker_exchanges WHERE run_id = ?',
       )
       .all(runId)
       .map(row => ({
@@ -501,6 +536,7 @@ export async function scanFamily(t: TestContext, family: Family, twin: Twin): Pr
         path: String(row['path_and_query']),
         persona: row['persona_handle'] === null ? null : String(row['persona_handle']),
         status: Number(row['status']),
+        headers: JSON.parse(String(row['resp_headers'])) as WireRow['headers'],
       }))
     return {
       exitCode: cli.status,
