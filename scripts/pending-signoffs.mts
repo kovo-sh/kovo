@@ -210,6 +210,8 @@ function loadLedger(file: string): Ledger {
 
 /** The ledger's milestone sign-offs (audit deliveries excluded). */
 export const loadPendingSignoffs = (file: string): PendingSignoff[] => loadLedger(file).signoffs
+/** The ledger's audit deliveries (milestone sign-offs excluded). */
+export const loadAuditDeliveries = (file: string): AuditDelivery[] => loadLedger(file).audits
 
 /** Read-modify-write under `<file>.lock`; `next: null` leaves the file untouched. */
 function mutateLedger<T>(file: string, fn: (l: Ledger) => { next: Ledger | null; result: T }): T {

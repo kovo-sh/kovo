@@ -7,14 +7,20 @@
  * Read-only backfill: when no backlog item is eligible the drainer asks `next-council-gate.mjs --json` and, on
  * `AUTO_BL_AUDIT`, starts ONE `kovo-dispatch --mode research` Bitter-Lesson audit of the recommended
  * `src/server/<cluster>`: read-only, no worktree, no commits, no DAG run, no train ticket.
+ * On `AUTO_FN_HUNT` it starts the recall-audit pipeline instead (`auto-fn-hunt-runner.mts`), under the same claim.
  * A pid-claim singleton (`<state>/drainer-readonly-backfill.pid`, transferred to the detached dispatcher) keeps it to
- * one at a time. The next check settles a finished run: its `--out` report is the success evidence, recorded through
- * the gate's own `--record-bl-audit`; a run that left no report holds that cluster until `HEAD` moves.
+ * one at a time. The next check settles a finished run: an audit's `--out` report is recorded through the gate's own
+ * `--record-bl-audit`, a hunt succeeded only when it advanced the council ledger itself; a run that did neither holds
+ * its cluster / hunt until `HEAD` moves.
  */
 import { execFile, spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { pendingSignoffsPath } from '../pending-signoffs.mts'
+import type { FnHuntFire, FnHuntShard } from './auto-fn-hunt-gate.mts'
+import { type FnHuntTask, fnHuntPackPath } from './auto-fn-hunt-runner.mts'
 import {
   type BootIdentity,
   bootIdentity,
@@ -31,7 +37,11 @@ const headroom = (await import(new URL('./pool-headroom.mjs', import.meta.url).h
   computeHeadroom(node: ProbedNode, inflight?: object): { effectiveFreeRatio: number }
   leaseInflight(leases: readonly LedgerLease[], now: number): Record<string, object>
 }
+const { loadLedger: loadCouncilLedger } = (await import(
+  new URL('./next-council-ledger.mjs', import.meta.url).href
+)) as { loadLedger(path: string): { huntedCouncils: Record<string, { sha?: unknown }> } }
 const run = promisify(execFile)
+const FN_HUNT_RUNNER = fileURLToPath(new URL('./auto-fn-hunt-runner.mts', import.meta.url))
 
 /** Mirrors next-council-gate `minBlAuditHeadroomPct` (drift-locked by its test): below it the gate only yields. */
 export const READONLY_BACKFILL_HEADROOM_RATIO = 0.3
@@ -56,17 +66,19 @@ const bestRatio = (rows: readonly { headroom: { effectiveFreeRatio: number } }[]
 // Read-only Bitter-Lesson backfill
 // ---------------------------------------------------------------------------------------------------------------
 
-interface BackfillRecord {
+type BackfillJob =
+  | { kind: 'bl-audit'; cluster: string; stream: string }
+  | { kind: 'fn-hunt'; slug: string }
+type BackfillRecord = BackfillJob & BackfillRun
+interface BackfillRun {
   pid: number | null
   /** bootIdentity(pid) at spawn; null = a pre-boot-id record (PID probe only). */
   owner: BootIdentity | null
-  cluster: string
   sha: string
-  stream: string
   outPath: string
   logPath: string
   startedAt: string
-  /** A settled run that left no report: the cluster is held until HEAD moves. */
+  /** A settled run that delivered nothing: its cluster / hunt is held until HEAD moves. */
   failedAt: string | null
 }
 export type BackfillOutcome =
@@ -83,11 +95,19 @@ export type BackfillOutcome =
       stream: string
       outPath: string
     }
-export interface BackfillSettlement {
-  cluster: string
-  sha: string
-  status: 'recorded' | 'no-report'
-}
+  | { outcome: 'fn-hunt-held-after-failure'; slug: string; sha: string }
+  | {
+      outcome: 'fn-hunt-spawned'
+      pid: number
+      slug: string
+      sha: string
+      shards: string[]
+      packPath: string
+    }
+export type BackfillSettlement = { sha: string; status: 'recorded' | 'no-report' } & (
+  | { cluster: string }
+  | { fnHunt: string }
+)
 export interface BackfillPaths {
   stateDir: string
   repoDir: string
@@ -101,14 +121,12 @@ function stamp(path: string): string {
 
 function readRecord(path: string): BackfillRecord | null {
   if (!existsSync(path)) return null
-  const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<BackfillRecord>
-  if (
-    typeof raw.cluster !== 'string' ||
-    typeof raw.sha !== 'string' ||
-    typeof raw.outPath !== 'string'
-  )
+  const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+  const kind = raw.kind ?? 'bl-audit' // records written before hunts existed carry no kind
+  const target = kind === 'bl-audit' ? raw.cluster : kind === 'fn-hunt' ? raw.slug : undefined
+  if (typeof target !== 'string' || typeof raw.sha !== 'string' || typeof raw.outPath !== 'string')
     throw new Error(`${path}: malformed read-only backfill record`)
-  return { ...raw, owner: parseBootIdentity(raw.owner) } as BackfillRecord
+  return { ...raw, kind, owner: parseBootIdentity(raw.owner) } as BackfillRecord
 }
 
 /** The neutral read-only research brief (the dispatcher lints it like every brief). */
@@ -175,9 +193,29 @@ function parseAutoBlAudit(verdict: Record<string, unknown>): AutoBlAudit {
   return { recommendedCluster, blAuditCandidates: candidates }
 }
 
+/** The gate's `fnHunt` object on `AUTO_FN_HUNT`; a malformed verdict fails closed (no spawn). */
+function parseFnHunt(
+  verdict: Record<string, unknown>,
+): Pick<FnHuntFire, 'slug' | 'sha' | 'trigger' | 'shards'> {
+  const hunt = (verdict.fnHunt ?? {}) as Partial<FnHuntFire>
+  const { slug, sha, trigger, shards } = hunt
+  const token = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]+$/.test(v)
+  const shardOk = (s: FnHuntShard) => token(s?.subdir) && s.path === `src/server/${s.subdir}`
+  if (!token(slug) || !token(sha) || !trigger || !shards?.length || !shards.every(shardOk))
+    throw new Error(`next-council-gate AUTO_FN_HUNT: malformed fnHunt ${JSON.stringify(hunt)}`)
+  return { slug, sha, trigger, shards }
+}
+
+/** When a yield can change with time alone (`fnHunt.retryAt`: a council's quiet tail ends), else null. */
+function retryAtMs(verdict: Record<string, unknown>): number | null {
+  const at = (verdict.fnHunt as { retryAt?: unknown } | undefined)?.retryAt
+  return typeof at === 'string' ? Date.parse(at) : null
+}
+
 /**
  * One drainer's backfill: `check` runs when no backlog item is eligible. Its last gate yield is remembered against the
- * gate inputs (HEAD, council ledger, priorities, BL audit ledger) so an unchanged fleet never re-scans the tree.
+ * gate inputs (HEAD, council ledger, priorities, BL audit ledger, sign-offs) so an unchanged fleet never re-scans the
+ * tree; a yield with a retry time is asked again once that time passes.
  */
 export function createReadonlyBackfill(paths: BackfillPaths, env: NodeJS.ProcessEnv) {
   const { stateDir, repoDir } = paths
@@ -188,11 +226,12 @@ export function createReadonlyBackfill(paths: BackfillPaths, env: NodeJS.Process
     ledger: join(stateDir, 'next-council-ledger.json'),
     priorities: join(stateDir, 'priorities.md'),
     blLedger: join(stateDir, 'bl-audit-ledger.json'),
+    signoffs: pendingSignoffsPath(env),
   }
   const gateScript = join(repoDir, 'scripts/next-council-gate.mjs')
   const node = process.execPath
   /** The last non-spawning gate answer and the gate inputs it was computed from. */
-  let memo: { key: string; outcome: BackfillOutcome } | null = null
+  let memo: { key: string; outcome: BackfillOutcome; retryAtMs: number | null } | null = null
 
   const gate = async (args: string[]) => {
     const { stdout } = await run(node, [gateScript, ...args], {
@@ -211,92 +250,35 @@ export function createReadonlyBackfill(paths: BackfillPaths, env: NodeJS.Process
     if (record === null || record.failedAt !== null || record.pid === null) return null
     if (ownerAlive(record.pid, record.owner))
       throw new Error(`read-only backfill pid ${record.pid} outlived its claim`)
-    const reported =
-      existsSync(record.outPath) && readFileSync(record.outPath, 'utf8').trim() !== ''
-    if (reported) {
-      await gate([
-        '--record-bl-audit',
-        record.cluster,
-        '--sha',
-        record.sha,
-        '--bl-audit-ledger',
-        inputs.blLedger,
-      ])
-      writeFileAtomic(recordPath, `${JSON.stringify({ ...record, pid: null })}\n`)
+    let delivered: boolean
+    if (record.kind === 'fn-hunt') {
+      // The runner advances the council ledger as its last step, so that entry is the whole pipeline's success.
+      const hunted = loadCouncilLedger(inputs.ledger).huntedCouncils
+      delivered = Object.hasOwn(hunted, record.slug) && hunted[record.slug]?.sha === record.sha
     } else {
-      const failed = { ...record, pid: null, failedAt: new Date().toISOString() }
-      writeFileAtomic(recordPath, `${JSON.stringify(failed)}\n`)
+      delivered = existsSync(record.outPath) && readFileSync(record.outPath, 'utf8').trim() !== ''
+      if (delivered)
+        await gate([
+          ...['--record-bl-audit', record.cluster, '--sha', record.sha],
+          ...['--bl-audit-ledger', inputs.blLedger],
+        ])
     }
-    const status = reported ? 'recorded' : 'no-report'
-    return { cluster: record.cluster, sha: record.sha, status }
+    const failedAt = delivered ? null : new Date().toISOString()
+    writeFileAtomic(recordPath, `${JSON.stringify({ ...record, pid: null, failedAt })}\n`)
+    const settled = { sha: record.sha, status: delivered ? 'recorded' : 'no-report' } as const
+    return record.kind === 'fn-hunt'
+      ? { ...settled, fnHunt: record.slug }
+      : { ...settled, cluster: record.cluster }
   }
 
-  const evaluate = async (o: {
-    nodes: () => Promise<readonly ProbedNode[]>
-    leases: readonly LedgerLease[]
-    now: number
-  }): Promise<BackfillOutcome> => {
-    // No council ledger and no priorities: the gate counts zero councils, so it can only yield.
-    if (!existsSync(inputs.ledger) && !existsSync(inputs.priorities))
-      return { outcome: 'no-council-inputs' }
-    const rows = headlessRemoteHeadroom(await o.nodes(), o.leases, o.now)
-    const headroomRatio = bestRatio(rows)
-    if (headroomRatio === null || headroomRatio < READONLY_BACKFILL_HEADROOM_RATIO)
-      return { outcome: 'low-headroom', headroomRatio }
-    const sha = await head()
-    const key = [sha, stamp(inputs.ledger), stamp(inputs.priorities), stamp(inputs.blLedger)].join(
-      '|',
-    )
-    if (memo?.key === key)
-      return memo.outcome.outcome === 'yield' ? { ...memo.outcome, cached: true } : memo.outcome
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    const poolJson = join(dir, 'pool.json')
-    writeFileAtomic(poolJson, `${JSON.stringify({ nodes: rows })}\n`)
-    const verdict = await gate([
-      ...['--json', '--skip-telemetry-probe', '--pool-json', poolJson, '--red-lock', paths.redLock],
-      ...[
-        '--ledger',
-        inputs.ledger,
-        '--priorities',
-        inputs.priorities,
-        '--bl-audit-ledger',
-        inputs.blLedger,
-      ],
-    ])
-    const remember = (outcome: BackfillOutcome) => {
-      memo = { key, outcome }
-      return outcome
-    }
-    if (verdict.action !== 'AUTO_BL_AUDIT') {
-      const action = String(verdict.action)
-      return remember({ outcome: 'yield', action, reason: String(verdict.reason), cached: false })
-    }
-    memo = null
-    const audit = parseAutoBlAudit(verdict)
-    const cluster = audit.recommendedCluster
-    const prior = readRecord(recordPath)
-    if (prior?.failedAt && prior.cluster === cluster && prior.sha === sha)
-      return remember({ outcome: 'held-after-failure', cluster, sha })
-
-    const stream = `bl-audit-${cluster}-${sha.slice(0, 12)}`
-    const promptFile = join(dir, `${stream}.md`)
-    const outPath = join(dir, `${stream}.report.md`)
-    const logPath = join(dir, `${stream}.log`)
-    writeGeneratedBrief(promptFile, readonlyAuditBrief(audit, sha))
+  /** Start one detached read-only run and hand it the singleton claim (caller holds it). */
+  const launch = async (
+    args: string[],
+    job: BackfillJob,
+    at: { sha: string; outPath: string; logPath: string; now: number },
+  ): Promise<number> => {
+    const { sha, outPath, logPath } = at
     const log = openSync(logPath, 'a', 0o600)
-    const args = [
-      join(repoDir, 'scripts/kovo-dispatch.mjs'),
-      ...['--stream', stream, '--prompt-file', promptFile, '--mode', 'research', '--model', 'opus'],
-      ...[
-        '--job-kind',
-        'code-audit',
-        '--out',
-        outPath,
-        '--title',
-        `Bitter-Lesson audit ${cluster}`,
-      ],
-      ...['--why', 'Read-only debt audit backfilling idle headroom while coding admission pauses'],
-    ]
     let child
     try {
       child = spawn(node, args, { cwd: repoDir, env, detached: true, stdio: ['ignore', log, log] })
@@ -312,19 +294,111 @@ export function createReadonlyBackfill(paths: BackfillPaths, env: NodeJS.Process
     }
     child.unref()
     const record: BackfillRecord = {
-      ...{ pid, owner: bootIdentity(pid), cluster, sha, stream, outPath, logPath },
-      ...{ startedAt: new Date(o.now).toISOString(), failedAt: null },
+      ...job,
+      ...{ pid, owner: bootIdentity(pid), sha, outPath, logPath },
+      ...{ startedAt: new Date(at.now).toISOString(), failedAt: null },
     }
     writeFileAtomic(recordPath, `${JSON.stringify(record)}\n`)
     if (!transferPidLock(lock, { from: process.pid, to: pid }))
       throw new Error(
         `${lock.pidFile}: read-only backfill claim lost before handing it to pid ${pid}`,
       )
+    return pid
+  }
+
+  const evaluate = async (o: {
+    nodes: () => Promise<readonly ProbedNode[]>
+    leases: readonly LedgerLease[]
+    now: number
+  }): Promise<BackfillOutcome> => {
+    // No council ledger, priorities or sign-offs: the gate sees no council at all, so it can only yield.
+    if (![inputs.ledger, inputs.priorities, inputs.signoffs].some(p => existsSync(p)))
+      return { outcome: 'no-council-inputs' }
+    const rows = headlessRemoteHeadroom(await o.nodes(), o.leases, o.now)
+    const headroomRatio = bestRatio(rows)
+    if (headroomRatio === null || headroomRatio < READONLY_BACKFILL_HEADROOM_RATIO)
+      return { outcome: 'low-headroom', headroomRatio }
+    const sha = await head()
+    const key = [sha, ...Object.values(inputs).map(stamp)].join('|')
+    if (memo?.key === key && (memo.retryAtMs === null || o.now < memo.retryAtMs))
+      return memo.outcome.outcome === 'yield' ? { ...memo.outcome, cached: true } : memo.outcome
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const poolJson = join(dir, 'pool.json')
+    writeFileAtomic(poolJson, `${JSON.stringify({ nodes: rows })}\n`)
+    const verdict = await gate([
+      ...['--json', '--skip-telemetry-probe', '--pool-json', poolJson, '--red-lock', paths.redLock],
+      ...[
+        '--ledger',
+        inputs.ledger,
+        '--priorities',
+        inputs.priorities,
+        '--bl-audit-ledger',
+        inputs.blLedger,
+        '--signoffs',
+        inputs.signoffs,
+      ],
+    ])
+    const remember = (outcome: BackfillOutcome) => {
+      memo = { key, outcome, retryAtMs: retryAtMs(verdict) }
+      return outcome
+    }
+    const prior = readRecord(recordPath)
+    const failedHere = prior !== null && prior.failedAt !== null && prior.sha === sha
+    if (verdict.action === 'AUTO_FN_HUNT') {
+      const { slug, trigger, shards, sha: huntSha } = parseFnHunt(verdict)
+      if (failedHere && prior.kind === 'fn-hunt' && prior.slug === slug)
+        return remember({ outcome: 'fn-hunt-held-after-failure', slug, sha })
+      memo = null
+      const huntDir = join(dir, `fn-hunt-${slug}-${huntSha.slice(0, 12)}`)
+      mkdirSync(huntDir, { recursive: true, mode: 0o700 })
+      const packPath = fnHuntPackPath(huntDir)
+      const at = { sha: huntSha, outPath: packPath, logPath: join(huntDir, 'pipeline.log') }
+      const task: FnHuntTask = {
+        ...{ slug, trigger, sha: huntSha, shards },
+        ...{ dir: huntDir, repoDir, councilLedger: inputs.ledger },
+      }
+      const taskFile = join(huntDir, 'task.json')
+      writeFileAtomic(taskFile, `${JSON.stringify(task, null, 2)}\n`)
+      const args = [FN_HUNT_RUNNER, '--task', taskFile]
+      const pid = await launch(args, { kind: 'fn-hunt', slug }, { ...at, now: o.now })
+      const paths = shards.map(s => s.path)
+      return { outcome: 'fn-hunt-spawned', pid, slug, sha: huntSha, shards: paths, packPath }
+    }
+    if (verdict.action !== 'AUTO_BL_AUDIT') {
+      const action = String(verdict.action)
+      return remember({ outcome: 'yield', action, reason: String(verdict.reason), cached: false })
+    }
+    memo = null
+    const audit = parseAutoBlAudit(verdict)
+    const cluster = audit.recommendedCluster
+    if (failedHere && prior.kind === 'bl-audit' && prior.cluster === cluster)
+      return remember({ outcome: 'held-after-failure', cluster, sha })
+
+    const stream = `bl-audit-${cluster}-${sha.slice(0, 12)}`
+    const promptFile = join(dir, `${stream}.md`)
+    const outPath = join(dir, `${stream}.report.md`)
+    const logPath = join(dir, `${stream}.log`)
+    writeGeneratedBrief(promptFile, readonlyAuditBrief(audit, sha))
+    const args = [
+      join(repoDir, 'scripts/kovo-dispatch.mjs'),
+      ...['--stream', stream, '--prompt-file', promptFile, '--mode', 'research', '--model', 'opus'],
+      ...[
+        '--job-kind',
+        'code-audit',
+        '--out',
+        outPath,
+        '--title',
+        `Bitter-Lesson audit ${cluster}`,
+      ],
+      ...['--why', 'Read-only debt audit backfilling idle headroom while coding admission pauses'],
+    ]
+    const job = { kind: 'bl-audit', cluster, stream } as const
+    const pid = await launch(args, job, { sha, outPath, logPath, now: o.now })
     return { outcome: 'spawned', pid, cluster, sha, stream, outPath }
   }
 
   return {
-    /** Never starts coding work: the only spawn is a read-only research dispatch, at most one at a time. */
+    /** Never starts coding work: the only spawn is a read-only audit or hunt, at most one at a time. */
     async check(
       o: Parameters<typeof evaluate>[0],
     ): Promise<BackfillOutcome & { settled: BackfillSettlement | null }> {

@@ -88,7 +88,7 @@ const USAGE =
   '  A --daemon writes <state>/coord-backlog-drainer.pid; SIGUSR1 or touching <state>/drainer-wake.stamp wakes it.\n' +
   '  A --daemon lock holder also pauses idle warm-farm stacks every 15m (KOVO_WARM_FARM_AUTO_PAUSE=0 opts out).\n' +
   '  Red main and a stalled merge train block every lane. A tick with no eligible item backfills one read-only\n' +
-  '  next-council AUTO_BL_AUDIT research audit (lock holder only, >= 30% headroom, singleton).\n' +
+  '  next-council AUTO_BL_AUDIT audit or AUTO_FN_HUNT hunt (lock holder only, >= 30% headroom, singleton).\n' +
   '  Fleet auto-saturator: lane 0 (recall) plans first, alone: approved waves of a `recall` / `recall-*` room, then\n' +
   '  open track=recall p0/p1 rows; the lanes below then plan against a fleet already reserving lane 0 streams.\n' +
   '  Lane 1 launches approved <state>/wave-ledger.json waves whose dependency waves landed on\n' +
