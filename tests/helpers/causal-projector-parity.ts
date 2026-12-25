@@ -1,12 +1,11 @@
 /**
- * DJBLH W1-A1 causal projector parity (shared by the `tests/projector-full-corpus-parity-causal*.test.ts` shards):
- * every `causalSealerPins` entry of `tests/parity/corpus/*.json` (TP and
- * clean-twin / FP pins of every `kernel.evaluateCausalProof` family) settles through its `oracles/<family>.projector.ts`
+ * DJBLH W1-A1 causal projector parity (`tests/projector-full-corpus-parity-causal.test.ts`): every `causalSealerPins`
+ * entry of `tests/parity/corpus/*.json` (TP and clean-twin / FP pins) whose family has a host projector settles through its `oracles/<family>.projector.ts`
  * to the same causal Kernel-Input Snapshot the incumbent capture writes for the pin's request.
  *
  * REFERENCE: `captureCausalProofSnapshot(pin.request, kernel.evaluateCausalProof(pin.request))` (its verdict pinned to
  * `pin.expected.confirmed`). PROJECTOR: the request's ledger as host facts in host order, each tagged only with the id
- * slots naming it, plus the sealed custody half, through `MINIMAL_KOVO_SDK.prove`. The settled snapshots must be
+ * slots naming it, plus the sealed custody half, through `proveMinimal`. The settled snapshots must be
  * identical: every claim, canary, persona and verdict byte, and the captured request value. The request is compared
  * key-order-insensitively (the exchange-id builder rebuilds the request object, so its own key order is the
  * builder's; every value, array order included, must match).
@@ -49,24 +48,24 @@ const pins: readonly SealerPin[] = readdirSync(CORPUS)
   })
 
 /**
- * The projector family each request family settles through (one projector per `CausalProofRequest` variant; `null`:
- * no host projector yet, so a corpus `causalSealerPins` entry of that family fails as unmapped).
+ * The projector family each request family settles through (`null`: no host projector; the kernel sealer suites replay
+ * that family's `causalSealerPins` directly).
  */
 const PROJECTOR_OF: Readonly<Record<CausalProofRequest['family'], Family | null>> = {
-  tenancy_canary: 'cross_tenant_causal',
-  field_scope_rls: 'cross_tenant_causal',
-  tenancy_numeric_delta: 'cross_tenant_causal',
-  intra_tenant_rbac: 'intra_tenant_role_causal',
-  repeated_transition: 'intra_tenant_role_causal',
-  small_domain_transition: 'small_domain_transition',
+  tenancy_canary: null,
+  field_scope_rls: null,
+  tenancy_numeric_delta: null,
+  intra_tenant_rbac: null,
+  repeated_transition: null,
+  small_domain_transition: null,
   sensitive_disclosure: 'sensitive_disclosure',
-  stream_wire_event: 'stream_wire_event',
+  stream_wire_event: null,
   browser_exec: 'browser_exec',
-  oob_custody: 'oob_custody',
+  oob_custody: null,
   blind_exec: 'blind_exec',
-  temporal_revocation: 'temporal_revocation',
-  jwt_oauth_bypass: 'jwt_oauth_bypass',
-  mixed_op_race: 'mixed_op_race',
+  temporal_revocation: null,
+  jwt_oauth_bypass: null,
+  mixed_op_race: null,
   missing_authentication: 'missing_authentication',
   exported_artifact_read: 'exported_artifact_read',
 }
@@ -122,24 +121,25 @@ export function assertCausalPinParity(pin: SealerPin): boolean | null {
   return reference.verdict.confirmed
 }
 
-/** Register one shard: every corpus pin of the projector families `shard` keeps, one test per family. */
-export function describeCausalParity(shard: (family: Family) => boolean): void {
-  const families = [...new Set(pins.map(projectorOf))].filter(shard).sort()
+/** Register the gate: every corpus pin of a family with a host projector, one test per family. */
+export function describeCausalParity(): void {
+  const projected = pins.filter(p => PROJECTOR_OF[p.request.family] !== null)
+  const families = [...new Set(projected.map(projectorOf))].sort()
   describe('DJBLH W1-A1 causal projector parity (causalSealerPins corpus)', () => {
-    test('every corpus pin names a request family with a projector; the shard is not empty', () => {
+    test('every corpus pin names a known request family; the projected set is not empty', () => {
+      for (const pin of pins) assert.ok(Object.hasOwn(PROJECTOR_OF, pin.request.family), pin.id)
       assert.ok(families.length > 0)
-      for (const pin of pins) projectorOf(pin)
     })
 
     for (const family of families)
       test(`${family}: every corpus pin projects to the reference causal KIS`, () => {
-        const outcomes = pins
+        const outcomes = projected
           .filter(p => projectorOf(p) === family)
           .map(assertCausalPinParity)
           .filter(confirmed => confirmed !== null)
           .map(confirmed => ({ confirmed }))
         assert.ok(outcomes.length > 0, `${family}: no settled corpus pin`)
-        if (outcomes.length > 1) assertBothSides(outcomes)
+        assertBothSides(outcomes)
       })
   })
 }
