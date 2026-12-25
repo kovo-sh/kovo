@@ -23,8 +23,9 @@ import {
 } from './unified-intake.ts'
 import {
   answersQuestion,
+  reviewTermsOf,
   reviewedQuestionOf,
-  type ReviewedQuestion,
+  type ReviewQuestion,
 } from './verdict-facts-shared.ts'
 
 /** Stands for the alternates of malformed evidence, so such a lead never shares the key of one that has none. */
@@ -44,11 +45,12 @@ function witnessIdsOf(lead: StoredVerificationLead): readonly string[] {
 const keyOf = (
   intakeHeadSha: string,
   { origin, operationKey }: ReviewedOperationRef,
-  { contract, actor }: ReviewedQuestion,
+  question: ReviewQuestion,
   kind: 'sealed_effect' | SourceOnlyCase['origin']['kind'],
   evidence: readonly string[],
-): string =>
-  createHash('sha256')
+): string => {
+  const { contract, actor } = reviewTermsOf(question)
+  return createHash('sha256')
     .update(
       JSON.stringify([
         intakeHeadSha,
@@ -61,6 +63,7 @@ const keyOf = (
       ]),
     )
     .digest('hex')
+}
 
 type SealedReviewRef = Pick<
   Extract<ReviewIntake, { kind: 'review' }>,
@@ -105,7 +108,7 @@ export function withoutAcquitted(
   intakeHeadSha: string,
   acquitted: ReadonlySet<string>,
 ): readonly ReviewIntake[] {
-  const answered: { readonly lead: StoredVerificationLead; readonly question: ReviewedQuestion }[] =
+  const answered: { readonly lead: StoredVerificationLead; readonly question: ReviewQuestion }[] =
     []
   const remaining = intake.map((entry): ReviewIntake => {
     if (

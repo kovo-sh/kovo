@@ -5,7 +5,7 @@
  *
  *   - `isAnonymousKisFact`: who sent it (a prove round seals its anonymous arm under the reserved `anonymous` handle
  *     with no `isAnonymous` flag, so every reader must share this predicate);
- *   - `servesAnonymously` / `anonVetoScopeOf`: what makes an access-control / tenancy object public;
+ *   - `servesAnonymously` / `publicServeRefutes`: what makes an access-control / tenancy object public;
  *   - `dominatesOnWire`: whether the recorded wire itself ranks one principal above another (never a config role);
  *   - `wirePeerDenialsOf`: the only same-operation refusals that restrict the probe actor (same concrete object, same
  *     known tenant, a peer the wire ranks above the actor, or an equal of an actor the wire proves restricted);
@@ -73,7 +73,7 @@ import {
 } from '../coding-prove/support/json-leaves.ts'
 import { anonBatchWithholdsProbedCalls } from './jsonrpc-batch-anon-withheld.ts'
 import type { ReviewedOperation } from './verdict-facts-shared.ts'
-import { isKisScenarioFamily, type KisScenarioFamily } from '../replay/kis-extended-capsules.ts'
+import type { KisScenarioFamily } from '../replay/kis-extended-capsules.ts'
 
 /**
  * A fact sent without a host credential: flagged anonymous, sent under no persona or the reserved unauthenticated
@@ -261,67 +261,57 @@ export function servesAnonymously(f: KisFact): boolean {
   return !isDataFreeRefusal(f) && responseLeavesOf(f).kind !== 'undecodable'
 }
 
+/** Whether an anonymous 2xx refutes the claim of each capsule family: see {@link publicServeRefutes}. */
+const PUBLIC_SERVE_REFUTES: Readonly<Record<CausalProofFamily | KisScenarioFamily, boolean>> = {
+  tenancy_canary: true,
+  field_scope_rls: true,
+  tenancy_numeric_delta: true,
+  intra_tenant_rbac: true,
+  repeated_transition: true,
+  small_domain_transition: true,
+  same_tenant_refused_then_done: true,
+  economic_conservation: true,
+  sensitive_disclosure: false,
+  stream_wire_event: false,
+  browser_exec: false,
+  oob_custody: false,
+  blind_exec: false,
+  temporal_revocation: false,
+  jwt_oauth_bypass: false,
+  mixed_op_race: false,
+  missing_authentication: false,
+  exported_artifact_read: false,
+  // A public search is still injectable: the claim never rests on who may read the object.
+  query_differential: false,
+}
+const isCapsuleFamily = (oracle: string): oracle is keyof typeof PUBLIC_SERVE_REFUTES =>
+  Object.hasOwn(PUBLIC_SERVE_REFUTES, oracle)
+
 /**
- * Which claims an anonymous 2xx refutes: an access-control / tenancy claim (an object served to anonymous is public
- * there), never a non-authz one (a header contract, browser execution, OOB custody or protocol-state claim stands or
- * falls on its own custody, and a missing-authentication claim IS the anonymous serve).
+ * Whether an anonymous 2xx refutes the capsule's claim: an access-control / tenancy one (an object served to anonymous is
+ * public there), never one that stands on its own custody (a header contract, browser execution, OOB or protocol state) or
+ * IS the anonymous serve (missing authentication). Not the `ReviewQuestion` scope: a missing-authentication review is
+ * `access_control` and an economic one a `defect`. A host gap claims what its route's family would have; it is sealed
+ * under `sealedAs` (`mixed_op_race` -> `protocol_state`), so the route's own `nonAuthz` settles a name that is no family.
+ * An unknown name, like an exchange-fact capsule (flow / tenancy / RBAC), stays refutable (fail closed).
  */
-export type AnonVetoScope = 'access_control_or_tenancy' | 'non_authz'
-const CAUSAL_ANON_VETO: Readonly<Record<CausalProofFamily, AnonVetoScope>> = {
-  tenancy_canary: 'access_control_or_tenancy',
-  field_scope_rls: 'access_control_or_tenancy',
-  tenancy_numeric_delta: 'access_control_or_tenancy',
-  intra_tenant_rbac: 'access_control_or_tenancy',
-  repeated_transition: 'access_control_or_tenancy',
-  small_domain_transition: 'access_control_or_tenancy',
-  sensitive_disclosure: 'non_authz',
-  stream_wire_event: 'non_authz',
-  browser_exec: 'non_authz',
-  oob_custody: 'non_authz',
-  blind_exec: 'non_authz',
-  temporal_revocation: 'non_authz',
-  jwt_oauth_bypass: 'non_authz',
-  mixed_op_race: 'non_authz',
-  missing_authentication: 'non_authz',
-  exported_artifact_read: 'non_authz',
-}
-/** A public search is still injectable: a `query_differential` claim never rests on who may read the object. */
-function scenarioAnonVetoOf(family: KisScenarioFamily): AnonVetoScope {
-  switch (family) {
-    case 'query_differential':
-      return 'non_authz'
-    case 'same_tenant_refused_then_done':
-    case 'economic_conservation':
-      return 'access_control_or_tenancy'
-    default:
-      return assertNever(family, 'KisScenarioFamily')
-  }
-}
-/**
- * A host-rejected round claims what its route's kernel family would have. A gap is sealed under its route's `sealedAs`
- * (`prove-host-gap.ts`), so a sub-oracle alias (`mixed_op_race` -> `protocol_state`) reaches here as the route name: the
- * route row's own `nonAuthz` declaration settles it. An unknown name stays vetoable.
- */
-function hostGapAnonVetoOf(oracle: string): AnonVetoScope {
-  if (isKisScenarioFamily(oracle)) return scenarioAnonVetoOf(oracle)
-  if (Object.hasOwn(CAUSAL_ANON_VETO, oracle)) return CAUSAL_ANON_VETO[oracle as CausalProofFamily]
-  const route = resolveOracleRoute(oracle)
-  return route !== null && routeSettlesNonAuthz(route) ? 'non_authz' : 'access_control_or_tenancy'
-}
-/** The capsule family's discriminant: an exchange-fact capsule (flow / tenancy / RBAC) is an authz claim. */
-export function anonVetoScopeOf(s: KernelInputSnapshotV1): AnonVetoScope {
+export function publicServeRefutes(s: KernelInputSnapshotV1): boolean {
   const payload = kisPayloadOf(s)
   switch (payload.kind) {
-    case 'host_gap':
-      return hostGapAnonVetoOf(payload.capsule.oracle)
+    case 'host_gap': {
+      const { oracle } = payload.capsule
+      if (isCapsuleFamily(oracle)) return PUBLIC_SERVE_REFUTES[oracle]
+      const route = resolveOracleRoute(oracle)
+      return route === null || !routeSettlesNonAuthz(route)
+    }
     case 'header_contract':
-      return 'non_authz'
+      return false
     case 'causal':
-      return CAUSAL_ANON_VETO[payload.capsule.causal.family]
+      return PUBLIC_SERVE_REFUTES[payload.capsule.causal.family]
     case 'scenario':
-      return scenarioAnonVetoOf(payload.capsule.scenario.family)
+      return PUBLIC_SERVE_REFUTES[payload.capsule.scenario.family]
     case 'exchange_facts':
-      return 'access_control_or_tenancy'
+      return true
     default:
       return assertNever(payload, 'KisPayload')
   }
@@ -336,7 +326,7 @@ export function probedObjectServedAnonymously(
   probe: KisFact,
 ): boolean {
   return (
-    anonVetoScopeOf(snapshot) !== 'non_authz' &&
+    publicServeRefutes(snapshot) &&
     sameOperationFactsOf(snapshot, probe).some(
       f =>
         f.path === probe.path &&

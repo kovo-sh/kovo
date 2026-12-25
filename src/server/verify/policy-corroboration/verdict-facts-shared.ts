@@ -363,9 +363,6 @@ export const missingCitationRoleOf = (
       !citations.some(c => c.role === role),
   ) ?? null
 
-/** The class of a board lead that names no oracle (the word the case file uses for an unstated mode). */
-export const UNSPECIFIED_CLASS = 'unspecified'
-
 /** The scope a registered terminal contract settles for `label` (`null`: no contract is registered for it). */
 function terminalScopeOf(label: string): FactScope | null {
   const contract = resolveTerminalContractKind(label)
@@ -404,54 +401,6 @@ function splitClassOf(vulnClass: string | undefined): string | null {
     : null
 }
 
-/** What one review of a class argues: the facts it answers, and the contract its verdict settles. */
-interface ReviewClass {
-  readonly scope: FactScope
-  readonly contract: string
-}
-
-const ACCESS_CONTROL_REVIEW: ReviewClass = Object.freeze({
-  scope: 'access_control',
-  contract: 'access_control',
-})
-
-/**
- * The one resolution behind {@link factScopeOf} and {@link reviewedContractOf}, first match wins:
- *   1. a class {@link splitClassOf} names, by its own name or as the kernel class of its route;
- *   2. the `nonAuthz` declaration of the one oracle route the label names or is sealed by (`routesOfLabel`);
- *   3. the registered terminal contract of the class;
- *   4. the `reviewScope` its taxonomy entry declares;
- *   5. `access_control` for a class no registry knows (fail closed: it answers the full fact set).
- */
-function reviewClassOf(vulnClass: string): ReviewClass {
-  // A registered class resolves alike however it is spelled (`mass-assignment`).
-  const label = vulnTaxonomyKey(vulnClass) ?? vulnClass.trim().toLowerCase()
-  const entry = lookupVulnTaxonomy(label)
-  const routes = routesOfLabel(label)
-  const route = routes.length === 1 ? routes[0]! : null
-  const split = splitClassOf(label) ?? splitClassOf(route?.kernelVulnClass)
-  if (split !== null) return { scope: 'not_access_control', contract: split }
-  const ownReview = (scope: FactScope, contract: string): ReviewClass =>
-    scope === 'access_control' ? ACCESS_CONTROL_REVIEW : { scope, contract }
-  if (route !== null)
-    return ownReview(
-      routeSettlesNonAuthz(route) ? 'not_access_control' : 'access_control',
-      route.canonical,
-    )
-  const terminal = terminalScopeOf(label)
-  if (terminal !== null) return ownReview(terminal, label)
-  return entry === null ? ACCESS_CONTROL_REVIEW : ownReview(entry.reviewScope, entry.id)
-}
-
-/** Whether a host vulnerability class is reviewed as an access-control class. */
-export const factScopeOf = (vulnClass: string): FactScope => reviewClassOf(vulnClass).scope
-
-/**
- * The contract one review of `vulnClass` argues: every access-control class is the one question of who may run the
- * operation (`bola` and `intra_tenant_rbac` are one review), any other class is its own route's oracle or its own class.
- */
-export const reviewedContractOf = (vulnClass: string): string => reviewClassOf(vulnClass).contract
-
 /**
  * The actors one access-control review argues about, read from its oracle route's declared persona pairing:
  * `cross_tenant` (a caller in another tenant than the owner) or `same_tenant` (two principals of one tenant, a role
@@ -461,12 +410,86 @@ export const reviewedContractOf = (vulnClass: string): string => reviewClassOf(v
  */
 export type ReviewActorScope = 'cross_tenant' | 'same_tenant' | 'unscoped'
 
-export function reviewActorScopeOf(vulnClass: string): ReviewActorScope {
-  if (factScopeOf(vulnClass) !== 'access_control') return 'unscoped'
-  const scopes = new Set(routesOfLabel(vulnClass).map(routeActorScopeOf))
-  const [only] = scopes
-  return scopes.size === 1 && only !== undefined ? only : 'unscoped'
+/**
+ * The one question a review argues on its operation:
+ *   - `access_control`: who may run it, about the actors the class names;
+ *   - `defect`: how the code treats its input or state, under the contract of its own oracle route or class;
+ *   - `unspecified`: no class was stated, or none any registry knows.
+ */
+export type ReviewQuestion =
+  | { readonly kind: 'access_control'; readonly actor: ReviewActorScope }
+  | { readonly kind: 'defect'; readonly contract: string }
+  | { readonly kind: 'unspecified' }
+
+const UNSPECIFIED = Object.freeze({ kind: 'unspecified' }) satisfies ReviewQuestion
+
+/** The class a lead is labeled with: the oracle it names, else the `unspecified` question by name. */
+export const reviewLabelOf = (oracle: string | null): string =>
+  oracle === null ? UNSPECIFIED.kind : oracle
+
+/**
+ * The question a class (`null`: none was stated) asks, first match wins:
+ *   1. a class {@link splitClassOf} names, by its own name or as the kernel class of its route;
+ *   2. the `nonAuthz` declaration of the one oracle route the label names or is sealed by (`routesOfLabel`);
+ *   3. the registered terminal contract of the class;
+ *   4. the `reviewScope` its taxonomy entry declares;
+ *   5. `access_control` for a label several routes seal under, `unspecified` for one no registry knows.
+ */
+export function reviewedQuestionOf(vulnClass: string | null): ReviewQuestion {
+  if (vulnClass === null) return UNSPECIFIED
+  // A registered class resolves alike however it is spelled (`mass-assignment`).
+  const label = vulnTaxonomyKey(vulnClass) ?? vulnClass.trim().toLowerCase()
+  const entry = lookupVulnTaxonomy(label)
+  const routes = routesOfLabel(label)
+  const route = routes.length === 1 ? routes[0]! : null
+  const split = splitClassOf(label) ?? splitClassOf(route?.kernelVulnClass)
+  if (split !== null) return { kind: 'defect', contract: split }
+  const actors = new Set(routesOfLabel(vulnClass).map(routeActorScopeOf))
+  const [only = 'unscoped'] = actors
+  const accessControl: ReviewQuestion = {
+    kind: 'access_control',
+    actor: actors.size === 1 ? only : 'unscoped',
+  }
+  if (route !== null)
+    return routeSettlesNonAuthz(route)
+      ? { kind: 'defect', contract: route.canonical }
+      : accessControl
+  const terminal = terminalScopeOf(label)
+  if (terminal === 'not_access_control') return { kind: 'defect', contract: label }
+  if (terminal === null && entry?.reviewScope === 'not_access_control')
+    return { kind: 'defect', contract: entry.id }
+  return terminal === null && entry === null && routes.length === 0 ? UNSPECIFIED : accessControl
 }
+
+/** The facts a question answers, the contract its verdict settles and the actors it concerns. */
+interface ReviewTerms {
+  readonly scope: FactScope
+  readonly contract: string
+  readonly actor: ReviewActorScope
+}
+
+/**
+ * Every access-control class is the one contract of who may run the operation (`bola` and `intra_tenant_rbac` are one).
+ * An `unspecified` question fails closed to it: it answers the full fact set, about no named actors.
+ */
+export function reviewTermsOf(question: ReviewQuestion): ReviewTerms {
+  switch (question.kind) {
+    case 'access_control':
+      return { scope: 'access_control', contract: 'access_control', actor: question.actor }
+    case 'defect':
+      return { scope: 'not_access_control', contract: question.contract, actor: 'unscoped' }
+    case 'unspecified':
+      return { scope: 'access_control', contract: 'access_control', actor: 'unscoped' }
+    default:
+      return assertNever(question, 'ReviewQuestion')
+  }
+}
+
+const termsOfClass = (vulnClass: string | null): ReviewTerms =>
+  reviewTermsOf(reviewedQuestionOf(vulnClass))
+
+export const factScopeOf = (vulnClass: string | null): FactScope => termsOfClass(vulnClass).scope
+export const reviewedContractOf = (vulnClass: string): string => termsOfClass(vulnClass).contract
 
 function routeActorScopeOf(route: ProveOracleDescriptor): ReviewActorScope {
   const pairing = route.spec.personas
@@ -485,33 +508,25 @@ function routeActorScopeOf(route: ProveOracleDescriptor): ReviewActorScope {
   }
 }
 
-/** The question one sealed review argues on its operation: its contract, and the actors it concerns. */
-export interface ReviewedQuestion {
-  readonly contract: string
-  readonly actor: ReviewActorScope
-}
-
-export const reviewedQuestionOf = (vulnClass: string): ReviewedQuestion => ({
-  contract: reviewedContractOf(vulnClass),
-  actor: reviewActorScopeOf(vulnClass),
-})
-
 /**
  * Whether a review of `settled` answers `claimed`: one contract, about the same actors. A same-tenant role review
  * never answers a cross-tenant question (or the reverse); a class naming no actors meets either.
  */
-export const answersQuestion = (settled: ReviewedQuestion, claimed: ReviewedQuestion): boolean =>
-  settled.contract === claimed.contract &&
-  (settled.actor === claimed.actor || settled.actor === 'unscoped' || claimed.actor === 'unscoped')
+export const answersQuestion = (settled: ReviewQuestion, claimed: ReviewQuestion): boolean =>
+  refutesQuestion(settled, claimed) || refutesQuestion(claimed, settled)
 
 /**
  * Whether a kernel refutation of `settled` leaves nothing to argue for `claimed`: one contract, and actors no
  * wider than the ones judged. Directional, unlike {@link answersQuestion}: a refuted cross-tenant read says nothing about
  * a claim that names no actors, while an unscoped refutation covers every actor pairing of its contract.
  */
-export const refutesQuestion = (settled: ReviewedQuestion, claimed: ReviewedQuestion): boolean =>
-  settled.contract === claimed.contract &&
-  (settled.actor === claimed.actor || settled.actor === 'unscoped')
+export function refutesQuestion(settled: ReviewQuestion, claimed: ReviewQuestion): boolean {
+  const [refuted, asked] = [reviewTermsOf(settled), reviewTermsOf(claimed)]
+  return (
+    refuted.contract === asked.contract &&
+    (refuted.actor === asked.actor || refuted.actor === 'unscoped')
+  )
+}
 
 /**
  * Whether two classes ask one identical question, e.g. a stored Tier 3 row's and a new verdict's: the exact contract and
@@ -519,7 +534,7 @@ export const refutesQuestion = (settled: ReviewedQuestion, claimed: ReviewedQues
  * would meet both a cross-tenant and a same-tenant verdict, so completion order would decide which convictions are kept.
  */
 export const asksSameQuestion = (a: string, b: string): boolean => {
-  const [left, right] = [reviewedQuestionOf(a), reviewedQuestionOf(b)]
+  const [left, right] = [termsOfClass(a), termsOfClass(b)]
   return left.contract === right.contract && left.actor === right.actor
 }
 
@@ -538,7 +553,8 @@ const classNamesOf = (vulnClass: string): readonly string[] => {
  */
 export function settlesReviewOf(settled: string, claimed: string): boolean {
   const [answered, asked] = [reviewedQuestionOf(settled), reviewedQuestionOf(claimed)]
-  if (answered.contract === asked.contract) return answersQuestion(answered, asked)
+  if (reviewTermsOf(answered).contract === reviewTermsOf(asked).contract)
+    return answersQuestion(answered, asked)
   const names = classNamesOf(claimed)
   return classNamesOf(settled).some(c => names.includes(c))
 }

@@ -8,13 +8,15 @@ import { test } from 'node:test'
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
   answersQuestion,
-  reviewActorScopeOf,
+  reviewTermsOf,
   reviewedQuestionOf,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 
+const actorOf = (vulnClass: string) => reviewTermsOf(reviewedQuestionOf(vulnClass)).actor
+
 test('a native RBAC capsule label reads the same-tenant pairing of the route sealing under it', () => {
   assert.deepEqual(reviewedQuestionOf('access_control'), {
-    contract: 'access_control',
+    kind: 'access_control',
     actor: 'same_tenant',
   })
   assert.equal(
@@ -40,16 +42,16 @@ test('every sealed label carries the actor scope of the routes sealing under it'
   const byLabel = new Map<string, Set<string>>()
   for (const r of describeOracles()) {
     const scopes = byLabel.get(r.spec.sealedAs) ?? new Set<string>()
-    scopes.add(reviewActorScopeOf(r.canonical))
+    scopes.add(actorOf(r.canonical))
     byLabel.set(r.spec.sealedAs, scopes)
   }
   for (const [label, scopes] of byLabel) {
     const expected = scopes.size === 1 ? [...scopes][0] : 'unscoped'
-    assert.equal(reviewActorScopeOf(label), expected, label)
+    assert.equal(actorOf(label), expected, label)
   }
 })
 
 test('a label no route names or seals under stays unscoped', () => {
-  assert.equal(reviewActorScopeOf('causal_authz'), 'unscoped')
-  assert.equal(reviewActorScopeOf('matrix_sweep'), 'unscoped')
+  assert.equal(actorOf('causal_authz'), 'unscoped')
+  assert.equal(actorOf('matrix_sweep'), 'unscoped')
 })
