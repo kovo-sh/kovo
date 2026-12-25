@@ -146,7 +146,8 @@ export interface ProofDecisiveProbe {
   readonly protocolOp: string | null
   /**
    * Whether the probe's answer shows the target deciding this actor's access (`accessDecisionOf`). `unobserved`: a
-   * `5xx`, a throttle, a validation refusal or a dead-session `401`, which never settles as an enforced control.
+   * `5xx`, a throttle, a validation refusal, a dead-session `401` or a login bounce, which never settles as an
+   * enforced control.
    */
   readonly accessDecision: 'observed' | 'unobserved'
 }

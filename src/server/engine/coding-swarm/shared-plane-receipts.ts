@@ -140,7 +140,7 @@ export interface SwarmRejectedProve {
   readonly reasonCode: string | null
   /** Host-attested `METHOD /template oracle` of the prove; `null` when it named no method-exact operation. */
   readonly operationKey: string | null
-  /** The prove's `--target-path` argument verbatim; `null` when none was given. */
+  /** The route the host recorded the rejected probe on, else the prove's `--target-path` argument; `null`: neither. */
   readonly targetPath: string | null
   /**
    * Whom the reject settles the operation for (`proveDispositionOf`): `actor` = one persona's refusal (a `403`), so a
@@ -172,7 +172,7 @@ export function rejectedProveOf(
         disposition: kind,
         reasonCode,
         operationKey: dispositionKeyOf(disposition),
-        targetPath: input.targetPath ?? null,
+        targetPath: disposition.targetPath ?? input.targetPath ?? null,
         scope,
       }
     default:

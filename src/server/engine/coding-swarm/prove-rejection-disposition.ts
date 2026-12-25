@@ -61,6 +61,11 @@ export interface ProveDisposition {
   readonly operation: CanonicalOperationKey | null
   /** The origin the host recorded the decisive probe on; `null` when it attests none. */
   readonly origin: CanonicalOrigin | null
+  /**
+   * The concrete route the host recorded the rejection's anchored probe on (`probedPathOf`): an actor's denial judged
+   * THIS object, not every object of the operation. `null`: no anchored probe or no sound wire route.
+   */
+  readonly targetPath: string | null
   /** The oracle the verdict settled through (`settledOracleOf`). */
   readonly oracle: string
   /** The machine reason the verdict recorded (`classifyProveSettlement`), `null` when none. */
@@ -121,6 +126,12 @@ const ACTOR_RANK_CODE: RejectReasonCode = 'actor_role_not_below_required'
 const probingActorOf = (outcome: Pick<ProofScriptOutcome, 'decisive'>): string | null => {
   const probe = outcome.decisive?.probe ?? null
   return probe === null || probe.probeAnchor === 'none' ? null : probe.persona
+}
+
+/** The host-anchored decisive probe's sent route, its object ids kept (`null`: none anchored, or no sound route). */
+const probedPathOf = (outcome: Pick<ProofScriptOutcome, 'decisive'>): string | null => {
+  const probe = outcome.decisive?.probe ?? null
+  return probe === null || probe.probeAnchor === 'none' ? null : probe.wireRoute
 }
 
 /**
@@ -263,5 +274,7 @@ export function proveDispositionOf(
       : { kind: 'operation' }
   })()
   const origin = attestedOriginOf(outcome)
-  return { kind, operation, origin, oracle, reasonCode: settlement.reasonCode, scope }
+  const targetPath = probedPathOf(outcome)
+  const { reasonCode } = settlement
+  return { kind, operation, origin, targetPath, oracle, reasonCode, scope }
 }
