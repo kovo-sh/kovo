@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import type { Locator } from '@playwright/test'
 import { newProject } from '../../src/domain.ts'
 import { projectReposDir } from '../../src/server/remediation/github-repo-sync.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
@@ -18,6 +19,17 @@ import { openPrimedStore, STORE_DB_FILE } from '../helpers/store-template.ts'
 import { ensureUiBuilt, launchBesideBoot, resolveSharedChromium } from './shared-browser-fixture.ts'
 
 const content = 'openapi: 3.1.0\ninfo:\n  title: Demo\n  version: 1.0.0\npaths: {}\n'
+
+function fitsWithoutClipping(dialog: Locator): Promise<boolean> {
+  return dialog.evaluate(el => {
+    const box = el.getBoundingClientRect()
+    return (
+      el.scrollWidth <= el.clientWidth &&
+      el.scrollHeight <= el.clientHeight + 2 &&
+      box.bottom <= innerHeight
+    )
+  })
+}
 
 test('unlink dialog says repo specs are deleted, and unlinking deletes exactly those', async t => {
   const chromium = await resolveSharedChromium()
@@ -81,14 +93,7 @@ test('unlink dialog says repo specs are deleted, and unlinking deletes exactly t
       [1440, 900],
     ] as const) {
       await page.setViewportSize({ width, height })
-      const fits = await dialog.evaluate(el => {
-        const box = el.getBoundingClientRect()
-        return (
-          el.scrollWidth <= el.clientWidth &&
-          el.scrollHeight <= el.clientHeight + 2 &&
-          box.bottom <= innerHeight
-        )
-      })
+      const fits = await fitsWithoutClipping(dialog)
       assert.ok(fits, `${theme} dialog must fit without clipping at ${width}x${height}`)
       if (shots)
         await page.screenshot({
