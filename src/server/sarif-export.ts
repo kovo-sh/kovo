@@ -246,7 +246,7 @@ export function buildSarifLog(input: SarifBuildInput): SarifLog {
     ],
   }
 
-  return redactDeep(log, secrets, zdr)
+  return redactDeep(log, { zdr, secrets })
 }
 
 export function exportReportSarif(

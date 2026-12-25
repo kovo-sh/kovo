@@ -460,7 +460,7 @@ export function exportAdvisoryBundle(input: ExportAdvisoryBundleInput): Advisory
   }
   // Structured leaves are redacted BEFORE serialization (never a text pass over JSON / generated code), so every
   // JSON file re-parses and the reproducer stays valid JavaScript.
-  const redactedGhsa = redactDeep(ghsa, secrets, zdr)
+  const redactedGhsa = redactDeep(ghsa, policy)
   const diff = patch ? exportablePatchDiff(patch, secrets) : null
   const contents: Record<(typeof ADVISORY_BUNDLE_FILES)[number], string> = {
     'ghsa-advisory.json': JSON.stringify(redactedGhsa, null, 2) + '\n',
@@ -469,9 +469,9 @@ export function exportAdvisoryBundle(input: ExportAdvisoryBundleInput): Advisory
     'remediation.patch': diff !== null && !(zdr && zdrAltersPatchCode(diff, secrets)) ? diff : '',
     'reproducer.mjs': buildReproducerScript(
       bundleId,
-      redactDeep(reproducerPlan(storage, runId, finding.replaySpecId), secrets, zdr),
+      redactDeep(reproducerPlan(storage, runId, finding.replaySpecId), policy),
     ),
-    'disclosure-target.json': JSON.stringify(redactDeep(disclosure, secrets, zdr), null, 2) + '\n',
+    'disclosure-target.json': JSON.stringify(redactDeep(disclosure, policy), null, 2) + '\n',
   }
   mkdirSync(bundleDir, { recursive: true, mode: 0o700 })
   const dirFd = openSync(

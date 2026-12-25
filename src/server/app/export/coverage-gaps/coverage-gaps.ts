@@ -13,11 +13,11 @@ import {
   extractCoverageEvidenceMetadata,
   normalizeOriginForCoverage,
 } from '../../../coverage-category.ts'
-import type { NamedSecret } from '../../../redact.ts'
+import { type NamedSecret, redactExportText, type RedactionPolicy } from '../../../redact.ts'
 import { routePatternForPath } from '../../../core/scope/policy.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../../protocol/operation-key.ts'
 import { erasedRoute, kernelRoute, matchesTemplate } from '../../../core/url/route-shape.ts'
-import { createGapBuckets, formatRouteLabel, normalizeMethodAndRoute, scrub } from './coverage-gaps-capped.ts'
+import { createGapBuckets, formatRouteLabel, normalizeMethodAndRoute } from './coverage-gaps-capped.ts'
 import { exchangeOperationId, operationRoutePattern } from './coverage-gaps-operation.ts'
 import type { Store } from '../../../store.ts'
 import type { RunCoverageTelemetry } from '../../../storage/repos/run-telemetry-rows.ts'
@@ -116,8 +116,7 @@ export function buildCoverageGapReport(
 ): CoverageGapReport {
   storage.flushNow()
   const run = storage.run(runId)
-  const secrets = options.secrets ?? []
-  const zdr = options.zdr ?? false
+  const policy: RedactionPolicy = { zdr: options.zdr ?? false, secrets: options.secrets ?? [] }
   const approved = options.approvedOrigins
 
   const inScope = (origin: string | null | undefined): boolean => {
@@ -142,10 +141,10 @@ export function buildCoverageGapReport(
   }
 
   // 1-4. Per-origin operational gaps, classified from host-emitted structured event kinds only.
-  const auth = createGapBuckets(secrets, zdr)
-  const waf = createGapBuckets(secrets, zdr)
-  const readonly = createGapBuckets(secrets, zdr)
-  const oob = createGapBuckets(secrets, zdr)
+  const auth = createGapBuckets(policy)
+  const waf = createGapBuckets(policy)
+  const readonly = createGapBuckets(policy)
+  const oob = createGapBuckets(policy)
   for (const ev of runEvents) {
     const bucket = gapEventBucketOf(ev.kind)
     const target = bucket === 'auth' ? auth
@@ -175,7 +174,7 @@ export function buildCoverageGapReport(
     + `${b.eventIds.length} relay error event(s))${extra}.`))
 
   // 5. precondition_unmet: structured observational events when tier, persona, browser, or canary guards skip a queue.
-  const precond = createGapBuckets(secrets, zdr)
+  const precond = createGapBuckets(policy)
   for (const ev of runEvents) {
     if (ev.kind !== 'coverage.precondition_unmet') continue
     const origin = eventOrigin(ev)
@@ -206,7 +205,7 @@ export function buildCoverageGapReport(
     `Precondition unmet (${b.scope.precondition}) skipped ${b.scope.vulnClass} on ${b.scope.route} (${b.count} item(s))${extra}.`))
 
   // 6. host_skipped: broker tarpit quarantines, keyed per origin (a quarantine refuses every route and class).
-  const hostSkipped = createGapBuckets(secrets, zdr)
+  const hostSkipped = createGapBuckets(policy)
   for (const ev of runEvents) {
     if (ev.kind !== 'broker.origin_quarantined') continue
     const origin = eventOrigin(ev)
@@ -334,10 +333,9 @@ export function buildCoverageGapReport(
           route: routeLabel,
           vulnClass: sinkClass,
           count: 1,
-          summary: scrub(
+          summary: redactExportText(
             `Discovered route ${routeLabel} (source: ${ep.source}) had no verified ${sinkClass} probe coverage.`,
-            secrets,
-            zdr,
+            policy,
           ),
           exchangeIds: [],
           eventIds: [],
@@ -360,10 +358,9 @@ export function buildCoverageGapReport(
       route: routeLabel,
       vulnClass: 'all',
       count: 1,
-      summary: scrub(
+      summary: redactExportText(
         `Discovered route ${routeLabel} (source: ${ep.source}) had no recorded live probe exchange.`,
-        secrets,
-        zdr,
+        policy,
       ),
       exchangeIds: [],
       eventIds: [],
