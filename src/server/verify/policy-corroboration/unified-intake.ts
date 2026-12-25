@@ -9,8 +9,8 @@
  *     grant, role or the state under test (its effect proves nothing, so the raw event is disclosed instead), or a board
  *     lead. Posts naming the same operation and contract (`reviewedContractOf`) are one case carrying every claim text.
  *
- * Never source-reviewed (counted): an operation Tier 1 proved, or one an earlier close already corroborated or
- * source-reviewed; a class the source review does not cover; a lead with an unreadable witness; a board lead that names
+ * Never source-reviewed (counted): a contract Tier 1 proved on the operation, or one an earlier close already
+ * corroborated or source-reviewed there (a settled row that names no class settles every contract of its operation); a class the source review does not cover; a lead with an unreadable witness; a board lead that names
  * no exact `METHOD /path` operation; a board lead whose exact
  * operation and class a sealed lead carries, or on an operation whose live effect is argued here under the same contract. A
  * publicly served object and a sensor-confirmed no-op are refused for every review; so is a polluted `explore_unproved`
@@ -52,7 +52,12 @@ import {
   type ThinWireSettlement,
 } from './thin-wire-effect.ts'
 import type { SourceEvidenceWireWitness } from './tier3-verdict-mint.ts'
-import { factScopeOf, reviewedContractOf, type ReviewPremise } from './verdict-facts-shared.ts'
+import {
+  factScopeOf,
+  reviewedContractOf,
+  settlesReviewOf,
+  type ReviewPremise,
+} from './verdict-facts-shared.ts'
 import { reviewedOperationOf } from './wire-facts.ts'
 
 /** What an earlier judge, or the worker, concluded about a lead. */
@@ -79,6 +84,11 @@ export type SealedEffectCase = {
 export interface ReviewedOperationRef {
   readonly origin: string
   readonly operationKey: string
+}
+
+/** An operation settled outside this pass; `vulnClass` is `null` when its record names no class (settles them all). */
+export interface SettledOperationRef extends ReviewedOperationRef {
+  readonly vulnClass: string | null
 }
 
 /** The reviewed operation and the intake row it started from (the persisted Tier 3 row's identity). */
@@ -169,9 +179,9 @@ export interface BoardLeadPost {
 export interface SourceReviewFactsOfRun {
   readonly boardLeads: readonly BoardLeadPost[]
   /** Operations Tier 1 confirmed, this session or an earlier one. */
-  readonly proved: readonly ReviewedOperationRef[]
+  readonly proved: readonly SettledOperationRef[]
   /** Operations an earlier close of the run corroborated (Tier 2) or source-reviewed (Tier 3). */
-  readonly corroborated: readonly ReviewedOperationRef[]
+  readonly corroborated: readonly SettledOperationRef[]
   readonly reviewed: readonly (ReviewedOperationRef & { readonly vulnClass: string })[]
   /** The run's known routes: a board lead names no origin, so its route's own origin is used. */
   readonly routes: readonly {
@@ -359,14 +369,16 @@ const excluded = (sourceLeadRef: string, reason: SourceReviewExclusion): SourceD
   reason,
 })
 
-/** The exclusion an operation settled outside this pass earns, or `null`. */
+/** The exclusion a contract settled on the operation outside this pass earns, or `null`. */
 function settledExclusionOf(
   { proved, corroborated, reviewed }: SourceReviewFactsOfRun,
   subject: SourceReviewSubject,
   vulnClass: string,
 ): SourceReviewExclusion | null {
-  if (proved.some(o => coversOperation(o, subject))) return 'already_proved'
-  if (corroborated.some(o => coversOperation(o, subject))) return 'already_corroborated'
+  const settles = (o: SettledOperationRef): boolean =>
+    (o.vulnClass === null || settlesReviewOf(o.vulnClass, vulnClass)) && coversOperation(o, subject)
+  if (proved.some(settles)) return 'already_proved'
+  if (corroborated.some(settles)) return 'already_corroborated'
   return reviewed.some(
     r =>
       normalizeOrigin(r.origin) === normalizeOrigin(subject.origin) &&

@@ -36,6 +36,7 @@ export interface RecordedConfirmedOperation {
   readonly method: string
   readonly path: string
   readonly opId: string | undefined
+  readonly vulnClass: string
 }
 
 export interface RecordingFindingSink {
@@ -65,8 +66,8 @@ export function createRecordingFindingSink(
     coverage: { report: entry => coverage.push(entry) },
     metrics: { confirmedPersisted: 0 },
     trace: { count: (name, by = 1) => traceCounts.set(name, (traceCounts.get(name) ?? 0) + by) },
-    onConfirmedOperation: (origin, method, path, opId) =>
-      confirmedOperations.push({ origin, method, path, opId }),
+    onConfirmedOperation: (origin, method, path, opId, vulnClass) =>
+      confirmedOperations.push({ origin, method, path, opId, vulnClass }),
     ...deps.observers,
   }
   const real = createFindingSink({

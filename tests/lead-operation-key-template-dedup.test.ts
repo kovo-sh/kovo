@@ -125,7 +125,7 @@ test('digit-bearing static words stay literal in lead keys, so a confirmed one n
   )
 
   const ledger = createConfirmedOperationLedger()
-  ledger.observe(ORIGIN, 'GET', '/api/search-v2')
+  ledger.observe(ORIGIN, 'GET', '/api/search-v2', undefined, null)
   const { leads } = selectWireLeads({
     rows: [row('kis-del', '/api/delete-account')],
     confirmed: ledger.operations(),

@@ -428,8 +428,8 @@ export function openRunSession(
       coverage,
       metrics,
       trace,
-      onConfirmedOperation: (origin, method, path, opId) => {
-        confirmedOperations.observe(origin, method, path, opId)
+      onConfirmedOperation: (origin, method, path, opId, vulnClass) => {
+        confirmedOperations.observe(origin, method, path, opId, vulnClass)
         trace.count('seam.lead.confirmed_observed')
       },
     },

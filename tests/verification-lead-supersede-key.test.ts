@@ -135,14 +135,14 @@ function gqlRow(opId: string): SealedKisRow {
 
 test('in-session: the selector keeps the opId in the saved key and #A never suppresses #B', () => {
   const kept = createConfirmedOperationLedger()
-  kept.observe(ORIGIN, 'POST', ROTATE, DELETE)
-  kept.observe(ORIGIN, 'POST', ROTATE)
+  kept.observe(ORIGIN, 'POST', ROTATE, DELETE, null)
+  kept.observe(ORIGIN, 'POST', ROTATE, undefined, null)
   const res = selectWireLeads({ rows: [gqlRow(CREATE)], confirmed: kept.operations() })
   assert.equal(res.leads.length, 1, 'a different / missing opId does not suppress the lead')
   assert.equal(res.leads[0]!.operationKey, `POST ${ROTATE}#${CREATE}`)
 
   const same = createConfirmedOperationLedger()
-  same.observe(ORIGIN, 'POST', ROTATE, CREATE)
+  same.observe(ORIGIN, 'POST', ROTATE, CREATE, null)
   const res2 = selectWireLeads({
     rows: [gqlRow(CREATE)],
     confirmed: same.operations(),

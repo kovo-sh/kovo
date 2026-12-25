@@ -288,16 +288,26 @@ export function planTier2JudgedPass(session: Tier2JudgedSession): Tier2JudgedPla
 function sourceFactsOf(session: Tier2JudgedSession, { boardLeads }: Tier2JudgedPlan) {
   const { storage } = session.graph
   const runId = session.run.id
+  const everyLead = storage.listVerificationLeadsForRun(runId, { includeSuperseded: true })
+  const classOfLead = new Map(everyLead.map(l => [l.id, l.vulnClass]))
   return {
     boardLeads,
     proved: [
       ...session.confirmedOperations.operations(),
-      // A resumed run's earlier confirmations are on the leads they superseded.
-      ...storage
-        .listVerificationLeadsForRun(runId, { includeSuperseded: true })
-        .filter(l => l.supersededByFindingId !== null),
+      // A resumed run's earlier confirmations are on the leads they superseded. A confirm supersedes leads of every class,
+      // so the lead's own class is not the proved one: the row is classless and settles the whole operation.
+      ...everyLead
+        .filter(l => l.supersededByFindingId !== null)
+        .map(({ origin, operationKey }) => ({ origin, operationKey, vulnClass: null })),
     ],
-    corroborated: storage.listPolicyCorroboratedAssessmentsForRun(runId),
+    // An assessment names its lead, whose class is the contract that was argued.
+    corroborated: storage
+      .listPolicyCorroboratedAssessmentsForRun(runId)
+      .map(({ origin, operationKey, leadId }) => ({
+        origin,
+        operationKey,
+        vulnClass: classOfLead.get(leadId) ?? null,
+      })),
     reviewed: storage.listSourceEvidencedFindingsForRun(runId),
     routes: judgedRoutesOf(session),
     approvedOrigins: session.approvedCandidateOrigins,

@@ -169,10 +169,16 @@ test('predicate 1: a non-2xx, anonymous, or unbound probe never admits', () => {
 
 test('predicate 2: a Tier 1 confirmed operation (finding ledger or kernel-confirmed capsule) suppresses, opId-aware', () => {
   const ledger = createConfirmedOperationLedger()
-  ledger.observe('HTTP://127.0.0.1:4410', 'post', '/api/orgs/{orgId}/api-keys/rotate')
+  ledger.observe(
+    'HTTP://127.0.0.1:4410',
+    'post',
+    '/api/orgs/{orgId}/api-keys/rotate',
+    undefined,
+    null,
+  )
   assert.deepEqual(dropsOf([admissible()], ledger.operations()), { operation_already_confirmed: 1 })
   const other = createConfirmedOperationLedger()
-  other.observe(ORIGIN, 'POST', '/api/orgs/42/api-keys/revoke')
+  other.observe(ORIGIN, 'POST', '/api/orgs/42/api-keys/revoke', undefined, null)
   assert.equal(select([admissible()], other.operations()).leads.length, 1)
   const confirmedCapsule = row(
     'ok',
@@ -192,7 +198,7 @@ test('predicate 2: a Tier 1 confirmed operation (finding ledger or kernel-confir
       },
     ])
   const a = createConfirmedOperationLedger()
-  a.observe(ORIGIN, 'POST', '/graphql', 'gql:mutation:rotateKeys')
+  a.observe(ORIGIN, 'POST', '/graphql', 'gql:mutation:rotateKeys', null)
   const res = select([gql('g1', 'rotateKeys'), gql('g2', 'renameWidget')], a.operations())
   assert.deepEqual(
     res.leads.map(l => l.operationKey),
@@ -224,7 +230,7 @@ test('predicate 2 scope: a kernel-confirmed oracle suppresses only its own oracl
   })
   // The Tier 1 findings ledger reports no oracle: it covers every oracle (fail closed).
   const ledger = createConfirmedOperationLedger()
-  ledger.observe(ORIGIN, 'GET', '/items/9')
+  ledger.observe(ORIGIN, 'GET', '/items/9', undefined, null)
   assert.deepEqual(dropsOf([read('ten', 'tenancy_canary', 'rejected')], ledger.operations()), {
     operation_already_confirmed: 1,
   })
