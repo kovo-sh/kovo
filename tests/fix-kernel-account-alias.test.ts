@@ -24,7 +24,7 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
+import { buildCompositeVerifyOptionsFromGrant } from './helpers/composite-grant-test-options.ts'
 import '../src/server/terminal-oracle-registry.ts'
 
 const ORIGIN = 'https://api.example.test'

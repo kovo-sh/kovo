@@ -2,10 +2,7 @@ import type { VerificationTier } from '../../../domain.ts'
 import { agentScriptProofEnvelopeSchema, declarativeReplaySpecSchema, floorRecipeEnvelopeSchema, replaySpecOrigins } from '../../../replay-spec.ts'
 import type { AgentScriptProofEnvelope, DeclarativeReplaySpec, ReplayAssertionOutcome } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../../boundary/transport/broker.ts'
-import type { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
-import type { ScopedBrowser } from '../../boundary/browser/scoped-browser.ts'
 import type { Store } from '../../store.ts'
-import type { WorkerBackend } from '../../runtime/sandbox/worker-backend.ts'
 import { validateReplayAgentScriptEnvelope } from '../../proof-receipt.ts'
 import type { ProofReceipt, ProofReceiptMode, ReceiptVerification } from '../../proof-receipt.ts'
 import { outcomeText, payloadSha256, retestPersistedProveArtifact } from './replay-prove-retest.ts'
@@ -25,9 +22,6 @@ export type RetestVerdict = 'reproduced' | 'fixed' | 'inconclusive'
 export interface VerifyReplaySpecParams {
   spec: DeclarativeReplaySpec | unknown
   broker: RequestBroker
-  browser?: ScopedBrowser
-  canaryBroker?: CanaryBroker
-  backend: WorkerBackend
   /** Host path of the read-only repo mount; required for static_ast_proof. */
   reposDir?: string
   grant: Grant

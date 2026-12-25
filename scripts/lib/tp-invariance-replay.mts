@@ -22,7 +22,7 @@ import {
   type ReceiptOobEvent,
 } from '../../src/server/proof-receipt.ts'
 import '../../src/server/terminal-oracle-registry.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../../src/server/verify/replay/composite-grant-helpers.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../../tests/helpers/composite-grant-test-options.ts'
 import {
   BASE_TS,
   compositeEntries,

@@ -28,7 +28,7 @@ import {
   isSyntheticSentinelCredentiallessEntry,
 } from '../src/server/kernel/invariants/credential-provenance.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
+import { buildCompositeVerifyOptionsFromGrant } from './helpers/composite-grant-test-options.ts'
 import '../src/server/terminal-oracle-registry.ts'
 
 const ORIGIN = 'https://portal.acme.test'

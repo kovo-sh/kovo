@@ -32,7 +32,7 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { HostFactLog, resolveCanonicalArm } from '../src/server/host-fact-log.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
+import { buildCompositeVerifyOptionsFromGrant } from './helpers/composite-grant-test-options.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { isPrivilegedActorOrRole } from '../src/server/v8-oracle-hydrate.ts'

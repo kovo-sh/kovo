@@ -832,22 +832,6 @@
           "outcomes[outcomeKey(o)] ="
         ]
       }
-    ],
-    "src/server/verify/replay/composite-grant-helpers.ts": [
-      {
-        "symbol": "buildCompositeVerifyOptionsFromGrant",
-        "binding": "personaRoleLabels",
-        "uses": [
-          "personaRoleLabels[handle] ="
-        ]
-      },
-      {
-        "symbol": "buildCompositeVerifyOptionsFromGrant",
-        "binding": "personaOriginAllowlists",
-        "uses": [
-          "personaOriginAllowlists[handle] ="
-        ]
-      }
     ]
   }
 }

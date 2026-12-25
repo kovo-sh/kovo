@@ -15,7 +15,6 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
-import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import {
   buildPersistedProveArtifact,
   proveArtifactStorageRow,
@@ -32,7 +31,6 @@ import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
-import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 /** Never valid UTF-8, with a NUL and a CRLF inside: any text round trip changes it. */
 const OCTETS = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x00, 0xff, 0xfe, 0xc3, 0x28, 0x0a])
@@ -166,8 +164,6 @@ interface Retest {
 }
 type Run = (origin: string, grant: Grant, artifact: PersistedProveArtifact) => Promise<Retest>
 
-/** A retest never execs a sandbox worker: the Docker exec boundary fails loudly if anything reaches it. */
-const NO_EXEC_BACKEND: WorkerBackend = stubWorkerBackend()
 
 /** Verify-Fix over the artifact persisted in a real primed `Store`. */
 const replayRetest: Run = async (origin, grant, artifact) => {
@@ -183,7 +179,6 @@ const replayRetest: Run = async (origin, grant, artifact) => {
     const params: VerifyReplaySpecParams = {
       spec: { kind: 'http_chain', origin, steps: [] },
       broker: new SealedRunBroker({ rejectUnauthorized: false }),
-      backend: NO_EXEC_BACKEND,
       grant,
       signal: AbortSignal.timeout(30_000),
       storage,

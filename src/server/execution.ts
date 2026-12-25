@@ -659,7 +659,7 @@ export class Execution {
     signal?: AbortSignal,
   ): Promise<PatchProposal> {
     const host: PatchWorkflowHost = {
-      storage: this.storage, broker: this.broker, browser: this.browser, canaryBroker: this.canaryBroker,
+      storage: this.storage, broker: this.broker,
       backend: this.backend, labRunner: this.labRunner, claimRegistry: this.claimRegistry,
       projectReposMount: projectId => this.projectReposMount(projectId),
       getLabTargetHandle: id => this.getLabTargetHandle(id),

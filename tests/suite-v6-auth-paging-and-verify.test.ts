@@ -46,7 +46,6 @@ import {
 import { redact } from '../src/server/redact.ts'
 import { Store } from '../src/server/store.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
-import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 
@@ -924,9 +923,7 @@ describe('v6-verifier-harden', () => {
     return verifyReplaySpec({
       spec,
       broker: new RequestBroker({ rejectUnauthorized: false }),
-      backend: new LocalJqBackend(),
       grant: grantFor(origin),
-      browser: browser as never,
       signal: AbortSignal.timeout(30_000),
     })
   }
@@ -1540,7 +1537,6 @@ describe('v6-verify-loop', () => {
       const result = await verifyReplaySpec({
         spec,
         broker: new RequestBroker(),
-        backend: new LocalJqBackend(),
         grant: grantFor(origin),
         signal: AbortSignal.timeout(30_000),
       })

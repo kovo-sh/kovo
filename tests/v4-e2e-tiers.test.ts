@@ -892,7 +892,6 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
           ],
         },
         broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(),
         storage,
         runId,
         grant: makeLabGrant(fx.origin),
@@ -980,7 +979,6 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       res = await verifyReplaySpec({
         spec: parsed.data,
         broker,
-        backend: new LinuxWorkerBackend(),
         grant: makePublicGrant(pubOrigin, { tier: 2 }),
         signal: AbortSignal.timeout(15_000),
       })
@@ -1029,24 +1027,23 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       assertionsJq: '{ controlPassed: (.sqlTimeDiff.controlPassed // true), confirmed: (.sqlTimeDiff.passed // false), observed: "timing_diff", expected: "no timing overlap" }',
     }
     const broker = new SealedRunBroker({ rejectUnauthorized: false })
-    const backend = new LinuxWorkerBackend()
     const grant = makeLabGrant(fx.origin, { tier: 3 })
 
     mode = 'pass'
     const okRes = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      verifyReplaySpec({ spec: baseSpec as unknown as Parameters<typeof verifyReplaySpec>[0]['spec'], broker, backend, grant, signal: AbortSignal.timeout(45_000) }),
+      verifyReplaySpec({ spec: baseSpec as unknown as Parameters<typeof verifyReplaySpec>[0]['spec'], broker, grant, signal: AbortSignal.timeout(45_000) }),
     )
     assert.equal(okRes.verdict, 'confirmed')
 
     mode = 'jitter'
     const jitterRes = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      verifyReplaySpec({ spec: baseSpec as unknown as Parameters<typeof verifyReplaySpec>[0]['spec'], broker, backend, grant, signal: AbortSignal.timeout(45_000) }),
+      verifyReplaySpec({ spec: baseSpec as unknown as Parameters<typeof verifyReplaySpec>[0]['spec'], broker, grant, signal: AbortSignal.timeout(45_000) }),
     )
     assert.notEqual(jitterRes.verdict, 'confirmed')
 
     mode = 'short'
     const shortRes = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      verifyReplaySpec({ spec: baseSpec as unknown as Parameters<typeof verifyReplaySpec>[0]['spec'], broker, backend, grant, signal: AbortSignal.timeout(45_000) }),
+      verifyReplaySpec({ spec: baseSpec as unknown as Parameters<typeof verifyReplaySpec>[0]['spec'], broker, grant, signal: AbortSignal.timeout(45_000) }),
     )
     assert.notEqual(shortRes.verdict, 'confirmed')
   })
@@ -1067,7 +1064,6 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
         ],
       },
       broker,
-      backend: new LinuxWorkerBackend(),
       grant: makePublicGrant(pubOrigin, { tier: 2 }),
       signal: AbortSignal.timeout(15_000),
     })
@@ -1996,7 +1992,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
           ],
         },
         broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -2213,7 +2208,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
           ],
         },
         broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -2407,7 +2401,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
           ],
         } as unknown,
         broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { personas: personaMap, secrets: [{ placeholder: '[redacted]', value: jwt }] }),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -2765,7 +2758,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
             assertionsJq: '{ controlPassed: (.sqlDiff.controlPassed == true), confirmed: (.sqlDiff.passed == true), observed: ("passed=" + (.sqlDiff.passed | tostring)), expected: "sqlDiff.passed=false" }',
           } as unknown,
           broker: new SealedRunBroker({ rejectUnauthorized: false }),
-          backend: new LinuxWorkerBackend(),
           grant: makeLabGrant(fx.origin),
           signal: AbortSignal.timeout(30_000),
         }),
@@ -2799,7 +2791,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       verifyReplaySpec({
         spec: parsed.data,
         broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { tier: 3 }),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -2832,7 +2823,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
           ],
         },
         broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -2861,7 +2851,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
           postCheckStep: { id: 'chk', role: 'probe', description: 'Check wallet', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/wallet' } },
         },
         broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -2900,7 +2889,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
           ],
         },
         broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { personas: personaMap }),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -3683,7 +3671,6 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
           ],
         },
         broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(),
         storage,
         runId,
         grant: makeLabGrant(fx.origin),
@@ -3724,7 +3711,6 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
           ],
         },
         broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -3759,7 +3745,6 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
           ],
         } as unknown,
         broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { personas: personaMap, secrets: [{ placeholder: '[redacted]', value: origJwt }] }),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -3790,7 +3775,6 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
           ],
         },
         broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { tier: 2, sandboxWriteAllowlist: allowlist }),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -3838,7 +3822,6 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
           ],
         },
         broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(),
         storage,
         runId,
         grant: makeLabGrant(fx.origin, { personas: personaMap }),
@@ -3921,7 +3904,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
     const confirmed = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       verifyReplaySpec({
         spec: vulnSpec, broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(), grant: makeLabGrant(handle.origin), signal: AbortSignal.timeout(30_000),
+        grant: makeLabGrant(handle.origin), signal: AbortSignal.timeout(30_000),
       }),
     )
     assert.equal(confirmed.verdict, 'confirmed')
@@ -3941,7 +3924,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
     const after = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       retestReplaySpec({
         spec: vulnSpec, broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        backend: new LinuxWorkerBackend(), grant: makeLabGrant(handle.origin), signal: AbortSignal.timeout(30_000),
+        grant: makeLabGrant(handle.origin), signal: AbortSignal.timeout(30_000),
       }),
     )
     assert.equal(after.verdict, 'fixed')
@@ -3967,7 +3950,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
           paramName: 'q', paramLocation: 'query', baselineValue: '1', quoteStyle: 'numeric',
           assertionsJq: '{ controlPassed: (.sqlDiff.controlPassed == true), confirmed: (.sqlDiff.passed == true), observed: ("passed=" + (.sqlDiff.passed | tostring)), expected: "sqlDiff.passed=false" }',
         } as unknown,
-        broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         storage, runId, grant: makeLabGrant(fx.origin), signal: AbortSignal.timeout(30_000),
       }),
     )
@@ -3995,7 +3978,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
           paramName: 'id', paramLocation: 'xml', baselineValue: '1', quoteStyle: 'numeric',
           assertionsJq: '{ controlPassed: (.sqlDiff.controlPassed == true), confirmed: (.sqlDiff.passed == true), observed: ("passed=" + (.sqlDiff.passed | tostring)), expected: "sqlDiff.passed=false" }',
         } as unknown,
-        broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         grant: makeLabGrant(fx.origin, { tier: 3 }), signal: AbortSignal.timeout(30_000),
       }),
     )
@@ -4009,7 +3992,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
           paramName: 'id', paramLocation: 'xml', delayMs: 1500,
           assertionsJq: '{ controlPassed: (.sqlTimeDiff.controlPassed // true), confirmed: (.sqlTimeDiff.passed // true), observed: "time_diff", expected: "no delay" }',
         } as unknown,
-        broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         grant: makeLabGrant(fx.origin, { tier: 3 }), signal: AbortSignal.timeout(30_000),
       }),
     )
@@ -4044,7 +4027,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
             { id: 'p1', role: 'probe', description: 'Patch as B', request: { origin: fx.origin, method: 'PATCH', pathAndQuery: '/api/orders/{{oid}}', persona: 'persona_b', jsonBody: { status: 'hijacked' } } },
           ],
         },
-        broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         grant: makeLabGrant(fx.origin, { tier: 3, personas: personaMap, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -4077,7 +4060,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
             { id: 'p1', role: 'probe', description: 'Nested resolver leak', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/graphql', persona: 'persona_b', jsonBody: { query: '{ me { org(id:"org_a") { billingInvoices { id amount } } } }' } } },
           ],
         },
-        broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         grant: makeLabGrant(fx.origin, { personas: personaMap }),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -4119,7 +4102,6 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
       }
     })
     const broker = new SealedRunBroker({ rejectUnauthorized: false })
-    const backend = new LinuxWorkerBackend()
     const grant = makeLabGrant(fx.origin)
 
     const rMass = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
@@ -4133,7 +4115,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
             { id: 'p1', role: 'probe', description: 'Verify persisted', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/me' } },
           ],
         },
-        broker, backend, grant, signal: AbortSignal.timeout(30_000),
+        broker, grant, signal: AbortSignal.timeout(30_000),
       }),
     )
     assert.equal(rMass.verdict, 'confirmed')
@@ -4148,7 +4130,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
           poisonHeaders: { 'X-Forwarded-Host': 'evil.invalid' },
           assertionsJq: '{ controlPassed: (.control.status == 200), confirmed: (.verify.status == 200 and (.verify.headers["x-cache"] == "HIT") and (.verify.body | contains("evil.invalid"))), observed: .verify.bodyPreview, expected: "clean cached response" }',
         } as unknown,
-        broker, backend, grant, signal: AbortSignal.timeout(30_000),
+        broker, grant, signal: AbortSignal.timeout(30_000),
       }),
     )
     assert.equal(rCache.verdict, 'confirmed')
@@ -4163,7 +4145,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
             { id: 'p1', role: 'probe', description: 'XXE canary', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/xml', textBody: '<!DOCTYPE x [<!ENTITY d SYSTEM "{{canary_url}}">]><x>&d;</x>' } },
           ],
         },
-        broker, backend, canaryBroker: canary, grant, signal: AbortSignal.timeout(30_000),
+        broker, grant, signal: AbortSignal.timeout(30_000),
       }),
     )
     assert.equal(rXxe.verdict, 'confirmed')
@@ -4659,7 +4641,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
     }
     const before = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       verifyReplaySpec({
-        spec, broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        spec, broker: new SealedRunBroker({ rejectUnauthorized: false }),
         grant: makeLabGrant(handle.origin), signal: AbortSignal.timeout(30_000),
       }),
     )
@@ -4681,7 +4663,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
     const { retestReplaySpec } = await import('../src/server/verify/replay/replay-verifier.ts')
     const after = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       retestReplaySpec({
-        spec, broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        spec, broker: new SealedRunBroker({ rejectUnauthorized: false }),
         grant: makeLabGrant(handle.origin), signal: AbortSignal.timeout(30_000),
       }),
     )
@@ -4799,7 +4781,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
             { id: 'cl1', role: 'cleanup', description: 'Delete synthetic order', request: { origin: fx.origin, method: 'DELETE', pathAndQuery: '/orders/{{oid}}', persona: 'persona_a' } },
           ],
         },
-        broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         grant: makeLabGrant(fx.origin, { tier: 3, personas: personaMap, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -4816,7 +4798,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
           burst: Array.from({ length: 5 }, () => ({ origin: fx.origin, method: 'POST', pathAndQuery: '/orders/race_1/refund', persona: 'persona_b', jsonBody: {} })),
           postCheckStep: { id: 'chk', role: 'probe', description: 'Check credits', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/wallet', persona: 'persona_a' } },
         },
-        broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         grant: makeLabGrant(fx.origin, { tier: 3, personas: personaMap, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         signal: AbortSignal.timeout(30_000),
       }),
