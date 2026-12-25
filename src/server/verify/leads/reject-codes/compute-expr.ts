@@ -3,11 +3,14 @@ import type { OracleRejectCodes } from './types.ts'
 /**
  * `compute_expr` settlement reject codes. The kernel verdict is the sealed `algebraic_eval` round's
  * (`kernel/causal/adapters/algebraic-eval-adapter.ts`): its `causal_*` stage codes live in the `causal-proof`
- * registry, so this registry holds only the host's pre-kernel evidence gaps.
+ * registry, so this registry holds the host's pre-kernel evidence gaps and the `algebraic_eval` effect codes.
  */
 export const COMPUTE_EXPR_REJECT_CODES: OracleRejectCodes = {
   registry: 'compute-expr',
-  kernel: {},
+  kernel: {
+    // RLP-03: the benign control was not served, so the evaluation was never judged against it: a re-scriptable gap.
+    control_not_ok: 'flash_suppliable',
+  },
   host: {
     // compute_expr / stored compute settlement (`projector/builders/compute-expr.ts`) evidence gaps: no host math
     // challenge, benign control, stored baseline or readback, so the kernel never judged the claim (never a refutation).
@@ -28,7 +31,6 @@ export const COMPUTE_EXPR_REJECT_CODES: OracleRejectCodes = {
     challenge_trivial: true,
     challenge_unsolved: true,
     control_lacks_literal: true,
-    control_not_ok: true,
     eval_request_carries_expr: true,
     operand_outside_expr: true,
     // ADMIN-TEMPLATE-PREVIEW-STAGE2: a privileged actor's arithmetic on a surface a declared low/anon replay is denied.

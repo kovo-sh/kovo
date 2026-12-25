@@ -61,6 +61,11 @@ export const SHARED_REJECT_CODES: OracleRejectCodes = {
     // between readbacks is a scheduling artifact; out-of-order arms are an ordering artifact; an absent / malformed arm
     // or a non-substantive readback is missing evidence; malformed field / state paths are a malformed declaration.
     intervening_mutation: 'flash_suppliable',
+    // RLP-03: an ordering artifact or a failed valid control is a re-scriptable setup gap, and an unserved probe never
+    // exercised the claim: none refutes it.
+    order_violation: 'flash_suppliable',
+    valid_control_failed: 'flash_suppliable',
+    probe_not_ok: 'inconclusive',
     // C63-W1D: v8 access-differential / terminal-stub glue (kernel/oracles/family-3..5, terminal-oracle-registry),
     // newly AST-visible after the verbatim split; pinned at the runtime default (unknown -> inconclusive).
     variant_rejected: 'inconclusive',
@@ -98,10 +103,8 @@ export const SHARED_REJECT_CODES: OracleRejectCodes = {
     // C-BIND-2 (`operationBindingSuffix`): a control / arm DECODED to a different operation than the probe / baseline
     // (query_differential unprefixed; protocol-state oracles prefix their id). An undecoded one is `*_operation_unobserved`.
     operation_unbound: true,
-    order_violation: true,
     origin_mismatch: true,
     principal_not_distinct: true,
-    probe_not_ok: true,
     readback_operation_mismatch: true,
     redeem1_not_successful: true,
     redeem2_not_successful: true,
@@ -113,6 +116,5 @@ export const SHARED_REJECT_CODES: OracleRejectCodes = {
     same_principal_credential_fingerprint: true,
     self_read_no_canary: true,
     target_mismatch: true,
-    valid_control_failed: true,
   },
 }

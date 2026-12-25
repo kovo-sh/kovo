@@ -408,6 +408,15 @@ export const answersQuestion = (settled: ReviewedQuestion, claimed: ReviewedQues
   (settled.actor === claimed.actor || settled.actor === 'unscoped' || claimed.actor === 'unscoped')
 
 /**
+ * Whether a kernel refutation of `settled` leaves nothing to argue for `claimed`: one contract, and actors no
+ * wider than the ones judged. Directional, unlike {@link answersQuestion}: a refuted cross-tenant read says nothing about
+ * a claim that names no actors, while an unscoped refutation covers every actor pairing of its contract.
+ */
+export const refutesQuestion = (settled: ReviewedQuestion, claimed: ReviewedQuestion): boolean =>
+  settled.contract === claimed.contract &&
+  (settled.actor === claimed.actor || settled.actor === 'unscoped')
+
+/**
  * Whether two classes ask one identical question, e.g. a stored Tier 3 row's and a new verdict's: the exact contract and
  * actors a source-only case is grouped by. Never {@link answersQuestion}, which is not transitive: an `unscoped` row
  * would meet both a cross-tenant and a same-tenant verdict, so completion order would decide which convictions are kept.

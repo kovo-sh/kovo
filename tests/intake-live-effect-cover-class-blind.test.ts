@@ -1,6 +1,6 @@
 /**
- * Rung-1 (<1s, pure): a sealed live effect argued on an operation drops a board lead on that operation only when the
- * sealed review argues the post's own contract. A lead for an unrelated class (a query differential on an operation
+ * Rung-1 (<1s, pure): a sealed live effect argued on an operation never drops a board lead at intake; the pass excludes a
+ * same-question post once that review settled (`sealedExclusionOf`). A lead for an unrelated class (a query differential on an operation
  * whose access-control effect is argued) is its own source review, never silently dropped before that review abstains.
  */
 import assert from 'node:assert/strict'
@@ -91,11 +91,11 @@ test('a board lead of another contract on a live-effect operation is still sourc
   assert.deepEqual(intakeKinds(postOf('xss_stored')), ['review', 'board_lead:xss_stored'])
 })
 
-test('a same-question board lead on the operation is the sealed review, and stays excluded', () => {
+test('a same-question board lead stays open at intake: only the settled sealed review may exclude it', () => {
   for (const oracle of ['intra_tenant_rbac', 'bfla', 'unspecified', null])
     assert.deepEqual(
       intakeKinds(postOf(oracle)),
-      ['review', 'covered_by_live_effect'],
+      ['review', `board_lead:${oracle ?? 'unspecified'}`],
       String(oracle),
     )
 })

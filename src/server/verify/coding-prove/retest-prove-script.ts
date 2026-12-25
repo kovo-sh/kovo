@@ -23,6 +23,7 @@
  */
 import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { isProbeRefusalCode } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -398,15 +399,20 @@ function classifySettled(outcome: ProofScriptOutcome): {
   // Round 1 re-confirmed, Round 2 did not: the contract violation still partially reproduces, never `fixed`.
   if (outcome.round === 2) return { verdict: 'inconclusive', reasonCode: 'retest_round2_diverged' }
   if (!outcome.reasonCode) return { verdict: 'inconclusive', reasonCode: 'retest_unsettled' }
-  // `fixed` needs a positive, explicitly classified kernel refutation; a host setup / plumbing code (e.g. a 503 on the
+  // `fixed` needs a positive, explicitly classified kernel refutation, or the kernel's refusal code for this proof's own
+  // probe (no refutation of a sibling attempt, but the patched target denying the reproduced access); a host setup / plumbing code (e.g. a 503 on the
   // owner setup) or an unclassified code never judged the probe, so it stays inconclusive (fail closed).
   const code = outcome.reasonCode
-  if (!isKernelRefutation(code)) {
+  if (!isKernelRefutation(code) && !isProbeRefusalCode(code)) {
     const rejectClass = isClassifiedRejectCode(code)
       ? classifyKernelRejectCode(code)
       : 'unclassified'
     return { verdict: 'inconclusive', reasonCode: `retest_rejected_${rejectClass}` }
   }
+  // Either must rest on a decisive probe the target answered with an access decision: a missing / ambiguous probe
+  // or an undecided answer (a 5xx, a 429, a dead session) observed no fixed control (NEON-01c).
+  if (outcome.decisive?.probe?.accessDecision !== 'observed')
+    return { verdict: 'inconclusive', reasonCode: 'retest_probe_access_unobserved' }
   return { verdict: 'fixed', reasonCode: `kernel_refuted:${outcome.reasonCode}` }
 }
 

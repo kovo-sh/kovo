@@ -264,17 +264,17 @@ test('the attorney pass reviews and stores the served alternate of a refused own
 
 test('F-17: a sibling of another contract on the operation is argued whatever the live effect settled', async t => {
   const board = [post('render', 'xss_stored'), post('untagged', null)]
-  for (const [label, key] of [
-    [VIOLATED, 'judged'],
-    [OPEN, 'abstain.label_intentionally_open'],
+  for (const [label, key, untagged] of [
+    [VIOLATED, 'judged', 'already_corroborated'],
+    [OPEN, 'abstain.label_intentionally_open', 'covered_by_live_effect'],
   ] as const) {
     const { argued, outcomes } = await siblingRun(t, label, 'query_differential', board)
     assert.deepEqual(argued.toSorted(), ['render', 'sealed', 'sibling'])
     assert.deepEqual(outcomes, {
       [key]: 1,
       source_evidenced: 2,
-      // The untagged post is an access-control claim: the sealed review argues it.
-      'source_excluded.covered_by_live_effect': 1,
+      // The untagged post is an access-control claim: the settled sealed review answered it.
+      [`source_excluded.${untagged}`]: 1,
     })
   }
 })

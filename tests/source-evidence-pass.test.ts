@@ -930,7 +930,7 @@ describe('intake exclusions and limits', () => {
     assert.equal(one([blocked], [snapshot], { corroborated: op }), 'already_corroborated')
     const reviewed = [{ ...op[0]!, vulnClass: 'intra_tenant_rbac' }]
     assert.equal(one([blocked], [snapshot], { reviewed }), 'already_source_reviewed')
-    // A live effect argued on the operation drops the board post on it.
+    // A live effect argued on the operation leaves the board post open until that review settles.
     const post = {
       id: 'post-1',
       area: 'src',
@@ -942,10 +942,7 @@ describe('intake exclusions and limits', () => {
     const live = destructiveReject('without_peer_refusal')
     assert.equal(one([], [], { boardLeads: [post] }), 'board_lead')
     assert.equal(one([], [], { boardLeads: [post], approvedOrigins: [] }), 'no_approved_origin')
-    assert.deepEqual(intakeOf([blocked], [live], { boardLeads: [post] }), [
-      'review',
-      'covered_by_live_effect',
-    ])
+    assert.deepEqual(intakeOf([blocked], [live], { boardLeads: [post] }), ['review', 'board_lead'])
     // The sealed RBAC review argues a same-tenant role question: a cross-tenant post on the operation is its own review.
     const crossTenant = { ...post, oracle: 'bola' }
     assert.deepEqual(intakeOf([blocked], [live], { boardLeads: [crossTenant] }), [
@@ -1021,24 +1018,17 @@ describe('intake exclusions and limits', () => {
       ['intra_tenant_rbac', 'bola'],
       ['bola', 'intra_tenant_rbac'],
     ]) {
-      // The sealed same-tenant review, over the source or a live effect, answers the role claim, never the
-      // cross-tenant one.
-      const rowsOf = (covered: string) =>
-        oracles.map(oracle => (oracle === 'bola' ? openCase('bola') : covered))
+      // The sealed same-tenant source review answers the role claim, never the cross-tenant one; a live effect covers
+      // neither before its review settles.
       assert.deepEqual(boardOf(snapshot, oracles), [
         'source_review',
-        ...rowsOf('covered_by_kernel_reject'),
+        ...oracles.map(o => (o === 'bola' ? openCase('bola') : 'covered_by_kernel_reject')),
       ])
-      assert.deepEqual(boardOf(live, oracles), ['review', ...rowsOf('covered_by_live_effect')])
+      assert.deepEqual(boardOf(live, oracles), ['review', ...oracles.map(openCase)])
     }
     // Clean twin: posts that are all covered open no review.
     const covered = ['intra_tenant_rbac', 'intra_tenant_rbac']
     assert.deepEqual(boardOf(snapshot, covered), ['source_review', 'covered_by_kernel_reject'])
-    assert.deepEqual(boardOf(live, ['bfla', null]), [
-      'review',
-      'covered_by_live_effect',
-      'covered_by_live_effect',
-    ])
   })
 
   test('a served-only witness is reviewed under its own snapshot id, whatever a refused one precedes it', () => {

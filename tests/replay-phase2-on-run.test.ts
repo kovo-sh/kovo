@@ -289,8 +289,8 @@ test('the production Phase 2 replays offline, convicts no decoy, and replays its
     leads: 1,
     boardLeads: 5,
     sealedEffects: 1,
-    sourceOnly: 3,
-    refusedByReason: { covered_by_live_effect: 1, unrouted_board_lead: 1 },
+    sourceOnly: 4,
+    refusedByReason: { unrouted_board_lead: 1 },
     tier2Confirmed: 1,
     tier3Confirmed: 1,
     argued: 4,
@@ -299,7 +299,7 @@ test('the production Phase 2 replays offline, convicts no decoy, and replays its
       source_evidenced: 1,
       'source_abstain.label_insufficient_evidence': 1,
       'source_abstain.span_unverified': 1,
-      'source_excluded.covered_by_live_effect': 1,
+      'source_excluded.already_corroborated': 1,
       'source_excluded.unrouted_board_lead': 1,
     },
     failure: null,
@@ -347,8 +347,8 @@ describe('the CLI process', { concurrency: true }, () => {
       leads: 1,
       boardLeads: 5,
       sealedEffects: 1,
-      sourceOnly: 3,
-      refusedByReason: { covered_by_live_effect: 1, unrouted_board_lead: 1 },
+      sourceOnly: 4,
+      refusedByReason: { unrouted_board_lead: 1 },
       tier2Confirmed: 0,
       tier3Confirmed: 0,
       argued: 0,
@@ -368,7 +368,8 @@ describe('the CLI process', { concurrency: true }, () => {
     const out = await cli(t, run, '--run-dir', run.root, '--repo', run.repo, '--json')
     assert.equal(out.status, 1, out.stderr)
     const card = JSON.parse(out.stdout) as Phase2Scorecard
-    assert.equal(card.argued, 4)
+    // The sealed review settled nothing, so the post it would have covered is argued too.
+    assert.equal(card.argued, 5)
     assert.match(card.failure!, /^no attorney conversation submitted a verdict: ./)
     assert.ok(out.stderr.includes(card.failure!))
     run.assertUntouched()

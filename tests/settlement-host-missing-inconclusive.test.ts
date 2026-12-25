@@ -158,7 +158,7 @@ describe('host-missing settlement evidence is inconclusive, never refuted (n9 / 
       assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
       const clean = await prove(t, 'clean', 'tenancy_canary', mode, script)
       assert.equal(clean.confirmed, false, JSON.stringify(clean))
-      assert.equal(isKernelRefutation(clean.reasonCode ?? ''), true, JSON.stringify(clean))
+      assert.equal(clean.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(clean))
     })
   }
 
@@ -170,7 +170,7 @@ describe('host-missing settlement evidence is inconclusive, never refuted (n9 / 
     assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
     const clean = await prove(t, 'clean', 'tenancy_canary', 'write', script)
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
-    assert.equal(isKernelRefutation(clean.reasonCode ?? ''), true, JSON.stringify(clean))
+    assert.equal(clean.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(clean))
   })
 
   const preRegistration = (): string => {
