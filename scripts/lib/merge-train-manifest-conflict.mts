@@ -427,11 +427,8 @@ function runFencedRegen(row: RegistryRow, res: RegenResolution, c: MergeCtx): Me
     pre,
     blobAt(c.wt, c.base, row.path, c.env),
     () =>
-      measureBaseTree(
-        { repo: c.wt, rev: c.base, depsSource: c.depsSource },
-        row.path,
-        c.env,
-        wt => runRowTool(res.regen, wt, c.env),
+      measureBaseTree({ repo: c.wt, rev: c.base, depsSource: c.depsSource }, row.path, c.env, wt =>
+        runRowTool(res.regen, wt, c.env),
       ),
   )
   if (v.kind === 'shrink-only') return null

@@ -509,7 +509,12 @@ test('ratchetRegenVerdictOverBaseTree: growth the base tree measures is carried,
     return { kind: 'measured', text: baseTree } as const
   }
   // shrink-only over the committed copy: the base tree is never measured
-  const shrunk = ratchetRegenVerdictOverBaseTree(doc({ 'core/x.ts': 3 }), committed, committed, measure)
+  const shrunk = ratchetRegenVerdictOverBaseTree(
+    doc({ 'core/x.ts': 3 }),
+    committed,
+    committed,
+    measure,
+  )
   assert.deepEqual(shrunk, { kind: 'shrink-only' })
   assert.equal(measured, 0)
   // the base tree's own lagging hit: carried

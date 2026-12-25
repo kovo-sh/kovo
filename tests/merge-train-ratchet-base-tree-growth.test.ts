@@ -12,14 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -103,7 +96,17 @@ function fixture(t: TestContext, extra: Record<string, string>) {
   const resolveCli = () =>
     spawnSync(
       process.execPath,
-      [RESOLVER, '--worktree', dir, '--base', base, '--branch', 'agents/purge', '--deps-source', dir],
+      [
+        RESOLVER,
+        '--worktree',
+        dir,
+        '--base',
+        base,
+        '--branch',
+        'agents/purge',
+        '--deps-source',
+        dir,
+      ],
       { cwd: dir, env, encoding: 'utf8' },
     )
   const ledger = () => {
@@ -140,7 +143,10 @@ test('a key the branch adds past the base tree measurement still refuses with ra
   const recs = f.ledger()
   assert.equal(recs.length, 1)
   assert.equal(recs[0]!.reason, 'ratchet-growth')
-  assert.ok(recs[0]!.growth.some(g => g.includes('core/z.ts')), recs[0]!.growth.join('; '))
+  assert.ok(
+    recs[0]!.growth.some(g => g.includes('core/z.ts')),
+    recs[0]!.growth.join('; '),
+  )
   // main's own lagging hit is never blamed on the branch
   assert.ok(!recs[0]!.growth.some(g => g.includes('core/k.ts')), recs[0]!.growth.join('; '))
 })

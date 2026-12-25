@@ -168,11 +168,7 @@ const baseFacts = (base: string | null): Facts =>
  * the result must not exceed; null when the base tree lacks the file: every key is then new). Throws on a copy that
  * is not JSON (callers fail closed).
  */
-function ratchetRegenVerdict(
-  out: string,
-  pre: string,
-  base: string | null,
-): RatchetFenceVerdict {
+function ratchetRegenVerdict(out: string, pre: string, base: string | null): RatchetFenceVerdict {
   return verdictOf(out, factsOf(pre, 'pre-regen').facts, baseFacts(base), NO_FACTS)
 }
 
