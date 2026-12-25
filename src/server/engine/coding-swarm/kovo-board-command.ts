@@ -4,7 +4,10 @@
  * {@link KOVO_BOARD_USAGE} into the `bash` tool schema.
  */
 import { isExactOperation } from '../../core/url/exact-operation.ts'
-import { parseSourceOperationKey, splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import {
+  parseSourceOperationKey,
+  splitLeadOperationKey,
+} from '../../core/url/lead-operation-key.ts'
 import {
   APP_PRELUDE_FILE,
   KOVO_SHARED_DIR,

@@ -347,7 +347,10 @@ function selfReadOf(
       )
   const pathAndQuery = target || read?.pathAndQuery
   if (!pathAndQuery) return null
-  return { pathAndQuery, framingHeaders: replayFramingOf(read?.requestHeaders, 'ledger') ?? NO_FRAMING_HEADERS }
+  return {
+    pathAndQuery,
+    framingHeaders: replayFramingOf(read?.requestHeaders, 'ledger') ?? NO_FRAMING_HEADERS,
+  }
 }
 
 /**

@@ -6,7 +6,10 @@
  * The reviewer cases run the real `bindPinnedRepoReviewer` (store, git intake, turn driver, provider transport) against
  * a loopback `/v1/responses` server: only the model and the container exec boundary are stand-ins.
  */
-import { brandPhase1AbortSignal, brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
+import {
+  brandPhase1AbortSignal,
+  brandPhase2AbortSignal,
+} from '../src/server/core/lifecycle/phase-signals.ts'
 import { livePhase2Signal, repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -248,7 +251,13 @@ async function reviewerOver(t: TestContext, answer: Answer) {
         assignment: { id: 'w-sa-w1' } as never,
         secrets: [],
         turnSource: 'llm',
-        graph: { storage, signal: brandPhase1AbortSignal(signal), backend, profiles: [profile], runtime: liveHostRuntime },
+        graph: {
+          storage,
+          signal: brandPhase1AbortSignal(signal),
+          backend,
+          profiles: [profile],
+          runtime: liveHostRuntime,
+        },
       },
       config: { kind: 'run_pool' },
       repo,

@@ -32,7 +32,11 @@ export function stoppedAtSessionDeadline(
 }
 
 /** The scan's grant, its reads bound to the review: the approved origins, while the run is this session's. */
-function reviewGrantOf(e: V9EgressCtx, sessionDeadlineMs: number, signal: Phase2AbortSignal): Grant {
+function reviewGrantOf(
+  e: V9EgressCtx,
+  sessionDeadlineMs: number,
+  signal: Phase2AbortSignal,
+): Grant {
   const { host, run } = e
   const admitted = new Set(
     run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin),

@@ -4,7 +4,11 @@
  * the `seam.breaker.observed` / `seam.frontier.persisted` / `seam.session.closed` counters. `closeUnsettledRun` is
  * `Execution`'s backstop for a session that ended without settling its run row.
  */
-import { brandPhase2AbortSignal, type Phase1AbortSignal, type Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
+import {
+  brandPhase2AbortSignal,
+  type Phase1AbortSignal,
+  type Phase2AbortSignal,
+} from '../core/lifecycle/phase-signals.ts'
 import { type LiveRunGraph, type LiveRunSessionClose } from '../engine/live-adapters.ts'
 import { stoppedAtSessionDeadline } from '../engine/live-adjudicator-egress.ts'
 import {

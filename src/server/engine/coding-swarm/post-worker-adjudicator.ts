@@ -15,7 +15,10 @@
  *   - `dispose` aborts in-flight sends and every later round resolves `disposed` with zero requests sent; it records
  *     ONE `policy.tier2_judged.adjudicator_closed` run event with the handle's counters, then clears them.
  */
-import { brandPhase2AbortSignal, type Phase2AbortSignal } from '../../core/lifecycle/phase-signals.ts'
+import {
+  brandPhase2AbortSignal,
+  type Phase2AbortSignal,
+} from '../../core/lifecycle/phase-signals.ts'
 import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
 import { createCodingProveHost } from '../../verify/coding-prove/index.ts'
 import {
@@ -64,8 +67,10 @@ export function createPostWorkerAdjudicator(
   let passDeadlineMs = Number.NEGATIVE_INFINITY
   // One egress per review pass, opened by its first explore on the pass's own signal and shared by all its rounds. It
   // also aborts with the handle, so `dispose` cuts an in-flight request.
-  let pass: { readonly signal: Phase2AbortSignal; readonly transport: V9BrokerHttpTransport } | null =
-    null
+  let pass: {
+    readonly signal: Phase2AbortSignal
+    readonly transport: V9BrokerHttpTransport
+  } | null = null
   const bindPass = (signal: Phase2AbortSignal): void => {
     if (pass?.signal === signal) return
     const egressSignal = brandPhase2AbortSignal(AbortSignal.any([signal, lifetime.signal]))

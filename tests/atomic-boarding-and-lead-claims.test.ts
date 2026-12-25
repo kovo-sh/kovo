@@ -94,7 +94,10 @@ describe('recordBoardConfirmation: board and ledger move together', () => {
 describe('boardLeadRows: raw lead notes, no host claim fold', () => {
   it('lists every lead note in board order without its kind / audience tags; other notes never appear', () => {
     const board = newBoard()
-    board.postLead('w9', 'src/billing', 'lead', { route: operationKey('GET /billing'), oracle: null })
+    board.postLead('w9', 'src/billing', 'lead', {
+      route: operationKey('GET /billing'),
+      oracle: null,
+    })
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src' })
     board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
     board.markConfirmed(agentic('w2', 'r1', 'GET /billing'))

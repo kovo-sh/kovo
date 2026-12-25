@@ -173,7 +173,8 @@ function receiptOperationOf(
 export const confirmedSubjectOf = (
   outcome: Parameters<typeof receiptOperationOf>[0],
   op: string | undefined,
-): CanonicalOperationKey | null => receiptOperationOf(outcome) ?? (op === undefined ? null : parseCanonicalOperationKey(op))
+): CanonicalOperationKey | null =>
+  receiptOperationOf(outcome) ?? (op === undefined ? null : parseCanonicalOperationKey(op))
 
 /** The operation the verdict's own host record attests: the confirmed receipt's probe, else the rejection's decisive one. */
 function attestedOperationOf(outcome: AttestedOperation): CanonicalOperationKey | null {

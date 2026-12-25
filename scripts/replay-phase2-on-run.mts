@@ -15,7 +15,10 @@
  * operations) and its operator budget unspent. Persona credential files are hard-linked, never copied; model keys are
  * read in place through `KOVO_CREDENTIALS_DIR` (default: the recorded store's own `credentials/`).
  */
-import { brandPhase1AbortSignal, brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
+import {
+  brandPhase1AbortSignal,
+  brandPhase2AbortSignal,
+} from '../src/server/core/lifecycle/phase-signals.ts'
 import {
   constants,
   copyFileSync,

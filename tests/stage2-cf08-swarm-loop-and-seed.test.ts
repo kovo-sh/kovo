@@ -392,7 +392,10 @@ describe('(e) relabels and cancels keep what the worker needs', () => {
       ['w3', 'bfla'],
       ['w4', 'bola'],
     ] as const)
-      forks.join('g', id, { lead: { route: operationKey(route), oracle }, cancel: () => void cancelled.push(id) })
+      forks.join('g', id, {
+        lead: { route: operationKey(route), oracle },
+        cancel: () => void cancelled.push(id),
+      })
     forks.onConfirmed({ workerId: 'w4', oracle: 'bola', operationKey: route })
     assert.deepEqual(cancelled, ['w1'])
   })

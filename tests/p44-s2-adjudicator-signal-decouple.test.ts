@@ -95,7 +95,10 @@ async function endedScan(t: TestContext, maxDurationMs = 60_000) {
       nowMs: session.graph.runtime.wallNow,
     })
   const openWall = (signal: AbortSignal, maxWallMs = WALL_MS): ReviewWall => {
-    const wall = openReviewWall({ signal: brandPhase2AbortSignal(signal), runtime: session.graph.runtime }, maxWallMs)
+    const wall = openReviewWall(
+      { signal: brandPhase2AbortSignal(signal), runtime: session.graph.runtime },
+      maxWallMs,
+    )
     t.after(wall.end)
     return wall
   }

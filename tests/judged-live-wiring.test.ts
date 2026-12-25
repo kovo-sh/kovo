@@ -266,7 +266,10 @@ test('the pass seals a .git-less intake lazily, deletes the store when it settle
   // A run signal already aborted kills the seal: the pass is skipped fail-closed and no partial store survives.
   const aborted = new AbortController()
   aborted.abort(new Error('run stopped'))
-  const stopped = { ...session, graph: { ...session.graph, signal: brandPhase1AbortSignal(aborted.signal) } }
+  const stopped = {
+    ...session,
+    graph: { ...session.graph, signal: brandPhase1AbortSignal(aborted.signal) },
+  }
   await runJudgedPass(stopped, () => assert.fail('an aborted seal never binds'))
   const skipped = events.filter(e => e.kind === 'policy.tier2_judged.skipped').map(e => e.detail)
   assert.deepEqual(skipped, [{ reason: 'repo_unpinned', sealAborted: true, detail: 'run stopped' }])

@@ -194,7 +194,10 @@ describe('framingHeadersOf', () => {
     )
   })
   it('an absent header plane has no framing', () => {
-    assert.deepEqual(framingHeadersOf(undefined, () => false), NO_FRAMING_HEADERS)
+    assert.deepEqual(
+      framingHeadersOf(undefined, () => false),
+      NO_FRAMING_HEADERS,
+    )
     assert.equal(NO_FRAMING_HEADERS.length, 0)
   })
 })

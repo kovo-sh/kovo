@@ -109,7 +109,10 @@ export interface WireFactLeadSink {
 export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
   const { rt, board, workerId, area, sources } = sink
   const text = renderWireAnomaly(a)
-  const anchor = { route: parseCanonicalOperationKey(`${a.method} ${a.pathTemplate}`), oracle: null }
+  const anchor = {
+    route: parseCanonicalOperationKey(`${a.method} ${a.pathTemplate}`),
+    oracle: null,
+  }
   const targetArea =
     a.kind === 'unexplored_template'
       ? ROOT_ONLY_LEAD_AREA
