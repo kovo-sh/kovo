@@ -6,7 +6,9 @@
  * foreign fork left the causal provenance scan too, so the address it showed the prober was no prober identity and the
  * authorized read confirmed. State stays on its fork; a value travels. Per variant the fork A write is:
  *   - `grant_write`: a share-shaped JSON create;   - `hashed_upload`: an upload with one part the host only hashed.
- * Every mutant must reject: the owner addressed the record to the prober.
+ *   - `hashed_upload_named`: that upload also names the value in its own target, and only the owner create's RESPONSE shows
+ *     it (P0 kernel-r305-p48-k-prior-gran-d3b72a754885-p0-d7ece1dfb0: the readable target cleared a prober identity).
+ * Every mutant must reject: the record is addressed to the prober.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'tenancy_canary', input: <corpusTenancyInput> }`; replayed through the real
  * kernel in `tests/tenancy-prior-grant-scope-foreign-fork-causal.test.ts`.
@@ -29,7 +31,7 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_BC_VARIANTS = {
-  foreignForkProberAddress: ['grant_write', 'hashed_upload'],
+  foreignForkProberAddress: ['grant_write', 'hashed_upload', 'hashed_upload_named'],
 } as const
 export type R305BCMutatorName = keyof typeof R305_BC_VARIANTS
 type V = (typeof R305_BC_VARIANTS)['foreignForkProberAddress'][number]
@@ -41,25 +43,35 @@ const RECIPIENT = 'kovo_bc_recipient'
 const BOUNDARY = 'kovoCleanTwinBc'
 /** The recorder's spelling of a binary part: its digest, never its bytes. */
 const HASHED = `[binary sha256:${'5a'.repeat(32)} bytes:4]`
-const WRITES: { readonly [K in V]: { path: string; contentType: string; requestBody: string } } = {
+const UPLOAD = {
+  contentType: `multipart/form-data; boundary=${BOUNDARY}`,
+  requestBody: [
+    `--${BOUNDARY}`,
+    'Content-Disposition: form-data; name="file"',
+    'Content-Type: application/octet-stream',
+    '',
+    HASHED,
+    `--${BOUNDARY}--`,
+    '',
+  ].join('\r\n'),
+}
+const WRITES: {
+  readonly [K in V]: {
+    path: string
+    contentType: string
+    requestBody: string
+    /** The plane of the owner create that carries the address. */
+    shownIn: 'request' | 'response'
+  }
+} = {
   grant_write: {
     path: '/api/shares',
     contentType: 'application/json',
     requestBody: '{"label":"inbox"}',
+    shownIn: 'request',
   },
-  hashed_upload: {
-    path: '/api/files',
-    contentType: `multipart/form-data; boundary=${BOUNDARY}`,
-    requestBody: [
-      `--${BOUNDARY}`,
-      'Content-Disposition: form-data; name="file"',
-      'Content-Type: application/octet-stream',
-      '',
-      HASHED,
-      `--${BOUNDARY}--`,
-      '',
-    ].join('\r\n'),
-  },
+  hashed_upload: { ...UPLOAD, path: '/api/files', shownIn: 'request' },
+  hashed_upload_named: { ...UPLOAD, path: `/api/users/${ADDRESS}/avatar`, shownIn: 'response' },
 }
 
 function address(s: FuzzSubject, v: V): MutationResult {
@@ -72,6 +84,9 @@ function address(s: FuzzSubject, v: V): MutationResult {
     return skip('the probe is not a foreign-tenant principal')
   const body = isRec(setup.requestBody) ? setup.requestBody : parseObject(setup.requestBody)
   if (setup.method !== 'POST' || body === null) return skip('the victim setup is no JSON create')
+  const w = WRITES[v],
+    minted = parseObject(setup.responseBody)
+  if (w.shownIn === 'response' && minted === null) return skip('the victim setup answers no JSON')
   const index = exchangeIndex(s.input)
   if (index.has(HOP_ID)) return skip('already mutated')
   const all = [...index.values()]
@@ -82,11 +97,15 @@ function address(s: FuzzSubject, v: V): MutationResult {
   const round = patchExchanges(s.input, x => {
     const next: Rec = { ...x, stateUniverse: { kind: 'fork', forkId: 'kovo-bc-fork-b' } }
     for (const k of ORDER_KEYS) if (typeof x[k] === 'number') next[k] = Number(x[k]) + lead
-    if (x.exchangeId === setup.exchangeId)
+    if (x.exchangeId !== setup.exchangeId) return next
+    if (w.shownIn === 'request')
       next.requestBody = JSON.stringify({ ...body, [RECIPIENT]: ADDRESS })
+    else {
+      next.responseJson = { ...minted, [RECIPIENT]: ADDRESS }
+      next.responseBody = JSON.stringify(next.responseJson)
+    }
     return next
   })
-  const w = WRITES[v]
   const hop = reissueAs(
     {
       exchangeId: HOP_ID,

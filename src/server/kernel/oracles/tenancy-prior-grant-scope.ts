@@ -86,6 +86,7 @@ import { isRefusedExchange } from '../support/canonical-refusal.ts'
 import * as TPR from '../support/tenancy-third-party-reach.ts'
 import { onForeignFork } from '../support/tenancy-foreign-fork.ts'
 import { capabilityTokens } from '../support/wire-capability-tokens.ts'
+import { isWireIdentityValue } from '../support/wire-identity-floor.ts'
 import {
   ambiguousTarget,
   isMethodOverridden,
@@ -592,6 +593,12 @@ function inWindowLeafSiblingGrant(
 /** C108-W0: typed reject citations moved to `support/kernel-citations.ts` (re-exported until W2). */
 export { citationOf, type KernelCitations } from '../support/kernel-citations.ts'
 
+/** `v` is a wall-clock hour (`2026-12-25T10`, any case), the run a `:` cuts off a timestamp: it names no one. */
+const isClockHour = (v: string): boolean => {
+  const at = Date.parse(`${v}:00Z`)
+  return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 13) === v.toUpperCase()
+}
+
 /**
  * R3-05 review of P48: an owner-side write that may have shaped the round carries a value the foreign-fork grant `g`
  * displayed or sent, so the owner may have addressed the record to the prober. Every plane of `g` counts (request target,
@@ -599,23 +606,25 @@ export { citationOf, type KernelCitations } from '../support/kernel-citations.ts
  * and only for a foreign prober. The mount `g` shares with the probe and a canonical short decimal id name no one. A grant
  * the owner side issued tells the owner nothing new, so there only a mailbox counts. An unreadable response of `g` or owner
  * request fails closed; an unread request body of `g` (a part the host only hashed) shows no value to compare.
+ * R3-05 review: the app may do the addressing itself and show it only in the RESPONSE of the owner write (or of an owner read in
+ * the settling proof), so for a grant the owner side did not issue those count too, at the wire identity floor (a cut one fails closed).
  */
 function shownValueReachesOwner(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean {
   const { cv } = ctx,
     own = proberOwnOf(ctx.probe)
   const ownerSide = (x: OracleExchangeLike): boolean =>
     !own(x) && normStr(x.actorTenant) === normStr(ctx.owner)
-  const writes = [...new Set([...ctx.proof, ...ctx.run])].filter(y => {
-    const fy = cv.fact(y)
-    return (
+  const writes = (y: OracleExchangeLike): boolean =>
+    !cv.fact(y).isReadOperation || isMethodOverridden(cv.fact(y))
+  const hops = [...new Set([...ctx.proof, ...ctx.run])].filter(
+    y =>
       y !== g &&
       ownerSide(y) &&
-      (!fy.isReadOperation || isMethodOverridden(fy)) &&
+      (writes(y) || ctx.proof.includes(y)) &&
       !onForeignFork(y, [ctx.probe, ...ctx.proof]) &&
-      !cv.before(ctx.probe, y)
-    )
-  })
-  if (writes.length === 0) return false
+      !cv.before(ctx.probe, y),
+  )
+  if (hops.length === 0) return false
   const req = requestJsonOf(g, cv),
     shown = cv.response(g),
     heads = headerTokens(
@@ -638,22 +647,34 @@ function shownValueReachesOwner(g: OracleExchangeLike, f: FactExchange, ctx: Sco
   const names = (v: string): boolean =>
     !v.startsWith(':') &&
     (ownerIssued ? mailbox(v) : idSeg(v) && !(allDigits(v) && v.length <= 3) && !mount.has(v))
-  const named = new Set(
-    texts
-      .flatMap(t => [t, percentDecode(t)])
-      .flatMap(capabilityTokens)
-      .map(normStr)
-      .filter(names),
-  )
-  return writes.some(y => {
-    const fy = cv.fact(y),
-      sent = requestJsonOf(y, cv),
+  const tokens = texts.flatMap(t => [t, percentDecode(t)]).flatMap(capabilityTokens),
+    named = new Set(tokens.map(normStr).filter(names)),
+    issued = ownerIssued
+      ? []
+      : [...new Set(tokens.filter(isWireIdentityValue).map(normStr))].filter(
+          v => names(v) && !isClockHour(v),
+        )
+  const sends = (y: OracleExchangeLike, fy: FactExchange): boolean => {
+    const sent = requestJsonOf(y, cv),
       sentHeads = headerTokens(fy.requestHeaders)
     if (sent === null || sentHeads === null) return true
     const planes = [y.path, fy.pathAndQuery, sent.text, ...sentHeads]
       .concat(safeSerialize(sent.json) ?? '', safeSerialize(fy.args) ?? '')
       .flatMap(t => [t.toLowerCase(), percentDecode(t).toLowerCase()])
     return [...named].some(v => planes.some(t => boundedContains(t, v)))
+  }
+  return hops.some(y => {
+    const fy = cv.fact(y)
+    if (writes(y) && sends(y, fy)) return true
+    if (issued.length === 0) return false
+    const served = cv.response(y)
+    if (served === null) return true
+    const answers = [
+      served,
+      safeSerialize(fy.responseJson) ?? '',
+      ...Object.values(fy.responseHeaders),
+    ].flatMap(t => [t.toLowerCase(), percentDecode(t).toLowerCase()])
+    return issued.some(v => answers.some(t => boundedContains(t, v)))
   })
 }
 
@@ -785,8 +806,11 @@ function causalVeto(
     .filter(({ fact }) => !refusedOf(fact))
   // P48: an inert foreign-fork prober hop can redeem nothing for this round, so its hashed request body counts by the
   // selector values the host did read (text parts, target and headers). A served public read keeps it blind: it may have sent the value that read later showed.
+  // R3-05 review: that reading only names what the hop may redeem. `readAside` ports are judged again with no request text,
+  // so a value the hop both named and was shown (the prober's own user id) stays a prober identity.
   const pool = proofPool(i),
-    publicRead = all.some(x => principalOf(x) === 'public')
+    publicRead = all.some(x => principalOf(x) === 'public'),
+    readAside = new Set<ProvenanceExchange>()
   for (const x of all) {
     const fp = stableJson(x)
     if (seen.has(fp)) continue
@@ -859,6 +883,7 @@ function causalVeto(
     }
     ports.push(port)
     of.set(port, x)
+    if (setAside) readAside.add(port)
   }
   const probeFact = cv.fact(i.probeExchange)
   const lastProbeSeg = ctx.probeSegs.at(-1)
@@ -878,15 +903,20 @@ function causalVeto(
       probeFact.transport === 'rest' && lastProbeSeg && idSeg(lastProbeSeg) ? [lastProbeSeg] : [],
     ),
   }
-  const unattested = causalGrantProvenanceVeto({ ...base, exchanges: ports })
-  // C10V14-P0-2: only the host-sealed attestation waives H2, and only for links no in-run owner write carries.
-  const plane =
-    isHostFreshTenantAttestation(i.freshTenantAttestation) &&
-    unattested?.kind === 'unattested_cross_tenant_link'
-      ? inRunGrantPlane(ports)
-      : null
-  plane?.forEach((p, k) => of.set(p, of.get(ports[k]!)!))
-  const veto = plane ? causalGrantProvenanceVeto({ ...base, exchanges: plane }) : unattested
+  const vetoOf = (xs: readonly ProvenanceExchange[]) => {
+    const unattested = causalGrantProvenanceVeto({ ...base, exchanges: xs })
+    // C10V14-P0-2: only the host-sealed attestation waives H2, and only for links no in-run owner write carries.
+    const plane =
+      isHostFreshTenantAttestation(i.freshTenantAttestation) &&
+      unattested?.kind === 'unattested_cross_tenant_link'
+        ? inRunGrantPlane(xs)
+        : null
+    plane?.forEach((p, k) => of.set(p, of.get(xs[k]!)!))
+    return plane ? causalGrantProvenanceVeto({ ...base, exchanges: plane }) : unattested
+  }
+  const unread = ports.map(p => (readAside.has(p) ? { ...p, requestText: '' } : p))
+  unread.forEach((p, k) => of.set(p, of.get(ports[k]!)!))
+  const veto = vetoOf(ports) ?? (readAside.size > 0 ? vetoOf(unread) : null)
   if (!veto) return null
   const id = 'exchangeId' in veto ? veto.exchangeId : null
   return { text: `causal grant provenance ${veto.kind}${id !== null ? ` ${id}` : ''}`, id }
