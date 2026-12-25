@@ -215,12 +215,7 @@ export const keyBoundsReader =
     })
     for (const chunk of chunks) {
       const read = await query(chunk.query, 'keyBounds', signal)
-      for (const [row, ...more] of parseTagged(
-        read,
-        chunk.items,
-        shape.cellKeys,
-        'keyBounds',
-      )) {
+      for (const [row, ...more] of parseTagged(read, chunk.items, shape.cellKeys, 'keyBounds')) {
         if (row === undefined || more.length > 0)
           throw new DbPlantProtocolError('keyBounds: expected one row per table')
         out.push({ lo: row[0]!, hi: row[1]! })
