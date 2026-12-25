@@ -61,7 +61,7 @@ function loopbackOriginOf(raw: string): LoopbackOrigin | null {
 }
 
 /** Whether a fork's forwarder could ever serve `origin`: a page there needs it before any fork is checked out. */
-export const forkServableOrigin = (origin: string): boolean => literalLoopbackHttp(origin) !== null
+export const forkServableOrigin = (origin: string): boolean => loopbackOriginOf(origin) !== null
 
 /**
  * `dial` as a validated, frozen target dial. A fork answers under its target's own scheme and host name

@@ -247,7 +247,7 @@ type PageCore = ExploreForkCore & Pick<ProveHostCore, 'allowedOrigins'>
 
 /**
  * Whether the round's fork can carry a whole page: a page may read every origin the run approved, while a fork's
- * forwarder serves the target's one, over plain loopback HTTP.
+ * forwarder serves the target's one, on a loopback host with an explicit port.
  */
 function forkCarriesPages({ targetOrigin, allowedOrigins }: PageCore): boolean {
   const { origin } = new URL(targetOrigin)

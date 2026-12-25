@@ -16,6 +16,10 @@ import {
   type WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import {
+  createLoopbackTargetDial,
+  forkServableOrigin,
+} from '../src/server/core/ports/universe-dial.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
@@ -78,4 +82,19 @@ async function loadScript(origin: string) {
 test('a fork page loads a public CDN script from its own host, never one on a loopback host', async () => {
   assert.deepEqual(await loadScript(CDN), { answer: 'ok()', dialed: [CDN] })
   assert.deepEqual(await loadScript(ALIAS), { answer: 'refused', dialed: [] })
+})
+
+test('a page may fork exactly where the proxy can dial a fork of its target', () => {
+  for (const [host, servable] of [
+    ['http://127.0.0.1', true],
+    ['http://localhost', true],
+    ['http://[::1]', true],
+    ['https://localhost', true],
+    ['https://app-a.test', false],
+  ] as const) {
+    const canonicalOrigin = `${host}:4100`
+    const dial = { forkId: 'f1', loopbackOrigin: `${host}:41001`, canonicalOrigin }
+    assert.equal(forkServableOrigin(canonicalOrigin), servable, host)
+    assert.equal(createLoopbackTargetDial(dial) !== null, servable, host)
+  }
 })

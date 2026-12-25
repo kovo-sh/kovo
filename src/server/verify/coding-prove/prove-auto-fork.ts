@@ -9,7 +9,7 @@
  *   - the run binds no fork universe, or a checkout failed on a target never proven forkable (attested unforkable, or an
  *     unsettled reading such as a server no container holds): the live-write seal still guards such a round;
  *   - its first hop left the target origin, an FS sentinel listing already read the live drop dir, or a page opened on a
- *     target no fork carries pages of (a second approved origin, no plain loopback HTTP: `openPageDialOf`);
+ *     target no fork carries pages of (a second approved origin, no loopback host: `openPageDialOf`);
  *   - it holds a mint only a live-bound sensor can witness ({@link liveSensorOf}): a broker callback canary (peer
  *     admission knows the live target's containers alone) or a boolean pair while a live DB statement journal is
  *     attached (no tap sees a fork's cloned server). Minted, by the script or by host settlement, before the first hop
