@@ -29,6 +29,7 @@ import type {
 import { WIRE_ONLY } from './helpers/review-offer.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const ORIGIN = 'http://app-a.test'
 
@@ -52,9 +53,13 @@ const DENIED = fact({
   actorPersona: 'member_2',
 })
 
+/** The run's reads that rank `member_2` above `member` on the wire. */
+const RANKING = rankedAbove(DENIED, PROBE)
+
 const capsule = (
-  facts: readonly KisFact[],
+  round: readonly KisFact[],
   controls: readonly string[],
+  ranking: readonly KisFact[] = RANKING,
 ): KernelInputSnapshotV1 => ({
   schemaVersion: 1,
   oracle: 'explore_unproved',
@@ -62,7 +67,7 @@ const capsule = (
   outcome: 'rejected',
   reasonCode: null,
   failedStage: null,
-  facts,
+  facts: [...round, ...ranking],
   personas: [],
   claims: { probe: 'x-probe', anchor: null, anonControls: [], controls, transcript: null },
   canaries: [],
@@ -71,9 +76,15 @@ const capsule = (
 })
 
 describe('thin wire: explore_unproved reads', () => {
-  test('admits a decodable 2xx read with a same-tenant equal-rank peer 403 on the same object', () => {
+  test('admits a decodable 2xx read beside the same-object 403 of a same-tenant peer the wire ranks higher', () => {
     const settled = thinWireEffectOf(capsule([PROBE, DENIED], ['x-deny']), WIRE_ONLY)
     assert.equal(settled.kind, 'live_effect')
+    for (const actorRole of ['owner', 'viewer', 'supervisor', null])
+      assert.deepEqual(
+        thinWireEffectOf(capsule([PROBE, { ...DENIED, actorRole }], ['x-deny']), WIRE_ONLY),
+        settled,
+        `a config role (${actorRole}) decides nothing`,
+      )
   })
 
   const refusals: Array<[string, KernelInputSnapshotV1]> = [
@@ -91,18 +102,15 @@ describe('thin wire: explore_unproved reads', () => {
       capsule([PROBE, { ...DENIED, path: '/api/orgs/o1/invoices/8' }], ['x-deny']),
     ],
     [
-      'denial of a lower-ranked peer',
-      capsule([PROBE, { ...DENIED, actorRole: 'viewer' }], ['x-deny']),
+      'denial of a peer the wire does not rank, whatever its config role',
+      capsule([PROBE, { ...DENIED, actorRole: 'owner' }], ['x-deny'], []),
     ],
-    [
-      'denial of a peer of unknown rank',
-      capsule([PROBE, { ...DENIED, actorRole: null }], ['x-deny']),
-    ],
+    ['a 401, a lapsed session', capsule([PROBE, { ...DENIED, status: 401 }], ['x-deny'])],
     [
       'denial in another tenant',
       capsule([PROBE, { ...DENIED, actorTenant: 'tenant-b' }], ['x-deny']),
     ],
-    ['a 404, not 401/403', capsule([PROBE, { ...DENIED, status: 404 }], ['x-deny'])],
+    ['a 404, not a 403', capsule([PROBE, { ...DENIED, status: 404 }], ['x-deny'])],
     [
       'denial on another operation',
       capsule([PROBE, { ...DENIED, path: '/api/admin/keys' }], ['x-deny']),
@@ -165,9 +173,15 @@ const PERSONAS = new Map([
   ['member_2', persona('member')],
 ]) as unknown as JudgedPassSession['personas']
 
+/** Recorded elsewhere in the run, cited by no lead: `member_2` is served what refuses `member`. */
+const RANKING_ROWS: readonly Row[] = [
+  { id: 'x-rank-served', path: '/api/audit', persona: 'member_2', status: 200, body: '{"n":3}' },
+  { id: 'x-rank-refused', path: '/api/audit', persona: 'member', status: 403, body: '' },
+]
+
 async function fixture(
   t: TestContext,
-  rows: readonly Row[],
+  cited: readonly Row[],
   operatorDisposition: StoredVerificationLead['operatorDisposition'] = 'open',
 ) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -210,7 +224,7 @@ async function fixture(
     missingFact: null,
     witnessKind: 'explore_served_2xx',
     kisSnapshotId: null,
-    exchangeIds: rows.map(r => r.id),
+    exchangeIds: cited.map(r => r.id),
     evidence: {},
     attemptCount: 1,
     supersededByFindingId: null,
@@ -219,6 +233,7 @@ async function fixture(
     createdAt: 0,
     updatedAt: 0,
   }
+  const rows = [...cited, ...RANKING_ROWS]
   const byId = new Map(rows.map(r => [r.id, r]))
   const exchangeOf = (_runId: string, id: string) => {
     const r = byId.get(id)
@@ -367,7 +382,7 @@ describe('Judged pass: explore_unproved handoff', () => {
     assert.equal(none.length, 0)
   })
 
-  test('fails closed before any attorney call when no distinct-peer 401/403 is recorded', async t => {
+  test('fails closed before any attorney call when no distinct-peer 403 is recorded', async t => {
     const { session, events } = await fixture(t, [SERVED, { ...REFUSED, persona: 'member' }])
     const cases: string[] = []
     await runJudgedPass(session, abstainingAttorney(cases))
@@ -376,7 +391,7 @@ describe('Judged pass: explore_unproved handoff', () => {
     assert.equal(abstained.detail.ciExitPolicy, 0)
     assert.match(
       String(abstained.detail.detail),
-      /without a 401\/403 of an equal-or-higher-rank same-tenant peer/,
+      /without a policy refusal, on the probed object, of a same-tenant peer/,
     )
   })
 

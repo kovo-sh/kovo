@@ -21,6 +21,7 @@
  * The ledger records raw facts only (outcomes, attempts, inspected modules): it never ranks or schedules work and never
  * declares the run converged; the model decides what to do next.
  */
+import { posix } from 'node:path'
 import { isStateChangingMethod } from '../http/method-semantics.ts'
 import type {
   CoverageObligationSignature,
@@ -56,6 +57,7 @@ import type {
   ObligationKind,
 } from './coverage-summary.ts'
 import { hasStaticAssetExtension } from '../discovery/harvest-route-class.ts'
+import { parseRepoRelativePath } from '../path/repo-relative-path.ts'
 import { classifyProveSettlement, coverageObligationKey } from './prove-outcome-classifier.ts'
 import type { ProveOutcomeEvidence } from './prove-outcome-classifier.ts'
 import type { SourceModule } from './source-map-frontier.ts'
@@ -80,9 +82,12 @@ export { paramShapeHash }
 const EMPTY_SHAPE = paramShapeHash([])
 /** Reason code of a seed retired because a parameterized attempt exercised its operation. */
 const SHAPE_BOUND_REASON = 'operation_shape_bound_by_attempt'
-/** A seed retired without any attempt of its own: bookkeeping, not a witness, so its first real outcome replaces it. */
+/**
+ * A seed retired without any attempt of its own: bookkeeping, not a witness, so its first real outcome replaces it.
+ * Every settle counts an attempt, so zero attempts alone tells it from a settled `not_applicable`, resumed or not.
+ */
 const isRetiredSeed = (o: LedgerObligation): boolean =>
-  o.outcome === 'not_applicable' && o.lastReasonCode === SHAPE_BOUND_REASON && o.attempts === 0
+  o.outcome === 'not_applicable' && o.attempts === 0
 /** Exact key of the shapeless seed of a signature's operation (same origin, method, path, actor and family). */
 const shapelessKey = (sig: CoverageObligationSignature): string | null =>
   coverageObligationKey({ ...sig, paramOrBodyShapeHash: EMPTY_SHAPE })
@@ -373,16 +378,16 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     })
   }
 
-  /** Passive source-inspection attribution: a worker reading a module marks it inspected (no tool ceremony). */
+  /**
+   * Passive source-inspection attribution (no tool ceremony): a read marks the one module at that exact path, named
+   * repo-relative or under the `/repos` mount. A path outside the checkout, or one no module was seeded for, marks none.
+   */
   recordSourceInspection(filePath: string): boolean {
-    const path = normalizeRel(filePath)
-    let marked = false
-    for (const m of this.modules.values()) {
-      if (m.inspected || !(path === m.rel || path.endsWith(`/${m.rel}`))) continue
-      this.modules.set(m.rel, { ...m, inspected: true })
-      marked = true
-    }
-    return marked
+    const parsed = parseRepoRelativePath(posix.normalize(normalizeRel(filePath)))
+    const module = parsed.kind === 'rejected' ? undefined : this.modules.get(parsed.path)
+    if (!module || module.inspected) return false
+    this.modules.set(module.rel, { ...module, inspected: true })
+    return true
   }
 
   // ---- post-confirm expansion --------------------------------------------------------------------------------

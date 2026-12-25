@@ -17,12 +17,15 @@
  * a capsule whose exchanges all ran on one lab fork (their broker rows' `forkId`) takes that fork's flips alone. A
  * sealed capsule, whatever stage rejected it, takes the same flip scan over its probe and restricting peers, and its own
  * grant-window scan at the thin wire, which then keeps it out of Tier 2.
+ * Either capsule also carries the run's own reads that rank a same-operation principal above the probe actor
+ * (`withRunDominance`): one round rarely records them.
  * An unreadable capsule or a missing cited exchange resolves `null`: that lead stays an internal investigation lead.
  */
 import { assertNever } from '../../shared/run-status.ts'
 import { splitOperationSuffix } from '../protocol/operation-key.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import type { KisExchangeReader } from '../store.ts'
+import { withRunDominance } from '../verify/leads/run-wire-dominance.ts'
 import {
   hydrateWireFact,
   priorRunGrantsOf,
@@ -41,10 +44,7 @@ import {
   type AuthorityFlipReach,
   type SealedAuthorityTaint,
 } from '../verify/policy-corroboration/state-pollution.ts'
-import {
-  isSameOperation,
-  restrictingPeerDenials,
-} from '../verify/policy-corroboration/wire-facts.ts'
+import { isSameOperation, wirePeerDenialsOf } from '../verify/policy-corroboration/wire-facts.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -181,12 +181,13 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
   let flipsReaching: ((facts: readonly KisFact[]) => AuthorityFlipReach) | null = null
   const forkScoped = new Set<string>()
   let sealedTaints: readonly SealedAuthorityTaint[] | null = null
+  const flipReach = (facts: readonly KisFact[]): AuthorityFlipReach =>
+    (flipsReaching ??= authorityFlipReader(wireRows()))(facts)
   const underFlips = (
     snapshot: KernelInputSnapshotV1,
     facts: readonly KisFact[],
   ): KernelInputSnapshotV1 => {
-    flipsReaching ??= authorityFlipReader(wireRows())
-    const reach = flipsReaching(facts)
+    const reach = flipReach(facts)
     switch (reach.kind) {
       case 'flipped':
         return withAuthorityFlip(snapshot, reach.flip)
@@ -209,8 +210,15 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
   const scanned = (snapshot: KernelInputSnapshotV1): KernelInputSnapshotV1 => {
     const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
     if (probe === undefined || statePollutionOf(snapshot) !== null) return snapshot
-    return underFlips(snapshot, [probe, ...restrictingPeerDenials(snapshot, probe)])
+    return underFlips(snapshot, [probe, ...wirePeerDenialsOf(snapshot, probe)])
   }
+  /** The capsule beside the run's own reads that rank its principals (`dominatesOnWire`). */
+  const ranked = (snapshot: KernelInputSnapshotV1): KernelInputSnapshotV1 =>
+    withRunDominance(snapshot, {
+      rows: wireRows(),
+      readExchange,
+      isFlipped: facts => flipReach(facts).kind === 'flipped',
+    })
   const readExchange = (id: string): KisFact | null =>
     wireRows().some(r => r.id === id) ? hydrateWireFact(storage, runId, id) : null
   const grantsBefore = (explore: KernelInputSnapshotV1): PriorRunGrants =>
@@ -226,14 +234,20 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
     if (snapshotJson === undefined) return null
     reader ??= storage.createKisExchangeReader(runId)
     const read = readKernelInputSnapshot(snapshotJson, reader.read)
-    return read.ok ? scanned(read.snapshot) : null
+    return read.ok ? scanned(ranked(read.snapshot)) : null
   }
   return {
     snapshotOf: lead => {
       if (lead.kisSnapshotId !== null) return sealedSnapshotOf(lead.kisSnapshotId)
-      return lead.admitClass === EXPLORE_UNPROVED
-        ? exploreUnprovedSnapshotOf(lead, readExchange, personaOf, underRunPollution, grantsBefore)
-        : null
+      if (lead.admitClass !== EXPLORE_UNPROVED) return null
+      const explore = exploreUnprovedSnapshotOf(
+        lead,
+        readExchange,
+        personaOf,
+        underRunPollution,
+        grantsBefore,
+      )
+      return explore === null ? null : ranked(explore)
     },
     forkScoped: () => forkScoped.size,
     dispose: () => {

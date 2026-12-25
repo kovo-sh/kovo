@@ -40,6 +40,7 @@ import type {
   KisCanary,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const ORIGIN = 'http://app-a.test'
 const SEARCH = '/api/v1/search/advance'
@@ -230,6 +231,7 @@ describe('cross-route unrelated-denial decoy (POST search, authenticated-open wi
         fact('c', 'admin_a', 200),
         fact('c2', 'editor_a', 403),
         fact('anon', null, 401),
+        ...rankedAbove(fact('c2', 'editor_a', 403), fact('p', 'viewer_a', 200)),
       ],
     })
     assert.ok(caseFileOf(sameOpDenied, UNRELATED).includes('observed denials of OTHER objects'))

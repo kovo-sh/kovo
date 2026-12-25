@@ -26,8 +26,9 @@ export interface ForkDialContext {
   readonly physicalPort: number
 }
 
-/** `dial` as a validated target; `null` when it names no `http://127.0.0.1:<port>` forwarder or no HTTP(S) origin. */
+/** `dial` as a validated target; `null` when it names no fork, no `http://127.0.0.1:<port>` forwarder or no HTTP(S) origin. */
 export function forkDialContextOf(dial: RuntimeForkDial): ForkDialContext | null {
+  if (dial.forkId.trim() === '') return null
   if (!URL.canParse(dial.loopbackOrigin) || !URL.canParse(dial.canonicalOrigin)) return null
   const forwarder = new URL(dial.loopbackOrigin)
   const { protocol, origin } = new URL(dial.canonicalOrigin)

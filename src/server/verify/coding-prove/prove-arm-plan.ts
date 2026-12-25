@@ -17,6 +17,8 @@ export type CounterSink = (name: string, delta?: number) => void
 /**
  * Closed set of host-brokered causal arm demands (one dispatch per demand per decoded operation per round):
  * - `delete_anon_control`: a destructive tenancy probe's same-object anonymous control, sent BEFORE the probe;
+ * - `owner_baseline_read` of a tenancy `read` round (`prove-pre-probe-arms.ts`): the owner's read of the probe's exact
+ *   target when its one `200` / `201` create returned the probed id but not the canary (the write form is listed below);
  * - `attacker_baseline`: the probe persona's REST parent-collection read between the owner anchor and the probe;
  * - `twin_disposal_read`: a disposable-twin RBAC form-`POST` round's `beforeRead` replayed on the twin before the probe;
  * - CONTROL_FIRST tenancy write arms (`prove-control-first-arms.ts`), sent before an unsafe write probe in this order:

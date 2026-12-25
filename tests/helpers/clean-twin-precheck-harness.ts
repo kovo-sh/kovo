@@ -12,6 +12,7 @@ import {
   cleanTwinFuzzPrecheck,
   CLEAN_TWIN_FUZZER_REL,
 } from '../../scripts/lib/kernel-clean-twin-precheck.mts'
+import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from '../../scripts/lib/merge-train-kernel-review.mts'
 import { wallClock } from '../../scripts/lib/post-job-placement.mts'
 import { spawnPoolScheduler } from '../../scripts/lib/post-job-remote-offload.mts'
 
@@ -29,7 +30,12 @@ export function cleanTwinPrecheckHarness(scratch: string) {
     writeFileSync(join(wt, CLEAN_TWIN_FUZZER_REL), body)
     return wt
   }
-  const run = (wt: string, stateDir: string, spawn: typeof spawnSync = spawnSync) => {
+  const run = (
+    wt: string,
+    stateDir: string,
+    spawn: typeof spawnSync = spawnSync,
+    timeoutMs: number = KERNEL_REVIEW_CHILD_TIMEOUT_MS,
+  ) => {
     const lines: string[] = []
     const env = { ...process.env, KOVO_STATE_DIR: stateDir }
     const out = cleanTwinFuzzPrecheck(job(wt), {
@@ -39,6 +45,7 @@ export function cleanTwinPrecheckHarness(scratch: string) {
       head: () => 'a'.repeat(40),
       scheduler: spawnPoolScheduler,
       clock: wallClock,
+      timeoutMs,
     })
     return { out, lines }
   }

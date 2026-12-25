@@ -9,7 +9,7 @@
 const UUID_SEGMENT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NUMERIC_SEGMENT_RE = /^\d+$/
 const LONG_HEX_SEGMENT_RE = /^[0-9a-f]{16,}$/i
-const PREFIXED_ID_SEGMENT_RE = /^[a-z]{2,10}_[a-zA-Z0-9]{8,}$/
+const PREFIXED_ID_SEGMENT_RE = /^[a-z]{2,10}_(?=[a-z]*[A-Z0-9]|[a-z]{16})[a-zA-Z0-9]{8,}$/
 const REDACTED_PLACEHOLDER_SEGMENT_RE = /\[redacted(?::[^\]]*)?\]/i
 const CAPABILITY_HANDLE_SEGMENT_RE = /^cap:[a-z0-9_.:-]+$/i
 
@@ -28,7 +28,11 @@ export function isLongHexSegment(segment: string): boolean {
   return LONG_HEX_SEGMENT_RE.test(segment)
 }
 
-/** Lowercase 2-10 letter prefix, `_`, then an 8+ character alphanumeric body (`cus_9fA2...`). */
+/**
+ * Lowercase 2-10 letter prefix, `_`, then an 8+ character alphanumeric body (`cus_9fA2...`). A lowercase letters-only
+ * body is an id only from 16 characters (the random-alphabet length of `route-template.ts`), so snake_case route words
+ * (`user_settings`) stay literal.
+ */
 export function isPrefixedIdSegment(segment: string): boolean {
   return PREFIXED_ID_SEGMENT_RE.test(segment)
 }

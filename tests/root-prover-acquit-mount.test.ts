@@ -327,7 +327,12 @@ describe('declareSource under the served base prefix', () => {
             ...{ exchangeId: stem, persona: 'alice', method: 'GET', path: '/openapi.json' },
             ...{ status: 200, bytes: body.length, preview: '', bodyDigest, foreignCanaryHits: [] },
             archive: {
-              ...{ artifact, meta: `${artifact}.meta.json`, contentType: 'application/json' },
+              ...{
+                origin: new URL(TARGET).origin,
+                artifact,
+                meta: `${artifact}.meta.json`,
+                contentType: 'application/json',
+              },
               ...{ bodyBytes: body.length, bodyDigest, bodyTruncated: false },
             },
           },

@@ -7,10 +7,11 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { counterpartyWitnessOf } from '../src/server/verify/policy-corroboration/counterparty-witness.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import { restrictingPeerDenials } from '../src/server/verify/policy-corroboration/wire-facts.ts'
+import { wirePeerDenialsOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { WIRE_ONLY } from './helpers/review-offer.ts'
+import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const PRINCIPALS = {
   member_a: { actorTenant: 't-a', actorRole: 'member' },
@@ -65,21 +66,26 @@ const trpcError = (code: string, httpStatus: number) => ({
 const PAYROLL = { id: 9, owner: 'Ines Okafor' }
 const GQL_SERVED = { data: { payroll: PAYROLL } }
 
+/** The peers other reads of the run rank above any actor; `viewer_a` is ranked above nobody. */
+const RANKED: readonly Who[] = ['member_b', 'admin_a', 'member_x']
 const roundOf = (...facts: readonly KisFact[]) => {
   const ordered = facts.map((f, seq) => ({ ...f, exchangeId: `x${seq}`, seq }))
   const probe = ordered.at(-1)!
-  return { snapshot: exportSnapshotOf(ordered, probe.exchangeId), probe }
+  const ranking = RANKED.flatMap(who =>
+    rankedAbove(send(who, { method: 'GET', path: '/' }, ''), probe),
+  )
+  return { snapshot: exportSnapshotOf([...ordered, ...ranking], probe.exchangeId), probe }
 }
 const denials = (...facts: readonly KisFact[]): number => {
   const { snapshot, probe } = roundOf(...facts)
-  return restrictingPeerDenials(snapshot, probe).length
+  return wirePeerDenialsOf(snapshot, probe).length
 }
 const witness = (...facts: readonly KisFact[]) => {
   const { snapshot, probe } = roundOf(...facts)
   return counterpartyWitnessOf(snapshot, probe)
 }
 
-describe('a typed 2xx refusal of the same object by an equal-rank peer', () => {
+describe('a typed 2xx refusal of the same object by a peer the wire ranks above the actor', () => {
   const transports = [
     {
       name: 'GraphQL',
@@ -167,9 +173,9 @@ describe('a typed 2xx refusal of the same object by an equal-rank peer', () => {
     for (const [name, peer] of Object.entries(near)) assert.equal(denials(peer, probe), 0, name)
   })
 
-  test('another rank, tenant, object, operation or selection restricts nothing', () => {
+  test('an unranked peer, another tenant, object, operation or selection restricts nothing', () => {
     const near: Record<string, KisFact> = {
-      lowerRank: send('viewer_a', payroll(9), typed),
+      unranked: send('viewer_a', payroll(9), typed),
       otherTenant: send('member_x', payroll(9), typed),
       sameActor: send('member_a', payroll(9), typed),
       otherObject: send('member_b', payroll(8), typed),
@@ -181,7 +187,7 @@ describe('a typed 2xx refusal of the same object by an equal-rank peer', () => {
       widerSelection: send('member_b', payroll(9, 'id owner salary'), typed),
     }
     for (const [name, peer] of Object.entries(near)) assert.equal(denials(peer, probe), 0, name)
-    assert.equal(denials(send('admin_a', payroll(9), typed), probe), 1, 'a higher rank restricts')
+    assert.equal(denials(send('admin_a', payroll(9), typed), probe), 1, 'a ranked peer restricts')
     const reflowed = gql('query P($id: Int!) {\n  payroll(id: $id) { id, owner }\n}', { id: 9 })
     assert.equal(denials(send('member_b', reflowed, typed), probe), 1, 'layout is no selection')
   })

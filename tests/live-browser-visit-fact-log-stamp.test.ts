@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { openBrowserHopDispatch } from '../src/server/boundary/browser/wire-tap-dispatch-span.ts'
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -56,6 +57,18 @@ const visit = (
     ...over,
   }) as BrokerExchangeResult
 
+/** A visit as the wire tap hands it on: bound to the live target it dialed. */
+const tapped = (x: BrokerExchangeResult): BrokerExchangeResult => {
+  openBrowserHopDispatch({
+    grant: {},
+    url: new URL(ORIGIN),
+    method: x.method,
+    assetHydration: false,
+    universe: { kind: 'canonical' },
+  }).bind(x)
+  return x
+}
+
 test('rendered visits are host fact-log stamped and reach the role-denial ledger', () => {
   const factLog = new HostFactLog()
   const ledger = new LiveRoleDenialLedger({ custodyOf: k => [`${k}@example.test`] })
@@ -65,7 +78,7 @@ test('rendered visits are host fact-log stamped and reach the role-denial ledger
     count: () => undefined,
     factLog,
     persist: () => `ex_${(n += 1)}`,
-    roleDenialLedger: ledger,
+    liveRoleDenial: { ledger },
   })
   // A broker probe already holds seq 1 of the run's ONE timeline.
   factLog.recordExchange({
@@ -77,8 +90,8 @@ test('rendered visits are host fact-log stamped and reach the role-denial ledger
     requestHeaders: {},
     responseHeaders: {},
   })
-  const ownerId = recorder.record(visit('owner', 200), null)
-  const viewerId = recorder.record(visit('viewer', 403), null)
+  const ownerId = recorder.record(tapped(visit('owner', 200)), null)
+  const viewerId = recorder.record(tapped(visit('viewer', 403)), null)
   assert.equal(factLog.getExchange(ownerId)?.seq, 2)
   assert.equal(factLog.getExchange(viewerId)?.seq, 3)
   assert.equal(factLog.getExchange(viewerId)?.actor, 'viewer')
@@ -95,11 +108,16 @@ test('a hop with an absent or clipped request-body projection is never a host fa
     count: () => undefined,
     factLog,
     persist: () => `ex_${(n += 1)}`,
-    roleDenialLedger: ledger,
+    liveRoleDenial: { ledger },
   })
-  const absent = recorder.record(visit('viewer', 403, { reqBody: undefined }), null)
+  const absent = recorder.record(tapped(visit('viewer', 403, { reqBody: undefined })), null)
   const clipped = recorder.record(
-    visit('viewer', 403, { method: 'POST', reqBody: { text: 'a', wireBytes: 9, truncated: true } }),
+    tapped(
+      visit('viewer', 403, {
+        method: 'POST',
+        reqBody: { text: 'a', wireBytes: 9, truncated: true },
+      }),
+    ),
     null,
   )
   assert.equal(factLog.getExchange(absent), undefined)
@@ -107,7 +125,7 @@ test('a hop with an absent or clipped request-body projection is never a host fa
   assert.equal(recorder.dropped, 2)
   // Anonymous visits are recorded as host facts but never ledger evidence (neither fed nor counted).
   const anon = recorder.record(
-    visit('anon', 200, { personaHandle: null, wireCredentialProvenance: undefined }),
+    tapped(visit('anon', 200, { personaHandle: null, wireCredentialProvenance: undefined })),
     null,
   )
   assert.equal(factLog.getExchange(anon)?.actor, null)

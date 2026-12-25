@@ -18,8 +18,9 @@
  *     lane's rejoin slot (`(K+1)/(K+1)`, role `tests`) through the same attach + `widenStop` rule, logged as
  *     `SHARD_GATE_LATE_JOIN shard=<spec>@<check node>` (or `SHARD_GATE_WIDEN_STOP`). A failed / killed check shard
  *     never rejoins (fail-fast cancels as for any shard);
- *   - fails fast: the first non-zero shard (or a shard lost to a failed delivery / protocol break) cancels its
- *     siblings. Its exit goes through the merge-infra verdict primitive: only a shard that printed a worker-gate
+ *   - fails fast: the first non-zero shard, protocol break, or shard that ended after a failed delivery cancels its
+ *     siblings. A failed delivery alone cancels nothing: that shard ends on its own first, and its own conclusive
+ *     failure is the gate's FAIL (`settleLostShard`), anything else is inconclusive. Its exit goes through the merge-infra verdict primitive: only a shard that printed a worker-gate
  *     verdict is a conclusive FAIL; a killed / crashed / lost shard is inconclusive (`unavailable`: GATE_UNAVAILABLE,
  *     never a blamed branch), and exit 75 (unreachable / worker-gate INFRA_FAULT) falls back to the single-node gate;
  *   - all shards green: the batch ledger must hold no claimed-but-unfinished batch and no undelivered batch, and
@@ -36,7 +37,14 @@
  *     worker-memcap `GATE_CPU_PIN=` marker, `unpinned` when absent).
  */
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
-import { BATCH_POLL_MS, createBatchDispatch, type BatchDispatch } from './gate-batch-dispatch.mts'
+import {
+  BATCH_POLL_MS,
+  type BatchDispatch,
+  createBatchDispatch,
+  settleLostShard,
+  type ShardLoss,
+  shardLossText,
+} from './gate-batch-dispatch.mts'
 import { medianExpectedMs, readPlacementTimings } from './gate-shard-balance.mts'
 import { formatGateTiming, sampleGateLog } from './gate-timing-report.mts'
 import {
@@ -196,7 +204,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
         ended[i] = true
         walls[i] = Math.max(0, Math.round(deps.now() - t0))
         codes[i] = code
-        if (code !== 0) failFast(i)
+        if (code !== 0 || dispatch.ledgers[i].lost) failFast(i)
         else if (s.role === 'checks') rejoin(s)
       }),
     )
@@ -286,6 +294,9 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
           handles[i].cancel()
           failFast(i)
         }
+        // A delivery that failed only after its shard had already exited 0: that gate can no longer pass either.
+        const unproven = dispatch.ledgers.findIndex((l, i) => l.lost !== null && ended[i])
+        if (unproven >= 0) failFast(unproven)
         await tick()
       }
       await dispatch.poll()
@@ -300,19 +311,23 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
   return { codes, walls, first, pumpFault: pumpFault as string | null, joins }
 }
 
-/** The first failing shard's verdict: conclusive only when it printed a worker-gate verdict and was not lost. */
+/** The first failing shard's verdict: conclusive only when it printed a worker-gate verdict (`settleLostShard`). */
 /** Exit 75 (`setup`: node unreachable / worker-gate INFRA_FAULT) is the single-node fallback, never a FAIL. */
-function shardVerdict(lost: string | null, code: number, output: string, label: string) {
-  const v: InfraVerdict<true> = lost
-    ? inconclusive('no_verdict', `${label}: ${lost}`)
-    : gateVerdict(
-        code,
-        label,
-        verdictExitsReading(WORKER_GATE_EXITS.codes, () =>
-          GATE_VERDICT_RE.test(output) ? true : null,
-        ),
-      )
-  return v
+function shardVerdict(
+  lost: ShardLoss | null,
+  code: number,
+  output: string,
+  label: string,
+): InfraVerdict<'pass' | 'fail'> {
+  const own = () =>
+    gateVerdict(
+      code,
+      label,
+      verdictExitsReading(WORKER_GATE_EXITS.codes, c =>
+        GATE_VERDICT_RE.test(output) ? (c === 0 ? 'pass' : 'fail') : null,
+      ),
+    )
+  return settleLostShard(lost, label, own, v => v === 'fail')
 }
 
 /** Ledger problems that leave a selected file unverified (empty = every file ran exactly once). */
@@ -324,7 +339,7 @@ function ledgerProblems(
   const out: string[] = []
   for (const [i, l] of dispatch.ledgers.entries()) {
     const spec = shards[i].spec
-    if (l.lost) out.push(`shard ${spec}: ${l.lost}`)
+    if (l.lost) out.push(`shard ${spec}: ${shardLossText(l.lost)}`)
     for (const c of l.claimed) out.push(`shard ${spec}: batch ${c.n} claimed but never finished`)
   }
   if (dispatch.pending().length > 0)
@@ -400,9 +415,11 @@ export async function runShardSet(run: ShardRun): Promise<ShardRunOutcome> {
     const order = [first, ...shards.map((_, i) => i).filter(i => i !== first)]
     const body = order.map(section).join('')
     const label = `shard ${s.spec} @ ${s.node.name}`
-    const lost = dispatch.ledgers[first].lost ?? pumpFault
-    const v = shardVerdict(lost, codes[first], outputs[first], label)
-    if (v.kind === 'inconclusive' && v.fault === 'setup' && !dispatch.ledgers[first].lost) {
+    const { lost } = dispatch.ledgers[first]
+    const v = pumpFault
+      ? inconclusive('no_verdict', `${label}: ${pumpFault}`)
+      : shardVerdict(lost, codes[first], outputs[first], label)
+    if (v.kind === 'inconclusive' && v.fault === 'setup') {
       const msg = `[sharded-gate] shard ${s.spec} node ${s.node.name} unreachable (${v.detail}); siblings cancelled\n`
       appendFileSync(req.logPath, msg + body)
       return { kind: 'unreachable', node: s.node.name }
@@ -415,6 +432,7 @@ export async function runShardSet(run: ShardRun): Promise<ShardRunOutcome> {
     const failing = outputs[first].match(FAILING_LINE_RE) ?? []
     const head =
       `[sharded-gate] FAIL: ${label} exited ${codes[first]}; siblings cancelled\n` +
+      (lost ? `[sharded-gate] ${label}: ${shardLossText(lost)}; its own failure decides\n` : '') +
       `${failing.map(l => `  ${l.trim()}`).join('\n')}\n`
     appendFileSync(req.logPath, head + body)
     // Evidence (a pass elsewhere blames this host, gate-worker-health); for overloaded-host timeout hand-offs only,

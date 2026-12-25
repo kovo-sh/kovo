@@ -132,7 +132,7 @@ describe('framework-blind-spot falsifier: 0 AST routes on a white-box scan', () 
       'src/server/dispatch.ts',
       'src/server/handlers/admin.ts',
     ])
-    assert.equal(ledger.recordSourceInspection('/abs/checkout/src/server/handlers/admin.ts'), true)
+    assert.equal(ledger.recordSourceInspection('/repos/src/server/handlers/admin.ts'), true)
     assert.equal(ledger.recordSourceInspection('./src/server/dispatch.ts'), true)
     assert.equal(
       ledger.recordSourceInspection('src/server/dispatch.ts'),
@@ -142,6 +142,31 @@ describe('framework-blind-spot falsifier: 0 AST routes on a white-box scan', () 
     assert.deepEqual(unread(), ['docs/readme-gen.ts'])
     const { total, inspected } = ledger.exportSummary().sourceModules
     assert.deepEqual({ total, inspected }, { total: 3, inspected: 2 })
+  })
+
+  test('a read credits only the module at that exact path under the /repos mount', () => {
+    const reads: readonly [string, string | null][] = [
+      ['/repos/apps/admin/src/server.ts', 'apps/admin/src/server.ts'],
+      ['apps/admin/src/server.ts', 'apps/admin/src/server.ts'],
+      ['/repos/src/server.ts', 'src/server.ts'],
+      ['/repos/apps/../src/server.ts', 'src/server.ts'],
+      // A nested file the walk did not index, and a file outside the checkout, credit nothing.
+      ['/repos/apps/web/src/server.ts', null],
+      ['/kovo-scratch/src/server.ts', null],
+    ]
+    for (const [read, credited] of reads) {
+      const ledger = newLedger([MEMBER])
+      const rels = ['index.ts', 'src/server.ts', 'apps/admin/src/server.ts']
+      ledger.seedSourceModules(rels.map(rel => ({ rel, ext: '.ts' })))
+      assert.equal(ledger.recordSourceInspection(read), credited !== null, read)
+      const { uninspected, untouchedDirs } = ledger.exportSummary().sourceModules
+      assert.deepEqual(
+        uninspected.map(m => m.rel).sort(),
+        rels.filter(rel => rel !== credited).sort(),
+        read,
+      )
+      assert.equal(untouchedDirs.includes('src/'), credited !== 'src/server.ts', read)
+    }
   })
 
   test('settled routes never stand in for unread modules; the summary states the scan mode', () => {

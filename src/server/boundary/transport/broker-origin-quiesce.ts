@@ -5,10 +5,14 @@
  * short per-hop lease (`PASSIVE_READ` for safe reads, `EXPLORE_MUTATION` for mutations). The hop's `originMutationEpoch`,
  * barrier wait and lease mode are stamped on the exchange.
  *
+ * Lanes are keyed by (universe, origin): a lab fork hop, leased or not, enters the fork's own lane
+ * ({@link quiesceLaneOf}), so a fork never waits on, nor blocks, the live target or a sibling fork.
+ *
  * Also tallies the run's persona auth custody v2 outcomes (`broker.persona_auth.*` counters) from custody events.
  */
 import { randomUUID } from 'node:crypto'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import {
   type OriginQuiesceBarrier,
   OriginQuiesceBarrierRegistry,
@@ -28,9 +32,24 @@ import type { OriginQuiesceStamp } from './broker-types.ts'
 export const quiesceWorkerId = (scope: { readonly assignmentId?: string | undefined }): string =>
   scope.assignmentId?.trim() || `unassigned:${randomUUID()}`
 
-export interface QuiesceHopInput {
-  readonly runKey: string
+/** What places one hop on a barrier lane. */
+interface QuiesceLaneHop {
   readonly origin: string
+  /** The lab fork the hop dials (`null`: the live target). */
+  readonly forkDial: RuntimeForkDial | null
+}
+
+/**
+ * The barrier lane of one hop. A fork hop's lane is its fork's own loopback forwarder origin (the socket its bytes
+ * reach), the live target's is the origin itself; a fork serves only its canonical origin, so a hop elsewhere stays on
+ * that origin's lane. A round holds its fork's lane too (`roundPlaneLanesOf`), so its leased hop re-enters its own hold;
+ * a lease granted on any other lane is refused (`lease_origin_mismatch`).
+ */
+export const quiesceLaneOf = ({ origin, forkDial }: QuiesceLaneHop): string =>
+  forkDial !== null && origin === forkDial.canonicalOrigin ? forkDial.loopbackOrigin : origin
+
+export interface QuiesceHopInput extends QuiesceLaneHop {
+  readonly runKey: string
   readonly workerId: string
   /** The caller's explicit lease (its own origin only); `null` = a short per-hop lease. */
   readonly leaseToken: string | null
@@ -104,13 +123,14 @@ export class BrokerOriginQuiesce {
   async enterHop(input: QuiesceHopInput): Promise<QuiesceHopGrant> {
     const barrier = this.#registry.forRun(input.runKey)
     const ownLease = input.leaseToken === null
+    const lane = quiesceLaneOf(input)
     const leaseToken =
-      input.leaseToken ?? barrier.openLease({ origin: input.origin, workerId: input.workerId })
+      input.leaseToken ?? barrier.openLease({ origin: lane, workerId: input.workerId })
     const startedAt = this.#runtime.monotonicNow()
     let hop: OriginQuiesceHop
     try {
       hop = await barrier.enterHop({
-        ...{ origin: input.origin, leaseToken, workerId: input.workerId, signal: input.signal },
+        ...{ origin: lane, leaseToken, workerId: input.workerId, signal: input.signal },
         mode: input.mutating ? 'EXPLORE_MUTATION' : 'PASSIVE_READ',
       })
     } catch (err) {

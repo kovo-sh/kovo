@@ -12,6 +12,7 @@
  * nothing: it is never a host fact. A hop with no bound opener (no run fact log) opens nothing either, as an unlogged
  * egress hop does; its fact then reads `unstamped` on a concurrent run (fail closed), never a fabricated mark.
  */
+import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { BrokerExchangeResult, Grant } from '../transport/broker.ts'
 
@@ -24,7 +25,11 @@ export interface BrowserDispatchSpan {
 }
 
 /** Opens one hop's span on the run ledger immediately before the broker send. */
-export type BrowserDispatchOpener = (origin: string, method: string) => BrowserDispatchSpan
+export type BrowserDispatchOpener = (
+  origin: string,
+  method: string,
+  universe: EgressUniverse,
+) => BrowserDispatchSpan
 
 const openersByRunScope = new WeakMap<ScopePolicy, BrowserDispatchOpener>()
 
@@ -36,23 +41,23 @@ export function bindBrowserDispatchOpener(
   openersByRunScope.set(runScope, opener)
 }
 
-const spanOfExchange = new WeakMap<BrokerExchangeResult, BrowserDispatchSpan>()
+/** What the wire tap attests of one recorded hop: the universe it dialed and its span (`null`: it opened none). */
+export interface VisitDispatch {
+  readonly universe: EgressUniverse
+  readonly span: BrowserDispatchSpan | null
+}
 
-/** One wire-tap hop's span handle; a hop with no span (asset hydration, unbound run) makes every call a no-op. */
+const dispatchOfExchange = new WeakMap<BrokerExchangeResult, VisitDispatch>()
+
+/** One wire-tap hop's span handle; a hop with no span (asset hydration, unbound run) admits and settles nothing. */
 export interface BrowserHopDispatch {
   /** The broker request's `onQuiesceAdmitted` hook. */
   readonly onQuiesceAdmitted: () => void
-  /** Hand the span to the run's visit recorder with the hop's exchange ({@link takeVisitDispatchSpan}). */
+  /** Hand the hop's universe and span to the run's visit recorder with its exchange ({@link takeVisitDispatch}). */
   bind(exchange: BrokerExchangeResult): void
   /** Called in the hop's `finally`. */
   settle(): void
 }
-
-const NO_SPAN: BrowserHopDispatch = Object.freeze({
-  onQuiesceAdmitted: () => undefined,
-  bind: () => undefined,
-  settle: () => undefined,
-})
 
 /** Open the hop's span (call immediately before the broker send) through its grant's run opener. */
 export function openBrowserHopDispatch(hop: {
@@ -60,23 +65,24 @@ export function openBrowserHopDispatch(hop: {
   readonly url: URL
   readonly method: string
   readonly assetHydration: boolean
+  readonly universe: EgressUniverse
 }): BrowserHopDispatch {
   const scope = hop.grant.scopePolicy
   const opener = hop.assetHydration || !scope ? undefined : openersByRunScope.get(scope)
-  if (!opener) return NO_SPAN
-  const span = opener(hop.url.origin, hop.method)
+  const { universe } = hop
+  const span = opener ? opener(hop.url.origin, hop.method, universe) : null
   return {
-    onQuiesceAdmitted: span.admitted,
+    onQuiesceAdmitted: () => span?.admitted(),
     bind: exchange => {
-      spanOfExchange.set(exchange, span)
+      dispatchOfExchange.set(exchange, { universe, span })
     },
-    settle: span.settle,
+    settle: () => span?.settle(),
   }
 }
 
-/** Take (and release) the span the wire tap bound to `exchange`; `null` when it opened none. */
-export function takeVisitDispatchSpan(exchange: BrokerExchangeResult): BrowserDispatchSpan | null {
-  const span = spanOfExchange.get(exchange) ?? null
-  spanOfExchange.delete(exchange)
-  return span
+/** Take (and release) what the wire tap attested of `exchange`; `null` when no wire-tap hop bound it. */
+export function takeVisitDispatch(exchange: BrokerExchangeResult): VisitDispatch | null {
+  const dispatch = dispatchOfExchange.get(exchange) ?? null
+  dispatchOfExchange.delete(exchange)
+  return dispatch
 }

@@ -699,7 +699,11 @@ export async function runDagDispatch(opts, host) {
       : null
     const planJob = plan?.jobs?.[0]
     const gate = { say, env, touchedFiles: host.leaseTouchedFiles, overrun }
-    const land = remerge
+    // An infra-fault retry resumes job-done at the deliverable step + its first-pass landing (an async child
+    // off this loop, deliverable-retry-resume.mts); a row executePlan did not arm has none (the retry fails closed).
+    const resumeJobDone = typeof row.resumeJobDone === 'function' ? row.resumeJobDone : null
+    // `remerge` lands on main: a --target-branch job only ever lands through its resumed chain (target fast-merge).
+    const remergeLand = remerge
       ? () =>
           landWithLeaseGate(row, planJob, plan, gate, async ({ widened }) => {
             const node = widenedNodeTicket(planJob, widened)
@@ -708,9 +712,7 @@ export async function runDagDispatch(opts, host) {
             return { exit: m.exit, detail: m.exit === 0 ? null : mergeFailureDetail(m) }
           })
       : null
-    // A deliverable-fault retry resumes job-done at the deliverable step + its first-pass landing (an async child
-    // off this loop, deliverable-retry-resume.mts); a row executePlan did not arm has none (the retry fails closed).
-    const resumeJobDone = typeof row.resumeJobDone === 'function' ? row.resumeJobDone : null
+    const land = plan?.targetBranch ? resumeJobDone : remergeLand
     return { branch, baseSha, verdict, land, resumeJobDone }
   }
   const dagStartedAt = new Date().toISOString()

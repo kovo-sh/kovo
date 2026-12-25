@@ -65,7 +65,13 @@ import {
   preEnqueueMerge,
   STILL_QUEUED,
 } from './kovo-dispatch-merge-failure.mts'
-import { parseJobLog, RESCUE_MARKER, RESULT_MARKER } from './kovo-dispatch-job-log.mts'
+import {
+  parseJobLog,
+  readJobLog,
+  RESCUE_MARKER,
+  resolveJobExit,
+  RESULT_MARKER,
+} from './kovo-dispatch-job-log.mts'
 
 export const OOM_EXIT_CODE = 137
 export const ABORT_EXIT_CODE = 130
@@ -93,8 +99,10 @@ export {
   DONE_PREFIX,
   extractFinalResult,
   parseJobLog,
+  readJobLog,
   readJobResult,
   RESCUE_MARKER,
+  resolveJobExit,
   RESULT_MARKER,
 } from './kovo-dispatch-job-log.mts'
 
@@ -230,12 +238,6 @@ export function statusForExit(exit) {
   return 'failed'
 }
 
-/** True exit of a job: a remote RESCUE (transport exit 0) carries the worker's real exit code. */
-export function resolveJobExit(transportExit, markers) {
-  if (transportExit === 0 && markers?.rescue) return markers.rescue.exitCode
-  return transportExit
-}
-
 /** Batch exit: 0 all clean; 42 if every failure is a handoff; else the first failure (completion order). */
 export function finalExitCode(exits) {
   const bad = exits.filter(e => e !== 0)
@@ -330,29 +332,30 @@ export async function runJobDone(argv, deps = {}) {
   // `--resume-from deliverable` (a DAG deliverable infra-fault retry): the first pass already cleared every step
   // before the deliverable check on this job, so the rerun starts there at exit 0 and every later gate runs as usual.
   const resumed = resumeFromDeliverable(argv)
-  let logText = ''
-  try {
-    logText = env.JOB_LOG && !resumed ? readFileSync(env.JOB_LOG, 'utf8') : ''
-  } catch {
-    logText = ''
-  }
+  const log = resumed ? { kind: 'text', text: '' } : readJobLog(env.JOB_LOG)
+  const logText = log.kind === 'text' ? log.text : ''
   const markers = parseJobLog(logText)
   // Missing / non-integer JOB_EXIT is a failure (exit 1), never NaN (which JSON-serializes to null).
   const exitArg = String(env.JOB_EXIT ?? '').trim()
-  const transportExit = resumed ? 0 : /^\d+$/.test(exitArg) ? Number(exitArg) : 1
+  const transportExit = /^\d+$/.test(exitArg) ? Number(exitArg) : 1
+  const ended = resumed
+    ? { kind: 'named', exit: 0, detail: null }
+    : resolveJobExit(transportExit, log)
   /** @type {import('./harness-contracts.mts').JobDoneResultV1} */
   const result = {
     schema: JOB_DONE_RESULT_SCHEMA,
     stream: job.stream,
     node,
-    exit: resolveJobExit(transportExit, markers),
-    detail: null,
+    exit: ended.exit,
+    detail: ended.detail,
     out: null,
     merge: null,
     worktree: null,
     handoffPath: null,
   }
   const say = line => stderr.write(`${line}\n`)
+  if (ended.kind === 'infra_fault')
+    say(`[kovo-dispatch] JOB_LOG_INFRA_FAULT job=${job.stream} node=${node} ${ended.reason}`)
 
   if (result.exit === 0 && job.out && !resumed) {
     if (markers.resultText) {

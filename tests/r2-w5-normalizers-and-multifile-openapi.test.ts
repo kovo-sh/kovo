@@ -263,11 +263,9 @@ describe('F-09: multi-file OpenAPI', () => {
     assert.deepEqual(ir.records, [])
     assert.equal(ir.diagnostics.unresolvedPathRefs, 2)
     const body = spec({ '/a': { get: {} }, '/b': { $ref: 'b.json' } })
-    const served = servedSpecRoutesOf(
-      body,
-      '/kovo-scratch/exchanges/x.body',
-      'https://app.example.test',
-    )
+    const origin = 'https://app.example.test'
+    const at = { served: origin, target: origin }
+    const served = servedSpecRoutesOf(body, '/kovo-scratch/exchanges/x.body', at)
     assert.equal(served.rows.length, 1)
     assert.equal(served.unresolvedPathRefs, 1)
   })

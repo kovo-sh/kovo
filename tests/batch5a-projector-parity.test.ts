@@ -23,7 +23,7 @@ import {
   GENERATED_PROJECTOR_SETTLEMENTS,
   GENERATED_ROUTE_SETTLEMENTS,
 } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
-import { projectLive } from '../src/server/verify/coding-prove/projector/live-settlement.ts'
+import { GENERATED_ORACLE_PROJECTORS } from '../src/server/verify/coding-prove/oracles/generated-oracle-projectors.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
@@ -289,7 +289,15 @@ describe('sealed projection parity', () => {
       const shaped = shapeSerialTwinRaceRun(race(second))
       assert.ok(shaped.kind === 'shaped', JSON.stringify(shaped))
       const { input } = shaped.request
-      const live = projectLive(testProveHostCore(), 'protocol_state', input)
+      const out = GENERATED_ORACLE_PROJECTORS.protocol_state.project({
+        facts: [],
+        custody: input,
+        anonControls: { kind: 'explicit' },
+        meta: { opId: null, failedStage: null, personas: [] },
+        kernel: createKernel(),
+      })
+      assert.ok(out.kind === 'projected', JSON.stringify(out))
+      const live = out.result.verdict
       assert.deepEqual(live, evaluateProtocolStateOracle(input))
       assert.equal(live.confirmed, twin === 'vuln', JSON.stringify(live))
     })

@@ -53,6 +53,7 @@ import {
 } from './merge-infra-verdict.mts'
 import { gateRangeBase } from './kovo-dispatch-target-ref.mts'
 import { preflightGateCauseLines } from './preflight-gate-cause.mts'
+import { PREFLIGHT_INFRA_FAULT } from './dag-runner.mts' // gate / repair / regen faulted: no verdict, no blame
 import { regenTargetManifests } from './dispatch-target-manifest-regen.mts'
 import {
   PREFLIGHT_GATE_CMD,
@@ -70,8 +71,6 @@ export const PREFLIGHT_REVIEW_FAILED = 'preflight-review-failed'
 export const PREFLIGHT_GATE_FAILED = 'preflight-gate-failed'
 /** A pre-merge head no chain attests (moved past the reviewed head, or again by the R3-05 re-review): fail closed. */
 export const PREMERGE_HEAD_UNATTESTED = 'premerge-head-unattested'
-/** The gate / repair session faulted (75 / timeout / kill / spawn error): no verdict, so no repair turn / blame. */
-const PREFLIGHT_INFRA_FAULT = 'preflight-infra-fault'
 /** Custom / hermetic preflight gate command (`bash -c`, in the worktree), like merge-batch's KOVO_MERGE_BATCH_GATE_CMD. */
 export const PREFLIGHT_GATE_CMD_ENV = 'KOVO_PREFLIGHT_GATE_CMD'
 export const REVIEW_SCRIPT_REL = 'scripts/opus-diff-review.mjs'
@@ -749,6 +748,8 @@ export function runPreMergeChain(job, deps, chains = {}) {
     // A non-main target never passes through the merge train: the host regenerates its shared manifests first, so
     // the R3-05 lane and the gate's kernel guards judge an accurate manifest (main: `strict-main`, untouched).
     const regen = (chains.regen ?? regenJobTargetManifests)(job, deps)
+    if (regen.kind === 'infra_fault')
+      return failedOutcome({ detail: PREFLIGHT_INFRA_FAULT, reason: regen.reason })
     if (regen.kind === 'failed')
       return failedOutcome({
         detail: job.preflightReview ? PREFLIGHT_REVIEW_FAILED : PREFLIGHT_GATE_FAILED,

@@ -208,10 +208,12 @@ export interface CodingProveHostOptions {
   readonly statementJournal: ProveStatementJournalPort
 }
 
-/** One round session's lease on one origin: the pending acquisition, then its token (released at round end). */
+/** One round session's lease on one barrier lane (`roundPlaneLanesOf`): the pending acquisition, then its token (released at round end). */
 export interface RoundQuiesceHold {
   readonly pending: Promise<string>
   settled: string | null
+  /** The lab fork whose own lane it holds; `null`: a target origin's lane. */
+  readonly forkId: string | null
 }
 
 /**

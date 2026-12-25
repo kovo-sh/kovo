@@ -355,7 +355,7 @@ function runRowTool(tool: RowTool, wt: string, env: Env): RowToolOutcome {
  * A tool outcome -> MergeFail (null = passed). Only a run that exited by itself with a non-fault status is the tool's
  * verdict (`violation`); unplaced, spawn error, timeout, kill and INFRA_FAULT_EXIT are `infra_fault` (gateVerdict).
  */
-function toolFail(out: RowToolOutcome): MergeFail | null {
+export function toolFail(out: RowToolOutcome): MergeFail | null {
   switch (out.kind) {
     case 'passed':
       return null

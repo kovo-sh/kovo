@@ -16,7 +16,6 @@
  * decides, the branch is never blamed.
  */
 import {
-  spawn,
   spawnSync,
   type SpawnSyncOptionsWithStringEncoding,
   type SpawnSyncReturns,
@@ -51,6 +50,7 @@ import {
 } from './merge-infra-verdict.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 import { openGateMemo, staticMemoCheck } from './gate-memo.mts'
+import { killGroup, launch } from './pre-enqueue-static-launch.mts'
 import * as strictScope from './pre-enqueue-strict-scope.mts'
 import { selectPreEnqueueTests } from './preflight-test-select.ts'
 import type { ImportGraphSession } from './test-impact.ts'
@@ -452,56 +452,6 @@ export function startPreEnqueueStaticRatchets(
       }
     },
   })
-}
-
-/**
- * `bash` runs `argv` (stdout `out.log`, stderr `err.log`), records its status into `rc` (written last, atomically),
- * then writes one byte to the inherited FIFO fd 3 on exit. `argv` never inherits fd 3: a daemon it spawns must not
- * hold the signal open.
- */
-/**
- * A lane runs on Node's default heap, like the merge gate's lanes (gate-static.sh under the daemon env): an inherited
- * `--max-old-space-size` (run-fast-tests.sh exports a 2 GB test-child heap) OOM-aborts the shared-parse runner (SIGABRT,
- * every self-check INCONCLUSIVE). Other NODE_OPTIONS pass through untouched.
- */
-export function staticLaneEnv(env: Env): Env {
-  const kept = (env.NODE_OPTIONS ?? '')
-    .split(' ')
-    .filter(o => o && !o.startsWith('--max-old-space-size'))
-  const { NODE_OPTIONS: _inherited, ...rest } = env
-  return kept.length ? { ...rest, NODE_OPTIONS: kept.join(' ') } : rest
-}
-
-function launch(
-  wt: string,
-  dir: string,
-  argv: string[],
-  fifo: number,
-  env: Env,
-): number | undefined {
-  const script =
-    "trap 'printf x >&3' EXIT\n" +
-    '"$@" >"$D/out.log" 2>"$D/err.log" 3>&-; echo "$?" >"$D/rc.tmp" && mv "$D/rc.tmp" "$D/rc"'
-  const child = spawn('bash', ['-c', script, 'pre-enqueue-static', ...argv], {
-    cwd: wt,
-    env: { ...staticLaneEnv(env), D: dir },
-    detached: true,
-    stdio: ['ignore', 'ignore', 'ignore', fifo],
-  })
-  // A spawn failure leaves `pid` undefined (the caller's inconclusive 'spawn'); its later async 'error' event
-  // carries nothing new and must not crash the host process as an unhandled event.
-  child.once('error', () => undefined)
-  child.unref()
-  return child.pid
-}
-
-function killGroup(pid: number): void {
-  try {
-    process.kill(-pid, 'SIGKILL')
-  } catch (err) {
-    // ESRCH: the group already exited. Anything else (EPERM) is a real fault.
-    if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
-  }
 }
 
 /** Block (until the derived `deadline`) for `count` launch signals on the FIFO, then fold per-launch verdicts. */

@@ -1,11 +1,16 @@
 /**
  * Clean twins of `prober-listing-trusted-user-query-victim-scope.test.ts` (Rung 1, real loopback, real prove host and
  * kernel): the owner sends the kept query value itself, yet the value names no victim scope. Every signed-in user may
- * read the post, so the prober's kept-query listing must still be sent and the round must never confirm.
+ * read the post, so the prober's kept-query listing must still be sent and the round must never confirm. A listing the
+ * target drops unanswered leaves that veto unasked: the round ends `refuter_unsent`, never confirmed and never refuted.
  */
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { describe, it, type TestContext } from 'node:test'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
+import {
+  classifyKernelRejectCode,
+  isKernelRefutation,
+} from '../src/server/verify/leads/reject-lattice.ts'
 import {
   loopbackProveHost,
   startJsonFixture,
@@ -69,5 +74,43 @@ describe('a kept query value the owner also sent on a catalog every user reads',
       const dump = JSON.stringify({ out, arms }, null, 1)
       assert.equal(out.confirmed, false, dump)
       assert.deepEqual(arms, ['coding_prove.prober_listing.replayed'], dump)
+    })
+})
+
+describe('a prober listing the target drops unanswered', () => {
+  /** `shared`: the listing shows every post; else only the caller's own (the item read is then a genuine leak). */
+  async function prover(t: TestContext, shared: boolean) {
+    const app = postsApp(!shared)
+    const wire = { listingDown: true }
+    const origin = await startJsonFixture(t, PERSONAS, req =>
+      wire.listingDown &&
+      req.actor === 'peer' &&
+      req.method === 'GET' &&
+      req.url.pathname === '/api/posts'
+        ? 'drop_connection'
+        : app(req),
+    )
+    const { host, counters } = loopbackProveHost(t, origin, PERSONAS)
+    const prove = () =>
+      host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script: scriptOf('') })
+    return { wire, counters, prove }
+  }
+
+  for (const shared of [true, false])
+    it(`${shared ? 'shared catalog' : 'private posts'}: settles refuter_unsent naming the read, then the answered listing decides`, async t => {
+      const { wire, counters, prove } = await prover(t, shared)
+      const unsent = await prove()
+      const dump = JSON.stringify({ unsent, counters: [...counters] }, null, 1)
+      assert.ok((counters.get('coding_prove.prober_listing.failed.transport') ?? 0) > 0, dump)
+      assert.equal(unsent.confirmed, false, dump)
+      assert.equal(unsent.reasonCode, 'refuter_unsent', dump)
+      assert.match(unsent.hint ?? '', /prober_listing \(GET \/api\/posts as peer\)/, dump)
+      assert.equal(classifyKernelRejectCode('refuter_unsent'), 'inconclusive')
+      assert.equal(isKernelRefutation('refuter_unsent'), false)
+
+      wire.listingDown = false
+      const answered = await prove()
+      assert.equal(answered.confirmed, !shared, JSON.stringify(answered, null, 1))
+      if (shared) assert.equal(answered.reasonCode, 'attacker_already_entitled')
     })
 })

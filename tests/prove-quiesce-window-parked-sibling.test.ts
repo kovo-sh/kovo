@@ -366,7 +366,7 @@ describe('origin-quiesce window: siblings refused at the barrier leave no trace'
     const log = new HostFactLog()
     const ledger = originDispatchLedgerOf(log)
     const fact = (exchangeId: string, method: string) => {
-      const d = ledger.dispatch(ORIGIN, method)
+      const d = ledger.dispatch(ORIGIN, method, { kind: 'canonical' })
       d.admitted()
       assert.equal(
         d.recorded(
@@ -391,7 +391,7 @@ describe('origin-quiesce window: siblings refused at the barrier leave no trace'
     })
     fact('a1', 'POST')
     // The broker's hop stage: open the dispatch at send, admit it only once the barrier grants the hop.
-    const sibling = ledger.dispatch(ORIGIN, 'POST')
+    const sibling = ledger.dispatch(ORIGIN, 'POST', { kind: 'canonical' })
     const siblingLease = barrier.openLease({ origin: ORIGIN, workerId: 'w1' })
     const refused = await barrier
       .enterHop({

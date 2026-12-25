@@ -64,18 +64,23 @@ export type FixtureReply = readonly [
   headers?: Readonly<Record<string, string>>,
 ]
 
-/** Serve `route` on a disposable 127.0.0.1 listener; its JSON reply answers every request. */
+/**
+ * Serve `route` on a disposable 127.0.0.1 listener; its JSON reply answers every request (`'drop_connection'`: the
+ * socket is destroyed unanswered, as a reset does).
+ */
 export async function startJsonFixture(
   t: T,
   personas: readonly LoopbackPersona[],
-  route: (req: FixtureRequest) => FixtureReply,
+  route: (req: FixtureRequest) => FixtureReply | 'drop_connection',
 ): Promise<string> {
   const handle = (req: IncomingMessage, res: ServerResponse, raw: string): void => {
     const session = String(req.headers['x-fixture-session'] ?? '')
     const actor = personas.find(p => p.token === session)?.handle ?? null
     const json = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
     const url = new URL(req.url ?? '/', 'http://localhost')
-    const [status, body, headers = {}] = route({ actor, method: req.method ?? 'GET', url, json })
+    const reply = route({ actor, method: req.method ?? 'GET', url, json })
+    if (reply === 'drop_connection') return void req.socket.destroy()
+    const [status, body, headers = {}] = reply
     res.writeHead(status, { 'content-type': 'application/json', ...headers })
     res.end(JSON.stringify(body))
   }

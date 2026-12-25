@@ -47,7 +47,11 @@ import { priorRunGrantCandidates } from '../inline/live-tenancy-prior-grants.ts'
 import { tokenLinkToRound } from './prove-prior-token-links.ts'
 import { queryPairsOf, queryRecordOf } from './prove-exchange-views.ts'
 import { runAxisHostOrder, type HostOrderFields } from './prove-host-order.ts'
-import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
+import {
+  type DispatchUniverses,
+  includesUniverse,
+  originDispatchLedgerOf,
+} from './prove-origin-dispatch-ledger.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { factHostPersonaOf } from './prove-host-persona-attribution.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -452,7 +456,11 @@ export function proveOriginQuiesceWindow(
   return proveOriginQuiesceBySeqSpan(
     evidence,
     round,
-    { startSeq: anchor.seq, endSeq: end.seq, anchorOrigin: anchor.origin, opening: FACT_ANCHORED },
+    {
+      ...{ startSeq: anchor.seq, endSeq: end.seq, anchorOrigin: anchor.origin },
+      universes: originDispatchLedgerOf(evidence.factLog).universesOf([...facts, ...controls]),
+      opening: FACT_ANCHORED,
+    },
     scope,
   )
 }
@@ -488,6 +496,8 @@ export interface ProveQuiesceSeqSpan {
   readonly startSeq: number
   readonly endSeq: number
   readonly anchorOrigin: string
+  /** The universes the window's state lives in: a mutation surely on any other one (a sibling fork) is not in it. */
+  readonly universes: DispatchUniverses
   readonly opening: QuiesceSpanOpening
 }
 
@@ -526,13 +536,14 @@ export function proveOriginQuiesceBySeqSpan(
   if (!isSeq(startSeq) || !isSeq(endSeq) || startSeq > endSeq)
     return unquiesced('quiesce_seq_span_malformed')
   const domainOrigins = planeDomainOriginsOf(evidence, scope, span.anchorOrigin)
-  const lease = scope.leaseWindowOf(domainOrigins)
+  const { universes } = span
+  const lease = scope.leaseWindowOf(domainOrigins, universes)
   if (spanHoldYielded(span.opening, lease)) return unquiesced('round_lease_yielded_in_span')
   const domain = new Set(domainOrigins)
   // A dispatch / fact origin that does not parse may be any domain origin (fail closed: it is in the domain).
   const inDomain = (o: string): boolean => !URL.canParse(o) || domain.has(planeOriginKey(o))
   const dispatches = originDispatchLedgerOf(evidence.factLog)
-  const unrecorded = dispatches.unrecordedInWindow({ anchorSeq: startSeq, endSeq })
+  const unrecorded = dispatches.unrecordedInWindow({ anchorSeq: startSeq, endSeq }, universes)
   // An abandoned span evicted past the registered ceiling may sit in this window, or the round's lease retired an
   // in-flight hop: the counters may miss a mutation, so the epoch is uncertain (fail closed in the kernel).
   const uncertainEpoch = unrecorded.abandonedOverflowed || leaseEpochUncertain(lease)
@@ -542,6 +553,7 @@ export function proveOriginQuiesceBySeqSpan(
   let foreignMutationsInWindow = 0
   for (const f of evidence.factLog.orderedExchanges()) {
     if (!inDomain(f.origin) || isNonMutatingHop(f)) continue
+    if (!own.has(f.exchangeId) && !dispatches.mayReach(f, universes)) continue
     if (f.seq < startSeq) epochStart += 1
     else if (own.has(f.exchangeId)) ownMutatingExchanges += f.seq <= endSeq ? 1 : 0
     else if (dispatches.dispatchedAfterSeq(f) < endSeq) foreignMutationsInWindow += 1
@@ -562,7 +574,8 @@ export function proveOriginQuiesceBySeqSpan(
 }
 
 /**
- * The round's exclusive quiesce leases on one plane domain's origins as the window mint reads them: `round_lease`
+ * The round's exclusive quiesce leases on one plane domain's origins, and on the lanes of the window's own lab forks, as
+ * the window mint reads them: `round_lease`
  * carries the OR of the lease snapshots' `uncertainEpoch` (a stalled drain retired an in-flight hop inside one);
  * `hop_lease` = the round holds no granted lease on any of them (per-hop admission, or an unbound quiesce port), so only
  * the fact-log counts speak.
@@ -575,7 +588,10 @@ export type RoundLeaseWindow =
       readonly heldTokens: readonly string[]
     }
   | { readonly kind: 'hop_lease' }
-export type RoundLeaseWindowOf = (domainOrigins: readonly string[]) => RoundLeaseWindow
+export type RoundLeaseWindowOf = (
+  domainOrigins: readonly string[],
+  universes: DispatchUniverses,
+) => RoundLeaseWindow
 
 /** What the window mint reads of the round: the approved (in-scope) origins and its leases over a plane domain. */
 export interface RoundQuiesceScope {
@@ -597,18 +613,23 @@ function leaseEpochUncertain(w: RoundLeaseWindow): boolean {
 const HOP_LEASE_WINDOW: RoundLeaseWindow = Object.freeze({ kind: 'hop_lease' })
 
 /**
- * The {@link RoundQuiesceScope} of one round session: every granted round lease on a domain origin is snapshotted on
+ * The {@link RoundQuiesceScope} of one round session: every granted round lease on a domain origin, or on the own lane
+ * of a fork the window's state lives in (a forked round holds that lane, never the target origin's), is snapshotted on
  * the bound quiesce port. A snapshot that throws (a torn-down run disposed its barrier) is uncertain (fail closed).
  */
 export function roundQuiesceScopeOf(
   core: Pick<ProveHostCore, 'originQuiesce' | 'roundLeases' | 'onCounter' | 'allowedOrigins'>,
   session: string,
 ): RoundQuiesceScope {
-  const leaseWindowOf: RoundLeaseWindowOf = domainOrigins => {
+  const leaseWindowOf: RoundLeaseWindowOf = (domainOrigins, universes) => {
     const port = core.originQuiesce
     if (port.kind !== 'bound') return HOP_LEASE_WINDOW
-    const leases = core.roundLeases.get(session)
-    const tokens = domainOrigins.flatMap(o => leases?.get(o)?.settled ?? [])
+    const domain = new Set(domainOrigins)
+    const tokens = [...(core.roundLeases.get(session) ?? [])].flatMap(([lane, held]) => {
+      const inWindow =
+        held.forkId === null ? domain.has(lane) : includesUniverse(universes, held.forkId)
+      return inWindow && held.settled !== null ? [held.settled] : []
+    })
     if (tokens.length === 0) return HOP_LEASE_WINDOW
     try {
       return {

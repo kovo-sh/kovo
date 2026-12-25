@@ -103,6 +103,8 @@ import type { ProveLogsPort } from './prove-logs.ts'
 export type ProveExploreInput = ExploreScriptInput
 /** Where one archived exchange landed (container-relative path; digest / size of the on-disk scrubbed body). */
 export interface ExploreExchangeArchiveRef {
+  /** The origin that answered (the exchange's `path` names none). */
+  readonly origin: string
   readonly artifact: string
   readonly meta: string
   readonly contentType: string
@@ -268,7 +270,7 @@ export interface ExploreRecordedExchange {
   readonly status: number
   readonly responseBody: string
   readonly requestBody: string | undefined
-  readonly origin?: string
+  readonly origin: string
   readonly requestHeaders?: NonNullable<HeaderBag>
   readonly responseHeaders?: NonNullable<HeaderBag>
   /** Transport-level clip of the response body (broker response-size bound). */
@@ -370,6 +372,7 @@ function archiveExploreExchange(
   if (clippedBytes > 0) target.onCounter?.('coding_prove.explore_archive_body_clipped')
   const contentType = headerOf(ex.responseHeaders, 'content-type')
   const ref: ExploreExchangeArchiveRef = {
+    origin: ex.origin,
     artifact: `${target.containerDir}/${stem}.body`,
     meta: `${target.containerDir}/${stem}.meta.json`,
     contentType,
@@ -383,7 +386,7 @@ function archiveExploreExchange(
     persona: ex.actorPersona,
     status: ex.status,
     method: ex.method,
-    url: redactSignedUrlQueryParams(x.text(`${ex.origin ?? ''}${ex.pathAndQuery}`)),
+    url: redactSignedUrlQueryParams(x.text(`${ex.origin}${ex.pathAndQuery}`)),
     requestHeaders: x.headers(ex.requestHeaders),
     requestBody: ex.requestBody === undefined ? null : x.text(ex.requestBody),
     responseHeaders: x.headers(ex.responseHeaders),
@@ -418,7 +421,7 @@ export function summarizeExploreExchange(
   const preview = clipUtf8(body, PROVE_SCRIPT_IO_BUDGETS.previewBytes)
   if (preview.clippedBytes > 0) onClipped?.()
   const canaryOrigin = redirectCanaryOriginOf(ex, redirectCanaryOrigins)
-  const requestUrl = `${ex.origin ?? 'http://target.invalid'}${ex.pathAndQuery}`
+  const requestUrl = `${ex.origin}${ex.pathAndQuery}`
   const location = redirectLocationTemplateOf(
     { status: ex.status, headers: ex.responseHeaders, requestUrl },
     part => exploreWirePathOf(part, x.text),

@@ -104,9 +104,12 @@ const tripOf = (s: SimScan): number =>
   ).atMs
 
 describe('TP-1: the stop gate trips while three workers prove', () => {
-  /** At this seed the budget runs out while worker 2 waits on the last response of its second round. */
-  const spent: SimScanOptions = { ...UNHURRIED, seed: 22, budgetUsd: 0.17 }
+  /** At this seed the budget runs out while a worker waits on the last response of its second round. */
+  const spent: SimScanOptions = { ...UNHURRIED, seed: 23, budgetUsd: 0.17 }
   const spentScan = sharedScan(spent)
+  /** At this seed it runs out one hop earlier: the host's prober listing, a possible veto, is still unsent. */
+  const vetoUnsentScan = sharedScan({ ...spent, seed: 22 })
+  const UNSENT = 'coding_prove.causal_arm.tenancy.refuter_unsent'
 
   test('a spent budget lets the round on the wire settle, and its finding is durable', async () => {
     const s = await spentScan()
@@ -116,6 +119,7 @@ describe('TP-1: the stop gate trips while three workers prove', () => {
     assert.equal(landed.length, 2)
     assert.ok(landed[0]! < trip && trip < landed[1]!, `one finding lands after the trip: ${landed}`)
     assert.equal(s.confirmedRows.length, 2)
+    assert.equal(s.counters[UNSENT], undefined)
     // The late finding's proof was already on the wire: it began (its first create) and sent its decisive read before
     // the trip, and nothing was admitted to the target afterwards.
     const late = only(
@@ -139,11 +143,21 @@ describe('TP-1: the stop gate trips while three workers prove', () => {
     assert.ok(s.targetRequests.every(r => r.atMs < trip))
   })
 
+  test('a spent budget that refuses the round its disproving read leaves the claim unconfirmed', async () => {
+    const s = await vetoUnsentScan()
+    assert.equal(s.stopReason, 'usd_budget')
+    const trip = tripOf(s)
+    assert.equal(s.counters[UNSENT], 1)
+    assert.ok(only(at(s, 'finding.verified'), 'finding') < trip)
+    assert.equal(s.confirmedRows.length, 1)
+    assert.ok(s.targetRequests.every(r => r.atMs < trip))
+  })
+
   test('one seed replays one schedule; another seed is another schedule', async () => {
     // `again` is always a fresh run, so the comparison is between two independent scans.
     const [first, again] = [await spentScan(), await scan(spent)]
     assert.deepEqual(scheduleOf(again), scheduleOf(first))
-    const other = await scan({ ...spent, seed: 23 })
+    const other = await vetoUnsentScan()
     assert.notDeepEqual(other.runtime.trace(), first.runtime.trace())
   })
 
