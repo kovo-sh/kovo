@@ -235,7 +235,7 @@ export function fuzzScopedSeeds(
       evaluate: evaluateFuzzSubject,
     },
     {
-      // Confirming tenancy_canary TP inputs: Family AO (a run-related third-tenant issuer carrying its read's value).
+      // Confirming tenancy_canary TP inputs: Family AO (a prober-side hop carrying a value a role read displayed).
       lane: 'tenancy-related-issuer',
       fixtures: corpus.dbCreate,
       mutators: CLEAN_TWIN_MUTATORS.filter(
