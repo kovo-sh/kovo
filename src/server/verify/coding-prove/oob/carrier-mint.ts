@@ -253,17 +253,22 @@ export function oobMintCarrierOf(mintOpts: Record<string, unknown> | undefined):
   return carrier
 }
 
-/** Mint a real broker canary for a proof round, or `null` when no broker backs the host (legacy opaque handle). */
+/** A round's broker canary, or the reason no broker backs the host (the mint is then an opaque handle). */
+export type RoundOobMint =
+  | { readonly kind: 'minted'; readonly mint: ProveOobMint }
+  | { readonly kind: 'unbacked'; readonly reason: string }
+
+/** Mint a real broker canary for a proof round. */
 export function mintRoundOobCanary(
   port: ProveOobCustodyPort,
   carrier: ProveOobCarrier,
   reply: ReadbackReplyBody,
-): ProveOobMint | null {
+): RoundOobMint {
   switch (port.kind) {
     case 'bound':
-      return port.mintOobCallback(carrier, reply)
+      return { kind: 'minted', mint: port.mintOobCallback(carrier, reply) }
     case 'unavailable':
-      return null
+      return { kind: 'unbacked', reason: port.reason }
     default:
       return assertNever(port, 'ProveOobCustodyPort')
   }

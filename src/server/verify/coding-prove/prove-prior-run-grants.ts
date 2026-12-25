@@ -72,6 +72,7 @@ import type { JarLineage } from '../../core/ports/kernel-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   PRIOR_RUN_WIRE_AUTH_PROJECTED,
+  type PriorRunCustodyFields,
   priorRunCustodyFieldsOf,
 } from './prove-prior-run-custody.ts'
 
@@ -100,15 +101,23 @@ export const PRIOR_RUN_GRANTS_CUSTODY_UNRECORDED =
 /** DJBLH W0-B: persona-less run writes kept because a token they emitted reappears in the settling round. */
 const PRIOR_RUN_GRANTS_TOKEN_LINKED = 'coding_prove.prior_run.token_linked'
 
-/** The run-log fact of a round exchange, `undefined` when absent or disagreeing on method / origin / path (forged id). */
+/** The run-log fact of a round exchange: never recorded, or recorded with another method / origin / path (a forged id). */
+export type RunFactMatch =
+  | { readonly kind: 'matched'; readonly fact: Readonly<HostExchangeFact> }
+  | { readonly kind: 'unrecorded' }
+  | { readonly kind: 'mismatched'; readonly field: 'method' | 'origin' | 'path' }
+
 export function matchedFact(
   factLog: HostFactLog,
   ex: Pick<RecordedProveExchange, 'exchangeId' | 'method' | 'origin' | 'path'>,
-): Readonly<HostExchangeFact> | undefined {
+): RunFactMatch {
   const fact = factLog.getExchange(ex.exchangeId)
-  if (!fact || fact.method.toUpperCase() !== ex.method.toUpperCase()) return undefined
-  if (fact.origin !== ex.origin || fact.pathAndQuery.split('?', 1)[0] !== ex.path) return undefined
-  return fact
+  if (!fact) return { kind: 'unrecorded' }
+  if (fact.method.toUpperCase() !== ex.method.toUpperCase())
+    return { kind: 'mismatched', field: 'method' }
+  if (fact.origin !== ex.origin) return { kind: 'mismatched', field: 'origin' }
+  if (fact.pathAndQuery.split('?', 1)[0] !== ex.path) return { kind: 'mismatched', field: 'path' }
+  return { kind: 'matched', fact }
 }
 
 /** One exchange's run-wide kernel coordinates: fact-log `seq`, dispatch-ledger host span and the universe it reached. */
@@ -161,8 +170,8 @@ export function roundRunAxisStamps(
 ): HostUniverseStamp & Partial<RunAxisStamps> {
   const factLog = evidenceFactLog(evidence)
   if (!factLog) return { ...roundOrder, ...UNATTESTED }
-  const fact = matchedFact(factLog, ex)
-  return fact ? runAxisStampsOf(factLog, fact) : UNSTAMPED_ROUND_HOP
+  const match = matchedFact(factLog, ex)
+  return match.kind === 'matched' ? runAxisStampsOf(factLog, match.fact) : UNSTAMPED_ROUND_HOP
 }
 
 /**
@@ -177,7 +186,8 @@ export function roundHopCredentialCustody(
   >,
 ): RoundCredentialCustody {
   const factLog = evidenceFactLog(evidence)
-  return roundCredentialCustodyOf(factLog ? matchedFact(factLog, ex) : undefined, ex)
+  const match: RunFactMatch = factLog ? matchedFact(factLog, ex) : { kind: 'unrecorded' }
+  return roundCredentialCustodyOf(match.kind === 'matched' ? match.fact : undefined, ex)
 }
 
 /**
@@ -274,13 +284,22 @@ function priorRunPersonaCustodyOf(
   return { persona, fingerprint, tenant: info.tenant, role: info.role, jarLineage }
 }
 
+/**
+ * One `priorRunGrants` entry. The host order stamps, the wire-auth custody plane and the reached universe are required:
+ * an entry states each one (`null` stamps, `unprojected`, `unattested`) and never omits it.
+ */
+export type PriorRunGrant = TenancyCanaryExchange &
+  HostUniverseStamp &
+  HostOrderFields &
+  PriorRunCustodyFields
+
 function toPriorRunGrant(
   ex: RecordedRequestExchange,
   seq: number,
   dir: ProvePriorRunGrantPersonas,
   factLog: HostFactLog,
   custody: FactCredentialCustody,
-): TenancyCanaryExchange & HostUniverseStamp {
+): PriorRunGrant {
   const fact = factLog.getExchange(ex.exchangeId)
   const url = new URL(ex.pathAndQuery, ex.origin)
   const { persona, fingerprint, jarLineage, ...info } = priorRunPersonaCustodyOf(
@@ -314,7 +333,7 @@ function toPriorRunGrant(
     credentialFingerprint: fingerprint,
     ...(jarLineage ? { jarLineage } : {}),
     // C10V16-P0-3: the proof pool's run-wide axis (`seq` included); a candidate with no fact keeps its index, unstamped.
-    ...(fact ? runAxisStampsOf(factLog, fact) : UNATTESTED),
+    ...(fact ? runAxisStampsOf(factLog, fact) : UNSTAMPED_ROUND_HOP),
   }
 }
 
@@ -326,7 +345,7 @@ export function provePriorRunGrants(
   evidence: ProveEvidenceBinding,
   round: readonly { readonly exchangeId: string }[],
   dir: ProvePriorRunGrantPersonas,
-): { readonly priorRunGrants: readonly (TenancyCanaryExchange & HostUniverseStamp)[] } {
+): { readonly priorRunGrants: readonly PriorRunGrant[] } {
   const factLog = evidenceFactLog(evidence)
   if (!factLog) return { priorRunGrants: [] }
   // Run-wide (every sibling worker and every earlier round of this proof): only the settling round's own ids drop.
@@ -351,7 +370,7 @@ export function provePriorRunGrants(
   const out = priorRunGrantCandidates(recorded, round, toGrant, tokenLinked)
   const grants = out.priorRunGrants
   const stamped = grants.filter(g => g.factLogSeq !== undefined).length
-  const projected = grants.filter(g => g.wireAuthCustody?.kind === 'projected').length
+  const projected = grants.filter(g => g.wireAuthCustody.kind === 'projected').length
   for (const [name, n] of [
     [PRIOR_RUN_GRANTS_PROJECTED, grants.length],
     [PRIOR_RUN_GRANTS_RUN_AXIS_STAMPED, stamped],
@@ -382,20 +401,24 @@ const unquiesced = (reason: string): ProveQuiesceWindow => ({
 })
 
 /**
- * The window's fact-log facts for the round exchanges bounding it: `null` when any member is missing from the run log
- * or its recorded fact disagrees with the round exchange on method / origin / path (an id the target forged).
+ * The window's fact-log facts for the round exchanges bounding it: `unbounded` when any member has no matching run
+ * fact ({@link RunFactMatch}).
  */
+type WindowFacts =
+  | { readonly kind: 'bounded'; readonly facts: readonly Readonly<HostExchangeFact>[] }
+  | { readonly kind: 'unbounded' }
+
 function windowFacts(
   factLog: HostFactLog,
   members: readonly RecordedProveExchange[],
-): readonly Readonly<HostExchangeFact>[] | null {
+): WindowFacts {
   const facts: Readonly<HostExchangeFact>[] = []
   for (const ex of members) {
-    const fact = matchedFact(factLog, ex)
-    if (!fact) return null
-    facts.push(fact)
+    const match = matchedFact(factLog, ex)
+    if (match.kind !== 'matched') return { kind: 'unbounded' }
+    facts.push(match.fact)
   }
-  return facts
+  return { kind: 'bounded', facts }
 }
 
 /**
@@ -468,10 +491,16 @@ export function proveOriginQuiesceWindow(
 ): ProveQuiesceWindow {
   if (evidence.kind === 'unbound')
     return { kind: 'single_worker_transcript', reason: evidence.reason }
-  const facts = windowFacts(evidence.factLog, span.judged)
-  const controls = windowFacts(evidence.factLog, span.verdictControls)
-  if (!facts || !controls || facts.length === 0)
+  const judged = windowFacts(evidence.factLog, span.judged)
+  const verdictControls = windowFacts(evidence.factLog, span.verdictControls)
+  if (
+    judged.kind === 'unbounded' ||
+    verdictControls.kind === 'unbounded' ||
+    judged.facts.length === 0
+  )
     return unquiesced('intervening_mutations_not_excluded')
+  const { facts } = judged
+  const { facts: controls } = verdictControls
   const anchor = facts.reduce((a, f) => (f.seq < a.seq ? f : a))
   const end = [...facts, ...controls.filter(f => f.seq > anchor.seq)].reduce((a, f) =>
     f.seq > a.seq ? f : a,
@@ -753,8 +782,9 @@ export function proveCausalRunLedger(
   const restamped: RawFactExchangeInput[] = []
   for (const raw of ledger) {
     const ex = byId.get(raw.exchangeId)
-    const fact = ex && matchedFact(factLog, ex)
-    if (!fact) return { kind: 'round_unstamped', exchangeId: raw.exchangeId }
+    const match: RunFactMatch = ex ? matchedFact(factLog, ex) : { kind: 'unrecorded' }
+    if (match.kind !== 'matched') return { kind: 'round_unstamped', exchangeId: raw.exchangeId }
+    const { fact } = match
     const { sentOrder, doneOrder } = runAxisStampsOf(factLog, fact)
     restamped.push({ ...raw, seq: fact.seq, sentOrder, doneOrder })
   }

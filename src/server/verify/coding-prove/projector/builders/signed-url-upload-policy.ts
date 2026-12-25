@@ -39,38 +39,53 @@ import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
-function firstHttpsUrlLeaf(node: unknown, depth = 0): string | null {
-  if (depth > 6 || node == null) return null
-  if (typeof node === 'string') return node.trim().startsWith('https://') ? node.trim() : null
-  if (Array.isArray(node)) {
-    for (const item of node) {
-      const hit = firstHttpsUrlLeaf(item, depth + 1)
-      if (hit) return hit
-    }
-    return null
+/** Deepest response level the minted-URL scan reads. */
+const MINTED_URL_SCAN_DEPTH = 6
+
+/** The minted URL the settlement judges, or why the round names none. */
+type MintedUrlRead =
+  | { readonly kind: 'found'; readonly url: string }
+  | { readonly kind: 'absent' }
+  /** No URL up to the scan depth, and at least one deeper value was never read. */
+  | { readonly kind: 'depth_exceeded' }
+
+/** The first `https://` string leaf of a response document, in document order. */
+function firstHttpsUrlLeaf(node: unknown, depth = 0): MintedUrlRead {
+  if (node === null || node === undefined) return { kind: 'absent' }
+  if (depth > MINTED_URL_SCAN_DEPTH) return { kind: 'depth_exceeded' }
+  if (typeof node === 'string') {
+    const url = node.trim()
+    return url.startsWith('https://') ? { kind: 'found', url } : { kind: 'absent' }
   }
-  if (typeof node === 'object') {
-    for (const val of Object.values(node as Record<string, unknown>)) {
-      const hit = firstHttpsUrlLeaf(val, depth + 1)
-      if (hit) return hit
-    }
+  if (typeof node !== 'object') return { kind: 'absent' }
+  let miss: MintedUrlRead = { kind: 'absent' }
+  for (const item of Object.values(node)) {
+    const hit = firstHttpsUrlLeaf(item, depth + 1)
+    if (hit.kind === 'found') return hit
+    if (hit.kind === 'depth_exceeded') miss = hit
   }
-  return null
+  return miss
 }
+
+/** The script-named minted URL, else the first one the recorded mint response carries. */
+const mintedUrlOf = (named: unknown, responseJson: unknown): MintedUrlRead =>
+  typeof named === 'string' ? { kind: 'found', url: named } : firstHttpsUrlLeaf(responseJson)
 
 /**
  * The script names only WHICH handler (`kovo.args.handler` = `{ handlerFile, handlerSymbol }`); the host derives the
  * minted bucket from the wire URL (the kernel's own parse) and attests it as a static literal of that handler over the
  * run's mounted repo. No mounted repo or a failed attestation yields no witness: the settlement fails closed.
  */
-function attestSignedUrlHandlerOf(core: ProveHostCore, raw: unknown, mintedUrl: string) {
+function attestSignedUrlHandlerOf(core: ProveHostCore, raw: unknown, mintedUrl: MintedUrlRead) {
   const gap = (reason: string) => ({ attested: false, gap: 'custody', reason }) as const
   if (core.sourceRepo.kind !== 'mounted') return gap(`no_source_repo:${core.sourceRepo.reason}`)
   if (!isPlainRecord(raw) || typeof raw.handlerFile !== 'string') return gap('handler_ref_missing')
-  const minted = mintedStorageBucketOf(mintedUrl)
+  if (mintedUrl.kind !== 'found') return gap(`minted_url_${mintedUrl.kind}`)
+  const minted = mintedStorageBucketOf(mintedUrl.url)
   if (minted.kind === 'underivable') return gap(minted.reason)
   const ref = `${raw.handlerFile}#${typeof raw.handlerSymbol === 'string' ? raw.handlerSymbol : ''}`
-  return attestSignedUrlHandler(core.sourceRepo.repoRoot, ref, minted.bucket)
+  const attestation = attestSignedUrlHandler(core.sourceRepo.repoRoot, ref, minted.bucket)
+  return attestation.attested ? { ...attestation, mintedUrl: mintedUrl.url } : attestation
 }
 
 /** The string-valued own fields of a plain record (accumulated in a Map: a wire key never hits a prototype setter). */
@@ -115,11 +130,11 @@ export const settle = ({
     )
   }
   const args = effectiveProveArgs(state.bindings)
-  const mintedUrl =
-    typeof args.mintedUrl === 'string'
-      ? args.mintedUrl
-      : (firstHttpsUrlLeaf(probe.responseJson) ?? '')
-  const attestation = attestSignedUrlHandlerOf(core, args['handler'], mintedUrl)
+  const attestation = attestSignedUrlHandlerOf(
+    core,
+    args['handler'],
+    mintedUrlOf(args.mintedUrl, probe.responseJson),
+  )
   const resolvedPath = normalizePathTemplate(probe.path)
   if (!attestation.attested) {
     // A located handler lacking the minted bucket fails the same in-scope-bucket premise the kernel would.
@@ -133,6 +148,7 @@ export const settle = ({
       'signed_url_handler_unattested',
     )
   }
+  const { mintedUrl } = attestation
   const fact = evidenceFactLog(core.evidence)?.getExchange(probe.exchangeId)
   const requestHeaders = fact ? { ...fact.requestHeaders } : probe.requestHeaders
   const responseHeaders = fact ? { ...fact.responseHeaders } : probe.responseHeaders

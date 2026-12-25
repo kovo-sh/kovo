@@ -42,7 +42,12 @@ import {
   type FormLoginDriveInput,
   type FormLoginDriveResult,
 } from '../prove-anti-abuse-form-login-drive.ts'
-import { sendReadbackBracket, type ReadbackReplay } from '../prove-anti-abuse-readback-control.ts'
+import {
+  readbackArmIds,
+  sendReadbackBracket,
+  type ReadbackArm,
+  type ReadbackReplay,
+} from '../prove-anti-abuse-readback-control.ts'
 import { projectAntiAbuseWireParityFacts } from '../prove-anti-abuse-wire-custody.ts'
 import { replayExchange } from '../prove-control-replay.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
@@ -259,8 +264,9 @@ export async function prepareAntiAbuseParity(
       ? await sendReadbackBracket(readbackSrc, custody.facts, replay, core.onCounter)
       : null
   /** A sent bracket arm as a placed kernel view (unsent / unplaced: `null`, so the readback never credits). */
-  const bracketArm = (id: string | null | undefined): AntiAbuseExchange | null => {
-    const arm = id == null ? null : armView(id)
+  const bracketArm = (sent: ReadbackArm | undefined): AntiAbuseExchange | null => {
+    const [id] = sent === undefined ? [] : readbackArmIds(sent)
+    const arm = id === undefined ? null : armView(id)
     if (!arm || 'kind' in arm) return null
     armIds.add(arm.exchangeId)
     return arm

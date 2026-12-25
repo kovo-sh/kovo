@@ -63,10 +63,13 @@ function oobHostArmPort(
         ?.handle ?? null,
     mint: carrier => {
       const m = mintRoundOobCanary(port, carrier, SECRET_READBACK_REPLY)
-      if (!m)
-        throw new ProveSandboxApiMisuseError('no host OOB broker backs this round', OOB_MINT_USAGE)
-      state.oobMints.push(m)
-      return m
+      if (m.kind === 'unbacked')
+        throw new ProveSandboxApiMisuseError(
+          `no host OOB broker backs this round (${m.reason})`,
+          OOB_MINT_USAGE,
+        )
+      state.oobMints.push(m.mint)
+      return m.mint
     },
     dispatch: (persona, req) => dispatchExchange(core, state, persona, req),
     attest: rung =>

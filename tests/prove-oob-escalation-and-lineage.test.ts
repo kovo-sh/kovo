@@ -138,7 +138,10 @@ function storedFlow(flow: StoredFlow) {
     hmacKey: Uint8Array.from({ length: 32 }, (_, i) => i * 5 + 3),
     targetScope: OOB_DIRECT_TARGET,
     carriersIn: value => TOKENS.filter(t => value.includes(t)),
-    custodyOf: token => custody[token] ?? null,
+    custodyOf: token => {
+      const held = custody[token]
+      return held ? { kind: 'held', custody: held } : { kind: 'absent', reason: 'not_minted' }
+    },
     addressClass: () => ({ externalIsPrivate: false, internalIsPrivate: true }),
     listenerDropsBetween: () => [],
   }

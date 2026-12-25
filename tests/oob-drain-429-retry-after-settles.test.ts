@@ -74,7 +74,10 @@ async function drainHeldLeg(roundSignal: AbortSignal) {
   const out = await drainOobRound({
     ...{ port: heldLegPort(callback as ProveOobCallback), armMints: [probeMint] },
     ...{ probeOrigin: 'https://app-a.example', drain },
-    capture: () => ({ callbacks: [callback as ProveOobCallback] }),
+    capture: () => ({
+      kind: 'captured',
+      watch: { callbacks: [callback as ProveOobCallback] },
+    }),
     settle: {
       run: () => (settles++, settledProbe(startedAtMs, hitMs)),
       pendingMs: pendingControlWatchMs,

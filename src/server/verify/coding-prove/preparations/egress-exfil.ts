@@ -25,13 +25,13 @@ function drainEgressArms(
     drain: openOobDrainWindow(effectiveRoundSignal(state.signal)),
     capture: () => {
       const custody = port.snapshot(roundTokens, facts)
-      const watch = custody.custodyOf(probe.token)
-      return (
-        watch && {
-          observedUntilMs: watch.observedUntilMs,
-          callbacks: custody.callbacksOn(roundTokens),
-        }
-      )
+      const read = custody.custodyOf(probe.token)
+      if (read.kind === 'absent') return { kind: 'custody_absent', reason: read.reason }
+      const { observedUntilMs } = read.custody
+      return {
+        kind: 'captured',
+        watch: { observedUntilMs, callbacks: custody.callbacksOn(roundTokens) },
+      }
     },
     settle: { run: () => null, pendingMs: () => null },
   })
