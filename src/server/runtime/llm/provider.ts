@@ -673,7 +673,10 @@ function makeFetch(
         void sanitized.pipeTo(monitor.writable, { preventAbort: true }) // source errors become a typed drop via failStream
           .catch((pipeErr: unknown) => {
             if (!errored && !stalled && !streamAborted) {
-              if (pipeErr instanceof StreamFault) return failStream(pipeErr) // local refusal: untyped, so never re-sent
+              if (pipeErr instanceof StreamFault) { // local refusal: untyped, so never re-sent
+                recordedParts.push('') // the HTTP exchange happened: record its status, body withheld
+                return failStream(pipeErr)
+              }
               const dropErr = pipeErr instanceof ProviderFailureError
                 ? withProviderFailureContext(pipeErr, { emitted: emittedAnyChunk, profileId })
                 : new ProviderFailureError(KOVO_MSG.streamDropped, {

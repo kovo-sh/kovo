@@ -151,7 +151,11 @@ function bodyOf(text: string, onCancel: () => void = () => {}): ReadableStream<U
 describe('terminal frame closes the stream', () => {
   for (const [name, protocol, turn] of [
     ['Responses `response.completed`', 'responses', sse([{ type: 'response.completed' }])],
-    ['Messages `message_stop`', 'messages', 'event: message_stop\n' + frame({ type: 'message_stop' })],
+    [
+      'Messages `message_stop`',
+      'messages',
+      'event: message_stop\n' + frame({ type: 'message_stop' }),
+    ],
     ['Chat Completions `[DONE]`', 'chat-completions', sse(['[DONE]'])],
   ] as const) {
     test(`${name}: trailing frames are dropped and the open upstream is released`, async () => {
@@ -175,7 +179,11 @@ describe('terminal frame closes the stream', () => {
   })
 
   test('a secret split across frames and a tool-argument cookie are redacted in the released turn', async () => {
-    const args = JSON.stringify({ cookie: 'inert-cookie', headers: { Cookie: 'probe=1' }, note: key })
+    const args = JSON.stringify({
+      cookie: 'inert-cookie',
+      headers: { Cookie: 'probe=1' },
+      note: key,
+    })
     const cut = args.indexOf(key) + 8
     const delta = (text: string) => ({
       type: 'response.function_call_arguments.delta',
@@ -207,7 +215,7 @@ describe('terminal frame closes the stream', () => {
       const backup = await loopback(t, res => res.end(sse(completedTurn)))
       const pool = [profile('a', primary.endpoint, 200), profile('b', backup.endpoint)]
       const result = await drive(options => providerPool(pool, 'terminal', options), `run-${name}`)
-      assert.equal(result.stopReason, 'stop', result.errorMessage)
+      assert.equal(result.stopReason, 'stop')
       assert.equal(textOf(result.content), answer)
       assert.deepEqual([primary.calls(), backup.calls()], [1, 0])
     })
@@ -263,18 +271,26 @@ describe('local stream faults are typed and never retried', () => {
       return built
     }, 'run-cut-frame')
     assert.equal(result.stopReason, 'error')
-    assert.deepEqual(
-      [lastFailure?.()?.kind, lastFailure?.()?.retryable],
-      ['stream_drop', true],
-    )
+    assert.deepEqual([lastFailure?.()?.kind, lastFailure?.()?.retryable], ['stream_drop', true])
   })
 })
 
 describe('a dropped tool call is an error, a truncated reply is truncated', () => {
-  const call = { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'probe', arguments: '' }
+  const call = {
+    type: 'function_call',
+    id: 'fc_1',
+    call_id: 'call_1',
+    name: 'probe',
+    arguments: '',
+  }
   const partial: readonly Wire[] = [
     { type: 'response.output_item.added', output_index: 0, item: call },
-    { type: 'response.function_call_arguments.delta', output_index: 0, item_id: 'fc_1', delta: '{"q":"a' },
+    {
+      type: 'response.function_call_arguments.delta',
+      output_index: 0,
+      item_id: 'fc_1',
+      delta: '{"q":"a',
+    },
   ]
   const open = (endpoint: string) => (options: ProviderOptions) =>
     provider(profile('a', endpoint), 'tool-drop', options)
@@ -307,7 +323,9 @@ describe('a dropped tool call is an error, a truncated reply is truncated', () =
 
 test('one delta walk: mirrored reasoning is redacted twice but billed once', () => {
   const data = {
-    choices: [{ index: 0, delta: { reasoning_content: 'think', reasoning: 'think', content: 'ok' } }],
+    choices: [
+      { index: 0, delta: { reasoning_content: 'think', reasoning: 'think', content: 'ok' } },
+    ],
   }
   assert.deepEqual(
     decodeSseDeltas(data).map(d => [d.part.field, d.channel, d.mirrored]),

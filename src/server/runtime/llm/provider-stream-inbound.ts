@@ -133,10 +133,7 @@ const responseChannels = new Map<string, ResponseStream>([
     'response.function_call_arguments.delta',
     { group: 'arguments', channel: 'tool_args', part: null },
   ],
-  [
-    'response.custom_tool_call_input.delta',
-    { group: 'input', channel: 'tool_input', part: null },
-  ],
+  ['response.custom_tool_call_input.delta', { group: 'input', channel: 'tool_input', part: null }],
 ])
 type MessagesDeltaField = { field: string; channel: SseDeltaChannel }
 const messageDeltaFields = new Map<string, MessagesDeltaField>([
