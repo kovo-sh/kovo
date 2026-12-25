@@ -209,7 +209,13 @@ function intakeOf(
   return selectUnifiedReviewCandidates(
     {
       leads: [lead],
-      witnessesOf: () => ({ readable, complete: true }),
+      witnessesOf: () => ({
+        readable: readable.map((snapshot, i) => ({
+          kisSnapshotId: i === 0 ? lead.kisSnapshotId : `kis-${i + 1}`,
+          snapshot,
+        })),
+        complete: true,
+      }),
       observedDenialsOf: () => [],
       effects: WIRE_ONLY,
       secrets: SECRETS,

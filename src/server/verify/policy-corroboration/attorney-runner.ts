@@ -88,6 +88,7 @@ import {
 import {
   coversOperation,
   selectUnifiedReviewCandidates,
+  type LeadWitness,
   type LeadWitnesses,
   type SealedEffectCase,
   type SourceOnlyCase,
@@ -352,11 +353,15 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
       witnessesOf: (lead): LeadWitnesses => {
         const own = pass.snapshotOf(lead)
         if (own === null) return { readable: [], complete: false }
-        const alternates = alternateWitnessIdsOf(lead).map(kisSnapshotId =>
-          pass.snapshotOf({ ...lead, kisSnapshotId }),
-        )
-        const readable = alternates.filter(s => s !== null)
-        return { readable: [own, ...readable], complete: readable.length === alternates.length }
+        const ids = alternateWitnessIdsOf(lead)
+        const alternates = ids.flatMap((kisSnapshotId): LeadWitness[] => {
+          const snapshot = pass.snapshotOf({ ...lead, kisSnapshotId })
+          return snapshot === null ? [] : [{ kisSnapshotId, snapshot }]
+        })
+        return {
+          readable: [{ kisSnapshotId: lead.kisSnapshotId, snapshot: own }, ...alternates],
+          complete: alternates.length === ids.length,
+        }
       },
       observedDenialsOf: pass.observedDenialsOf,
       effects: pass.effects,

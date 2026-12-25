@@ -30,6 +30,7 @@ import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
 import {
+  ALTERNATE_WITNESSES_EVIDENCE_KEY,
   runTier2JudgedPass,
   type AttorneyPort,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -178,6 +179,82 @@ test('F-10 A: a settled live effect takes its same-question siblings with it, co
   assert.deepEqual(await siblingRun(t, UNSETTLED, 'bola'), {
     argued: ['sealed', 'sibling'],
     outcomes: { 'abstain.label_insufficient_evidence': 1, source_evidenced: 1 },
+  })
+})
+
+test('a claim the sealed live effect does not answer is argued, whichever post comes first', async t => {
+  const posts = [post('tenant', 'tenancy'), post('role', 'intra_tenant_rbac')]
+  for (const board of [posts, posts.toReversed()]) {
+    const { argued, outcomes } = await siblingRun(t, OPEN, 'bola', board)
+    // The sealed cross-tenant acquittal settles its sibling and the tenancy post, never the same-tenant role claim.
+    assert.deepEqual(argued.toSorted(), ['role', 'sealed'])
+    assert.deepEqual(outcomes, {
+      'abstain.label_intentionally_open': 1,
+      source_evidenced: 1,
+      'source_excluded.covered_by_live_effect': 1,
+    })
+  }
+  // Clean twin: every post answered by the sealed review opens nothing.
+  const { argued } = await siblingRun(t, OPEN, 'bola', [post('a', 'tenancy'), post('b', 'bola')])
+  assert.deepEqual(argued, ['sealed'])
+})
+
+test('the attorney pass reviews and stores the served alternate of a refused own witness', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-alternate-witness-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const item = loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!
+  const live = g4SnapshotOf(item)
+  const [wire] = selectWireLeads({ rows: [{ id: item.id, snapshot: live }], confirmed: [] }).leads
+  const served = servedOnlyCapsule(live)
+  const refused = { ...served, facts: served.facts.map(f => ({ ...f, status: 409 })) }
+  const stored = storedLeadOf('alternate-witness', wire!)
+  const run = async (snapshots: Readonly<Record<string, typeof served>>) => {
+    const [own, ...alternates] = Object.keys(snapshots)
+    const recorded: (string | null)[] = []
+    const summary = await runTier2JudgedPass({
+      repo: await stageAppRepo(item.app, mkdtempSync(join(dir, 'app-'))),
+      leads: [
+        {
+          ...stored,
+          admitClass: 'premise_gap',
+          kisSnapshotId: own!,
+          evidence: { ...stored.evidence, [ALTERNATE_WITNESSES_EVIDENCE_KEY]: alternates },
+        },
+      ],
+      snapshotOf: l => snapshots[l.kisSnapshotId ?? ''] ?? null,
+      observedDenialsOf: () => [],
+      source: {
+        ...NO_SOURCE_FACTS,
+        approvedOrigins: [g4OriginOf(item.app)],
+        record: (_subject, verdict) =>
+          void recorded.push(verdict.wireWitness?.kisSnapshotId ?? null),
+      },
+      attorney: {
+        argue: async brief => ({
+          kind: 'submitted',
+          args: verdictArgs(VIOLATED, brief.scope, item.truthCitations),
+        }),
+        spanClaims: CONSISTENT,
+      },
+      effects: WIRE_ONLY,
+      network: { kind: 'offline' },
+      personaLabelOf: () => null,
+      record: () => assert.fail('no live effect exists'),
+      liveness: LEXICAL_SPAN_LIVENESS,
+      random: { kind: 'seeded', seed: 1 },
+      secrets: [],
+      lanes: 1,
+      signal: new AbortController().signal,
+    })
+    return { recorded, outcomes: summary.outcomes }
+  }
+  const reviewed = { recorded: ['kis-served'], outcomes: { source_evidenced: 1 } }
+  assert.deepEqual(await run({ 'kis-refused': refused, 'kis-served': served }), reviewed)
+  assert.deepEqual(await run({ 'kis-served': served, 'kis-refused': refused }), reviewed)
+  // Clean twin: no witness was served, so nothing is argued.
+  assert.deepEqual(await run({ 'kis-refused': refused, 'kis-refused-2': refused }), {
+    recorded: [],
+    outcomes: { 'abstain.probe_not_served': 1 },
   })
 })
 
