@@ -382,7 +382,10 @@ function caseOf(lead: StoredVerificationLead, snapshot: KernelInputSnapshotV1): 
   const [entry] = selectUnifiedReviewCandidates(
     {
       leads: [lead],
-      witnessesOf: () => ({ readable: [snapshot], complete: true }),
+      witnessesOf: () => ({
+        readable: [{ kisSnapshotId: lead.kisSnapshotId, snapshot }],
+        complete: true,
+      }),
       observedDenialsOf: () => [],
       effects: SENSOR_SAW_MUTATION,
       secrets: [],

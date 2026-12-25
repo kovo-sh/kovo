@@ -101,7 +101,10 @@ function sourceCasesOf(
       witnessesOf: lead => {
         const snapshot = snapshots.get(lead.kisSnapshotId ?? '')
         return {
-          readable: snapshot === undefined ? [] : [servedOnlyCapsule(snapshot)],
+          readable:
+            snapshot === undefined
+              ? []
+              : [{ kisSnapshotId: lead.kisSnapshotId, snapshot: servedOnlyCapsule(snapshot) }],
           complete: snapshot !== undefined,
         }
       },
