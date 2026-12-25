@@ -19,7 +19,7 @@ import {
   type KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { sealShortCredentials } from '../replay/kis-sanitize.ts'
+import { shortCredentialSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
 import { isAnonymousKisFact, priorRunExchangesOf } from './wire-facts.ts'
 
@@ -139,18 +139,18 @@ function recordedTextOf(raw: unknown, json: unknown): string | null {
   return value === undefined ? null : JSON.stringify(value)
 }
 
+type BodySeal = ReturnType<typeof shortCredentialSealerOf>
+
 /** The request plane: explore capsules are raw broker rows, so its credentials are sealed here, not at persistence. */
-function requestBodyOf(f: KisFact, canaries: readonly string[]): CaseBody {
+function requestBodyOf(f: KisFact, seal: BodySeal): CaseBody {
   const text = recordedTextOf(f.requestBody, undefined)
-  return text === null
-    ? { kind: 'none' }
-    : { kind: 'full', text: sealShortCredentials(text, f.requestHeaders, canaries) }
+  return text === null ? { kind: 'none' } : { kind: 'full', text: seal(text, f.requestHeaders) }
 }
 
-function responseBodyOf(f: KisFact, canaries: readonly string[]): CaseBody {
+function responseBodyOf(f: KisFact, seal: BodySeal): CaseBody {
   if (f.responseBinary !== undefined) return { kind: 'binary' }
   const recorded = recordedTextOf(f.responseBody, f.responseJson)
-  const text = recorded === null ? '' : sealShortCredentials(recorded, f.responseHeaders, canaries)
+  const text = recorded === null ? '' : seal(recorded, f.responseHeaders)
   if (carriesBrokerCutMark(f.responseHeaders)) return { kind: 'cut', text }
   return text === '' ? { kind: 'none' } : { kind: 'full', text }
 }
@@ -161,6 +161,7 @@ export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts 
   const { touching, unrelated } = priorRunExchangesOf(snapshot)
   const left = new Set(unrelated)
   const canaries = capsuleShieldedCanariesOf(snapshot)
+  const seal = shortCredentialSealerOf(snapshot)
   return {
     facts: snapshot.facts
       .filter(f => !left.has(f))
@@ -172,8 +173,8 @@ export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts 
         query: f.query,
         queryPairs: f.queryPairs,
         status: f.status,
-        request: requestBodyOf(f, canaries),
-        response: responseBodyOf(f, canaries),
+        request: requestBodyOf(f, seal),
+        response: responseBodyOf(f, seal),
         actorPersona: f.actorPersona,
         actorTenant: f.actorTenant,
         isAnonymous: isAnonymousKisFact(snapshot, f),
