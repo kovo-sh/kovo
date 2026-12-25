@@ -5,7 +5,7 @@
  * store-owned `store-session.ts` facade (`applyExchangeBatch` is its abstract hook).
  */
 import type { DatabaseSync } from 'node:sqlite'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import type { PublicPersona } from '../../domain.ts'
 import type { RunEventDto } from '../../shared/run-events.ts'
 import { isSqliteBusyResultCode } from '../core/result/stage-result.ts'
@@ -22,6 +22,15 @@ import type {
   StoreSessionConfig,
   WorkspaceRow,
 } from './store-session-types.ts'
+
+const prepareRunRow = (db: StoreDb, workspaceId: string) =>
+  db
+    .select()
+    .from(tables.runs)
+    .where(
+      and(eq(tables.runs.id, sql.placeholder('runId')), eq(tables.runs.workspaceId, workspaceId)),
+    )
+    .prepare()
 
 export abstract class StoreSessionCore {
   readonly db: StoreDb
@@ -47,6 +56,7 @@ export abstract class StoreSessionCore {
     error: string
     at: number
   }> = []
+  private runRowStatement: ReturnType<typeof prepareRunRow> | undefined
   private flushScheduled = false
   private _flushing = false
   private flushError: unknown = null
@@ -70,6 +80,7 @@ export abstract class StoreSessionCore {
       workspaceId: this.workspace.id,
       context: this.dbContext,
       emitter: config.emitter,
+      beforeStatement: () => this.flushBeforeStatement(),
     })
     this.ftsMode = config.ftsMode
     this.ftsMaxBodyBytes = config.ftsMaxBodyBytes
@@ -81,10 +92,6 @@ export abstract class StoreSessionCore {
 
   get txDepth(): number {
     return this.dbContext.depth
-  }
-
-  get isFlushing(): boolean {
-    return this._flushing
   }
 
   listProjectPersonas(projectId: string): PublicPersona[] {
@@ -200,12 +207,11 @@ export abstract class StoreSessionCore {
     return project
   }
 
+  /** Run rows are read several times per broker hop (every admission check reads live state): one reused statement. */
   requireRun(runId: string): Run {
-    const run = this.db
-      .select()
-      .from(tables.runs)
-      .where(and(eq(tables.runs.id, runId), eq(tables.runs.workspaceId, this.workspace.id)))
-      .get()
+    this.runRowStatement ??= prepareRunRow(this.db, this.workspace.id)
+    this.flushBeforeStatement()
+    const run = this.runRowStatement.get({ runId })
     if (!run) throw new RunNotFoundError()
     return run
   }
@@ -320,6 +326,14 @@ export abstract class StoreSessionCore {
    */
   flushPendingWrites(): void {
     if (this.pendingExchanges.length > 0) this.flushNow()
+  }
+
+  /**
+   * Read-after-write ordering for one statement on `client`: the `Store` client proxy calls this per `prepare` / `exec`,
+   * and a reused prepared statement calls it per execution. Inside a flush or an open transaction it is a no-op.
+   */
+  flushBeforeStatement(): void {
+    if (!this._flushing && this.txDepth === 0) this.flushPendingWrites()
   }
 
   /** Queue one fully-redacted exchange row, flushing synchronously at the bounded size boundary. */

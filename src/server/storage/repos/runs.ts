@@ -96,8 +96,16 @@ function runDetailStoredLeads(session: DbSession, runId: string) {
     }))
 }
 
+const prepareLiveLeases = (db: DbSession['db']) =>
+  db.select().from(tables.approvalLeases).where(and(
+    eq(tables.approvalLeases.runId, sql.placeholder('runId')),
+    eq(tables.approvalLeases.status, 'active'),
+    eq(tables.approvalLeases.scopeRevision, sql.placeholder('scopeRevision')),
+  )).prepare()
+
 export class RunsRepository extends RunsScopeRepository {
   private facadeHost?: RunsFacadeHost
+  private liveLeasesStatement: ReturnType<typeof prepareLiveLeases> | undefined
 
   /** `RunsFacadeHost` of late-bound arrows for the free-function sub-modules, built once per repository. */
   private get host(): RunsFacadeHost {
@@ -119,12 +127,15 @@ export class RunsRepository extends RunsScopeRepository {
     })
   }
 
+  /** Active leases of one scope revision, through one reused statement (`run()` reads them on every admission check). */
+  private liveLeases(runId: string, scopeRevision: number) {
+    this.liveLeasesStatement ??= prepareLiveLeases(this.session.db)
+    this.session.flushBeforeStatement()
+    return this.liveLeasesStatement.all({ runId, scopeRevision })
+  }
+
   protected syncProjectedPatterns(runId: string, scopeRevision: number, now = Date.now()): ApprovedEndpointPattern[] {
-    const liveLeases = this.session.db.select().from(tables.approvalLeases).where(and(
-      eq(tables.approvalLeases.runId, runId),
-      eq(tables.approvalLeases.status, 'active'),
-      eq(tables.approvalLeases.scopeRevision, scopeRevision),
-    )).all()
+    const liveLeases = this.liveLeases(runId, scopeRevision)
     const projected = this.projectApprovedPatternsFromLeases(liveLeases, scopeRevision, now)
     this.updateRun(runId, { approvedEndpointPatterns: projected })
     return projected
@@ -132,11 +143,7 @@ export class RunsRepository extends RunsScopeRepository {
 
   run(runId: string): Run & { label: string | null } {
     const row = this.session.requireRun(runId)
-    const liveLeases = this.session.db.select().from(tables.approvalLeases).where(and(
-      eq(tables.approvalLeases.runId, runId),
-      eq(tables.approvalLeases.status, 'active'),
-      eq(tables.approvalLeases.scopeRevision, row.scopeRevision),
-    )).all()
+    const liveLeases = this.liveLeases(runId, row.scopeRevision)
     const approvedEndpointPatterns = this.projectApprovedPatternsFromLeases(liveLeases, row.scopeRevision)
     return { ...row, allowWebSearch: row.allowWebSearch ?? true, approvedEndpointPatterns, label: this.readRunLabel(runId) }
   }
