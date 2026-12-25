@@ -1,13 +1,12 @@
 // @kernel
 /**
- * Wire-envelope decode parity: the Operation IR (`decodeProtocolRequest`, confirmation-kernel) and the slot codec
- * (`decodeWireEnvelope`) decode `multipart/*` through ONE RFC 2046 envelope decoder (`decodeMultipartEnvelope`,
- * `protocol/codecs/rest.ts`).
+ * Wire-envelope decode parity: the Operation IR (`decodeProtocolRequest`, confirmation-kernel) decodes `multipart/*`
+ * through the ONE RFC 2046 envelope decoder (`decodeMultipartEnvelope`, `protocol/codecs/rest.ts`).
  *
  *  - Seeded property across REST JSON, form-urlencoded, multipart (CRLF / LF, quoted / unquoted boundary, file + JSON
- *    parts, preamble / epilogue), GraphQL, tRPC, Next.js Server Action and Engine.IO polling: the slot decode keeps the
- *    request line verbatim and the IR names the transport.
- *  - Parity: every named multipart field the kernel decodes is exactly the part set the slot codec frames.
+ *    parts, preamble / epilogue), GraphQL, tRPC, Next.js Server Action and Engine.IO polling: the IR
+ *    names the transport.
+ *  - Parity: every named multipart field the kernel decodes is exactly the part set the envelope decoder frames.
  *  - Clean-twin FP pins: epilogue / boundary-lookalike / unterminated / body-inferred-boundary smuggling never adds kernel
  *    args or a multiplexed operation id; a 2xx error envelope (non-English text included) is never `ok`.
  */
@@ -20,13 +19,19 @@ import {
   decodeRequestArgsMeta,
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
-import { decodeWireEnvelope, type WireEnvelopeInput } from '../src/server/protocol/slot-codec.ts'
 import { mulberry32, pick } from './kernel-prop/generators.ts'
 
 const ORIGIN = 'http://127.0.0.1:1'
 const SEED = 0x42_08
 /** Canonical 40-hex Server Action id (the only grammar the codec admits). */
 const ACTION_ID = '7f3a9c01aa'.repeat(4)
+
+interface WireRequest {
+  readonly method: string
+  readonly path: string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly body?: string
+}
 
 type Rng = () => number
 const word = (r: Rng): string =>
@@ -80,7 +85,7 @@ function randomMultipart(r: Rng): MultipartSpec {
   }
 }
 
-function randomRequest(r: Rng, family: string): WireEnvelopeInput {
+function randomRequest(r: Rng, family: string): WireRequest {
   switch (family) {
     case 'rest-json':
       return {
@@ -202,7 +207,7 @@ const EXPECTED_TRANSPORT: Readonly<Record<(typeof FAMILIES)[number], string>> = 
   'engine-io': 'socketio',
 }
 
-const irInput = (req: WireEnvelopeInput): ProtocolRequestInput => ({
+const irInput = (req: WireRequest): ProtocolRequestInput => ({
   origin: ORIGIN,
   method: req.method,
   path: req.path,
@@ -213,31 +218,30 @@ const irInput = (req: WireEnvelopeInput): ProtocolRequestInput => ({
 describe('wire envelope: one decode reading across transports (seeded property)', () => {
   const rng = mulberry32(SEED)
   for (const family of FAMILIES) {
-    test(`${family}: the slot decode keeps the request line and the IR names its transport`, () => {
+    test(`${family}: the IR names its transport`, () => {
       for (let i = 0; i < 40; i += 1) {
         const req = randomRequest(rng, family)
-        assert.equal(decodeWireEnvelope(req).path, req.path, `${family}#${i} path`)
         const ir = decodeProtocolRequest(irInput(req))
         assert.equal(ir.transport, EXPECTED_TRANSPORT[family], `${family}#${i} transport`)
       }
     })
   }
 
-  test('multipart: the kernel field set is exactly the slot-codec part set (one RFC 2046 parser)', () => {
+  test('multipart: the kernel field set is exactly the envelope part set (one RFC 2046 parser)', () => {
     const r = mulberry32(SEED + 1)
     for (let i = 0; i < 60; i += 1) {
       const s = randomMultipart(r)
-      const req: WireEnvelopeInput = {
+      const req: WireRequest = {
         method: 'POST',
         path: '/upload',
         headers: { 'content-type': multipartCt(s) },
         body: multipartBody(s),
       }
-      const tree = decodeWireEnvelope(req)
-      const slotParts = tree.framing.multipart?.parts.map(p => p.name) ?? []
+      const envelopeParts =
+        decodeMultipartEnvelope(multipartCt(s), multipartBody(s))?.parts.map(p => p.name) ?? []
       const ir = decodeProtocolRequest(irInput(req))
       const irBody = ir.argSlots.filter(sl => sl.location === 'body')
-      assert.deepEqual(irBody.map(sl => sl.name).sort(), [...slotParts].sort(), `case ${i}`)
+      assert.deepEqual(irBody.map(sl => sl.name).sort(), [...envelopeParts].sort(), `case ${i}`)
       for (const p of s.parts) {
         assert.equal(
           irBody.find(sl => sl.name === p.name)?.valueType === 'file',
@@ -295,7 +299,7 @@ describe('wire envelope: multipart smuggling never adds kernel args or a multipl
     const mismatched =
       part('targetRef', 'victim_obj').replaceAll(B, 'otherB') + close.replace(B, 'otherB')
     assert.deepEqual(decodeProtocolRequest(rest(mismatched)).args, {})
-    // A header-less boundary is slot-codec framing provenance only; the kernel never decodes body-inferred fields.
+    // A header-less boundary is framing provenance only; the kernel never decodes body-inferred fields.
     const inferred = part('targetRef', 'victim_obj') + close
     assert.equal(decodeMultipartEnvelope('multipart/form-data', inferred)?.boundarySource, 'body')
     assert.deepEqual(

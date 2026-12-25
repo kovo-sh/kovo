@@ -19,7 +19,7 @@ import {
 } from '../../kernel/support/rbac-wire-soft-denial.ts'
 import type { ResponseCarrier } from '../../kernel/support/response-leaves.ts'
 import { decodeProtocolResponse, isSemanticSuccess } from '../../protocol/operation-ir.ts'
-import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
+import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import type {
   LiveDynamicDenialWitness,

@@ -34,7 +34,7 @@ import { decodeRequestArgsMeta } from '../../protocol/operation-args.ts'
 import { decodeProtocolRequest, decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import type { DecodedRequest, ProtocolRequestInput } from '../../protocol/operation-types.ts'
-import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
+import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
 import {

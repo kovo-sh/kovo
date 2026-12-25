@@ -64,7 +64,7 @@ import {
 } from '../policy-corroboration/wire-facts.ts'
 import { is2xx, isDenied, leadOrigin, sameLeadOperation } from './explore-lead-admission.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
-import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
+import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
 /** One decoded `kernel_input_snapshots` row (`id` = the persisted row identity, `verification_leads.kis_snapshot_id`). */

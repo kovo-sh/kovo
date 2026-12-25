@@ -23,7 +23,7 @@ import {
   isSemanticSuccess,
   type DecodedRequest,
 } from '../../protocol/operation-ir.ts'
-import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
+import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'

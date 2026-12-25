@@ -17,7 +17,7 @@
  */
 import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budgets-witness.ts'
 import { decodeURIComponentSafe } from '../core/dedup/dedupe.ts'
-import { parseJsonSafe } from '../protocol/slot-codec-framings.ts'
+import { parseJsonSafe } from '../protocol/json-path-helpers.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,

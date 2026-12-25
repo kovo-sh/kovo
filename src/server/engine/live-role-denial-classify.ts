@@ -17,7 +17,7 @@ import {
   isSemanticSuccess,
   type DecodedRequest,
 } from '../protocol/operation-ir.ts'
-import { isPlainObj, parseJsonSafe } from '../protocol/slot-codec-framings.ts'
+import { isPlainObj, parseJsonSafe } from '../protocol/json-path-helpers.ts'
 import {
   isWireAuthzDenial,
   recordedResponseTemplate,

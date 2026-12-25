@@ -5,8 +5,8 @@
  *    demotion (never an `OPEN` trip stacked on a double-escalated 600s sticky demotion); separated episodes still
  *    escalate cleanly.
  *  - Live telemetry: `runCodingSwarmOnSeam` reports the run circuit's live `getSnapshot()`, never hardcoded zeros.
- *  - Framing unification: `PROTOCOL_FRAMING_HEADERS` (Operation IR) drives slot-codec immutability and the never-
- *    credential deny-set; `x-csrftoken` is a sensitive header.
+ *  - Framing unification: `PROTOCOL_FRAMING_HEADERS` (Operation IR) drives the never-credential
+ *    deny-set; `x-csrftoken` is a sensitive header.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -31,7 +31,6 @@ import {
 } from '../src/server/engine/run-provider-circuit.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { PROTOCOL_FRAMING_HEADERS } from '../src/server/protocol/operation-ir.ts'
-import { decodeWireEnvelope } from '../src/server/protocol/slot-codec.ts'
 
 function sharedRouter() {
   const clock = { t: 1_000_000 }
@@ -202,16 +201,8 @@ describe('live circuit telemetry', () => {
 })
 
 describe('framing header unification', () => {
-  test('every protocol framing header is an immutable slot and never a principal credential', () => {
-    const mutable = (name: string) =>
-      decodeWireEnvelope({
-        method: 'GET',
-        path: '/',
-        headers: { [name]: 'v' },
-        allowHeaderNames: new Set([name]),
-      }).nodes.get(`header.${name}`)?.mutable
+  test('every protocol framing header is request shaping and never a principal credential', () => {
     for (const name of PROTOCOL_FRAMING_HEADERS) {
-      assert.equal(mutable(name), false, `${name} is protocol framing, never an entity slot`)
       assert.equal(isNonCredentialShapingHeader(name), true, `${name} is request shaping`)
       assert.equal(
         isPrincipalCredentialHeader(name, new Set([name])),
@@ -221,7 +212,6 @@ describe('framing header unification', () => {
     }
     assert.ok(PROTOCOL_FRAMING_HEADERS.includes('x-trpc-source'))
     assert.ok(PROTOCOL_FRAMING_HEADERS.includes('apollo-require-preflight'))
-    assert.equal(mutable('x-team-id'), true, 'tenant context stays a slot')
   })
 
   test('x-csrftoken is a sensitive header name (redacted like x-csrf-token)', () => {

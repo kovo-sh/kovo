@@ -19,7 +19,7 @@
 import { parseGraphqlExecutableDocument } from '../core/graphql/lexer.ts'
 import { NEXT_ACTION_ID_RE } from '../core/http/next-flight.ts'
 import { splitOperationSuffix } from './operation-key.ts'
-import { isPlainObj, parseJsonSafe } from './slot-codec-framings.ts'
+import { isPlainObj, parseJsonSafe } from './json-path-helpers.ts'
 
 /** Canonical opId family (the `splitOperationSuffix` grammar): the opId text before its first `:`. */
 export type SyntheticOpProtocol =
