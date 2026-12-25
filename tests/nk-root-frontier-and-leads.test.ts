@@ -36,7 +36,6 @@ describe('(a) the Root frontier carries every pending tier', () => {
       actors: [MEMBER],
       oracleFamiliesFor: () => ['cross_tenant_read'],
       whiteBox: false,
-      dynamicDiscovery: false,
     })
     const open = frontierOf(ledger)
     ledger.seedWireOperation({ origin: ORIGIN, method: 'GET', pathTemplate: '/api/invoices/:id' })

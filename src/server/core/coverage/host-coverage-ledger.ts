@@ -18,17 +18,8 @@
  *   Tier 2  everything else (read-only, parameterless, unguarded).
  *
  * A `confirmed` settle spawns `variant_sweep` obligations (same handler / oracle family, every actor).
- * `yieldDecision()` reports the run's completion state as if every worker were quiescent:
- *   continue            claimable work remains (obligations, gating source modules, unsaturated discovery);
- *   coverage_converged  nothing open / blocked, handler modules inspected (white-box), black-box saturation holds
- *                       (dynamic discovery);
- *   blocked_fixed_point the remainder made zero progress (blocked prerequisites, or attempted rows parked at the
- *                       current epoch).
- * Zero-progress detection is structural (a ledger progress epoch), never a numeric attempt or turn cap. The epoch
- * advances only on new knowledge (host seeds, a new surface / route / discovery species, a module inspection, a
- * confirmation's expansion) — never on a worker-explored attempt shape, an open / transient retry, or a refuted
- * attempt. Every non-terminal settle parks its exact key at the current epoch (an exact-signature witness), so an
- * already-attempted row is re-dispatched only after the ledger learns something new.
+ * The ledger records raw facts only (outcomes, attempts, inspected modules): it never ranks or schedules work and never
+ * declares the run converged; the model decides what to do next.
  */
 import { isStateChangingMethod } from '../http/method-semantics.ts'
 import type {
@@ -37,23 +28,18 @@ import type {
   ObligationTier,
   ResumedObligationState,
   RuntimeCoveragePort,
-  YieldDecision,
 } from '../ports/kovo-scan-runtime.ts'
-import { BlackBoxSaturationEstimator } from './blackbox-saturation.ts'
-import type { BlackBoxSaturationStats } from './blackbox-saturation.ts'
 import {
   byString,
   canonicalOrigin,
   impactTier,
   isTerminalOutcome,
-  moduleTier,
   normalizeRel,
   openFrontierOf,
   paramShapeHash,
   parseCoverageLedgerSnapshot,
   planConfirmedExpansion,
   routeKey,
-  sourceModulesGateCompletion,
   summarizeCoverage,
   surfaceKey,
   surfaceSignature,
@@ -70,10 +56,9 @@ import type {
   ObligationKind,
 } from './coverage-summary.ts'
 import { hasStaticAssetExtension } from '../discovery/harvest-route-class.ts'
-import { orderObligationsByDiversity } from './obligation-priority.ts'
 import { classifyProveSettlement, coverageObligationKey } from './prove-outcome-classifier.ts'
 import type { ProveOutcomeEvidence } from './prove-outcome-classifier.ts'
-import type { SourceModuleRank } from './source-map-frontier.ts'
+import type { SourceModule } from './source-map-frontier.ts'
 
 export type { CoverageActor, DiscoveryEdgeSeed }
 
@@ -87,7 +72,6 @@ export interface HostCoverageLedgerPorts {
 
 export interface HostCoverageLedgerOptions extends HostCoverageLedgerPorts {
   readonly whiteBox: boolean
-  readonly dynamicDiscovery: boolean
 }
 
 export { paramShapeHash }
@@ -103,41 +87,21 @@ const isRetiredSeed = (o: LedgerObligation): boolean =>
 const shapelessKey = (sig: CoverageObligationSignature): string | null =>
   coverageObligationKey({ ...sig, paramOrBodyShapeHash: EMPTY_SHAPE })
 
-export type CoverageWorkItem =
-  | { readonly kind: 'obligation'; readonly obligation: LedgerObligation }
-  | { readonly kind: 'source_module'; readonly module: CoverageSourceModule }
-  | { readonly kind: 'discovery_frontier'; readonly saturation: BlackBoxSaturationStats }
-
 export class HostCoverageLedger implements RuntimeCoveragePort {
   private readonly obligations = new Map<string, LedgerObligation>()
   private readonly surfaces = new Map<string, CoverageSurface>()
   private readonly routes = new Set<string>()
   private readonly modules = new Map<string, CoverageSourceModule>()
-  /** Epoch at which each non-terminal obligation was last attempted; claimable again once the ledger progresses. */
-  private readonly parkedAt = new Map<string, number>()
-  private saturation = new BlackBoxSaturationEstimator()
   private seedsRejected = 0
   private staticAssetSeedsSkipped = 0
-  private progressEpoch = 0
   /** `shapelessKey` of every operation attempted under any parameter shape: such an operation is never re-seeded. */
   private readonly attemptedOperations = new Set<string>()
   private readonly ports: HostCoverageLedgerPorts
   readonly whiteBox: boolean
-  readonly dynamicDiscovery: boolean
 
   constructor(options: HostCoverageLedgerOptions) {
     this.ports = options
     this.whiteBox = options.whiteBox
-    this.dynamicDiscovery = options.dynamicDiscovery
-  }
-
-  /** Monotone discovery epoch: bumps on a host-seeded obligation / surface / species, an inspection, or a confirm. */
-  get epoch(): number {
-    return this.progressEpoch
-  }
-
-  private progress(): void {
-    this.progressEpoch += 1
   }
 
   // ---- seeding ---------------------------------------------------------------------------------------------
@@ -149,30 +113,27 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     return true
   }
 
-  /** Seed the `$0` source-module frontier (white-box); uninspected handler-shaped modules gate exit. */
-  seedSourceModules(modules: readonly SourceModuleRank[]): number {
+  /** Seed the `$0` source-module frontier (white-box); idempotent per repo-relative path. */
+  seedSourceModules(modules: readonly SourceModule[]): number {
     let added = 0
     for (const m of modules) {
       const rel = normalizeRel(m.rel)
       if (rel.length === 0 || this.modules.has(rel)) continue
-      this.modules.set(rel, { rel, tier: moduleTier(m), inspected: false })
+      this.modules.set(rel, { rel, inspected: false })
       added += 1
     }
-    if (added > 0) this.progress()
     return added
   }
 
   /**
-   * Feed black-box response discovery edges: every edge feeds replay-proof saturation, and every URL-bearing edge on
-   * a not-yet-known route seeds `blackbox_frontier` obligations (waking parked workers). Edges are origin-scoped at
-   * their one producer (`extractResponseDiscoveryEdges` emits only the responding origin's edges), so off-origin
-   * links never mint obligations that no in-scope prove could settle.
+   * Feed black-box response discovery edges: every URL-bearing edge on a not-yet-known route seeds
+   * `blackbox_frontier` obligations. Edges are origin-scoped at their one producer (`extractResponseDiscoveryEdges`
+   * emits only the responding origin's edges), so off-origin links never mint obligations that no in-scope prove could
+   * settle.
    */
   observeDiscoveryEdges(edges: readonly DiscoveryEdgeSeed[]): number {
-    let changed = false
     let added = 0
     for (const e of edges) {
-      if (this.saturation.observe(e)) changed = true
       if (e.origin === null || !e.pathTemplate || this.skipStaticAsset(e.pathTemplate)) continue
       const o = canonicalOrigin(e.origin)
       const method = (e.method ?? 'GET').trim().toUpperCase()
@@ -191,10 +152,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
         callerControlledInput: false,
       }
       this.addSurface(surface)
-      changed = true
       added += this.seedSurface(surface)
     }
-    if (changed) this.progress()
     return added
   }
 
@@ -215,7 +174,6 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
       guarded: false,
       callerControlledInput: false,
     })
-    if (added > 0) this.progress()
     return added
   }
 
@@ -306,8 +264,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     if (result === 'rejected' || !minted || key === null)
       throw new Error('coverage obligation signature has no exact key')
     if (result !== 'added') return minted
-    // Resumed state: settled rows stay settled witnesses (never re-owed); blocked rows get one retry in the resumed run
-    // (same rule as `hydrateFromSnapshot`).
+    // Resumed state: settled rows stay settled witnesses (never re-owed).
     const obligation = resumed
       ? {
           ...minted,
@@ -318,16 +275,13 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
       : minted
     this.obligations.set(key, obligation)
     this.noteAttempted(obligation)
-    if (obligation.outcome === 'blocked_missing_prereq') this.parkedAt.set(key, -1)
-    this.progress()
     return obligation
   }
 
   /**
    * Settle one classified attempt against exactly one key. Terminal outcomes are sticky witnesses (only an upgrade to
    * `confirmed` replaces one; a retired, never-attempted seed is no witness); `confirmed` requires a host receipt id and
-   * triggers post-confirm expansion (progress).
-   * A non-terminal settle parks the key at the current epoch: it is not re-dispatched until the ledger progresses.
+   * triggers post-confirm expansion.
    */
   settle(
     key: string,
@@ -353,12 +307,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     this.obligations.set(key, next)
     this.noteAttempted(next)
     this.retireShapelessSeed(next)
-    if (nextOutcome === 'confirmed' && current.outcome !== 'confirmed') {
-      this.expandConfirmed(next)
-      this.progress()
-    }
-    if (isTerminalOutcome(nextOutcome)) this.parkedAt.delete(key)
-    else this.parkedAt.set(key, this.progressEpoch)
+    if (nextOutcome === 'confirmed' && current.outcome !== 'confirmed') this.expandConfirmed(next)
     return next
   }
 
@@ -388,23 +337,12 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     return openFrontierOf(this.obligations.values())
   }
 
-  /** Gate-agnostic view (as if every worker were quiescent and nothing were stalled). */
-  yieldDecision(): YieldDecision {
-    if (this.openWork().length > 0) return 'continue'
-    return this.remainderBlocked() ? 'blocked_fixed_point' : 'coverage_converged'
-  }
-
-  /** Live replay-proof discovery saturation (fed by `observeDiscoveryEdges`), whether or not it gates completion. */
-  discoveryStats(): BlackBoxSaturationStats {
-    return this.saturation.getStats()
-  }
-
   // ---- attempts, passive inspection -----------------------------------------------------------
 
   /**
    * Classify a host prove verdict (`classifyProveSettlement`) and settle it on the attempt's exact signature, minting an
-   * `attempt` obligation when the worker exercised a signature nothing seeded. A worker-explored shape is not new
-   * knowledge: minting it never advances the epoch (it is settled, hence parked, at once). `null` when unkeyable.
+   * `attempt` obligation when the worker exercised a signature nothing seeded. `null` when
+   * unkeyable.
    */
   recordProveAttempt(
     signature: CoverageObligationSignature,
@@ -444,7 +382,6 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
       this.modules.set(m.rel, { ...m, inspected: true })
       marked = true
     }
-    if (marked) this.progress()
     return marked
   }
 
@@ -455,77 +392,27 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     for (const e of seeds) this.mint(e.signature, 0, e.kind, e.handlerRef, parent.key)
   }
 
-  // ---- frontier views for the yield decision ----------------------------------------------------------------
-
-  private gatingModules(): CoverageSourceModule[] {
-    if (!sourceModulesGateCompletion({ whiteBox: this.whiteBox })) return []
-    return [...this.modules.values()].filter(m => !m.inspected && m.tier < 2)
-  }
-
-  private saturationStats(): BlackBoxSaturationStats | null {
-    return this.dynamicDiscovery ? this.saturation.getStats() : null
-  }
-
-  /**
-   * Every claimable work item, best tier first (obligations, route-family interleaved, before modules within a tier),
-   * discovery last. Pending / blocked rows already attempted at the current epoch are withheld (no re-dispatch).
-   */
-  openWork(): readonly CoverageWorkItem[] {
-    const f = this.frontier()
-    const owed = [...f.pending, ...f.blocked]
-    const unparked = owed.filter(o => (this.parkedAt.get(o.key) ?? -1) < this.progressEpoch)
-    const obligations = orderObligationsByDiversity(unparked, this.obligations.values())
-    const modules = this.gatingModules().sort((a, b) => a.tier - b.tier || byString(a.rel, b.rel))
-    const items: CoverageWorkItem[] = []
-    let m = 0
-    for (const obligation of obligations) {
-      while (m < modules.length && modules[m]!.tier < obligation.tier) {
-        items.push({ kind: 'source_module', module: modules[m++]! })
-      }
-      items.push({ kind: 'obligation', obligation })
-    }
-    for (; m < modules.length; m++) items.push({ kind: 'source_module', module: modules[m]! })
-    const saturation = this.saturationStats()
-    if (saturation !== null && !saturation.isSaturated)
-      items.push({ kind: 'discovery_frontier', saturation })
-    return items
-  }
-
-  /** Anything still owed (pending, blocked, gating module, unsaturated discovery) when no more work is claimable. */
-  remainderBlocked(): boolean {
-    const f = this.frontier()
-    const saturation = this.saturationStats()
-    return (
-      f.pending.length > 0 ||
-      f.blocked.length > 0 ||
-      this.gatingModules().length > 0 ||
-      (saturation !== null && !saturation.isSaturated)
-    )
-  }
-
   // ---- snapshot / summary / disposal -------------------------------------------------------------------------
 
   exportSnapshot(): CoverageLedgerSnapshot {
     return {
       version: 1,
       whiteBox: this.whiteBox,
-      dynamicDiscovery: this.dynamicDiscovery,
       obligations: [...this.obligations.values()].sort((a, b) => byString(a.key, b.key)),
       surfaces: [...this.surfaces.entries()].sort((a, b) => byString(a[0], b[0])).map(([, s]) => s),
       sourceModules: [...this.modules.values()].sort((a, b) => byString(a.rel, b.rel)),
-      saturation: this.saturation.toSnapshot(),
       seedsRejected: this.seedsRejected,
       staticAssetSeedsSkipped: this.staticAssetSeedsSkipped,
     }
   }
 
-  exportSummary(yieldDecision: YieldDecision = this.yieldDecision()): CoverageSummary {
-    return summarizeCoverage(this.exportSnapshot(), yieldDecision, this.saturationStats())
+  exportSummary(): CoverageSummary {
+    return summarizeCoverage(this.exportSnapshot())
   }
 
   /**
    * Rebuild from an untrusted (`JSON.parse`d) snapshot for `--resume-run`; fails closed on any malformed row or
-   * forged key. Worker claims are not persisted; blocked obligations get one retry in the resumed run.
+   * forged key.
    */
   static hydrateFromSnapshot(
     snapshot: unknown,
@@ -535,9 +422,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     const ledger = new HostCoverageLedger({
       ...ports,
       whiteBox: s.whiteBox,
-      dynamicDiscovery: s.dynamicDiscovery,
     })
-    ledger.saturation = BlackBoxSaturationEstimator.fromSnapshot(s.saturation)
     ledger.seedsRejected = s.seedsRejected
     ledger.staticAssetSeedsSkipped = s.staticAssetSeedsSkipped
     for (const surface of s.surfaces) ledger.addSurface(surface)
@@ -545,19 +430,16 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     for (const o of s.obligations) {
       ledger.obligations.set(o.key, o)
       ledger.noteAttempted(o)
-      if (o.outcome === 'blocked_missing_prereq') ledger.parkedAt.set(o.key, -1)
     }
     return ledger
   }
 
-  /** Run-scoped disposal of every per-run map, listener, and estimator. */
+  /** Run-scoped disposal of every per-run map. */
   dispose(): void {
     this.obligations.clear()
     this.surfaces.clear()
     this.routes.clear()
     this.modules.clear()
-    this.parkedAt.clear()
     this.attemptedOperations.clear()
-    this.saturation.dispose()
   }
 }

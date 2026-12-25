@@ -25,8 +25,6 @@ export const discoveryEdge = (
   method: string | null,
   pathTemplate: string,
 ): DiscoveryEdgeSeed => ({
-  species: `endpoint|${pathTemplate}`,
-  source: 'GET /',
   origin,
   pathTemplate,
   method,
