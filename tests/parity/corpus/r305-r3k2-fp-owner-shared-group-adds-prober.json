@@ -1,7 +1,7 @@
 {
   "id": "r305-r3k2-fp-owner-shared-group-adds-prober",
   "side": "fp",
-  "archetype": "r3k2-tenancy-own-tenant-container-grant",
+  "archetype": "v10-tenancy-canary-r3k2-own-tenant-container-grant",
   "description": "A prober-tenant teammate creates group ga1, the owner tenant links db4 into ga1 (its own non-grant read of ga1 lists db4), and the teammate then adds the prober to ga1. ga1 sits on the owner side and the add names the prober: the own-tenant container exemption must not clear it, so the read keeps vetoing with intervening_share_or_grant.",
   "covers": {
     "files": [

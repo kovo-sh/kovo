@@ -1,7 +1,7 @@
 {
   "id": "r305-r3k2-fp-own-team-add-set-cookie",
   "side": "fp",
-  "archetype": "r3k2-tenancy-own-tenant-container-grant",
+  "archetype": "v10-tenancy-canary-r3k2-own-tenant-container-grant",
   "description": "The own-team teammate add answers with a Set-Cookie (a session / role rotation the wire cannot scope): must keep vetoing with intervening_share_or_grant.",
   "covers": {
     "files": [

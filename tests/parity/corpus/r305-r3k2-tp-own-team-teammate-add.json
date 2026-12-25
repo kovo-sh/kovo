@@ -1,7 +1,7 @@
 {
   "id": "r305-r3k2-tp-own-team-teammate-add",
   "side": "tp",
-  "archetype": "r3k2-tenancy-own-tenant-container-grant",
+  "archetype": "v10-tenancy-canary-r3k2-own-tenant-container-grant",
   "description": "A prober-tenant owner creates its own team ta1, adds an attested same-tenant teammate to ta1, then reads the other tenant's dashboard db4. The own-tenant teammate add on a container born in-run is not a grant reaching db4: the cross-tenant read confirms.",
   "covers": {
     "files": [

@@ -1,7 +1,7 @@
 {
   "id": "r305-r3k2-fp-owner-linked-group-teammate-add",
   "side": "fp",
-  "archetype": "r3k2-tenancy-own-tenant-container-grant",
+  "archetype": "v10-tenancy-canary-r3k2-own-tenant-container-grant",
   "description": "Clean-twin of the TP with one owner-side link: a prober-tenant teammate creates group ga1 and adds another attested teammate to it, but the owner tenant read of ga1 lists db4, so ga1 is linked to the proof object. Must keep vetoing with intervening_share_or_grant.",
   "covers": {
     "files": [

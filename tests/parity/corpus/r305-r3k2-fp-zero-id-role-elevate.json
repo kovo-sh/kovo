@@ -1,7 +1,7 @@
 {
   "id": "r305-r3k2-fp-zero-id-role-elevate",
   "side": "fp",
-  "archetype": "r3k2-tenancy-own-tenant-container-grant",
+  "archetype": "v10-tenancy-canary-r3k2-own-tenant-container-grant",
   "description": "A zero-id POST /api/roles/elevate {\"role\":\"global_admin\"} names no in-run born container: must keep vetoing with intervening_share_or_grant.",
   "covers": {
     "files": [
