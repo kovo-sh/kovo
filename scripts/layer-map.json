@@ -65,7 +65,7 @@
           "globs": [
             "src/server/kernel/{causal,fact-graph,invariants,primitives,support}/**",
             "src/server/proof-kernel/**",
-            "src/server/{oracle-invariants,retest-health,retry-governor,v8-oracle-hydrate}.ts"
+            "src/server/{oracle-invariants,retry-governor,v8-oracle-hydrate}.ts"
           ]
         },
         "k3": {
@@ -403,7 +403,6 @@
     "src/server/report-export.ts": "app",
     "src/server/resource-harvest.ts": "core",
     "src/server/response-checks.ts": "verify",
-    "src/server/retest-health.ts": "kernel",
     "src/server/retry-governor.ts": "kernel",
     "src/server/review-plan.ts": "core",
     "src/server/run-actor.ts": "orchestration",

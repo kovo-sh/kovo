@@ -36,7 +36,7 @@ import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { findings as findingsTable } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
 const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
 const appOrigin = 'https://app.northstar.example'

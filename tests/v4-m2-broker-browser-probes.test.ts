@@ -31,7 +31,7 @@ import {
 } from '../src/server/proof-receipt.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const exec = promisify(execFile)

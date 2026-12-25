@@ -327,7 +327,6 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
   // corpus entries citing them remain valid while every live manifest file still requires corpus coverage.
   const C2_EJECTED_KERNEL_FILES: ReadonlySet<string> = new Set([
     'src/server/verify-prove-handlers.ts',
-    'src/server/retest-health.ts',
     'src/server/retry-governor.ts',
     'src/server/kernel/support/boolean-pair.ts',
     // BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF: discovery-shared core primitive; its only kernel caller
@@ -358,6 +357,8 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     // production producers (no `policyJudge` / `compileFixPredicate` wiring) and were deleted outright.
     'src/server/policy-judge.ts',
     'src/server/verify-fix-predicate.ts',
+    // HEURISTIC-PURGE S2-113: its last consumer, the composite-only Gate-6 patch retest, had zero live producers.
+    'src/server/retest-health.ts',
     // BL-DELETE-CAUSAL-PROOF-COMPILER: C2-ejected host Auto-DAG elaborator had zero production producers (no
     // `autoDagAugmenter` wiring) and was deleted outright; corpus receipts now cite their own causal edges.
     'src/server/causal-proof-compiler.ts',

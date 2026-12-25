@@ -1,6 +1,6 @@
 /**
- * Gate-6 fail-closed contract: a composite proof that is present but malformed (or unreadable) withholds the
- * proposal instead of silently downgrading to single-spec replay, and the lab rollback runs under the registered
+ * Gate-6 fail-closed contract: a legacy pre-v9 composite row (or an unreadable spec store) withholds the proposal instead of silently
+ * downgrading to single-spec replay, and the lab rollback runs under the registered
  * rollback ceiling (never the trial's possibly-aborted signal) and quarantines the lab target on desync.
  *
  * Real seams: a real `LabRunner` (scripted Docker exec edge + `127.0.0.1` loopback target, `tests/helpers/
@@ -22,7 +22,6 @@ import {
   runGate6LabTrial,
   type Gate6State,
 } from '../src/server/remediation/patch-workflow-gate6.ts'
-import { resolvePersistedCompositeProofForGate6 } from '../src/server/remediation/patch-workflow-persist.ts'
 import type {
   PatchAuthorOutput,
   PatchLabRetestContext,
@@ -140,6 +139,9 @@ interface Trial {
   storage: Store
   lr: PatchLabRetestContext
   events: () => string[]
+  worker: ReturnType<Store['makeWorker']>
+  /** Every request the lab target answered, in order. */
+  sent: string[]
 }
 
 /** The guarded item read behind the lab origin: the patched guard denies the foreign read. */
@@ -147,20 +149,21 @@ async function labTrial(
   t: Cleanup,
   opts: {
     failLaunch?: (attempt: number) => Error | undefined
-    extra?: Partial<PatchLabRetestContext>
   } = {},
 ): Promise<Trial> {
   const lab = await startScriptedPatchLab(t, {
     files: { 'src/guard.ts': VULN },
     ...(opts.failLaunch ? { failLaunch: opts.failLaunch } : {}),
   })
-  const { storage, run } = storeRun(t, lab.origin)
+  const { storage, run, worker } = storeRun(t, lab.origin)
+  const sent: string[] = []
   const lr = {
     labRunner: lab.attach(run.id),
     runId: run.id,
     sanitizedRepoDir: lab.liveDir,
     replaySpec: spec(lab.origin),
-    broker: lab.broker(() => {
+    broker: lab.broker(url => {
+      sent.push(url)
       const patched = liveGuard(lab) !== VULN
       return {
         status: patched ? 403 : 200,
@@ -170,10 +173,9 @@ async function labTrial(
     }),
     grant: grant(lab.origin),
     storage,
-    ...opts.extra,
   } as PatchLabRetestContext
   const events = () => storage.eventsAfter(run.id, 0, 10_000).map(e => e.kind)
-  return { lab, storage, lr, events }
+  return { lab, storage, lr, events, worker, sent }
 }
 
 async function trial(lr: PatchLabRetestContext, signal?: AbortSignal): Promise<Gate6State> {
@@ -193,65 +195,62 @@ async function trial(lr: PatchLabRetestContext, signal?: AbortSignal): Promise<G
   return st
 }
 
-test('malformed composite receipt withholds before any lab rebuild (no single-spec downgrade)', async t => {
-  const { lab, lr } = await labTrial(t, { extra: { compositeReceipt: { chainId: 'c1' } as never } })
-  const st = await trial(lr)
-  assert.equal(st.finalStatus, 'withheld')
-  assert.equal(st.dynamicRetestVerdict, 'skipped')
-  assert.ok(
-    st.dynamicRetestSummary?.startsWith(
-      'Dynamic fix retest failed: Gate-6 composite proof from Gate-6 context is malformed',
-    ),
-  )
-  assert.equal(lab.launches.length, 0)
-  assert.deepEqual(lab.launched, [])
-  assert.equal(liveGuard(lab), VULN)
+test('legacy pre-v9 composite rows are refused before any lab rebuild or replay (no single-spec downgrade)', async t => {
+  const legacy: Array<[string, unknown]> = [
+    ['wrapped receipt', { compositeReceipt: { chainId: 'c1', hops: [], causalEdges: [] } }],
+    ['bare receipt', { chainId: 'c1', hops: [] }],
+    ['malformed receipt', { compositeReceipt: { hops: 1 } }],
+  ]
+  for (const [name, proofReceipt] of legacy) {
+    for (const claimed of [true, false]) {
+      const { lab, storage, lr, worker, sent } = await labTrial(t)
+      const row = storage.createReplaySpec(storage.run(lr.runId), worker, finding.id, lr.replaySpec, [lab.origin])
+      storage.db
+        .update(replaySpecs)
+        .set({ proofReceipt: proofReceipt as typeof row.proofReceipt })
+        .where(eq(replaySpecs.id, row.id))
+        .run()
+      // Reached by the claimed spec id, or only through the finding's own spec rows.
+      const st = await trial(claimed ? { ...lr, replaySpecId: row.id } : lr)
+      const label = `${name} (claimed=${claimed})`
+      assert.equal(st.finalStatus, 'withheld', label)
+      assert.equal(st.dynamicRetestVerdict, 'skipped', label)
+      assert.equal(
+        st.dynamicRetestSummary,
+        `Dynamic fix retest failed: replay spec ${row.id} holds a legacy composite receipt that Gate 6 no longer ` +
+          'replays; re-confirm the finding first',
+      )
+      assert.equal(st.gates[5]?.passed, false, label)
+      assert.deepEqual(lab.launched, [], label)
+      assert.deepEqual(sent, [], label)
+      assert.equal(liveGuard(lab), VULN, label)
+    }
+  }
 })
 
-test('persisted composite lookup: malformed row and storage errors throw; single-spec rows resolve null', t => {
-  const origin = 'http://127.0.0.1:4556'
-  const { storage, run, worker } = storeRun(t, origin)
-  /** A persisted replay spec row carrying `proofReceipt`, claimed by the Gate-6 context. */
-  const claimed = (proofReceipt: unknown, store: Store = storage) => {
-    const findingId = `f-g6-${randomUUID().slice(0, 8)}`
-    const row = storage.createReplaySpec(run, worker, findingId, spec(origin), [origin])
-    storage.db
-      .update(replaySpecs)
-      .set({ proofReceipt: proofReceipt as typeof row.proofReceipt })
-      .where(eq(replaySpecs.id, row.id))
-      .run()
-    const lr = { runId: run.id, replaySpecId: row.id, storage: store } as PatchLabRetestContext
-    return { lr, finding: { id: findingId, replaySpecId: undefined }, specId: row.id }
-  }
-  const malformed = claimed({ compositeReceipt: { hops: 1 } })
-  assert.throws(
-    () => resolvePersistedCompositeProofForGate6(malformed.lr, malformed.finding),
-    new RegExp(`replay spec ${malformed.specId} is malformed`),
-  )
-  const bare = claimed({ hops: [], chainId: 'c' })
-  assert.throws(
-    () => resolvePersistedCompositeProofForGate6(bare.lr, bare.finding),
-    /refusing to downgrade/,
-  )
-  const single = claimed({ verdict: 'confirmed' })
-  assert.equal(resolvePersistedCompositeProofForGate6(single.lr, single.finding), null)
-  assert.equal(
-    resolvePersistedCompositeProofForGate6(
-      { runId: run.id, replaySpecId: single.specId } as PatchLabRetestContext,
-      single.finding,
-    ),
-    null,
-  )
-  // An unreadable store (closed under the lookup) throws; it never resolves to "no composite proof".
+test('clean twin: a single-spec proof row is not refused and its trial reaches the patched lab', async t => {
+  const { lab, storage, lr, worker } = await labTrial(t)
+  const row = storage.createReplaySpec(storage.run(lr.runId), worker, finding.id, lr.replaySpec, [lab.origin])
+  storage.db
+    .update(replaySpecs)
+    .set({ proofReceipt: { verdict: 'confirmed' } as unknown as typeof row.proofReceipt })
+    .where(eq(replaySpecs.id, row.id))
+    .run()
+  const st = await trial({ ...lr, replaySpecId: row.id })
+  assert.doesNotMatch(st.dynamicRetestSummary ?? '', /legacy composite receipt/)
+  assert.equal(lab.launched.length, 2, 'forward swap, then the inverse rollback swap')
+})
+
+test('an unreadable replay-spec store withholds instead of reading as "no composite row"', async t => {
+  const { lab, lr } = await labTrial(t)
   const closedDir = mkdtempSync(join(tmpdir(), 'kovo-g6-fc-closed-'))
   t.after(() => rmSync(closedDir, { recursive: true, force: true }))
   const closed = openPrimedStore(closedDir)
   closed.close()
-  const unreadable = claimed({ hops: [], chainId: 'c' }, closed)
-  assert.throws(
-    () => resolvePersistedCompositeProofForGate6(unreadable.lr, unreadable.finding),
-    /Failed query: select .* from "replay_specs"/,
-  )
+  const st = await trial({ ...lr, storage: closed })
+  assert.equal(st.finalStatus, 'withheld')
+  assert.match(st.dynamicRetestSummary ?? '', /Failed query: select .* from "replay_specs"/)
+  assert.deepEqual(lab.launched, [])
 })
 
 test('rollback rebuild ignores an aborted trial signal and restores the lab', async t => {

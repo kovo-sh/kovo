@@ -2,9 +2,7 @@
  * Composite-verify grant helpers (Council #38 W0 leaf extract from `verify/script/agent-script-proof.ts`).
  *
  * Derives `CompositeVerifyOptions` persona lists from a run `Grant` and hosts the strict cross-tenant
- * owner/admin eligibility predicates they depend on. Consumed by live agent-script proofs, the oracle tool
- * handlers, the trace-proof compiler, and the remediation Gate-6 patch retest, so it lives beside the replay
- * verifier rather than inside the legacy script runner.
+ * owner/admin eligibility predicates they depend on. Consumed by the composite-receipt parity replays.
  */
 import { createHash } from 'node:crypto'
 import type { Grant } from '../../boundary/transport/broker.ts'

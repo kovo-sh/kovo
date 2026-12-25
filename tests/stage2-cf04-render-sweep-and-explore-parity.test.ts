@@ -23,7 +23,7 @@ import type {
   ScopedBrowserVisitOptions,
 } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import { wireTapDeps } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import {
   HOP_LEASE_ONLY,
   interceptBrowserRequest,

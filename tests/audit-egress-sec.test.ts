@@ -70,7 +70,7 @@ import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { UNRECORDED_WS_TAP } from '../src/server/boundary/browser/scoped-browser-ws-tap.ts'
 import { WsConnectPermits } from '../src/server/boundary/browser/ws-connect-permits.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 

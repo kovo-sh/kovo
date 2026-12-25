@@ -73,7 +73,7 @@ export const PATCH_PIPELINE: readonly PatchStage[] = Object.freeze([
   Object.freeze<PatchStage>({
     id: 'dynamic_retest',
     description:
-      'Host-run local-lab trial: Gate 4 by before/after benign baseline caller replay, Gate 6 by the zero-LLM exploit retest (prove-script fresh mints, composite chain, or replay spec).',
+      'Host-run local-lab trial: Gate 4 by before/after benign baseline caller replay, Gate 6 by the zero-LLM exploit retest (prove-script fresh mints or replay spec).',
     decidedBy: 'host_lab_retest',
     airGapped: false,
     gates: Object.freeze<PatchStageGate[]>([

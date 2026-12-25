@@ -208,7 +208,6 @@ export const NON_KERNEL_INFRA_BOUNDARY_FILES: ReadonlySet<string> = new Set([
   'src/server/orchestration/exec-exchange.ts',
   'src/server/core/dedup/finding-fingerprint.ts',
   'src/server/response-checks.ts',
-  'src/server/retest-health.ts',
 ])
 
 /**

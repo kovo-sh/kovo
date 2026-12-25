@@ -118,16 +118,10 @@ function admitted(raw: string): RepoRelPath {
   return admission.kind === 'admitted' ? admission.path : assert.fail(raw)
 }
 
-test('admitRawRepoRelPath refuses diff-side prefixes and non-canonical paths instead of stripping them', () => {
+test('admitRawRepoRelPath refuses non-canonical paths and never strips a top-level a/ or b/ directory', () => {
   assert.equal(admitted('src/a.ts'), 'src/a.ts')
-  assert.equal(
-    admitted('ab/x.ts'),
-    'ab/x.ts',
-    'only the exact `a/` / `b/` diff-side prefixes are refused',
-  )
+  for (const real of ['a/src/a.ts', 'b/src/a.ts']) assert.equal(admitted(real), real)
   for (const raw of [
-    'a/src/a.ts',
-    'b/src/a.ts',
     '/src/a.ts',
     'src\\a.ts',
     './src/a.ts',
@@ -150,9 +144,9 @@ test('safeReadRepoFile reads admitted files verbatim and refuses symlinks and se
   const repoRoot = validateRepoPath(reposDir, 'app')
   assert.equal(safeReadRepoFile(repoRoot, admitted('src/a.ts')), 'export const a = 1\n')
   assert.equal(
-    admitRawRepoRelPath('a/src/a.ts').kind,
-    'refused',
-    'a diff-side a/ prefix is refused, never stripped into src/a.ts',
+    safeReadRepoFile(repoRoot, admitted('a/src/a.ts')),
+    null,
+    'a diff-side a/ prefix is never stripped into src/a.ts',
   )
   for (const rel of [
     'escape-file',
@@ -246,7 +240,7 @@ test('modifying x.ts while deleting a/x.ts never lets x.ts skip the syntax gate'
   )
 })
 
-test('verifyPatchApplicability refuses an a/-prefixed cited path instead of stripping it', async t => {
+test('verifyPatchApplicability takes a cited top-level a/ file as itself, never as its stripped twin', async t => {
   const repoRoot = twinRepo(t)
   const result = await verifyPatchApplicability({
     repoRoot,
@@ -257,8 +251,20 @@ test('verifyPatchApplicability refuses an a/-prefixed cited path instead of stri
     codeLocations: [{ repo: 'app', file: 'a/x.ts', startLine: 1, endLine: 1 }],
     registryPolicy: 'offline_only',
   })
-  assert.equal(result.applicable, false)
-  assert.match(result.error ?? '', /Refused repository path "a\/x\.ts": diff-side/)
+  assert.equal(result.applicable, true)
+  assert.equal(result.citedFileModified, true)
+  assert.equal(result.fixAppliedToCitedFile, true, 'the deleted a/x.ts is the cited file')
+  const absent = await verifyPatchApplicability({
+    repoRoot,
+    repo: 'app',
+    diff: MODIFY_X_DELETE_A_X,
+    fixBefore: 'export const x = 1',
+    fixAfter: 'export const x = = 1',
+    codeLocations: [{ repo: 'app', file: 'b/x.ts', startLine: 1, endLine: 1 }],
+    registryPolicy: 'offline_only',
+  })
+  assert.equal(absent.applicable, false)
+  assert.match(absent.error ?? '', /Referenced file b\/x\.ts does not exist/)
 })
 
 test('brand-cast guard stays clean with the scoped-path callers', () => {

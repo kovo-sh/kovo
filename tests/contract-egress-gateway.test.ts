@@ -41,7 +41,7 @@ import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scope
 import { providerOptionsFor, type ProviderOptionsForInput } from '../src/server/provider-runtime-policy.ts'
 import type { ProviderOptions, ProviderTestSeams } from '../src/server/runtime/llm/provider.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
 const repoRoot = resolve(new URL('..', import.meta.url).pathname)
 

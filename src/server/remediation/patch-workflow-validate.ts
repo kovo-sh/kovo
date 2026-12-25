@@ -1,5 +1,5 @@
 /**
- * Patch validation (Gate 1): static post-patch AST/syntax checks and patch applicability against an
+ * Patch validation (Gate 1): offline post-patch syntax checks and patch applicability against an
  * isolated copy of the repository.
  *
  * Split from `patch-workflow.ts` (Council 15); public symbols are re-exported unchanged by the facade.
@@ -71,12 +71,6 @@ function checkTsSyntaxSync(
     : null
 }
 
-/**
- * A full git conflict hunk (`<<<<<<<` opener, `=======` separator, `>>>>>>>` closer, in order). Structural, so a lone
- * markdown/reST `=======` underline never trips it.
- */
-const CONFLICT_HUNK_RE = /^<{7}(?:[ \t][^\n]*)?\r?\n[\s\S]*?^={7}\r?\n[\s\S]*?^>{7}(?:[ \t]|\r?$)/m
-
 /** Persistent toolchain-deps cache for `kovo.repoExec`: the canonical `<cacheDir>/repo-exec` (never `/tmp`). */
 function repoExecCacheDir(): string {
   return join(resolveKovoPaths(runtimeConfigEnv()).cacheDir, 'repo-exec')
@@ -87,53 +81,6 @@ interface PlannedFile {
   readonly plan: PatchSyntaxPlan
 }
 
-/**
- * Deterministic post-patch static sanity check with native parsers only: TS/JS parse (TypeScript compiler), JSON parse,
- * and unresolved git conflict hunks in any modified file. Every other file (any language) is verified only by the
- * authoritative repo build/test run (`execInPatchedRepo`), never by a hand-written lexer.
- */
-export function verifyStaticAstPostPatch(
-  workDir: string,
-  filesModified: readonly string[],
-): { ok: boolean; issues: string[] } {
-  const issues: string[] = []
-  const tsMod = loadTypeScriptSync()
-  for (const rel of filesModified) {
-    let content = ''
-    try {
-      content = readFileSync(join(workDir, rel), 'utf8')
-    } catch (err) {
-      issues.push(
-        `${rel}: unreadable after patch (${err instanceof Error ? err.message : String(err)})`,
-      )
-      continue
-    }
-    if (CONFLICT_HUNK_RE.test(content)) issues.push(`${rel}: unresolved merge-conflict marker`)
-    const plan = patchSyntaxPlan(rel)
-    switch (plan.kind) {
-      case 'json':
-        try {
-          JSON.parse(content)
-        } catch (err) {
-          issues.push(`${rel}: invalid JSON (${err instanceof Error ? err.message : String(err)})`)
-        }
-        break
-      case 'javascript':
-      case 'typescript': {
-        const err = tsMod ? checkTsSyntaxSync(tsMod, rel, content) : null
-        if (err) issues.push(`${rel}: syntax error (${err})`)
-        break
-      }
-      case 'python':
-      case 'build_required':
-        break
-      default:
-        assertNever(plan, 'Unhandled PatchSyntaxPlan kind')
-    }
-  }
-  return { ok: issues.length === 0, issues }
-}
-
 /** Raw facts from the host-local syntax toolchains; `decidePatchSyntaxCheck` folds them into one verdict. */
 interface OfflineSyntaxTally {
   ran: boolean
@@ -142,10 +89,12 @@ interface OfflineSyntaxTally {
   outputs: string[]
 }
 
-const OFFLINE_SYNTAX_COMMAND = 'offline syntax check (ts/node/py_compile) + static AST sanity'
-const boundSyntaxOutput = (lines: readonly string[]): string =>
-  lines.filter(Boolean).join('\n').slice(0, 2000)
+const OFFLINE_SYNTAX_COMMAND = 'offline syntax check (ts/node/py_compile/json)'
 
+/**
+ * Post-patch syntax check with native parsers only (TS/JS, Python, JSON). Every other file (any language) is verified
+ * only by the authoritative repo build/test run (`execInPatchedRepo`), never by a hand-written lexer.
+ */
 async function runLocalOfflineSyntaxCheck(
   workDir: string,
   planned: readonly PlannedFile[],
@@ -206,27 +155,31 @@ async function runLocalOfflineSyntaxCheck(
       else fail(rel, err)
     }
   }
+  for (const { rel, plan } of planned) {
+    if (plan.kind !== 'json') continue
+    try {
+      JSON.parse(readFileSync(join(workDir, rel), 'utf8'))
+      tally.ran = true
+      tally.outputs.push(`OK: json parse ${rel}`)
+    } catch (err) {
+      fail(rel, err)
+    }
+  }
   return tally
 }
 
 /**
- * Fold host syntax facts into the `PatchSyntaxCheckResult` verdict (fail closed): a definite syntax / static-AST failure
- * beats a missing toolchain, and a missing toolchain (incl. any source without a host-local parser that no passing repo
+ * Fold host syntax facts into the `PatchSyntaxCheckResult` verdict (fail closed): a definite syntax failure beats
+ * a missing toolchain, and a missing toolchain (incl. any source without a host-local parser that no passing repo
  * build verified) is never reported as a pass.
  */
 function decidePatchSyntaxCheck(
   local: OfflineSyntaxTally,
-  staticAstIssues: readonly string[],
   unverifiedSources: readonly string[],
   repoExecPassed: boolean,
 ): PatchSyntaxCheckResult {
-  if (staticAstIssues.length > 0 || local.failed) {
-    const output = boundSyntaxOutput([
-      ...local.outputs,
-      ...staticAstIssues.map(i => `FAIL: static AST: ${i}`),
-    ])
-    return { kind: 'failed', command: OFFLINE_SYNTAX_COMMAND, output }
-  }
+  const output = local.outputs.join('\n')
+  if (local.failed) return { kind: 'failed', command: OFFLINE_SYNTAX_COMMAND, output }
   const missing = [...unverifiedSources, ...local.unavailable]
   if (missing.length > 0) {
     const hint =
@@ -237,20 +190,14 @@ function decidePatchSyntaxCheck(
     return {
       kind: 'toolchain_unavailable',
       reason,
-      output: boundSyntaxOutput([reason, ...local.outputs]),
+      output: [reason, ...local.outputs].join('\n'),
     }
   }
-  if (local.ran)
-    return {
-      kind: 'passed',
-      command: OFFLINE_SYNTAX_COMMAND,
-      output: boundSyntaxOutput(local.outputs),
-    }
-  return {
-    kind: 'passed',
-    command: repoExecPassed ? 'repo build/test command' : 'offline static AST sanity',
-    output: 'OK: static AST sanity check',
-  }
+  if (local.ran) return { kind: 'passed', command: OFFLINE_SYNTAX_COMMAND, output }
+  // Nothing host-parsable survived the patch: the repo's own run passed, or the diff only deletes files.
+  return repoExecPassed
+    ? { kind: 'passed', command: 'repo build/test command' }
+    : { kind: 'passed', command: OFFLINE_SYNTAX_COMMAND, output: 'OK: no surviving file to parse' }
 }
 
 /** Gate-1 applicability error for a non-passing syntax verdict (`null` = syntax passed). */
@@ -402,13 +349,7 @@ export async function verifyPatchApplicability(params: {
     const repoExecPassed = repoExec?.status === 'passed'
     const unverifiedSources = repoExecPassed ? [] : hostUnparsed
 
-    const staticAst = verifyStaticAstPostPatch(workDir, survivingFiles)
-    const syntaxCheck = decidePatchSyntaxCheck(
-      localSyntax,
-      staticAst.issues,
-      unverifiedSources,
-      repoExecPassed,
-    )
+    const syntaxCheck = decidePatchSyntaxCheck(localSyntax, unverifiedSources, repoExecPassed)
     // Definite failures outrank "unverified": a syntax failure first, then a red repo run (`failed` always carries a real
     // exit code; timeout/abort is `toolchain_unavailable`), and only then a missing-toolchain refusal.
     const syntaxError = syntaxCheckError(syntaxCheck)

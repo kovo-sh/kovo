@@ -52,7 +52,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { assessEnvelopeCompleteness } from '../src/server/kernel/evidence-view/wire-completeness.ts'
 import type { LiveRoleDenialExchange } from '../src/server/engine/live-role-denial-ledger.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 

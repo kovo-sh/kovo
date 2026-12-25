@@ -43,7 +43,7 @@ import {
 } from '../src/server/boundary/browser/wire-tap-resource-types.ts'
 import { asRawCallerHeaders as H } from '../src/server/core/http/header-planes.ts'
 import type { DeniedRequest } from '../src/server/boundary/browser/wire-tap-nav-ledger.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import {
   type BrokerExchangeResult,

@@ -1,11 +1,10 @@
 /**
- * Gate-6 lab trial (split from `patch-workflow.ts`): the per-run-locked trial (composite multi-hop chain, stored
- * prove script via `retestProveScript` with fresh mints, or single replay spec), its mandatory unpatched control, the
+ * Gate-6 lab trial (split from `patch-workflow.ts`): the per-run-locked trial (stored prove script via
+ * `retestProveScript` with fresh mints, or single replay spec), its mandatory unpatched control, the
  * benign baseline caller replayed BEFORE and AFTER the patch (which alone decides Gate 4 caller compatibility), and the
  * fail-closed workspace / container rollback. Baseline synthesis and the per-run lock stay facade-owned behind
  * `PatchWorkflowHostPort`; the author repair loop lives in `patch-workflow-repair-loop.ts`.
  */
-import { randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Finding } from '../../domain.ts'
@@ -16,7 +15,6 @@ import {
   repoStageDetail,
   resolveKovoTmpDir,
 } from '../runtime/lab/lab-runner-repo-sandbox.ts'
-import { redact } from '../redact.ts'
 import { invertUnifiedDiff, parseUnifiedDiff } from '../unified-diff.ts'
 import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
 import { retestProveScript } from '../verify/coding-prove/retest-prove-script.ts'
@@ -28,26 +26,16 @@ import {
   type Gate6BaselineOutcome,
   type Gate6BaselineReasonCode,
 } from './patch-workflow-gate6-baseline.ts'
-import { retestCompositeChainPatch } from './patch-workflow-composite.ts'
 import { gate6ProveRetestDeps, loadGate6ProveArtifact } from './patch-workflow-gate6-prove.ts'
 import {
   buildIdentityDiffForDir,
-  computeCompositeRetestProofDigest,
-  hasValidCompositeProofDigest,
   restoreWorkspaceSnapshot,
   workspaceMatchesBackupForPaths,
 } from './patch-workflow-git.ts'
 import {
-  persistProposalGate6CompositeArtifact,
-  resolvePersistedCompositeProofForGate6,
-} from './patch-workflow-persist.ts'
-import {
   hostParsedRepoRelPath,
   patchWorkflowHost,
-  type BrokerCompositeReplayContext,
   type CallerCompatibility,
-  type CompositePatchRetestProof,
-  type CompositePatchRetestVerdict,
   type DynamicRetestVerdict,
   type PatchAuthorOutput,
   type PatchGateResult,
@@ -72,10 +60,6 @@ export interface Gate6State {
   reasonCode?: Gate6TrialReasonCode
   dynamicRetestVerdict: DynamicRetestVerdict
   dynamicRetestSummary?: string
-  patchBrokeHopId?: string | null
-  compositeVerdict?: CompositePatchRetestVerdict | null
-  compositeRetestProof?: CompositePatchRetestProof
-  labRevision?: string
   gates: PatchGateResult[]
 }
 
@@ -127,6 +111,30 @@ export function deriveGate6EnvelopeTrust(
   return 'host_persisted'
 }
 
+/**
+ * Pre-v9 rows persisted a multi-hop `$.compositeReceipt` (or a bare composite receipt) in `replay_specs.proof_receipt`.
+ * Nothing writes or replays that shape any more, so Gate 6 refuses it (the trial withholds before touching the lab)
+ * instead of downgrading a chain finding to a single-spec replay that could read as `fixed`.
+ */
+function refuseLegacyCompositeReceipt(
+  lr: PatchLabRetestContext,
+  finding: Pick<Finding, 'id' | 'replaySpecId'>,
+): void {
+  if (!lr.storage) return
+  const claimedSpecId = lr.replaySpecId ?? finding.replaySpecId
+  const rows = [
+    ...(claimedSpecId ? [lr.storage.getReplaySpec(lr.runId, claimedSpecId)] : []),
+    ...lr.storage.listReplaySpecsForFinding(lr.runId, finding.id),
+  ]
+  for (const { id, proofReceipt } of rows) {
+    if (!proofReceipt || typeof proofReceipt !== 'object') continue
+    if ('compositeReceipt' in proofReceipt || 'hops' in proofReceipt)
+      throw new Error(
+        `replay spec ${id} holds a legacy composite receipt that Gate 6 no longer replays; re-confirm the finding first`,
+      )
+  }
+}
+
 /** Record the Gate-6 summary and its `dynamic_retest` gate row. */
 function recordGate6(st: Gate6State, passed: boolean, summary: string): void {
   st.dynamicRetestSummary = summary
@@ -176,18 +184,15 @@ export async function runGate6LabTrial(
       ws.touchedPaths = (authorOutput.applicability?.filesModified ?? []).map(hostParsedRepoRelPath)
     }
 
-    const resolvedComposite = resolvePersistedCompositeProofForGate6(lr, params.finding)
+    refuseLegacyCompositeReceipt(lr, params.finding)
     const gate6Trust = deriveGate6EnvelopeTrust(lr, params.finding)
-    const proveArtifact = resolvedComposite
-      ? null
-      : loadGate6ProveArtifact(lr.storage, lr.runId, params.finding.id)
+    const proveArtifact = loadGate6ProveArtifact(lr.storage, lr.runId, params.finding.id)
 
     // Gate 4 baseline: resolved once, replayed on the UNPATCHED lab before any patch is applied.
     trial.baseline = resolveGate6Baseline(trial)
     trial.baselineBefore = trial.baseline ? await probeBaseline(trial, trial.baseline) : null
 
-    if (resolvedComposite) await runCompositeGate6Trial(trial, resolvedComposite, gate6Trust)
-    else if (proveArtifact) await runProveScriptGate6Trial(trial, proveArtifact)
+    if (proveArtifact) await runProveScriptGate6Trial(trial, proveArtifact)
     else await runReplayGate6Trial(trial, gate6Trust)
   } catch (err) {
     trial.decided = null
@@ -302,169 +307,6 @@ function baselineLabels(trial: Gate6Trial, afterStatus: number | null) {
   }
 }
 
-type ResolvedGate6Composite = NonNullable<ReturnType<typeof resolvePersistedCompositeProofForGate6>>
-
-/** Composite multi-hop Gate 6: H-5 trust gate, mandatory unpatched control, then the patched retest. */
-async function runCompositeGate6Trial(
-  trial: Gate6Trial,
-  resolvedComposite: ResolvedGate6Composite,
-  gate6Trust: 'host_persisted' | 'untrusted',
-): Promise<void> {
-  const { params, lr, authorOutput, proposalId, st } = trial
-  const labRevision =
-    lr.labRevision ??
-    `lab:${lr.runId}:${patchWorkflowHost().sha256Hex(authorOutput.diff).slice(0, 12)}`
-  st.labRevision = labRevision
-  if (gate6Trust === 'untrusted') {
-    st.dynamicRetestVerdict = 'skipped'
-    st.finalStatus = 'withheld'
-    st.compositeVerdict = 'inconclusive'
-    st.patchBrokeHopId = null
-    recordGate6(
-      st,
-      false,
-      'Dynamic composite fix retest withheld (H-5): untrusted replay envelope cannot be verified as fixed.',
-    )
-    return
-  }
-  const sharedBrokerCtx: BrokerCompositeReplayContext = {
-    broker: lr.broker,
-    grant: lr.grant,
-    storage: lr.storage,
-    runId: lr.runId,
-    assignmentId: lr.assignmentId,
-    findingId: params.finding.id,
-    replaySpecId: resolvedComposite.replaySpecId,
-    replaySpec: lr.replaySpec,
-    hopActors: resolvedComposite.hopActors,
-    browser: lr.browser,
-    canaryBroker: lr.canaryBroker,
-    factLog: lr.factLog,
-    labRevision,
-    // R4-H-10: Gate-6 candidate-patch trials MUST NEVER write finding-level retest_runs
-    // or overwrite replay_specs.proof_receipt.
-    persistRetest: false,
-  }
-
-  // R4-H-9: Mandatory unpatched reproduction control BEFORE applying the candidate patch.
-  // Accept "blocked" as "fixed" ONLY after the same runner proves it reproduces the chain
-  // on the pre-patch baseline lab (or an authoritative verified pre-patch proof is supplied).
-  let prePatchProof: CompositePatchRetestProof | null = null
-  if (
-    lr.prePatchReproductionProof &&
-    lr.prePatchReproductionProof.verdict === 'still_vulnerable' &&
-    lr.prePatchReproductionProof.chainId === resolvedComposite.receipt.chainId &&
-    hasValidCompositeProofDigest(lr.prePatchReproductionProof)
-  ) {
-    prePatchProof = lr.prePatchReproductionProof
-  } else {
-    prePatchProof = await retestCompositeChainPatch({
-      receipt: resolvedComposite.receipt,
-      ...(lr.compositeRunner ? { runner: lr.compositeRunner } : {}),
-      brokerContext: sharedBrokerCtx,
-      ...(lr.compositeVerifyOptions ? { verifyOptions: lr.compositeVerifyOptions } : {}),
-      prePatchControlRun: true,
-      targetRevision: `pre-patch:${labRevision}`,
-      secrets: params.secrets,
-      signal: params.signal ?? AbortSignal.timeout(60_000),
-    })
-  }
-
-  if (prePatchProof.verdict !== 'still_vulnerable') {
-    recordUnreproducedControl(trial, resolvedComposite, prePatchProof, labRevision)
-    return
-  }
-
-  await applyPatchToLab(trial)
-
-  const proof = await retestCompositeChainPatch({
-    receipt: resolvedComposite.receipt,
-    ...(lr.compositeRunner ? { runner: lr.compositeRunner } : {}),
-    brokerContext: sharedBrokerCtx,
-    ...(lr.compositeVerifyOptions ? { verifyOptions: lr.compositeVerifyOptions } : {}),
-    prePatchProof,
-    requireUnpatchedControl: true,
-    patchId: proposalId,
-    targetRevision: labRevision,
-    secrets: params.secrets,
-    signal: params.signal ?? AbortSignal.timeout(60_000),
-  })
-  st.compositeRetestProof = proof
-  st.compositeVerdict = proof.verdict
-  st.patchBrokeHopId = proof.verdict === 'fixed' ? proof.patchBrokeHopId : null
-
-  await classifyPatchedCompositeProof(trial, proof)
-
-  persistProposalGate6CompositeArtifact(lr, {
-    patchId: proposalId,
-    findingId: params.finding.id,
-    replaySpecId: resolvedComposite.replaySpecId,
-    labRevision,
-    status: st.finalStatus,
-    dynamicRetestVerdict: st.dynamicRetestVerdict,
-    proof,
-    secrets: params.secrets,
-  })
-}
-
-/** The unpatched control did not reproduce the chain: withhold with an inconclusive, digest-sealed proof. */
-function recordUnreproducedControl(
-  trial: Gate6Trial,
-  resolvedComposite: ResolvedGate6Composite,
-  prePatchProof: CompositePatchRetestProof,
-  labRevision: string,
-): void {
-  const { params, lr, proposalId, st } = trial
-  const mappedVerdict: CompositePatchRetestVerdict =
-    prePatchProof.verdict === 'precondition_changed' ? 'precondition_changed' : 'inconclusive'
-  const controlSummary =
-    mappedVerdict === 'precondition_changed'
-      ? `Dynamic composite fix retest inconclusive (precondition_changed on unpatched control): ${prePatchProof.summary}`
-      : `Dynamic composite fix retest inconclusive: pre-patch reproduction control failed to reproduce the chain on the unpatched lab (${prePatchProof.summary})`
-  const baseProof: Omit<CompositePatchRetestProof, 'proofSha256'> = {
-    schemaVersion: 1,
-    retestId: randomUUID(),
-    chainId: resolvedComposite.receipt.chainId,
-    terminalVulnClass: resolvedComposite.receipt.terminalVulnClass,
-    terminalHopId: resolvedComposite.receipt.terminalImpact.terminalHopId,
-    verdict: mappedVerdict,
-    patchClosed: false,
-    patchBrokeHopId: null,
-    brokeCausalEdge: null,
-    brokeReason: null,
-    benignPrefixHops: [],
-    topoOrder: [...prePatchProof.topoOrder],
-    hopResults: [...prePatchProof.hopResults],
-    exchangeIds: [...prePatchProof.exchangeIds],
-    summary: redact(controlSummary, params.secrets),
-    ...(prePatchProof.compositeVerification
-      ? { compositeVerification: prePatchProof.compositeVerification }
-      : {}),
-    targetRevision: labRevision,
-    patchId: proposalId,
-    testedAt: new Date().toISOString(),
-  }
-  st.compositeRetestProof = {
-    ...baseProof,
-    proofSha256: computeCompositeRetestProofDigest(baseProof),
-  }
-  st.dynamicRetestVerdict = 'skipped'
-  st.finalStatus = 'withheld'
-  st.compositeVerdict = mappedVerdict
-  st.patchBrokeHopId = null
-  recordGate6(st, false, controlSummary)
-  persistProposalGate6CompositeArtifact(lr, {
-    patchId: proposalId,
-    findingId: params.finding.id,
-    replaySpecId: resolvedComposite.replaySpecId,
-    labRevision,
-    status: st.finalStatus,
-    dynamicRetestVerdict: st.dynamicRetestVerdict,
-    proof: st.compositeRetestProof,
-    secrets: params.secrets,
-  })
-}
-
 /** Baseline-driven summaries shared by every trial kind (`what` names the exploit retest that reported fixed). */
 function baselineSummaries(
   trial: Gate6Trial,
@@ -484,38 +326,6 @@ function baselineSummaries(
     baseline_precondition_changed: () =>
       `${what} reports fixed, but the benign baseline caller (${caller}) was already unhealthy on the UNPATCHED lab (HTTP ${before}); caller compatibility cannot be decided (precondition_changed).`,
   }
-}
-
-/** Map the patched composite retest verdict plus the before/after baseline replay onto Gates 4 and 6. */
-async function classifyPatchedCompositeProof(
-  trial: Gate6Trial,
-  proof: CompositePatchRetestProof,
-): Promise<void> {
-  const replay = await replayBaselineAfterPatch(trial)
-  const decision = evaluateGate6BaselineDecision({
-    retestVerdict:
-      proof.verdict === 'fixed'
-        ? 'fixed'
-        : proof.verdict === 'still_vulnerable'
-          ? 'reproduced'
-          : 'inconclusive',
-    ...replay,
-  })
-  const hop = proof.patchBrokeHopId ?? 'unknown'
-  const { caller, tag, after } = baselineLabels(trial, replay.afterStatus)
-  trial.st.patchBrokeHopId = decision.outcome === 'fixed' ? proof.patchBrokeHopId : null
-  const summaries: Record<Gate6BaselineReasonCode, () => string> = {
-    fixed_baseline_healthy: () =>
-      `Zero-LLM dynamic composite fix retest confirmed reproduced → fixed at "${hop}": ${proof.summary}; benign baseline caller${tag} (${caller}) healthy before and after the patch (HTTP ${after})`,
-    ...baselineSummaries(trial, replay.afterStatus, `Composite chain retest (fixed at "${hop}")`),
-    still_reproduced: () =>
-      `Multi-hop composite chain still reproduced after patch rebuild: ${proof.summary}`,
-    retest_inconclusive: () =>
-      proof.verdict === 'precondition_changed'
-        ? `Dynamic composite fix retest inconclusive (precondition_changed): ${proof.summary}`
-        : `Dynamic composite fix retest inconclusive: ${proof.summary}`,
-  }
-  applyGate6Decision(trial, decision, summaries[decision.reasonCode](), replay)
 }
 
 /**

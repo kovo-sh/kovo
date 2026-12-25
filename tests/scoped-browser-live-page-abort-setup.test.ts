@@ -11,7 +11,7 @@ import type { IsolatedBrowserHost } from '../src/server/boundary/browser/scoped-
 import { openIsolatedLivePage } from '../src/server/boundary/browser/scoped-browser-live-page.ts'
 import type { LivePageRequest } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 
 const APP = 'https://app.example'

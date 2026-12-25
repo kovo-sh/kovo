@@ -1,8 +1,8 @@
 /**
  * Tool-equipped Patch Author repair loop (`RETIRE-PATCH-REVIEWER: a`) physical ceilings.
  *
- * The loop has no turn / round count: it ends when the patch passes, the author gives up, the author repeats a request
- * or diff it already made (structural no-progress), the run's LLM USD budget or abort signal fires, or this wall-clock
+ * The loop has no turn / round count: it ends when the patch passes, the author gives up, the author repeats its last
+ * reply or a diff it already made (structural no-progress), the run's LLM USD budget or abort signal fires, or this wall-clock
  * ceiling expires (counter `remediation.patch_author.wall_clock_exhausted`). Tool output past the inline byte budget
  * keeps its head, is marked `truncated` in the tool result, and bumps `remediation.patch_author.tool_output_truncated`.
  *

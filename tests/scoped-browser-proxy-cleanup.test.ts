@@ -12,7 +12,7 @@ import type { IsolatedBrowserHost } from '../src/server/boundary/browser/scoped-
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
 const TARGET = 'https://target.example'
 
