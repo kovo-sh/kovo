@@ -34,7 +34,7 @@ export function probeSlotOf<E extends { readonly roleTag?: string | undefined }>
 ): ProbeSlot<E> {
   const tag = ambiguousProbeTagOf(exchanges)
   if (tag !== null) return { kind: 'ambiguous', tag }
-  const probe = exchanges.find(e => e.roleTag === 'probe')
+  const [probe] = exchanges.filter(e => e.roleTag === 'probe')
   return probe === undefined ? { kind: 'none' } : { kind: 'one', probe }
 }
 

@@ -10,6 +10,7 @@ import { roundRoleWitnessesOf } from '../../prove-fork-round-ledger.ts'
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import { settleTenantWideRbac } from '../../prove-authz-peer-retarget.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
+import { probeSlotOf } from '../../prove-probe-tag.ts'
 import { boundPrivilegedControlOf } from '../../prove-rbac-settlement.ts'
 import { globalDominanceCounterCell } from '../../prove-resource-rbac-settlement.ts'
 import type { SettlementPlan } from '../../projector/sealed-settlement.ts'
@@ -29,16 +30,17 @@ export async function settleTenantWideRound(
   )
 }
 
-/** The H2 auto-route (see the module doc): the scoped confirmation, else `null` (tenant-wide settles). */
+/** The H2 auto-route (see the module doc): the scoped confirmation, else `null` (tenant-wide settles, and rejects an ambiguous probe slot). */
 async function autoScopedRound(
   plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
 ): Promise<RoundExecutionResult | null> {
-  const probe = state.exchanges.find(e => e.roleTag === 'probe')
+  const slot = probeSlotOf(state.exchanges)
   const sup = boundPrivilegedControlOf(state.exchanges)
-  if (!probe || !sup) return null
+  if (slot.kind !== 'one' || !sup) return null
+  const { probe } = slot
   const ledger = liveWitnessesOf(core, probe, roundRoleWitnessesOf(state.fork, core.roleWitnesses))
   if (!globalDominanceCounterCell(ledger, sup.actorPersona, probe.actorPersona)) return null
   core.onCounter?.('coding_prove.resource_rbac.auto_routed')

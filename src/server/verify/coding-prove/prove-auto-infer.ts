@@ -43,6 +43,7 @@ import type { RoundSettlementIntent } from './prove-arm-plan.ts'
 import type { ProveAdoptedValue } from './prove-explicit-bindings.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { probeSlotOf } from './prove-probe-tag.ts'
 import { quietWindowHoldOf } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -298,7 +299,7 @@ function priorLedgerOf(
   return { kind: 'ordered', witnesses }
 }
 
-function probeSlotOf(probe: RecordedProveExchange, value: string): FirstSightProbeSlot {
+function firstSightSlotOf(probe: RecordedProveExchange, value: string): FirstSightProbeSlot {
   if (pathSegmentsOf(probe.path).includes(value)) return 'path'
   if (queryValuesOf(probe).includes(value)) return 'query'
   return requestStringLeaves(probe).includes(value) ? 'body' : 'decoded_arg'
@@ -313,9 +314,9 @@ export function inferFirstSightBindings(
   options: { readonly exchanges: readonly RecordedProveExchange[] },
 ): FirstSightInference {
   if (factLog === null) return { status: 'none', reason: 'no_fact_log' }
-  const tagged = options.exchanges.filter(e => e.roleTag === 'probe')
-  const probe = tagged.length === 1 ? tagged[0]! : null
-  if (probe === null) return { status: 'none', reason: 'no_probe' }
+  const slot = probeSlotOf(options.exchanges)
+  if (slot.kind !== 'one') return { status: 'none', reason: 'no_probe' }
+  const { probe } = slot
   if (!isTenantAttributedActor(probe))
     return { status: 'none', reason: 'probe_not_tenant_attributed' }
   // Any exchange whose send-port record disagrees with the host fact could hide an earlier sighting: infer nothing
@@ -369,7 +370,7 @@ export function inferFirstSightBindings(
     sourceExchangeId: sight.at.ex.exchangeId,
     anchorExchangeId: sight.anchor.ex.exchangeId,
     sourcePlane: sight.plane,
-    probeSlot: probeSlotOf(probe, value),
+    probeSlot: firstSightSlotOf(probe, value),
   }
 }
 
@@ -555,11 +556,12 @@ export function firstSightBindingShape(round: SettledRoundView): string {
   const { exchanges } = round
   const sourceAt = exchanges.findIndex(e => e.exchangeId === inferred.sourceExchangeId)
   const anchorAt = exchanges.findIndex(e => e.exchangeId === inferred.anchorExchangeId)
-  const probeAt = exchanges.findIndex(e => e.roleTag === 'probe')
+  const slot = probeSlotOf(exchanges)
+  const probe = slot.kind === 'one' ? slot.probe : undefined
+  const probeAt = probe === undefined ? -1 : exchanges.indexOf(probe)
   const hop = (i: number) =>
     i < 0 ? null : [exchanges[i]!.method.toUpperCase(), learnedPathTemplate(exchanges, i)]
   const source = exchanges[sourceAt]
-  const probe = exchanges[probeAt]
   return JSON.stringify([
     precedence,
     inferred.status,
@@ -617,7 +619,8 @@ export interface RoundPairCheck {
 
 /**
  * Compare a confirmed Round 1 with its Round 2. A verdict flip, binding mismatch, or hop divergence names the exact
- * first divergent hop; a binding Round 1 settled on (`first_sight` precedence, `bound`) must recur identically.
+ * first divergent hop; a binding Round 1 settled on (`first_sight` precedence, `bound`) must recur identically, and a
+ * round whose probe slot is ambiguous reproduces none (its diff side reads `ambiguous_probe_tag`).
  */
 export function checkRoundPair(
   r1: SettledRoundView,
@@ -626,20 +629,29 @@ export function checkRoundPair(
 ): RoundPairCheck {
   const settledOnInference =
     r1.firstSight.precedence === 'first_sight' && r1.firstSight.inferred.status === 'bound'
+  const [slot1, slot2] = [probeSlotOf(r1.exchanges), probeSlotOf(r2.exchanges)]
   const bindingDiverged =
-    settledOnInference && firstSightBindingShape(r1) !== firstSightBindingShape(r2)
+    settledOnInference &&
+    (slot1.kind === 'ambiguous' ||
+      slot2.kind === 'ambiguous' ||
+      firstSightBindingShape(r1) !== firstSightBindingShape(r2))
   const hop = firstDivergentHop(r1.exchanges, r2.exchanges)
   if (hop !== null) return { diff: { ...hop, isolation }, bindingDiverged }
   if (!bindingDiverged && r2.confirmed) return { diff: null, bindingDiverged }
-  const probeAt = r2.exchanges.findIndex(e => e.roleTag === 'probe')
-  const atIndex = probeAt >= 0 ? probeAt : r2.exchanges.length - 1
+  const atIndex = slot2.kind === 'one' ? r2.exchanges.indexOf(slot2.probe) : r2.exchanges.length - 1
+  const sideOf = (slot: typeof slot1, round: SettledRoundView, verdict: string): string =>
+    slot.kind === 'ambiguous'
+      ? slot.tag.kind
+      : bindingDiverged
+        ? round.firstSight.inferred.status
+        : verdict
   const at = r2.exchanges[atIndex]
   const diff: FirstSightRoundDiff = {
     hopIndex: at ? atIndex + 1 : 0,
     method: at ? at.method.toUpperCase() : null,
     pathTemplate: at ? learnedPathTemplate(r2.exchanges, atIndex) : null,
-    r1: bindingDiverged ? r1.firstSight.inferred.status : 'confirmed',
-    r2: bindingDiverged ? r2.firstSight.inferred.status : 'rejected',
+    r1: sideOf(slot1, r1, 'confirmed'),
+    r2: sideOf(slot2, r2, 'rejected'),
     divergenceKind: bindingDiverged ? 'binding' : 'verdict',
     isolation,
   }
