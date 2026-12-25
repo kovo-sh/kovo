@@ -43,7 +43,7 @@ import {
   withObligationUnsat,
 } from './prove-terminal-evidence.ts'
 import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
-import { isServedOrPrg } from './support/wire-reading.ts'
+import { isServedOrPrg, mayHaveLandedWrite } from './support/wire-reading.ts'
 
 type DifferentialInput = Parameters<typeof assessMissingAuthenticationDifferential>[0]
 
@@ -68,6 +68,10 @@ export type PreparedAnonymousCreate =
 const isServedWrite = (e: RecordedProveExchange): boolean =>
   isServedOrPrg(e) && !decodedRequestOf(e).isReadOperation
 
+/** A write the DB insert bracket can still judge: its `2xx` body may read as an error envelope beside a landed row. */
+const isPossiblyLandedWrite = (e: RecordedProveExchange): boolean =>
+  mayHaveLandedWrite(e) && !decodedRequestOf(e).isReadOperation
+
 /** One origin, exact route and decoded operation (the kernel's `operation_mismatch` rule). */
 const sameOperation = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
   a.origin === b.origin &&
@@ -76,9 +80,9 @@ const sameOperation = (a: RecordedProveExchange, b: RecordedProveExchange): bool
 
 /**
  * The round's arms: a role tag always wins (several `probe` tags already rejected the round). Untagged, the probe is
- * the first anonymous served write (else the first anonymous send, so a denial is judged as one), and the control the
- * authenticated served send of the probe's own operation (else the first authenticated served write, which the kernel
- * names `operation_mismatch`).
+ * the first anonymous served write (else the first that may have landed, else the first anonymous send, so a denial is
+ * judged as one), and the control the authenticated served send of the probe's own operation (else the first
+ * authenticated served write, which the kernel names `operation_mismatch`).
  */
 function armsOf(
   recorded: readonly RecordedProveExchange[],
@@ -89,7 +93,10 @@ function armsOf(
 } {
   const tagged = recorded.find(e => e.roleTag === 'control')
   const anon = recorded.filter(e => e.actorPersona === ANONYMOUS_PERSONA && e !== tagged)
-  const probe = slot.kind === 'one' ? slot.probe : (anon.find(isServedWrite) ?? anon[0])
+  const probe =
+    slot.kind === 'one'
+      ? slot.probe
+      : (anon.find(isServedWrite) ?? anon.find(isPossiblyLandedWrite) ?? anon[0])
   if (tagged !== undefined) return { control: tagged, probe }
   const authed = recorded.filter(
     e => e.actorPersona !== ANONYMOUS_PERSONA && e !== probe && isServedOrPrg(e),
