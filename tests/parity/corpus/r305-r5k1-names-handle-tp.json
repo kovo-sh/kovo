@@ -1,0 +1,139 @@
+{
+  "id": "r305-r5k1-names-handle-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-c54-location-id",
+  "description": "R5B-01 noisy-TP pin for the shared `namesHandle` custody reading: an owner create `POST /api/v1/records` (body carrying the host-minted canary, whose hex run holds the substring `42` as `...06a42c...`) answers `201`, empty body, `Location: /api/v1/records/42`; an earlier owner listing reported `{\"total\": 1420}` and ids `1419` / `142`. None of these name the id `42` (a letter-led hex run, longer numbers), so the Location id is server-minted; the foreign-tenant member reads `GET /api/v1/records/42` and receives the victim record with the canary while the anonymous control is denied: tenancy_canary confirms. Before R5B-01 raw substring custody vetoed the mint (`victim_object_binding_missing`).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/support/first-sight.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant read of a numeric 201 Location object despite substring-colliding noise",
+    "impact": "A foreign-tenant member reads the victim record whose short numeric id merely collides as a substring with the create canary and an earlier count.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant read of a numeric 201 Location object despite substring-colliding noise"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"total\": 1420, \"records\": [{\"id\": 1419}, {\"id\": 142}]}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/records",
+      "persona": "owner_a",
+      "status": 201,
+      "responseHeaders": {
+        "location": "/api/v1/records/42"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_8c3e5a71d9f24b06a42c4e6d8f0b1a3c"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/42",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 42, \"tenant_id\": \"tenant-a\", \"title\": \"kovo_tc_8c3e5a71d9f24b06a42c4e6d8f0b1a3c\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"confirmed: cross-tenant read of the Location-named object\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

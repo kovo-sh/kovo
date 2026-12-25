@@ -67,7 +67,6 @@ const LEGACY_RESPONSE_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
   'src/server/kernel/oracles/tenancy-derived-copy.ts',
   'src/server/kernel/oracles/tenancy-handle-squat.ts',
   'src/server/kernel/oracles/tenancy-handle-veto.ts',
-  'src/server/kernel/oracles/tenancy-location-id.ts',
   'src/server/kernel/oracles/tenancy-peer-isolation.ts',
   'src/server/kernel/oracles/tenancy-peer-midtier.ts',
   'src/server/kernel/oracles/tenancy-prior-grant-scope.ts',

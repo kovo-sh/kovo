@@ -43,6 +43,7 @@ import { bindEvidence, operationRequirement } from '../support/evidence-binding.
 import { hostSpanOf, strictlyBeforeByHostOrder } from '../support/host-order.ts'
 import { MAX_WIRE_BODY_CHARS, walkJsonLeaves } from '../wire-leaves.ts'
 import type { HostCanaryMintRecord, TenancyCanaryExchange } from '../support/tenancy-types.ts'
+import { namesHandle } from '../support/first-sight.ts'
 import { objectBoundCanary, responseLeaf } from './tenancy-context-swap.ts'
 import {
   exchangeMentions,
@@ -578,14 +579,14 @@ function sequential(c: Ctx, i: SequentialPredictionInput): Outcome {
   if (isShareOrGrantFact(fb, bc.isShareOrGrantMutation))
     return no('intervening_share_or_grant', 'Bc is a share / grant')
   const bPrior = c.pool.filter(x => c.bSide(x) && notAfter(c, x, bc)).map(c.fact)
-  if (bPrior.some(f => exchangeMentions(f, c.h, 'all')))
+  if (bPrior.some(f => exchangeMentions(f, c.h, 'all', namesHandle)))
     return no('handle_prior_appearance', 'P appeared on principal_b side before Bc')
   const leaf = responseLeaf(fb)
   const minted =
     leaf === undefined || leaf === null
       ? fb.transport === 'rest' && extractServerMintedLocationId(fb, bPrior) === c.h
       : respondsExact(fb, c.h)
-  if (exchangeMentions(fb, c.h, 'request') || !minted)
+  if (exchangeMentions(fb, c.h, 'request', namesHandle) || !minted)
     return no('artifact_not_server_minted', 'Bc does not server-mint P')
   // M2: M1's exact request plane after Bc, returning the canary bound to P as data.
   if (
@@ -607,8 +608,8 @@ function sequential(c: Ctx, i: SequentialPredictionInput): Outcome {
       x !== m2 &&
       !c.bSide(x) &&
       notAfter(c, x, m2) &&
-      exchangeMentions(f, c.h, 'response') &&
-      !exchangeShowsMention(f, c.h, 'request')
+      exchangeMentions(f, c.h, 'response', namesHandle) &&
+      !exchangeShowsMention(f, c.h, 'request', namesHandle)
     )
   })
   return handoff ? no('intervening_share_or_grant', 'P handed to a non-principal_b hop') : null
@@ -668,18 +669,15 @@ function preRegistration(c: Ctx, i: PreRegistrationInput): Outcome {
   // P1: H published to principal_a / anonymous by a response that completed before Ca was sent, whose request did not
   // carry it; principal_b never had it: a principal_b hop not provably after Ca (straddling, unordered) vetoes.
   const beforeCa = c.pool.filter(x => c.before(x, ca))
-  if (
-    c.pool.some(
-      x => x !== ca && !c.before(ca, x) && c.bSide(x) && exchangeMentions(c.fact(x), c.h, 'all'),
-    )
-  )
+  const bNotAfterCa = (x: Ex): boolean => x !== ca && !c.before(ca, x) && c.bSide(x)
+  if (c.pool.some(x => bNotAfterCa(x) && exchangeMentions(c.fact(x), c.h, 'all', namesHandle)))
     return no('handle_prior_appearance', 'H appeared on principal_b side before Ca')
   const published = beforeCa.some(x => {
     const f = c.fact(x),
       reader =
         samePrincipal(x, c.a) ||
         (isAnonExchange(x) && !f.hasAuthHeaders && !normStr(x.credentialFingerprint))
-    return reader && respondsExact(f, c.h) && !exchangeMentions(f, c.h, 'request')
+    return reader && respondsExact(f, c.h) && !exchangeMentions(f, c.h, 'request', namesHandle)
   })
   if (!published)
     return no('handle_predictability_unproven', 'H never published to principal_a before Ca')

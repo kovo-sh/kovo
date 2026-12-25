@@ -145,7 +145,7 @@ function nonZeroFraction(view: string, at: number): boolean {
  * On a response plane a digit run that is part of a decimal number (`2.3`, `3.5`, `003.5`) is not the integer either
  * (`int-key-plane.ts` rule 1; `3.0` still is), so every response numeral hit is a superset of a `carriesIntKey` hit.
  */
-function carriesNumeral(view: string, needle: string, times: 1 | 2, side: Side): boolean {
+export function carriesNumeral(view: string, needle: string, times: 1 | 2, side: Side): boolean {
   let hits = 0
   for (let i = 0; i < view.length;) {
     if (!isAsciiDigit(view.charCodeAt(i))) {
@@ -160,6 +160,30 @@ function carriesNumeral(view: string, needle: string, times: 1 | 2, side: Side):
     let lead = start
     while (lead < i - 1 && view.charCodeAt(lead) === 48) lead += 1
     if (i - lead === needle.length && view.startsWith(needle, lead) && ++hits >= times) return true
+  }
+  return false
+}
+
+const isAsciiAlnum = (code: number): boolean => isAsciiDigit(code) || isAsciiLetter(code)
+
+/**
+ * R5B-01: whether lowercased `hay` names the lowercased id `needle` (one custody reading for every oracle's mention scan).
+ * A decimal-integer needle ({@link isDecimalIntKey}) is named by a request-side numeral ({@link carriesNumeral}: `42`,
+ * `/x/42`, `0042`, `42abc`, `42.5`, `2.42`; veto polarity against a float-truncating or integer-coercing parser) or by an
+ * ASCII alphanumeric run that is letters, optional zeros, then the needle (`inv42`, `inv0042`). A longer number (`1420`,
+ * `142`), a hex run (`5dbd42b7`, a `kovo_tc_<hex>` canary) or a letter-led run with more after the needle (`a42cf`) never
+ * names it. Any other needle (`0`, a leading-zero `042`, a slug, a uuid) is an exact substring (fail closed). Linear.
+ */
+export function namesHandle(hay: string, needle: string): boolean {
+  if (!isDecimalIntKey(needle)) return hay.includes(needle)
+  if (carriesNumeral(hay, needle, 1, 'request')) return true
+  for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) {
+    if (isAsciiAlnum(hay.charCodeAt(i + needle.length))) continue
+    let j = i
+    while (j > 0 && hay.charCodeAt(j - 1) === 48) j -= 1
+    if (j === 0 || !isAsciiLetter(hay.charCodeAt(j - 1))) continue
+    while (j > 0 && isAsciiLetter(hay.charCodeAt(j - 1))) j -= 1
+    if (j === 0 || !isAsciiDigit(hay.charCodeAt(j - 1))) return true
   }
   return false
 }

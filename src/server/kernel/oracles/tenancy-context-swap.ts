@@ -31,7 +31,7 @@ import {
   exchangeAuthHeaderPredicate,
   isVolatileTransportHeader,
 } from '../support/request-credentials.ts'
-import { firstSight, type ValueProvenance } from '../support/first-sight.ts'
+import { firstSight, namesHandle, type ValueProvenance } from '../support/first-sight.ts'
 import { planesWitnessAbsence } from '../support/plane-decode.ts'
 import { readbackRecord } from '../support/html-readback-record.ts'
 import {
@@ -327,9 +327,9 @@ function jsonSpells(root: unknown, v: string, keys = true): boolean {
 }
 /**
  * `v` was sent by `f`: an exact path segment, query key/value, request JSON key/leaf or arg scalar, an unparsed body
- * substring, a repeated-key JSON body (folded by `JSON.parse`), or (only with `headers`: framing values such as a length
- * would otherwise collide with small keys run-wide) a header value. The body is read only through the sealed `view`; an
- * unobservable body (lossy, unsealed) counts as sent. Fail closed.
+ * handle (`namesHandle`), a repeated-key JSON body (folded by `JSON.parse`), or (only with `headers`: framing values such
+ * as a length would otherwise collide with small keys run-wide) a header value. The body is read only through the sealed
+ * `view`; an unobservable body (lossy, unsealed) counts as sent. Fail closed.
  */
 function requestSends(
   view: EvidenceView | null,
@@ -348,7 +348,7 @@ function requestSends(
     (headers && Object.values(f.requestHeaders).some(s => vetoSpells(s, v))) ||
     body === null ||
     repeatsJsonKey(body.text) ||
-    (body.json === undefined && body.text.toLowerCase().includes(v.toLowerCase())) ||
+    (body.json === undefined && namesHandle(body.text.toLowerCase(), v.toLowerCase())) ||
     jsonSpells(body.json, v, true) ||
     jsonSpells(f.args, v, false)
   )
@@ -608,9 +608,9 @@ function mintedOnFirstSight(
 /** First-sight outcomes that prove the wire already showed a value (an undecidable arm proves nothing). */
 const isSighting = (p: ValueProvenance): boolean =>
   p.kind !== 'unsighted' && !(p.kind === 'unplaceable' && p.why !== 'unslotted')
-/** Decoded-plane veto scan: true on any raw/decoded hit or decode ceiling (`!planesWitnessAbsence`). */
+/** Decoded-plane veto scan: true on any raw/decoded handle hit (`namesHandle`, R5B-02) or decode ceiling. */
 const rawPlanesSightValue = (planes: readonly string[], needle: string): boolean =>
-  !planesWitnessAbsence(planes, text => text.toLowerCase().includes(needle))
+  !planesWitnessAbsence(planes, text => namesHandle(text.toLowerCase(), needle))
 /** Non-volatile request header values of `f` (address headers + credentials), matching `extractRequestAddressSurface`. */
 const nonVolatileRequestHeaders = (f: FactExchange): string[] =>
   Object.entries(f.requestHeaders).flatMap(([k, val]) =>

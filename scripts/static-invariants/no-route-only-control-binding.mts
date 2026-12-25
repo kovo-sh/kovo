@@ -89,7 +89,6 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/oracles/resource-scoped-rbac.ts': 3,
   'src/server/kernel/oracles/tenancy-context-swap.ts': 1,
   'src/server/kernel/oracles/tenancy-created-id.ts': 1,
-  'src/server/kernel/oracles/tenancy-location-id.ts': 1,
   'src/server/kernel/receipts/composite-receipt-6.ts': 1,
   'src/server/kernel/receipts/proof-receipt-10.ts': 1,
   'src/server/kernel/receipts/proof-receipt-3.ts': 1,
