@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/verify/coding-prove/prove-rbac-settlement.ts",
+      "to": "src/server/verify/coding-prove/choreography/families/rbac.choreography.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    }
+  ]
+}

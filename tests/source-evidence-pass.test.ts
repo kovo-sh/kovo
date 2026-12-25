@@ -1167,10 +1167,16 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       'intra_tenant_rbac',
       'bola',
       'auth_bypass',
+      'info_disclosure',
+      'missing_authentication',
+      'signed_url_upload_policy',
       'nonsense',
     ])
       assert.equal(factScopeOf(c), 'access_control', c)
-    for (const c of ['sqli', 'ssrf', 'path_traversal', 'xss', 'race', 'webhook_forgery'])
+    for (const c of [
+      ...['sqli', 'ssrf', 'path_traversal', 'xss', 'race', 'webhook_forgery'],
+      ...['deserialization', 'prototype_pollution', 'mass_assignment', 'csrf'],
+    ])
       assert.equal(factScopeOf(c), 'not_access_control', c)
     const na = Object.fromEntries(
       SOURCE_FACT_KEYS.filter(k => k !== 'requirementBasis').map(k => [k, 'not_applicable']),

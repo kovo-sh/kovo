@@ -30,7 +30,7 @@ import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-a
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { epochFilteredRoleWitnesses } from '../src/server/verify/coding-prove/prove-authz-peer-retarget.ts'
+import { epochFilteredRoleWitnesses } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import {
   forkHopDialOf,
   type RoundForkLedger,

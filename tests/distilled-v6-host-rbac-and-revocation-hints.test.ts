@@ -15,7 +15,7 @@ import { KOVO_SDK_DOCS } from '../src/server/engine/coding-swarm/kovo-run-render
 import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { personaPreamble } from '../src/server/verify/coding-prove/oracle-spec-persona-preamble.ts'
-import { interveningExchangeNote } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { interveningExchangeNote } from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import * as livePremises from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import {

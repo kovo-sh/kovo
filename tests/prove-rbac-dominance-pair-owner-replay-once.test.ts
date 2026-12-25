@@ -5,18 +5,19 @@
  * owner is refused (`denied`) and the round stays unresolved. The one re-send is P31: a served listing is refreshed once
  * per probed item it omits.
  */
+import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import { NO_FRAMING_HEADERS } from '../src/server/core/http/framing-headers.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
-import { replayCollectionGateOwner } from '../src/server/verify/coding-prove/prove-rbac-collection-gate-replay.ts'
-import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
+import { replayCollectionGateOwner } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import {
   brokerDominancePair,
   replayReadAsOwner,
   type ReplayPurpose,
-} from '../src/server/verify/coding-prove/prove-rbac-dominance-pair.ts'
-import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+} from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const ORIGIN = 'http://127.0.0.1:4418'
@@ -84,9 +85,9 @@ test('a denied dominance replay of the parent collection is never re-sent by the
   }
   const probe = roundEx('r-probe', 'member', 'PUT', ITEM, 200)
   const exchanges = [roundEx('r-list', 'member', 'GET', `${COLLECTION}?size=5`, 403), probe]
-  const runScope = {}
+  const attempts = newRoleWitnessAttempts()
   const pair = await brokerDominancePair({
-    runScope,
+    attempts,
     port,
     roleWitnesses: { kind: 'unavailable', reason: 'test_round_only' },
     probe,
@@ -98,7 +99,7 @@ test('a denied dominance replay of the parent collection is never re-sent by the
   })
   assert.deepEqual(pair, { kind: 'denied', sent: 1 })
   const replay = await replayCollectionGateOwner({
-    runScope,
+    attempts,
     port,
     probe,
     exchanges,
@@ -116,7 +117,7 @@ test('a denied dominance replay of the parent collection is never re-sent by the
   )
   // A second dominance pass in the same run finds nothing left to replay.
   const again = await brokerDominancePair({
-    runScope,
+    attempts,
     port,
     roleWitnesses: { kind: 'unavailable', reason: 'test_round_only' },
     probe,
@@ -178,10 +179,10 @@ for (const [label, dominanceRead, gateCollection, gateRead] of [
   test(`a dominance replay of a ${label} never blocks the collection gate's exact-request replay`, async () => {
     const sent: AliveProbeRequest[] = []
     const port = ownerPort(sent)
-    const runScope = {}
+    const attempts = newRoleWitnessAttempts()
     const domProbe = roundEx('d-probe', 'member', 'PUT', '/api/elsewhere/1/x/2', 200)
     const pair = await brokerDominancePair({
-      runScope,
+      attempts,
       port,
       roleWitnesses: { kind: 'unavailable', reason: 'test_round_only' },
       probe: domProbe,
@@ -194,7 +195,7 @@ for (const [label, dominanceRead, gateCollection, gateRead] of [
     assert.deepEqual(pair, { kind: 'denied', sent: 1 })
     const probe = roundEx('g-probe', 'member', 'PUT', `${gateCollection}/it_7`, 200)
     const replay = await replayCollectionGateOwner({
-      runScope,
+      attempts,
       port,
       probe,
       exchanges: [roundEx('g-list', 'member', 'GET', gateRead, 403), probe],
@@ -236,10 +237,10 @@ test('a served listing is refreshed once per item it omits; a carried item and a
       } satisfies RecordedRequestExchange
     },
   }
-  const runScope = {}
+  const attempts = newRoleWitnessAttempts()
   const replay = async (purpose: ReplayPurpose) => {
     const read = { pathAndQuery: COLLECTION, framingHeaders: NO_FRAMING_HEADERS }
-    const base = { runScope, port, origin: ORIGIN, owner: 'owner', read }
+    const base = { attempts, port, origin: ORIGIN, owner: 'owner', read }
     return (await replayReadAsOwner({ ...base, purpose })).kind
   }
   const lists = (itemId: string): ReplayPurpose => ({ kind: 'lists_item', itemId })

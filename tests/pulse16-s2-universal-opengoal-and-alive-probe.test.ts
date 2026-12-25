@@ -18,11 +18,12 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, test, type TestContext } from 'node:test'
+import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { differentialSelfIdentity } from '../src/server/kernel/support/rbac-wire-principal.ts'
-import { ensureParentCollectionWitness } from '../src/server/verify/coding-prove/auto-armer/families/rbac.ts'
+import { ensureParentCollectionWitness } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import {
   type AutoArmerPlan,
   runOpenGoalTactics,
@@ -35,15 +36,13 @@ import {
   type SettlementBrokerPorts,
 } from '../src/server/verify/coding-prove/choreography/dischargers.ts'
 import { settleUniversalSet } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
-import {
-  probeMemberAlive,
-  type RbacMemberAlivePort,
-} from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
+import { probeMemberAlive } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import { type RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import {
   dominanceReplayPeersOf,
   type ReplayPeerPersona,
 } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
-import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
@@ -321,7 +320,7 @@ async function roleRound(t: TestContext, twin: RoleTwin, shadow = false) {
     ])
   }
   const rbacJudge = judge('intra_tenant_rbac')
-  const rbacRunScope = {}
+  const attempts = newRoleWitnessAttempts()
   // The real settlement's own witness broker (`ensureParentCollectionWitness`) runs inside it, AFTER the probe.
   const rbac: Candidate = {
     oracle: 'intra_tenant_rbac',
@@ -334,7 +333,7 @@ async function roleRound(t: TestContext, twin: RoleTwin, shadow = false) {
         unresolved: 'no_witness_for_probe_persona',
         witnesses: [],
         ownerCredKey: 'owner',
-        runScope: rbacRunScope,
+        attempts,
         port: memberAlive,
         onCounter: () => {},
       })

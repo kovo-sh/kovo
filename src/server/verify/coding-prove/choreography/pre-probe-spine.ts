@@ -47,16 +47,9 @@ import { exchangeIsPostRedirectGet } from '../../../kernel/support/typed-outcome
 import { extractWireLeafSet } from '../../../kernel/wire-leaves.ts'
 import { decodeProtocolRequest } from '../../../protocol/operation-ir.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
-import { rbacRunScopedDeps } from '../prove-authz-peer-retarget.ts'
 import { prgCreateLocationRead } from '../prove-causal-codec-paths.ts'
 import { queryPairsOf } from '../prove-exchange-views.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from '../prove-host-core.ts'
-import { memberAliveProbeOf } from '../prove-rbac-alive-send.ts'
-import {
-  brokerPreProbeFieldMaskReads,
-  lacksRoleDenial,
-  probeMutationMarkerOf,
-} from '../prove-rbac-field-mask-arms.ts'
 import { rbacTwinProbeArms } from '../prove-rbac-twin-arms.ts'
 import { custodiedCreatedLocation } from '../prove-redirect-create.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
@@ -70,7 +63,6 @@ import {
   type OwnerReadAnchor,
 } from '../support/prove-armer-helpers.ts'
 import { carriesMutationCanary } from '../support/prove-exchange-custody-leaves.ts'
-import { brokerPreProbeRoleRestriction } from '../tactics/role-dominance.tactic.ts'
 import {
   controlDemandKeyOf,
   peerControlArm,
@@ -85,6 +77,11 @@ import {
   type PreProbeAnonMode,
   type PreProbeHop,
 } from './control-arm-builders.ts'
+import {
+  choreography as rbacWitnesses,
+  probeMutationMarkerOf,
+} from './families/rbac-witnesses.choreography.ts'
+import { memberAliveProbeOf, rbacRunScopedDeps } from './families/rbac.choreography.ts'
 import { slugSafeParentCollectionOf } from './path-parent.ts'
 
 /** The spine's arm sends. An anonymous arm rides the round's isolated `control` jar on either lane. */
@@ -282,23 +279,20 @@ async function runRbacSpine(spine: Spine): Promise<void> {
     await sendArms(spine, arms, lanes.hop)
   }
   if (decoded.transport !== 'rest' || decoded.isReadOperation) return
-  // Last before the probe: no write (a destructive control included) may lie between the role witness and the probe.
   const deps = {
     ...rbacRunScopedDeps(core, state.fork),
     memberAlive: memberAliveProbeOf(core, state),
   }
-  const probe = {
+  const write = {
     origin: hop.resolvedUrl.origin,
     pathAndQuery: `${hop.resolvedUrl.pathname}${hop.resolvedUrl.search}`,
     actorPersona: hop.persona,
+    requestBody: hop.resolvedBody,
+    marker: probeMutationMarkerOf(state.canaries, hop.resolvedBody),
+    destructive: isDelete,
+    roundPairs: state.choreography.rolePairs,
   }
-  // The parent-collection pair feeds `collection_read_gate`, which licenses only a durable `DELETE`. Any other write
-  // needs it once, as the role denial that ranks a field mask's two roles, and only while none is recorded.
-  if (isDelete) return brokerPreProbeRoleRestriction(deps, probe)
-  const marker = probeMutationMarkerOf(state.canaries, hop.resolvedBody)
-  const write = { ...probe, requestBody: hop.resolvedBody, marker }
-  if (lacksRoleDenial(deps, write)) await brokerPreProbeRoleRestriction(deps, probe)
-  await brokerPreProbeFieldMaskReads(deps, write, state.exchanges)
+  await rbacWitnesses.beforeProbe(deps, write, state.exchanges)
 }
 
 /** An owner object held by a typed custody premise: a `victimCanary` mint, an adopted-value binding or a grant seed. */

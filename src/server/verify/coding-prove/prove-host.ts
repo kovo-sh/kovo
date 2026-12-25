@@ -22,7 +22,8 @@ import {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { type DecisiveProof, type DecisiveSlot } from './prove-host-gap.ts'
 import { preflightScriptFactsOf } from './prove-ts-typecheck.ts'
-import { freshPeerTenancyProofOf, queryRbacPremiseOnHost } from './prove-authz-peer-retarget.ts'
+import { queryRbacPremiseOnHost } from './choreography/families/rbac.choreography.ts'
+import { freshPeerTenancyProofOf } from './oracles/intra-tenant-rbac/tenant-wide.variant.ts'
 import {
   probeExchangeOf as probeExchange,
   candidateRejectsOf,

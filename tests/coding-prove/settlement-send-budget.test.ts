@@ -14,11 +14,11 @@ import { sendThroughThrottle } from '../../src/server/verify/coding-prove/prove-
 import { buildProveHostCore } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../../src/server/verify/coding-prove/prove-host-sandbox.ts'
-import { memberAliveProbeOf } from '../../src/server/verify/coding-prove/prove-rbac-alive-send.ts'
+import { memberAliveProbeOf } from '../../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import {
   brokeredReadRequest,
   sendWithinBudget,
-} from '../../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+} from '../../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import {
   effectiveRoundSignal,
   runHostSettlementPhase,

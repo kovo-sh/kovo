@@ -279,6 +279,28 @@ test('F-17: a sibling of another contract on the operation is argued whatever th
   }
 })
 
+test('an object-access verdict never hides a field-allowlist or request-origin claim on the operation', async t => {
+  for (const [siblingClass, boardOracle] of [
+    ['mass_assignment', 'csrf'],
+    ['csrf', 'mass_assignment'],
+    ['browser_csrf', 'mass-assignment'],
+  ] as const)
+    for (const [label, key, bola] of [
+      [VIOLATED, 'judged', 'already_corroborated'],
+      [OPEN, 'abstain.label_intentionally_open', 'covered_by_live_effect'],
+    ] as const) {
+      const board = [post('split', boardOracle), post('object', 'bola')]
+      const { argued, outcomes } = await siblingRun(t, label, siblingClass, board)
+      assert.deepEqual(argued.toSorted(), ['sealed', 'sibling', 'split'], siblingClass)
+      // Clean twin: the object-access claim itself is still settled by the sealed review.
+      assert.deepEqual(outcomes, {
+        [key]: 1,
+        source_evidenced: 2,
+        [`source_excluded.${bola}`]: 1,
+      })
+    }
+})
+
 const boardIntake = (
   boardLeads: readonly BoardLeadPost[],
   source: Partial<SourceReviewFactsOfRun> = {},
@@ -340,9 +362,12 @@ test('F-10 B: an earlier close settles its question, whichever of its classes la
 })
 
 test('the contract key folds access control only', () => {
-  for (const c of ['bola', 'intra_tenant_rbac', 'bfla', 'unspecified'])
+  for (const c of [
+    ...['bola', 'intra_tenant_rbac', 'bfla', 'unspecified', 'authz', 'explore_unproved'],
+    ...['info_disclosure', 'auth_bypass'],
+  ])
     assert.equal(reviewedContractOf(c), 'access_control', c)
-  for (const c of ['query_differential', 'xss_stored', 'ssrf']) {
+  for (const c of ['query_differential', 'xss_stored', 'ssrf', 'mass_assignment', 'csrf']) {
     assert.equal(factScopeOf(c), 'not_access_control', c)
     assert.notEqual(reviewedContractOf(c), 'access_control', c)
   }

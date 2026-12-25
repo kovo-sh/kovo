@@ -15,8 +15,8 @@ const isSc = (v: unknown): v is string | number => typeof v === 'string' || type
 const OWN = { enumerable: true, writable: true, configurable: true } as const
 /**
  * Data view of a response with every `error` / `errors` subtree (any case) removed at any depth. Exact and total (iterative, linear,
- * shared / cyclic nodes memoized): error subtrees never earn positive data credit, and no data ever drops out of a veto view
- * (an `undefined` / truncated view would fail one of those two callers open).
+ * shared / cyclic nodes memoized): error subtrees never earn positive data credit, and nothing but an error member drops out.
+ * A veto that asks what a response did or did not serve must read the served record itself, never this view alone.
  */
 export function stripErrorSubtrees(node: unknown): unknown {
   const memo = new Map<object, Rec>(),

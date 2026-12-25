@@ -290,7 +290,7 @@ const BROKER_REFUSAL_RES = SEAM_BROKER_REFUSAL_CODES.map(
 /** Sub-code of a broker refusal rendered without one (the refusal itself carried no `reasonCode`). */
 const NO_REASON_CODE = 'no_reason_code'
 /**
- * Rbac settlement hint suffixes (`prove-rbac-settlement.ts`): the guard rule that fired, plus the missing-premise veto's
+ * Rbac settlement hint suffixes (`rbac.choreography.ts`): the guard rule that fired, plus the missing-premise veto's
  * host facts (`unresolved=<live premise check>`, `denialWitnessCount=<n>`), which name the next move to make.
  */
 const GUARD_ANCHOR_NOTE_RE =

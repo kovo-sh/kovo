@@ -385,8 +385,9 @@ describe('oracle route index', () => {
     const root = tempRoot(t)
     const put = (name: string, text: string, dir = FAMILIES_REL): void =>
       writeFileSync(join(root, dir, name), text)
-    // The committed family's import closure is not in the temp root: a stand-in below claims its key.
-    rmSync(join(root, FAMILIES_REL, 'tenancy.choreography.ts'))
+    // The committed families' import closures are not in the temp root: the stand-ins below are its only modules.
+    rmSync(join(root, FAMILIES_REL), { recursive: true })
+    mkdirSync(join(root, FAMILIES_REL))
     const module = (hook: string): string =>
       `export const choreography = { kind: 'legs', legs: [{ hook: '${hook}', send: async () => {} }] }\n`
     const others = [read(root, SPECS_REL), read(root, SETTLEMENTS_REL)]

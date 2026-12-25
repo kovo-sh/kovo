@@ -21,14 +21,12 @@ import {
 } from '../src/server/engine/live-role-denial-ledger.ts'
 import type { AuthenticatedPersona } from '../src/server/core/ports/surface-types.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import {
-  markerReadbackFieldOf,
-  mergeRbacWitnessTranscript,
-  type RbacMemberAlivePort,
-} from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
-import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+import { markerReadbackFieldOf } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
+import { mergeRbacWitnessTranscript } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import { type RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
+import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
-import { peerWritePivotOf } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { peerWritePivotOf } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import { type RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 import {

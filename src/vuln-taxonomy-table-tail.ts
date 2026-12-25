@@ -16,6 +16,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-347',
     cweFamily: ['CWE-347', 'CWE-287', 'CWE-345', 'CWE-294'],
     dedupeFamily: 'auth_bypass',
+    reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'cryptographic scope replay / signature forgery',
     impact:
@@ -56,6 +57,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
       'CWE-620',
     ],
     dedupeFamily: 'auth_bypass',
+    reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'authentication bypass',
     impact:
@@ -76,6 +78,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-306',
     cweFamily: ['CWE-306', 'CWE-287', 'CWE-288'],
     dedupeFamily: 'auth_bypass',
+    reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'missing authentication',
     impact:
@@ -94,6 +97,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-640',
     cweFamily: ['CWE-640'],
     dedupeFamily: 'password_recovery',
+    reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'weak password recovery',
     impact:
@@ -117,6 +121,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-613',
     cweFamily: ['CWE-613', 'CWE-384', 'CWE-287'],
     dedupeFamily: 'session_revocation',
+    reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'stale or revoked credential acceptance',
     impact:
@@ -140,6 +145,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-362',
     cweFamily: ['CWE-362', 'CWE-367', 'CWE-840'],
     dedupeFamily: 'race_condition',
+    reviewScope: 'not_access_control',
     owaspCategory: 'business-logic-race',
     label: 'race condition',
     impact:
@@ -152,6 +158,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-472',
     cweFamily: ['CWE-472', 'CWE-840', 'CWE-841', 'CWE-1284'],
     dedupeFamily: 'business_logic',
+    reviewScope: 'not_access_control',
     owaspCategory: 'business-logic-race',
     label: 'client-controlled price manipulation',
     impact:
@@ -195,6 +202,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-840',
     cweFamily: ['CWE-840', 'CWE-841', 'CWE-472', 'CWE-1284', 'CWE-362', 'CWE-367'],
     dedupeFamily: 'business_logic',
+    reviewScope: 'not_access_control',
     owaspCategory: 'business-logic-race',
     label: 'business-logic invariant violation',
     impact: 'A workflow or conservation invariant was violated by a multi-step sequence.',
@@ -217,6 +225,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-200',
     cweFamily: ['CWE-200', 'CWE-209', 'CWE-359', 'CWE-522', 'CWE-532'],
     dedupeFamily: 'info_disclosure',
+    reviewScope: 'access_control',
     owaspCategory: 'misconfig-exposure',
     label: 'information disclosure',
     impact: 'The response exposed data the requesting actor was not entitled to read.',
@@ -229,6 +238,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-307',
     cweFamily: ['CWE-307', 'CWE-770', 'CWE-799'],
     dedupeFamily: 'rate_limit',
+    reviewScope: 'access_control',
     owaspCategory: 'business-logic-race',
     label: 'rate-limit bypass',
     impact:
@@ -248,6 +258,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-400',
     cweFamily: ['CWE-400', 'CWE-770', 'CWE-1333'],
     dedupeFamily: 'resource_exhaustion',
+    reviewScope: 'not_access_control',
     owaspCategory: 'business-logic-race',
     label: 'uncontrolled resource consumption',
     impact:
@@ -267,6 +278,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-400',
     cweFamily: ['CWE-400', 'CWE-434'],
     dedupeFamily: 'upload_storage',
+    reviewScope: 'access_control',
     owaspCategory: 'upload-storage',
     label: 'unrestricted upload policy',
     impact:
@@ -287,6 +299,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-1395',
     cweFamily: ['CWE-1395', 'CWE-1104'],
     dedupeFamily: 'vulnerable_component',
+    reviewScope: 'not_access_control',
     owaspCategory: 'misconfig-exposure',
     label: 'vulnerable third-party component',
     impact:
@@ -300,6 +313,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-1321',
     cweFamily: ['CWE-1321'],
     dedupeFamily: 'prototype_pollution',
+    reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'prototype pollution',
     impact:
@@ -313,6 +327,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-502',
     cweFamily: ['CWE-502'],
     dedupeFamily: 'deserialization',
+    reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'insecure deserialization',
     impact:
@@ -326,6 +341,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-350',
     cweFamily: ['CWE-350', 'CWE-940'],
     dedupeFamily: 'dns_takeover',
+    reviewScope: 'not_access_control',
     owaspCategory: 'dns-takeover-infra',
     label: 'subdomain takeover',
     impact:
@@ -339,6 +355,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-1427',
     cweFamily: ['CWE-1427', 'CWE-77'],
     dedupeFamily: 'prompt_injection',
+    reviewScope: 'not_access_control',
     owaspCategory: 'llm-ai-security',
     label: 'prompt injection',
     impact:
@@ -352,6 +369,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-522',
     cweFamily: ['CWE-522'],
     dedupeFamily: 'sso_credential_leak',
+    reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'SSO authorization artifact leak',
     impact:
@@ -365,6 +383,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-352',
     cweFamily: ['CWE-352'],
     dedupeFamily: 'csrf',
+    reviewScope: 'access_control',
     owaspCategory: 'cors-client-side',
     label: 'SSO login CSRF',
     impact:
@@ -378,6 +397,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-942',
     cweFamily: ['CWE-942', 'CWE-346'],
     dedupeFamily: 'cors',
+    reviewScope: 'not_access_control',
     owaspCategory: 'cors-client-side',
     label: 'credentialed CORS read',
     impact:

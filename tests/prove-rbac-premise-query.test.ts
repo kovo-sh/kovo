@@ -41,7 +41,7 @@ import {
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { queryRbacPremise } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
-import { type ProveRbacSettlementDeps } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { type ProveRbacSettlementDeps } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RolePremiseGapFacts } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {

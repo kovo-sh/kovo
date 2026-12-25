@@ -119,7 +119,7 @@ describe('CRP Track B2: one kovo.prove proof API', () => {
   })
 
   it('the RBAC settlement has no guard-anchor conflict path', () => {
-    const strings = renderedStrings('prove-rbac-settlement.ts').join('\n')
+    const strings = renderedStrings('choreography/families/rbac.choreography.ts').join('\n')
     assert.doesNotMatch(strings, /guard_anchor_conflict|invalid_whitebox_guard_premise|kovo\.bind/)
   })
 })

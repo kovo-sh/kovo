@@ -15,7 +15,7 @@ import {
 } from '../src/server/engine/live-role-denial-ledger.ts'
 import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import { interveningExchangeNote } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { interveningExchangeNote } from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   resolveLiveDynamicRolePremise,

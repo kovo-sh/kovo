@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
+import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import { TARGET_LOG_READ_TIMEOUT_MS } from '../src/server/core/budgets/run-safety-budgets-lab.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
@@ -20,7 +21,7 @@ import { discoverSqliteFiles } from '../src/server/runtime/lab/lab-db-discovery.
 import { selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import { labDbConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
-import { brokerPreProbeParentWitness } from '../src/server/verify/coding-prove/auto-armer/families/rbac.ts'
+import { brokerPreProbeParentWitness } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import { snapshotPortOn } from '../src/server/verify/coding-prove/prove-db-universe-port.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { slugSafeParentCollectionOf } from '../src/server/verify/coding-prove/choreography/path-parent.ts'
@@ -118,7 +119,8 @@ async function brokeredParent(t: TestContext, item: string, served: (persona: st
   const out = await brokerPreProbeParentWitness({
     probe: { origin, pathAndQuery: item, actorPersona: 'member' },
     ownerCredKeyOf: () => 'owner',
-    runScope: {},
+    roundPairs: new Set(),
+    attempts: newRoleWitnessAttempts(),
     onCounter: () => {},
     port: {
       kind: 'bound',

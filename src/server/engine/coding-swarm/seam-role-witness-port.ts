@@ -46,6 +46,7 @@ import {
   type KernelInputSnapshotV1,
 } from '../../verify/replay/kernel-input-snapshot.ts'
 import { kisInsertExchangeResolver } from '../../verify/replay/kis-v3-store-codec.ts'
+import { newRoleWitnessAttempts } from '../../verify/coding-prove/choreography/role-witness-attempts.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { LiveRoleDenialLedger } from '../live-role-denial-ledger.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -67,6 +68,7 @@ export function createRoleWitnessPort(ledger: RoleWitnessLedger | null): ProveRo
     aliveProbeTarget: (credKey, origin) => ledger.aliveProbeTarget(credKey, origin),
     dispatchOrderOf: ex => ledger.dispatchOrderOf(ex),
     sameOriginExchanges: origin => ledger.sameOriginExchanges(origin),
+    attempts: newRoleWitnessAttempts(),
   }
 }
 

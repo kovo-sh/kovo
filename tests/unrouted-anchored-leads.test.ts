@@ -137,7 +137,7 @@ describe('an unrouted anchored lead', () => {
     const h = await harness(t)
     assert.equal(
       h.ok('w1', ...LEAD),
-      `posted lead #1 for area ${FILE} (${FILE}:3 verified); no route yet: ` +
+      `posted lead #1 for area ${FILE} (${FILE}:3 verified); reviewed_as=not_access_control; no route yet: ` +
         "name its request with kovo-board attach 1 --route 'METHOD /path'",
     )
     const { openLeadCount, opened } = h.board.leads.openSnapshot({ delivered: 0, read: 0 })

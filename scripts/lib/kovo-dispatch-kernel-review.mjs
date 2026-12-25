@@ -435,14 +435,24 @@ function runAuthorRevision(job, prompt, passDeps, scope, expectedHead) {
  * Reviewer-session attestation: null when `to` is `from` or descends from it through commits that ALL carry the
  * ACTIVE reviewer's `Author-model: <model>` trailer (the brief's commit protocol); otherwise the reason the head
  * moved under the review (a foreign commit, another reviewer model, a rewrite, or a git failure) -> fail closed.
+ * Commits trusted `main` already holds are not the branch's own, so a merge of `main` needs the trailer only on the
+ * merge commit itself; an unresolvable `main` (null) excludes nothing.
  */
-function reviewerHeadMoveProblem(repoRoot, from, to, spawnSync, model) {
+export function reviewerHeadMoveProblem(
+  repoRoot,
+  from,
+  to,
+  spawnSync,
+  model,
+  trustedMainSha = branchHeadSha(repoRoot, KERNEL_REVIEW_BASE, spawnSync),
+) {
   if (from === to) return null
   const git = args => spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8' })
   if (git(['merge-base', '--is-ancestor', from, to]).status !== 0)
     return `head ${from.slice(0, 12)} -> ${to.slice(0, 12)} is not a descendant`
   const range = `${from.slice(0, 12)}..${to.slice(0, 12)}`
-  const log = git(['log', ...COMMIT_BODY_LOG_ARGS, `${from}..${to}`])
+  const notMain = trustedMainSha ? [`^${trustedMainSha}`] : []
+  const log = git(['log', ...COMMIT_BODY_LOG_ARGS, `${from}..${to}`, ...notMain])
   if (log.status !== 0) return `cannot list ${range}`
   const commits = parseCommitTrailerLog(String(log.stdout ?? ''), 'Author-model')
   if (!commits?.length) return `cannot parse commit log ${range}`

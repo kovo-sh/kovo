@@ -19,10 +19,8 @@ import {
   type IntraTenantRolePremise,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import {
-  controlExchangesFor,
-  mergeRbacWitnessTranscript,
-} from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
+import { controlExchangesFor } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
+import { mergeRbacWitnessTranscript } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   resolveLiveDynamicRolePremise,

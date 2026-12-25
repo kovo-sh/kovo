@@ -541,11 +541,22 @@ export function argumentValuesOf(key: string): ReadonlySet<string> {
   return values
 }
 
+/** Every copy of each recorded query name in wire order, host mints masked. */
+function queryCopiesOf(
+  f: KisFact,
+  minted: readonly string[],
+): ReadonlyMap<string, readonly unknown[]> {
+  const copies = new Map<string, unknown[]>()
+  for (const [name, value] of kisQueryPairsOf(f))
+    copies.set(name, [...(copies.get(name) ?? []), maskMinted(value, minted)])
+  return copies
+}
+
 /**
- * `f` names the probe's concrete object: the same request path, and every decoded argument `f` carries equal to the
- * probe's (host mints masked). When the path itself names no id, the object can only be in the arguments, so both
- * requests must carry the same ones. An argument the host cannot prove irrelevant, or a multiplexed request it cannot
- * decode in full, is a different object (fail closed).
+ * `f` names the probe's concrete object: the same request path, and every decoded argument `f` carries (every copy of a
+ * repeated query name) equal to the probe's (host mints masked). When the path itself names no id, the object can only
+ * be in the arguments, so both requests must carry the same ones. An argument the host cannot prove irrelevant, or a
+ * multiplexed request it cannot decode in full, is a different object (fail closed).
  */
 export function namesProbedObject(
   snapshot: KernelInputSnapshotV1,
@@ -557,24 +568,20 @@ export function namesProbedObject(
   const [args, probeArgs] = [objectArgsOf(f, mine), objectArgsOf(probe, theirs)]
   if (args === null || probeArgs === null) return false
   const minted = mintedValuesOf(snapshot)
-  // A decoded argument keeps one copy of a repeated query name, so a repeated-name query is compared pair by pair.
-  if (
-    (f.queryPairs !== undefined || probe.queryPairs !== undefined) &&
-    !isDeepStrictEqual(
-      maskMinted(kisQueryPairsOf(f), minted),
-      maskMinted(kisQueryPairsOf(probe), minted),
-    )
-  )
-    return false
+  const isPathNamed = mine.argSlots.some(slot => slot.location === 'path')
+  // A decoded argument keeps one copy of a repeated query name, so a repeated-name query is compared copy by copy.
+  if (f.queryPairs !== undefined || probe.queryPairs !== undefined) {
+    const [sent, asked] = [queryCopiesOf(f, minted), queryCopiesOf(probe, minted)]
+    if (![...sent].every(([name, copies]) => isDeepStrictEqual(copies, asked.get(name))))
+      return false
+    if (!isPathNamed && sent.size !== asked.size) return false
+  }
   const equalArg = (key: string): boolean =>
     Object.hasOwn(probeArgs, key) &&
     isDeepStrictEqual(maskMinted(args[key], minted), maskMinted(probeArgs[key], minted))
   const keys = Object.keys(args)
   if (!keys.every(equalArg)) return false
-  return (
-    mine.argSlots.some(slot => slot.location === 'path') ||
-    keys.length === Object.keys(probeArgs).length
-  )
+  return isPathNamed || keys.length === Object.keys(probeArgs).length
 }
 
 /**

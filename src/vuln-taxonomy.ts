@@ -26,7 +26,7 @@ import {
 
 export { DEDUPE_FAMILY_EXCEPTIONS, VULN_TAXONOMY } from './vuln-taxonomy-table.ts'
 export { UNCLASSIFIED_TAXONOMY_KEY } from './vuln-taxonomy-types.ts'
-export type { DedupeFamilyException, ReceiptCweFamily, TaxonomyCategory, VulnProofAttribution, VulnTaxonomyEntry } from './vuln-taxonomy-types.ts'
+export type { DedupeFamilyException, ReceiptCweFamily, TaxonomyCategory, TaxonomyReviewScope, VulnProofAttribution, VulnTaxonomyEntry } from './vuln-taxonomy-types.ts'
 
 function normalizeSnakeKey(raw: string): string {
   return raw.trim().toLowerCase().replace(/[\s/-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '')

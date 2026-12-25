@@ -7,10 +7,11 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import { corroborateSingleSoftDenial } from '../src/server/verify/coding-prove/tactics/role-dominance.tactic.ts'
-import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+import { corroborateSingleSoftDenial } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type {
   LiveDynamicDenialWitness,
   ResolveDynamicPremiseInput,
@@ -360,10 +361,10 @@ test('CE-6 corroboration: fixed lexicographic owner route, one send per (origin,
   assert.deepEqual(proofOf(before, ledger), { ok: false, code: 'soft_denial_single_operation' })
   const sent: AliveProbeRequest[] = []
   const port = seam(ledger, sent)
-  const runScope = {}
+  const attempts = newRoleWitnessAttempts()
   const witnesses = ledger.witnesses({ origin: ORIGIN, tenant: TENANT })
   const out = await corroborateSingleSoftDenial({
-    runScope,
+    attempts,
     port,
     witnesses,
     probe,
@@ -382,7 +383,7 @@ test('CE-6 corroboration: fixed lexicographic owner route, one send per (origin,
     { method: 'GET', path: '/api/invoices', credKey: 'member', mode: 'EXCLUSIVE_PROVE' },
   )
   const again = await corroborateSingleSoftDenial({
-    runScope,
+    attempts,
     port,
     witnesses,
     probe,
@@ -435,7 +436,7 @@ test('CE-6 corroboration skips cookie-mutating, non-GET, non-200 and member-held
   const sent: AliveProbeRequest[] = []
   const port = seam(new LiveRoleDenialLedger({ custodyOf: () => [] }), sent)
   const out = await corroborateSingleSoftDenial({
-    runScope: {},
+    attempts: newRoleWitnessAttempts(),
     port,
     witnesses,
     probe,
@@ -449,7 +450,7 @@ test('CE-6 corroboration skips cookie-mutating, non-GET, non-200 and member-held
     'the member-held operation and every ineligible owner route are skipped',
   )
   const none = await corroborateSingleSoftDenial({
-    runScope: {},
+    attempts: newRoleWitnessAttempts(),
     port: seam(new LiveRoleDenialLedger({ custodyOf: () => [] }), []),
     witnesses: witnesses.slice(0, 7),
     probe,
@@ -463,11 +464,11 @@ test('CE-6 corroboration is run-scoped: a fresh per-round send closure never re-
   const ledger = softLedger()
   const witnesses = ledger.witnesses({ origin: ORIGIN, tenant: TENANT })
   const sent: AliveProbeRequest[] = []
-  const runScope = {}
+  const attempts = newRoleWitnessAttempts()
   // Production allocates `memberAlive` (and its `send`) fresh every round; only the run scope is shared.
   const round = () =>
     corroborateSingleSoftDenial({
-      runScope,
+      attempts,
       port: seam(ledger, sent),
       witnesses,
       probe,
@@ -490,7 +491,7 @@ test('CE-6 corroboration is run-scoped: a fresh per-round send closure never re-
   )
   // A different run (fresh scope) corroborates independently.
   const otherRun = await corroborateSingleSoftDenial({
-    runScope: {},
+    attempts: newRoleWitnessAttempts(),
     port: seam(ledger, sent),
     witnesses,
     probe,

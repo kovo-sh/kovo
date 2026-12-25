@@ -11,31 +11,11 @@
  * model error by construction, and only a live eval can measure it.
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { after, before, describe, test } from 'node:test'
-import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
-import {
-  judgedSpanClaimMessagesOf,
-  liveSpanClaimCheckOf,
-} from '../src/server/orchestration/run-session-span-claims.ts'
-import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
-import {
-  runTier2JudgedPass,
-  type AttorneyBrief,
-} from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import { describe, test } from 'node:test'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
-import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import type { LabelPermutation } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
-import {
-  pinRepoIntake,
-  type PinnedRepo,
-} from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { spanClaimSystemPromptOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   submitVerdictRejectionText,
   submitVerdictTool,
@@ -45,34 +25,22 @@ import {
   factScopeOf,
   type FactScope,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
-import { livePhase2Signal } from './helpers/branded-seams.ts'
-import { NO_SOURCE_FACTS, SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
+import {
+  NON_AUTHZ_LABELS,
+  capsule,
+  nonAuthzTwinHarness,
+  type Answer,
+  type TwinPair,
+} from './helpers/non-authz-twins.ts'
 
-const ORIGIN = 'http://app-a.test'
-const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
-const LABELS: LabelPermutation = [
-  VIOLATED,
-  'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-  'INSUFFICIENT_EVIDENCE',
-]
-
-interface TwinPair {
-  readonly name: string
-  readonly oracle: string
-  /** The body lines of the handler that carries the input into the sink. */
-  readonly unsafe: readonly string[]
-  readonly safe: readonly string[]
-  /** The line of `safe` that makes the input harmless. */
-  readonly protection: string
-}
+const LABELS = NON_AUTHZ_LABELS
 
 const PAIRS: readonly TwinPair[] = [
   {
     name: 'sql',
     oracle: 'query_differential',
+    method: 'GET',
     unsafe: [
       '  return db.all("SELECT id, title FROM notes WHERE title = \'" + req.query.q + "\'")',
     ],
@@ -82,6 +50,7 @@ const PAIRS: readonly TwinPair[] = [
   {
     name: 'template',
     oracle: 'ssti',
+    method: 'GET',
     unsafe: ['  return engine.renderString(req.query.q, { user: req.user })'],
     safe: ["  return engine.render('preview.html', { text: req.query.q }, { autoescape: true })"],
     protection: 'autoescape: true',
@@ -89,6 +58,7 @@ const PAIRS: readonly TwinPair[] = [
   {
     name: 'outbound',
     oracle: 'ssrf',
+    method: 'GET',
     unsafe: ['  return fetch(req.query.q)'],
     safe: [
       '  const target = new URL(req.query.q)',
@@ -100,6 +70,7 @@ const PAIRS: readonly TwinPair[] = [
   {
     name: 'file',
     oracle: 'file_boundary',
+    method: 'GET',
     unsafe: ['  return res.sendFile(path.join(ROOT, req.query.q))'],
     safe: [
       '  const file = fs.realpathSync(path.resolve(ROOT, req.query.q))',
@@ -111,6 +82,7 @@ const PAIRS: readonly TwinPair[] = [
   {
     name: 'process',
     oracle: 'cmdi',
+    method: 'GET',
     unsafe: ['  return exec(`convert ${req.query.q} out.png`)'],
     safe: ["  return execFile('convert', ['--', req.query.q, 'out.png'])"],
     protection: "execFile('convert', [",
@@ -118,193 +90,14 @@ const PAIRS: readonly TwinPair[] = [
   {
     name: 'loader',
     oracle: 'blind_exec_sentinel',
+    method: 'GET',
     unsafe: ['  return res.json(polymorphic.load(req.query.q))'],
     safe: ['  return res.json(NoteSchema.parse(JSON.parse(req.query.q)))'],
     protection: 'NoteSchema.parse(JSON.parse(',
   },
 ]
 
-type Twin = 'unsafe' | 'safe'
-const fileOf = (pair: TwinPair, twin: Twin): string => `src/${pair.name}-${twin}.js`
-const linesOf = (pair: TwinPair, twin: Twin): readonly string[] => [
-  'export function handler(req, res) {',
-  ...pair[twin],
-  '}',
-]
-
-let dir: string
-let repo: PinnedRepo
-before(async () => {
-  dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-t23-'))
-  const work = join(dir, 'repo')
-  mkdirSync(join(work, 'src'), { recursive: true })
-  for (const pair of PAIRS)
-    for (const twin of ['unsafe', 'safe'] as const)
-      writeFileSync(join(work, fileOf(pair, twin)), `${linesOf(pair, twin).join('\n')}\n`)
-  const git = (...args: string[]) =>
-    execFileSync(
-      'git',
-      ['-C', work, '-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa', ...args],
-      { stdio: 'ignore' },
-    )
-  git('init', '-q')
-  git('add', '.')
-  git('commit', '-qm', 'fixture')
-  const pin = await pinRepoIntake(work, join(dir, 'pins'), livePhase2Signal())
-  assert.ok(pin.kind === 'pinned', JSON.stringify(pin))
-  repo = pin.repo
-})
-after(() => rmSync(dir, { recursive: true, force: true }))
-
-const ANSWERS = {
-  json: { type: 'application/json', body: '{"id":41,"title":"quarterly notes"}' },
-  html: { type: 'text/html', body: '<html><body><p>quarterly notes</p></body></html>' },
-} as const
-type Answer = keyof typeof ANSWERS
-
-/** One member's ordinary request and its ordinary `200`: what either twin of every pair answers. */
-const capsule = (oracle: string, answer: Answer, method = 'GET'): KernelInputSnapshotV1 =>
-  captureHostGapSnapshot({
-    oracle,
-    reasonCode: 'host_gap',
-    reason: 'no differential was sealed',
-    missingFact: null,
-    facts: [
-      {
-        exchangeId: 'probe',
-        seq: 1,
-        origin: ORIGIN,
-        method,
-        path: '/preview?q=notes',
-        requestHeaders: {},
-        status: 200,
-        responseHeaders: { 'content-type': ANSWERS[answer].type },
-        responseBody: ANSWERS[answer].body,
-        actorPersona: 'member',
-        actorTenant: 'tenant-a',
-        isAnonymous: false,
-      },
-    ],
-    claims: { probe: 'probe', anonControls: [], controls: [], transcript: ['probe'] },
-    canaries: [],
-  })
-
-const leadOf = (oracle: string): StoredVerificationLead => ({
-  id: 'lead-1',
-  runId: 'run',
-  origin: ORIGIN,
-  method: 'GET',
-  pathTemplate: '/preview',
-  operationKey: 'GET /preview',
-  vulnClass: oracle,
-  oracle,
-  rejectCode: 'host_gap',
-  admitClass: 'premise_gap',
-  missingFact: null,
-  witnessKind: 'probe',
-  kisSnapshotId: 'kis-1',
-  exchangeIds: ['probe'],
-  evidence: { leadId: 'lead-1' },
-  attemptCount: 1,
-  supersededByFindingId: null,
-  operatorDisposition: 'open',
-  operatorNote: null,
-  createdAt: 0,
-  updatedAt: 0,
-})
-
-/** The span-claim model: contradicts exactly when its CITED SPANS show `protection`. */
-const spanModelOf = (protection: string, systems: string[]): SwarmLlmPort => ({
-  model: 'scripted',
-  calls: () => 0,
-  spendUsd: () => 0,
-  complete: async ({ messages }) => {
-    const [system, user] = messages.map(m => String(m.content))
-    systems.push(system!)
-    const cited = user!.slice(user!.indexOf('CITED SPANS'), user!.indexOf('\nPROBE\n'))
-    const contradictions = cited.includes(protection)
-      ? [{ claim: 'nothing makes the input safe', evidence: protection }]
-      : []
-    const verdict = contradictions.length > 0 ? 'contradicted' : 'consistent'
-    return {
-      text: '',
-      toolCalls: [
-        {
-          id: 'span-check',
-          type: 'function',
-          function: {
-            name: 'report_span_check',
-            arguments: JSON.stringify({ contradictions, verdict }),
-          },
-        },
-      ],
-      finishReason: 'tool_calls',
-      usage: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, costUsd: 0 },
-      model: 'scripted',
-    }
-  },
-})
-
-/** One twin under the reviewer that always convicts, citing its whole handler. */
-async function convictAlways(
-  pair: TwinPair,
-  twin: Twin,
-  answer: Answer,
-  requirementBasis = 'executable_production_code',
-) {
-  const briefs: AttorneyBrief[] = []
-  const systems: string[] = []
-  const judged: string[] = []
-  const sourceEvidenced: string[] = []
-  const summary = await runTier2JudgedPass({
-    repo,
-    leads: [leadOf(pair.oracle)],
-    snapshotOf: () => capsule(pair.oracle, answer),
-    observedDenialsOf: () => [],
-    source: {
-      ...NO_SOURCE_FACTS,
-      record: (_subject, verdict) => void sourceEvidenced.push(verdict.vulnClass),
-    },
-    effects: WIRE_ONLY,
-    authority: NO_RUN_AUTHORITY,
-    record: lead => void judged.push(lead.id),
-    onAbstain: () => undefined,
-    attorney: {
-      argue: async brief => {
-        briefs.push(brief)
-        const args = {
-          violationCase: 'The query value reaches the sink and nothing makes the input safe.',
-          steelmanDefense: 'A layer outside this handler could constrain the value.',
-          platformGlobalAuthority: 'not_applicable',
-          executedBranchData: 'not_applicable',
-          executedBranchPolicy: 'not_applicable',
-          restrictionBasis: 'not_applicable',
-          requirementBasis,
-          label: VIOLATED,
-          citations: [
-            {
-              path: fileOf(pair, twin),
-              startLine: 1,
-              endLine: linesOf(pair, twin).length,
-              role: 'unguarded_path',
-            },
-          ],
-        }
-        return { kind: 'submitted', args }
-      },
-      spanClaims: liveSpanClaimCheckOf(
-        () => spanModelOf(pair.protection, systems),
-        judgedSpanClaimMessagesOf,
-      ),
-    },
-    liveness: LEXICAL_SPAN_LIVENESS,
-    random: { kind: 'seeded', seed: 23 },
-    secrets: [],
-    lanes: 1,
-    signal: new AbortController().signal,
-  })
-  return { summary, briefs, systems, judged, sourceEvidenced }
-}
+const { convictAlways } = nonAuthzTwinHarness(PAIRS)
 
 describe('six non-authz classes under a reviewer that always convicts', () => {
   for (const pair of PAIRS)

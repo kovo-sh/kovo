@@ -14,7 +14,7 @@ import {
   renderProveRunPlainText,
   type ProveTextView,
 } from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
-import { boundPrivilegedControlOf } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { boundPrivilegedControlOf } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import type { RoundRejectFacts } from '../src/server/verify/coding-prove/prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { roundRoleSlotGap } from '../src/server/verify/coding-prove/prove-role-arity.ts'

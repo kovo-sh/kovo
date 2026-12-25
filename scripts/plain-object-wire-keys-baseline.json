@@ -752,7 +752,7 @@
         ]
       }
     ],
-    "src/server/verify/coding-prove/prove-rbac-alive-send.ts": [
+    "src/server/verify/coding-prove/choreography/families/rbac.choreography.ts": [
       {
         "symbol": "framingHeaderBag",
         "binding": "bag",

@@ -18,13 +18,13 @@ const PROVE_DIR = 'src/server/verify/coding-prove'
 /** The live exchange-view mappers that hand fact-log exchanges to kernel oracles. */
 const LIVE_VIEW_MAPPERS: readonly string[] = [
   `${PROVE_DIR}/prove-fact-exchange-views.ts`,
-  `${PROVE_DIR}/prove-rbac-settlement.ts`,
+  `${PROVE_DIR}/choreography/families/rbac.choreography.ts`,
   `${PROVE_DIR}/prove-derived-copy-plan.ts`,
   `${PROVE_DIR}/prove-round-envelope.ts`,
 ]
 /** The settlements cut over to the sealed round envelope. */
 const ENVELOPE_SETTLEMENTS: readonly string[] = [
-  `${PROVE_DIR}/prove-rbac-settlement.ts`,
+  `${PROVE_DIR}/choreography/families/rbac.choreography.ts`,
   `${PROVE_DIR}/prove-resource-rbac-settlement.ts`,
   `${PROVE_DIR}/prove-tenancy-kernel-input.ts`,
   `${PROVE_DIR}/prove-binding-ledger.ts`,
