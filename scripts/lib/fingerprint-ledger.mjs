@@ -2,8 +2,10 @@
  * Shared fingerprint ledger primitives (one module for `scripts/bug-hunt-gate.mjs` and the
  * `kovo.ground-truth/v2` funnel-ledger in `scripts/lib/ground-truth-schema.mjs`).
  *
- * - `loadLedger` / `saveLedger`: atomic JSON ledger (`{ lastAuditedSha, rotationCursor, runs, findings }`).
- *   A missing ledger is empty; an unparseable one fails fast (exit 2) and is never silently overwritten.
+ * - `loadLedger`: read the JSON ledger (`{ lastAuditedSha, rotationCursor, runs, findings }`). A missing ledger is
+ *   empty; an unparseable one fails fast (exit 2) and is never silently overwritten.
+ * - `updateLedger`: the only ledger write path: load, mutate and atomic rename under the `<ledger>.lock` file lock, so
+ *   concurrent writers never drop each other's changes.
  * - `atomicWriteFile`: temp file in the same dir + `renameSync` (mode 600), shared by both ledgers.
  * - `fingerprintOf`: deterministic finding key (explicit `id`, else `file:symbol:class`).
  * - `recordFinding`: upsert one finding by fingerprint (explicit `fingerprint`/`id`, else `file:symbol:class`),
@@ -19,6 +21,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { withFileLockSync } from './file-lock.mts'
 
 export const OPEN_STATUSES = Object.freeze(['open', 'in_flight'])
 export const CLOSED_STATUSES = Object.freeze(['fixed', 'wont_fix'])
@@ -66,8 +69,26 @@ export function atomicWriteFile(path, text) {
   }
 }
 
-export function saveLedger(path, ledger) {
-  atomicWriteFile(path, `${JSON.stringify(ledger, null, 2)}\n`)
+const LEDGER_LOCK = Object.freeze({
+  staleMs: 10_000,
+  timeoutMs: 5_000,
+  retryMs: 5,
+  label: 'fingerprint-ledger',
+  busyCode: 'FINGERPRINT_LEDGER_BUSY',
+})
+
+/**
+ * Read-modify-write under `<path>.lock`: `mutate` edits the freshly loaded ledger in place and its return value is
+ * passed through. A throw (corrupt ledger, busy lock, `mutate`) writes nothing.
+ */
+export function updateLedger(path, mutate, loadOptions) {
+  const update = () => {
+    const ledger = loadLedger(path, loadOptions)
+    const result = mutate(ledger)
+    atomicWriteFile(path, `${JSON.stringify(ledger, null, 2)}\n`)
+    return result
+  }
+  return withFileLockSync(path, update, LEDGER_LOCK)
 }
 
 /** Deterministic key: explicit `id`, else `file:symbol:class`. */
@@ -97,25 +118,25 @@ export function recordFinding({ ledgerPath, finding }) {
   const statuses = [...OPEN_STATUSES, ...CLOSED_STATUSES]
   if (!statuses.includes(status))
     throw fail(`--record-finding: status must be ${statuses.join('|')}`)
-  const ledger = loadLedger(ledgerPath)
-  const prev = isObj(ledger.findings[id]) ? ledger.findings[id] : null
-  const at = new Date().toISOString()
-  const entry = { id, status, history: Array.isArray(prev?.history) ? [...prev.history] : [] }
-  for (const k of FINDING_FIELDS) entry[k] = finding[k] ?? prev?.[k] ?? null
-  entry.firstSeenAt = prev?.firstSeenAt ?? at
-  entry.updatedAt = at
-  const transitioned =
-    !prev || prev.status !== status || (prev.fixBranch ?? null) !== entry.fixBranch
-  if (transitioned) entry.history.push({ at, status, fixBranch: entry.fixBranch })
-  ledger.findings[id] = entry
-  saveLedger(ledgerPath, ledger)
-  return {
-    action: 'RECORDED_FINDING',
-    fingerprint: id,
-    created: !prev,
-    transitioned,
-    finding: entry,
-  }
+  return updateLedger(ledgerPath, ledger => {
+    const prev = isObj(ledger.findings[id]) ? ledger.findings[id] : null
+    const at = new Date().toISOString()
+    const entry = { id, status, history: Array.isArray(prev?.history) ? [...prev.history] : [] }
+    for (const k of FINDING_FIELDS) entry[k] = finding[k] ?? prev?.[k] ?? null
+    entry.firstSeenAt = prev?.firstSeenAt ?? at
+    entry.updatedAt = at
+    const transitioned =
+      !prev || prev.status !== status || (prev.fixBranch ?? null) !== entry.fixBranch
+    if (transitioned) entry.history.push({ at, status, fixBranch: entry.fixBranch })
+    ledger.findings[id] = entry
+    return {
+      action: 'RECORDED_FINDING',
+      fingerprint: id,
+      created: !prev,
+      transitioned,
+      finding: entry,
+    }
+  })
 }
 
 /** Runs git; returns stdout, or `null` on failure when `soft` (else throws an exit-2 error). */
@@ -143,13 +164,13 @@ export function isReachable(repo, sha) {
 export function markAudited({ repo, ledgerPath, sha, summary = null, retention }) {
   const resolved = git(repo, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`], true)?.trim()
   if (!resolved) throw fail(`--mark-audited: cannot resolve commit ${sha}`)
-  const ledger = loadLedger(ledgerPath)
-  const run = { sha: resolved, previousSha: ledger.lastAuditedSha, at: new Date().toISOString() }
-  if (summary) run.summary = summary
-  ledger.runs = [...ledger.runs, run].slice(-retention)
-  ledger.lastAuditedSha = resolved
-  saveLedger(ledgerPath, ledger)
-  return { action: 'MARKED_AUDITED', lastAuditedSha: resolved, runs: ledger.runs.length }
+  return updateLedger(ledgerPath, ledger => {
+    const run = { sha: resolved, previousSha: ledger.lastAuditedSha, at: new Date().toISOString() }
+    if (summary) run.summary = summary
+    ledger.runs = [...ledger.runs, run].slice(-retention)
+    ledger.lastAuditedSha = resolved
+    return { action: 'MARKED_AUDITED', lastAuditedSha: resolved, runs: ledger.runs.length }
+  })
 }
 
 /** Parse a CLI flag value that must be a JSON object (exit 1 otherwise). */
