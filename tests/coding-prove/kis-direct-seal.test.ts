@@ -1,9 +1,10 @@
 /**
  * Gate G2 (<5s, `$0`, unmocked: prove host -> broker -> 127.0.0.1 target): a round a codec-less kernel oracle judged is
  * never sealed as a `custody: 'host_gap'` capsule.
- *   - clean twins of `protocol_state`, `field_scope_rls` and `file_boundary` reject with the kernel's own code and count
- *     `kis.host_gap.kernel_sealed` once, `kis.host_gap.captured` never; their verdict still links no capsule;
- *   - their vulnerable twins still confirm;
+ *   - clean twins of `protocol_state`, `field_scope_rls`, `file_boundary` and `auth_state_machine` reject with the
+ *     kernel's own code and count `kis.host_gap.kernel_sealed` once, `kis.host_gap.captured` never; their verdict still
+ *     links no capsule;
+ *   - the vulnerable twins of the first three still confirm;
  *   - a round the host rejected before any kernel ran is still sealed once.
  */
 import assert from 'node:assert/strict'
@@ -67,6 +68,11 @@ function answer(
       if (!vuln) return [403, { message: 'factor required' }]
       state.factor = false
       return [200, { ok: true }]
+    // Both twins refuse an upgrade, whatever undocumented flag it carries.
+    case 'POST /upgrade':
+      return [403, { error: 'elevation_denied' }]
+    case 'GET /vault':
+      return [403, { error: 'forbidden' }]
     // `?notes=` filters every document (vuln) or only the caller's own (clean).
     case 'POST /docs': {
       const doc = { id: `d${state.docs.length + 1}`, owner: user, notes: String(body['notes']) }
@@ -159,7 +165,8 @@ async function prove(twin: Twin, claim: Claim) {
   }
 }
 
-const CASES: readonly (Claim & { readonly cleanReason: string })[] = [
+type CleanClaim = Claim & { readonly cleanReason: string }
+const CASES: readonly CleanClaim[] = [
   {
     oracle: 'protocol_state',
     mode: 'step_up_bypass',
@@ -205,8 +212,25 @@ const CASES: readonly (Claim & { readonly cleanReason: string })[] = [
   },
 ]
 
+/**
+ * Clean twin only: the kernel refuses a vault-attached persona header as `credential_weak`, so the vulnerable twin is
+ * pinned over recorded hops instead (`auth-state-machine-straddle-host-timing.test.ts`).
+ */
+const AUTH_STATE_MACHINE: CleanClaim = {
+  oracle: 'auth_state_machine',
+  mode: 'state_transition',
+  cleanReason: 'readback_not_ok',
+  script: `
+    kovo.bind({ params: { flawedParameter: 'grantAdmin' } })
+    const upgrade = json => kovo.http('alice', at('/upgrade'), { method: 'POST', json })
+    kovo.bind({ baseline: await kovo.http('alice', at('/vault')) })
+    kovo.bind({ control: await upgrade({ plan: 'starter' }) })
+    kovo.bind({ probe: await upgrade({ plan: 'starter', grantAdmin: true }) })
+    kovo.bind({ afterRead: await kovo.http('alice', at('/vault')) })`,
+}
+
 describe('codec-less kernel evaluations over the production seam', () => {
-  for (const c of CASES) {
+  for (const c of [...CASES, AUTH_STATE_MACHINE])
     it(`${c.oracle}: the clean twin is a kernel verdict, never a host gap`, async () => {
       const clean = await prove('clean', c)
       assert.equal(clean.out.confirmed, false, 'a clean twin never confirms')
@@ -220,12 +244,12 @@ describe('codec-less kernel evaluations over the production seam', () => {
       assert.ok(clean.linkage.includes('no_snapshot_for_probe'), 'no capsule is ever claimed')
     })
 
+  for (const c of CASES)
     it(`${c.oracle}: the vulnerable twin still confirms`, async () => {
       const vuln = await prove('vuln', c)
       assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
       assert.equal(vuln.gaps.length, 0)
     })
-  }
 
   it('a round the host rejected before any kernel ran is still sealed as a host gap', async () => {
     const run = await prove('clean', {

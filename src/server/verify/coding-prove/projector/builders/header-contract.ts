@@ -1,21 +1,22 @@
 /**
  * `header_contract` custody builder (`layer: verify`, synchronous, zero sends): `cors_credentialed_read` |
- * `open_redirect` rounds -> the `header_contract` projector -> the untouched `evaluateHeaderContract`, judged with the
+ * `open_redirect` rounds -> the untouched `evaluateHeaderContract` through `judgeKernelWithKis`, judged with the
  * browser witness the host already minted (`preparations/header-contract.ts`: the recorded cross-origin read, or the live
  * two-lease navigation of an open-redirect variant). Never decides a verdict itself; relays only the kernel's own verdict
  * and host-witnessed evidence, and taps the exact kernel input it judged (KIS capture).
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
-import type {
-  BrowserCrossOriginReadWitness,
-  BrowserNavCarrier,
+import {
   evaluateHeaderContract,
+  type BrowserCrossOriginReadWitness,
+  type BrowserNavCarrier,
 } from '../../../../kernel/index.ts'
 import type {
   HeaderContractInput,
   OpenRedirectInput,
 } from '../../../../kernel/oracles/header-contract.ts'
 import { assertNever } from '../../../../run-status.ts'
+import { captureHeaderContractSnapshot } from '../../../replay/kernel-input-snapshot.ts'
 import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
 import { openRedirectScriptPageRound } from '../../prove-header-contract-settlement.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
@@ -33,7 +34,7 @@ import {
   withObligationUnsat,
 } from '../../prove-terminal-evidence.ts'
 import { sealRoundExchange } from '../../support/seal-round-exchange.ts'
-import { projectLive } from '../live-settlement.ts'
+import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
 const STAGE = 'header_contract'
 type HeaderContractMode = HeaderContractInput['mode']
@@ -160,11 +161,20 @@ export const settle: ProjectorSettle = ctx => {
   return relayHeaderContract(verdict, variant.path, arms.mode, ids, witnessGap)
 }
 
-/** The kernel's verdict on `input` through the `header_contract` projector (its KIS tap is `projectLive`'s). */
+/** The kernel's verdict on `input`, captured through the family's KIS codec. */
 const judge = (
   core: ProveHostCore,
   input: HeaderContractInput,
-): ReturnType<typeof evaluateHeaderContract> => projectLive(core, 'header_contract', input)
+): ReturnType<typeof evaluateHeaderContract> =>
+  judgeKernelWithKis(core, {
+    family: 'header_contract',
+    evaluate: () => evaluateHeaderContract(input),
+    veto: () => null,
+    capture: ({ verdict }) => ({
+      kind: 'codec',
+      seal: port => port.onProjectorSettled(captureHeaderContractSnapshot(input, verdict)),
+    }),
+  }).verdict
 
 /** A round without two distinct `kovo.http` arms: its script pages when they are the arms, else the typed gap. */
 function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionResult {
