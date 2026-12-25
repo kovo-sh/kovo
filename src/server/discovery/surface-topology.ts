@@ -1,7 +1,8 @@
 /**
  * The ONE white-box surface walk (`buildSurfaceTopology`): the repo topology digest plus the declared OpenAPI / Swagger
- * routes read from that walk's own file list. Phase-0 recon, the session static surface, the live seam and the app
- * projector all read it, so a run over an unchanged checkout lists its directories once.
+ * routes read from that walk's own file list plus the spec candidates the digest withholds as sensitive paths. Phase-0
+ * recon, the session static surface, the live seam and the app projector all read it, so a run over an unchanged
+ * checkout lists its directories once.
  *
  * Memo: one process-wide slot (the latest root; a new root replaces it, so nothing accumulates). A hit is served only
  * while the walk's inode seal still holds (`repoWalkSealHolds`); any doubt walks again:
@@ -20,7 +21,7 @@ import {
 import { extractDeclaredRouteIR } from './route-ir/declared-spec-routes.ts'
 import type { RouteIRResult } from './route-ir/types.ts'
 
-/** One repo walk: the topology digest plus the declared-spec routes read from its admitted file list. */
+/** One repo walk: the topology digest plus the declared-spec routes read from its file list. */
 export interface SurfaceTopology {
   readonly digest: RepoTopologyDigest
   readonly openapiRoutes: RouteIRResult
@@ -46,14 +47,14 @@ export function buildSurfaceTopology(
   const root = resolve(repoRoot)
   if (latest?.root === root && repoWalkSealHolds(root, latest.seal)) return latest.topology
   const startedAt = Date.now()
-  const { digest, seal } = walkRepoTopology(root)
+  const { digest, withheldSpecPaths, seal } = walkRepoTopology(root)
   const complete = digest.telemetry.truncated === 0
   // The walker admits each listed file against the registered declared-spec ceilings (per-file + total bytes, OOM guard)
   // BEFORE reading it and drops non-spec JSON / YAML at once; every drop is a `truncated` row. A digest that lost entries
   // cannot name every spec document, so only then the declared-spec walk lists the root itself and reports each cause.
   const openapiRoutes = extractDeclaredRouteIR({
     source: complete
-      ? { kind: 'listed', root, paths: digest.repoFiles.split('\n') }
+      ? { kind: 'listed', root, paths: [...digest.repoFiles.split('\n'), ...withheldSpecPaths] }
       : { kind: 'root', root },
     signal,
   })

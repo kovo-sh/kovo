@@ -13,8 +13,10 @@
  * guards (`core/budgets/run-safety-budgets-repo-topology.ts`). Every dropped entry (file ceiling, depth ceiling,
  * unlistable directory, unreadable file) is counted in `truncated`; nothing is dropped silently. Pruned vendored /
  * build trees, gitignored paths, symlinks, binaries (NUL byte in the sniff window) and `isSensitiveRepoPath` paths
- * are excluded by design, not truncation; the pruned trees are listed in `repo-tree.md`, because their name table
- * (`PRUNED_DIRS` / `NOISE_DIRS`) is a Residual Heuristic (Debt) that can hide first-party source. An unreadable repository root fails fast.
+ * are excluded from both docs by design, not truncation. The declared-spec candidates among the sensitive paths go to
+ * the host's spec reader only (`withheldSpecPaths`). The pruned trees are listed in `repo-tree.md`, because their name
+ * table (`PRUNED_DIRS` / `NOISE_DIRS`) is a Residual Heuristic (Debt) that can hide first-party source. An unreadable
+ * repository root fails fast.
  */
 import { createHash } from 'node:crypto'
 import {
@@ -37,6 +39,7 @@ import { isSensitiveRepoPath } from '../core/repo-sensitive-filter.ts'
 import type { RouteIRBudget } from './route-ir/types.ts'
 import {
   DEFAULT_ROUTE_IR_BUDGET,
+  isDeclaredSpecPath,
   isIgnored,
   NOISE_DIRS,
   parseGitignore,
@@ -143,11 +146,24 @@ export function buildRepoTopologyDigest(
   return walkRepoTopology(repoRoot, budget).digest
 }
 
-/** {@link buildRepoTopologyDigest} plus the seal that tells a later caller whether the digest is still current. */
+/** One walk: the digest, what the digest withholds, and the seal over both. */
+export interface RepoTopologyWalk {
+  readonly digest: RepoTopologyDigest
+  /**
+   * JSON / YAML files the digest withholds because `isSensitiveRepoPath` names them (`services/credentials/openapi.yaml`).
+   * For the host's declared-spec reader only, which keeps nothing but documents carrying a spec version marker; never
+   * published as a file list.
+   */
+  readonly withheldSpecPaths: readonly string[]
+  /** Tells a later caller whether the walk is still current. */
+  readonly seal: RepoWalkSeal
+}
+
+/** {@link buildRepoTopologyDigest} plus its withheld spec candidates and seal. */
 export function walkRepoTopology(
   repoRoot: string,
   budget: Pick<RouteIRBudget, 'maxFiles' | 'maxDepth'> = DEFAULT_ROUTE_IR_BUDGET,
-): { readonly digest: RepoTopologyDigest; readonly seal: RepoWalkSeal } {
+): RepoTopologyWalk {
   try {
     readdirSync(repoRoot)
   } catch (err) {
@@ -155,6 +171,7 @@ export function walkRepoTopology(
   }
   const stamper = new WalkStamper(repoRoot)
   const files: string[] = []
+  const withheldSpecPaths: string[] = []
   const prunedDirs: string[] = []
   let truncated = 0
   const visit = (relDir: string, depth: number, scopes: readonly IgnoreScope[]): void => {
@@ -177,10 +194,10 @@ export function walkRepoTopology(
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue
       const rel = relDir ? `${relDir}/${entry.name}` : entry.name
-      if (isSensitiveRepoPath(rel)) continue
+      const sensitive = isSensitiveRepoPath(rel)
       if (entry.isDirectory()) {
         if (PRUNED_DIRS.has(entry.name) || NOISE_DIRS.has(entry.name)) {
-          prunedDirs.push(`${rel}/`)
+          if (!sensitive) prunedDirs.push(`${rel}/`)
           continue
         }
         if (isIgnored(local, rel, true)) continue
@@ -189,13 +206,18 @@ export function walkRepoTopology(
         continue
       }
       if (!entry.isFile() || isIgnored(local, rel, false)) continue
-      if (files.length >= budget.maxFiles) {
+      if (sensitive && !isDeclaredSpecPath(rel)) continue
+      if (files.length + withheldSpecPaths.length >= budget.maxFiles) {
         truncated += 1
         continue
       }
       let text: boolean
       try {
         stamper.stamp(rel)
+        if (sensitive) {
+          withheldSpecPaths.push(rel) // the spec reader opens it and reports a failed read itself
+          continue
+        }
         text = isTextFile(join(abs, entry.name))
       } catch {
         truncated += 1 // unreadable file: counted, never silently dropped
@@ -211,7 +233,7 @@ export function walkRepoTopology(
     repoTree: renderRepoTree(files, telemetry, prunedDirs),
     telemetry,
   }
-  return { digest, seal: stamper.seal() }
+  return { digest, withheldSpecPaths, seal: stamper.seal() }
 }
 
 const histogram = (exts: readonly string[]): string =>
