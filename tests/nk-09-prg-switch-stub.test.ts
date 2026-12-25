@@ -124,9 +124,7 @@ async function prove(t: TestContext, variant: Variant, script: string) {
   t.after(() => rt.dispose())
   const args = { oracle: 'tenancy_canary', mode: 'read', script }
   const out = await rt.kernel.runProofScript(args as Parameters<typeof rt.kernel.runProofScript>[0])
-  const seen = [
-    ...new Set(app.hits.flatMap(h => /GET \/seen\/(\S+)/.exec(h)?.[1] ?? [])),
-  ]
+  const seen = [...new Set(app.hits.flatMap(h => /GET \/seen\/(\S+)/.exec(h)?.[1] ?? []))]
   return {
     out,
     hits: app.hits,
