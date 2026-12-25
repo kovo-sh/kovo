@@ -1,6 +1,6 @@
 /**
  * Transport configuration for the RequestBroker Layer-1 transport (split from `transport.ts`):
- * header profiles, egress proxy parsing and mTLS material loading. All parsing fails closed.
+ * header profiles, the shared request header section, egress proxy parsing and mTLS material loading. All parsing fails closed.
  */
 import { readFileSync, statSync } from 'node:fs'
 import ipaddr from 'ipaddr.js'
@@ -9,37 +9,15 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import { PROFILE_FORBIDDEN } from '../../core/http/hop-by-hop.ts'
 import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
 import { isMetadataOrLinkLocalAddress } from '../egress/gateway.ts'
+import { TransportConfigError } from '../egress/wire-stream.ts'
+import type { EgressProxy, MtlsMaterial } from '../egress/wire-stream.ts'
+
+export { TransportConfigError } from '../egress/wire-stream.ts'
+export type { EgressProxy, MtlsMaterial } from '../egress/wire-stream.ts'
 
 // ---------------------------------------------------------------------------
 // Configuration (all fail-closed)
 // ---------------------------------------------------------------------------
-
-export class TransportConfigError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'TransportConfigError'
-  }
-}
-
-export type EgressProxy = {
-  /** Scheme of the proxy listener. `socks5h` is refused: it re-resolves the target name at the proxy (DNS rebind). */
-  protocol: 'http:' | 'https:' | 'socks5:'
-  host: string
-  port: number
-  /** Base64 `Proxy-Authorization` value for HTTP proxies. */
-  authorization?: string
-  username?: string
-  password?: string
-}
-
-export type MtlsMaterial = {
-  certPath: string
-  keyPath: string
-  caPath?: string
-  cert: string
-  key: string
-  ca?: string
-}
 
 export type HeaderProfile = {
   userAgent?: string
@@ -309,4 +287,31 @@ export function fillHeaderProfileGaps(
     const lower = name.toLowerCase()
     if (headers[lower] === undefined) headers[lower] = value
   }
+}
+
+declare const profiledRequestHeadersBrand: unique symbol
+
+/**
+ * An outbound Layer-1 request header section: the caller's headers after the header profile plus the transport defaults
+ * (`user-agent`, `accept-encoding`; never `accept`: the broker records the caller's negotiation plane, so an absent
+ * `Accept` stays absent on the wire, COUNCIL-ARM-IDENTITY W0-NEG c60-54db0bb06b). Minted only by
+ * {@link finalizeRequestHead}, so a raw caller bag cannot reach a routed dial as a finished section. The route may still
+ * set fields it computes itself (`host`, `content-length`, `proxy-authorization`).
+ */
+export type ProfiledRequestHeaders = Record<string, string> & {
+  readonly [profiledRequestHeadersBrand]: true
+}
+
+/**
+ * The one request header section of every HTTP/2, proxied and mTLS dial. The caller's content-type (or its absence) is
+ * sent unchanged; none is invented for a body.
+ */
+export function finalizeRequestHead(
+  config: TransportConfig,
+  headers: HeaderBag,
+): ProfiledRequestHeaders {
+  const head = applyHeaderProfile(config, headers)
+  head['user-agent'] ??= defaultUserAgent
+  head['accept-encoding'] ??= 'gzip, deflate, br'
+  return head as ProfiledRequestHeaders
 }

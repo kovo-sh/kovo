@@ -15,7 +15,7 @@ import { EgressDeniedError, resolveAndValidateHost } from '../src/server/boundar
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { TransportConfigError } from '../src/server/boundary/transport/transport-config.ts'
-import { httpProxyTunnel, openStream } from '../src/server/boundary/transport/transport-socket.ts'
+import { httpProxyTunnel, openPinnedWireStream } from '../src/server/boundary/egress/wire-stream.ts'
 import { resolveTransportConfig } from '../src/server/boundary/transport/transport.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -202,13 +202,15 @@ async function captureFirstLine(run: (port: number) => Promise<unknown>): Promis
 test('P2-1 transport: HTTP CONNECT names the pinned IP (IPv6 bracketed) and socks5h is refused', async () => {
   const proxyAt = (port: number) => ({ protocol: 'http:' as const, host: '127.0.0.1', port })
   const v4 = await captureFirstLine(port =>
-    openStream(
+    openPinnedWireStream(
       new URL('https://app.example.test/'),
-      { address: '93.184.216.34', family: 4 },
+      { address: '93.184.216.34' },
       AbortSignal.timeout(2_000),
       {
         rejectUnauthorized: true,
         proxy: proxyAt(port),
+        mtls: null,
+        alpn: null,
       },
     ),
   )

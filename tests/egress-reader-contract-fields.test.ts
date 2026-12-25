@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { createServer, get as httpGet, type IncomingMessage } from 'node:http'
+import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { PassThrough } from 'node:stream'
 import { test, type TestContext } from 'node:test'
@@ -22,8 +22,12 @@ import { egressRawHttp1 } from '../src/server/boundary/egress/gateway.ts'
 import { readCappedResponseBody } from '../src/server/boundary/egress/gateway-http1.ts'
 import type { CappedResponseBody } from '../src/server/boundary/egress/gateway-http1.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
-import { readProxiedHttp1Response } from '../src/server/boundary/transport/transport-proxy-h1.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import {
+  createHttpTransport,
+  resolveTransportConfig,
+} from '../src/server/boundary/transport/transport.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const CUSTODY = ['rawBytes', 'locationCount', 'headerTruncated', 'setCookieLineTruncated']
@@ -233,28 +237,19 @@ test('pinned HTTP/1.1 dial settles wire custody and nothing outside EgressRawHtt
 })
 
 test('proxied HTTP/1.1 reader settles the same wire custody as the direct dial (body + HEAD)', async t => {
-  const origin = await h1Loopback(t)
+  // The loopback server answers an absolute-form request as an `http:` egress proxy would.
+  const port = Number(new URL(await h1Loopback(t)).port)
+  const transport = createHttpTransport(
+    resolveTransportConfig({}, { proxy: { protocol: 'http:', host: '127.0.0.1', port } }),
+    async () => assert.fail('a proxied request reached the direct dial'),
+    liveHostRuntime,
+  )
+  t.after(() => transport.close())
+  const lo = { address: '127.0.0.1', family: 4 }
   for (const method of ['GET', 'HEAD']) {
-    const res = await new Promise<RawHttpResponse>((resolve, reject) => {
-      let done = false
-      httpGet(`${origin}/x`, { agent: false, method }, (msg: IncomingMessage) => {
-        readProxiedHttp1Response(msg, {
-          methodName: method,
-          readBody: true,
-          cap: 1024,
-          wholeBodyMaxBytes: null,
-          tls: undefined,
-          egressIp: undefined,
-          isDone: () => done,
-          markDone: () => {
-            done = true
-          },
-          trackDecomp: () => {},
-          resolve,
-          fail: reject,
-        })
-      }).once('error', reject)
-    })
+    const signal = AbortSignal.timeout(4_000)
+    const options = { method, readBody: true, maxBodyBytes: 1024 }
+    const res = await transport(new URL('http://contract.local/x'), lo, signal, options)
     assert.deepEqual(res.rawBytes, method === 'GET' ? BINARY_BODY : Buffer.alloc(0))
     assert.equal(res.locationCount, 2)
     assert.equal(res.headerTruncated, true)

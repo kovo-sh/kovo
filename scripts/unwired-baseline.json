@@ -48,7 +48,6 @@
     }
   ],
   "baselinedExports": [
-    "src/server/boundary/egress/gateway-race-barrier.ts::executeSynchronizedBurst",
     "src/server/boundary/transport/broker-origin-remap.ts::createGrantLoopbackOriginRemap",
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTAINER_DIR",
@@ -76,12 +75,6 @@
     "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential"
   ],
   "ticketedAdditions": [
-    {
-      "key": "src/server/boundary/egress/gateway-race-barrier.ts::executeSynchronizedBurst",
-      "owner": "w0-b3-h1-wire-race-barrier",
-      "ticket": "C92-W1-BURST-RACE-BARRIER-WIRING",
-      "expires": "2027-01-31"
-    },
     {
       "key": "src/server/boundary/transport/broker-origin-remap.ts::createGrantLoopbackOriginRemap",
       "owner": "c58-w0-broker-origin-remap",

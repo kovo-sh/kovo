@@ -29,7 +29,10 @@ import { CREDENTIAL_HEADERS, RFC_CREDENTIAL_HEADERS } from '../../core/http/cred
 import { CONNECTION_SPECIFIC, HOP_BY_HOP_HEADERS } from '../../core/http/hop-by-hop.ts'
 import { toLosslessHeaderList } from '../../core/http/header-planes.ts'
 import type { LosslessHeaderList, RawCallerHeaders } from '../../core/http/header-planes.ts'
+import type { WireBodyCapture } from '../../core/http/wire-contracts.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
+import { parseRawHeadersNullProto } from './gateway-headers.ts'
+import { readWireBody } from './wire-body-reader.ts'
 
 /** The registered routes of a project's lab (the `gate` variant). */
 export type LabGateRoutes = Extract<LabVendorRoutes, { kind: 'gate' }>
@@ -314,6 +317,38 @@ function errorCode(error: unknown): string {
   return String(error)
 }
 
+/** The page's whole body, or why there is none: a browser is never given a cut or unreadable vendor page. */
+function vendorPageBody(
+  host: string,
+  capture: WireBodyCapture,
+):
+  | { readonly kind: 'page'; readonly bytes: Buffer }
+  | Extract<LabVendorOutcome, { kind: 'refused' }> {
+  switch (capture.kind) {
+    case 'bodiless':
+      return { kind: 'page', bytes: Buffer.alloc(0) }
+    case 'complete':
+      return { kind: 'page', bytes: capture.rawBytes }
+    case 'stream_horizon':
+      return capture.horizon.linksTruncated
+        ? refused('vendor_unreachable', `The faked vendor host ${host} never ended its stream.`)
+        : { kind: 'page', bytes: capture.rawBytes }
+    case 'truncated':
+      return refused(
+        'response_too_large',
+        `The faked vendor page at ${host} exceeded ${capture.capBytes} bytes.`,
+      )
+    case 'unsupported_encoding':
+    case 'decode_error':
+      return refused(
+        'vendor_unreachable',
+        `The faked vendor page at ${host} is not readable as ${capture.contentEncoding}.`,
+      )
+    default:
+      return assertNever(capture, 'WireBodyCapture')
+  }
+}
+
 async function exchangeThroughGate(
   match: Extract<LabVendorMatch, { kind: 'vendor' }>,
   req: LabVendorRequest,
@@ -380,48 +415,43 @@ async function exchangeThroughGate(
         ),
       )
       request.once('response', res => {
-        const chunks: Buffer[] = []
-        let size = 0
-        res.on('data', (chunk: Buffer) => {
-          size += chunk.length
-          if (size > BROKER_RESPONSE_BODY_HARD_MAX_BYTES) {
-            res.destroy()
-            finish(
-              refused(
-                'response_too_large',
-                `The faked vendor page at ${match.host} exceeded ${BROKER_RESPONSE_BODY_HARD_MAX_BYTES} bytes.`,
-              ),
-            )
-            return
-          }
-          chunks.push(chunk)
-        })
-        res.once('error', error =>
-          finish(
-            refused(
-              'vendor_unreachable',
-              `The faked vendor host ${match.host} broke off (${errorCode(error)}).`,
-            ),
-          ),
-        )
-        res.once('end', () => {
-          const lines: Array<readonly [string, string]> = []
-          for (let i = 0; i + 1 < res.rawHeaders.length; i += 2) {
-            const name = res.rawHeaders[i]!
-            if (!droppedResponseHeader(name.toLowerCase()))
-              lines.push([name, res.rawHeaders[i + 1]!])
-          }
-          const raw = res.headers['set-cookie']
-          finish({
-            kind: 'answered',
-            response: {
-              status: res.statusCode ?? 502,
-              headers: toLosslessHeaderList(lines),
-              body: Buffer.concat(chunks),
-            },
-            setCookies: raw === undefined ? [] : raw,
-          })
-          stream.end()
+        const rawHeaders = parseRawHeadersNullProto(res.rawHeaders)
+        const status = res.statusCode ?? 502
+        const brokeOff = (error: unknown) =>
+          refused(
+            'vendor_unreachable',
+            `The faked vendor host ${match.host} broke off (${errorCode(error)}).`,
+          )
+        readWireBody({
+          wire: res,
+          exchange: { method: req.method, status },
+          headers: rawHeaders,
+          cap: BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
+          wholeBodyMaxBytes: null,
+          label: 'Lab vendor response',
+          isDone: () => settled,
+          wireComplete: () => res.complete,
+          cancelWire: () => res.destroy(),
+          trailers: () => res.trailers,
+          fail: error => finish(brokeOff(error)),
+          settle: (capture, headers) => {
+            const body = vendorPageBody(match.host, capture)
+            if (body.kind === 'refused') return finish(body)
+            const lines: Array<readonly [string, string]> = []
+            for (let i = 0; i + 1 < res.rawHeaders.length; i += 2) {
+              const name = res.rawHeaders[i]!
+              const lower = name.toLowerCase()
+              // `headers` describes the settled body: a decoded one no longer has its coding.
+              if (!droppedResponseHeader(lower) && Object.hasOwn(headers, lower))
+                lines.push([name, res.rawHeaders[i + 1]!])
+            }
+            finish({
+              kind: 'answered',
+              response: { status, headers: toLosslessHeaderList(lines), body: body.bytes },
+              setCookies: rawHeaders['set-cookie'] ?? [],
+            })
+            stream.end()
+          },
         })
       })
       if (req.body !== null) request.end(req.body)

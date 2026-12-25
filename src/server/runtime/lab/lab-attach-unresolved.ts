@@ -7,7 +7,7 @@
  *     host-native app all accept it alike.
  * An engine fault rejects.
  */
-import { connectTcp } from '../../boundary/transport/transport-socket.ts'
+import { connectTcp } from '../../boundary/egress/wire-stream.ts'
 import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { unsettled } from './lab-s0-forkability.ts'

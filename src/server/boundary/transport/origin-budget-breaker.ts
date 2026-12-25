@@ -26,7 +26,7 @@ import { isPrincipalCredentialHeader } from '../../core/http/credential-headers.
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import { cookieValueStrength } from '../identity/cookie-ablation.ts'
-import { wireFailureOf, type WireFailureKind } from './transport-h2.ts'
+import { wireFailureOf, type WireFailureKind } from '../egress/wire-stream.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export type OriginBudgetDenialReason = 'budget_exhausted' | 'origin_quarantined'
@@ -539,6 +539,7 @@ const TIMEOUT_TABLE: {
 } = {
   wireFailure: {
     connect_timeout: 'wire', headers_timeout: 'wire', body_timeout: 'wire', deadline_abort: 'abort', h2_unavailable: null,
+    h2_stream_closed_before_headers: null,
   },
   name: new Map([
     ['TimeoutError', 'wire'], ['ConnectTimeoutError', 'wire'], ['HeadersTimeoutError', 'wire'], ['BodyTimeoutError', 'wire'],

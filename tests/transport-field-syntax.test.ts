@@ -24,7 +24,7 @@ import {
   validateCallerHeaders,
 } from '../src/server/boundary/transport/request-admission.ts'
 import { crlf } from '../src/server/boundary/transport/transport-config.ts'
-import { httpProxyTunnel } from '../src/server/boundary/transport/transport-socket.ts'
+import { httpProxyTunnel } from '../src/server/boundary/egress/wire-stream.ts'
 import { WebSocketSession } from '../src/server/boundary/transport/transport.ts'
 
 const TEST_OPTS = { timeout: 5_000 }
