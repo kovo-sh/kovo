@@ -262,7 +262,7 @@ type CodeGraphStageWait = 'settled' | 'timeout' | 'aborted'
  * outcomes are counted (`surface.code_graph.stage_wait_{timeout,aborted}`). The timer and the abort listener are
  * released on every outcome, so nothing outlives the wait.
  */
-async function awaitCodeGraphStage(
+export async function awaitCodeGraphStage(
   runtime: HostRuntime,
   build: Promise<void>,
   signal: AbortSignal,

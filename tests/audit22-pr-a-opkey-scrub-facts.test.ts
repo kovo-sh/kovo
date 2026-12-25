@@ -205,7 +205,7 @@ describe('(c) uncollected_reports footer fact', () => {
     secondsLeft: null,
     activeChildren: 0,
     activeModes: { finder: 0, prover: 0 },
-    unassignedLeads: 0,
+    unassignedLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
     maxChildren: 2,
     uncollectedReports,
     provesRun: { authz: 0, nonAuthz: 0 },
@@ -218,7 +218,7 @@ describe('(c) uncollected_reports footer fact', () => {
     surfaceCollapse: '',
     boardLeads: 0,
     refusedWrites: 0,
-    anchoredDirs: 0,
+    anchoredDirs: { anchored: 0, total: 0 },
     surface: EMPTY_TALLY,
     routeCoverageFile: null,
   })

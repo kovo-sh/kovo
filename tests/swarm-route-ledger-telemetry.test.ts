@@ -207,7 +207,7 @@ describe('(d) Root footer delta', () => {
       'left=$1.00 (50%) / 9s active_children=0 unassigned_leads=3 live_routes=4',
     )
     const same = renderRootFooterDelta(footer(3), first.state)
-    assert.equal(same.text, 'left=$1.00 (50%) / 9s')
+    assert.equal(same.text, 'left=$1.00 (50%) / 9s unassigned_leads=3', 'open leads stand')
     const cleared = renderRootFooterDelta(footer(0), same.state)
     assert.equal(cleared.text, 'left=$1.00 (50%) / 9s unassigned_leads=none')
     assert.equal(renderRootFooterDelta(footer(0), cleared.state).text, 'left=$1.00 (50%) / 9s')

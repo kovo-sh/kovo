@@ -27,10 +27,11 @@ export const EMPTY_COVERAGE: RouteCoverageFacts = {
 
 export const emptySurfaceHost = (): Pick<
   RootSurfaceHost,
-  'refusedWrites' | 'anchoredDirs' | 'surfaceTally' | 'routeCoverage'
+  'refusedWrites' | 'anchoredDirs' | 'liveSourceDirs' | 'surfaceTally' | 'routeCoverage'
 > => ({
   refusedWrites: () => [],
   anchoredDirs: () => [],
+  liveSourceDirs: () => ({ kind: 'black_box' }),
   surfaceTally: () => EMPTY_TALLY,
   routeCoverage: () => EMPTY_COVERAGE,
 })

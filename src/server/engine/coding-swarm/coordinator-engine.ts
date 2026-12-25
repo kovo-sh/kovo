@@ -52,6 +52,7 @@ import {
   type OracleClassSplit,
   type RootOrchestrationHost,
 } from './root-orchestration.ts'
+import { readLiveSourceDirs } from './live-source-dirs.ts'
 import { bindOriginLiveness, type OriginLivenessMonitor } from './origin-liveness.ts'
 import { authenticatedPersonaSends } from './persona-auth-401-rate.ts'
 import { personaExchangeCounts } from './persona-exchange-coverage.ts'
@@ -262,6 +263,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       },
     })
     pool = p
+    const liveSourceDirs = readLiveSourceDirs(srt.repo?.rootDir ?? null, counter)
     const orchestrator = new RootOrchestrator({
       cfg,
       board: ctx.board,
@@ -289,6 +291,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         personaExchanges: () => personaExchangeCounts(ctx.ledger.sendsByPersona, srt.personas),
         refusedWrites: () => refusedWrites.rows(),
         anchoredDirs: () => sourceRoutes.anchoredDirs(),
+        liveSourceDirs: () => liveSourceDirs,
         surfaceTally: () => routeLedger.tally(),
         routeCoverage: () => rounds.routeCoverage(),
         spendUsd: () => srt.telemetry.spendUsd(),
