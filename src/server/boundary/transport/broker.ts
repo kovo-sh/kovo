@@ -68,7 +68,6 @@ import {
 } from './broker-redeemed-tokens.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { ExchangeHopState } from './broker-exchange-stages.ts'
-import { isJsonDocumentBody } from './broker-exchange-wire-binding.ts'
 
 // Public surface re-exported from the split broker modules (every symbol `broker.ts` exported before the split).
 export {
@@ -97,7 +96,7 @@ export type Transport = (
   options?: {
     method?: string
     headers?: Record<string, string>
-    body?: string
+    body?: string | Buffer
     maxBodyBytes?: number
     /** Also deliver a body past `maxBodyBytes` whole (`RawHttpResponse.wholeBytes`), up to this many bytes. */
     wholeBodyMaxBytes?: number
@@ -273,23 +272,7 @@ function decodeCsrfValue(raw: string): string {
   }
 }
 
-function defaultTransport(
-  url: URL,
-  address: PublicAddress,
-  signal: AbortSignal,
-  options?: {
-    method?: string
-    headers?: Record<string, string>
-    body?: string | undefined
-    maxBodyBytes?: number
-    wholeBodyMaxBytes?: number
-    readBody?: boolean
-    rejectUnauthorized?: boolean
-    tenantId?: string | null
-    killSwitch?: GlobalKillSwitch
-    rawPath?: string
-  },
-): Promise<RawHttpResponse> {
+const defaultTransport: Transport = (url, address, signal, options) => {
   const wireUrl =
     options?.rawPath && !rawWirePathOf(url)
       ? bindRawWirePath(new URL(url.href), options.rawPath)
@@ -301,11 +284,7 @@ function defaultTransport(
     'User-Agent': 'Kovo/2 defensive evidence review',
     ...(options?.headers ?? {}),
   }
-  const hasContentType = Object.keys(headers).some(name => name.toLowerCase() === 'content-type')
-  if (!hasContentType && isJsonDocumentBody(options?.body)) headers['Content-Type'] = 'application/json'
-  if (options?.body !== undefined) {
-    headers['Content-Length'] = String(Buffer.byteLength(options.body))
-  }
+  if (options?.body !== undefined) headers['Content-Length'] = String(Buffer.byteLength(options.body))
   return EgressGateway.egressRawHttp1(wireUrl, address, {
     method: options?.method ?? 'GET',
     headers,

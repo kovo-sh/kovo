@@ -199,7 +199,7 @@ export function extractTlsMetadata(socket: TLSSocket, hostname: string): TlsMeta
 export type HttpTransportOptions = {
   method?: string
   headers?: NonNullable<HeaderBag>
-  body?: string
+  body?: string | Buffer
   maxBodyBytes?: number
   /** Also deliver a body past `maxBodyBytes` whole (`RawHttpResponse.wholeBytes`), up to this many bytes. */
   wholeBodyMaxBytes?: number

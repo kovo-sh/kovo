@@ -1,6 +1,6 @@
 /**
  * Request-broker pure helpers shared across layers: multipart encoding, caller-header
- * canonicalization, redirect header stripping, and the public-root
+ * canonicalization, and the public-root
  * observation classifiers (security headers, CORS, Set-Cookie summaries).
  *
  * Split out of `broker-http.ts` (behavior-preserving, verbatim moves).
@@ -14,7 +14,6 @@ import {
   setCookieLines,
   type SetCookieLine,
 } from '../../core/http/html-wire-codec.ts'
-import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { encodeWireMultipart } from '../../core/http/multipart-rfc2046.ts'
 import { multipartBoundaryOf } from '../../protocol/codecs/multipart-envelope.ts'
@@ -58,13 +57,6 @@ export function preferredPinnedAddress(addresses: readonly PublicAddress[]): Pub
 }
 
 const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
-
-export const crossOriginSensitiveHeaders: ReadonlySet<string> = CREDENTIAL_HEADERS
-const POST_TO_GET_CONTENT_HEADERS: Readonly<Record<string, true>> = {
-  'content-type': true,
-  'content-encoding': true,
-  'content-length': true,
-}
 
 /** Strictly decode one `contentBase64` payload (canonical base64 only; never a lossy re-encode). */
 function decodeBinaryPart(part: BrokerMultipartPart, index: number): Buffer | null {
@@ -159,21 +151,6 @@ export function canonicalizeCallerHeaders(
   const checked = validateCallerHeaders(headers ?? undefined, options)
   if (!checked.ok) throw new BrokerDenied(checked.reason)
   return asRawCallerHeaders(checked.headers)
-}
-
-export function stripRedirectHeaders(
-  headers: HeaderBag,
-  crossOrigin: boolean,
-  postToGet: boolean,
-): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const [name, value] of Object.entries(headers ?? {})) {
-    const lower = name.toLowerCase()
-    if (crossOrigin && crossOriginSensitiveHeaders.has(lower)) continue
-    if (postToGet && Object.hasOwn(POST_TO_GET_CONTENT_HEADERS, lower)) continue
-    out[lower] = value
-  }
-  return out
 }
 
 function header(headers: IncomingHttpHeaders, key: string): string | undefined {

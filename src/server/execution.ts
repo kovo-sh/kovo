@@ -139,7 +139,7 @@ type CoordinatorTask = ExecCoordinatorTask
 function dialFixture(
   fixture: URL, signal: AbortSignal,
   o: {
-    method: string; headers: Record<string, string>; body: string | undefined; readBody: boolean
+    method: string; headers: Record<string, string>; body: string | Buffer | undefined; readBody: boolean
     cap: number; wholeBodyMaxBytes: number | null
   },
 ): Promise<RawHttpResponse & ResponseWireCustody> {

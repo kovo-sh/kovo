@@ -85,7 +85,7 @@ function makeFixtureBroker(fixturePort: number, resolveHost = appOrigin): Reques
       const res = await fetch(target, {
         method: opts?.method ?? 'GET',
         headers: opts?.headers,
-        body: opts?.body,
+        body: opts?.body?.toString(),
         signal,
         redirect: 'manual',
       })

@@ -267,7 +267,7 @@ export function withTransportDefaultHeaders(profiled: HeaderBag): ProfiledReques
  */
 export function buildH2RequestHeaders(
   config: TransportConfig,
-  options: { headers?: HeaderBag; body?: string },
+  options: { headers?: HeaderBag; body?: string | Buffer },
 ): ProfiledRequestHeaders {
   const headers = canonicalizeUniqueHeaders({ ...(options.headers ?? {}) }, 'HTTP/2 headers')
   if (config.headerProfile?.userAgent && headers['user-agent'] === undefined) {

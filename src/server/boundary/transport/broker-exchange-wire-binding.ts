@@ -13,22 +13,6 @@ import { learnBrowserEchoedCsrf } from './broker-exchange-cookie-stage.ts'
 import { bindCsrfCarrier, type CsrfCarrierBinding, type CsrfCarrierHop } from './broker-jar-csrf.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 
-/**
- * The broker defaults `Content-Type: application/json` only for a caller body that IS a JSON object/array document;
- * a raw non-JSON body sent without a caller content type goes out without one (never an invented media type).
- */
-export function isJsonDocumentBody(body: string | Buffer | undefined): body is string {
-  if (typeof body !== 'string') return false
-  const trimmed = body.trim()
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return false
-  try {
-    JSON.parse(trimmed)
-    return true
-  } catch {
-    return false
-  }
-}
-
 /** Wire-binding layer of `RequestBroker`. */
 export abstract class BrokerWireBindingBase extends BrokerExchangeStagesBase {
   /**

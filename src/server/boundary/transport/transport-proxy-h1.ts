@@ -23,7 +23,7 @@ import { openStream } from './transport-socket.ts'
  */
 export function buildProxyHttp1Headers(
   config: TransportConfig,
-  options: { headers?: HeaderBag; body?: string },
+  options: { headers?: HeaderBag; body?: string | Buffer },
 ): ProfiledRequestHeaders {
   const headers = withTransportDefaultHeaders(
     applyHeaderProfile(config, { ...(options.headers ?? {}) }),
