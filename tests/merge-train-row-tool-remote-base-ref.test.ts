@@ -35,6 +35,7 @@ import { formatGeneratedResetFailedLine } from '../scripts/lib/merge-train-gener
 import {
   fenceRatchetRegen,
   ratchetCopyDefect,
+  ratchetRegenVerdictOverBaseTree,
   seedShrinkOnlyCopy,
 } from '../scripts/lib/ratchet-regen-fence.mts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
@@ -496,4 +497,59 @@ test('a branch deleting a train-owned generated JSON is blamed (exit 1, ledgered
     rows.map(x => x.streams),
     [['agents/del']],
   )
+})
+
+test('ratchetRegenVerdictOverBaseTree: growth the base tree measures is carried, beyond it refuses, unmeasured fails closed', () => {
+  const doc = (files: Record<string, number>) => `${JSON.stringify({ files })}\n`
+  const committed = doc({ 'core/x.ts': 5 })
+  const baseTree = doc({ 'core/x.ts': 5, 'core/k.ts': 1 })
+  let measured = 0
+  const measure = () => {
+    measured++
+    return { kind: 'measured', text: baseTree } as const
+  }
+  // shrink-only over the committed copy: the base tree is never measured
+  const shrunk = ratchetRegenVerdictOverBaseTree(
+    doc({ 'core/x.ts': 3 }),
+    committed,
+    committed,
+    measure,
+  )
+  assert.deepEqual(shrunk, { kind: 'shrink-only' })
+  assert.equal(measured, 0)
+  // the base tree's own lagging hit: carried
+  const carried = doc({ 'core/x.ts': 3, 'core/k.ts': 1 })
+  assert.deepEqual(ratchetRegenVerdictOverBaseTree(carried, committed, committed, measure), {
+    kind: 'shrink-only',
+  })
+  assert.equal(measured, 1)
+  // raised past the base tree's measurement, or a key it lacks: the batch's growth
+  const grown = ratchetRegenVerdictOverBaseTree(
+    doc({ 'core/x.ts': 3, 'core/k.ts': 2, 'core/z.ts': 1 }),
+    committed,
+    committed,
+    measure,
+  )
+  assert.deepEqual(grown, {
+    kind: 'growth',
+    growth: [
+      'pre-regen: files core/k.ts 1 -> 2',
+      'pre-regen: +files core/z.ts',
+      'base: files core/k.ts 1 -> 2',
+      'base: +files core/z.ts',
+    ],
+  })
+  // no measurement: the strict verdict, its reason appended
+  const strict = ratchetRegenVerdictOverBaseTree(carried, committed, committed, () => ({
+    kind: 'unmeasured',
+    reason: 'generator failed',
+  }))
+  assert.deepEqual(strict, {
+    kind: 'growth',
+    growth: [
+      'pre-regen: +files core/k.ts',
+      'base: +files core/k.ts',
+      'base-tree: unmeasured (generator failed)',
+    ],
+  })
 })

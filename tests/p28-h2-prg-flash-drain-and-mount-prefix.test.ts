@@ -166,7 +166,6 @@ describe('loopback: PRG flash drain (one host-replayed bare owner GET)', () => {
         const out = await prove(`${SETUP(false)}${ONE_READBACK}`)
         assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
         assert.equal(out.reasonCode, 'setup_rejected_non2xx', `${twin}: ${JSON.stringify(out)}`)
-        assert.match(out.hint ?? '', /no longer serves it \(one-shot flash/, twin)
         // The host drained the flash with its one bare re-read of the form URL (never more than one per readback).
         const formGets = app.ownerGets.slice(before).filter(p => p === '/items/new')
         assert.ok(formGets.length >= 2 && formGets.length % 2 === 0, JSON.stringify(formGets))

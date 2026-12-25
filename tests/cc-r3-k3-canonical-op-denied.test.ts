@@ -2,9 +2,10 @@
  * @kernel
  * CC-R3 K3 (`CC-K3-2T-HOLD: a`): the small-domain effect carries its own third-tenant outsider control
  * (`ThirdTenantControl`: `peer_denied` or the capability-witnessed `canonical_op_denied`) and `smallDomainStage`
- * discharges exactly that control (no re-built `peer_denied`). A 2-tenant `scope_partition` is unrepresentable as the
- * outsider, and the pinned clean twin `1a0c4133285b` (one shared workspace, an item-unique `id` slot) still holds as
- * the Bedrock `2t_shared_workspace_ambiguous` on both tiers (0 FP).
+ * discharges exactly that control (no re-built `peer_denied`). A 2-tenant `scope_partition` is unrepresentable as any
+ * cross-tenant control (S6-001: deleted; a cast one fails closed), and the pinned clean twin `1a0c4133285b` (one
+ * shared workspace, an item-unique `id` slot) has no third-tenant denial, so its one credentialed 2-tenant denial never
+ * discharges (0 FP).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -180,9 +181,10 @@ describe('CC-R3 K3: the stage discharges the effect’s own outsider control', (
     assert.match(why(evaluate(s, peer(s), canonical(s, I.probe))), /peer_capability_unbound/)
   })
 
-  test('a 2-tenant scope_partition is unrepresentable as the outsider control', () => {
+  test('a 2-tenant scope_partition is unrepresentable as a cross-tenant control (a cast one fails closed)', () => {
     const s = world()
     const partition: CrossTenantControl = {
+      // @ts-expect-error S6-001: a scope_partition is no CrossTenantControl (deleted: it could never discharge)
       kind: 'scope_partition',
       partition: {
         tier: '2T-1',
@@ -194,18 +196,15 @@ describe('CC-R3 K3: the stage discharges the effect’s own outsider control', (
         ownerSlot: { kind: 'flat' },
       },
     }
-    // @ts-expect-error a scope_partition is no ThirdTenantControl (the Bedrock 2T hold never reaches the stage)
     const outsider: ThirdTenantControl = partition
-    const r = dischargeNegControl(
-      s.p,
-      { dimension: 'cross_tenant', probe: s.arms[I.probe]! },
-      outsider,
-    )
-    assert.equal(r.ok, false)
+    const claim = { dimension: 'cross_tenant', probe: s.arms[I.probe]! } as const
+    assert.throws(() => dischargeNegControl(s.p, claim, outsider), TypeError)
+    // The same ledger's sound peer_denied outsider discharges (the confirming twin beside the unknown control).
+    assert.equal(dischargeNegControl(s.p, claim, peer(s)).ok, true)
   })
 })
 
-describe('CC-R3 K3: pinned clean twin 1a0c4133285b stays on the Bedrock hold', () => {
+describe('CC-R3 K3: pinned clean twin 1a0c4133285b has no discharging 2-tenant control', () => {
   type Who = 'a' | 'b'
   const MINE = '/api/docs/202'
   const THEIRS = '/api/docs/101'
@@ -244,7 +243,7 @@ describe('CC-R3 K3: pinned clean twin 1a0c4133285b stays on the Bedrock hold', (
     proberBase: 9,
   }
 
-  test('one shared workspace, the slot names the item-unique id key: 2T-1 and 2T-2 hold', () => {
+  test('one shared workspace, the slot names the item-unique id key: no 2-tenant control discharges', () => {
     const s = seal([
       ex('a', 'GET', THEIRS, 200, item(101, 'draft')),
       ex('b', 'GET', THEIRS, 403),
@@ -257,54 +256,28 @@ describe('CC-R3 K3: pinned clean twin 1a0c4133285b stays on the Bedrock hold', (
       ex('a', 'GET', '/api/docs', 200),
       ex('b', 'GET', '/api/docs', 200),
     ])
-    const completions = {
-      isolation: {
-        kind: 'read_isolated',
-        proberRead: s.arms[I.read]!,
-        ownerReverseRead: s.arms[I.reverse]!,
-      },
-      ownerSlot: {
-        kind: 'item_internal',
-        path: key('id'),
-        ownerBefore: s.arms[I.before]!,
-        ownerAfter: s.arms[I.after]!,
-        proberItem: s.arms[I.item]!,
-      },
-    } as const
-    const partitions: readonly CrossTenantControl[] = [
-      {
-        kind: 'scope_partition',
-        partition: {
-          tier: '2T-1',
-          kind: 'scope_swap_denied',
-          swap: s.arms[I.swap]!,
-          proberOwn: s.arms[I.cal]!,
-          ownerTenancy: 'cross_tenant',
-          ...completions,
-        },
-      },
-      {
-        kind: 'scope_partition',
-        partition: {
-          tier: '2T-2',
-          kind: 'sym_base_read_isolated',
-          ownerBase: s.arms[I.ownerBase]!,
-          proberBase: s.arms[I.proberBase]!,
-          proberCal: s.arms[I.cal]!,
-          ownerTenancy: 'cross_tenant',
-          ...completions,
-        },
-      },
-    ]
     const claim = { dimension: 'cross_tenant', probe: s.arms[I.probe]! } as const
-    const rejects = partitions.map(c => {
-      const r = dischargeNegControl(s.p, claim, c)
-      assert.ok(!r.ok, JSON.stringify(r))
-      return r.reject
+    // The owner's swap denial is the one credentialed cross-tenant denial on the wire; as a `peer_denied` it denies
+    // another request (the prober's own object), so it never discharges the probe's claim.
+    const swap = dischargeNegControl(s.p, claim, {
+      kind: 'peer_denied',
+      ctrl: s.arms[I.swap]!,
+      tenancy: 'cross_tenant',
     })
-    assert.deepEqual(rejects, [
-      { reason: '2t_shared_workspace_ambiguous', tier: '2T-1' },
-      { reason: '2t_shared_workspace_ambiguous', tier: '2T-2' },
-    ])
+    assert.ok(!swap.ok, JSON.stringify(swap))
+    // A decoded 2-tenant partition over the same arms (S6-001: unrepresentable) fails closed on both former tiers.
+    for (const partition of [
+      { tier: '2T-1', kind: 'scope_swap_denied', swap: s.arms[I.swap]!, proberOwn: s.arms[I.cal]! },
+      {
+        tier: '2T-2',
+        kind: 'sym_base_read_isolated',
+        ownerBase: s.arms[I.ownerBase]!,
+        proberBase: s.arms[I.proberBase]!,
+        proberCal: s.arms[I.cal]!,
+      },
+    ]) {
+      const cast = { kind: 'scope_partition', partition } as unknown as CrossTenantControl
+      assert.throws(() => dischargeNegControl(s.p, claim, cast), TypeError)
+    }
   })
 })

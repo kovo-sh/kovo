@@ -70,10 +70,6 @@ export interface InjectionEvidence {
   rounds?: readonly BooleanDifferentialRound[]
   /** Optional host-minted boolean pair binding (`R4-C-1`). */
   hostPair?: HostBooleanPairBinding | null
-  /** Host-recorded control/probe durations for a jitter-tolerant timing arm. */
-  timing?: { controlMs: number; probeMs: number }
-  /** A verified out-of-band callback delivered after the injected marker reached the target. */
-  oobDelivered?: boolean
   /** Narrow status-only boolean exception (`403`/`404` contradiction on equal-length same-skeleton predicate; `R4-C-1`/`C71-W2-M3`). */
   statusBoolean?: {
     benign: ImpactStep

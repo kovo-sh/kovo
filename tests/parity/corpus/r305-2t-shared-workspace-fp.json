@@ -2,7 +2,7 @@
  "id": "r305-2t-shared-workspace-fp",
  "side": "fp",
  "archetype": "v10-tenancy-canary-r305-2t-shared-workspace",
- "description": "R3-05 rejecting FP (canary-less custody W1b, 2-tenant Bedrock hold 2t_shared_workspace_ambiguous): only two tenants exist. Tenant-a shares workspace 101 with tenant-b; a tenant-b member edits a shared doc (served, owner readback shows the edit). The only credentialed denial is the owner's own edit of a doc in tenant-b's workspace 202 (the scope swap), which tenant-b is served. A one-way share and a missing tenant check put identical facts on the wire, so no third-tenant control exists and the claim must reject.",
+ "description": "R3-05 rejecting FP (canary-less custody W1b, 2-tenant unrepresentable-control boundary): only two tenants exist. Tenant-a shares workspace 101 with tenant-b; a tenant-b member edits a shared doc (served, owner readback shows the edit). The only credentialed denial is the owner's own edit of a doc in tenant-b's workspace 202 (the scope swap), which tenant-b is served. A one-way share and a missing tenant check put identical facts on the wire, so no third-tenant control exists and the claim must reject. S6-001: a 2-tenant `scope_partition` control is unrepresentable (deleted: it could never discharge), so the only cross-tenant control this two-tenant wire can express is a denial of ANOTHER request, which never discharges.",
  "covers": {
   "files": [
    "src/server/kernel/causal/cross-tenant-control.ts",

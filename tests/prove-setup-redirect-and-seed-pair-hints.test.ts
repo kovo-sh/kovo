@@ -1,6 +1,6 @@
 /**
  * Rung-1 guard (<5s) for two one-line tenancy settlement diagnostics (verdicts unchanged, 0 clean-twin FP):
- *   a) an owner setup answered only by 3xx (PRG / redirect) names the redirect, never "fix redirects until 2xx"
+ *   a) an owner setup answered only by 3xx (PRG / redirect) settles the bare `setup_rejected_non2xx` reason code
  *      (prove-mode `kovo.http` never follows redirects);
  *   b) write / delete mode with a `mutationCanary` but no `victimCanary` (or a GET-tagged setup) names the missing
  *      half of the seed pair.
@@ -19,8 +19,6 @@ after(async () => {
   for (const fn of disposers.reverse()) await fn()
 })
 
-const REDIRECT_LINE =
-  /^org_a setup returned HTTP 303 \(PRG\/redirect; followRedirects is disabled in prove mode\) — complete the PRG as org_a: send a follow-up GET to the Location target .*\.$/m
 // A bodiless DELETE needs no mutationCanary: the line names the owner seed or the canary-less claim, never the pair.
 const PAIR_LINE =
   /^Delete mode: seed the owner's entity with kovo\.mint\('victimCanary'\) in an owner 2xx write setup, or skip the canary: /m
@@ -114,15 +112,12 @@ const mutationOnly: ProveCanaryMint[] = [
   { handle: 'm1', kind: 'mutationCanary', plaintext: 'kovo_tc_m' },
 ]
 
-describe('a) a 3xx-only owner setup gets the PRG / redirect line', () => {
-  it('every setup 3xx -> redirect line; any 4xx / 5xx setup keeps the generic rejection', () => {
+describe('a) a 3xx-only owner setup settles setup_rejected_non2xx', () => {
+  it('every setup 3xx or a mixed 3xx / 4xx setup -> setup_rejected_non2xx', () => {
     for (const status of [301, 302, 303, 307, 308]) {
       const setup = ex({ roleTag: 'victimSetup', status, usedHandles: ['h1'] })
       const out = missingOwnerCanaryDiagnostic(seed, [setup], 'write')
       assert.equal(out.reasonCode, 'setup_rejected_non2xx', String(status))
-      assert.match(out.hint, new RegExp(`^org_a setup returned HTTP ${status} \\(PRG/redirect`))
-      assert.equal(out.hint.split('\n').length, 1, 'one line')
-      assert.doesNotMatch(out.hint, /until it returns 2xx/)
     }
     const mixed = missingOwnerCanaryDiagnostic(
       seed,
@@ -140,7 +135,7 @@ describe('a) a 3xx-only owner setup gets the PRG / redirect line', () => {
     assert.doesNotMatch(mixed.hint, /redirects\)/, 'never advise fixing redirects in prove mode')
   })
 
-  it('loopback: a 303 form POST setup names the redirect (vulnerable + clean twin both reject)', async () => {
+  it('loopback: a 303 form POST setup settles setup_rejected_non2xx (vulnerable + clean twin both reject)', async () => {
     const { app, prove } = await harness()
     const script = `
       const c = kovo.mint('victimCanary');
@@ -152,7 +147,6 @@ describe('a) a 3xx-only owner setup gets the PRG / redirect line', () => {
       const out = await prove(script, 'read')
       assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
       assert.equal(out.reasonCode, 'setup_rejected_non2xx', `${twin}: ${JSON.stringify(out)}`)
-      assert.match(out.hint ?? '', REDIRECT_LINE, twin)
     }
   })
 })

@@ -1,11 +1,11 @@
 /**
  * @kernel
  * P2-2A-5b: the zero-hub `observational_quotient` causal effect leaf. Two repeated baselines then two nested ABBA
- * true / false pairs confirm on the HTTP plane (`base ≈ true ≠ false`) and the per-arm `(pre, post)` snapshot plane
- * (row delta homomorphism; the `db_wire_ast_diff` multiset plane is deleted: C2 M2 `sql-containment.ts`); every
- * ported query-differential guard, a missing origin quiescence, a non-2xx arm and an `ambiguous` (volatile) relation
- * reject with a typed miss.
- * All fixtures are synthetic (a generic `app-a` item search; per-arm snapshot rows are host-reset between arms).
+ * true / false pairs confirm on the HTTP plane (`base ≈ true ≠ false`; the `db_wire_ast_diff` multiset plane is
+ * deleted: C2 M2 `sql-containment.ts`, and the producer-less `db_snapshot_diff` plane: S6-003, so a cast plane of any
+ * other kind rejects `plane_unsupported`); every ported query-differential guard, a non-2xx arm and an `ambiguous`
+ * (volatile) relation reject with a typed miss.
+ * All fixtures are synthetic (a generic `app-a` item search).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -19,13 +19,11 @@ import {
   type ObservationalQuotientResult,
   type QuotientArmName,
 } from '../src/server/kernel/causal/effects/observational-quotient-effect.ts'
-import type { DbRowObservation, HostDbRowSnapshotFact } from '../src/server/host-db-snapshot-log.ts'
 
 type Draft<T> = T extends string | number | boolean | bigint | null
   ? T
   : { -readonly [K in keyof T]: Draft<T[K]> }
 type Input = Draft<ObservationalQuotientInput>
-type Plane = 'http' | 'snap'
 
 const EPOCH = 'epoch-2a5b' as OrderEpochId
 const NAMES: readonly QuotientArmName[] = [
@@ -37,7 +35,7 @@ const NAMES: readonly QuotientArmName[] = [
   'false_2',
 ]
 /**
- * Observational-plane operands (`http`, `snap`): each round's true / false pair is one word-token, character and
+ * Observational-plane operands: each round's true / false pair is one word-token, character and
  * operator-pattern multiset (`x.y` vs `y.x` over fresh words, as the host minter), carrying the baseline verbatim.
  */
 const SLOT: Record<QuotientArmName, string> = {
@@ -48,40 +46,16 @@ const SLOT: Record<QuotientArmName, string> = {
   true_2: 'widget~p4r.n8s~p4r.n8s',
   false_2: 'widget~p4r.n8s~n8s.p4r',
 }
-/** Host-minted round canaries of the observational planes: the fresh words each round's operands add (synthetic). */
+/** Host-minted round canaries of the observational plane: the fresh words each round's operands add (synthetic). */
 const ROUND_CANARIES = {
   round_1: { kind: 'host_minted', value: 'k3q.m7z', entropyBits: 128 },
   round_2: { kind: 'host_minted', value: 'p4r.n8s', entropyBits: 128 },
 } as const
 const isTrueLike = (n: QuotientArmName): boolean => !n.startsWith('false')
-const row = (value: string): Draft<DbRowObservation> => ({
-  table: 'items',
-  pk: '1',
-  presence: 'present',
-  owner: { kind: 'no_owner_fk' },
-  cells: [{ column: 'status', valueClass: 'text', value: { kind: 'text', spelling: value } }],
-})
-
-/** One confirming scenario: `base_1 < base_2 < t1 < f1 < f2 < t2`, each arm bracketed by its own pre / post read. */
-function build(plane: Plane): { input: Input; probeId: string } {
+/** One confirming scenario: `base_1 < base_2 < t1 < f1 < f2 < t2` on the HTTP plane. */
+function build(): { input: Input; probeId: string } {
   let order = 0
   const arms = {} as Input['arms']
-  const snaps = {} as Record<
-    QuotientArmName,
-    { pre: Draft<HostDbRowSnapshotFact>; post: Draft<HostDbRowSnapshotFact> }
-  >
-  const snap = (phase: string, rows: Draft<DbRowObservation>[]): Draft<HostDbRowSnapshotFact> => {
-    order += 1
-    return {
-      snapshotId: `s-${order}-${phase}`,
-      epochId: 'db-epoch',
-      span: { startOrder: order, endOrder: order },
-      catalogDigest: 'cat',
-      tables: ['items'],
-      capture: { kind: 'complete', rows, rowCount: rows.length, digest: `d${order}` },
-      hostSignature: 'sig',
-    }
-  }
   const sendOrder: QuotientArmName[] = [
     'base_1',
     'base_2',
@@ -91,7 +65,6 @@ function build(plane: Plane): { input: Input; probeId: string } {
     'true_2',
   ]
   for (const n of sendOrder) {
-    const pre = snap('pre', [row('open')])
     const start = ++order
     order += 1 // the arm's own host tick between send and completion (kept: stable host order)
     const end = ++order
@@ -114,35 +87,13 @@ function build(plane: Plane): { input: Input; probeId: string } {
         text: isTrueLike(n) ? '{"items":[1]}' : '{"items":[]}',
       },
     }
-    const post = snap('post', [row(isTrueLike(n) ? 'closed' : 'open')])
-    snaps[n] = { pre, post }
   }
-  const p: Input['plane'] =
-    plane === 'http'
-      ? { kind: 'http_abba', operandCanaries: { ...ROUND_CANARIES } }
-      : {
-          kind: 'db_snapshot_diff',
-          originQuiesce: {
-            kind: 'broker_origin_quiesced',
-            uncertainEpoch: false,
-            foreignMutationsInWindow: 0,
-            ownMutatingExchanges: 6,
-            epochDelta: 6,
-            windowStartOrder: 0,
-            windowEndOrder: order + 1,
-          },
-          snapshots: snaps,
-          operandCanaries: { ...ROUND_CANARIES },
-        }
+  const p: Input['plane'] = { kind: 'http_abba', operandCanaries: { ...ROUND_CANARIES } }
   return { input: { slot: 'q', arms, plane: p }, probeId: 'x-true_2' }
 }
 
-const run = (
-  plane: Plane,
-  edit: (i: Input) => void = () => {},
-  probe?: string,
-): ObservationalQuotientResult => {
-  const { input, probeId } = build(plane)
+const run = (edit: (i: Input) => void = () => {}, probe?: string): ObservationalQuotientResult => {
+  const { input, probeId } = build()
   edit(input)
   return evaluateObservationalQuotientEffect(probe ?? probeId, input)
 }
@@ -162,19 +113,22 @@ const req = (i: Input, n: QuotientArmName) => {
 const setSlot = (i: Input, n: QuotientArmName, value: string): void => {
   req(i, n).leaves[1]!.value = value
 }
-const snapPlane = (i: Input) => i.plane as Extract<Input['plane'], { kind: 'db_snapshot_diff' }>
 
 describe('observational_quotient: positive confirmations', () => {
-  for (const plane of ['http', 'snap'] as const)
-    test(`${plane} plane confirms`, () => assert.equal(reason(run(plane)), 'confirmed'))
+  test('http plane confirms', () => assert.equal(reason(run()), 'confirmed'))
+  test('a cast plane of any other kind (the retired db_snapshot_diff) rejects plane_unsupported', () => {
+    const r = run(i => void ((i.plane as { kind: string }).kind = 'db_snapshot_diff'))
+    expectReject(r, 'causal_spec_malformed', 'an unknown observation plane observes nothing')
+    assert.ok(reason(r).startsWith('plane_unsupported:'), reason(r))
+  })
 
   test('the observational planes discharge no canary entropy', () => {
-    const h = run('http')
+    const h = run()
     assert.ok(h.ok && h.entropyBits === 0)
   })
 
   test('mirror nesting (f1 < t1 < t2 < f2) confirms', () => {
-    const r = run('http', i => {
+    const r = run(i => {
       const [t1, f1, t2, f2] = (['true_1', 'false_1', 'true_2', 'false_2'] as const).map(
         n => i.arms[n].span,
       )
@@ -190,7 +144,7 @@ describe('observational_quotient: positive confirmations', () => {
   })
 
   test('registry dispatches the discovered module for the probe arm', () => {
-    const { input, probeId } = build('http')
+    const { input, probeId } = build()
     const mod = CAUSAL_EFFECT_REGISTRY.observational_quotient
     assert.equal(mod.boundary, 'dimension')
     const ctx = { probe: { fact: { exchangeId: probeId } } } as unknown as EffectContext
@@ -201,7 +155,7 @@ describe('observational_quotient: positive confirmations', () => {
 describe('observational_quotient: ported query-differential guards (clean twins reject)', () => {
   test('base_1 < base_2 < ABBA causal ordering', () => {
     expectReject(
-      run('http', i => {
+      run(i => {
         const [b1, b2] = [i.arms.base_1.span, i.arms.base_2.span]
         ;[b1.startOrder, b1.endOrder, b2.startOrder, b2.endOrder] = [
           b2.startOrder,
@@ -214,13 +168,13 @@ describe('observational_quotient: ported query-differential guards (clean twins 
       'baselines out of order',
     )
     expectReject(
-      run('http', i => {
+      run(i => {
         i.arms.true_1.span.startOrder = 0 // true_1 sent before the baselines
       }),
       'causal_boundary_uncontrolled',
       'ABBA before baselines',
     )
-    const r = run('http', i => {
+    const r = run(i => {
       const [f2, t2] = [i.arms.false_2.span, i.arms.true_2.span]
       ;[f2.startOrder, f2.endOrder, t2.startOrder, t2.endOrder] = [
         t2.startOrder,
@@ -232,28 +186,28 @@ describe('observational_quotient: ported query-differential guards (clean twins 
     assert.equal(reason(r), 'arms_not_ordered') // t1 < f1 < t2 < f2: not nested
   })
   test('operation_unbound', () => {
-    const r = run('http', i => void (req(i, 'false_1').operation = 'deleteItem'))
+    const r = run(i => void (req(i, 'false_1').operation = 'deleteItem'))
     assert.equal(reason(r), 'operation_unbound')
   })
   test('route_mismatch', () => {
-    const r = run('http', i => void (req(i, 'true_2').route = '/api/items/other'))
+    const r = run(i => void (req(i, 'true_2').route = '/api/items/other'))
     assert.equal(reason(r), 'route_mismatch')
   })
   test('requestContradicted', () => {
-    const r = run('http', i => void (i.arms.false_2.request = { kind: 'contradicted' }))
+    const r = run(i => void (i.arms.false_2.request = { kind: 'contradicted' }))
     assert.equal(reason(r), 'request_contradicted')
     expectReject(r, 'causal_spec_malformed', 'two readings')
   })
   test('same_request_arms', () => {
-    const r = run('http', i => setSlot(i, 'false_1', SLOT.true_1))
+    const r = run(i => setSlot(i, 'false_1', SLOT.true_1))
     assert.equal(reason(r), 'same_request_arms')
   })
   test('true_arm_replays_baseline', () => {
-    const r = run('http', i => setSlot(i, 'true_2', SLOT.base_1))
+    const r = run(i => setSlot(i, 'true_2', SLOT.base_1))
     assert.equal(reason(r), 'true_arm_replays_baseline')
   })
   test('false_arm_error', () => {
-    const r = run('http', i => {
+    const r = run(i => {
       i.arms.false_1.response = { kind: 'whole', status: 500, text: 'error' }
       i.arms.false_2.response = { kind: 'whole', status: 500, text: 'error' }
     })
@@ -261,98 +215,35 @@ describe('observational_quotient: ported query-differential guards (clean twins 
   })
   test('ambiguous !== differs: volatile baselines / repeats are never credited', () => {
     const vb = run(
-      'http',
       i =>
         void (i.arms.base_2.response = { kind: 'whole', status: 200, text: '{"items":[1],"t":2}' }),
     )
     assert.equal(reason(vb), 'ambiguous_baseline_volatile')
     const vr = run(
-      'http',
       i => void (i.arms.false_2.response = { kind: 'whole', status: 200, text: '{"items":[2]}' }),
     )
     assert.equal(reason(vr), 'ambiguous_repeat_volatile')
-    const same = run('http', i => {
+    const same = run(i => {
       for (const n of ['false_1', 'false_2'] as const)
         i.arms[n].response = { kind: 'whole', status: 200, text: '{"items":[1]}' }
     })
     assert.equal(reason(same), 'false_arm_not_differs')
     const echo = run(
-      'http',
       i => void (i.arms.true_1.response = { kind: 'whole', status: 200, text: SLOT.true_1 }),
     )
     assert.equal(echo.ok, false, 'a true arm echoing its slot is not baseline-equivalent')
   })
   test('duplicate / foreign probe and truncated planes fail closed', () => {
-    assert.equal(reason(run('http', () => {}, 'x-base_1')), 'effect_omits_probe')
+    assert.equal(reason(run(() => {}, 'x-base_1')), 'effect_omits_probe')
     assert.equal(
-      reason(run('http', i => void (i.arms.true_1.exchangeId = 'x-base_1'))),
+      reason(run(i => void (i.arms.true_1.exchangeId = 'x-base_1'))),
       'duplicate_exchange',
     )
     assert.equal(
-      reason(run('http', i => void (i.arms.true_1.response = { kind: 'truncated' }))),
+      reason(run(i => void (i.arms.true_1.response = { kind: 'truncated' }))),
       'response_truncated',
     )
-    assert.equal(
-      reason(run('http', i => void (req(i, 'true_1').leaves[0]!.value = '2'))),
-      'slot_variance',
-    )
-  })
-})
-
-describe('observational_quotient: db_snapshot_diff plane seals', () => {
-  test('missing originQuiesce rejects', () => {
-    const r = run('snap', i => void (snapPlane(i).originQuiesce.kind = 'unquiesced'))
-    expectReject(r, 'causal_boundary_uncontrolled', 'unquiesced origin')
-    assert.equal(reason(r), 'origin_not_quiesced')
-  })
-  test('non-2xx arm rejects', () => {
-    const r = run(
-      'snap',
-      i => void (i.arms.true_2.response = { kind: 'whole', status: 302, text: '' }),
-    )
-    assert.equal(reason(r), 'true_arm_error')
-    const b = run(
-      'snap',
-      i => void (i.arms.base_1.response = { kind: 'whole', status: 404, text: '' }),
-    )
-    assert.equal(reason(b), 'baseline_error')
-  })
-  test('ambiguous / non-homomorphic deltas and unbound brackets reject', () => {
-    const vol = run(
-      'snap',
-      i =>
-        void (snapPlane(i).snapshots.base_2.post.capture = {
-          kind: 'complete',
-          rows: [row('archived')],
-          rowCount: 1,
-          digest: 'z',
-        }),
-    )
-    assert.equal(reason(vol), 'ambiguous_baseline_volatile')
-    const flat = run('snap', i => {
-      for (const n of ['false_1', 'false_2'] as const)
-        snapPlane(i).snapshots[n].post.capture = {
-          kind: 'complete',
-          rows: [row('closed')],
-          rowCount: 1,
-          digest: 'z',
-        }
-    })
-    assert.equal(reason(flat), 'false_arm_not_differs')
-    const trunc = run(
-      'snap',
-      i =>
-        void (snapPlane(i).snapshots.true_1.post.capture = {
-          kind: 'truncated',
-          cause: 'row_ceiling',
-        }),
-    )
-    assert.equal(reason(trunc), 'snapshot_truncated')
-    const late = run(
-      'snap',
-      i => void (snapPlane(i).snapshots.true_1.pre = snapPlane(i).snapshots.true_1.post),
-    )
-    assert.equal(reason(late), 'snapshot_bracket_unbound')
+    assert.equal(reason(run(i => void (req(i, 'true_1').leaves[0]!.value = '2'))), 'slot_variance')
   })
 })
 
@@ -469,6 +360,23 @@ describe('observational_quotient: R3-05 FP parity pin replay', () => {
     )
     assert.equal(reason(r), 'confirmed')
   })
+  test('S6-003 unknown-plane pin: the confirming twin on a cast non-http_abba plane rejects plane_unsupported', () => {
+    const twin = fromPin(byId => {
+      agreeing(byId)
+      for (const [id, q] of [
+        ['t1', 'lamp~k3q.m7z~k3q.m7z'],
+        ['f1', 'lamp~k3q.m7z~m7z.k3q'],
+        ['f2', 'lamp~p4r.n8s~n8s.p4r'],
+        ['t2', 'lamp~p4r.n8s~p4r.n8s'],
+      ] as const)
+        byId.get(id)!.pathAndQuery = `/api/v1/catalog?q=${encodeURIComponent(q)}`
+    })
+    assert.equal(reason(evaluateObservationalQuotientEffect('t2', twin)), 'confirmed')
+    ;(twin.plane as { kind: string }).kind = 'db_snapshot_diff'
+    const r = evaluateObservationalQuotientEffect('t2', twin)
+    expectReject(r, 'causal_spec_malformed', 'a retired / unknown plane observes nothing')
+    assert.ok(reason(r).startsWith('plane_unsupported:'), reason(r))
+  })
 })
 
 describe('observational_quotient: operand control on the observational planes (post-merge R3-05 P0)', () => {
@@ -498,51 +406,44 @@ describe('observational_quotient: operand control on the observational planes (p
     true_2: 'X7k.Q2m',
     false_2: 'Q2m.X7k',
   })
-  for (const plane of ['http', 'snap'] as const) {
-    test(`${plane}: asymmetric true / false operands reject operand_token_asymmetry`, () => {
-      for (const edit of [SEARCH_TOKEN, CASE_FOLD_WORD]) {
-        const r = run(plane, edit)
-        expectReject(
-          r,
-          'causal_boundary_uncontrolled',
-          'a token search / case fold splits the arms',
-        )
-        assert.equal(reason(r), 'operand_token_asymmetry')
-      }
-    })
-    test(`${plane}: symmetric operands that do not carry the baseline reject baseline_not_carried`, () => {
-      const r = run(plane, CASE_FOLD_PERMUTED)
-      expectReject(
-        r,
-        'causal_boundary_uncontrolled',
-        'a case-folding normalizer collapses true onto base',
-      )
-      assert.equal(reason(r), 'baseline_not_carried')
-    })
-    test(`${plane}: a query-DSL baseline carrier rejects intentional_query_dsl_slot`, () => {
-      const dsl = 'tag:new tag:sale'
-      const r = run(
-        plane,
-        withSlots({
-          base_1: dsl,
-          base_2: dsl,
-          true_1: `${dsl}~k3q.m7z~k3q.m7z`,
-          false_1: `${dsl}~k3q.m7z~m7z.k3q`,
-          true_2: `${dsl}~p4r.n8s~p4r.n8s`,
-          false_2: `${dsl}~p4r.n8s~n8s.p4r`,
-        }),
-      )
-      assert.equal(reason(r), 'intentional_query_dsl_slot')
-    })
-  }
+  test(`asymmetric true / false operands reject operand_token_asymmetry`, () => {
+    for (const edit of [SEARCH_TOKEN, CASE_FOLD_WORD]) {
+      const r = run(edit)
+      expectReject(r, 'causal_boundary_uncontrolled', 'a token search / case fold splits the arms')
+      assert.equal(reason(r), 'operand_token_asymmetry')
+    }
+  })
+  test(`symmetric operands that do not carry the baseline reject baseline_not_carried`, () => {
+    const r = run(CASE_FOLD_PERMUTED)
+    expectReject(
+      r,
+      'causal_boundary_uncontrolled',
+      'a case-folding normalizer collapses true onto base',
+    )
+    assert.equal(reason(r), 'baseline_not_carried')
+  })
+  test(`a query-DSL baseline carrier rejects intentional_query_dsl_slot`, () => {
+    const dsl = 'tag:new tag:sale'
+    const r = run(
+      withSlots({
+        base_1: dsl,
+        base_2: dsl,
+        true_1: `${dsl}~k3q.m7z~k3q.m7z`,
+        false_1: `${dsl}~k3q.m7z~m7z.k3q`,
+        true_2: `${dsl}~p4r.n8s~p4r.n8s`,
+        false_2: `${dsl}~p4r.n8s~n8s.p4r`,
+      }),
+    )
+    assert.equal(reason(r), 'intentional_query_dsl_slot')
+  })
   test('registry dispatch rejects the clean search twin too', () => {
-    const { input, probeId } = build('http')
+    const { input, probeId } = build()
     SEARCH_TOKEN(input)
     const ctx = { probe: { fact: { exchangeId: probeId } } } as unknown as EffectContext
     assert.equal(CAUSAL_EFFECT_REGISTRY.observational_quotient.evaluate(ctx, input).ok, false)
   })
   test('plane defects keep their own reason ahead of operand control', () => {
-    const r = run('http', i => {
+    const r = run(i => {
       SEARCH_TOKEN(i)
       i.arms.base_2.response = { kind: 'whole', status: 200, text: '{"items":[1],"t":2}' }
     })
@@ -557,59 +458,54 @@ describe('observational_quotient: operand control on the observational planes (p
     true_2: 'desk lamp brass shade',
     false_2: 'desk lamp shade brass',
   })
-  for (const plane of ['http', 'snap'] as const) {
-    test(`${plane}: symmetric operands adding non-canary words reject operand_not_host_fresh`, () => {
-      const r = run(plane, PHRASE_SEARCH)
-      expectReject(r, 'causal_boundary_uncontrolled', 'a phrase search splits the permutation')
-      assert.equal(reason(r), 'operand_not_host_fresh')
-      // A canary word missing from the operands, or one extra non-canary word, is not host-fresh either.
-      const partial = run(plane, i => {
-        const c = i.plane as Extract<Input['plane'], { kind: 'http_abba' | 'db_snapshot_diff' }>
-        c.operandCanaries.round_1 = { kind: 'host_minted', value: 'k3q.m7z.v5w', entropyBits: 128 }
-      })
-      assert.equal(reason(partial), 'operand_not_host_fresh')
-      // A non-canary word placed differently in the two operands splits them beyond the canary order (both planes).
-      const moved = withSlots({
-        true_1: 'widget~lamp~k3q.m7z~k3q.m7z',
-        false_1: 'widget~k3q.m7z~m7z.k3q~lamp',
-      })
-      assert.equal(reason(run(plane, moved)), 'operand_not_host_fresh')
-      // One extra non-canary word at one position in both operands (a boolean pair's `AND`): the HTTP plane's masked
-      // rule credits it (only the canary order splits the arms); the snapshot plane's exact rule does not.
-      const extra = withSlots({
-        true_1: 'widget~k3q.m7z~k3q.m7z~lamp',
-        false_1: 'widget~k3q.m7z~m7z.k3q~lamp',
-      })
-      const want = plane === 'http' ? 'confirmed' : 'operand_not_host_fresh'
-      assert.equal(reason(run(plane, extra)), want)
-      // The two rounds' canaries share a word: not pairwise-fresh.
-      const shared = run(plane, i => {
-        const c = i.plane as Extract<Input['plane'], { kind: 'http_abba' | 'db_snapshot_diff' }>
-        c.operandCanaries.round_2 = { kind: 'host_minted', value: 'p4r.k3q', entropyBits: 128 }
-        setSlot(i, 'true_2', 'widget~p4r.k3q~p4r.k3q')
-        setSlot(i, 'false_2', 'widget~p4r.k3q~k3q.p4r')
-      })
-      assert.equal(reason(shared), 'operand_not_host_fresh')
+  test(`symmetric operands adding non-canary words reject operand_not_host_fresh`, () => {
+    const r = run(PHRASE_SEARCH)
+    expectReject(r, 'causal_boundary_uncontrolled', 'a phrase search splits the permutation')
+    assert.equal(reason(r), 'operand_not_host_fresh')
+    // A canary word missing from the operands, or one extra non-canary word, is not host-fresh either.
+    const partial = run(i => {
+      const c = i.plane
+      c.operandCanaries.round_1 = { kind: 'host_minted', value: 'k3q.m7z.v5w', entropyBits: 128 }
     })
-    test(`${plane}: a model-supplied or narrow round canary rejects`, () => {
-      const canaries = (i: Input) =>
-        (i.plane as Extract<Input['plane'], { kind: 'http_abba' | 'db_snapshot_diff' }>)
-          .operandCanaries
-      const model = run(plane, i => void (canaries(i).round_2 = { kind: 'model_supplied' }))
-      assert.equal(reason(model), 'canary_not_host_minted')
-      const narrow = run(plane, i => {
-        canaries(i).round_1 = { kind: 'host_minted', value: 'k3q.m7z', entropyBits: 15 }
-      })
-      assert.equal(reason(narrow), 'canary_entropy_too_narrow')
-      // The 127-bit floor binds the snapshot plane only; an HTTP boolean-pair round clears the 16-bit round floor.
-      const draw = run(plane, i => {
-        canaries(i).round_1 = { kind: 'host_minted', value: 'k3q.m7z', entropyBits: 30 }
-      })
-      assert.equal(reason(draw), plane === 'http' ? 'confirmed' : 'canary_entropy_too_narrow')
-      const inBase = run(plane, i => {
-        canaries(i).round_1 = { kind: 'host_minted', value: 'widget.k3q.m7z', entropyBits: 128 }
-      })
-      assert.equal(reason(inBase), 'operand_not_host_fresh')
+    assert.equal(reason(partial), 'operand_not_host_fresh')
+    // A non-canary word placed differently in the two operands splits them beyond the canary order.
+    const moved = withSlots({
+      true_1: 'widget~lamp~k3q.m7z~k3q.m7z',
+      false_1: 'widget~k3q.m7z~m7z.k3q~lamp',
     })
-  }
+    assert.equal(reason(run(moved)), 'operand_not_host_fresh')
+    // One extra non-canary word at one position in both operands (a boolean pair's `AND`): the HTTP plane's masked
+    // rule credits it (only the canary order splits the arms).
+    const extra = withSlots({
+      true_1: 'widget~k3q.m7z~k3q.m7z~lamp',
+      false_1: 'widget~k3q.m7z~m7z.k3q~lamp',
+    })
+    assert.equal(reason(run(extra)), 'confirmed')
+    // The two rounds' canaries share a word: not pairwise-fresh.
+    const shared = run(i => {
+      const c = i.plane
+      c.operandCanaries.round_2 = { kind: 'host_minted', value: 'p4r.k3q', entropyBits: 128 }
+      setSlot(i, 'true_2', 'widget~p4r.k3q~p4r.k3q')
+      setSlot(i, 'false_2', 'widget~p4r.k3q~k3q.p4r')
+    })
+    assert.equal(reason(shared), 'operand_not_host_fresh')
+  })
+  test(`a model-supplied or narrow round canary rejects`, () => {
+    const canaries = (i: Input) => i.plane.operandCanaries
+    const model = run(i => void (canaries(i).round_2 = { kind: 'model_supplied' }))
+    assert.equal(reason(model), 'canary_not_host_minted')
+    const narrow = run(i => {
+      canaries(i).round_1 = { kind: 'host_minted', value: 'k3q.m7z', entropyBits: 15 }
+    })
+    assert.equal(reason(narrow), 'canary_entropy_too_narrow')
+    // An HTTP boolean-pair round clears the 16-bit round floor.
+    const draw = run(i => {
+      canaries(i).round_1 = { kind: 'host_minted', value: 'k3q.m7z', entropyBits: 30 }
+    })
+    assert.equal(reason(draw), 'confirmed')
+    const inBase = run(i => {
+      canaries(i).round_1 = { kind: 'host_minted', value: 'widget.k3q.m7z', entropyBits: 128 }
+    })
+    assert.equal(reason(inBase), 'operand_not_host_fresh')
+  })
 })

@@ -454,7 +454,6 @@ export function controlArms(control: NegControl<BoundaryDimension>): readonly Cu
       return [control.ctrl]
     case 'peer_denied':
     case 'canonical_op_denied':
-    case 'scope_partition':
       return crossTenantDenialArms(control)
     case 'anon_read_denied':
       return [control.anonRead, control.outsiderRead]

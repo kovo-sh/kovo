@@ -64,7 +64,6 @@ import {
   type CausalProofRequest,
 } from '../src/server/kernel/index.ts'
 import {
-  exchangeIsCanonicalPathRedirect,
   exchangeIsPostRedirectGet,
   foldSealedOutcome,
   outcomeAdmits,
@@ -557,7 +556,6 @@ describe('case 3: POST -> 302 PRG stored write vs canonical-path redirect', () =
   test('clean twin: canonical-path POST /123/items/add/ -> 302 /en/123/items/add/ rejects', async () => {
     const { write, req } = await prgRound('/123/items/add/')
     assert.equal(write.status, 302)
-    assert.equal(exchangeIsCanonicalPathRedirect(outcomeOf(write)), true)
     assert.equal(exchangeIsPostRedirectGet(outcomeOf(write)), false)
     assert.equal(verdictOf(req), 'causal_effect_unwitnessed/stored_write_unserved')
   })
