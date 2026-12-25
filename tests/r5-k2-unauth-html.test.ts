@@ -33,7 +33,12 @@ const patch = (c: Case, id: string, over: Partial<Ex>): Case => {
   return out
 }
 /** `c` plus one anonymous `GET` control served `200` (an extra anonymous page of the round). */
-const withAnonPage = (c: Case, path: string, body: string, headers: Record<string, string> = {}): Case => {
+const withAnonPage = (
+  c: Case,
+  path: string,
+  body: string,
+  headers: Record<string, string> = {},
+): Case => {
   const out = structuredClone(c) as Case & { exchanges: Ex[] }
   const id = 'anon_extra'
   out.exchanges.push({
@@ -89,7 +94,7 @@ describe('R5B-04: the anonymous-response veto of the read-mode HTML anchor addre
     [
       'an unparsed JSON listing',
       '/api/public/submissions',
-      ")]}'\n[{\"id\":42}]",
+      ')]}\'\n[{"id":42}]',
       { 'content-type': 'application/json' },
     ],
     ['a JSON count', '/api/public/stats', '{"total":42}', { 'content-type': 'application/json' }],
@@ -101,7 +106,9 @@ describe('R5B-04: the anonymous-response veto of the read-mode HTML anchor addre
 
   it('clean twin: the anonymous show-page read served 200 rejects', () => {
     assert.notEqual(
-      verdict(patch(HTML_TP, 'anon_same_object', { status: 200, responseHeaders: {}, body: '<p>x</p>' })),
+      verdict(
+        patch(HTML_TP, 'anon_same_object', { status: 200, responseHeaders: {}, body: '<p>x</p>' }),
+      ),
       'confirmed',
     )
   })

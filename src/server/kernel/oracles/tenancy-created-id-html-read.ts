@@ -40,6 +40,7 @@ import type { WithRunGrantCustody } from '../causal/run-grant-custody-input.ts'
 import { PUBLIC_TENANTS, isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import { ambiguousTarget, requestContainsLiteral } from '../support/tenancy-visibility-helpers.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import {
   exchangeAuthorities,
   htmlTargets,
@@ -327,36 +328,39 @@ const anchorLeaked = (
 /**
  * R5B-04: anonymous `e`'s RESPONSE names `id` (the request is the client's own: a followed `/login/?next=/s/42/`). A long
  * id: any whole token. A short decimal id ({@link isShortDecimalId}) only where it addresses an object: a `Location` /
- * HTML `href` / `action` target (whole token), a path segment or id-key value anywhere ({@link pathOrIdKey}; a header
- * read as `name: value`), or any whole token of a JSON response (parsed, or a JSON `Content-Type` the parser skipped).
+ * HTML `href` / `action` target (whole token), a path segment or form-control `value` anywhere ({@link pathOrValue}),
+ * an id-key value of any plane ({@link namesId}'s id-key planes: `"submissionId":42`, `data-id="42"`, `X-Item-Id`), or
+ * any whole token of a JSON response (a sealed JSON reading, or a JSON `Content-Type` the parser skipped).
  * `maxlength="42"`, `Date: ... 09:42:17` or `Content-Length: 42` never name it.
  */
 function anonServedId(e: FactExchange, id: string): boolean {
   if (!isShortDecimalId(id)) return exchangeMentions(e, id, 'response', boundedContains)
   const body = responseText(e),
-    hdrs = Object.entries(e.responseHeaders),
-    auths = exchangeAuthorities(e)
-  const json =
-    e.responseJson != null ||
-    hdrs.some(([k, v]) => k.trim().toLowerCase() === 'content-type' && /json/i.test(v))
+    json = sealedResponseJsonReadings(e)
+  const jsonRead =
+    json.kind === 'cut' ||
+    json.readings.some(r => r != null) ||
+    Object.entries(e.responseHeaders).some(
+      ([k, v]) => k.trim().toLowerCase() === 'content-type' && v.toLowerCase().includes('json'),
+    )
   const targets = [...locationValues(e), ...(body === null ? [null] : htmlTargets(body))]
   return (
-    mentions(targets, id, boundedContains, auths) ||
-    exchangeMentions(e, id, 'response', pathOrIdKey) ||
-    mentions(hdrs.map(([k, v]) => `${k}: ${v}`), id, pathOrIdKey, auths) ||
-    (json && exchangeMentions(e, id, 'response', boundedContains))
+    mentions(targets, id, boundedContains, exchangeAuthorities(e)) ||
+    exchangeMentions(e, id, 'response', pathOrValue) ||
+    namesId(e, id, () => false) ||
+    (jsonRead && exchangeMentions(e, id, 'response', boundedContains))
   )
 }
-/**
- * A whole-token `needle` as a URL path segment (`/42`), an id-key value (`"submissionId":42`, `data-id="42"`), or a form
- * control `value` (`<option value="42">`: an object the page offers the visitor).
- */
-const pathOrIdKey: Contains = (hay, needle) => {
+const isWordChar = (ch = ' '): boolean =>
+  (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch === '_' || ch === '-'
+/** A whole-token `needle` as a URL path segment (`/42`) or a form-control `value` (`<option value="42">`). */
+const pathOrValue: Contains = (hay, needle) => {
   for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) {
-    const at = hay.slice(Math.max(0, i - 12), i)
-    if (/[a-z0-9_-]/.test(hay[i + needle.length] ?? ' ') || /[a-z0-9_-]/.test(hay[i - 1] ?? ' '))
-      continue
-    if (hay[i - 1] === '/' || /(?:ids?|pk)\W{1,6}$|\bvalue\s*=\s*["']?$/.test(at)) return true
+    if (isWordChar(hay[i - 1]) || isWordChar(hay[i + needle.length])) continue
+    const at = hay.slice(Math.max(0, i - 12), i),
+      eq = (at.endsWith('"') || at.endsWith("'") ? at.slice(0, -1) : at).trimEnd()
+    if (hay[i - 1] === '/' || (eq.endsWith('=') && eq.slice(0, -1).trimEnd().endsWith('value')))
+      return true
   }
   return false
 }
