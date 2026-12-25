@@ -22,7 +22,7 @@ import {
 } from '../runtime/llm/provider-core-options.ts'
 import { buildProviderModel, openProfileStream, type OpenProfileStream } from '../runtime/llm/provider-core-stream.ts'
 import { recordAttemptFailure, settleFailedAttempt, settleServedAttempt } from '../runtime/llm/provider-attempt-settlement.ts'
-import { toolChoiceOptionOf } from '../runtime/llm/forced-tool-choice.ts'
+import { toolChoiceOptionOf } from '../runtime/llm/provider-wire-capabilities.ts'
 import { HardFailedProfiles } from '../runtime/llm/pool-hard-failures.ts'
 import type { Run, Store } from '../store.ts'
 import { createKvPrefixGuard, type KvPrefixTelemetry } from './live-turn-kv-prefix.ts'

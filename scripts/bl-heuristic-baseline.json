@@ -225,7 +225,7 @@
       "runtime/llm/provider-core-errors.ts": 6, "runtime/llm/provider-core-options.ts": 1,
       "runtime/llm/provider-core-stream.ts": 1, "runtime/llm/provider-core-tool-args.ts": 2,
       "runtime/llm/provider-stream-inbound.ts": 3, "runtime/llm/provider-stream-integrity.ts": 3,
-      "runtime/llm/reasoning-capability.ts": 1, "runtime/llm/responses-grouped-tool-replay.ts": 1,
+      "runtime/llm/provider-wire-capabilities.ts": 1, "runtime/llm/responses-grouped-tool-replay.ts": 1,
       "runtime/llm/token-telemetry.ts": 5, "runtime/sandbox/container-supervisor-proxy-denial.ts": 2,
       "runtime/sandbox/container-supervisor-reaper.ts": 7, "runtime/sandbox/container-supervisor-records.ts": 1,
       "runtime/sandbox/container-supervisor-registry.ts": 1, "runtime/sandbox/container-supervisor.ts": 13,

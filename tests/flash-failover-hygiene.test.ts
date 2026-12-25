@@ -33,12 +33,18 @@ import {
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { providerPool } from '../src/server/runtime/llm/provider.ts'
 import {
-  isReasoningUnsupported,
-  reasoningUnsupportedRetryBody,
-  withReasoningCapability,
-} from '../src/server/runtime/llm/reasoning-capability.ts'
+  prepareOutboundPayload,
+  withoutRejectedKnob,
+} from '../src/server/runtime/llm/provider-wire-capabilities.ts'
 
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
+
+type CapabilityTarget = Parameters<typeof prepareOutboundPayload>[0]
+const prepare = (target: CapabilityTarget, payload: Record<string, unknown>) =>
+  prepareOutboundPayload(target, { raw: JSON.stringify(payload), payload }, payload)
+/** The pair is remembered: a fresh body's reasoning knob never reaches the wire. */
+const isReasoningUnsupported = (target: CapabilityTarget): boolean =>
+  !('reasoning' in prepare(target, { reasoning: { effort: 'low' } }).payload)
 
 const { tiers } = PROVIDER_FAILOVER_WINDOW_BOUNDS
 
@@ -88,28 +94,24 @@ test('Azure `Unsupported value: <sent effort>` quarantines the pair: stripped on
     model: 'dsv41flash-1017',
     protocol: 'responses' as const,
   }
-  const body = JSON.stringify({
-    model: settings.model,
-    input: [],
-    reasoning: { effort: 'medium' },
-    stream: true,
-  })
+  const body = { model: settings.model, input: [], reasoning: { effort: 'medium' }, stream: true }
   assert.equal(isReasoningUnsupported(settings), false)
-  const retry = reasoningUnsupportedRetryBody(settings, body, 400, AZURE_UNSUPPORTED_VALUE_400)
+  const sent = prepare(settings, body)
+  const retry = withoutRejectedKnob(settings, sent, 400, AZURE_UNSUPPORTED_VALUE_400)
   assert.notEqual(retry, null, 'the value rejection is a capability mismatch, not a provider fault')
-  assert.equal(JSON.parse(retry!).reasoning, undefined)
+  assert.equal(JSON.parse(retry!.body).reasoning, undefined)
   assert.equal(
     isReasoningUnsupported(settings),
     true,
     'pair quarantined for the rest of the process (outlives the run)',
   )
   assert.equal(
-    JSON.parse(withReasoningCapability(settings, body)).reasoning,
+    JSON.parse(prepare(settings, body).body).reasoning,
     undefined,
     'later bodies stripped pre-egress',
   )
   assert.equal(
-    reasoningUnsupportedRetryBody(settings, retry!, 400, AZURE_UNSUPPORTED_VALUE_400),
+    withoutRejectedKnob(settings, retry!, 400, AZURE_UNSUPPORTED_VALUE_400),
     null,
     'a stripped body is never retried',
   )
@@ -120,7 +122,7 @@ test('Azure `Unsupported value: <sent effort>` quarantines the pair: stripped on
     model: 'dsv41flash-1017',
     protocol: 'chat-completions' as const,
   }
-  const chatBody = JSON.stringify({ model: chat.model, messages: [], reasoning_effort: 'xhigh' })
+  const chatBody = { model: chat.model, messages: [], reasoning_effort: 'xhigh' }
   const structured = JSON.stringify({
     error: {
       message: "Unsupported value: 'reasoning_effort' does not support 'xhigh' with this model.",
@@ -128,7 +130,7 @@ test('Azure `Unsupported value: <sent effort>` quarantines the pair: stripped on
       code: 'unsupported_value',
     },
   })
-  assert.notEqual(reasoningUnsupportedRetryBody(chat, chatBody, 400, structured), null)
+  assert.notEqual(withoutRejectedKnob(chat, prepare(chat, chatBody), 400, structured), null)
 
   // Value rejections bound to any OTHER knob are not a reasoning capability mismatch.
   const other = {
@@ -139,11 +141,11 @@ test('Azure `Unsupported value: <sent effort>` quarantines the pair: stripped on
   const toolChoice = JSON.stringify({
     error: { message: "Unsupported value: 'auto'", param: 'tool_choice' },
   })
-  assert.equal(reasoningUnsupportedRetryBody(other, body, 400, toolChoice), null)
+  assert.equal(withoutRejectedKnob(other, prepare(other, body), 400, toolChoice), null)
   const bareOther = JSON.stringify({ error: { message: "Unsupported value: 'auto'" } })
-  assert.equal(reasoningUnsupportedRetryBody(other, body, 400, bareOther), null)
+  assert.equal(withoutRejectedKnob(other, prepare(other, body), 400, bareOther), null)
   assert.equal(
-    reasoningUnsupportedRetryBody(other, body, 500, AZURE_UNSUPPORTED_VALUE_400),
+    withoutRejectedKnob(other, prepare(other, body), 500, AZURE_UNSUPPORTED_VALUE_400),
     null,
     'only HTTP 400 qualifies',
   )

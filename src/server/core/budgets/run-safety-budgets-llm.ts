@@ -49,6 +49,9 @@ export const MODEL_CATALOG_PROBE_BOUNDS = Object.freeze({
   maxResponseBytes: 32 * 1024 * 1024,
 } as const)
 
+/** Process-lifetime memory of `(endpoint, model)` pairs that refused one wire capability; past it the oldest is relearned. */
+export const WIRE_CAPABILITY_MEMORY_BOUNDS = Object.freeze({ maxPairs: 256 } as const)
+
 const clampInt = (value: number, lo: number, hi: number): number =>
   Math.max(lo, Math.min(hi, Math.floor(value)))
 
