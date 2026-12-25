@@ -64,7 +64,11 @@ import {
   type CustodyHop,
   type CustodyReads,
   handleTokenOf,
+  NO_OWN_CRED,
+  readablePlanes,
   relAuthVals,
+  requestPlaneOf,
+  type RequestPlaneReading,
   sealProberCustody,
 } from '../support/handle-veto-own-cred.ts'
 import {
@@ -349,19 +353,19 @@ function respToks(
 /** Whole raw request (path + query, raw / parsed body incl. keys, header names + values). Map keys, query / form keys, header names
  * and cookie names can all carry a handle (R3-05 C53 review): the echo plane of `publicBeforeIssue` and the base of
  * {@link redeemPlanes}, which only re-routes key-only tokens and drops transport / calendar tokens. */
-function rawReq(cx: Custody, ex: TenancyCanaryExchange, f: FactExchange): string[] | null {
+function rawReq(cx: Custody, ex: TenancyCanaryExchange, f: FactExchange): RequestPlaneReading {
   const text = reqText(cx, f),
     req = cx.req(f)
-  return text && req
-    ? [
-        ...text,
-        f.pathAndQuery,
-        ex.path,
-        req.text,
-        safeSerialize(req.json),
-        ...Object.keys(f.requestHeaders),
-      ]
-    : null
+  const planes = text &&
+    req && [
+      ...text,
+      f.pathAndQuery,
+      ex.path,
+      req.text,
+      safeSerialize(req.json),
+      ...Object.keys(f.requestHeaders),
+    ]
+  return requestPlaneOf(cx.body(f), planes)
 }
 /** Residual Heuristic (Debt): a pure ISO-8601 calendar date token (`2026-12-12`), public wall-clock time with a few thousand values
  * per decade, read as never an issued handle by shape, not provenance. A date glued to an opaque suffix (`2026-12-12-x9k2m`) stays one whole token and is still matched; an RFC 9110
@@ -623,7 +627,7 @@ function redeemPlanes(
 ): { t: string[]; k: string[]; hiK: ReadonlySet<string> } | null {
   const ft = (ss: readonly string[]) => ss.flatMap(s => toks(s, true))
   const planes = bodyPlanes(cx, f),
-    raw = rawReq(cx, ex, f)
+    raw = readablePlanes(rawReq(cx, ex, f))
   if (!planes || !raw) return null
   const [bv, bk] = planes
   const qs = [f.pathAndQuery, ex.path].flatMap(p => {
@@ -880,7 +884,7 @@ function isCredlessRead(
   f: FactExchange,
   creds: readonly string[],
 ): boolean {
-  const raw = rawReq(cx, ex, f)?.flatMap(s => {
+  const raw = readablePlanes(rawReq(cx, ex, f))?.flatMap(s => {
       const once = pctDecode(s),
         plus = pctDecode(s.replaceAll('+', ' '))
       return [
@@ -933,7 +937,7 @@ function isAnonFulfilledRead(
     !f.hasTypedDenialError &&
     servedWithoutRefusal(f) &&
     !respHdr(f, 'authorization').length &&
-    !(rawReq(cx, ex, f) ?? []).some(s => extractMailboxes(unesc(s)).length > 0)
+    !(readablePlanes(rawReq(cx, ex, f)) ?? []).some(s => extractMailboxes(unesc(s)).length > 0)
   )
 }
 /** R305-C10-CLIFF2 (R3-05): `creds` minus each non-credential request-header value (never `Cookie`, `Authorization` or an
@@ -1052,7 +1056,7 @@ function publicBeforeIssue(
   if (!pre.length) return NO_PUBLIC
   // A blind request (`t` / `raw` null) may have sent any token or URL.
   const sent = all.map(([ex, f]) => {
-    const raw = rawReq(cx, ex, f!)
+    const raw = readablePlanes(rawReq(cx, ex, f!))
     return { at: { f: f!, fl: flOf(ex) }, raw, t: raw && new Set(raw.flatMap(s => toks(s, true))) }
   })
   // A request counts as earlier unless it was provably sent after the public response completed.
@@ -1316,7 +1320,7 @@ export function victimIssuedHandle(
     confined = confinedBlindHops(
       [...seen, [probe, pf] as const].flatMap(([ex, f]) => {
         if (!f || side(ex)) return []
-        const raw = rawReq(sealed, ex, f),
+        const raw = readablePlanes(rawReq(sealed, ex, f)),
           got = respToks(sealed, f, new Set()),
           own = new Set((raw ?? [f.pathAndQuery]).flatMap(s => toks(s)))
         const sends = raw && [
@@ -1534,7 +1538,7 @@ export function victimIssuedHandle(
   const redeems = (ex: TenancyCanaryExchange, f: FactExchange): boolean => {
     const text = cx.resp(f),
       got = respToks(cx, f, new Set()),
-      ownReq = rawReq(cx, ex, f),
+      ownReq = readablePlanes(rawReq(cx, ex, f)),
       host = originHost(ex.origin),
       isRedir =
         outcomeIsRedirect(foldStatus(f.status)) ||
@@ -1600,12 +1604,14 @@ export function victimIssuedHandle(
       probePlanes &&
       new Set([...probePlanes.t, ...probePlanes.k, ...probeCreds].filter(t => !skip.has(t)))
   const ownBound = !isAnonExchange(probe) && normStr(probe.actorPersona) === attackerP && !!probeFp
-  const oc = classifyOwnCredOnly(pf, ownBound ? rawReq(cx, probe, pf) : null, toks, custodyWhole),
+  const oc = ownBound
+      ? classifyOwnCredOnly(pf, rawReq(cx, probe, pf), toks, custodyWhole)
+      : NO_OWN_CRED,
     own = oc.kind === 'auth_header_only' ? oc.own : new Set<string>(),
     whole = oc.kind === 'auth_header_only' ? oc.whole : []
   const tied = (ex: TenancyCanaryExchange, f: FactExchange, modOwn = false): boolean => {
     const got = respToks(cx, f, new Set()),
-      req = rawReq(cx, ex, f),
+      req = readablePlanes(rawReq(cx, ex, f)),
       fp = normPath0(f),
       pt = (t: string) => probeToks!.has(t) && !(modOwn && own.has(t))
     return (
@@ -1717,7 +1723,7 @@ export function victimIssuedHandle(
     peerAt: At | null,
     basePlanes = redeemPlanes(cx, ex, f),
   ) => {
-    const raw = rawReq(cx, ex, f)
+    const raw = readablePlanes(rawReq(cx, ex, f))
     const extra = raw
       ? [...raw.flatMap(s => extractMailboxes(unesc(s))), ...relayCredVals(f)]
       : null
@@ -1752,7 +1758,7 @@ export function victimIssuedHandle(
   const cand = cand0.map(c => {
     if ((c.replaySafe !== 'credless' && !c.credlessPub && c.slot === null) || !c.at) return c
     const cEx = exOf.get(c.at.f)
-    const ownRaw = cEx ? rawReq(cx, cEx, c.at.f) : null
+    const ownRaw = cEx ? readablePlanes(rawReq(cx, cEx, c.at.f)) : null
     const own = new Set([
       ...(c.planes?.t ?? []),
       ...(c.planes?.k ?? []),
@@ -1790,7 +1796,7 @@ export function victimIssuedHandle(
     f: FactExchange,
     basePlanes = redeemPlanes(cx, ex, f),
   ) => {
-    const raw = rawReq(cx, ex, f),
+    const raw = readablePlanes(rawReq(cx, ex, f)),
       got = respToks(cx, f, new Set()),
       respRaw = cx.resp(f)
     if (got && respRaw !== null) {

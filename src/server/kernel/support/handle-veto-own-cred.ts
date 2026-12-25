@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto'
 import type { KernelHandleToken } from '../primitives/index.ts'
 import { isValidBaselineObjectId } from './value-provenance.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import type { SealedRequestBody } from '../evidence-view/custody-view.ts'
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import type { TenancyCanaryExchange } from './tenancy-types.ts'
 import { isAnonExchange, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
@@ -32,12 +33,58 @@ export interface CustodyHop {
   readonly f: FactExchange
   readonly fl: number | undefined
 }
+/**
+ * One request as the veto reads it. `planes` is the whole raw request: an `empty` body still leaves a request line and headers that can
+ * carry a handle, so that arm holds them too. The other two arms are blind (they may carry any token) and hold nothing to read:
+ * `opaque_binary` = bytes the host kept only as a digest or pre-parsed; `unobserved` = a cut, ambiguous or unadmitted capture.
+ */
+export type RequestPlaneReading =
+  | { readonly kind: 'empty'; readonly planes: readonly string[] }
+  | { readonly kind: 'decoded'; readonly planes: readonly string[] }
+  | { readonly kind: 'opaque_binary' }
+  | { readonly kind: 'unobserved' }
+const assertNeverReading = (r: never): never => {
+  throw new Error(`unhandled request reading ${JSON.stringify(r)}`)
+}
+/** Tags `planes`, the oracle's fail-closed reading of the request (`null` = it admits none), by the sealed body it was read from. */
+export function requestPlaneOf(
+  body: SealedRequestBody,
+  planes: readonly string[] | null,
+): RequestPlaneReading {
+  switch (body.kind) {
+    case 'none':
+      return planes ? { kind: 'empty', planes } : { kind: 'unobserved' }
+    case 'wire':
+      if (!planes) return { kind: 'unobserved' }
+      return { kind: body.text === '' ? 'empty' : 'decoded', planes }
+    case 'lossy':
+      // Readable only where the oracle proved the unread bytes cannot matter (a confined foreign-fork upload).
+      return planes ? { kind: 'decoded', planes } : { kind: 'opaque_binary' }
+    case 'unobserved':
+      return { kind: 'unobserved' }
+    default:
+      return assertNeverReading(body)
+  }
+}
+/** Every plane to match tokens against; `null` = blind, so each caller must fail closed. */
+export function readablePlanes(r: RequestPlaneReading): readonly string[] | null {
+  switch (r.kind) {
+    case 'empty':
+    case 'decoded':
+      return r.planes
+    case 'opaque_binary':
+    case 'unobserved':
+      return null
+    default:
+      return assertNeverReading(r)
+  }
+}
 /** The oracle's sealed reads. Every `null` is a blind plane: it may carry any token. */
 export interface CustodyReads {
   /** Case-folded tokens of `s` (`floor`: probe-handle grade). */
   readonly toks: (s: string, floor?: boolean) => readonly string[]
   /** The whole raw request (path, query, body, header names + values). */
-  readonly rawReq: (ex: TenancyCanaryExchange, f: FactExchange) => readonly string[] | null
+  readonly rawReq: (ex: TenancyCanaryExchange, f: FactExchange) => RequestPlaneReading
   /** Response value + header-value tokens. */
   readonly respToks: (f: FactExchange) => ReadonlySet<string> | null
   readonly envelope: (f: FactExchange) => ResponseEnvelope
@@ -74,18 +121,19 @@ export type OwnCred =
       readonly own: ReadonlySet<string>
       readonly whole: readonly string[]
     }
-const NO_OWN_CRED: OwnCred = Object.freeze({ kind: 'none' })
+export const NO_OWN_CRED: OwnCred = Object.freeze({ kind: 'none' })
 /**
  * FIX-HANDLE-VETO-RUN-READ-OWN-CRED: each attested slot leaves `raw` once (multiset), so a copy on any other plane is never own;
- * a blind request (`raw` null) or a slot missing from `raw` owns nothing. `whole(k, v)`: slot `k`'s whole credential values.
+ * a blind request or a slot missing from `raw` owns nothing. `whole(k, v)`: slot `k`'s whole credential values.
  */
 export function classifyOwnCredOnly(
   pf: FactExchange,
-  raw: readonly string[] | null,
+  request: RequestPlaneReading,
   toks: CustodyReads['toks'],
   whole: (k: string, v: string) => readonly string[],
 ): OwnCred {
-  const at = new Set(pf.attestedAuthHeaders),
+  const raw = readablePlanes(request),
+    at = new Set(pf.attestedAuthHeaders),
     rest = [...(raw ?? [])],
     slots = Object.entries(pf.requestHeaders).filter(
       ([k, v]) => at.has(k.toLowerCase()) && v.trim(),
@@ -147,7 +195,10 @@ export function sealProberCustody(
   owner: (h: CustodyHop) => boolean,
   plain: (h: CustodyHop) => boolean,
 ): ProberCustody {
-  const tokSet = (ss: readonly string[] | null) => ss && new Set(ss.flatMap(s => r.toks(s, true)))
+  const tokSet = (q: RequestPlaneReading) => {
+    const ss = readablePlanes(q)
+    return ss && new Set(ss.flatMap(s => r.toks(s, true)))
+  }
   const blindHop = hops.some(h => h === null)
   const planes: Plane[] = hops.flatMap(h =>
     h ? [{ h, req: tokSet(r.rawReq(h.ex, h.f)), resp: r.respToks(h.f) }] : [],
