@@ -11,7 +11,14 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import { LLM_POOL_COOLDOWN_WAIT_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
-import { ModelPool, roundRobinTickForRuntime } from './model-pool.ts'
+import { poolFailureCooldownUntilMs } from './failure-policy.ts'
+import {
+  canFailover,
+  orderProfiles,
+  planSameProfileRetry,
+  roundRobinTickForRuntime,
+  type PoolAffinityState,
+} from './model-pool.ts'
 import type { ResolvedModelProfile } from './model-settings.ts'
 import {
   BudgetExceededError,
@@ -79,7 +86,8 @@ interface PoolCallContext {
   readonly scenario: string
   readonly options: ProviderOptions
   readonly testSeams: ProviderTestSeams
-  readonly pool: ModelPool
+  /** The session's warm (last-served) profile. */
+  readonly pinnedId: () => string | null
   readonly callCounter: { count: number; readonly maxCalls: number }
   readonly emitTelemetry: ReturnType<typeof createTelemetryEmitter>
   readonly retryBaseMs: number
@@ -174,7 +182,7 @@ async function* runPoolRound(
   state: PoolCallState,
   box: PoolCallBox,
 ): AsyncGenerator<AssistantMessageEvent, boolean> {
-  const { options, pool } = ctx
+  const { options } = ctx
   const maxTransportRetries =
     options.maxTransportRetries !== undefined
       ? Math.max(0, Math.floor(options.maxTransportRetries))
@@ -191,7 +199,7 @@ async function* runPoolRound(
         throw box.thrown
       }
       const settled = yield* runPoolAttempt(ctx, call, candidate, route.sessionKey, box, typed =>
-        pool.canFailover(typed, candidate, ordered.slice(idx + 1)),
+        canFailover(typed, candidate, ordered.slice(idx + 1)),
       )
       if (settled.kind === 'final') return true
 
@@ -199,13 +207,14 @@ async function* runPoolRound(
       // An accepted stream that failed is not re-sent to the profile that failed it: only a sibling may take over.
       const retryMs = attempt.streamAccepted
         ? null
-        : pool.planRetry(typed, {
-            candidateId: candidate.id,
+        : planSameProfileRetry(typed, {
+            isPinned: candidate.id === ctx.pinnedId(),
             isLastCandidate: idx === ordered.length - 1,
             attempt: sameProfileAttempt,
             transientAttempts: state.transientAttempts,
             maxTransportRetries,
             baseMs: ctx.retryBaseMs,
+            random: defaultRuntimeEnv().random,
           })
       state.exhaustion.note(typed)
       if (typed.kind === 'context_overflow')
@@ -382,30 +391,34 @@ export function openProviderPool(
       return base.length ? [...base, ...poolKeySecrets] : poolKeySecrets
     },
   }
-  // W1-C: `ModelPool` owns ordering, sticky affinity, anti-bounce cooldown overrides, and retry planning.
   const runtime = options.runtime ?? liveHostRuntime
-  const tick = roundRobinTickForRuntime(runtime)
-  const pool = new ModelPool(profiles, { roleAffinity: options.roleAffinity, runtime, tick })
-  // V9-A5: sticky-session circuit breaker over `ModelPool` ordering.
+  const { roleAffinity } = options
+  let affinity: PoolAffinityState = { tick: roundRobinTickForRuntime(runtime)(), pinnedId: null }
+  // V9-A5: sticky-session circuit breaker over `orderProfiles`.
   const circuitRouter =
     options.circuitBreaker ?? new ProviderCircuitBreakerRouter({ now: runtime.monotonicNow })
-  /** Pool-local cooldown expiry per profile (bounded by the pool's profiles): times the sibling cooldown wait. */
-  const poolCooldownUntilMs = new Map<string, number>()
+  /** Cooldown expiry this pool observed per profile (`null` = served since); it supersedes the persisted snapshot. */
+  const observedCooldowns = new Map<string, number | null>()
+  const currentProfiles = (): PoolProfiles =>
+    profiles.map(p => {
+      const cooldownUntil = observedCooldowns.get(p.id)
+      if (cooldownUntil === undefined) return p
+      return { ...p, healthState: cooldownUntil === null ? 'closed' : 'open', cooldownUntil }
+    })
   /** Auth / quota-dead profiles: routed around (and never waited on) while a non-hard sibling remains. */
   const hardFailed = new HardFailedProfiles(runtime)
   let lastAttempt: ProviderAttemptState | undefined
 
-  /** Soonest recovery (persisted breaker, pool-local, run circuit) of a profile left out of `tried`. */
+  /** Soonest recovery (persisted or observed cooldown, run circuit) of a profile left out of `tried`. */
   const siblingCooldownWaitMs = (tried: PoolProfiles, waitedMs: number) => {
     const now = runtime.wallNow()
     let soonestMs = Number.POSITIVE_INFINITY
-    for (const p of pool.sorted) {
+    for (const p of currentProfiles()) {
       if (tried.some(t => t.id === p.id)) continue
       if (hardFailed.excludes(p.id)) continue
-      const persistedMs = p.healthState === 'open' ? (p.cooldownUntil ?? 0) : 0
-      const localMs = poolCooldownUntilMs.get(p.id) ?? 0
+      const cooldownMs = p.healthState === 'open' ? (p.cooldownUntil ?? 0) : 0
       const circuitMs = now + circuitRouter.cooldownRemainingMs(p.id)
-      const recoversAtMs = Math.max(persistedMs, localMs, circuitMs)
+      const recoversAtMs = Math.max(cooldownMs, circuitMs)
       if (recoversAtMs > now) soonestMs = Math.min(soonestMs, recoversAtMs - now)
     }
     return soonestMs <= LLM_POOL_COOLDOWN_WAIT_BOUNDS.maxTotalWaitMs - waitedMs ? soonestMs : null
@@ -416,7 +429,7 @@ export function openProviderPool(
     scenario,
     options,
     testSeams,
-    pool,
+    pinnedId: () => affinity.pinnedId,
     callCounter: { count: 0, maxCalls: options.maxCalls ?? Number.POSITIVE_INFINITY },
     emitTelemetry: createTelemetryEmitter(options),
     retryBaseMs:
@@ -429,7 +442,7 @@ export function openProviderPool(
     noteCandidateFailure: (candidate, typed, session, governor) => {
       if (typed.kind === 'context_overflow') return // the prompt's size, never the profile's health
       const { kind, status, retryAfterMs, hard } = typed
-      const cooldownUntilMs = pool.noteFailure(candidate.id, typed)
+      const cooldownUntilMs = poolFailureCooldownUntilMs(typed, runtime.wallNow())
       // C26 W0: provider back-pressure shrinks the profile's AIMD in-flight limit.
       if (status === 429 || kind === 'rate_limited') governor.noteThrottle('http_429')
       circuitRouter.recordFailure(candidate.id, { kind, status, retryAfterMs, hard }, session)
@@ -439,15 +452,15 @@ export function openProviderPool(
         retryAfterMs: retryAfterMs ?? null,
         cooldownUntilMs,
       })
-      if (cooldownUntilMs !== null) poolCooldownUntilMs.set(candidate.id, cooldownUntilMs)
+      // A hard failure leaves routing through `hardFailed`, so an all-hard pool still re-surfaces its typed failure.
+      if (!hard && cooldownUntilMs !== null) observedCooldowns.set(candidate.id, cooldownUntilMs)
       hardFailed.note(candidate.id, hard)
     },
     noteCandidateSuccess: (candidateId, session, burstCooldownUntilMs) => {
-      pool.noteSuccess(candidateId, burstCooldownUntilMs)
+      affinity = { ...affinity, pinnedId: candidateId }
+      observedCooldowns.set(candidateId, burstCooldownUntilMs ?? null)
       circuitRouter.recordSuccess(candidateId, session)
       hardFailed.clear(candidateId)
-      if (burstCooldownUntilMs === undefined) poolCooldownUntilMs.delete(candidateId)
-      else poolCooldownUntilMs.set(candidateId, burstCooldownUntilMs)
     },
   }
 
@@ -458,8 +471,10 @@ export function openProviderPool(
         sessionId: streamOptions?.sessionId ?? options.sessionId,
         investigatorId: options.investigatorId,
       }
-      const routeOnce = () =>
-        circuitRouter.orderCandidates(hardFailed.route(pool.candidates()), session)
+      const routeOnce = () => {
+        const ranked = orderProfiles(currentProfiles(), roleAffinity, affinity, runtime.wallNow())
+        return circuitRouter.orderCandidates(hardFailed.route(ranked), session)
+      }
       const { ordered, sessionKey } = routeOnce()
       const route: PoolCallRoute = {
         ordered,
@@ -472,7 +487,9 @@ export function openProviderPool(
       return lazyStream(selected, setup, undefined, options.signal)
     }
 
-  const model = buildProviderModel(pool.primary(), scenario, options)
+  // The nominal model of the pool; every attempt builds its own candidate's.
+  const [primary] = orderProfiles(profiles, roleAffinity, undefined, runtime.wallNow())
+  const model = buildProviderModel(primary, scenario, options)
   /** The registry whose calls report into `box` (one per call when the caller wants typed failures). */
   const modelsFor = (box: PoolCallBox) => {
     const models = createModels({ identity: { attribution: null } })

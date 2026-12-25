@@ -169,6 +169,54 @@ function isTerminalEventType(type: unknown): boolean {
   }
 }
 
+const isPresent = (value: unknown): boolean => value !== undefined && value !== null
+
+function isNonEmpty(value: unknown): boolean {
+  if (typeof value === 'string' || Array.isArray(value)) return value.length > 0
+  if (value && typeof value === 'object') return Object.keys(value).length > 0
+  return typeof value === 'number' || typeof value === 'boolean'
+}
+
+/**
+ * What one parsed event proves about its turn: `error` (a provider error frame ended it), `output` (model output or
+ * the completion arrived), or `idle` (`response.created` / `message_start` / `ping` / role-only and empty deltas).
+ */
+export type SseFrameProgress = 'idle' | 'output' | 'error'
+
+/**
+ * The stream watchdogs and the pool's safe window read this one decision: an `idle` frame never disarms the
+ * first-token timer, so a provider that only keeps the connection alive stalls into a failover.
+ */
+export function sseFrameProgress(data: Fields | '[DONE]'): SseFrameProgress {
+  if (data === '[DONE]') return 'output'
+  const { type } = data
+  if (typeof type !== 'string') {
+    // Chat Completions chunks carry no `type`; OpenRouter / vLLM report an in-stream failure as a top-level `error`.
+    if (isPresent(data.error)) return 'error'
+    return isChatOutputChunk(data) ? 'output' : 'idle'
+  }
+  if (type === 'error' || type === 'response.failed') return 'error'
+  if (isTerminalEventType(type)) return 'output'
+  if (type === 'content_block_delta' || type === 'content_block_stop' || type === 'message_delta')
+    return 'output'
+  if (type.endsWith('.delta')) return isNonEmpty(data.delta) ? 'output' : 'idle'
+  // Some gateways close a streamed part with `response.*.done` only and never send its deltas.
+  return type.startsWith('response.') && type.endsWith('.done') ? 'output' : 'idle'
+}
+
+/** A choice with a finish reason or any non-empty delta field beyond `role`. */
+function isChatOutputChunk(data: Fields): boolean {
+  const choices: unknown[] = Array.isArray(data.choices) ? data.choices : []
+  // A usage-only chunk (`choices: []`) closes a stream whose finish chunk already arrived.
+  if (choices.length === 0) return isPresent(data.usage)
+  return choices.some(raw => {
+    const choice = fields(raw)
+    if (isPresent(choice?.finish_reason)) return true
+    const delta = Object.entries(fields(choice?.delta) ?? {})
+    return delta.some(([field, value]) => field !== 'role' && isNonEmpty(value))
+  })
+}
+
 /**
  * Sanitizes model tool-call argument values (`llm_tool_args` channel, H-25):
  * - Exact-known-secret scrubbing ONLY (zero heuristic keyword regexes on code, scripts, tokens,
