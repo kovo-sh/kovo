@@ -1,7 +1,7 @@
 /**
  * The seam bridge's structured broker refusal (`{ ok: false, error, reasonCode, origin }`), thrown by `broker.send`
  * when the run's ONE broker transport (or the bridge's persona gate) refuses a request before / instead of a wire
- * write. Engines classify it structurally (`readBrokerRefusalCode`): a closed code enum, never message matching.
+ * write. Its `error` is a closed code enum, never message matching.
  */
 
 /** Closed refusal code enum: every code the bridge can throw. */
@@ -78,14 +78,6 @@ export class SeamBrokerRefusal extends Error {
     this.reasonCode = reasonCode
     this.origin = origin
   }
-}
-
-/** The refusal code of a structured broker refusal (`ok === false` + a closed-enum `error`), else `null`. */
-export function readBrokerRefusalCode(err: unknown): SeamBrokerRefusalCode | null {
-  if (typeof err !== 'object' || err === null) return null
-  const { ok, error } = err as { ok?: unknown; error?: unknown }
-  if (ok !== false) return null
-  return SEAM_BROKER_REFUSAL_CODES.find(code => code === error) ?? null
 }
 
 /**

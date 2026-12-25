@@ -2,9 +2,8 @@
  * The ONE canonical test factory for the `KovoScanRuntime['kernel']` port: every member is required, so a fake runtime
  * spreads `testKernelPort({...})` and overrides only the members its test drives. Members a test does not override fail
  * loudly when called (never a silent `confirmed: false` that could mask a wiring bug). `runExploreScript` answers a
- * failed round (`ok: false`, reason `test_kernel_port_unwired`) instead of throwing: every engine run starts the
- * host's depth-0 landing seed, which counts a failed visit and moves on, while a test that reads a Root explore round
- * still sees the unwired failure in its outcome.
+ * failed round (`ok: false`, reason `test_kernel_port_unwired`) instead of throwing: a test that reads a Root explore round
+ * sees the unwired failure in its outcome.
  *
  * Lives under `tests/` (never `src/`): no production module may import a test factory.
  */

@@ -29,10 +29,8 @@ function rankOf(origin: DiscoveredRouteOrigin): number {
       return 1
     case 'wire_index':
       return 2
-    case 'html_form':
-      return 3
     case 'source_attested':
-      return 4
+      return 3
     default:
       return assertNever(origin, 'DiscoveredRouteOrigin')
   }

@@ -1,8 +1,7 @@
 /**
  * PULSE3-P0 recon-lane isolation (`<5s`, `$0`, zero LLM): admin recon reads ride the recon lane, never a prove actor.
  *
- * A run whose roster declares `prove_lane` accounts beside `shared_any` admins boots (floor crawl, depth-0 seed,
- * auto-matrix) as the `shared_any` recon lane only (`bootPersonasOf`), so the admins' Phase-1 `GET /api/v1/roles/1`
+ * A run whose roster declares `prove_lane` accounts beside `shared_any` admins explores as the `shared_any` recon lane only (`bootPersonasOf`), so the admins' Phase-1 `GET /api/v1/roles/1`
  * reads are recorded run-wide as THIRD-tenant hops, never as the prove actor's own. One real loopback HTTP server
  * answers every hop; the untouched kernel (`evaluateTenancyCanary`) settles the isolated prove lane's cross-tenant read
  * over those recorded run-wide reads as `priorRunGrants`.
@@ -19,7 +18,7 @@ import { after, before, describe, it } from 'node:test'
 import type { PersonaCustodyPolicy } from '../src/domain/persona.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import { swarmFloorPersonasOf } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { exploreReconPersonasOf } from '../src/server/verify/coding-prove/support/boot-persona-custody.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
@@ -64,11 +63,11 @@ function seamOf(grant: readonly ResolvedPersona[]): V9Option7ExecutionSeam {
   } as unknown as V9Option7ExecutionSeam
 }
 
-/** The authenticated ids the production boot roster sends as. */
+/** The authenticated ids the production recon lane sends as. */
 function bootedAccounts(grant: readonly ResolvedPersona[]): string[] {
-  const floor = swarmFloorPersonasOf(resolvePersonas(seamOf(grant)).summaries)
-  assert.equal(floor.kind, 'roster')
-  return floor.kind === 'roster' ? floor.personas.filter(p => p.authenticated).map(p => p.id) : []
+  return exploreReconPersonasOf(resolvePersonas(seamOf(grant)).summaries)
+    .filter(p => p.authenticated)
+    .map(p => p.id)
 }
 
 let server: Server

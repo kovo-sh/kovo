@@ -336,8 +336,6 @@ export interface ProbeVisitResultInput {
   origin: string
   /** Absolute URL of the visited (or current session) path, before redirects. */
   initialHref: string
-  /** Unread since the gn2o_ scan was deleted; callers (outside this lease) still pass them — drop in follow-up. */
-  endpoint: string
   identity: {
     runId?: string | undefined
     assignmentId?: string | undefined

@@ -269,12 +269,25 @@ describe('production coding swarm emits the passive host summary', () => {
     return { rt, counters: tel.counters }
   }
 
-  test('--no-llm mode: floor-only run still emits a verified summary', async () => {
+  test('a run without a model fails closed, sends nothing and still emits the summary', async () => {
     const { rt, counters } = engineRuntime(null)
-    await codingSwarmEngine.run(rt, { target: 'http://127.0.0.1:9', budgetUsd: 1 })
+    const sent: string[] = []
+    const send: typeof rt.broker.send = async (_persona, req) => {
+      sent.push(req.url)
+      return { status: 200, headers: {}, body: '' }
+    }
+    await assert.rejects(
+      codingSwarmEngine.run(
+        { ...rt, broker: { ...rt.broker, send } },
+        { target: 'http://127.0.0.1:9', budgetUsd: 1 },
+      ),
+      /NO_LLM_RETIRED/,
+    )
+    assert.deepEqual(sent, [])
+    assert.equal(counters['coding_swarm.no_llm_retired'], 1)
     assert.equal(counters[HOST_SUMMARY_EMITTED_COUNTER], 1)
     assert.equal(counters['host_summary.workers_spawned'], 0)
-    assert.equal(counters['host_summary.stop_reason.floor_complete'], 1)
+    assert.equal(counters['host_summary.stop_reason.engine_error'], 1)
   })
 
   test('agentic mode: every spawned worker lifecycle reaches the summary', async () => {

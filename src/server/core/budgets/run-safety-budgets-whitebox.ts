@@ -18,21 +18,16 @@ export const DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS = {
   maxFileBytes: 256 * 1024,
   maxTotalBytes: 64 * 1024 * 1024,
   maxDepth: 14,
-  maxObligations: 600,
-  maxSitesPerFile: 200,
 } as const
 export const DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS = {
   maxFiles: 50_000,
   maxFileBytes: 1024 * 1024,
   maxTotalBytes: 128 * 1024 * 1024,
   maxDepth: 24,
-  maxObligations: 4_000,
-  maxSitesPerFile: 1_000,
 } as const
 export const DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS = {
   maxFiles: 'KOVO_DAO_MAX_FILES',
   maxTotalBytes: 'KOVO_DAO_MAX_TOTAL_BYTES',
-  maxObligations: 'KOVO_DAO_MAX_OBLIGATIONS',
 } as const
 
 type BudgetEnv = Readonly<Record<string, string | undefined>>
@@ -47,8 +42,6 @@ export interface DataAccessObligationScanBudgets {
   readonly maxFileBytes: number
   readonly maxTotalBytes: number
   readonly maxDepth: number
-  readonly maxObligations: number
-  readonly maxSitesPerFile: number
 }
 
 /** Resolve the obligation scan ceilings: explicit > `KOVO_DAO_*` env > default, each clamped to its hard ceiling. */
@@ -71,13 +64,5 @@ export function resolveDataAccessObligationScanBudgets(
       env,
     ),
     maxDepth: clampBoundedInt(o.maxDepth ?? d.maxDepth, h.maxDepth),
-    maxObligations: resolveBoundedBudgetCap(
-      o.maxObligations,
-      k.maxObligations,
-      d.maxObligations,
-      h.maxObligations,
-      env,
-    ),
-    maxSitesPerFile: clampBoundedInt(o.maxSitesPerFile ?? d.maxSitesPerFile, h.maxSitesPerFile),
   }
 }

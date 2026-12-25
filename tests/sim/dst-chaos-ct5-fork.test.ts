@@ -14,11 +14,20 @@ import {
   forkedProofOf,
   runChaos,
 } from './dst-chaos-shared.ts'
-import { COLLECTIONS, proveTenancy, REPORT } from './sim-scan.ts'
+import { COLLECTIONS, proveTenancy, REPORT, toolCall } from './sim-scan.ts'
 
 /** Every worker proves inside `kovo.fork`. */
 const provingInForks = (turn: number, collection: string): PlannedSynthReply =>
   turn === 0 ? proveTenancy(forkedProofOf(collection)) : REPORT
+
+/** Every worker reads its collection on the live target first, then proves inside `kovo.fork`. */
+const readingThenProvingInForks = (turn: number, collection: string): PlannedSynthReply =>
+  turn === 0
+    ? toolCall('read', 'bash', {
+        command: 'kovo-run',
+        stdin: `await kovo.http('member_a', '${collection}')`,
+      })
+    : provingInForks(turn - 1, collection)
 
 describe('CT-5: the hardened twin under fork, watchdog and crash faults', () => {
   test('forks that boot slowly, or whose teardown fails', async () => {
@@ -37,7 +46,7 @@ describe('CT-5: the hardened twin under fork, watchdog and crash faults', () => 
 
   test('a lab that cannot fork refuses every forked proof', async () => {
     const { scan } = await runChaos('hardened', [{ kind: 'fork', fault: 'unavailable' }], {
-      worker: provingInForks,
+      worker: readingThenProvingInForks,
     })
     assertNoFinding(scan)
     assert.deepEqual(assertForksTrue(scan).events, [])

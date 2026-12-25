@@ -52,7 +52,7 @@ import {
 } from '../../run-safety-budgets.ts'
 import type { LeadPacketReader } from './anchor-packet-attach.ts'
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
-import { seededSessionLiveness, type PersonaSendTally } from './persona-auth-401-rate.ts'
+import type { PersonaSendTally } from './persona-auth-401-rate.ts'
 import {
   boardLeadRows,
   isDisposition,
@@ -149,7 +149,7 @@ export interface RootOrchestrationHost {
   ): Promise<RootWaitDelivery>
   /** Kernel prove calls the run has made so far (any worker, any verdict). */
   provesRun(): OracleClassSplit
-  /** Kernel-confirmed findings on the run board so far (floor + Root + sub-workers). */
+  /** Kernel-confirmed findings on the run board so far (Root + sub-workers). */
   confirmed(): OracleClassSplit
   /** Prove keys whose latest verdict is still a brokered-send transport failure (`ProveTransportErrorLedger`). */
   unresolvedTransportErrorProves(): number
@@ -324,9 +324,6 @@ export class RootOrchestrator {
       },
     )
     this.burnMeter = new AgentBurnMeter(o.host, RUN_WORKER_CONCURRENCY_DEFAULTS.burnWarmupAgentSec)
-    // Pre-LLM `$0` fact: the floor's sends already show whether any seeded session is live before the Root's turn 0.
-    const sessions = seededSessionLiveness(o.host.authenticatedPersonaSends())
-    o.host.counter(`root.preflight.seeded_sessions_${sessions}`)
   }
 
   /**

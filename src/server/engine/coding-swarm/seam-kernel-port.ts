@@ -427,7 +427,7 @@ export function createSeamKernelPort(
       st.bump('kernel.prove_calls')
       const result = settleProve(input)
       st.bump(result.confirmed ? 'kernel.confirmed' : `kernel.rejected.${result.reasonCode}`)
-      // Single-hop `kernel.prove` is the deterministic floor's differential channel (`runSwarmDeterministicFloor`).
+      // Single-hop `kernel.prove` is a host differential over cited exchanges, never an agent's channel.
       const verdict = {
         confirmed: result.confirmed,
         oracle: result.oracle,

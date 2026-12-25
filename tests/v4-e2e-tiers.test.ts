@@ -34,7 +34,7 @@ import {
 } from '../src/replay-spec.ts'
 import { BrokerApprovalRequired, BrokerCircuitOpen, BrokerDenied, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import { normalizeEndpointTemplate } from '../src/server/core/dedup/dedupe.ts'
+import { normalizeEndpointTemplate } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { Execution, extractPersonaResourcesFromExchange } from '../src/server/execution.ts'
 import { assertLocalLabAllowed, LabRunner } from '../src/server/lab-runner.ts'
 import { listModelProfiles, privateModelProfiles, saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'

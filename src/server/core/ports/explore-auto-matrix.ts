@@ -122,8 +122,8 @@ export type ExploreAutoMatrixWitness =
 
 /**
  * Whether the run seam may start the two-round proof of an explore round's pending auto-matrix rows. `gated`: the
- * engine's stop facts (deadline + USD budget + abort) are consulted before EACH row, for the Turn-0 floor's rounds and a
- * swarm session's own `kovo-run` explore alike; a refused row stays `pending` (unswept, replayable). `ungated`: a direct
+ * engine's stop facts (deadline + USD budget + abort) are consulted before EACH row, for a
+ * swarm session's own `kovo-run` explore; a refused row stays `pending` (unswept, replayable). `ungated`: a direct
  * test / harness caller with no engine stop gate. `off`: a caller that wants the bare round: the seam sweeps nothing and
  * the outcome carries no `autoMatrix` rows at all.
  */

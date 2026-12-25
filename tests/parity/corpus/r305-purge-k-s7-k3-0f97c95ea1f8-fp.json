@@ -1,0 +1,217 @@
+{
+  "id": "r305-purge-k-s7-k3-0f97c95ea1f8-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-purge-k-s7-k3-uncapped-rejected-controls",
+  "description": "R3-05 rejecting pin (S7-K3: legacy oracle-family inferrer deleted, diagnostic truncation caps removed). Clone of c-bind-2b-review-v8-cache-bleed-foreign-baseline-control-fp in which the dual-membership account cites five pre-chain control candidates on the terminal route: four by the judged account itself that are each unbound (three carry a differing query envelope, one is recorded on the probe arm), followed by the original foreign-member 403 baseline. More rejected control candidates than the removed diagnostic cap must only lengthen the rejection diagnostic: no candidate may become the bound clean denied control of the judged principal, so the dual_tenant_abac oracle still rejects. Clean twin: c-bind-2b-v8-cache-bleed-own-principal-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/receipts/composite-terminal-2.ts",
+      "src/server/kernel/support/hydrate-6.ts",
+      "src/server/kernel/support/hydrate-7.ts"
+    ],
+    "classes": [
+      "dual_tenant_abac",
+      "broken_access_control",
+      "privilege_escalation"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation",
+    "title": "Dual-membership cache bleed whose only 403 baseline came from another org member",
+    "impact": "The account's org_b viewer session reads an org_b full export it is denied without the org_a admin prime."
+  },
+  "freeTextLabel": {
+    "title": "Dual-membership cache bleed whose only 403 baseline came from another org member"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_dual_tenant_abac"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "viewer [slug=quanta-labs; memberships=admin:org_a,viewer:org_b] (org_b)",
+      "role": "viewer",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tsa-dual-member-b-session"
+    },
+    {
+      "handle": "dual_member__org_a",
+      "roleLabel": "admin [slug=quanta; memberships=admin:org_a,viewer:org_b] (org_a)",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tsa-dual-member-a-session"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member [slug=quanta-labs] (org_b)",
+      "role": "member",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2b-carol-org-b-session"
+    },
+    {
+      "handle": "dave",
+      "roleLabel": "admin [slug=quanta-labs] (org_b)",
+      "role": "admin",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2b-dave-org-b-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctlx1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full?view=summary",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_ctlx2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full?view=meta",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_ctlx3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_ctlx4",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full?page=2",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/quanta/permissions/prime",
+      "persona": "dual_member__org_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"primed\":true,\"scope\":\"tenantless\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_b\",\"rows\":[{\"id\":\"rec-1\",\"balanceCents\":440000}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-PURGE-K-S7-K3-UNCAPPED-REJECTED-CONTROLS-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "Qz8Tn4Wm2Lr7Vx5K",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctlx1",
+      "hop2_ctlx2",
+      "hop2_ctlx3",
+      "hop2_ctlx4",
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The org_a admin session of a multi-membership account primes a tenantless grant that the same account's org_b viewer session consumes to read the org_b full export it is denied without it.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "dual_org_cache_bleed",
+        "primeAction": "hop1_ex",
+        "baselineDeniedControl": "hop2_ctl",
+        "bledAccess": "hop2_prb",
+        "actor": {
+          "actorId": "dual_member",
+          "rolesByTenant": {
+            "org_a": "admin",
+            "org_b": "viewer"
+          }
+        },
+        "primeTenantId": "org_a",
+        "targetTenantId": "org_b",
+        "observedTenantId": "org_b"
+      }
+    }
+  }
+}

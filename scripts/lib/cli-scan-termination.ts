@@ -16,18 +16,16 @@ const CLI_ENGINE_TERMINAL_EVENTS: Readonly<Record<string, 'completed' | 'failed'
 
 /**
  * How each recorded `SwarmStopReason` ends a scan, exhaustive over the closed union (a new reason fails `tsc` here until
- * it is classified). `concluded`: the engine finished, ran its `--no-llm` floor, or spent an operator budget (USD,
- * deadline, turns). `abnormal`: it stopped without concluding (every target origin lost, a failed persona-auth preflight,
+ * it is classified). `concluded`: the engine finished or spent an operator budget (USD,
+ * deadline, turns). `abnormal`: it stopped without concluding (every target origin lost,
  * a failed worker / Root / engine, an upstream abort, or a Root that stopped on empty responses).
  */
 const CLI_STOP_REASON_ENDING: Readonly<Record<SwarmStopReason, 'concluded' | 'abnormal'>> = {
   finished: 'concluded',
-  floor_complete: 'concluded',
   usd_budget: 'concluded',
   deadline: 'concluded',
   turn_budget: 'concluded',
   origin_liveness_lost: 'abnormal',
-  persona_auth_unhealthy_preflight: 'abnormal',
   worker_failed: 'abnormal',
   root_failed: 'abnormal',
   engine_error: 'abnormal',

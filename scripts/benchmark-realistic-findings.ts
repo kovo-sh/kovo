@@ -6,7 +6,7 @@ import type { RunTelemetry, SubmittedFinding } from '../benchmarks/realistic-ben
 import type { Finding } from '../src/domain.ts'
 import { redact } from '../src/server/redact.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
-import { normalizeEndpointTemplate } from '../src/server/core/dedup/dedupe.ts'
+import { normalizeEndpointTemplate } from '../src/server/core/dedup/finding-fingerprint.ts'
 
 // ---------------------------------------------------------------------------------------------
 // Finding translation

@@ -248,8 +248,8 @@ Flags:
                           existing model profile is picked up; multi-cell: base
                           directory, one isolated child dir per cell)
                           (default: $KOVO_DATA_DIR or <out-dir>/data/<cell>)
-  --no-llm                force the deterministic/Zero-LLM path; the run uses an
-                          isolated data dir and never loads a model profile
+  --no-llm                retired: the run loads no model profile and fails closed
+                          (NO_LLM_RETIRED)
   --conventional-wordlist
                           opt-in local-lab convenience: enable the conventional noun/action
                           route wordlist (default OFF). Stamps scorecard wordlistOn=true

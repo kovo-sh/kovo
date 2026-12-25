@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto'
 import { normalizeFindingSeverity } from '../../../findings-view.ts'
 import type { ProjectedFindingItem } from '../../../findings-view.ts'
-import { computeFindingFingerprint } from '../../core/dedup/dedupe.ts'
+import { computeFindingFingerprint } from '../../core/dedup/finding-fingerprint.ts'
 import type { PortableCompositeReceiptRecord } from '../../receipt-export.ts'
 import { redact, redactForExport } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'

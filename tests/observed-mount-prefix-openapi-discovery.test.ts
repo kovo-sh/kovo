@@ -12,7 +12,6 @@ import {
 } from '../src/server/core/url/mount-prefix.ts'
 import {
   buildMountedSpecProbePlan,
-  isRuntimeDeclaredSpecProbePath,
   runRuntimeDeclaredSpecDiscovery,
   type MountedSpecFetchOutcome,
   type RuntimeSpecDiscoveryParams,
@@ -60,18 +59,6 @@ describe('core mount-prefix inference', () => {
       ['/svc/api', '/app-ctx/api/v1/auth', '/web'],
     )
   })
-
-  it('reads a host-recorded health pathname as its literal directory, 2- and 3-segment alike', () => {
-    assert.deepEqual(
-      inferObservedLiveMountPrefixes([
-        { kind: 'health_path', path: '/app-ctx/actuator/health' },
-        { kind: 'health_path', path: '/app-b/health' },
-        { kind: 'health_path', path: '/health' },
-        { kind: 'health_path', path: '/7/health' },
-      ]),
-      ['/app-ctx/actuator', '/app-b'],
-    )
-  })
 })
 
 describe('mounted spec probe plan', () => {
@@ -98,27 +85,6 @@ describe('mounted spec probe plan', () => {
       'the API catalog is root-only',
     )
     assert.equal(new Set(plan.directPaths).size, plan.directPaths.length)
-  })
-
-  it('marks only the exact conventional root spec locations as probe paths, never suffix look-alikes', () => {
-    for (const p of [
-      '/openapi.json',
-      '/v3/api-docs',
-      '/api/openapi.json',
-      '/.well-known/api-catalog',
-    ])
-      assert.equal(isRuntimeDeclaredSpecProbePath(p), true, p)
-    for (const p of [
-      '/api/orders',
-      '/api/projects/{id}/docs',
-      '/app-ctx/items.json',
-      '/api/docs',
-      '/reports/reports.json',
-      '/app-ctx/app-ctx.json',
-      '/app-ctx/api-docs',
-      '/app-ctx/.well-known/api-catalog',
-    ])
-      assert.equal(isRuntimeDeclaredSpecProbePath(p), false, p)
   })
 })
 

@@ -87,7 +87,6 @@ export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
   'header-contract-obligation-citation-relay': 1,
   'header-contract-open-redirect-http-arms-side-page': 1,
   'host-all-causal-armers-control-first': 1,
-  'host-auto-signin-tenancy-read': 1,
   'host-iso-m1-boot-roster-custody': 1,
   'host-iso-m1a-contracts': 1,
   'host-iso-m2-state-plane-quiesce': 1,

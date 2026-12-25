@@ -124,7 +124,7 @@ export function bindTargetCollapseWatchdog(
     )
   })
   watchdogs.set(board, w)
-  /** The runtime with floor sends + explore rounds folded into the watchdog (results untouched). */
+  /** The runtime with direct sends + explore rounds folded into the watchdog (results untouched). */
   const observe = <R extends KovoScanRuntime>(rt: R): R => {
     const { broker: b, kernel: k } = rt
     const send: KovoScanRuntime['broker']['send'] = async (persona, req) => {

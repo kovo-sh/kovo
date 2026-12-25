@@ -19,7 +19,7 @@
  *
  * Each twin is a fresh `127.0.0.1:0` app mounted white-box; every twin's HTTP contract (`verifyBehavior`) is checked
  * first so a broken fixture fails fast. Live cells serve `--data-dir` (else `KOVO_DATA_DIR`) profiles narrowed by
- * `--profile-filter` (0 matches fails closed); `--no-llm` runs the deterministic floor. `--budget` / `--timeout-sec`
+ * `--profile-filter` (0 matches fails closed); a `--no-llm` cell fails closed (`NO_LLM_RETIRED`). `--budget` / `--timeout-sec`
  * bound EACH cell; `--capability-tier` (default 3 = local-lab PUT / DELETE probes) is its broker tier. Up to
  * `--concurrency` cells run at once, each over its own `prepareIsolatedDataDir` store (own sqlite DB) under
  * `--cells-dir`, retained for forensics. The first host-kernel confirmation on a VULN twin aborts that cell only; a

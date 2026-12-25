@@ -27,7 +27,7 @@ import {
 } from './broker-session-generations.ts'
 import { BrokerDenied } from './broker-types.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
-import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
+import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
 import type { CustodyHost } from './persona-custody-host.ts'
 
 /**

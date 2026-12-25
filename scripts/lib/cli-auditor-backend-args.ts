@@ -1,6 +1,6 @@
 /**
  * `kovo scan` Dual-Role Code Auditor flags (split from `scripts/cli.ts`): parse + validate the opt-in auditor backend.
- * No flag => the default single-model auditor. Misconfiguration (stray escalation, bad escalation, `--no-llm`) fails
+ * No flag => the default single-model auditor. Misconfiguration (stray escalation, bad escalation) fails
  * before any SQLite / engine work.
  */
 import {
@@ -24,10 +24,7 @@ export const isAuditorBackendFlag = (arg: string): arg is AuditorFlag =>
   (FLAGS as readonly string[]).includes(arg)
 
 /** Resolve the collected flags into the run's auditor backend. */
-export function resolveAuditorBackendFlags(
-  flags: AuditorBackendFlags,
-  noLlm: boolean,
-): CodeAuditorBackendConfig {
+export function resolveAuditorBackendFlags(flags: AuditorBackendFlags): CodeAuditorBackendConfig {
   const profile = flags['--auditor-profile']?.trim()
   const escalationRaw = flags['--auditor-escalation']
   if (!profile) {
@@ -35,8 +32,6 @@ export function resolveAuditorBackendFlags(
       throw new Error('--auditor-escalation requires --auditor-profile.')
     return DEFAULT_CODE_AUDITOR_BACKEND
   }
-  if (noLlm)
-    throw new Error('Auditor backend flags drive the agentic Code Auditor; not with --no-llm.')
   if (escalationRaw !== undefined && escalationRaw !== 'all' && escalationRaw !== 'selective')
     throw new Error('--auditor-escalation must be all or selective.')
   const escalation = escalationRaw as CodeAuditorEscalation | undefined

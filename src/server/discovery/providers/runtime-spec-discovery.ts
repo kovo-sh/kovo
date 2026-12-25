@@ -113,27 +113,13 @@ export function buildMountedSpecProbePlan(prefixes: readonly string[]): MountedS
 }
 
 /** The plan's locations under `prefixes` themselves: no ancestor the caller did not name, the root only as `''`. */
-export function mountedOnlySpecProbePlan(prefixes: readonly string[]): MountedSpecProbePlan {
+function mountedOnlySpecProbePlan(prefixes: readonly string[]): MountedSpecProbePlan {
   const full = buildMountedSpecProbePlan(prefixes)
   const mounted = (path: string): boolean => prefixes.some(p => path.startsWith(`${p}/`))
   return {
     directPaths: full.directPaths.filter(mounted),
     linksetPaths: full.linksetPaths.filter(mounted),
   }
-}
-
-/**
- * True when `pathTemplate` is exactly one of the conventional root spec locations (`RUNTIME_DECLARED_SPEC_PATH_TABLE`)
- * or the root RFC 9727 API catalog. Exact match only: a suffix or self-named test over arbitrary literal prefixes would
- * also drop never-probed application routes (`/api/docs`, `/reports/reports.json`). Mounted and link-followed probe
- * exchanges that reach the wire templates stay ordinary GETs; the floor's anonymous soft-404 body differential rejects
- * them before the kernel.
- */
-export function isRuntimeDeclaredSpecProbePath(pathTemplate: string): boolean {
-  return (
-    Object.hasOwn(RUNTIME_DECLARED_SPEC_PATH_TABLE, pathTemplate) ||
-    pathTemplate === API_CATALOG_WELL_KNOWN_PATH
-  )
 }
 
 /** Response bytes kept per spec fetch: the declared-spec document ceiling, clamped by the broker's hard body window. */

@@ -5,18 +5,6 @@
   ],
   "keepUnwired": [
     {
-      "key": "src/server/boundary/identity/cookie-ablation.ts::ablateIdentityCookies",
-      "disposition": "keep-unwired",
-      "ticket": "C6-P1-ACTIVE-COOKIE-ABLATION-WIRING",
-      "reason": "Active 1-shot identity-cookie ablation primitive; persona mint/login (out of the C6-P1 lease) must call it to attest bearers before it is wired."
-    },
-    {
-      "key": "src/server/boundary/identity/cookie-ablation.ts::attestIdentityBearers",
-      "disposition": "keep-unwired",
-      "ticket": "C6-P1-ACTIVE-COOKIE-ABLATION-WIRING",
-      "reason": "Feeds ablation-attested bearers into the broker's persona cookie ledger; wired together with ablateIdentityCookies at persona mint."
-    },
-    {
       "key": "src/server/core/scope/policy.ts::evaluateSignedScopeRequest",
       "disposition": "keep-unwired",
       "ticket": "MEASURED-GATE-SIGNED-SCOPE",

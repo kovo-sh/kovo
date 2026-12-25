@@ -15,7 +15,6 @@ import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.
 import { RequestBroker, type Transport } from '../../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../../src/server/boundary/transport/canary-broker.ts'
 import { recordOriginBootFacts } from '../../src/server/boundary/transport/origin-recovery-probe.ts'
-import { createCodingSwarmEngine } from '../../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { runRunSession } from '../../src/server/orchestration/run-session.ts'
 import { createLlmTurnSource } from '../../src/server/orchestration/run-session-turn-sources.ts'
 import { withEnv } from '../helpers/with-env.ts'
@@ -462,9 +461,7 @@ export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
     }
     if (options.virtualDateNow) Date.now = runtime.wallNow
     const startedMs = performance.now()
-    await runtime.run(() =>
-      runRunSession(graph, run, createLlmTurnSource(topology, createCodingSwarmEngine('skip'))),
-    )
+    await runtime.run(() => runRunSession(graph, run, createLlmTurnSource(topology)))
     const elapsedRealMs = performance.now() - startedMs
     unsubscribe()
     const end = terminalOf(events)

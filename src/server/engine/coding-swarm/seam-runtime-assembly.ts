@@ -78,7 +78,7 @@ import { EXCHANGE_ID_HEADER, type SwarmFloorPersona } from './swarm-floor.ts'
 import { readTranscriptToolCalls, type TranscriptTurnCalls } from './transcript-tool-calls.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
 
-/** Persona summary engines read off the runtime (`rt.personas`): the floor / prompt shape, tenant + role kept. */
+/** Persona summary engines read off the runtime (`rt.personas`): the prompt shape, tenant + role kept. */
 export type SeamSwarmPersona = SwarmFloorPersona
 
 /** Per-run bridge state shared by every assembled port (released by the bridge's `close()`). */
@@ -165,7 +165,7 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
         ...(originAllowlist ? { originAllowlist } : {}),
         ...(canaryMarkers.length > 0 ? { canaryMarkers } : {}),
         ...(signIn.kind === 'none' ? {} : { signIn }),
-        // Boot custody (`swarmFloorPersonasOf`): the recon lane boots, prove-lane / pool accounts stay out.
+        // Lane custody (`exploreReconPersonasOf`): the recon lane explores, prove-lane / pool accounts stay out.
         ...(grant ? { custody: personaCustodyOf(grant) } : {}),
       }
     }),

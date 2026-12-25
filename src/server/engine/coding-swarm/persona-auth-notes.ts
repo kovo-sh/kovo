@@ -1,7 +1,7 @@
 /**
  * Persona auth health notes of the coding-swarm run (split from `coordinator-engine.ts`): ONE host board system alert
- * per persona health TRANSITION from the broker's run-keyed persona auth health feed, plus each persona's latest health
- * kind for the `$0` custody preflight (`personaAuthPreflight`) and the host summary.
+ * per persona health TRANSITION from the broker's run-keyed persona auth health feed, plus the degraded count
+ * the host summary reads.
  */
 import {
   personaAuthHealthFeed,
@@ -36,8 +36,6 @@ export interface PersonaAuthNotesBinding {
   unbind(): void
   /** Personas whose latest health event (highest generation) is `degraded`. */
   degradedActive(): number
-  /** Each persona's latest health kind (read by the `$0` custody preflight). */
-  health(): ReadonlyMap<string, PersonaAuthHealthEvent['kind']>
 }
 
 /**
@@ -54,7 +52,7 @@ export function bindPersonaAuthNotes(
 ): PersonaAuthNotesBinding {
   if (srt.runId === undefined) {
     counter('persona_auth.feed_unbound')
-    return { unbind: () => undefined, degradedActive: () => 0, health: () => new Map() }
+    return { unbind: () => undefined, degradedActive: () => 0 }
   }
   const latest = new Map<string, { generation: number; kind: PersonaAuthHealthEvent['kind'] }>()
   const unbind = personaAuthHealthFeed.subscribe(srt.runId, event => {
@@ -67,7 +65,6 @@ export function bindPersonaAuthNotes(
   return {
     unbind,
     degradedActive: () => [...latest.values()].filter(s => s.kind === 'degraded').length,
-    health: () => new Map([...latest].map(([persona, s]) => [persona, s.kind])),
   }
 }
 

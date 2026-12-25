@@ -6,7 +6,6 @@
  */
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { HTML_AFFORDANCES_FILE } from './html-affordance-indexer.ts'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../../core/scratch/shared-plane-files.ts'
 import { REPO_FILES_DOC, REPO_TREE_DOC } from '../../discovery/repo-topology.ts'
@@ -149,25 +148,15 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     oneLiner: `jq -r '[.method, .pathTemplate, .persona, .status] | @tsv' ${S('route-ledger.jsonl')} | sort -u`,
   },
   {
-    path: S(HTML_AFFORDANCES_FILE),
-    writer:
-      'every explore round, from the HTML it received (kovo.browser pages included): one line per distinct same-origin ' +
-      'form submission or link; names only, never a field value (dispatchPairs: the name=action a script-entry GET names)',
-    schema:
-      "{kind: 'form'|'link', method, pathTemplate, url, queryNames, dispatchPairs, page, persona, fields? (form)}",
-    oneLiner: `jq -c 'select(.kind == "form") | [.method, .url, .fields]' ${S(HTML_AFFORDANCES_FILE)}`,
-  },
-  {
     path: S('route-coverage.json'),
     writer:
       'the host at boot, after every explore round and at finish_scan (rewritten whole; raw facts, never a gate). ' +
       'Unprobed routes keep the spelling of their spec or source: liveRoutes shows the paths the deployment answers on',
     schema:
-      '{unprobedRoutes, unprobedRoutesByOrigin: {declared_spec?, served_spec?, wire_index?, html_form?, source_attested?}, ' +
+      '{unprobedRoutes, unprobedRoutesByOrigin: {declared_spec?, served_spec?, wire_index?, source_attested?}, ' +
       'notFoundOnlyRoutes: [{op, strata}], liveRoutes: [{op, statuses, liveExemplar}], unprovedLive2xxOps, ' +
       'redirected_writes: [{op, sightings: [{persona, status, locationTemplate}]}], ' +
-      'routeStrataGaps: [{kind, op, missing? | liveExemplar?, unsentWriteSiblings?, via?, url?, queryNames?, fields?, ' +
-      'dispatchPairs?}], ' +
+      'routeStrataGaps: [{kind, op, missing? | liveExemplar?, unsentWriteSiblings?}], ' +
       'untouchedDirs, ' +
       'thrashRoutes: [{op, nonConfirming}]}',
     oneLiner: `jq -r '.unprobedRoutes[]' ${S('route-coverage.json')}`,

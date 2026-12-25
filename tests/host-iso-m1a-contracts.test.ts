@@ -1,7 +1,7 @@
 /**
  * Host-isolation M1a contracts: the persona custody sidecar v2 (v1 stays readable as `shared_any`), the ONE shared
  * `rosterPersonasOf` roster (with its `PERSONA_CUSTODY_TENANT_COLLISION` preflight), and the typed
- * `PersonaTenancyScope` whose role-label tenants are counted through `onLabelFallback`.
+ * `PersonaTenancyScope` that only a typed `tenantRef` declares (label text is `unscoped`).
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -160,36 +160,31 @@ describe('PersonaTenancyScope / onLabelFallback', () => {
     assert.deepEqual(seen, [])
   })
 
-  it('a role-label tenant is a counted label_fallback; generic tokens stay unscoped', () => {
+  it('a tenant named only in the role label is unscoped, never a fallback', () => {
     const seen: string[] = []
-    const onFallback = (h: string): void => void seen.push(h)
-    assert.deepEqual(
-      personaTenancyScopeOf({ handle: 'a', roleLabel: 'member (acme)' }, onFallback),
-      {
-        kind: 'label_fallback',
-        tenant: 'acme',
-      },
-    )
-    assert.deepEqual(
-      personaTenancyScopeOf({ handle: 'b', roleLabel: 'member (admin)' }, onFallback),
-      {
-        kind: 'unscoped',
-      },
-    )
-    assert.deepEqual(seen, ['a'])
+    for (const roleLabel of [
+      'member (acme)',
+      'member [acme]',
+      'memberships=admin:acme,viewer:globex',
+    ])
+      assert.deepEqual(
+        personaTenancyScopeOf({ handle: 'a', roleLabel }, h => seen.push(h)),
+        { kind: 'unscoped' },
+      )
+    assert.deepEqual(seen, [])
   })
 
-  it('the directory and the grant seed ledger count label fallbacks once per persona', () => {
+  it('the directory and the grant seed ledger scope a persona by its typed tenantRef only', () => {
     const grant = new Map([
       ['a', persona('a', { roleLabel: 'member (acme)' })],
       ['b', persona('b', { tenantRef: 'globex' })],
     ])
     const seen: string[] = []
     const dirMap = buildPersonaDirectory(grant, h => seen.push(h))
-    assert.equal(dirMap.get('a')?.tenant, 'acme')
-    assert.equal(dirMap.get('a')?.tenancyScope.kind, 'label_fallback')
+    assert.equal(dirMap.get('a')?.tenant, null)
+    assert.equal(dirMap.get('a')?.tenancyScope.kind, 'unscoped')
     assert.equal(dirMap.get('b')?.tenancyScope.kind, 'declared')
-    assert.deepEqual(seen, ['a'])
-    assert.deepEqual(seedHostMintLedgerFromGrant(grant).labelFallbacks, ['a'])
+    assert.deepEqual(seen, [])
+    assert.deepEqual(seedHostMintLedgerFromGrant(grant).labelFallbacks, [])
   })
 })

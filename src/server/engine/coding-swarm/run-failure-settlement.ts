@@ -5,11 +5,11 @@
  *   - `provider_outage_no_progress`: every failure that ended the run is a provider outage the priority pool could not
  *     route around (a typed `ProviderFailureError` that is isolatable — `isolatableOutageStatus` — or hard, e.g. quota
  *     / auth) AND the agentic phase reached no verdict: zero kernel prove attempts and zero confirmations on the board.
- *     The run settles `failed` naming the outage class; its pre-verdict activity (floor / explore probes, tokens) is
+ *     The run settles `failed` naming the outage class; its pre-verdict activity (explore probes, tokens) is
  *     not progress toward a result.
  *   - `sandbox_unavailable`: a failure carries a `WorkerSandboxStartupError` (the worker sandbox could not start at
  *     all: no safe identity mapping, missing engine CLI / worker image, unreachable engine). Every shell call was
- *     dead, so the run settles `failed` as an infra failure whatever progress the floor made, naming the typed code.
+ *     dead, so the run settles `failed` as an infra failure whatever progress it made, naming the typed code.
  *   - `sandbox_dead_shell_mid_run` / `infra_dead_shell` (`INFRA-GUARD: a`, `shell-health.ts`): the Root's shell
  *     or the shells run-wide died mid-run (consecutive failed retries, zero recovery; one sub-worker's dead shell in an
  *     otherwise healthy run retires that worker alone and never reaches this classifier), or the run ended with zero / near-zero shell success.
@@ -63,7 +63,7 @@ export type SwarmRunFailureSettlement =
 export interface SwarmRunVerdictProgress {
   /** Non-dry-run kernel prove attempts of the Root and its sub-workers. */
   readonly provesRun: number
-  /** Confirmations on the run's board (floor included). */
+  /** Confirmations on the run's board so far. */
   readonly confirmed: number
 }
 

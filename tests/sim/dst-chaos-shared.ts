@@ -132,7 +132,7 @@ export const CHAOS: Omit<ChaosOptions, 'twin'> = {
 }
 
 export const CLOCK_JUMP_MS = 120_000
-export const CRASH_MS = 14_000
+export const CRASH_MS = 7_000
 
 export const labelOf = (fault: Fault): string => {
   switch (fault.kind) {

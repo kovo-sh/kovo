@@ -88,11 +88,17 @@ test('a board lead of another contract on a live-effect operation is still sourc
   assert.deepEqual(intakeKinds(postOf('xss_stored')), ['review', 'board_lead:xss_stored'])
 })
 
-test('an access-control board lead on the operation is the sealed review, and stays excluded', () => {
-  for (const oracle of ['bola', 'intra_tenant_rbac', 'bfla', null])
+test('a same-question board lead on the operation is the sealed review, and stays excluded', () => {
+  for (const oracle of ['intra_tenant_rbac', 'bfla', 'unspecified', null])
     assert.deepEqual(
       intakeKinds(postOf(oracle)),
       ['review', 'covered_by_live_effect'],
       String(oracle),
     )
+})
+
+test('a cross-tenant board lead is not the sealed RBAC review: it is its own source review', () => {
+  // The native RBAC capsule persists under `access_control`; its actors are the same-tenant role pairing.
+  for (const oracle of ['bola', 'cross_tenant_read'])
+    assert.deepEqual(intakeKinds(postOf(oracle)), ['review', `board_lead:${oracle}`], oracle)
 })

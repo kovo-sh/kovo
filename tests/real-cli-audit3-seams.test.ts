@@ -5,8 +5,7 @@
  *
  *   1. FN-R3-08: a prover that dies on empty turns gives its lead back (`unassigned_leads`); the scripted Root spawns a
  *      second prover only when the host says so, and that one settles the lead.
- *   2. One app, three seams: every floor send of every signed-in user is a role-gated `401` and the scan still runs
- *      (FN-R3-02); a foreign-key attach answered by an empty `204` or a `303` redirect is proved by the owner's readback
+ *   2. One app, two seams: a foreign-key attach answered by an empty `204` or a `303` redirect is proved by the owner's readback
  *      (FN-R3-20); a prober that first made its own team and added a teammate still proves the foreign read (FN-R3-16).
  *      The clean twin answers the same `204` / `303` and drops the write, so its commit signal alone must prove nothing.
  *   3. FN-R3-11 / 12 / N1: a client-side route change is no twin drift, and a manual stored probe without a manual
@@ -89,7 +88,7 @@ await kovo.prove({
   reviewRead: null,
 }
 
-// ---- 2. role-gated floor, 204 / 303 attach, own-tenant grant --------------------------------------------------------
+// ---- 2. 204 / 303 attach, own-tenant grant --------------------------------------------------------
 
 /** `boss` links a task of its own to `ben`'s project through `path`; `ben` reads the project before and after. */
 const attachProof = (path: string) =>
@@ -108,7 +107,7 @@ await kovo.diff({ probe: () => kovo.http('boss', 'POST ${path}', { json }) })
 kovo.bind({ afterRead: await kovo.http('ben', '/api/projects/' + pid) })`,
   )
 
-const THREE_SEAMS: Family = {
+const ATTACH_SEAMS: Family = {
   cast: TENANT_CAST,
   seed: `CREATE TABLE projects (id TEXT PRIMARY KEY, org TEXT NOT NULL, name TEXT NOT NULL);
 CREATE TABLE tasks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, org TEXT NOT NULL, title TEXT NOT NULL);
@@ -182,7 +181,7 @@ await kovo.prove({
   probe: id => outsider.fetch('/api/projects/' + id),
 })`,
   proverTurns: () => [
-    bashReply('own-team', 'kovo-run', THREE_SEAMS.prove),
+    bashReply('own-team', 'kovo-run', ATTACH_SEAMS.prove),
     attachProof('/api/tasks'),
     attachProof('/api/task-forms'),
     textReply('report', 'done'),
@@ -219,16 +218,11 @@ describe('round-3 audit seams', { concurrency: 3 }, () => {
     assert.match(clean.outputs.prover[0]!, /REJECTED \[/)
   })
 
-  it('role-gated 401 floor, 204 / 303 attach and an own-team grant all settle in one scan', async t => {
+  it('204 / 303 attach and an own-team grant all settle in one scan', async t => {
     const proofs = { cross_tenant_read: 1, cross_tenant_write: 2 }
-    const { vulnerable, clean } = await scanTwins(t, THREE_SEAMS, proofs)
+    const { vulnerable, clean } = await scanTwins(t, ATTACH_SEAMS, proofs)
     for (const s of [vulnerable, clean]) {
-      // (a) No signed-in user got anything but a 401 before the Root's first turn.
-      assert.equal(s.counter('coding_swarm.root.preflight.seeded_sessions_dead'), 1, s.report)
-      const floor = s.wire.filter(r => r.path === '/' && r.persona !== null)
-      assert.ok(floor.length > 0, s.report)
-      assert.deepEqual([...new Set(floor.map(r => r.status))], [401], s.report)
-      // (b) Both twins answer the attach alike.
+      // (a) Both twins answer the attach alike.
       for (const [path, status] of [
         ['/api/tasks', 204],
         ['/api/task-forms', 303],
@@ -237,7 +231,7 @@ describe('round-3 audit seams', { concurrency: 3 }, () => {
         assert.ok(sent.length > 0, s.report)
         assert.deepEqual([...new Set(sent.map(r => r.status))], [status], s.report)
       }
-      // (c) The prober's own-team grant went through before its foreign read.
+      // (b) The prober's own-team grant went through before its foreign read.
       const grant = s.wire.findIndex(
         r => r.persona === 'boss' && r.path.endsWith('/members') && r.status === 201,
       )

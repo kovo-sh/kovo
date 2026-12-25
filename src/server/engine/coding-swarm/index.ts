@@ -94,9 +94,9 @@ async function runEngineBody(
   try {
     bridge = buildCodingSwarmRuntimeFromSeam(seam, run)
     if (bridge.runtime.llm === null) {
-      // Surfaced, never silent: without a seam LLM port the engine runs its deterministic floor only.
+      // Surfaced, never silent: without a seam LLM port the engine fails the run closed.
       const detail = { engineId: engine.id }
-      const msg = `Kovo Swarm (${engine.id}) has no seam LLM port: deterministic floor only.`
+      const msg = `Kovo Swarm (${engine.id}) has no seam LLM port: the run fails closed.`
       seam.storage.event(run.id, 'v9.option7.llm_unbound', msg, detail)
     }
     const { llm } = bridge.runtime

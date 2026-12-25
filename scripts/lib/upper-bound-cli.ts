@@ -67,7 +67,6 @@ export function createUpperBoundCli(run: typeof runUpperBound) {
           'external-case': { type: 'string', multiple: true },
           'external-cases': { type: 'string' },
           'external-cases-stdin': { type: 'boolean' },
-          'force-browser-floor': { type: 'boolean' },
           'dump-snapshot': { type: 'string' },
         },
       })
@@ -120,7 +119,6 @@ export function createUpperBoundCli(run: typeof runUpperBound) {
         ...(timeoutMs ? { timeoutMs } : {}),
         ...(concurrency ? { concurrency } : {}),
         ...(externalCases.length ? { externalCases } : {}),
-        forceBrowserFloor: values['force-browser-floor'] === true,
         ...(dumpSnapshot ? { dumpSnapshotPath: resolve(expandHome(dumpSnapshot)) } : {}),
         fsSentinels,
         ...guard,

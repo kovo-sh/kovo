@@ -185,9 +185,7 @@ function rootOpeningTurn(target: string, files: readonly string[]): string {
     whitebox: true,
     planeHostDir: plane,
     observed: [],
-    bootEvidence: [],
     authPaths: [],
-    floorSummary: '3 deterministic probes ran, 0 confirmed.',
     personas: PERSONAS,
     maxBytes: 8192,
   })
