@@ -125,12 +125,17 @@ test('posts group by operation, contract and actors, whatever their order', () =
   assert.deepEqual(decide(posts), cases)
   // Every rotation yields the same three claim sets (the label is the first class named in board order).
   const claimSets = (decisions: readonly string[]) =>
-    decisions.map(d => d.slice(d.indexOf(': ') + 2).split(', ').toSorted().join()).toSorted()
+    decisions
+      .map(d =>
+        d
+          .slice(d.indexOf(': ') + 2)
+          .split(', ')
+          .toSorted()
+          .join(),
+      )
+      .toSorted()
   for (let i = 1; i < posts.length; i += 1)
-    assert.deepEqual(
-      claimSets(decide([...posts.slice(i), ...posts.slice(0, i)])),
-      claimSets(cases),
-    )
+    assert.deepEqual(claimSets(decide([...posts.slice(i), ...posts.slice(0, i)])), claimSets(cases))
 })
 
 test('an earlier review of one actor scope settles that scope only', () => {
@@ -218,7 +223,10 @@ test('blindness: the projected facts carry nothing the kernel concluded', () => 
     const facts = reviewerFactsOf(judged)
     assert.deepEqual(facts, reviewerFactsOf(snapshot), c.id)
     assert.ok(!JSON.stringify(facts).includes(SENTINEL), c.id)
-    assert.ok(facts.facts.some(f => f.exchangeId === facts.slots.probe), c.id)
+    assert.ok(
+      facts.facts.some(f => f.exchangeId === facts.slots.probe),
+      c.id,
+    )
   }
 })
 

@@ -324,8 +324,8 @@ test('leads RPC + run model: reviewed tiers by default, internal leads opt-in, T
     },
     sourceEvidence({ intakeSource: 'board_lead', wireWitness: null }),
     'test-model',
-() => false,
-)
+    () => false,
+  )
 
   const ctx = createActionContext({ store: () => storage })
   const res = leadsRpc.listVerificationLeads(ctx, { runId })
@@ -465,8 +465,8 @@ test('leads RPC + run model: reviewed tiers by default, internal leads opt-in, T
       },
     }),
     'test-model',
-() => false,
-)
+    () => false,
+  )
   const list = () => leadsRpc.listVerificationLeads(ctx, { runId, includeInternal: true })
   const internalIds = () => list().internalLeads?.map(l => l.leadId)
   assert.deepEqual(internalIds(), [stored.explore.id])

@@ -605,7 +605,9 @@ export function selectUnifiedReviewCandidates(
     if (d.kind !== 'source_review') return []
     const { origin, operationKey } = d.case.subject
     const ref = { origin, operationKey, question: reviewedQuestionOf(d.case.vulnClass) }
-    return liveEffects.some(o => answersQuestion(o.question, ref.question) && coversOperation(o, ref))
+    return liveEffects.some(
+      o => answersQuestion(o.question, ref.question) && coversOperation(o, ref),
+    )
       ? []
       : [ref]
   })

@@ -241,8 +241,8 @@ test('SARIF + CLI summary + leads.json: three user-facing tiers, internal leads 
       'The purge handler checks no role.',
     ),
     'test-model',
-() => false,
-)
+    () => false,
+  )
 
   const { log } = exportReportSarif(h.storage, h.runId)
   const expectedCounts = {

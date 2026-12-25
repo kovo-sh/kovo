@@ -254,8 +254,8 @@ test('Markdown report and SARIF RPC: a reviewed Tier 3 row ships redacted; an un
       `The handler accepts ${PERSONA_SECRET} from any caller.`,
     ),
     'test-model',
-() => false,
-)
+    () => false,
+  )
   const ctx = { store: () => store } as unknown as ActionContext
   const md = reportsRpc.downloadReportMarkdown(ctx, { runId, reportId }).content
   assert.match(md, /### Tier 3: Source-Evidenced \(1\)/)

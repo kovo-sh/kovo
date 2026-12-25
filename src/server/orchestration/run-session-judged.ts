@@ -59,7 +59,10 @@ import type {
   BoardLeadPost,
   SourceReviewSubject,
 } from '../verify/policy-corroboration/unified-intake.ts'
-import { asksSameQuestion, SOURCE_FACT_KEYS } from '../verify/policy-corroboration/verdict-facts-shared.ts'
+import {
+  asksSameQuestion,
+  SOURCE_FACT_KEYS,
+} from '../verify/policy-corroboration/verdict-facts-shared.ts'
 import type { JudgedAssessment } from '../verify/policy-corroboration/verdict.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import {

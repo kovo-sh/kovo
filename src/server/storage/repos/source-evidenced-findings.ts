@@ -244,11 +244,7 @@ export function recordSourceEvidencedFinding(
         .select()
         .from(t)
         .where(
-          and(
-            eq(t.runId, runId),
-            eq(t.origin, origin),
-            eq(t.operationKey, subject.operationKey),
-          ),
+          and(eq(t.runId, runId), eq(t.origin, origin), eq(t.operationKey, subject.operationKey)),
         )
         .orderBy(asc(t.createdAt), asc(t.id))
         .all()
