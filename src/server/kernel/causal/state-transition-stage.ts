@@ -614,7 +614,11 @@ function earlyAfterRead(
         // `c60-172660d814`: a read that may be served on the readback's exact request with no decidable document
         // (truncated, duplicate key) may already show the after leaf (fail closed, as `html_dom_text`).
         if (read.kind === 'unsettled')
-          return mayServe(p, arm) && mayRelate(relates(p, 'same_round', e.ownerAfter, arm))
+          return (
+            !wireServerError(p, arm) &&
+            mayServe(p, arm) &&
+            mayRelate(relates(p, 'same_round', e.ownerAfter, arm))
+          )
         if (read.kind !== 'served' || !entityBoundAt(binding, read.document).ok) return false
         const leaf = readCodecPath(read.document, t.fieldPath)
         return leaf.ok && sameLeaf(leaf.leaf, flipped.leaf)
@@ -645,6 +649,7 @@ function earlyAfterRead(
         // `c60-172660d814`: an unsettled read that may be a `404` (unsealed, ambiguous, `gone`) may show it (fail closed).
         const mayBeAbsent = () =>
           ownerRead(p, arm).kind !== 'served' &&
+          !wireServerError(p, arm) &&
           outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'not_found', 'veto')
         return vetoOnRequest(rel, mayBeAbsent)
       })
@@ -653,6 +658,15 @@ function earlyAfterRead(
     default:
       return assertNeverTarget(t)
   }
+}
+
+/**
+ * `recall-80c9cfb651`: a wire `5xx` serves no document and credits no absence, so (like no read at all) it never shows
+ * an after leaf or absence. An `envelope` error (a `2xx` body beside an error member) may still sit on served data.
+ */
+function wireServerError(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const o = foldSealedOutcome(p.view, arm.ref)
+  return o.kind === 'other' && o.outcome.kind === 'error' && o.outcome.source === 'wire'
 }
 
 /** A base path percent-decoded once with a trailing slash folded (`null`: a malformed escape). */
