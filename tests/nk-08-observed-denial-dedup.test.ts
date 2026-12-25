@@ -11,7 +11,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
-import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 
 const ORIGIN = 'https://app-a.test'
 const PERSONAS = new Map([
@@ -29,15 +28,13 @@ const denialsOf = (
   lead = LEAD,
 ) =>
   observedDenialIndexOf({
-    rows: wireSummariesOf(
-      hits.map(([personaHandle, status, pathAndQuery]): BrokerExchangeOriginLike => ({
-        origin: ORIGIN,
-        method,
-        pathAndQuery,
-        personaHandle,
-        status,
-      })),
-    ),
+    rows: hits.map(([personaHandle, status, pathAndQuery]): BrokerExchangeOriginLike => ({
+      origin: ORIGIN,
+      method,
+      pathAndQuery,
+      personaHandle,
+      status,
+    })),
     routes: templates.map(pathTemplate => ({ origin: ORIGIN, method, pathTemplate })),
     personas: PERSONAS,
   })(lead)

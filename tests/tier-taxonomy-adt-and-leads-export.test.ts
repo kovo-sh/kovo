@@ -34,7 +34,10 @@ import {
 import type { RedactionPolicy } from '../src/server/redact.ts'
 import type { VerificationLeadInput } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
-import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
+import {
+  selectUnprovedExploreLeads,
+  type ExploreExchangeRow,
+} from '../src/server/verify/leads/explore-lead-admission.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   LIVE_VERIFIED_EXPORTED_TIER as VERDICT_EXPORTED_TIER,
@@ -44,7 +47,6 @@ import {
 import { g4SnapshotOf, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
-import { wireSummariesOf, type RecordedRow } from './helpers/run-wire-summaries.ts'
 
 const SECRET = 'q7Z!tier-taxonomy-secret-9xK'
 const POLICY: RedactionPolicy = {
@@ -69,7 +71,7 @@ function kernelLeads(): readonly VerificationLead[] {
 /** One real unproved explore lead: a restricted member served a record another member is refused. */
 function exploreLead(): VerificationLead {
   let seq = 0
-  const ex = (persona: string | null, status: number, path: string): RecordedRow => ({
+  const ex = (persona: string | null, status: number, path: string): ExploreExchangeRow => ({
     id: `bx-${++seq}`,
     origin: EXPLORE_ORIGIN,
     finalOrigin: EXPLORE_ORIGIN,
@@ -79,12 +81,12 @@ function exploreLead(): VerificationLead {
     status,
   })
   const { leads } = selectUnprovedExploreLeads({
-    rows: wireSummariesOf([
+    rows: [
       ex('admin_a', 200, '/api/admin/users'),
       ex('member_a', 403, '/api/admin/users'),
       ex('member_a', 200, '/api/orgs/7/billing'),
       ex('member_b', 403, '/api/orgs/7/billing'),
-    ]),
+    ],
     attempted: [],
     confirmed: [],
   })

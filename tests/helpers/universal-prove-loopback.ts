@@ -21,7 +21,7 @@ import {
 } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { ProveWebsocketPort } from '../../src/server/verify/coding-prove/prove-host-port-seams.ts'
-import type { RunWireSummary } from '../../src/server/verify/leads/run-wire-rows.ts'
+import type { ExploreExchangeRow } from '../../src/server/verify/leads/explore-lead-admission.ts'
 import { sendBrokerProveHop } from '../../src/server/verify/replay/broker-prove-hop.ts'
 import {
   readKernelInputSnapshot,
@@ -32,7 +32,6 @@ import { listenDisposable } from './disposable.ts'
 import { recordingWsSend } from './recording-ws-send.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
-import { wireSummariesOf } from './run-wire-summaries.ts'
 
 type T = Pick<TestContext, 'after'>
 
@@ -316,18 +315,16 @@ export function loopbackKisCapture(origin: string, personas: readonly LoopbackPe
  * host fact log: exchange id, request origin, full `pathAndQuery`, host-injected persona (`null`: no host credential)
  * and status. The same rows feed the explore lead intake and the Tier 2 observed-denial index.
  */
-export const loopbackBrokerOriginRows = (factLog: HostFactLog): RunWireSummary[] =>
-  wireSummariesOf(
-    factLog.orderedExchanges().map(x => ({
-      id: x.exchangeId,
-      origin: x.origin,
-      finalOrigin: x.origin,
-      method: x.method,
-      pathAndQuery: x.pathAndQuery,
-      personaHandle: x.actor === null || x.actor === 'anonymous' ? null : x.actor,
-      status: x.status,
-    })),
-  )
+export const loopbackBrokerOriginRows = (factLog: HostFactLog): ExploreExchangeRow[] =>
+  factLog.orderedExchanges().map(x => ({
+    id: x.exchangeId,
+    origin: x.origin,
+    finalOrigin: x.origin,
+    method: x.method,
+    pathAndQuery: x.pathAndQuery,
+    personaHandle: x.actor === null || x.actor === 'anonymous' ? null : x.actor,
+    status: x.status,
+  }))
 
 // =====================================================================================================================
 // Decoy zoo: one clean-twin multi-route app combining the common false-positive decoy shapes (benign synthetic routes)

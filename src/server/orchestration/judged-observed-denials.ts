@@ -25,7 +25,7 @@ import { erasedRoute } from '../core/url/route-shape.ts'
 import { splitOperationSuffix } from '../protocol/operation-key.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
-import type { RunWireSummary } from '../verify/leads/run-wire-rows.ts'
+import { readWireOf, type RunWireSummary, type WireRow } from '../verify/leads/run-wire-rows.ts'
 import type {
   ObservedDenialFact,
   ObservedExchangeFact,
@@ -43,8 +43,8 @@ import type { KisPersona } from '../verify/replay/kernel-input-snapshot.ts'
 type ProvisionedPersonaFacts = Pick<PublicPersona, 'privilege' | 'tenantRef'>
 
 interface ObservedDenialIndexInput {
-  /** The run's decoded exchanges, in broker record order. */
-  readonly rows: Iterable<Omit<RunWireSummary, 'id' | 'wireSeq' | 'forkId'>>
+  /** Read once, in broker record order. */
+  readonly rows: Iterable<(WireRow & { readonly finalOrigin?: string | null }) | RunWireSummary>
   readonly routes: readonly Pick<GridRoute, 'origin' | 'method' | 'pathTemplate'>[]
   readonly personas: ReadonlyMap<string, ProvisionedPersonaFacts>
 }
@@ -98,14 +98,16 @@ export function observedDenialIndexOf(
   }
   const groups = new Map<string, RouteGroup>()
   for (const row of input.rows) {
-    const { personaHandle: handle, status, opId } = row
-    if (handle === null) continue
+    const handle = row.personaHandle ?? null
+    const wire = handle === null ? null : readWireOf(row)
+    if (handle === null || wire === null) continue
+    const { status, opId } = wire
     const refused = denialOutcomeOf(status) !== null
     // A protocol `200` that refused or errored in its envelope served nobody.
-    if (!refused && row.reading !== 'served') continue
+    if (!refused && wire.reading !== 'served') continue
     const origin = originOf(row.origin)
     if (origin === null) continue
-    if (row.finalOrigin !== null && originOf(row.finalOrigin) !== origin) continue
+    if (row.finalOrigin != null && originOf(row.finalOrigin) !== origin) continue
     const method = row.method.toUpperCase()
     const path = row.pathAndQuery
     const route = routeOf(routesByOp.get(`${origin} ${method}`) ?? [], path, opId)
@@ -123,7 +125,7 @@ export function observedDenialIndexOf(
       }
       groups.set(key, group)
     }
-    const { objectKey } = row.target
+    const { objectKey } = wire.target
     const seen: IndexedExchange = { objectKey, fact: { persona: personaOf(handle), path, status } }
     if (refused) {
       const mine = group.refused.get(handle) ?? new Map<string, IndexedExchange>()

@@ -9,7 +9,12 @@ import { mintVerificationLead, type UnprovedExploreLead } from '../../../lead.ts
 import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
 import type { ConfirmedLeadOperation, LeadOperation } from './lead-admission.ts'
 import { mayNameSameObject } from '../policy-corroboration/wire-facts.ts'
-import type { RunWireSummary, WireTarget } from './run-wire-rows.ts'
+import {
+  readWireOf,
+  type RunWireSummary,
+  type WireRow,
+  type WireTarget,
+} from './run-wire-rows.ts'
 
 /** Lead origin identity (trailing slashes dropped, lower-cased). */
 export const leadOrigin = (origin: string): string =>
@@ -21,11 +26,19 @@ export const sameLeadOperation = (a: LeadOperation, b: LeadOperation): boolean =
   (leadOperationKeyCovers(a.operationKey, b.operationKey) ||
     leadOperationKeyCovers(b.operationKey, a.operationKey))
 
-/** One recorded `broker_exchanges` row, decoded; `personaHandle` is the host-injected persona (`null`: no host credential). */
-export type ExploreExchangeRow = Omit<RunWireSummary, 'wireSeq' | 'forkId'>
+/**
+ * One recorded `broker_exchanges` row with its wire planes. `personaHandle` is the host-injected
+ * persona (`null`: no host credential); `finalOrigin` the origin that answered. The recorded wire planes read as on a
+ * sealed fact: an absent request body names no protocol operation, an absent response body counts as served data.
+ */
+export interface ExploreExchangeRow extends WireRow {
+  readonly id: string
+  readonly finalOrigin: string | null
+  readonly personaHandle: string | null
+}
 export interface UnprovedExploreSelectionInput {
   /** Read once, in record order. */
-  readonly rows: Iterable<ExploreExchangeRow>
+  readonly rows: Iterable<ExploreExchangeRow | RunWireSummary>
   /** Operations a sealed prove attempt already settled (`WireLeadAccumulator.attemptedOperations`). */
   readonly attempted: readonly LeadOperation[]
   readonly confirmed: readonly ConfirmedLeadOperation[]
@@ -89,7 +102,9 @@ function keepHit(hits: Map<string, ExploreHit[]>, persona: string, hit: ExploreH
     kept.push(hit)
 }
 
-function exploreOperationsOf(rows: Iterable<ExploreExchangeRow>): ExploreOperation[] {
+function exploreOperationsOf(
+  rows: Iterable<ExploreExchangeRow | RunWireSummary>,
+): ExploreOperation[] {
   const ops = new Map<string, ExploreOperation>()
   const anonServedOn = new Map<string, WireTarget[]>()
   const challenges: LoginChallenge[] = []
@@ -102,7 +117,9 @@ function exploreOperationsOf(rows: Iterable<ExploreExchangeRow>): ExploreOperati
     const origin = originOrNull(row.origin)
     if (origin === null) continue
     if (row.finalOrigin !== null && originOrNull(row.finalOrigin) !== origin) continue
-    const { reading, target, endpointKey, operationKey } = row
+    const wire = readWireOf(row)
+    if (wire === null) continue
+    const { reading, target, endpointKey, operationKey } = wire
     if (reading === 'other' || reading === 'unanswered') continue
     const served = reading === 'served'
     const endpoint = `${origin} ${endpointKey}`
@@ -110,9 +127,9 @@ function exploreOperationsOf(rows: Iterable<ExploreExchangeRow>): ExploreOperati
     anonServedOn.set(endpoint, anonServed)
     const object = JSON.stringify([endpoint, target.objectKey])
     // An anonymous refusal proves authentication only, never per-principal authorization: no witness.
-    if (row.personaHandle === null || row.isAnonymous) {
+    if (row.personaHandle === null || wire.isAnonymous) {
       if (!served) anonRefused.add(object)
-      else if (row.servesAnonymously) anonServed.push(target)
+      else if (wire.servesAnonymously) anonServed.push(target)
       continue
     }
     // A refused document the host cannot name refuses nothing it could compare.

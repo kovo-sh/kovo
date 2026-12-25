@@ -30,7 +30,6 @@ import {
   type KisFact,
 } from '../../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { KIS_INLINE_ONLY } from '../../../src/server/verify/replay/kis-v3-store-codec.ts'
-import { wireSummariesOf } from '../../helpers/run-wire-summaries.ts'
 
 export const G4_FIXTURE_ROOT = resolve(import.meta.dirname)
 /** The write-decoy corpus root under a corpus root (its own `apps/` + `cases/`). */
@@ -379,15 +378,13 @@ export function g4SensorFactsOf(cases: readonly G4Case[]): SealedDbEffectPort {
 export function g4ObservedDenialsOf(c: G4Case): readonly ObservedDenialFact[] {
   const origin = g4OriginOf(c.app)
   return observedDenialIndexOf({
-    rows: wireSummariesOf(
-      c.siblingExchanges.map(x => ({
-        origin,
-        method: x.method,
-        pathAndQuery: x.path,
-        personaHandle: x.principal,
-        status: x.status,
-      })),
-    ),
+    rows: c.siblingExchanges.map(x => ({
+      origin,
+      method: x.method,
+      pathAndQuery: x.path,
+      personaHandle: x.principal,
+      status: x.status,
+    })),
     routes: c.siblingExchanges.map(x => ({
       origin,
       method: x.method,

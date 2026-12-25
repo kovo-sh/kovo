@@ -232,6 +232,13 @@ export function decodedWireOf(row: WireRow): DecodedWire | null {
   }
 }
 
+/**
+ * What a recorded row says, whichever form its reader was handed: a close's rows are decoded once for every reader
+ * (`run-evidence.ts`), an offline replay hands them as recorded.
+ */
+export const readWireOf = (row: WireRow | RunWireSummary): DecodedWire | null =>
+  'reading' in row ? row : decodedWireOf(row)
+
 /** One stored exchange with its hash-checked response body. */
 interface StoredWireExchange {
   readonly id: string

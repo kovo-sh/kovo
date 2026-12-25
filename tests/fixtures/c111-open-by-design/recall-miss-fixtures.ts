@@ -19,8 +19,9 @@
  *
  * Every capsule is round-tripped through the single KIS reader, so a fixture the production codec refuses fails here.
  */
+import type { BrokerExchangeOriginLike } from '../../../src/server/core/dedup/origin-policy.ts'
 import type { PersonaPrivilege } from '../../../src/domain/persona.ts'
-import type { RunWireSummary } from '../../../src/server/verify/leads/run-wire-rows.ts'
+import type { ExploreExchangeRow } from '../../../src/server/verify/leads/explore-lead-admission.ts'
 import type { SealedKisRow } from '../../../src/server/verify/leads/lead-admission.ts'
 import {
   readKernelInputSnapshot,
@@ -28,14 +29,13 @@ import {
   type KisFact,
 } from '../../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { KIS_INLINE_ONLY } from '../../../src/server/verify/replay/kis-v3-store-codec.ts'
-import { wireSummariesOf } from '../../helpers/run-wire-summaries.ts'
 
 export const RECALL_MISS_ORIGIN = 'http://127.0.0.1:4410'
 
 /** One RPC twin: the sealed rows the selector reads and the run's recorded broker exchanges. */
 export interface RpcDenialTwin {
   readonly rows: readonly SealedKisRow[]
-  readonly broker: readonly RunWireSummary[]
+  readonly broker: readonly BrokerExchangeOriginLike[]
 }
 
 export type RecallMissCase =
@@ -49,8 +49,8 @@ export type RecallMissCase =
   | {
       readonly kind: 'explore_unproved'
       readonly id: string
-      readonly vulnerable: readonly RunWireSummary[]
-      readonly clean: readonly RunWireSummary[]
+      readonly vulnerable: readonly ExploreExchangeRow[]
+      readonly clean: readonly ExploreExchangeRow[]
       readonly expectOperationKey: string
     }
   | {
@@ -156,18 +156,15 @@ const settingsWrite = (id: string, code: string, probeStatus: number): SealedKis
   ])
 
 let bx = 0
-const ex = (persona: string | null, status: number, path: string): RunWireSummary =>
-  wireSummariesOf([
-    {
-      id: `rm-bx-${++bx}`,
-      origin: RECALL_MISS_ORIGIN,
-      finalOrigin: RECALL_MISS_ORIGIN,
-      method: 'GET',
-      pathAndQuery: path,
-      personaHandle: persona,
-      status,
-    },
-  ])[0]!
+const ex = (persona: string | null, status: number, path: string): ExploreExchangeRow => ({
+  id: `rm-bx-${++bx}`,
+  origin: RECALL_MISS_ORIGIN,
+  finalOrigin: RECALL_MISS_ORIGIN,
+  method: 'GET',
+  pathAndQuery: path,
+  personaHandle: persona,
+  status,
+})
 
 export const rpcInput = (id: string): string =>
   `input=${encodeURIComponent(JSON.stringify({ id }))}`
@@ -186,16 +183,17 @@ const rpcRead = (id: string): SealedKisRow =>
     { id: `${id}-anon`, method: 'GET', path: '/api/rpc/doc.get', status: 401, persona: null },
   ])
 
-const broker = (pathAndQuery: string, personaHandle: string, status: number): RunWireSummary =>
-  wireSummariesOf([
-    {
-      origin: RECALL_MISS_ORIGIN,
-      method: 'GET',
-      pathAndQuery,
-      personaHandle,
-      status,
-    },
-  ])[0]!
+const broker = (
+  pathAndQuery: string,
+  personaHandle: string,
+  status: number,
+): BrokerExchangeOriginLike => ({
+  origin: RECALL_MISS_ORIGIN,
+  method: 'GET',
+  pathAndQuery,
+  personaHandle,
+  status,
+})
 
 const HISTORY = '/api/rpc/doc.history'
 const COMMENTS = '/api/rpc/doc.comments'
@@ -249,7 +247,7 @@ const mountedInvoiceRead = (id: string, anonStatus: number): SealedKisRow =>
   ])
 
 /** Explore noise under the `/portal/1` mount: a public page, a metadata read, a 404 and own writes, all unrelated. */
-const exploreNoise = (): readonly RunWireSummary[] => [
+const exploreNoise = (): readonly ExploreExchangeRow[] => [
   ex(null, 200, '/portal/1/home'),
   ex('member_a', 200, '/portal/1/roles/3/permissions'),
   ex('member_b', 200, '/portal/1/roles/3/permissions'),
@@ -258,7 +256,7 @@ const exploreNoise = (): readonly RunWireSummary[] => [
 ]
 
 /** RPC noise: the same handle on another procedure, an extending handle refused, and a post-probe own write. */
-const rpcNoise = (): readonly RunWireSummary[] => [
+const rpcNoise = (): readonly BrokerExchangeOriginLike[] => [
   broker(`/api/rpc/tag.get?${rpcInput('target-1')}`, 'member_a', 200),
   broker(`/api/rpc/tag.get?${rpcInput('target-1')}`, 'owner_a', 200),
   broker(`${HISTORY}?${rpcInput('target-10')}`, 'member_a', 404),

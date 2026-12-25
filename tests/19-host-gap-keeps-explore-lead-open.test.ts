@@ -8,14 +8,16 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
+import {
+  selectUnprovedExploreLeads,
+  type ExploreExchangeRow,
+} from '../src/server/verify/leads/explore-lead-admission.ts'
 import { createWireLeadAccumulator } from '../src/server/verify/leads/lead-admission.ts'
 import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { wireSummariesOf, type RecordedRow } from './helpers/run-wire-summaries.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 const CODE = 'causal_write_unarmed'
@@ -58,7 +60,7 @@ const kernelSealed = (): KernelInputSnapshotV1 => {
 }
 
 let n = 0
-const ex = (persona: string | null, status: number, path: string): RecordedRow => ({
+const ex = (persona: string | null, status: number, path: string): ExploreExchangeRow => ({
   id: `bx-${++n}`,
   origin: ORIGIN,
   finalOrigin: ORIGIN,
@@ -67,7 +69,7 @@ const ex = (persona: string | null, status: number, path: string): RecordedRow =
   personaHandle: persona,
   status,
 })
-const EXPLORE: readonly RecordedRow[] = [
+const EXPLORE: readonly ExploreExchangeRow[] = [
   ex('admin_a', 200, '/api/admin/users'),
   ex('member_a', 403, '/api/admin/users'),
   ex('member_a', 200, '/api/orgs/5/members'),
@@ -78,10 +80,7 @@ const intake = (snapshot: KernelInputSnapshotV1) => {
   const acc = createWireLeadAccumulator()
   acc.add({ id: 'kis-1', snapshot })
   const attempted = acc.attemptedOperations()
-  return {
-    attempted,
-    ...selectUnprovedExploreLeads({ rows: wireSummariesOf(EXPLORE), attempted, confirmed: [] }),
-  }
+  return { attempted, ...selectUnprovedExploreLeads({ rows: EXPLORE, attempted, confirmed: [] }) }
 }
 
 test('TP: a host_gap capsule settles no attempt and keeps the explore_unproved lead open', () => {

@@ -11,7 +11,10 @@
 import { WIRE_ONLY } from './helpers/review-offer.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
+import {
+  selectUnprovedExploreLeads,
+  type ExploreExchangeRow,
+} from '../src/server/verify/leads/explore-lead-admission.ts'
 import {
   createWireLeadAccumulator,
   selectWireLeads,
@@ -29,7 +32,6 @@ import {
   type KisCanary,
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { wireSummariesOf, type RecordedRow } from './helpers/run-wire-summaries.ts'
 
 const ORIGIN = 'http://app-a.test'
 /** An admissible (`premise_gap`) and a refuting reject code. */
@@ -266,7 +268,7 @@ describe('S2-R3: a multiplexed refutation speaks for its own object', () => {
 })
 
 let seq = 0
-const ex = (personaHandle: string | null, status: number, path: string): RecordedRow => ({
+const ex = (personaHandle: string | null, status: number, path: string): ExploreExchangeRow => ({
   id: `bx-${++seq}`,
   origin: ORIGIN,
   finalOrigin: ORIGIN,
@@ -286,13 +288,13 @@ describe('S2-R4: every explore hit of a persona is kept', () => {
     const hit = ex('member_a', 200, '/api/orgs/2/billing')
     const denial = ex('member_b', 403, '/api/orgs/2/billing')
     const { leads } = selectUnprovedExploreLeads({
-      rows: wireSummariesOf([
+      rows: [
         ...restricted(),
         ex('member_a', 200, '/api/orgs/1/billing'),
         ex(null, 200, '/api/orgs/1/billing'),
         hit,
         denial,
-      ]),
+      ],
       attempted: [],
       confirmed: [],
     })
@@ -307,7 +309,7 @@ describe('S2-R4: every explore hit of a persona is kept', () => {
     const hit = ex('member_a', 200, '/api/orgs/2/billing')
     const denial = ex('member_b', 403, '/api/orgs/2/billing')
     const { leads } = selectUnprovedExploreLeads({
-      rows: wireSummariesOf([...restricted(), own, hit, denial]),
+      rows: [...restricted(), own, hit, denial],
       attempted: [],
       confirmed: [],
     })
@@ -316,14 +318,14 @@ describe('S2-R4: every explore hit of a persona is kept', () => {
 
   test('TRAP (clean twin): hits that are all public stay dropped', () => {
     const { leads } = selectUnprovedExploreLeads({
-      rows: wireSummariesOf([
+      rows: [
         ...restricted(),
         ...[1, 2].flatMap(n => [
           ex('member_a', 200, `/api/orgs/${n}/billing`),
           ex(null, 200, `/api/orgs/${n}/billing`),
           ex('member_b', 403, `/api/orgs/${n}/billing`),
         ]),
-      ]),
+      ],
       attempted: [],
       confirmed: [],
     })
@@ -337,11 +339,11 @@ test('S2-R5: only a judged attempt closes its operation to the explore intake', 
     const probe = fact('p', 'member_a', 200, { path: '/api/orgs/9/billing' })
     acc.add({ id: 'k', snapshot: capsule([probe], reasonCode, over) })
     return selectUnprovedExploreLeads({
-      rows: wireSummariesOf([
+      rows: [
         ...restricted(),
         ex('member_a', 200, '/api/orgs/2/billing'),
         ex('member_b', 403, '/api/orgs/2/billing'),
-      ]),
+      ],
       attempted: acc.attemptedOperations(),
       confirmed: [],
     }).leads.length

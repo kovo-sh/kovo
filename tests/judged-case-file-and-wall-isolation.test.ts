@@ -59,7 +59,6 @@ import type {
 import { strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 
 const KEYS_JS = [
   'export function rotateKeys(req, res) {',
@@ -449,7 +448,7 @@ const rotateLead = {
 
 test('6. observed denials: actor + same-tenant peers of every rank, one per route, neutral claim tokens, P2 byte-identity', () => {
   const denialsOf = observedDenialIndexOf({
-    rows: wireSummariesOf(BROKER_ROWS),
+    rows: BROKER_ROWS,
     routes: ROUTES,
     personas: PERSONAS,
   })
@@ -630,7 +629,7 @@ test('6b. a denial party carries the typed privilege tier, never the free-text r
     ['auditor_b', { roleLabel: 'owner', privilege: null, tenantRef: 'tenant-b' }],
   ])
   const [fact] = observedDenialIndexOf({
-    rows: wireSummariesOf(BROKER_ROWS),
+    rows: BROKER_ROWS,
     routes: ROUTES,
     personas,
   })(rotateLead)

@@ -39,7 +39,6 @@ import {
 } from '../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
 import { g4SnapshotOf, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
-import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 
 const SECRET = 'q7Z-tier-s3-persona-token-9xK'
 const ORIGIN = 'http://127.0.0.1:9'
@@ -67,12 +66,12 @@ function exploreLead(): VerificationLead {
     status,
   })
   const { leads } = selectUnprovedExploreLeads({
-    rows: wireSummariesOf([
+    rows: [
       ex('admin_a', 200, '/api/admin/users'),
       ex('member_a', 403, '/api/admin/users'),
       ex('member_a', 200, '/api/orgs/7/billing'),
       ex('member_b', 403, '/api/orgs/7/billing'),
-    ]),
+    ],
     attempted: [],
     confirmed: [],
   })

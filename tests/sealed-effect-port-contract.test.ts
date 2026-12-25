@@ -26,7 +26,7 @@ import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixtu
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
-import { wireSummariesOf, type RecordedRow } from './helpers/run-wire-summaries.ts'
+import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 
 const PROBE = 'probe-1'
 type Mutation = Extract<SealedDbEffectFact, { kind: 'db_row_mutation' }>
@@ -194,7 +194,7 @@ test('the fact store round-trips, scopes by run and probe, and refuses conflicts
 
 test('explore intake: the denied-peer hit admits, its public and self-route twins never do', () => {
   let n = 0
-  const ex = (persona: string | null, status: number, pathAndQuery: string): RecordedRow => ({
+  const ex = (persona: string | null, status: number, pathAndQuery: string): ExploreExchangeRow => ({
     id: `bx-${++n}`,
     origin: ORIGIN,
     finalOrigin: ORIGIN,

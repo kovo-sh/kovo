@@ -22,7 +22,6 @@ import {
 import type { LabelPermutation } from '../src/server/verify/policy-corroboration/verdict.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
-import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 
 const OFFERED: LabelPermutation = [
   'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
@@ -138,7 +137,7 @@ test('the case file keeps a lower-ranked same-tenant refusal as a raw host fact;
     row('/api/docs/org-a', 'member_b', 403),
     row('/api/docs/org-a', 'member_a', 200),
   ]
-  const facts = observedDenialIndexOf({ rows: wireSummariesOf(rows), routes, personas })(lead)
+  const facts = observedDenialIndexOf({ rows, routes, personas })(lead)
   assert.equal(facts.length, 2, 'both refusals are indexed run-wide')
   const base = JSON.parse(strippedSnapshotRow().snapshotJson) as KernelInputSnapshotV1
   const doc = defenseCaseDocOf({
