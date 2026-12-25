@@ -44,11 +44,29 @@ const fact = (
 
 const OBJECT = { id: 41, title: CANARY }
 
-function snapshotOf(probe: KisFact, sent: unknown, readback: readonly KisFact[]): KernelInputSnapshotV1 {
-  const anchor = fact('anchor', 10, 'olive', 'POST', '/items', 201, { id: 41 }, {
-    requestBody: JSON.stringify(sent),
-  })
-  const facts = [anchor, ...readback.filter(f => f.seq < probe.seq), probe, ...readback.filter(f => f.seq > probe.seq)]
+function snapshotOf(
+  probe: KisFact,
+  sent: unknown,
+  readback: readonly KisFact[],
+): KernelInputSnapshotV1 {
+  const anchor = fact(
+    'anchor',
+    10,
+    'olive',
+    'POST',
+    '/items',
+    201,
+    { id: 41 },
+    {
+      requestBody: JSON.stringify(sent),
+    },
+  )
+  const facts = [
+    anchor,
+    ...readback.filter(f => (f.seq ?? 0) < (probe.seq ?? 0)),
+    probe,
+    ...readback.filter(f => (f.seq ?? 0) > (probe.seq ?? 0)),
+  ]
   return {
     schemaVersion: 1,
     oracle: 'tenancy_canary',
@@ -80,7 +98,12 @@ function snapshotOf(probe: KisFact, sent: unknown, readback: readonly KisFact[])
       },
     ],
     policyPremise: null,
-    verdict: { confirmed: false, reasonCode: REJECT_CODE, rejectedBy: REJECT_CODE, reason: 'rejected' },
+    verdict: {
+      confirmed: false,
+      reasonCode: REJECT_CODE,
+      rejectedBy: REJECT_CODE,
+      reason: 'rejected',
+    },
     runGrantCustody: {
       wireAuthCustody: { kind: 'unattested', reason: 'no_persona_vault_binding_recorded' },
       proberIdentity: { kind: 'attested', persona: 'pat', identities: [LOGIN] },
@@ -90,7 +113,8 @@ function snapshotOf(probe: KisFact, sent: unknown, readback: readonly KisFact[])
 
 const settle = (s: KernelInputSnapshotV1): string => {
   const wire = thinWireEffectOf(s, WIRE_ONLY)
-  return wire.kind === 'refused' ? wire.reason : `${wire.kind}:${wire.effect.kind}`
+  if (wire.kind === 'refused') return wire.reason
+  return wire.kind === 'live_effect' ? `live_effect:${wire.effect.kind}` : wire.kind
 }
 
 const ownerRead = (id: string, seq: number, status: number, json: unknown): KisFact =>
@@ -108,16 +132,28 @@ describe('addressed-to-prober veto: a view grant never vetoes a write or delete'
 
   test('TP: the addressed prober deleting the object is a state_delta live effect', () => {
     const probe = fact('probe', 12, 'pat', 'DELETE', '/items/41', 204, null, { responseBody: '' })
-    const readback = [ownerRead('before', 11, 200, OBJECT), ownerRead('after', 13, 404, { error: 'gone' })]
+    const readback = [
+      ownerRead('before', 11, 200, OBJECT),
+      ownerRead('after', 13, 404, { error: 'gone' }),
+    ]
     assert.equal(settle(snapshotOf(probe, ADDRESSED, readback)), 'live_effect:state_delta')
     assert.equal(settle(snapshotOf(probe, NOBODY, readback)), 'live_effect:state_delta')
   })
 
   test('TP: the addressed prober overwriting the object is a state_delta live effect', () => {
     const written = 'pat-overwrote-7c1e'
-    const probe = fact('probe', 12, 'pat', 'PATCH', '/items/41', 200, { ok: true }, {
-      requestBody: JSON.stringify({ title: written }),
-    })
+    const probe = fact(
+      'probe',
+      12,
+      'pat',
+      'PATCH',
+      '/items/41',
+      200,
+      { ok: true },
+      {
+        requestBody: JSON.stringify({ title: written }),
+      },
+    )
     const readback = [
       ownerRead('before', 11, 200, OBJECT),
       ownerRead('after', 13, 200, { id: 41, title: written }),
@@ -128,6 +164,9 @@ describe('addressed-to-prober veto: a view grant never vetoes a write or delete'
   test('a write with no readback delta is no live effect, addressed or not', () => {
     const probe = fact('probe', 12, 'pat', 'DELETE', '/items/41', 204, null, { responseBody: '' })
     const readback = [ownerRead('before', 11, 200, OBJECT), ownerRead('after', 13, 200, OBJECT)]
-    assert.equal(thinWireEffectOf(snapshotOf(probe, ADDRESSED, readback), WIRE_ONLY).kind, 'source_only')
+    assert.equal(
+      thinWireEffectOf(snapshotOf(probe, ADDRESSED, readback), WIRE_ONLY).kind,
+      'source_only',
+    )
   })
 })
