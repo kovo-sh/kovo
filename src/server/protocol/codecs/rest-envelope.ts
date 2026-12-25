@@ -237,8 +237,7 @@ export const isErrorMember = (k: string): boolean => isFailureCarrier(slotOf(k) 
 /** The record carries a live error member (`error` / `Errors`: any case, neither falsy nor empty). */
 const declaresError = (rec: Record<string, unknown>): boolean =>
   Object.entries(rec).some(
-    ([k, v]) =>
-      isErrorMember(k) && !FALSY_ERROR_VALUES.includes(v) && !isEmptyMember(v),
+    ([k, v]) => isErrorMember(k) && !FALSY_ERROR_VALUES.includes(v) && !isEmptyMember(v),
   )
 const declaresFailure = (rec: Record<string, unknown>): boolean =>
   Object.entries(rec).some(
