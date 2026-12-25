@@ -9,7 +9,8 @@
  *  - the authenticated create: the round's credentialed accepted write of the same method and path (its control);
  *  - the owner readback: the round's last credentialed served `GET` on the probe's origin (the caller's own read of
  *    where the created entity shows up);
- *  - the sibling guard: the round's last credential-free refused (`401` / `403`) same-verb direct-sibling write.
+ *  - the sibling guard: the round's last credential-free same-verb direct-sibling write the kernel's wire fold reads as an
+ *    auth denial (a typed denial status or an auth-sink redirect; never another redirect or a body-read denial).
  *
  * The host then replays them on the round's one host counter, every replay its own demand, with seven whole-scope
  * lab DB reads (`DbSnapshotPort.captureScope`, host-signed with no bracket phase) interleaved:
@@ -30,6 +31,7 @@ import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlemen
 import type { DbRowInsertBracket } from '../../kernel/causal/db-row-diff-types.ts'
 import type { evaluateDbRowInsertStage } from '../../kernel/causal/db-row-insert-stage.ts'
 import { pathOf } from '../../kernel/support/missing-authentication-anon-carriers.ts'
+import { foldOutcome, outcomeIsAuthDenial } from '../../kernel/support/typed-outcome.ts'
 import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich } from './prove-arm-sandwich.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
@@ -81,6 +83,11 @@ type Slot = (typeof SLOTS)[number]
 const isAnon = (e: RecordedProveExchange): boolean => e.actorPersona === ANONYMOUS_PERSONA
 const ok = (e: RecordedProveExchange): boolean => e.status >= 200 && e.status < 300
 const accepted = (e: RecordedProveExchange): boolean => e.status >= 200 && e.status < 400
+/** The kernel's wire-credited auth denial. Envelope denials stay out: the insert stage never credits one as a guard. */
+const authDenied = (e: RecordedProveExchange): boolean => {
+  const o = foldOutcome(e, { envelope: false })
+  return outcomeIsAuthDenial(o) || (o.kind === 'redirect' && o.redirect === 'auth_sink')
+}
 const verb = (e: RecordedProveExchange): string => e.method.toUpperCase()
 
 /** The round's recorded roles the bracket replays (module doc), or why the round names none. */
@@ -114,7 +121,7 @@ function roundRolesOf(state: RoundState, probe: RecordedProveExchange): RoundRol
     e =>
       isAnon(e) &&
       same(e) &&
-      (e.status === 401 || e.status === 403) &&
+      authDenied(e) &&
       isDirectSiblingRoute(pathOf(probe.pathAndQuery), pathOf(e.pathAndQuery)),
   )
   if (guard === undefined) return { kind: 'none', reason: 'db_insert_sibling_guard_missing' }
