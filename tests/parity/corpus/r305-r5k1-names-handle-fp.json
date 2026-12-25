@@ -1,0 +1,140 @@
+{
+  "id": "r305-r5k1-names-handle-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c54-location-id",
+  "description": "R5B-01 rejecting clean-twin pin beside r305-r5k1-names-handle-tp: the same round, but the create request also carries the client-typed reference `INV0042` (a letter prefix, padding zeros, then the id). `namesHandle` reads that alphanumeric run as naming `42`, so the Location id is client-chosen rather than server-minted and the create is never a victim object binding: tenancy_canary rejects with `victim_object_binding_missing` (0 FP). The canary hex run and the `1420` count still never count as a mention.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/support/first-sight.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Client-typed prefixed reference naming the Location id is not a server-minted object",
+    "impact": "The create request already named the redirect id through a padded, letter-prefixed reference, so the server echoed a client-chosen id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Client-typed prefixed reference naming the Location id is not a server-minted object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"total\": 1420, \"records\": [{\"id\": 1419}, {\"id\": 142}]}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/records",
+      "persona": "owner_a",
+      "status": 201,
+      "responseHeaders": {
+        "location": "/api/v1/records/42"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_8c3e5a71d9f24b06a42c4e6d8f0b1a3c",
+        "ref": "INV0042"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/42",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 42, \"tenant_id\": \"tenant-a\", \"title\": \"kovo_tc_8c3e5a71d9f24b06a42c4e6d8f0b1a3c\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

@@ -530,6 +530,36 @@ describe('tenancy_handle_squat shared fail-closed gates', () => {
       'handle_prior_appearance',
     )
   })
+  it('R5B-03: a hex ETag or build id holding P is no prior appearance or handoff (namesHandle)', () => {
+    const ownerEtag = ex('b-etag', 15, 'owner_b', {
+      path: '/api/orders',
+      responseJson: { etag: `5dbd${P}b7ed`, total: Number(`1${P}0`) },
+    })
+    const proberBuild = ex('a-build', 27, 'member_a', {
+      path: '/api/build',
+      responseJson: { build: `5${P}b`, sha: `a9${P}f` },
+    })
+    const v = evaluateTenancyHandleSquat(seqInput({ transcript: [ownerEtag, proberBuild] }))
+    assert.equal(v.confirmed, true, v.reason)
+  })
+  it('R5B-03: a letter-prefixed or numeral spelling of P still vetoes (namesHandle)', () => {
+    const ownerRef = ex('b-ref', 15, 'owner_b', {
+      path: '/api/orders',
+      responseJson: { ref: `ORD${P}` },
+    })
+    rejects(
+      evaluateTenancyHandleSquat(seqInput({ transcript: [ownerRef] })),
+      'handle_prior_appearance',
+    )
+    const handoff = ex('a-next', 27, 'member_a', {
+      path: '/api/orders/feed',
+      responseJson: { cursor: `${P}.0` },
+    })
+    rejects(
+      evaluateTenancyHandleSquat(seqInput({ transcript: [handoff] })),
+      'intervening_share_or_grant',
+    )
+  })
   it('M1 that succeeded, or P carried by Bc request, is no prediction', () => {
     rejects(
       evaluateTenancyHandleSquat(

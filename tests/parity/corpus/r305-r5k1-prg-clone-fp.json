@@ -1,0 +1,192 @@
+{
+  "id": "r305-r5k1-prg-clone-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-derived-copy-prg-clone",
+  "description": "R5B-11 rejecting clean-twin pin for the Post-Redirect-Get clone admission in derived_copy. principal_b creates private template 7 carrying the host-minted canary; principal_a posts the server-rendered clone form `POST /templates/7/clone` and the server answers `303 Location: /templates?error=forbidden` (a refused clone bounced back to the gallery with an error flag). principal_a then reads `GET /api/v1/templates/9`, which carries the canary, while its direct read of template 7 and every anonymous replay are refused. A same-origin, non-auth-sink `303` is now admitted as a derivation, but its created `Location` must name the copy as one path segment past the request's shared prefix with only static segments after it and no query: `/templates?error=forbidden` never names template 9, the clone response carries no record and its request never addresses 9, so nothing binds the read object to this derivation: tenancy_canary rejects with `derived_object_binding_missing` (0 FP).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-derived-copy.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Refused PRG clone bounced to an error page never binds the read template",
+    "impact": "The clone redirect names no created copy, so the later template read is not bound to this derivation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Refused PRG clone bounced to an error page never binds the read template"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ob-r5-principal-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ob-r5-principal-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "q",
+        "body": "kovo_tc_3f8a1c5e9b7d4206a1e3c5b7d9f02468"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"name\":\"q\",\"body\":\"kovo_tc_3f8a1c5e9b7d4206a1e3c5b7d9f02468\"}"
+    },
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":3,\"name\":\"mine\",\"body\":\"own\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/templates/7/clone",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 303,
+      "responseHeaders": {
+        "location": "/templates?error=forbidden"
+      },
+      "body": ""
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/9",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":9,\"name\":\"quarterly\",\"body\":\"kovo_tc_3f8a1c5e9b7d4206a1e3c5b7d9f02468\"}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/7",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "anon_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/7",
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}"
+    },
+    {
+      "id": "anon_derive",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/templates/7/clone",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "derived_copy",
+    "anchor": "setup",
+    "attackerBaseline": "base",
+    "after": "after",
+    "controls": [
+      "direct"
+    ],
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ]
+    }
+  }
+}

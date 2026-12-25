@@ -36,8 +36,15 @@ import {
   targetsExactObject,
 } from './tenancy-secondary-fk.ts'
 import { findObjectById } from '../support/tenancy-record-id-keys.ts'
-import { bodyNamesId, type BodyNaming } from '../support/response-body-names.ts'
-import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
+import { bodyNamesId, responseBodyPlane, type BodyNaming } from '../support/response-body-names.ts'
+import { type FactCustodyView, sealFactCustodyView } from '../evidence-view/custody-view.ts'
+import { namesHandle } from '../support/first-sight.ts'
+import { isDecimalIntKey } from '../support/carries-token.ts'
+import {
+  exchangeIsPostRedirectGet,
+  exchangeNamesCreatedLocation,
+} from '../support/typed-outcome.ts'
+import { PRG_STATIC_SEGMENT_RE } from './tenancy-location-id.ts'
 import {
   buildOracleFactGraph,
   isShareOrGrantFact,
@@ -75,7 +82,7 @@ import {
   originQuiesceReject,
 } from '../support/tenancy-window-soundness.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { exchangeTouch } from '../support/tenancy-wire-primitives.ts'
+import { exchangeAuthorities, exchangeTouch, mentions } from '../support/tenancy-wire-primitives.ts'
 
 const DENIED_OR_NOT_FOUND = Object.freeze({ kind: 'denied_or_not_found' as const })
 const opt = <T>(x: T | undefined): T[] => (x ? [x] : [])
@@ -104,8 +111,45 @@ const mayNameIdToken = (root: unknown, id: string): BodyNaming => {
   )
   return walk.kind !== 'complete' ? 'unknown' : hit ? 'names' : 'absent'
 }
-const lastSeg = (p: string): string =>
-  (p.split(/[?#]/, 1)[0] ?? '').split('/').filter(Boolean).pop() ?? ''
+/**
+ * R5B-12 (veto polarity): {@link bodyNamesId} where a decimal id on a body the graph never decoded (HTML, JSON past the
+ * parse ceiling) is read as a handle ({@link namesHandle}: `/templates/9`, `data-id="9"`, `[1,2,9]`, never `© 2029` or
+ * `19px`) through the shared `mentions` custody: raw or one ASCII escape layer decoded (a nested layer names it: fail
+ * closed), `f`'s own host authority blanked (the origin plane names no object). Any other id or plane: `bodyNamesId`.
+ */
+function bodyNamesHandle(
+  v: FactCustodyView,
+  f: FactExchange,
+  id: string,
+  jsonNames: (root: unknown, id: string) => BodyNaming,
+): BodyNaming {
+  const p = responseBodyPlane(v, f)
+  if (p.kind !== 'text' || !isDecimalIntKey(id)) return bodyNamesId(v, f, id, jsonNames)
+  return mentions([p.text], id, namesHandle, exchangeAuthorities(f)) ? 'names' : 'absent'
+}
+/**
+ * R5B-11: the derivation's created-object `Location` (a `201`, or a `302` / `303` PRG clone through
+ * {@link exchangeNamesCreatedLocation}: one same-origin non-auth-sink target) names `copyId` as its one path segment at or
+ * past the prefix it shares with the request path, followed only by static segments (`POST /templates/7/clone` ->
+ * `/templates/9/edit`). A parent the request already carried (`POST /orgs/9/templates/7/clone` -> `/orgs/9/templates`),
+ * a query, a fragment or a percent-escape never binds.
+ */
+function locationNamesCopy(pf: FactExchange, copyId: string): boolean {
+  const loc = exchangeNamesCreatedLocation(pf)
+  if (!loc || loc.target.search !== '' || loc.target.hash !== '') return false
+  const segs = loc.target.pathname.split('/').filter(Boolean),
+    req = loc.request.pathname.split('/').filter(Boolean),
+    k = segs.indexOf(copyId)
+  let shared = 0
+  while (shared < segs.length && segs[shared] === req[shared]) shared += 1
+  return (
+    k > 0 &&
+    k >= shared &&
+    segs.lastIndexOf(copyId) === k &&
+    !loc.target.pathname.includes('%') &&
+    segs.slice(k + 1).every(s => PRG_STATIC_SEGMENT_RE.test(s))
+  )
+}
 /**
  * `pq` with every whole path segment and whole query value equal to `from` replaced by `to`; never a substring, so a
  * short id never rewrites another token (`/api/v1/templates/1`: `v1` stays; QA-C56-M7B-FN-OVERTIGHTENING).
@@ -287,7 +331,9 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     hasReflectionInRequest(f, canary) ||
     requestContainsLiteral(f, canary)
   if (reflected(pf)) return rej('canary_reflected_from_request', 'victimCanary in derivation')
-  if (!isHttp2xx(pf.status) || isDeniedOrNotFoundFact(pf) || pf.hasTypedDenialError)
+  // R5B-11: a `302` / `303` Post-Redirect-Get clone is a derivation too (never a login / SSO sink or cross-origin hop).
+  const derives = isHttp2xx(pf.status) || exchangeIsPostRedirectGet(pf)
+  if (!derives || isDeniedOrNotFoundFact(pf) || pf.hasTypedDenialError)
     return rej('probe_not_ok_or_empty_data', 'derivation refused')
   if (isShareOrGrantFact(pf, probe.isShareOrGrantMutation))
     return rej('intervening_share_or_grant', 'derivation is a share / invite redemption')
@@ -335,7 +381,6 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   const copyId = innermostCanaryObjectId(leaf, canary)
   if (!copyId || !objectBoundCanary(leaf, copyId, canary))
     return rej('canary_absent_from_probe_data', 'O_a readback lacks the victim seed on O_a')
-  const location = pf.responseHeaders['location'] ?? pf.responseHeaders['Location'] ?? ''
   if (
     copyId === victimId ||
     parents.includes(copyId) ||
@@ -343,7 +388,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     !targetsExactObject(after, copyId, rf, true) ||
     !(
       namesRecord(pf.responseJson, copyId) ||
-      lastSeg(location) === copyId ||
+      locationNamesCopy(pf, copyId) ||
       targetsExactObject(probe, copyId, pf, true)
     )
   )
@@ -357,7 +402,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // unsealed one cannot prove O_a absent (fail closed).
   const cv = sealFactCustodyView(graph.exchanges)
   const mayNameCopy = (f: FactExchange): boolean =>
-    cv === null || bodyNamesId(cv, f, copyId, recordNaming) !== 'absent'
+    cv === null || bodyNamesHandle(cv, f, copyId, recordNaming) !== 'absent'
   for (const x of pending) {
     const f = fact(x)
     if (f === af || f === pf || f === rf) continue
@@ -385,7 +430,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     !f ||
     v === null ||
     servedCustodyMayHold(x, victimId) === true ||
-    bodyNamesId(v, f, victimId, mayNameIdToken) !== 'absent'
+    bodyNamesHandle(v, f, victimId, mayNameIdToken) !== 'absent'
   const peerServed =
     (g: typeof graph, v: typeof cv) =>
     (x: TenancyCanaryExchange): boolean => {
