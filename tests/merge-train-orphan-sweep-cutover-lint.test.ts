@@ -13,6 +13,7 @@ import { test, type TestContext } from 'node:test'
 import { parseDeliverableCheck } from '../scripts/lib/cutover-manifest-check.mts'
 import type { ProcessRow } from '../scripts/lib/merge-train-dispatch-owners.mts'
 import type { DispatchLaunch } from '../scripts/lib/merge-train-orphan-dispatch.mts'
+import { orphanDispatchManifest } from '../scripts/lib/merge-train-orphan-dispatch.mts'
 import { sweepOrphanRepairs } from '../scripts/lib/merge-train-orphan-sweep.mts'
 
 const q = await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)
@@ -166,4 +167,14 @@ test('a ticket with a live -r4 rebuild dispatcher is skipped and logged once acr
 
   // Control: an OLDER generation (-r1) is no rebuild of -r2, so the repair dispatches.
   assert.equal(f.sweep([dispatcher(5152, f.root, '--stream', 'app-cutover-real-r1')]).length, 1)
+})
+
+test('a non-kernel orphan repair omits model; a kernel one pins opus with allowKernel', () => {
+  const base = { stream: 's', promptFile: '/p.md', bounded: false, lease: null, mergePriority: 'normal' as never }
+  const [plain] = orphanDispatchManifest({ ...base, kernel: false }).jobs
+  assert.equal('model' in plain, false)
+  assert.equal('allowKernel' in plain, false)
+  const [kern] = orphanDispatchManifest({ ...base, kernel: true }).jobs
+  assert.equal((kern as { model?: string }).model, 'opus')
+  assert.equal((kern as { allowKernel?: boolean }).allowKernel, true)
 })
