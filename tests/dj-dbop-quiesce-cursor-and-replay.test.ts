@@ -199,7 +199,7 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
 
   it('a round hold yielded inside the span (throttle sleep, new token) voids the cursor span', () => {
     const log = new HostFactLog()
-    const leases = new Map([[ORIGIN, { settled: 'tok-1' }]])
+    const leases = new Map([[ORIGIN, { settled: 'tok-1', forkId: null }]])
     const counters: string[] = []
     const core = {
       originQuiesce: { kind: 'bound', snapshot: () => ({ uncertainEpoch: false }) },
@@ -220,7 +220,7 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
     )
     assert.equal(originQuiesceReject(held, 'read'), null, 'a continuous hold stays quiesced')
 
-    leases.set(ORIGIN, { settled: 'tok-2' }) // yielded across a throttle sleep, re-acquired as a new hold
+    leases.set(ORIGIN, { settled: 'tok-2', forkId: null }) // yielded across a throttle sleep, re-acquired as a new hold
     const yielded = proofOf(
       proveOriginQuiesceBySeqSpan(
         recorded(log),

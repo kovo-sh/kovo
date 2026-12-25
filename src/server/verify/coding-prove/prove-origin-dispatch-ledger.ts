@@ -92,7 +92,8 @@ export type DispatchUniverses =
 
 export const ANY_UNIVERSE: DispatchUniverses = Object.freeze({ kind: 'any' })
 
-const includesUniverse = (universes: DispatchUniverses, id: string): boolean =>
+/** Whether state in universe `id` is part of `universes` (`any` includes every one). */
+export const includesUniverse = (universes: DispatchUniverses, id: string): boolean =>
   universes.kind === 'any' || universes.ids.has(id)
 
 /** Whether every universe of the window is a lab fork (no live-target or unattested state in it). */

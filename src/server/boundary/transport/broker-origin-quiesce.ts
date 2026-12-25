@@ -5,7 +5,7 @@
  * short per-hop lease (`PASSIVE_READ` for safe reads, `EXPLORE_MUTATION` for mutations). The hop's `originMutationEpoch`,
  * barrier wait and lease mode are stamped on the exchange.
  *
- * Lanes are keyed by (universe, origin): a per-hop lease of a lab fork hop enters the fork's own lane
+ * Lanes are keyed by (universe, origin): a lab fork hop, leased or not, enters the fork's own lane
  * ({@link quiesceLaneOf}), so a fork never waits on, nor blocks, the live target or a sibling fork.
  *
  * Also tallies the run's persona auth custody v2 outcomes (`broker.persona_auth.*` counters) from custody events.
@@ -37,24 +37,22 @@ interface QuiesceLaneHop {
   readonly origin: string
   /** The lab fork the hop dials (`null`: the live target). */
   readonly forkDial: RuntimeForkDial | null
-  /** The caller's explicit lease (its own origin only); `null` = a short per-hop lease. */
-  readonly leaseToken: string | null
 }
 
 /**
  * The barrier lane of one hop. A fork hop's lane is its fork's own loopback forwarder origin (the socket its bytes
  * reach), the live target's is the origin itself; a fork serves only its canonical origin, so a hop elsewhere stays on
- * that origin's lane. A hop presenting a lease re-enters the lane the lease was granted on (round holds are acquired on
- * the canonical origin), so it never waits on its own round.
+ * that origin's lane. A round holds its fork's lane too (`roundPlaneLanesOf`), so its leased hop re-enters its own hold;
+ * a lease granted on any other lane is refused (`lease_origin_mismatch`).
  */
-export const quiesceLaneOf = ({ origin, forkDial, leaseToken }: QuiesceLaneHop): string =>
-  leaseToken === null && forkDial !== null && origin === forkDial.canonicalOrigin
-    ? forkDial.loopbackOrigin
-    : origin
+export const quiesceLaneOf = ({ origin, forkDial }: QuiesceLaneHop): string =>
+  forkDial !== null && origin === forkDial.canonicalOrigin ? forkDial.loopbackOrigin : origin
 
 export interface QuiesceHopInput extends QuiesceLaneHop {
   readonly runKey: string
   readonly workerId: string
+  /** The caller's explicit lease (its own origin only); `null` = a short per-hop lease. */
+  readonly leaseToken: string | null
   readonly mutating: boolean
   readonly signal: AbortSignal
 }

@@ -616,7 +616,7 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
         // and counts as an in-flight origin mutation until its hop releases; a caller-held lease is re-entered.
         const hold = req.quiesceHold
         const leaseToken = hold ? hold.leaseToken : null
-        const lane = quiesceLaneOf({ origin: initialOrigin, forkDial, leaseToken })
+        const lane = quiesceLaneOf({ origin: initialOrigin, forkDial })
         const quiesceHop = (signal: AbortSignal, reason: string) =>
           this.enterOriginQuiesce({
             runKey: wsScopeRunKey,

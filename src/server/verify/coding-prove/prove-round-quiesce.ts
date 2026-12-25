@@ -9,14 +9,19 @@
  * round holds its armed window for the whole round; an `origin_subspan` hop opens a standard `exclusive_prove` hold
  * the round yields across throttle sleeps ({@link yieldRoundSubspanHold}) and `afterEach` cleanups
  * ({@link settleRoundIsolation}).
+ *
+ * Every hold sits on the lane of the hop's dial (`roundPlaneLanesOf`): a hop into a lab fork holds that fork's own lane,
+ * so rounds on separate forks (and the live target) prove concurrently, each still exclusive on its own state.
  */
 import { assertNever } from '../../run-status.ts'
 import type { ProveHostCore, RoundQuietWindow } from './prove-host-core.ts'
 import {
   awaitRoundFsSentinelHold,
+  roundHoldOn,
   roundQuiesceHoldOf,
   settleRoundLease,
 } from './prove-round-origin-lease.ts'
+import { CANONICAL_DIAL, type HopDial } from './prove-fork-round-ledger.ts'
 import type { HopCustody, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { assertCanonicalUniverse, hopCustodyOf } from './prove-fork-universe.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
@@ -27,7 +32,7 @@ import {
   type HopPlantProvenance,
   type IsolationWitness,
 } from './prove-quiet-window.ts'
-import { roundPlaneOriginsOf } from './prove-state-plane-domain.ts'
+import { roundPlaneLanesOf } from './prove-state-plane-domain.ts'
 
 /**
  * Origin quiesce admission of one round broker entry: a held hop rides its round's exclusive lease (`round_lease`,
@@ -54,7 +59,7 @@ const UNARMED_WITNESS: IsolationWitness = Object.freeze({ kind: 'origin_subspan'
 type RoundView = Pick<RoundState, 'explore' | 'session' | 'clock' | 'caller'>
 
 /**
- * The admission of one broker entry the round makes on `origin` with the hop's host `plant` provenance (see
+ * The admission of one broker entry the round makes on `origin` over the hop's own `dial`, with the hop's host `plant` provenance (see
  * {@link ProveHopQuiesce}): an origin the round already holds is re-entered whatever the witness (a round never
  * mixes leases on one origin); otherwise the hop's {@link IsolationWitness} decides.
  */
@@ -64,11 +69,12 @@ export async function roundHopQuiesceOf(
   origin: string,
   signal: AbortSignal,
   plant: HopPlantProvenance,
+  dial: HopDial,
 ): Promise<ProveHopQuiesce> {
   if (!core.allowedOrigins.has(origin)) return HOP_LEASE
   // A held origin first: an explore session holds one only across the host's refused-then-done replay window.
-  const held = core.roundLeases.get(state.session)?.get(origin)
-  if (held) return { kind: 'round_lease', leaseToken: await heldPlaneLeaseOf(core, state, origin) }
+  if (roundHoldOn(core, state.session, origin, dial))
+    return { kind: 'round_lease', leaseToken: await heldPlaneLeaseOf(core, state, origin, dial) }
   if (state.explore) return HOP_LEASE
   const isolation = core.roundIsolation.get(state.session)
   if (isolation?.phase === 'settled') {
@@ -86,10 +92,14 @@ export async function roundHopQuiesceOf(
       core.onCounter?.(`coding_prove.quiesce.lock_free_admitted.${witness.kind}`)
       return lockFreeAdmission(core, state, signal)
     case 'quiet_window':
-      return heldAdmission(await quietWindowLeaseOf(core, state, origin, signal, witness.hold))
+      return heldAdmission(
+        await quietWindowLeaseOf(core, state, origin, signal, witness.hold, dial),
+      )
     case 'origin_subspan':
       core.onCounter?.('coding_prove.quiesce.origin_subspan_requested')
-      return heldAdmission(await roundQuiesceHoldOf(core, state, origin, signal, 'exclusive_prove'))
+      return heldAdmission(
+        await roundQuiesceHoldOf(core, state, origin, signal, 'exclusive_prove', dial),
+      )
     default:
       return assertNever(witness, 'IsolationWitness')
   }
@@ -110,10 +120,12 @@ async function heldPlaneLeaseOf(
   core: ProveHostCore,
   state: RoundView,
   origin: string,
+  dial: HopDial,
 ): Promise<string> {
   const leases = core.roundLeases.get(state.session)
-  await Promise.all(roundPlaneOriginsOf(core, origin).map(o => leases?.get(o)?.pending))
-  return leases!.get(origin)!.pending
+  const { lane, domain } = roundPlaneLanesOf(core, origin, dial)
+  await Promise.all(domain.map(o => leases?.get(o)?.pending))
+  return leases!.get(lane)!.pending
 }
 
 const heldAdmission = (leaseToken: string | null): ProveHopQuiesce =>
@@ -121,7 +133,8 @@ const heldAdmission = (leaseToken: string | null): ProveHopQuiesce =>
 
 /**
  * A quiet-window round's hold on `origin`: on the target origin's plane domain (W0-M2b: every in-scope origin of the
- * unattested shared plane) the round's armed window opens THAT window's hold (`exclusive_burst` for a burst window,
+ * unattested shared plane, or the dialed fork's one lane) the round's armed window opens THAT window's hold
+ * (`exclusive_burst` for a burst window,
  * `exclusive_prove` for a mutation-epoch window) over the whole domain on its first hop there, before the hop reaches
  * the wire: no exchange of the round precedes its hold, yet a script that fails before any traffic never queues on the
  * barrier (C96 M3 SC-1). Any other approved origin opens a standard `exclusive_prove` hold.
@@ -132,12 +145,15 @@ function quietWindowLeaseOf(
   origin: string,
   signal: AbortSignal,
   hold: RoundQuietWindow['hold'],
+  dial: HopDial,
 ): Promise<string | null> {
-  const targetPlane = roundPlaneOriginsOf(core, core.targetOrigin).includes(origin)
+  const { lane } = roundPlaneLanesOf(core, origin, dial)
+  const targetPlane = roundPlaneLanesOf(core, core.targetOrigin, dial).domain.includes(lane)
   const window = targetPlane ? core.roundQuietWindows.get(state.session) : undefined
   if (window?.outcome.kind === 'pending')
-    return acquireLazyQuietWindow(core, state, origin, window, signal)
-  return roundQuiesceHoldOf(core, state, origin, signal, targetPlane ? hold : 'exclusive_prove')
+    return acquireLazyQuietWindow(core, state, origin, window, signal, dial)
+  const held = targetPlane ? hold : 'exclusive_prove'
+  return roundQuiesceHoldOf(core, state, origin, signal, held, dial)
 }
 
 /**
@@ -151,11 +167,12 @@ async function acquireLazyQuietWindow(
   origin: string,
   window: RoundQuietWindow,
   signal: AbortSignal,
+  dial: HopDial,
 ): Promise<string | null> {
   window.outcome = { kind: 'requested' }
   core.onCounter?.('coding_prove.quiesce.lease_at_round_open')
   try {
-    return await roundQuiesceHoldOf(core, state, origin, signal, window.hold)
+    return await roundQuiesceHoldOf(core, state, origin, signal, window.hold, dial)
   } catch (err) {
     const raw = (err as { code?: unknown } | null)?.code
     const code = typeof raw === 'string' ? raw : 'error'
@@ -185,14 +202,16 @@ export function yieldRoundSubspanHold(
   session: string,
   origin: string,
   leaseToken: string,
+  dial: HopDial,
 ): boolean {
   if (!yieldsHolds(core, session)) return false
   const origins = core.roundLeases.get(session)
-  const held = origins?.get(origin)
+  const { lane, domain } = roundPlaneLanesOf(core, origin, dial)
+  const held = origins?.get(lane)
   // Only the hold this hop was admitted on: a sibling hop of the round that already yielded it re-acquired a new one.
   if (origins === undefined || held === undefined || held.settled !== leaseToken) return false
   // W0-M2b: the lease key is the plane domain: every granted hold of the domain yields together (never a partial one).
-  for (const o of roundPlaneOriginsOf(core, origin)) {
+  for (const o of domain) {
     const sibling = origins.get(o)
     if (sibling?.settled === null || sibling === undefined) continue
     origins.delete(o)
@@ -227,7 +246,14 @@ export function roundBrowserQuiesceOf(core: ProveHostCore, state: RoundState): P
     // A page opened before the round's fork must not keep reading the live target beside forked `kovo.http` hops.
     assertCanonicalUniverse(state, 'kovo.browser')
     const signal = effectiveRoundSignal(state.signal)
-    const quiesce = await roundHopQuiesceOf(core, state, origin, signal, UNPLANTED_HOP)
+    const quiesce = await roundHopQuiesceOf(
+      core,
+      state,
+      origin,
+      signal,
+      UNPLANTED_HOP,
+      CANONICAL_DIAL,
+    )
     return {
       ...quiesce,
       hopCustody: hopCustodyOf(core, state.explore, { kind: 'canonical' }),

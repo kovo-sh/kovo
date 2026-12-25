@@ -56,6 +56,7 @@ import {
   bindRoundSecretCustody,
   type SecretPlaceholderCustody,
 } from './prove-secret-placeholders.ts'
+import { CANONICAL_DIAL } from './prove-fork-round-ledger.ts'
 import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
 import { FRESH_JAR_GENERATION_HOP } from './prove-quiet-window.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -242,6 +243,7 @@ export function openRoundAuthHandshake(
       origin,
       state.signal,
       FRESH_JAR_GENERATION_HOP,
+      CANONICAL_DIAL,
     )
     const lease = quiesce.kind === 'round_lease' ? { leaseToken: quiesce.leaseToken } : {}
     // The hop rides its round's custody: an explore round's handshake is shared recon (never silently `isolated_prove`).
