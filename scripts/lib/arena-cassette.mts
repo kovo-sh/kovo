@@ -30,6 +30,7 @@ import {
   CASSETTE_TEXT_KEY_SUFFIX,
   createCassetteRecorder,
 } from '../../src/server/engine/cassette.ts'
+import { namesAllowlistedOrigin } from '../../src/server/boundary/custody/vault-secret-needles.ts'
 import { parseResponsesRequest } from './synth-llm/world-tracker.ts'
 import {
   REPLAY_PROFILE_NAME,
@@ -68,7 +69,8 @@ export interface OpenArenaCellCassetteInput {
   /** Preloaded live profile pool (record mode needs >= 1; resolved once by the caller, never per cell). */
   readonly llmPool?: readonly ArenaProfileRef[]
   readonly origins: readonly string[]
-  readonly secrets?: readonly NamedSecret[]
+  /** Persona credentials: scrubbed from a recording, and counted as leaks when a playback request carries one. */
+  readonly secrets: readonly NamedSecret[]
   readonly env?: Record<string, string | undefined>
   readonly startReplay?: typeof startReplayLlm
 }
@@ -275,7 +277,7 @@ export async function openArenaCellCassette({
   target,
   llmPool = [],
   origins,
-  secrets = [],
+  secrets,
   env = process.env,
   startReplay = startReplayLlm,
 }: OpenArenaCellCassetteInput): Promise<ArenaCellCassette> {
@@ -299,6 +301,8 @@ export async function openArenaCellCassette({
         cassette: path,
         origins,
         dataDir: mkdtempSync(join(tmpdir(), 'kovo-arena-replay-')), // removed by `close()`
+        // An `Origin` / `Referer` extra naming the cell's own origin is a public address, never a credential.
+        secrets: secrets.map(s => s.value).filter(v => !namesAllowlistedOrigin(v, origins)),
       })
     } catch (err) {
       restoreLocalModel()

@@ -3,8 +3,8 @@ import {
   updateProjectLabConfigAction,
   updateProjectSandboxAllowlistAction,
 } from '../../actions.ts'
-import type { IastRuntime } from '../../domain.ts'
-import { iastRuntimes, labConfigSchema, legacyLabSeedCommandMigration } from '../../domain.ts'
+import type { IastRuntime, SandboxWriteRuleChange, SandboxWriteRuleKey } from '../../domain.ts'
+import { iastRuntimes, isSameSandboxWriteRule, labConfigSchema, legacyLabSeedCommandMigration } from '../../domain.ts'
 import { FormError, useAction } from '../common.tsx'
 import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
@@ -79,8 +79,6 @@ export function parseLabEnv(raw: string): Record<string, unknown> | undefined {
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-export const reconcileEditingIndexAfterRemove = (e: number | null, r: number) => (e === null || e === r ? null : r < e ? e - 1 : e)
-
 export function ProjectGuardrailsTab({ data }: Props) {
   const { project, localLabEnvEnabled } = data
   const labAllowed = project.environment === 'local-lab' && localLabEnvEnabled
@@ -90,7 +88,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
   const [allowMethod, setAllowMethod] = useState('POST')
   const [allowPath, setAllowPath] = useState('')
   const [allowNotice, setAllowNotice] = useState('')
-  const [editingRuleIdx, setEditingRuleIdx] = useState<number | null>(null)
+  const [editingRule, setEditingRule] = useState<SandboxWriteRuleKey | null>(null)
   const [editOrigin, setEditOrigin] = useState('')
   const [editMethod, setEditMethod] = useState('POST')
   const [editPath, setEditPath] = useState('')
@@ -123,6 +121,15 @@ export function ProjectGuardrailsTab({ data }: Props) {
   const allowlistAction = useAction()
   const labAction = useAction()
   const rules = project.sandboxWriteAllowlist ?? []
+  const editingRuleIdx = editingRule ? rules.findIndex(rule => isSameSandboxWriteRule(rule, editingRule)) : -1
+
+  /** Sends one edit; the server applies it to the stored list, so this page's copy never overwrites newer rules. */
+  function submitRuleChange(change: SandboxWriteRuleChange, onSaved: () => void) {
+    setAllowNotice('')
+    void allowlistAction.submit(() => updateProjectSandboxAllowlistAction({
+      data: { requestId: crypto.randomUUID(), projectId: project.id, change },
+    }), onSaved)
+  }
 
   function resetLabFields() {
     setLabEnabled(false)
@@ -509,25 +516,19 @@ export function ProjectGuardrailsTab({ data }: Props) {
           </p>
         )}
 
+        {!addRuleOpen && editingRuleIdx === -1 && <FormError error={allowlistAction.error} />}
+
         {addRuleOpen && (
           <Card className="mb-3.5 overflow-hidden border-line">
             <form
               onSubmit={event => {
                 event.preventDefault()
-                setAllowNotice('')
-                const nextEntry = {
+                const rule = {
                   origin: allowOrigin.trim(),
                   method: allowMethod.trim().toUpperCase(),
                   pathPattern: allowPath.trim(),
                 }
-                const updated = [...rules, nextEntry]
-                void allowlistAction.submit(() => updateProjectSandboxAllowlistAction({
-                  data: {
-                    requestId: crypto.randomUUID(),
-                    projectId: project.id,
-                    sandboxWriteAllowlist: updated,
-                  },
-                }), () => {
+                submitRuleChange({ kind: 'add', rule }, () => {
                   setAllowPath('')
                   setAddRuleOpen(false)
                   setAllowNotice('Approved write rules updated.')
@@ -601,25 +602,13 @@ export function ProjectGuardrailsTab({ data }: Props) {
                   className="grid gap-2.5 border-b border-line bg-sunk px-2.5 py-2.5"
                   onSubmit={event => {
                     event.preventDefault()
-                    setAllowNotice('')
-                    const updated = rules.map((entry, i) => (
-                      i === idx
-                        ? {
-                          ...entry,
-                          origin: editOrigin.trim(),
-                          method: editMethod.trim().toUpperCase(),
-                          pathPattern: editPath.trim(),
-                        }
-                        : entry
-                    ))
-                    void allowlistAction.submit(() => updateProjectSandboxAllowlistAction({
-                      data: {
-                        requestId: crypto.randomUUID(),
-                        projectId: project.id,
-                        sandboxWriteAllowlist: updated,
-                      },
-                    }), () => {
-                      setEditingRuleIdx(null)
+                    const next = {
+                      origin: editOrigin.trim(),
+                      method: editMethod.trim().toUpperCase(),
+                      pathPattern: editPath.trim(),
+                    }
+                    submitRuleChange({ kind: 'change', target: rule, rule: next }, () => {
+                      setEditingRule(null)
                       setAllowNotice('Updated write rule.')
                     })
                   }}
@@ -660,7 +649,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
                         type="button"
                         variant="ghost"
                         disabled={allowlistAction.pending}
-                        onClick={() => setEditingRuleIdx(null)}
+                        onClick={() => setEditingRule(null)}
                       >
                         Cancel
                       </Button>
@@ -693,7 +682,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
                       aria-label={`Edit rule ${rule.method} ${rule.origin}${rule.pathPattern}`}
                       onClick={() => {
                         setAllowNotice('')
-                        setEditingRuleIdx(idx)
+                        setEditingRule(rule)
                         setEditOrigin(rule.origin)
                         setEditMethod(rule.method)
                         setEditPath(rule.pathPattern)
@@ -707,17 +696,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
                       className="data-[slot=button]:text-danger data-[slot=button]:hover:bg-danger-soft data-[slot=button]:hover:text-danger"
                       disabled={allowlistAction.pending}
                       onClick={() => {
-                        const updated = rules.filter((_, i) => i !== idx)
-                        void allowlistAction.submit(() => updateProjectSandboxAllowlistAction({
-                          data: {
-                            requestId: crypto.randomUUID(),
-                            projectId: project.id,
-                            sandboxWriteAllowlist: updated,
-                          },
-                        }), () => {
-                          setEditingRuleIdx((prev) => reconcileEditingIndexAfterRemove(prev, idx))
-                          setAllowNotice('Removed write rule.')
-                        })
+                        submitRuleChange({ kind: 'remove', target: rule }, () => setAllowNotice('Removed write rule.'))
                       }}
                     >
                       Remove

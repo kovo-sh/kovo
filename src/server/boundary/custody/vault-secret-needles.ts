@@ -619,7 +619,7 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
 }
 
 /** `value` is one of `allowlist`'s origins or a URL on one (`https://app.example/login`). */
-function namesAllowlistedOrigin(value: string, allowlist: readonly string[]): boolean {
+export function namesAllowlistedOrigin(value: string, allowlist: readonly string[]): boolean {
   const trimmed = value.trim()
   return allowlist.some(origin => trimmed === origin || trimmed.startsWith(`${origin}/`))
 }

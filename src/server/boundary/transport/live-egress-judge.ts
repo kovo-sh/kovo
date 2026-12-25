@@ -299,6 +299,11 @@ export class LiveEgressJudges {
     return this.#seals.get(runKey) ?? (runKey === NO_RUN_KEY ? NO_RUN : UNBOUND)
   }
 
+  /** Whether `runKey` was disposed and not sealed again since: nothing of the run may be sent or recorded. */
+  hasEnded(runKey: string): boolean {
+    return this.#stateOf(runKey).kind === 'disposed'
+  }
+
   /**
    * The judge of one round (`null`: of the run's hops outside any round) for its next hop. A round's first hop mints it.
    * Round ids are unique per prove host, so a released id is never a new round: its judge stays closed.

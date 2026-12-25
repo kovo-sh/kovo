@@ -204,13 +204,12 @@ describe('a scan reads the records of the lab it scans', () => {
     await next.binding.close()
   })
 
-  test('a run borrows them before its session and hands them back after', async t => {
-    const lab = await startIdpLab(t, SIGN_IN, [APP])
-    const smtp = lab.ports[2]!
-    await sendMail(smtp, 'seeded')
+  /** A stored run of a project linked to `lab`, and the graph its session borrows through. */
+  const linkedRun = async (t: TestContext, lab: Awaited<ReturnType<typeof startIdpLab>>) => {
     const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     t.after(() => env[Symbol.dispose]())
     const store = new Store(lab.dataDir)
+    t.after(() => store.close())
     const { id: projectId } = store.createProject({
       requestId: randomUUID(),
       name: 'Lab',
@@ -239,7 +238,15 @@ describe('a scan reads the records of the lab it scans', () => {
       signal: brandPhase1AbortSignal(new AbortController().signal),
       runtime: liveHostRuntime,
     }
-    const release = await borrowRunLabExt(graph, { id: run.id, projectId })
+    return { store, graph, run: { id: run.id, projectId } }
+  }
+
+  test('a run borrows them before its session and hands them back after', async t => {
+    const lab = await startIdpLab(t, SIGN_IN, [APP])
+    const smtp = lab.ports[2]!
+    await sendMail(smtp, 'seeded')
+    const { graph, run } = await linkedRun(t, lab)
+    const release = await borrowRunLabExt(graph, run)
     const captures = getSharedLabRunner().extPlaneCapturesFor(run.id)
     if (captures.kind !== 'bound') return assert.fail('the run has no records')
     assert.deepEqual(
@@ -254,7 +261,42 @@ describe('a scan reads the records of the lab it scans', () => {
     await release()
     assert.equal(getSharedLabRunner().extPlaneCapturesFor(run.id).kind, 'unbound')
     await sendMail(smtp, 'after the run')
-    store.close()
+  })
+
+  test('a run that cannot record what it borrowed hands it back at once', async t => {
+    const lab = await startIdpLab(t, SIGN_IN, [APP])
+    const { store, graph, run } = await linkedRun(t, lab)
+    t.after(() => getSharedLabRunner().releaseExternalServices(run.id))
+    const record = store.event.bind(store)
+    const refuseWrites = (refused: (lease: unknown) => boolean): void => {
+      store.event = (runId, kind, message, detail) => {
+        if (refused(detail?.['lease'])) throw new Error('database is locked')
+        return record(runId, kind, message, detail)
+      }
+    }
+    const handedBack = async () => {
+      assert.equal(getSharedLabRunner().extPlaneCapturesFor(run.id).kind, 'unbound')
+      await (await leased(t, lab.dataDir)).binding.close()
+    }
+
+    // Only the `leased` write fails: the run goes on without the records.
+    refuseWrites(lease => lease === 'leased')
+    await (
+      await borrowRunLabExt(graph, run)
+    )()
+    await handedBack()
+    const events = store
+      .eventsAfter(run.id, 0, 100)
+      .filter(e => e.kind === 'lab.ext_services.lease')
+    assert.deepEqual(
+      events.map(e => e.detail),
+      [{ lease: 'failed', reason: 'database is locked' }],
+    )
+
+    // Every write fails: the run ends on that error, holding nothing.
+    refuseWrites(() => true)
+    await assert.rejects(borrowRunLabExt(graph, run), /database is locked/)
+    await handedBack()
   })
 
   test('no lab of the project, and a lab whose service is down, are told apart', async t => {
