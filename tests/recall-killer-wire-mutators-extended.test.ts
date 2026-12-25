@@ -9,11 +9,12 @@
  *   composed stacks, fires on the wire over real passing seeds and keeps every clean twin rejected (0 clean-twin FP).
  */
 import assert from 'node:assert/strict'
-import { after, before, describe, test } from 'node:test'
+import { after, describe, test } from 'node:test'
 
+import { ModuleWorkerPool } from './helpers/module-worker-pool.ts'
 import { compileProofScript, type ProofStep } from './helpers/quirk-kit/proof-plan.ts'
-import { createSeamPool, type SeamPool } from './helpers/quirk-kit/seam-pool.ts'
 import { jsonResponse, type QuirkHandler, type QuirkRequest } from './helpers/quirk-kit/types.ts'
+import { type RecallFuzzLane, runRecallFuzzLane } from './helpers/recall-fuzz-lane.ts'
 import {
   loadScenarioCatalog,
   planOf,
@@ -26,16 +27,18 @@ import {
   EXTENDED_RECALL_MUTATOR_IDS,
 } from './helpers/tp-scenarios/recall-killer-mutators-extended.ts'
 import {
-  fuzzRecallKillers,
+  mergeRecallReports,
   type MutationServeContext,
   mutatePlan,
   mutationApplies,
   passingCandidates,
   RECALL_KILLER_MUTATORS,
   RECALL_MUTATOR_IDS,
+  type RecallFuzzReport,
   type RecallKillerMutator,
   type RecallMutation,
   singleMutation,
+  summarize,
 } from './helpers/tp-scenarios/recall-killer-mutators.ts'
 
 const seeds = passingCandidates(loadScenarioCatalog())
@@ -240,21 +243,44 @@ describe('extended recall-killer mutators (unit)', () => {
 })
 
 describe('extended recall-killer mutators (loopback, untouched kernel)', () => {
-  let pool: SeamPool
-  before(async () => {
-    pool = await createSeamPool()
-  })
+  const picked = [jsonRead, jsonWrite, formPrg]
+  const singles = EXTENDED_RECALL_KILLER_MUTATORS.map(singleMutation)
+  const workers = new ModuleWorkerPool<RecallFuzzLane, RecallFuzzReport>(
+    new URL('./helpers/recall-fuzz-lane.ts', import.meta.url).href,
+    'runRecallFuzzLane',
+    { ...process.env },
+  )
+  const stop = new AbortController()
   after(async () => {
-    await pool.dispose()
+    stop.abort()
+    await workers.close()
   })
 
+  /**
+   * One lane per seed, each running every mutation either case asserts on, so a seed is baselined once for the whole
+   * file. The first lane runs on this thread (its module graph is already loaded), the other two on worker threads.
+   */
+  const runLanes = async (): Promise<RecallFuzzReport> => {
+    const ids = (ms: readonly RecallMutation[]) => ms.map(m => m.id)
+    const onWorker = (lane: RecallFuzzLane) => workers.run(lane, stop.signal)
+    const [write, form, read] = await Promise.all([
+      onWorker({ seed: jsonWrite.stem, mutations: ids([...singles, ...STACKS]) }),
+      onWorker({ seed: formPrg.stem, mutations: ids(singles) }),
+      runRecallFuzzLane({ seed: jsonRead.stem, mutations: ids([...singles, ...STACKS]) }),
+    ])
+    return mergeRecallReports([read, write, form])
+  }
+  let lanes: Promise<RecallFuzzReport> | undefined
+  /** The shared run's report, narrowed to the cells of `mutations`. */
+  const reportOf = async (mutations: readonly RecallMutation[]): Promise<RecallFuzzReport> => {
+    const whole = await (lanes ??= runLanes())
+    const ids = new Set(mutations.map(m => m.id))
+    const cells = whole.cells.filter(c => ids.has(c.mutation))
+    return { ...whole, mutations: [...ids], cells, ...summarize(cells) }
+  }
+
   test('every extended mutator fires over >= 2 real passing seeds with zero clean-twin FP', async () => {
-    const picked = [jsonRead, jsonWrite, formPrg]
-    const report = await fuzzRecallKillers(
-      pool,
-      picked,
-      EXTENDED_RECALL_KILLER_MUTATORS.map(singleMutation),
-    )
+    const report = await reportOf(singles)
     assert.deepEqual(report.baselineMisses, [])
     assert.deepEqual(
       report.seeds,
@@ -277,7 +303,7 @@ describe('extended recall-killer mutators (loopback, untouched kernel)', () => {
   })
 
   test('composed stacks (extended + base) fire and keep every clean twin rejected', async () => {
-    const report = await fuzzRecallKillers(pool, [jsonRead, jsonWrite], STACKS)
+    const report = await reportOf(STACKS)
     assert.deepEqual(report.baselineMisses, [])
     assert.equal(report.cleanTwinFps.length, 0, JSON.stringify(report.cleanTwinFps))
     assert.deepEqual(report.invalid, [])
