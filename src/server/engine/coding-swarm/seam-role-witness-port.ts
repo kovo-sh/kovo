@@ -252,8 +252,12 @@ export function seamKernelSnapshotPort(
     // A kernel may judge a round on another of its exchanges than the decisive probe: that round is no host gap either.
     const judgedIn = (probes: { has(id: string): boolean }): boolean =>
       round.claims.transcript?.some(id => probes.has(id)) ?? false
-    if (judgedIn(byProbe)) return bump('kis.host_gap.kernel_sealed')
-    const [custody, capture] = judgedIn(directEvaluatedProbes)
+    const hasCapsule = judgedIn(byProbe)
+    const isDirect = judgedIn(directEvaluatedProbes)
+    // Counts every round a kernel judged (never a host gap), whether its capsule is the kernel's own or sealed below.
+    if (hasCapsule || isDirect) bump('kis.host_gap.kernel_sealed')
+    if (hasCapsule) return
+    const [custody, capture] = isDirect
       ? (['kernel_direct', captureKernelDirectSnapshot] as const)
       : (['host_gap', captureHostGapSnapshot] as const)
     persistV11Kis({ kisSink: getSink(), personas }, round.oracle, ps =>

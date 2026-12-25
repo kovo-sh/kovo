@@ -183,7 +183,8 @@ describe('a codec-less kernel rejection and its review lead', () => {
       ])
         assert.equal(sealed(code), true, code)
       assert.equal(counts.get('kis.kernel_direct.captured'), 8)
-      assert.equal(counts.get('kis.host_gap.kernel_sealed'), undefined)
+      assert.equal(counts.get('kis.host_gap.kernel_sealed'), 8)
+      assert.equal(counts.get('kis.host_gap.captured'), undefined)
     } finally {
       await rt.dispose()
     }
