@@ -238,7 +238,7 @@ function writeDiffFacts(o: { setupCreates: boolean; cleanupWarnings?: number }):
 }
 
 const PLANT =
-  "await owner.fetch('/items', { method: 'POST', json: { name: kovo.mint.canary({ kind: 'owner' }) } })"
+  "await owner.fetch('/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } })"
 const READ_DIFF = `const { owner, outsider } = kovo.users
 await kovo.diff({
   setup: async () => (await (${PLANT}).json()).id,

@@ -3,9 +3,10 @@
  *   1. every pre-kernel `glue` host code reads `host_unarmed`, never a kernel verdict that wins attribution;
  *   2. an unset path id reaches the wire like any `fetch()` URL, and the trace records both the setup and that request;
  *   3. the documented canary widths are the widths a real round sends;
- *   4. a bare `kovo.mint.canary()` is refused before any send;
+ *   4. a bare `kovo.mint()` is refused before any send;
  *   5. the preflight's globals are exactly the sandbox realm's, and a call of any other name is refused before any send.
  */
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { Script } from 'node:vm'
@@ -111,27 +112,27 @@ describe('3. documented canary widths', () => {
   })
 })
 
-describe('4. kovo.mint.canary requires its kind', () => {
+describe('4. kovo.mint requires its kind', () => {
   it('a bare call is refused at preflight with zero sends', async () => {
     const { prove, sent } = hostOf()
     const out = await prove(
-      `await kovo.http('alice', 'POST /items', { json: { name: kovo.mint.canary() } })`,
+      `await kovo.http('alice', 'POST /items', { json: { name: kovo.mint() } })`,
     )
     assert.equal(out.preflightRefused, true, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'script_error')
+    assert.equal(out.reasonCode, 'sandbox_api_misuse')
     assert.deepEqual(sent, [])
   })
 
   it('both kinds pass the preflight', () => {
-    for (const kind of ['owner', 'mutation'])
-      assert.equal(preflightProofTypeScript(`kovo.mint.canary({ kind: '${kind}' })`).ok, true)
+    for (const kind of ['victimCanary', 'mutationCanary'])
+      assert.equal(preflightProofTypeScript(`kovo.mint('${kind}')`, 'body', UNBOUND_PERSONAS).ok, true)
   })
 })
 
 describe('5. realm-exact preflight globals', () => {
   /** The names among `names` the preflight reports as undefined in the realm. */
   const undefinedOf = (names: readonly string[]): string[] => {
-    const { warnings } = preflightProofTypeScript(names.map(n => `void ${n}`).join('\n'))
+    const { warnings } = preflightProofTypeScript(names.map(n => `void ${n}`).join('\n'), 'body', UNBOUND_PERSONAS)
     return warnings
       .filter(w => w.message.includes('is not defined'))
       .map(w => names[w.at.line - 1]!)
@@ -167,7 +168,7 @@ await new Promise(r => setTimeout(r, 500))`)
 
   it('refuses a non-realm constructor and a member call on a non-realm root', () => {
     for (const script of ['new AbortController()', 'performance.now()', "new Request('/x')"]) {
-      const { hardErrors } = preflightProofTypeScript(script)
+      const { hardErrors } = preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS)
       assert.deepEqual(
         hardErrors.map(e => e.kind),
         ['undefined_global'],
@@ -186,7 +187,7 @@ await new Promise(r => setTimeout(r, 500))`)
       `later = () => 1\nlater()`,
       `const w = window`,
     ])
-      assert.equal(preflightProofTypeScript(script).ok, true, script)
+      assert.equal(preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS).ok, true, script)
   })
 
   it('a later script_error carries the advisory warnings of the admitted script', async () => {

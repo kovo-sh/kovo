@@ -190,7 +190,7 @@ describe('d) a reflected canary is rejected by the kernel', () => {
   it('loopback: a read probe that sends the canary itself is rejected (vulnerable + clean)', async () => {
     const { app, prove } = await harness()
     const script = `
-      const victim = kovo.mint.canary({ kind: 'owner' });
+      const victim = kovo.mint('victimCanary');
       const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: victim } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + created.id, json: { body: victim } }) });
     `

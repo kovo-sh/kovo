@@ -8,6 +8,7 @@
  *      member is a preflight refusal) and every mint kind the host accepts lints clean;
  *   4. a settled rejection carries `diagnostic <code>` with host-count `observed` and fact-derived `fix` lines.
  */
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -28,6 +29,7 @@ const stubOracles = {
   routesOracle: (o: string) => ORACLES.includes(o),
   oracleCapabilityStatus: () => ({ available: true as const }),
   tenantCount: 2,
+  personas: UNBOUND_PERSONAS,
   peerPairTenantCount: 0,
 }
 const lint = (script: string, extra: Partial<ProofScriptInput> = {}) =>
@@ -63,7 +65,7 @@ describe('pre-flight call-shape and compile catches', () => {
   it('non-object args fail as invalid_args', () => {
     const out = lint(`return kovo.args.id`, { args: ['x'] as unknown as Record<string, unknown> })
     assert.equal(out?.diagnostic.code, 'invalid_args')
-    assert.equal(out?.scriptError, false)
+    assert.equal(out?.kind, 'call_shape')
   })
 
   it('the host rejects lint failures before any round: no send, crisp hint, structured codes', async () => {

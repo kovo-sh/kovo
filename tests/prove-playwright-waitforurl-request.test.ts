@@ -8,6 +8,7 @@
  *   3. every fence passes the host's static `--prove` preflight (no v1 alias, no undefined global).
  * The runtime semantics of these members are pinned by `tests/prove-playwright-page.test.ts`.
  */
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import ts from 'typescript-v6'
@@ -105,6 +106,7 @@ describe('07-browser-playwright.md: standard Playwright response.request() / jso
           routesOracle: o => resolveOracleRoute(o) !== null,
           oracleCapabilityStatus: () => ({ available: true }),
           tenantCount: 2,
+          personas: UNBOUND_PERSONAS,
           peerPairTenantCount: 1,
         },
       )

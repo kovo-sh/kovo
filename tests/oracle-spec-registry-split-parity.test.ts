@@ -26,7 +26,7 @@
  * every spec; the W0-econ state_delta_conservation row generated from the kernel's ECON_ROLES re-pinned
  * economic_conservation; the PROVE-DX W1 field_scope_rls 2-role contract (`baseline > probe`, the settlement's own
  * slots; victimSetup / beforeRead / afterRead optional) re-pinned field_scope_rls); the PRIM-T2B membership mode row
- * (`kovo.mint.membershipDecoy` ABBA arms, moved into the AuthZ rows) re-pinned field_scope_rls; the GEN10-W2 optional
+ * (`membershipDecoy` mint ABBA arms, moved into the AuthZ rows) re-pinned field_scope_rls; the GEN10-W2 optional
  * freshLoginGranted / freshLoginDenied roles re-pinned temporal_revocation; the coaching-prose trim re-pinned it again,
  * and the same_surface_reuse role-layout comment trim re-pinned it once more; the ABN-W0 live witness
  * (pre-write same-URL control, no `?plain=1`) re-pinned xss_stored; the CSO-GAP2 Mode 2 `browser_csrf` route

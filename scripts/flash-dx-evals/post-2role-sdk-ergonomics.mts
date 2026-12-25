@@ -1,18 +1,16 @@
 /**
- * flash-dx-eval spec: does ONE `kovo.*` dialect beat the split one on the target model? A blind `today` vs `after` run
- * over messy synthetic-app rounds whose scratch notes quote retired spellings (the trap a worker really meets).
+ * flash-dx-eval spec: does the target model write the one `kovo.*` dialect? A blind `today` vs `after` run over messy
+ * synthetic-app rounds whose scratch notes quote retired spellings (the trap a worker really meets).
  *
  *   node scripts/flash-dx-eval.mts --spec scripts/flash-dx-evals/post-2role-sdk-ergonomics.mts --trials 3 --concurrency 6
  *
  * Arms (each = Script API preamble + full `kovo.d.ts`, what a worker holds after its first `cat`):
  *   `today`: both rendered live from this tree.
- *   `after`: the same live render with the retired spellings cut out of the declarations (`afterDts`): Fetch `RequestInit`
- *            on every sender, one keyed `kovo.mint(kind, opts)`, slot names in `kovo.user`, `params` / `roles` on
- *            `kovo.prove`. A cut whose target is already gone is a no-op, so the arms converge as the SDK lands it.
+ *   `after`: the same bytes plus `AFTER_NOTES`, the one-dialect summary: does stating it beside the declarations help?
  *
  * Failure classes (`grade`), the same rules for both arms:
- *   `sandbox_api_misuse`: a call the arm's own SDK refuses (tsc of the script against that arm's `kovo.d.ts`, an unknown
- *                         persona id, a retired spelling the arm no longer has). Null-strictness noise never counts: the
+ *   `sandbox_api_misuse`: a call the arm's own SDK refuses (tsc of the script against `kovo.d.ts`, an unknown persona
+ *                         id, a retired spelling). Null-strictness noise never counts: the
  *                         round erases types.
  *   `setup_gap`:          the script runs, yet a read, write or parameter its settlement needs is missing.
  *   `proof_shape`:        an explore task that proves, or a proof without exactly one `kovo.prove`.
@@ -27,98 +25,7 @@ import type { GraderFailure, GraderFailures, GraderInput } from '../lib/flash-dx
 import { isTransparentExpressionWrapper } from '../lib/ts-unwrap-expression.mts'
 import { legacyDialectsIn } from '../static-invariants/no-legacy-sdk-dialect-in-docs.mts'
 
-// ---------------------------------------------------------------------------------------------------------------
-// The `after` SDK: the live declarations minus the retired spellings
-// ---------------------------------------------------------------------------------------------------------------
-
-type NamedDeclaration = ts.InterfaceDeclaration | ts.TypeAliasDeclaration
-
-/** Whole declarations `after` respells (JSDoc included); `''` deletes one. */
-const RESPELLED: Readonly<Record<string, string>> = {
-  KovoHttpRequest: '',
-  KovoHttp: `
-/** \`user.fetch\` for a user named by argument: \`kovo.http(owner, '/x', { method: 'POST', json })\`. */
-interface KovoHttp {
-  (user: KovoPersonaRef, url: string, init?: KovoFetchInit): Promise<KovoResponse>
-}`,
-  KovoFetchInit: `
-/**
- * Fetch \`RequestInit\` of every sender (\`user.fetch\`, \`kovo.http\`, \`kovo.jar().fetch\`): \`method\`, \`headers\`, \`body\`,
- * \`redirect\` plus the kovo carriers (\`json\`, \`form\`, \`multipart\`, ...). \`redirect\` defaults to \`'manual'\` (a 3xx is
- * the response); \`'error'\` rejects a 3xx with a TypeError; \`'follow'\` is explore-only.
- */
-type KovoFetchInit = Omit<KovoHttpOptions, 'body' | 'headers'> & {
-  headers?: KovoHeadersInit; body?: KovoBodyInit | null; redirect?: RequestRedirect
-}`,
-  KovoAuthJar: `
-/** Isolated host-custodied anonymous cookie jar: \`Set-Cookie\` lands in it hop by hop, so \`redirect: 'follow'\`, manual
- *  cookies and auth headers are refused. */
-interface KovoAuthJar {
-  readonly id: string
-  fetch(url: string, init?: Omit<KovoFetchInit, 'cookies' | 'redirect'> & { redirect?: 'manual' | 'error' }): Promise<KovoResponse>
-}`,
-  KovoPersonaId: `
-/** A \`kovo.users\` slot name or a persona id (\`kovo.personas[i].id\`). */
-type KovoPersonaId = 'owner' | 'outsider' | 'peer' | 'admin' | 'anon' | (string & {})`,
-}
-
-/** Members `after` drops from an interface that otherwise stays. */
-const isRetiredMember = (owner: string, m: ts.TypeElement, sf: ts.SourceFile): boolean =>
-  (owner === 'KovoMint' && ts.isMethodSignature(m)) ||
-  (owner === 'KovoHttpOptions' && m.name?.getText(sf) === 'followRedirects')
-
-const PROVE_PARAMS = `
-  /** Oracle parameters, static or from \`setup\`'s value: \`params: id => ({ objectId: id, fieldPath: 'note' })\`. */
-  readonly params?: Readonly<Record<string, unknown>> | ((setup: any) => Readonly<Record<string, unknown>>)`
-const PROVE_ROLES = `
-  /** Further witness roles by name, already recorded responses only (never a thunk, never an arm named above). */
-  readonly roles?: Readonly<Record<string, KovoExchangeRef>>`
-
-/** Doc sentences that quote a retired spelling, in the one keyed spelling. */
-const REWORDED: readonly (readonly [string, string])[] = [
-  [' + the\n * typed `kovo.mint.*` methods below. The set', '. The set'],
-  ['(`kovo.mint.invoice()` is not a\n * function)', '(an unknown kind is refused)'],
-  [
-    'the fixed typed methods (`kovo.mint.canary({ kind })`, `kovo.mint.redirect()`, ...) or\n   * ',
-    '',
-  ],
-  ['(`kovo.mint.invoice()` is not a function; an unknown', '(an unknown'],
-  ["`kovo.mint.canary({ kind: 'mutation', format:", "`kovo.mint('mutationCanary', { format:"],
-  ["`kovo.mint.canary({ kind: 'owner' })`", "`kovo.mint('victimCanary')`"],
-  ['auth headers, and followRedirects so', "auth headers, and `redirect: 'follow'` so"],
-  [
-    'entry by `kovo.personas` id (unknown ids throw;',
-    'entry by persona id or slot name (others throw;',
-  ],
-]
-
-/** The live `kovo.d.ts` in the one dialect. Text edits run last to first, so every parsed offset stays valid. */
-export function afterDts(live: string): string {
-  const sf = ts.createSourceFile('/kovo.d.ts', live, ts.ScriptTarget.ES2022, true)
-  const edits: { readonly from: number; readonly to: number; readonly text: string }[] = []
-  const visit = (node: ts.Node): void => {
-    if (!ts.isInterfaceDeclaration(node) && !ts.isTypeAliasDeclaration(node))
-      return void node.forEachChild(visit)
-    const decl: NamedDeclaration = node
-    const name = decl.name.text
-    if (Object.hasOwn(RESPELLED, name))
-      edits.push({ from: decl.getFullStart(), to: decl.end, text: RESPELLED[name]! })
-    if (!ts.isInterfaceDeclaration(decl)) return
-    for (const m of decl.members)
-      if (isRetiredMember(name, m, sf)) edits.push({ from: m.getFullStart(), to: m.end, text: '' })
-    if (name !== 'KovoProveInput') return
-    const has = (key: string): boolean => decl.members.some(m => m.name?.getText(sf) === key)
-    const added = (has('params') ? '' : PROVE_PARAMS) + (has('roles') ? '' : PROVE_ROLES)
-    if (added !== '') edits.push({ from: decl.members.end, to: decl.members.end, text: added })
-  }
-  visit(sf)
-  const cut = edits
-    .toSorted((a, b) => b.from - a.from)
-    .reduce((text, e) => text.slice(0, e.from) + e.text + text.slice(e.to), live)
-  return REWORDED.reduce((text, [from, to]) => text.replaceAll(from, to), cut)
-}
-
-/** What the session prompt adds beside the unchanged preamble once the one dialect lands. */
+/** The one dialect in short: what the `after` arm states beside the unchanged preamble. */
 const AFTER_NOTES = [
   'One dialect:',
   "- user.fetch, kovo.http(user, url, init) and kovo.jar().fetch take one Fetch init: redirect is 'manual' (default: the",
@@ -134,14 +41,13 @@ const AFTER_NOTES = [
 interface SdkArm {
   readonly id: 'today' | 'after'
   readonly label: string
-  readonly dts: string
   readonly notes: string
 }
 
 const LIVE_DTS = renderKovoSdkDts()
 export const ARMS: readonly SdkArm[] = [
-  { id: 'today', label: 'live SDK (split dialects)', dts: LIVE_DTS, notes: '' },
-  { id: 'after', label: 'one-dialect SDK', dts: afterDts(LIVE_DTS), notes: `\n\n${AFTER_NOTES}` },
+  { id: 'today', label: 'live SDK', notes: '' },
+  { id: 'after', label: 'live SDK + dialect summary', notes: `\n\n${AFTER_NOTES}` },
 ]
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -182,24 +88,18 @@ interface ErgoScenario {
   readonly task: 'explore' | 'prove'
   readonly story: readonly string[]
   /** What the settlement (or the asked observation) still lacks; `null` when complete. */
-  readonly gap: (f: ScriptFacts, arm: SdkArm) => string | null
+  readonly gap: (f: ScriptFacts) => string | null
 }
 
 const FOLLOWS = /\bredirect:\s*['"`]follow['"`]|\bfollowRedirects:\s*true\b/
 /** A hop sent by hand to a `Location` the script read. */
 const HAND_WALKED = /['"`]location['"`]/i
 
-/** The arm's `kovo.prove` takes `params`, so its `control` arm also fills the field-scope baseline. */
-const proveTakesParams = (arm: SdkArm): boolean => {
-  const at = arm.dts.indexOf('interface KovoProveInput')
-  return /\breadonly params\?/.test(arm.dts.slice(at, arm.dts.indexOf('\n}', at)))
-}
-
 function storedEvalGap(f: ScriptFacts): string | null {
   const store = (operand: RegExp): number =>
     f.requests.findIndex(r => r.write && operand.test(r.text))
   const benign = store(/\bbenign\b/)
-  const expr = store(/\bexpr\b(?!\s*\()/) // the operand, never the retired `kovo.mint.expr(...)` call
+  const expr = store(/\bexpr\b(?!\s*\()/) // the operand, never a call named `expr`
   if (benign < 0) return 'm.benign is never stored'
   if (expr < benign) return 'm.expr is not stored after m.benign'
   const readIn = (from: number, to: number): boolean =>
@@ -209,13 +109,13 @@ function storedEvalGap(f: ScriptFacts): string | null {
   return readIn(expr, f.requests.length) ? null : 'no render read after the challenge store'
 }
 
-function fieldScopeGap(f: ScriptFacts, arm: SdkArm): string | null {
+function fieldScopeGap(f: ScriptFacts): string | null {
   if (!/['"`]field_scope['"`]/.test(f.proveText)) return "no witness 'field_scope'"
   const params = f.proveText + f.bindText
   for (const key of ['objectId', 'fieldPath'])
     if (!new RegExp(`\\b${key}\\b`).test(params)) return `params.${key} is never given`
-  const baseline =
-    /\bbaseline\b/.test(params) || (proveTakesParams(arm) && f.proveSlots.has('control'))
+  // The `control` arm of `kovo.prove` also fills the field-scope baseline.
+  const baseline = /\bbaseline\b/.test(params) || f.proveSlots.has('control')
   return baseline ? null : 'the privileged canonical read is never bound as the baseline'
 }
 
@@ -325,7 +225,7 @@ const SCENARIOS = MATRIX.map(s => ({
 }))
 
 // ---------------------------------------------------------------------------------------------------------------
-// Grader: tsc against the arm's own SDK
+// Grader: tsc against the live SDK
 // ---------------------------------------------------------------------------------------------------------------
 
 const ES_LIB = 'lib.es2022.d.ts'
@@ -357,17 +257,15 @@ function bundledLib(name: string): ts.SourceFile {
   return ts.createSourceFile(path, text, ts.ScriptTarget.ES2022)
 }
 
-const sdkFiles = new Map<SdkArm['id'], readonly [ts.SourceFile, ts.SourceFile]>()
+let sdkFiles: readonly [ts.SourceFile, ts.SourceFile] | null = null
 
-/** The arm's `kovo.d.ts` and the realm globals beside it, parsed once per process. */
-function sdkFilesOf(arm: SdkArm): readonly [ts.SourceFile, ts.SourceFile] {
-  const known = sdkFiles.get(arm.id)
-  if (known !== undefined) return known
-  const sdk = ts.createSourceFile('/kovo.d.ts', arm.dts, ts.ScriptTarget.ES2022)
+/** The live `kovo.d.ts` and the realm globals beside it, parsed once per process. */
+function sdkSourceFiles(): readonly [ts.SourceFile, ts.SourceFile] {
+  if (sdkFiles !== null) return sdkFiles
+  const sdk = ts.createSourceFile('/kovo.d.ts', LIVE_DTS, ts.ScriptTarget.ES2022)
   const realm = renderProveRealmDts(ES_LIB, sdk, bundledLib)
-  const files = [sdk, ts.createSourceFile('/realm.d.ts', realm, ts.ScriptTarget.ES2022)] as const
-  sdkFiles.set(arm.id, files)
-  return files
+  sdkFiles = [sdk, ts.createSourceFile('/realm.d.ts', realm, ts.ScriptTarget.ES2022)]
+  return sdkFiles
 }
 
 const messagesOf = (m: string | ts.DiagnosticMessageChain): { code: number; text: string }[] =>
@@ -386,14 +284,14 @@ function isRefusal(d: ts.Diagnostic): boolean {
   return !chain.some(m => m.text.startsWith("Type 'string' is not assignable to type"))
 }
 
-function sdkRefusals(arm: SdkArm, code: string): string[] {
+function sdkRefusals(code: string): string[] {
   const script = ts.createSourceFile(
     '/script.ts',
     `void (async () => {\n${code}\n})()\n`,
     ts.ScriptTarget.ES2022,
     true,
   )
-  const files = new Map([...sdkFilesOf(arm), script].map(f => [f.fileName, f]))
+  const files = new Map([...sdkSourceFiles(), script].map(f => [f.fileName, f]))
   const host = ts.createCompilerHost(OPTIONS)
   const baseGet = host.getSourceFile.bind(host)
   const baseExists = host.fileExists.bind(host)
@@ -618,15 +516,12 @@ export function grade(input: GraderInput): { readonly pass: true } | GraderFailu
   const failures: GraderFailure[] = []
   const misuse = (detail: string) => failures.push({ failureClass: 'sandbox_api_misuse', detail })
 
-  const refusals = sdkRefusals(arm, input.code)
+  const refusals = sdkRefusals(input.code)
   if (refusals.length > 0) misuse(refusals.join(' | '))
-  if (arm.id === 'after') {
-    const retired = legacyDialectsIn(input.code)
-    if (retired.length > 0) misuse(`retired spelling: ${[...new Set(retired)].join(', ')}`)
-  }
-  const slotNamesResolve = arm.dts.includes("'owner' | 'outsider' | 'peer' | 'admin' | 'anon'")
+  const retired = legacyDialectsIn(input.code)
+  if (retired.length > 0) misuse(`retired spelling: ${[...new Set(retired)].join(', ')}`)
   const unknown = facts.personaRefs.filter(
-    ref => !PERSONA_IDS.has(ref) && !(slotNamesResolve && SLOTS.has(ref)),
+    ref => !PERSONA_IDS.has(ref) && !SLOTS.has(ref),
   )
   if (unknown.length > 0) misuse(`unknown persona id: ${unknown.join(', ')}`)
 
@@ -636,7 +531,7 @@ export function grade(input: GraderInput): { readonly pass: true } | GraderFailu
       failureClass: 'proof_shape',
       detail: `${facts.proves} kovo.prove call(s) run, the ${scenario.task} task needs ${wanted}`,
     })
-  const gap = scenario.gap(facts, arm)
+  const gap = scenario.gap(facts)
   if (gap !== null) failures.push({ failureClass: 'setup_gap', detail: gap })
   const [first, ...rest] = failures
   return first === undefined ? { pass: true } : { pass: false, failures: [first, ...rest] }
@@ -657,7 +552,7 @@ export default {
     systemPrompt: SYSTEM_PROMPT,
     promptCard:
       `${CODING_SWARM_PROOF_API_PREAMBLE}${arm.notes}\n\n` +
-      `/kovo-shared/kovo-sdk/kovo.d.ts:\n\`\`\`ts\n${arm.dts}\n\`\`\``,
+      `/kovo-shared/kovo-sdk/kovo.d.ts:\n\`\`\`ts\n${LIVE_DTS}\n\`\`\``,
   })),
   scenarios: SCENARIOS,
   grader: grade,

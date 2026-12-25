@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, $0) pin for post-merge P0 pmr-2e0040115a7a: a `witness: { kind: 'membership' }` param never selects
- * the membership witness (only the registry `mode: 'membership'` row does, over host `kovo.mint.membershipDecoy`
+ * the membership witness (only the registry `mode: 'membership'` row does, over host `membershipDecoy` mints
  * lineages), and no mask-path host hint advertises it; the default-mode round settles on the mask path.
  */
 import assert from 'node:assert/strict'

@@ -9,6 +9,7 @@
  *   - `examples/index.md` lists every example with its exact submit line;
  *   - the read-only fallback (no workspace container) serves `/kovo-sdk/examples/*` from the same table.
  */
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -46,6 +47,7 @@ const ORACLES: ProvePreflightOracles = {
   routesOracle: oracle => resolveOracleRoute(oracle) !== null,
   oracleCapabilityStatus: () => ({ available: true }),
   tenantCount: 2,
+  personas: UNBOUND_PERSONAS,
   peerPairTenantCount: 1,
 }
 

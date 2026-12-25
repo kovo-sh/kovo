@@ -4,7 +4,7 @@
  *      attributed exchanges through `kovo.bind` (a multi-request arm: its one state-changing request), returns
  *      `{ setup, control, probe }` and closes the pages an arm opened when the arm ends (a blank browser context per
  *      arm); cleanup is the global `afterEach` registered inside `setup` (`rsr-diff-setup-and-cleanup.test.ts`);
- *   2. `kovo.mint.redirect({ format })` spells ONE host redirect canary as `url` / `protocolRelative` / `host`;
+ *   2. `kovo.mint('redirectCanary')` is one host url whose other spellings come from the Web `URL` API;
  *   3. `afterEach(() => 42)` and async callbacks type-check against the generated `kovo.d.ts`;
  *   4. `user.fetch` takes no `{ role }` (kovo.d.ts + runtime + topic docs), while a straight-line script still runs.
  */
@@ -19,7 +19,6 @@ import { kovoUsersApi } from '../src/server/verify/coding-prove/prove-actor-surf
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import { kovoDiffApi, type KovoDiffDeps } from '../src/server/verify/coding-prove/prove-diff.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { withTypedMintMethods } from '../src/server/verify/coding-prove/prove-mint-namespace.ts'
 import type { KovoPage } from '../src/server/verify/coding-prove/prove-playwright-page.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
@@ -250,7 +249,7 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
     assert.throws(
       () => users.owner!.fetch('/x', { method: 'POST', role: 'probe' }),
       (e: unknown) =>
-        e instanceof ProveSandboxApiMisuseError && /takes no role option/.test(e.message),
+        e instanceof ProveSandboxApiMisuseError && /no role option/.test(e.message),
     )
     await users.owner!.fetch('/x', { method: 'POST', json: { a: 1 } })
     await users.owner!.fetch('/y')
@@ -264,9 +263,7 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
     const dts = renderKovoSdkDts()
     assert.ok(
       dts.includes('fetch(url: string | KovoPageRequest, init?: KovoFetchInit)') &&
-        dts.includes(
-          "type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body' | 'headers'>",
-        ) &&
+        dts.includes("type KovoFetchInit = Omit<KovoHttpOptions, 'body' | 'headers'>") &&
         !/\brole\?:/.test(/interface KovoHttpOptions \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? 'role?:'),
       'neither KovoUser.fetch (KovoFetchInit) nor kovo.http offers a role',
     )
@@ -274,35 +271,6 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
     for (const doc of renderProveSdkDocs())
       assert.doesNotMatch(doc.markdown, roleOnUserFetch, doc.file)
     assert.doesNotMatch(dts, roleOnUserFetch)
-  })
-})
-
-describe('kovo.mint.redirect({ format })', () => {
-  const minted = 'https://kovo-redirect-0123456789abcdef.invalid'
-  const mint = withTypedMintMethods((kind: string) => {
-    assert.equal(kind, 'redirectCanary')
-    return minted
-  })
-
-  it("spells the one host canary as 'url' (default), 'protocolRelative' and 'host'", () => {
-    assert.equal(mint.redirect(), minted)
-    assert.equal(mint.redirect({ format: 'url' }), minted)
-    assert.equal(
-      mint.redirect({ format: 'protocolRelative' }),
-      '//kovo-redirect-0123456789abcdef.invalid',
-    )
-    assert.equal(mint.redirect({ format: 'host' }), 'kovo-redirect-0123456789abcdef.invalid')
-    for (const v of [
-      mint.redirect({ format: 'url' }),
-      `https:${mint.redirect({ format: 'protocolRelative' })}`,
-    ])
-      assert.equal(new URL(String(v)).origin, minted)
-  })
-
-  it('fails closed on an unknown format or option', () => {
-    assert.throws(() => mint.redirect({ format: 'path' }), /unknown format "path"/)
-    assert.throws(() => mint.redirect({ scheme: 'http' }), /unsupported option\(s\) scheme/)
-    assert.throws(() => mint.redirect('host'), /options must be a plain object/)
   })
 })
 
@@ -328,7 +296,7 @@ function compile(files: Readonly<Record<string, string>>): string[] {
     .map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'))
 }
 
-describe('kovo.d.ts: kovo.diff, mint.redirect formats and the widened afterEach type-check', () => {
+describe('kovo.d.ts: kovo.diff, the redirect canary and the widened afterEach type-check', () => {
   it('compiles the SDK v2 surface and refuses user.fetch { role }', () => {
     const script = `
       export async function proof(): Promise<void> {
@@ -344,10 +312,9 @@ describe('kovo.d.ts: kovo.diff, mint.redirect formats and the widened afterEach 
           probe: s => outsider.fetch('/items/' + s.id, { method: 'PATCH', json: {} }),
         })
         const statuses: number[] = [control.status, probe.status]
-        const urls: string[] = [kovo.mint.redirect(), kovo.mint.redirect({ format: 'protocolRelative' }),
-          kovo.mint.redirect({ format: 'host' })]
-        // @ts-expect-error: not a redirect canary format
-        kovo.mint.redirect({ format: 'path' })
+        const urls: string[] = [kovo.mint('redirectCanary'), new URL(kovo.mint('redirectCanary')).host]
+        // @ts-expect-error: the redirect canary takes no option
+        kovo.mint('redirectCanary', { format: 'path' })
         // @ts-expect-error: user.fetch takes no role (kovo.diff binds arms)
         await owner.fetch('/x', { method: 'POST', role: 'probe' })
         // @ts-expect-error: probe is required
@@ -431,7 +398,7 @@ describe('sandbox round: kovo.diff beside straight-line canary scripts', () => {
         const { owner, outsider } = kovo.users
         afterEach(() => 42)
         let refused = ''
-        try { await owner.fetch('/x', { role: 'probe' }) } catch (e) { refused = e.message }
+        try { await owner.fetch('/x', JSON.parse('{"role":"probe"}')) } catch (e) { refused = e.message }
         const { control, probe } = await kovo.diff({
           setup: async () => {
             const id = (await (await owner.fetch('/notes', { method: 'POST', json: {} })).json()).id
@@ -442,8 +409,8 @@ describe('sandbox round: kovo.diff beside straight-line canary scripts', () => {
           // The probe is its one request (pre-probe host controls arm on it); preparation belongs in setup.
           probe: id => outsider.fetch('/notes/' + id, { method: 'PATCH', json: {} }),
         })
-        return [/takes no role option/.test(refused), control.status, (await probe.json()).path,
-          kovo.mint.redirect({ format: 'host' }).endsWith('.invalid')].join('|')`,
+        return [/no role option/.test(refused), control.status, (await probe.json()).path,
+          new URL(kovo.mint('redirectCanary')).host.endsWith('.invalid')].join('|')`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
     assert.equal(out.returnValue, 'true|200|/notes/n1|true')

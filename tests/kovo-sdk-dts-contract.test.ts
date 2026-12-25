@@ -192,18 +192,15 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         const fsTriple: [string, string, string] = [fs.path, fs.dir, fs.nonce]
         console.log('handles', [math.id, math.expr, fsTriple, snap.seq, ops.bEqual, email, cb])
         console.log('dose', kovo.mint('timingDose', { unitSeconds: 1 }))
-        const typed: string = kovo.mint.canary({ kind: 'owner', format: 'uuid' })
-        const pairCb = kovo.mint.callback({ carrier: 'json' })
-        const tb = kovo.mint.boolean({ baseValue: '7' })
-        console.log('typed', [typed, pairCb.url, pairCb.inertUrl, tb.trueArm, kovo.mint.file({ webRoot: '/w' }).dir])
-        console.log('typed2', [kovo.mint.origin(), kovo.mint.redirect(), kovo.mint.expr({ template: '{a}*{b}' }).expr])
-        // @ts-expect-error: the inert twin is always .inertUrl (never the probe carrier)
-        kovo.mint.callback({ carrier: 'inert' })
-        // @ts-expect-error: a canary names its kind
-        kovo.mint.canary()
-        // @ts-expect-error: canary kinds are owner / mutation (or their keyed aliases)
-        kovo.mint.canary({ kind: 'admin' })
-        // @ts-expect-error: the typed mint set is closed (no invented domain mint names)
+        const typed: string = kovo.mint('victimCanary', { format: 'uuid' })
+        const live: string = kovo.mint('oobCanary', { carrier: 'json', reply: new Response('a') })
+        const inert: string = kovo.mint('oobCanary', { carrier: 'inert' })
+        const urls: string[] = [kovo.mint('corsCanaryOrigin'), kovo.mint('redirectCanary')]
+        const password: string = kovo.mint('passwordCanary', { persona: 'alice' })
+        console.log('typed', [typed, live, inert, urls, password, kovo.mint('mathChallenge', { challengeId: 'c1' }).expr])
+        // @ts-expect-error: an unknown option key of a known kind
+        kovo.mint('victimCanary', { kind: 'owner' })
+        // @ts-expect-error: kovo.mint is one keyed call, never a namespace
         kovo.mint.invoice()
         const guest: KovoUser = kovo.users.anon
         const viewers = async (u: KovoUser) => (await u.fetch('/api/items')).status
