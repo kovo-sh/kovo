@@ -36,10 +36,11 @@ import {
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isProactiveNegotiationHeader } from '../../kernel/support/negotiation-binding.ts'
 import { requestPathSegments } from '../../kernel/support/object-address.ts'
+import { extractWireLeafSet } from '../../kernel/wire-leaves.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { assertNever } from '../../run-status.ts'
-import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
+import { queryPairsOf } from './prove-exchange-views.ts'
 import {
   restParentOf,
   type ArmPlan,
@@ -164,20 +165,14 @@ function ownerReadTarget(state: RoundState, hop: PreProbeHop, owner: string): bo
     .some(e => isHttp2xx(e.status) && `${e.origin}${e.pathAndQuery}` === hop.resolvedHref)
 }
 
-/** Whether the recorded JSON response of `e` holds one of `values` as an exact string / number leaf, under any key. */
+/** Whether the raw response body of `e` holds one of `values` as an exact leaf, under any key. */
 function servesValue(
   e: RoundState['exchanges'][number],
   values: ReadonlySet<string>,
 ): 'served' | 'absent' | 'unreadable' {
-  let served = false
-  const walk = walkJsonBfs(e.responseJson, node => {
-    served = Object.values(node).some(
-      v => (typeof v === 'string' || typeof v === 'number') && values.has(String(v)),
-    )
-    return served
-  })
-  if (served) return 'served'
-  return walk.exhausted ? 'unreadable' : 'absent'
+  const { leaves, truncated } = extractWireLeafSet({ body: e.responseBody })
+  if (truncated) return 'unreadable'
+  return leaves.some(l => l.kind !== 'boolean' && values.has(l.value)) ? 'served' : 'absent'
 }
 
 /** The non-empty values the probe addresses (path segments, query values) that `create` did not send itself. */
@@ -187,7 +182,8 @@ function addressedBeyond(
 ): ReadonlySet<string> {
   const sent = new Set(requestTargetsOf(create))
   const segments = requestPathSegments(hop.resolvedUrl.pathname) ?? []
-  return new Set([...segments, ...Object.values(hop.query)].filter(v => v !== '' && !sent.has(v)))
+  const query = queryPairsOf(hop.resolvedUrl).map(([, v]) => v)
+  return new Set([...segments, ...query].filter(v => v !== '' && !sent.has(v)))
 }
 
 /**
