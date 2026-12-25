@@ -6,7 +6,11 @@
 import { isUtf8 } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { renderRecordedBody } from '../../core/http/body-observation.ts'
-import type { RawCallerHeaders, ScrubbedOutboundHeaders } from '../../core/http/header-planes.ts'
+import {
+  asRawCallerHeaders,
+  type RawCallerHeaders,
+  type ScrubbedOutboundHeaders,
+} from '../../core/http/header-planes.ts'
 import { headerCI, hasMediaType, type HeaderBag } from '../../core/http/header-read.ts'
 import type { RuntimeHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
 import { multipartBoundaryOf } from '../../protocol/codecs/multipart-envelope.ts'
@@ -138,14 +142,14 @@ export function factWireRequestHeaders(
   req: BodyRequest,
   callerHeaders: RawCallerHeaders,
   plane: ScrubbedOutboundHeaders<PersonaRoutingAttestation>,
-): Record<string, string> {
+): RawCallerHeaders {
   const out = factRequestHeadersWithDeclaredRouting(
     callerHeaders,
     plane.headers,
     plane.routingHeaders,
   )
-  if (!hasParts(req) || wireMultipartBoundary(plane.headers) === null) return out
+  if (!hasParts(req) || wireMultipartBoundary(plane.headers) === null) return asRawCallerHeaders(out)
   for (const k of Object.keys(out)) if (k.toLowerCase() === 'content-type') delete out[k]
   out['content-type'] = headerCI(plane.headers, 'content-type')
-  return out
+  return asRawCallerHeaders(out)
 }

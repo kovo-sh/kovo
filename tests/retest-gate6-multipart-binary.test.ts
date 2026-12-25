@@ -7,13 +7,15 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
-import type { Store } from '../src/server/store.ts'
 import {
   buildPersistedProveArtifact,
   proveArtifactStorageRow,
@@ -28,6 +30,8 @@ import {
 import type { VerifyReplaySpecParams } from '../src/server/verify/replay/replay-verifier.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { openPrimedStore } from './helpers/store-template.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 /** Never valid UTF-8, with a NUL and a CRLF inside: any text round trip changes it. */
 const OCTETS = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x00, 0xff, 0xfe, 0xc3, 0x28, 0x0a])
@@ -161,29 +165,44 @@ interface Retest {
 }
 type Run = (origin: string, grant: Grant, artifact: PersistedProveArtifact) => Promise<Retest>
 
+/** A retest never execs a sandbox worker: the Docker exec boundary fails loudly if anything reaches it. */
+const NO_EXEC_BACKEND: WorkerBackend = {
+  run: () => Promise.reject(new Error('replay retest must not reach the worker exec boundary')),
+  openSession: () => Promise.reject(new Error('replay retest must not open a worker session')),
+}
+
+/** Verify-Fix over the artifact persisted in a real primed `Store`. */
 const replayRetest: Run = async (origin, grant, artifact) => {
-  const row = proveArtifactStorageRow(artifact)
-  const events: string[] = []
-  const storage = {
-    findingsRepo: { proveArtifact: () => row },
-    event: (_runId: string, name: string) => void events.push(name),
-  } as unknown as Store
-  const params: VerifyReplaySpecParams = {
-    spec: { kind: 'http_chain', origin, steps: [] },
-    broker: new SealedRunBroker({ rejectUnauthorized: false }),
-    backend: {} as WorkerBackend,
-    grant,
-    signal: AbortSignal.timeout(10_000),
-    storage,
-    runId: 'retest-upload-bytes',
-    findingId: 'finding-upload-bytes',
-  }
-  const out = await retestPersistedProveArtifact(params)
-  assert.ok(out, 'artifact loaded')
-  return {
-    verdict: out.verdict,
-    reasonCode: String(out.replay.evidencePayload.reasonCode),
-    wireBodies: events.filter(e => e === RETEST_WIRE_BODY_RECORDED).length,
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-retest-upload-bytes-'))
+  const storage = openPrimedStore(join(dir, 'data'))
+  try {
+    const { runId } = await setupApprovedRun(storage, {
+      seeds: [origin],
+      environment: 'local-lab',
+    })
+    const findingId = randomUUID()
+    storage.findingsRepo.recordProveArtifact(runId, findingId, proveArtifactStorageRow(artifact))
+    const params: VerifyReplaySpecParams = {
+      spec: { kind: 'http_chain', origin, steps: [] },
+      broker: new SealedRunBroker({ rejectUnauthorized: false }),
+      backend: NO_EXEC_BACKEND,
+      grant,
+      signal: AbortSignal.timeout(30_000),
+      storage,
+      runId,
+      findingId,
+    }
+    const out = await retestPersistedProveArtifact(params)
+    assert.ok(out, 'artifact loaded')
+    return {
+      verdict: out.verdict,
+      reasonCode: String(out.replay.evidencePayload.reasonCode),
+      wireBodies: storage.eventsAfter(runId, 0).filter(e => e.kind === RETEST_WIRE_BODY_RECORDED)
+        .length,
+    }
+  } finally {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
   }
 }
 
@@ -239,11 +258,7 @@ describe('patch-verification replay sends multipart and binary request bodies by
       labEnv(t)
       const target = await uploadTarget(t)
       const grant = grantFor(target.origin)
-      const out = await run(
-        target.origin,
-        grant,
-        artifactFor(target.origin, grant, BINARY_UPLOADS),
-      )
+      const out = await run(target.origin, grant, artifactFor(target.origin, grant, BINARY_UPLOADS))
       // The kernel cannot read opaque octets, so this proof never credits; a vulnerable target is never `fixed`.
       assert.notEqual(out.verdict, 'fixed', JSON.stringify(out))
       assert.equal(out.wireBodies, target.received.length)
@@ -310,7 +325,9 @@ describe('the retest fact records the upload the broker sent', () => {
     const absent = 'upload-slug-90ab3e6cd517'
     const bytes = Buffer.concat([OCTETS, Buffer.from(` ${carried} `), OCTETS])
     const { fact, wire } = await sendAndRecord(t, {
-      multipartParts: [{ name: 'file', filename: 'a.bin', contentBase64: bytes.toString('base64') }],
+      multipartParts: [
+        { name: 'file', filename: 'a.bin', contentBase64: bytes.toString('base64') },
+      ],
       roundMints: [carried, absent],
     })
     assert.deepEqual(partsOf(wire.contentType, wire.body)[0]?.content, bytes)
