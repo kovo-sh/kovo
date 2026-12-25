@@ -6,9 +6,12 @@
  */
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import {
+  CANONICAL_LOGIN,
+  forkSessionKey,
   IsolatedSessionCache,
   mintRoundPersonaLogin,
   resolveIsolatedSessionKey,
@@ -219,6 +222,7 @@ export abstract class BrokerRecordingBase {
   /**
    * C92 `persona_login`: one fresh upstream login of `personaHandle` for the isolated session a hop of `assignmentId`
    * carrying broker handle `session` to `origin` resolves (`resolveIsolatedSessionKey`), so those hops ride exactly it.
+   * On a `forkDial` it signs in to that fork, under the fork's own session key and table: never a live login.
    */
   mintRoundPersonaLogin(input: {
     runId: string
@@ -226,18 +230,25 @@ export abstract class BrokerRecordingBase {
     session: string
     assignmentId: string
     origin: string
+    forkDial: RuntimeForkDial | null
   }): Promise<RoundPersonaLoginOutcome> {
-    const { personaHandle, session, assignmentId, origin } = input
-    const sessionKey = resolveIsolatedSessionKey({ session, assignmentId }, { personaHandle })
-    if (sessionKey === null) return Promise.resolve({ kind: 'unisolatable' })
+    const { personaHandle, session, assignmentId, origin, forkDial } = input
+    const ownKey = resolveIsolatedSessionKey({ session, assignmentId }, { personaHandle })
+    if (ownKey === null) return Promise.resolve({ kind: 'unisolatable' })
     const runId = this.resolveScopeRunKey({ runId: input.runId })
     const mint = this.mintIsolatedSessionHandler
-    return mintRoundPersonaLogin(this.isolatedSessions, mint, {
-      runId,
-      sessionKey,
-      personaHandle,
-      origin,
-    })
+    const key = { runId, personaHandle, origin }
+    if (forkDial === null)
+      return mintRoundPersonaLogin(this.isolatedSessions, mint, CANONICAL_LOGIN, {
+        ...key,
+        sessionKey: ownKey,
+      })
+    return mintRoundPersonaLogin(
+      this.forkSessions,
+      mint,
+      { kind: 'fork', dial: forkDial },
+      { ...key, sessionKey: forkSessionKey(forkDial.forkId, ownKey) },
+    )
   }
 
   /** The injected kill switch (`BrokerOptions.killSwitch`), else the process-wide one; host probes gate on it too. */

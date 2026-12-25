@@ -38,7 +38,6 @@ const ROUND_MEMOS: readonly string[] = [
   'prove-cross-site-round-records.ts:roundDiffInputs',
   'prove-cross-site-round-records.ts:roundPages',
   'prove-cross-site-round-records.ts:roundRecords',
-  'prove-fork-cross-site.ts:refusedHops',
   'prove-host-mints-nonauthz.ts:NONAUTHZ_SLOTS',
   'prove-live-nav-arms.ts:PAGES_OF_ROUND',
   'prove-live-page-write-seal.ts:withheldWrites',

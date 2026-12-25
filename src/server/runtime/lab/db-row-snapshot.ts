@@ -152,6 +152,8 @@ export type DbSnapshotPort =
       readonly captureScope: (signal: AbortSignal) => Promise<DbSnapshotReadOutcome>
       /** P40: every row of EVERY verified lab database as one host-only digest (`db-row-digest-stream.ts`). */
       readonly digestScope: (signal: AbortSignal) => Promise<DbScopeDigest>
+      /** Ends the port's read sessions, settling once their clients are gone: before a reset or removal of its DBs. */
+      readonly drainSessions: () => Promise<void>
       /** D3: the ONE row keyed by any of `pks`, over every table of every lab database (key-scoped, no row ceiling). */
       readonly locateAddressedRows: (
         pks: readonly string[],

@@ -43,7 +43,11 @@ import type {
 } from '../../proof-receipt.ts'
 import type { ExchangeId } from '../../../shared/brands.ts'
 import type { ChainEdgeIntent, ChainValueHandle, ChainValueSource } from './prove-chain-types.ts'
-import { newSharedRoundForkLedger, type RoundForkLedger } from './prove-fork-round-ledger.ts'
+import {
+  newSharedRoundForkLedger,
+  type HopDial,
+  type RoundForkLedger,
+} from './prove-fork-round-ledger.ts'
 import type { ProveCustodyMint } from './prove-exchange-custody.ts'
 import type { ProveRoundBindings } from './prove-explicit-bindings.ts'
 import type { ProveMintKind as CatalogProveMintKind } from './prove-dialects-catalog.ts'
@@ -240,10 +244,10 @@ export interface BooleanMintRecord {
   readonly challenge: HostMintedBooleanPairChallenge
 }
 
-/** A round's `kovo.ws` ordinal (its last minted id's) and planned inputs by exchange id (the anonymous control's plan). */
+/** A round's `kovo.ws` ordinal (its last minted id's) and planned inputs and dials by exchange id (the anonymous control's plan). */
 export interface RoundWsLedger {
   ordinal: number
-  readonly inputs: Map<string, CodingProveWsInput>
+  readonly inputs: Map<string, { readonly input: CodingProveWsInput; readonly dial: HopDial }>
 }
 
 export interface RoundState {

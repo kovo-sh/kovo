@@ -5,9 +5,8 @@
  * as `unavailable` with its cause. Diagnostic only: the gate never reads it.
  */
 import { summarizeDb } from '../../wave-forensics-summary.mjs'
-import type { InfraVerdict } from '../merge-infra-verdict.mts'
 import { assertNever } from './gate.mts'
-import type { CellScore, GauntletCell, MissInspection, MissReject } from './types.mts'
+import type { CellOutcome, GauntletCell, MissInspection, MissReject } from './types.mts'
 
 /**
  * `zero_confirmed` (always on): conclusive cells with 0 confirmed findings. `every_miss` (`--inspect-misses`): every cell
@@ -18,7 +17,7 @@ export type InspectMisses = 'zero_confirmed' | 'every_miss'
 /** Rows shown per missed cell: the brief table, not a scan bound (every rejected tuple is counted first). */
 const TOP_REJECTED_ROWS = 3
 
-export function shouldInspectMiss(which: InspectMisses, outcome: InfraVerdict<CellScore>): boolean {
+export function shouldInspectMiss(which: InspectMisses, outcome: CellOutcome): boolean {
   switch (which) {
     case 'zero_confirmed':
       return outcome.kind === 'conclusive' && outcome.value.confirmed === 0

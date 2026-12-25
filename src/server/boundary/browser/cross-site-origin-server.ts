@@ -451,7 +451,7 @@ export interface CrossSiteOriginPageSession {
   readonly attestation: CrossSitePageAttestation
   /** Every CDP wire exchange observed on this page (and any popup in its context), sealed when complete. */
   exchanges(): readonly CrossSiteRecordedWireExchange[]
-  /** The same exchanges as one log, `overflow` when any recorder dropped a request past its record ceiling. */
+  /** The same exchanges as one log, never `lossless` once a request was dropped or a popup or frame went unwitnessed. */
   wireLog(): CrossSiteWireLog
   /** Every WebSocket Chromium opened on this page (and any popup in its context), in recorder order. */
   webSockets(): readonly CrossSiteWsRecord[]
@@ -515,6 +515,8 @@ export async function openCrossSiteOriginPage(deps: {
   const browserContextId = randomUUID()
   const recorders: CrossSiteWireRecorder[] = []
   const recorderAttaches: Promise<void>[] = []
+  /** Popups whose wire was never recorded. */
+  const unrecorded: CrossSiteWireLog[] = []
   const attachedPages = new WeakSet<Page>()
   const attestation: CrossSitePageAttestation =
     deps.arming.kind === 'armed'
@@ -544,53 +546,59 @@ export async function openCrossSiteOriginPage(deps: {
     if (!(await attestation.attestor.attachToCdp(session, target)))
       throw new Error(`cross_site_execution_attestor_install_failed: ${target}`)
   }
-  const attachPage = (p: Page, target: 'page' | 'popup'): Promise<void> => {
-    if (attachedPages.has(p)) return Promise.resolve()
+  const recordPage = async (p: Page): Promise<CrossSiteWireRecorder> => {
     attachedPages.add(p)
     deps.forbidRouting(p)
-    const recorded = attachCrossSiteWireRecorder(
+    const recorder = await attachCrossSiteWireRecorder(
       context,
       p,
       browserContextId,
       deps.sessionKey,
       deps.server.proxy.lookupWsHandshake,
-    ).then(r => {
-      recorders.push(r)
-    })
-    // A popup is witnessed and armed like the root page (the root's witness attaches after its recorder).
-    const popup =
-      target === 'popup'
-        ? armPage(p, 'popup')
-            .then(() => attachCrossSiteCdpWitness(context, p, execution))
-            .then(w => {
-              popupWitnesses.push(w)
-            })
-        : Promise.resolve()
-    const task = Promise.all([recorded, popup])
-      .then(() => undefined)
-      .catch(err =>
-        process.emitWarning(`cross-site page attach failed: ${String(err)}`, {
-          code: 'KOVO_CROSS_SITE_RECORDER_ATTACH',
-        }),
-      )
+    )
+    recorders.push(recorder)
+    return recorder
+  }
+  /** A popup is recorded, armed and witnessed like the root page; one that cannot be recorded leaves a gap. */
+  const attachPopup = (p: Page): Promise<void> => {
+    if (attachedPages.has(p)) return Promise.resolve()
+    const warn = (err: unknown): void =>
+      process.emitWarning(`cross-site page attach failed: ${String(err)}`, {
+        code: 'KOVO_CROSS_SITE_RECORDER_ATTACH',
+      })
+    const task = recordPage(p).then(
+      async recorder => {
+        try {
+          await armPage(p, 'popup')
+          popupWitnesses.push(await attachCrossSiteCdpWitness(recorder.bus, execution))
+        } catch (err) {
+          warn(err)
+        }
+      },
+      (err: unknown) => {
+        const gap = { kind: 'attach_failed', target: 'popup', detail: String(err) } as const
+        unrecorded.push({ kind: 'incomplete', exchanges: [], gaps: [gap] })
+        warn(err)
+      },
+    )
     recorderAttaches.push(task)
     return task
   }
-  const attachPopup = (p: Page): Promise<void> => attachPage(p, 'popup')
   try {
     if (deps.seeds.length > 0) await context.addCookies([...deps.seeds])
     await context.grantPermissions([LOCAL_NETWORK_ACCESS], { origin: deps.server.origin })
     deps.forbidRouting(context)
-    context.on('page', popup => {
-      void attachPopup(popup)
-    })
     // The root page closes with its context.
     const rootPage = await acquireUnderSignal(combined, {
       acquire: () => context.newPage(),
       adopt: () => undefined,
       dispose: opened => opened.close(),
     })
-    await attachPage(rootPage, 'page')
+    // Registered after the root page exists: Playwright reports that one here too, and it is no popup.
+    context.on('page', popup => {
+      void attachPopup(popup)
+    })
+    const rootRecorder = await recordPage(rootPage)
     await armPage(rootPage, 'page').catch((err: unknown) =>
       process.emitWarning(
         `cross-site execution attestor unarmed on the root page: ${String(err)}`,
@@ -599,7 +607,7 @@ export async function openCrossSiteOriginPage(deps: {
         },
       ),
     )
-    const witness = await attachCrossSiteCdpWitness(context, rootPage, execution)
+    const witness = await attachCrossSiteCdpWitness(rootRecorder.bus, execution)
     combined.throwIfAborted()
 
     const drain = async (drainSignal?: AbortSignal): Promise<void> => {
@@ -686,7 +694,7 @@ export async function openCrossSiteOriginPage(deps: {
       popupWitnesses: () => [...popupWitnesses],
       attestation,
       exchanges: () => recorders.flatMap(r => r.exchanges()),
-      wireLog: () => mergeCrossSiteWireLogs(recorders.map(r => r.wireLog())),
+      wireLog: () => mergeCrossSiteWireLogs([...recorders.map(r => r.wireLog()), ...unrecorded]),
       webSockets: () => recorders.flatMap(r => r.webSockets()),
       dispatchedInputs: () => inputs,
       setBeforeClickHook: hook => {

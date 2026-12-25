@@ -8,6 +8,7 @@
  * read the whole run shows cannot have handed the prober anything (`unreaching_safe_read`): an exploratory
  * `GET /roles/<id>/permissions` by an unrelated tenant reads, it grants nothing.
  */
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import {
   parseWireJsonText,
@@ -839,13 +840,32 @@ function heldBefore(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<string> {
 }
 
 /**
+ * R3-05 P0 6d7b788f41: `y` may have redeemed a value it carried, however early the prober held it: anything but a plain
+ * non-grant REST safe read with no body and no share / grant signal, whose response sets no session, credential or redirect
+ * (as `inertSuccess`: a followed magic link answers `302` + `Location` and may set no cookie).
+ */
+function mayRedeem(y: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean {
+  const res = wireHeaderValues(f.responseHeaders)
+  return (
+    !nonGrantRead(y, ctx) ||
+    ctx.cv.request(y).kind !== 'none' ||
+    detectShareOrGrantSignals(f).length > 0 ||
+    res.malformed ||
+    ['set-cookie', 'location', 'refresh', ...CREDENTIAL_HEADERS].some(h => res.values.has(h))
+  )
+}
+
+/**
  * FIX-INERT-READ-CAPABILITY-HANDOVER (R3-05 P0): read `g` displayed a value a `handoverCarriers` hop then carried on
  * ANY request plane (path, query, body, every non-transport header: credential headers and `Bearer` included). Every
  * identity run of `g`'s JSON leaf values (pre-parsed readings included; numbers by their exact wire spelling, never the
  * folded double; never raw JSON punctuation such as the `:1` of `"id":1`), object keys, non-transport headers, or a
  * non-JSON body counts except a canonical short decimal id
  * (the enumerable id the inert-read exemption rests on), so an opaque access token or long code a read hands over keeps
- * the veto whoever issued it, unless the prober side held that exact run before `g` (`heldBefore`). A cut response, a malformed header plane or a lossy / unobserved request fails closed.
+ * the veto whoever issued it, unless the prober side held that exact run before `g` (`heldBefore`) AND no hop that carried it
+ * could have redeemed it (`mayRedeem`; a proof hop's query, headers and body may authorize that very hop, so only its path
+ * counts as inert): holding a code first never proves its later redemption granted nothing. A cut response, a malformed
+ * header plane or a lossy / unobserved request fails closed.
  */
 function handsOverValue(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean {
   const body = ctx.cv.response(g),
@@ -887,7 +907,10 @@ function handsOverValue(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): 
       if (!shortItemId(n) && (identityToken(n) || n.length >= CAPABILITY_FLOOR_CHARS)) handed.add(v)
     }
   if (handed.size === 0) return false
-  const carried: string[] = []
+  // `live`: planes a redemption may ride on; `inert`: planes a value held before `g` may repeat on.
+  const live: string[] = [],
+    inert: string[] = []
+  const proof = new Set([ctx.probe, ...ctx.proof])
   for (const y of handoverCarriers(g, ctx)) {
     const fy = ctx.cv.fact(y),
       req = requestJsonOf(y, ctx.cv),
@@ -904,11 +927,24 @@ function handsOverValue(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): 
     for (const j of bodies) if (keysOf(j, keys) === null) return true
     for (const j of bodies) addLeaves(j, parsed)
     if (parsed.truncated) return true
-    const planes = [y.path, fy.pathAndQuery, req.text, ...heads, ...parsed.vals, ...keys]
-    for (const t of [...planes, ...(req.form ?? []).flat()])
-      if (t) carried.push(t.toLowerCase(), percentDecode(t).toLowerCase())
+    const targets = [y.path, fy.pathAndQuery],
+      rest = [req.text, ...heads, ...parsed.vals, ...keys, ...(req.form ?? []).flat()]
+    const add = (to: string[], ts: readonly string[]): void => {
+      for (const t of ts) if (t) to.push(t.toLowerCase(), percentDecode(t).toLowerCase())
+    }
+    if (mayRedeem(y, fy, ctx)) add(live, [...targets, ...rest])
+    else if (proof.has(y)) {
+      add(
+        inert,
+        targets.map(t => t.split('?', 1)[0]!),
+      )
+      add(live, [...targets.map(t => t.split('?').slice(1).join('?')), ...rest])
+    } else add(inert, [...targets, ...rest])
   }
-  const sent = [...handed].filter(v => carried.some(t => boundedContains(t, normStr(v))))
+  const carriedOn = (ts: readonly string[], v: string): boolean =>
+    ts.some(t => boundedContains(t, normStr(v)))
+  if ([...handed].some(v => carriedOn(live, v))) return true
+  const sent = [...handed].filter(v => carriedOn(inert, v))
   if (sent.length === 0) return false
   const held = heldBefore(g, ctx)
   return sent.some(v => !held.has(v))

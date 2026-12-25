@@ -20,6 +20,7 @@ import {
   roundSessionBrokerHandle,
   upstreamLoginSessionKey,
 } from '../src/server/broker-session-isolation.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -32,7 +33,7 @@ const V1 = 'fixture-session-v1-0a1b2c3d'
 const ISOLATED = 'fixture-session-own-login-7f'
 
 /** `GET /me` rotates the presented session; only a live `sid` answers `200` / `101`. */
-async function startApp(t: TestContext) {
+async function startApp(t: TestContext, name: string) {
   const live = new Set([V1, ISOLATED])
   const seen: { readonly path: string; readonly cookie: string | undefined }[] = []
   let version = 1
@@ -43,7 +44,7 @@ async function startApp(t: TestContext) {
     if (!live.has(sid)) return void res.writeHead(401).end()
     if (req.url !== '/me') return void res.writeHead(200).end('{}')
     live.delete(sid)
-    const next = `fixture-session-v${++version}-rotated`
+    const next = `fixture-session-v${++version}-rotated-${name}`
     live.add(next)
     res.writeHead(200, { 'set-cookie': `sid=${next}; Path=/; HttpOnly` }).end('{}')
   })
@@ -65,8 +66,10 @@ async function startApp(t: TestContext) {
 }
 
 async function openRun(t: TestContext) {
-  const app = await startApp(t)
+  const app = await startApp(t, 'live')
+  const fork = await startApp(t, 'fork')
   const { origin } = app
+  const forkDial = { forkId: 'fork-a', loopbackOrigin: fork.origin, canonicalOrigin: origin }
   let logins = 0
   const broker = new SealedRunBroker({
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
@@ -76,6 +79,10 @@ async function openRun(t: TestContext) {
     },
   })
   t.after(() => broker.closeTransport())
+  broker.bindRunEgressSeal(RUN, {
+    ...{ authority: 'run_session', approvedOrigins: [origin], sharedPersonas: new Set() },
+    forkability: forkableAtS0,
+  })
   const alice: ResolvedPersona = {
     ...{ id: 'p-alice', handle: 'alice', roleLabel: 'member', originAllowlist: [origin] },
     ...{ authKind: 'cookie', headerName: null, secret: `sid=${V1}`, canaryMarkers: [] },
@@ -87,12 +94,13 @@ async function openRun(t: TestContext) {
     personas: new Map([['alice', alice]]),
   }
   const lab = <T>(send: () => Promise<T>) => withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, send)
-  const http = (path: string, round = ROUND, assignmentId = 'w1') =>
+  const http = (path: string, round = ROUND, assignmentId = 'w1', inFork = false) =>
     lab(() =>
       broker.executeHttp(
         {
           ...{ origin, method: 'GET', pathAndQuery: path, persona: 'alice' },
           ...{ runId: RUN, assignmentId, session: roundSessionBrokerHandle(round) },
+          ...(inFork ? { forkDial } : {}),
           hopCustody: 'host_choreography',
           egress: { plane: 'script_http', roundId: roundSessionBrokerHandle(round) },
         },
@@ -100,14 +108,20 @@ async function openRun(t: TestContext) {
         AbortSignal.timeout(5_000),
       ),
     )
-  const ws = (persona: string | null, round = ROUND, assignmentId = 'w1') =>
+  const ws = (persona: string | null, round = ROUND, assignmentId = 'w1', inFork = false) =>
     lab(() =>
       broker.probeWebsocket(
         {
           ...{ origin, pathAndQuery: '/socket', timeoutMs: 1_500 },
           ...(persona ? { persona } : {}),
           custody: {
-            ...{ kind: 'run', runId: RUN, assignmentId, lane: null, forkDial: null },
+            ...{
+              kind: 'run',
+              runId: RUN,
+              assignmentId,
+              lane: null,
+              forkDial: inFork ? forkDial : null,
+            },
             ...{ roundId: roundSessionBrokerHandle(round), allowSessionDestructive: false },
           },
         },
@@ -115,7 +129,7 @@ async function openRun(t: TestContext) {
         AbortSignal.timeout(5_000),
       ),
     )
-  return { ...app, http, ws, logins: () => logins, last: () => app.seen.at(-1)?.cookie }
+  return { ...app, fork, http, ws, logins: () => logins, last: () => app.seen.at(-1)?.cookie }
 }
 
 test('an upgrade presents the cookie the server rotated on the round', OPTS, async t => {
@@ -152,6 +166,17 @@ test('clean twin: a rotation stays in its own round and worker', OPTS, async t =
   assert.equal(run.last(), `sid=${V1}`, 'a sibling round')
   await run.ws('alice', ROUND, 'w2')
   assert.equal(run.last(), `sid=${V1}`, 'a sibling worker')
+})
+
+test('a rotation inside a lab fork rides that fork and never the live target', OPTS, async t => {
+  const run = await openRun(t)
+  await run.http('/me', ROUND, 'w1', true)
+  const forked = await run.ws('alice', ROUND, 'w1', true)
+  assert.equal(forked.upgradeStatus, 101)
+  assert.match(run.fork.seen.at(-1)?.cookie ?? '', /-rotated-fork$/)
+  assert.equal(run.seen.length, 0, 'no fork hop reached the live target')
+  assert.equal((await run.ws('alice')).upgradeStatus, 101)
+  assert.equal(run.last(), `sid=${V1}`)
 })
 
 test('clean twin: an anonymous upgrade of the round carries no cookie', OPTS, async t => {

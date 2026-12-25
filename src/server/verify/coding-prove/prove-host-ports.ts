@@ -191,8 +191,16 @@ export function bindRecordedEvidence(
     switch (port.kind) {
       case 'bound': {
         const inner = port.send
-        const send: CodingProveWsSend = async (persona, req, quiesce, eventId, round, caller) => {
-          const res = await inner(persona, req, quiesce, eventId, round, caller)
+        const send: CodingProveWsSend = async (
+          persona,
+          req,
+          quiesce,
+          eventId,
+          round,
+          forkDial,
+          caller,
+        ) => {
+          const res = await inner(persona, req, quiesce, eventId, round, forkDial, caller)
           if (factLog.getExchange(eventId) !== undefined) recordedIds.add(eventId)
           return res
         }

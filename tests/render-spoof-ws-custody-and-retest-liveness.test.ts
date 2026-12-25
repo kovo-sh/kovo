@@ -155,9 +155,9 @@ function wsHarness(custody: WsResultCredentialCustody | undefined) {
   const inner = recordingWsSend(factLog, async (_persona, req) => wsResult(req, custody))
   const ws: ProveWebsocketPort = {
     kind: 'bound',
-    send: (persona, req, quiesce, exchangeId, round, caller) => {
+    send: (persona, req, quiesce, exchangeId, round, forkDial, caller) => {
       exchangeIds.push(exchangeId)
-      return inner(persona, req, quiesce, exchangeId, round, caller)
+      return inner(persona, req, quiesce, exchangeId, round, forkDial, caller)
     },
   }
   const core = buildProveHostCore({

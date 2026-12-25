@@ -245,7 +245,10 @@ export class LabRunner extends LabRunnerBase {
   }
 
   /** Per-run fork universes (isolated primary + DB fork behind the run's proxy `fork.sock`); torn down on stop/stopAll. */
-  private readonly forkExec: DbPlantExecutor = { run: (argv, signal) => this.docker([...argv], signal) }
+  private readonly forkExec: DbPlantExecutor = {
+    run: (argv, signal) => this.docker([...argv], signal),
+    readSession: { kind: 'startup_one_shot' },
+  }
   /** Each boot's one frozen `S_0`, whichever of the two fork engines attests it. */
   private readonly s0 = new S0Ledger()
   private readonly forkDeps: LabForkCoordinatorDeps = {

@@ -15,7 +15,7 @@ import {
   stripSyntheticOperationFragment,
   SyntheticWireTargetError,
 } from '../protocol/wire-target.ts'
-import type { RuntimeRoundCaller } from '../core/ports/kovo-scan-runtime-http.ts'
+import type { RuntimeForkDial, RuntimeRoundCaller } from '../core/ports/kovo-scan-runtime-http.ts'
 import type { NamedSecret } from '../redact.ts'
 import { wsHostHooksOf, type WsHostHooks } from '../verify/coding-prove/prove-ws-fact.ts'
 import { isPersonaOwnedHeader, personaVaultHeaderNames } from './exchange-custody-helpers.ts'
@@ -46,6 +46,8 @@ export interface V9WebSocketRequest extends WsHostHooks {
   readonly timeoutMs?: number
   /** The conversation's origin quiesce admission (a proof round's held lease, or a broker hop lease). */
   readonly quiesce: V9WsQuiesce
+  /** The lab fork the socket dials (`null`: the live target). Scope, persona and `Origin` stay canonical either way. */
+  readonly forkDial: RuntimeForkDial | null
 }
 /** A `kovo.ws` hop on the broker: re-enter the round's held lease (its worker + token) or take a per-hop lease. */
 export type V9WsQuiesce =
@@ -63,6 +65,8 @@ export type V9WebSocketTransport = (
   exchangeId: string,
   /** The round's session key (`RoundState.session`): its messages share the round's one egress judge. */
   round: string,
+  /** The lab fork the conversation dials (`null`: the live target). */
+  forkDial: RuntimeForkDial | null,
   /** Who runs the round: the conversation rides the session jar of that worker's assignment, like its HTTP hops. */
   caller: RuntimeRoundCaller,
 ) => Promise<BrokerWebsocketResult>
@@ -127,7 +131,7 @@ export async function executeV9BrokerWebSocket(
         kind: 'run',
         ...{ runId: req.runId, assignmentId: req.assignmentId },
         ...{ roundId: roundSessionBrokerHandle(req.round), lane: null },
-        ...{ allowSessionDestructive: false, forkDial: null },
+        ...{ allowSessionDestructive: false, forkDial: req.forkDial },
       },
       secrets,
     },

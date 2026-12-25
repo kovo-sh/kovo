@@ -2,13 +2,9 @@
  * Mode 2 cross-site CDP witness (`layer: boundary`): host-side Chrome DevTools Protocol facts about what Chromium itself
  * did in a cross-site session, never what a page script claims.
  *
- * - OOPIF custody: the page target auto-attaches every out-of-process iframe (`Target.setAutoAttach` with
- *   `waitForDebuggerOnStart` and an `iframe` filter), instruments it BEFORE it runs, then resumes it. The child sessions
- *   are routed over the witness's own CDP session (`flatten: false`, `Target.sendMessageToTarget`): Playwright's
- *   connection drops traffic for flat child sessions it did not create, so a flat waiting target could never be resumed.
- * - Wire facts: `Network.requestWillBeSentExtraInfo` / `Network.responseReceivedExtraInfo` on the page and every OOPIF:
- *   the cookie NAMES Chromium attached or blocked (with its own blocked reasons) and the response status. Cookie values
- *   and header values never leave this module.
+ * - Transport: the page's CDP witness bus (`browser-witness-cdp.ts`). It instruments every out-of-process iframe (OOPIF)
+ *   for this witness BEFORE the frame runs, and its hop ledger is the one record of requests (this module reads the
+ *   cookie NAMES Chromium attached or blocked; values never leave the ledger unhashed).
  * - Two-stage OOPIF hit-test: `DOM.getNodeForLocation` on the page must land on the iframe element owning a witnessed
  *   OOPIF (`controlComputed`), and the same viewport point translated into that iframe's content box must land on an
  *   element of the cross-site document (`iframeComputed`); the hit control's effective rendered opacity is read through
@@ -20,12 +16,24 @@
  * - `postMessage` witness: a listener in an isolated world (unreachable by page scripts) reports every `message` event
  *   through a world-scoped CDP binding with Chromium's own `e.isTrusted`; a script-dispatched event is `isTrusted: false`.
  */
-import type { PlaywrightBrowserContext, PlaywrightLivePage } from './launch.ts'
-import type { HostCdpSession } from './scoped-browser-attestor.ts'
+import {
+  CROSS_SITE_CDP_MAX_RECORDS,
+  cdpList as list,
+  cdpNum as num,
+  cdpObj as obj,
+  cdpStr as str,
+  crossSiteHostNow as hostNow,
+  type CdpJson as Json,
+  type CdpSend,
+  type CdpWitnessSession,
+  type CdpWitnessTarget,
+} from './browser-witness-wire-ledger.ts'
+import type { CdpWitnessBus } from './browser-witness-cdp.ts'
 import type { HostExecutionAttestor } from './scoped-browser-types.ts'
 
-// kovo-cap: physical:CROSS_SITE_CDP_WITNESS_RECORDS — per-session CDP request / OOPIF / postMessage records (surplus counted).
-export const CROSS_SITE_CDP_MAX_RECORDS = 512
+export { CROSS_SITE_CDP_MAX_RECORDS } from './browser-witness-wire-ledger.ts'
+export type { CdpWitnessTarget } from './browser-witness-wire-ledger.ts'
+
 // kovo-cap: physical:CROSS_SITE_POST_MESSAGE_BYTES — per-message payload retained from the isolated-world listener (over-ceiling = null).
 export const CROSS_SITE_POST_MESSAGE_MAX_BYTES = 64 * 1024
 
@@ -61,21 +69,6 @@ const WITNESS_LISTENER_SCRIPT = `(() => {
     reportClick(JSON.stringify({ isTrusted: e.isTrusted === true, userActivation: navigator.userActivation?.isActive === true }));
   }, true);
 })();`
-const WITNESSED_EVENTS = [
-  'Network.requestWillBeSent',
-  'Network.requestWillBeSentExtraInfo',
-  'Network.responseReceivedExtraInfo',
-  'Network.loadingFinished',
-  'Network.loadingFailed',
-  'Page.javascriptDialogOpening',
-  'Page.frameDetached',
-  'Page.frameNavigated',
-  'Runtime.executionContextCreated',
-  'Runtime.bindingCalled',
-] as const
-
-export type CdpWitnessTarget = 'page' | 'oopif'
-
 /** One request Chromium put on the wire, as its own DevTools ExtraInfo reported it (names only, never values). */
 export interface CdpExtraInfoRequest {
   readonly requestId: string
@@ -85,7 +78,7 @@ export interface CdpExtraInfoRequest {
   /** Cookies Chromium attached to the request (associated with no blocked reason). */
   readonly attachedCookieNames: readonly string[]
   readonly blockedCookies: readonly { readonly name: string; readonly reasons: readonly string[] }[]
-  /** `true` once `Network.requestWillBeSentExtraInfo` arrived for this request. */
+  /** `true` once this hop's own `Network.requestWillBeSentExtraInfo` is known (its redirect chain is answered). */
   readonly extraInfoSeen: boolean
   readonly responseStatus: number | null
 }
@@ -205,47 +198,17 @@ export interface CrossSiteCdpWitness {
   frameSurvival(childFrameId: string, click: CrossSiteDispatchedClick): CrossSiteFrameSurvival
   /**
    * Wait until every auto-attached OOPIF finished its instrumentation (its frame id is then known), each OOPIF ran one
-   * task turn in the witness world (a click's scheduled form submission enters CDP), and no child-frame request is in
-   * flight (the recorder only waits on main-frame records); `signal` bounds the wait.
+   * task turn in the witness world (a click's scheduled form submission enters CDP), and every load and request that
+   * turn started settled; `signal` bounds the wait.
    */
   drain(signal: AbortSignal): Promise<void>
   /** Freeze the frame-survival facts at page teardown: later detaches are the teardown itself, never a frame bust. */
   sealSurvival(): void
 }
 
-type Json = Record<string, unknown>
-type CdpSend = (method: string, params?: Json) => Promise<Json>
-
-const hostNow = (): number => performance.timeOrigin + performance.now()
-const obj = (v: unknown): Json => (typeof v === 'object' && v !== null ? (v as Json) : {})
-const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
-const num = (v: unknown): number | null => (typeof v === 'number' ? v : null)
 /** `<session>:<id>` of one CDP numeric id (`null`: not a safe integer, so two wire ids never fold into one key). */
 const cdpIdKey = (session: string, id: number | null): string | null =>
   id !== null && Number.isSafeInteger(id) ? `${session}:${id}` : null
-/** The witness session key of one OOPIF child session. */
-const oopifSessionKey = (sessionId: string): string => `oopif:${sessionId}`
-const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
-
-interface MutableRequest {
-  requestId: string
-  target: CdpWitnessTarget
-  url: string | null
-  method: string | null
-  attachedCookieNames: string[]
-  blockedCookies: { name: string; reasons: string[] }[]
-  extraInfoSeen: boolean
-  responseStatus: number | null
-}
-
-interface ChildTarget {
-  readonly targetId: string
-  readonly sessionId: string
-  readonly send: CdpSend
-  /** The OOPIF's own main-frame id (`Page.getFrameTree`), matched against the owning iframe element. */
-  frameId: string | null
-}
-
 interface ObservedIsolatedClick {
   readonly frameId: string
   readonly isTrusted: boolean
@@ -347,38 +310,22 @@ function parsePostMessage(
   }
 }
 
-/** Install the witness on `page` (call before the page navigates; every listener is host-side). */
+/** Join the witness to the page's `bus` (call before the page navigates; every listener is host-side). */
 export async function attachCrossSiteCdpWitness(
-  context: PlaywrightBrowserContext,
-  page: PlaywrightLivePage,
+  bus: CdpWitnessBus,
   execution: CrossSiteWitnessExecution,
 ): Promise<CrossSiteCdpWitness> {
-  const requests = new Map<string, MutableRequest>()
   const oopifs: CdpOopifTarget[] = []
   const messages: CrossSitePostMessage[] = []
   const isolatedClicks: ObservedIsolatedClick[] = []
   const dispatched: CrossSiteDispatchedClick[] = []
-  const children = new Map<string, ChildTarget>()
-  const childrenBySession = new Map<string, ChildTarget>()
   const attachedFrames = new Set<string>()
   /** Witness-world execution contexts: `<session>:<contextId>` -> frame id (and its CDP security origin). */
   const contextFrames = new Map<string, string>()
   const contextOrigins = new Map<string, string>()
-  /** Host listeners of each OOPIF child session (the armed attestor's `HostCdpSession`), keyed by session key. */
-  const childListeners = new Map<string, Map<string, ((params: unknown) => void)[]>>()
-  /** Child-frame requests in flight: request id -> witness session key (main-frame ones are the recorder's). */
-  const inFlight = new Map<string, string>()
-  const settleWaiters = new Set<() => void>()
-  const wakeSettled = (): void => {
-    for (const w of [...settleWaiters]) w()
-  }
-  const pendingAttaches = new Set<Promise<void>>()
-  const pending = new Map<string, { resolve: (v: Json) => void; reject: (e: Error) => void }>()
   let omitted = 0
-  let seq = 0
   let dialogEvents = 0
   let embedderTopLevelNavs = 0
-  let mainFrameId: string | null = null
   let survivalSealed = false
   const frameGone = (frameId: string): void => {
     if (!survivalSealed) attachedFrames.delete(frameId)
@@ -388,59 +335,9 @@ export async function attachCrossSiteCdpWitness(
     if (items.length >= CROSS_SITE_CDP_MAX_RECORDS) omitted += 1
     else items.push(item)
   }
-  const requestOf = (requestId: string, target: CdpWitnessTarget): MutableRequest | null => {
-    const known = requests.get(requestId)
-    if (known) return known
-    if (requests.size >= CROSS_SITE_CDP_MAX_RECORDS) {
-      omitted += 1
-      return null
-    }
-    const fresh: MutableRequest = {
-      requestId,
-      target,
-      url: null,
-      method: null,
-      attachedCookieNames: [],
-      blockedCookies: [],
-      extraInfoSeen: false,
-      responseStatus: null,
-    }
-    requests.set(requestId, fresh)
-    return fresh
-  }
-
   /** One witnessed CDP event from the page or an OOPIF. */
-  const onEvent = (
-    target: CdpWitnessTarget,
-    method: string,
-    params: Json,
-    session: string,
-  ): void => {
-    const requestId = str(params.requestId)
-    if (method === 'Network.requestWillBeSent' && requestId !== null) {
-      const r = requestOf(requestId, target)
-      if (target === 'oopif' || str(params.frameId) !== mainFrameId) {
-        if (inFlight.size >= CROSS_SITE_CDP_MAX_RECORDS) omitted += 1
-        else inFlight.set(requestId, session)
-      }
-      const request = obj(params.request)
-      if (r) Object.assign(r, { url: str(request.url), method: str(request.method) })
-    } else if (method === 'Network.requestWillBeSentExtraInfo' && requestId !== null) {
-      const r = requestOf(requestId, target)
-      if (!r) return
-      r.extraInfoSeen = true
-      for (const associated of list(params.associatedCookies)) {
-        const a = obj(associated)
-        const name = str(obj(a.cookie).name)
-        if (name === null) continue
-        const reasons = list(a.blockedReasons).filter((x): x is string => typeof x === 'string')
-        if (reasons.length === 0) r.attachedCookieNames.push(name)
-        else r.blockedCookies.push({ name, reasons })
-      }
-    } else if (method === 'Network.responseReceivedExtraInfo' && requestId !== null) {
-      const r = requestOf(requestId, target)
-      if (r) r.responseStatus = num(params.statusCode)
-    } else if (method === 'Runtime.bindingCalled' && params.name === POST_MESSAGE_BINDING) {
+  const onEvent = ({ target, key: session }: CdpWitnessSession, method: string, params: Json) => {
+    if (method === 'Runtime.bindingCalled' && params.name === POST_MESSAGE_BINDING) {
       const key = cdpIdKey(session, num(params.executionContextId))
       const frameId = key === null ? undefined : contextFrames.get(key)
       const securityOrigin = key === null ? undefined : contextOrigins.get(key)
@@ -450,12 +347,6 @@ export async function attachCrossSiteCdpWitness(
           : { frameId, securityOrigin }
       const observed = parsePostMessage(str(params.payload) ?? '', target, hostNow(), bound)
       if (observed) keep(messages, observed)
-    } else if (
-      (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') &&
-      requestId !== null
-    ) {
-      // CDP reuses a navigation's request id across the parent and OOPIF sessions: either one settles it.
-      if (inFlight.delete(requestId)) wakeSettled()
     } else if (method === 'Runtime.bindingCalled' && params.name === CLICK_BINDING) {
       // The frame is the one owning the reporting isolated-world context (`Runtime.executionContextCreated`).
       const key = cdpIdKey(session, num(params.executionContextId))
@@ -484,13 +375,12 @@ export async function attachCrossSiteCdpWitness(
       if (id !== null) frameGone(id)
     } else if (method === 'Page.frameNavigated' && target === 'page' && !survivalSealed) {
       const frame = obj(params.frame)
-      if (frame.parentId === undefined && str(frame.id) === mainFrameId) embedderTopLevelNavs += 1
+      if (frame.parentId === undefined && str(frame.id) === bus.page.frameId)
+        embedderTopLevelNavs += 1
     }
   }
 
-  const instrument = async (send: CdpSend): Promise<void> => {
-    await send('Network.enable')
-    await send('Page.enable')
+  const installListeners = async (send: CdpSend): Promise<void> => {
     // `Runtime.bindingCalled` is delivered only to a session with the Runtime domain enabled.
     await send('Runtime.enable')
     await send('Runtime.addBinding', {
@@ -505,135 +395,42 @@ export async function attachCrossSiteCdpWitness(
     })
   }
 
-  const root = await context.newCDPSession(page)
-  // Untyped CDP passthrough over Playwright's generically typed session: every result / payload is narrowed here.
-  const rootSend: CdpSend = async (method, params) =>
-    obj(await Reflect.apply(root.send, root, [method, params]))
-  const rootOn = (event: string, listener: (params: Json) => void): void => {
-    Reflect.apply(root.on, root, [event, (payload: unknown) => listener(obj(payload))])
-  }
-
-  const childSend =
-    (sessionId: string): CdpSend =>
-    (method, params = {}) =>
-      new Promise<Json>((resolve, reject) => {
-        const id = ++seq
-        const key = cdpIdKey(sessionId, id)
-        if (key === null) return reject(new Error('cross_site_cdp_id_unsafe'))
-        pending.set(key, { resolve, reject })
-        const message = JSON.stringify({ id, method, params })
-        rootSend('Target.sendMessageToTarget', { sessionId, message }).catch((err: unknown) => {
-          pending.delete(key)
-          reject(err instanceof Error ? err : new Error(String(err)))
-        })
-      })
-
-  for (const event of WITNESSED_EVENTS)
-    rootOn(event, params => onEvent('page', event, params, 'page'))
-  rootOn('Target.receivedMessageFromTarget', params => {
-    const sessionId = str(params.sessionId)
-    let message: Json
-    try {
-      message = obj(JSON.parse(str(params.message) ?? ''))
-    } catch {
-      return
-    }
-    const id = num(message.id)
-    if (sessionId !== null && id !== null) {
-      const key = cdpIdKey(sessionId, id)
-      const waiter = key === null ? undefined : pending.get(key)
-      if (key !== null) pending.delete(key)
-      if (message.error !== undefined) waiter?.reject(new Error(JSON.stringify(message.error)))
-      else waiter?.resolve(obj(message.result))
-    } else {
-      const method = str(message.method)
-      if (method === null || sessionId === null) return
-      const params = obj(message.params)
-      onEvent('oopif', method, params, oopifSessionKey(sessionId))
-      for (const listener of childListeners.get(oopifSessionKey(sessionId))?.get(method) ?? [])
-        listener(params)
-    }
-  })
-  rootOn('Target.detachedFromTarget', params => {
-    const sessionId = str(params.sessionId)
-    const detached = sessionId === null ? undefined : childrenBySession.get(sessionId)
-    if (sessionId !== null) childListeners.delete(oopifSessionKey(sessionId))
-    if (detached !== undefined && sessionId !== null) {
-      if (detached.frameId !== null) frameGone(detached.frameId)
-      childrenBySession.delete(sessionId)
-      children.delete(detached.targetId)
-      for (const [id, owner] of inFlight)
-        if (owner === oopifSessionKey(sessionId)) inFlight.delete(id)
-      wakeSettled()
-    }
-    for (const [key, waiter] of pending) {
-      if (sessionId === null || !key.startsWith(`${sessionId}:`)) continue
-      pending.delete(key)
-      waiter.reject(new Error('cross_site_oopif_detached'))
-    }
-  })
-  rootOn('Target.attachedToTarget', params => {
-    const sessionId = str(params.sessionId)
-    const info = obj(params.targetInfo)
-    const targetId = str(info.targetId)
-    if (sessionId === null || targetId === null) return
-    const send = childSend(sessionId)
-    const resume = () => send('Runtime.runIfWaitingForDebugger')
-    if (children.size >= CROSS_SITE_CDP_MAX_RECORDS) {
-      omitted += 1
-      void resume().catch(reportOopifFailure(targetId))
-      return
-    }
-    const child: ChildTarget = { targetId, sessionId, send, frameId: null }
-    children.set(targetId, child)
-    childrenBySession.set(sessionId, child)
-    // Instrument BEFORE the OOPIF runs, then resume it; a failed instrumentation still resumes (recorded, never hung).
-    // The armed attestor registers its listeners first, so the first `Runtime.enable` reports every context to both.
-    const task: Promise<void> = armOopif(sessionId, send, targetId)
-      .then(() => instrument(send))
-      .then(async () => {
-        child.frameId = str(obj(obj((await send('Page.getFrameTree')).frameTree).frame).id)
-        if (child.frameId !== null) attachedFrames.add(child.frameId)
-        keep(oopifs, { targetId, url: str(info.url) ?? '', instrumented: true })
-      })
-      .catch(err => {
-        keep(oopifs, { targetId, url: str(info.url) ?? '', instrumented: false })
-        reportOopifFailure(targetId)(err)
-      })
-      .finally(() => {
-        pendingAttaches.delete(task)
-        void resume().catch(reportOopifFailure(targetId))
-      })
-    pendingAttaches.add(task)
-  })
-
-  /** The armed attestor over one OOPIF child session (a failed install is a counted gap: its frame never attests). */
-  const armOopif = async (sessionId: string, send: CdpSend, targetId: string): Promise<void> => {
+  /** The armed attestor over one OOPIF session. */
+  const armOopif = async (session: CdpWitnessSession): Promise<void> => {
     if (execution.kind === 'unarmed') return
-    const attestor: HostExecutionAttestor = execution.attestor
-    const key = oopifSessionKey(sessionId)
-    const listeners = new Map<string, ((params: unknown) => void)[]>()
-    childListeners.set(key, listeners)
-    const session: HostCdpSession = {
-      send: (method, params) => send(method, params === undefined ? undefined : { ...params }),
-      on: (event, listener) => {
-        listeners.set(event, [...(listeners.get(event) ?? []), listener])
-      },
+    const host = {
+      send: (method: string, params?: Readonly<Record<string, unknown>>) =>
+        session.send(method, params === undefined ? undefined : { ...params }),
+      on: session.on,
     }
     // A frame whose binding never installed must never report a receipt either (a silent twin there is vacuous):
     // the failure rejects, so the witness listener is never instrumented on it (`instrumented: false`).
-    if (!(await attestor.attachToCdp(session, 'oopif')))
-      throw new Error(`execution_attestor_install_failed: ${targetId}`)
+    if (!(await execution.attestor.attachToCdp(host, 'oopif')))
+      throw new Error(`execution_attestor_install_failed: ${session.targetId}`)
   }
-
-  await instrument(rootSend)
-  mainFrameId = str(obj(obj((await rootSend('Page.getFrameTree')).frameTree).frame).id)
-  await rootSend('Target.setAutoAttach', {
-    autoAttach: true,
-    waitForDebuggerOnStart: true,
-    flatten: false,
-    filter: [{ type: 'iframe', exclude: false }],
+  /** The attestor registers its listeners first, so the first `Runtime.enable` reports every context to both. */
+  const instrumentOopif = async (session: CdpWitnessSession): Promise<void> => {
+    const { targetId, url } = session
+    try {
+      await armOopif(session)
+      await installListeners(session.send)
+      if (session.frameId !== null) attachedFrames.add(session.frameId)
+      keep(oopifs, { targetId, url, instrumented: true })
+    } catch (err) {
+      // The frame still runs with its requests on the ledger; it just never reports a message or a click.
+      keep(oopifs, { targetId, url, instrumented: false })
+      reportOopifFailure(targetId)(err)
+    }
+  }
+  await bus.join({
+    instrument: session =>
+      session.target === 'page' ? installListeners(session.send) : instrumentOopif(session),
+    onEvent,
+    onDetached: session => {
+      if (session.frameId !== null) frameGone(session.frameId)
+    },
   })
+  const rootSend = bus.page.send
 
   const nodeAt = async (send: CdpSend, x: number, y: number): Promise<Json> => {
     await send('DOM.getDocument', { depth: 0 })
@@ -653,8 +450,7 @@ export async function attachCrossSiteCdpWitness(
     const owner = await nodeAt(rootSend, point.x, point.y)
     const ownerId = num(owner.backendNodeId)
     const frameId = str(owner.frameId)
-    const child =
-      frameId === null ? undefined : [...children.values()].find(c => c.frameId === frameId)
+    const child = frameId === null ? undefined : bus.children().find(c => c.frameId === frameId)
     if (owner.nodeName !== 'IFRAME' || frameId === null || ownerId === null || child === undefined)
       return {
         kind: 'miss',
@@ -721,10 +517,10 @@ export async function attachCrossSiteCdpWitness(
   }
 
   /** The latest witness-world context id of `child`'s frame (`null`: none reported yet). */
-  const witnessContextOf = (child: ChildTarget): number | null => {
+  const witnessContextOf = (child: CdpWitnessSession): number | null => {
     let latest: number | null = null
     for (const [key, frameId] of contextFrames) {
-      const prefix = `${oopifSessionKey(child.sessionId)}:`
+      const prefix = `${child.key}:`
       if (frameId === child.frameId && key.startsWith(prefix))
         latest = Number(key.slice(prefix.length))
     }
@@ -735,11 +531,10 @@ export async function attachCrossSiteCdpWitness(
     const aborted = new Promise<void>(r =>
       signal.addEventListener('abort', () => r(), { once: true }),
     )
-    while (pendingAttaches.size > 0 && !signal.aborted)
-      await Promise.race([Promise.allSettled([...pendingAttaches]), aborted])
+    await bus.attachesSettled(signal)
     // One task turn in each OOPIF's witness world (page scripts cannot stall it). A rejection means the context is
     // already gone: the frame navigated, so its request already entered CDP; either outcome completes the flush.
-    const flushes = [...children.values()].map(child => {
+    const flushes = bus.children().map(child => {
       const contextId = witnessContextOf(child)
       if (contextId === null) return Promise.resolve()
       const expression = 'new Promise(r => setTimeout(r, 0))'
@@ -748,27 +543,25 @@ export async function attachCrossSiteCdpWitness(
         .then(flushEnded, flushEnded)
     })
     await Promise.race([Promise.all(flushes), aborted])
-    await Promise.race([
-      new Promise<void>(resolve => {
-        const check = (): void => {
-          if (inFlight.size > 0 && !signal.aborted) return
-          settleWaiters.delete(check)
-          resolve()
-        }
-        settleWaiters.add(check)
-        check()
-      }),
-      aborted,
-    ])
-    settleWaiters.clear()
+    await bus.drain(signal, () => true)
   }
 
   return {
     requests: () =>
-      [...requests.values()].map(r => ({ ...r, attachedCookieNames: [...r.attachedCookieNames] })),
+      bus.hops().map(({ requestId, target, exchange: ex, blockedCookies }) => ({
+        requestId,
+        target,
+        url: ex.url === '' ? null : ex.url,
+        method: ex.method === '' ? null : ex.method,
+        attachedCookieNames:
+          ex.attachedCookies.kind === 'lossless' ? ex.attachedCookies.cookies.map(c => c.name) : [],
+        blockedCookies,
+        extraInfoSeen: ex.attachedCookies.kind === 'lossless',
+        responseStatus: ex.status === 0 ? null : ex.status,
+      })),
     oopifTargets: () => [...oopifs],
     postMessages: () => [...messages],
-    omitted: () => omitted,
+    omitted: () => omitted + bus.omitted(),
     hitTest,
     dispatchClick,
     dispatchedClicks: () => [...dispatched],

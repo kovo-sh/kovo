@@ -45,6 +45,10 @@ import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
 const ENROLLED = 'coding_prove.cross_site_cdp.enrolled'
 /** Counter prefix: a CDP exchange kept out of the round ledger, by reason (truncation / exclusion telemetry). */
 const SKIPPED = 'coding_prove.cross_site_cdp.skipped'
+/** Counter: one hop the page's CDP witness sealed complete and lossless (any origin, enrolled or not). */
+const HOP_SEALED = 'browser.witness.cdp_hop_sealed'
+/** Counter prefix: a page whose wire log dropped a request or never witnessed a popup or frame. */
+const WIRE_LOG_GAP = 'browser.witness.wire_log'
 /** Pages already enrolled (weak: dropped with the page record at round teardown). */
 const ENROLLED_PAGES = new WeakSet<CrossSitePageRecord>()
 
@@ -131,7 +135,10 @@ export async function enrolCrossSitePageExchanges(
     await page.session.close()
     assertNoRefusedCrossSiteHop(state)
     const actor = crossSiteContextActor(page.session.browserContextId)
-    for (const { exchange } of page.session.exchanges()) {
+    const log = page.session.wireLog()
+    if (log.kind !== 'lossless') core.onCounter?.(`${WIRE_LOG_GAP}.${log.kind}`)
+    for (const { exchange } of log.exchanges) {
+      if (exchange.sealed) core.onCounter?.(HOP_SEALED)
       const e = enrolableOf(exchange, page.targetOrigin)
       if (e.kind === 'skip') {
         core.onCounter?.(`${SKIPPED}.${e.why}`)

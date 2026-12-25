@@ -124,12 +124,24 @@ function rowOf(
   }
 }
 
-/** Seal one page's facts (`null`: a request-lossy or over-ceiling record: the ledger could miss a planting request). */
-function pageFactsOf(session: CrossSiteOriginPageSession, tag: string): PageFacts | null {
+/**
+ * Seal one page's facts (`null`: a request-lossy or over-ceiling record: the ledger could miss a planting request). A
+ * lossy request to neither of `own` (the target and the page's own origin) is left out: it is no request of the target,
+ * and the usual one is a framed page's third-party asset the session proxy refused before Chromium sent any header.
+ */
+function pageFactsOf(
+  session: CrossSiteOriginPageSession,
+  tag: string,
+  own: readonly string[],
+): PageFacts | null {
   const rows: (RawFactExchangeInput & { readonly wire: CrossSiteWireExchange })[] = []
   for (const [i, entry] of session.exchanges().entries()) {
     const row = rowOf(entry.exchange, `xs:${session.browserContextId}:${tag}:${i}`)
-    if (row === null) return null
+    if (row === null) {
+      const origin = URL.parse(entry.exchange.url)?.origin
+      if (origin !== undefined && !own.includes(origin)) continue
+      return null
+    }
     rows.push(row)
   }
   const witnesses = [session.witness, ...session.popupWitnesses()]
@@ -279,7 +291,11 @@ async function replayTwin(
         await session.close()
       }
       const endedAt = crossSiteHostNow()
-      return { origin: replay.origin, facts: pageFactsOf(session, 'twin'), endedAt }
+      return {
+        origin: replay.origin,
+        facts: pageFactsOf(session, 'twin', [record.targetOrigin, replay.origin]),
+        endedAt,
+      }
     })
   } catch (err) {
     process.emitWarning(`browser_exec message twin replay failed: ${String(err)}`, {
@@ -320,7 +336,7 @@ async function messageDeliveryOf(
   const nonce = record.session.attestation.attestor.nonce
   if (!mintedNonces.has(nonce)) return unarmed('browser_exec_nonce_not_minted')
   await record.session.drain(signal)
-  const probeFacts = pageFactsOf(record.session, 'probe')
+  const probeFacts = pageFactsOf(record.session, 'probe', [record.targetOrigin, record.origin])
   // A callback past the attestor's tuple ceiling could name another frame or a nonce-carrying URL: fail closed.
   if (probeFacts === null || probeFacts.omitted > 0 || probeFacts.callbacksOmitted !== 0)
     return unarmed('browser_exec_message_ledger_lossy')

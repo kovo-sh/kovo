@@ -117,6 +117,15 @@ describe('G2: inferred privileged control is K3-admitted, never a raw 2xx range'
     assert.equal(fault([own, admin, probe]), undefined)
   })
 
+  it('a control recorded after the probe is no swapped arm; a swapped arm before it still is', () => {
+    const own = ex({ exchangeId: 'own', seq: 3, ...viewer, roleTag: 'control' })
+    const listing = ex({ exchangeId: 'listing', seq: 12, ...viewer, roleTag: 'control' })
+    assert.equal(misorderedControlOf([probe, listing], probe, outranks), null)
+    assert.equal(pick([probe, listing]), undefined, 'the late read is never the privileged control')
+    const swapped = misorderedControlOf([own, probe, listing], probe, outranks)
+    assert.equal(swapped?.control.exchangeId, 'own')
+  })
+
   it('an unordered control pair stays selected: the broker may still mint its order', () => {
     const peer = ex({ exchangeId: 'peer', seq: 3, actorPersona: 'editor_a', roleTag: 'control' })
     assert.equal(selectPrivilegedControl([peer, probe], probe, () => false)?.exchangeId, 'peer')

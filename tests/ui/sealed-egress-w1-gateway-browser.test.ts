@@ -1067,6 +1067,7 @@ describe('the seal of a multi-origin run', () => {
         { kind: 'hop_lease' },
         'x1',
         'r1:3',
+        null,
         RUN_SESSION_CALLER,
       ),
       BrokerDenied,
