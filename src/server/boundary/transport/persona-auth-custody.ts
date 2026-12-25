@@ -139,7 +139,7 @@ export class PersonaAuthCustody {
   /** The run's live egress judges: which hop may reach its live target (`live-egress-judge.ts`). */
   readonly liveEgress = new LiveEgressJudges(this.selfPrincipals)
   /** Per-round persona leases + the run's isolation tier (`persona-round-lease.ts`). */
-  readonly leases = createPersonaLeaseRegistry()
+  readonly leases = createPersonaLeaseRegistry(runKey => this.liveEgress.hasEnded(runKey))
   /** Per-persona `authenticated | degraded` state machine (generation, credential clock, pre-wire fence). */
   private readonly lifecycle = new PersonaAuthLifecycle()
   private readonly attribution = new PersonaDeathAttribution()

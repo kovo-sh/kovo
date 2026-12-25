@@ -49,7 +49,18 @@ export async function borrowRunLabExt(
     const runner = getSharedLabRunner()
     // The server cannot inspect the lab's containers (docker-proxy), so no container sensor is attached: `no_lab`.
     await runner.bindExternalServices(run.id, lease.binding, { kind: 'no_lab' }, signal)
-    event("The run uses the lab's own mail catcher and sign-in provider.", { lease: 'leased' })
+    try {
+      event("The run uses the lab's own mail catcher and sign-in provider.", { lease: 'leased' })
+    } catch (err) {
+      // The caller gets no release for a borrow that failed, so the records go back here.
+      await runner.releaseExternalServices(run.id).catch((releaseErr: unknown) => {
+        throw new AggregateError(
+          [err, releaseErr],
+          `run ${run.id}: the lab lease was not recorded and its release also failed`,
+        )
+      })
+      throw err
+    }
     return async () => {
       const sensors = await runner.releaseExternalServices(run.id)
       event("The lab's borrowed records were released.", { ebpf: sensors?.ebpf.kind ?? 'detached' })
