@@ -144,7 +144,9 @@ describe('(d) review lane order', () => {
   test('[...sealed, ...independent, ...dependent], each group in its given order', () => {
     const at = (path: string) => ({ origin: 'http://app-a.test', operationKey: `GET ${path}` })
     const sealed = [{ lead: at('/a'), question: reviewedQuestionOf('bola') }]
-    const source = (path: string, vulnClass = 'bola') => ({ case: { subject: at(path), vulnClass } })
+    const source = (path: string, vulnClass = 'bola') => ({
+      case: { subject: at(path), vulnClass },
+    })
     const [dep1, free1, dep2, free2] = [source('/a'), source('/b'), source('/a'), source('/c')]
     const otherQuestion = source('/a', 'ssrf')
     assert.deepEqual(attorneyLaneOrder(sealed, [dep1, free1, dep2, otherQuestion, free2]), [

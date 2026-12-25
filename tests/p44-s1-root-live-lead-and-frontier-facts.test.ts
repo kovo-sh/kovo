@@ -220,7 +220,11 @@ describe('(b) spawned lead seqs', () => {
     await h.spawn({})
     h.failLaunch(true)
     await assert.rejects(h.spawn({ lead: 1 }), /launch failed/)
-    assert.match(h.progress(), / unassigned_leads=2 \(authz=1 non_authz=0 untagged=1\)/, 'unchanged')
+    assert.match(
+      h.progress(),
+      / unassigned_leads=2 \(authz=1 non_authz=0 untagged=1\)/,
+      'unchanged',
+    )
     h.failLaunch(false)
     await h.spawn({ lead: 1 })
     assert.match(h.progress(), / unassigned_leads=1 /)

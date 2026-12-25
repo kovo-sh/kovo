@@ -193,7 +193,10 @@ describe('typed Root footer legend + delta footer', () => {
       rootFooterSegments({ ...fullFacts, activeChildren: 3, boardLeads: 0 }),
       first.state,
     )
-    assert.equal(changed.text, `${left} active_children=3 ${openLead} idle_worker_slots=1 board_leads=none`)
+    assert.equal(
+      changed.text,
+      `${left} active_children=3 ${openLead} idle_worker_slots=1 board_leads=none`,
+    )
     // A fresh baseline (checkpoint reset) renders every segment again.
     assert.equal(
       renderRootFooterDelta(rootFooterSegments(fullFacts), FRESH_ROOT_FOOTER).text,

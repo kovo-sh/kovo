@@ -53,10 +53,9 @@ export interface OpenLeadSplit extends OracleClassSplit {
 
 /** The split of the leads naming `oracles` (one entry per lead). */
 export function openLeadSplitOf(oracles: readonly (string | null)[]): OpenLeadSplit {
-  const split = { authz: 0, nonAuthz: 0, untagged: 0 }
-  for (const oracle of oracles)
-    split[oracle === null ? 'untagged' : isSwarmNonAuthzOracle(oracle) ? 'nonAuthz' : 'authz'] += 1
-  return split
+  const tagged = oracles.filter(o => o !== null)
+  const nonAuthz = tagged.filter(isSwarmNonAuthzOracle).length
+  return { authz: tagged.length - nonAuthz, nonAuthz, untagged: oracles.length - tagged.length }
 }
 
 /** `unassigned_leads=N (authz=A non_authz=B untagged=C)`, elided (lossless) at zero. */
@@ -304,14 +303,9 @@ export interface RootFooterDeltaState {
   readonly prev: ReadonlyMap<RootFooterKey, string>
 }
 
-/** Open work the Root can act on now: repeated on every delta until it reads zero. */
-const STANDING_OPEN_WORK: ReadonlySet<RootFooterKey> = new Set([
-  'unassigned_leads',
-  'idle_worker_slots',
-])
-
+/** Open work the Root can act on now (`unassigned_leads` is elided at zero): repeated on every delta until zero. */
 const standsOpen = ({ key, text }: RootFooterSegment): boolean =>
-  STANDING_OPEN_WORK.has(key) && text !== `${key}=0`
+  key === 'unassigned_leads' || (key === 'idle_worker_slots' && text !== 'idle_worker_slots=0')
 
 /** A fresh session's baseline: its first `[host progress]` footer carries every segment. */
 export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
@@ -320,7 +314,7 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
  * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so does non-zero standing open
- * work (`STANDING_OPEN_WORK`): a zero is stated once.
+ * work (`standsOpen`): a zero is stated once.
  */
 export function renderRootFooterDelta(
   segments: readonly RootFooterSegment[],

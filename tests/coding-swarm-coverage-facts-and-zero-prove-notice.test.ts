@@ -84,7 +84,10 @@ describe('Root untouched-surface raw facts', () => {
   it('the footer carries anchored_dirs, unsent_operations and live_routes', () => {
     const { root } = harness({ active: 0 })
     const footer = root.hostFacts()
-    assert.match(footer, / anchored_dirs=2\/5 route_ledger=9d\/4s unsent_operations=6 live_routes=3 /)
+    assert.match(
+      footer,
+      / anchored_dirs=2\/5 route_ledger=9d\/4s unsent_operations=6 live_routes=3 /,
+    )
   })
 
   it('wait_for_workers carries the same raw summary whether a worker slot is idle or not', async () => {
