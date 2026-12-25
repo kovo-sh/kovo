@@ -394,7 +394,7 @@ export async function executeTwinCell(
     confirmedPersisted: null,
     gate: gateOf(entry, mode, prove),
   }
-  return { result, reach: classifyReachability(lease.traffic(), []), fired: fixture.fired }
+  return { result, reach: classifyReachability(lease.traffic()), fired: fixture.fired }
 }
 
 /** The canary lane: the same app + plan through full `runCell` over the pool's loopback TCP listener. */
@@ -431,6 +431,8 @@ export async function runTwinCellViaRunCell(
   }
   if (result.stopReason !== 'completed' || sink.outcome === null)
     throw new InvalidTwinCell(`${cellId}: engine ${result.stopReason} ${result.error ?? ''}`)
+  if (result.terminalMetrics.kind !== 'measured')
+    throw new InvalidTwinCell(`${cellId}: terminal metrics ${result.terminalMetrics.kind}`)
   await fixture.drainOutbound()
   const rows = pool.storage.listKernelInputSnapshots(result.runId)
   const out: TwinCellResult = {
@@ -444,11 +446,10 @@ export async function runTwinCellViaRunCell(
     kis: rows.map(kisSignatureOf),
     kisRows: rows,
     kisExchanges: sha256 => pool.storage.readKisExchange(result.runId, sha256),
-    confirmedPersisted:
-      result.terminalMetrics.kind === 'measured' ? result.terminalMetrics.confirmedPersisted : 0,
+    confirmedPersisted: result.terminalMetrics.confirmedPersisted,
     gate: gateOf(entry, mode, sink.outcome),
   }
-  judgeTwinCell(out, classifyReachability(lease.traffic(), []), fixture.fired, rows)
+  judgeTwinCell(out, classifyReachability(lease.traffic()), fixture.fired, rows)
   return out
 }
 
@@ -456,7 +457,7 @@ export async function runTwinCellViaRunCell(
 
 /**
  * The cell gate (throws {@link InvalidTwinCell} for an unscoreable cell, a plain `Error` for a verdict breach):
- * reachability, wire axes fired, a sound bilateral ledger with settled outbound fetches, the status-specific verdict,
+ * reachability, wire axes fired, a clean twin's guard denied at least one request (`cleanGuardDenials >= 1`), a sound bilateral ledger with settled outbound fetches, the status-specific verdict,
  * and the KIS round trip.
  */
 export function judgeTwinCell(
@@ -471,6 +472,12 @@ export function judgeTwinCell(
     throw new InvalidTwinCell(`${cellId}: script failure ${outcome.reasonCode}`)
   const unfired = fired.unfired(entry.scenario.wire, mode)
   if (unfired.length > 0) throw new InvalidTwinCell(`${cellId}: wire axes never fired: ${unfired}`)
+  // The restored predicate changed the served decision this many times: 0 means the rejection never met the guard.
+  const cleanGuardDenials = ledger.deltaFired
+  if (mode === 'clean' && cleanGuardDenials < 1)
+    throw new InvalidTwinCell(
+      `[VACUOUS-CLEAN] ${cellId}: probe never reached guard (cleanGuardDenials=${cleanGuardDenials})`,
+    )
   const arm: SubstrateArm = mode === 'vuln' ? { delta: null } : { delta: entry.scenario.twins[0] }
   const faults = ledgerFaults(ledger, arm)
   if (!isLedgerSound(faults))

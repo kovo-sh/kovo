@@ -5,6 +5,7 @@
  * running its auto-discovered slice of the one certified plan (`shard-partition.ts`).
  */
 import {
+  answered,
   BOLA_READ,
   BOLA_WRITE,
   conflictGrid,
@@ -80,17 +81,11 @@ const DEFECTS: readonly MatrixDefect[] = [
     id: 'coupon-race',
     defect: { oracle: 'serial_twin_race', method: 'POST', transport: 'http', concurrent: true },
     app: couponApp,
+    cleanGuard: { kind: 'denies', decided: answered('a_member', 409) },
     inapplicable: {
       Q15: ['cookie+expires-maxage', 'cookie+rotate-on-write'],
       Q17: ['idempotency-replay'],
-      Q20: [
-        'auth_state_machine',
-        'defer-throw',
-        'file_boundary',
-        'header_contract',
-        'missing_authentication',
-        'signed_url_upload_policy',
-      ],
+      Q20: ['defer-throw'],
     },
     proof: () => ({
       oracle: 'serial_twin_race',

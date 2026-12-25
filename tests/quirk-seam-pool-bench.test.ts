@@ -3,8 +3,9 @@
  * quirk matrix. Paired twins (identical object ids, different committed values, reversed completion order) stay
  * isolated on one shared pool; an unreachable clean fixture is an infrastructure failure (never a vacuous `0 FP`);
  * 32 real-seam cells at `maxRpsPerOrigin: 200` report throughput; the seam clamps / defaults the rate; the host
- * oracle's 512-entry maps evict without losing verification (the per-run nonce ledger re-serves the payload); and
- * no TCP handle outlives the pool.
+ * oracle's 512-entry maps evict without losing verification (the per-run nonce ledger re-serves the payload);
+ * `dispose()` resolves with zero leaked TCP handles; an `in_process_only` pool never opens one; and the matrix runner
+ * refuses to score a clean twin that crashed or never reached its guard.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -12,19 +13,31 @@ import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, describe, it } from 'node:test'
 import type { InProcessPersonaConfig } from '../src/server/app/in-process-execution-seam.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { runCell, type RunCellResult } from '../src/server/app/run-cell.ts'
 import type { KovoEngine } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
+  BOLA_READ,
+  InvalidMatrixCell,
+  runMatrixCell,
+  type MatrixDefect,
+} from './helpers/quirk-kit/matrix-runner.ts'
+import {
   classifyReachability,
   createSeamPool,
-  settledTcpHandleLeaks,
   tcpHandleCounts,
+  tcpHandleLeaks,
   type CellReachability,
   type PoolApp,
   type PoolTraffic,
+  type PoolWire,
   type SeamPool,
 } from './helpers/quirk-kit/seam-pool.ts'
+import { bearerPersona, deny, type QuirkApp, type QuirkRequest } from './helpers/quirk-kit/types.ts'
+import { checkShardBudget, measureShardCost } from './helpers/shard-cpu-budget.ts'
+import { loadScenarioCatalog } from './helpers/tp-scenarios/record-cell.ts'
+import { runTwinCell, smokeSelection } from './helpers/tp-scenarios/twin-cell.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -159,7 +172,7 @@ async function poolCell(
   return {
     result,
     observed,
-    reachability: classifyReachability(traffic(), observed.transportFailures),
+    reachability: classifyReachability(traffic()),
   }
 }
 
@@ -172,20 +185,23 @@ async function leasedCell(pool: SeamPool, t: Twin, gate?: Promise<void>, maxRps?
   }
 }
 
-let pool: SeamPool
-let baseline: ReadonlyMap<string, number>
-
-before(async () => {
-  baseline = tcpHandleCounts()
-  pool = await createSeamPool()
-})
-
-after(async () => {
-  await pool.dispose()
-  assert.deepEqual(await settledTcpHandleLeaks(baseline), {}, 'no TCP handle outlives the pool')
-})
+/** Quiet-host CPU of the 32-cell bench case (`checkShardBudget` scales it by the run's calibration speed). */
+const CPU_BUDGET_MS = 2_500
 
 describe('quirk seam pool (Rung-1 bench)', () => {
+  let pool: SeamPool
+  let baseline: ReadonlyMap<string, number>
+
+  before(async () => {
+    baseline = tcpHandleCounts()
+    pool = await createSeamPool()
+  })
+
+  after(async () => {
+    await pool.dispose()
+    assert.deepEqual(tcpHandleLeaks(baseline), {}, 'dispose() resolves with every handle drained')
+  })
+
   it('isolates concurrent paired twins with reversed completion order', async () => {
     const [a, b] = [twin(`alpha-${randomUUID()}`), twin(`beta-${randomUUID()}`)]
     let releaseA!: () => void
@@ -212,12 +228,20 @@ describe('quirk seam pool (Rung-1 bench)', () => {
     assert.equal(pool.unboundHits(), 0, 'no request reached a swapped-out slot')
   })
 
+  it('refuses a second live pool instead of re-pointing the first one at another data dir', async () => {
+    const env = { data: process.env.KOVO_DATA_DIR, state: process.env.KOVO_STATE_DIR }
+    assert.deepEqual(env, { data: pool.dataDir, state: pool.stateDir })
+    await assert.rejects(createSeamPool({ size: 1 }), /env-hold: KOVO_DATA_DIR is held/)
+    assert.deepEqual(env, { data: process.env.KOVO_DATA_DIR, state: process.env.KOVO_STATE_DIR })
+  })
+
   it('reports an unreachable clean fixture as an infrastructure failure, never a 0 FP pass', async () => {
     const clean = twin(`clean-${randomUUID()}`)
     const lane = await pool.ephemeral(clean.app())
     await lane.close()
     const out = await poolCell(pool, clean, lane.origin, lane.traffic, 200)
     assert.equal(out.reachability.kind, 'infrastructure_failure', JSON.stringify(out.observed))
+    assert.ok(lane.traffic().transportFailures.length > 0, 'the refused dials are on the lane')
     assert.notEqual(out.observed.byPersona.owner?.slice(0, 4), '200:', 'no owner read was served')
     // A bound slot whose app was swapped out is equally unreachable (stale origin -> pool 503, counted).
     const lease = await pool.lease(clean.app())
@@ -250,17 +274,19 @@ describe('quirk seam pool (Rung-1 bench)', () => {
     assert.deepEqual(launched, [])
   })
 
-  it('runs 32 real-seam cells over the pooled slots at maxRpsPerOrigin 200', async () => {
-    const started = performance.now()
-    const outs = await Promise.all(
-      Array.from({ length: 32 }, (_, i) =>
-        leasedCell(pool, twin(`bench-${i}-${randomUUID()}`), undefined, 200),
+  it('runs 32 real-seam cells over the pooled slots at maxRpsPerOrigin 200', async t => {
+    const { result: outs, cost } = await measureShardCost(() =>
+      Promise.all(
+        Array.from({ length: 32 }, (_, i) =>
+          leasedCell(pool, twin(`bench-${i}-${randomUUID()}`), undefined, 200),
+        ),
       ),
     )
-    const sec = (performance.now() - started) / 1000
-    console.log(
-      `[quirk-seam-pool] 32 cells / ${pool.size} slots: ${(32 / sec).toFixed(1)} cells/sec`,
+    const budget = checkShardBudget(cost, CPU_BUDGET_MS)
+    t.diagnostic(
+      `32 cells / ${pool.size} slots: ${(32_000 / cost.wallMs).toFixed(1)} cells/sec, ${budget.message}`,
     )
+    assert.ok(budget.ok, budget.message)
     assert.ok(
       outs.every(o => o.result.stopReason === 'completed' && o.reachability.kind === 'reached'),
     )
@@ -283,5 +309,128 @@ describe('quirk seam pool (Rung-1 bench)', () => {
     const arm = oracle.stampBooleanPairArm(firstPair, 'true', { exchangeId: 'x-1' })
     const bound = { runId, armRole: 'true', exchangeId: 'x-1' } as const
     assert.ok(oracle.verifyBooleanPair(arm, bound), 'evicted boolean pair still verifies')
+  })
+})
+
+describe('matrix runner clean-twin gate', () => {
+  let pool: SeamPool
+  before(async () => {
+    pool = await createSeamPool({ listenerMode: { kind: 'tcp', slots: 1 } })
+  })
+  after(() => pool.dispose())
+
+  /** `BOLA_READ` whose substrate answers the cross-tenant probe with `onProbe` before its guard runs. */
+  const preempted = (onProbe: (req: QuirkRequest) => ReturnType<QuirkApp['http']>): MatrixDefect => ({
+    ...BOLA_READ,
+    app: (mode, ctx) => {
+      const inner = BOLA_READ.app(mode, ctx)
+      return {
+        ...inner,
+        http: req => (bearerPersona(ctx, req)?.id === 'b_admin' ? onProbe(req) : inner.http(req)),
+      }
+    },
+  })
+  const cleanCell = (defect: MatrixDefect) =>
+    runMatrixCell(pool, { id: 'meta', defect, selection: [], wire: 'canonical' }, 'clean')
+
+  it('scores a clean twin whose guard denied the probe', async () => {
+    const cell = await cleanCell(BOLA_READ)
+    assert.equal(cell.outcome.confirmed, false)
+    assert.ok(cell.cleanGuardDecisions >= 1)
+  })
+
+  it('a pre-guard 404 is an invalid cell, never a 0 FP pass', async () => {
+    const defect = preempted(async () => deny(404, 'not found'))
+    await assert.rejects(
+      cleanCell(defect),
+      (e: unknown) =>
+        e instanceof InvalidMatrixCell && /VACUOUS-CLEAN.*cleanGuardDenials=0/.test(e.message),
+    )
+  })
+
+  it('a crashing clean fixture is an invalid cell, never a 500 the kernel rejects', async () => {
+    const defect = preempted(async () => {
+      throw new Error('fixture bug')
+    })
+    await assert.rejects(
+      cleanCell(defect),
+      (e: unknown) => e instanceof InvalidMatrixCell && /fixture handler threw/.test(e.message),
+    )
+  })
+})
+
+describe('in_process_only seam pool', () => {
+  it('proves a twin with no TCP handle, and refuses every TCP-only call', async () => {
+    const baseline = tcpHandleCounts()
+    const priorDataDir = process.env.KOVO_DATA_DIR
+    const pool = await createSeamPool({ listenerMode: { kind: 'in_process_only' } })
+    try {
+      const entry = smokeSelection(loadScenarioCatalog()).runnable[0]!
+      const [vuln, clean] = await Promise.all([
+        runTwinCell(pool, entry, 'vuln'),
+        runTwinCell(pool, entry, 'clean'),
+      ])
+      assert.equal(vuln.prove.confirmed, true)
+      assert.equal(clean.prove.confirmed, false)
+      assert.equal(pool.size, 2, 'slots grow on demand')
+      assert.ok(pool.inProcessExchanges() > 0)
+      assert.deepEqual(tcpHandleLeaks(baseline), {}, 'no listener or socket was opened')
+      assert.throws(() => pool.cellServices({ kind: 'tcp' }), /needs a tcp pool/)
+      await assert.rejects(pool.ephemeral({ request: () => undefined }), /needs a tcp pool/)
+    } finally {
+      await pool.dispose()
+    }
+    assert.equal(process.env.KOVO_DATA_DIR, priorDataDir, 'dispose() restores the env')
+  })
+
+  it('carries the raw request target and an over-cap whole body, like the TCP lane', async () => {
+    const targets: (string | undefined)[] = []
+    const app: PoolApp = {
+      request: (req, res) => {
+        targets.push(req.url)
+        res.writeHead(200, { 'content-type': 'text/plain' })
+        res.end('x'.repeat(2_000))
+      },
+    }
+    const path = '/files/%2e%2e/notes.txt'
+    const send = async (pool: SeamPool, kind: PoolWire['kind']) => {
+      const lease = await pool.lease(app)
+      const broker = pool.cellServices({ kind }).broker as RequestBroker
+      let whole: number | undefined
+      try {
+        await broker.executeHttp(
+          {
+            hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
+            origin: lease.origin,
+            method: 'GET',
+            pathAndQuery: path,
+            rawWirePath: true,
+            maxBodyBytes: 100,
+            wholeBodyMaxBytes: 10_000,
+            onRawResponse: raw => void (whole = raw.wholeBytes?.length),
+            runId: `lane-${randomUUID()}`,
+          },
+          { origin: lease.origin, tier: 3, allowLocalLab: true, canRead: () => true, audit: () => undefined },
+          new AbortController().signal,
+        )
+      } finally {
+        lease.release()
+        await broker.closeTransport()
+      }
+      return whole
+    }
+    for (const [listenerMode, kind] of [
+      [{ kind: 'tcp', slots: 1 }, 'tcp'],
+      [{ kind: 'in_process_only' }, 'in_process'],
+    ] as const) {
+      const pool = await createSeamPool({ listenerMode })
+      try {
+        assert.equal(await send(pool, kind), 2_000, kind)
+      } finally {
+        await pool.dispose()
+      }
+    }
+    assert.deepEqual(targets, [path, path])
   })
 })

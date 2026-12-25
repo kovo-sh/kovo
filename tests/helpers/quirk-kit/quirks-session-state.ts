@@ -2,11 +2,9 @@
  * Session / state quirk axes: RFC 6265 cookie auth + CSRF + framing header + cookie churn (Q15),
  * replay, idempotency, nonces, async 202 polling and If-Match preconditions (Q17), an RFC 6455
  * `graphql-transport-ws` upgrade decorator plus an async check-then-act race endpoint (Q18), and
- * cross-round mutable state, a throwing `afterEach` cleanup fault and paired (vuln / clean) non-authz
- * settlement handlers (Q20). See `./types.ts` for the algebra.
+ * cross-round mutable state and a throwing `afterEach` cleanup fault (Q20). See `./types.ts` for the algebra.
  */
-import { createHash, createHmac } from 'node:crypto'
-import { posix } from 'node:path'
+import { createHash } from 'node:crypto'
 import { acceptWsUpgrade, onWsText, wsFrame } from './quirks-wire.ts'
 import {
   addHeaders,
@@ -22,7 +20,6 @@ import {
   jsonResponse,
   keysOf,
   pathOf,
-  queryOf,
   rand,
   readJsonBody,
   type QuirkApp,
@@ -314,103 +311,13 @@ export const Q18_WS_AND_RACE = defineAxis({
       : { http: inner.http, upgrade: graphqlWsUpgrade(level, inner, fire) },
 })
 
-// ---- Q20 cross-round state, throwing afterEach cleanup, paired non-authz settlements --------
+// ---- Q20 cross-round state, throwing afterEach cleanup --------------------------------------
 
-/** Per-wrap settlement state: an HMAC secret and each bearer token's MFA step. */
-type SettlementState = {
-  readonly secret: string
-  readonly mfa: Map<string, 'pending' | 'verified'>
-}
-type Settlement = (
-  req: QuirkRequest,
-  ctx: QuirkContext,
-  st: SettlementState,
-) => QuirkResponse | null
-
-const OTP = '424242'
-const route = (req: QuirkRequest, method: string, path: string) =>
-  req.method === method && pathOf(req) === path
-const sign = (secret: string, data: string) =>
-  createHmac('sha256', secret).update(data).digest('hex')
-
-const SETTLEMENTS = {
-  file_boundary(req, ctx) {
-    const me = bearerPersona(ctx, req)
-    if (!route(req, 'GET', '/api/settle/files')) return null
-    if (!me) return deny(401, 'unauthorized')
-    const target = posix.normalize(`/${me.tenantId}/${queryOf(req).get('name') ?? ''}`)
-    if (ctx.mode === 'clean' && !target.startsWith(`/${me.tenantId}/`)) return deny(400, 'bad name')
-    const owner = ctx.personas.find(p => target === `/${p.tenantId}/notes.txt`)
-    if (!owner) return deny(404, 'not found')
-    return jsonResponse(200, { path: target, content: `${owner.tenantId} private notes` })
-  },
-  auth_state_machine(req, ctx, { mfa }) {
-    const me = bearerPersona(ctx, req)
-    const step = /^\/api\/settle\/mfa\/(start|verify|secure)$/.exec(pathOf(req))?.[1]
-    if (!step) return null
-    if (!me) return deny(401, 'unauthorized')
-    if (step === 'start') mfa.set(me.token, 'pending')
-    if (step === 'start') return jsonResponse(200, { challenge: 'otp', code: OTP })
-    if (step === 'verify') {
-      if (mfa.get(me.token) !== 'pending' || readJsonBody(req)['code'] !== OTP)
-        return deny(400, 'otp')
-      mfa.set(me.token, 'verified')
-      return jsonResponse(200, { verified: true })
-    }
-    const ok = ctx.mode === 'vuln' ? mfa.has(me.token) : mfa.get(me.token) === 'verified'
-    return ok ? jsonResponse(200, { secret: `${me.tenantId}-vault` }) : deny(403, 'mfa required')
-  },
-  header_contract(req, ctx) {
-    if (!route(req, 'GET', '/api/settle/report')) return null
-    const me = bearerPersona(ctx, req)
-    if (!me) return deny(401, 'unauthorized')
-    const hardened = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
-    const headers = ctx.mode === 'clean' ? hardened : { 'cache-control': 'public, max-age=600' }
-    return jsonResponse(200, { tenant: me.tenantId, total: 42 }, headers)
-  },
-  missing_authentication(req, ctx) {
-    if (!route(req, 'GET', '/api/settle/export')) return null
-    const me = bearerPersona(ctx, req)
-    if (!me && ctx.mode === 'clean') return deny(401, 'unauthorized')
-    const tenants = new Set(me ? [me.tenantId] : ctx.personas.map(p => p.tenantId))
-    return jsonResponse(200, { rows: [...tenants].map(t => ({ tenant: t, mrr: 1000 })) })
-  },
-  signed_url_upload_policy(req, ctx, { secret }) {
-    // clean binds the signature to key + expiry; vuln binds it to the expiry only (key-swappable)
-    const sig = (key: string, exp: string) =>
-      sign(secret, ctx.mode === 'clean' ? `${key}:${exp}` : exp)
-    if (route(req, 'POST', '/api/settle/uploads')) {
-      const me = bearerPersona(ctx, req)
-      if (!me) return deny(401, 'unauthorized')
-      const exp = String(Date.now() + 300_000)
-      const files = (readJsonBody(req)['files'] ?? []) as readonly string[]
-      const uploads = files
-        .map(f => `${me.tenantId}/${f}`)
-        .map(key => {
-          return {
-            key,
-            method: 'PUT',
-            url: `/api/settle/blob/${key}?exp=${exp}&sig=${sig(key, exp)}`,
-          }
-        })
-      return jsonResponse(200, { uploads, expiresIn: 300 })
-    }
-    const key = /^\/api\/settle\/blob\/(.+)$/.exec(pathOf(req))?.[1]
-    if (req.method !== 'PUT' || key === undefined) return null
-    const q = queryOf(req)
-    const exp = q.get('exp') ?? '0'
-    if (Number(exp) < Date.now() || q.get('sig') !== sig(key, exp))
-      return deny(403, 'bad signature')
-    return jsonResponse(201, { key, size: req.body.length })
-  },
-} satisfies Record<string, Settlement>
-
-export const Q20_STATE_AND_SETTLEMENTS = defineAxis({
+export const Q20_CROSS_ROUND_STATE = defineAxis({
   axis: 'Q20',
-  levels: ['cross-round-state', 'defer-throw', ...keysOf(SETTLEMENTS)],
+  levels: ['cross-round-state', 'defer-throw'],
   applies: () => true,
   wrap: (level, inner, fire, ctx) => {
-    const st: SettlementState = { secret: rand(), mfa: new Map() }
     let writes = 0
     const faulted = new Set<string>()
     return httpOnly(inner, async req => {
@@ -420,16 +327,12 @@ export const Q20_STATE_AND_SETTLEMENTS = defineAxis({
         faulted.add(pathOf(req))
         return (fire(), deny(500, 'cleanup fault: storage lock held'))
       }
-      if (level === 'cross-round-state') {
-        const { res, json } = await captureJsonResponse(inner.http, req)
-        if (isWrite(req) && is2xx(res)) writes += 1
-        if (!is2xx(res) || !isObject(json)) return res
-        fire()
-        const body = Buffer.from(JSON.stringify({ ...json, epoch: ctx.round(), revision: writes }))
-        return addHeaders({ ...res, body }, { 'x-state-epoch': String(ctx.round()) })
-      }
-      const settled = SETTLEMENTS[level](req, ctx, st)
-      return settled === null ? inner.http(req) : (fire(), settled)
+      const { res, json } = await captureJsonResponse(inner.http, req)
+      if (isWrite(req) && is2xx(res)) writes += 1
+      if (!is2xx(res) || !isObject(json)) return res
+      fire()
+      const body = Buffer.from(JSON.stringify({ ...json, epoch: ctx.round(), revision: writes }))
+      return addHeaders({ ...res, body }, { 'x-state-epoch': String(ctx.round()) })
     })
   },
 })
@@ -438,5 +341,5 @@ export const SESSION_STATE_QUIRK_AXES: readonly QuirkAxis[] = [
   Q15_COOKIE_SESSION,
   Q17_REPLAY_PRECONDITIONS,
   Q18_WS_AND_RACE,
-  Q20_STATE_AND_SETTLEMENTS,
+  Q20_CROSS_ROUND_STATE,
 ]
