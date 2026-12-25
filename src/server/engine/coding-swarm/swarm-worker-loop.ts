@@ -10,7 +10,8 @@
  *     full Script API (`kovo-run` probes and proves).
  *   - Each child runs on its OWN signal, `AbortSignal.any([runSignal, child.controller.signal])`: the Root's
  *     `stop_worker` (`stop()`) aborts that one child (status `stopped_by_root`, its reason in the report summary),
- *     never a sibling nor the run; it settles through the same path as any other exit (attempt slot freed, report queued).
+ *     never a sibling nor the run; it settles through the same path as any other exit (attempt slot freed, the board
+ *     leads it still claims reopened, report queued).
  *   - Root messages are targeted board notes (`SwarmBoard.postMessage`); a child reads them through its O(N) scoped
  *     board view before its next turn, in the same session (its KV-cached prefix stays byte-identical). One no turn of
  *     the child read before it settled is listed in its report (`undelivered_messages=#N`), never silently dropped.
@@ -53,7 +54,9 @@ import { errorSummary, hostOnlyPlaneOf, type SwarmWorkspace } from './run-artifa
 import { renderRootWorkerBrief } from './coordinator-prompts.ts'
 import { WorkerSettlementGrace } from './worker-settlement-grace.ts'
 import { messagesPast } from './board-read-cursors.ts'
+import type { CoverageFacts } from './root-coverage-frontier.ts'
 import { boardLeadRows, type OpenBoardLead } from './root-finish-telemetry.ts'
+import { childRoleOf } from './root-session.ts'
 import { refusedWriteLeadSink, type RefusedWriteFrontier } from './refused-write-lead.ts'
 import type {
   RootHostSummary,
@@ -284,6 +287,8 @@ export interface SwarmWorkerPoolOptions {
   readonly board: SwarmBoard
   /** The run's refused shared-explore write frontier (each worker's refusal sink registers into it). */
   readonly refusedWrites: RefusedWriteFrontier
+  /** The run's live source coverage: each Explorer reads its unread directories every turn. */
+  readonly coverage: CoverageFacts
   readonly ledger: SwarmRunLedger
   readonly target: string
   /** Durable transcript session prefix: worker `wN` records under `<prefix>:wN`. */
@@ -607,7 +612,7 @@ export class SwarmWorkerPool {
         workerId,
         area,
         target: o.target,
-        role: { kind: 'child', brief: renderRootWorkerBrief(workerId, w.spec) },
+        role: childRoleOf(w.spec.mode, renderRootWorkerBrief(workerId, w.spec), o.coverage),
         sessionId: `${o.sessionPrefix}:${workerId}`,
         scratchDir,
         ...(workspace ? { workspace } : { hostPlane: hostOnlyPlaneOf(o.scratchRoot) }),
@@ -682,7 +687,7 @@ export class SwarmWorkerPool {
     return w.stopReason !== null && !this.o.signal.aborted ? 'stopped_by_root' : 'aborted'
   }
 
-  /** Record a settled child: attempt slot freed, `stopped` on the board, its report queued, the Root woken. */
+  /** Record a settled child: attempt slot freed, `stopped` on the board (its claims reopen), report queued, Root woken. */
   private settle(w: PoolWorker): void {
     const o = this.o
     const { workerId } = w.spec

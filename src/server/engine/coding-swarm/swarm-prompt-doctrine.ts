@@ -251,6 +251,7 @@ export function sessionKindOf(role: SwarmSessionRole): SwarmSessionKind {
     case 'root':
       return 'root'
     case 'child':
+    case 'explorer':
       return 'child_verify'
     default:
       return assertNever(role, 'SwarmSessionRole')

@@ -219,7 +219,7 @@ class MinimalCodingWorker {
   private readonly progress: TurnProgress | null
   private emptyResets = 0 // fresh sessions the Root's spent empty-response retries opened
   private seenResets = 0 // the checkpoint reset whose resume facts were appended
-  private rootFooter: RootFooterDeltaState = FRESH_ROOT_FOOTER // the Root's per-session footer baseline
+  private roleFooter: RootFooterDeltaState = FRESH_ROOT_FOOTER // the role's per-session footer baseline
   private readonly turnShape = new WorkerTurnShape()
   private readonly leads: SourceLeadEmitter // own board leads + final reply -> the durable run board at emission
   private readonly shellExec: SessionShell // sandbox shell + spill-before-append (feeds the run ledger's shell tally)
@@ -302,8 +302,8 @@ class MinimalCodingWorker {
       // Append-only host progress line (never a rewrite of prior history; the KV-cached prefix stays intact),
       // rendered once the engine threaded the run's budget / deadline in; a fresh session opens with its brief.
       if (this.progress && session.sessionTurns > 0) {
-        const roleFacts = role.roleProgressFacts(this.o.role, this.swarmCounter, this.rootFooter)
-        this.rootFooter = roleFacts.footer
+        const roleFacts = role.roleProgressFacts(this.o.role, this.swarmCounter, this.roleFooter)
+        this.roleFooter = roleFacts.footer
         const content = `${this.progress.line(this.turns)}${roleFacts.text}`
         await session.append({ role: 'user', content }, { metadata: { hostProgress: true } })
       }
@@ -474,11 +474,11 @@ class MinimalCodingWorker {
     await this.appendServedTurn(res, turnStartMs)
   }
 
-  /** A fresh `wN.rK` session's resume facts (latest `r<N>`); the Root's footer re-bases to a full one. */
+  /** A fresh `wN.rK` session's resume facts (latest `r<N>`); the role's footer re-bases to a full one. */
   private async appendResumeFacts(): Promise<void> {
     this.seenResets = this.session.checkpointResets
     const latestRound = this.exploreSeq > 0 ? `r${this.exploreSeq}` : null
-    this.rootFooter = FRESH_ROOT_FOOTER
+    this.roleFooter = FRESH_ROOT_FOOTER
     const content = renderCheckpointResumeFacts({ reset: this.seenResets, latestRound })
     await this.session.append(
       { role: 'user', content },

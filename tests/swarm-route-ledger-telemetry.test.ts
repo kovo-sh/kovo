@@ -20,6 +20,7 @@ import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { foldExploreRound } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
+import { UNTRACKED_COVERAGE_FACTS } from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooterDelta,
@@ -288,6 +289,7 @@ describe('(f) a child re-reads the board before it exits', () => {
       llm,
       board,
       refusedWrites: new RefusedWriteFrontier(),
+      coverage: UNTRACKED_COVERAGE_FACTS,
       ledger: createSwarmRunLedger(),
       target: `${TARGET}/`,
       sessionPrefix: 'link3',
