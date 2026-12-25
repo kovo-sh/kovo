@@ -248,13 +248,12 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
     })
     assert.throws(
       () => users.owner!.fetch('/x', { method: 'POST', role: 'probe' }),
-      (e: unknown) =>
-        e instanceof ProveSandboxApiMisuseError && /no role option/.test(e.message),
+      (e: unknown) => e instanceof ProveSandboxApiMisuseError && /no role option/.test(e.message),
     )
     await users.owner!.fetch('/x', { method: 'POST', json: { a: 1 } })
     await users.owner!.fetch('/y')
     assert.deepEqual(calls, [
-      ['alice', '/x', { method: 'POST', json: { a: 1 } }],
+      ['alice', '/x', { method: 'POST', json: { a: 1 }, redirect: 'manual' }],
       ['alice', '/y'],
     ])
   })

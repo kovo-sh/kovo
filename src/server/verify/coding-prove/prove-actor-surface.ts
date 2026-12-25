@@ -347,7 +347,10 @@ export function kovoUserApi(
   }
 }
 
-const syncMisuse = (problem: string, code: ProveSandboxMisuseCode = 'sandbox_api_misuse'): ProveSandboxApiMisuseError =>
+const syncMisuse = (
+  problem: string,
+  code: ProveSandboxMisuseCode = 'sandbox_api_misuse',
+): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.sync: ${problem}`, KOVO_SYNC_USAGE, code)
 
 /** One thunk's capture slot: `capturing` until its one request is captured, then `released` (requests run live). */

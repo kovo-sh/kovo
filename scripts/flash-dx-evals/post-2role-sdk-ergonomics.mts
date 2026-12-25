@@ -520,9 +520,7 @@ export function grade(input: GraderInput): { readonly pass: true } | GraderFailu
   if (refusals.length > 0) misuse(refusals.join(' | '))
   const retired = legacyDialectsIn(input.code)
   if (retired.length > 0) misuse(`retired spelling: ${[...new Set(retired)].join(', ')}`)
-  const unknown = facts.personaRefs.filter(
-    ref => !PERSONA_IDS.has(ref) && !SLOTS.has(ref),
-  )
+  const unknown = facts.personaRefs.filter(ref => !PERSONA_IDS.has(ref) && !SLOTS.has(ref))
   if (unknown.length > 0) misuse(`unknown persona id: ${unknown.join(', ')}`)
 
   const wanted = scenario.task === 'prove' ? 1 : 0

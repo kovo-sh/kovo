@@ -120,12 +120,19 @@ console.log('statuses', control.status, probe.status)`,
 
 describe('SDK-surface preflight: hard-refuse ONLY kovo.d.ts misuse', () => {
   it('refuses an unknown member of the SDK global kovo and of any SDK result', () => {
-    const top = preflightProofTypeScript(`const r = await kovo.htttp('alice', '/x')\nvoid r`, 'body', UNBOUND_PERSONAS)
+    const top = preflightProofTypeScript(
+      `const r = await kovo.htttp('alice', '/x')\nvoid r`,
+      'body',
+      UNBOUND_PERSONAS,
+    )
     assert.equal(top.ok, false)
     assert.deepEqual(codesOf(top.hardErrors), [2551])
     assert.deepEqual(top.hardErrors[0]?.at, { line: 1, column: 22 })
     const nested = preflightProofTypeScript(
-      `const r = await kovo.user('alice').fetch('/x')\nconsole.log(r.data)`, 'body', UNBOUND_PERSONAS)
+      `const r = await kovo.user('alice').fetch('/x')\nconsole.log(r.data)`,
+      'body',
+      UNBOUND_PERSONAS,
+    )
     assert.equal(nested.ok, false)
     assert.deepEqual(codesOf(nested.hardErrors), [2339])
     const out = lint(`const a = 1\nawait kovo.patch('alice', '/api/projects/7', { title: 'x' })`)
@@ -140,7 +147,10 @@ describe('SDK-surface preflight: hard-refuse ONLY kovo.d.ts misuse', () => {
   })
 
   it('refuses an SDK call missing a required argument; excess arguments stay advisory', () => {
-    assert.deepEqual(codesOf(preflightProofTypeScript(`kovo.mint()`, 'body', UNBOUND_PERSONAS).hardErrors), [2554])
+    assert.deepEqual(
+      codesOf(preflightProofTypeScript(`kovo.mint()`, 'body', UNBOUND_PERSONAS).hardErrors),
+      [2555],
+    )
     assert.equal(lint(`kovo.mint()`)?.diagnostic.code, 'sandbox_api_misuse')
     // A checking callee refuses excess arguments at run time with its own usage line (`kovo.bind`, `kovo.ws`).
     const excess = preflightProofTypeScript(`kovo.user('alice', 'bob')`, 'body', UNBOUND_PERSONAS)
@@ -213,7 +223,7 @@ describe('chain: prove-host -> script preflight -> ts preflight -> type_error fr
       script: `const r = await kovo.user('alice').fetch('/x')\nawait kovo.htttp('alice', '/y')\nvoid r`,
     })
     assert.equal(out.preflightRefused, true)
-    assert.equal(out.reasonCode, 'script_error')
+    assert.equal(out.reasonCode, 'sandbox_api_misuse')
     assert.equal(out.errorClass, 'script_error')
     assert.deepEqual(sent, [])
     assert.equal(out.typeError?.at, 'script:2:12')
@@ -266,7 +276,7 @@ describe('Gate 1 Flash DX eval spec: pre-kernel attrition', () => {
     assert.deepEqual(graded('invoice-cross-org-write', NOISY_INVOICE), { pass: true })
     const misuse = graded('rbac-project-rename', MISUSE_RBAC)
     assert.equal(misuse.pass, false)
-    assert.equal(!misuse.pass && misuse.failureClass, 'prekernel:script_error')
+    assert.equal(!misuse.pass && misuse.failureClass, 'prekernel:sandbox_api_misuse')
     const unmarked = graded(
       'notes-cross-tenant-read',
       `await kovo.user('bob').fetch('/api/v2/notes/1')`,
@@ -354,7 +364,7 @@ describe('Gate 1 Flash DX eval spec: pre-kernel attrition', () => {
         'config-auth-boundary': [],
         'notes-cross-tenant-read': [],
         'invoice-cross-org-write': [],
-        'rbac-project-rename': ['grader:prekernel:script_error'],
+        'rbac-project-rename': ['grader:prekernel:sandbox_api_misuse'],
       },
     )
   })

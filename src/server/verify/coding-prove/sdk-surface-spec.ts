@@ -180,7 +180,8 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     opts: NO_OPTS,
     optsRequired: false,
     returns: 'string',
-    doc: 'Canary absolute URL an open redirect must send the client to (3xx, refresh, or post-submit script navigation).\n' +
+    doc:
+      'Canary absolute URL an open redirect must send the client to (3xx, refresh, or post-submit script navigation).\n' +
       'Other spellings carry its host: `new URL(canary).host`, `//${new URL(canary).host}`.',
   },
   archiveEntryCanary: {

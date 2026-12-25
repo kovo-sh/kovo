@@ -143,7 +143,11 @@ export function crossSiteActionCustody(): LiveNavCustody {
   })
 }
 
-export const misuse = (problem: string, usage = PAGE_USAGE, code: ProveSandboxMisuseCode = 'sandbox_api_misuse'): never => {
+export const misuse = (
+  problem: string,
+  usage = PAGE_USAGE,
+  code: ProveSandboxMisuseCode = 'sandbox_api_misuse',
+): never => {
   throw new ProveSandboxApiMisuseError(`live page: ${problem}`, usage, code)
 }
 

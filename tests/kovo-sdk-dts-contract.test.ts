@@ -119,7 +119,7 @@ function compile(files: Readonly<Record<string, string>>): string[] {
 describe('kovo.d.ts proof-script SDK contract', () => {
   const dts = renderKovoSdkDts()
 
-  it('documents formatted canaries: every format at its runtime width, the required kind, and the uuid mutation refusal', () => {
+  it('documents formatted canaries: every format at its runtime width and the uuid mutation refusal', () => {
     const flat = dts.replace(/\s*\n\s*\*\s*/g, ' ')
     for (const kind of ['victimCanary', 'mutationCanary'] as const) {
       const width = (format: 'slug' | 'email' | 'httpsUrl') => canarySecretBytesOf(kind, format) * 2
@@ -130,17 +130,13 @@ describe('kovo.d.ts proof-script SDK contract', () => {
     assert.match(flat, /formatted victimCanary seeds the owner's object in every mode/)
     assert.doesNotMatch(flat, /baseline object id \(read mode\)/)
     assert.match(flat, /A uuid mutationCanary is refused at mint .*use `format: 'slug'`/)
-    assert.match(
-      flat,
-      /`kind` is required: `'owner'` = .*the value an owner plants in `victimSetup`/,
-    )
     const mintDoc =
       renderProveSdkDocs().find(d => d.file === '03-mint-and-handles.md')?.markdown ?? ''
     assert.match(
       mintDoc,
       /Strict fields \(slug \/ email \/ uuid \/ httpsUrl\) take a formatted mint/,
     )
-    assert.match(mintDoc, /kovo\.mint\.canary\(\{ kind: 'owner', format: 'slug' \}\)/)
+    assert.match(mintDoc, /kovo\.mint\('victimCanary', \{ format: 'slug' \}\)/)
   })
 
   it('is deterministic and transpiles without syntax errors', () => {
@@ -196,8 +192,8 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         const live: string = kovo.mint('oobCanary', { carrier: 'json', reply: new Response('a') })
         const inert: string = kovo.mint('oobCanary', { carrier: 'inert' })
         const urls: string[] = [kovo.mint('corsCanaryOrigin'), kovo.mint('redirectCanary')]
-        const password: string = kovo.mint('passwordCanary', { persona: 'alice' })
-        console.log('typed', [typed, live, inert, urls, password, kovo.mint('mathChallenge', { challengeId: 'c1' }).expr])
+        const password = kovo.mint('passwordCanary', { persona: 'alice' })
+        console.log('typed', [typed, live, inert, urls, password.kind, kovo.mint('mathChallenge').challengeId])
         // @ts-expect-error: an unknown option key of a known kind
         kovo.mint('victimCanary', { kind: 'owner' })
         // @ts-expect-error: kovo.mint is one keyed call, never a namespace

@@ -317,7 +317,8 @@ function createRealmMembrane(
         if (typeof fn === 'function') Object.defineProperty(copy, sym, { value: toRealm(fn) })
       }
       // Non-enumerable host methods (fetch-style response `headers.get` / `forEach`, a `KovoUser`'s `fetch` and its
-      // `EventSource` class) cross as non-enumerable wrapped realm values, so key enumeration of the copy still lists only the record's data.
+      // `EventSource` class) cross as non-enumerable wrapped realm values, so key enumeration of the copy still lists
+      // only the record's data.
       for (const key of Object.getOwnPropertyNames(v)) {
         const desc = Object.getOwnPropertyDescriptor(v, key)
         const method =

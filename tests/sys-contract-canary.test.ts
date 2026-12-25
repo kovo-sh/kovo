@@ -447,8 +447,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: 'f73b0d09a6b46751a0649330a96168ec3bb754b192d18ca620a6c15f294456b8',
-    child_verify: '9a4033e0b498a158d52b37786e0494ef4e7b380326d6834071504e8bfbc88883',
+    root: 'b50266ca3550f71e78ad6cd53cabb3349a7611015e8aebf089befa2e96776b3e',
+    child_verify: 'dff3132b6be3d14fbb01ff721fa8d358d55bad88788c59ace445370846254afb',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2127,7 +2127,7 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
   )
   // Neither user.fetch nor kovo.http takes a `role`: kovo.diff arms / kovo.bind attribute every slot.
   assert.ok(dts.includes('fetch(url: string | KovoPageRequest, init?: KovoFetchInit)'))
-  assert.ok(dts.includes("type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body' | 'headers'>"))
+  assert.ok(dts.includes("type KovoFetchInit = Omit<KovoHttpOptions, 'body' | 'headers'>"))
   const httpOptions = /interface KovoHttpOptions \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
   assert.match(httpOptions, /csrf\?: 'auto' \| 'omit'/)
   assert.doesNotMatch(httpOptions, /\brole\?:/)
@@ -2136,7 +2136,7 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
       'function afterEach(fn: (ctx: { readonly mutatedUsers: readonly KovoUser[] }) => unknown): void',
     ),
   )
-  assert.ok(dts.includes('redirect(opts?: { format?: "url" | "protocolRelative" | "host" })'))
+  assert.ok(dts.includes('redirectCanary: { opts: Record<string, never>; returns: string }'))
   const docs = renderProveSdkDocs()
   assert.ok(docs.find(d => d.file === '02-users-and-fetch.md')?.markdown.includes('await kovo.diff({'))
   for (const d of docs) assert.doesNotMatch(d.markdown, /\.fetch\([^\n]*\brole\s*:/, d.file)
@@ -2159,7 +2159,7 @@ test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d
     send: async () => ({ status: 200, headers: {}, body: '{}' }),
   })
   const { state, vmContext } = openRoundSandbox(core, 1, 1, { args: {} }, new Set(), new Map(), [], PROOF_ROUND_IO, null)
-  const keysOf = (expr: string) => [...(runInContext(`Object.keys(${expr})`, vmContext) as string[])].sort()
+  const keysOf = (expr: string) => [...(runInContext(`Object.getOwnPropertyNames(${expr})`, vmContext) as string[])].sort()
   const [runtime, runtimeUsers, runtimeUser] = [keysOf('kovo'), keysOf('kovo.users'), keysOf('kovo.users.anon')]
   state.clock.end()
   const sf = ts.createSourceFile('kovo.d.ts', renderKovoSdkDts(), ts.ScriptTarget.Latest, true)

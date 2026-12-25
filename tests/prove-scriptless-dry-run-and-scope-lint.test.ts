@@ -120,10 +120,15 @@ describe('script preflight: only facts the runtime is certain to throw on', () =
     assert.deepEqual(sent, [])
   })
 
-  it('never refuses option typos, implicit globals or strictness noise (no static guess)', () => {
+  it('refuses an option typo, never an implicit global or a computed init (no static guess)', () => {
+    for (const key of ['data', 'followRedirects'])
+      assert.equal(
+        lint(`await kovo.http('alice', '/x', { ${key}: true })`)?.kind,
+        'sandbox_api_misuse',
+        key,
+      )
     for (const script of [
-      `await kovo.http('alice', '/x', { method: 'POST', data: { a: 1 } })`,
-      `await kovo.http('alice', '/x', { followRedirects: true })`,
+      `const init = { data: { a: 1 } }; await kovo.http('alice', '/x', { ...init })`,
       `tmp = 1; return tmp`,
     ])
       assert.equal(lint(script), null, script)

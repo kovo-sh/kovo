@@ -81,7 +81,7 @@ const BAD: Readonly<Record<string, { readonly code: string; readonly failureClas
       'kovo.bind({ control: await anon',
       'kovo.bind({ anon: await anon',
     ),
-    failureClass: 'ts-typecheck:tsc',
+    failureClass: 'ts-typecheck:sandbox_api_misuse',
   },
   'formatted-mint': {
     code: GOOD['formatted-mint']!.replace(

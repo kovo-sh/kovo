@@ -17,15 +17,25 @@ import {
   parseBoundedBudgetEnv,
   resolveBoundedBudgetCap,
 } from './core/budgets/run-safety-budgets-bounds.ts'
-import { runBoundedParallel, runKeyedExclusive, settledValuesOrThrow } from './core/budgets/run-safety-budgets-parallel.ts'
-import { RUN_SAFETY_BUDGET_DEFAULTS, RUN_SAFETY_BUDGET_HARD_CEILINGS } from './core/budgets/run-safety-budgets-run-scale.ts'
+import {
+  runBoundedParallel,
+  runKeyedExclusive,
+  settledValuesOrThrow,
+} from './core/budgets/run-safety-budgets-parallel.ts'
+import {
+  RUN_SAFETY_BUDGET_DEFAULTS,
+  RUN_SAFETY_BUDGET_HARD_CEILINGS,
+} from './core/budgets/run-safety-budgets-run-scale.ts'
 import { MAX_REDACT_INPUT_BYTES } from './core/redact/redact-heuristic.ts'
 
 export { DEFAULT_MAX_TUNNEL_LIFETIME_MS, parseBoundedBudgetEnv, resolveBoundedBudgetCap }
 export { runBoundedParallel, runKeyedExclusive, settledValuesOrThrow }
 export type { BoundedSettled } from './core/budgets/run-safety-budgets-parallel.ts'
 export {
-  RUN_SAFETY_BUDGET_DEFAULTS, RUN_SAFETY_BUDGET_ENV_KEYS, RUN_SAFETY_BUDGET_HARD_CEILINGS, resolveAssignmentLeaseBudget,
+  RUN_SAFETY_BUDGET_DEFAULTS,
+  RUN_SAFETY_BUDGET_ENV_KEYS,
+  RUN_SAFETY_BUDGET_HARD_CEILINGS,
+  resolveAssignmentLeaseBudget,
   resolveRunSafetyBudgets,
 } from './core/budgets/run-safety-budgets-run-scale.ts'
 export type {
@@ -36,15 +46,23 @@ export type {
   RunSafetyBudgets,
 } from './core/budgets/run-safety-budgets-run-scale.ts'
 export {
-  DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS, DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS, DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS,
+  DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS,
+  DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS,
+  DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS,
   resolveDataAccessObligationScanBudgets,
 } from './core/budgets/run-safety-budgets-whitebox.ts'
 export type { DataAccessObligationScanBudgets } from './core/budgets/run-safety-budgets-whitebox.ts'
 export {
   PREPASS_REQUEST_SHARE_DEFAULTS,
-  RUN_WALL_CLOCK_BUDGET_DEFAULTS, RUN_WALL_CLOCK_BUDGET_ENV_KEYS, RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS,
-  RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_ENV_KEYS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
-  resolvePrepassRequestCeiling, resolveRunWallClockBudget, resolveRunWorkerConcurrency,
+  RUN_WALL_CLOCK_BUDGET_DEFAULTS,
+  RUN_WALL_CLOCK_BUDGET_ENV_KEYS,
+  RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS,
+  RUN_WORKER_CONCURRENCY_DEFAULTS,
+  RUN_WORKER_CONCURRENCY_ENV_KEYS,
+  RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
+  resolvePrepassRequestCeiling,
+  resolveRunWallClockBudget,
+  resolveRunWorkerConcurrency,
 } from './core/budgets/run-safety-budgets-workload.ts'
 export type {
   ResolvedPrepassRequestCeiling,
@@ -69,7 +87,10 @@ export const HARD_MAX_SEAL_ATTEMPTS = RUN_SAFETY_BUDGET_HARD_CEILINGS.maxSealAtt
 // `closeGraceMs` after the pass ended (or its wall). No case count is capped: `--budget-usd` (`checkRunLimit`) and this
 // wall are the review's only limits.
 export const TIER2_JUDGED_WALL_DEFAULTS = {
-  minMs: 180_000, wallFraction: 0.35, perLeadMs: 120_000, closeGraceMs: 15_000,
+  minMs: 180_000,
+  wallFraction: 0.35,
+  perLeadMs: 120_000,
+  closeGraceMs: 15_000,
 } as const
 export const TIER2_JUDGED_WALL_HARD_CEILINGS = { maxWallMs: 1_800_000 } as const
 /** How long a run drain waits for a deadline review (its wall ceiling + close grace); the review's own wall ends it sooner. */
@@ -189,12 +210,18 @@ export const MAX_PROVIDER_STALL_CREDIT_MS = 300_000
 
 /** The run's provider-stall credit ceiling: `min(maxDurationMs, MAX_PROVIDER_STALL_CREDIT_MS)` (unknown duration: the constant). */
 export function resolveProviderStallCreditCeilingMs(maxDurationMs: number | undefined): number {
-  const runMs = typeof maxDurationMs === 'number' && Number.isFinite(maxDurationMs) && maxDurationMs > 0 ? maxDurationMs : Infinity
+  const runMs =
+    typeof maxDurationMs === 'number' && Number.isFinite(maxDurationMs) && maxDurationMs > 0
+      ? maxDurationMs
+      : Infinity
   return Math.floor(Math.min(runMs, MAX_PROVIDER_STALL_CREDIT_MS))
 }
 
 // ---- C18 per-turn LLM provider timeout budget: lives with the other LLM runtime budgets (re-exported) ----
-export { LLM_TURN_TIMEOUT_BOUNDS, resolveLlmTurnTimeoutBudgets } from './core/budgets/run-safety-budgets-llm.ts'
+export {
+  LLM_TURN_TIMEOUT_BOUNDS,
+  resolveLlmTurnTimeoutBudgets,
+} from './core/budgets/run-safety-budgets-llm.ts'
 export type { LlmTurnTimeoutBudgets } from './core/budgets/run-safety-budgets-llm.ts'
 
 // ---- Council 12 Wave 1A: finite branch turns & proof-compiler ceilings ----
@@ -213,7 +240,10 @@ export const WITNESS_FLIGHT_MAX_STRUCTURAL_NODES = 131_072
  * (`maxListingDepth` depth, `maxListingRefs` unique refs); a clipped walk emits `verify.secondary_fk.body_scan_truncated`.
  */
 export const SECONDARY_FK_SCAN_BUDGETS = {
-  maxDepth: 6, maxArrayElements: 64, maxListingDepth: 8, maxListingRefs: 4096,
+  maxDepth: 6,
+  maxArrayElements: 64,
+  maxListingDepth: 8,
+  maxListingRefs: 4096,
 } as const
 export { PHASE0_ROOT_PROBE_BUDGETS } from './core/budgets/run-safety-budgets-transport.ts'
 export { REQUEST_BODY_MAX_BYTES } from './core/budgets/request-body-budget.ts'
@@ -403,8 +433,12 @@ export function resolveProveRoundTimeoutMs(
   remainingRunWallMs: number | null,
 ): { readonly timeoutMs: number; readonly bound: ProveRoundTimeoutBound } {
   const runMs = remainingRunWallMs ?? Infinity
-  const timeoutMs = Math.max(1, Math.floor(Math.min(requestedMs, MAX_PROVE_ROUND_TIMEOUT_MS, runMs)))
-  if (requestedMs <= Math.min(MAX_PROVE_ROUND_TIMEOUT_MS, runMs)) return { timeoutMs, bound: 'requested' }
+  const timeoutMs = Math.max(
+    1,
+    Math.floor(Math.min(requestedMs, MAX_PROVE_ROUND_TIMEOUT_MS, runMs)),
+  )
+  if (requestedMs <= Math.min(MAX_PROVE_ROUND_TIMEOUT_MS, runMs))
+    return { timeoutMs, bound: 'requested' }
   return { timeoutMs, bound: runMs < MAX_PROVE_ROUND_TIMEOUT_MS ? 'run_wall' : 'registered_max' }
 }
 // ---- C65 W0-K2: kernel-owned `oob_custody` grace mirrors + plane-decode ceilings (pure kernel: no import edge) ----
@@ -437,7 +471,11 @@ export const ORIGIN_RECOVERY_PROBE_BUDGETS = {
  * `coldBootMultiplier`, clamped to `[defaultMs, hardMaxMs]`. The run's own end (deadline / abort / finish) cancels the
  * wait earlier.
  */
-const ORIGIN_RESTART_GRACE_BUDGET = { defaultMs: 60_000, hardMaxMs: 120_000, coldBootMultiplier: 2.5 } as const
+const ORIGIN_RESTART_GRACE_BUDGET = {
+  defaultMs: 60_000,
+  hardMaxMs: 120_000,
+  coldBootMultiplier: 2.5,
+} as const
 const ORIGIN_RESTART_GRACE_ENV_KEY = 'KOVO_ORIGIN_RESTART_GRACE_MS'
 /** Measured restart evidence for one target origin (`null`: never measured). */
 export interface OriginRestartEvidence {
@@ -498,7 +536,9 @@ export function resolveLabForkStandbyDepth(load: LabForkStandbyLoad): number {
   const wanted = Math.max(defaultDepth, demand) + (slow ? 1 : 0)
   // An unusable estimate bounds nothing: keep the default depth.
   const fitting =
-    forkMemoryBytes > 0 ? Math.floor(MAX_LAB_CONTAINER_MEMORY_BYTES / forkMemoryBytes) : defaultDepth
+    forkMemoryBytes > 0
+      ? Math.floor(MAX_LAB_CONTAINER_MEMORY_BYTES / forkMemoryBytes)
+      : defaultDepth
   return Math.max(defaultDepth, Math.min(wanted, fitting))
 }
 
@@ -614,4 +654,3 @@ export function resolveMaxPooledBrowserContexts(
     env,
   )
 }
-

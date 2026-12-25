@@ -183,7 +183,9 @@ function requestShapeOf(args: readonly unknown[]): {
   const persona = args.length > 1 ? personaIdOf(first) : first
   if (typeof persona === 'string') {
     if (typeof second === 'string' && typeof third === 'string')
-      throw misuse("the method goes in the url string ('POST /path') or in the init ({ method: 'POST' })")
+      throw misuse(
+        "the method goes in the url string ('POST /path') or in the init ({ method: 'POST' })",
+      )
     if (args.length > 3) throw misuse(`expected at most 3 arguments, got ${args.length}`)
     if (args.length === 3) {
       if (typeof second !== 'string') throw misuse('a 3rd options argument needs a url string 2nd')

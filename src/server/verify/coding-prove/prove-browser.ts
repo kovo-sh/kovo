@@ -148,7 +148,11 @@ export interface CreateProveBrowserApiOptions {
   readonly scratch?: Omit<RuntimeBrowserScratch, 'onCounter'>
 }
 
-function misuse(problem: string, usage: string, reasonCode: ProveSandboxMisuseCode = 'sandbox_api_misuse'): never {
+function misuse(
+  problem: string,
+  usage: string,
+  reasonCode: ProveSandboxMisuseCode = 'sandbox_api_misuse',
+): never {
   throw new ProveSandboxApiMisuseError(problem, usage, reasonCode)
 }
 

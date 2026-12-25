@@ -8,7 +8,8 @@
  *     (< 2 tenants and no same-tenant peer pair); tenancy `read` always passes (anonymous probes);
  *   - compile: a script V8 cannot compile on the rounds' exact compile path;
  *   - SDK surface: `kovo.d.ts` misuse `tsc --strict` proves (`sandbox_api_misuse`: an unknown member or option key, a
- *     refused string literal such as an unknown persona id, a missing required argument) and an unguarded call of a name the sandbox realm does not define (`setTimeout`, `new AbortController()`),
+ *     refused string literal such as an unknown persona id, a missing required argument) and an unguarded call
+ *     of a name the sandbox realm does not define (`setTimeout`, `new AbortController()`),
  *     `prove-ts-preflight.ts`; every other strict diagnostic is an advisory line of the refusal, or of the round's own
  *     later `script_error` ({@link preflightAdvisoriesOf}).
  * An explore round's script passes the same compile + SDK surface check ({@link preflightExploreScript}).
@@ -17,7 +18,10 @@
  */
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { ExploreScriptErrorInfo, ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  ExploreScriptErrorInfo,
+  ProofScriptInput,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { compileProveScript, describeProveScriptError, scriptLineOf } from './prove-explore.ts'
@@ -245,7 +249,8 @@ function hardErrorTextOf(e: TsPreflightHardError): {
       return {
         code: 'sandbox_api_misuse',
         lead: 'kovo.d.ts misuse',
-        expected: 'every kovo.* member, option key and argument exactly as /kovo-sdk/kovo.d.ts declares it',
+        expected:
+          'every kovo.* member, option key and argument exactly as /kovo-sdk/kovo.d.ts declares it',
         repair: 'fix the kovo.* call against /kovo-sdk/kovo.d.ts',
       }
     case 'undefined_global':

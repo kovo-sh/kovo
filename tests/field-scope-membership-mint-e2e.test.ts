@@ -133,10 +133,7 @@ describe('field_scope_rls membership mode settles through the real host + untouc
   })
 
   it('the membershipDecoy mint refuses a value that is not a round-minted owner canary', async () => {
-    for (const permutes of [
-      "kovo.mint('mutationCanary')",
-      "'kovo_tc_not_minted_here'",
-    ]) {
+    for (const permutes of ["kovo.mint('mutationCanary')", "'kovo_tc_not_minted_here'"]) {
       const script = `kovo.mint('membershipDecoy', { permutes: ${permutes} })`
       const out = await prove(script, 'vuln')
       assert.equal(out.confirmed, false)

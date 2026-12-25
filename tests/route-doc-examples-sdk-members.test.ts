@@ -33,6 +33,9 @@ test('every route doc mode example calls only kovo.d.ts-declared members', () =>
 
 test('the preflight flags an undeclared cross-site page member (the guard is not vacuous)', () => {
   const { hardErrors, warnings } = preflightProofTypeScript(
-    'const xs = await kovo.crossSite()\nconst page = await xs.newPage()\nawait page.waitForTimeout(500)', 'body', UNBOUND_PERSONAS)
+    'const xs = await kovo.crossSite()\nconst page = await xs.newPage()\nawait page.waitForTimeout(500)',
+    'body',
+    UNBOUND_PERSONAS,
+  )
   assert.ok([...hardErrors, ...warnings].some(d => MISSING_MEMBER.has(d.code)))
 })

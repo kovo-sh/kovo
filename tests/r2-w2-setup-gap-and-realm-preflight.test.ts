@@ -125,14 +125,21 @@ describe('4. kovo.mint requires its kind', () => {
 
   it('both kinds pass the preflight', () => {
     for (const kind of ['victimCanary', 'mutationCanary'])
-      assert.equal(preflightProofTypeScript(`kovo.mint('${kind}')`, 'body', UNBOUND_PERSONAS).ok, true)
+      assert.equal(
+        preflightProofTypeScript(`kovo.mint('${kind}')`, 'body', UNBOUND_PERSONAS).ok,
+        true,
+      )
   })
 })
 
 describe('5. realm-exact preflight globals', () => {
   /** The names among `names` the preflight reports as undefined in the realm. */
   const undefinedOf = (names: readonly string[]): string[] => {
-    const { warnings } = preflightProofTypeScript(names.map(n => `void ${n}`).join('\n'), 'body', UNBOUND_PERSONAS)
+    const { warnings } = preflightProofTypeScript(
+      names.map(n => `void ${n}`).join('\n'),
+      'body',
+      UNBOUND_PERSONAS,
+    )
     return warnings
       .filter(w => w.message.includes('is not defined'))
       .map(w => names[w.at.line - 1]!)

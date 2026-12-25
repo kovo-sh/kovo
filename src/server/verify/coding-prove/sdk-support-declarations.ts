@@ -44,7 +44,10 @@ interface KovoHttpOptions {
   /** Url-encoded (a FormData File entry throws: use \`body\`); a \`null\` / \`undefined\` field is omitted. */
   form?: Record<string, string | number | boolean | readonly (string | number | boolean)[] | null | undefined> | URLSearchParams | FormData | null
   bodyBase64?: string
-  multipart?: ReadonlyArray<{ name: string; value?: string; base64?: string; filename?: string; contentType?: string }>
+  /** Each part: text (\`value\`, or \`content\`) or canonical base64 bytes (\`base64\`, or \`contentBase64\`). */
+  multipart?: ReadonlyArray<{
+    name: string; value?: string; content?: string; base64?: string; contentBase64?: string; filename?: string; contentType?: string
+  }>
   /** Do not send the target Origin header. */
   skipOrigin?: boolean
   /**
@@ -87,7 +90,10 @@ interface KovoUser extends KovoPersona, KovoJar {
    * replays its events in order (\`open\`, \`message\` / named events), then the stream ends: \`readyState\` CLOSED plus
    * one \`error\` event, never a reconnect. Collect with \`es.onmessage\` and settle on \`es.onerror\`.
    */
-  readonly EventSource: new (url: string | URL, init?: { withCredentials?: boolean }) => KovoEventSource
+  readonly EventSource: {
+    new (url: string | URL, init?: { withCredentials?: boolean }): KovoEventSource
+    readonly CONNECTING: 0; readonly OPEN: 1; readonly CLOSED: 2
+  }
 }
 ${KOVO_EVENT_SOURCE_DECLARATIONS}
 interface KovoUsers {
@@ -349,6 +355,9 @@ interface KovoBindSlots extends KovoBindParamKeys, Partial<Record<KovoBindSlot, 
   control?: KovoExchangeRef
   /** Preparation write: binds \`victimSetup\` when it planted an owner canary, else stays unbound. */
   setup?: KovoExchangeRef
+  /** Source role guard \`relPath:line\` (advisory: it never binds a verdict). */
+  guardAnchor?: string
+  guardScope?: 'target' | 'sibling'
 ${KOVO_BIND_ARRAY_LINES}
   params?: KovoBindParams
 }

@@ -439,9 +439,13 @@ export function mintPrgWitnessCanary(
 function mintOptionsOf(kind: ProveMintKind, raw: unknown): Record<string, unknown> | undefined {
   if (raw === undefined) return undefined
   const keys: readonly string[] = SDK_MINT_SPECS[kind].optionKeys
-  const usage = keys.length > 0 ? `kovo.mint("${kind}", { ${keys.join(', ')} })` : `kovo.mint("${kind}")`
+  const usage =
+    keys.length > 0 ? `kovo.mint("${kind}", { ${keys.join(', ')} })` : `kovo.mint("${kind}")`
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
-    throw new ProveSandboxApiMisuseError(`kovo.mint("${kind}"): options must be a plain object`, usage)
+    throw new ProveSandboxApiMisuseError(
+      `kovo.mint("${kind}"): options must be a plain object`,
+      usage,
+    )
   const opts = raw as Record<string, unknown>
   const unknown = Object.keys(opts).filter(k => !keys.includes(k))
   if (unknown.length > 0)

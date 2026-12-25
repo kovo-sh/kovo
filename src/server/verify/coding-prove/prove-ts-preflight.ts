@@ -192,6 +192,17 @@ function sdkConstituents(t: ts.Type): readonly ts.Type[] {
   return parts.every(sdkType) ? parts : []
 }
 
+/** `symbol` is declared by the SDK or the realm-exact globals (`Response`), never only by the ES2022 lib. */
+const declaredForRealm = (symbol: ts.Symbol): boolean =>
+  symbol.declarations?.some(d => [SDK_FILE, REALM_FILE].includes(d.getSourceFile().fileName)) ??
+  false
+
+/**
+ * The SDK / realm declarations are the whole of `t`. A type extending a lib one (`KovoIterableList`) inherits the ES2022
+ * view of it, which the realm's V8 may outgrow (`entries().toArray()`), so a member it lacks proves nothing.
+ */
+const declaresEveryMember = (t: ts.Type): boolean => t.getProperties().every(declaredForRealm)
+
 /** The declared member names of an SDK receiver, as the refusal lists them. */
 const membersOf = (parts: readonly ts.Type[]): string =>
   [...new Set(parts.flatMap(p => p.getProperties().map(s => s.getName())))].join(', ')
@@ -212,7 +223,8 @@ function sdkUnknownMember(
   )
   if (read === undefined) return null
   const parts = sdkConstituents(checker.getTypeAtLocation(read.expression))
-  if (parts.length === 0 || parts.some(p => p.getProperty(read.name.text) !== undefined)) return null
+  if (parts.length === 0 || !parts.every(declaresEveryMember)) return null
+  if (parts.some(p => p.getProperty(read.name.text) !== undefined)) return null
   return { note: `members: ${membersOf(parts)}` }
 }
 
@@ -232,12 +244,11 @@ function sdkExcessKey(
   return parts.length === 0 ? null : { note: `keys: ${membersOf(parts)}` }
 }
 
-/** The string literals (and template patterns) a parameter type admits, as TypeScript spells them. */
+/** The string literals a parameter type admits, as TypeScript spells them (template patterns are not listed). */
 const stringValuesOf = (checker: ts.TypeChecker, t: ts.Type): readonly string[] => {
   const base = checker.getBaseConstraintOfType(t) ?? t
-  const literal = ts.TypeFlags.StringLiteral | ts.TypeFlags.TemplateLiteral
   return (base.isUnion() ? base.types : [base])
-    .filter(p => (p.flags & literal) !== 0)
+    .filter(p => (p.flags & ts.TypeFlags.StringLiteral) !== 0)
     .map(p => checker.typeToString(p))
 }
 
@@ -261,7 +272,9 @@ function sdkRefusedLiteral(
     const values = new Set(
       params.flatMap(p => stringValuesOf(checker, checker.getTypeOfSymbolAtLocation(p, call))),
     )
-    return { note: values.size === 0 ? 'no string is taken here' : `values: ${[...values].join(', ')}` }
+    const taken =
+      values.size === 0 ? 'no string is taken here' : `values: ${[...values].join(', ')}`
+    return { note: `got ${JSON.stringify(arg.text)}; ${taken}` }
   }
   return null
 }
@@ -481,7 +494,11 @@ function scriptProbesOrDefines(sf: ts.SourceFile, name: string): boolean {
 }
 
 /** The SDK misuse `d` proves, or `null` (then it is advisory, or an undefined global). */
-function sdkMisuseOf(checker: ts.TypeChecker, sf: ts.SourceFile, d: ts.Diagnostic): SdkMisuse | null {
+function sdkMisuseOf(
+  checker: ts.TypeChecker,
+  sf: ts.SourceFile,
+  d: ts.Diagnostic,
+): SdkMisuse | null {
   if (d.start === undefined) return null
   const chain = nodesAt(sf, d.start)
   if (UNKNOWN_MEMBER_CODES.has(d.code)) return sdkUnknownMember(checker, chain, d.start, sf)
@@ -533,7 +550,8 @@ export const tsPreflightLineOf = (f: TsPreflightFinding): string =>
 
 /**
  * `tsc --strict` of `source` against `kovo.d.ts`, the `personas` of its run and the realm's globals: `ok: false` only on
- * SDK misuse (an unknown member or key, a refused string literal, a missing required argument) or an unguarded call of a name the realm does not define; every
+ * SDK misuse (an unknown member or key, a refused string literal, a missing required argument) or an unguarded
+ * call of a name the realm does not define; every
  * other diagnostic is an advisory warning. Deterministic in its input (process-level parse caches and a one-entry memo).
  */
 export function preflightProofTypeScript(

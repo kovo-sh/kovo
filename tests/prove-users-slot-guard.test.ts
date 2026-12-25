@@ -63,7 +63,7 @@ describe('kovo.users fixed slot map guard', () => {
   it('an array method read throws a TypeError pointing at kovo.users.all', async () => {
     for (const method of ['find', 'map', 'filter', 'forEach']) {
       const [name, isTypeError, message] = (await thrown(
-        `kovo.users.${method}(u => u)`,
+        `kovo.users['${method}'](u => u)`,
       )) as string[]
       assert.equal(name, 'ProveSandboxApiMisuseError')
       assert.equal(isTypeError, true)
@@ -73,16 +73,20 @@ describe('kovo.users fixed slot map guard', () => {
   })
 
   it('a persona id read throws a TypeError naming the exact kovo.user call and the slots', async () => {
-    const [, isTypeError, message] = (await thrown('kovo.users.member_b.fetch("/x")')) as string[]
+    const [, isTypeError, message] = (await thrown(
+      `kovo.users['member_b'].fetch("/x")`,
+    )) as string[]
     assert.equal(isTypeError, true)
     assert.ok((message as string).includes(`kovo.user("member_b")`), message)
     assert.ok((message as string).includes('peer (unfilled)'), message)
-    const [, , other] = (await thrown('kovo.users.alice.fetch("/x")')) as string[]
+    const [, , other] = (await thrown(`kovo.users['alice'].fetch("/x")`)) as string[]
     assert.ok((other as string).includes('kovo.personas ids: member_a, member_b, anonymous'), other)
   })
 
-  it("kovo.user('anon') names the anon slot's persona id", async () => {
-    const [, , message] = (await thrown(`kovo.user('anon')`)) as string[]
-    assert.ok((message as string).includes('kovo.users.anon is persona "anonymous"'), message)
+  it("kovo.user('anon') is the anon slot", async () => {
+    const [, , message] = (await thrown(
+      `throw new Error(String(kovo.user('anon') === kovo.users.anon))`,
+    )) as string[]
+    assert.equal(message, 'true')
   })
 })

@@ -168,7 +168,7 @@ describe('kovo.http responses are a Web Platform Response', () => {
     const { host } = stubHost(respond)
     for (const member of ['location', 'cookies', 'header', 'match']) {
       const out = await host.runExploreScript({
-        script: `const r = await kovo.http('alice', '/json')\nreturn r.${member}`,
+        script: `const r = await kovo.http('alice', '/json')\nreturn r['${member}']`,
       })
       assert.equal(out.ok, false, member)
       assert.match(JSON.stringify(out.error), new RegExp(`no member \\\\"${member}\\\\"`), member)

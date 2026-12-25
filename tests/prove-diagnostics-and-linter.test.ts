@@ -112,12 +112,14 @@ describe('valid dynamic scripts pass the lint', () => {
     assert.ok(names.includes('http') && names.includes('mint'), JSON.stringify(names))
     // The SDK-surface preflight refuses an unguarded member kovo.d.ts lacks: every live member must be declared.
     for (const [m] of members) assert.equal(lint(`const v = kovo.${m}\nvoid v`), null, m)
-    assert.equal(lint(`const v = kovo.noSuchMember\nvoid v`)?.diagnostic.code, 'script_error')
+    assert.equal(lint(`const v = kovo.noSuchMember\nvoid v`)?.diagnostic.code, 'sandbox_api_misuse')
   })
 
   it('drift guard: every mint kind the host accepts lints clean', async () => {
     const { host } = countingHost('lint-drift-mints')
-    const out = await host.runExploreScript({ script: `kovo.mint('noSuchKind')` })
+    const out = await host.runExploreScript({
+      script: `const kind = 'noSuch' + 'Kind'; kovo.mint(kind)`,
+    })
     assert.equal(out.ok, false)
     const listed = /kind one of: \[([^\]]+)\]/.exec(JSON.stringify(out.error))?.[1]
     assert.ok(listed, JSON.stringify(out.error))

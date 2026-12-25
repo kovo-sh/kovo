@@ -315,7 +315,7 @@ describe('oobCanary { reply }: declarative Stage-1 DTD reply', () => {
       [`new Response('__KOVO_MINT_0123456789abcdef__')`, /never minted/],
       [
         `new Response(kovo.mint('victimCanary'), { headers: { 'content-type': 'text/plain' } })`,
-        /only kovo\.mint\("oobCanary"\) handles .*victimCanary/,
+        /only oobCanary handles, got a victimCanary/,
       ],
       [`{ status: 200, body: 'a' }`, /new Response/],
     ]

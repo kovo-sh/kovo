@@ -127,7 +127,7 @@ const mintAndHandles = (): string =>
       "kovo.bind({ victimSetup: await owner.fetch('/api/notes', { method: 'POST', json: { body: canary } }) })",
     ),
     '',
-    'Strict fields (slug / email / uuid / httpsUrl) take a formatted mint: `victimCanary` is the owner\'s seed,',
+    "Strict fields (slug / email / uuid / httpsUrl) take a formatted mint: `victimCanary` is the owner's seed,",
     "`mutationCanary` the probe's write value:",
     '',
     ...fence(
@@ -135,7 +135,9 @@ const mintAndHandles = (): string =>
       "kovo.bind({ victimSetup: await owner.fetch('/api/teams', { method: 'POST', json: { slug } }) })",
     ),
     '',
-    `Kinds (options and results: \`KovoMintCatalog\` in \`kovo.d.ts\`): ${Object.keys(SDK_SURFACE_SPEC.mints)
+    `Kinds (options and results: \`KovoMintCatalog\` in \`kovo.d.ts\`): ${Object.keys(
+      SDK_SURFACE_SPEC.mints,
+    )
       .map(k => `\`${k}\``)
       .join(', ')}.`,
     "The set is closed: for a value in any domain field mint `kovo.mint('victimCanary')` or",

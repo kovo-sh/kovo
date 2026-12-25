@@ -40,11 +40,7 @@ import { kovoFetchPageBundles } from './prove-page-bundles.ts'
 import { roundBrowserOf } from './prove-round-browser.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
-import {
-  roundBrowserApi,
-  roundStateApi,
-  type ExploreRoundIo,
-} from './prove-explore.ts'
+import { roundBrowserApi, roundStateApi, type ExploreRoundIo } from './prove-explore.ts'
 import {
   openVmRejectionScope,
   realmCallValue,

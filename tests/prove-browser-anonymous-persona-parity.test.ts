@@ -123,7 +123,7 @@ describe('kovo.browser anonymous persona parity with kovo.http', () => {
     assert.equal(ok.ok, true, JSON.stringify(ok.error))
     assert.deepEqual(ok.returnValue, ['Public', 'Public'])
     const refused = await host.runExploreScript({
-      script: "await kovo.browser.visit('mallory', '/')",
+      script: "const id = ['mal', 'lory'].join(''); await kovo.browser.visit(id, '/')",
     })
     assert.equal(refused.error?.reasonCode, 'browser_persona_denied')
     assert.deepEqual(port.calls, ['visit:anonymous', 'session:anonymous'])
