@@ -1,6 +1,6 @@
 /**
  * An attached compose stack (`app-a`: one web primary with a writable volume at `/data`, one PostgreSQL server) as the
- * real `LabAttachForkRouter` + `ContainerSupervisor` see it through a scripted container engine (test helper, no
+ * real `AttachLabForks` + `ContainerSupervisor` see it through a scripted container engine (test helper, no
  * Docker). The primary's user is the caller's, and its image ships no `cp`; a copy into a mount target the image seeds
  * root-owned is denied, as the real engine denies it. `around` wraps the engine's answer to any argv, so a test can fail,
  * hang or abort one step before or after it took effect.
@@ -11,9 +11,10 @@ import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../../src/server/lab-runner.ts'
-import { LabAttachForkRouter } from '../../src/server/runtime/lab/lab-attach-fork.ts'
+import { AttachLabForks } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { createLabUniversePort } from '../../src/server/runtime/lab/lab-universe-pool.ts'
 import { listenDisposable } from './disposable.ts'
+import { loopbackApp, withForkIngress } from './fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './pg-fork-server-engine.ts'
 import { S0Ledger } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
@@ -96,8 +97,6 @@ export async function attachedStack(
         Config: { Env: env, Cmd: ['/server'], User: opts.user },
         NetworkSettings: { Ports: portsOn('18080'), Networks: { 'app-a_backend': {} } },
       })
-    if (format === '{{json .NetworkSettings.Ports}}')
-      return JSON.stringify(portsOn(String(health.port)))
     if (format === '{{json .NetworkSettings.Networks}}')
       return JSON.stringify({ 'app-a_backend': {} })
     if (args.includes('{{json .State}}'))
@@ -106,16 +105,19 @@ export async function attachedStack(
     return ''
   }
   const calls: string[][] = []
-  const docker: DockerRunner = async (args, signal) => {
+  const engineCli: DockerRunner = async (args, signal) => {
     signal?.throwIfAborted()
     calls.push([...args])
     return opts.around === undefined ? answer(args) : opts.around(args, () => answer(args), signal)
   }
+  const ingress = withForkIngress(engineCli, loopbackApp(health.port))
+  const { docker } = ingress
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
-  const router = new LabAttachForkRouter({
+  const router = new AttachLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
+    docker,
     exec: { run: (argv, signal) => docker([...argv], signal) },
     discover: async () => ({
       kind: 'discovered',
@@ -134,5 +136,5 @@ export async function attachedStack(
     env: {},
   })
   t.after(() => router.disposeAll())
-  return { router, port: router.portFor(ATTACH_RUN, ORIGIN), calls, pg, stateDir }
+  return { router, port: router.portFor(ATTACH_RUN, ORIGIN), calls, pg, stateDir, ingress }
 }

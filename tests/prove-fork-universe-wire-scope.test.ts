@@ -10,7 +10,7 @@ import { describe, it } from 'node:test'
 import { exchangeOriginRemapOf } from '../src/server/boundary/transport/broker-origin-remap.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
+import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { acquireSurfaceCsrfPreWindow } from '../src/server/verify/coding-prove/auto-armer/csrf-surface.ts'
@@ -31,7 +31,7 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { boundForkUniverse, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, pooledFork } from './helpers/fork-db-ports.ts'
 import {
   activeDialOf,
   roundUniverseUseOf,
@@ -60,12 +60,13 @@ function harness(round: 0 | 1 = 1) {
       } as const
       return {
         kind: 'forked',
-        fork: {
-          ...{ forkId, backend: 'sqlite_tmpfs', origin: FORK_ORIGIN, connections: [connection] },
-          fsSentinel: { kind: 'not_mounted' },
-          warmReset: NO_WARM_RESET,
-          ...{ containerName: connection.container, dispose: async () => {} },
-        },
+        fork: pooledFork(
+          {
+            ...{ forkId, backend: 'sqlite_tmpfs', origin: FORK_ORIGIN, connections: [connection] },
+            ...{ containerName: connection.container, fsSentinel: { kind: 'not_mounted' } },
+          },
+          async () => {},
+        ),
       }
     },
   }

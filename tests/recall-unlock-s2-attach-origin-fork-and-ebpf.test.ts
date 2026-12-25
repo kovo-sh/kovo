@@ -2,12 +2,12 @@
  * RECALL-UNLOCK S2 (hermetic, < 5s, fake engine): `kovo.fork()` and host eBPF sensors on an ATTACHED target
  * (`--local-lab --origin <url>`), where the run booted no lab stack.
  *
- * - `LabAttachForkRouter` reads the fork template from the running primary (the container publishing the origin's
+ * - `AttachLabForks` reads the fork template from the running primary (the container publishing the origin's
  *   port), forks SQLite (a per-fork clone of the primary's named volume, however deep the file sits in it) and
  *   Postgres (attached DB container, every reached sibling DB atomically; each server frozen whole into `S_0` and
- *   cloned onto the fork's own `--internal` bridge behind a one-way loopback-published ingress relay) universes, and
+ *   cloned onto the fork's own `--internal` bridge behind the run's one `fork.sock` proxy) universes, and
  *   launches each fork hardened: `--cap-drop ALL`, `no-new-privileges`, non-root numeric user, the compose network or
- *   its own bridge (never `host`), `--publish 127.0.0.1:0:<port>`, no `docker.sock`, admitted by
+ *   its own bridge (never `host`), no published port, no `docker.sock`, admitted by
  *   `assertSandboxRuleArgv`. A live compose sibling (pooler, worker, cache) is NEVER dual-homed onto a Postgres fork's
  *   bridge: it refuses `fork_peers_unattested`, as another Kovo run's container does; a discovery gap refuses too.
  * - MySQL / MariaDB attached servers fork like Postgres (`cloned_server`, never the pool's `engine_unforkable`, which
@@ -38,9 +38,9 @@ import { ContainerSupervisor, LabRunner, readLabRunRecord } from '../src/server/
 import { recordOriginBootFacts } from '../src/server/boundary/transport/origin-recovery-probe.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import {
-  LabAttachForkRouter,
+  AttachLabForks,
   labRunAttachScope,
-} from '../src/server/runtime/lab/lab-attach-fork.ts'
+} from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import {
   forkDbPairs,
@@ -52,6 +52,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { labUniverseLedger } from './helpers/lab-universe-ledger.ts'
 import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import type { MysqlForkFlavor } from './helpers/mysql-fork-server-engine.ts'
+import { loopbackApp, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
@@ -121,7 +122,7 @@ function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOpt
   const mysql =
     opts.mysql === undefined ? null : mysqlForkEngine({ ...servers, flavor: opts.mysql })
   const pg = mysql ?? pgForkEngine(servers)
-  const docker: DockerRunner = async args => {
+  const engineCli: DockerRunner = async args => {
     calls.push([...args])
     if (args[0] === 'run' && opts.failRun && args.includes('dev.kovo.role=fork'))
       throw new Error('engine: run failed')
@@ -164,10 +165,6 @@ function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOpt
         },
       })
     }
-    if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Ports}}')
-      return JSON.stringify({
-        '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: String(forkHostPort) }],
-      })
     if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Networks}}')
       return JSON.stringify({ 'app-a_backend': {} })
     if (verb === 'exec' && args.at(-1) === '-u') return '0\n'
@@ -175,7 +172,8 @@ function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOpt
     if (verb === 'run') return `${'d'.repeat(64)}\n`
     return ''
   }
-  return { calls, docker, pg, mysql }
+  const ingress = withForkIngress(engineCli, loopbackApp(forkHostPort))
+  return { calls, docker: ingress.docker, ingress, pg, mysql }
 }
 
 /**
@@ -196,9 +194,10 @@ function harness(
     stateDir,
     ownerPid: process.pid,
   })
-  const router = new LabAttachForkRouter({
+  const router = new AttachLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
+    docker: engine.docker,
     exec: { run: (argv, signal) => engine.docker([...argv], signal) },
     discover: async () =>
       Array.isArray(live)
@@ -255,7 +254,7 @@ function sqliteForkOf(
   return { file, id: posix.basename(file, '.sqlite'), name }
 }
 
-/** Every fork, any engine, runs only on its own `kovo-lab-forknet-*` bridge and publishes nothing (its relay does). */
+/** Every fork, any engine, runs only on its own `kovo-lab-forknet-*` bridge and publishes nothing. */
 function assertHardened(run: readonly string[]): void {
   assertSandboxRuleArgv(run, 'lab')
   const at = (flag: string): string | undefined => run[run.indexOf(flag) + 1]
@@ -278,7 +277,7 @@ function checkoutDir(t: TestContext): string {
   return dir
 }
 
-test('attach fork (Postgres): hardened loopback-published fork against the forked DB, torn down via supervisor', async t => {
+test('attach fork (Postgres): hardened fork behind the run fork.sock against the forked DB, torn down via supervisor', async t => {
   const engine = fakeEngine(
     {
       env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb', 'NODE_ENV=production'],
@@ -315,17 +314,17 @@ test('attach fork (Postgres): hardened loopback-published fork against the forke
   assert.ok(flagValues(clone, '--network-alias').includes('db'), 'the clone answers the live alias')
   const cloneName = clone[clone.indexOf('--name') + 1]!
   assert.deepEqual(fork.connections, [{ ...LIVE_PG, container: cloneName }])
-  // The relay joins the stack network (the one shared with the DB), publishes the loopback port, then the bridge.
-  const [relay] = engine.pg.relays
-  assert.ok(relay && engine.pg.relays.length === 1)
-  assertSandboxRuleArgv(relay, 'relay')
-  assert.deepEqual(flagValues(relay, '--network'), ['app-a_backend'])
-  assert.deepEqual(flagValues(relay, '--publish'), ['127.0.0.1:0:3000'])
-  const relayName = relay[relay.indexOf('--name') + 1]!
-  assert.deepEqual(engine.pg.connects, [['network', 'connect', forkNet, relayName]])
+  // The run's one proxy starts on its own holder bridge, never on the operator's network, then joins the fork's.
+  const [proxy] = engine.ingress.proxies
+  assert.ok(proxy && engine.ingress.proxies.length === 1)
+  assert.deepEqual(flagValues(proxy, '--network'), [...engine.ingress.holders])
+  assert.ok(!proxy.includes('--publish'))
+  const proxyName = proxy[proxy.indexOf('--name') + 1]!
+  assert.deepEqual(engine.pg.connects, [['network', 'connect', forkNet, proxyName]])
+  assert.deepEqual(engine.ingress.routed(), [`FORK ${fork.forkId} -> 10.89.0.10:3000`])
   assert.deepEqual(run.slice(-3), [`sha256:${'c'.repeat(64)}`, 'node', 'server.js'])
   const named = readLabRunRecord(h.stateDir, 'run-attach-pg')?.containerNames ?? []
-  for (const name of [fork.containerName, cloneName, relayName])
+  for (const name of [fork.containerName, cloneName, proxyName])
     assert.ok(named.includes(name), `${name} is named write-ahead`)
   assert.equal(
     readLabRunRecord(h.stateDir, 'run-attach-pg')?.networkName,
@@ -334,12 +333,13 @@ test('attach fork (Postgres): hardened loopback-published fork against the forke
   )
 
   await h.router.disposeRun('run-attach-pg')
-  for (const name of [fork.containerName, cloneName, relayName])
+  for (const name of [fork.containerName, cloneName, proxyName])
     assert.ok(
       engine.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(name)),
       `${name} is reaped through ContainerSupervisor`,
     )
   assert.deepEqual(engine.pg.removedNetworks, [forkNet])
+  assert.equal(engine.ingress.holders.size, 0, 'the proxy goes with the run')
   assert.deepEqual([...engine.pg.removedVolumes].sort(), [...engine.pg.volumes].sort())
   assert.equal(readLabRunRecord(h.stateDir, 'run-attach-pg'), null)
   // No template database was ever minted on the live server (post-merge P0 pmr-d8a840a8da5e).
@@ -477,8 +477,7 @@ test('attach fork (Postgres sibling cluster): every sibling forks atomically ont
   const run = forkRunOf(engine.calls)
   assert.ok(run)
   assertHardened(run)
-  // The relay sits on the one network the primary shares with the (single) DB server.
-  assert.deepEqual(flagValues(engine.pg.relays[0] ?? [], '--network'), ['app-a_backend'])
+  assert.equal(engine.ingress.proxies.length, 1)
   for (const entry of SIBLING_ENV) assert.ok(run.includes(entry), `${entry} rides verbatim`)
   await h.router.disposeRun('run-attach-multi')
   assert.deepEqual([...engine.pg.removedVolumes].sort(), [...engine.pg.volumes].sort())
@@ -760,43 +759,7 @@ test('attach fork fails closed: root-owned SQLite and a primary docker.sock bind
   assert.equal(readLabRunRecord(h3.stateDir, 'run-s'), null, 'the run S_0 goes with the run')
 })
 
-test('sandbox rule admits only an ephemeral loopback --publish on run', () => {
-  const base = [
-    'run',
-    '--detach',
-    '--cap-drop',
-    'ALL',
-    '--security-opt',
-    'no-new-privileges',
-    '--user',
-    '1000:1000',
-  ]
-  const run = (publish: string): string[] => [
-    ...base,
-    '--network',
-    'n',
-    '--publish',
-    publish,
-    'img',
-  ]
-  assertSandboxRuleArgv(run('127.0.0.1:0:3000'), 'lab')
-  assertSandboxRuleArgv(run('127.0.0.1:0:3000/tcp'), 'lab')
-  assertSandboxRuleArgv(run('[::1]:0:3000'), 'lab')
-  for (const bad of [
-    '0.0.0.0:0:3000',
-    '127.0.0.1:8080:3000',
-    '3000',
-    ':0:3000',
-    '127.0.0.1:0:3000-3001',
-    '127.0.0.1:0:3000/udp',
-    '[::]:0:3000',
-    '[::1]:8080:3000',
-    '[::1]:3000',
-  ])
-    assert.throws(() => assertSandboxRuleArgv(run(bad), 'lab'), /publish/, bad)
-})
-
-test('LabRunner: attach scope rides the attach fork router and binds eBPF sensors to the attached container', async t => {
+test('LabRunner: attach scope rides the attach forks and binds eBPF sensors to the attached container', async t => {
   const stateDir = mkdtempSync(join(tmpdir(), 'ks2r-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   const engine = fakeEngine(

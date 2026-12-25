@@ -32,7 +32,7 @@ import {
   observeSeedOriginBootGeneration,
 } from '../src/server/app/cli/seed-cli-ports.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
-import { labRunAttachScope } from '../src/server/runtime/lab/lab-attach-fork.ts'
+import { labRunAttachScope } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import { withEnv } from './helpers/with-env.ts'
 

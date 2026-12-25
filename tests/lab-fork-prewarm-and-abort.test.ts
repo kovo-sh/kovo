@@ -26,13 +26,20 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
-import { LabForkRouter } from '../src/server/runtime/lab/lab-fork-router.ts'
-import type { LabForkOutcome, LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
+import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
+import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
+import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
+import type { LabForkOutcome } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import type { LabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-base.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import {
+  CANNED_OK,
+  serveForkSocket,
+  withForkIngress,
+  loopbackApp,
+} from './helpers/fork-ingress-engine.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
@@ -165,7 +172,7 @@ function runArgs(env: Record<string, string>, mountArgs: string[]): LabForkTempl
 type Engine = 'sqlite' | 'postgres'
 
 /**
- * A booted lab's `LabForkRouter` over the REAL pool: SQLite on the primary's named data volume (`dataDir` is a host
+ * A booted lab's `bootedLabForks` over the REAL pool: SQLite on the primary's named data volume (`dataDir` is a host
  * temp dir), or one live Postgres server (`pgForkEngine`). `hold` parks every fork primary `run` until released (an
  * abort rejects it, like a killed engine CLI).
  */
@@ -187,7 +194,7 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
     servers: [{ container: 'kovo-lab-db-0011aabbcc', aliases: ['db'] }],
     primary: { ...PRIMARY, mountArgs: [] },
   })
-  // A SQLite lab's engine edge: no live server; every fork still gets its own bridge and ingress relay.
+  // A SQLite lab's engine edge: no live server; every fork still gets its own bridge.
   const mountArgs = ['--mount', `type=volume,source=${volume.volumeName},target=${dataDir}`]
   const bare = pgForkEngine({
     network: NETWORK,
@@ -198,7 +205,7 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
   const calls: string[][] = []
   const execCalls: string[][] = []
   const gate = { hold: false, release: deferred(), parked: 0 }
-  const docker: DockerRunner = async (args, signal) => {
+  const engineCli: DockerRunner = async (args, signal) => {
     calls.push([...args])
     if (args[0] === 'run' && args.includes('dev.kovo.role=fork') && gate.hold) {
       gate.parked++
@@ -206,6 +213,7 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
     }
     return engineOf.answer(args) ?? ''
   }
+  const { docker } = withForkIngress(engineCli, CANNED_OK)
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   writeLabRunRecord(stateDir, {
     version: 1,
@@ -218,11 +226,7 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
     updatedAt: Date.now(),
     pid: process.pid,
   })
-  await listenDisposableStream(
-    fromTest(t),
-    (socket: Socket) => socket.once('data', () => socket.end('HTTP/1.0 200 OK\r\n\r\n')),
-    { socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE) },
-  )
+  t.after(serveForkSocket(proxyDir, CANNED_OK).close)
   const universe = createLabUniversePort({ standby: 2 })
   t.after(() => universe.disposeAll())
   const sqlite = sqliteExec(execCalls)
@@ -246,6 +250,7 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
           runArgs: runArgs({ DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }, []),
           primaryContainer: PRIMARY,
           primaryData: { kind: 'none' },
+          proxyContainer: 'kovo-lab-proxy-0011aabb',
           proxyDir,
           services: [],
           liveOrigin: 'http://127.0.0.1:18080',
@@ -257,6 +262,7 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
           runArgs: runArgs({ DATABASE_URL: `file:${live.file}` }, mountArgs),
           primaryContainer: PRIMARY,
           primaryData: volume,
+          proxyContainer: 'kovo-lab-proxy-0011aabb',
           proxyDir,
           services: [],
           liveOrigin: 'http://127.0.0.1:18080',
@@ -272,10 +278,9 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
     auth: { kind: 'container_local' },
   }
   let discoveries = 0
-  let clones = 0
   /** Every fork app container the router joined to the run's sensors, and whether its release ran (`E5`). */
   const watches: { container: string; reapedFirst: boolean | null }[] = []
-  const router = new LabForkRouter({
+  const router = bootedLabForks({
     watchForkSensors: async (runId, container) => {
       assert.equal(runId, RUN)
       const watch = { container, reapedFirst: null as boolean | null }
@@ -290,9 +295,6 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
     discover: async () => {
       discoveries++
       return { kind: 'discovered', conns: [engineKind === 'postgres' ? LIVE_PG : live] }
-    },
-    volumes: {
-      clone: async () => ({ ...volume, volumeName: `kovo-lab-data-runforka-app-c${++clones}` }),
     },
     supervisor,
     universe,
@@ -584,12 +586,12 @@ test('pool: a handle dispose racing teardown drops once; a failed drop is retrie
 })
 
 // ---------------------------------------------------------------------------------------------------------------
-// Attach mode: the same run state under `LabAttachForkRouter`.
+// Attach mode: the same pool under `AttachLabForks`.
 
 const ORIGIN = 'http://127.0.0.1:18080'
 
 /**
- * The attach resolver, primary inspect, fork `run` on its own bridge, the relay's port inspect and `rm`, plus REAL
+ * The attach resolver, primary inspect, fork `run` on its own bridge and `rm`, plus REAL
  * SQLite execs; the live network holds only the primary (`network inspect`), so the fork's bridge carries no peer.
  */
 function attachEngine(
@@ -634,10 +636,6 @@ function attachEngine(
           Networks: { 'app-a_default': {} },
         },
       })
-    if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Ports}}')
-      return JSON.stringify({
-        '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: String(forkHostPort) }],
-      })
     if (verb === 'run' && args[1] === '--detach')
       forkNetworks.set(nameOf(args), args[args.indexOf('--network') + 1] ?? '')
     if (verb === 'run' && args[1] === '--detach' && gate.hold) {
@@ -647,7 +645,8 @@ function attachEngine(
     if (verb === 'run') return `${'d'.repeat(64)}\n`
     return ''
   }
-  return { calls, docker: run as DockerRunner, exec: { run } satisfies DbPlantExecutor }
+  const { docker } = withForkIngress(run as DockerRunner, loopbackApp(forkHostPort))
+  return { calls, docker, exec: { run } satisfies DbPlantExecutor }
 }
 
 test('attach SQLite: prewarm + fork share one start; disposeRun mid standby launch leaks nothing; resume forks', async t => {
@@ -664,9 +663,10 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
     stateDir,
     ownerPid: process.pid,
   })
-  const router = new LabAttachForkRouter({
+  const router = new AttachLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
+    docker: engine.docker,
     exec: engine.exec,
     discover: async () => ({ kind: 'discovered', conns: [live] }),
     supervisor,

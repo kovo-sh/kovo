@@ -18,10 +18,11 @@ import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
+import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { loopbackApp, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
@@ -54,7 +55,7 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
     peers: [],
   })
   const calls: string[][] = []
-  const docker: DockerRunner = async args => {
+  const engineCli: DockerRunner = async args => {
     calls.push([...args])
     const answered = pg.answer(args)
     if (answered !== undefined) return answered
@@ -88,12 +89,11 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
         Mounts: [],
         NetworkSettings: { Ports: published('18080'), Networks: { 'app-a_backend': {} } },
       })
-    if (verb === 'inspect' && format === '{{json .NetworkSettings.Ports}}')
-      return JSON.stringify(published(String(port)))
     if (verb === 'inspect' && format === '{{json .NetworkSettings.Networks}}')
       return JSON.stringify({ 'app-a_backend': {} })
     return ''
   }
+  const { docker } = withForkIngress(engineCli, loopbackApp(port))
   const stateDir = mkdtempSync(join(tmpdir(), 'kuid-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   const universe = createLabUniversePort({ standby: 1 })
@@ -101,6 +101,7 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
   // A named value, not an inline literal: `fsSentinelFor` (no armed FS sentinel) is a dep only once the router takes one.
   const deps = {
     watchForkSensors: async () => async () => undefined,
+    docker,
     exec: { run: (argv: readonly string[], signal: AbortSignal) => docker([...argv], signal) },
     discover: async () => ({ kind: 'discovered' as const, conns: [live] }),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
@@ -111,7 +112,7 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
     fsSentinelFor: () => undefined,
     env: {},
   }
-  const router = new LabAttachForkRouter(deps)
+  const router = new AttachLabForks(deps)
   const outcome = await router.portFor('run-user', ORIGIN).fork(AbortSignal.timeout(4_000))
   await router.disposeRun('run-user')
   const run = calls.find(

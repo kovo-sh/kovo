@@ -4,7 +4,7 @@
  * host binds and unix sockets are real inodes).
  *
  * - ONE engine-agnostic admission (`admitIsolatedFork`, `servers: []` for a SQLite / pool universe): a booted or
- *   attached SQLite fork runs only on its own `--internal`, IPv6-less bridge behind a one-way ingress relay, carries
+ *   attached SQLite fork runs only on its own `--internal`, IPv6-less bridge behind the run's `fork.sock` proxy, carries
  *   this run's own relays, and is `fork_peers_unattested` beside an unattested live peer on ANY network of the primary.
  * - Primary mounts: every mount of the live primary (volume, anonymous `VOLUME`, host bind; read-only included) is the
  *   fork's own clone on both launch paths, never a `readonly` share (a unix socket connects through one), but a named
@@ -33,13 +33,14 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
+import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import {
   admitIsolatedFork,
   readableMountsOfArgs,
 } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
-import { LabForkRouter } from '../src/server/runtime/lab/lab-fork-router.ts'
-import type { LabForkOutcome, LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
+import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
+import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
+import type { LabForkOutcome } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import { LAB_LABELS, LAB_RELAY_ROLES } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-base.ts'
@@ -51,6 +52,12 @@ import {
   mintLabFsSentinel,
 } from '../src/server/runtime/lab/oss-onboarder.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import {
+  CANNED_OK,
+  serveForkSocket,
+  withForkIngress,
+  loopbackApp,
+} from './helpers/fork-ingress-engine.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { labUniverseLedger } from './helpers/lab-universe-ledger.ts'
 import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
@@ -123,7 +130,7 @@ function assertPoolDropped(calls: readonly string[][]): void {
 const forkRunOf = (calls: readonly string[][]): string[] | undefined =>
   calls.find(a => a[0] === 'run' && !a.includes('--rm') && a.includes(`${LAB_LABELS.role}=fork`))
 
-/** A booted volume-SQLite lab's `LabForkRouter`: `mountArgs` beyond the live data volume, an optional sentinel. */
+/** A booted volume-SQLite lab's `bootedLabForks`: `mountArgs` beyond the live data volume, an optional sentinel. */
 async function booted(
   t: TestContext,
   opts: {
@@ -152,11 +159,12 @@ async function booted(
   const mountArgs = ['--mount', LIVE_MOUNT, ...(opts.mountArgs ?? [])]
   const calls: string[][] = []
   // The pool's own `sqlite3` / `rm` execs in the primary answer nothing, like the real CLI.
-  const docker: DockerRunner = async args => {
+  const engineCli: DockerRunner = async args => {
     calls.push([...args])
     await opts.before?.(args)
     return engine.answer(args) ?? ''
   }
+  const { docker } = withForkIngress(engineCli, CANNED_OK)
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   supervisor.registerActiveRun(RUN, await activeState(t))
   const now = Date.now()
@@ -170,11 +178,7 @@ async function booted(
       pid: process.pid,
     },
   })
-  await listenDisposableStream(
-    fromTest(t),
-    (socket: Socket) => socket.once('data', () => socket.end('HTTP/1.0 200 OK\r\n\r\n')),
-    { socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE) },
-  )
+  t.after(serveForkSocket(proxyDir, CANNED_OK).close)
   const exec = { run: (argv: readonly string[]) => docker([...argv]) }
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
@@ -199,6 +203,7 @@ async function booted(
     },
     primaryContainer: PRIMARY,
     primaryData: VOLUME,
+    proxyContainer: PROXY.container,
     proxyDir,
     services: [],
     liveOrigin: 'http://127.0.0.1:18080',
@@ -206,19 +211,12 @@ async function booted(
     healthPath: '/health',
     healthTimeoutMs: 3_000,
   }
-  const router = new LabForkRouter({
+  const router = bootedLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
     exec,
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
-    volumes: {
-      clone: (runId, data, fromVolume, imageName, sig, content) =>
-        cloneLabPrimaryVolume(
-          { docker, supervisor },
-          { runId, data, fromVolume, imageName, signal: sig, content },
-        ),
-    },
     supervisor,
     universe,
     templateFor: runId => (runId === RUN ? template : undefined),
@@ -281,7 +279,7 @@ const LIVE_MYSQL: DbConnection = {
 }
 const EDGE_NETWORK = 'app-a_edge'
 
-/** An attached stack (`app-a`, volume SQLite unless `mysql`): the resolver, the primary inspect, the relay's port. */
+/** An attached stack (`app-a`, volume SQLite unless `mysql`): the resolver, the primary inspect. */
 async function attached(t: TestContext, opts: AttachedOptions) {
   const stateDir = scratch(t, 'kl56a-')
   const health = await listenDisposable(t, (_req, res) => res.end('ok'))
@@ -336,18 +334,18 @@ async function attached(t: TestContext, opts: AttachedOptions) {
       })
     if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Networks}}')
       return JSON.stringify({ [ATTACH_NETWORK]: {} })
-    if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Ports}}')
-      return JSON.stringify(ports(String(health.port)))
     return ''
   }
-  const docker: DockerRunner = args => run(args)
+  const ingress = withForkIngress(args => run(args), loopbackApp(health.port))
+  const { docker } = ingress
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
   const conn = opts.mysql ? LIVE_MYSQL : LIVE_SQLITE
-  const router = new LabAttachForkRouter({
+  const router = new AttachLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
+    docker,
     exec: { run },
     discover: async () => ({ kind: 'discovered', conns: [conn] }),
     supervisor,
@@ -360,7 +358,7 @@ async function attached(t: TestContext, opts: AttachedOptions) {
   t.after(() => router.disposeAll())
   const port = router.portFor(RUN, ATTACH_ORIGIN)
   const fork = (): Promise<LabForkOutcome> => port.fork(signal())
-  return { router, engine, calls, port, fork }
+  return { router, engine, calls, ingress, port, fork }
 }
 
 /** Refused with `outcome` before anything launched: no fork primary, no bridge. */
@@ -374,11 +372,11 @@ async function assertRefused(
   assert.deepEqual(h.engine.networks, [], `${why}: no bridge created`)
 }
 
-/** The fork runs only on its own `--internal` bridge, unpublished, behind exactly one relay on the live network. */
+/** The fork runs only on its own `--internal` bridge, unpublished, which the run's `proxy` container joins once. */
 function assertIsolated(
   calls: readonly string[][],
   engine: ReturnType<typeof pgForkEngine>,
-  liveNetwork: string,
+  proxy: string,
 ): string[] {
   const run = forkRunOf(calls)
   assert.ok(run, 'the fork primary launched')
@@ -394,29 +392,24 @@ function assertIsolated(
   const create = calls.find(a => a[0] === 'network' && a[1] === 'create')
   assert.ok(create?.includes('--internal'), 'the fork bridge is --internal')
   assert.ok(create?.includes('--ipv6=false'), 'and never IPv6-enabled by an engine default')
-  assert.equal(engine.relays.length, 1, 'one ingress relay')
-  assert.deepEqual(flagValues(engine.relays[0] ?? [], '--network'), [liveNetwork])
-  assert.ok(
-    calls.some(
-      a => a.join(' ') === `network connect ${bridge} ${nameOfRun(engine.relays[0] ?? [])}`,
-    ),
-    'the relay joins the fork bridge',
-  )
+  const joins = engine.connects.filter(a => a.includes(proxy) || a.includes(idOf(proxy)))
+  assert.equal(joins.length, 1, 'the run proxy joins the fork bridge once')
+  assert.ok(joins[0]?.includes(bridge ?? ''))
   return run
 }
 
 const nameOfRun = (argv: readonly string[]): string => argv[argv.indexOf('--name') + 1] ?? ''
 
-test('a booted SQLite fork runs on its own --internal bridge with an ingress relay, carrying only its run relays', async t => {
+test('a booted SQLite fork runs on its own --internal bridge, carrying only the run proxy that is its ingress', async t => {
   const h = await booted(t, { peers: [PROXY] })
   const outcome = await h.fork()
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
-  assertIsolated(h.calls, h.engine, NETWORK)
+  assertIsolated(h.calls, h.engine, PROXY.container)
   assert.equal(
     h.engine.connects.length,
-    2,
-    'the run proxy and the relay are dual-homed onto the bridge',
+    1,
+    'the proxy admission bridged is the ingress: it is never connected twice',
   )
   assert.ok(h.engine.connects.some(a => a.includes(idOf(PROXY.container))))
   await outcome.fork.dispose()
@@ -428,13 +421,15 @@ test('a booted SQLite fork runs on its own --internal bridge with an ingress rel
   assertPoolDropped(h.calls)
 })
 
-test('an attached SQLite fork runs on its own --internal bridge behind a loopback-publishing relay', async t => {
+test('an attached SQLite fork runs on its own --internal bridge behind the run attach proxy', async t => {
   const h = await attached(t, {})
   const outcome = await h.fork()
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
-  assertIsolated(h.calls, h.engine, ATTACH_NETWORK)
-  assert.deepEqual(flagValues(h.engine.relays[0] ?? [], '--publish'), ['127.0.0.1:0:3000'])
+  const [proxy = []] = h.ingress.proxies
+  assertIsolated(h.calls, h.engine, nameOfRun(proxy))
+  assert.deepEqual(flagValues(proxy, '--network'), [...h.ingress.holders], 'never the live network')
+  assert.ok(!proxy.includes('--publish'))
   await outcome.fork.dispose()
   assertPoolDropped(h.calls)
 })
@@ -656,7 +651,7 @@ test('a booted cold fork whose stack changed while it booted is refused once hea
     stopped,
     before: async argv => {
       // The fork primary already runs: only a check after its boot can see this sidecar.
-      if (argv[0] === 'run' && nameOfRun(argv).startsWith('kovo-lab-forkrelay-'))
+      if (argv[0] === 'network' && argv[1] === 'connect')
         stopped.push({ container: 'app-a-redis-1', aliases: [], mounts: [run] })
     },
   })

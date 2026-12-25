@@ -351,7 +351,7 @@ test('every own-run fork helper role is skipped; another run, role or an unstamp
     Mounts: [{ Type: 'volume', Name: UPLOADS.name, Destination: '/from', RW: true }],
   })
   const own = { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-a' }
-  for (const role of ['fork', 'fork-pg', 'fork-mysql', 'pg-s0', 'mysql-s0', 'fork-relay']) {
+  for (const role of ['fork', 'fork-pg', 'fork-mysql', 'pg-s0', 'mysql-s0', 'attach-proxy']) {
     const labels = { ...own, 'dev.kovo.role': role }
     assert.deepEqual((await admit({ others: [helper(labels)] })).admission, ADMITTED, role)
     // Neither another run's helper nor an unstamped one is a service of the primary's compose project.

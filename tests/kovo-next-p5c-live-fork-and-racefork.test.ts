@@ -22,7 +22,10 @@ import { exchangeOriginRemapOf } from '../src/server/boundary/transport/broker-o
 import type { WireRequest } from '../src/server/boundary/transport/spi.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
-import type { LabForkPort, LabForkUniverse } from '../src/server/runtime/lab/lab-fork-router.ts'
+import type {
+  LabForkPort,
+  LabForkUniverse,
+} from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import {
   appendChainHop,
@@ -56,7 +59,7 @@ import {
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { boundForkUniverse, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, pooledFork } from './helpers/fork-db-ports.ts'
 import { activeDialOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 type Twin = 'vulnerable' | 'clean'
@@ -72,16 +75,17 @@ function forkUniverseOf(
     container: `kovo-lab-fork-${forkId}`,
     file: `/data/${forkId}.db`,
   } as const
-  return {
-    forkId,
-    backend: 'sqlite_tmpfs',
-    origin,
-    containerName: connection.container,
-    fsSentinel: { kind: 'not_mounted' },
-    warmReset: NO_WARM_RESET,
-    connections: [connection],
+  return pooledFork(
+    {
+      forkId,
+      backend: 'sqlite_tmpfs',
+      origin,
+      containerName: connection.container,
+      fsSentinel: { kind: 'not_mounted' },
+      connections: [connection],
+    },
     dispose,
-  }
+  )
 }
 
 describe('P5C canonical-origin fork dial on the broker', () => {

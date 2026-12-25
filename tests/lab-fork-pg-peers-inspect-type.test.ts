@@ -15,22 +15,20 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { exposeFork } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
+import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { inspectContainerMeta } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import {
   freezeServerS0,
   inspectClonedServerSpec,
+  type ForkLedger,
+  startForkIsolation,
+  stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
-import {
-  PG_ADAPTER,
-  startForkIngressRelay,
-  startForkPgIsolation,
-  stopForkPgIsolation,
-  type ForkPgLedger,
-  type PgLiveConnection,
-} from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 
@@ -44,7 +42,7 @@ const LIVE: PgLiveConnection = {
   auth: { kind: 'password_env', password: 'pw' },
 }
 const PRIMARY = { name: 'app-a-web-1', id: idOf('app-a-web-1') }
-const RELAY = 'kovo-lab-forkrelay-0011aabbccdd'
+const RELAY = 'kovo-lab-attachproxy-0011aabbccdd'
 const RELAY_ID = idOf(RELAY)
 const signal = (): AbortSignal => AbortSignal.timeout(5_000)
 
@@ -72,7 +70,7 @@ async function stack(t: TestContext) {
       {
         container: RELAY,
         aliases: [],
-        labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': RUN_ID, 'dev.kovo.role': 'fork-relay' },
+        labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': RUN_ID, 'dev.kovo.role': 'attach-proxy' },
       },
     ],
   })
@@ -227,63 +225,58 @@ test('a vanished live server the engine lists without a name is never skipped', 
 })
 
 for (const connected of [true, false])
-  test(`relay teardown detaches, removes the relay, then the bridge (connect ${connected ? 'landed' : 'failed'})`, async t => {
+  test(`fork teardown detaches the run proxy, then removes the bridge (connect ${connected ? 'landed' : 'failed'})`, async t => {
     const s = await stack(t)
-    const ledger: ForkPgLedger = { runId: RUN_ID, created: [] }
-    const iso = await startForkPgIsolation(
+    const proxyDir = mkdtempSync(join(tmpdir(), 'kpid-'))
+    t.after(() => rmSync(proxyDir, { recursive: true, force: true }))
+    const ledger: ForkLedger = { runId: RUN_ID, created: [] }
+    const iso = await startForkIsolation(
       s.io,
       {
-        runId: RUN_ID,
-        servers: [s.s0],
-        peers: [],
-        resolver: { kind: 'engine_internal' },
-        readyTimeoutMs: 2_000,
-        signal: signal(),
+        ...{ runId: RUN_ID, servers: [s.s0], peers: [], resolver: { kind: 'engine_internal' } },
+        ...{ readyTimeoutMs: 2_000, signal: signal() },
       },
       ledger,
     )
-    const app = 'kovo-lab-fork-0011aabbccdd'
-    await s.io.docker(['run', '-d', '--name', app, '--network', iso.network], signal())
+    const container = 'kovo-lab-fork-0011aabbccdd'
+    await s.io.docker(['run', '-d', '--name', container, '--network', iso.network], signal())
     s.over.answer = argv => {
       if (connected || argv[0] !== 'network') return undefined
       if (argv[1] === 'connect') throw new Error('network connect failed')
       if (argv[1] === 'disconnect') throw new Error('container is not connected to the network')
       return argv[1] === 'inspect' ? '{}' : undefined
     }
-    const started = startForkIngressRelay(
+    const lifetime = openForkLifetime('kovo_fork_a', async () => ({ kind: 'gone', faults: [] }))
+    t.after(() => lifetime.close())
+    const proxyContainer = 'kovo-lab-proxy-0011aabb'
+    const exposed = exposeFork(
       s.io,
       {
-        runId: RUN_ID,
-        liveNetwork: LIVE_NET,
-        forkNetwork: iso.network,
-        target: app,
-        port: 3000,
-        exposure: { kind: 'live_network' },
-        image: { kind: 'lab_proxy_default' },
-        readyTimeoutMs: 2_000,
-        signal: signal(),
+        ...{ runId: RUN_ID, forkId: 'kovo_fork_a', container, forkNetwork: iso.network },
+        ...{ peers: [], port: 3000, signal: signal() },
+        binding: { kind: 'booted_run_proxy', proxyDir, proxyContainer },
+        originBase: { scheme: 'http', host: '127.0.0.1', bind: '127.0.0.1' },
       },
       ledger,
+      lifetime,
     )
-    if (connected) await started
-    else await assert.rejects(started, /network connect failed/)
-    const [run] = s.engine.relays
-    const name = run?.[run.indexOf('--name') + 1] ?? assert.fail('no relay ran')
+    if (connected) await exposed
+    else await assert.rejects(exposed, /network connect failed/)
     s.calls.length = 0
-    await stopForkPgIsolation(s.io, ledger)
+    await stopForkIsolation(s.io, ledger)
     assert.deepEqual(ledger.created, [])
     const detached = s.calls.findIndex(
-      a => a.join(' ') === `network disconnect --force ${iso.network} ${name}`,
+      a => a.join(' ') === `network disconnect --force ${iso.network} ${proxyContainer}`,
     )
-    const removed = s.calls.findIndex(a => a.includes('rm') && a.includes(name))
     const bridge = s.calls.findIndex(a => a.join(' ') === `network rm ${iso.network}`)
-    assert.ok(0 <= detached && detached < removed && removed < bridge, JSON.stringify(s.calls))
+    assert.ok(0 <= detached && detached < bridge, JSON.stringify(s.calls))
+    assert.ok(!s.calls.some(a => a[1] === 'rm' && a.includes(proxyContainer)), 'the proxy stays')
   })
 
-test('a relay that fails to detach while the engine still lists it by name pins the bridge for a retry', async t => {
+test('a proxy that fails to detach while the engine still lists it by name pins the bridge for a retry', async t => {
   const s = await stack(t)
   const network = 'kovo-lab-forknet-0011aabbccdd'
-  const ledger: ForkPgLedger = {
+  const ledger: ForkLedger = {
     runId: RUN_ID,
     created: [
       { kind: 'network', name: network },
@@ -295,7 +288,7 @@ test('a relay that fails to detach while the engine still lists it by name pins 
     return argv[1] === 'inspect' ? JSON.stringify({ [RELAY_ID]: { Name: RELAY } }) : undefined
   }
   s.calls.length = 0
-  await assert.rejects(stopForkPgIsolation(s.io, ledger))
+  await assert.rejects(stopForkIsolation(s.io, ledger))
   assert.equal(ledger.created.length, 2)
   assert.ok(!s.calls.some(a => a[0] === 'network' && a[1] === 'rm'))
 })

@@ -20,6 +20,7 @@
  * Every argv this test sends the engine for the code under test passes `assertSandboxRuleArgv` (SANDBOX-RULE): setup
  * containers run non-root with `--cap-drop ALL` and `no-new-privileges`, on internal networks only.
  */
+import { connect } from 'node:net'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
@@ -28,25 +29,25 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
+import { AttachRunIngress, exposeFork } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
+import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
+import { CANNED_OK, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
-import {
-  PG_ADAPTER,
-  startForkIngressRelay,
-  startForkPgIsolation,
-  stopForkPgIsolation,
-} from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import type {
   PgServerSpec,
-  ForkPgLedger,
-  PgForkIo,
   PgLiveConnection,
 } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import {
   freezeServerS0,
   inspectClonedServerSpec,
+  type ForkIo,
+  type ForkLedger,
+  startForkIsolation,
+  stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
@@ -62,7 +63,7 @@ const inspectPgServerSpec = (
   },
 ) => inspectClonedServerSpec(PG_ADAPTER, exec, input)
 const freezePgServerS0 = (
-  io: PgForkIo,
+  io: ForkIo,
   input: {
     readonly runId: string
     readonly spec: PgServerSpec
@@ -74,6 +75,7 @@ const freezePgServerS0 = (
 const execFileAsync = promisify(execFile)
 /** An isolated fork on the engine resolver (no run sinkhole). */
 const ENGINE = { kind: 'engine_internal' } as const
+const LOOPBACK = { scheme: 'http', host: '127.0.0.1', bind: '127.0.0.1' } as const
 const PG_IMAGE = 'postgres:16-alpine'
 const RELAY_IMAGE = 'node:24-bookworm-slim'
 /** The official Alpine image's `postgres` uid:gid. */
@@ -94,15 +96,17 @@ test('scripted: the isolation topology is one-way by construction and stop leave
     servers: [{ container: 'app-a-db-1', aliases: ['db', 'postgres'] }],
   })
   const calls: string[][] = []
-  const docker: DockerRunner = async (args, _signal, role) => {
+  const engineCli: DockerRunner = async (args, _signal, role) => {
     assertSandboxRuleArgv(args, role ?? 'lab')
     calls.push([...args])
     return engine.answer(args) ?? ''
   }
+  const ingress = withForkIngress(engineCli, CANNED_OK)
+  const { docker } = ingress
   const exec = { run: async (argv: readonly string[]) => engine.answer(argv) ?? '' }
   const stateDir = scratchDir(t, 'kfpi-')
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  const io: PgForkIo = { docker, exec, supervisor }
+  const io: ForkIo = { docker, exec, supervisor }
   const live: PgLiveConnection = {
     engine: 'postgres',
     container: 'app-a-db-1',
@@ -118,8 +122,8 @@ test('scripted: the isolation topology is one-way by construction and stop leave
     signal,
   })
   const s0 = await freezePgServerS0(io, { runId: 'run-topo', spec, identities: [live], signal })
-  const ledger: ForkPgLedger = { runId: 'run-topo', created: [] }
-  const iso = await startForkPgIsolation(
+  const ledger: ForkLedger = { runId: 'run-topo', created: [] }
+  const iso = await startForkIsolation(
     io,
     {
       runId: 'run-topo',
@@ -144,39 +148,33 @@ test('scripted: the isolation topology is one-way by construction and stop leave
     ['run', '-d', '--name', app, '--network', iso.network, ...appHardening, '--', 'app-a'],
     signal,
   )
-  const relay = await startForkIngressRelay(
+  const proxies = new AttachRunIngress(io, { kind: 'lab_proxy_default' }, {})
+  const binding = await proxies.open('run-topo', signal)
+  const lifetime = openForkLifetime('topo', async () => ({ kind: 'gone', faults: [] }))
+  await exposeFork(
     io,
     {
-      runId: 'run-topo',
-      liveNetwork: liveNet,
-      forkNetwork: iso.network,
-      target: app,
-      port: 3000,
-      exposure: { kind: 'live_network' },
-      image: { kind: 'lab_proxy_default' },
-      readyTimeoutMs: 1_000,
-      signal,
+      ...{ runId: 'run-topo', forkId: 'topo', container: app, forkNetwork: iso.network },
+      ...{ peers: [], binding, port: 3000, originBase: LOOPBACK, signal },
     },
     ledger,
+    lifetime,
   )
   const create = calls.find(a => a[0] === 'network' && a[1] === 'create')
   assert.ok(create?.includes('--internal'))
   assert.deepEqual(flagValues(create ?? [], '-o'), ['com.docker.network.bridge.inhibit_ipv4=true'])
-  // Every long-lived container starts ONLY on the bridge, except the relay (live network first, bridge last).
-  for (const run of calls.filter(a => a[0] === 'run' && !a.includes('--rm'))) {
-    const isRelay = run.includes(relay.container)
-    assert.deepEqual(flagValues(run, '--network'), [isRelay ? liveNet : iso.network])
-  }
+  // Every long-lived container starts ONLY on the bridge; the proxy starts on its own and never on the live network.
+  for (const run of calls.filter(a => a[0] === 'run' && !a.includes('--rm')))
+    assert.deepEqual(flagValues(run, '--network'), [iso.network])
+  const [proxy = []] = ingress.proxies
+  assert.deepEqual(flagValues(proxy, '--network'), [...ingress.holders])
   for (const alias of ['db', 'postgres', 'app-a-db-1'])
     assert.ok(flagValues(engine.clones[0] ?? [], '--network-alias').includes(alias), alias)
-  assert.deepEqual(engine.connects, [['network', 'connect', iso.network, relay.container]])
-  const probed = calls.findIndex(a => a[0] === 'exec' && a[1] === relay.container)
-  const joined = calls.findIndex(a => a[0] === 'network' && a[1] === 'connect')
-  assert.ok(
-    probed >= 0 && probed < joined,
-    'the relay proves it listens before it joins the bridge',
-  )
-  await stopForkPgIsolation(io, ledger)
+  assert.deepEqual(engine.connects, [['network', 'connect', iso.network, binding.proxyContainer]])
+  await lifetime.close()
+  await stopForkIsolation(io, ledger)
+  await proxies.drop('run-topo')
+  assert.equal(ingress.holders.size, 0)
   assert.deepEqual(ledger.created, [])
   assert.deepEqual(engine.removedNetworks, [iso.network])
 })
@@ -294,7 +292,7 @@ test(
     const stateDir = scratchDir(t, 'kfpi-live-')
     const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
     const exec = { run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s) }
-    const io: PgForkIo = { docker, exec, supervisor }
+    const io: ForkIo = { docker, exec, supervisor }
     const live: PgLiveConnection = {
       engine: 'postgres',
       container: liveDb,
@@ -346,8 +344,8 @@ test(
       attested.bridgeable.map(p => [p.name, p.aliases]),
       [[sibling, ['cache']]],
     )
-    const ledger: ForkPgLedger = { runId, created: [] }
-    const iso = await startForkPgIsolation(
+    const ledger: ForkLedger = { runId, created: [] }
+    const iso = await startForkIsolation(
       io,
       {
         runId,
@@ -374,21 +372,20 @@ test(
       'the fork reaches the sibling by its live alias',
     )
     const clone = iso.clones[0]?.container ?? assert.fail('no clone')
-    // The relay forwards live network -> clone (standing in for a fork app on the bridge).
-    const relay = await startForkIngressRelay(
+    // The run's proxy forwards host loopback -> clone (standing in for a fork app on the bridge).
+    const proxies = new AttachRunIngress(io, { kind: 'lab_proxy_default' }, {})
+    t.after(() => proxies.drop(runId))
+    const binding = await proxies.open(runId, signal)
+    const lifetime = openForkLifetime('live', async () => ({ kind: 'gone', faults: [] }))
+    t.after(() => lifetime.close())
+    const exposed = await exposeFork(
       io,
       {
-        runId,
-        liveNetwork: liveNet,
-        forkNetwork: iso.network,
-        target: clone,
-        port: 5432,
-        exposure: { kind: 'live_network' },
-        image: { kind: 'lab_proxy_default' },
-        readyTimeoutMs: 60_000,
-        signal,
+        ...{ runId, forkId: 'live', container: clone, forkNetwork: iso.network, peers: [] },
+        ...{ binding, port: 5432, originBase: LOOPBACK, signal },
       },
       ledger,
+      lifetime,
     )
 
     const probe = async (network: string, conninfo: string, sql: string): Promise<string> =>
@@ -435,24 +432,26 @@ test(
     await fork("INSERT INTO t VALUES ('fork-only')")
     assert.equal(await fork("SELECT string_agg(v, ',' ORDER BY v) FROM t"), 'fork-only,live-only')
     assert.equal(await liveSql("SELECT string_agg(v, ',' ORDER BY v) FROM t"), 'live-only')
-    // The relay on the live network reaches the clone (one-way ingress works) ...
-    const viaRelay = await probe(
-      liveNet,
-      `host=${relay.container} user=postgres password=live_pw dbname=app`,
-      'SELECT count(*) FROM t',
-    )
-    assert.equal(viaRelay, '2')
+    // The host reaches the clone through `fork.sock` (a PostgreSQL SSLRequest is answered `S` or `N`) ...
+    const answered = await new Promise<string>((resolve, reject) => {
+      const socket = connect(Number(new URL(exposed.origin).port), '127.0.0.1', () =>
+        socket.write(Buffer.from([0, 0, 0, 8, 4, 210, 22, 47])),
+      )
+      socket.once('data', data => (socket.destroy(), resolve(data.toString('latin1'))))
+      socket.once('error', reject).once('close', () => reject(new Error('closed unanswered')))
+    })
+    assert.match(answered, /^[SN]/)
     // ... and accepts nothing on its bridge address.
-    const relayForkIp = JSON.parse(
+    const proxyForkIp = JSON.parse(
       await docker(
-        ['inspect', '--format', '{{json .NetworkSettings.Networks}}', relay.container],
+        ['inspect', '--format', '{{json .NetworkSettings.Networks}}', binding.proxyContainer],
         signal,
       ),
     )[iso.network].IPAddress as string
     await assert.rejects(
       probe(
         iso.network,
-        `host=${relayForkIp} user=postgres password=live_pw dbname=app`,
+        `host=${proxyForkIp} user=postgres password=live_pw dbname=app`,
         'SELECT 1',
       ),
     )
@@ -506,9 +505,11 @@ test(
     )
     assert.equal(livePassword.trim(), 'live-only')
 
-    // 4. Stop reaps the bridge, the clone, the relay and the clone volume; only S_0 stays for the run. The sibling
+    // 4. Stop reaps the bridge, the clone and the clone volume, and the run's drop its proxy; only S_0 stays for the run. The sibling
     //    is detached first and keeps running on the live network alone.
-    await stopForkPgIsolation(io, ledger)
+    await lifetime.close()
+    await stopForkIsolation(io, ledger)
+    await proxies.drop(runId)
     assert.deepEqual(ledger.created, [])
     const siblingNets = JSON.parse(
       await docker(['inspect', '--format', '{{json .NetworkSettings.Networks}}', sibling], signal),
@@ -521,7 +522,7 @@ test(
       )
     assert.ok(await gone(['network', 'inspect', iso.network]))
     assert.ok(await gone(['container', 'inspect', clone]))
-    assert.ok(await gone(['container', 'inspect', relay.container]))
+    assert.ok(await gone(['container', 'inspect', binding.proxyContainer]))
     const leftVolumes = (await raw(['volume', 'ls', '-q', '--filter', `label=${label}`]))
       .split('\n')
       .filter(Boolean)
@@ -567,8 +568,8 @@ test(
     const buffers = rwSpec.passthroughArgs.filter(arg => arg.startsWith('shared_buffers='))
     assert.equal(buffers.length, 1, rwSpec.passthroughArgs.join(' '))
     const rwS0 = await freezePgServerS0(io, { runId, spec: rwSpec, identities: [rw], signal })
-    const rwLedger: ForkPgLedger = { runId, created: [] }
-    const rwIso = await startForkPgIsolation(
+    const rwLedger: ForkLedger = { runId, created: [] }
+    const rwIso = await startForkIsolation(
       io,
       { runId, servers: [rwS0], peers: [], resolver: ENGINE, readyTimeoutMs: 60_000, signal },
       rwLedger,
@@ -587,7 +588,7 @@ test(
       'host=db user=postgres dbname=app',
     ])
       await assert.rejects(probe(rwIso.network, conninfo, 'SELECT 1'), conninfo)
-    await stopForkPgIsolation(io, rwLedger)
+    await stopForkIsolation(io, rwLedger)
     assert.deepEqual(rwLedger.created, [])
   },
 )

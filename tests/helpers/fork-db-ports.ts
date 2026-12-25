@@ -5,7 +5,17 @@
  */
 import { runForkUniverseBinding } from '../../src/server/orchestration/run-fork-prewarm.ts'
 import type { ForkDbSnapshotBinder } from '../../src/server/orchestration/run-fork-prewarm.ts'
-import type { LabForkPort } from '../../src/server/runtime/lab/lab-fork-router.ts'
+import type {
+  LabForkPort,
+  LabForkUniverse,
+  LaunchedForkUniverse,
+} from '../../src/server/runtime/lab/lab-fork-coordinator.ts'
+import { openForkLifetime } from '../../src/server/runtime/lab/lab-fork-lifetime.ts'
+import type {
+  ForkLease,
+  ForkVitality,
+  PoolLaunchOutcome,
+} from '../../src/server/runtime/lab/lab-fork-pool-types.ts'
 import type { WarmPodResetPort } from '../../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import type { ProveDbSnapshotPort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 
@@ -20,6 +30,46 @@ export const NO_WARM_RESET: WarmPodResetPort = Object.freeze({
   kind: 'unbound',
   reason: 'test_fork_reset_unbound',
 })
+
+/**
+ * A fake fork as its caller holds it: `launched` on the real fork lifetime, whose teardown is `dispose` (a throw
+ * rejects the caller's `dispose`). Its containers never die on their own.
+ */
+export function pooledFork(
+  launched: Omit<LaunchedForkUniverse, 'warmReset'>,
+  dispose: () => Promise<void>,
+): LabForkUniverse {
+  const lifetime = openForkLifetime(launched.forkId, async () => {
+    await dispose()
+    return { kind: 'gone', faults: [] }
+  })
+  return {
+    ...launched,
+    warmReset: NO_WARM_RESET,
+    lifetime,
+    isAlive: async () => ({ kind: 'alive' }),
+    dispose: async () => {
+      const outcome = await lifetime.close()
+      const [error] = outcome.kind === 'gone' ? outcome.faults : outcome.errors
+      if (error !== undefined) throw error
+    },
+  }
+}
+
+/** A scripted launch as the pool receives it: `launched` on its real lifetime, always alive, torn down by `dispose`. */
+export function pooledLaunch(
+  launched: Omit<LaunchedForkUniverse, 'warmReset'>,
+  dispose: () => Promise<void>,
+  readmit: ForkLease<LaunchedForkUniverse>['readmit'] = async () => ({ kind: 'admitted' }),
+): PoolLaunchOutcome<LaunchedForkUniverse> {
+  const lifetime = openForkLifetime(launched.forkId, async () => {
+    await dispose()
+    return { kind: 'gone', faults: [] }
+  })
+  const vitality = async (): Promise<ForkVitality> => ({ kind: 'alive' })
+  const universe = { ...launched, warmReset: NO_WARM_RESET }
+  return { kind: 'launched', lease: { universe, readmit, vitality, lifetime } }
+}
 
 const noForkDb: ForkDbSnapshotBinder = () => NO_FORK_DB
 

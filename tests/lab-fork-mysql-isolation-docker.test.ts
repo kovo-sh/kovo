@@ -41,7 +41,7 @@ import {
   MYSQL_ADAPTER,
   type MysqlLiveConnection,
 } from '../src/server/runtime/lab/lab-fork-mysql-server.ts'
-import { hasSharedServerMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { attestedShare } from './helpers/live-mount-share.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
@@ -250,9 +250,9 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
     target: '/srv/app/db.cnf',
     readOnly,
   })
-  const shared = (primaryMounts: Parameters<typeof hasSharedServerMount>[1]['primaryMounts']) =>
+  const shared = (primaryMounts: Parameters<typeof hasSharedPgMount>[1]['primaryMounts']) =>
     attestedShare(
-      hasSharedServerMount(
+      hasSharedPgMount(
         exec,
         {
           primaryMounts,

@@ -28,20 +28,23 @@ import {
   readDsn,
 } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { discoverSqliteFiles, parseRamMounts } from '../src/server/runtime/lab/lab-db-discovery.ts'
-import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
+import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import {
   admitIsolatedFork,
   findForkIsolation,
   primaryMountsOfArgs,
 } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
-import { LabForkRouter } from '../src/server/runtime/lab/lab-fork-router.ts'
-import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
-import { LabForkRunState } from '../src/server/runtime/lab/lab-fork-run-state.ts'
+import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type {
-  LabForkLaunchOutcome,
-  LabForkStarted,
-} from '../src/server/runtime/lab/lab-fork-run-state.ts'
+  LabForkPort,
+  LaunchedForkUniverse,
+} from '../src/server/runtime/lab/lab-fork-coordinator.ts'
+import { LabForkPool } from '../src/server/runtime/lab/lab-fork-pool.ts'
+import type {
+  ForkTemplateKey,
+  StartedUniverse,
+} from '../src/server/runtime/lab/lab-fork-pool-types.ts'
 import type { LabForkLiveDbDiscovery } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import type { LabServiceLaunch } from '../src/server/runtime/lab/lab-launch-profile.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
@@ -61,7 +64,7 @@ import {
   S0Ledger,
   unsettled,
 } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { boundForkUniverse } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, pooledLaunch } from './helpers/fork-db-ports.ts'
 
 // One opt-in for the whole file: its tests run concurrently.
 const optIn = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -151,7 +154,7 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
   }
   const template = { present: true, origin: ORIGIN }
   const drops: string[] = []
-  const state = new LabForkRunState<LabForkStarted, { readonly id: string }>({
+  const state = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
     s0: opts.s0 ?? new S0Ledger(),
     label: 'lab fork',
     now: () => performance.now(),
@@ -285,7 +288,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     const outcomes = ['unsettled', 'failed', 'ready'] as const
     let starts = 0
     const exec = { run: () => assert.fail('no engine command') }
-    const state = new LabForkRunState<LabForkStarted, { readonly id: string }>({
+    const state = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
       ...{ s0: new S0Ledger(), originOf: () => ORIGIN, label: 'lab fork', now: () => 0, exec },
       primaryIdOf: () => undefined,
       start: async (runId, signal) => {
@@ -340,7 +343,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     const cold = Promise.withResolvers<void>()
     const dropping = Promise.withResolvers<void>()
     let forks = 0
-    const state = new LabForkRunState<LabForkStarted, { readonly id: string }>({
+    const state = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
       ...{ s0: new S0Ledger(), label: 'lab fork', now: () => 0 },
       exec: { run: () => assert.fail('no engine command') },
       originOf: () => template.origin,
@@ -356,10 +359,14 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
         const forkId = `fork-${++forks}`
         if (forks === 1) await cold.promise
         const dispose = async () => void log.push(`dispose ${forkId}`)
-        return {
-          ...{ kind: 'forked', readmit: async () => ({ kind: 'admitted' }) },
-          fork: { forkId, origin: 'http://127.0.0.1:4000', dispose },
-        } as unknown as LabForkLaunchOutcome
+        return pooledLaunch(
+          {
+            ...{ forkId, origin: 'http://127.0.0.1:4000', containerName: forkId },
+            ...{ backend: 'cloned_server', connections: [] as never },
+            fsSentinel: { kind: 'not_mounted' },
+          },
+          dispose,
+        )
       },
       dropStarted: async () => {
         log.push('drop')
@@ -578,7 +585,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     assert.equal(await h.port.forkability(t.signal), first)
   })
 
-  test('two run states over one ledger answer the first frozen value, even when both attest at once', async t => {
+  test('two pools over one ledger answer the first frozen value, even when both attest at once', async t => {
     const s0 = new S0Ledger()
     const [a, b] = [surveyed(t, stack(['web']), { s0 }), surveyed(t, stack(['web']), { s0 })]
     const [first, second] = await Promise.all([
@@ -670,17 +677,16 @@ const NO_UNIVERSE = {
   disposeRun: async () => undefined,
 }
 
-describe('S_0 forkability through the routers', { concurrency: true }, () => {
+describe('S_0 forkability through the coordinators', { concurrency: true }, () => {
   test('R2: a booted lab without a template is template_retargeting, and the next call looks again', async t => {
     const shim = dockerShim(t, stack(['web']))
     let asked = 0
-    const router = new LabForkRouter({
+    const router = bootedLabForks({
       watchForkSensors: async () => async () => undefined,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
       exec: { run: shim.run },
       discover: () => assert.fail('no discovery without a template'),
-      volumes: { clone: () => assert.fail('no clone') },
       supervisor: supervisorOf(t, shim),
       universe: NO_UNIVERSE,
       templateFor: () => void (asked += 1),
@@ -707,9 +713,10 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     conns: readonly DbConnection[] | null = null,
   ) {
     const shim = dockerShim(t, topology)
-    const router = new LabAttachForkRouter({
+    const router = new AttachLabForks({
       watchForkSensors: async () => async () => undefined,
       s0: new S0Ledger(),
+      docker: dockerOf(t, shim),
       exec: { run: shim.run },
       discover: async () => {
         if (conns === null) return assert.fail('no discovery without a primary')
@@ -943,13 +950,12 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     const shim = dockerShim(t, topology)
     const [{ name, id }] = topology.containers as [ShimContainer]
     let discoveries = 0
-    const router = new LabForkRouter({
+    const router = bootedLabForks({
       watchForkSensors: async () => async () => undefined,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
       exec: { run: shim.run },
       discover: async () => discover(++discoveries, shim),
-      volumes: { clone: () => assert.fail('no clone') },
       supervisor: supervisorOf(t, shim),
       universe: NO_UNIVERSE,
       templateFor: () => ({
@@ -964,7 +970,8 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
         primaryContainer: { name, id },
         primaryData: { kind: 'none' },
         services: servicesOf(topology).map(s => (s.containerId === id ? { ...s, ...launched } : s)),
-        ...{ proxyDir: '/nonexistent', liveOrigin: ORIGIN, internalPort: 3000 },
+        ...{ proxyContainer: 'kovo-lab-proxy-0a', proxyDir: '/nonexistent' },
+        ...{ liveOrigin: ORIGIN, internalPort: 3000 },
         ...{ healthPath: '/', healthTimeoutMs: 1_000 },
       }),
       dbFronts: () => () => [],

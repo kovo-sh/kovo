@@ -18,7 +18,7 @@ import {
   startRunForkPrewarm,
 } from '../src/server/orchestration/run-fork-prewarm.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
+import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { boundForkUniverse } from './helpers/fork-db-ports.ts'
 import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
 const noForkDb = () => NO_FORK_DB

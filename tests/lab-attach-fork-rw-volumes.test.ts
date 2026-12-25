@@ -22,11 +22,12 @@ import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
+import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { loopbackApp, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
@@ -61,7 +62,7 @@ function fakeEngine(forkHostPort: number, opts: EngineOptions = {}) {
     servers: [{ container: DB_ID, aliases: ['db'] }],
     peers: [],
   })
-  const docker: DockerRunner = async args => {
+  const engineCli: DockerRunner = async args => {
     calls.push([...args])
     const forkRun = args[0] === 'run' && (nameOf(args) ?? '').startsWith('kovo-lab-fork-')
     if (forkRun && opts.failRun) throw new Error('engine: run failed')
@@ -103,10 +104,6 @@ function fakeEngine(forkHostPort: number, opts: EngineOptions = {}) {
           Networks: { 'app-a_backend': {} },
         },
       })
-    if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Ports}}')
-      return JSON.stringify({
-        '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: String(forkHostPort) }],
-      })
     if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Networks}}')
       return JSON.stringify({ 'app-a_backend': {} })
     if (
@@ -124,6 +121,7 @@ function fakeEngine(forkHostPort: number, opts: EngineOptions = {}) {
     if (verb === 'logs' && target.startsWith('kovo-lab-fork-')) return `${LOG_TAIL}\n`
     return ''
   }
+  const { docker } = withForkIngress(engineCli, loopbackApp(forkHostPort))
   return { calls, docker, pg }
 }
 
@@ -137,9 +135,10 @@ function harness(t: TestContext, engine: ReturnType<typeof fakeEngine>, healthTi
     stateDir,
     ownerPid: process.pid,
   })
-  const router = new LabAttachForkRouter({
+  const router = new AttachLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
+    docker: engine.docker,
     exec: { run: (argv, signal) => engine.docker([...argv], signal) },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
     supervisor,

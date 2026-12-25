@@ -28,7 +28,10 @@ import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import type { LabForkPort, LabForkUniverse } from '../src/server/runtime/lab/lab-fork-router.ts'
+import type {
+  LabForkPort,
+  LabForkUniverse,
+} from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import type { Run } from '../src/server/store.ts'
 import {
   createCodingProveHost,
@@ -37,7 +40,7 @@ import {
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { provePriorRunGrants } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { boundForkUniverse, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, pooledFork } from './helpers/fork-db-ports.ts'
 
 type Twin = 'clean' | 'vulnerable'
 
@@ -122,16 +125,17 @@ function forkUniverseOf(forkId: string, dispose: () => Promise<void>): LabForkUn
     container: `kovo-lab-fork-${forkId}`,
     file: `/data/${forkId}.db`,
   } as const
-  return {
-    forkId,
-    backend: 'sqlite_tmpfs',
-    origin: `http://127.0.0.1:${41000 + Number(forkId.slice(-2))}`,
-    containerName: connection.container,
-    fsSentinel: { kind: 'not_mounted' },
-    warmReset: NO_WARM_RESET,
-    connections: [connection],
+  return pooledFork(
+    {
+      forkId,
+      backend: 'sqlite_tmpfs',
+      origin: `http://127.0.0.1:${41000 + Number(forkId.slice(-2))}`,
+      containerName: connection.container,
+      fsSentinel: { kind: 'not_mounted' },
+      connections: [connection],
+    },
     dispose,
-  }
+  )
 }
 
 interface SentHop {

@@ -391,7 +391,7 @@ describe('attach fork argv: cgroup limits and no shared live mount', () => {
       runId: RUN_ID,
       containerName: 'kovo-lab-fork-0011',
       template,
-      forkNetwork: { kind: 'live_published', name: 'app-a_default' },
+      forkNetwork: 'kovo-lab-forknet-0011',
       forkUser: '1000:1000',
       rewrite: { kind: 'rewritten', env: {}, extraEnv: {}, keys: [] },
       staged: { kind: 'none' },
