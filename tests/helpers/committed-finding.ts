@@ -15,7 +15,8 @@ export function committedFinding(over: {
   const vulnClass = 'intra_tenant_rbac_bfla'
   const copy = {
     ...{ title: `Role bypass on POST ${path}`, category: 'access_control', cwe: 'CWE-285' },
-    ...{ severity: 'high', impact: 'A member runs an owner-only action.' },
+    severity: 'high',
+    impact: 'A member runs an owner-only action.',
     remediation: 'Check the role.',
   } as const
   const replaySpec = buildConfirmedProbeReplaySpec({

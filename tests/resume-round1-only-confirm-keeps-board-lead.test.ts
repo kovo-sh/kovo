@@ -24,7 +24,7 @@ const confirmedRound = (path: string, probe: string): KernelInputSnapshotV1 => {
     outcome: 'confirmed',
     facts: s.facts.map(f => (f.exchangeId === s.claims.probe ? { ...f, exchangeId: probe } : f)),
     claims: { ...s.claims, probe },
-  }
+  } as KernelInputSnapshotV1
 }
 
 const postLead = (s: Scan, path: string): void =>

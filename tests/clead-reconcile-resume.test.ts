@@ -142,7 +142,7 @@ test('a resumed session hydrates committed findings: their capsules lend the opI
     outcome: 'confirmed',
     facts: uncommitted.facts.map(f => ({ ...f, exchangeId: `lone-${f.exchangeId}` })),
     claims: { ...uncommitted.claims, probe: `lone-${uncommitted.claims.probe}` },
-  })
+  } as KernelInputSnapshotV1)
   s.open().findingSink.confirm(
     committedFinding({ path: '/graphql', opId, exchangeIds: [gql.claims.probe!] }),
   )
