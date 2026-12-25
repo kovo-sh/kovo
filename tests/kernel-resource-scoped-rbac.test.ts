@@ -586,8 +586,7 @@ describe('EA-08: the anonymous control may be a wire-proven followed login bounc
     ],
     [
       'a credentialed principal bounced to the same gate (principal_also_bounced)',
-      () =>
-        withAnon([bounced(ex('b_old', 'bob', 'GET', P2, 302, '{}')), bounced(ANON), landing()]),
+      () => withAnon([bounced(ex('b_old', 'bob', 'GET', P2, 302, '{}')), bounced(ANON), landing()]),
       'anon_denial_unbound',
     ],
     [

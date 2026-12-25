@@ -442,7 +442,11 @@ describe('EA-08: an anonymous control may be a wire-proven followed login bounce
   })
   const BOTH = ['anon_sep', 'anon_probe']
   /** The confirming world, its anonymous `arms` answered by `edit` and `follow` sent right after them. */
-  const bounced = (arms: readonly string[], follow: readonly Row[], edit: Partial<Row> = bounce()) =>
+  const bounced = (
+    arms: readonly string[],
+    follow: readonly Row[],
+    edit: Partial<Row> = bounce(),
+  ) =>
     insertBefore(
       arms.reduce((rows, id) => replace(rows, id, edit), world()),
       'curator_sep',

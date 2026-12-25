@@ -403,7 +403,6 @@ export const isAnonReplayRefused = (
   const r = anonReplayRefusal(arm, scope, leaks)
   return (
     r.kind === 'refused' &&
-    (r.basis !== 'followed_bounce' ||
-      landingsFollow(arm.fact, arm.graph, r.landingIds))
+    (r.basis !== 'followed_bounce' || landingsFollow(arm.fact, arm.graph, r.landingIds))
   )
 }
