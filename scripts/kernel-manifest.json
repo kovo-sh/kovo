@@ -289,6 +289,7 @@
     "src/server/kernel/receipts/proof-receipt-8.ts",
     "src/server/kernel/receipts/proof-receipt-9.ts",
     "src/server/kernel/receipts/receipt-unbuildable.ts",
+    "src/server/kernel/receipts/webhook-inline-signature.ts",
     "src/server/kernel/spi.ts",
     "src/server/kernel/support/anon-refusal-witness.ts",
     "src/server/kernel/support/anon-replay-refusal.ts",
@@ -4545,6 +4546,16 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/receipts/webhook-inline-signature.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
