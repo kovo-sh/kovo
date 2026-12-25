@@ -38,6 +38,7 @@ export const isRecord = (n: unknown): n is Record<string, unknown> =>
   !!n && typeof n === 'object' && !Array.isArray(n)
 export const isOk2xx = (f: FactExchange): boolean =>
   isHttp2xx(f.status) && f.semanticOutcome === 'ok' && !f.hasTypedDenialError
+/** The one RBAC redirect-header reading (principal, read-premise, soft-denial and visibility gates all import it). */
 export const hasRedirHdr = (f: FactExchange): boolean =>
   ['location', 'x-nextjs-redirect', 'x-action-redirect'].some(h =>
     Boolean((f.responseHeaders[h] ?? '').trim()),

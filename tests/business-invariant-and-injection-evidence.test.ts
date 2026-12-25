@@ -182,3 +182,58 @@ test('a repeatable server error without independent semantic evidence rejects', 
   // P2-2D-4a2: a non-2xx false arm is no observable predicate result on the six-arm round.
   assert.equal(verdict.reasonCode, 'false_arm_error')
 })
+
+// S7-001 R3-05 clean twin: a slow clean endpoint and a bare model-asserted callback flag are not host-attested
+// wire proof. Only the host-minted timing suite (`proof-receipt-9.ts`) can confirm a timing arm.
+test('model-supplied timing pairs and bare out-of-band flags never confirm an injection claim', () => {
+  const route = '/api/items'
+  const steps = [
+    step({
+      id: 'base',
+      arm: 'control',
+      method: 'GET',
+      route,
+      status: 200,
+      body: '{"items":["item"]}',
+    }),
+    step({
+      id: 'slow',
+      arm: 'probe',
+      method: 'GET',
+      route,
+      status: 200,
+      body: '{"items":["item"]}',
+    }),
+  ]
+  const unattested = [
+    { family: 'sqli' as const, timing: { controlMs: 300, probeMs: 1000 } },
+    { family: 'cmdi' as const, timing: { controlMs: 300, probeMs: 1000 } },
+    { family: 'sqli' as const, oobDelivered: true },
+    { family: 'xxe' as const, oobDelivered: true },
+  ]
+  for (const injection of unattested) {
+    const verdict = assessInjectionImpact({ impactClass: 'injection', steps, injection })
+    assert.equal(verdict.satisfied, false, JSON.stringify(injection))
+    assert.equal('timing' in (verdict.evidence ?? {}), false)
+    assert.equal('oobDelivered' in (verdict.evidence ?? {}), false)
+  }
+})
+
+// S7-N03: the status-only ban lifts on body length alone; short acknowledgements stay under the ban.
+test('a short 2xx acknowledgement never lifts the status-only ban while a 16-char body does', () => {
+  const route = '/api/items'
+  const refused = step({
+    id: 'refused',
+    arm: 'probe',
+    method: 'GET',
+    route,
+    status: 500,
+    body: 'error',
+  })
+  const sibling = (body: string) =>
+    step({ id: 'ack', arm: 'probe', method: 'GET', route, status: 200, body })
+  for (const body of ['"ok"', '"DONE"', '{}', '[]', '0123456789abcde']) {
+    assert.equal(assessStatusOnlyDivergence([refused, sibling(body)]).statusOnly, true, body)
+  }
+  assert.equal(assessStatusOnlyDivergence([refused, sibling('0123456789abcdef')]).statusOnly, false)
+})
