@@ -18,6 +18,7 @@
  */
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { EXPLORE_UNPROVED_ORACLE } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import {
@@ -236,7 +237,7 @@ export function statePollutionOf(
   snapshot: KernelInputSnapshotV1,
   run: RunAuthority,
 ): PollutionFact | null {
-  if (snapshot.oracle === 'explore_unproved')
+  if (snapshot.oracle === EXPLORE_UNPROVED_ORACLE)
     return explorePollutionOf(snapshot, run) ?? capsulePollutionOf(snapshot)
   const own = capsulePollutionOf(snapshot)
   if (own !== null) return own

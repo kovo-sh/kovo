@@ -115,7 +115,7 @@ describe('timing_dose observation integrity (@kernel)', () => {
 
   it('neither new kernel code refutes the claim (no lead poisoning)', () => {
     for (const code of ['timing_dose_censored_trial', 'timing_dose_status_plateau']) {
-      assert.equal(classifyKernelRejectCode(code), 'inconclusive', code)
+      assert.equal(classifyKernelRejectCode(code), 'structural_block', code)
       assert.equal(isKernelRefutation(code), false, code)
     }
   })

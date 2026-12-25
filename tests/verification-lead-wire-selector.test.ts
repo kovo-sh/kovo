@@ -151,10 +151,10 @@ test('predicate 1: a non-2xx, anonymous, or unbound probe never admits', () => {
   for (const status of [403, 404, 302, 500])
     assert.deepEqual(
       dropsOf([probe(status, 'member_a')]),
-      { probe_not_live_authenticated_2xx: 1 },
+      { probe_not_live_2xx: 1 },
       `${status}`,
     )
-  assert.deepEqual(dropsOf([probe(200, null)]), { probe_not_live_authenticated_2xx: 1 })
+  assert.deepEqual(dropsOf([probe(200, null)]), { probe_anonymous_on_access_control: 1 })
   const unbound = admissible('u')
   const missing = { ...unbound.snapshot, claims: { ...unbound.snapshot.claims, probe: 'nope' } }
   assert.deepEqual(dropsOf([{ id: 'u', snapshot: missing }]), { probe_operation_unbound: 1 })
@@ -405,7 +405,7 @@ test('predicate 1 PRG: a live authenticated 302/303 mutation admits; an auth-bou
   // An anonymous 401 control is also a refused anonymous witness.
   const denied = prg('d', { status: 302, persona: 'member_a', location: '/done' }, { status: 401 })
   assert.equal(select([denied]).leads.length, 1)
-  const notLive = { probe_not_live_authenticated_2xx: 1 }
+  const notLive = { probe_not_live_2xx: 1 }
   // Fail closed: same redirect target as the anonymous bounce (query ignored), no Location, no anonymous control,
   // an anonymous probe, a read method, or an anonymous redirect without a Location to compare.
   const cases: Array<[string, SealedKisRow]> = [
@@ -584,7 +584,7 @@ test('rep12 decoy c106-audioapp-clean-twin-003-fp admits ZERO leads, whatever re
     const { leads, drops } = select([decoyRow(code)])
     assert.equal(leads.length, 0, code)
     // The refused (403) probe alone kills it before any class / operation predicate is consulted.
-    assert.deepEqual(Object.fromEntries(drops), { probe_not_live_authenticated_2xx: 1 }, code)
+    assert.deepEqual(Object.fromEntries(drops), { probe_not_live_2xx: 1 }, code)
   }
   // Even a served-probe re-stamp of the refuting HEAD code stays at zero (refuted class / operation).
   const served = select([decoyRow('probe_not_ok_or_empty_data', 200)])

@@ -51,6 +51,8 @@ export interface SealedWitnessRef {
   readonly rejectCode: string
   readonly missingFact: string | null
 }
+/** The oracle, family and admit class of a lead no prove round sealed: a host-internal label no reviewer is shown. */
+export const EXPLORE_UNPROVED_ORACLE = 'explore_unproved'
 /** The raw broker rows an `explore_unproved` lead is argued from (it seals no capsule). */
 export interface ExploreWitnessRef {
   readonly kind: 'explore'
@@ -94,7 +96,7 @@ export interface KernelRejectLead extends VerificationLeadCore {
  * broker rows (`run-evidence.ts`), admitted only through the `$0` thin wire; otherwise it stays an internal lead.
  */
 export interface UnprovedExploreLead extends VerificationLeadCore {
-  readonly admitClass: 'explore_unproved'
+  readonly admitClass: typeof EXPLORE_UNPROVED_ORACLE
   readonly reasonCode: null
   readonly kisSnapshotId: null
   /** Every further `(persona, object)` served beside a refusal of that very object, in record order. */

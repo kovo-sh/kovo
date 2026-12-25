@@ -6,6 +6,7 @@
  * Pure, synchronous, zero I/O over the run's recorded broker rows.
  */
 import {
+  EXPLORE_UNPROVED_ORACLE,
   mintVerificationLead,
   type ExploreWitnessRef,
   type UnprovedExploreLead,
@@ -38,9 +39,6 @@ export const confirmationCovers = (
   operation: LeadOperation,
   oracle: string,
 ): boolean => sameLeadOperation(c, operation) && settlesReviewOf(c.vulnClass, oracle)
-
-/** The class and oracle of every explore lead: no route names it, so it asks the access-control question of any actor. */
-const EXPLORE_UNPROVED = 'explore_unproved'
 
 /**
  * One recorded `broker_exchanges` row with its wire planes. `personaHandle` is the host-injected
@@ -267,22 +265,22 @@ export function selectUnprovedExploreLeads(
     const [credited, ...further] = qualifying.filter(q => q.sameObject)
     const witnessed = credited ?? qualifying[0]
     if (witnessed === undefined) count('no_denial_witness')
-    else if (input.confirmed.some(c => confirmationCovers(c, o, EXPLORE_UNPROVED)))
+    else if (input.confirmed.some(c => confirmationCovers(c, o, EXPLORE_UNPROVED_ORACLE)))
       count('operation_already_confirmed')
     else if (
       input.attempted.some(
-        a => sameLeadOperation(a, o) && settlesReviewOf(a.oracle, EXPLORE_UNPROVED),
+        a => sameLeadOperation(a, o) && settlesReviewOf(a.oracle, EXPLORE_UNPROVED_ORACLE),
       )
     )
       count('operation_prove_attempted')
     else
       leads.push(
         mintVerificationLead({
-          admitClass: EXPLORE_UNPROVED,
+          admitClass: EXPLORE_UNPROVED_ORACLE,
           origin: o.origin,
           operationKey: o.operationKey,
-          family: EXPLORE_UNPROVED,
-          oracle: EXPLORE_UNPROVED,
+          family: EXPLORE_UNPROVED_ORACLE,
+          oracle: EXPLORE_UNPROVED_ORACLE,
           reasonCode: null,
           probeExchangeId: witnessed.probe,
           witnesses: [

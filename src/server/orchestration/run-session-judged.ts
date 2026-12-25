@@ -30,6 +30,7 @@
  * reason, detail, reply, packet hash). A fault is recorded as `policy.tier2_judged.failed` and swallowed here: the review
  * never changes the CLI exit code.
  */
+import { EXPLORE_UNPROVED_ORACLE } from '../../lead.ts'
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
 import { bootstrapV9Routes } from '../engine/live-bootstrap.ts'
@@ -271,7 +272,7 @@ export function planTier2JudgedPass(
   // before any attorney call.
   const leads = [
     ...reconciled.filter(l => l.kisSnapshotId !== null),
-    ...reconciled.filter(l => l.kisSnapshotId === null && l.admitClass === 'explore_unproved'),
+    ...reconciled.filter(l => l.kisSnapshotId === null && l.admitClass === EXPLORE_UNPROVED_ORACLE),
   ]
   const boardLeads = session.graph.storage.listBoardLeads(session.run.id)
   if (leads.length + boardLeads.length === 0) {

@@ -151,7 +151,7 @@ test('TRAP: refuted, integrity, and anonymous-public rows stay hard-dropped with
   const refusedProbe = select([
     row('den', 'intervening_share_or_grant', [{ id: 'den-prb', status: 403, persona: 'member_a' }]),
   ])
-  assert.equal(refusedProbe.drops.get('probe_not_live_authenticated_2xx'), 1)
+  assert.equal(refusedProbe.drops.get('probe_not_live_2xx'), 1)
 })
 
 let seq = 0

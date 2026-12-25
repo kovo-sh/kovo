@@ -20,10 +20,11 @@
  *   - `safety_blocked_destructive` host safety gate held the probe (live sibling witness may admit)
  *   - `taxonomy_unclassified` no oracle covers the attempt's class (witness may admit)
  *   - `structural_block`      a host structural custody / setup block (unarmed write, intervening share or grant,
- *                             protocol-state custody gap, unscoped collection audience), never a refutation: a live
- *                             authenticated 2xx / PRG probe it blocked reaches Tier 2 intake (anon-public still drops)
+ *                             protocol-state custody gap, unscoped collection audience) or a Tier 1 ceiling (a sink
+ *                             reading the host can never attest or repeat), never a refutation: a live 2xx / PRG
+ *                             probe it blocked reaches Tier 2 intake (an anon-public access claim still drops)
  */
-import type { LeadRejectClass } from '../../../lead.ts'
+import { isLeadAdmitClass, type LeadAdmitClass, type LeadRejectClass } from '../../../lead.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
 import { mergeRejectCodeTable } from './reject-codes/registry.ts'
 import type { NonRefutedRejectClass } from './reject-codes/types.ts'
@@ -142,23 +143,27 @@ export function isProveSandboxMisuseCode(code: string): code is ProveSandboxMisu
 /** Shared-object reject that is `refuted` unless paired with a same-object host `anon -> 401/403` witness. */
 const VICTIM_ANCHOR_PUBLIC_OR_SHARED = 'victim_anchor_public_or_shared'
 
-export interface RejectCodeWitnessContext {
-  /** Host recorded an anonymous 401/403 on the exact same operation/object as the probe. */
-  readonly anonDeniedOnSameObject?: boolean
-  /** The sealed capsule's oracle id (the readback-less ceiling below is RBAC-scoped). */
-  readonly oracle?: string
-  /** The sealed probe is a complete bodyless `204` write and the capsule carries no before/after readback. */
-  readonly bodyless204WriteNoReadback?: boolean
-  /** The sealed capsule carries a host-verified role premise (`policyPremise.hostVerified === true`). */
-  readonly policyPremiseVerified?: boolean
-}
+/** What a reject code is read beside: nothing (`code_only`), or the wire facts of the capsule that sealed it. */
+export type RejectCodeWitness =
+  | { readonly kind: 'code_only' }
+  | {
+      readonly kind: 'sealed_capsule'
+      /** The sealed capsule's oracle id (the readback-less ceiling below is RBAC-scoped). */
+      readonly oracle: string
+      /** Host recorded an anonymous 401/403 on the exact same operation/object as the probe. */
+      readonly anonDeniedOnSameObject: boolean
+      /** The sealed probe is a complete bodyless `204` write and the capsule carries no before/after readback. */
+      readonly bodyless204WriteNoReadback: boolean
+      /** The sealed capsule carries a host-verified role premise (`policyPremise.hostVerified === true`). */
+      readonly policyPremiseVerified: boolean
+    }
 
 /**
  * Every label an intra-tenant RBAC capsule carries: the persisted exchange-family `access_control` tag
  * (`captureIntraTenantRbacSnapshot`), the adjudicator's `intra_tenant_rbac_bfla`, and the causal family
  * `intra_tenant_rbac`. One predicate, so the persisted label never misses the RBAC-scoped ceiling below.
  */
-const isRbacLeadOracle = (oracle: string | undefined): boolean =>
+const isRbacLeadOracle = (oracle: string): boolean =>
   oracle === 'access_control' ||
   oracle === 'intra_tenant_rbac' ||
   oracle === 'intra_tenant_rbac_bfla'
@@ -171,12 +176,12 @@ const isRbacLeadOracle = (oracle: string | undefined): boolean =>
  */
 function readbacklessCeilingClass(
   c: string,
-  witness: RejectCodeWitnessContext,
+  witness: RejectCodeWitness,
 ): LeadRejectClass | null {
-  if (!isRbacLeadOracle(witness.oracle)) return null
-  if (witness.policyPremiseVerified !== true || witness.anonDeniedOnSameObject !== true) return null
+  if (witness.kind === 'code_only' || !isRbacLeadOracle(witness.oracle)) return null
+  if (!witness.policyPremiseVerified || !witness.anonDeniedOnSameObject) return null
   const readbackGap = c === 'missing_state_readback' || c === 'missing_readback_field'
-  if (readbackGap && witness.bodyless204WriteNoReadback === true) return 'structural_block'
+  if (readbackGap && witness.bodyless204WriteNoReadback) return 'structural_block'
   return c === 'markup_readback_unbound' ? 'structural_block' : null
 }
 
@@ -243,13 +248,14 @@ const UNKNOWN_CODE_CLASS: LeadRejectClass = 'inconclusive'
  */
 export function classifyKernelRejectCode(
   code: string,
-  witness: RejectCodeWitnessContext = {},
+  witness: RejectCodeWitness = { kind: 'code_only' },
 ): LeadRejectClass {
   if (typeof code !== 'string') return UNKNOWN_CODE_CLASS
   const c = code.trim().toLowerCase()
   if (!c) return UNKNOWN_CODE_CLASS
   if (c === VICTIM_ANCHOR_PUBLIC_OR_SHARED) {
-    return witness.anonDeniedOnSameObject === true ? 'unseedable_custody' : 'refuted'
+    const anonDenied = witness.kind === 'sealed_capsule' && witness.anonDeniedOnSameObject
+    return anonDenied ? 'unseedable_custody' : 'refuted'
   }
   const ceiling = readbacklessCeilingClass(c, witness)
   if (ceiling !== null) return ceiling
@@ -277,12 +283,8 @@ export function isKernelRefutation(code: string): boolean {
  * Classes that can never become a lead regardless of witnesses. `refuted` and `integrity` are the 0% FP bedrock; an
  * anonymous-public operation drops separately in the wire selector (`operation_anon_2xx`), whatever its class.
  */
-export function isHardDropRejectClass(cls: LeadRejectClass): boolean {
-  return (
-    cls === 'refuted' ||
-    cls === 'inconclusive' ||
-    cls === 'integrity' ||
-    cls === 'glue' ||
-    cls === 'flash_suppliable'
-  )
+export function isHardDropRejectClass(
+  cls: LeadRejectClass,
+): cls is Exclude<LeadRejectClass, LeadAdmitClass> {
+  return !isLeadAdmitClass(cls)
 }

@@ -11,9 +11,10 @@ const KERNEL = {
   timing_dose_carrier_unbound: 'integrity',
   timing_dose_carrier_frame_drift: 'integrity',
   // ABN-H1: a censored trial (aborted, or at its host deadline) or a status plateau across trials (dosed-arm 504 / 403)
-  // never measured the sink: the kernel never judged a dose response, so neither is a refutation.
-  timing_dose_censored_trial: 'inconclusive',
-  timing_dose_status_plateau: 'inconclusive',
+  // never measured the sink: the kernel never judged a dose response, so neither is a refutation. A re-run
+  // meets the same gateway, so it is a Tier 1 ceiling a source review may still argue.
+  timing_dose_censored_trial: 'structural_block',
+  timing_dose_status_plateau: 'structural_block',
   // ABN-H1: the minted schedule's total dose exceeds the 0.8 deadline ceiling of the settlement budget: a smaller
   // `unitSeconds` script fix, never an unchanged re-run.
   timing_dose_schedule_over_budget: 'flash_suppliable',
