@@ -24,10 +24,7 @@ import {
   type SeedApplyState,
   seedDrift,
 } from './seed-apply.ts'
-import {
-  type SeedVerifyReport,
-  verifySeededState,
-} from './seed-verify.ts'
+import { type SeedVerifyReport, verifySeededState } from './seed-verify.ts'
 
 const PERSONAS_FILE = 'personas.json'
 const MANIFEST_FILE = 'seed-manifest.json'

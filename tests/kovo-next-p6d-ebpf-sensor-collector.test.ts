@@ -221,7 +221,9 @@ test('foreign cgroups are dropped, only digests are stored, and hostOrder interl
   assert.equal(journal.silenceControl('host_exec_observer', secretDigest).kind, 'observed')
 
   const sealed = JSON.stringify(
-    LAB_PHYSICAL_SENSOR_KINDS.map(kind => signSensorFactEnvelope(journal.envelopeFor(kind), 'k'.repeat(32))),
+    LAB_PHYSICAL_SENSOR_KINDS.map(kind =>
+      signSensorFactEnvelope(journal.envelopeFor(kind), 'k'.repeat(32)),
+    ),
   )
   assert.equal(sealed.includes(secret), false, 'raw secret bytes never enter the journal')
   assert.equal(sealed.includes(b64(canaryBin)), false)

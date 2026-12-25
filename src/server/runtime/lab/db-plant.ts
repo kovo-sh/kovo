@@ -331,13 +331,7 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
       query(q.foreignKeys, 'foreignKeys', signal),
       query(q.uniqueKeys, 'uniqueKeys', signal),
     ])
-    const graph = buildSchemaGraph(
-      conn.engine,
-      columns,
-      primaryKeys,
-      foreignKeys,
-      uniqueKeys,
-    )
+    const graph = buildSchemaGraph(conn.engine, columns, primaryKeys, foreignKeys, uniqueKeys)
     state.schema = graph
     return graph
   }

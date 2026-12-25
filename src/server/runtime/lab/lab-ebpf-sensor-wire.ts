@@ -50,10 +50,7 @@ export const ebpfFrameSchema = z.discriminatedUnion('type', [
 ])
 export type EbpfFrame = z.infer<typeof ebpfFrameSchema>
 /** A daemon answer to one client request, in request order. */
-export type EbpfAckFrame = Extract<
-  EbpfFrame,
-  { type: 'watch_added' | 'watch_removed' | 'fenced' }
->
+export type EbpfAckFrame = Extract<EbpfFrame, { type: 'watch_added' | 'watch_removed' | 'fenced' }>
 export type EbpfEventFrame = Exclude<EbpfFrame, EbpfAckFrame>
 
 /** One client request; its ack must answer exactly it (same ids or seq), else the stream is a protocol fault. */
@@ -84,9 +81,7 @@ export function ackAnswers(request: EbpfRequest, ack: EbpfAckFrame): boolean {
 }
 
 export const isAckFrame = (frame: EbpfFrame): frame is EbpfAckFrame =>
-  frame.type === 'watch_added' ||
-  frame.type === 'watch_removed' ||
-  frame.type === 'fenced'
+  frame.type === 'watch_added' || frame.type === 'watch_removed' || frame.type === 'fenced'
 
 /** Parse one frame line; `null` for anything that is not exactly one contract frame. */
 export function parseEbpfFrame(line: Buffer): EbpfFrame | null {

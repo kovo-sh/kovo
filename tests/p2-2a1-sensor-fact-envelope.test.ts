@@ -133,10 +133,14 @@ test('all four closed forward variants seal and read; malformed / unknown / atim
     { kind: 'absent' },
   )
   const reads = LAB_PHYSICAL_SENSOR_KINDS.map(kind =>
-    readSensorFactEnvelope(signSensorFactEnvelope(sensors.envelopeFor(kind), KEY), clock.orderEpochId, {
-      kind: 'host_signed',
-      signingKey: KEY,
-    }),
+    readSensorFactEnvelope(
+      signSensorFactEnvelope(sensors.envelopeFor(kind), KEY),
+      clock.orderEpochId,
+      {
+        kind: 'host_signed',
+        signingKey: KEY,
+      },
+    ),
   )
   assert.ok(reads.every(read => read.kind === 'admitted'))
   const admitted = reads
@@ -200,13 +204,20 @@ test('one shared HostOrderClock orders fact-log exchanges and sensor records; ep
   )
   assert.equal(log.getExchangeOrderStamp('p2a1-unknown'), undefined)
 
-  assert.equal(log.admitSensorEnvelope(signSensorFactEnvelope(sensors.envelopeFor('webhook_delivery'), KEY)).kind, 'admitted')
+  assert.equal(
+    log.admitSensorEnvelope(signSensorFactEnvelope(sensors.envelopeFor('webhook_delivery'), KEY))
+      .kind,
+    'admitted',
+  )
   const foreign = journal(fixedClock('epoch-other'))
   foreign.record(webhook(1), bytes('{}'))
-  assert.deepEqual(log.admitSensorEnvelope(signSensorFactEnvelope(foreign.envelopeFor('webhook_delivery'), KEY)), {
-    kind: 'rejected',
-    code: 'order_epoch_mismatch',
-  })
+  assert.deepEqual(
+    log.admitSensorEnvelope(signSensorFactEnvelope(foreign.envelopeFor('webhook_delivery'), KEY)),
+    {
+      kind: 'rejected',
+      code: 'order_epoch_mismatch',
+    },
+  )
 
   // A record smuggled in under a foreign epoch, even inside an envelope stamped with the right one, rejects.
   const env = sensors.envelopeFor('webhook_delivery')
@@ -231,10 +242,15 @@ test('one shared HostOrderClock orders fact-log exchanges and sensor records; ep
     kind: 'unstamped',
     reason: 'no_order_clock_bound',
   })
-  assert.deepEqual(unclocked.admitSensorEnvelope(signSensorFactEnvelope(sensors.envelopeFor('webhook_delivery'), KEY)), {
-    kind: 'rejected',
-    code: 'no_order_clock_bound',
-  })
+  assert.deepEqual(
+    unclocked.admitSensorEnvelope(
+      signSensorFactEnvelope(sensors.envelopeFor('webhook_delivery'), KEY),
+    ),
+    {
+      kind: 'rejected',
+      code: 'no_order_clock_bound',
+    },
+  )
 })
 
 test('capture status is sticky truncated after a ring eviction and after a null oversize drop', () => {

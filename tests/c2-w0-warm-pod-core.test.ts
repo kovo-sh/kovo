@@ -55,7 +55,9 @@ function engine(answers: readonly (readonly [string, string | Error])[]) {
 
 const bound = (sidecars: readonly WarmPodSidecar[], run = engine([]).run) =>
   ({ kind: 'bound', run, sidecars }) as const
-const clonedDb = (resetToTemplate: () => Promise<void> = async () => undefined): WarmPodSidecar => ({
+const clonedDb = (
+  resetToTemplate: () => Promise<void> = async () => undefined,
+): WarmPodSidecar => ({
   kind: 'cloned_db',
   resetToTemplate,
   journal: {

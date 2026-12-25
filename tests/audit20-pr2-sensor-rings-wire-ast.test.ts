@@ -10,7 +10,10 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { readSensorFactEnvelope, signSensorFactEnvelope } from '../src/server/core/ports/kernel-host-ports.ts'
+import {
+  readSensorFactEnvelope,
+  signSensorFactEnvelope,
+} from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { LAB_DB_TAP_SCRIPT } from '../src/server/runtime/lab/lab-db-tap-sidecar.ts'
@@ -77,8 +80,14 @@ test('a flood of one sensor kind evicts only its own ring and truncates only its
   assert.equal(journal.envelopeFor('db_wire_ast').status, 'truncated')
   assert.equal(journal.envelopeFor('smtp_delivery').status, 'complete')
   const log = new HostFactLog({ signingKey: KEY, orderClock: processHostOrderClock() })
-  assert.equal(log.admitSensorEnvelope(signSensorFactEnvelope(journal.envelopeFor('smtp_delivery'), KEY)).kind, 'admitted')
-  assert.equal(log.admitSensorEnvelope(signSensorFactEnvelope(journal.envelopeFor('db_wire_ast'), KEY)).kind, 'admitted')
+  assert.equal(
+    log.admitSensorEnvelope(signSensorFactEnvelope(journal.envelopeFor('smtp_delivery'), KEY)).kind,
+    'admitted',
+  )
+  assert.equal(
+    log.admitSensorEnvelope(signSensorFactEnvelope(journal.envelopeFor('db_wire_ast'), KEY)).kind,
+    'admitted',
+  )
 })
 
 test('a sensor gap truncates only the kinds that sensor feeds', () => {
@@ -286,7 +295,11 @@ test('a tapped lab run records live db_wire_ast facts on the process host order 
   const seen = events.length
   await talk(tapPort, [pgStartup(), pgMessage('Q', cstr('SELECT 2'))])
   await untilTrue(() => events.length >= seen + 2)
-  assert.equal(journal.envelopeFor('db_wire_ast').records.length, 2, 'a detached journal records nothing more')
+  assert.equal(
+    journal.envelopeFor('db_wire_ast').records.length,
+    2,
+    'a detached journal records nothing more',
+  )
 })
 
 async function untilListening(port: number): Promise<void> {

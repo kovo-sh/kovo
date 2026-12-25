@@ -281,7 +281,10 @@ describe('C57 rung-3 synthesis exit classification', () => {
     assert.equal(result.stopReason, 'model_settled_without_tool_call')
     assert.equal(result.counters['seed.synthesize.needs_declared'], 1)
     assert.ok(result.seedingNeedsPath !== null)
-    assert.match(await readFile(result.seedingNeedsPath, 'utf8'), /## 1\. signup verification needs a deliverable mail relay\n/)
+    assert.match(
+      await readFile(result.seedingNeedsPath, 'utf8'),
+      /## 1\. signup verification needs a deliverable mail relay\n/,
+    )
   })
 
   it('clean twin: a settle with no declared need and no recipe still exits ended_without_recipe', async t => {

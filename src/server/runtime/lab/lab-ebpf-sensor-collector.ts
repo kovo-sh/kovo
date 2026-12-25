@@ -252,13 +252,7 @@ export class LabEbpfSensorCollector {
     })
     if (acked.kind === 'absent')
       return { kind: 'unavailable', reason: 'bpf_daemon_absent', detail: acked.detail }
-    const collector = new LabEbpfSensorCollector(
-      journal,
-      acked.socket,
-      want,
-      target,
-      acked.rest,
-    )
+    const collector = new LabEbpfSensorCollector(journal, acked.socket, want, target, acked.rest)
     return { kind: 'attached', collector }
   }
 

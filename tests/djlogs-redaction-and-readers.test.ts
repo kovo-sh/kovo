@@ -519,7 +519,10 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     assert.equal(wide.truncated, true)
     assert.equal(wide.spillBytes?.split('\n').length, 60)
     const exact = await reader.read({ tail: 60, grep: 'accounts/60' })
-    assert.ok(exact.available && exact.lines.length === 1 && !exact.truncated, 'an exact window is whole')
+    assert.ok(
+      exact.available && exact.lines.length === 1 && !exact.truncated,
+      'an exact window is whole',
+    )
     // The default window cut older lines before the grep saw them: the empty answer says so.
     const cut = await reader.read({ grep: 'accounts/2 ' })
     assert.ok(cut.available && cut.lines.length === 0 && cut.truncated)
