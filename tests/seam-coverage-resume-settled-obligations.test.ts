@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, test } from 'node:test'
 
+import { HostCoverageLedger, paramShapeHash } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import type { RuntimeWireTemplate } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   mirrorCoverageToFrontier,
@@ -153,5 +154,66 @@ describe('resumed coverage never re-owes settled obligations', () => {
     assert.equal(resumed.settled, 1)
     const owed = owedKeys(second)
     for (const key of stillOpen) assert.ok(owed.has(key), `open obligation ${key} must stay owed`)
+  })
+})
+
+describe('a retired shapeless seed survives resume as bookkeeping, not as a witness', () => {
+  const operation = { origin: ORIGIN, method: 'GET', pathTemplate: '/api/orders' }
+  const newLedger = () =>
+    new HostCoverageLedger({
+      actors: [{ role: 'alice', authenticated: true }],
+      oracleFamiliesFor: () => ['authz'],
+      whiteBox: true,
+    })
+  const signature = (slots: Parameters<typeof paramShapeHash>[0]) => ({
+    ...operation,
+    actorRole: 'alice',
+    oracleFamily: 'authz',
+    paramOrBodyShapeHash: paramShapeHash(slots),
+  })
+
+  /** Session 1 runs `attempt` on the seeded operation and mirrors; returns it beside its resumed twin and the seed key. */
+  function resumedTwin(attempt: (ledger: HostCoverageLedger, seedKey: string) => void) {
+    const db = new DatabaseSync(':memory:')
+    after(() => db.close())
+    const store = { db, runId: RUN_ID }
+    const live = newLedger()
+    assert.equal(live.seedWireOperation(operation), 1)
+    const seedKey = live.frontier().pending[0]!.key
+    attempt(live, seedKey)
+    mirrorCoverageToFrontier(store, live.exportSnapshot().obligations)
+    const resumed = newLedger()
+    assert.equal(resumeCoverageFromFrontier(store, resumed).rejected, 0)
+    assert.equal(resumed.seedWireOperation(operation), 0, 'an attempted operation is not re-seeded')
+    return { live, resumed, seedKey }
+  }
+
+  for (const outcome of ['enforced_control', 'open'] as const) {
+    test(`a later parameterless ${outcome} outcome is recorded as it is without a resume`, () => {
+      const { live, resumed, seedKey } = resumedTwin(ledger => {
+        const { key } = ledger.register(signature([{ name: 'page', location: 'query' }]), 1)
+        ledger.settle(key, 'enforced_control', 'control_blocked_cleanly', null)
+      })
+      const expected = live.settle(seedKey, outcome, 'host_reason', null)
+      assert.equal(expected.outcome, outcome)
+      const { attempts, lastReasonCode, ...rest } = resumed.settle(
+        seedKey,
+        outcome,
+        'host_reason',
+        null,
+      )
+      assert.deepEqual(
+        { outcome: rest.outcome, attempts, lastReasonCode },
+        { outcome, attempts: 1, lastReasonCode: 'host_reason' },
+      )
+    })
+  }
+
+  test('clean twin: an attempted not_applicable row stays a sticky witness after resume', () => {
+    const { live, resumed, seedKey } = resumedTwin((ledger, key) => {
+      ledger.settle(key, 'not_applicable', 'host_reason', null)
+    })
+    for (const ledger of [live, resumed])
+      assert.equal(ledger.settle(seedKey, 'open', 'host_reason', null).outcome, 'not_applicable')
   })
 })
