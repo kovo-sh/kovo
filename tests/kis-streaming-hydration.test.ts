@@ -158,7 +158,8 @@ test('1. the streaming accumulator selects bit-exactly like selectWireLeads whil
         admissible('u', '/api/orgs/42/users'),
         admissible('w', '/api/orgs/42/webhooks'),
       ],
-      drops: { operation_already_confirmed: 1 },
+      // A confirmed capsule is one round, not a finding: it suppresses nothing.
+      drops: {},
     },
   ]
   for (const [i, sc] of scenarios.entries()) {
