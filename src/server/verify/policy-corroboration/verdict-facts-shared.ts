@@ -121,7 +121,8 @@ explicitly to this actor, and only writes are guarded); narrower_dedicated_surfa
 fields or actions, and this route is a dedicated one that writes only a narrower field set or a self-service action, e.g.
 members edit an item's tags while only admins edit the item); other_operation_kind_only (only a different kind of operation
 on that entity is guarded, e.g. anyone may create a request that only managers may update or decide);
-different_entity_only (the only restriction found filters or guards a different entity); none (no restriction found)`
+different_entity_only (the only restriction found filters or guards a different entity); none (no restriction found). An
+actor class that is an application role, rank or tier is never read from an unverified_config_* label`
 
 /** The four access-control facts of one verdict call (every consumer reads them together: none is dropped). */
 export interface VerdictFacts {
@@ -356,15 +357,24 @@ export function settlesReviewOf(settled: string, claimed: string): boolean {
 
 /** How to read the projected wire case file (`projectDefenseCaseFile`): stated verbatim to every reviewer shown one. */
 export const WIRE_READING_GUIDE = `\
-The case file states the contract a differential verifier checked, the operation, the parties (persona, tenant,
-provisioned role and role rank), the recorded exchange timeline, and every recorded response (status + body).
+The case file states the contract a differential verifier checked, the operation, the parties (persona and tenant
+tokens), the recorded exchange timeline, and every recorded response (status + body).
+unverified_config_role, unverified_config_rank and unverified_config_label are what the test operator typed into the
+harness configuration for a persona. Nobody checked them against the application, where that persona may hold another
+role, rank or tier (e.g. a lead of its team): never state one as the role the application gives the persona.
+The wire establishes a persona's application role only through that persona's own recorded exchanges: a response body
+that states its role, or a refusal (401/403) of that same persona (rank_vs_actor=self) by a check requiring the same
+role. When the branch that served the actor itself checks its role, the served response shows the actor passed that
+check, unless the source shows how the check is bypassed. When the restriction depends on an application role, rank or
+tier the wire does not establish for the actor of a recorded exchange, answer INSUFFICIENT_EVIDENCE. A restriction by
+tenant, ownership or authentication needs no role, and a claim with no recorded exchange has no actor to establish.
 A row with slot=prior is an earlier state change of the run that touches the probed object or this actor: check
 whether it granted this actor the access (e.g. a share, an invitation or a role change) before calling it a violation.
 It may also list observed denials: other routes on the same origin where the recorded wire shows this actor, or
 a same-tenant persona of any rank, refused (401/403) an object another persona was served (2xx). They are raw
-observations, not conclusions. rank_vs_actor is the host-computed rank of the refused persona relative to this actor
-(self, lower, equal, higher, unknown): a refusal of an equal or higher peer restricts this actor too, while a lower
-or unknown one says nothing about this actor's own authority.
+observations, not conclusions. rank_vs_actor=self means this very actor was refused, a recorded fact.
+unverified_config_rank_vs_actor (lower, equal, higher, unknown) compares two unverified_config_rank labels of different
+personas: another persona's refusal, whatever that label, never establishes this actor's own role.
 Denials of OTHER objects are listed apart: their refused request does not name the probed object, so they refuse
 a different object (e.g. another team's record) and are never a policy denial on the probed object.
 Not-found responses (404) for the probed object are listed apart too: the record may have been deleted or be absent as
