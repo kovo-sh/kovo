@@ -15,7 +15,7 @@ import type { ProveForkRefusal, ProveForkUniverse } from './prove-host-ports.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 
-/** Live counter prefix (`.checked_out` / `.unavailable` / `.sibling_checked_out` / `.replay_diverged` / `.checkout_retried`). */
+/** Live counter prefix (`.checked_out` / `.unavailable` / `.checkout_retried`). */
 export const FORK_COUNTER = 'coding_prove.fork'
 
 /** One checkout's outcome; a `reason` is already redacted ({@link redactedForkReason}). */
