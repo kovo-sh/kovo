@@ -85,14 +85,6 @@ export function discoveredWriteShapeMatcher(
   return pathTemplate => writes.has(normalizeRouteShape(pathTemplate))
 }
 
-/** Whether the declared or served spec itself declares a path of this shape (any method). */
-export function declaredPathMatcher(
-  specShapes: ReadonlySet<string>,
-): (pathTemplate: string) => boolean {
-  const specPaths = new Set(opPathsOf(specShapes))
-  return pathTemplate => specPaths.has(normalizeRouteShape(pathTemplate))
-}
-
 /**
  * Discovered routes the run's probes have not retired (`coveredShapes`: `operationShapeKeyOf` keys plus their bare
  * transports), verbatim, one row per `METHOD /shape[operation]` in first-seen order. Shape-keyed (`normalizeRouteShape`):

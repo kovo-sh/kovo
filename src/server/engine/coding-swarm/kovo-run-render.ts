@@ -522,24 +522,11 @@ export interface RenderedProveRun {
   readonly text: string
   /** Kernel confirmation that carries a host receipt (a receipt-less confirmation fails closed). */
   readonly confirmed: boolean
-  /** The rejection carried at least one structured diagnostic field. */
-  readonly diagnostics: boolean
   /** `0` confirmed / ready `--dry-run`; `2` a preflight refusal or a `--dry-run` with no registry contract (0 requests); `1` otherwise. */
   readonly exitCode: 0 | 1 | 2
   /** The first-miss recipe card this render carried (`undefined` = none). */
   readonly recipe?: string
 }
-
-const REJECTION_DIAGNOSTIC_FIELDS = [
-  'trace',
-  'timeline',
-  'roundDiff',
-  'expectedRoles',
-  'literalIdLint',
-  'autoMatrixSweep',
-  'console',
-  'errorLine',
-] as const
 
 /** The prove request a render describes (`dryRun` = the call ran the host's static preflight only). */
 export interface KovoRunProveRequest {
@@ -584,7 +571,7 @@ export function renderProveRun(
   const oracle = out.oracle || req.oracle
   if (out.confirmed) {
     const text = renderProveRunText(textViewOf(req, out, null), req.output)
-    return { text, confirmed: out.confirmed, diagnostics: false, exitCode: 0 }
+    return { text, confirmed: out.confirmed, exitCode: 0 }
   }
   if (req.dryRun && out.failedStage === PROVE_DRY_RUN_STAGE) {
     const ready = out.reasonCode === DRY_RUN_READY
@@ -598,7 +585,6 @@ export function renderProveRun(
     return {
       text: proveDocument(view),
       confirmed: false,
-      diagnostics: false,
       exitCode: ready ? 0 : 2,
     }
   }
@@ -610,12 +596,10 @@ export function renderProveRun(
     out.reasonCode ?? null,
   )
   const view = { ...textViewOf(req, out, recipe ?? null), repeatCount: repeats }
-  const diagnostics = REJECTION_DIAGNOSTIC_FIELDS.some(k => out[k] !== undefined)
   const text = renderProveRunText(view, req.output)
   return {
     text,
     confirmed: false,
-    diagnostics,
     exitCode: out.preflightRefused ? 2 : 1,
     recipe,
   }

@@ -49,9 +49,7 @@ import {
 } from './route-ledger-settlement.ts'
 import { dispatchQueryOf } from '../../core/http/request-dispatch-identity.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import { declaredTemplateIndexOf } from './declared-template-index.ts'
 import {
-  declaredPathMatcher,
   discoveredWriteShapeMatcher,
   routeShapeKeyOf,
   unprobedRoutesOf,
@@ -65,7 +63,7 @@ import { RoundRepeats } from './route-ledger-repeats.ts'
 import { hopFactsOf, type RouteHop, RoutePriorIndex } from './swarm-hop-tap.ts'
 import { isLiveWriteFoothold, wireRetiresRoute } from './route-write-siblings.ts'
 import { methodFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
-import { isStateChangingOp, liveExemplarOf, writeFootholdJoinOf } from './route-write-siblings.ts'
+import { liveExemplarOf, writeFootholdJoinOf } from './route-write-siblings.ts'
 import { redirectDestinationSplitOf, redirectedWritesOf } from './route-write-siblings.ts'
 import { HtmlAffordanceIndex, type HtmlAffordanceFold } from './html-affordance-indexer.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
@@ -122,8 +120,6 @@ export class SwarmRouteLedger {
   private readonly settlement: RouteLedgerSettlement
   /** Every discovered `METHOD /template` with the strongest origin that named it, first-seen order (`admitRoute`). */
   private readonly discovered = new Map<string, DiscoveredRouteOrigin>()
-  /** `<read op> <write op>` pairs already counted by `route_ledger.template_joined_write_siblings`. */
-  private readonly templateJoins = new Set<string>()
   /** Served OpenAPI / Swagger scan state: folded document digests + in-scope wire origins (`servedSpecOpsOf`). */
   private readonly servedSpecs: ServedSpecScan
   /** The forms and links of every received HTML page (`/kovo-shared/html-affordances.jsonl`). */
@@ -468,9 +464,6 @@ export class SwarmRouteLedger {
     ]
     const out: RouteStrataGap[] = []
     const specShapes = specShapesOf(this.discovered)
-    const index = declaredTemplateIndexOf(unprobedRoutes, declaredPathMatcher(specShapes))
-    const sentWrites = [...this.routes.keys()].filter(isStateChangingOp)
-    const joinedReads = new Set<RouteEntry>()
     for (const [op, entry] of this.routes) {
       const seen = new Set(
         [...entry.sightings.values()].map(s => stratumOf(this.roster.get(s.persona), s.persona)),
@@ -481,27 +474,16 @@ export class SwarmRouteLedger {
       if (entry.method !== 'GET') continue
       // Only a GET the wire answered `2xx` is live: an only-404 / only-denied GET has no write sibling to miss.
       if (![...entry.sightings.values()].some(s => statusBucketOf(s.status) === '2xx')) continue
-      const foothold = writeFootholdJoinOf(entry, unprobedRoutes, index, sentWrites)
-      if (foothold.join.unsentWriteSiblings.length > 0)
-        out.push({ kind: 'no_write_sibling', op, ...foothold.join })
-      if (foothold.templateJoined.length > 0) joinedReads.add(entry)
-      for (const write of foothold.templateJoined) this.countTemplateJoin(`${op} ${write}`)
+      const foothold = writeFootholdJoinOf(entry, unprobedRoutes)
+      if (foothold.unsentWriteSiblings.length > 0)
+        out.push({ kind: 'no_write_sibling', op, ...foothold })
     }
     // Per shape: a write a spec declares on a GET's own shape is the join above. A write seen in a browser frame, a form
     // or the source does not say the shape's other writes were all discovered, so it never silences this row.
     const joined = discoveredWriteShapeMatcher(specShapes)
-    const specless = [...this.routes.values()].filter(
-      e => !joinedReads.has(e) && !joined(e.pathTemplate),
-    )
+    const specless = [...this.routes.values()].filter(e => !joined(e.pathTemplate))
     out.push(...observedReadOnlyIdRoutesOf(specless, this.settlement.ops()))
     return [...out, ...liveFrontierGapsOf(unprobedRoutes, this.routes, this.html)]
-  }
-
-  /** Count one template join once per run, however often the coverage is read. */
-  private countTemplateJoin(pair: string): void {
-    if (this.templateJoins.has(pair)) return
-    this.templateJoins.add(pair)
-    this.counter('route_ledger.template_joined_write_siblings')
   }
 
   /** Unprobed discovered routes (verbatim, also by origin), `404`-only explored routes (+ strata), live routes. */

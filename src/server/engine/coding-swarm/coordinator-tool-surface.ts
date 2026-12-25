@@ -97,8 +97,8 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     '(slots idle, or solo when max_children is 0) names the untouched surface: idleWorkerSlots, remainingWallSec, tier0Open, unprovedLive2xxOps, ' +
     'unprobedWriteRoutes (unprobed METHOD /template writes: total, added = the ones new since your previous idle ' +
     'result, live-2xx siblings first, file = route-coverage.json with every unprobed route), noWriteSiblingOps ' +
-    '(live-2xx GETs with their unsentWriteSiblings, liveExemplar = a concrete path that answered 2xx, sentAs = ' +
-    'concrete writes sent on a matching path), unprobedRouteFamilies, unprobedRouteCount, routeCoverageFile, ' +
+    '(live-2xx GETs with their unsentWriteSiblings, liveExemplar = a concrete path that answered 2xx), ' +
+    'unprobedRouteFamilies, unprobedRouteCount, routeCoverageFile, ' +
     'notFoundOnlyRoutes, thrashRoutes (with unsentWriteSiblings), untouchedDirs (source directories no module read ' +
     'touched), provesRun ({authz, nonAuthz} kernel proves so far) and repeatedRejectClasses (reject codes 2+ proves ' +
     'ended on, {code, count}); while every slot is busy only noWriteSiblingOps, observedReadOnlyIdRoutes and ' +
