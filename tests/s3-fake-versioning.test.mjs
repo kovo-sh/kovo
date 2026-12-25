@@ -404,7 +404,7 @@ test('completing a multipart upload honours If-Match and If-None-Match, and a re
   assert.equal(await read('new'), 'parts')
 })
 
-test("a copy, whole or as a part, happens only when the conditions on its source hold", async () => {
+test('a copy, whole or as a part, happens only when the conditions on its source hold', async () => {
   const { ask, put } = fake()
   await put('src', 'source')
   await put('dst', 'kept')
