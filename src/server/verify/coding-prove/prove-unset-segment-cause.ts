@@ -9,7 +9,6 @@
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { missingOwnerCanaryDiagnostic } from './prove-missing-owner-diagnostic.ts'
-import { redirectedSetupLine } from './prove-redirect-create.ts'
 import { clipperOf, traceOf } from './prove-rejection-trace.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import {
@@ -51,11 +50,9 @@ function refusedSetupHint(state: UnsetSegmentRound): string | null {
   // The step's own trace line: method, path, status and the scrubbed, redacted and clipped response excerpt.
   const trace = traceOf(exchanges, clipperOf(undefined), t => scrubMintedSecretsFromBody(t, state))
   const step = trace[exchanges.indexOf(refused)]!
-  const advice =
-    redirectedSetupLine(exchanges, [refused], []) ??
-    'Fix that setup request (required fields, CSRF, persona rights) until it returns 2xx.'
   return (
     `The target rejected the round's setup, so there was no created id to read: ${step}\n` +
-    `${advice} Check \`res.ok\` before reading an id from its body.`
+    'Fix that setup request (required fields, CSRF, persona rights) until it returns 2xx. ' +
+    'Check `res.ok` before reading an id from its body.'
   )
 }

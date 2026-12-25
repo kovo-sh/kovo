@@ -467,20 +467,11 @@ function sameOriginBounce(
 }
 
 /**
- * P25-1: a same-origin, non-login-sink `302` / `303` whose `Location` only canonicalizes the request path (a prepended
- * locale / mount prefix, or a trailing-slash / case fold, query unchanged: {@link isCanonicalPathMove}). The server
- * answered before routing, so the write never ran; never a PRG.
- */
-export function exchangeIsCanonicalPathRedirect(ex: OutcomeExchange): boolean {
-  const b = sameOriginBounce(ex)
-  return b !== null && isCanonicalPathMove(ex.pathAndQuery, b.origin, b.target)
-}
-
-/**
  * Post-Redirect-Get bounce of a write: a method-rewriting `302` / `303` that is NOT a login/SSO sink and whose
  * `Location` resolves on the exchange's own bare http(s) origin. `301` / `307` / `308`, a missing/unparseable
- * `Location`, a missing origin, a cross-origin hop, or a canonical-path move of the request target
- * ({@link exchangeIsCanonicalPathRedirect}) are never a PRG. Never proves the write persisted by itself.
+ * `Location`, a missing origin, a cross-origin hop, or a canonical-path move of the request target (P25-1
+ * {@link isCanonicalPathMove}: a prepended locale / mount prefix, or a trailing-slash / case fold, query unchanged; the
+ * server answered before routing, so the write never ran) are never a PRG. Never proves the write persisted by itself.
  */
 export function exchangeIsPostRedirectGet(ex: OutcomeExchange): boolean {
   const b = sameOriginBounce(ex)
