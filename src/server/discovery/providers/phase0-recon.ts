@@ -5,11 +5,11 @@
  *   1. Declared surface (offline, every tier): project OpenAPI / Swagger references through the canonical
  *      `declaredSpecDocumentOperations` reader + mounted-repo GraphQL SDL operation routes.
  *   2. Origin reachability (Tier >= 1): one raw anonymous `GET /` per origin (+ nonce calibration paths only when the
- *      root is not a self-served 2xx) -> the 2-variant `Phase0OriginReachability`; only `transport_dead` origins leave
- *      the active-discovery hand-off (legacy dead-host / edge-wall quarantine facts ride along until W1-S3).
+ *      root is not a self-served 2xx) -> the 2-variant `Phase0OriginReachability`; only `transport_dead` and
+ *      `broker_denied` origins leave the active-discovery hand-off; a budget / circuit stop never drops an origin.
  *   3. Surface tail (`finalizePhase0DiscoverySurface`): operation ledger + declared RouteGuardIR folded into `endpoints`
  *      BEFORE `phase0CompletedAt` is set. An aborted run never marks Phase 0 complete, so a resume re-runs it.
- *   4. Active-discovery hand-off (`Phase0ReconResult.activeDiscovery`): reachable origins, static row count, pre-pass
+ *   4. Active-discovery hand-off (`Phase0ReconResult.activeDiscovery`): non-excluded origins, static row count, pre-pass
  *      requests used and the same-origin root-redirect landing paths (mount-prefix evidence). Phase-0 stays passive (one root probe per live origin); the runtime declared-spec projection
  *      (`runRuntimeDeclaredSpecDiscovery`) consumes the hand-off only after Phase-0 completes.
  *
@@ -104,7 +104,8 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
 
   const skippedDeadHosts: Phase0DeadHostRecord[] = []
   const stops: Array<{ origin: string; reason: Phase0ProbeStopReason }> = []
-  const liveOrigins: string[] = []
+  /** Proven negatives only (`transport_dead`, `broker_denied`); an origin without one stays in the hand-off. */
+  const excludedOrigins = new Set<string>()
   const observedPathsByOrigin = new Map<string, readonly MountPrefixEvidence[]>()
   if (params.tier > 0) {
     const timeoutMs = resolvePhase0RequestTimeoutMs(params.requestTimeoutMs)
@@ -112,14 +113,25 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     await mapOriginsWithConcurrency(origins, async origin => {
       const outcome = await probeOriginLiveness(params, origin, ledger, timeoutMs)
       hostsDone += 1
-      if (outcome.kind === 'stopped') stops.push({ origin, reason: outcome.reason })
-      else {
+      observedPathsByOrigin.set(origin, outcome.rootRedirectPaths.map(path => ({ kind: 'root_redirect', path })))
+      if (outcome.kind === 'stopped') {
+        const { reason } = outcome
+        stops.push({ origin, reason })
+        switch (reason) {
+          case 'broker_denied': excludedOrigins.add(origin); break
+          // A spent budget, an open circuit or an abort says nothing about the origin: it stays live.
+          case 'request_ceiling': case 'circuit_open': case 'aborted': break
+          default: assertNever(reason, 'Phase0ProbeStopReason')
+        }
+      } else {
         const { reachability, requestsUsed } = outcome
-        observedPathsByOrigin.set(origin, outcome.rootRedirectPaths.map(path => ({ kind: 'root_redirect', path })))
-        // Host acts ONLY on transport_dead: 401/403/52x roots and foreign redirects stay reachable for active discovery.
+        // Any answered origin (401/403/52x roots, followed foreign redirects) stays reachable for active discovery.
         switch (reachability.kind) {
-          case 'reachable': liveOrigins.push(origin); break
-          case 'transport_dead': skippedDeadHosts.push({ origin, reason: reachability.reason, requestsUsed }); break
+          case 'reachable': break
+          case 'transport_dead':
+            excludedOrigins.add(origin)
+            skippedDeadHosts.push({ origin, reason: reachability.reason, requestsUsed })
+            break
           default: assertNever(reachability, 'Phase0OriginReachability.kind')
         }
       }
@@ -138,7 +150,8 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
   })
   // static rows per TARGET origin: a reference attached to a foreign (IdP / API) origin never gates a target's probe
   const handoff = (repoSpecRowsByOrigin: Readonly<Record<string, number>>) => ({
-    liveOrigins: origins.filter(o => liveOrigins.includes(o)),
+    // Tier 0 sends no live request, so it hands off no origin.
+    liveOrigins: params.tier > 0 ? origins.filter(o => !excludedOrigins.has(o)) : [],
     staticRowsByOrigin: Object.fromEntries(origins.map(o =>
       [o, (declared.endpointsByOrigin[o] ?? 0) + (repoSpecRowsByOrigin[o] ?? 0)])),
     prepassRequestsUsed: ledger.requestsUsed,
