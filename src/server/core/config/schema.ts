@@ -131,7 +131,8 @@ export const KOVO_CONFIG_KEYS = Object.freeze({
   runTimeline: {
     env: 'KOVO_DEV_RUN_TIMELINE',
     kind: 'safety',
-    summary: 'Team-only run timeline API (exactly "1"; fail-closed). Steps are recorded either way.',
+    summary:
+      'Team-only run timeline API (exactly "1"; fail-closed). Steps are recorded either way.',
   },
   allowedPorts: {
     env: 'KOVO_ALLOWED_PORTS',

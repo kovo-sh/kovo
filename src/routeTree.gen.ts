@@ -15,8 +15,6 @@ import { Route as ProjectsProjectIdRouteImport } from './routes/projects.$projec
 import { Route as RunsRunIdRouteImport } from './routes/runs.$runId'
 import { Route as ApiRunsRunIdEventsRouteImport } from './routes/api.runs.$runId.events'
 import { Route as RunsRunIdWorkersWorkerIdRouteImport } from './routes/runs.$runId.workers.$workerId'
-import { Route as ApiRunsRunIdTimelineIndexRouteImport } from './routes/api.runs.$runId.timeline.index'
-import { Route as ApiRunsRunIdTimelineStepIdRouteImport } from './routes/api.runs.$runId.timeline.$stepId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -49,18 +47,6 @@ const RunsRunIdWorkersWorkerIdRoute =
     path: '/workers/$workerId',
     getParentRoute: () => RunsRunIdRoute,
   } as any)
-const ApiRunsRunIdTimelineIndexRoute =
-  ApiRunsRunIdTimelineIndexRouteImport.update({
-    id: '/api/runs/$runId/timeline/',
-    path: '/api/runs/$runId/timeline/',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const ApiRunsRunIdTimelineStepIdRoute =
-  ApiRunsRunIdTimelineStepIdRouteImport.update({
-    id: '/api/runs/$runId/timeline/$stepId',
-    path: '/api/runs/$runId/timeline/$stepId',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -69,8 +55,6 @@ export interface FileRoutesByFullPath {
   '/runs/$runId': typeof RunsRunIdRouteWithChildren
   '/api/runs/$runId/events': typeof ApiRunsRunIdEventsRoute
   '/runs/$runId/workers/$workerId': typeof RunsRunIdWorkersWorkerIdRoute
-  '/api/runs/$runId/timeline/$stepId': typeof ApiRunsRunIdTimelineStepIdRoute
-  '/api/runs/$runId/timeline/': typeof ApiRunsRunIdTimelineIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -79,8 +63,6 @@ export interface FileRoutesByTo {
   '/runs/$runId': typeof RunsRunIdRouteWithChildren
   '/api/runs/$runId/events': typeof ApiRunsRunIdEventsRoute
   '/runs/$runId/workers/$workerId': typeof RunsRunIdWorkersWorkerIdRoute
-  '/api/runs/$runId/timeline/$stepId': typeof ApiRunsRunIdTimelineStepIdRoute
-  '/api/runs/$runId/timeline': typeof ApiRunsRunIdTimelineIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -90,8 +72,6 @@ export interface FileRoutesById {
   '/runs/$runId': typeof RunsRunIdRouteWithChildren
   '/api/runs/$runId/events': typeof ApiRunsRunIdEventsRoute
   '/runs/$runId/workers/$workerId': typeof RunsRunIdWorkersWorkerIdRoute
-  '/api/runs/$runId/timeline/$stepId': typeof ApiRunsRunIdTimelineStepIdRoute
-  '/api/runs/$runId/timeline/': typeof ApiRunsRunIdTimelineIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -102,8 +82,6 @@ export interface FileRouteTypes {
     | '/runs/$runId'
     | '/api/runs/$runId/events'
     | '/runs/$runId/workers/$workerId'
-    | '/api/runs/$runId/timeline/$stepId'
-    | '/api/runs/$runId/timeline/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -112,8 +90,6 @@ export interface FileRouteTypes {
     | '/runs/$runId'
     | '/api/runs/$runId/events'
     | '/runs/$runId/workers/$workerId'
-    | '/api/runs/$runId/timeline/$stepId'
-    | '/api/runs/$runId/timeline'
   id:
     | '__root__'
     | '/'
@@ -122,8 +98,6 @@ export interface FileRouteTypes {
     | '/runs/$runId'
     | '/api/runs/$runId/events'
     | '/runs/$runId/workers/$workerId'
-    | '/api/runs/$runId/timeline/$stepId'
-    | '/api/runs/$runId/timeline/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -132,8 +106,6 @@ export interface RootRouteChildren {
   ProjectsProjectIdRoute: typeof ProjectsProjectIdRoute
   RunsRunIdRoute: typeof RunsRunIdRouteWithChildren
   ApiRunsRunIdEventsRoute: typeof ApiRunsRunIdEventsRoute
-  ApiRunsRunIdTimelineStepIdRoute: typeof ApiRunsRunIdTimelineStepIdRoute
-  ApiRunsRunIdTimelineIndexRoute: typeof ApiRunsRunIdTimelineIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -180,20 +152,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RunsRunIdWorkersWorkerIdRouteImport
       parentRoute: typeof RunsRunIdRoute
     }
-    '/api/runs/$runId/timeline/': {
-      id: '/api/runs/$runId/timeline/'
-      path: '/api/runs/$runId/timeline'
-      fullPath: '/api/runs/$runId/timeline/'
-      preLoaderRoute: typeof ApiRunsRunIdTimelineIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/runs/$runId/timeline/$stepId': {
-      id: '/api/runs/$runId/timeline/$stepId'
-      path: '/api/runs/$runId/timeline/$stepId'
-      fullPath: '/api/runs/$runId/timeline/$stepId'
-      preLoaderRoute: typeof ApiRunsRunIdTimelineStepIdRouteImport
-      parentRoute: typeof rootRouteImport
-    }
   }
 }
 
@@ -215,9 +173,16 @@ const rootRouteChildren: RootRouteChildren = {
   ProjectsProjectIdRoute: ProjectsProjectIdRoute,
   RunsRunIdRoute: RunsRunIdRouteWithChildren,
   ApiRunsRunIdEventsRoute: ApiRunsRunIdEventsRoute,
-  ApiRunsRunIdTimelineStepIdRoute: ApiRunsRunIdTimelineStepIdRoute,
-  ApiRunsRunIdTimelineIndexRoute: ApiRunsRunIdTimelineIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { createStart } from '@tanstack/react-start'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+  }
+}

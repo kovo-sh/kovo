@@ -246,7 +246,11 @@ export class StepAttempt<S extends Turn0StepKey> {
     const succeed = (value: Awaited<T>): void =>
       end(() => ({ kind: 'succeeded', detail: call.succeeded(value) }))
     const fail = (error: unknown): void =>
-      end(() => ({ kind: 'failed', error: describeError(error, call.scrub), detail: call.failed() }))
+      end(() => ({
+        kind: 'failed',
+        error: describeError(error, call.scrub),
+        detail: call.failed(),
+      }))
 
     let result: T
     try {

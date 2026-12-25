@@ -2,6 +2,7 @@ import handler, { createServerEntry } from '@tanstack/react-start/server-entry'
 import { getAppRuntime } from './server/app-runtime.ts'
 import type { AppRuntime, AppRuntimeOptions } from './server/app-runtime.ts'
 import { execution } from './server/execution.ts'
+import { hostApiResponse } from './server/api/server.ts'
 
 export function initialize(options?: AppRuntimeOptions): AppRuntime {
   const runtime = getAppRuntime({ autoRecoverStore: false, ...options })
@@ -18,6 +19,6 @@ export { getAppRuntime }
 export default createServerEntry({
   fetch(request, options) {
     initialize()
-    return handler.fetch(request, options)
+    return hostApiResponse(request) ?? handler.fetch(request, options)
   },
 })

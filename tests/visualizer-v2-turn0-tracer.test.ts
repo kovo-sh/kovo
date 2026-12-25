@@ -9,6 +9,7 @@ import {
   runTimelineResponse,
   type RunTimelineQuery,
 } from '../src/server/api/routes/run-timeline.ts'
+import { hostApiResponse } from '../src/server/api/server.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
@@ -237,7 +238,11 @@ test('a resumed run adds a second set of rows', async t => {
   assert.equal(rows.length, 6)
   assert.equal(new Set(rows.map(row => row.stepId)).size, 6)
   assert.equal(new Set(rows.map(row => row.attemptId)).size, 2)
-  assert.equal(step('workspace').state.kind, 'not_recorded', 'a passing attempt reached later steps')
+  assert.equal(
+    step('workspace').state.kind,
+    'not_recorded',
+    'a passing attempt reached later steps',
+  )
 })
 
 test('an older run without records claims nothing', () => {
@@ -302,4 +307,16 @@ test('without the exact dev setting the API answers 404 and never opens the stor
   assert.equal(status({ kind: 'step', runId, stepId: 'missing' }), 404)
   assert.equal(status({ kind: 'timeline', runId: randomUUID() }), 404)
   assert.equal(status({ kind: 'timeline', runId: 'not a run id' }), 400)
+})
+
+test('the server entry answers both timeline paths and leaves every other request to the web app', () => {
+  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: undefined })
+  const answer = (path: string, method = 'GET') =>
+    hostApiResponse(new Request(`http://localhost${path}`, { method }))?.status
+  const run = `/api/runs/${randomUUID()}`
+  assert.equal(answer(`${run}/timeline`), 404)
+  assert.equal(answer(`${run}/timeline/step-1?x=1`), 404)
+  assert.equal(answer(`${run}/events`), undefined)
+  assert.equal(answer(`${run}/timeline`, 'POST'), undefined)
+  assert.equal(answer('/'), undefined)
 })
