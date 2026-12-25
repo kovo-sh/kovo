@@ -75,14 +75,12 @@ function isSqliteUniqueViolation(error: unknown): boolean {
 export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
   listChainSteps(runId: string, goalRevision?: number): ChainStep[] {
     this.assertTenantRun(runId)
-    const where =
-      goalRevision !== undefined
-        ? and(eq(tables.chainSteps.runId, runId), eq(tables.chainSteps.goalRevision, goalRevision))
-        : eq(tables.chainSteps.runId, runId)
+    if (goalRevision !== undefined)
+      return this.runLists.goalChainSteps().all({ runId, goalRevision })
     return this.session.db
       .select()
       .from(tables.chainSteps)
-      .where(where)
+      .where(eq(tables.chainSteps.runId, runId))
       .orderBy(asc(tables.chainSteps.seq), desc(tables.chainSteps.priority))
       .all()
   }
