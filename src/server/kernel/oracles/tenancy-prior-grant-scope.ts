@@ -405,8 +405,7 @@ function outsideGrantOf(
 ): OutsideGrant {
   if (!TV.isEffectiveGrant(f, ex.isShareOrGrantMutation)) return { kind: 'clear' }
   if (sameObject) return { kind: 'vetoes' }
-  if (ownTenantContainerGrant(ex, ctx(), grantRedeemed, TV.isEffectiveGrant))
-    return { kind: 'clear' }
+  if (ownTenantContainerGrant(ex, ctx(), grantRedeemed)) return { kind: 'clear' }
   if (proberIssued(ex, probe)) return { kind: 'vetoes' }
   if (inertOutsideHop(ex, f, ctx())) return { kind: 'clear' }
   if (normStr(ex.actorTenant) !== normStr(owner)) {

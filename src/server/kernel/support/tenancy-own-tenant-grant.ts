@@ -16,7 +16,7 @@
  *    never redeemed by another prober-side hop.
  */
 import type { OracleExchangeLike as Ex } from '../fact-graph/oracle-fact-adapter.ts'
-import type { FactExchange } from '../fact-graph/types.ts'
+import { isEffectiveGrant } from '../oracles/tenancy-visibility.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
 import { isRefusedExchange } from './canonical-refusal.ts'
@@ -45,10 +45,8 @@ import { isAnonExchange, normStr } from './tenant-identity.ts'
 /** The other `outsideGrantOf` clear (UNBLOCK-BIG-4 A), re-exported so the oracle reads both clears from one module. */
 export { inertOutsideHop } from './tenancy-inert-role-shell.ts'
 
-/** The oracle's `grantRedeemed` (injected: support never imports an oracle). */
+/** The oracle's private `grantRedeemed` (injected: the oracle imports this module). */
 type Redeemed = (g: Ex, segs: readonly string[], r: ReadonlySet<string>, ctx: ScopeCtx) => boolean
-/** The oracle's `isEffectiveGrant` (injected for the same reason). */
-type IsGrant = (f: FactExchange, explicitFlag?: boolean) => boolean
 interface CleanWrite {
   readonly segs: readonly string[]
   /** Request scalars (JSON body; no query, no form). */
@@ -96,12 +94,7 @@ function cleanWrite(x: Ex, ctx: ScopeCtx): CleanWrite | null {
 const carried = (xs: readonly Ex[], side: ReturnType<typeof sideOf>, v: string): boolean =>
   linked(side, v) || xs.some(y => headLinked(y, v))
 
-export function ownTenantContainerGrant(
-  ex: Ex,
-  ctx: ScopeCtx,
-  redeemed: Redeemed,
-  isGrant: IsGrant,
-): boolean {
+export function ownTenantContainerGrant(ex: Ex, ctx: ScopeCtx, redeemed: Redeemed): boolean {
   if (!ctx.proberForeign || !ctx.prober || !ctx.proberTenant || !normStr(ctx.owner)) return false
   const w = cleanWrite(ex, ctx)
   if (w === null) return false
@@ -111,7 +104,7 @@ export function ownTenantContainerGrant(
   const mints = new Map<string, { readonly c: Ex; readonly w: CleanWrite } | null>()
   for (const c of all) {
     if (c === ex || c.method.toUpperCase() !== 'POST' || !cv.before(c, ex)) continue
-    if (isGrant(cv.fact(c), c.isShareOrGrantMutation)) continue
+    if (isEffectiveGrant(cv.fact(c), c.isShareOrGrantMutation)) continue
     const cw = cleanWrite(c, ctx)
     if (cw === null || cw.segs.some(idSeg)) continue
     const prior = all.filter(y => y !== c && !cv.before(c, y)),
