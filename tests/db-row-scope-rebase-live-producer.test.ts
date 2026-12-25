@@ -1,6 +1,6 @@
 /**
  * COUNCIL-DB-CATALOG M6b: the live producer of the signed `fkEdges` the kernel's scope rebase walks (Rung 1, `$0`). A
- * real SQLite file through the production `bindLabDbSnapshotPort` -> `signRoundDbRead` (a `node:sqlite` engine stands in
+ * real SQLite file through the production `bindLabDbSnapshotPort` -> `signRoundDbFact` (a `node:sqlite` engine stands in
  * for `docker exec <db> sqlite3`), then the sealed live edges through the untouched kernel, paired with a clean twin.
  * Synthetic names only.
  */
@@ -11,12 +11,9 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
 import { verifyHostDbRowSnapshotFact, type DbFkEdge } from '../src/server/host-db-snapshot-log.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { signRoundDbRead } from '../src/server/verify/coding-prove/prove-db-bracket-scope.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { signRoundDbFact } from '../src/server/verify/coding-prove/prove-db-bracket-seal.ts'
 import {
   ACTOR,
   CANARY,
@@ -92,31 +89,20 @@ const port = bindLabDbSnapshotPort({
   },
 })
 
-/** One live round read of `table`'s row `pk`, signed for the read bracket's first slot. */
+/** One live capture of `table`'s row `pk`, signed for the read bracket's first slot. */
 async function sealedRead(table: string, pk: string) {
+  if (port.kind !== 'bound') throw new Error(port.reason)
   const counters: string[] = []
-  const core = {
-    evidence: { kind: 'recorded', factLog: new HostFactLog({}), recordedIds: new Set() },
-    onCounter: (name: string) => void counters.push(name),
-  } as unknown as ProveHostCore
-  const state = {
-    hostClock: { tick: 0, clockAt: [], nsAt: [] },
-    dbRowSnapshots: { epochId: 'epoch-1', signingKey: KEY },
-  } as unknown as RoundState
   const personas = [{ handle: 'alice', tenant: 'tenant_a', identities: ['alice'] }]
-  const read = await signRoundDbRead(
-    core,
-    state,
+  const signal = new AbortController().signal
+  const read = await port.capture([{ table, pk, owner: null }], { personas }, signal)
+  const fact = signRoundDbFact(
+    { onCounter: name => void counters.push(name) },
+    { dbRowSnapshots: { epochId: 'epoch-1', signingKey: KEY } },
     { kind: 'phase', phase: 'sPre' },
-    'round_tick',
-    () => {
-      if (port.kind !== 'bound') throw new Error(port.reason)
-      const signal = new AbortController().signal
-      return port.capture([{ table, pk, owner: null }], { personas }, signal)
-    },
+    { startOrder: 1, endOrder: 2 },
+    read,
   )
-  assert.ok(read)
-  const { fact } = read
   assert.equal(fact.capture.kind, 'complete', JSON.stringify(fact.capture))
   if (fact.capture.kind !== 'complete') throw new Error('unreachable')
   assert.equal(verifyHostDbRowSnapshotFact(fact, KEY), true)

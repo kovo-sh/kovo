@@ -44,7 +44,7 @@ type RoundDbReadBody = Pick<
 /** Seal `body`'s capture and sign it for `slot` on `span` under the round's epoch key. */
 export function signRoundDbFact(
   core: Pick<ProveHostCore, 'onCounter'>,
-  state: RoundState,
+  state: { readonly dbRowSnapshots: Pick<RoundState['dbRowSnapshots'], 'epochId' | 'signingKey'> },
   slot: RoundDbReadSlot,
   span: HostDbRowSnapshotFact['span'],
   body: RoundDbReadBody,
