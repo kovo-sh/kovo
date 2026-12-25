@@ -25,9 +25,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import {
-  handleVetoLineOf,
-} from '../src/server/verify/coding-prove/prove-handle-veto-diagnostics.ts'
+import { handleVetoLineOf } from '../src/server/verify/coding-prove/prove-handle-veto-diagnostics.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import {

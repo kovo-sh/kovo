@@ -86,10 +86,7 @@ import type {
   RolePremisePeerPivot,
   RoundExecutionResult,
 } from './prove-round-state.ts'
-import {
-  hostMintLedgerOf,
-  type ProveCanaryMint,
-} from './support/prove-exchange-custody-leaves.ts'
+import { hostMintLedgerOf, type ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 import { missingProbeTagHint, selectSettlementProbe } from './support/settlement-probe.ts'
 import { machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 

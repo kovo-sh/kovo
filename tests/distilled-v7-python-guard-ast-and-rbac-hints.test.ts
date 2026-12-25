@@ -126,7 +126,10 @@ describe('intra_tenant_rbac settlement: kernel-cited intervening exchange', () =
     )
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'intervening_role_mutation', `${out.reasonCode}: ${out.hint}`)
-    assert.match(out.hint ?? '', / intervening_exchange=late POST \/api\/admin\/settings persona=owner(?! role=)/)
+    assert.match(
+      out.hint ?? '',
+      / intervening_exchange=late POST \/api\/admin\/settings persona=owner(?! role=)/,
+    )
     assert.doesNotMatch(out.hint ?? '', /re-?witness|privilegedControl ->|must send/)
   })
 })

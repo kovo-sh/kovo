@@ -246,11 +246,9 @@ test('prove hint: the id-free `window mutation` reason relays the bare window ma
     credentialFingerprint: null,
     usedHandles: [],
   }
-  const note = interveningExchangeNote(
-    'intervening_role_mutation',
-    { windowMutation: true },
-    [probe],
-  )
+  const note = interveningExchangeNote('intervening_role_mutation', { windowMutation: true }, [
+    probe,
+  ])
   assert.equal(note, ' window_mutation=true')
   assert.equal(
     interveningExchangeNote('public_operation_veto', { windowMutation: true }, [probe]),

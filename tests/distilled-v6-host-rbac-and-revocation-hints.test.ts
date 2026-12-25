@@ -83,10 +83,7 @@ describe('1. intervening_role_mutation names the interfering exchange', () => {
       { citations: { exchangeIds: ['a1#4'], role: 'intervening' } },
       exchanges,
     )
-    assert.equal(
-      note,
-      ' intervening_exchange=a1 PATCH /api/flags/flg_7c21a9 persona=admin_p',
-    )
+    assert.equal(note, ' intervening_exchange=a1 PATCH /api/flags/flg_7c21a9 persona=admin_p')
   })
 
   it('an unrelated write is named the same way; other codes stay silent', () => {
@@ -113,7 +110,6 @@ describe('1. intervening_role_mutation names the interfering exchange', () => {
       ' intervening_exchange=zz9',
     )
   })
-
 })
 
 describe('2. same_tenant ranked preamble picks the tier directly below the privileged persona', () => {
