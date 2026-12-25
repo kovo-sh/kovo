@@ -28,7 +28,7 @@
  *     leaf and single exact `Location` terminal are ONE slot (a create echoing `{id}` + `Location: /x/<id>`);
  *   - a body with no lossless JSON reading is read through its HTML start-tag attributes (`htmlAttrAddressSlots`): the
  *     value's sole raw occurrence being one exact attribute value (or attribute URL terminal) is an exact slot.
- *   A `Location` / `html_attr` exact slot MINTS only on a non-safe create (non-replay-safe method answered 2xx / 3xx) or
+ *   A `Location` / `html_attr` exact slot MINTS only on a non-safe create ({@link isCreate}) or
  *   on a verified owner chain: the safe read immediately host-ordered after the same principal's create, at exactly that
  *   create's sole origin-form `Location` target. Anywhere else it is `unslotted` (a GET page's link or form chrome).
  * Residuals: the sealed view exposes header values per name only, so response header fields other than `Location` are
@@ -43,7 +43,14 @@ import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { carriesToken, isDecimalIntKey } from './carries-token.ts'
 import { foldIdentityText } from './entity-handle.ts'
 import { carriesIntKey } from './int-key-plane.ts'
+import { isCanonicalPathMove } from '../../core/http/canonical-path-redirect.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import {
+  foldOutcome,
+  foldStatus,
+  outcomeIsRedirect,
+  outcomeIsWholeOk,
+} from '../../protocol/wire-outcome.ts'
 import { extractRequestAddressSurface } from './object-address.ts'
 import {
   htmlAttrAddressSlots,
@@ -344,10 +351,39 @@ function responseSighting(body: ResponseSighting, location: ResponseSighting): R
   }
 }
 
-/** A non-safe create: a non-replay-safe method answered 2xx / 3xx. */
+/** Placeholder origin: the sighting port carries none, so both sides of a redirect compare as local references. */
+const LOCAL_ORIGIN = new URL('http://kernel.invalid')
+
+/** A `Location` that only canonicalizes `target` (P25-1: the server answered before routing, so nothing was created). */
+function isCanonicalMove(target: string, location: string): boolean {
+  const request = URL.parse(target, LOCAL_ORIGIN)
+  const to = request && URL.parse(responseUriLocal(location), request)
+  return to !== null && isCanonicalPathMove(target, LOCAL_ORIGIN, to)
+}
+
+/**
+ * A non-safe create: a non-replay-safe method answered by a whole-request `2xx` (never a per-item `207` / `208`), or by
+ * a `3xx` whose every recorded `Location` is neither a login / SSO sink nor a canonical-path move of the request. A
+ * `3xx` with no recorded `Location` creates nothing the wire names. A same-path bounce (`POST /notes -> 303 /notes`)
+ * stays a Post-Redirect-Get.
+ */
 function isCreate(view: SightingView, ex: SightingExchange): boolean {
-  const s = view.read(view.status(ex.ref))
-  return !isReplaySafeReadMethod(ex.request.method) && s >= 200 && s < 400
+  if (isReplaySafeReadMethod(ex.request.method)) return false
+  const status = view.read(view.status(ex.ref))
+  const outcome = foldStatus(status)
+  if (!outcomeIsRedirect(outcome)) return outcomeIsWholeOk(outcome)
+  const locations = locationValues(view, ex.ref) ?? []
+  return (
+    locations.length > 0 &&
+    locations.every(location => {
+      const o = foldOutcome({ status, responseHeaders: { location } })
+      return (
+        o.kind === 'redirect' &&
+        o.redirect !== 'auth_sink' &&
+        !isCanonicalMove(ex.request.target, location)
+      )
+    })
+  )
 }
 
 /** `ledger[i]` is a safe read by the principal of the create right before it, at that create's sole origin-form `Location`. */

@@ -150,7 +150,6 @@
         "value:src/server/kernel/support/observed-operation.ts",
         "value:src/server/kernel/support/request-credentials.ts",
         "value:src/server/kernel/support/resource-identity.ts",
-        "value:src/server/kernel/support/typed-outcome.ts",
         "value:src/server/kernel/support/v8-family-evidence.ts"
       ],
       "src/server/kernel/evidence-view/types.ts": [

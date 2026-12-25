@@ -59,7 +59,7 @@ import {
   type HeaderPlane,
 } from '../support/request-credentials.ts'
 import { exactResourceKey } from '../support/resource-identity.ts'
-import { foldStatus, outcomeIsOk, outcomeIsRedirect } from '../support/typed-outcome.ts'
+import { foldStatus, outcomeIsOk, outcomeIsRedirect } from '../../protocol/wire-outcome.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import {
   assessDecodedValue,

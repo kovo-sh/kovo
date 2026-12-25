@@ -1,7 +1,7 @@
 /**
  * @kernel
  * Sealed outcome fold + bound-denial control premise (`src/server/kernel/support/typed-outcome.ts`; multiplexed-envelope
- * readers in `typed-outcome-control.ts`).
+ * readers in `wire-outcome-control.ts`).
  *
  * Fail-closed pins for three clean-twin counterexamples:
  *   - non-REST transports: a GraphQL `errors[]` denial, a GraphQL partial success, a mixed tRPC batch and a Flight
@@ -38,7 +38,7 @@ import {
 import {
   multiplexedEnvelopeHasPartialData,
   multiplexedEnvelopeServesNoData,
-} from '../src/server/kernel/support/typed-outcome-control.ts'
+} from '../src/server/protocol/wire-outcome-control.ts'
 import { withWireText } from './helpers/wire-text-fixtures.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 

@@ -395,6 +395,39 @@ test('first sight owner chain: the safe read right after the same owner create, 
   }
 })
 
+test('first sight: a login-sink, canonical-move or multi-status answer to a write is never a create', () => {
+  const post = (status: number, location: readonly string[]) =>
+    sightOf([arm('mk', 'alice', 'POST', '/items', status, '', location)], 'mallory')
+  // Rejecting arms: the write never ran (sink, canonicalization) or its answer speaks per item.
+  const rejects: readonly (readonly [number, readonly string[]])[] = [
+    [302, [`/login/${VAL}`]],
+    [302, [`http://127.0.0.1:4411/login/${VAL}`]],
+    [207, [`/items/${VAL}`]],
+    [208, [`/items/${VAL}`]],
+  ]
+  for (const [status, location] of rejects)
+    assert.deepEqual(post(status, location).p, unslotted, `${status} ${location.join()}`)
+  // Confirming twins: a relative, absolute or same-prefix Post-Redirect-Get still mints.
+  for (const location of [`/items/${VAL}`, `items/${VAL}`, `http://127.0.0.1:4411/items/${VAL}`])
+    minted(post(303, [location]), 0, 'alice')
+})
+
+test('first sight owner chain: a sink or canonical bounce chains nothing; a same-path PRG still does', () => {
+  const page = `<!doctype html><a href="/items/${VAL}">open</a>`
+  const chain = (location: string) =>
+    sightOf(
+      [
+        arm('mk', 'alice', 'POST', '/items', 302, '', [location]),
+        arm('rd', 'alice', 'GET', location, 200, page),
+      ],
+      'mallory',
+    )
+  for (const location of ['/login', '/login?next=/items', '/items/', '/en/items'])
+    assert.deepEqual(chain(location).p, unslotted, location)
+  for (const location of ['/items', '/items?saved=1', '/items/recent'])
+    minted(chain(location), 1, 'alice')
+})
+
 // ---------------------------------------------------------------------------------------------------------------
 // R3-05 parity corpus pins through evaluateTenancyCanary, with clean twins that confirm.
 // ---------------------------------------------------------------------------------------------------------------
