@@ -21,6 +21,7 @@
  */
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import { bindEvidence } from '../support/evidence-binding.ts'
 import { namesHandle, type SightingExchange } from '../support/first-sight.ts'
 import { exchangeNamesCreatedLocation, foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
@@ -130,6 +131,9 @@ export function extractServerMintedLocationId(
     return null
   const loc = exchangeNamesCreatedLocation(ex)
   if (!loc || loc.target.search !== '' || loc.target.hash !== '') return null
+  // C-BIND-2G: the cited target binds to the create on the `origin` dimension through the shared layer (fail closed).
+  const origin = { dimension: 'origin', claim: ex.origin, citation: loc.target.origin } as const
+  if (!bindEvidence([origin]).bound) return null
   // `exchangeNamesCreatedLocation` admits only a `201` (folds `ok`) or a `302` / `303` (folds `redirect`).
   const created201 = outcomeIsOk(foldStatus(ex.status))
   const id = createdLocationChildId(created201, loc.request.pathname, loc.target.pathname)
