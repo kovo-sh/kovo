@@ -26,6 +26,9 @@
  * every member's committed changes, members' new keys carried, so a member-tightened copy is never reset upward; the
  * fence then judges the regen against that seed.
  *
+ * Growth is the batch's only above what the BASE TREE measures (`ratchetRegenVerdictOverBaseTree`): a base whose
+ * committed copy lags its own tree carries that growth as-is, so a net-negative batch composed on it is never refused.
+ *
  * A rejection is ONE `reason: 'ratchet-growth'` record in `<state>/dispatch-rejections.jsonl` (the ledger
  * `merge-queue-daemon.mjs --status` reports as SILENT dispatch_rejections), plus the caller's own skip / reject line.
  */
@@ -132,19 +135,18 @@ function growthAgainst(
   return lines
 }
 
-/**
- * Judge one regen: `out` (the generator's output), `pre` (the copy the generator started from) and `base` (the copy
- * the result must not exceed; null when the base tree lacks the file: every key is then new). Throws on a copy that
- * is not JSON (callers fail closed).
- */
-export function ratchetRegenVerdict(
-  out: string,
-  pre: string,
-  base: string | null,
-): RatchetFenceVerdict {
+/** Per key the larger of `ref` and `measured` (the base tree's own measurement lifts a stale committed copy). */
+function liftedBy(ref: Facts, measured: Facts): Facts {
+  const lifted = new Map(ref)
+  for (const [k, n] of measured) lifted.set(k, Math.max(n, ref.get(k) ?? n))
+  return lifted
+}
+
+const NO_FACTS: Facts = new Map()
+
+/** `out`'s growth over `p` and `b` (see `ratchetRegenVerdict`), each reference lifted per key by `measured`. */
+function verdictOf(out: string, p: Facts, b: Facts, measured: Facts): RatchetFenceVerdict {
   const o = factsOf(out, 'regenerated')
-  const p = factsOf(pre, 'pre-regen')
-  const b = base === null ? new Map<string, number>() : factsOf(base, 'base').facts
   const reviewed = (key: string) =>
     (JSON.parse(key) as Segment[]).some(
       s =>
@@ -152,10 +154,69 @@ export function ratchetRegenVerdict(
         (s.startsWith('="') && o.ticketed.has(JSON.parse(s.slice(1)) as string)),
     )
   const growth = [
-    ...growthAgainst(o.facts, p.facts, 'pre-regen', () => false),
-    ...growthAgainst(o.facts, b, 'base', reviewed),
+    ...growthAgainst(o.facts, liftedBy(p, measured), 'pre-regen', () => false),
+    ...growthAgainst(o.facts, liftedBy(b, measured), 'base', reviewed),
   ]
   return growth.length ? { kind: 'growth', growth } : { kind: 'shrink-only' }
+}
+
+const baseFacts = (base: string | null): Facts =>
+  base === null ? NO_FACTS : factsOf(base, 'base').facts
+
+/**
+ * Judge one regen: `out` (the generator's output), `pre` (the copy the generator started from) and `base` (the copy
+ * the result must not exceed; null when the base tree lacks the file: every key is then new). Throws on a copy that
+ * is not JSON (callers fail closed).
+ */
+function ratchetRegenVerdict(
+  out: string,
+  pre: string,
+  base: string | null,
+): RatchetFenceVerdict {
+  return verdictOf(out, factsOf(pre, 'pre-regen').facts, baseFacts(base), NO_FACTS)
+}
+
+/**
+ * What the BASE TREE itself measures for a ratchet row: the row's generator run on a detached base worktree from no
+ * committed copy (a raw scan, never refused against base's own copy). `unmeasured`: the run gave no output (`reason`).
+ */
+export type BaseTreeMeasure =
+  | { readonly kind: 'measured'; readonly text: string }
+  | { readonly kind: 'unmeasured'; readonly reason: string }
+
+/**
+ * `ratchetRegenVerdict`, with growth attributed to the batch only above what the base tree measures. A base whose
+ * committed copy lags its own tree (a hit landed without its baseline entry) makes every regen over that tree "grow"
+ * on those keys whatever the batch changed; such growth is the base's, carried as-is, never blamed on the batch. Per
+ * key the ceiling is the larger of the committed copy (`pre` / `base`) and `measureBase()`'s copy, so a key the batch
+ * raises past the base tree's own measurement still refuses, and the accepted output is the merged tree's own scan.
+ * `measureBase` runs only when the strict verdict sees growth; `unmeasured` keeps the strict verdict, its reason
+ * appended (fail closed). Throws on a copy that is not JSON (callers fail closed).
+ */
+export function ratchetRegenVerdictOverBaseTree(
+  out: string,
+  pre: string,
+  base: string | null,
+  measureBase: () => BaseTreeMeasure,
+): RatchetFenceVerdict {
+  const strict = ratchetRegenVerdict(out, pre, base)
+  if (strict.kind === 'shrink-only') return strict
+  const m = measureBase()
+  switch (m.kind) {
+    case 'unmeasured':
+      return { kind: 'growth', growth: [...strict.growth, `base-tree: unmeasured (${m.reason})`] }
+    case 'measured':
+      return verdictOf(
+        out,
+        factsOf(pre, 'pre-regen').facts,
+        baseFacts(base),
+        factsOf(m.text, 'base-tree').facts,
+      )
+    default: {
+      const never: never = m
+      throw new Error(`ratchet fence: unknown base-tree measure ${JSON.stringify(never)}`)
+    }
+  }
 }
 
 /**

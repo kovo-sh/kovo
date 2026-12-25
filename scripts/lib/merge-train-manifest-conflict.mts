@@ -18,8 +18,9 @@
  * timeout, kill or worktree setup failure is an `infra_fault` the caller retries (never a conflict verdict). The
  * normal R3-05 range review still runs afterwards in the callers. Every resolution prints `MANIFEST_AUTO_REGEN
  * <branch> <sha> resolved=<files>` on stderr (merge log / train summary). A shrink-only ratchet row's regen output
- * that adds a key or raises a count over the pre-regen copy or `base`'s copy (ratchet-regen-fence.mts) rejects the
- * merge and appends a `ratchet-growth` record to the `--status` ledger.
+ * that adds a key or raises a count over the pre-regen copy or `base`'s copy (ratchet-regen-fence.mts) beyond what the
+ * base TREE itself measures (`measureBaseTree`: growth already on base is never the batch's) rejects the merge and
+ * appends a `ratchet-growth` record to the `--status` ledger.
  *
  * Clean merges (`regenStaleMergeDetached`, merge-batch buildTip's compose step): two sides that each kept a regen
  * row fresh can still merge into a stale row (both changed its sources since the merge-base). For every such tracked
@@ -39,7 +40,7 @@
  *   exit 0 + merge sha on stdout when resolved; exit 1 (worktree reset to <base>) otherwise.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
@@ -72,7 +73,11 @@ import { attestRowTool, rowToolBasePins } from './merge-train-row-tool-exit.mts'
 import { isPlansLedgerPath, resolvePlansAppend } from './merge-train-plans-append.mts'
 import { thrownMergeFail } from './merge-train-thrown-fail.mts'
 import { resolveTimingsSeed, stageText } from './merge-train-conflict-stages.mts'
-import { ratchetRegenVerdict, recordRatchetGrowth } from './ratchet-regen-fence.mts'
+import {
+  type BaseTreeMeasure,
+  ratchetRegenVerdictOverBaseTree,
+  recordRatchetGrowth,
+} from './ratchet-regen-fence.mts'
 import { trainTriggerRows } from './merge-train-regen-scope.mts'
 import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import { wallClock } from './post-job-placement.mts'
@@ -377,18 +382,57 @@ function toolFail(out: RowToolOutcome): MergeFail | null {
 }
 
 /**
+ * What the tree at `rev` itself measures for the ratchet at `path` (ratchet-regen-fence.mts `BaseTreeMeasure`): in a
+ * temporary detached worktree of `rev` (deps linked from `depsSource`), the committed copy is removed and `regen`
+ * (the row's generator) writes the raw scan, so it never refuses against `rev`'s own lagging copy. Shared by the
+ * train's conflict resolution and the dispatch target regen (dispatch-target-manifest-regen.mts).
+ */
+export function measureBaseTree(
+  at: { readonly repo: string; readonly rev: string; readonly depsSource: string },
+  path: string,
+  env: Env,
+  regen: (wt: string) => RowToolOutcome,
+): BaseTreeMeasure {
+  const unmeasured = (reason: string): BaseTreeMeasure => ({ kind: 'unmeasured', reason })
+  return withDetachedWorktree<BaseTreeMeasure>(
+    at.repo,
+    at.rev,
+    env,
+    wt => {
+      linkWorktreeDeps(at.depsSource, wt)
+      const file = join(wt, path)
+      rmSync(file, { force: true })
+      const out = regen(wt)
+      if (out.kind !== 'passed') return unmeasured(`generator ${out.kind}: ${out.detail}`)
+      return existsSync(file)
+        ? { kind: 'measured', text: readFileSync(file, 'utf8') }
+        : unmeasured(`generator wrote no ${path}`)
+    },
+    err => unmeasured(`base worktree: ${err}`),
+  )
+}
+
+/**
  * Run a regen row's generator on the copy in `c.wt`; a `shrink-only` row's output must not exceed (per key) the copy
- * the generator started from nor `c.base`'s copy (ratchet-regen-fence.mts), else the regen is rejected and ledgered.
+ * the generator started from nor `c.base`'s copy, each lifted to what the base tree itself measures
+ * (ratchet-regen-fence.mts `ratchetRegenVerdictOverBaseTree`), else the regen is rejected and ledgered.
  */
 function runFencedRegen(row: RegistryRow, res: RegenResolution, c: MergeCtx): MergeFail | null {
   const file = join(c.wt, row.path)
   const pre = res.fence === 'shrink-only' ? readFileSync(file, 'utf8') : ''
   const err = toolFail(runRowTool(res.regen, c.wt, c.env))
   if (err || res.fence === 'none') return err
-  const v = ratchetRegenVerdict(
+  const v = ratchetRegenVerdictOverBaseTree(
     readFileSync(file, 'utf8'),
     pre,
     blobAt(c.wt, c.base, row.path, c.env),
+    () =>
+      measureBaseTree(
+        { repo: c.wt, rev: c.base, depsSource: c.depsSource },
+        row.path,
+        c.env,
+        wt => runRowTool(res.regen, wt, c.env),
+      ),
   )
   if (v.kind === 'shrink-only') return null
   const rec = { where: 'merge-train', branch: c.branch, file: row.path, growth: v.growth } as const
@@ -434,6 +478,8 @@ type MergeCtx = {
   readonly wt: string
   readonly base: string
   readonly branch: string
+  /** The checkout whose deps a temporary worktree links (`linkWorktreeDeps`). */
+  readonly depsSource: string
   readonly env: Env
 }
 
@@ -520,7 +566,13 @@ export function resolveManifestConflict(opts: {
   readonly depsSource: string
   readonly env: Env
 }): ManifestRegenOutcome {
-  const c: MergeCtx = { wt: opts.worktree, base: opts.base, branch: opts.branch, env: opts.env }
+  const c: MergeCtx = {
+    wt: opts.worktree,
+    base: opts.base,
+    branch: opts.branch,
+    depsSource: opts.depsSource,
+    env: opts.env,
+  }
   try {
     const conflicted = worktreeConflictPaths(c.wt)
     // A failed merge with nothing unmerged (e.g. a resolution auto-staged behind the resolver's back) is never
@@ -675,7 +727,13 @@ export function regenStaleMergeDetached(opts: DetachedMerge): CleanMergeRegen {
   return withDetachedMerge<CleanMergeRegen>(
     opts,
     (wt, merged) => {
-      const c: MergeCtx = { wt, base: opts.head, branch: opts.branch.name, env }
+      const c: MergeCtx = {
+        wt,
+        base: opts.head,
+        branch: opts.branch.name,
+        depsSource: opts.repo,
+        env,
+      }
       if (!merged) return unrepaired(rejectMerge(c, 'merge conflicted in worktree').reason)
       try {
         linkWorktreeDeps(opts.repo, wt)
