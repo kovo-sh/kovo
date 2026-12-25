@@ -26,7 +26,7 @@
  */
 import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
-import { sqlRunner } from './db-plant-sql-client.ts'
+import { sqlRunner } from './db-plant-read-session.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import type {
   LabUniverseBackend,

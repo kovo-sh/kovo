@@ -21,11 +21,11 @@
  * table as `unique_fk_1to1` (a 1:1 table never gets a second row).
  */
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
+import { DbPlantProtocolError } from './db-engine/stream.ts'
 import type { dialectOf } from './db-plant-dialects.ts'
 import {
   type Closure,
   columnSql,
-  DbPlantProtocolError,
   type DbRowFk,
   existingRoots,
   fkColumnsOf,

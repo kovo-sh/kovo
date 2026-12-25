@@ -47,6 +47,7 @@ import {
   settle,
   type BracketScenario,
 } from './helpers/dj-dbop-bracket.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 
 // ---- runtime: the composite-key capture and its omitted tables, over a real SQLite file ----
 
@@ -90,8 +91,7 @@ function sqliteExecutor(): DbPlantExecutor {
       assertSandboxRuleArgv(argv, 'lab')
       const db = new DatabaseSync(argv.at(-2)!, { readOnly: argv.includes('-readonly') })
       try {
-        const r = db.prepare(argv.at(-1)!).get() as Record<string, unknown> | undefined
-        return r === undefined ? '' : String(Object.values(r)[0] ?? '')
+        return printedRows(db, argv.at(-1)!)
       } finally {
         db.close()
       }

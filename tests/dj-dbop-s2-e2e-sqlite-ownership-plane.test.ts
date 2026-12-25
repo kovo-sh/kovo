@@ -46,7 +46,7 @@ import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -124,8 +124,7 @@ function sqliteExecutor(): DbPlantExecutor {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
       return runFakeSqlite3Cli(argv, dir, (db, sql) => {
-        const row = db.prepare(sql).get() as Record<string, unknown> | undefined
-        return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+        return printedRows(db, sql)
       })
     },
   }

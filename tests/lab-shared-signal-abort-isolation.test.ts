@@ -12,7 +12,7 @@ import { after, test } from 'node:test'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { createTargetLogReader } from '../src/server/runtime/lab/target-log-reader.ts'
-import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -36,8 +36,7 @@ function gated<T>(value: T) {
 const exec: DbPlantExecutor = {
   run: async argv =>
     runFakeSqlite3Cli(argv, root, (db, sql) => {
-      const row = db.prepare(sql).get()
-      return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+      return printedRows(db, sql)
     }),
 }
 

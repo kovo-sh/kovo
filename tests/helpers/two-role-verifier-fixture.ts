@@ -70,7 +70,7 @@ import {
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { livePhase2Signal } from './branded-seams.ts'
 import { listenDisposable } from './disposable.ts'
-import { runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
 import { FORK_ALIVE, NO_WARM_RESET } from './fork-db-ports.ts'
 import { forkableAtS0 } from './forkable-at-s0.ts'
 import { factBoundBoard } from './swarm-board-test-factory.ts'
@@ -389,8 +389,7 @@ export async function startTwoRoleFixture(t: Pick<TestContext, 'after'>, twin: T
               fork.dbQueries += 1
               assertSandboxRuleArgv(argv, 'lab')
               return runFakeSqlite3Cli(argv, dir, (db, sql) => {
-                const row = db.prepare(sql).get() as Record<string, unknown> | undefined
-                return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+                return printedRows(db, sql)
               })
             },
           },

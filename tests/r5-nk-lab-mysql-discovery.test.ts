@@ -12,7 +12,7 @@ import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-s
 import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { resolveLiveLabLogContext } from '../src/server/runtime/lab/target-log-discovery.ts'
-import { mysqlRowLines } from './helpers/mysql-row-stream.ts'
+import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
 
 const signal = AbortSignal.timeout(10_000)
 const CTR = 'kovo-lab-db-0011aabbcc'
@@ -27,7 +27,7 @@ type Sql = (sql: string, database: string) => string
 function server(
   env: readonly string[],
   schemas: readonly string[],
-  answer: Sql = () => mysqlRowLines([]),
+  answer: Sql = () => '',
 ): { readonly exec: DbPlantExecutor; readonly sqlArgvs: string[][] } {
   const sqlArgvs: string[][] = []
   const exec: DbPlantExecutor = {
@@ -49,7 +49,7 @@ function server(
         n =>
           !sql.includes(`'${n}'`) && !(n.startsWith('#mysql50#') && sql.includes("'#mysql50#%'")),
       )
-      return mysqlRowLines(
+      return rowLines(
         listed
           .filter(n => !(sql.includes('SCHEMA_NAME <> DATABASE()') && n === database))
           .map(n => ({ n })),
@@ -116,16 +116,11 @@ describe('a MySQL / MariaDB server without *_DATABASE is discovered through its 
 
 describe('the consumers of a catalog-discovered server', () => {
   it('the startup plant visits each database exactly once', async () => {
-    const oneTable: Sql = sql => {
-      if (sql.includes("'rt'") || sql.includes('information_schema.STATISTICS'))
-        return mysqlRowLines([])
-      if (sql.includes("'cls'"))
-        return mysqlRowLines([
-          { t: 'accounts', c: 'id', ty: 'int', len: null, cls: 'other', fill: 'engine_filled' },
-        ])
-      if (sql.includes("'seq'")) return mysqlRowLines([{ t: 'accounts', c: 'id', seq: 1 }])
-      return mysqlRowLines([])
-    }
+    const oneTable: Sql = sql =>
+      catalogAnswer('mysql', sql.replace(/^--execute=/, ''), {
+        columns: [{ t: 'accounts', c: 'id', ty: 'int', cls: 'other', fill: 'engine_filled' }],
+        primaryKeys: [{ t: 'accounts', c: 'id', seq: 1 }],
+      }) ?? ''
     const { exec } = server([`MYSQL_ROOT_PASSWORD=${ROOT_PW}`], ['jobs_db', 'app_db'], oneTable)
     const outcome = await runLabDbPlantStartup({
       exec,

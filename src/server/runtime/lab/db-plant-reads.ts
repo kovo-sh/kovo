@@ -1,7 +1,7 @@
 /**
  * Batched catalog-row reads of the lab DB plant (`layer: runtime`, `db-plant.ts` sibling). Every read the plant issues
  * is a `SelectSpec` (rows of one table where any key column matches any of its keys); any number of specs ride as few
- * engine `exec`s as the engine's physical limits allow, each a single statement (`Dialect.jsonRows`) over a `UNION ALL` of
+ * engine `exec`s as the engine's physical limits allow, each a single statement (`DbEngineSql.streamRows`) over a `UNION ALL` of
  * tagged branches (at most `DB_PLANT_READ_MAX_COMPOUND_TERMS` branches and `DB_PLANT_READ_SQL_MAX_BYTES` of SQL, the
  * one argv string the client receives), so a large schema costs a handful of container spawns instead of one per query. FK-closure walks advance level by level across every start
  * row at once (one batch per level) with the exact first-refusal order of a FIFO walk; the scope verdict over a walked
@@ -11,7 +11,15 @@ import {
   DB_PLANT_READ_MAX_COMPOUND_TERMS,
   DB_PLANT_READ_SQL_MAX_BYTES,
 } from '../../core/budgets/run-safety-budgets-lab.ts'
-import { type dialectOf, ROW_COUNT_KEY } from './db-plant-dialects.ts'
+import { DRIVERS } from './db-engine/driver.ts'
+import {
+  DbPlantProtocolError,
+  integerOf,
+  type StreamQuery,
+  streamQuery,
+  type StreamRecord,
+} from './db-engine/stream.ts'
+import type { dialectOf } from './db-plant-dialects.ts'
 import type {
   DbCompositeForeignKey,
   DbForeignKey,
@@ -23,83 +31,8 @@ import type {
   DbTableScan,
   DbTableSchema,
 } from './db-plant.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 type Dialect = ReturnType<typeof dialectOf>
-
-/** The DB client answered with something other than the JSON rows the query shapes. */
-export class DbPlantProtocolError extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'DbPlantProtocolError')
-  }
-
-  constructor(detail: string) {
-    super(`DbPlant protocol error: ${detail}`)
-    this.name = 'DbPlantProtocolError'
-  }
-}
-
-export type JsonRow = Readonly<Record<string, unknown>>
-
-/**
- * The rows of one read's stdout, in either framing a dialect shapes (`Dialect.jsonRows`): one JSON-array cell, whose
- * closing bracket ends it, or a row stream (`mysqlRowStream`): one JSON object per line, whose one `ROW_COUNT_KEY` row
- * (anywhere, `UNION ALL` promises no order) must hold the number of the others. Output cut anywhere throws.
- */
-export function rowsOf(stdout: string, what: string): JsonRow[] {
-  const body = stdout.trim()
-  if (!body.startsWith('[')) return streamedRows(body, what)
-  const cell = jsonOf(body, what)
-  if (!Array.isArray(cell)) throw new DbPlantProtocolError(`${what}: expected a JSON array`)
-  return cell.map(row => jsonRow(row, what))
-}
-
-function streamedRows(body: string, what: string): JsonRow[] {
-  const rows: JsonRow[] = []
-  const counts: number[] = []
-  for (const line of body === '' ? [] : body.split('\n')) {
-    const row = jsonRow(jsonOf(line, what), what)
-    if (Object.hasOwn(row, ROW_COUNT_KEY)) counts.push(num(row, ROW_COUNT_KEY, what))
-    else rows.push(row)
-  }
-  const [count, ...more] = counts
-  if (count === undefined || more.length > 0)
-    throw new DbPlantProtocolError(`${what}: expected one row count, got ${counts.length}`)
-  if (count !== rows.length)
-    throw new DbPlantProtocolError(`${what}: read ${rows.length} of ${count} rows`)
-  return rows
-}
-
-function jsonOf(text: string, what: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch (err) {
-    throw new DbPlantProtocolError(`${what}: not JSON (${(err as Error).message})`)
-  }
-}
-
-function jsonRow(row: unknown, what: string): JsonRow {
-  if (typeof row !== 'object' || row === null || Array.isArray(row))
-    throw new DbPlantProtocolError(`${what}: expected JSON object rows`)
-  return row as JsonRow
-}
-
-export function str(row: JsonRow, key: string, what: string): string {
-  const v = row[key]
-  if (typeof v !== 'string') throw new DbPlantProtocolError(`${what}.${key}: expected a string`)
-  return v
-}
-
-export function nullableStr(row: JsonRow, key: string, what: string): string | null {
-  return row[key] === null ? null : str(row, key, what)
-}
-
-export function num(row: JsonRow, key: string, what: string): number {
-  const v = row[key]
-  if (typeof v !== 'number' || !Number.isSafeInteger(v))
-    throw new DbPlantProtocolError(`${what}.${key}: expected an integer`)
-  return v
-}
 
 /**
  * Text values of `columns` on every row of `table` where any of `keyColumns` matches any of `keys` (`exact`: binary
@@ -138,8 +71,12 @@ export type ReadMany = (
   signal: AbortSignal,
 ) => Promise<SelectedRows[]>
 
-/** Runs ONE read statement inside the DB container and resolves its validated JSON rows. */
-export type QueryRows = (sql: string, what: string, signal: AbortSignal) => Promise<JsonRow[]>
+/** Runs ONE read statement inside the DB container and resolves its rows, each by the query's cell names. */
+export type QueryRows = <K extends string>(
+  query: StreamQuery<K>,
+  what: string,
+  signal: AbortSignal,
+) => Promise<StreamRecord<K>[]>
 
 /**
  * Every spec of a batch read in order through consecutive engine reads, each packed up to both physical ceilings
@@ -176,15 +113,15 @@ export async function readSelectMany(
     ).join(' OR ')
     return `SELECT ${q} AS ${d.ident('q')}, ${values.join(', ')} FROM ${readFrom(d, graph, s.table)} WHERE ${where}`
   }
-  const { cells, wrap } = selectShape(d, width)
+  const shape = selectShape(d, graph, width)
   const fits = (s: SelectSpec): boolean =>
-    sqlBytes(wrap([branch(s, 0, cells)])) <= DB_PLANT_READ_SQL_MAX_BYTES
+    sqlBytes(shape.wrap([branch(s, 0, shape.cells)]).sql) <= DB_PLANT_READ_SQL_MAX_BYTES
   const parts = keyParts(specs, fits)
-  const chunks = branchChunks(d, parts, width, (p, q, c) => branch(p.spec, q, c))
+  const chunks = branchChunks(shape, parts, (p, q, c) => branch(p.spec, q, c))
   // Read in chunk order, so the rows of a split spec concatenate in order.
   for (const chunk of chunks) {
-    const read = await query(chunk.sql, 'select', signal)
-    for (const [at, r] of parseTagged(read, chunk.items, width, 'select').entries()) {
+    const read = await query(chunk.query, 'select', signal)
+    for (const [at, r] of parseTagged(read, chunk.items, shape.cellKeys, 'select').entries()) {
       const { spec, of } = chunk.items[at]!
       out[of]!.push(...fitRows(r, spec))
     }
@@ -256,49 +193,47 @@ const fitRows = (rows: SelectedRows, spec: SelectSpec): SelectedRows =>
 const UNION = ' UNION ALL '
 const sqlBytes = (sql: string): number => Buffer.byteLength(sql, 'utf8')
 
-/** How often `wrap`'s statement spells its source text: each byte of a branch costs that many bytes of SQL. */
-export const sourceCopies = (wrap: (branches: readonly string[]) => string): number =>
-  sqlBytes(wrap(['x'])) - sqlBytes(wrap([]))
+/** The `width` tagged cells of a batch select (`cells`: their quoted aliases) and its stream over `UNION ALL` branches. */
+interface SelectShape {
+  readonly cellKeys: readonly string[]
+  readonly cells: readonly string[]
+  readonly wrap: (branches: readonly string[]) => StreamQuery<string>
+}
 
-/** The `width` tagged cell aliases of a batch select and its `jsonRows` wrapper over `UNION ALL` branches. */
-function selectShape(
-  d: Dialect,
-  width: number,
-): { readonly cells: readonly string[]; readonly wrap: (branches: readonly string[]) => string } {
-  const cells = Array.from({ length: width }, (_, i) => d.ident(`c${i}`))
-  const pairs = [
-    ['q', `b.${d.ident('q')}`] as const,
-    ...cells.map((alias, i) => [`c${i}`, `b.${alias}`] as const),
-  ]
-  return { cells, wrap: branches => d.jsonRows(pairs, `(${branches.join(UNION)}) AS b`) }
+function selectShape(d: Dialect, graph: DbSchemaGraph, width: number): SelectShape {
+  const { streamRows } = DRIVERS[graph.engine].sql
+  const cellKeys = Array.from({ length: width }, (_, i) => `c${i}`)
+  const row = Object.fromEntries(['q', ...cellKeys].map(key => [key, `b.${d.ident(key)}`]))
+  return {
+    cellKeys,
+    cells: cellKeys.map(d.ident),
+    wrap: branches => streamQuery(streamRows, row, `(${branches.join(UNION)}) AS b`),
+  }
 }
 
 /**
- * The batch as consecutive `jsonRows` reads: every item is a `UNION ALL` branch tagged with its index `q`
+ * The batch as consecutive streamed reads: every item is a `UNION ALL` branch tagged with its index `q`
  * in its own select, exactly `width` text cells wide so the branches stay union-compatible on every engine. Items are
  * packed greedily in order under both ceilings.
  */
 function branchChunks<T extends { readonly table: string }>(
-  d: Dialect,
+  { cells, wrap }: SelectShape,
   items: readonly T[],
-  width: number,
   branch: (item: T, q: number, cells: readonly string[]) => string,
-): { readonly sql: string; readonly items: readonly T[] }[] {
-  const { cells, wrap } = selectShape(d, width)
-  const overhead = sqlBytes(wrap([]))
-  const copies = sourceCopies(wrap)
-  const cost = (sql: string): number => copies * (sqlBytes(UNION) + sqlBytes(sql))
-  const chunks: { sql: string; items: T[] }[] = []
+): { readonly query: StreamQuery<string>; readonly items: readonly T[] }[] {
+  const overhead = sqlBytes(wrap([]).sql)
+  const cost = (sql: string): number => sqlBytes(UNION) + sqlBytes(sql)
+  const chunks: { query: StreamQuery<string>; items: T[] }[] = []
   let open: { items: T[]; branches: string[]; bytes: number } | null = null
   const close = (): void => {
     if (open === null) return
-    const sql = wrap(open.branches)
-    if (sqlBytes(sql) > DB_PLANT_READ_SQL_MAX_BYTES)
+    const query = wrap(open.branches)
+    if (sqlBytes(query.sql) > DB_PLANT_READ_SQL_MAX_BYTES)
       throw new Error(
-        `lab db plant: one select of ${open.items[0]!.table} is ${sqlBytes(sql)} bytes, over the ` +
+        `lab db plant: one select of ${open.items[0]!.table} is ${sqlBytes(query.sql)} bytes, over the ` +
           `${DB_PLANT_READ_SQL_MAX_BYTES}-byte engine argv ceiling (DB_PLANT_READ_SQL_MAX_BYTES)`,
       )
-    chunks.push({ sql, items: open.items })
+    chunks.push({ query, items: open.items })
     open = null
   }
   for (const s of items) {
@@ -322,17 +257,17 @@ function branchChunks<T extends { readonly table: string }>(
 
 /** Split the tagged rows of one select back per item (a row tagged outside the select is a protocol error). */
 function parseTagged(
-  rows: readonly JsonRow[],
+  rows: readonly StreamRecord<string>[],
   items: readonly unknown[],
-  width: number,
+  cellKeys: readonly string[],
   what: string,
 ): SelectedRows[] {
   const out: SelectedRows[] = items.map(() => [])
   for (const r of rows) {
-    const q = num(r, 'q', what)
+    const q = Number(integerOf(r, 'q', what))
     if (items[q] === undefined)
       throw new DbPlantProtocolError(`${what}.q: ${q} is outside the batch`)
-    out[q]!.push(Array.from({ length: width }, (_, i) => nullableStr(r, `c${i}`, what)))
+    out[q]!.push(cellKeys.map(key => r[key]!))
   }
   return out
 }

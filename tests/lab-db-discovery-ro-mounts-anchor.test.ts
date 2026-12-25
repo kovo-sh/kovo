@@ -17,6 +17,7 @@ import {
   runLabDbPlantStartup,
 } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { catalogAnswer } from './helpers/db-row-stream.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -45,13 +46,11 @@ const ctr = (over: Partial<FakeCtr>): FakeCtr => ({
 })
 
 /** One-table catalog with no FK: a reached DB yields a report without any planting SQL. */
-function catalogAnswer(sql: string): string {
-  if (sql.includes("'cls'"))
-    return '[{"t":"widgets","c":"id","ty":"int","len":null,"cls":"other","fill":"engine_filled"}]'
-  if (sql.includes("'seq'") && !sql.includes("'rt'") && !sql.includes('pg_index'))
-    return '[{"t":"widgets","c":"id","seq":1}]'
-  return '[]'
-}
+const oneTable = (arg: string): string =>
+  catalogAnswer('postgres', arg.replace(/^--command=/, ''), {
+    columns: [{ t: 'widgets', c: 'id', ty: 'int', cls: 'other', fill: 'engine_filled' }],
+    primaryKeys: [{ t: 'widgets', c: 'id', seq: 1 }],
+  }) ?? ''
 
 function engine(ctrs: Readonly<Record<string, FakeCtr>>, log: string[][]): DbPlantExecutor {
   const endpoints = (c: FakeCtr) =>
@@ -97,7 +96,7 @@ function engine(ctrs: Readonly<Record<string, FakeCtr>>, log: string[][]): DbPla
         if (c.catalog === 'echo_password_and_fail')
           throw new Error(`psql: login env PGPASSWORD=${env.get('PGPASSWORD')} rejected`)
         if (env.get('PGPASSWORD') !== SECRET) throw new Error('password authentication failed')
-        return c.catalog === 'empty' ? '[]' : catalogAnswer(argv.at(-1)!)
+        return c.catalog === 'empty' ? '' : oneTable(argv.at(-1)!)
       }
       throw new Error(`Docker command failed (exec): ${cmd} not found`)
     },

@@ -23,6 +23,7 @@
 import { createHash } from 'node:crypto'
 import { hostname, tmpdir } from 'node:os'
 import { readableMountsOfArgs } from '../../src/server/runtime/lab/lab-fork-pg-route.ts'
+import { rowLines } from './db-row-stream.ts'
 
 export interface PgForkEngineHost {
   readonly container: string
@@ -240,7 +241,7 @@ export function pgForkEngine(input: {
         ? 'log_parameter_max_length\nlog_parameter_max_length_on_error\n'
         : '\n'
     if (argv.some(a => a.startsWith('--command=') && a.includes('FROM pg_catalog.pg_settings')))
-      return `${JSON.stringify(input.runningSettings ?? [])}\n`
+      return rowLines((input.runningSettings ?? []).map(({ n, v, s, f }) => ({ n, v, s, f })))
     if (verb === 'exec' && argv.includes('cat') && Object.hasOwn(configFiles, target))
       return configFiles[target]
     if (argv.some(a => a.startsWith('--command=SELECT has_table_privilege(')))
@@ -248,7 +249,7 @@ export function pgForkEngine(input: {
     if (
       argv.some(a => a.startsWith('--command=') && a.includes('FROM pg_catalog.pg_file_settings'))
     )
-      return `${JSON.stringify((input.fileSettings ?? []).map(([n, f]) => ({ n, f, v: null, s: null })))}\n`
+      return rowLines((input.fileSettings ?? []).map(([n, f]) => ({ n, f, v: null, s: null })))
     if (verb === 'exec' && argv.includes('cat') && target === PG_FORK_ENGINE_HBA_FILE)
       return input.hba ?? PG_FORK_ENGINE_HBA
     if (verb === 'exec' && target === '/proc/1/cmdline') return 'postgres\u0000'

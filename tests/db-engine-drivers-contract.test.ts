@@ -21,7 +21,6 @@ import {
   type StreamQuery,
 } from '../src/server/runtime/lab/db-engine/stream.ts'
 import type { DbConnection, DbEngine } from '../src/server/runtime/lab/db-plant.ts'
-import { DbPlantProtocolError as ReadsProtocolError } from '../src/server/runtime/lab/db-plant-reads.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
 const ENGINES: readonly DbEngine[] = ['postgres', 'mysql', 'mariadb', 'sqlite']
@@ -72,7 +71,7 @@ describe('row stream', () => {
   test('anything but exact text cells of the asked width is refused', () => {
     const bad = ['NULL', '', '{"a":1}', '["a"]', '["a","b","c"]', '["a",true]', '["a",["b"]]']
     for (const line of [...bad, '["a",1.5]', '["a",9007199254740993]', '["a","b"] x'])
-      assert.throws(() => decodeStreamRows(`${line}\n`, 2, 't'), ReadsProtocolError, line)
+      assert.throws(() => decodeStreamRows(`${line}\n`, 2, 't'), DbPlantProtocolError, line)
   })
 
   test('the digest is a multiset: order never moves it, a repeated or changed row does', () => {

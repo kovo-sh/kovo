@@ -13,7 +13,6 @@ import type { DbClientAuth, DbRelation } from '../db-plant.ts'
 /** The DB client answered with something other than the rows its statement shapes. */
 export class DbPlantProtocolError extends Error {
   static {
-    // The tag of `db-plant-reads.ts`' class: `instanceof` on either one matches both.
     brandAcrossModuleCopies(this, 'DbPlantProtocolError')
   }
 

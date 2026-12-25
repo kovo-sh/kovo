@@ -19,6 +19,7 @@ import {
 } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 
 const PERSONAS: readonly LabPlantPersona[] = [
   { handle: 'alice', tenant: 'tenant_a', identities: ['alice'] },
@@ -55,8 +56,7 @@ function sqliteExecutor(): DbPlantExecutor {
       assertSandboxRuleArgv(argv, 'lab')
       const db = new DatabaseSync(argv.at(-2)!, { readOnly: argv.includes('-readonly') })
       try {
-        const row = db.prepare(argv.at(-1)!).get() as Record<string, unknown> | undefined
-        return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+        return printedRows(db, argv.at(-1)!)
       } finally {
         db.close()
       }

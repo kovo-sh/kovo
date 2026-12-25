@@ -10,6 +10,14 @@
 import { resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
+/** The one-column rows of `sql` as every SQLite client prints them: a line per row, nothing for none. */
+export const printedRows = (db: DatabaseSync, sql: string): string =>
+  db
+    .prepare(sql)
+    .all()
+    .map(row => `${String(Object.values(row)[0] ?? '')}\n`)
+    .join('')
+
 /** The version an in-container `sqlite3 -version` probe prints. */
 const SQLITE3_VERSION = '3.46.1 2024-08-13'
 

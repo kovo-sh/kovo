@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { resolveMysqlFamilyBin } from '../src/server/runtime/lab/lab-db-mysql-client.ts'
+import { resolveMysqlFamilyBin } from '../src/server/runtime/lab/db-engine/mysql-mariadb.ts'
 import { clonePgServerArgs, pgCtlOptions } from '../src/server/runtime/lab/lab-fork-pg-flags.ts'
 import {
   createTargetLogReader,

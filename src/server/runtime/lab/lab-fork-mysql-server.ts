@@ -32,9 +32,9 @@
 import { chmodSync, writeFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
-import { authEnv } from './db-plant-read-session.ts'
+import { passwordEnv } from './db-engine/stream.ts'
 import { resolveAdminDbConnection } from './lab-db-anchor.ts'
-import { resolveMysqlFamilyBin } from './lab-db-mysql-client.ts'
+import { resolveMysqlFamilyBin } from './db-engine/mysql-mariadb.ts'
 import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
 import { snapshotLivePrimary, type LivePrimarySnapshot } from './lab-fork-live-primary.ts'
 import { assertPlainPath } from './lab-fork-cloned-server.ts'
@@ -493,7 +493,7 @@ async function replayMysqlS0(input: {
 }): Promise<void> {
   const { exec, spec, container, signal } = input
   const argv = [
-    ...['exec', ...authEnv(spec.login.auth, 'MYSQL_PWD'), container],
+    ...['exec', ...passwordEnv(spec.login.auth, 'MYSQL_PWD'), container],
     ...['sh', '-c', REPLAY_SCRIPT, `${spec.dataDirectory}/${RESET_SQL}`],
     ...[spec.clientBin, `--user=${spec.login.user}`, '--batch'],
     `--init-command=${REPLAY_SESSION}`,
@@ -507,7 +507,7 @@ function mysqlJournalOf(
   container: string,
 ): ForkStatementSource {
   // `ForkStatementSource.client` runs after the container name, so the password rides the in-container environment.
-  const env = authEnv(login.auth, 'MYSQL_PWD').filter(arg => arg !== '--env')
+  const env = passwordEnv(login.auth, 'MYSQL_PWD').filter(arg => arg !== '--env')
   return {
     engine: login.engine,
     container,
@@ -539,7 +539,7 @@ async function stageMysqlS0(
   const databases = await userDatabases(io.exec, [spec.live, ...identities], signal)
   const { login } = spec
   const dumpArgv = [
-    ...['exec', ...authEnv(login.auth, 'MYSQL_PWD'), login.container],
+    ...['exec', ...passwordEnv(login.auth, 'MYSQL_PWD'), login.container],
     ...mysqlDumpArgs(spec, databases),
   ]
   const dump = databases.length === 0 ? '' : await run(dumpArgv)

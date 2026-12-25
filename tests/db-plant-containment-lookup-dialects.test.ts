@@ -8,6 +8,7 @@ import { describe, test } from 'node:test'
 import { createDbPlant } from '../src/server/runtime/lab/db-plant.ts'
 import { dialectOf } from '../src/server/runtime/lab/db-plant-dialects.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
 
 const signal = new AbortController().signal
 const MARKER = 'kovo_tc_7c1e9a4b2d6f8e0a3c5b7d9f1e2a4c6b'
@@ -44,30 +45,15 @@ describe('containment lookup dialects', () => {
           assertSandboxRuleArgv(argv, 'lab')
           const sql = argv.at(-1)!
           log.push(sql)
-          if (sql.includes("contype = 'f'")) return '[]'
-          if (sql.includes('pg_index')) return '[]'
-          if (sql.includes("contype = 'p'"))
-            return JSON.stringify([{ t: 'submissions', c: 'id', seq: 1 }])
-          if (sql.includes('attisdropped'))
-            return JSON.stringify([
-              {
-                t: 'submissions',
-                c: 'id',
-                ty: 'integer',
-                len: null,
-                cls: 'other',
-                fill: 'engine_filled',
-              },
-              {
-                t: 'submissions',
-                c: 'file_path',
-                ty: 'text',
-                len: null,
-                cls: 'text',
-                fill: 'nullable',
-              },
-            ])
-          return JSON.stringify([{ q: 0, c0: '8101' }])
+          const scripted = catalogAnswer('postgres', sql.replace(/^--command=/, ''), {
+            columns: [
+              { t: 'submissions', c: 'id', ty: 'integer', cls: 'other', fill: 'engine_filled' },
+              { t: 'submissions', c: 'file_path', ty: 'text', cls: 'text', fill: 'nullable' },
+            ],
+            primaryKeys: [{ t: 'submissions', c: 'id', seq: 1 }],
+          })
+          if (scripted !== null) return scripted
+          return rowLines([{ q: 0, c0: '8101' }])
         },
       },
     )

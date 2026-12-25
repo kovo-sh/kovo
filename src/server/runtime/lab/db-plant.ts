@@ -1,7 +1,7 @@
 /**
  * Lab DB plant host port (`layer: runtime`, sandbox-lab only): schema / FK introspection and canary planting for the
  * three SQL engines lab compose stacks ship (`postgres` via `psql`, `mysql` / `mariadb` via the client binary the
- * container ships (`lab-db-mysql-client.ts`), `sqlite` via
+ * container ships (`db-engine/mysql-mariadb.ts`), `sqlite` via
  * the client ladder of `db-plant-sqlite-client.ts`: `sqlite3`, else `python3` / `node`, else a hardened helper
  * container sharing the app's volumes): `insertOwned` adds a fresh owner row the plant itself inserts; `plant` UPDATEs an operator-named cell.
  *
@@ -29,8 +29,14 @@
  *   - Every value literal (row keys, the canary) is hex-encoded into the SQL, and every identifier is one the catalog
  *     returned, quoted per engine, so no caller string is ever spliced into SQL text.
  */
+import { type DbCatalogReads, DRIVERS } from './db-engine/driver.ts'
+import { DbPlantProtocolError, decodeStreamQuery, textOf } from './db-engine/stream.ts'
 import { dialectOf } from './db-plant-dialects.ts'
-import type { DbReadSessionSpawner, SqlClient } from './db-plant-read-session.ts'
+import {
+  createSqlClient,
+  type DbReadSessionSpawner,
+  type SqlClient,
+} from './db-plant-read-session.ts'
 import {
   canaryCellSql,
   canaryFormatOf,
@@ -41,24 +47,20 @@ import {
 import {
   type CellMode,
   columnSql,
-  DbPlantProtocolError,
   existingRoots,
-  type JsonRow,
+  type QueryRows,
   readFrom,
   type ReadMany,
   readSelectMany,
   rowKey,
-  rowsOf,
   scopeVerdict,
   type SelectSpec,
   singlePkOf as singlePk,
-  str,
   tableScanSpec,
   walkClosures,
 } from './db-plant-reads.ts'
 import { buildSchemaGraph } from './db-plant-schema-graph.ts'
 import { raiseSequenceFloors, type SequenceFloorReport } from './db-plant-sequence-floor.ts'
-import { createSqlClient } from './db-plant-sql-client.ts'
 
 export type DbEngine = 'postgres' | 'mysql' | 'mariadb' | 'sqlite'
 
@@ -366,25 +368,20 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
   const d = dialectOf(conn.engine)
   const { planted } = state
   const runSql = client.run
-  const query = async (sql: string, what: string, signal: AbortSignal): Promise<JsonRow[]> =>
-    rowsOf(await runSql(sql, 'read', signal), what)
+  const query: QueryRows = async (q, what, signal) =>
+    decodeStreamQuery(q, await runSql(q.sql, 'read', signal), what)
 
   /** Every read of the port: any number of `SelectSpec`s in as few engine execs as the ceilings allow. */
   const read: ReadMany = async (specs, signal) =>
     readSelectMany(d, state.schema ?? (await introspect(signal)), specs, query, signal, 'text')
 
   /** The catalog reads this engine release runs. */
-  const catalogReads = async (signal: AbortSignal): Promise<typeof d.introspection> => {
-    if (d.olderCatalog === null) return d.introspection
-    const [row] = await query(d.olderCatalog.probe, 'catalog_version', signal)
+  const catalogReads = async (signal: AbortSignal): Promise<DbCatalogReads> => {
+    const { reads } = DRIVERS[conn.engine].catalog
+    if (reads.kind === 'any_release') return reads.reads
+    const [row] = await query(reads.probe, 'catalog_version', signal)
     if (row === undefined) throw new DbPlantProtocolError('catalog_version: expected one row')
-    const version = str(row, 'version', 'catalog_version')
-    const [major, minor] = version.split('.').map(Number)
-    if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor))
-      throw new DbPlantProtocolError(`catalog_version: ${JSON.stringify(version)} is no version`)
-    const [sinceMajor, sinceMinor] = d.olderCatalog.currentSince
-    const current = major! > sinceMajor || (major === sinceMajor && minor! >= sinceMinor)
-    return current ? d.introspection : d.olderCatalog.introspection
+    return reads.readsOf(textOf(row, 'version', 'catalog_version'))
   }
 
   const introspect = async (signal: AbortSignal): Promise<DbSchemaGraph> => {
@@ -396,7 +393,12 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
       query(q.foreignKeys, 'foreignKeys', signal),
       query(q.uniqueKeys, 'uniqueKeys', signal),
     ])
-    const graph = buildSchemaGraph(conn.engine, columns, primaryKeys, foreignKeys, uniqueKeys)
+    const graph = buildSchemaGraph(conn.engine, {
+      columns,
+      primaryKeys,
+      foreignKeys,
+      uniqueKeys,
+    })
     state.schema = graph
     return graph
   }
@@ -576,7 +578,14 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
       }),
     raiseSequenceFloors: async (floorBase, signal) => {
       const graph = state.schema ?? (await introspect(signal))
-      return raiseSequenceFloors({ engine: conn.engine, d, graph, query, write }, floorBase, signal)
+      const io = {
+        engine: conn.engine,
+        graph,
+        catalog: async (s: AbortSignal) => (await catalogReads(s)).sequences,
+        read: (sql: string, s: AbortSignal) => runSql(sql, 'read', s),
+        write,
+      }
+      return raiseSequenceFloors(io, floorBase, signal)
     },
     deletePlantedRows: async (rows, signal) => {
       if (rows.length === 0) return

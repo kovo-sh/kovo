@@ -26,6 +26,8 @@ import {
 import { runLabDbPlantStartup } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { catalogAnswer, sqliteOfPostgres } from './helpers/db-row-stream.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -120,18 +122,6 @@ function pgCatalog(ownerOfOrg: boolean) {
   }
 }
 
-/** Postgres-dialect DML / SELECT the port emits, rewritten to node:sqlite (hex text literals, JSON aggregates). */
-function sqliteOfPostgres(sql: string): string {
-  return sql
-    .replace(/convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g, "CAST(X'$1' AS TEXT)")
-    .replace(/\b(FROM|UPDATE) ONLY /g, '$1 ')
-    .replaceAll('COALESCE(json_agg(', 'COALESCE(json_group_array(')
-    .replaceAll('json_build_object(', 'json_object(')
-    .replaceAll("'[]'::json", "'[]'")
-    .replaceAll(' COLLATE "C"', ' COLLATE BINARY')
-    .replaceAll(' COLLATE "default"', '')
-}
-
 interface PgLab {
   readonly exec: DbPlantExecutor
   readonly argvLog: string[][]
@@ -154,16 +144,14 @@ function pgLab(file: string, ownerOfOrg: boolean): PgLab {
       }
       assert.ok(argv.includes('psql'), JSON.stringify(argv))
       const sql = argv.at(-1)!.replace(/^--command=/, '')
-      if (sql.includes('pg_index')) return '[]'
       for (const [what, needle] of [
         ['foreignKeys', "contype = 'f'"],
         ['primaryKeys', "contype = 'p'"],
         ['columns', 'attisdropped'],
-      ] as const) {
-        if (!sql.includes(needle)) continue
-        catalogSql.set(what, sql)
-        return JSON.stringify(catalog[what])
-      }
+      ] as const)
+        if (sql.includes(needle)) catalogSql.set(what, sql)
+      const scripted = catalogAnswer('postgres', sql, catalog)
+      if (scripted !== null) return scripted
       const db = new DatabaseSync(file)
       try {
         const lite = sqliteOfPostgres(sql)
@@ -171,7 +159,7 @@ function pgLab(file: string, ownerOfOrg: boolean): PgLab {
           db.exec(lite)
           return ''
         }
-        return String(Object.values(db.prepare(lite).get() ?? {})[0] ?? '')
+        return printedRows(db, lite)
       } finally {
         db.close()
       }
@@ -327,7 +315,7 @@ if (argv[0] === 'inspect') { process.stdout.write(JSON.stringify(['/lab-app-1', 
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3') process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)
-if (sql.startsWith('SELECT')) process.stdout.write(String(Object.values(db.prepare(sql).get() || {})[0] ?? ''))
+if (sql.startsWith('SELECT')) for (const row of db.prepare(sql).all()) console.log(Object.values(row)[0] ?? '')
 else db.exec(sql)
 db.close()
 `,

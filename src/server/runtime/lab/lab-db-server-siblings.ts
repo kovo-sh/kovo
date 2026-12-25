@@ -4,9 +4,9 @@
  * `MARIADB_DATABASE`) keeps its tables in another database of the SAME server; every reader of the lab's databases
  * (seed adoption, the DB row snapshot port, fork live-DB discovery) expands each server connection to the server's
  * other databases through this one path, names read from the engine catalog only:
- *   - PostgreSQL (`listOtherPostgresDatabases`): `pg_database`'s connectable, non-template databases, read through
+ *   - PostgreSQL: `pg_database`'s connectable, non-template databases, read through
  *     `conn` itself (its `POSTGRES_USER` is the cluster superuser);
- *   - MySQL / MariaDB (`listOtherMysqlDatabases`): `information_schema.SCHEMATA` minus the engine's own system schemas
+ *   - MySQL / MariaDB: `information_schema.SCHEMATA` minus the engine's own system schemas
  *     and `#mysql50#` legacy-encoded directory names, read through the server's admin login
  *     (`resolveAdminDbConnection`: `root` sees every schema when `*_ROOT_PASSWORD` is attested); each sibling keeps
  *     `conn`'s own login.
@@ -17,10 +17,10 @@
  * refused admin `_FILE` secret), or a database name the client would read as a connection string, is a `gaps` entry:
  * the caller decides whether that gap refuses (it never silently shrinks the candidates).
  */
-import { mysqlRowStream } from './db-plant-dialects.ts'
-import { sqlRunner } from './db-plant-sql-client.ts'
+import { DRIVERS } from './db-engine/driver.ts'
+import { decodeStreamQuery, textOf } from './db-engine/stream.ts'
+import { sqlRunner } from './db-plant-read-session.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
-import { rowsOf, str } from './db-plant-reads.ts'
 import { type MysqlServerLogin, redactSecrets, resolveAdminDbConnection } from './lab-db-anchor.ts'
 
 type ServerConn = Extract<DbConnection, { readonly engine: 'postgres' | 'mysql' | 'mariadb' }>
@@ -40,49 +40,34 @@ const errText = (err: unknown): string => (err instanceof Error ? err.message : 
 
 const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
-/** One catalog read through `conn`, its `{ n }` rows' names sorted host-side. */
-async function listNames(
+/**
+ * The server's other user databases (sorted), listed through the login that sees every one of them (module doc): an app
+ * whose schema lives outside the image's own database is planted there.
+ */
+async function listOtherDatabases(
   conn: ServerConn,
   exec: DbPlantExecutor,
-  sql: string,
   signal: AbortSignal,
 ): Promise<string[]> {
-  const out = await sqlRunner(conn, exec)(sql, 'read', signal)
-  return rowsOf(out, 'databases')
-    .map(r => str(r, 'n', 'databases'))
+  const { databases } = DRIVERS[conn.engine].catalog
+  if (databases.kind === 'file_scoped') return []
+  let login: DbConnection = conn
+  if (databases.login === 'admin') {
+    const admin = await resolveAdminDbConnection(conn, exec, signal)
+    if (admin.kind === 'refused') throw new Error(`admin login refused: ${admin.detail}`)
+    login = admin.conn
+  }
+  const { others } = databases
+  const out = await sqlRunner(login, exec)(others.sql, 'read', signal)
+  return decodeStreamQuery(others, out, 'databases')
+    .map(r => textOf(r, 'n', 'databases'))
     .sort(byCodePoint)
 }
 
-/**
- * The other connectable, non-template databases of a Postgres lab server (sorted), read through `conn` itself: an app
- * whose schema lives outside the image's `POSTGRES_DB` is planted there (the names come from the engine catalog).
- */
-function listOtherPostgresDatabases(
-  conn: ServerConn & { readonly engine: 'postgres' },
-  exec: DbPlantExecutor,
-  signal: AbortSignal,
-): Promise<string[]> {
-  const sql =
-    "SELECT COALESCE(json_agg(json_build_object('n', datname) ORDER BY datname), '[]'::json) " +
-    'FROM pg_catalog.pg_database WHERE NOT datistemplate AND datallowconn AND datname <> current_database()'
-  return listNames(conn, exec, sql, signal)
-}
-
-/** The other non-system schemas of a MySQL / MariaDB lab server (sorted), listed through its admin login (module doc). */
-async function listOtherMysqlDatabases(
-  conn: ServerConn & { readonly engine: 'mysql' | 'mariadb' },
-  exec: DbPlantExecutor,
-  signal: AbortSignal,
-): Promise<string[]> {
-  const admin = await resolveAdminDbConnection(conn, exec, signal)
-  if (admin.kind === 'refused') throw new Error(`admin login refused: ${admin.detail}`)
-  const sql = mysqlRowStream(
-    "JSON_OBJECT('n', SCHEMA_NAME)",
-    'information_schema.SCHEMATA ' +
-      "WHERE SCHEMA_NAME NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys') " +
-      "AND SCHEMA_NAME NOT LIKE '#mysql50#%' AND SCHEMA_NAME <> DATABASE()",
-  )
-  return listNames(admin.conn, exec, sql, signal)
+/** Whether `conn`'s client opens `name` as a database, never as a connection string. */
+function isPlainDatabaseName(conn: ServerConn, name: string): boolean {
+  const { databases } = DRIVERS[conn.engine].catalog
+  return databases.kind === 'server_catalog' && databases.isPlainName(name)
 }
 
 /** The databases of a server whose env names none, or why the host knows none of them (value-free). */
@@ -101,7 +86,7 @@ export async function catalogDatabaseConnections(
 ): Promise<CatalogDatabases> {
   let names: string[]
   try {
-    names = await listOtherMysqlDatabases(login, exec, signal)
+    names = await listOtherDatabases(login, exec, signal)
   } catch (err) {
     signal.throwIfAborted()
     return { kind: 'unlisted', detail: redactSecrets(`databases: ${errText(err)}`, [login]) }
@@ -124,19 +109,15 @@ export async function expandServerSiblingDatabases(
     if (conn.engine === 'sqlite') continue
     let others: string[]
     try {
-      others =
-        conn.engine === 'postgres'
-          ? await listOtherPostgresDatabases({ ...conn, engine: 'postgres' }, exec, signal)
-          : await listOtherMysqlDatabases({ ...conn, engine: conn.engine }, exec, signal)
+      others = await listOtherDatabases(conn, exec, signal)
     } catch (err) {
       signal.throwIfAborted()
       gaps.push(`${conn.engine}@${conn.container} databases: ${errText(err)}`)
       continue
     }
     for (const database of others) {
-      // psql reads a `--dbname` holding `=` or a URI scheme as a connection string: never a plain database name.
-      if (conn.engine === 'postgres' && (database.includes('=') || database.includes('://'))) {
-        gaps.push(`postgres@${conn.container}: database name ${database} is not plain`)
+      if (!isPlainDatabaseName(conn, database)) {
+        gaps.push(`${conn.engine}@${conn.container}: database name ${database} is not plain`)
         continue
       }
       const sibling: DbConnection = { ...conn, database }

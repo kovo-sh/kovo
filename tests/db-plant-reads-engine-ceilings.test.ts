@@ -20,6 +20,7 @@ import {
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 
 const MAX_ARG_STRLEN = 128 * 1024
 const signal = new AbortController().signal
@@ -40,11 +41,7 @@ function sqliteExecutor(reads: string[]): DbPlantExecutor {
           return ''
         }
         if (sql.endsWith(') AS b')) reads.push(sql)
-        return db
-          .prepare(sql)
-          .all()
-          .map(row => String(Object.values(row)[0]))
-          .join('\n')
+        return printedRows(db, sql)
       } finally {
         db.close()
       }

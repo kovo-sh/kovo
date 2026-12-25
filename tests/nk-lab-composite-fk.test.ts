@@ -23,7 +23,7 @@ import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-sta
 import { classifyRowWithFrontier } from '../src/server/runtime/lab/lab-db-row-frontier.ts'
 import { resolveLiveRowOwnership } from '../src/server/runtime/lab/lab-db-row-ownership.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 
 const signal = new AbortController().signal
 const dir = mkdtempSync(join(tmpdir(), 'r5-composite-fk-'))
@@ -37,7 +37,7 @@ const executor: DbPlantExecutor = {
         db.exec(sql)
         return ''
       }
-      return String(Object.values(db.prepare(sql).get() ?? {})[0] ?? '')
+      return printedRows(db, sql)
     })
   },
 }

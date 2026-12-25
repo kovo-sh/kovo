@@ -21,9 +21,9 @@
 import { chmodSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
-import { pgServerSettingsRunner } from './db-plant-sql-client.ts'
+import { pgServerSettingsRunner } from './db-plant-read-session.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
-import { authEnv } from './db-plant-read-session.ts'
+import { passwordEnv } from './db-engine/stream.ts'
 import { snapshotLivePrimary } from './lab-fork-live-primary.ts'
 import { pgConfigArgs } from './lab-fork-pg-config.ts'
 import {
@@ -220,7 +220,7 @@ async function stagePgS0(
   const epilogue = s0EpilogueSql(spec, input.identities)
   const noRolePasswords = spec.rolePasswords.kind === 'attested_identities'
   const argv = [
-    ...['exec', ...authEnv(live.auth, 'PGPASSWORD'), live.container, 'pg_dumpall'],
+    ...['exec', ...passwordEnv(live.auth, 'PGPASSWORD'), live.container, 'pg_dumpall'],
     ...(noRolePasswords ? ['--no-role-passwords'] : []),
     ...['--no-password', `--username=${live.user}`, `--database=${live.database}`],
   ]

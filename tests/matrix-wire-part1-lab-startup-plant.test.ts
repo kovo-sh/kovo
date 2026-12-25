@@ -36,6 +36,8 @@ import { ownerPlantedMarkers } from '../src/server/verify/coding-prove/prove-pla
 import { buildLiveTestSeam } from './helpers/live-run-graph.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { catalogAnswer } from './helpers/db-row-stream.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -120,7 +122,7 @@ function stubEngine(dbFile: string, argvLog: string[][]): DbPlantExecutor {
           db.exec(sql)
           return ''
         }
-        return String(Object.values(db.prepare(sql).get() ?? {})[0] ?? '')
+        return printedRows(db, sql)
       } finally {
         db.close()
       }
@@ -363,13 +365,12 @@ interface FakeContainer {
 }
 
 /** One-table catalog (no FKs) so a reached server engine yields a report without any planting SQL. */
-function serverCatalog(sql: string): string {
-  if (/pg_index|information_schema\.STATISTICS/.test(sql)) return '[]'
-  if (sql.includes("'rt'")) return '[]'
-  if (sql.includes("'cls'"))
-    return '[{"t":"accounts","c":"id","ty":"int","len":null,"cls":"other","fill":"engine_filled"}]'
-  if (sql.includes("'seq'")) return '[{"t":"accounts","c":"id","seq":1}]'
-  return '[]'
+function serverCatalog(engine: 'postgres' | 'mysql', arg: string): string {
+  const catalog = {
+    columns: [{ t: 'accounts', c: 'id', ty: 'int', cls: 'other', fill: 'engine_filled' }],
+    primaryKeys: [{ t: 'accounts', c: 'id', seq: 1 }],
+  }
+  return catalogAnswer(engine, arg.replace(/^--(command|execute)=/, ''), catalog) ?? ''
 }
 
 /** Hermetic engine over fake containers: SANDBOX-RULE admission, then `cat` / `sqlite3` / server clients. */
@@ -418,16 +419,16 @@ function containerEngine(
             db.exec(sql)
             return ''
           }
-          return String(Object.values(db.prepare(sql).get() ?? {})[0] ?? '')
+          return printedRows(db, sql)
         } finally {
           db.close()
         }
       }
       if ((cmd === 'mariadb' || cmd === 'mysql' || cmd === 'psql') && c.server !== null) {
-        // The MySQL-family client ladder's presence probe (`lab-db-mysql-client.ts`): no login needed.
+        // The MySQL-family client ladder's presence probe (`resolveMysqlFamilyBin`): no login needed.
         if (rest.length === 1 && rest[0] === '--version') return `${cmd} Ver 15.1\n`
         if (env.get(c.server.pwEnv) !== c.server.password) throw new Error('access denied')
-        return serverCatalog(argv.at(-1)!)
+        return serverCatalog(cmd === 'psql' ? 'postgres' : 'mysql', argv.at(-1)!)
       }
       throw new Error(`Docker command failed (exec): ${cmd} not found`)
     },
@@ -657,7 +658,7 @@ if (argv[0] === 'inspect') {
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3' || argv.at(-2) !== ${JSON.stringify(CONTAINER_DB_FILE)}) process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)
-if (sql.startsWith('SELECT')) process.stdout.write(String(Object.values(db.prepare(sql).get() || {})[0] ?? ''))
+if (sql.startsWith('SELECT')) for (const row of db.prepare(sql).all()) console.log(Object.values(row)[0] ?? '')
 else db.exec(sql)
 db.close()
 `,

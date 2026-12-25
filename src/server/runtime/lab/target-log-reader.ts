@@ -48,7 +48,7 @@ import {
   type TargetLogSecretSources,
 } from './log-sanitizer.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
-import { createSqlLogArms, mysqlArgv, type ArmedSqlLog } from './target-log-sql-arm.ts'
+import { createSqlLogArms, unloggedArgv, type ArmedSqlLog } from './target-log-sql-arm.ts'
 import { sharedWork } from './until-aborted.ts'
 
 export type { TargetLogReaderPort }
@@ -522,7 +522,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       'SELECT t.us, t.arg FROM (SELECT CAST(ROUND(UNIX_TIMESTAMP(event_time) * 1000000) AS UNSIGNED) AS us, ' +
       `HEX(argument) AS arg FROM mysql.general_log WHERE command_type IN ('Query', 'Execute') ` +
       `AND event_time >= FROM_UNIXTIME(${sinceSec}) ORDER BY event_time DESC LIMIT ${rows + 1}) t ORDER BY t.us`
-    const argv = await mysqlArgv(exec, log.conn, sql, signal)
+    const argv = await unloggedArgv(exec, log.conn, sql, signal)
     assertSandboxRuleArgv(argv, 'lab')
     const out = await engine.run(argv, signal, TARGET_LOG_READ_MAX_BYTES)
     const records = out.bytes

@@ -31,7 +31,7 @@ import {
   createSqlClient,
   pgServerSettingsRunner,
   sqlRunner,
-} from '../src/server/runtime/lab/db-plant-sql-client.ts'
+} from '../src/server/runtime/lab/db-plant-read-session.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
 import type { WarmPodResetPort } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'

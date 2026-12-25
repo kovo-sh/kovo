@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { pgConfigArgs } from '../src/server/runtime/lab/lab-fork-pg-config.ts'
+import { rowLines } from './helpers/db-row-stream.ts'
 
 const CONF = '/var/lib/postgresql/data/postgresql.conf'
 
@@ -14,7 +15,7 @@ type FileRow = Readonly<Record<'n' | 'f' | 'v' | 's', string | null>>
 
 async function configArgs(input: {
   readonly readable: 't' | 'f'
-  readonly rows: readonly Readonly<Record<string, string | null>>[]
+  readonly rows: readonly FileRow[]
 }): Promise<{ args: string[]; statements: string[] }> {
   const statements: string[] = []
   const args = await pgConfigArgs({
@@ -26,7 +27,12 @@ async function configArgs(input: {
       if (statement.startsWith('SELECT has_table_privilege(')) return `${input.readable}\n`
       if (statement === 'SHOW config_file') return `${CONF}\n`
       if (statement === 'SHOW data_directory') return '/var/lib/postgresql/data\n'
-      return `${JSON.stringify(input.rows)}\n`
+      // Both views' statements select a row's cells in one order of their own.
+      const cells = (row: FileRow) =>
+        statement.includes('pg_file_settings')
+          ? { n: row.n, f: row.f, v: row.v, s: row.s }
+          : { n: row.n, v: row.v, s: row.s, f: row.f }
+      return rowLines(input.rows.map(cells))
     },
     signal: AbortSignal.timeout(5_000),
   })
@@ -53,7 +59,7 @@ test('a reload-pending ALTER SYSTEM RESET still yields the running value', async
   // The files no longer name it: only a join that keeps unmatched `pg_settings` rows can answer it.
   assert.match(
     statements.at(-1) ?? '',
-    /FULL JOIN pg_catalog\.pg_settings s .* OR s\.source = 'configuration file'$/,
+    /FULL JOIN pg_catalog\.pg_settings s .* OR s\.source = 'configuration file' ORDER BY /,
   )
 })
 

@@ -21,6 +21,7 @@ import {
 import { HOST_MARKER_RE } from '../src/domain/seed-recipe.ts'
 import { isHighEntropyTenancyCanary } from '../src/server/kernel/support/value-provenance.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 
 const signal = new AbortController().signal
 const dir = mkdtempSync(join(tmpdir(), 'kovo-db-plant-bounded-'))
@@ -36,11 +37,7 @@ const sqliteExecutor: DbPlantExecutor = {
         db.exec(sql)
         return ''
       }
-      return db
-        .prepare(sql)
-        .all()
-        .map(row => String(Object.values(row)[0]))
-        .join('\n')
+      return printedRows(db, sql)
     } finally {
       db.close()
     }

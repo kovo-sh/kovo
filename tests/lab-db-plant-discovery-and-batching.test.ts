@@ -32,6 +32,8 @@ import {
 import { loadPersonaBundleFile } from '../src/server/runtime/lab/persona-bundle.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { catalogAnswer, rowLines, sqliteOfPostgres } from './helpers/db-row-stream.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -60,7 +62,7 @@ function runSqlite(dbFile: string, sql: string): string {
       db.exec(sql)
       return ''
     }
-    return String(Object.values(db.prepare(sql).get() ?? {})[0] ?? '')
+    return printedRows(db, sql)
   } finally {
     db.close()
   }
@@ -260,18 +262,6 @@ describe('SQLite volume and placeholder discovery', () => {
 
 // ------------------------------------------------------------------------------------------------ multi-db postgres
 
-/** Postgres-dialect SQL the port emits, rewritten to node:sqlite (hex text literals, JSON aggregates). */
-const sqliteOfPostgres = (sql: string): string =>
-  sql
-    .replace(/convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g, "CAST(X'$1' AS TEXT)")
-    .replace(/\b(FROM|UPDATE) ONLY /g, '$1 ')
-    .replaceAll('COALESCE(json_agg(', 'COALESCE(json_group_array(')
-    .replaceAll('json_build_object(', 'json_object(')
-    .replaceAll("'[]'::json", "'[]'")
-    .replaceAll(' AS text)', ' AS TEXT)')
-    .replaceAll(' COLLATE "C"', ' COLLATE BINARY')
-    .replaceAll(' COLLATE "default"', '')
-
 describe('multi-database Postgres', () => {
   test('POSTGRES_DB with 0 tables: the other catalog databases are enumerated and planted', async () => {
     const appDb = join(mkdtempSync(join(root, 'pg-')), 'app_default.db')
@@ -302,13 +292,9 @@ describe('multi-database Postgres', () => {
         assert.ok(argv.includes('psql'), JSON.stringify(argv))
         const db = argv.find(a => a.startsWith('--dbname='))!.slice('--dbname='.length)
         const sql = argv.at(-1)!.replace(/^--command=/, '')
-        if (sql.includes('pg_database'))
-          return JSON.stringify([{ n: 'app_default' }, { n: 'postgres' }])
-        const empty = db !== 'app_default'
-        if (sql.includes('pg_index')) return '[]'
-        if (sql.includes("contype = 'f'")) return empty ? '[]' : JSON.stringify(catalog.foreignKeys)
-        if (sql.includes("contype = 'p'")) return empty ? '[]' : JSON.stringify(catalog.primaryKeys)
-        if (sql.includes('attisdropped')) return empty ? '[]' : JSON.stringify(catalog.columns)
+        if (sql.includes('pg_database')) return rowLines([{ n: 'app_default' }, { n: 'postgres' }])
+        const scripted = catalogAnswer('postgres', sql, db === 'app_default' ? catalog : {})
+        if (scripted !== null) return scripted
         assert.equal(
           db,
           'app_default',
@@ -372,7 +358,7 @@ if (argv[0] === 'inspect') out(JSON.stringify(['/lab-app-1', ['DATABASE_URL=sqli
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3') process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)
-if (sql.startsWith('SELECT')) process.stdout.write(String(Object.values(db.prepare(sql).get() || {})[0] ?? ''))
+if (sql.startsWith('SELECT')) for (const row of db.prepare(sql).all()) console.log(Object.values(row)[0] ?? '')
 else db.exec(sql)
 db.close()
 `,

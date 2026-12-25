@@ -18,6 +18,7 @@ import { after, describe, test } from 'node:test'
 import { createDbPlant, type DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { runSqliteAdopt } from './helpers/db-plant-adopt-sqlite-harness.ts'
+import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -121,32 +122,15 @@ function scriptedJsonPlant(conn: DbConnection, log: string[]) {
       assertSandboxRuleArgv(argv, 'lab')
       const sql = argv.at(-1)!
       log.push(sql)
-      const catalog = (pgNeedle: string, myNeedle: string): boolean =>
-        sql.includes(pg ? pgNeedle : myNeedle)
-      if (catalog("contype = 'f'", 'REFERENCED_TABLE_NAME')) return '[]'
-      if (catalog('pg_index', 'information_schema.STATISTICS')) return '[]'
-      if (catalog("contype = 'p'", "CONSTRAINT_NAME = 'PRIMARY'"))
-        return JSON.stringify([{ t: 'documents', c: 'id', seq: 1 }])
-      if (catalog('attisdropped', 'information_schema.COLUMNS'))
-        return JSON.stringify([
-          {
-            t: 'documents',
-            c: 'id',
-            ty: 'integer',
-            len: null,
-            cls: 'signed_int',
-            fill: 'engine_filled',
-          },
-          {
-            t: 'documents',
-            c: 'data',
-            ty: pg ? 'jsonb' : 'json',
-            len: null,
-            cls: 'json',
-            fill: 'required',
-          },
-        ])
-      return JSON.stringify([{ q: 0, c0: '8101' }])
+      const scripted = catalogAnswer(conn.engine, sql.replace(/^--(command|execute)=/, ''), {
+        columns: [
+          { t: 'documents', c: 'id', ty: 'integer', cls: 'signed_int', fill: 'engine_filled' },
+          { t: 'documents', c: 'data', ty: pg ? 'jsonb' : 'json', cls: 'json', fill: 'required' },
+        ],
+        primaryKeys: [{ t: 'documents', c: 'id', seq: 1 }],
+      })
+      if (scripted !== null) return scripted
+      return rowLines([{ q: 0, c0: '8101' }])
     },
   })
 }

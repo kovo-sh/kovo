@@ -39,7 +39,7 @@ import {
   type HitStanding,
 } from '../src/server/runtime/lab/lab-db-row-ownership.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 
 const marker = (): string => `kovo_tc_${randomBytes(16).toString('hex')}`
 const PERSONAS: readonly LabPlantPersona[] = [
@@ -87,8 +87,7 @@ function sqliteExecutor(): DbPlantExecutor {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
       return runFakeSqlite3Cli(argv, dir, (db, sql) => {
-        const row = db.prepare(sql).get() as Record<string, unknown> | undefined
-        return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+        return printedRows(db, sql)
       })
     },
   }

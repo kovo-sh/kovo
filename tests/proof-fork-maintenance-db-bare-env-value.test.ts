@@ -33,6 +33,7 @@ import { fromTest } from './helpers/disposable.ts'
 import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { rowLines } from './helpers/db-row-stream.ts'
 
 const SERVER = 'kovo-lab-db-0011aabbcc'
 const LIVE_NET = 'kovo-lab-runfork-0011aabb'
@@ -86,7 +87,7 @@ async function bootedRun(
     const sql = argv.at(-1) ?? ''
     if (!sql.includes('pg_catalog.pg_database')) return undefined
     const database = argv.find(a => a.startsWith('--dbname='))?.slice('--dbname='.length)
-    return JSON.stringify(['app', 'postgres'].filter(n => n !== database).map(n => ({ n })))
+    return rowLines(['app', 'postgres'].filter(n => n !== database).map(n => ({ n })))
   }
   const engineCli: DockerRunner = async args => {
     calls.push([...args])

@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
-import { dialectOf } from '../src/server/runtime/lab/db-plant-dialects.ts'
+import { DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
 import { createDbPlant, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { discoverSqliteFiles } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { resolveIdentities } from '../src/server/runtime/lab/lab-db-plant-identity.ts'
@@ -31,6 +31,7 @@ import {
 import type { LabSeedAdoptionRow } from '../src/server/runtime/lab/lab-db-seed-adoption.ts'
 import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adoption-run.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -47,7 +48,7 @@ function runSql(dbFile: string, sql: string): string {
       db.exec(sql)
       return ''
     }
-    return String(Object.values(db.prepare(sql).get() ?? {})[0] ?? '')
+    return printedRows(db, sql)
   } finally {
     db.close()
   }
@@ -160,7 +161,9 @@ describe('1. a partial UNIQUE index is never a table-wide unique key', () => {
   })
 
   test('postgres catalog: the unique-key read admits only predicate-free indexes', () => {
-    const sql = dialectOf('postgres').introspection.uniqueKeys
+    const { reads } = DRIVERS.postgres.catalog
+    assert.ok(reads.kind === 'any_release')
+    const { sql } = reads.reads.uniqueKeys
     assert.ok(sql.includes('i.indpred IS NULL'), sql)
     assert.ok(sql.includes('i.indisunique AND NOT i.indisprimary'), sql)
   })

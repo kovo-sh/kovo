@@ -24,7 +24,7 @@ import {
 import type { LabDbGap } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { snapshotLab, type SnapshotLab } from './helpers/db-snapshot-client.ts'
-import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-tx-gap-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -194,8 +194,7 @@ describe('discovery gaps', () => {
       exec: {
         run: async argv =>
           runFakeSqlite3Cli(argv, dir, (db, sql) => {
-            const row = db.prepare(sql).get()
-            return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+            return printedRows(db, sql)
           }),
       },
       connections: async () => ({

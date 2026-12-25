@@ -47,7 +47,7 @@ import type {
   ProveForkUniverse,
   ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { FORK_ALIVE, NO_WARM_RESET, pooledLaunch } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -141,8 +141,7 @@ function lab(t: TestContext, portOf: PortOf, isAlive: ProveForkUniverse['isAlive
         const exec = {
           run: async (argv: readonly string[]) =>
             runFakeSqlite3Cli(argv, dir, (db, sql) => {
-              const row = db.prepare(sql).get() as Record<string, unknown> | undefined
-              return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+              return printedRows(db, sql)
             }),
         }
         const connections = async () => ({

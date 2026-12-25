@@ -48,6 +48,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -66,8 +67,7 @@ function sqliteExecutor(log: string[] = []): DbPlantExecutor {
       log.push(argv.at(-1)!)
       const db = new DatabaseSync(argv.at(-2)!, { readOnly: argv.includes('-readonly') })
       try {
-        const row = db.prepare(argv.at(-1)!).get() as Record<string, unknown> | undefined
-        return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+        return printedRows(db, argv.at(-1)!)
       } finally {
         db.close()
       }
@@ -319,11 +319,10 @@ describe('G8: locateDbCanaries resolves the owner plane only for a multi-hit tok
     })
     const first = await port.locate(bobCanaries(canaries.slice(0, 1)), OWNERSHIP, signal())
     assert.deepEqual(first, [{ kind: 'row', table: 'notes', pk: '1' }])
-    const catalog = dialectOf('sqlite').introspection.columns
     log.length = 0
     const locs = await port.locate(bobCanaries(canaries), OWNERSHIP, signal())
     assert.equal(locs.filter(l => l.kind === 'row').length, 6)
-    assert.ok(!log.includes(catalog), 'no re-introspection')
+    assert.ok(!log.some(sql => sql.includes('pragma_table_info')), 'no re-introspection')
     // One containment read + one batched row read: no identity lookups at all.
     assert.equal(log.length, 2, JSON.stringify(log.map(q => q.slice(0, 60))))
   })

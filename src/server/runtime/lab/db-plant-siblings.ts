@@ -4,11 +4,11 @@
  * fresh row copies its app-valid cells from), each in batched read rounds.
  */
 import type { DbInsertRequest } from './db-plant.ts'
+import { DbPlantProtocolError } from './db-engine/stream.ts'
 import type { InsertOwnedHost } from './db-plant-insert.ts'
 import {
   cellReader,
   companionsHeld,
-  DbPlantProtocolError,
   type DbRowFk,
   rowFksOf,
   scopeVerdict,

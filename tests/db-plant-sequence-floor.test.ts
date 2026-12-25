@@ -16,8 +16,9 @@ import {
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { mysqlRowLines } from './helpers/mysql-row-stream.ts'
+import { rowLines } from './helpers/db-row-stream.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const signal = new AbortController().signal
@@ -40,7 +41,7 @@ function sqliteExec(file: string, writes: string[]): DbPlantExecutor {
           db.exec(sql)
           return ''
         }
-        return String(Object.values(db.prepare(sql).get() ?? {})[0] ?? '')
+        return printedRows(db, sql)
       } finally {
         db.close()
       }
@@ -151,24 +152,22 @@ function scripted(
 ): Scripted {
   const writes: string[] = []
   const reads: string[] = []
-  const answer = client === 'mysql' ? mysqlRowLines : JSON.stringify
   const exec: DbPlantExecutor = {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
       assert.ok(argv.includes(client), JSON.stringify(argv))
-      // The MySQL-family client ladder's presence probe (`lab-db-mysql-client.ts`).
+      // The MySQL-family client ladder's presence probe (`resolveMysqlFamilyBin`).
       if (argv.at(-1) === '--version') return `${client} Ver 8.4\n`
       const sql = argv.at(-1)!.replace(/^--(command|execute)=/, '')
-      if (sql.includes('pg_sequences') || sql.includes("'ai', CAST(tb.AUTO_INCREMENT")) {
+      if (sql.includes('pg_sequences') || sql.includes('CAST(tb.AUTO_INCREMENT')) {
         reads.push(sql)
         if (catalog instanceof Error) throw catalog
-        return answer(catalog)
+        return rowLines(catalog)
       }
       if (sql.includes('MAX(')) {
         reads.push(sql)
-        // A MySQL-family read spells its source a second time under its row count.
-        const branches = sql.split(' UNION ALL SELECT COALESCE(')[0]!.split(' UNION ALL ')
-        return answer(
+        const branches = sql.split(' UNION ALL ')
+        return rowLines(
           branches.map(b => {
             const q = Number(/SELECT (\d+) AS/.exec(b)![1])
             const from = Object.keys(keyMax).find(t => b.includes(`FROM ${t}`))
@@ -178,7 +177,7 @@ function scripted(
         )
       }
       // Schema introspection (the port reads the catalog graph first): an empty schema.
-      if (sql.startsWith('SELECT') && !sql.includes('setval')) return answer([])
+      if (sql.startsWith('SELECT') && !sql.includes('setval')) return rowLines([])
       if (refuse.some(r => sql.includes(r))) throw new Error(`permission denied (${refuse.join()})`)
       writes.push(sql)
       return ''
@@ -213,6 +212,7 @@ const pgSeq = (s: string, oid: number, over: Record<string, unknown> = {}) => ({
   tns: 'public',
   t: s.replace(/_id_seq$/, ''),
   c: 'id',
+  denied: 0,
   ...over,
 })
 
@@ -300,6 +300,20 @@ describe('Postgres sequences (setval by OID, guarded by the sequence state)', ()
     assert.equal(atFloor.sequencesAtFloor, 1)
     assert.equal(atFloor.sequencesBumped, 0)
     assert.deepEqual(low.writes, [])
+  })
+
+  test('a denied sequence is skipped by name, and its key is never read with the others', async () => {
+    const lab = scripted(
+      'psql',
+      [pgSeq('a_id_seq', 401), pgSeq('b_id_seq', 402, { denied: 1, last: null })],
+      { '"public"."a"': '10' },
+    )
+    const report = await createDbPlant(PG, lab.exec).raiseSequenceFloors(4_100_000, signal)
+    assert.equal(report.sequencesBumped, 1)
+    assert.deepEqual(report.skipped, [
+      { sequence: 'public.b_id_seq', reason: 'access_denied', detail: null },
+    ])
+    assert.ok(!lab.writes.join().includes('CAST(402 AS oid)'))
   })
 
   test('an unreadable catalog is a typed skip, never a thrown plant failure', async () => {
@@ -391,7 +405,7 @@ if (argv[0] === 'inspect') { process.stdout.write(JSON.stringify(['/lab-app-1', 
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3') process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)
-if (sql.startsWith('SELECT')) process.stdout.write(String(Object.values(db.prepare(sql).get() || {})[0] ?? ''))
+if (sql.startsWith('SELECT')) for (const row of db.prepare(sql).all()) console.log(Object.values(row)[0] ?? '')
 else db.exec(sql)
 db.close()
 `,

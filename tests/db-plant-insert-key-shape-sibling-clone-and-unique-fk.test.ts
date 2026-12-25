@@ -26,6 +26,8 @@ import {
   type DbRowRef,
 } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { catalogAnswer, sqliteOfPostgres } from './helpers/db-row-stream.ts'
 
 const signal = new AbortController().signal
 const dir = mkdtempSync(join(tmpdir(), 'kovo-db-plant-key-shape-'))
@@ -43,7 +45,7 @@ function runSqlite(file: string, sql: string): string {
       db.exec(sql)
       return ''
     }
-    return String(Object.values(db.prepare(sql).get() ?? {})[0] ?? '')
+    return printedRows(db, sql)
   } finally {
     db.close()
   }
@@ -206,17 +208,6 @@ describe('insertOwned never adds a second row to a 1:1 owner table', () => {
   })
 })
 
-/** Postgres-dialect SQL over node:sqlite (hex text literals, JSON aggregates). */
-const sqliteOfPostgres = (sql: string): string =>
-  sql
-    .replace(/convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g, "CAST(X'$1' AS TEXT)")
-    .replace(/\b(FROM|UPDATE) ONLY /g, '$1 ')
-    .replaceAll('COALESCE(json_agg(', 'COALESCE(json_group_array(')
-    .replaceAll('json_build_object(', 'json_object(')
-    .replaceAll("'[]'::json", "'[]'")
-    .replaceAll(' COLLATE "C"', ' COLLATE BINARY')
-    .replaceAll(' COLLATE "default"', '')
-
 const PG_CATALOG = {
   columns: [
     ['groups', 'id', 'bpchar', 32, 'text', true],
@@ -252,13 +243,9 @@ describe('Postgres: pg_index unique keys feed the 1:1 guard and the key shape', 
         assertSandboxRuleArgv(argv, 'lab')
         assert.ok(argv.includes('psql'), JSON.stringify(argv))
         const sql = argv.at(-1)!.replace(/^--command=/, '')
-        if (sql.includes('pg_index')) {
-          catalogSql.push(sql)
-          return JSON.stringify(PG_CATALOG.uniqueKeys)
-        }
-        if (sql.includes("contype = 'f'")) return JSON.stringify(PG_CATALOG.foreignKeys)
-        if (sql.includes("contype = 'p'")) return JSON.stringify(PG_CATALOG.primaryKeys)
-        if (sql.includes('attisdropped')) return JSON.stringify(PG_CATALOG.columns)
+        if (sql.includes('pg_index')) catalogSql.push(sql)
+        const scripted = catalogAnswer('postgres', sql, PG_CATALOG)
+        if (scripted !== null) return scripted
         return runSqlite(file, sqliteOfPostgres(sql))
       },
     }

@@ -20,8 +20,10 @@
  *     child of its own (ordinary reads never land inside it), one snapshot at a time. Its statements are pinned to the
  *     child that opened it: once that child is gone they reject, never run on a fresh child outside the transaction.
  *
- * Every client speaks one pinned wire (UTF-8, and UTC for Postgres). Each SQLite ladder rung has a session of its own
- * (`sqliteSessionArgv`), so a snapshot is a real transaction on all four.
+ * Every argv, frame and pinned wire (UTF-8, and UTC for Postgres) is the engine driver's (`db-engine/driver.ts`). Each
+ * SQLite ladder rung has a session of its own, so a snapshot is a real transaction on all four. A session's sentinel (a
+ * one-shot client's exit status) is what tells a whole answer from a cut one: every client stops at a failed statement,
+ * so a query cut mid-stream never reaches its sentinel (`tests/lab-db-stream-kill-docker.test.ts`).
  *
  * Writes never ride a session (`plant`, `insertOwned`, sequence floors and deletes stay one-shot `exec`). A one-shot
  * client exits after each statement, so it can hold no transaction: a production executor without sessions says so
@@ -35,16 +37,12 @@ import type { TeardownHost } from '../../core/fx/run-scope.ts'
 import type { DisposableChild } from '../disposable-handles.ts'
 import { FORWARDER_CLOSE_GRACE_MS } from '../sandbox/container-supervisor-reaper.ts'
 import { runEngineArgv, spawnEngineArgv } from './container-engine-runner.ts'
-import type { DbClientAuth, DbConnection, DbPlantExecutor } from './db-plant.ts'
-import {
-  type SqliteAccess,
-  type SqliteClient,
-  sqliteScriptFrame,
-  sqliteSessionArgv,
-} from './db-plant-sqlite-client.ts'
-import { MYSQL_WIRE_PIN, serverClientBin } from './lab-db-mysql-client.ts'
+import { type DbClientMode, DRIVERS, type ResolvedClient } from './db-engine/driver.ts'
+import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
+import type { SqliteAccess, SqliteClient } from './db-plant-sqlite-client.ts'
+import { describeSqliteClientResolution, resolveSqliteClient } from './lab-db-discovery.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
-import { settledWithin } from './until-aborted.ts'
+import { settledWithin, untilAborted } from './until-aborted.ts'
 
 /** Spawns admitted piped engine children for persistent read sessions, all reaped when `lifetimeSignal` aborts. */
 interface PersistentSpawner {
@@ -62,15 +60,6 @@ export type DbReadSessionSpawner = PersistentSpawner | StartupOneShot
 
 type ServerConnection = Exclude<DbConnection, { readonly engine: 'sqlite' }>
 
-/** What a read client talks to: a server's own client binary, or one rung of the SQLite client ladder. */
-type ReadTarget =
-  | { readonly kind: 'server'; readonly conn: ServerConnection }
-  | {
-      readonly kind: 'sqlite'
-      readonly conn: Extract<DbConnection, { readonly engine: 'sqlite' }>
-      readonly client: SqliteClient
-    }
-
 export type SqlRun = (sql: string, access: SqliteAccess, signal: AbortSignal) => Promise<string>
 
 /** One connection's SQL client. */
@@ -85,12 +74,6 @@ const strictFrames = channel('lab.db_read_session.strict_frames')
 const sqliteTxSnapshots = channel('lab.db_read_session.sqlite_tx_snapshots')
 const drainedBeforeReset = channel('lab.db_read_session.drained_before_reset')
 
-/** `exec --env` pairs pinning a Postgres client's encoding and time zone, whatever the container's own environment. */
-export const PG_WIRE_PINS: readonly string[] = [
-  ...['--env', 'PGCLIENTENCODING=UTF8'],
-  ...['--env', 'PGTZ=UTC'],
-]
-
 /** The live lab executor: one-shot `exec` for every write, and persistent read sessions reaped at `lifetimeSignal`. */
 export function createLabDbExecutor(
   env: NodeJS.ProcessEnv,
@@ -99,109 +82,6 @@ export function createLabDbExecutor(
   return {
     run: (argv, signal) => runEngineArgv(argv, signal, 'lab', env),
     readSession: { spawn: (host, argv) => spawnEngineArgv(host, argv, 'lab', env), lifetimeSignal },
-  }
-}
-
-/** The `exec --env` pair carrying an explicit client password (none for container-local auth). */
-export function authEnv(auth: DbClientAuth, envName: string): string[] {
-  switch (auth.kind) {
-    case 'container_local':
-      return []
-    case 'password_env':
-      return ['--env', `${envName}=${auth.password}`]
-    default:
-      return assertNever(auth)
-  }
-}
-
-/**
- * Engine-native interactive read client argv (no shell; SANDBOX-RULE admits `exec -i`); `clientBin` is the server's
- * client binary (`serverClientBin`: `psql`, or the MySQL-family client the container ships).
- */
-export function persistentReadArgv(conn: ServerConnection, clientBin: string): string[] {
-  switch (conn.engine) {
-    case 'postgres':
-      return [
-        'exec',
-        '-i',
-        ...authEnv(conn.auth, 'PGPASSWORD'),
-        ...PG_WIRE_PINS,
-        conn.container,
-        clientBin,
-        '--no-psqlrc',
-        '--quiet',
-        '--tuples-only',
-        '--no-align',
-        '--set=ON_ERROR_STOP=1',
-        `--username=${conn.user}`,
-        `--dbname=${conn.database}`,
-      ]
-    case 'mysql':
-    case 'mariadb':
-      return [
-        'exec',
-        '-i',
-        ...authEnv(conn.auth, 'MYSQL_PWD'),
-        conn.container,
-        clientBin,
-        '--batch',
-        '--raw',
-        '--skip-column-names',
-        MYSQL_WIRE_PIN,
-        '--unbuffered',
-        `--user=${conn.user}`,
-        `--database=${conn.database}`,
-      ]
-    default:
-      return assertNever(conn.engine)
-  }
-}
-
-/** `sql` without trailing whitespace / `;` (an empty `;;` statement is an error in the MySQL client). */
-function trimStatementEnd(sql: string): string {
-  let end = sql.length
-  while (end > 0 && (sql[end - 1] === ';' || sql[end - 1]!.trim() === '')) end--
-  return sql.slice(0, end)
-}
-
-/** One query frame: the statement on its own lines (a trailing `--` comment cannot eat `;`), then the sentinel echo. */
-export function persistentReadFrame(
-  engine: DbConnection['engine'],
-  sql: string,
-  sentinel: string,
-): string {
-  const stmt = `${trimStatementEnd(sql)}\n;\n`
-  switch (engine) {
-    case 'postgres':
-      return `${stmt}\\echo ${sentinel}\n`
-    case 'mysql':
-    case 'mariadb':
-      return `${stmt}SELECT '${sentinel}';\n`
-    case 'sqlite':
-      return `${stmt}.print ${sentinel}\n`
-    default:
-      return assertNever(engine)
-  }
-}
-
-/**
- * The statement opening one read-only snapshot transaction: every later read sees the database as of one instant.
- * SQLite has no isolation syntax: any transaction on a `-readonly` connection is a snapshot from its first read on.
- */
-export function snapshotOpenSql(engine: DbConnection['engine']): string {
-  switch (engine) {
-    case 'postgres':
-      return 'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'
-    case 'mysql':
-    case 'mariadb':
-      return (
-        'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;\n' +
-        'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'
-      )
-    case 'sqlite':
-      return 'BEGIN'
-    default:
-      return assertNever(engine)
   }
 }
 
@@ -276,11 +156,12 @@ class FrameReader {
   }
 }
 
-/** One session's child argv, and how it takes a statement. */
+/** One session's child argv, how it takes a statement, and the statement opening its read-only snapshot. */
 interface SessionWire {
   readonly argv: readonly string[]
   readonly engine: DbConnection['engine']
   readonly frame: (sql: string, sentinel: string) => string
+  readonly openSnapshot: string
 }
 
 /** One connection's persistent read client: a FIFO queue over at most one live child (module doc). */
@@ -327,7 +208,7 @@ class ReadSession {
     try {
       await turn(prior, signal)
       const pin: Pin = { live: null }
-      await this.query(snapshotOpenSql(this.#wire.engine), signal, pin)
+      await this.query(this.#wire.openSnapshot, signal, pin)
       if (this.#wire.engine === 'sqlite') sqliteTxSnapshots.publish({ argv0: this.#wire.argv[0] })
       let open = true
       const run: SqlRun = (sql, access, s) => {
@@ -550,58 +431,141 @@ export async function drainReadSessions(executor: DbPlantExecutor): Promise<void
   drainedBeforeReset.publish({ children })
 }
 
-/** `target`'s session: its client's argv (the MySQL-family binary resolved in the container) and frame. */
-async function wireOf(
-  target: ReadTarget,
+/** Runs one statement through its own admitted client argv. */
+function runOnce(
+  conn: DbConnection,
+  client: ResolvedClient,
+  mode: DbClientMode,
   executor: DbPlantExecutor,
   signal: AbortSignal,
-): Promise<SessionWire> {
-  const { engine } = target.conn
-  const frame = (sql: string, sentinel: string) => persistentReadFrame(engine, sql, sentinel)
-  switch (target.kind) {
-    case 'server': {
-      const bin = await serverClientBin(target.conn, executor, signal)
-      return { argv: persistentReadArgv(target.conn, bin), engine, frame }
-    }
-    case 'sqlite': {
-      const argv = sqliteSessionArgv(target.conn, target.client)
-      return {
-        argv,
-        engine,
-        frame: target.client.kind === 'sqlite3_cli' ? frame : sqliteScriptFrame,
-      }
-    }
-    default:
-      return assertNever(target)
-  }
+): Promise<string> {
+  const argv = DRIVERS[conn.engine].wire.argv(conn, client, mode)
+  assertSandboxRuleArgv(argv, 'lab')
+  return executor.run(argv, signal)
 }
 
 /**
- * The client of `oneShot` with every `read` routed through `target`'s persistent session when `executor` can spawn one
- * (module doc); `write`s, and every call on an executor without sessions, stay on `oneShot`. A failed session read
- * rejects like a failed one-shot exec, so the SQLite client ladder still resolves the next rung when one is absent.
+ * `conn`'s client with every `read` routed through a persistent session when `executor` can spawn one (module doc);
+ * `write`s, and every call on an executor without sessions, are one-shot. A failed session read rejects like a failed
+ * one-shot exec, so the SQLite client ladder still resolves the next rung when one is absent.
  */
-export function createPersistentReadClient(
-  target: ReadTarget,
+function clientOver(
+  conn: DbConnection,
+  clientOf: (signal: AbortSignal) => Promise<ResolvedClient>,
   executor: DbPlantExecutor,
-  oneShot: SqlRun,
 ): SqlClient {
+  const oneShot: SqlRun = async (sql, access, signal) =>
+    runOnce(conn, await clientOf(signal), { kind: 'one_shot', access, sql }, executor, signal)
   const spawner = executor.readSession
   if (spawner === undefined) return { run: oneShot, readSnapshot: (_signal, body) => body(oneShot) }
   if ('kind' in spawner) {
     const refusal = `DB read snapshot: ${spawner.kind} executor holds no transaction`
     return { run: oneShot, readSnapshot: () => Promise.reject(new Error(refusal)) }
   }
+  const session = async (use: 'reads' | 'snapshots', signal: AbortSignal): Promise<ReadSession> => {
+    const { wire } = DRIVERS[conn.engine]
+    const client = await clientOf(signal)
+    const sessionWire: SessionWire = {
+      argv: wire.argv(conn, client, { kind: 'session' }),
+      engine: conn.engine,
+      frame: (sql, sentinel) => wire.frame(client, sql, sentinel),
+      openSnapshot: wire.openSnapshot,
+    }
+    return sessionFor(sessionWire, spawner, use)
+  }
   return {
     run: async (sql, access, signal) =>
       access === 'read'
-        ? sessionFor(await wireOf(target, executor, signal), spawner, 'reads').query(sql, signal)
+        ? (await session('reads', signal)).query(sql, signal)
         : oneShot(sql, access, signal),
     readSnapshot: async (signal, body) =>
-      sessionFor(await wireOf(target, executor, signal), spawner, 'snapshots').snapshot(
-        signal,
-        body,
-      ),
+      (await session('snapshots', signal)).snapshot(signal, body),
+  }
+}
+
+/** Runs `sql` once through `conn`'s client ({@link createSqlClient}). */
+export function sqlRunner(conn: DbConnection, executor: DbPlantExecutor): SqlRun {
+  return createSqlClient(conn, executor).run
+}
+
+/**
+ * One-shot reads of a Postgres server's OWN settings: no wire pin, since a client-set `TimeZone` / `client_encoding`
+ * would hide the configured value in `pg_settings` (its `source` turns `client`), and a clone would start without it.
+ */
+export function pgServerSettingsRunner(conn: ServerConnection, executor: DbPlantExecutor): SqlRun {
+  return async (sql, _access, signal) => {
+    const client = await DRIVERS[conn.engine].wire.resolve(conn, executor, signal)
+    return runOnce(conn, client, { kind: 'server_settings', sql }, executor, signal)
+  }
+}
+
+/**
+ * Where a SQLite port's client stands: `fast_path` runs the in-container `sqlite3` CLI until one of its execs fails;
+ * that failure resolves the client ladder once (`resolveSqliteClient`) and the port keeps the `resolved` client.
+ */
+type SqliteLadderState =
+  | { readonly kind: 'fast_path' }
+  | { readonly kind: 'resolved'; readonly client: SqlClient }
+
+const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/**
+ * `conn`'s client: the statement runner and the read snapshots over the same client resolution. A SQLite `read` opens
+ * the file read-only, so a misdetected or absent path is refused instead of created as an empty database. A failed
+ * fast-path `sqlite3` exec is re-thrown verbatim when the ladder finds `sqlite3` present (a genuine SQL / file failure);
+ * otherwise it is replayed once on the resolved rung, and with no rung available the port fails with the ladder's
+ * `no_sqlite_client` diagnostic.
+ */
+export function createSqlClient(conn: DbConnection, executor: DbPlantExecutor): SqlClient {
+  if (conn.engine !== 'sqlite') {
+    const { wire } = DRIVERS[conn.engine]
+    return clientOver(conn, signal => wire.resolve(conn, executor, signal), executor)
+  }
+  let ladder: SqliteLadderState = { kind: 'fast_path' }
+  // Until one fast-path exec succeeds or the ladder resolves, ONE exec probes the client and concurrent execs wait on
+  // it, so parallel reads never resolve the ladder several times.
+  let fastPathProven = false
+  let probing: Promise<void> | null = null
+  const rung = (client: SqliteClient): SqlClient =>
+    clientOver(conn, () => Promise.resolve(client), executor)
+  const cli = rung({ kind: 'sqlite3_cli' })
+  const once = async (sql: string, access: SqliteAccess, signal: AbortSignal): Promise<string> => {
+    if (ladder.kind === 'resolved') return ladder.client.run(sql, access, signal)
+    try {
+      const out = await cli.run(sql, access, signal)
+      fastPathProven = true
+      return out
+    } catch (err) {
+      signal.throwIfAborted()
+      const resolution = await resolveSqliteClient(conn, executor, signal)
+      if (resolution.kind === 'no_sqlite_client')
+        throw new Error(
+          `sqlite ${conn.file}: ${errText(err)}; ${describeSqliteClientResolution(resolution)}`,
+          { cause: err },
+        )
+      const present = resolution.client.kind === 'sqlite3_cli'
+      const client = present ? cli : rung(resolution.client)
+      ladder = { kind: 'resolved', client }
+      if (present) throw err
+      return client.run(sql, access, signal)
+    }
+  }
+  const settled = (): boolean => fastPathProven || ladder.kind === 'resolved'
+  const run: SqlRun = async (sql, access, signal) => {
+    while (!settled() && probing !== null) await untilAborted(probing, signal)
+    if (settled()) return once(sql, access, signal)
+    const probe = once(sql, access, signal)
+    const clear = (): void => void (probing = null)
+    probing = probe.then(clear, clear)
+    return probe
+  }
+  return {
+    run,
+    readSnapshot: async (signal, body) => {
+      // One read settles which client the container has before a transaction is opened on it.
+      if (!settled()) await run('SELECT 1', 'read', signal)
+      return (ladder.kind === 'resolved' ? ladder.client : cli).readSnapshot(signal, body)
+    },
   }
 }
 
