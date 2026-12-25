@@ -95,6 +95,39 @@ function urlShape(raw: string, base: URL): UrlShape | null {
   return { origin: resolved.origin, pathTemplate: normalizeRouteTemplate(resolved.pathname) }
 }
 
+/**
+ * The route an RFC 6570 URI template names: path expressions become placeholder segments (`{/id}` -> `/{id}`), and
+ * query, fragment, label and path-parameter expressions expand as undefined variables, to nothing.
+ */
+function expandUriTemplate(template: string): string {
+  const [head = '', ...expressions] = template.split('{')
+  return expressions.reduce((out, text) => {
+    const close = text.indexOf('}')
+    if (close < 0) return `${out}{${text}`
+    const literal = text.slice(close + 1)
+    switch (text[0]) {
+      case '/': {
+        const names = text.slice(1, close).split(',')
+        return `${out}${names.map(name => `/{${name}}`).join('')}${literal}`
+      }
+      case '?':
+      case '&':
+      case '#':
+      case '.':
+      case ';':
+        return `${out}${literal}`
+      default:
+        return `${out}{${text}`
+    }
+  }, head)
+}
+
+/** {@link urlShape} of a HAL `templated` href; `null` when a brace survives, since no single route is named. */
+function templatedUrlShape(href: string, base: URL): UrlShape | null {
+  const shape = urlShape(expandUriTemplate(href), base)
+  return shape?.pathTemplate.includes('%7B') ? null : shape
+}
+
 class EdgeSink {
   readonly edges: ResponseDiscoveryEdge[] = []
   private readonly seen = new Set<string>()
@@ -128,7 +161,7 @@ class EdgeSink {
 /**
  * Iterative JSON walk (no recursion, so adversarially deep JSON cannot blow the stack). Link targets per the
  * standards: a HAL `_links` / JSON:API `links` link object's `href`, or a JSON:API string link directly under the
- * container, is an `api_link`; other link members (`title`, `name`, `meta`, ...) are not URLs. `__typename`
+ * container, is an `api_link` (a HAL `templated: true` href is an RFC 6570 URI template, not a URL); other link members (`title`, `name`, `meta`, ...) are not URLs. `__typename`
  * (GraphQL wire standard) names a type.
  */
 function mineJson(root: unknown, base: URL, sink: EdgeSink): void {
@@ -140,20 +173,27 @@ function mineJson(root: unknown, base: URL, sink: EdgeSink): void {
     readonly container: boolean
     /** A string here is a link target URL. */
     readonly linkTarget: boolean
+    /** The link object holding this `href` declares it a URI template. */
+    readonly templated: boolean
   }
-  const stack: Frame[] = [{ value: root, inLinks: false, container: false, linkTarget: false }]
+  const stack: Frame[] = [
+    { value: root, inLinks: false, container: false, linkTarget: false, templated: false },
+  ]
   while (stack.length > 0) {
-    const { value, inLinks, container, linkTarget } = stack.pop()!
+    const { value, inLinks, container, linkTarget, templated } = stack.pop()!
     if (typeof value === 'string') {
-      if (linkTarget) sink.url('api_link', urlShape(value, base))
+      if (linkTarget)
+        sink.url('api_link', templated ? templatedUrlShape(value, base) : urlShape(value, base))
       continue
     }
     if (value === null || typeof value !== 'object') continue
     if (Array.isArray(value)) {
-      for (const item of value) stack.push({ value: item, inLinks, container: false, linkTarget })
+      for (const item of value)
+        stack.push({ value: item, inLinks, container: false, linkTarget, templated })
       continue
     }
-    for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
+    const members = value as Record<string, unknown>
+    for (const [childKey, child] of Object.entries(members)) {
       if (childKey === '__typename' && typeof child === 'string' && IDENT_RE.test(child)) {
         sink.add('graphql_type', child, {
           origin: null,
@@ -169,6 +209,7 @@ function mineJson(root: unknown, base: URL, sink: EdgeSink): void {
         inLinks: inLinks || childContainer,
         container: childContainer,
         linkTarget: container || (inLinks && childKey === 'href'),
+        templated: !container && childKey === 'href' && members['templated'] === true,
       })
     }
   }

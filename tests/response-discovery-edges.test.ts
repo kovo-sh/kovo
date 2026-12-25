@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -122,6 +125,74 @@ describe('extractResponseDiscoveryEdges', () => {
     assert.ok(viewer[0]!.source.startsWith('POST /graphql#'))
     assert.notEqual(viewer[0]!.source, first![0]!.source, 'the source keys the GraphQL operation')
     assert.deepEqual(replay, first)
+  })
+})
+
+describe('HAL templated links (RFC 6570)', () => {
+  /** Serve one HAL root over loopback, observe the real exchange, and list the routes the ledger now owes. */
+  const seededRoutes = async (links: Record<string, unknown>): Promise<string[]> => {
+    const server = createServer((_req, res) => {
+      res.setHeader('content-type', 'application/hal+json')
+      res.end(JSON.stringify({ _links: links }))
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const binding = createRuntimeCoverageBinding({
+      personas: [{ id: 'alice', authenticated: true }],
+      whiteBox: false,
+      factLog: new HostFactLog(),
+      bump: () => {},
+    })
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+      const res = await fetch(url, { headers: { connection: 'close' } })
+      binding.observeExchange({
+        url,
+        request: GET,
+        status: res.status,
+        headers: Object.fromEntries(res.headers),
+        body: await res.text(),
+      })
+      return [...new Set(binding.port.frontier().pending.map(o => o.pathTemplate))].sort()
+    } finally {
+      binding.dispose()
+      server.close()
+    }
+  }
+
+  it('seeds the route a templated link names, never its literal template text', async () => {
+    const routes = await seededRoutes({
+      orders: { href: '/orders{?page,size,sort}', templated: true },
+      sorted: { templated: true, href: '/invoices?view=all{&sort}' },
+      order: { href: '/orders{/id}', templated: true },
+      line: { href: '/orders/{id}/lines{/line,part}{.format}{#anchor}', templated: true },
+      list: [{ href: '/customers/{id}{?expand}', templated: true }],
+    })
+    assert.deepEqual(routes, [
+      '/customers/:id',
+      '/invoices',
+      '/orders',
+      '/orders/:id',
+      '/orders/:id/lines/:id/:id',
+    ])
+  })
+
+  it('seeds nothing for a template that names no single route', async () => {
+    const routes = await seededRoutes({
+      partial: { href: '/exports/{name}.report', templated: true },
+      unclosed: { href: '/orders{?page', templated: true },
+      ok: { href: '/orders{?page}', templated: true },
+    })
+    assert.deepEqual(routes, ['/orders'])
+  })
+
+  it('twin: a link that is not templated keeps its literal path', async () => {
+    const routes = await seededRoutes({
+      plain: { href: '/orders?page=2' },
+      item: { href: '/orders/7', templated: false },
+      literal: { href: '/notes/a%7Bb', templated: false },
+    })
+    assert.deepEqual(routes, ['/notes/a%7Bb', '/orders', '/orders/:id'])
   })
 })
 
