@@ -529,6 +529,7 @@ function usersOf(core: ProveHostCore, state: RoundState, tap: LiveRoundTap) {
     const path = String(url)
     const sentOrder = tap.tick()
     const recorded = commitRoundExchange(core, state, {
+      channel: 'http',
       recorderExchangeId: null,
       persona: String(who),
       usedHandles: new Set(),

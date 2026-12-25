@@ -248,6 +248,7 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
         attested,
       })
       const recorded = commitRoundExchange(core, state, {
+        channel: 'page',
         recorderExchangeId: hop.exchangeRef,
         persona,
         usedHandles,
