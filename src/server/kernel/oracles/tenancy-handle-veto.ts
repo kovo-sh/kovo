@@ -75,6 +75,12 @@ import {
   sameCookieRefresh,
 } from '../support/handle-veto-cookie-jar.ts'
 import type { KernelHandleCollision } from '../primitives/index.ts'
+import {
+  confinedBlindHops,
+  handleUniverseOf,
+  isTextOnlyMultipart,
+  onForeignFork,
+} from '../support/tenancy-foreign-fork.ts'
 
 /** C60-1FILE-HANDLE-VETO: request / response bodies and timeline order come only from a sealed EvidenceView (`legacy_host_window`
  * custody over each timeline's fact graph). A plane the view cannot read (a body kept only pre-parsed, a cut response envelope, an
@@ -85,6 +91,8 @@ interface ReqBody {
   readonly json: unknown
 }
 interface Custody {
+  /** The sealed body whatever the status (`lossy`: some bytes were only hashed); `req` is the fail-closed reading of it. */
+  readonly body: (f: FactExchange) => SealedBody
   readonly req: (f: FactExchange) => ReqBody | null
   /** Complete response wire text (`''` = none, or one kept only pre-parsed); `respLossy`: kept only pre-parsed (never `''`). */
   readonly resp: (f: FactExchange) => string | null
@@ -92,6 +100,7 @@ interface Custody {
   /** `a` surely completed before `b` was sent, both sealed in the same timeline view. */
   readonly before: (a: FactExchange, b: FactExchange) => boolean
 }
+type SealedBody = ReturnType<FactCustodyView['requestPayload']>
 function sealCustody(timelines: readonly (readonly FactExchange[])[]): Custody {
   // `views`: each fact's timeline view (orders); `reads`: that view, else (refused seal, foreign fact) its own seal.
   const views = new Map<FactExchange, FactCustodyView | null>(),
@@ -113,13 +122,16 @@ function sealCustody(timelines: readonly (readonly FactExchange[])[]): Custody {
       )
     return reads.get(f)!
   }
+  const body = (f: FactExchange): SealedBody =>
+    viewOf(f)?.requestPayload(f) ?? { kind: 'unobserved' }
   return {
+    body,
     req: f => {
-      const b = viewOf(f)?.requestPayload(f)
+      const b = body(f)
       // An undecoded statusless body (opaque text, a repeated form key, a content-encoded body) stays blind.
       if (f.status === null && (!f.decodeSucceeded || restMultipart(f))) return null
-      if (b?.kind === 'wire') return { text: b.text, json: b.json }
-      return b?.kind === 'none' ? { text: '', json: undefined } : null
+      if (b.kind === 'wire') return { text: b.text, json: b.json }
+      return b.kind === 'none' ? { text: '', json: undefined } : null
     },
     resp: f => {
       // Absent => ''; pre-parsed-only => '' beside `respLossy` (sites read `responseJson`); cut / unsealable => blind.
@@ -1221,6 +1233,15 @@ function siblingSlotToken(
     role,
   )
 }
+/** Every credential value `f` presented: `Authorization`, `Cookie` pairs and each other attested credential header. */
+const relayCredVals = (f: FactExchange): string[] => [
+  ...relAuthVals(f.requestHeaders),
+  ...relCookieVals(f.requestHeaders, 'cookie'),
+  ...credentialHeaderEntries(f)
+    .filter(([k]) => k !== 'authorization' && k !== 'cookie')
+    .map(([, v]) => v.toLowerCase())
+    .filter(v => v.length >= 6),
+]
 // FIX-C10V15-P0-2B (R3-05): every Set-Cookie / response Authorization value (`>= 6` chars) from ANY hop (incl. anonymous login) plus
 // each request-header value a credentialed hop sent (scheme-stripped, unquoted, pct-decoded too): an anon hop carrying one acts as it.
 function relayableCreds(seen: SeenEx): string[] {
@@ -1274,8 +1295,62 @@ export function victimIssuedHandle(
     normStr(ex.actorTenant) !== normStr(probe.actorTenant)
   const priorGraph = buildOracleFactGraph(prior),
     priorG = priorGraph.exchangesById,
-    cx = sealCustody([graph.exchanges, priorGraph.exchanges]),
+    sealed = sealCustody([graph.exchanges, priorGraph.exchanges]),
     fact = (g: typeof priorG) => (ex: TenancyCanaryExchange) => g.get(oracleFactId(ex))
+  const seen: SeenEx = [
+    ...pending.map(ex => [ex, fact(graph.exchangesById)(ex)] as const),
+    ...prior.map(ex => [ex, fact(priorG)(ex)] as const),
+  ]
+  const exOf = new Map(seen.flatMap(([ex, f]) => (f ? [[f, ex] as const] : [])))
+  // P48 redeemer plane: a non-victim hop `sealed` reads as blind still shows a complete text-only multipart body (a statusless
+  // upload), and a hashed upload confined to a foreign fork its readable fields. Issuers and every other hop stay `sealed`.
+  let confined: ReadonlySet<FactExchange> | undefined
+  const confinedOf = () => {
+    if (confined) return confined
+    const boundToks = new Set(bound.flatMap(b => toks(b))),
+      round = [probe, ...pending]
+    const relayable = (ex: TenancyCanaryExchange, ts: readonly string[]) => {
+      const host = originHost(ex.origin)
+      return new Set(ts.filter(t => !boundToks.has(t) && isNonNoiseToken(host, t)))
+    }
+    confined = confinedBlindHops(
+      [...seen, [probe, pf] as const].flatMap(([ex, f]) => {
+        if (!f || side(ex)) return []
+        const raw = rawReq(sealed, ex, f),
+          got = respToks(sealed, f, new Set()),
+          own = new Set((raw ?? [f.pathAndQuery]).flatMap(s => toks(s)))
+        const sends = raw && [
+          ...raw.flatMap(s => [...toks(unesc(s), true), ...extractMailboxes(unesc(s))]),
+          ...relayCredVals(f),
+        ]
+        const shows =
+          got && [...got, ...respMailboxes(f), ...respRawVals(f)].filter(t => !own.has(t))
+        return [
+          {
+            f,
+            foreign: onForeignFork(ex, round),
+            hashed: sealed.body(f).kind === 'lossy',
+            sends: sends && relayable(ex, sends),
+            shows: shows && relayable(ex, shows),
+          },
+        ]
+      }),
+    )
+    return confined
+  }
+  const redeemerBody = (f: FactExchange): ReqBody | null => {
+    const ex = exOf.get(f),
+      b = sealed.body(f)
+    if (!ex || side(ex)) return null
+    if (b.kind === 'wire')
+      return restMultipart(f) && isTextOnlyMultipart(f, b.text)
+        ? { text: b.text, json: b.json }
+        : null
+    return b.kind === 'lossy' && onForeignFork(ex, [probe, ...pending]) && confinedOf().has(f)
+      ? { text: (factSelectorValues(f) ?? []).join('\n'), json: undefined }
+      : null
+  }
+  const cx: Custody = { ...sealed, req: f => sealed.req(f) ?? redeemerBody(f) }
   // A round hop before the probe: every one the sealed round view does not prove the probe completed before (fail closed).
   const pfAt = graph.exchangesById.get(pf.exchangeId) ?? pf
   const preProbe = (ex: TenancyCanaryExchange): FactExchange | undefined => {
@@ -1358,11 +1433,6 @@ export function victimIssuedHandle(
       .filter(f => f.isReadOperation === false)
       .flatMap(f => (bodyPlanes(cx, f)?.[1] ?? []).flatMap(s => toks(s))),
   )
-  const seen: SeenEx = [
-    ...pending.map(ex => [ex, fact(graph.exchangesById)(ex)] as const),
-    ...prior.map(ex => [ex, fact(priorG)(ex)] as const),
-  ]
-  const exOf = new Map(seen.flatMap(([ex, f]) => (f ? [[f, ex] as const] : [])))
   // QA c60-42b6b6753b: raw request / multipart part bodies a victim-side hop sent (`at` holds every `vs` fact).
   const sent = vs.flatMap(g => sentBytes(cx, g).map(b => [at.get(g)!, b] as const))
   const reDownload = (f: FactExchange, z = at.get(f)!, w = cx.resp(f)): boolean =>
@@ -1491,6 +1561,15 @@ export function victimIssuedHandle(
   }
   const creds = relayableCreds([...seen, [probe, pf] as const])
   const boundCreds = principalBoundCreds([...seen, [probe, pf] as const], creds)
+  const respMailboxes = (f: FactExchange): string[] => {
+    const respRaw = cx.resp(f)
+    if (respRaw === null) return []
+    return [
+      unesc(respRaw),
+      ...(f.responseJson !== undefined ? [unesc(safeSerialize(f.responseJson))] : []),
+      ...Object.values(f.responseHeaders),
+    ].flatMap(s => extractMailboxes(s))
+  }
   const respRawVals = (f: FactExchange): string[] => {
     const respRaw = cx.resp(f)
     if (respRaw === null) return []
@@ -1516,14 +1595,7 @@ export function victimIssuedHandle(
   }
   const probePlanes = redeemPlanes(cx, probe, pf),
     probePath0 = normPath0(pf),
-    probeCreds = [
-      ...relAuthVals(pf.requestHeaders),
-      ...relCookieVals(pf.requestHeaders, 'cookie'),
-      ...credentialHeaderEntries(pf)
-        .filter(([k]) => k !== 'authorization' && k !== 'cookie')
-        .map(([, v]) => v.toLowerCase())
-        .filter(v => v.length >= 6),
-    ],
+    probeCreds = relayCredVals(pf),
     probeToks =
       probePlanes &&
       new Set([...probePlanes.t, ...probePlanes.k, ...probeCreds].filter(t => !skip.has(t)))
@@ -1639,15 +1711,6 @@ export function victimIssuedHandle(
   }))
   // FIX-C10V15-P0-2B (R3-05): an `anon` hop stays replay-safe only while NO other non-victim hop (probe, pre-probe round / run-wide
   // hop, incl. a DELETE `redeems` skips, and any blind peer) carries a fresh token, mailbox or credential its refusal returned unsent.
-  const respMailboxes = (f: FactExchange): string[] => {
-    const respRaw = cx.resp(f)
-    if (respRaw === null) return []
-    return [
-      unesc(respRaw),
-      ...(f.responseJson !== undefined ? [unesc(safeSerialize(f.responseJson))] : []),
-      ...Object.values(f.responseHeaders),
-    ].flatMap(s => extractMailboxes(s))
-  }
   const relayPeer = (
     ex: TenancyCanaryExchange,
     f: FactExchange,
@@ -1655,17 +1718,8 @@ export function victimIssuedHandle(
     basePlanes = redeemPlanes(cx, ex, f),
   ) => {
     const raw = rawReq(cx, ex, f)
-    const credHdrs = credentialHeaderEntries(f)
-      .filter(([k]) => k !== 'authorization' && k !== 'cookie')
-      .map(([, v]) => v.toLowerCase())
-      .filter(v => v.length >= 6)
     const extra = raw
-      ? [
-          ...raw.flatMap(s => extractMailboxes(unesc(s))),
-          ...relAuthVals(f.requestHeaders),
-          ...relCookieVals(f.requestHeaders, 'cookie'),
-          ...credHdrs,
-        ]
+      ? [...raw.flatMap(s => extractMailboxes(unesc(s))), ...relayCredVals(f)]
       : null
     return {
       f,
@@ -1770,14 +1824,14 @@ export function victimIssuedHandle(
   const unrelated = unrelatedThirdPersonas([probeSide, ...others], skip)
   const want = cand.filter(c => c.who === null || !unrelated.has(c.who))
   let pub: PreIssuePublic | undefined
-  const pubOf = () => (pub ??= publicBeforeIssue(cx, seen, probe, victimT, attackerP))
+  const pubOf = () => (pub ??= publicBeforeIssue(sealed, seen, probe, victimT, attackerP))
   // FIX-C10V14-P0-2 / EP-W1 (M2b, R3-05): a blind inert victim issuer (any method, `sealProberCustody`) handed over no token the
   // prober held before it was sent (sent, or first seen in its own jar's complete response) nor, on a plain read, one public at
   // first sighting (complete anonymous response before every victim-side hop and every non-public hop carrying it).
   const proberIsAnon = isAnonExchange(probe)
   const reads: CustodyReads = {
     toks,
-    rawReq: (ex, f) => rawReq(cx, ex, f),
+    rawReq: (ex, f) => rawReq(sealed, ex, f),
     respToks: f => respToks(cx, f, new Set()),
     envelope: f => envelopeOf(cx, f),
     safeRead: isSafeRead,
@@ -1857,6 +1911,9 @@ export function victimIssuedHandle(
       const pair = {
           issuerExchangeId: i.f.exchangeId,
           redeemerExchangeId: (c.at?.f ?? pf).exchangeId,
+          issuerUniverse: handleUniverseOf(ex),
+          redeemerUniverse: handleUniverseOf(c.at ? exOf.get(c.at.f) : probe),
+          roundUniverse: handleUniverseOf(probe),
         },
         named = (kind: 'token' | 'blind_issuer', v: string | undefined, k: string | undefined) => {
           const t = v ?? k

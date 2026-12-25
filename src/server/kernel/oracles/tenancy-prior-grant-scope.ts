@@ -603,7 +603,14 @@ export function priorRunGrantVeto<
   // P35: the run-wide hit, plus the `thirdPartyReachOf` conjunct when that arm vetoed (persisted in `evidence`).
   let hit: OracleExchangeLike | undefined,
     via: TPR.ThirdPartyReachVia | null = null
-  for (const ex of run) {
+  // P48: a grant that only changed state on a foreign fork reaches no proof hop, in this scan or the causal one.
+  const live = run.filter(ex => {
+    const f = cv.fact(ex)
+    return (
+      !TV.isEffectiveGrant(f, ex.isShareOrGrantMutation) || !TPR.foreignForkStateOnly(ex, f, ctx)
+    )
+  })
+  for (const ex of live) {
     if (ids.has(k(ex)) || TPR.sentAfterProofWindow(cv, pool, ex)) continue
     if (scopeBareGet(i, ex, cv.fact(ex), owner, sealScope)) {
       hit = ex
@@ -621,7 +628,7 @@ export function priorRunGrantVeto<
   const causal =
     hit || !ctx.proberForeign || v.oracleId !== 'tenancy_canary'
       ? null
-      : causalVeto(i, [...pool, ...run], cv, ctx, owner, hostMintLedger, v.mode)
+      : causalVeto(i, [...pool, ...live], cv, ctx, owner, hostMintLedger, v.mode)
   const citations = hit
     ? citationOf('grant', hit.exchangeId, 'run_wide')
     : citationOf('grant', causal?.id)

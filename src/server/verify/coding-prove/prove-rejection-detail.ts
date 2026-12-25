@@ -23,7 +23,7 @@
  */
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import type { KernelHandleCollision } from '../../kernel/primitives/index.ts'
+import type { KernelHandleCollision, KernelHandleUniverse } from '../../kernel/primitives/index.ts'
 import { redact } from '../../redact.ts'
 import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
 import {
@@ -145,10 +145,17 @@ function runWideGrantLines(
   })
 }
 
+const universeLabel = (u: KernelHandleUniverse): string =>
+  u.kind === 'fork' ? `fork:${u.forkId}` : u.kind
+
 /** The kernel's handle-veto collision (`handleCollision`): fingerprint, size and class of the token, never its text. */
 function handleCollisionLines(handle: KernelHandleCollision | undefined): string[] {
   if (!handle) return []
-  const pair = `issuer=${handle.issuerExchangeId} redeemer=${handle.redeemerExchangeId}`
+  const pair =
+    `issuer=${handle.issuerExchangeId} redeemer=${handle.redeemerExchangeId} ` +
+    `issuer_universe=${universeLabel(handle.issuerUniverse)} ` +
+    `redeemer_universe=${universeLabel(handle.redeemerUniverse)} ` +
+    `round_universe=${universeLabel(handle.roundUniverse)}`
   if (handle.kind === 'blind_redeemer') return [`handle collision: ${handle.kind} ${pair}`]
   const { fingerprint, byteLength, tokenClass, plane } = handle.token
   return [
