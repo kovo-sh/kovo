@@ -9,15 +9,8 @@
  */
 import { ROUTE_ORACLE_SPECS, SDK_MINT_SPECS } from './oracle-spec-registry.ts'
 import { GENERATED_ROUTE_CAN_SETTLE } from './oracles/generated-oracle-specs.ts'
-import type { ProveMintKind } from './prove-dialects-catalog.ts'
 import { routeSettlesNonAuthz } from './prove-oracle-routing.ts'
-import { sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
-
-/** The two AuthZ canaries: a non-AuthZ mode may carry one too, so neither ever names a non-AuthZ claim. */
-const AUTHZ_CANARIES: ReadonlySet<string> = new Set([
-  'victimCanary',
-  'mutationCanary',
-] satisfies readonly ProveMintKind[])
+import { AUTHZ_CANARIES, sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
 
 /** The sealed facts of a round holding one mint of `kind` and nothing else. */
 const mintOnlyFacts = (kind: string) =>

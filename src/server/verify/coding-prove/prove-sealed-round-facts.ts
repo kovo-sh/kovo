@@ -227,13 +227,23 @@ export function roundMintKindsOf(state: RoundMintSource): ReadonlySet<string> {
 }
 
 /**
+ * The two AuthZ canaries: an owner disclosure (`victimCanary`) and a write-effect marker (`mutationCanary`, the only
+ * mint an RBAC or secondary-FK write requires). A non-AuthZ mode may carry one too, so neither names a non-AuthZ claim.
+ */
+export const AUTHZ_CANARIES: ReadonlySet<string> = new Set([
+  'victimCanary',
+  'mutationCanary',
+] satisfies readonly ProveMintKind[])
+
+/**
  * Whether the round's mints name a non-AuthZ claim alone: one of `nonAuthzMints` (the registry-derived
- * `NON_AUTHZ_PREMISE_MINTS`) is present and no owner canary is, so no AuthZ kernel has a disclosure to judge.
+ * `NON_AUTHZ_PREMISE_MINTS`) is present and no AuthZ canary is, so no AuthZ kernel has an effect to judge.
  */
 export const exclusiveNonAuthzMintOf = (
   mintKinds: ReadonlySet<string>,
   nonAuthzMints: ReadonlySet<string>,
-): boolean => !mintKinds.has('victimCanary') && [...mintKinds].some(k => nonAuthzMints.has(k))
+): boolean =>
+  ![...AUTHZ_CANARIES].some(k => mintKinds.has(k)) && [...mintKinds].some(k => nonAuthzMints.has(k))
 
 export function sealedRoundFactsOf(
   state: SealedRoundSource,
