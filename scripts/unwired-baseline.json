@@ -85,10 +85,7 @@
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
-    "src/server/verify/coding-prove/prove-wire-diff.ts::PUBLIC_ANCHOR_PIVOT",
-    "src/server/verify/inline/role-premise-projection.ts::buildHostRolePremisesFromPolicy",
-    "src/server/verify/inline/role-premise-projection.ts::canonicalizePremiseOpKey",
-    "src/server/verify/inline/role-premise-projection.ts::routeHintParts"
+    "src/server/verify/coding-prove/prove-wire-diff.ts::PUBLIC_ANCHOR_PIVOT"
   ],
   "ticketedAdditions": [
     {
@@ -180,24 +177,6 @@
       "owner": "c85-w3-del-b-delete-legacy-coaching",
       "ticket": "C85-W3-DEL-C-COACHING-RESIDUE",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/role-premise-projection.ts::buildHostRolePremisesFromPolicy",
-      "owner": "djbl-s4-delete-audit-syntax",
-      "ticket": "djbl-s5-retire-static-role-premise-projection",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/verify/inline/role-premise-projection.ts::canonicalizePremiseOpKey",
-      "owner": "djbl-s4-delete-audit-syntax",
-      "ticket": "djbl-s5-retire-static-role-premise-projection",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/verify/inline/role-premise-projection.ts::routeHintParts",
-      "owner": "djbl-s4-delete-audit-syntax",
-      "ticket": "djbl-s5-retire-static-role-premise-projection",
-      "expires": "2027-01-17"
     }
   ]
 }

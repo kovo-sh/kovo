@@ -80,7 +80,9 @@ export function requestObjectOf(
     eachLeaf(name, value, (leaf, v) => put(`${scope}?${leaf}`, v))
   for (const [k, v] of Object.entries(query ?? {})) putQuery(k, v)
   let innermost: string | null = null
-  const raw = `http://case.invalid/${pathAndQuery.replace(/^\/+/, '')}`
+  let lead = 0
+  while (pathAndQuery[lead] === '/') lead++
+  const raw = `http://case.invalid/${pathAndQuery.slice(lead)}`
   // An unparseable recorded path names no structural id (the query record alone binds).
   if (URL.canParse(raw)) {
     const url = new URL(raw)

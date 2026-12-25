@@ -123,7 +123,6 @@ test('platformGlobalAuthority: required enum; a conviction through a held platfo
 test('submitVerdictRejectionText covers every malformed reason, including violation_case_not_string', () => {
   const reasons: readonly MalformedReplyReason[] = [
     'not_an_object',
-    'label_before_steelman',
     'unexpected_key',
     'violation_case_not_string',
     'steelman_not_string',

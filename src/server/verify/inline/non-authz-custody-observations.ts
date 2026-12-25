@@ -58,7 +58,7 @@ function numberAtPath(json: unknown, path: readonly string[]): number | null {
     if (typeof seg !== 'string') return null
     if (Array.isArray(cur)) {
       const i = Number(seg)
-      cur = /^\d+$/.test(seg) && Number.isSafeInteger(i) ? cur[i] : undefined
+      cur = Number.isSafeInteger(i) && i >= 0 && String(i) === seg ? cur[i] : undefined
     } else if (cur !== null && typeof cur === 'object' && Object.hasOwn(cur, seg)) {
       cur = (cur as Record<string, unknown>)[seg]
     } else return null

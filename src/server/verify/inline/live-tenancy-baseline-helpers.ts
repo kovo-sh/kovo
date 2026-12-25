@@ -11,6 +11,7 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isRecordIdKey } from '../../kernel/support/tenancy-record-id-keys.ts'
 import * as secondaryFk from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { PUBLIC_TENANTS } from '../../kernel/support/tenant-identity.ts'
+import { snakeKey } from '../../kernel/support/volatile-state-keys.ts'
 import { decodeProtocolRequest, decodeProtocolResponse, decodeRequestArgsMeta } from '../../protocol/operation-ir.ts'
 import { wireKeyRecord } from '../wire-key-fold.ts'
 
@@ -424,5 +425,3 @@ export function findMarkerField(afterNode: unknown, beforeNode: unknown, marker:
   }
   return null
 }
-export const TENANCY_MUT_CANARY_RE = /^(?:kovo_tc_|kovo_canary_)[A-Za-z0-9_-]{22,128}$/
-export const snakeKey = (k: string): string => k.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[\s-]+/g, '_').toLowerCase()

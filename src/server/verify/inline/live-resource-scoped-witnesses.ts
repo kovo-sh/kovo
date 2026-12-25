@@ -44,7 +44,8 @@ interface ScopedObservation {
 
 const pathSegments = (pathAndQuery: string): readonly string[] =>
   pathAndQuery
-    .split(/[?#]/, 1)[0]!
+    .split('#', 1)[0]!
+    .split('?', 1)[0]!
     .split('/')
     .filter(s => s !== '')
 

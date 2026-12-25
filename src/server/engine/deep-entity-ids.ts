@@ -6,7 +6,8 @@
 import * as runGraph from '../core/ports/run-graph.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import { isOpaqueResourceId } from '../resource-harvest.ts'
-import { baselineIdKeyKind, snakeKey } from '../verify/inline/live-tenancy-baseline-helpers.ts'
+import { snakeKey } from '../kernel/support/volatile-state-keys.ts'
+import { baselineIdKeyKind } from '../verify/inline/live-tenancy-baseline-helpers.ts'
 
 export interface DeepExtractedEntityId {
   readonly resourceId: string

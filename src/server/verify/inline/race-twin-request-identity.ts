@@ -90,8 +90,10 @@ export interface RaceArmRequestIdentity {
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
-const ALNUM_RE = /[A-Za-z0-9]/
-const isAlnum = (c: string | undefined): boolean => c !== undefined && ALNUM_RE.test(c)
+/** ASCII letter or digit (`c` is one UTF-16 unit, or `undefined` past either end of the string). */
+const isAlnum = (c: string | undefined): boolean =>
+  c !== undefined &&
+  ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
 
 /** `value` with every token-boundary occurrence of `token` replaced by the fresh-state placeholder. */
 function abstractOccurrences(value: string, token: string): string {

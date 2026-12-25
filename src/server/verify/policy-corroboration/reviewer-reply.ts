@@ -36,7 +36,6 @@ export interface DefenseAttorneyReply extends SourceReviewFacts {
 
 export type MalformedReplyReason =
   | 'not_an_object'
-  | 'label_before_steelman'
   | 'unexpected_key'
   | 'violation_case_not_string'
   | 'steelman_not_string'

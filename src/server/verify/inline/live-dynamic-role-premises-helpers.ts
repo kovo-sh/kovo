@@ -94,7 +94,7 @@ export const norm = (s: string | null | undefined): string =>
 
 export function pathSegs(raw: string): string[] {
   const out: string[] = []
-  for (const seg of (raw.split(/[?#]/)[0] ?? '').split('/')) {
+  for (const seg of raw.split('#', 1)[0]!.split('?', 1)[0]!.split('/')) {
     if (!seg) continue
     try {
       out.push(decodeURIComponent(seg).trim().toLowerCase())
@@ -117,7 +117,10 @@ export function samePathAndQueryStr(a: string, b: string): boolean {
   const canon = (s: string) => {
     const clean = s.split('#')[0] ?? '',
       qi = clean.indexOf('?')
-    const path = (qi >= 0 ? clean.slice(0, qi) : clean).replace(/\/+$/, '') || '/'
+    const target = qi >= 0 ? clean.slice(0, qi) : clean
+    let end = target.length
+    while (end > 0 && target[end - 1] === '/') end--
+    const path = target.slice(0, end) || '/'
     const qp =
       qi >= 0
         ? [...new URLSearchParams(clean.slice(qi + 1)).entries()]

@@ -1,8 +1,7 @@
 /**
  * Recorded-exchange core port (static half of `tests/recorded-exchange-port-canonical.test.ts`; table totality and
- * the duplicate-key scanner stay runtime tests there): the live engine importers and the verify role-premise
- * projection import `core/ports/recorded-exchange.ts` (the only effect-field table) and never a legacy compiler /
- * live-verifier module.
+ * the duplicate-key scanner stay runtime tests there): the live engine importers import
+ * `core/ports/recorded-exchange.ts` (the only effect-field table) and never a legacy compiler / live-verifier module.
  */
 import type { RepoInvariant } from '../check-repo-invariants.mts'
 
@@ -11,7 +10,6 @@ const LIVE_IMPORTERS = [
   'src/server/engine/exchange-custody-helpers.ts',
   'src/server/engine/live-role-denial-ledger.ts',
   'src/server/engine/live-seam-helpers.ts',
-  'src/server/verify/inline/role-premise-projection.ts',
 ] as const
 const LEGACY = ['trace-proof-compiler', 'live-tenancy-verifier.ts'] as const
 

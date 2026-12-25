@@ -472,18 +472,14 @@ export function requestTextOf(f: KisFact): string {
   return [...parts, ...parts.map(percentDecoded)].join('\n').toLowerCase()
 }
 
-/** Whether the probe's decoded response carries `mint` in a leaf (of `field`, when the claim names one). */
+/** Whether the probe's decoded response carries `mint` in a leaf (`_field` is retired: its one caller passes none). */
 export function leafCarries(
   leaves: ReadonlyMap<string, string>,
   mint: string,
-  field: string | undefined,
+  _field?: undefined,
 ): boolean {
   const wanted = mint.toLowerCase()
-  return [...leaves].some(
-    ([path, value]) =>
-      value.includes(wanted) &&
-      (field === undefined || !path.startsWith('.') || `${path}#`.includes(`.${field}#`)),
-  )
+  return [...leaves.values()].some(value => value.includes(wanted))
 }
 
 /** Every string a claim field other than `priorRunGrants` carries (a structural walk, never a key or value list). */
