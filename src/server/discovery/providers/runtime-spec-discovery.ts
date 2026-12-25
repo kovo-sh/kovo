@@ -249,12 +249,18 @@ function isEmptyOpenApiStub(text: string): boolean {
   return isOpenApiDocument(doc) && Object.keys(doc['paths'] as object).length === 0
 }
 
-/** Same-origin locations a fetched body links, first-seen per path, each tagged with how its own body is read. */
+/**
+ * Same-origin locations a fetched body links, first-seen per path, each tagged with how its own body is read. The
+ * well-known API catalog is never one of them: the root plan always seeds it (`buildMountedSpecProbePlan`), and a link
+ * (a site-wide `Link` header) would spend its single fetch as a `'spec'` body, too deep to follow its `item` chain.
+ */
 function linkedPaths(fetched: FetchedSpecBody, kind: LinkedBodyKind): WalkLocation[] {
   const base = fetched.url
   const out = new Map<string, LinkedBodyKind>()
   const add = (paths: readonly string[], as: LinkedBodyKind): void => {
-    for (const path of paths) if (!out.has(path)) out.set(path, as)
+    for (const path of paths) {
+      if (path !== API_CATALOG_WELL_KNOWN_PATH && !out.has(path)) out.set(path, as)
+    }
   }
   add(serviceDescTargets(fetched.linkHeader, base), 'spec')
   switch (kind) {
