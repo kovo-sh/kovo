@@ -40,6 +40,7 @@ import {
   recordSequential,
 } from './helpers/live-denial-sequential.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -58,7 +59,11 @@ type Twin = 'vulnerable' | 'clean'
 async function serveUniverse(t: TestContext, twin: Twin, secretOf: Readonly<Record<Who, string>>) {
   const items = new Map<string, { id: string; comment: string }>()
   const hops: string[] = []
-  const route = (who: Who | undefined, method: string, path: string): readonly [number, unknown] => {
+  const route = (
+    who: Who | undefined,
+    method: string,
+    path: string,
+  ): readonly [number, unknown] => {
     if (!who) return [401, { error: 'unauthenticated' }]
     if (path === '/api/me') return [200, USERS[who]]
     if (path === '/api/items' && who === 'mia') return [403, { error: 'forbidden' }]
@@ -164,14 +169,11 @@ async function proveOnFork(
       round: { kind: 'no_round', reason: 'test' },
     })
   const { proveSend } = createSeamSend(
-    {
+    createTestSeamBridgeState(
       runId,
-      seam: { hostRuntime: liveHostRuntime, signal: null },
-      counters: new Map(),
-      refusals: new Map(),
-      visited: new Set<string>(),
-      bump: () => {},
-    } as never,
+      createTestExecutionSeam({ v9Transport: transport }),
+      new Map<string, number>(),
+    ),
     new Set<string>(WHO),
     () => {},
     transport,
