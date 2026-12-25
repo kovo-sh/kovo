@@ -123,11 +123,11 @@ function factOf(row: ExploreExchangeRow, origin: string, status: number): KisFac
     method: row.method,
     path: cut === -1 ? target : target.slice(0, cut),
     ...(cut === -1 ? {} : { query: Object.fromEntries(new URLSearchParams(target.slice(cut))) }),
-    requestHeaders: row.requestHeaders,
+    ...(row.requestHeaders ? { requestHeaders: row.requestHeaders } : {}),
     requestBody: row.requestBody,
     status,
-    responseHeaders: row.responseHeaders,
-    responseBody: row.responseBody,
+    ...(row.responseHeaders ? { responseHeaders: row.responseHeaders } : {}),
+    ...(row.responseBody === undefined ? {} : { responseBody: row.responseBody }),
     actorPersona: row.personaHandle,
     actorTenant: null,
   }
@@ -141,8 +141,8 @@ function callsOf(f: KisFact): readonly string[] {
     origin: f.origin,
     method: f.method,
     path: f.path,
-    query: f.query,
-    headers: f.requestHeaders,
+    ...(f.query ? { query: f.query } : {}),
+    ...(f.requestHeaders ? { headers: f.requestHeaders } : {}),
     body: f.requestBody,
   })
   if (slots === null) return decoded.subOperations ?? [decoded.opId]
