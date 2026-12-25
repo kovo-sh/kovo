@@ -53,7 +53,7 @@ export function proveRolesOf(
   if (raw === undefined) return {}
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
     throw misuse('roles must be a plain object: { <slot>: recordedResponse }')
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   for (const [slot, value] of Object.entries(raw)) {
     const own = ownKeyOf(slot)
     if (own !== null) throw misuse(`roles.${slot} is what the top-level ${own} marks: pass ${own}`)
@@ -65,7 +65,7 @@ export function proveRolesOf(
       )
     const where = `kovo.prove roles.${slot}`
     const id = exchangeIdOf(value, where, usage)
-    out[slot] = exchanges[indexOfRecorded(exchanges, id, where, usage)]!.exchangeId
+    out.set(slot, exchanges[indexOfRecorded(exchanges, id, where, usage)]!.exchangeId)
   }
-  return out
+  return Object.fromEntries(out)
 }

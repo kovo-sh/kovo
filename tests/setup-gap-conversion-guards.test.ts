@@ -164,7 +164,10 @@ describe('field_scope_rls through one kovo.prove call', () => {
   for (const [name, script] of [
     ['setup thunk, params thunk, control', FIELD_SCOPE_SCRIPT],
     ['recorded setup, static params, recorded control', recordedScript(`${PARAMS}, control: base`)],
-    ['recorded setup, static params, roles.baseline', recordedScript(`${PARAMS}, roles: { baseline: base }`)],
+    [
+      'recorded setup, static params, roles.baseline',
+      recordedScript(`${PARAMS}, roles: { baseline: base }`),
+    ],
   ] as const) {
     it(`${name}: the leaking twin confirms, the masked clean twin rejects (0 FP)`, async t => {
       const leak = await prove(t, docsApp('vulnerable'), script)
@@ -181,7 +184,11 @@ describe('field_scope_rls through one kovo.prove call', () => {
   for (const [name, extra, problem] of [
     ['a slot kovo.prove marks itself', 'roles: { beforeRead: base }', /pass before/],
     ['the control', 'roles: { control: base }', /pass control/],
-    ['a thunk', "roles: { baseline: () => owner.fetch('/docs/' + id) }", /already recorded response/],
+    [
+      'a thunk',
+      "roles: { baseline: () => owner.fetch('/docs/' + id) }",
+      /already recorded response/,
+    ],
     ['an unknown slot', 'roles: { fieldPath: base }', /not a settlement slot/],
     ['an unrecorded id', "roles: { baseline: 'no-such-exchange' }", /not a recorded exchange/],
   ] as const) {
@@ -194,7 +201,7 @@ describe('field_scope_rls through one kovo.prove call', () => {
 
   it('a twins call refuses a params thunk and recorded roles', async t => {
     for (const [extra, problem] of [
-      ["params: id => ({ objectId: id })", /params thunk names one setup value/],
+      ['params: id => ({ objectId: id })', /params thunk names one setup value/],
       ['roles: { baseline: base }', /roles are recorded arms/],
     ] as const) {
       const script = `
@@ -214,12 +221,17 @@ describe('role-slot gaps name every slot at once', () => {
   const ex = (roleTag: string) => ({ actorPersona: 'owner', roleTag })
   const one = { min: 1, max: 1 }
   const gapOf = (tags: readonly string[]) =>
-    arityRoleSlotGap(['owner'], tags.map(ex), oracleModeContractsOf('app_stated_limits', undefined), {
-      baseline: one,
-      varied: one,
-      recheck: one,
-      entitled: { min: 0, max: 1 },
-    })
+    arityRoleSlotGap(
+      ['owner'],
+      tags.map(ex),
+      oracleModeContractsOf('app_stated_limits', undefined),
+      {
+        baseline: one,
+        varied: one,
+        recheck: one,
+        entitled: { min: 0, max: 1 },
+      },
+    )
 
   it('two arms in a single slot are ambiguous, never missing', () => {
     const gap = gapOf(['baseline', 'varied', 'varied', 'recheck'])
@@ -235,10 +247,23 @@ describe('role-slot gaps name every slot at once', () => {
   })
 
   for (const [oracle, arms, code, named] of [
-    ['app_stated_limits', ['baseline', 'varied', 'varied', 'recheck'], 'ambiguous_witness_role', /varied/],
+    [
+      'app_stated_limits',
+      ['baseline', 'varied', 'varied', 'recheck'],
+      'ambiguous_witness_role',
+      /varied/,
+    ],
     [
       'xff_ratelimit_bypass',
-      ['baseline', 'baseline', 'baseline', 'spoofed', 'spoofed', 'spoofedFollowUp', 'postSpoofControl'],
+      [
+        'baseline',
+        'baseline',
+        'baseline',
+        'spoofed',
+        'spoofed',
+        'spoofedFollowUp',
+        'postSpoofControl',
+      ],
       'ambiguous_witness_role',
       /spoofed/,
     ],

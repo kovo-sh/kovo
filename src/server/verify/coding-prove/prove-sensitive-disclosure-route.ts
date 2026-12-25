@@ -201,10 +201,7 @@ export async function prepareSensitiveDisclosure({
   const claim = claimOf(core, state, mode)
   if (claim.kind === 'gap')
     return settled(
-      withRejectFacts(
-        rejectedSettlement(pathTemplate, claim.reasonCode, claim.hint),
-        claim.facts,
-      ),
+      withRejectFacts(rejectedSettlement(pathTemplate, claim.reasonCode, claim.hint), claim.facts),
     )
   // The producer cites each exposure's latest anonymous replay after the owner arm (the host records it here).
   for (const exposure of claim.exposures) await armPlannedAnonReplay(core, state, input, exposure)
