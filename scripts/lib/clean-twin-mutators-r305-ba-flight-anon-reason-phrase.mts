@@ -177,7 +177,7 @@ export const R305_BA_FACTORIES: {
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
-  order: 100,
+  order: 51,
   variants: R305_BA_VARIANTS,
   factories: R305_BA_FACTORIES,
   families: {
