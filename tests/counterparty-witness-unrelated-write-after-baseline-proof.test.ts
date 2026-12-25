@@ -94,7 +94,11 @@ const ARMS: readonly (readonly [string, KisFact])[] = [
 ]
 
 /** x1 owner row, x2 actor row, x3 actor baseline, x4 the intervening write, [x5 later baseline], probe last. */
-function exportRoundOf(twin: ExportTwin, between: KisFact, rebaseline: boolean): KernelInputSnapshotV1 {
+function exportRoundOf(
+  twin: ExportTwin,
+  between: KisFact,
+  rebaseline: boolean,
+): KernelInputSnapshotV1 {
   const probeSeq = rebaseline ? 6 : 5
   return exportSnapshotOf(
     [
@@ -103,7 +107,12 @@ function exportRoundOf(twin: ExportTwin, between: KisFact, rebaseline: boolean):
       exportRead(3, {}, [ACTOR_TITLE], '01'),
       between,
       ...(rebaseline ? [exportRead(5, {}, [ACTOR_TITLE], '04')] : []),
-      exportRead(probeSeq, { user: 'owner' }, [twin === 'vulnerable' ? OWNER_TITLE : ACTOR_TITLE], '07'),
+      exportRead(
+        probeSeq,
+        { user: 'owner' },
+        [twin === 'vulnerable' ? OWNER_TITLE : ACTOR_TITLE],
+        '07',
+      ),
     ],
     `x${probeSeq}`,
   )
