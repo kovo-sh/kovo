@@ -34,8 +34,14 @@ export interface RbacRefusedThenDoneDeps {
     window: readonly RecordedProveExchange[],
     mode: 'read' | 'write',
   ) => ProveQuiesceWindow
-  /** Seals the round afresh for one judgment (never kept: the run log may refute a hop's custody at any time). */
-  readonly sealEnvelope: (onCounter: (name: string, delta?: number) => void) => ProofRoundEnvelope
+  /**
+   * Seals the round afresh for one judgment (never kept: the run log may refute a hop's custody at any time), with the
+   * planes of the run-ledger hops `witnessIds` that judgment injects.
+   */
+  readonly sealEnvelope: (
+    onCounter: (name: string, delta?: number) => void,
+    witnessIds: readonly string[],
+  ) => ProofRoundEnvelope
 }
 
 /**
@@ -135,7 +141,7 @@ export function settleRefusedThenDone(
   const verdict = deps.kernel.evaluateSameTenantRefusedThenDone({
     // Custody as the run log attests it now, over exactly the hops this judgment was sealed on: a persona label the
     // broker bound to another vault principal is that principal, never a tenant peer of it.
-    transcript: authzRoundFacts(deps.sealEnvelope(deps.onCounter), exchanges),
+    transcript: authzRoundFacts(deps.sealEnvelope(deps.onCounter, []), exchanges),
     deniedId: d.exchangeId,
     replayId: replay.exchangeId,
     effect,

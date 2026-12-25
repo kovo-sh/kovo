@@ -28,6 +28,7 @@ import {
   proveDispositionOf,
   type ProveDispositionKind,
 } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
+import { HostHop, withHostHop } from '../src/server/verify/coding-prove/prove-host-hop.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { scriptCodeFrameOf } from '../src/server/verify/coding-prove/prove-ts-typecheck.ts'
 import {
@@ -70,7 +71,8 @@ function recordScript(script: string): RecordedProveExchange[] {
   const out: RecordedProveExchange[] = []
   const file = proveScriptFilenameOf(1)
   function http(): void {
-    const ex = exchange(out.length + 1, 403)
+    const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 })
+    const ex = withHostHop(exchange(out.length + 1, 403), hop)
     stampScriptCall(ex, captureScriptCall(http, file, 'kovo.http'))
     out.push(ex)
   }

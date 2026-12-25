@@ -82,7 +82,14 @@ function cellFormOf(engine: DbEngine, r: JsonRow): DbCellForm {
 }
 
 /** SQLite's own identifier comparison: ASCII letters fold, every other character is itself. */
-const asciiFold = (name: string): string => name.replace(/[A-Z]/g, c => c.toLowerCase())
+const asciiFold = (name: string): string => {
+  let folded = ''
+  for (let i = 0; i < name.length; i += 1) {
+    const code = name.charCodeAt(i)
+    folded += String.fromCharCode(code >= 0x41 && code <= 0x5a ? code + 0x20 : code)
+  }
+  return folded
+}
 
 /** The spelling among `names` of the one identifier the engine takes `name` for; `name` itself when it is none. */
 type Resolve = (names: Iterable<string>, name: string) => string

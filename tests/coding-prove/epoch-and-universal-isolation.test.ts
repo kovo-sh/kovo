@@ -127,13 +127,16 @@ async function settledOnce(t: TestContext, twin: Twin) {
     ...write(TARGET, String(mint)),
     role: 'probe',
   })
-  const armsFor = (probe: RecordedProveExchange, before: RecordedProveExchange) =>
-    completeTenancyCausalArms(core, state, probe, {
+  const armsFor = async (probe: RecordedProveExchange, before: RecordedProveExchange) => {
+    const arms = await completeTenancyCausalArms(core, state, probe, {
       mode: 'write',
       owner: before,
       beforeRead: before,
       afterRead: undefined,
     })
+    if (arms.kind !== 'completed') assert.fail(arms.hint)
+    return arms
+  }
   const { afterRead: afterRead1 } = await armsFor(probe1, beforeRead)
   assert.ok(afterRead1 && afterRead1.seq > probe1.seq)
   const rebracket = () =>

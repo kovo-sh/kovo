@@ -58,12 +58,16 @@ import {
   type RoleSlotEvidence,
 } from './prove-rejection-browser-checklist.ts'
 import { clipperOf, traceOf } from './prove-rejection-trace.ts'
+import type { HostHopCarrier } from './prove-host-hop.ts'
 
 /** Per-exchange trace lines (sibling module; re-exported for existing importers). */
 export { traceOf } from './prove-rejection-trace.ts'
 
-/** One host-recorded round exchange (raw script-authored request + resolved wire request + response). */
-export interface RecordedProveExchange {
+/**
+ * One host-recorded round exchange (raw script-authored request + resolved wire request + response), with the host-only
+ * plane its commit attached (`prove-host-hop.ts`).
+ */
+export interface RecordedProveExchange extends HostHopCarrier {
   readonly exchangeId: string
   readonly seq: number
   readonly origin: string
@@ -134,13 +138,14 @@ function decisiveProbeOf(
   round: RoundProbeSource<RecordedProveExchange>,
 ): ProofDecisiveProbe | null {
   const probe = probeExchangeOf(round)
-  if (probe === undefined) return null
+  const anchor = roundProbeAnchorOf(round)
+  if (probe === undefined || anchor.kind === 'ambiguous') return null
   const { method, dispatch } = dispatchIdentityOf(probe)
   return {
     probeMethod: method,
     dispatch,
     wireRoute: wireRouteOf(probe),
-    probeAnchor: roundProbeAnchorOf(round).kind,
+    probeAnchor: anchor.kind,
     persona: probe.actorPersona,
     protocolOp: protocolOpOf(probe),
   }

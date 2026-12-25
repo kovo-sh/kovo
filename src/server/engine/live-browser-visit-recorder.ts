@@ -11,15 +11,20 @@
  * opens its span on the run's dispatch-order ledger BEFORE the broker send, and closes it here when its host fact lands:
  * a page write sent inside a proof window but answered after its readback keeps its true send mark (never completion
  * order). The ledger feed reads that attested mark as the hop's `dispatchedAfter`; an unadmitted hop keeps `0`.
+ *
+ * A visit may dial a lab fork, whose grants and refusals never happened on the live target: its hop persists under that
+ * fork and feeds only that fork's role-denial ledger (`roleDenialLedgerOf`; none open: no ledger at all). A hop no wire
+ * tap attested a universe for is persisted without one and cuts its origin's canonical veto transcript (fail closed).
  */
 import {
   bindBrowserDispatchOpener,
-  takeVisitDispatchSpan,
+  takeVisitDispatch,
   type BrowserDispatchSpan,
 } from '../boundary/browser/wire-tap-dispatch-span.ts'
-import { takeVisitRawCustody } from '../boundary/browser/wire-tap-raw-custody.ts'
+import type { VisitExchangeSink } from '../boundary/browser/wire-tap-page-response.ts'
 import type { BrokerExchangeResult, Grant } from '../boundary/transport/broker.ts'
-import { octetFaithfulResponseBody } from '../boundary/transport/broker-octet-text.ts'
+import { octetFaithfulResponseBody } from '../boundary/transport/broker-response-custody.ts'
+import { exchangeUniverseIdOf } from '../core/ids/exchange-universe.ts'
 import type { SeamCounter } from '../core/ports/run-graph.ts'
 import type { ExchangeOriginKind } from '../evidence-provenance.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
@@ -30,24 +35,25 @@ import {
 import { bodyTruncatedMark } from '../verify/coding-prove/prove-web-response.ts'
 import { liveExchangeWallClock } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 import { sessionExpiredOf } from './live-egress.ts'
-import { factActorWitnessOf } from './live-egress-witness-fields.ts'
+import {
+  factActorWitnessOf,
+  type LiveRoleDenialSink,
+  roleDenialLedgerOf,
+} from './live-egress-witness-fields.ts'
 import {
   credentialCustodySnapshotOf,
   recordFactCredentialCustody,
 } from '../verify/fact-credential-custody.ts'
-import {
-  createAttestedBrowserLedgerFeed,
-  type BrowserLedgerSink,
-} from './live-role-denial-alive.ts'
+import { createAttestedBrowserLedgerFeed } from './live-role-denial-alive.ts'
 
 export interface BrowserVisitRecorderDeps {
   /** `scopePolicy`: the run scope object the wire tap's hops resolve this run's dispatch opener by. */
   readonly grant: Pick<Grant, 'personas' | 'scopePolicy'>
   readonly factLog: HostFactLog
-  /** The run's canonical exchange recorder; returns the persisted exchange id. */
-  readonly persist: (exchange: BrokerExchangeResult) => string
-  /** The run's live role-denial ledger: attested visits record; a dropped visit cuts its origin's veto transcript. */
-  readonly roleDenialLedger: BrowserLedgerSink
+  /** The run's canonical exchange recorder (`forkId`: the universe the hop ran in, absent = unattested); returns its id. */
+  readonly persist: (exchange: BrokerExchangeResult, forkId: string | undefined) => string
+  /** The run's live role-denial ledgers: attested visits record; a dropped visit cuts its origin's veto transcript. */
+  readonly liveRoleDenial: LiveRoleDenialSink
   /** The run's seam counter sink (`dispatch_ledger.browser_dispatch_opened` per opened pre-send span). */
   readonly count: (name: SeamCounter) => void
 }
@@ -62,34 +68,34 @@ const BROWSER_DISPATCH_UNADMITTED_COUNTER =
 
 export interface BrowserVisitRecorder {
   /** `bindLiveSeamBrowser`'s `onExchange`: persist, stamp in the fact log, feed the ledger; returns the exchange id. */
-  record(exchange: BrokerExchangeResult): string
-  /** Visits dropped from the ledger as unattested (no wire-tap fingerprint or no host fact-log stamp); each cuts its origin. */
+  readonly record: VisitExchangeSink
+  /** Visits dropped from the ledger as unattested (no wire-tap fingerprint, universe or host fact-log stamp); each cuts its origin. */
   readonly dropped: number
 }
 
 export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): BrowserVisitRecorder {
   const { grant, factLog } = deps
-  const feed = createAttestedBrowserLedgerFeed(deps.roleDenialLedger)
+  let dropped = 0
   const ledger = originDispatchLedgerOf(factLog)
   // The ledger dispatch behind each span the wire tap opened (it holds the span; only this recorder closes it).
   const opened = new WeakMap<BrowserDispatchSpan, OriginDispatch>()
   if (grant.scopePolicy)
-    bindBrowserDispatchOpener(grant.scopePolicy, (origin, method) => {
-      const dispatch = ledger.dispatch(origin, method)
+    bindBrowserDispatchOpener(grant.scopePolicy, (origin, method, universe) => {
+      const dispatch = ledger.dispatch(origin, method, universe)
       opened.set(dispatch, dispatch)
       deps.count(BROWSER_DISPATCH_OPENED_COUNTER)
       return dispatch
     })
   return {
-    record(x) {
-      const span = takeVisitDispatchSpan(x)
-      const dispatch = span ? opened.get(span) : undefined
-      const exchangeId = deps.persist(x)
+    record(x, raw) {
+      const hop = takeVisitDispatch(x)
+      const universe = hop?.universe ?? null
+      const dispatch = hop?.span ? opened.get(hop.span) : undefined
+      const exchangeId = deps.persist(x, universe ? exchangeUniverseIdOf(universe) : undefined)
       const credKey = x.personaHandle,
         pRec = credKey ? grant.personas?.get(credKey) : undefined
       const requestBody = x.reqBody?.text ?? null
-      // Pre-redaction wire bytes + headers for host custody only; `persist(x)` keeps the redacted projection.
-      const raw = takeVisitRawCustody(x)
+      // `raw`: pre-redaction wire bytes + headers for host custody only; `persist(x)` keeps the redacted projection.
       const traceBody = raw?.body ?? x.body,
         traceHeaders = { ...(raw?.headers ?? x.respHeaders), ...bodyTruncatedMark(x) }
       const factBody = octetFaithfulResponseBody(x) ?? traceBody
@@ -123,9 +129,13 @@ export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): Brow
       const dispatchedAfter = fact && outcome === 'recorded' ? ledger.dispatchedAfterSeq(fact) : 0
       const custody = credentialCustodySnapshotOf(x)
       if (fact) recordFactCredentialCustody(fact, custody) // EP-PROBE-ISO P0-2: the hop's immutable identity
+      if (universe?.kind === 'fork') deps.count('rbac.live_denial_ledger.fork_excluded')
+      const denials = roleDenialLedgerOf(deps.liveRoleDenial, universe ?? { kind: 'canonical' })
+      if (denials === null) return exchangeId
+      const feed = createAttestedBrowserLedgerFeed(denials)
       feed.feed({
         credentialFingerprint: custody.kind === 'attested' ? custody.fingerprint : undefined,
-        factLogSeq: fact?.seq,
+        factLogSeq: universe === null ? undefined : fact?.seq,
         exchange: {
           exchangeId,
           origin: x.origin,
@@ -148,10 +158,11 @@ export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): Brow
           ),
         },
       })
+      dropped += feed.dropped
       return exchangeId
     },
     get dropped() {
-      return feed.dropped
+      return dropped
     },
   }
 }

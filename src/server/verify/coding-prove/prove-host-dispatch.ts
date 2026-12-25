@@ -24,6 +24,7 @@ import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { anonTargetRoutingHeaders } from './prove-anon-replay-headers.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import { committedHostHopOf } from './prove-host-hop.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import { wireRouteOf } from './prove-wire-diff.ts'
 import { WS_EXCHANGE_METHOD as WS_METHOD } from './prove-ws-fact.ts'
@@ -54,17 +55,18 @@ import {
 import { httpMisuse, refuseCredentialPlaceholders } from './prove-hop-placeholder-guard.ts'
 import { rideAutoReauth } from './prove-carrier-projection.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
+import type { ProveWireBody } from './prove-http-body.ts'
 import {
   proveWireBodyHandleCarrier,
   proveWireBodyOf,
   proveWireBodyTranscript,
-  type ProveWireBody,
-} from './prove-wire-body.ts'
+} from './prove-recorded-wire-body.ts'
 import {
   roundHopQuiesceOf,
   yieldRoundSubspanHold,
   type ProveHopQuiesce,
 } from './prove-round-quiesce.ts'
+import { roundHoldOn } from './prove-round-origin-lease.ts'
 import { hopPlantOf } from './prove-quiet-window.ts'
 import { hopMintHandlesOf } from './prove-hop-mint-handles.ts'
 import { drainPageCreateLanding } from './prove-page-create-span.ts'
@@ -135,6 +137,7 @@ export async function dispatchPreparedExchange(
       prepared.resolvedUrl.origin,
       prepared.signal,
       prepared.plant,
+      prepared.dial,
     )
     // A chain value hop's ablation decoy is answered strictly before the real request reaches the transport. The real
     // hop rides the decoy's LIVE admission: a throttled decoy may have yielded the round's hold and re-resolved it.
@@ -319,8 +322,8 @@ async function prepareHop(
   // and its DB pre-window.
   const { origin } = resolvedUrl
   const secrets = await atUnspentFactorStep(core, state, signal, check, wait => {
-    const lease = core.roundLeases.get(state.session)?.get(origin)?.settled
-    if (typeof lease === 'string') yieldRoundSubspanHold(core, state.session, origin, lease)
+    const lease = roundHoldOn(core, state.session, origin, dial)?.settled
+    if (typeof lease === 'string') yieldRoundSubspanHold(core, state.session, origin, lease, dial)
     return wait()
   })
   if (secretPlane.kind === 'substitute_vault' && secrets.kind === 'carried')
@@ -438,10 +441,10 @@ async function sendAdmittedExchange(
   const origin = p.resolvedUrl.origin
   const aroundWait = async (wait: () => Promise<void>): Promise<void> => {
     if (admission.kind !== 'round_lease') return wait()
-    yieldRoundSubspanHold(core, state.session, origin, admission.leaseToken)
+    yieldRoundSubspanHold(core, state.session, origin, admission.leaseToken, p.dial)
     await wait()
     // Re-resolve: the held lease (quiet window / not yielded), else a fresh hold (or lock-free admission).
-    admission = await roundHopQuiesceOf(core, state, origin, p.signal, p.plant)
+    admission = await roundHopQuiesceOf(core, state, origin, p.signal, p.plant, p.dial)
   }
   const { res, wire } = await sendThroughThrottle(
     core,
@@ -578,7 +581,7 @@ export function recordPreparedExchange(
   })
   if (committed.wireRequestBody) core.onCounter?.(WIRE_BODY_SEALED_COUNTER)
   recordForkScope(state, committed.exchangeId, p)
-  if (wire.jarSnapshot) state.jarSnapshots.set(committed.exchangeId, wire.jarSnapshot)
+  if (wire.jarSnapshot) committedHostHopOf(committed).stampJarSnapshot(wire.jarSnapshot)
   return committed
 }
 

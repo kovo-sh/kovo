@@ -443,7 +443,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       leaseToken:
         req.leaseToken !== undefined && origin === hop.initialOrigin ? req.leaseToken : null,
       mutating: this.isMutatingMethod(method, req.body),
-      signal,
+      ...{ signal, forkDial: req.forkDial ?? null },
     })
   }
 

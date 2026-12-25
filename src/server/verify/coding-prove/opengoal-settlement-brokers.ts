@@ -60,7 +60,7 @@ import {
 } from './prove-missing-auth-witness.ts'
 import { recordedProbeModeOf } from './prove-universal-intent.ts'
 import { ProveHttpBodyError } from './prove-http-body.ts'
-import { replayProveWireBody, retagRecordedExchange } from './prove-wire-body.ts'
+import { replayProveWireBody, retagRecordedExchange } from './prove-recorded-wire-body.ts'
 import {
   type AnonControlOutcome,
   sendCustodiedAnonControl,

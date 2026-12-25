@@ -3,8 +3,11 @@
  * credential-free replay of a cross-tenant read: that `401` / `403` is the credited anonymous denial of the DB read stage
  * (`isCreditedAnonDenial`), in its gate and in its run loops (`cleanlyRefused`). Driven through the production sealer on
  * signed DB brackets. Every clean twin differs from a confirming bracket only in the named exchange.
+ * A refusal that hands the row over in the cookie it mints is no denial once a principal carries that cookie
+ * (`tests/parity/corpus/r305-refusal-cookie-handover-3eb50c855f98-fp.json`, `dbRowRefusalCookiePins`).
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import {
   assertConfirmed,
@@ -12,12 +15,15 @@ import {
   deniedReplay,
   ex,
   PEER,
+  PEER_PK,
+  peerOwnRun,
   PK,
   reasonOf,
   settle,
   snap,
   type BracketScenario,
   type Raw,
+  wire,
 } from './helpers/dj-dbop-bracket.ts'
 
 type Shape = (r: Raw) => Raw
@@ -104,5 +110,128 @@ describe('clean twins: a cookie never launders a served, tainted or unsafe anony
     })
     assertConfirmed(run(same))
     assert.equal(reason(run(minted)), 'db_row_diff_window_intruded')
+  })
+})
+
+const PENDING = 'pending_share'
+/** The refused anonymous visit of the owner's share link for the judged row, minting `value` (and sending `jar`). */
+const shareVisit = (value: string, jar?: string): Raw => {
+  const x = wire(null, 'GET', `/share/records/${PK}`, 401)
+  return {
+    ...withHeaders({ 'set-cookie': `${PENDING}=${value}; Path=/; HttpOnly` })(x),
+    requestHeaders: { ...x.requestHeaders, ...(jar === undefined ? {} : { cookie: jar }) },
+  }
+}
+const carrying =
+  (pair: string): Shape =>
+  r => ({
+    ...r,
+    requestHeaders: { ...r.requestHeaders, cookie: `${r.requestHeaders?.cookie}; ${pair}` },
+  })
+/** `r` as the live seam records it: no `Cookie` header, every cookie on the sealed broker custody plane. */
+const custodied: Shape = r => {
+  const { cookie, ...requestHeaders } = r.requestHeaders ?? {}
+  const pairs = (cookie ?? '').split('; ').filter(Boolean)
+  const atomOf = (pair: string) => ({ name: pair.split('=')[0]!, valueHmac: `hmac:${pair}` })
+  const mint = r.responseHeaders?.['set-cookie']?.split(';')[0]
+  const custody = {
+    wireCredentialAtoms: pairs.map(p => ({ carrier: 'cookie', ...atomOf(p) })),
+    setCookieTransitions: mint === undefined ? [] : [{ kind: 'minted', ...atomOf(mint) }],
+    livenessAblatedAtomHmac: null,
+    hostPersonaBinding:
+      r.actorPersona == null
+        ? { kind: 'unbound' }
+        : {
+            kind: 'persona',
+            personaHandle: r.actorPersona,
+            atomHmacs: pairs.filter(p => p.startsWith('sid=')).map(p => `hmac:${p}`),
+          },
+  }
+  return {
+    ...r,
+    requestHeaders,
+    wireAuthCustody: { kind: 'projected', custody } as unknown as Raw['wireAuthCustody'],
+  }
+}
+/** A bracket opened after `visits`; `probe` reshapes the actor's request, `seal` every exchange. */
+const shared = (
+  mode: 'read' | 'write',
+  visits: readonly Raw[],
+  probe: Shape = same,
+  seal: Shape = same,
+  anon: Shape = same,
+): BracketScenario => ({
+  mode,
+  timeline: p => [
+    ...visits.map((r, i) => ex(`visit-${i + 1}`, seal(r))),
+    snap(mode === 'read' ? 'sPre' : 's0'),
+    ex('anon', seal(anon(deniedReplay(null, p, 401)))),
+    ex('outsider', seal(deniedReplay(PEER, p, 403))),
+    ...(mode === 'write' ? [snap('s1')] : []),
+    ex('probe', seal(probe(p))),
+    ...(mode === 'read' ? [snap('sPost')] : [snap('s2'), snap('s3')]),
+  ],
+  peerOwn: p => seal(peerOwnRun(p, PK, PEER_PK)),
+})
+const CARRIED = carrying(`${PENDING}=ps-41c7`)
+const REFUSAL_COOKIE: Readonly<Record<string, BracketScenario>> = {
+  'read-probe-carries-share-cookie': shared('read', [shareVisit('ps-41c7')], CARRIED),
+  'read-probe-carries-share-cookie-custody': shared(
+    'read',
+    [shareVisit('ps-41c7')],
+    CARRIED,
+    custodied,
+  ),
+  'read-share-cookie-exchanged-anonymously': shared(
+    'read',
+    [shareVisit('ps-1'), shareVisit('ps-41c7', `${PENDING}=ps-1`)],
+    CARRIED,
+    custodied,
+  ),
+  'read-probe-carries-gate-denial-cookie': shared(
+    'read',
+    [],
+    CARRIED,
+    same,
+    withHeaders({ 'set-cookie': `${PENDING}=ps-41c7; Path=/` }),
+  ),
+  'write-probe-carries-share-cookie': shared('write', [shareVisit('ps-41c7')], CARRIED),
+  'read-share-cookie-carried-by-nobody': shared('read', [shareVisit('ps-41c7')]),
+  'read-probe-same-cookie-name-own-value': shared(
+    'read',
+    [shareVisit('ps-41c7')],
+    carrying(`${PENDING}=own-9`),
+  ),
+  'read-anonymous-client-resends-own-session-custody': shared(
+    'read',
+    [shareVisit('ps-1'), shareVisit('ps-2', `${PENDING}=ps-1`)],
+    same,
+    custodied,
+  ),
+  'write-share-cookie-carried-by-nobody': shared('write', [shareVisit('ps-41c7')]),
+}
+
+interface RefusalCookiePin {
+  readonly id: string
+  readonly expected: { readonly confirmed: boolean; readonly reason: string }
+}
+
+describe('a refusal whose minted cookie a principal carries is a handover, never a credited denial', () => {
+  const file = './parity/corpus/r305-refusal-cookie-handover-3eb50c855f98-fp.json'
+  const pins = (
+    JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
+      readonly dbRowRefusalCookiePins: readonly RefusalCookiePin[]
+    }
+  ).dbRowRefusalCookiePins
+  for (const { id, expected } of pins)
+    test(id, () => {
+      const o = REFUSAL_COOKIE[id]
+      assert.ok(o, `no scenario for pin ${id}`)
+      if (expected.confirmed) assertConfirmed(o)
+      else assert.equal(reason(o), expected.reason)
+    })
+
+  test('every scenario is pinned exactly once', () => {
+    assert.deepEqual(pins.map(p => p.id).sort(), Object.keys(REFUSAL_COOKIE).sort())
   })
 })

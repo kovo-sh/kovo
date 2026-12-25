@@ -144,17 +144,16 @@ export interface CodingProveHostOptions {
   readonly allowedOrigins?: readonly string[]
   /**
    * Single-hop brokered send: MUST NOT follow redirects (each recorded exchange pairs one request with
-   * its own response + exchange id). `signal` aborts the round's in-flight sends on script timeout. A transport that
-   * carries `multipartParts` / `bodyBase64` as raw bytes declares `byteBodies: true`; otherwise binary bodies must be
-   * valid UTF-8 text (anything else fails closed as `binary_body_requires_byte_transport`).
+   * its own response + exchange id). `signal` aborts the round's in-flight sends on script timeout. The transport puts
+   * `multipartParts` / `bodyBase64` on the wire as raw bytes.
    */
-  readonly send: ((
+  readonly send: (
     persona: string,
     req: ProveHopRequest,
     signal: AbortSignal,
     /** Per-exchange host custody stamper; a fact-log recording transport binds it to the recorded exchange id. */
     custody?: ProveExchangeStamper,
-  ) => Promise<RuntimeHttpResponse>) & { readonly byteBodies?: boolean }
+  ) => Promise<RuntimeHttpResponse>
   /** Configured run personas; any other persona (except unauthenticated aliases) is refused. */
   readonly personas: readonly CodingProvePersonaInfo[]
   /** Fact-log custody terminal settlement reads (`unbound` => terminal rounds settle `fact_log_unbound`). */
@@ -209,10 +208,12 @@ export interface CodingProveHostOptions {
   readonly statementJournal: ProveStatementJournalPort
 }
 
-/** One round session's lease on one origin: the pending acquisition, then its token (released at round end). */
+/** One round session's lease on one barrier lane (`roundPlaneLanesOf`): the pending acquisition, then its token (released at round end). */
 export interface RoundQuiesceHold {
   readonly pending: Promise<string>
   settled: string | null
+  /** The lab fork whose own lane it holds; `null`: a target origin's lane. */
+  readonly forkId: string | null
 }
 
 /**
@@ -299,7 +300,6 @@ export interface ProveHostCore {
   /** Run-scoped `kovo.users.disposable()` pool (lease ordinals + retired leases) and the vault pool user slots. */
   readonly disposablePool: DisposableRunPool
   readonly wire: {
-    readonly byteBodies: boolean
     readonly endSession: ProveSessionEnd
     readonly sessionEndingRounds: ProveSessionEndingRoundPort
     readonly redeemedTokens: ProveRedeemedTokenPort
@@ -336,7 +336,6 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     sourceRepo: opts.sourceRepo,
     kernelSnapshots: opts.kernelSnapshots,
     wire: {
-      byteBodies: opts.send.byteBodies === true,
       endSession: opts.endSession,
       sessionEndingRounds: opts.sessionEndingRounds,
       redeemedTokens: opts.redeemedTokens,

@@ -9,7 +9,9 @@ import type { RepoInvariant } from '../check-repo-invariants.mts'
 const QUEUE = 'scripts/lib/merge-train-queue.mjs'
 const DISPATCHERS = [
   'scripts/kovo-dispatch.mjs',
+  'scripts/lib/kovo-dispatch-auto-repair.mts',
   'scripts/lib/kovo-dispatch-dag.mjs',
+  'scripts/lib/kovo-dispatch-dag-red-main.mts',
   'scripts/lib/merge-train-land.mts',
 ] as const
 const REV_PARSE =

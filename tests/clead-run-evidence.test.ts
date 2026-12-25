@@ -59,6 +59,7 @@ import { kx, ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-p
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
 import { bodylessExchange, wireSummariesOf } from './helpers/run-wire-summaries.ts'
+import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const stripped = JSON.parse(strippedSnapshotRow().snapshotJson) as KernelInputSnapshotV1
 const publicTwin: KernelInputSnapshotV1 = {
@@ -189,9 +190,10 @@ describe('2. one settlement per witness', () => {
     ...{ rejectCode: 'missing_role_restriction_premise', admitClass: 'premise_gap' },
     ...{ exchangeIds: [], evidence: {} },
   } as unknown as StoredVerificationLead
-  const clean = capsuleOf([PROBE, PEER])
+  const ROUND = [PROBE, PEER, ...rankedAbove(PEER, PROBE)]
+  const clean = capsuleOf(ROUND)
   /** SYNTHETIC: the actor's own mint in the body, in a round the kernel vetoed on an authority change. */
-  const own = capsuleOf([PROBE, PEER], {
+  const own = capsuleOf(ROUND, {
     reasonCode: 'intervening_role_mutation',
     canaries: [{ value: 'Plan', ownerPersona: 'member_a', ownerTenant: 'team-a' }],
   } as unknown as Partial<KernelInputSnapshotV1>)

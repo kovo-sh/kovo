@@ -6,15 +6,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { buildMultipartBody } from '../src/server/verify/coding-prove/prove-http-body.ts'
+import { type ProveWireBody } from '../src/server/verify/coding-prove/prove-http-body.ts'
 import {
   type RecordedProveExchange,
   traceOf,
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import {
-  proveWireBodyRequestText,
-  type ProveWireBody,
-} from '../src/server/verify/coding-prove/prove-wire-body.ts'
+import { proveWireBodyRequestText } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
+import { multipartWireOf } from './helpers/multipart-wire.ts'
 
 const TOKEN_VALUE = 'kovo_tc_formfieldvalue_7f3a'
 
@@ -66,8 +64,8 @@ describe('prove rejection trace: form field keys in sent:[…]', () => {
     assert.equal(sentOf(ex), 'draft,title,tags,_csrf')
   })
 
-  it('text-transport multipart body lists part names (file parts included)', () => {
-    const built = buildMultipartBody([
+  it('a multipart wire body lists part names (file parts included)', () => {
+    const built = multipartWireOf([
       { name: 'caption', value: TOKEN_VALUE },
       { name: 'upload', filename: 'a.txt', content: 'abc', contentType: 'text/plain' },
     ])

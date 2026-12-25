@@ -1167,7 +1167,7 @@ http.createServer((req, res) => {
       const reload = await session.navigate(origin + "/dashboard")
       if (path(reload.url) !== "/dashboard" || session.lastError()) fail("authenticated /dashboard reload bounced to " + path(reload.url))
       const bundle = await session.completeCapture()
-      const cookies = bundle.storageState?.cookies ?? []
+      const { cookies } = bundle
       const cookie = cookies.find(c => c.name === "kovo_smoke_session")
       if (!cookie) fail(`session cookie was not captured (${cookies.length} cookies)`)
       if (cookie.value !== "sess-" + createHash("sha256").update(pass).digest("hex")) fail("captured session cookie value mismatch")

@@ -18,7 +18,6 @@ import {
 import { MAX_WIRE_BODY_CHARS } from '../src/server/kernel/wire-leaves.ts'
 import { requestPayloadOf } from '../src/server/protocol/wire-payload.ts'
 import { requestBodyViewOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
-import { losslessJsonOf } from '../src/server/verify/coding-prove/prove-lossless-wire-body.ts'
 
 /** The first and last copies agree, so neither the first-wins nor the last-wins reading shows the middle one. */
 const MIDDLE_COPY = '{"k":"a","k":"b","\\u006b":"a"}'
@@ -135,7 +134,10 @@ describe('prove-host request body view', () => {
     )
   })
   it('a bare scalar document is not JSON to the host', () => {
-    for (const text of ['1', 'true', 'null', '']) assert.equal(losslessJsonOf(text), undefined)
-    assert.equal(losslessJsonOf('"s"'), 's')
+    const view = (requestBody: string) =>
+      requestBodyViewOf({ requestBody, requestJson: undefined, requestHeaders: {} })
+    for (const text of ['1', 'true', 'null']) assert.deepEqual(view(text), { kind: 'opaque' }, text)
+    assert.deepEqual(view(''), { kind: 'absent' })
+    assert.deepEqual(view('"s"'), { kind: 'json', node: 's', folded: 's' })
   })
 })

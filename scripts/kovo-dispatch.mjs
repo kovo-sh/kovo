@@ -112,8 +112,8 @@ import { buildMergeCommand, extractMergeErrorSummary, mergeFailureDetail } from 
 import { createDagMergeTrain } from './lib/merge-train-queue.mjs'
 import { DISPATCH_STREAM_RE, STREAM_BRANCH_PREFIX } from './lib/merge-train-stream-key.mts'
 import { ABORT_EXIT_CODE, DONE_PREFIX, KovoDispatchUsageError, RESCUE_MARKER, RESULT_MARKER } from './lib/kovo-dispatch-results.mjs'
-import { defaultGit, extractFinalResult, finalExitCode, formatSummary, parseJobLog, readOr } from './lib/kovo-dispatch-results.mjs'
-import { readJobResult, resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
+import { defaultGit, extractFinalResult, finalExitCode, formatSummary, readOr } from './lib/kovo-dispatch-results.mjs'
+import { readJobLog, readJobResult, resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
 import { RESULT_LOG_UNREADABLE, readWorkerResult } from './lib/worker-result-relay.mts'
 import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
 import { attachDeliverableResume } from './lib/deliverable-retry-resume.mts'
@@ -1792,8 +1792,8 @@ async function executePlan(plan, opts, deps) {
       if (cool) stderr.write(`[kovo-dispatch] POOL_COOLDOWN node=${bj.node} ttl_ms=${cool.ttlMs}\n`)
       // Missing / torn / off-contract (non-JobDoneResultV1) result file == the hook never finished.
       const hook = p.unplanned ? null : parseJobDoneResultV1(readOr(join(resultsDir, `${bj.name}.json`), '')).value
-      let exit = p.unplanned ? 1 : hook ? hook.exit : resolveJobExit(bj.exit ?? 1, parseJobLog(readOr(bj.logPath, '')))
-      let detail = p.unplanned ? 'unplanned-job' : (hook?.detail ?? null)
+      const ended = () => hook ?? resolveJobExit(bj.exit ?? 1, readJobLog(bj.logPath))
+      let { exit, detail } = p.unplanned ? { exit: 1, detail: 'unplanned-job' } : ended()
       let recoveredHead = null // a recovered tip's re-run R3-05 post-merge lane head (recovered-attest.mts)
       // A missing hook result means the post-job checks or --out could not be verified.
       if (!hook && exit === 0 && (p.branch || p.out)) {

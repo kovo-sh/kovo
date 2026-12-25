@@ -27,7 +27,10 @@
  *
  * It ranks the closure by (hops, estimated duration, path). It always selects hop-0, direct path observers and
  * mandatory tests and recorded gate failures (a test the merge train already saw fail for a change overlapping this
- * diff, `gate-failure-history.mts`; never deferred, counted as `promoted` in the reason), then fills a wall-clock budget (`KOVO_PREFLIGHT_TEST_BUDGET_MS`, default 45 s) estimated from
+ * diff, `gate-failure-history.mts`; never deferred, counted as `promoted` in the reason). A test that failed another
+ * stream's merge gate in the last 24 hours is promoted the same way when this change can affect it: it is in the
+ * closure, observes a changed file through a directory walk or non-code path, or is a repo-wide guard the merge gate
+ * always runs. The rest fills a wall-clock budget (`KOVO_PREFLIGHT_TEST_BUDGET_MS`, default 45 s) estimated from
  * `scripts/fast-test-timings.json` / jobs. Closure tests that do not fit are reported as `deferredTests` (truncation telemetry), never silently
  * dropped. Opaque-only reachability (tests reaching an unresolvable loader) is also left to the merge gate.
  * Preflight is advisory: the merge gate stays the authority.
@@ -43,7 +46,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { liveTimingsLocation, readLiveTimings } from './fast-test-timings-live.mts'
 import {
-  promotedGateFailures,
+  promotableGateFailures,
   readGateFailureHistory,
   type GateFailureHistory,
 } from './gate-failure-history.mts'
@@ -54,6 +57,7 @@ import {
   computeImpactedTests,
   dataFileRoute,
   dataReaders,
+  importGraphSession,
   isCodeFile,
   listFastTests,
   toPosixRel,
@@ -154,7 +158,7 @@ export interface PreflightTestOptions {
   readonly jobs: number
   /** Expected suite duration (ms), normally `readExpectedTimings(repoRoot)`. */
   readonly expectedMs: (file: string) => number
-  /** Merge-gate failures already recorded (`readGateFailureHistory`; `NO_GATE_FAILURE_HISTORY` without train state). */
+  /** Merge-gate failures already recorded: read from this host's train state, sent by the coordinator, or none. */
   readonly gateFailures: GateFailureHistory
 }
 
@@ -166,7 +170,7 @@ export interface PreflightTestSelection {
   readonly selectedTests: string[]
   /** Affected tests left to the merge gate because they did not fit the budget (same ordering). */
   readonly deferredTests: string[]
-  /** Concrete-closure distance of every selected / deferred test (a mandatory invariant outside the closure ranks at 0). */
+  /** Concrete-closure distance of every selected / deferred test (a mandatory or promoted suite outside the closure ranks at 0). */
   readonly hopsByTest: Record<string, number>
   readonly estimatedWallMs: number
   readonly budgetMs: number
@@ -348,10 +352,16 @@ export function selectPreflightTests(
       m => inUniverse.has(m.test) && changed.some(f => m.trigger.test(f)),
     ).map(m => m.test)
     // Recorded gate failures of an overlapping change: must-run like a mandatory pin (outside the budget).
-    const promoted = promotedGateFailures(opts.gateFailures, changed).filter(
-      t => inUniverse.has(t) && !pins.includes(t),
+    const recorded = promotableGateFailures(opts.gateFailures, changed)
+    const promoted = recorded.overlap.filter(t => inUniverse.has(t) && !pins.includes(t))
+    const recent = recorded.recent.filter(
+      t => inUniverse.has(t) && !pins.includes(t) && !promoted.includes(t),
     )
-    const mandatory = [...pins, ...promoted]
+    // The repo-guard scan runs only for a recent failure the import graph does not already reach.
+    const unreached = recent.filter(t => !hops.has(t) && !observed.has(t))
+    const guards = new Set(unreached.length > 0 ? importGraphSession().guards(root).tests : [])
+    const promotedRecent = recent.filter(t => !unreached.includes(t) || guards.has(t))
+    const mandatory = [...pins, ...promoted, ...promotedRecent]
     const pinned = new Set(mandatory)
     const closure = universe
       .filter(t => hops.has(t) && !pinned.has(t))
@@ -377,13 +387,14 @@ export function selectPreflightTests(
     const deferredTests: string[] = []
     let totalMs = 0
     // A promoted suite runs outside the budget: its time never pushes a closure suite out of the fill.
+    const offBudget = new Set([...promoted, ...promotedRecent])
     let promotedMs = 0
     for (const t of [...mandatory, ...closure]) {
       const unbudgeted = pinned.has(t) || hops.get(t) === 0 || pathObservers.has(t)
       if (unbudgeted || (totalMs - promotedMs + estMs(t)) / jobs <= opts.budgetMs) {
         selectedTests.push(t)
         totalMs += estMs(t)
-        if (promoted.includes(t)) promotedMs += estMs(t)
+        if (offBudget.has(t)) promotedMs += estMs(t)
       } else deferredTests.push(t)
     }
     const hopsByTest: Record<string, number> = {}
@@ -391,9 +402,10 @@ export function selectPreflightTests(
     const maxHop = Math.max(...selectedTests.map(t => hopsByTest[t]!))
     const estimatedWallMs = Math.round(totalMs / jobs)
     const pinNote = pins.length ? `, mandatory: ${pins.join(', ')}` : ''
-    const unreadable = opts.gateFailures.unreadable
+    const { unreadable } = recorded
     const promotedNote =
-      `; ${promoted.length} promoted from recorded gate failures` +
+      `; ${promoted.length} promoted from recorded gate failures, ` +
+      `${promotedRecent.length} from recent failures of other branches` +
       (unreadable ? ` (${unreadable} unreadable record(s))` : '')
     return result(
       'scoped',
@@ -445,7 +457,7 @@ export function resolveFastTestJobs(
 }
 
 /** `worker-gate.sh --preflight` / pre-enqueue entry: env-resolved budget, runner job count, runner timing model, and
- *  the caller's recorded gate failures (`readGateFailureHistory`). */
+ *  the caller's recorded gate failures (`GateFailureHistory`). */
 export function selectGatePreflightTests(
   root: string,
   changedFiles: readonly string[],

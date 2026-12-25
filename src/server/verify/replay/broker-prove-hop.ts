@@ -24,6 +24,9 @@ import {
   exactScrubbedWireView,
 } from '../../boundary/transport/broker-exact-wire-view.ts'
 import {
+  capturedBodyText,
+  octetFaithfulResponseBody,
+  readCompleteBrokerBody,
   responseBinaryCustodyOf,
   responseCredentialAttestationOf,
   responseEgressAttestationOf,
@@ -32,17 +35,13 @@ import {
   responseTrailersOf,
   responseWireRequestAttestationOf,
 } from '../../boundary/transport/broker-response-custody.ts'
-import {
-  capturedBodyText,
-  readCompleteBrokerBody,
-} from '../../boundary/transport/broker-captured-body.ts'
-import { octetFaithfulResponseBody } from '../../boundary/transport/broker-octet-text.ts'
 import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
 import {
   recordedRequestBody,
   requestBinaryPayloads,
 } from '../../boundary/transport/broker-wire-body.ts'
 import { hostWireAuthCustodyOf } from '../../boundary/transport/wire-auth-atoms.ts'
+import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import { personaHopWireProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
@@ -117,6 +116,7 @@ export async function sendBrokerProveHop(hop: {
   const dispatch = originDispatchLedgerOf(hop.factLog).dispatch(
     brokerRequest.origin,
     brokerRequest.method,
+    egressUniverseOf(brokerRequest.forkDial),
   )
   try {
     const startedAt = Date.now()

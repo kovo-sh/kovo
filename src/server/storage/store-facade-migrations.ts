@@ -16,6 +16,7 @@ import {
   VERIFICATION_LEADS_DDL,
 } from './store-facade-migrations-core.ts'
 import { STORE_MIGRATIONS_V2_TO_V5 } from './store-facade-migrations-early.ts'
+import { findingFingerprintWordsMigration } from './store-facade-migrations-fingerprints.ts'
 import { MODEL_PROVIDERS_MIGRATION } from './store-facade-migrations-providers.ts'
 import { installRunSessionEpoch } from './store-run-session-epoch.ts'
 import { installRunPersonaKeyring } from './store-run-persona-keyring.ts'
@@ -383,5 +384,6 @@ export function buildStoreMigrations(hooks: StoreMigrationHooks): readonly Migra
     RUN_ALLOW_WEB_SEARCH_MIGRATION,
     DROP_DEAD_ARTIFACT_TABLES_MIGRATION,
     MODEL_PROVIDERS_MIGRATION,
+    findingFingerprintWordsMigration(hooks),
   ]
 }

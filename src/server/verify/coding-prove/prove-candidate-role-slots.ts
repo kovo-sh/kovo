@@ -8,7 +8,7 @@
 import type { UniversalRoleSlots } from './oracle-module-contract.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { SealedProveArms } from './prove-sealed-round-facts.ts'
-import { retagRecordedExchange } from './prove-wire-body.ts'
+import { retagRecordedExchange } from './prove-recorded-wire-body.ts'
 
 /**
  * Settle `settle()` with the marked `arms` retagged to `slots` in `exchanges` (in place, restored in `finally`). Any

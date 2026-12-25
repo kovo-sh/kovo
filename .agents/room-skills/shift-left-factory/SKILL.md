@@ -36,7 +36,7 @@ node scripts/kovo-dispatch.mjs --dag "$SCRATCH/shift-left-lenses.json" --pool au
 ## Step 3 — Triangulate, dedup & governed auto-fix
 
 1. **Dedup & confirm:** fingerprint (`file:symbol:class`), drop `knownOpenFingerprints` / `knownFixedFingerprints`,
-   verify exact code path (drop P2s & speculative items), record via `shift-left-gate.mts --record-finding`
+   verify exact code path (drop P2s & speculative items), have one Gemini Neon High seat (`--model neon --mode research --allow-gemini-research`) check every P0/P1 row against live code ([cross-family check](../room-manager/rules/review-models.md)), record confirmed rows via `shift-left-gate.mts --record-finding`
    ([`reference.md` §3](reference.md#3-ledger-recording--sweep-closing-commands)).
 2. **Active leases & `<5s` Rung-1 guard:** re-run `shift-left-gate.mts --json` right before dispatch if fan-out took
    long; NEVER touch `activeLeaseFiles` (leave `open` for Step 4). Every auto-fix brief requires a `<5s` Rung-1

@@ -183,7 +183,7 @@ function sealedJudges(approvedOrigin: string) {
   const send = async (roundId: string, method: string, target: string, runKey = RUN) => {
     const url = new URL(target)
     const address = { address: '203.0.113.7', family: 4 } as const
-    const dial = brokerDialOf({ url, address, forkDial: null, originRemap: null })
+    const dial = brokerDialOf({ url, address, forkDial: null })
     const hop = { kind: 'http_request', plane: 'script_http', method, url, dial } as const
     return (await judges.judgeOf(runKey, roundId).judge(hop, AbortSignal.timeout(5_000))).kind
   }
@@ -219,7 +219,7 @@ describe('live egress judge', () => {
   test('a wss: URL dials 443, a ws: URL 80', () => {
     const address = { address: '203.0.113.7', family: 4 } as const
     const portOf = (raw: string) => {
-      const dial = brokerDialOf({ url: new URL(raw), address, forkDial: null, originRemap: null })
+      const dial = brokerDialOf({ url: new URL(raw), address, forkDial: null })
       return dial.kind === 'pinned' ? dial.port : null
     }
     assert.deepEqual(

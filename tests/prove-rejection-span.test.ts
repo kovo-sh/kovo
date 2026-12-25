@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { Script, createContext } from 'node:vm'
 import { PROVE_SCRIPT_IO_BUDGETS } from '../src/server/verify/coding-prove/prove-io-budgets.ts'
+import { HostHop, withHostHop } from '../src/server/verify/coding-prove/prove-host-hop.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   captureScriptCall,
@@ -53,12 +54,9 @@ function recordScript(
   const out: RecordedProveExchange[] = []
   const file = proveScriptFilenameOf(1)
   function get(): void {
-    const ex = {
-      ...base,
-      exchangeId: `x${out.length + 1}`,
-      seq: out.length + 1,
-      ...rows[out.length],
-    }
+    const id = { exchangeId: `x${out.length + 1}`, seq: out.length + 1 }
+    const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 })
+    const ex = withHostHop({ ...base, ...id, ...rows[out.length] }, hop)
     stampScriptCall(ex, captureScriptCall(get, file, 'kovo.http'))
     out.push(ex)
   }

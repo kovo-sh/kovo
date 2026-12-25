@@ -61,6 +61,7 @@ async function recordWsConversation(log: HostFactLog, ex: RecordedProveExchange)
     clean: (t: string) => t,
     credentialSecrets: [],
     onAnonCredentialBlanked: () => undefined,
+    universe: { kind: 'canonical' } as const,
     onRecordedUnadmitted: () => assert.fail('the barrier admitted the conversation'),
   }
   const req = { origin: ORIGIN, pathAndQuery: ex.pathAndQuery, originHeader: ORIGIN }
@@ -102,7 +103,7 @@ async function recordWsConversation(log: HostFactLog, ex: RecordedProveExchange)
 
 /** One live-egress hop through the run's dispatch ledger (as `createV9BrokerTransport` records it). */
 function liveHop(log: HostFactLog, exchangeId: string): void {
-  const dispatch = originDispatchLedgerOf(log).dispatch(ORIGIN, 'GET')
+  const dispatch = originDispatchLedgerOf(log).dispatch(ORIGIN, 'GET', { kind: 'canonical' })
   dispatch.recorded(
     log.recordExchange({
       exchangeId,
@@ -131,7 +132,7 @@ describe('kovo.ws facts advance the dispatch-order high-water mark', () => {
   it('a foreign mutation abandoned after the WS anchor landed counts in the all-WS window', async () => {
     const log = new HostFactLog()
     liveHop(log, 'live-1') // last live-egress fact: seq M
-    const sibling = originDispatchLedgerOf(log).dispatch(ORIGIN, 'POST')
+    const sibling = originDispatchLedgerOf(log).dispatch(ORIGIN, 'POST', { kind: 'canonical' })
     sibling.admitted() // admitted at the quiesce barrier: dispatchedAfterSeq = M, on the wire
     await recordWsConversation(log, setup) // WS anchor: seq N > M
     await recordWsConversation(log, probe)
@@ -151,7 +152,7 @@ describe('kovo.ws facts advance the dispatch-order high-water mark', () => {
   it('clean twin: a foreign mutation abandoned before the WS anchor, or no foreign traffic, stays quiesced', async () => {
     const log = new HostFactLog()
     liveHop(log, 'live-1')
-    const early = originDispatchLedgerOf(log).dispatch(ORIGIN, 'POST')
+    const early = originDispatchLedgerOf(log).dispatch(ORIGIN, 'POST', { kind: 'canonical' })
     early.admitted()
     early.settle() // admitted, then abandoned before the anchor landed
     await recordWsConversation(log, setup)

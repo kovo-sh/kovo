@@ -15,11 +15,11 @@ Cron `0 6 * * *` (or on demand); every heavy step is delegated, read-only by def
 ## Decision Flow (every 06:00 or on-demand run)
 
 1. **Step 0 — Busy / P0 guardrail (~1s, `$0`)** ([`playbooks.md` §0](playbooks.md#0-busy--p0-guardrail-always-first-1s)):
-   Check `worker-registry.json`, `merge-train-queue.json`, `main-red.lock`, and curated `priorities.md`.
+   Check `pool-leases.json`, `merge-train-queue.json`, `main-red.lock`, and curated `priorities.md`.
    If busy (active P0/release worker, `mergeReady > 0`, `mainRed`, or open P0/release): run and log all `$0` A–G checks,
    but **defer** Playbook B, deep lenses, and fix dispatches to the next 06:00.
 2. **Nightly `$0` sweep of ALL Playbooks A–G (unconditional, seconds, zero LLM):**
-   Every check prints structured JSON classified `green` or `red` (drift = red).
+   Every check prints structured JSON classified `green` or `red` (drift = red); 0 samples is `NO_DATA`, never green ([A2](playbooks.md#a2-health-thresholds-all-must-hold-for-green)).
    - **ALL of A–G green → silent.** Append the 6-line retro log to `~/.config/kovo/priorities.md` ([A3](playbooks.md#a3-green-night-all-of-ag-green-silent)) and post nothing to chat.
    - **Any red → ONE morning card + fixes:** fold every red playbook into one `<pino-action>` card (A4 step 3) and dispatch its playbook fix path (or mark `queued behind P0` when busy); red playbooks join one 06:00 deep fan-out batch.
 3. **Golden-arch drift scorecard (`$0`):** run `node scripts/golden-arch-scorecard.mts [--json] [--dry-run]` to track week-over-week tenet 1–8 drift (tenet 9 is reviewed per diff, never scored) ([`AGENTS.md`](../../../AGENTS.md#golden-architecture)); the scorecard files one deduped `coord-backlog` row per regressing tenet.
@@ -34,7 +34,7 @@ Cron `0 6 * * *` (or on demand); every heavy step is delegated, read-only by def
 - [**F — Pool GC:**](playbooks.md#playbook-f--every-pool-node-worktree--docker--log-gc-daily) daily dry-run + safe GC across `local` + remote pool nodes (`pool-scheduler.mjs status --json`), `>= 15%` disk free, all nodes `online`.
 - [**G — Warm-farm & cassettes:**](playbooks.md#playbook-g--warm-farm--0-cassette-freshness-daily) daily G1 farm healthy (1 retry/reset), G2 `kovo:local-dev` fresh vs `origin/main`, G3 `$0` cassette playback green (red → `merge/flakes`, never blindly re-record).
 - [**I — Single-read file diet:**](playbooks.md#playbook-i--idle-cluster-single-read-file-diet-scriptssingle-read-diet-gatemjs) `single-read-diet-gate.mjs --json` (also `30 */2 * * *` idle cron); silent on `YIELD`; `DISPATCH` → disjoint Opus splits under `800L / 46,080B` (kernel via `--kernel-review` or `Kernel-cosmetic:`).
-- [**J — Merge-gate & test-speed audit:**](playbooks.md#playbook-j--daily-merge-gate--test-speed-audit-scriptstest-speed-gatemts) daily `06:37` `test-speed-gate.mts --json`; silent on yield/`GREEN`; `RUN_AUDIT` → ≤4 Opus lenses, Track A zero-tradeoff dispatches (`<= 5` files, gate infra → `@merge-ops`), Track B human-only card ([`human-only-decisions.md#3`](../room-manager/rules/human-only-decisions.md); card format per §Hard Invariants).
+- [**J — Merge-gate & test-speed audit:**](playbooks.md#playbook-j--daily-merge-gate--test-speed-audit-scriptstest-speed-gatemts) daily `06:37` `test-speed-gate.mts --json`; silent on yield/`GREEN`; `RUN_AUDIT` → Track A auto-dispatch, Track B human-only card.
 - **Compression Debt check (weekly retro):** audit violations of [`compression-and-flush.md`](../room-manager/rules/compression-and-flush.md) and fold structural fixes into the Monday retro card.
 
 ## Hard Invariants (always in force)

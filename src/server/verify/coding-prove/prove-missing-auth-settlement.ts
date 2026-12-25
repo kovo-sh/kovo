@@ -26,6 +26,12 @@ import {
 } from './prove-db-insert-bracket.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { FACT_LOG_UNBOUND } from './prove-host-ports.ts'
+import {
+  AMBIGUOUS_PROBE_SLOT_COUNTER,
+  ambiguousProbeTagRejection,
+  probeSlotOf,
+  type ProbeSlot,
+} from './prove-probe-tag.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from './prove-request-targets.ts'
 import { sealRoundEnvelope } from './prove-round-envelope.ts'
@@ -69,17 +75,21 @@ const sameOperation = (a: RecordedProveExchange, b: RecordedProveExchange): bool
   proveOperationKeyOf(a) === proveOperationKeyOf(b)
 
 /**
- * The round's arms: a role tag always wins. Untagged, the probe is the first anonymous served write (else the first
- * anonymous send, so a denial is judged as one), and the control the authenticated served send of the probe's own
- * operation (else the first authenticated served write, which the kernel names `operation_mismatch`).
+ * The round's arms: a role tag always wins (several `probe` tags already rejected the round). Untagged, the probe is
+ * the first anonymous served write (else the first anonymous send, so a denial is judged as one), and the control the
+ * authenticated served send of the probe's own operation (else the first authenticated served write, which the kernel
+ * names `operation_mismatch`).
  */
-function armsOf(recorded: readonly RecordedProveExchange[]): {
+function armsOf(
+  recorded: readonly RecordedProveExchange[],
+  slot: Exclude<ProbeSlot<RecordedProveExchange>, { readonly kind: 'ambiguous' }>,
+): {
   readonly control: RecordedProveExchange | undefined
   readonly probe: RecordedProveExchange | undefined
 } {
   const tagged = recorded.find(e => e.roleTag === 'control')
   const anon = recorded.filter(e => e.actorPersona === ANONYMOUS_PERSONA && e !== tagged)
-  const probe = recorded.find(e => e.roleTag === 'probe') ?? anon.find(isServedWrite) ?? anon[0]
+  const probe = slot.kind === 'one' ? slot.probe : (anon.find(isServedWrite) ?? anon[0])
   if (tagged !== undefined) return { control: tagged, probe }
   const authed = recorded.filter(
     e => e.actorPersona !== ANONYMOUS_PERSONA && e !== probe && isServedOrPrg(e),
@@ -118,7 +128,12 @@ function anonymousCreateClaimOf({
       'evidence_not_in_fact_log',
       'Oracle "missing_authentication" requires recorded fact-log evidence.',
     )
-  const { control, probe } = armsOf(recorded)
+  const slot = probeSlotOf(recorded)
+  if (slot.kind === 'ambiguous') {
+    core.onCounter?.(AMBIGUOUS_PROBE_SLOT_COUNTER)
+    return { kind: 'settled', result: ambiguousProbeTagRejection(slot.tag, pathTemplate) }
+  }
+  const { control, probe } = armsOf(recorded, slot)
   const armOverrides = new Map<string, ImpactStep['arm']>()
   if (control) armOverrides.set(control.exchangeId, 'control')
   if (probe) armOverrides.set(probe.exchangeId, 'probe')

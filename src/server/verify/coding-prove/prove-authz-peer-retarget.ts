@@ -20,9 +20,7 @@ import type {
 import { assertNever } from '../../run-status.ts'
 import { armRbacSmallDomainK6, type CausalDeltaClaim } from './prove-causal-authz-settlement.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import { roundHostOrder } from './prove-host-order.ts'
 import { evidenceFactLog, type ProveRoleWitnessPort } from './prove-host-ports.ts'
-import { factLogArmIdentity, factLogWireAuthCustody } from './prove-fact-exchange-views.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
 import { priorRunGrantEpochFacts } from './prove-origin-state-epoch.ts'
 import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
@@ -75,11 +73,8 @@ export async function settleTenantWideRbac(
     kernelSnapshots: core.kernelSnapshots,
     originQuiesce: (window: readonly RecordedProveExchange[], mode: string) =>
       roundQuiesceWindowOf(core, state, window, mode, 'rbac', []),
-    sealEnvelope: (onCounter: ProveHostCore['onCounter']) =>
-      sealRoundEnvelope({ ...core, onCounter }, state),
-    hostOrder: (id: string) => roundHostOrder(state, id),
-    wireAuthCustodyOf: (id: string) => factLogWireAuthCustody(core, id),
-    armIdentityOf: (id: string) => factLogArmIdentity(core, id),
+    sealEnvelope: (onCounter: ProveHostCore['onCounter'], witnessIds: readonly string[]) =>
+      sealRoundEnvelope({ ...core, onCounter }, state, witnessIds),
     memberAlive: memberAliveProbeOf(core, state),
     smallDomainK6: (claim: CausalDeltaClaim) => armRbacSmallDomainK6(core, state, claim),
   }

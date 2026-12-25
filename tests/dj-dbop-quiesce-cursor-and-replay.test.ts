@@ -46,7 +46,7 @@ const recorded = (factLog: HostFactLog) =>
 
 /** Record one hop through the run's dispatch ledger (as the live egress does); returns its fact seq. */
 function hop(log: HostFactLog, exchangeId: string, method: string, path: string): number {
-  const dispatch = originDispatchLedgerOf(log).dispatch(ORIGIN, method)
+  const dispatch = originDispatchLedgerOf(log).dispatch(ORIGIN, method, { kind: 'canonical' })
   dispatch.admitted()
   const fact = log.recordExchange({
     exchangeId,
@@ -72,6 +72,7 @@ const span = (
   startSeq,
   endSeq,
   anchorOrigin: ORIGIN,
+  universes: { kind: 'only', ids: new Set(['canonical']) },
   opening: { kind: 'cursor', heldTokens },
 })
 
@@ -152,7 +153,7 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
     const clean = new HostFactLog()
     const s2 = cursorOf(clean) + 1
     hop(clean, 'probe', 'GET', '/api/notes/7')
-    const inFlight = originDispatchLedgerOf(clean).dispatch(ORIGIN, 'POST')
+    const inFlight = originDispatchLedgerOf(clean).dispatch(ORIGIN, 'POST', { kind: 'canonical' })
     inFlight.admitted() // on the wire, never answered before the mint
     const e2 = hop(clean, 'readback', 'GET', '/api/notes/7')
     const flying = proofOf(
@@ -198,7 +199,7 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
 
   it('a round hold yielded inside the span (throttle sleep, new token) voids the cursor span', () => {
     const log = new HostFactLog()
-    const leases = new Map([[ORIGIN, { settled: 'tok-1' }]])
+    const leases = new Map([[ORIGIN, { settled: 'tok-1', forkId: null }]])
     const counters: string[] = []
     const core = {
       originQuiesce: { kind: 'bound', snapshot: () => ({ uncertainEpoch: false }) },
@@ -219,7 +220,7 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
     )
     assert.equal(originQuiesceReject(held, 'read'), null, 'a continuous hold stays quiesced')
 
-    leases.set(ORIGIN, { settled: 'tok-2' }) // yielded across a throttle sleep, re-acquired as a new hold
+    leases.set(ORIGIN, { settled: 'tok-2', forkId: null }) // yielded across a throttle sleep, re-acquired as a new hold
     const yielded = proofOf(
       proveOriginQuiesceBySeqSpan(
         recorded(log),

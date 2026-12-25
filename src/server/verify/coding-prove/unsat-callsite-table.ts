@@ -5,10 +5,10 @@
  * and formats them only when the holder's `stack` is first read, which happens solely when a rejection renders. The
  * global `Error.prepareStackTrace` / `Error.stackTraceLimit` are never touched.
  *
- * The capture is keyed by the host-recorded exchange object (a `WeakMap`, so it is collected with the round's
- * exchanges: no per-run map to dispose). An exchange no `kovo.*` entry stamped was recorded by a host path
+ * The capture rides the exchange's host plane (`HostHop.callsite`), so every copy of the hop keeps it. An exchange no `kovo.*` entry stamped was recorded by a host path
  * (an auto anonymous control, a matrix row, a brokered handshake): {@link scriptFrameOf} answers `unstamped`.
  */
+import { committedHostHopOf, hostHopOf } from './prove-host-hop.ts'
 import { PROVE_SCRIPT_LINE_OFFSET } from './prove-round-source.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
@@ -45,17 +45,9 @@ export function captureScriptCall(
   return { holder, filename, callee }
 }
 
-const CAPTURES = new WeakMap<object, ScriptCallCapture>()
-
 /** Stamp the capture of the `kovo.*` call that recorded `exchange` (first stamp wins). */
 export function stampScriptCall(exchange: RecordedProveExchange, capture: ScriptCallCapture): void {
-  if (!CAPTURES.has(exchange)) CAPTURES.set(exchange, capture)
-}
-
-/** A slot re-tagged copy of a recorded exchange (`kovo.bind` / `kovo.diff`) keeps its script call site. */
-export function carryScriptCall(from: object, to: object): void {
-  const capture = CAPTURES.get(from)
-  if (capture !== undefined) CAPTURES.set(to, capture)
+  committedHostHopOf(exchange).stampCallsite(capture)
 }
 
 /** `<filename>:<line>:<col>` of the first frame inside `filename` (offset-adjusted to the author's script lines). */
@@ -78,8 +70,8 @@ function frameOfStack(stack: string, filename: string): { line: number; col: num
  * explore round's recorded exchange): its `kovo.*` call site, a stamped call with no script frame, or unstamped.
  */
 export function scriptFrameOf(exchange: object): ScriptFrame {
-  const capture = CAPTURES.get(exchange)
-  if (capture === undefined) return { kind: 'unstamped' }
+  const capture = hostHopOf(exchange)?.callsite ?? null
+  if (capture === null) return { kind: 'unstamped' }
   const stack = capture.holder.stack
   const at = typeof stack === 'string' ? frameOfStack(stack, capture.filename) : null
   return at === null

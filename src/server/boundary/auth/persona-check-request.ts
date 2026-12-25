@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto'
 import type { PersonaCheckRequest } from '../custody/persona-sign-in-check.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
-import { readCompleteBrokerBody } from '../transport/broker-captured-body.ts'
+import { readCompleteBrokerBody } from '../transport/broker-response-custody.ts'
 import { namedValues, readRecord } from '../transport/persona-self-principal.ts'
 import { normalizeVerifyPath } from './session-liveness.ts'
 

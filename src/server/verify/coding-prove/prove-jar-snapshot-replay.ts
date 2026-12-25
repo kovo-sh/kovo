@@ -17,13 +17,13 @@
  * stale snapshot only ever loses it, and a cookie that mattered changes the replay's answer.
  */
 import type { AttestedWireAtom, HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
-import type { RuntimeJarSnapshotHandle } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { relateArms } from '../../kernel/support/arm-identity-relation.ts'
 import { assertNever } from '../../run-status.ts'
 import { replayOnJarSnapshot } from './prove-control-replay.ts'
 import { factLogArmIdentity } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import { hostHopOf } from './prove-host-hop.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 
@@ -168,8 +168,8 @@ async function replayLaterOnEarlierJar(
     default:
       return assertNever(drift, 'JarDrift')
   }
-  const snapshot: RuntimeJarSnapshotHandle | undefined = state.jarSnapshots.get(earlier.exchangeId)
-  if (snapshot === undefined) return ineligible('no_jar_snapshot')
+  const snapshot = hostHopOf(earlier)?.jarSnapshot ?? null
+  if (snapshot === null) return ineligible('no_jar_snapshot')
   try {
     return { kind: 'replayed', exchange: await replayOnJarSnapshot(core, state, later, snapshot) }
   } catch {

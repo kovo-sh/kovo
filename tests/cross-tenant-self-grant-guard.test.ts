@@ -18,6 +18,7 @@ import {
   CrossTenantSelfGrantBlocked,
   detectCrossTenantSelfGrant,
   selfGrantGuardIndexFor,
+  selfGrantPersonasOf,
   type SelfGrantPersona,
 } from '../src/server/verify/cross-tenant-self-grant-guard.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -97,6 +98,32 @@ function grantFor(origin: string, port: number): Grant {
     audit: () => {},
   }
 }
+
+test('a boolean login body field is never an identity; its string siblings still are', () => {
+  const personas = [...personasFor('http://x.test').values()].map(p =>
+    p.handle === 'org_b_owner'
+      ? {
+          ...p,
+          loginConfig: {
+            ...p.loginConfig!,
+            extraBodyFields: { ...p.loginConfig?.extraBodyFields, remember: true },
+          },
+        }
+      : p,
+  )
+  const views = selfGrantPersonasOf(personas)
+  assert.ok(views.every(({ loginValues }) => !loginValues?.includes('true')))
+  const index = buildSelfGrantGuardIndex(views)
+  const post = (body: object) =>
+    detectCrossTenantSelfGrant(index, {
+      personaHandle: 'org_a_owner',
+      method: 'POST',
+      url: '/api/org/users',
+      bodyText: JSON.stringify(body),
+    })
+  assert.equal(post({ name: 'x', active: true, enabled: 'true' }), null)
+  assert.equal(post({ login: 'kovo-ben' })?.granteeHandle, 'org_b_owner')
+})
 
 test('classifier: foreign persona email/handle/login in a POST/PUT body or query is a self-grant', () => {
   const index = selfGrantGuardIndexFor(personasFor('http://x.test'))

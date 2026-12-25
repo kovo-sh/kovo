@@ -45,7 +45,7 @@ const BINARY_PART: EngineMultipartPart = {
   contentType: 'image/png',
   contentBase64: PNG.toString('base64'),
 }
-/** The caller's script headers (`prove-wire-body.ts` drops any script content type: the broker owns the boundary). */
+/** The caller's script headers (`prove-http-body.ts` drops any script content type: the broker owns the boundary). */
 const CALLER = asRawCallerHeaders({ accept: 'application/json' })
 
 /** What live egress records for one upload: the broker encodes the parts, its outbound headers carry the boundary. */

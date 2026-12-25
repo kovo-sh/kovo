@@ -315,7 +315,7 @@ describe('FL-GQL-NULL-READ host projection: a recorded round-1 null GraphQL hop 
     for (const e of c.exchanges.filter(x => PRIOR_IDS.has(x.id))) {
       const view = ex.find(x => x.exchangeId === e.id)!
       const raw = c.tenancyPin.rawRequestBodies[e.id]
-      const d = ledger.dispatch(ORIGIN, e.method)
+      const d = ledger.dispatch(ORIGIN, e.method, { kind: 'canonical' })
       d.admitted()
       d.recorded(
         log.recordExchange({

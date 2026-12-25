@@ -128,70 +128,67 @@ function brokerProveSend(
   exchangeIds: string[],
 ): RetestProveScriptDeps['send'] {
   let seq = 0
-  return Object.assign(
-    async (
-      persona: string,
-      req: RuntimeHttpRequest,
-      signal: AbortSignal,
-    ): Promise<RuntimeHttpResponse> => {
-      const url = new URL(req.url)
-      const credentialed = params.grant.personas?.has(persona) === true
-      if (!credentialed && canonicalPersonaId(persona) !== ANONYMOUS_PERSONA) {
-        throw new Error(`prove retest: persona ${persona} is not configured on the retest grant`)
-      }
-      // The round's timeout AND the retest job's own cancellation both abort the in-flight send.
-      const both = AbortSignal.any([signal, params.signal])
-      both.throwIfAborted()
-      const brokerReq: BrokerHttpRequest = {
-        origin: url.origin,
-        method: wireMethod(req.method),
-        pathAndQuery: `${url.pathname}${url.search}`,
-        headers: { ...(req.headers ?? {}) },
-        ...brokerBodyFields(req),
-        ...(req.session !== undefined ? { session: roundSessionBrokerHandle(req.session) } : {}),
-        ...(credentialed ? { persona } : {}),
-        followRedirects: false,
-        hopCustody: 'host_choreography',
-        egress: { plane: 'retest_replay', roundId: brokerRoundIdOf(req.round) },
-        ...(params.runId ? { runId: params.runId } : {}),
-        ...(params.assignmentId ? { assignmentId: params.assignmentId } : {}),
-      }
-      return sendBrokerProveHop({
-        factLog,
-        brokerRequest: brokerReq,
-        scriptRequest: req,
-        grant: params.grant,
-        actorTenant: credentialed ? tenantOf(persona) : null,
-        execute: armed => params.broker.executeHttp(armed, params.grant, both),
-        exchangeIdOf: res => {
-          exchanges.push(res)
-          const recordedId = params.onExchange?.(res)
-          if (typeof recordedId !== 'string') return `${params.runId ?? 'retest'}:rt:x${++seq}`
-          exchangeIds.push(recordedId)
-          return recordedId
-        },
-        onRecordedUnadmitted: fact => {
-          if (params.storage && params.runId)
-            params.storage.event(
-              params.runId,
-              DISPATCH_RECORDED_UNADMITTED_EVENT,
-              'retest dispatch recorded without origin quiesce admission; send-time mark kept (fail closed)',
-              { exchangeId: fact.exchangeId, origin: fact.origin, method: fact.method },
-            )
-        },
-        onWireBodyRecorded: fact => {
-          if (params.storage && params.runId)
-            params.storage.event(
-              params.runId,
-              RETEST_WIRE_BODY_RECORDED,
-              'retest hop replayed its multipart / binary request body byte-exact',
-              { exchangeId: fact.exchangeId, origin: fact.origin, method: fact.method },
-            )
-        },
-      })
-    },
-    { byteBodies: true as const },
-  )
+  return async (
+    persona: string,
+    req: RuntimeHttpRequest,
+    signal: AbortSignal,
+  ): Promise<RuntimeHttpResponse> => {
+    const url = new URL(req.url)
+    const credentialed = params.grant.personas?.has(persona) === true
+    if (!credentialed && canonicalPersonaId(persona) !== ANONYMOUS_PERSONA) {
+      throw new Error(`prove retest: persona ${persona} is not configured on the retest grant`)
+    }
+    // The round's timeout AND the retest job's own cancellation both abort the in-flight send.
+    const both = AbortSignal.any([signal, params.signal])
+    both.throwIfAborted()
+    const brokerReq: BrokerHttpRequest = {
+      origin: url.origin,
+      method: wireMethod(req.method),
+      pathAndQuery: `${url.pathname}${url.search}`,
+      headers: { ...(req.headers ?? {}) },
+      ...brokerBodyFields(req),
+      ...(req.session !== undefined ? { session: roundSessionBrokerHandle(req.session) } : {}),
+      ...(credentialed ? { persona } : {}),
+      followRedirects: false,
+      hopCustody: 'host_choreography',
+      egress: { plane: 'retest_replay', roundId: brokerRoundIdOf(req.round) },
+      ...(params.runId ? { runId: params.runId } : {}),
+      ...(params.assignmentId ? { assignmentId: params.assignmentId } : {}),
+    }
+    return sendBrokerProveHop({
+      factLog,
+      brokerRequest: brokerReq,
+      scriptRequest: req,
+      grant: params.grant,
+      actorTenant: credentialed ? tenantOf(persona) : null,
+      execute: armed => params.broker.executeHttp(armed, params.grant, both),
+      exchangeIdOf: res => {
+        exchanges.push(res)
+        const recordedId = params.onExchange?.(res)
+        if (typeof recordedId !== 'string') return `${params.runId ?? 'retest'}:rt:x${++seq}`
+        exchangeIds.push(recordedId)
+        return recordedId
+      },
+      onRecordedUnadmitted: fact => {
+        if (params.storage && params.runId)
+          params.storage.event(
+            params.runId,
+            DISPATCH_RECORDED_UNADMITTED_EVENT,
+            'retest dispatch recorded without origin quiesce admission; send-time mark kept (fail closed)',
+            { exchangeId: fact.exchangeId, origin: fact.origin, method: fact.method },
+          )
+      },
+      onWireBodyRecorded: fact => {
+        if (params.storage && params.runId)
+          params.storage.event(
+            params.runId,
+            RETEST_WIRE_BODY_RECORDED,
+            'retest hop replayed its multipart / binary request body byte-exact',
+            { exchangeId: fact.exchangeId, origin: fact.origin, method: fact.method },
+          )
+      },
+    })
+  }
 }
 
 const REPLAY_VERDICT = {

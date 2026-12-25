@@ -19,7 +19,7 @@ import { sourceMassAssignPremise } from './prove-mass-assign-premise.ts'
 import { priorRunGrantEpochFacts } from './prove-origin-state-epoch.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { replayProveWireBody } from './prove-wire-body.ts'
+import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 import { disposableUserVisible } from './prove-disposable-pool.ts'
 
 /** The twin slots the host fills on a round that sent no twin writes. */

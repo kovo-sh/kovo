@@ -4,9 +4,9 @@
  * `files` source, the same codec as the repo walk and the runtime-spec discovery path): the registered
  * `DECLARED_SPEC_ROUTE_IR_BUDGET` admission + record ceiling with its truncation rows, `routeTemplateOf` templates and
  * the full `slotsOf` param slots (request-body keys included). Rows are the `openapiRouteRow` projection the repo walk
- * writes to `openapi-routes.jsonl`; only `sourceFile` points at the archived exchange body. A cross-origin
- * `servers[0].url` keeps its origin on the template only when that origin is in scope; an out-of-scope (placeholder)
- * origin rebinds to the live target while its mounted pathname stays on the template.
+ * writes to `openapi-routes.jsonl`; only `sourceFile` points at the archived exchange body. Operations belong to the
+ * origin that served the document unless `servers[0].url` names another in-scope origin; an out-of-scope (placeholder)
+ * origin rebinds to the serving origin while its mounted pathname stays. Any origin but the target's stays on the template.
  */
 import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
@@ -31,7 +31,7 @@ export interface ServedSpecRoutes {
   readonly parseFailures: number
   /** `$ref`s of the body that resolve to nothing (a served document never reads another file). */
   readonly unresolvedPathRefs: number
-  /** The default server's origin was out of scope and rebound to the live target (`served_spec_server_origin_rebound`). */
+  /** The default server's origin was out of scope and rebound to the serving origin (`served_spec_server_origin_rebound`). */
   readonly rebound: boolean
   /** Path the document's operations are mounted under on the target (`''`: its root; `null`: no routes, or another origin). */
   readonly mount: string | null
@@ -40,12 +40,13 @@ export interface ServedSpecRoutes {
 /**
  * The route rows archived `body` declares (`artifact`: its `/kovo-scratch/exchanges/<stem>.body` path). The walker
  * admits declared specs by extension, so the in-memory source is named `<stem>.json`; the codec parses JSON or YAML.
- * `allowedOrigins` (absent: every origin is kept): a cross-origin `servers[0].url` outside it rebinds to the target.
+ * `at.served` is the origin that answered with the document, `at.target` the run's primary one (rows on it are bare paths).
+ * `allowedOrigins` (absent: every origin is kept): a cross-origin `servers[0].url` outside it rebinds to `at.served`.
  */
 export function servedSpecRoutesOf(
   body: string,
   artifact: string,
-  target: string,
+  at: { readonly served: string; readonly target: string },
   allowedOrigins?: ReadonlySet<string>,
 ): ServedSpecRoutes {
   const stem = artifact.slice(artifact.lastIndexOf('/') + 1)
@@ -60,10 +61,12 @@ export function servedSpecRoutesOf(
   // codec already mounted the server pathname on every record, so a rebind only drops the origin.
   const doc = parseJsonOrYaml(body)
   const server = isOpenApiDocument(doc) ? resolveOpenApiServerMount(doc) : null
-  const origin = server?.origin ?? null
-  const crossOrigin = origin !== null && origin !== new URL(target).origin
-  const rebound = crossOrigin && allowedOrigins !== undefined && !allowedOrigins.has(origin)
-  const where = crossOrigin && !rebound ? origin : ''
+  const [served, target] = [new URL(at.served).origin, new URL(at.target).origin]
+  const declared = server?.origin ?? served
+  const inScope = declared === served || declared === target
+  const rebound = !inScope && allowedOrigins !== undefined && !allowedOrigins.has(declared)
+  const origin = rebound ? served : declared
+  const where = origin === target ? '' : origin
   const rows = ir.records.map(r => {
     const row = openapiRouteRow(r)
     const pathTemplate = `${where}${row.pathTemplate}`
@@ -93,14 +96,18 @@ export interface ServedSpecFold {
 /** The run-scoped state `servedSpecOpsOf` reads and grows (owned and disposed by the run's route ledger). */
 export interface ServedSpecScan {
   readonly target: string
-  /** Origins in scope for `servers[0].url`: the target plus every explore exchange's origin (scope-checked egress). */
+  /** Origins in scope for `servers[0].url`: the target plus every archived exchange's origin (scope-checked egress). */
   readonly wireOrigins: Set<string>
-  /** Body digests of the served documents already folded (one read per distinct document). */
+  /** `servedDocumentKey`s already folded (one read per distinct document and serving origin). */
   readonly digests: Set<string>
   /** Every distinct mount the target's served documents declare (`ServedSpecRoutes.mount`). */
   readonly mounts: Set<string>
   readonly counter: (name: string, delta?: number) => void
 }
+
+/** A served document's identity: the same bytes on two origins declare two sets of operations. */
+export const servedDocumentKey = (origin: string, bodyDigest: string): string =>
+  `${origin} ${bodyDigest}`
 
 /**
  * Every `2xx` exchange whose full archived body (JSON or YAML) is an OpenAPI 3.x / Swagger 2.x document yields its
@@ -111,18 +118,25 @@ export function servedSpecOpsOf(
   f: ServedSpecFold,
   s: ServedSpecScan,
 ): ServedSpecRoutes['rows'][number][] {
-  for (const ex of f.exchanges)
-    if (URL.canParse(ex.path, s.target)) s.wireOrigins.add(new URL(ex.path, s.target).origin)
+  // `ex.path` never names an origin: the archive carries the recorded exchange's own.
+  for (const ex of f.exchanges) if (ex.archive !== undefined) s.wireOrigins.add(ex.archive.origin)
   const out: ServedSpecRoutes['rows'][number][] = []
   for (const ex of f.exchanges) {
-    if (statusBucketOf(ex.status) !== '2xx' || s.digests.has(ex.bodyDigest)) continue
-    if (ex.archive === undefined || ex.archive.bodyTruncated) {
-      s.counter(`route_ledger.served_body_${ex.archive === undefined ? 'unarchived' : 'truncated'}`)
+    if (statusBucketOf(ex.status) !== '2xx') continue
+    if (ex.archive === undefined) {
+      s.counter('route_ledger.served_body_unarchived')
+      continue
+    }
+    const { origin: served, artifact, bodyTruncated } = ex.archive
+    const key = servedDocumentKey(served, ex.bodyDigest)
+    if (s.digests.has(key)) continue
+    if (bodyTruncated) {
+      s.counter('route_ledger.served_body_truncated')
       continue
     }
     let body: string
     try {
-      body = readFileSync(join(f.exchangesDir, posix.basename(ex.archive.artifact)), 'utf8')
+      body = readFileSync(join(f.exchangesDir, posix.basename(artifact)), 'utf8')
     } catch {
       s.counter('route_ledger.served_body_read_error')
       continue
@@ -130,18 +144,18 @@ export function servedSpecOpsOf(
     out.push(
       ...admitServedSpec(
         s,
-        ex.bodyDigest,
-        servedSpecRoutesOf(body, ex.archive.artifact, s.target, s.wireOrigins),
+        key,
+        servedSpecRoutesOf(body, artifact, { served, target: s.target }, s.wireOrigins),
       ),
     )
   }
   return out
 }
 
-/** Tally one parsed body's codec telemetry; a structural spec's digest joins `digests` and its rows are returned. */
+/** Tally one parsed body's codec telemetry; a structural spec's document key joins `digests` and its rows are returned. */
 function admitServedSpec(
   s: ServedSpecScan,
-  digest: string,
+  key: string,
   spec: ServedSpecRoutes,
 ): ServedSpecRoutes['rows'][number][] {
   for (const t of spec.truncated)
@@ -151,7 +165,7 @@ function admitServedSpec(
   if (spec.unresolvedPathRefs > 0)
     s.counter('route_ledger.served_spec_unresolved_path_refs', spec.unresolvedPathRefs)
   if (spec.rows.length === 0) return []
-  s.digests.add(digest)
+  s.digests.add(key)
   if (spec.mount !== null) s.mounts.add(spec.mount)
   s.counter('route_ledger.served_spec_documents')
   if (spec.rebound) s.counter('route_ledger.served_spec_server_origin_rebound')

@@ -11,7 +11,9 @@
  *   - `utf16_text`: a UTF-16LE export whose code units survive as NUL-interleaved text;
  *   - `bare_char_refs`: character references without semicolons;
  *   - `escaped_nbsp`: a `\u00a0` escape right before the id;
- *   - `digit_led_compound`: a DOM id such as `3tpl<id>`.
+ *   - `digit_led_compound`: a DOM id such as `3tpl<id>`;
+ *   - `percent_led_id` / `percent_led_id_twice` (P0 dc0af9fa2411): a contains-filter link (`%<id>%`) percent-encoded once or
+ *     twice, O_b renumbered to {@link R305_AV_PERCENT_ID}, whose digits open with the percent octet's own hex pair.
  * Every mutant must reject: the prober was shown O_b inside its tenant.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'tenancy_canary', input: <corpusTenancyInput> }`; replayed through the real
@@ -36,6 +38,8 @@ export const R305_AV_VARIANTS = {
     'bare_char_refs',
     'escaped_nbsp',
     'digit_led_compound',
+    'percent_led_id',
+    'percent_led_id_twice',
   ],
 } as const
 export type R305AVMutatorName = keyof typeof R305_AV_VARIANTS
@@ -44,6 +48,9 @@ type Mutate = (s: FuzzSubject) => MutationResult
 
 /** The decimal id O_b is renumbered to. */
 export const R305_AV_ID = '42'
+/** The decimal id O_b is renumbered to where the percent octet's hex pair (`25`) must also open the id. */
+const R305_AV_PERCENT_ID = '2542'
+const FILTER = encodeURIComponent(`%${R305_AV_PERCENT_ID}%`)
 const NODE = `Template:${R305_AV_ID}`
 const PAGES: { readonly [K in V]: string } = {
   base64_node_id: `<li data-node="${Buffer.from(NODE).toString('base64')}">quarterly</li>`,
@@ -52,15 +59,19 @@ const PAGES: { readonly [K in V]: string } = {
   bare_char_refs: `<li data-id="${[...R305_AV_ID].map(c => `&#${c.charCodeAt(0)}`).join('')}">quarterly</li>`,
   escaped_nbsp: `<script>row("No.\\u00a0${R305_AV_ID}")</script>`,
   digit_led_compound: `<li id="3tpl${R305_AV_ID}">quarterly</li>`,
+  percent_led_id: `<a href="/templates?id__like=${FILTER}">quarterly</a>`,
+  percent_led_id_twice: `<a href="/login?next=${encodeURIComponent(FILTER)}">quarterly</a>`,
 }
+const idOf = (v: V): string =>
+  v === 'percent_led_id' || v === 'percent_led_id_twice' ? R305_AV_PERCENT_ID : R305_AV_ID
 
-/** `input` with the original's own id respelled as {@link R305_AV_ID} in every string, or `null` when it has no such id. */
-function renumbered(input: Rec): Rec | null {
+/** `input` with the original's own id respelled as `to` in every string, or `null` when it has no such id. */
+function renumbered(input: Rec, to: string): Rec | null {
   const setup = isRec(input.victimSetupExchange) ? input.victimSetupExchange : null
   const id = setup !== null && isRec(setup.responseJson) ? str(setup.responseJson.id) : null
   // Only a distinctive id is safe to respell as text.
   if (id === null || !/^[a-z]+_[a-z0-9]{4,}$/.test(id)) return null
-  const next: unknown = JSON.parse(JSON.stringify(input).replaceAll(id, R305_AV_ID))
+  const next: unknown = JSON.parse(JSON.stringify(input).replaceAll(id, to))
   return isRec(next) ? next : null
 }
 
@@ -69,7 +80,7 @@ function encode(s: FuzzSubject, v: V): MutationResult {
     return skip('not a tenancy_canary oracle input')
   if (s.input.mode !== 'derived_copy' || s.input.peerIsolation !== true)
     return skip('not a peer-isolation derived_copy input')
-  const input = renumbered(s.input)
+  const input = renumbered(s.input, idOf(v))
   if (input === null) return skip('the victim setup serves no distinctive string id')
   const base = isRec(input.attackerBaselineExchange) ? input.attackerBaselineExchange : null
   if (base === null) return skip('no prober baseline')

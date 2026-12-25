@@ -158,6 +158,7 @@ export interface Option7TurnRequest {
   /** The turn's session-key segment + telemetry label (`v9SessionKey`). */
   readonly asset: { readonly assetId: string }
   readonly branchId: string
+  /** 0-based turn of the `branchId` conversation. */
   readonly turn: number
   readonly messages: readonly ContextMessage[]
   readonly toolNames: readonly string[]

@@ -42,7 +42,7 @@ import { brokerCsrfSecretLabel } from '../src/server/boundary/transport/broker-c
 import { headerCI } from '../src/server/core/http/header-read.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
 import { kovoUsersApi } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
-import { buildMultipartBody } from '../src/server/verify/coding-prove/prove-http-body.ts'
+import { multipartWireOf } from './helpers/multipart-wire.ts'
 import {
   registerPageRequestHandle,
   resolvePageRequestReplay,
@@ -408,7 +408,7 @@ async function wireUsers(t: TestContext, roundId: string) {
     personas: PERSONA_VIEWS,
     http: async (_persona, raw) => {
       const r = raw as PageRequestReplay
-      const built = r.multipart === undefined ? null : buildMultipartBody(r.multipart)
+      const built = r.multipart === undefined ? null : multipartWireOf(r.multipart)
       const headers = { ...(r.headers as Record<string, string>) }
       if (built !== null) headers['content-type'] = built.contentType
       const bytes = built?.bytes ?? (r.bodyBase64 ? Buffer.from(r.bodyBase64, 'base64') : undefined)

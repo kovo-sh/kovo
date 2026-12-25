@@ -1,5 +1,5 @@
 /**
- * A DAG deliverable infra-fault retry resumes the WHOLE job-done chain, never a bare landing.
+ * A DAG deliverable (or --target-branch preflight) infra-fault retry resumes the WHOLE job-done chain, never a bare landing.
  *
  * job-done skips every gate after the brief's `## Deliverable Check` (sniper, Proof-GT, pre-gate oxfmt, R3-05,
  * pre-enqueue) once that check faults, because each later step is guarded by `result.exit === 0`. So the retry
@@ -12,6 +12,7 @@
  */
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { PREFLIGHT_INFRA_FAULT } from './dag-runner.mts'
 import { DELIVERABLE_CHECK_INFRA_FAULT_DETAIL } from './host-deliverable-gate.mts'
 import { spawnCollect } from './kovo-dispatch-merge-spawn.mts'
 
@@ -57,7 +58,8 @@ export interface DeliverableResumeDeps {
 }
 
 /**
- * Attach `resumeJobDone` to every deliverable-infra-fault row (dag-runner.mts NodeFailure.resumeJobDone reads it).
+ * Attach `resumeJobDone` to every deliverable- / preflight-infra-fault row (dag-runner.mts NodeFailure.resumeJobDone; a
+ * preflight fault uses it as a target node's `land`: the preflight runs after the deliverable step, so it re-runs too).
  * Every other row is returned unchanged.
  */
 export function attachDeliverableResume<
@@ -65,7 +67,9 @@ export function attachDeliverableResume<
 >(rows: readonly R[], jobs: readonly ResumeBatchJob[], deps: DeliverableResumeDeps): R[] {
   return rows.map(row => {
     const bj = jobs.find(j => j.name === row.stream)
-    if (row.detail !== DELIVERABLE_CHECK_INFRA_FAULT_DETAIL || !bj) return row
+    const resumable =
+      row.detail === DELIVERABLE_CHECK_INFRA_FAULT_DETAIL || row.detail === PREFLIGHT_INFRA_FAULT
+    if (!resumable || !bj) return row
     return { ...row, resumeJobDone: () => resumeJobDone(row, bj, deps) }
   })
 }

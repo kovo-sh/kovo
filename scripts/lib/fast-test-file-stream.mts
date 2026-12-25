@@ -29,7 +29,8 @@
  * stdout and, when `KOVO_GATE_BATCH_SIGNAL` names a file, are appended there too: worker-gate relays that file to the
  * gate's own stdout, because the runner's stdout is a phase log only read after the run. The inbox is
  * `<cwd>/.kovo/gate-batches/<token>` (inside the gate worktree, removed on close and by the remote cleanup trap).
- * No batch within BATCH_WAIT_MS (coordinator gone) rejects `next()`: the runner exits 1.
+ * No batch within BATCH_WAIT_MS (coordinator gone, or its delivery failed) is announced `STARVED <token> <n>` and
+ * rejects `next()`: the runner exits 1, and the marker tells the coordinator that exit is no verdict on the tests.
  *
  * Idle telemetry (`PoolTiming`, handed to `close`): over `slots` = max(1, jobs) worker slots for `wallMs`,
  * `busyWorkerMs` (slot-ms inside `run`, child spawn included) + `idleWorkerMs` = slots x wall. Idle slot-ms split
@@ -505,7 +506,10 @@ export async function openGateBatchSource<R extends PoolResult>(
       const since = Date.now()
       while (!existsSync(path)) {
         if (closed) return null
-        if (Date.now() - since > waitMs) throw new Error(`no batch ${n} within ${waitMs}ms`)
+        if (Date.now() - since > waitMs) {
+          signal(`STARVED ${o.token} ${n}`)
+          throw new Error(`no batch ${n} within ${waitMs}ms`)
+        }
         await new Promise(res => setTimeout(res, POLL_MS))
       }
       const files = readBatch(path)

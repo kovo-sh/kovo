@@ -33,6 +33,7 @@ import { releaseRoundQuiesce, roundSettlementHoldsOf } from './prove-round-origi
 import {
   inferPathTemplate,
   scrubMintedSecretsFromBody,
+  type PreProbeObserve,
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
@@ -137,6 +138,8 @@ export interface ProveRoundOut {
   canonicalDemanded: boolean
   /** The tag-free probe the round's settlement adjudicated (`null`: none). */
   probeAdjudication: RoundProbeAdjudication | null
+  /** What the host did with the round's own pre-probe `observe` (`prove-read-observe.ts`). */
+  preProbeObserve: PreProbeObserve
   /** The settled round's firstSight summary (`prove-auto-infer.ts`); `null`: the round never reached settlement. */
   firstSight: RoundFirstSight | null
 }
@@ -162,6 +165,7 @@ const pendingRoundOut = (): ProveRoundOut => ({
   cleanupWarnings: [],
   canonicalDemanded: false,
   probeAdjudication: null,
+  preProbeObserve: 'unsent',
   firstSight: null,
   scrub: () => {
     throw new Error('prove round scrub read before its round opened')
@@ -184,6 +188,13 @@ export const roundRecordOf = (
 /** Where a proof round's HTTP hops run: its own fork wherever one can be checked out, or pinned to the live target. */
 type RoundUniversePlan = 'auto_fork' | 'canonical'
 
+/** How a round opens on its pre-probe `observe`: free to send it, or without it for the rest of the proof. */
+type RoundObservePlan = Exclude<PreProbeObserve, 'sent'>
+
+/** The observe plan of whatever runs after `attempt` in the same proof: an ablation is never lifted. */
+const observePlanAfter = ({ out }: ProveRoundAttempt): RoundObservePlan =>
+  out.preProbeObserve === 'ablated' ? 'ablated' : 'unsent'
+
 /** One isolated proof round: sandbox, script phase, host settlement, refused-then-done scan, cleanups, quiesce release. */
 async function runIsolatedRound(
   runner: ProveRoundRunner,
@@ -196,6 +207,7 @@ async function runIsolatedRound(
   roundOut: ProveRoundOut,
   cancel: AbortSignal | null,
   universe: RoundUniversePlan,
+  observe: RoundObservePlan,
 ): Promise<ClosedRound> {
   const { core } = runner
   const sandbox = openRoundSandbox(
@@ -211,6 +223,7 @@ async function runIsolatedRound(
   )
   const { state, roundAbort, vmContext, scope } = sandbox
   if (universe === 'canonical') pinCanonicalRound(state.fork)
+  state.preProbeObserve = observe
   // Restore custody re-probes run after the script's `afterEach` restores, before the sandbox's own jar releases.
   pinRestoreVerificationSlot(state)
   roundOut.scrub = t => scrubMintedSecretsFromBody(t, state)
@@ -280,6 +293,7 @@ async function runIsolatedRound(
       core.onCounter?.('coding_prove.db_row_read.quiesce_race_settled')
     core.wire.endSession(state.session)
     roundOut.probeAdjudication = state.probeAdjudication
+    roundOut.preProbeObserve = state.preProbeObserve
     roundOut.lines = state.console.snapshot()
     roundOut.mintKinds = [...new Set([...state.mints.values()].map(m => m.kind))]
     roundOut.browserRoleTags = state.browserAttestations.map(r => r.roleTag)
@@ -303,11 +317,12 @@ export async function runRoundInQuietWindow(
   timeoutMs: number,
   cancel: AbortSignal | null,
 ): Promise<ProveRoundAttempt> {
-  const run = () => quietWindowAttempt(runner, turn.round, input, usedPlaintexts, timeoutMs, cancel)
-  const first = await run()
+  const run = (observe: RoundObservePlan) =>
+    quietWindowAttempt(runner, turn.round, input, usedPlaintexts, timeoutMs, cancel, observe)
+  const first = await run(turn.round === 1 ? 'unsent' : observePlanAfter(turn.priorRound1))
   const settled =
-    !cancel?.aborted && replaysWithoutObserve(runner.core, usedPlaintexts, first)
-      ? supersedeAttempt(first, await run())
+    !cancel?.aborted && replaysWithoutObserve(runner.core, first)
+      ? supersedeAttempt(first, await run('ablated'))
       : first
   if (turn.round === 1) return settled
   const { priorRound1 } = turn
@@ -333,6 +348,7 @@ async function quietWindowAttempt(
   usedPlaintexts: Set<string>,
   timeoutMs: number,
   cancel: AbortSignal | null,
+  observe: RoundObservePlan,
 ): Promise<ProveRoundAttempt> {
   const { core } = runner
   let universe: RoundUniversePlan = 'auto_fork'
@@ -350,6 +366,7 @@ async function quietWindowAttempt(
       out,
       cancel,
       universe,
+      observe,
     )
     return { ...closed, notes, exchanges, out }
   }
@@ -413,7 +430,15 @@ async function retryRound2OnTimeout(
   core.onCounter?.(`coding_prove.round2_timeout_retry.bound_by.${budget.boundBy}`)
   const retry = supersedeAttempt(
     settled,
-    await quietWindowAttempt(runner, 2, input, usedPlaintexts, budget.timeoutMs, cancel),
+    await quietWindowAttempt(
+      runner,
+      2,
+      input,
+      usedPlaintexts,
+      budget.timeoutMs,
+      cancel,
+      observePlanAfter(settled),
+    ),
   )
   if (retry.result.confirmed) {
     core.onCounter?.('coding_prove.round2_timeout_retry.succeeded')

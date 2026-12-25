@@ -1,0 +1,245 @@
+/**
+ * The state change a write probe left on the recorded wire. Pure over the sealed facts: any doubt is `null`.
+ *
+ * `state_delta` from HTTP needs one principal's read of one target (`readTargetOf`) before AND after the probe, no other
+ * write that may have caused the change between them, and one of:
+ *   - a changed leaf holding a value the probe itself sent (a clock or a counter that moved on its own is no delta);
+ *   - the very object the probe acted on (`readsActedObject`) turning from served to `404` / `410`;
+ *   - a leaf of that object that stood still over two reads before the probe, with no write between them, and shows
+ *     another value after it (`movedLeavesOf`): one read before attests nothing about a leaf that drifts on its own.
+ */
+import { isDeepStrictEqual } from 'node:util'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
+import type { DecodedRequest } from '../../protocol/operation-types.ts'
+import { foldStatus, outcomeIsNotFound, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import {
+  NonAuthzLeafDepthExceededError,
+  scalarLeaves,
+  type ScalarLeaf,
+} from '../coding-prove/support/json-leaves.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { clockOf } from './counterparty-witness.ts'
+import { surelyBefore } from './state-pollution.ts'
+import {
+  claimReferencedIds,
+  decodedRequestOf,
+  emptyJsonRootOf,
+  graphqlDocumentsOf,
+  isAnonymousKisFact,
+  objectArgsOf,
+  probeReachOf,
+  responseLeavesOf,
+  statusMayHaveLanded,
+} from './wire-facts.ts'
+
+/**
+ * What one read asked, as a key: two reads share it only when they show the same view of the same state to one
+ * principal (path and query; on a multiplexed endpoint the operation, its arguments and its document, never a request
+ * id). `null`: the request cannot be decoded in full.
+ */
+function readTargetOf(f: KisFact): string | null {
+  const decoded = decodedRequestOf(f)
+  const base = [f.actorPersona, f.method, f.path]
+  if (decoded.transport === 'rest') return JSON.stringify([...base, f.queryPairs ?? f.query ?? {}])
+  const args = objectArgsOf(f, decoded)
+  const documents = decoded.transport === 'graphql' ? graphqlDocumentsOf(f) : []
+  if (args === null || documents === null) return null
+  return stableCanonicalJson([...base, decoded.opId, args, documents])
+}
+
+/** The concrete ids a path names, each with its position. */
+const pathIdsOf = (f: KisFact): readonly string[] => {
+  const folded = canonicalLeadOperationKey(f.method, f.path).split('/')
+  return f.path.split('/').flatMap((seg, i) => (folded[i] === ':id' ? [`${i}:${seg}`] : []))
+}
+
+/**
+ * The arguments a multiplexed call passed, sorted, scalars as text (`id: 7` is `id: "7"`). GraphQL decodes them under
+ * their root field (`deleteitem.id`), beside the bare variables: only the former are arguments, compared without the
+ * field. `[]`: none, or a call that cannot be decoded in full.
+ */
+function callArgsOf(f: KisFact, decoded: DecodedRequest): readonly (readonly [string, string])[] {
+  const entries = Object.entries(objectArgsOf(f, decoded) ?? {})
+  const passed =
+    decoded.transport === 'graphql'
+      ? entries.flatMap(([key, value]) => {
+          const cut = key.indexOf('.')
+          return cut < 0 ? [] : [[key.slice(cut + 1), value] as const]
+        })
+      : entries
+  return passed
+    .map(([key, value]) => {
+      const isScalar = value === null || typeof value !== 'object'
+      return [key, isScalar ? String(value) : (stableCanonicalJson(value) ?? '')] as const
+    })
+    .sort(([a, x], [b, y]) => (a === b ? (x < y ? -1 : 1) : a < b ? -1 : 1))
+}
+
+/**
+ * `read` shows the very object the write `probe` acted on: the same REST path, or the parent resource an action route
+ * hangs under (`/orders/7` of `/orders/7/approve`) naming the same path ids; on a multiplexed endpoint, equal non-empty
+ * arguments. One shared scalar (`page=1`, `orgId=1`) is no identity.
+ */
+function readsActedObject(read: KisFact, probe: KisFact): boolean {
+  if (read.origin !== probe.origin) return false
+  const [mine, theirs] = [decodedRequestOf(read), decodedRequestOf(probe)]
+  if (mine.transport !== theirs.transport) return false
+  if (mine.transport === 'rest') {
+    if (read.path === probe.path) return true
+    const ids = pathIdsOf(read)
+    return (
+      ids.length > 0 &&
+      probe.path.startsWith(`${read.path}/`) &&
+      isDeepStrictEqual(ids, pathIdsOf(probe))
+    )
+  }
+  const [args, probeArgs] = [callArgsOf(read, mine), callArgsOf(probe, theirs)]
+  // A tRPC path spells the procedure, so a query and a mutation of one record never share it.
+  const isSameEndpoint = mine.transport === 'trpc' || read.path === probe.path
+  return isSameEndpoint && args.length > 0 && isDeepStrictEqual(args, probeArgs)
+}
+
+/**
+ * The typed scalars a complete read shows, or `null` when its body is cut, absent, undecodable or past the leaf
+ * ceiling. A complete JSON body holding no scalar (`[]`, `{"items":[]}`) is a readable empty state: `[]`, not `null`.
+ */
+function stateLeavesOf(f: KisFact): readonly ScalarLeaf[] | null {
+  if (carriesBrokerCutMark(f.responseHeaders)) return null
+  if (f.responseJson !== undefined) return scalarsWithinCeiling(f.responseJson)
+  const leaves = responseLeavesOf(f)
+  if (leaves.kind === 'json' || leaves.kind === 'markup')
+    return [...leaves.leaves].map(([path, value]): ScalarLeaf => [[path], value])
+  return emptyJsonRootOf(f) === null ? null : []
+}
+
+/** Every scalar of a JSON value (`null` past the registered depth ceiling: a partial body shows no state). */
+function scalarsWithinCeiling(json: unknown): readonly ScalarLeaf[] | null {
+  try {
+    return scalarLeaves(json)
+  } catch (err) {
+    if (err instanceof NonAuthzLeafDepthExceededError) return null
+    throw err
+  }
+}
+
+const textOf = (value: ScalarLeaf[1]): string => String(value).trim().toLowerCase()
+const pathKey = (path: ScalarLeaf[0]): string => JSON.stringify(path)
+
+/** The leaves of `after` that changed to a value the probe sent. */
+function writtenLeavesOf(
+  before: readonly ScalarLeaf[],
+  after: readonly ScalarLeaf[],
+  sent: readonly ScalarLeaf[],
+): string[] {
+  const was = new Map(before.map(([path, value]) => [pathKey(path), textOf(value)]))
+  const seen = new Set(was.values())
+  const wrote = ([path, value]: ScalarLeaf): boolean => {
+    const text = textOf(value)
+    if (text === '' || was.get(pathKey(path)) === text) return false
+    return sent.some(
+      ([sentPath, sentValue]) =>
+        textOf(sentValue) === text &&
+        // A number or flag under another name may have moved on its own; a new string the probe sent has not.
+        (sentPath.at(-1) === path.at(-1) || (typeof value === 'string' && !seen.has(text))),
+    )
+  }
+  return after.filter(wrote).map(([path]) => path.join('.'))
+}
+
+/** The leaves every one of `still` shows with one value and every one of `moved` with another one (never a clock). */
+function movedLeavesOf(
+  still: readonly (readonly ScalarLeaf[])[],
+  moved: readonly (readonly ScalarLeaf[])[],
+): string[] {
+  const shown = (views: readonly (readonly ScalarLeaf[])[]): ReadonlyMap<string, string>[] =>
+    views.map(leaves => new Map(leaves.map(([path, value]) => [pathKey(path), textOf(value)])))
+  const [was, now] = [shown(still), shown(moved)]
+  const [first] = moved
+  return (first ?? [])
+    .filter(([path, value]) => {
+      const key = pathKey(path)
+      const old = was[0]?.get(key)
+      const text = textOf(value)
+      return (
+        old !== undefined &&
+        old !== text &&
+        was.every(view => view.get(key) === old) &&
+        now.every(view => view.get(key) === text) &&
+        clockOf(old) === null &&
+        clockOf(text) === null
+      )
+    })
+    .map(([path]) => path.join('.'))
+}
+
+/** The HTTP readback delta a write probe left, or `null`. */
+export function readbackDeltaOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): readonly [string, ...string[]] | null {
+  const sent = scalarsWithinCeiling(decodedRequestOf(probe).args)
+  if (sent === null) return null
+  const cited = claimReferencedIds(snapshot)
+  const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
+  const inRound = (f: KisFact): boolean => !runWide.has(f.exchangeId)
+  const precedes = (a: KisFact, b: KisFact): boolean => surelyBefore(a, b, inRound(a) && inRound(b))
+  const reach = probeReachOf(snapshot, probe)
+  const reads = snapshot.facts.filter(
+    f =>
+      f.origin === probe.origin &&
+      inRound(f) &&
+      decodedRequestOf(f).isReadOperation &&
+      !isAnonymousKisFact(snapshot, f),
+  )
+  const writes = snapshot.facts.filter(
+    f =>
+      f !== probe &&
+      f.origin === probe.origin &&
+      statusMayHaveLanded(f.status) &&
+      !decodedRequestOf(f).isReadOperation &&
+      // Any other write of the round may have caused the change; a run-wide one only when it names the object.
+      (inRound(f) || f.path === probe.path || reach.object(f)),
+  )
+  const mayFallBetween = (w: KisFact, a: KisFact, b: KisFact): boolean =>
+    !(precedes(w, a) && precedes(w, b)) && !(precedes(a, w) && precedes(b, w))
+  const latest = (a: KisFact, b: KisFact): KisFact => (precedes(a, b) ? b : a)
+  const byTarget = Map.groupBy(reads, readTargetOf)
+  for (const [target, same] of byTarget) {
+    if (target === null) continue
+    // The target must show the probed object: its own path, or a view that names it before or after the write.
+    if (!same.some(f => f.path === probe.path || reach.object(f))) continue
+    const befores = same.filter(f => precedes(f, probe))
+    const afters = same.filter(f => precedes(probe, f))
+    const [b0, ...bs] = befores
+    const [a0, ...as] = afters
+    if (b0 === undefined || a0 === undefined) continue
+    const before = bs.reduce(latest, b0)
+    const after = as.reduce((a, f) => (precedes(f, a) ? f : a), a0)
+    if (!outcomeIsOk(foldStatus(before.status))) continue
+    if (writes.some(w => !precedes(w, before) && !precedes(after, w))) continue
+    const was = stateLeavesOf(before)
+    if (was === null) continue
+    const isActedObject = readsActedObject(before, probe)
+    const deltaOf = (): string[] => {
+      if (outcomeIsNotFound(foldStatus(after.status)))
+        return isActedObject ? was.map(([path]) => path.join('.')) : []
+      const now = outcomeIsOk(foldStatus(after.status)) ? stateLeavesOf(after) : null
+      if (now === null) return []
+      const written = writtenLeavesOf(was, now, sent)
+      if (written.length > 0 || !isActedObject) return written
+      // Every read no write separates from the one nearest the probe shows the same state, or the leaf drifts.
+      const quietWith = (near: KisFact, all: readonly KisFact[]): readonly KisFact[] =>
+        all.filter(f => f !== near && !writes.some(w => mayFallBetween(w, f, near)))
+      const earlier = quietWith(before, befores)
+      if (!earlier.some(f => precedes(f, before))) return []
+      const viewsOf = (fs: readonly KisFact[]) =>
+        fs.map(f => (outcomeIsOk(foldStatus(f.status)) ? stateLeavesOf(f) : null) ?? [])
+      return movedLeavesOf([was, ...viewsOf(earlier)], [now, ...viewsOf(quietWith(after, afters))])
+    }
+    const [first, ...rest] = deltaOf()
+    if (first !== undefined) return [first, ...rest]
+  }
+  return null
+}

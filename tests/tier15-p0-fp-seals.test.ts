@@ -42,7 +42,7 @@ import {
   thinWireEffectOf,
   wireEffectOf,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import { restrictingPeerDenials } from '../src/server/verify/policy-corroboration/wire-facts.ts'
+import { wirePeerDenialsOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
@@ -58,6 +58,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 import { reviewedWitness } from './helpers/lead-witness.ts'
+import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const ORIGIN = 'http://app-a.test'
 const MINT = 'cnry-91f2c4d7'
@@ -242,35 +243,50 @@ test('F2: a write that shows only a status is never a live effect, whatever anyb
   )
 })
 
-test('F3: only a same-tenant peer of proven equal or higher rank refused the same object restricts the actor', () => {
+test('F3: only a same-tenant peer the wire ranks above the actor, refused the same object, restricts it', () => {
   const restricts = (f: KisFact): boolean =>
-    restrictingPeerDenials(capsule([...OPEN_WRITE, f]), PROBE).length > 0
+    wirePeerDenialsOf(
+      capsule([
+        ...OPEN_WRITE,
+        f,
+        ...['member_a2', 'editor_a', 'member_b'].flatMap(who =>
+          rankedAbove(archive(who, 403), PROBE),
+        ),
+      ]),
+      PROBE,
+    ).length > 0
   assert.equal(restricts(archive('member_b', 403)), false, 'tenant isolation at work')
-  assert.equal(restricts(archive('viewer_a', 403)), false, 'an intended role line')
-  assert.equal(restricts(archive('custom_a', 403)), false, 'unknown rank')
+  for (const who of ['viewer_a', 'custom_a', 'owner_a'])
+    assert.equal(
+      restricts(archive(who, 403, ARCHIVE, 'denied')),
+      false,
+      `${who}: the wire ranks it nowhere, whatever its config role`,
+    )
   assert.equal(restricts(archive('member_a', 403, ARCHIVE, 'retry')), false, 'the actor')
   assert.equal(
     restricts(archive('member_a2', 403, '/api/projects/8/archive')),
     false,
     'another object',
   )
-  for (const who of ['member_a2', 'editor_a'])
-    for (const status of [401, 403])
-      assert.equal(restricts(archive(who, status)), true, `${who} ${status}`)
+  for (const who of ['member_a2', 'editor_a']) {
+    assert.equal(restricts(archive(who, 403)), true, who)
+    assert.equal(restricts(archive(who, 401)), false, `${who}: a lapsed session`)
+  }
 
   // The same rule on a read no prove round sealed.
   const read = (who: string, status: number, id = who): KisFact =>
     fact(id, who, 'GET', '/api/projects/7', status, { id: 7, name: 'x' })
+  const EDITOR_REFUSED = read('editor_a', 403)
   const explore = (refused: KisFact): string =>
     gate(
-      capsule([read('member_a', 200, 'probe'), refused], {
+      capsule([read('member_a', 200, 'probe'), refused, ...rankedAbove(EDITOR_REFUSED, PROBE)], {
         oracle: 'explore_unproved',
         claims: { controls: [refused.exchangeId] },
       }),
     )
   assert.equal(explore(read('member_b', 403)), NO_DATA)
   assert.equal(explore(read('viewer_a', 403)), NO_DATA)
-  assert.equal(explore(read('editor_a', 403)), 'ok')
+  assert.equal(explore(EDITOR_REFUSED), 'ok')
 })
 
 const ROUTES = [
@@ -373,6 +389,8 @@ test('F5: a sibling-route refusal is never a control of an explore lead', () => 
     ['x-probe', 'member_a', '/api/projects/7', 200],
     ['x-peer', 'member_a2', '/api/projects/7', 403],
     ['x-sibling', 'member_a', '/api/billing/2', 403],
+    ['x-rank-served', 'member_a2', '/api/audit', 200],
+    ['x-rank-refused', 'member_a', '/api/audit', 403],
   ].map(([id, personaHandle, pathAndQuery, status]) => ({
     id,
     origin: ORIGIN,
@@ -387,7 +405,7 @@ test('F5: a sibling-route refusal is never a control of an explore lead', () => 
   const lead = {
     admitClass: 'explore_unproved',
     kisSnapshotId: null,
-    exchangeIds: rows.map(r => r.id),
+    exchangeIds: rows.slice(0, 3).map(r => r.id),
     evidence: {},
   } as unknown as StoredVerificationLead
   const storage = {
@@ -502,6 +520,10 @@ test('F8b: an explore read is never argued past a mid-run grant or role change',
   type Hit = readonly [id: string, who: string, method: string, path: string, status: number]
   const PROBE: Hit = ['x-probe', 'member_a', 'GET', '/api/projects/7', 200]
   const PEER: Hit = ['x-peer', 'member_a2', 'GET', '/api/projects/7', 403]
+  const RANKING: readonly Hit[] = [
+    ['x-rank-served', 'member_a2', 'GET', '/api/audit', 200],
+    ['x-rank-refused', 'member_a', 'GET', '/api/audit', 403],
+  ]
   const EARLY: Hit = ['x-early', 'member_a', 'GET', '/api/projects/7', 403]
   const PROMOTE: Hit = ['x-role', 'owner_a', 'PATCH', '/api/teams/3', 200]
   const judge = (
@@ -509,7 +531,7 @@ test('F8b: an explore read is never argued past a mid-run grant or role change',
     sealed: readonly KernelInputSnapshotV1[] = [],
     jsonOf: (s: KernelInputSnapshotV1) => string = persistedJsonOf,
   ): string => {
-    const rows = hits.map(([id, personaHandle, method, pathAndQuery, status]) => ({
+    const rows = [...RANKING, ...hits].map(([id, personaHandle, method, pathAndQuery, status]) => ({
       id,
       origin: ORIGIN,
       method,

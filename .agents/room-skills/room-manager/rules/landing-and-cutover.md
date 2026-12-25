@@ -12,7 +12,7 @@ Planning spec: [`council-plan/SKILL.md`](../../council-plan/SKILL.md) · Full-sp
 ## Fast migration playbook
 
 - **Phase 0:** land missing shared adapters and plumbing first, so slices do not bounce with `no-commits`.
-- **Phase 1:** files over 700 LOC go one per PR; batch 2–3 related 350–700 LOC siblings up to ~1,000 LOC per PR; order by open QA/recall P1s first. Run mechanical `implement` jobs at `--effort medium` (R3-05 Opus review unchanged); set its reviewer effort with `--review-effort high` (DAG job field `reviewEffort`; the reviewer model stays pinned).
+- **Phase 1:** files over 700 LOC go one per PR; batch 2–3 related 350–700 LOC siblings up to ~1,000 LOC per PR; order by open QA/recall P1s first. Kernel slices pass `--review-effort high` (DAG job field `reviewEffort`; the reviewer model stays pinned).
 - **Phase 2:** batch 3–4 small sibling files (≤ 200 LOC each, ≤ 600 LOC total) per PR to cut fixed review and gate overhead.
 - **Split kernel diffs:** land pure mechanical moves and adapters separately from tiny behavioral kernel diffs, so R3-05 reviews only the behavior.
 - **Pipeline waves:** when 2+ remote workers go idle, dispatch the next wave without waiting for the current one to finish.

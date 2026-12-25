@@ -23,6 +23,7 @@ import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard } from '..
 import type { OperationDisposition } from '../../core/discovery/operation-ledger-types.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { brokerRoundIdOf } from '../../broker-session-isolation.ts'
+import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import type { HopCustody, RuntimeForkDial, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
@@ -50,7 +51,6 @@ import { jarMirrorSecrets, mirrorJarDelta, spendsPersonaRefresh } from './sessio
 import {
   admitCutResponse, admitVisitSecrets, BrowserResponseTruncated, pageResponseOf, type PageResponse, type RawUpstreamResponse,
 } from './wire-tap-page-response.ts'
-import { bindVisitRawCustody } from './wire-tap-raw-custody.ts'
 import { openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
 import { bindDocumentNavigation, tappedNavigationOf, type NavigationRequestFacts, type TappedNavigation } from './wire-tap-document-load.ts'
 import {
@@ -266,7 +266,11 @@ export interface WireTapSite {
   readonly frameBudget?: { chars: number }
   /** Every request the host refused or answered itself (scope, guard, broker failure, synthetic fulfill), in full. */
   readonly onDenied: (denied: DeniedRequest) => void
-  readonly onRecord: (record: WireTapRecord, event: WireTapEvent) => void
+  /**
+   * `raw`: the broker's pre-redaction capture of `event.exchange`, for host custody only (`null`: none was delivered, or
+   * the hop is asset hydration). It never rides the event or the record, which LLM-facing surfaces read.
+   */
+  readonly onRecord: (record: WireTapRecord, event: WireTapEvent, raw: RawUpstreamResponse | null) => void
 }
 
 export function isXhrRecord(record: Pick<WireTapRecord, 'resourceType'>): boolean {
@@ -583,7 +587,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   const cacheKey = staticChunkKey(site, req, assetHydration, persona)
   if (await serveCachedStaticChunk(route, site, req, cacheKey)) return
   const capture: { raw: RawUpstreamResponse | null } = { raw: null }
-  const hop = openBrowserHopDispatch({ grant: site.grant, url, method, assetHydration })
+  const hop = openBrowserHopDispatch({ grant: site.grant, url, method, assetHydration, universe: egressUniverseOf(scope.forkDial) })
   try {
     // A proof round's page re-enters the round's own exclusive hold on the origin instead of queueing behind it.
     admission = await site.quiesceOf(url.origin)
@@ -640,15 +644,14 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
         try { site.onCapturedFrame(frame) } catch { /* sink failures never break the page */ }
       }
     }
-    // Host fact-log custody only (never on the event): the recorder stamps the wire's bytes, not the redacted view.
-    if (!assetHydration) { bindVisitRawCustody(exchange, capture.raw); hop.bind(exchange) } // the recorder closes `hop`
+    if (!assetHydration) hop.bind(exchange) // the recorder closes `hop`
     bindDocumentNavigation(exchange, req.navigation, url, redirectTarget ?? null)
     site.onRecord({
       ...base,
       url: redact(url.href, site.secrets),
       status: exchange.status,
       ...(isXhrRecord(req) ? captureXhrJsonBody(exchange, previewEligible, site.secrets, site.xhrBodyBudget) : {}),
-    }, { url, exchange, assetHydration, hop: { ...facts, admission }, ...(frame ? { frame } : {}) })
+    }, { url, exchange, assetHydration, hop: { ...facts, admission }, ...(frame ? { frame } : {}) }, assetHydration ? null : capture.raw)
     if (await redirectedWriteRefused(site.requestGuard, method, exchange.status, redirectTarget)) {
       site.onDenied(deniedRequestOf(redirectTarget!.href, req.navigation, { kind: 'request_guard', code: 'request_guard_refused' }))
       await route.abort('blockedbyclient').catch(() => undefined)
@@ -666,7 +669,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'broker_failed', code: failure.reason }))
     site.onRecord({ ...base, url: redact(url.href, site.secrets), status: null }, {
       url, exchange: null, assetHydration, error: err, hop: { ...facts, admission },
-    })
+    }, null)
     await route.abort('blockedbyclient').catch(() => undefined)
   } finally { hop.settle() } // EP-W0 pre-send span: unadmitted = no trace; admitted, never recorded = abandoned span
 }
@@ -761,7 +764,7 @@ function withContextProvenance(site: WireTapSite | null, wireTapContextId: strin
   if (!site) return null
   const stamp = (rec: WireTapRecord): WireTapRecord =>
     isXhrRecord(rec) && rec.origin === site.pageOrigin ? { ...rec, wireTapContextId } : rec
-  return { ...site, onRecord: (rec, ev) => site.onRecord(stamp(rec), ev) }
+  return { ...site, onRecord: (rec, ev, raw) => site.onRecord(stamp(rec), ev, raw) }
 }
 
 /**

@@ -53,6 +53,7 @@ interface Row {
   readonly branch: string
   readonly requeues?: readonly object[]
   readonly priority?: string
+  readonly laneAdmission?: object
 }
 
 function queueOf(t: TestContext, rows: readonly Row[]) {
@@ -161,6 +162,43 @@ test('a flake re-arm, a critical ticket and an infra retry after a flake keep ba
     true,
   )
   assert.equal(isRearmedAfterGateFailure({}), false, 'a legacy ticket without rows groups')
+})
+
+test('a critical ticket whose last gate reached no verdict claims without riders until a gate decides', t => {
+  const claimed = (requeues: readonly object[], priority = 'critical') =>
+    claim(queueOf(t, [{ branch: 'agents/c', priority, requeues }, { branch: 'agents/v1' }]))
+  const solo = claimed([settleRow('infra_retry'), settleRow('released')])
+  assert.deepEqual(solo.branches, ['agents/c'], 'a speculative release keeps the standing')
+  assert.ok(
+    solo.lines.some(l => l.includes('branch=agents/c reason=critical_gate_no_verdict ')),
+    solo.lines.join(''),
+  )
+  const both = ['agents/c', 'agents/v1']
+  assert.deepEqual(claimed([]).branches, both)
+  assert.deepEqual(claimed([settleRow('infra_retry'), enqueueRow('new_head')]).branches, both)
+  // A shared fault marks a whole batch: its ordinary members keep grouping.
+  assert.deepEqual(claimed([settleRow('infra_retry')], 'high').branches, both)
+})
+
+test('a no-verdict critical ticket behind another critical lead is claimed with it, never passed by a normal one', t => {
+  const noVerdict = [settleRow('infra_retry')]
+  const operator = { kind: 'critical', via: { kind: 'operator', reason: 'campaign' } }
+  // The no-verdict ticket is the oldest, but the operator admission class leads the claim.
+  const f = queueOf(t, [
+    { branch: 'agents/b', priority: 'critical', requeues: noVerdict },
+    { branch: 'agents/a', priority: 'critical', laneAdmission: operator },
+    { branch: 'agents/v' },
+  ])
+  const c = claim(f)
+  assert.deepEqual(c.branches, ['agents/a', 'agents/b', 'agents/v'], c.lines.join(''))
+  assert.ok(!c.lines.some(l => l.includes('CLAIM_UNVERIFIED_LEFT_QUEUED')), c.lines.join(''))
+  // Leading, the same ticket still gates alone, ahead of a clean critical one.
+  const led = queueOf(t, [
+    { branch: 'agents/b', priority: 'critical', requeues: noVerdict },
+    { branch: 'agents/a', priority: 'critical' },
+    { branch: 'agents/v' },
+  ])
+  assert.deepEqual(claim(led).branches, ['agents/b'])
 })
 
 test('a new-head push over the re-armed ticket keeps the standing until a gate passes', t => {

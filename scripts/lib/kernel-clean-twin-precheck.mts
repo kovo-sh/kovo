@@ -29,7 +29,6 @@ import { join } from 'node:path'
 
 import { kernelCheckResult, runKernelCheck } from './kernel-check-offload.mts'
 import { persistReviewReject, reviewRejectsDir } from './kernel-review-reject-log.mts'
-import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
 import type { WaitClock } from './post-job-placement.mts'
 import type { SchedulerSpawn } from './post-job-remote-offload.mts'
 import {
@@ -106,6 +105,8 @@ export interface CleanTwinPrecheckDeps {
   readonly scheduler: SchedulerSpawn
   /** The capacity-wait clock (`wallClock` in production). */
   readonly clock: WaitClock
+  /** Each fuzzer's run timeout (KernelCheckSpec `timeoutMs`; `KERNEL_REVIEW_CHILD_TIMEOUT_MS` in production). */
+  readonly timeoutMs: number
 }
 export interface CleanTwinPrecheckFailure {
   readonly detail: string
@@ -148,15 +149,16 @@ function fuzzLane(
     remote: [lane.rel, ...lane.args],
     checker: 'worktree',
     pinLocal: null,
-    timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
+    timeoutMs: deps.timeoutMs,
     clock: deps.clock,
     env: deps.env,
-    runLocal: (argv, cwd) => {
+    runLocal: (argv, cwd, bounds) => {
       const c = deps.spawnSync(argv[0]!, argv.slice(1), {
         cwd,
         env: deps.env,
         encoding: 'utf8',
         maxBuffer: 64 << 20,
+        ...bounds,
       })
       child.error = c.error
       child.signal = c.signal

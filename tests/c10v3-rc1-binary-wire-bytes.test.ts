@@ -15,7 +15,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 
-import { octetFaithfulResponseBody } from '../src/server/boundary/transport/broker-octet-text.ts'
+import { octetFaithfulResponseBody } from '../src/server/boundary/transport/broker-response-custody.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {

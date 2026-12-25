@@ -14,12 +14,17 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { GateFailureHistory } from './gate-failure-history.mts'
+import type { PreEnqueueStats } from './pre-enqueue-check.mts'
+import { gateFailuresFrom, type GateFailureSource } from './pre-enqueue-gate-failures.mts'
 import { matchedGuardTests, type ForkDiff } from './pre-enqueue-matched-guards.mts'
 import { kernelGuardTests, scriptContractSuites } from './pre-enqueue-static-ratchets.mts'
 import { selectGatePreflightTests } from './preflight-test-select.ts'
 import { importGraphSession, listFastTests, type ImportGraphSession } from './test-impact.ts'
 
 type Env = Readonly<Record<string, string | undefined>>
+const STATIC_ONLY = 'static-only'
+/** checkMergedTree's selection label of a fixed (here: empty) test list. */
+const PIN_ONLY_SELECTION = 'pin-only:'
 /** Selection label of a kernel-lane branch's floor suites. */
 const KERNEL_GUARD = 'kernel-guard'
 /** Selection label of a script-contract branch's floor suites. */
@@ -113,4 +118,44 @@ export function selectPreEnqueueScope(
     selection: `${pick.selection}; ${floor.why}`,
     matchedGuards: floor.matchedGuards,
   }
+}
+
+type Stats = (selected: number, deferredBuild: number, selection: string) => PreEnqueueStats
+/** The merged checkout to select in, its diff, and where its recorded gate failures come from. */
+interface ScopeTree {
+  readonly wt: string
+  readonly diff: ForkDiff
+  readonly gateFailures: GateFailureSource
+}
+
+/**
+ * The merged-tree check's test scope: a pinned list as given; else (`runs`, the default) the `tree`'s impacted suites
+ * plus its floor suites (`selectPreEnqueueScope`; no tree: checkMergedTree selects); opted out: the floor suites alone
+ * (`preEnqueueFloorSuites`), its passing verdict labelled `static-only` when there are none (tsc + static ratchets).
+ */
+export function mergedTreeTestScope(
+  runs: boolean,
+  env: Env,
+  tests: readonly string[] | undefined,
+  stats: Stats,
+  tree: ScopeTree | null,
+): { tests?: readonly string[]; stats: Stats } {
+  if (tests || (runs && !tree)) return { tests, stats }
+  const scope = (t: ScopeTree) => {
+    if (runs)
+      return selectPreEnqueueScope(t.wt, t.diff, env, gateFailuresFrom(t.gateFailures, t.wt, env))
+    const floor = preEnqueueFloorSuites(t.wt, t.diff, env)
+    const { tests, matchedGuards } = floor
+    return { tests, selection: floor.why || STATIC_ONLY, matchedGuards }
+  }
+  const none = { tests: [], selection: STATIC_ONLY, matchedGuards: 0 }
+  const pick = tree ? scope(tree) : none
+  // Only checkMergedTree's fixed-list label is replaced: docs-lane / failure labels pass through.
+  // Only a scope that matched guards reports a count (an unmatched verdict keeps its shape).
+  const guards = pick.matchedGuards ? { matchedGuards: pick.matchedGuards } : {}
+  const scoped: Stats = (n, deferred, selection) =>
+    selection.startsWith(PIN_ONLY_SELECTION)
+      ? { ...stats(n, 0, pick.selection), ...guards }
+      : stats(n, deferred, selection)
+  return { tests: pick.tests, stats: scoped }
 }

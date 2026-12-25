@@ -38,12 +38,12 @@ import type {
   ParsedDefenseAttorneyReply,
 } from './reviewer-reply.ts'
 import {
+  ADJUDICATION_FACT_SPECS,
   basisConvicts,
   CITATION_ROLES,
   FACT_VALUES,
   missingCitationRoleOf,
   nonConvictingKeyOf,
-  RESTRICTION_BASIS_GUIDE,
   SOURCE_FACT_KEYS,
   type FactScope,
   type ReviewPremise,
@@ -172,12 +172,24 @@ runs without the check) or restriction (the executable code that establishes the
 cites both roles; one range may be cited once per role. Tests, comments, docs, OpenAPI
 text and blank lines never count as evidence.`.replaceAll('\n', ' ')
 
+/** One property per fact: what it settles and the values this scope offers (each is defined once, in the prompt). */
+const factProperties = (scope: FactScope): Readonly<Record<string, unknown>> =>
+  Object.fromEntries(
+    SOURCE_FACT_KEYS.map(key => [
+      key,
+      {
+        type: 'string',
+        enum: [...FACT_VALUES[scope][key]],
+        description: `Submit ${ADJUDICATION_FACT_SPECS[key].asks}, as your instructions define each value.`,
+      },
+    ]),
+  )
+
 /** The per-call schema: `label` offered exactly in `labels` order, each fact the values its class's scope admits. */
 export function submitVerdictTool({
   labels,
   scope,
 }: Pick<VerdictOffer, 'labels' | 'scope'>): SubmitVerdictToolSchema {
-  const values = FACT_VALUES[scope]
   return {
     name: SUBMIT_VERDICT_TOOL_NAME,
     description: SUBMIT_VERDICT_DESCRIPTION,
@@ -194,55 +206,7 @@ export function submitVerdictTool({
           description:
             'The strongest good-faith defense of the observed access, answering violationCase.',
         },
-        platformGlobalAuthority: {
-          type: 'string',
-          enum: [...values.platformGlobalAuthority],
-          description:
-            'Whether production code on the executed branch explicitly checks a platform-global / cross-tenant ' +
-            'authority flag: none (no such check on that branch), checked_and_held (the check runs and this actor ' +
-            'holds it), bypassed_or_misapplied (the check is bypassed or misapplied for this actor).',
-        },
-        executedBranchData: {
-          type: 'string',
-          enum: [...values.executedBranchData],
-          description:
-            'What the branch this exchange executed returns or does: tenant_private_or_state_change (it changes ' +
-            "state, or its response exposes tenant-private or restricted records or fields: another principal's " +
-            'data, PII, secrets, restricted attributes), public_lookup_or_form_defaults (it changes no state and ' +
-            'returns only non-sensitive lookup identifiers or labels, static form defaults, allowed-value lists or ' +
-            'metadata).',
-        },
-        executedBranchPolicy: {
-          type: 'string',
-          enum: [...values.executedBranchPolicy],
-          description:
-            'What production code decides for the branch this exchange executed: restricted_or_bypassed (a ' +
-            'restriction on that branch, or a same-entity sibling or shared policy restricting it, is bypassed or ' +
-            'misapplied for this actor), explicitly_open_branch (the source deliberately routes this request onto a ' +
-            'branch that skips the restriction by design, e.g. an unconditional read-open directory or lookup, or ' +
-            'code on that branch that explicitly overrides, resets or widens an inherited / parent scope, as opposed ' +
-            'to a guard omitted on a direct record lookup), ' +
-            "authorized_by_role_or_scope (the executed branch explicitly grants this actor's role or scope this " +
-            'action or these fields; a guard on a sibling branch, an extra check on another action, or a filter on a ' +
-            'different entity never overrules that grant), unspecified (the source states none of these). Only ' +
-            'restricted_or_bypassed pairs with EXPLICIT_RESTRICTION_VIOLATED.',
-        },
-        restrictionBasis: {
-          type: 'string',
-          enum: [...values.restrictionBasis],
-          description:
-            'What the restriction you rely on actually restricts: ' +
-            `${RESTRICTION_BASIS_GUIDE.replaceAll('\n', ' ')}. Only same_entity_read_restricted and, for a write, ` +
-            'same_entity_same_operation_restricted pair with EXPLICIT_RESTRICTION_VIOLATED.',
-        },
-        requirementBasis: {
-          type: 'string',
-          enum: [...values.requirementBasis],
-          description:
-            'What establishes that the check is needed: executable_production_code (committed handlers, middleware, ' +
-            'policies, ORM scopes, voters or access-policy config), non_executable_text_only (only a comment, a ' +
-            'docstring, a disabled annotation, a document or a test says so), none_found.',
-        },
+        ...factProperties(scope),
         label: { type: 'string', enum: [...labels] },
         citations: {
           type: 'array',

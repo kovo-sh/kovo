@@ -13,6 +13,7 @@
  * tenancy graph replays the node from that `list_bracket_created` origin in refutation polarity.
  */
 import assert from 'node:assert/strict'
+import { unloggedRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
@@ -127,7 +128,7 @@ function hostLedger(hops: readonly Hop[]) {
   const state = { exchanges, ...newRoundExecLedgers() } as unknown as RoundState
   exchanges.forEach((x, i) => recordHostOrder(state, x.exchangeId, 10 * i + 1, 10 * i + 2))
   const core = testProveHostCore({ personas: ['alice', 'bob'].map(personaOf) })
-  return tenancyBindingLedgerOf(core, state, {
+  return tenancyBindingLedgerOf(core, state, unloggedRoundEnvelope(state), {
     victimCanary: CANARY,
     probe: { exchangeId: 'no-db-span-probe' },
     victimSetup: exchanges[1],
@@ -470,7 +471,7 @@ function liveLedgerOf(c: CorpusCase): SealedHostBindingLedger {
     beforeRead: undefined,
     afterRead: undefined,
   }
-  return tenancyBindingLedgerOf(core, state, hops)
+  return tenancyBindingLedgerOf(core, state, unloggedRoundEnvelope(state), hops)
 }
 
 function verdictOf(c: CorpusCase, bindingLedger: SealedHostBindingLedger | null) {

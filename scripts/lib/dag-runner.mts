@@ -20,7 +20,8 @@
  * A `preflight-infra-fault` row (the worker exited 0 and the job-done preflight gate / repair session faulted on pool
  * placement / saturation / transport: no verdict on the head) is a `retry` of the SAME one landing when the branch
  * carries own commits: `land()` re-enqueues the already-pulled tip with `preflightVerified: false`, so the merge train
- * re-runs the preflight review + merged-tree gate on it (never the LLM coding session). `PREFLIGHT_INFRA_SALVAGE_RETRY`
+ * re-runs the preflight review + merged-tree gate on it (never the LLM coding session). A `--target-branch` node has no
+ * train: its `land()` is the resumed job-done chain + target fast-merge (never a landing on main). `PREFLIGHT_INFRA_SALVAGE_RETRY`
  * tags it in telemetry. Every preflight VERDICT (`preflight-review-failed`, gate failed, unattested head) stays skip.
  *
  * A `deliverable-check-infra-fault` row (the host deliverable gate named no verdict: saturated pool, checker exit 75 / 2,
@@ -47,7 +48,7 @@ export const DAG_EARLY_FAILURES_FILE = 'dag-early-failures.jsonl'
 const MERGE_UNSETTLED = 'merge-unsettled'
 const MERGE_FAILED = 'merge-failed'
 /** Row detail of a job-done preflight whose gate / repair session faulted (kovo-dispatch-preflight-review.mjs). */
-const PREFLIGHT_INFRA_FAULT = 'preflight-infra-fault'
+export const PREFLIGHT_INFRA_FAULT = 'preflight-infra-fault'
 const PREFLIGHT_INFRA_SALVAGE_RETRY = 'PREFLIGHT_INFRA_SALVAGE_RETRY'
 const DELIVERABLE_INFRA_SALVAGE_RETRY = 'DELIVERABLE_INFRA_SALVAGE_RETRY'
 const PRE = '[kovo-dispatch]'
@@ -313,7 +314,7 @@ export async function onDagNodeFailed(
   if (decision.kind === 'retry')
     say(
       `${PRE} ${PREFLIGHT_INFRA_SALVAGE_RETRY} id=${jobId} branch=${f.branch} sha=${sha?.slice(0, 12) ?? '-'} ` +
-        `commits_ahead=${commitsAhead} (re-enqueue the pulled tip: preflight + merged-tree gate re-run, no LLM session)`,
+        `commits_ahead=${commitsAhead} (re-land the pulled tip: preflight + landing gates re-run, no LLM session)`,
     )
   say(`${PRE} DAG_NODE_SALVAGE_START id=${jobId} branch=${f.branch} reason=${decision.reason}`)
   let landed: { exit: number; detail: string | null }

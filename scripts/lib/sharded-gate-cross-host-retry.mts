@@ -8,7 +8,8 @@
  * `==== shard <spec> @ <node> (exit N, cross-host retry of <failed>)` section of the gate log, so the evidence recorder
  * classes the failure `hostSpecific` for the first host when the files pass there, `real` when they fail again.
  * No host to retry on: `GATE_CROSS_HOST_RETRY_SKIPPED reason=<why>` and nothing runs. The retry pulls no tail batch
- * (its dispatch queue is empty: every WANT is answered END) and a lost retry is cancelled (inconclusive evidence).
+ * (its dispatch queue is empty: every WANT is answered END). A retry that breaks the batch protocol is cancelled; one
+ * whose delivery failed ends on its own, and only its own conclusive failure counts (`settleLostShard`).
  * This is THE retry of a timed-out file: run-fast-tests.sh never re-runs a timed-out file on an overloaded shard host
  * (contended-timeout-retry.mts `CONTENDED_RETRY_CROSS_HOST`, counted `overloaded=`), and a loaded host below that
  * threshold kills it at its wall cap (`<timeout> — TIMEOUT (>Ns)` / `TEST_TIMEOUT tests/<file>:` verdicts, counted
@@ -21,13 +22,19 @@
  * `fail_stands`: the conclusive FAIL is final (fail closed).
  */
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
-import { BATCH_POLL_MS, createBatchDispatch } from './gate-batch-dispatch.mts'
+import {
+  BATCH_POLL_MS,
+  createBatchDispatch,
+  settleLostShard,
+  shardLossText,
+} from './gate-batch-dispatch.mts'
 import { harvestGateFileMs } from './gate-shard-balance.mts'
 import { gateTimeoutFiles } from './kovo-dispatch-unrelated-flake.mts'
 import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 import {
   assertNever,
   gateVerdict,
+  inconclusive,
   verdictExitsReading,
   WORKER_GATE_EXITS,
 } from './merge-infra-verdict.mts'
@@ -89,18 +96,16 @@ export async function retryFailedShardCrossHost(
   )
   const handle = run.spawn(shard)
   let exited = false
-  let lost: string | null = null
+  let pumpFault: string | null = null
   const done = handle.done.finally(() => void (exited = true))
   try {
     while (!exited) {
-      if ((await dispatch.poll()).length > 0) {
-        lost = dispatch.ledgers[0].lost
-        handle.cancel()
-      }
+      if ((await dispatch.poll()).length > 0) handle.cancel()
       await tick()
     }
+    await dispatch.poll() // markers printed right before the exit
   } catch (err) {
-    lost = `batch dispatch failed: ${(err as Error)?.message ?? err}`
+    pumpFault = `batch dispatch failed: ${(err as Error)?.message ?? err}`
     handle.cancel()
   }
   const code = await done
@@ -110,15 +115,19 @@ export async function retryFailedShardCrossHost(
   const passed = files.filter(f => ran.has(f) && !again.has(f))
   const { handedOff, timedOut } = crossHostRetryEvidence(output)
   const label = `cross-host retry ${failed.spec} @ ${node.name}`
-  const v = lost
-    ? { kind: 'inconclusive' as const }
-    : gateVerdict(
-        code,
-        label,
-        verdictExitsReading(WORKER_GATE_EXITS.codes, c =>
-          c === 0 && PASS_RE.test(out) ? 'pass' : FAIL_RE.test(out) ? 'fail' : null,
-        ),
-      )
+  const own = () =>
+    gateVerdict(
+      code,
+      label,
+      verdictExitsReading(WORKER_GATE_EXITS.codes, c =>
+        c === 0 && PASS_RE.test(out) ? 'pass' : FAIL_RE.test(out) ? 'fail' : null,
+      ),
+    )
+  const loss = dispatch.ledgers[0].lost
+  const lost = pumpFault ?? (loss && shardLossText(loss))
+  const v = pumpFault
+    ? inconclusive('no_verdict', `${label}: ${pumpFault}`)
+    : settleLostShard(loss, label, own, r => r === 'fail')
   const cleared = crossHostRetryClears(
     output,
     files,

@@ -1,13 +1,13 @@
 /**
  * `signed_url_upload_policy` custody builder (`layer: verify`, synchronous, zero sends): the round's recorded 2xx
  * `role:'probe'` mint plus the host's white-box attestation of the named mint handler (over the run's mounted repo) ->
- * the untouched kernel `evaluateSignedUrlUploadPolicy`. Persona privilege is host-declared and anonymity is the
- * broker-observed wire provenance; an unattested handler or an unrecorded probe fails closed before the kernel.
+ * the untouched kernel `evaluateSignedUrlUploadPolicy`, through `judgeKernelWithKis`. Persona privilege is host-declared
+ * and anonymity is the broker-observed wire provenance; an unattested handler or an unrecorded probe fails closed before
+ * the kernel.
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import {
   createHostVerifiedExchangeWitness,
-  type BoundKernel,
   type SignedUrlUploadPolicyInput,
 } from '../../../../kernel/index.ts'
 import type { SignedUrlHandlerWitness } from '../../../../kernel/oracles/signed-url-upload-policy.ts'
@@ -34,16 +34,7 @@ import {
   machineCode,
   rejectedSettlement,
 } from '../../prove-terminal-evidence.ts'
-import { settleThroughProjector, type LiveCustody } from '../live-settlement.ts'
-
-type SignedUrlCustody = LiveCustody<
-  SignedUrlUploadPolicyInput,
-  ReturnType<BoundKernel['evaluateSignedUrlUploadPolicy']>
->
-
-export const settle = settleThroughProjector('signed_url_upload_policy', custodyOf)
-
-const settled = (result: RoundExecutionResult): SignedUrlCustody => ({ kind: 'settled', result })
+import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
 const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -92,8 +83,12 @@ function stringRecordOf(raw: unknown): Readonly<Record<string, string>> | undefi
   return Object.fromEntries(out)
 }
 
-/** The kernel input over the white-box handler + recorded 2xx mint, and the relay of its verdict. */
-function custodyOf({ core, state, input }: ProjectorSettlementContext): SignedUrlCustody {
+/** The kernel input over the white-box handler + recorded 2xx mint -> the untouched kernel -> its verdict, relayed. */
+export const settle = ({
+  core,
+  state,
+  input,
+}: ProjectorSettlementContext): RoundExecutionResult => {
   const pathTemplate = inferPathTemplate(input, state)
   const probe = firstRoleArm(
     state.exchanges,
@@ -101,26 +96,22 @@ function custodyOf({ core, state, input }: ProjectorSettlementContext): SignedUr
     'probe',
   )
   if (!probe) {
-    return settled(
-      withRejectFacts(
-        rejectedSettlement(
-          pathTemplate,
-          'missing_probe_exchange',
-          'Send the upload-URL mint request as the kovo.diff probe arm (or kovo.bind({ probe: res })).',
-          'signed_url_upload_policy',
-        ),
-        roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', { probe }),
+    return withRejectFacts(
+      rejectedSettlement(
+        pathTemplate,
+        'missing_probe_exchange',
+        'Send the upload-URL mint request as the kovo.diff probe arm (or kovo.bind({ probe: res })).',
+        'signed_url_upload_policy',
       ),
+      roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', { probe }),
     )
   }
   if (core.evidence.kind === 'recorded' && !core.evidence.recordedIds.has(probe.exchangeId)) {
-    return settled(
-      rejectedSettlement(
-        normalizePathTemplate(probe.path),
-        'evidence_not_in_fact_log',
-        'The signed-URL mint probe must be recorded in the host fact log.',
-        'evidence_not_in_fact_log',
-      ),
+    return rejectedSettlement(
+      normalizePathTemplate(probe.path),
+      'evidence_not_in_fact_log',
+      'The signed-URL mint probe must be recorded in the host fact log.',
+      'evidence_not_in_fact_log',
     )
   }
   const args = effectiveProveArgs(state.bindings)
@@ -132,16 +123,14 @@ function custodyOf({ core, state, input }: ProjectorSettlementContext): SignedUr
   const resolvedPath = normalizePathTemplate(probe.path)
   if (!attestation.attested) {
     // A located handler lacking the minted bucket fails the same in-scope-bucket premise the kernel would.
-    return settled(
-      rejectedSettlement(
-        resolvedPath,
-        attestation.gap === 'bucket'
-          ? 'signed_url_bucket_not_in_allowlist'
-          : 'signed_url_policy_malformed_input',
-        `Host handler attestation failed (${attestation.reason}). Name the mint handler as kovo.args.handler = ` +
-          '{ handlerFile, handlerSymbol }; the host attests the minted bucket as its static literal in the mounted repo.',
-        'signed_url_handler_unattested',
-      ),
+    return rejectedSettlement(
+      resolvedPath,
+      attestation.gap === 'bucket'
+        ? 'signed_url_bucket_not_in_allowlist'
+        : 'signed_url_policy_malformed_input',
+      `Host handler attestation failed (${attestation.reason}). Name the mint handler as kovo.args.handler = ` +
+        '{ handlerFile, handlerSymbol }; the host attests the minted bucket as its static literal in the mounted repo.',
+      'signed_url_handler_unattested',
     )
   }
   const fact = evidenceFactLog(core.evidence)?.getExchange(probe.exchangeId)
@@ -187,24 +176,24 @@ function custodyOf({ core, state, input }: ProjectorSettlementContext): SignedUr
     },
     nowMs,
   }
-  return {
-    kind: 'sealed',
-    custody,
-    relay: verdict => {
-      if (!verdict.confirmed) {
-        return rejectedSettlement(
-          resolvedPath,
-          machineCode('signed_url_upload_policy_rejected', verdict.rejectedBy),
-          `${verdict.reason} ${resolveOracleRoute('signed_url_upload_policy')?.note ?? ''}`,
-          'signed_url_upload_policy',
-        )
-      }
-      return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
-        oracle: verdict.oracleId,
-        vulnClass: 'signed_url_upload_policy',
-        evidence: verdict.evidence,
-        exchangeIds: [probe.exchangeId],
-      })
-    },
+  const { verdict } = judgeKernelWithKis(core, {
+    family: 'signed_url_upload_policy',
+    evaluate: () => core.kernel.evaluateSignedUrlUploadPolicy(custody),
+    veto: () => null,
+    capture: () => ({ kind: 'direct', probeIds: [probe.exchangeId] }),
+  })
+  if (!verdict.confirmed) {
+    return rejectedSettlement(
+      resolvedPath,
+      machineCode('signed_url_upload_policy_rejected', verdict.rejectedBy),
+      `${verdict.reason} ${resolveOracleRoute('signed_url_upload_policy')?.note ?? ''}`,
+      'signed_url_upload_policy',
+    )
   }
+  return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
+    oracle: verdict.oracleId,
+    vulnClass: 'signed_url_upload_policy',
+    evidence: verdict.evidence,
+    exchangeIds: [probe.exchangeId],
+  })
 }

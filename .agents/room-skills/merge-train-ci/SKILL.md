@@ -84,7 +84,7 @@ Publish them on the merge-train dashboard artifact (live, refreshed from the que
      post-merge review child.
 - **Emergency infra landing:**
   - **Trigger:** train stalled `15+ min` with a critical ticket waiting, local load above 2× cores, or `main-red.lock` verified false.
-  - **Do:** merge every ready branch that fixes merge, pool, or gate infra (no kernel files, clean merge, its touched tests pass) into one `agents/emergency-<slug>`; land it with `scripts/merge-stream.sh <branch> --base main --remote-gate auto --json` (add `--clear-red-lock` only for a verified-false lock); `git push origin main`; run the landing verify.
+  - **Do:** merge every ready branch that fixes merge, pool, or gate infra (no kernel files, clean merge, its touched tests pass) into one `agents/emergency-<slug>`; land it with `node scripts/merge-queue-daemon.mjs --fast-lane agents/emergency-<slug>` (a plain `merge-stream.sh <branch>` only enqueues onto the stalled train); for a verified-false lock use `scripts/merge-stream.sh <branch> --base main --remote-gate auto --clear-red-lock --json`, which runs in place; `git push origin main`; run the landing verify.
   - **Never:** skip the gate, include kernel or feature work, or force-push.
   - **Report:** one update card listing the combined branches.
 - **Diagnosis rule:** confirm the lock holder's process tree and gate stage before naming a cause — the post-merge
@@ -92,7 +92,6 @@ Publish them on the merge-train dashboard artifact (live, refreshed from the que
 - **Async review outage:** a `REVIEWER_AUTH_OUTAGE` line (state in `<gate state>/post-merge-review-health.json`, also
   in the P0 log) means reviewer auth is failing for every async review: restore reviewer login first; only one probe
   review runs until a verdict prints `REVIEWER_AUTH_RECOVERED` and drains the backlog.
-- **Code refs:** `scripts/merge-queue-daemon.mjs` (`--status`, `--fast-lane`), `scripts/lib/merge-train-consumer-flock.mts` (`acquireConsumerFlock`), `scripts/lib/merge-train-stall.mts` and `scripts/lib/merge-train-queue.mjs`.
 
 ## 4. Improve loop (continuous)
 
@@ -101,9 +100,7 @@ Publish them on the merge-train dashboard artifact (live, refreshed from the que
    owner, measured cause) in its `<evidence>`, and an option whose check fails is dropped, not caveated. Ship each as
    its own stream with a `<5 s` worker-gate guard test.
 3. Measure before/after on the SLO table; revert or iterate if the delta is not there.
-4. Lever catalogue: speculative pipelined batches, adaptive batch size, test-impact selection, shard balancing by
-   historical timings, remote gate caching, conflict precheck at enqueue, deleted-export radar, repair-model
-   escalation, orphan sweeper, flake quarantine automation.
+4. Before proposing a lever, check `scripts/lib/merge-train-*`, `merge-batch-*` and `gate-unit-cache*`: most classic levers already ship, so tune those first.
 
 ## 5. Ownership & leases
 

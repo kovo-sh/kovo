@@ -272,7 +272,7 @@ const siblingMutation =
     bump(w.siblingsEntered, origin, 1)
     const grant = await w.quiesce.enterHop({
       ...{ runKey: w.runKey, origin, workerId, leaseToken: null },
-      ...{ mutating: true, signal: w.runAbort.signal },
+      ...{ forkDial: null, mutating: true, signal: w.runAbort.signal },
     })
     check(
       holdersOf(w, origin).size === 0,
@@ -292,7 +292,7 @@ const passiveRead =
   async yieldPoint => {
     const grant = await w.quiesce.enterHop({
       ...{ runKey: w.runKey, origin, workerId, leaseToken: null },
-      ...{ mutating: false, signal: w.runAbort.signal },
+      ...{ forkDial: null, mutating: false, signal: w.runAbort.signal },
     })
     await yieldPoint()
     grant.release()

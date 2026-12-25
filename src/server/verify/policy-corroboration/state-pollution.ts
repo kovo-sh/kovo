@@ -38,8 +38,8 @@ import {
   mayNameSameObject,
   probeReachOf,
   responseLeavesOf,
-  restrictingPeerDenials,
   statusMayHaveLanded,
+  wirePeerDenialsOf,
 } from './wire-facts.ts'
 
 /**
@@ -233,7 +233,7 @@ export function statePollutionOf(
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   return probe === undefined
     ? null
-    : flipPollutionOf(run, [probe, ...restrictingPeerDenials(snapshot, probe)])
+    : flipPollutionOf(run, [probe, ...wirePeerDenialsOf(snapshot, probe)])
 }
 
 /** One recorded broker row, in broker record order. */

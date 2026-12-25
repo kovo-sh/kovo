@@ -47,7 +47,7 @@ export interface SelfGrantPersona {
   readonly privilege?: string | null
   readonly email?: string | null
   /**
-   * Every value of the persona's operator-declared login body fields (`loginConfig.extraBodyFields`, schema-declared
+   * Every string value of the persona's operator-declared login body fields (`loginConfig.extraBodyFields`, schema-declared
    * non-secret), extracted structurally — no key-name vocabulary. Values shared by several personas (e.g. a tenant
    * selector) or equal to a tenant label are dropped by `buildSelfGrantGuardIndex`.
    */
@@ -99,7 +99,9 @@ export function selfGrantPersonasOf(
       tenantId: p.tenantRef ?? null,
       privilege: p.privilege ?? null,
       email: p.loginConfig?.email ?? null,
-      loginValues: Object.values(p.loginConfig?.extraBodyFields ?? {}),
+      loginValues: Object.values(p.loginConfig?.extraBodyFields ?? {}).filter(
+        value => typeof value === 'string',
+      ),
     })
   return out
 }

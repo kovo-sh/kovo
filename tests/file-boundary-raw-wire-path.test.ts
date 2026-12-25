@@ -18,7 +18,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { after, before, test } from 'node:test'
-import { bindRawWirePath, rawWirePathOf } from '../src/server/boundary/egress/gateway-http1.ts'
+import { originFormOf } from '../src/server/boundary/egress/gateway-http1.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import { h2Headers } from '../src/server/boundary/transport/transport-h2.ts'
 import { http1RouteOf } from '../src/server/boundary/transport/transport.ts'
@@ -209,35 +209,26 @@ test('admission fail-closed invariants: non-localLab, non-rawWirePath, non-http,
   assert.equal(oos.reasonCode, 'out_of_scope')
 })
 
-test('H2 and proxied H1 wire writers preserve admission-bound rawPath without leaking across derived URLs', async () => {
+test('H2 and proxied H1 wire writers send the explicit rawPath of their own hop and nothing else', async () => {
   const raw = '/static/../../var/sentinel'
-  const baseUrl = new URL(raw, origin)
-  assert.equal(baseUrl.pathname, '/var/sentinel', 'WHATWG URL collapses dot-segments')
-  assert.equal(rawWirePathOf(baseUrl), undefined)
+  const url = new URL(raw, origin)
+  assert.equal(url.pathname, '/var/sentinel', 'WHATWG URL collapses dot-segments')
 
-  // Default unbound URLs keep normalized pathname + search.
-  assert.equal(h2Headers(baseUrl, 'GET', {})[':path'], '/var/sentinel')
-
-  const bound = bindRawWirePath(new URL(baseUrl.href), raw)
-  assert.equal(h2Headers(bound, 'GET', {})[':path'], raw)
-
-  // A redirect-derived URL never inherits the WeakMap binding.
-  const derived = new URL('/next', bound)
-  assert.equal(rawWirePathOf(derived), undefined)
-  assert.equal(h2Headers(derived, 'GET', {})[':path'], '/next')
+  // A hop without a raw path keeps the normalized pathname + search, whatever another hop on the same URL sent.
+  assert.equal(h2Headers(url, 'GET', {}, raw)[':path'], raw)
+  assert.equal(h2Headers(url, 'GET', {})[':path'], '/var/sentinel')
 
   // Plain HTTP via HTTP proxy preserves rawPath in absolute-form request target.
   const viaProxy = { proxy: { protocol: 'http:', host: '127.0.0.1', port: 3128 } } as const
-  const proxyRoute = http1RouteOf(bound, { address: '127.0.0.1' }, viaProxy)
+  const proxyRoute = http1RouteOf(url, { address: '127.0.0.1' }, viaProxy, raw)
   assert.ok(proxyRoute.kind === 'forward_proxy')
   assert.equal(proxyRoute.requestPath, `${origin}${raw}`)
 
-  const unboundRoute = http1RouteOf(baseUrl, { address: '127.0.0.1' }, viaProxy)
-  assert.ok(unboundRoute.kind === 'forward_proxy')
-  assert.equal(unboundRoute.requestPath, baseUrl.href)
+  const normalized = http1RouteOf(url, { address: '127.0.0.1' }, viaProxy)
+  assert.ok(normalized.kind === 'forward_proxy')
+  assert.equal(normalized.requestPath, url.href)
 
-  // bindRawWirePath itself rejects invalid wire paths defensively.
-  assert.throws(() => bindRawWirePath(new URL(origin), '//evil.example/a'))
-  assert.throws(() => bindRawWirePath(new URL(origin), '/a\r\nb'))
-  assert.throws(() => bindRawWirePath(new URL(origin), 'relative/path'))
+  // An invalid raw path throws: it never falls back to the normalized one.
+  for (const bad of ['//evil.example/a', '/a\r\nb', 'relative/path', ''])
+    assert.throws(() => originFormOf(url, bad), /Raw wire path/, JSON.stringify(bad))
 })

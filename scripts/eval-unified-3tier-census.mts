@@ -63,7 +63,7 @@ import {
   operationKeyOf,
   probedObjectServedAnonymously,
   responseLeavesOf,
-  restrictingPeerDenials,
+  wirePeerDenialsOf,
 } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type {
   KernelInputSnapshotV1,
@@ -237,7 +237,7 @@ const tenantOf = (snapshot: KernelInputSnapshotV1, f: KisFact): string | null =>
 
 /** The recorded fact that restricts the probe actor (`null`: only source code could state one). */
 function restrictionFactOf(snapshot: KernelInputSnapshotV1, probe: KisFact): string | null {
-  if (restrictingPeerDenials(snapshot, probe).length > 0) return 'peer_denied_same_object'
+  if (wirePeerDenialsOf(snapshot, probe).length > 0) return 'peer_denied_same_object'
   const tenant = tenantOf(snapshot, probe)
   if (tenant === null) return null
   const foreign = snapshot.facts.some(f => {

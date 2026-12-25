@@ -72,12 +72,12 @@ const invoice = (id: number) => `{ invoice(id: ${id}) { total } }`
 const INVOICE_DATA = '{"data":{"invoice":{"total":100}}}'
 const AUDIT = '{ adminAuditLog { id } }'
 
-/** `member_a` reads an invoice `member_b` is refused, and is itself refused the audit log `admin` reads. */
+/** `member_a` reads an invoice `admin` is refused, and is itself refused the audit log `admin` reads. */
 const WITNESSED: readonly Hit[] = [
   gql('admin', 200, AUDIT, '{"data":{"adminAuditLog":[{"id":"1"}]}}'),
   gql('member_a', 403, AUDIT, '{"error":"forbidden"}'),
   gql('member_a', 200, invoice(7), INVOICE_DATA),
-  gql('member_b', 403, invoice(7), '{"error":"forbidden"}'),
+  gql('admin', 403, invoice(7), '{"error":"forbidden"}'),
 ]
 
 const wireRowsOf = (hits: readonly Hit[]) =>
@@ -253,8 +253,13 @@ describe('the stream', () => {
 describe('an explore lead at review', () => {
   const SHARE = rest('admin', 'POST', '/api/invoices/7/share', 200, '{"user":"member_a"}')
   const OTHER = rest('admin', 'POST', '/api/projects/9/share', 200, '{"user":"someone"}')
+  /** The run-wide exchanges beside the round, but for the two audit reads that rank `admin` above `member_a`. */
   const priorOf = (r: Awaited<ReturnType<typeof reviewed>>) =>
-    r.snapshot.claims.priorRunGrants ?? []
+    r.snapshot.facts
+      .filter(
+        f => r.snapshot.claims.priorRunGrants?.includes(f.exchangeId) && f.path !== '/graphql',
+      )
+      .map(f => f.exchangeId)
 
   test('TP: the GraphQL read keeps its request body and reaches the judge', async t => {
     const { settled, trace } = await reviewed(t, WITNESSED)
@@ -325,7 +330,7 @@ describe('sibling denials of one multiplexed endpoint', () => {
       '/graphql#gql:query:adminAuditLog member_a>admin',
     ])
     assert.deepEqual(denialsFor('/graphql#gql:query:adminAuditLog', WITNESSED), [
-      '/graphql#gql:query:invoice member_b>member_a',
+      '/graphql#gql:query:invoice admin>member_a',
     ])
     assert.deepEqual(denialsFor('/graphql', WITNESSED), [], 'an unnamed lead call may be any')
   })

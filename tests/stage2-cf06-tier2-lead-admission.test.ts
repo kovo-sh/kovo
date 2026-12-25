@@ -32,6 +32,7 @@ import {
   type KisCanary,
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const ORIGIN = 'http://app-a.test'
 /** An admissible (`premise_gap`) and a refuting reject code. */
@@ -385,20 +386,25 @@ describe('S2-R10: an explore read passes only beside a peer denial of the same o
     canaries: readonly KisCanary[] = [],
   ): boolean =>
     thinWireEffectOf(
-      capsule([fact('p', 'member_a', 200, probe), denial], ADMIT, {
-        oracle,
-        canaries,
-        claims: { controls: ['c'] },
-      }),
+      capsule(
+        [
+          fact('p', 'member_a', 200, probe),
+          denial,
+          ...rankedAbove(fact('c', 'member_b', 403), fact('p', 'member_a', 200)),
+        ],
+        ADMIT,
+        { oracle, canaries, claims: { controls: ['c'] } },
+      ),
       WIRE_ONLY,
     ).kind === 'live_effect'
 
-  test('an equal-rank same-tenant peer refused the same object admits; every weaker denial abstains', () => {
+  test('a same-tenant peer the wire ranks above the actor, refused the same object, admits; every weaker denial abstains', () => {
     for (const oracle of ORACLES) {
       assert.equal(passes(oracle, fact('c', 'member_b', 403)), true, oracle)
       const weaker: readonly [string, KisFact][] = [
         ['peer served', fact('c', 'member_b', 200, served)],
-        ['lower rank', fact('c', 'viewer_a', 403, { actorRole: 'viewer' })],
+        ['unranked on the wire', fact('c', 'admin_a', 403, { actorRole: 'admin' })],
+        ['lapsed session', fact('c', 'member_b', 401)],
         ['other tenant', fact('c', 'member_x', 403, { actorTenant: 'tenant-x' })],
         ['other object', fact('c', 'member_b', 403, { path: '/api/reports/8' })],
         ['uncited', fact('uncited', 'member_b', 403)],

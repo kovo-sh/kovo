@@ -39,28 +39,41 @@ import {
   setCookiePairs,
   type HtmlToken,
 } from '../../core/http/html-wire-codec.ts'
-import { requestPayloadOf } from '../../protocol/wire-payload.ts'
+import { orderedJsonReading, type WireJsonNode } from '../../core/json/wire-json.ts'
+import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
+import { requestPayloadOf, type RequestPayload } from '../../protocol/wire-payload.ts'
 import { assertNever } from '../../run-status.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import { requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
+import { foldWirePairs } from '../wire-key-fold.ts'
 import { queryPairsOf, queryPairsOfPathAndQuery } from './prove-exchange-views.ts'
-import {
-  foldPairs,
-  isObjectNode,
-  isPlainRecord,
-  jsonNodeOf,
-  losslessJsonOf,
-  multipartPairsOf,
-  wireJsonNodeOf,
-  type JsonNode,
-} from './prove-lossless-wire-body.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { replayProveWireBody, type ProveWireBody } from './prove-wire-body.ts'
+import type { ProveWireBody } from './prove-http-body.ts'
+import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 
 export type CsrfTokenState = 'valid' | 'missing' | 'mismatched'
 
-export { isPlainRecord }
+export const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+
+const isObjectNode = (v: WireJsonNode): v is Extract<WireJsonNode, { readonly members: unknown }> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+
+/** Every member occurrence of a JSON payload; a bare number / boolean / `null` document is not JSON to the host. */
+function jsonPayloadNodeOf(payload: RequestPayload): WireJsonNode | undefined {
+  if (payload.kind === 'not_json') return undefined
+  const node = orderedJsonReading(payload.wire)
+  return typeof node === 'string' || (typeof node === 'object' && node !== null) ? node : undefined
+}
+
+/** A host-encoded JSON value (no wire text to read) as a node: a JS object cannot hold a repeated key. */
+function jsonNodeOf(v: unknown): WireJsonNode {
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return v
+  if (Array.isArray(v)) return v.map(jsonNodeOf)
+  if (isPlainRecord(v)) return { members: Object.entries(v).map(([k, x]) => [k, jsonNodeOf(x)]) }
+  return null
+}
 
 /**
  * The request body as the target received it: the raw wire text decoded losslessly (every repeated JSON key, form
@@ -71,7 +84,7 @@ export { isPlainRecord }
  * A byte-transport body is read from its structured wire parts, never its recorded transcript ({@link wireBodyViewOf}).
  */
 type RequestBodyView =
-  | { readonly kind: 'json'; readonly node: JsonNode; readonly folded: unknown }
+  | { readonly kind: 'json'; readonly node: WireJsonNode; readonly folded: unknown }
   | {
       readonly kind: 'form'
       readonly pairs: readonly (readonly [string, string])[]
@@ -85,8 +98,8 @@ type BodyExchange = Pick<
   'requestJson' | 'requestBody' | 'requestHeaders' | 'wireRequestBody'
 >
 
-const contentTypeOf = (headers: BodyExchange['requestHeaders']): string | undefined =>
-  Object.entries(headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1]
+const headerOf = (ex: Pick<BodyExchange, 'requestHeaders'>, name: string): string | undefined =>
+  Object.entries(ex.requestHeaders).find(([k]) => k.toLowerCase() === name)?.[1]
 
 /**
  * A byte-transport body as sent: `multipart` parts that are all plain text fields are the form, in order. One binary or
@@ -101,7 +114,7 @@ function wireBodyViewOf({ multipartParts }: ProveWireBody): RequestBodyView {
   }
   return multipartParts === undefined
     ? { kind: 'opaque' }
-    : { kind: 'form', pairs, folded: foldPairs(pairs) }
+    : { kind: 'form', pairs, folded: foldWirePairs(pairs) }
 }
 
 export function requestBodyViewOf(ex: BodyExchange): RequestBodyView {
@@ -111,7 +124,7 @@ export function requestBodyViewOf(ex: BodyExchange): RequestBodyView {
   const wire = ex.requestBody
   const payload = requestPayloadOf(wire ?? '')
   if (payload.kind !== 'not_json') {
-    const node = wireJsonNodeOf(payload.wire)
+    const node = jsonPayloadNodeOf(payload)
     const folded = payload.kind === 'json_unique' ? payload.wire.value : payload.wire.lastWins
     if (node !== undefined) return { kind: 'json', node, folded }
   }
@@ -121,15 +134,15 @@ export function requestBodyViewOf(ex: BodyExchange): RequestBodyView {
   const media = requestMediaTypeOf(ex.requestHeaders)
   if (media === 'application/x-www-form-urlencoded') {
     const pairs = queryPairsOf(new URLSearchParams(wire))
-    return { kind: 'form', pairs, folded: foldPairs(pairs) }
+    return { kind: 'form', pairs, folded: foldWirePairs(pairs) }
   }
-  const parts =
+  const envelope =
     media === 'multipart/form-data'
-      ? multipartPairsOf(contentTypeOf(ex.requestHeaders), wire)
+      ? decodeMultipartEnvelope(headerOf(ex, 'content-type'), wire)
       : null
-  return parts === null
-    ? { kind: 'opaque' }
-    : { kind: 'form', pairs: parts, folded: foldPairs(parts) }
+  if (envelope === null || envelope.boundarySource !== 'header') return { kind: 'opaque' }
+  const pairs = envelope.parts.flatMap(p => (p.name === null ? [] : [[p.name, p.rawBody] as const]))
+  return { kind: 'form', pairs, folded: foldWirePairs(pairs) }
 }
 
 /**
@@ -156,9 +169,9 @@ function stringLeaves(v: unknown, out: string[]): string[] {
  * Every non-empty string leaf of a lossless node with its key path (array indices elided), in document order (every
  * repeated key's value kept). Explicit stack: the target chooses how deep the document nests.
  */
-function nodeLeaves(root: JsonNode, rootPath: string): (readonly [string, string])[] {
+function nodeLeaves(root: WireJsonNode, rootPath: string): (readonly [string, string])[] {
   const out: (readonly [string, string])[] = []
-  const stack: (readonly [JsonNode, string])[] = [[root, rootPath]]
+  const stack: (readonly [WireJsonNode, string])[] = [[root, rootPath]]
   for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
     const [v, path] = top
     if (typeof v === 'string') {
@@ -212,7 +225,7 @@ const issue = (out: Issued, value: string, slot: string): void => {
 }
 
 /** Every non-empty JSON string leaf with its key path (array indices elided). */
-function jsonIssued(v: JsonNode, path: string, out: Issued): void {
+function jsonIssued(v: WireJsonNode, path: string, out: Issued): void {
   for (const [value, at] of nodeLeaves(v, path)) issue(out, value, `j:${at}`)
 }
 
@@ -307,7 +320,7 @@ function scriptIssued(tokens: readonly HtmlToken[], out: Issued): void {
     const type = (htmlAttributeOf(script, 'type') ?? '').trim().toLowerCase()
     if (type === 'application/json' || type.endsWith('+json')) {
       // Decoded losslessly: a repeated key's earlier value was issued on the wire too. Undecodable text issues nothing.
-      const data = losslessJsonOf(script.text)
+      const data = jsonPayloadNodeOf(requestPayloadOf(script.text))
       if (data !== undefined) jsonIssued(data, 's$', out)
       continue
     }
@@ -705,9 +718,6 @@ const omissionDenied = (o: TypedOutcome): boolean =>
   outcomeIsAuthDenial(o) ||
   (o.kind === 'refused' && o.refusal === 'validation') ||
   (o.kind === 'ambiguous' && o.band === 'client')
-
-const headerOf = (ex: RecordedRoundExchange, name: string): string | undefined =>
-  Object.entries(ex.requestHeaders).find(([k]) => k.toLowerCase() === name)?.[1]
 
 /** A framing header as compared: `Content-Type` by media essence (a multipart boundary is random per hop), else exact. */
 const framingOf = (ex: RecordedRoundExchange, name: string): string | undefined =>

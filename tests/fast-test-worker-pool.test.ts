@@ -13,7 +13,8 @@
  *  5. Runner e2e: warm by default, trap hits re-run isolated (authoritative), a warm-only failure is a
  *     WARM_FALLBACK_RED isolated re-run, never a silent green.
  *  6. Base re-run parity: under the gate's long `TMPDIR`, a gate-isolated file and a scoped (`--files`) file get the
- *     same short sandbox; the fleet orphan reaper covers it at `/tmp/kf-*` (processes and leftover dirs).
+ *     same short sandbox. The fleet orphan reaper covers older branches' `/tmp/kf-*` (processes and leftover dirs);
+ *     run dirs are covered in `test-sandbox-lifetime.test.ts`.
  */
 import assert from 'node:assert/strict'
 import {
@@ -439,7 +440,7 @@ test('binds', async () => {
     assert.equal(seen.length, 2, 'one run per runner')
     for (const [i, prefix] of ['kf', 'ks'].entries()) {
       const [tmp, state] = seen[i] as [string, string]
-      assert.match(tmp, new RegExp(`^/tmp/${prefix}-\\w{6}/t$`))
+      assert.match(tmp, new RegExp(`^/tmp/kr-\\w{6}/${prefix}-\\w+/t$`))
       assert.equal(state, join(tmp, '..', 's'), 'the state root shares the sandbox')
       assert.equal(existsSync(join(tmp, '..')), false, 'the sandbox is removed after the file')
     }

@@ -1,7 +1,7 @@
 /**
  * Fleet-wide orphan test-child reaper (FIX-LOCAL-CPU-SATURATION e). A leaked `node --test` stub (a process whose
- * command line points into a run-fast-tests `/tmp/kf-*` or `~/.cache/kovo/tmp/kf-*` sandbox (prepareHermeticTestDir's
- * short root, or a base from before it) or a `kovo-dispatch-test-*` fixture dir)
+ * command line points into a test runner's sandbox `kr-XXXXXX/{kf,kw,ks,ko}-*` (`test-run-dir.mts`, under any root), a
+ * `/tmp/kf-*` or `~/.cache/kovo/tmp/kf-*` one of a branch from before run dirs, or a `kovo-dispatch-test-*` fixture dir)
  * that outlives its suite keeps burning a core for hours. pool-scheduler `probePool` claims the nodes whose reap is due
  * (`claimOrphanReaps`: at most once per ORPHAN_KF_REAP_INTERVAL_SEC per node, a per-node stamp in the dispatcher's
  * state dir) and runs ORPHAN_KF_REAP_SCRIPT on each: `local` via /bin/sh beside `probeLocal` (`reapLocalOrphans`),
@@ -9,16 +9,17 @@
  * trip; `reportOrphanReap` reads its line back). It adds ~0ms. The script only signals the CURRENT user's processes:
  *   - older than ORPHAN_KF_MIN_AGE_SEC (`ps etimes`, strictly greater): SIGTERM;
  *   - older than ORPHAN_KF_KILL_AGE_SEC (already TERMed by an earlier round, or wedged): SIGKILL (stateless escalation);
- *   - command line contains `/tmp/kf-` or `/kovo-dispatch-test-`;
+ *   - command line contains a sandbox path as above or `/kovo-dispatch-test-`;
  *   - never a real CLI room (argv[0] basename claude / codex / agy / gemini), never a `kovo-dispatch.m[jt]s` or
  *     `merge-train` process, never the reaper itself (ORPHAN_KF_REAPER_MARKER).
- * It then removes the user's `/tmp/kf-XXXXXX` sandboxes older than ORPHAN_KF_KILL_AGE_SEC: a SIGKILLed runner never
- * removes its own, and `/tmp` is a RAM disk.
+ * It then removes the user's `/tmp/kf-XXXXXX` sandboxes older than ORPHAN_KF_KILL_AGE_SEC: those of older branches, which
+ * name no owner. Run dirs are never removed here: the next runner's sweep does it, by owner.
  * It prints ONE `ORPHAN_KF_REAPED <count>` line; a reaped count > 0 logs `ORPHAN_KF_REAPED node=<node> count=<n>`.
  */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { TEST_RUN_DIR_PREFIX, TEST_SANDBOX_PREFIXES } from './test-run-dir.mts'
 
 /** Operator-approved orphan age (FIX-LOCAL-CPU-SATURATION e): younger processes are never touched. */
 const ORPHAN_KF_MIN_AGE_SEC = 1800
@@ -30,15 +31,18 @@ const ORPHAN_KF_REAP_TIMEOUT_MS = 10_000
 const ORPHAN_KF_REAPER_MARKER = 'KOVO_ORPHAN_KF_REAPER'
 const REAPED_LINE = 'ORPHAN_KF_REAPED'
 
+/** `/kr-XXXXXX/<sandbox prefix>` as an awk regex: six classes, not `{6}`, which older mawk reads literally. */
+const SANDBOX_AWK_RE = `\\/${TEST_RUN_DIR_PREFIX}${'[A-Za-z0-9]'.repeat(6)}\\/(${TEST_SANDBOX_PREFIXES.join('|')})`
+
 /**
  * awk over `ps -o pid=,etimes=,args=`: prints `TERM <pid>` / `KILL <pid>` per orphan. The program text never contains
- * the literal `/tmp/kf-` (its regex escapes the slashes) and carries the marker, so the reaper's own
+ * a literal sandbox path (its regex escapes the slashes) and carries the marker, so the reaper's own
  * awk / sh never matches itself.
  */
 const ORPHAN_KF_AWK = [
   `$1 != me && $2 + 0 > ${ORPHAN_KF_MIN_AGE_SEC} {`,
   ' pid = $1; age = $2 + 0; $1 = ""; $2 = ""; a = $0; sub(/^ +/, "", a)',
-  ' if (a !~ /\\/tmp\\/kf-|\\/kovo-dispatch-test-/) next',
+  ` if (a !~ /${SANDBOX_AWK_RE}|\\/tmp\\/kf-|\\/kovo-dispatch-test-/) next`,
   ` if (index(a, "${ORPHAN_KF_REAPER_MARKER}") > 0) next`,
   ' split(a, w, " "); b = w[1]; sub(/.*\\//, "", b)',
   ' if (b ~ /^(claude|codex|agy|gemini)$/) next',

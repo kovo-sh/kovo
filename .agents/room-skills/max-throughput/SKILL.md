@@ -33,7 +33,7 @@ Follow the canonical 4-rung ladder in [`.agents/rules/test-ladder.md`](../../rul
 ## 4. Autonomous Opus bug-hunt & `kovo.sqlite` forensics factory
 
 - Fire Proactive Reflexes #1–#3 ([`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md)).
-- Run 3-angle `--mode research` Opus audits and parallel `kovo.sqlite` miners; convert each cluster into a class-level fix with a `0.0%` clean-twin FP guard and a `<5s` guard ([`reference.md` §3](reference.md#3-autonomous-opus-bug-hunt--forensics-factory)).
+- Run `--mode research` Opus audits ([`audit-fanout.md`](../room-manager/rules/audit-fanout.md)) and parallel `kovo.sqlite` miners; convert each cluster into a class-level fix with a `0.0%` clean-twin FP guard and a `<5s` guard ([`reference.md` §3](reference.md#3-autonomous-opus-bug-hunt--forensics-factory)).
 
 ## 5. Non-negotiable guardrails
 

@@ -40,7 +40,7 @@ import type {
 import {
   proveWireBodyRequestText,
   proveWireBodyTranscript,
-} from '../src/server/verify/coding-prove/prove-wire-body.ts'
+} from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 
 /** Non-UTF-8 upload bytes (a PNG signature) carrying the id `77` inside the file. */
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x37, 0x37, 0x00])

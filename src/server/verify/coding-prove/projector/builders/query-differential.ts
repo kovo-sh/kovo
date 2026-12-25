@@ -1,9 +1,10 @@
 /**
  * `query_differential` custody builder (`layer: verify`, synchronous, zero sends): the differential windows the host
- * already recorded or replayed (`preparations/query-differential.ts`) -> the `query_differential` projector -> the
- * untouched `observational_quotient` kernel adapter. The first six-arm window decides the round unless the kernel rejects
- * it and confirms one of its fallbacks (an untried boolean style's window, or the host-randomized two-step
- * `store -> trigger` schedule of a stored filter). The script's own return value is never consulted.
+ * already recorded or replayed (`preparations/query-differential.ts`) -> the untouched `observational_quotient` kernel
+ * adapter, through `judgeKernelWithKis` (the family's KIS codec captures every window judged). The first six-arm window
+ * decides the round unless the kernel rejects it and confirms one of its fallbacks (an untried boolean style's window, or
+ * the host-randomized two-step `store -> trigger` schedule of a stored filter). The script's own return value is never
+ * consulted.
  *
  * Council 2 M2 (Seam Edge `E3`): a round whose host sent a 1-request statement probe (`prove-statement-probe.ts`) is
  * judged FIRST as a `sql_containment` round over the DB servers' own statement journals (`sealContainmentRound`); a
@@ -26,8 +27,10 @@ import type {
   StoredSchedule,
   StoredStep,
 } from '../../../../kernel/causal/effects/observational-quotient-effect.ts'
+import { settleQueryDifferentialRound } from '../../../../kernel/index.ts'
 import { assertNever } from '../../../../run-status.ts'
 import { queryDifferentialOutcomeOf } from '../../../inline/non-authz-dispatch.ts'
+import { captureQueryDifferentialSnapshot } from '../../../replay/kis-query-differential-capsule.ts'
 import type { ProveArtifactQueryEvidence } from '../../prove-artifact.ts'
 import type { ProjectorSettle } from '../../oracle-module-contract.ts'
 import { toOutcomeOracleExchange } from '../../prove-exchange-views.ts'
@@ -43,7 +46,7 @@ import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove
 import { inferPathTemplate, type RoundState } from '../../prove-round-state.ts'
 import { rejectedSettlement, relayCustodyOutcome } from '../../prove-terminal-evidence.ts'
 import { kernelClassUnresolved } from '../../support/kernel-class-unresolved.ts'
-import { projectLive } from '../live-settlement.ts'
+import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 import {
   containmentJournalOf,
   probeInsideBracket,
@@ -310,10 +313,19 @@ export const settle: ProjectorSettle = ({ core, state, input, prepared }) => {
     return rejectedSettlement(replay.path, replay.reasonCode, replay.hint, replay.failedStage)
   if (replay.kind === 'refused') return rejectedSettlement(replay.path, replay.reason, REFUSED_HINT)
 
-  const judge = (round: QueryDiffRound) => ({
-    exchangeIds: citedIdsOf(round),
-    out: queryDifferentialOutcomeOf(projectLive(core, 'query_differential', { round })),
-  })
+  const judge = (round: QueryDiffRound) => {
+    const { verdict } = judgeKernelWithKis(core, {
+      family: 'query_differential',
+      evaluate: () => settleQueryDifferentialRound(round),
+      veto: () => null,
+      capture: judged => ({
+        kind: 'codec',
+        seal: port =>
+          port.onProjectorSettled(captureQueryDifferentialSnapshot(round, judged.verdict)),
+      }),
+    })
+    return { exchangeIds: citedIdsOf(round), out: queryDifferentialOutcomeOf(verdict) }
+  }
   const judgeFallback = (f: Exclude<QueryDiffFallback, Refusal>) => {
     switch (f.kind) {
       case 'six_arm':

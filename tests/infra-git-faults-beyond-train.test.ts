@@ -11,6 +11,7 @@
  *   4. pre-enqueue-check `runPlacedPreEnqueueCheck`: a remote tree exit 0 with no PRE_ENQUEUE_RESULT line defers (no
  *      verdict), never throws; a timing-only fast-test receipt (CPU-budget overrun) stays a refusal that only the dispatch
  *      flake recheck may defer (one owner: touched-test guard + saturated isolated retry), a mixed one refuses.
+ *      Both remote paths (sharded fanout, unsharded tree) carry the train's recorded gate failures by test name.
  */
 import assert from 'node:assert/strict'
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
@@ -208,7 +209,12 @@ test('gateRepros: a worktree add that registered and then faulted is removed; th
 })
 
 /** The placed pre-enqueue check of a one-file branch whose pool node's tree check answers `remote()`. */
-function placedCheck(t: TestContext, remote: () => SpawnSyncReturns<string>) {
+function placedCheck(
+  t: TestContext,
+  remote: () => SpawnSyncReturns<string>,
+  extraEnv: Record<string, string> = {},
+  ledger: unknown = null,
+) {
   const dir = mkdtempSync(join(tmpdir(), 'infra-git-faults-placed-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const repo = join(dir, 'repo')
@@ -265,6 +271,7 @@ function placedCheck(t: TestContext, remote: () => SpawnSyncReturns<string>) {
 
   const state = join(dir, 'state')
   mkdirSync(state)
+  if (ledger) writeFileSync(join(state, 'merge-train-failure-classes.json'), JSON.stringify(ledger))
   const runEnv: Record<string, string | undefined> = {
     // Drop the runner's ambient CI=true too: poolOffByEnv pins CI hosts local (no remote placement).
     ...Object.fromEntries(
@@ -275,14 +282,20 @@ function placedCheck(t: TestContext, remote: () => SpawnSyncReturns<string>) {
     KOVO_TMPDIR: join(dir, 'tmp'),
     KOVO_POOL_LEASES_PATH: join(dir, 'pool-leases.json'),
     KOVO_PRE_ENQUEUE_RUN_TESTS: '0',
+    ...extraEnv,
   }
   const remoteCalls: string[] = []
+  const fanouts: string[] = []
   const spawn = (cmd: string, args: string[], opts: Record<string, unknown>) => {
     const sub = args[1]
     if (sub === 'pick')
       return reply(
         `${JSON.stringify({ action: 'place', node: 'node-a', host: 'node-a', leaseId: 'L1' })}\n`,
       )
+    if (sub === 'pre-enqueue-fanout') {
+      fanouts.push(String(opts.input))
+      return reply('{"kind":"conclusive","value":null}\n') // no fanout: the unsharded check follows
+    }
     if (sub === 'remote-gate') {
       remoteCalls.push(args.join(' '))
       return remote()
@@ -308,7 +321,7 @@ function placedCheck(t: TestContext, remote: () => SpawnSyncReturns<string>) {
     { env: runEnv, spawnSync: spawn },
   )
   assert.equal(remoteCalls.length, 1, said.join('\n'))
-  return result
+  return { result, fanouts, remote: remoteCalls[0]! }
 }
 
 const reply = (stdout: string, status = 0, stderr = '') =>
@@ -316,12 +329,39 @@ const reply = (stdout: string, status = 0, stderr = '') =>
 
 test('runPlacedPreEnqueueCheck: a remote exit 0 without a PRE_ENQUEUE_RESULT line defers, never throws', t => {
   // The node's tree check printed no PRE_ENQUEUE_RESULT line.
-  const result = placedCheck(t, () => reply(''))
+  const { result } = placedCheck(t, () => reply(''))
   assert.match(
     preEnqueueDeferral(result) ?? '',
     /^no_verdict .*returned no verdict \(exit 0\)/,
     JSON.stringify(result),
   )
+})
+
+test('runPlacedPreEnqueueCheck: the fanout request and the tree command carry the recorded failures by name', t => {
+  const failed = (branch: string, file: string) => ({
+    branch,
+    sha: 'a'.repeat(40),
+    status: 'GATE_FAILED',
+    at: new Date().toISOString(),
+    logPath: null,
+    classes: [{ key: file, label: 'any', files: [file], test: file }],
+  })
+  const observations = [
+    failed('agents/s1-r2', 'tests/own.test.ts'),
+    failed('agents/other', 'tests/other.test.ts'),
+  ]
+  const env = {
+    KOVO_PRE_ENQUEUE_RUN_TESTS: '1',
+    KOVO_COMPUTE_POOL: JSON.stringify({ nodes: [{ name: 'peer', host: 'peer.invalid' }] }),
+  }
+  const { fanouts, remote } = placedCheck(t, () => reply(''), env, { observations, filed: [] })
+  const names = { overlap: [], recent: ['tests/other.test.ts'], unreadable: 0 }
+  assert.equal(fanouts.length, 1)
+  assert.deepEqual(JSON.parse(fanouts[0]!).gateFailures, { kind: 'sent', ...names })
+  assert.ok(remote.includes(` '--gate-failures' '${JSON.stringify(names)}'`), remote)
+  // An opted-out check selects no impacted suites: nothing to promote, nothing sent.
+  const optedOut = placedCheck(t, () => reply(''), {}, { observations, filed: [] })
+  assert.ok(!optedOut.remote.includes('--gate-failures'), optedOut.remote)
 })
 
 /**
@@ -356,7 +396,7 @@ const fastTestReceipt = (detail: string, failedFiles: string[]) => {
 
 test('runPlacedPreEnqueueCheck: a CPU-budget-only failure refuses; only the flake recheck may defer it', t => {
   const detail = `${CPU_FAIL}\nFLAKE_RETRY_FAIL: ${QUIRK} — failed again in isolation (hard FAIL)`
-  const result = placedCheck(t, () => fastTestReceipt(detail, [QUIRK]))
+  const { result } = placedCheck(t, () => fastTestReceipt(detail, [QUIRK]))
   assert.equal(result.ok, false, JSON.stringify(result))
   assert.equal(result.ok === false && result.reason, 'fast-test')
   assert.equal(preEnqueueDeferral(result), null)
@@ -375,7 +415,9 @@ test('runPlacedPreEnqueueCheck: a CPU-budget-only failure refuses; only the flak
 
 test('runPlacedPreEnqueueCheck: a CPU-budget miss beside an assertion failure still refuses', t => {
   const detail = `${CPU_FAIL}\n${ASSERT_FAIL}`
-  const result = placedCheck(t, () => fastTestReceipt(detail, [QUIRK, 'tests/other-suite.test.ts']))
+  const { result } = placedCheck(t, () =>
+    fastTestReceipt(detail, [QUIRK, 'tests/other-suite.test.ts']),
+  )
   assert.equal(result.ok, false, JSON.stringify(result))
   assert.equal(result.ok === false && result.reason, 'fast-test')
   assert.equal(preEnqueueDeferral(result), null)

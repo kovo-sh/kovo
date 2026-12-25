@@ -9,6 +9,7 @@
  * Real loopback HTTP server, real barrier, real fact log + dispatch ledger, untouched kernel reject.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import assert from 'node:assert/strict'
 import { request, createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -69,7 +70,7 @@ async function wire(
   exchangeId: string,
   body = '',
 ): Promise<{ readonly ex: RecordedProveExchange; readonly rows: string[] }> {
-  const d = originDispatchLedgerOf(log).dispatch(origin, method)
+  const d = originDispatchLedgerOf(log).dispatch(origin, method, { kind: 'canonical' })
   d.admitted()
   const url = new URL('/rows', origin)
   const text = await new Promise<string>((resolve, reject) => {
@@ -143,7 +144,7 @@ describe('window mint: a sibling-origin foreign write on the shared store', () =
     const w1 = await wire(log, A, 'POST', 'w1', 'owner-row')
     // A beacon POST to a passive asset host (outside the approved scope, its own plane) inside the window.
     const asset = 'https://cdn.example.test'
-    const d = originDispatchLedgerOf(log).dispatch(asset, 'POST')
+    const d = originDispatchLedgerOf(log).dispatch(asset, 'POST', { kind: 'canonical' })
     d.admitted()
     d.recorded(
       log.recordExchange({
@@ -204,7 +205,14 @@ describe('round lease: the plane domain is held as one key', () => {
     const clock = { holdForQueueWait: () => () => ({ creditedMs: 0, uncreditedMs: 0 }) }
     const round = { session: 'round-1', clock, caller: { kind: 'test' } } as never
     const signal = AbortSignal.timeout(5_000)
-    const leaseToken = await roundQuiesceHoldOf(core, round, A, signal, 'exclusive_prove')
+    const leaseToken = await roundQuiesceHoldOf(
+      core,
+      round,
+      A,
+      signal,
+      'exclusive_prove',
+      CANONICAL_DIAL,
+    )
     assert.ok(leaseToken)
     assert.deepEqual([...core.roundLeases.get('round-1')!.keys()].sort(), [A, B].sort())
     assert.ok(counters.includes('coding_prove.quiesce.plane_domain_lease'))

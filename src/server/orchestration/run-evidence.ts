@@ -14,7 +14,9 @@
  *                  none, so it is built strictly from the raw broker rows the lead cites (the served probe, then the
  *                  recorded refusals of the probe's own operation; a sibling refusal reaches the case file only through
  *                  the denial index) and the earlier writes of the same universe that touch its probe
- *                  (`claims.priorRunGrants`). No model claim, label or prior judgment enters it.
+ *                  (`claims.priorRunGrants`). No model claim, label or prior judgment enters it. Either one also carries
+ *                  the run's own reads that rank a same-operation principal above the probe actor (`withRunDominance`):
+ *                  one round rarely records them.
  * `release` drops it all, the pass-scoped body reader included: the review calls it once every brief is built.
  */
 import type { ExploreWitnessRef, StoredWitnessRef } from '../../lead.ts'
@@ -32,6 +34,7 @@ import {
   type LeadOperation,
   type WireLeadSelection,
 } from '../verify/leads/lead-admission.ts'
+import { withRunDominance } from '../verify/leads/run-wire-dominance.ts'
 import {
   hydrateWireFact,
   priorRunGrantsOf,
@@ -190,6 +193,17 @@ export function readRunEvidence(
     }
   }
 
+  const readExchange = (id: string): KisFact | null =>
+    wire.get().some(r => r.id === id) ? hydrateWireFact(storage, runId, id) : null
+
+  /** The capsule beside the run's own reads that rank its principals (`dominatesOnWire`). */
+  const ranked = (snapshot: KernelInputSnapshotV1): KernelInputSnapshotV1 =>
+    withRunDominance(snapshot, {
+      rows: wire.get(),
+      readExchange,
+      isFlipped: facts => flips.get()(facts).kind === 'flipped',
+    })
+
   function sealedSnapshotOf(kisSnapshotId: string): KernelInputSnapshotV1 | null {
     const row = capsules.get().find(r => r.id === kisSnapshotId)
     if (row === undefined) return null
@@ -206,7 +220,7 @@ export function readRunEvidence(
     const opId = splitOperationSuffix(operationKey).opId || null
     const facts: KisFact[] = []
     for (const id of [probeExchangeId, ...denialExchangeIds]) {
-      const fact = wire.get().some(r => r.id === id) ? hydrateWireFact(storage, runId, id) : null
+      const fact = readExchange(id)
       if (fact === null) return null
       // A cited exchange of any other operation is left out: it is a sibling's, never a control.
       if (facts.length === 0 || isSameOperation(fact, facts[0]!, opId)) facts.push(fact)
@@ -264,10 +278,13 @@ export function readRunEvidence(
       },
     },
     snapshotOf: (lead, witness, personas) => {
-      if (witness.kind === 'sealed') return sealedSnapshotOf(witness.kisSnapshotId)
-      return lead.admitClass === EXPLORE_UNPROVED
-        ? exploreSnapshotOf(lead.operationKey, witness, personas)
-        : null
+      const snapshot =
+        witness.kind === 'sealed'
+          ? sealedSnapshotOf(witness.kisSnapshotId)
+          : lead.admitClass === EXPLORE_UNPROVED
+            ? exploreSnapshotOf(lead.operationKey, witness, personas)
+            : null
+      return snapshot === null ? null : ranked(snapshot)
     },
     forkScoped: () => forkScoped.size,
     release: () => {

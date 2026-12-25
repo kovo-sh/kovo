@@ -46,7 +46,7 @@ test('deliverable-fault DAG retry never lands a tip whose sniper / Proof-GT gate
   const ctxFile = join(resultsDir, 'ctx.json')
   writeFileSync(ctxFile, JSON.stringify({ repoRoot: dir, resultsDir, jobs: { s1: job } }))
   const logFile = join(resultsDir, 'job.log')
-  writeFileSync(logFile, '')
+  writeFileSync(logFile, '[kovo-dispatch] DONE status=clean exit=0 stream=s1\n')
   const state = join(dir, 'state')
   const env = {
     PATH: process.env.PATH,

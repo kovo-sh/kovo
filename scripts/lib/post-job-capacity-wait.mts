@@ -4,8 +4,9 @@
  * flake recheck, deliverable exit commands) and the merge train's generated-JSON row
  * tools (merge-train-manifest-conflict.mts `runOnRowHost`).
  *
- * An `unplaced` outcome with `cause: 'capacity'` (pool-headroom CAPACITY_WAIT_REASONS, e.g. `pick: pool_saturated`)
- * is a wait, not a verdict: the offload is re-run every post-job-placement POST_JOB_WAIT_PROBE_MS
+ * An `unplaced` outcome with `cause: 'capacity'` (pool-headroom CAPACITY_WAIT_REASONS, e.g. `pick: pool_saturated`,
+ * or `pick: priority_yield`) is a wait, not a verdict: the offload is re-run every post-job-placement
+ * POST_JOB_WAIT_PROBE_MS
  * (`POST_JOB_OFFLOAD_WAIT` on `say`) until it places or the caller's own `timeoutMs` has passed since the first pick.
  * A spent wait stays `unplaced` (`cause: 'capacity'`, the reason names the budget); the caller fails closed. Only a
  * repo the pool serves (post-job-placement `poolServesRepo`) can ever be shipped to a remote, so a capacity miss on any

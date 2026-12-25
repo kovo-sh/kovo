@@ -10,7 +10,7 @@ import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import { decodeCsvWireBody } from '../../core/http/csv-wire-codec.ts'
 import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { ProveHttpBodyError } from './prove-http-body.ts'
+import { ProveHttpBodyError, binaryCarrierBodyOf, type ProveWireBody } from './prove-http-body.ts'
 import { formatProveValue } from './prove-console.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { realmHeadersJoinedPairsOf } from './prove-realm-fetch-web.ts'
@@ -20,12 +20,7 @@ import {
   realmBodyCarrierOf,
 } from './prove-form-carriers.ts'
 import { snapshotRealmInput } from './prove-realm-snapshot.ts'
-import {
-  binaryCarrierBodyOf,
-  proveWireBodyHandleCarrier,
-  proveWireBodyTranscript,
-  type ProveWireBody,
-} from './prove-wire-body.ts'
+import { proveWireBodyHandleCarrier, proveWireBodyTranscript } from './prove-recorded-wire-body.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { SdkMintKind } from './oracle-spec-registry.ts'
@@ -151,11 +146,10 @@ function applyCookies(headers: Record<string, string>, cookies: unknown): void {
 function normalizeBody(
   raw: Record<string, unknown>,
   headers: Record<string, string>,
-  byteBodies: boolean,
 ): { readonly body?: string; readonly wire?: ProveWireBody } {
   return asMisuse(() =>
     encodeRequestBody(realmBodyCarrierOf(raw, headers), headers, {
-      binary: r => binaryCarrierBodyOf(r, byteBodies),
+      binary: binaryCarrierBodyOf,
       searchParams: carrierSearchParamsOf,
       serializeJson: false,
     }),
@@ -226,17 +220,13 @@ function requestShapeOf(args: readonly unknown[]): {
   )
 }
 
-/** The one `kovo.http` normalizer (text-only transport): `(persona, url | 'METHOD /path', init?)`, `(persona, METHOD,
+/** The one `kovo.http` normalizer: `(persona, url | 'METHOD /path', init?)`, `(persona, METHOD,
  *  url, init?)`, `(persona, urlOrReq)`, `({ persona, url, ... })`. Unknown keys, conflicting carriers, 5+ args: misuse. */
 export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpCall {
-  return normalizeHttpArgs(args, false)
-}
-/** `normalizeProveHttpCall` for a byte-capable transport: binary carriers ride as a structured `ProveWireBody`. */
-export function normalizeProveByteHttpCall(...args: unknown[]): NormalizedProveHttpCall {
-  return normalizeHttpArgs(args, true)
+  return normalizeHttpArgs(args)
 }
 
-function normalizeHttpArgs(scriptArgs: unknown[], byteBodies: boolean): NormalizedProveHttpCall {
+function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
   // Normalizing runs on the host queue, outside the realm watchdog: only host-owned data is ever coerced below.
   const args = snapshotRealmInput(scriptArgs, 'args', HTTP_CARRIER_HANDLES, misuse) as unknown[]
   // Trailing `undefined`s are absent arguments (the host forwards optional parameters positionally).
@@ -279,7 +269,7 @@ function normalizeHttpArgs(scriptArgs: unknown[], byteBodies: boolean): Normaliz
     else throw misuse(`"headers.${k}" must be a string, number, or boolean`)
   }
   applyCookies(headers, raw['cookies'])
-  const { body, wire } = normalizeBody(raw, headers, byteBodies)
+  const { body, wire } = normalizeBody(raw, headers)
   const method = optionalString(raw, 'method')
   for (const key of ['skipOrigin', 'followRedirects']) {
     if (isSet(raw, key) && typeof raw[key] !== 'boolean') throw misuse(`"${key}" must be a boolean`)

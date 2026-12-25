@@ -1,0 +1,245 @@
+/**
+ * The pre-enqueue check runs a test that failed another stream's merge gate in the last 24 hours when the change can
+ * affect it (`gate-failure-history.mts` `recent`, `preflight-test-select.ts`). Every case goes through the real ledger
+ * file and a real git repo: a fixture checkout on `agents/mine`, whose diff is `scripts/lib/a.mts`.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { after, before, describe, test, type TestContext } from 'node:test'
+import {
+  NO_GATE_FAILURE_HISTORY,
+  readGateFailureHistory,
+} from '../scripts/lib/gate-failure-history.mts'
+import { fileRepeatFailureClasses } from '../scripts/lib/merge-train-failure-classes.mts'
+import {
+  selectGatePreflightTests,
+  type PreflightTestSelection,
+} from '../scripts/lib/preflight-test-select.ts'
+
+const PREFLIGHT = resolve(import.meta.dirname, '../scripts/lib/preflight-test-select.ts')
+const LEDGER = 'merge-train-failure-classes.json'
+const HOUR_MS = 60 * 60 * 1000
+const CHANGE = ['scripts/lib/a.mts']
+const [NEAR, FAR] = ['tests/near.test.ts', 'tests/z-far.test.ts']
+const [WALKER, REPO_GUARD] = ['tests/walker.test.ts', 'tests/walks-root.test.ts']
+const UNRELATED = 'tests/unrelated.test.ts'
+const PASS = "import test from 'node:test'\ntest('ok', () => {})\n"
+const FILES: Readonly<Record<string, string>> = {
+  'scripts/lib/a.mts': 'export const a = 1\n',
+  'scripts/lib/b.mts': "import { a } from './a.mts'\nexport const b = a\n",
+  [NEAR]: `import '../scripts/lib/a.mts'\n${PASS}`,
+  [FAR]: `import '../scripts/lib/b.mts'\n${PASS}`,
+  [WALKER]: `import { readdirSync } from 'node:fs'\nexport const w = readdirSync('scripts/lib')\n${PASS}`,
+  [REPO_GUARD]:
+    "import { readdirSync } from 'node:fs'\nimport { join } from 'node:path'\nimport test from 'node:test'\n" +
+    "const ROOT = join(import.meta.dirname, '..')\n" +
+    "test('walk', () => { readdirSync(ROOT, { recursive: true }) })\n",
+  [UNRELATED]: PASS,
+}
+
+function write(root: string, rel: string, content: string): void {
+  const abs = join(root, rel)
+  mkdirSync(dirname(abs), { recursive: true })
+  writeFileSync(abs, content)
+}
+
+const ago = (hours: number): string => new Date(Date.now() - hours * HOUR_MS).toISOString()
+
+/** One ledger observation of a GATE_FAILED ticket whose gate failed `tests`. */
+const failed = (branch: string, tests: readonly string[], hours = 1) => ({
+  branch,
+  sha: 'a'.repeat(40),
+  status: 'GATE_FAILED',
+  at: ago(hours),
+  logPath: null,
+  classes: tests.map(file => ({ key: file, label: 'any', files: [file], test: file })),
+})
+
+describe('recent gate failures of other branches (fixture repo)', () => {
+  let dir = ''
+  let root = ''
+  const git = (...args: string[]): string => {
+    const ident = ['-c', 'user.name=t', '-c', 'user.email=t@t']
+    const r = spawnSync('git', ['-C', root, ...ident, ...args], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.trim()
+  }
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), 'preflight-recent-'))
+    root = join(dir, 'repo')
+    for (const [file, body] of Object.entries(FILES)) write(root, file, body)
+    git('init', '-q', '-b', 'main')
+    git('add', '.')
+    git('commit', '-qm', 'base')
+    git('switch', '-qc', 'agents/mine')
+    write(root, 'scripts/lib/a.mts', 'export const a = 2\n')
+    git('commit', '-qam', 'change')
+  })
+  after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const stateWith = (t: TestContext, files: Readonly<Record<string, unknown>>): string => {
+    const state = mkdtempSync(join(dir, 'state-'))
+    t.after(() => rmSync(state, { recursive: true, force: true }))
+    for (const [file, body] of Object.entries(files))
+      write(state, file, typeof body === 'string' ? body : JSON.stringify(body))
+    return state
+  }
+  // Unknown suites cost 1 s each (no timing seed): one job and a 1 ms budget defer every budgeted suite.
+  const envFor = (state: string, budgetMs: number) => ({
+    KOVO_STATE_DIR: state,
+    KOVO_CACHE_DIR: join(dir, 'cache'),
+    KOVO_FAST_TEST_JOBS: '1',
+    KOVO_FAST_TEST_TIMINGS: 'off',
+    KOVO_PREFLIGHT_TEST_BUDGET_MS: String(budgetMs),
+  })
+  const select = (state: string, budgetMs = 1): PreflightTestSelection => {
+    const env = envFor(state, budgetMs)
+    return selectGatePreflightTests(root, CHANGE, env, readGateFailureHistory(root, env))
+  }
+  const withLedger = (t: TestContext, observations: readonly unknown[], budgetMs = 1) =>
+    select(stateWith(t, { [LEDGER]: { observations, filed: [] } }), budgetMs)
+
+  test('a directory-walking guard and an over-budget closure test are promoted', t => {
+    const base = withLedger(t, [])
+    assert.ok(base.deferredTests.includes(FAR), base.reason)
+    assert.ok(![...base.selectedTests, ...base.deferredTests].includes(WALKER), base.reason)
+
+    const sel = withLedger(t, [failed('agents/other', [WALKER, FAR])])
+    assert.ok(sel.selectedTests.includes(WALKER), sel.reason)
+    assert.ok(sel.selectedTests.includes(FAR), sel.reason)
+    assert.match(
+      sel.reason,
+      /; 0 promoted from recorded gate failures, 2 from recent failures of other branches$/,
+    )
+  })
+
+  test('a repo-wide guard is promoted; a test the change cannot reach is not', t => {
+    const sel = withLedger(t, [
+      failed('agents/other', [REPO_GUARD, UNRELATED, 'tests/gone.test.ts']),
+    ])
+    assert.ok(sel.selectedTests.includes(REPO_GUARD), sel.reason)
+    for (const absent of [UNRELATED, 'tests/gone.test.ts'])
+      assert.ok(![...sel.selectedTests, ...sel.deferredTests].includes(absent), sel.reason)
+    assert.match(sel.reason, /, 1 from recent failures of other branches$/)
+  })
+
+  test('the same stream and its rebuilds are not another branch; a shared failure still counts', t => {
+    const own = [failed('agents/mine', [FAR]), failed('agents/mine-r2', [FAR])]
+    assert.ok(withLedger(t, own).deferredTests.includes(FAR))
+    const shared = withLedger(t, [...own, failed('agents/mine-too', [FAR])])
+    assert.ok(shared.selectedTests.includes(FAR), shared.reason)
+  })
+
+  test('the detached pre-enqueue merge of the branch still knows its own stream', t => {
+    const [main, tip] = [git('rev-parse', 'main'), git('rev-parse', 'agents/mine')]
+    const tree = git('rev-parse', `${tip}^{tree}`)
+    const merged = git('commit-tree', tree, '-p', main, '-p', tip, '-m', 'pre-enqueue merge')
+    git('switch', '-q', '--detach', merged)
+    try {
+      assert.ok(withLedger(t, [failed('agents/mine', [FAR])]).deferredTests.includes(FAR))
+      assert.ok(withLedger(t, [failed('agents/other', [FAR])]).selectedTests.includes(FAR))
+    } finally {
+      git('switch', '-q', 'agents/mine')
+    }
+  })
+
+  test('a failure older than the window, or of a ticket no gate failed, does not count', t => {
+    const conflict = { ...failed('agents/other', [FAR]), status: 'CONFLICT_DEFERRED' }
+    const sel = withLedger(t, [failed('agents/other', [FAR], 25), conflict])
+    assert.ok(sel.deferredTests.includes(FAR), sel.reason)
+  })
+
+  test('a failure whose branch has since landed still counts (the overlap rule drops it)', t => {
+    const landed = { branch: 'agents/other', state: 'landed', updatedAt: ago(0) }
+    const state = stateWith(t, {
+      'merge-train-queue.json': { entries: [landed] },
+      [LEDGER]: { observations: [failed('agents/other', [FAR])], filed: [] },
+    })
+    const sel = select(state)
+    assert.ok(sel.selectedTests.includes(FAR), sel.reason)
+    assert.match(sel.reason, /; 0 promoted from recorded gate failures, 1 from recent/)
+  })
+
+  test('a missing ledger is empty; a malformed one is unreadable and leaves the selection as it was', t => {
+    const missing = stateWith(t, {})
+    assert.deepEqual(readGateFailureHistory(root, envFor(missing, 1)), NO_GATE_FAILURE_HISTORY)
+    const plain = select(missing)
+    for (const body of [
+      '{ torn',
+      'null',
+      { observations: {} },
+      { observations: [{}], filed: [] },
+    ]) {
+      const sel = select(stateWith(t, { [LEDGER]: body }))
+      assert.equal(sel.mode, 'scoped')
+      assert.deepEqual(sel.selectedTests, plain.selectedTests)
+      assert.deepEqual(sel.deferredTests, plain.deferredTests)
+      assert.match(sel.reason, /, 0 from recent failures of other branches \(1 unreadable record/)
+    }
+  })
+
+  test('old-format rows name their test only in the label', t => {
+    const old = (label: string, file: string) => ({ key: label, label, files: [file] })
+    const row = {
+      ...failed('agents/other', []),
+      classes: [
+        old(`status="GATE_FAILED" message="x" test=${JSON.stringify(FAR)}`, FAR),
+        old('status="GATE_FAILED" checks=check-unwired', 'scripts/check-unwired.ts'),
+      ],
+    }
+    const state = stateWith(t, { [LEDGER]: { observations: [row], filed: [] } })
+    const history = readGateFailureHistory(root, envFor(state, 1))
+    assert.ok(history.kind === 'local')
+    assert.deepEqual(history.recent, [{ branch: 'agents/other', test: FAR }])
+  })
+
+  test('the real sweep writes rows the selection reads', t => {
+    const state = stateWith(t, {})
+    const entry = {
+      branch: 'agents/other',
+      stream: 'other',
+      sha: 'b'.repeat(40),
+      state: 'failed',
+      status: 'GATE_FAILED',
+      updatedAt: ago(1),
+      reason: `fast behavioral suites failed: ${WALKER}`,
+    }
+    type Sweep = Parameters<typeof fileRepeatFailureClasses>[0]
+    fileRepeatFailureClasses({
+      queue: { entries: [entry] } as unknown as Sweep['queue'],
+      repo: root,
+      stateDir: state,
+      env: { KOVO_STATE_DIR: state },
+      nowMs: Date.now(),
+      say: () => {},
+    })
+    const { observations } = JSON.parse(readFileSync(join(state, LEDGER), 'utf8'))
+    assert.equal(observations[0].classes[0].test, WALKER)
+    const sel = select(state)
+    assert.ok(sel.selectedTests.includes(WALKER), sel.reason)
+  })
+
+  test("the promoted tests' time does not push other tests out of the budget", t => {
+    // 1.5 s fits exactly one 1 s closure suite.
+    const base = withLedger(t, [], 1500)
+    assert.deepEqual([base.selectedTests, base.deferredTests], [[NEAR], [FAR]])
+    const sel = withLedger(t, [failed('agents/other', [WALKER, REPO_GUARD])], 1500)
+    assert.deepEqual(sel.selectedTests, [WALKER, REPO_GUARD, NEAR])
+    assert.deepEqual(sel.deferredTests, [FAR])
+  })
+
+  test('the selector CLI reads the same ledger', t => {
+    const state = stateWith(t, {
+      [LEDGER]: { observations: [failed('agents/other', [WALKER])], filed: [] },
+    })
+    const args = [PREFLIGHT, '--root', root, '--changed', CHANGE.join(',')]
+    const env = { ...process.env, ...envFor(state, 1) }
+    const r = spawnSync(process.execPath, args, { encoding: 'utf8', env })
+    assert.equal(r.status, 0, r.stderr)
+    const sel = JSON.parse(r.stdout) as PreflightTestSelection
+    assert.ok(sel.selectedTests.includes(WALKER), sel.reason)
+  })
+})

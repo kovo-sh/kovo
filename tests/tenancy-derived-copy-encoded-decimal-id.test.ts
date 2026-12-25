@@ -61,7 +61,7 @@ describe('P0 e313416282: an encoded decimal O_b id on the prober baseline proves
     input,
   })
   it('registers every encoding and the unmutated seed confirms', () => {
-    assert.equal(points.length, 6)
+    assert.equal(points.length, 8)
     assert.equal(verdict(seed()), 'confirmed')
   })
   for (const p of points)

@@ -115,7 +115,8 @@ const FP = {
     /^[0-9a-f]{24}$/i,
     /^\d+$/,
     /^[0-9a-f]{16,}$/i,
-    /^[a-z]{2,10}_[a-zA-Z0-9]{8,}$/,
+    // Deliberate narrowing: a letters-only lowercase body under 16 chars is a snake_case route word (`user_settings`).
+    /^[a-z]{2,10}_(?:(?=.*[A-Z0-9])[a-zA-Z0-9]{8,}|[a-z]{16,})$/,
     /^[a-z]{1,8}_(?!v\d+$)[a-z0-9_]*\d[a-z0-9_]*$/i,
     /^(?!cwe-|rfc-|iso-|utf-|sha-|aes-|http-|oauth-|saml-)[a-z]{1,12}(?:[_-][a-z0-9]+)*[_-](?:\d+|(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])(?!v\d+$)[a-z0-9]{4,})$/i,
     /^(?:(?=.*\d)(?=.*[a-zA-Z])[a-zA-Z0-9]{14,}|(?=(?:.*\d){2})(?=.*[a-zA-Z])[a-zA-Z0-9_-]{14,})$/,
@@ -164,7 +165,7 @@ const RP_IDS = [
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
   /^\d+$/,
   /^[0-9a-f]{16,}$/i,
-  /^[a-z]{2,10}_[a-zA-Z0-9]{8,}$/,
+  /^[a-z]{2,10}_(?:(?=.*[A-Z0-9])[a-zA-Z0-9]{8,}|[a-z]{16,})$/,
   /^(?=.*\d)(?=.*[a-zA-Z])[a-zA-Z0-9_-]{14,}$/,
 ]
 
@@ -325,6 +326,23 @@ describe('core id-segment shape consolidation parity', () => {
         !isRedactedPlaceholderSegment('redacted'),
     )
     assert.ok(isCapabilityHandleSegment('cap:a.b-c_d:1') && !isCapabilityHandleSegment('cap:'))
+  })
+
+  it('snake_case route words stay literal, so two operations never share one finding fingerprint', () => {
+    const hashOf = (endpoint: string) =>
+      computeFindingFingerprint({
+        origin: 'http://app.test',
+        cwe: 'CWE-639',
+        endpoint,
+        method: 'GET',
+      }).hash
+    assert.notEqual(hashOf('/api/user_settings'), hashOf('/api/user_invoices'))
+    assert.equal(normalizeEndpointTemplate('/api/export_invoices'), '/api/export_invoices')
+    assert.equal(routePatternForPath('/api/user_settings'), '/api/user_settings')
+    // Twin: one operation over real ids still keys ONE finding, letters-only random ids included.
+    assert.equal(hashOf('/api/keys/cus_9fA2bC3dE4'), hashOf('/api/keys/cus_7hK4mN8pQ1'))
+    for (const id of ['cus_9fA2bC3dE4', 'usr_abcdefg1', 'envelope_uewxkotkvckxethf'])
+      assert.equal(normalizeEndpointTemplate(`/api/keys/${id}`), '/api/keys/:id', id)
   })
 
   it('pins a persisted computeFindingFingerprint hash', () => {

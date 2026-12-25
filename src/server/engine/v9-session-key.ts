@@ -13,8 +13,8 @@ const sessionDigest = (value: string, chars: number): string =>
 export interface V9SessionKeyParts {
   /** The wire session key (`kovo:<run>:v9:<asset>:<branch>`, compacted to <= 48 chars). */
   readonly key: string
-  /** The asset segment exactly as it appears in `key` (raw asset id, or its 8-hex digest once compacted). */
-  readonly assetSegment: string
+  /** The run-independent `<asset>:<branch>` tail exactly as it appears in `key`: one per conversation of the run. */
+  readonly conversationSegment: string
 }
 
 /**
@@ -28,17 +28,18 @@ export function v9SessionKeyParts(
   assetId: string,
   branchId: string,
 ): V9SessionKeyParts {
-  const raw = `kovo:${runId}:v9:${assetId}:${branchId}`
-  if (raw.length <= V9_SESSION_KEY_MAX_CHARS) return { key: raw, assetSegment: assetId }
+  const parts = (head: string, conversationSegment: string): V9SessionKeyParts => ({
+    key: `${head}${conversationSegment}`,
+    conversationSegment,
+  })
+  const raw = parts(`kovo:${runId}:v9:`, `${assetId}:${branchId}`)
+  if (raw.key.length <= V9_SESSION_KEY_MAX_CHARS) return raw
   const head = `kovo:${sessionDigest(runId, 12)}:v9:`
   const fit = (asset: string): V9SessionKeyParts | undefined => {
     const room = V9_SESSION_KEY_MAX_CHARS - head.length - asset.length - 1
-    if (branchId.length <= room) return { key: `${head}${asset}:${branchId}`, assetSegment: asset }
+    if (branchId.length <= room) return parts(head, `${asset}:${branchId}`)
     if (room < 12) return undefined
-    return {
-      key: `${head}${asset}:${branchId.slice(0, room - 9)}~${sessionDigest(branchId, 8)}`,
-      assetSegment: asset,
-    }
+    return parts(head, `${asset}:${branchId.slice(0, room - 9)}~${sessionDigest(branchId, 8)}`)
   }
   return fit(assetId) ?? fit(sessionDigest(assetId, 8))!
 }

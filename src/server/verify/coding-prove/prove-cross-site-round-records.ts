@@ -15,6 +15,7 @@ import type {
   CrossSiteWireExchange,
 } from '../../boundary/browser/cross-site-wire-recorder.ts'
 import type { CrossSiteClickjackingRecord } from './prove-cross-site-clickjacking.ts'
+import { committedHostHopOf, hostHopOf } from './prove-host-hop.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 
@@ -109,22 +110,21 @@ export interface CrossSiteDiffWindowInput {
   readonly victimAfter: RecordedProveExchange | null
 }
 
-const exchangeHostSpans = new WeakMap<RecordedProveExchange, CrossSiteHostSpan>()
 const roundRecords = new WeakMap<RoundState, CrossSiteRoundRecord[]>()
 const roundPages = new WeakMap<RoundState, CrossSitePageRecord[]>()
 const roundDiffInputs = new WeakMap<RoundState, CrossSiteDiffWindowInput[]>()
 
-/** Stamp a brokered round exchange with its host-clock span (`crossSiteHostNow()`). */
+/** Stamp a brokered round exchange with its call's host-clock span (`crossSiteHostNow()`; first stamp wins). */
 export function recordExchangeHostSpan(
   exchange: RecordedProveExchange,
   span: CrossSiteHostSpan,
 ): void {
-  exchangeHostSpans.set(exchange, span)
+  committedHostHopOf(exchange).stampCallSpan(span)
 }
 
 /** Read a brokered round exchange's host-clock span (`null` if unstamped). */
 export function exchangeHostSpanOf(exchange: RecordedProveExchange): CrossSiteHostSpan | null {
-  return exchangeHostSpans.get(exchange) ?? null
+  return hostHopOf(exchange)?.callSpan ?? null
 }
 
 /** Record one `xs.newPage(...)` page opened in the round (dropped on round teardown). */

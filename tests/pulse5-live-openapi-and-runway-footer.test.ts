@@ -55,6 +55,7 @@ function harness() {
     const stem = `r1-e${seq}`
     writeFileSync(join(exchangesDir, `${stem}.body`), body)
     const ref = {
+      origin: TARGET,
       artifact: `/kovo-scratch/exchanges/${stem}.body`,
       meta: `/kovo-scratch/exchanges/${stem}.meta.json`,
       contentType: 'application/json',

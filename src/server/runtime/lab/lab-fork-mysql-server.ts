@@ -126,7 +126,7 @@ const S0_RESTORE_SCRIPT = [
   '        --auth-root-authentication-method=normal --skip-test-db >/dev/null',
   '    ) ;;',
   '  mysql)',
-  '    X=--mysqlx=0',
+  '    X=--loose-mysqlx=0',
   '    (',
   '      n=$#',
   '      while [ "$n" -gt 0 ]; do',

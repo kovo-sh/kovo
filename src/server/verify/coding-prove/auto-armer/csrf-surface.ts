@@ -24,6 +24,7 @@ import {
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import { scriptAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import { personaInfoOf, type ProveHostCore } from '../prove-host-core.ts'
+import { roundHoldOn } from '../prove-round-origin-lease.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import { CSRF_SURFACE_WARM_BUDGETS } from '../../../core/budgets/run-safety-budgets-transport.ts'
@@ -217,7 +218,7 @@ async function warmControlJar(
       let res: { readonly status: CsrfSurfaceStatus; readonly next: URL | null }
       try {
         // Re-read per send: the round's own hop may take the origin's lease while an earlier send was in flight.
-        const lease = await heldLeaseOf(core, state, origin)
+        const lease = await heldLeaseOf(core, state, origin, dial)
         const sent = await core.sendFn(
           ANONYMOUS_PERSONA,
           {
@@ -257,8 +258,9 @@ async function heldLeaseOf(
   core: ProveHostCore,
   state: RoundState,
   origin: string,
+  dial: HopDial,
 ): Promise<{ readonly leaseToken?: string }> {
-  const held = core.roundLeases.get(state.session)?.get(origin)
+  const held = roundHoldOn(core, state.session, origin, dial)
   if (held === undefined) return {}
   core.onCounter?.('coding_prove.auto_armer.csrf_surface_lease_ridden')
   return { leaseToken: await held.pending }

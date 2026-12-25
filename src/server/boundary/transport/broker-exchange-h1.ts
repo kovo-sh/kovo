@@ -5,7 +5,6 @@
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
 import { isLocalLabRedirectTargetOrigin } from './approval-judge-stages.ts'
-import { bindRawWirePath } from '../egress/gateway-http1.ts'
 import { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation.ts'
 import { missingCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { boundSignal, httpResponse } from './pipeline.ts'
@@ -427,12 +426,11 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           injectedCsrfHeaderName: s.injectedCsrfHeaderName,
         })
         const hopRawPath = s.redirect === 0 ? s.prepared.rawPath : undefined
-        const wireUrl = hopRawPath ? bindRawWirePath(new URL(s.url.href), hopRawPath) : s.url
         ctx.hop.method = s.activeMethod
         if (s.redirect === 0) s.wireRequestBody = s.hopBody ?? null
         ctx.hop.wire = {
           protocol: 'h1',
-          url: wireUrl,
+          url: s.url,
           ...pinned,
           deadline: s.deadline,
           auditOrigin: s.url.origin,

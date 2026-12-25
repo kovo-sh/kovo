@@ -33,8 +33,10 @@ function planeIsShared(binding: HostStatePlaneBinding): boolean {
   switch (binding.kind) {
     case 'unattested_shared_plane':
       return true
+    case 'fork_isolated_plane':
+      return false
     default:
-      return assertNever(binding.kind, 'HostStatePlaneBinding')
+      return assertNever(binding, 'HostStatePlaneBinding')
   }
 }
 
