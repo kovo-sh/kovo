@@ -10,7 +10,7 @@
  * bound a listing arm: the producer derives the kernel's target custody from who sent the probe and that listing. The
  * host never judges a status, a body or the artifact URL.
  */
-import type { PreparedRound, RouteSettlementContext } from '../oracle-module-contract.ts'
+import type { RouteSettlementContext } from '../oracle-module-contract.ts'
 import {
   EXPORTED_ARTIFACT_DOWNLOAD_ORACLE,
   type PreparedExportedArtifact,
@@ -45,9 +45,9 @@ function ledgerDerivedRound(state: Pick<RoundState, 'proveCalls' | 'exchanges'>)
 /** The host preparation of a `missing_authentication` arm routed from this route; `null` for every other route. */
 export async function prepareExportedArtifactDownloadVariant(
   ctx: RouteSettlementContext,
-): Promise<PreparedRound | null> {
+): Promise<PreparedExportedArtifact | null> {
   if (ctx.plan.route.canonical !== EXPORTED_ARTIFACT_DOWNLOAD_ORACLE) return null
-  return { kind: 'exported_artifact', artifact: await prepareExportedArtifactDownload(ctx) }
+  return prepareExportedArtifactDownload(ctx)
 }
 
 /** A claim gap the round settles on before any host send. */

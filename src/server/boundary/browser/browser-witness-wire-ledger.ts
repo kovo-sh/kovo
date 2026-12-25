@@ -10,6 +10,9 @@
  *   so it never stands in for raw lines.
  * - ExtraInfo announcements: only responses announce theirs (`redirectHasExtraInfo` / `hasExtraInfo`). Chromium reports
  *   `false` for some fetches that did reach the network, so a hop whose request ExtraInfo arrived expects one too.
+ * - Failed loads: `Network.loadingFailed` says what the page got, not what the target did (a fetch CORS keeps the page
+ *   from reading was still sent and answered). A hop with both raw header records seals, marked `loadFailed`, with its
+ *   body unread; one blocked before dispatch, or never answered, lacks a record and stays unsealed.
  *
  * Custody: cookie values are HMAC'd at receipt (`Cookie` / `Set-Cookie` lines keep names and attributes). The proxy
  * hop's own `Proxy-*` lines never reach the target and are not recorded.
@@ -228,7 +231,8 @@ export class CdpWireLedger {
   private readonly committed = new Map<string, string>()
   private readonly loading = new Set<string>()
   private readonly bodyReads = new Set<Promise<void>>()
-  private overflowed = false
+  /** Host time the first record past the ceiling was dropped. */
+  private overflowedAt: number | null = null
   private omittedRequests = 0
 
   private readonly browserContextId: string
@@ -242,7 +246,12 @@ export class CdpWireLedger {
   }
 
   omitted(): number {
-    return this.overflowed ? Math.max(this.omittedRequests, 1) : 0
+    return this.overflowedAt === null ? 0 : Math.max(this.omittedRequests, 1)
+  }
+
+  /** The requests past the ceiling and when the first was dropped (`null`: none was). */
+  overflow(): { readonly omitted: number; readonly since: number } | null {
+    return this.overflowedAt === null ? null : { omitted: this.omitted(), since: this.overflowedAt }
   }
 
   originOf(frameId: string | null): string {
@@ -371,7 +380,7 @@ export class CdpWireLedger {
   private full(): boolean {
     const unissued = [...this.chains.values()].filter(c => c.hops.length === 0).length
     if (this.issued.length + unissued < CROSS_SITE_CDP_MAX_RECORDS) return false
-    this.overflowed = true
+    this.overflowedAt ??= crossSiteHostNow()
     return true
   }
 
@@ -482,10 +491,8 @@ export class CdpWireLedger {
       response?.kind === 'raw' ? response.info : null,
     ]
     const doneAt = hop?.done ?? hop?.answeredAt ?? null
-    const failed = chain.end === 'failed' && hop === chain.hops.at(-1)
     const complete =
-      !this.overflowed &&
-      !failed &&
+      this.overflowedAt === null &&
       hop !== null &&
       hop.url !== null &&
       hop.method !== null &&
@@ -501,6 +508,7 @@ export class CdpWireLedger {
       blockedCookies: sentInfo?.blocked ?? [],
       exchange: {
         sealed: complete,
+        loadFailed: chain.end === 'failed' && hop !== null && hop === chain.hops.at(-1),
         browserContextId: this.browserContextId,
         frameId: hop?.frameId ?? null,
         initiatorOrigin: hop?.initiatorOrigin ?? '',

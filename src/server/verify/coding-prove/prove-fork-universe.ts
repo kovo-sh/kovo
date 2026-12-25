@@ -50,8 +50,9 @@ import {
   activeDialOf,
   CANONICAL_DIAL,
   CANONICAL_FORK_PLAN,
+  forkEntryOpen,
   forkHopDialOf,
-  forkScopeEntered,
+  livePlaneOf,
   roundUniverseUseOf,
   type ExploreForkState,
   type ForkHopDial,
@@ -303,7 +304,7 @@ async function exploreHopDialOf(
   const canonical = new URL(core.targetOrigin).origin
   const explore = ledger.explore
   const unforked = roundUniverseUseOf(ledger) !== 'fork' || explore.kind === 'fork_released'
-  const pending = activeDialOf(ledger).kind === 'canonical' && unforked && !forkScopeEntered(ledger)
+  const pending = activeDialOf(ledger).kind === 'canonical' && unforked && !forkEntryOpen(ledger)
   if (!pending || origin !== canonical) return roundHopDialOf(state, origin)
   switch (explore.kind) {
     case 'shared_recon_readonly':
@@ -433,6 +434,9 @@ const ROUND_FORK_SPLIT =
   "fork_scope_unsupported — this round's kovo.http hops run on its disposable fork, which this call never " +
   'reaches; make it in a separate round that sends no kovo.http before it'
 
+const SCOPE_FORK_SPLIT =
+  'fork_scope_unsupported — no fork of this target carries it (a fork serves the target origin alone)'
+
 /** Whether the round's auto-fork is dialed, or its checkout is still in flight (a failed one frees the round). */
 const exploreForkHeld = (ledger: RoundForkLedger): boolean =>
   activeDialOf(ledger).kind === 'fork' ||
@@ -440,23 +444,27 @@ const exploreForkHeld = (ledger: RoundForkLedger): boolean =>
 
 /**
  * Pin the round to the live target for a plane its fork cannot carry (a page of a target {@link openPageDialOf} keeps
- * live). Used first, it pins the round in the same tick, so a later `kovo.http` hop reaches the state the page produced
- * (an explore round's under shared recon custody). In a round that entered a fork, or whose auto-fork is active or being
- * checked out, it refuses: the round would observe two universes. A proof round the host forked notes the refusal, and
- * its runner replays it once on the live target (`prove-auto-fork.ts`).
+ * live, a persona login only the live target serves). Used first, it pins the round in the same tick, so a later
+ * `kovo.http` hop reaches the state the page produced (an explore round's under shared recon custody). A twins scope
+ * already running on the live target serves it as is. In a round that entered a fork, or whose auto-fork is active or
+ * being checked out, it refuses: the round would observe two universes. A proof round the host forked notes the refusal,
+ * and its runner replays it once on the live target (`prove-auto-fork.ts`).
  */
 export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: string): void {
-  const entered = forkScopeEntered(state.fork)
-  demandCanonical(state.fork)
-  if (!entered && exploreForkHeld(state.fork))
-    throw forkMisuse(entry, ROUND_FORK_SPLIT, ROUND_FORK_USAGE, 'fork_scope_unsupported')
-  if (!entered && roundUniverseUseOf(state.fork) !== 'fork') {
-    pinCanonicalRound(state.fork)
-    return
+  const plane = livePlaneOf(state.fork)
+  switch (plane) {
+    case 'on_live':
+      return
+    case 'pins_round':
+      return pinCanonicalRound(state.fork)
+    case 'round_forked':
+      demandCanonical(state.fork)
+      throw forkMisuse(entry, ROUND_FORK_SPLIT, ROUND_FORK_USAGE, 'fork_scope_unsupported')
+    case 'scope_forked':
+      throw forkMisuse(entry, SCOPE_FORK_SPLIT, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+    default:
+      return assertNever(plane, 'LivePlane')
   }
-  const problem =
-    'fork_scope_unsupported — no fork of this target carries it (a page may read every approved origin)'
-  throw forkMisuse(entry, problem, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
 
 /** Run `body` on one checked-out fork as `role`, disposed with the scope (a teardown failure surfaces). */
@@ -517,7 +525,7 @@ async function withForkEntry<T>(
   body: () => Promise<T>,
 ): Promise<T> {
   const used = roundUniverseUseOf(state.fork)
-  if (forkScopeEntered(state.fork) || (used === 'fork' && !exploreForkHeld(state.fork)))
+  if (forkEntryOpen(state.fork) || (used === 'fork' && !exploreForkHeld(state.fork)))
     throw forkMisuse(entry, 'fork_nested — the round already entered its one fork scope', usage)
   const { universe } = state.fork
   const forking = !state.explore && autoForkPending(state.fork)

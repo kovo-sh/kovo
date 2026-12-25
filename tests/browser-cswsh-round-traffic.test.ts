@@ -185,9 +185,9 @@ describe('browser_cswsh round traffic over an overflowed wire log (P0 pmr-c17e17
     assert.deepEqual(
       mergeCrossSiteWireLogs([
         { kind: 'lossless', exchanges: kept },
-        { kind: 'overflow', exchanges: [], omitted: 3 },
+        { kind: 'overflow', exchanges: [], omitted: 3, since: 7 },
       ]),
-      { kind: 'overflow', exchanges: kept, omitted: 3 },
+      { kind: 'overflow', exchanges: kept, omitted: 3, since: 7 },
     )
   })
 })

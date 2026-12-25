@@ -1,8 +1,7 @@
 /**
  * `ExecVerifier` replay layer (split from `exec-verify.ts`): replay-runner parameters, canary
- * listener arming, confirmed-replay persistence, finding demotion/restoration and the zero-LLM
- * dynamic retest job. `ExecVerifier` (the facade's most-derived class) keeps the replay-spec and
- * baseline verification jobs plus the OOB carrier and capability-vault run state.
+ * listener arming, confirmed-replay persistence and the zero-LLM dynamic retest job. `ExecVerifier`
+ * (the most-derived class) keeps the replay-spec and baseline verification jobs.
  */
 import type { Finding } from '../../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
@@ -10,7 +9,7 @@ import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broke
 import { redact } from '../../redact.ts'
 import { isPatchTrialActive, withLabExclusiveLease } from '../../runtime/lab/lab-exclusive-lease.ts'
 import { findings } from '../../storage/schema.ts'
-import type { Assignment, ReplaySpecRow, Run, Store } from '../../store.ts'
+import type { Assignment, ReplaySpecRow, Run } from '../../store.ts'
 import { retestReplaySpec } from '../replay/replay-verifier.ts'
 import type { ExecVerifyHost } from './exec-verify.ts'
 import {
@@ -20,14 +19,6 @@ import {
   recordReportedFindingCoverage,
   type ExecActiveJob,
 } from './exec-verify-exchange.ts'
-import {
-  bindConfirmedFindingIdentity,
-  type ReplayVerificationResult,
-} from './exec-verify-finding-identity.ts'
-import {
-  demoteFindingAndRestoreDependents,
-  restoreSupersededFindings,
-} from './exec-verify-finding-store.ts'
 
 type Active = ExecActiveJob
 
@@ -53,17 +44,15 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
     specRowId: string,
     origins: string[],
     updatedFinding: Finding,
-    result: ReplayVerificationResult,
     finalStatus: Finding['status'],
-    cancelSiblingStepId?: string | null,
   ): void {
     // H-18: If the finding is already runtime_confirmed, preserve its immutable core identity
-    // (CWE, origin, title, category, fingerprintHash); otherwise bind identity strictly to the
-    // confirming spec & receipt before persisting.
+    // (CWE, origin, title, category, fingerprintHash); otherwise `updatedFinding` already carries the
+    // identity `buildReplayFindingPatch` bound to the confirming spec & receipt.
     const alreadyRuntimeConfirmed = findingRow.finding.status === 'confirmed'
     const boundFinding = alreadyRuntimeConfirmed
       ? withPriorIdentity(updatedFinding, findingRow.finding)
-      : bindConfirmedFindingIdentity(updatedFinding, spec, result)
+      : updatedFinding
     this.storage.upsertChainFinding(run, findingRow.assetId, boundFinding, specRowId, origins)
     recordReportedFindingCoverage(
       this.storage,
@@ -75,8 +64,6 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
       findingRow.id,
       (r, o) => this.host.permitted(r, o),
     )
-    if (cancelSiblingStepId !== undefined)
-      this.host.cancelSiblingTrialsOnConfirmation(run, cancelSiblingStepId, findingRow.id)
   }
 
   protected async ensureCanaryListenerForSpec(spec: DeclarativeReplaySpec): Promise<void> {
@@ -121,26 +108,6 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
    */
   backendSupportsVerifyScript(): boolean {
     return this.backend.supportsVerifyScript
-  }
-
-  /**
-   * R3-H-13: Restore any findings previously superseded by `findingId` whenever `findingId` transitions to a non-confirmed status;
-   * each restored chain row re-dedups at the store chokepoint (incl. the W2-P2 quotient) and re-collapses onto any other confirmed canonical finding.
-   */
-  protected restoreSupersededDependents(run: Run, findingId: string): string[] {
-    return restoreSupersededFindings(this.storage, run, findingId)
-  }
-
-  /**
-   * R3-H-13: Single authoritative path for transitioning a finding to a non-confirmed status
-   * (`inconclusive` or `dismissed`) and unconditionally restoring any superseded dependents.
-   */
-  protected demoteFindingToNonConfirmed(
-    run: Run,
-    findingId: string,
-    patch: Parameters<Store['updateProposedFinding']>[2],
-  ): string[] {
-    return demoteFindingAndRestoreDependents(this.storage, run, findingId, patch)
   }
 
   async runRetestJob(job: Active) {

@@ -33,10 +33,9 @@ const { Store } = await import('../src/server/store.ts')
 const labCa = await import(
   pathToFileURL(resolve(import.meta.dirname, '..', 'packages/cli/src/lab-ca.mjs')).href
 )
-type PlaywrightFormPage =
-  import('../src/server/boundary/auth/persona-auth-types.ts').PlaywrightFormPage
-type PlaywrightFormLocator =
-  import('../src/server/boundary/auth/persona-auth-types.ts').PlaywrightFormLocator
+type AuthBrowserPage = import('../src/server/boundary/auth/auth-browser-driver.ts').AuthBrowserPage
+type AuthBrowserLocator =
+  import('../src/server/boundary/auth/auth-browser-driver.ts').AuthBrowserLocator
 type PersonaAuthManager = import('../src/server/boundary/auth/persona-auth.ts').PersonaAuthManager
 type LabVendorRoutes = import('../src/domain.ts').LabVendorRoutes
 
@@ -98,7 +97,7 @@ function fakePage(opens: string, pays: string, opts: { card: boolean; emptyEmail
     url = next
     listener({ url: () => next, status: () => status })
   }
-  const locator = (selector: string): PlaywrightFormLocator => ({
+  const locator = (selector: string): AuthBrowserLocator => ({
     count: async () => (selector.includes('email') ? Number(opts.emptyEmail) : Number(opts.card)),
     first: () => locator(selector),
     and: () => locator(selector),
@@ -114,7 +113,7 @@ function fakePage(opens: string, pays: string, opts: { card: boolean; emptyEmail
     },
     press: async () => assert.fail('nothing is pressed'),
   })
-  const page: PlaywrightFormPage = {
+  const page: AuthBrowserPage = {
     goto: async to => {
       actions.push(`open ${to}`)
       visit(opens, 200)
@@ -130,7 +129,7 @@ function fakePage(opens: string, pays: string, opts: { card: boolean; emptyEmail
   return { page, actions }
 }
 
-const signsIn = (page: PlaywrightFormPage) => {
+const signsIn = (page: AuthBrowserPage) => {
   const authenticatePersona: PersonaAuthManager['authenticatePersona'] = async (...args) => {
     const step = args[5]?.afterSignIn
     assert.equal(step?.kind, 'use_page')

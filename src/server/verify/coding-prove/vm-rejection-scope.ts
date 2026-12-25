@@ -22,7 +22,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { types } from 'node:util'
 import { type Context, Script } from 'node:vm'
-import { callInRealm, runOnHostQueue, scheduleRealmDrain } from './prove-realm-microtasks.ts'
+import {
+  callInRealm,
+  REALM_PROMISE,
+  runOnHostQueue,
+  scheduleRealmDrain,
+} from './prove-realm-microtasks.ts'
 import { hostIntrinsicCopyOf, scriptFreeDataOf } from './prove-realm-snapshot.ts'
 import { noteArgumentCopyOfRealmCopy } from './prove-realm-copy-identity.ts'
 
@@ -326,7 +331,7 @@ function flushRejectionEvents(): Promise<void> {
 }
 
 export function openVmRejectionScope(vmContext: Context): VmRejectionScope {
-  const VmPromise = new Script('Promise').runInContext(vmContext) as PromiseConstructor
+  const VmPromise = REALM_PROMISE.runInContext(vmContext) as PromiseConstructor
   const proto = VmPromise.prototype as object
   const inRealm = REALM_JOB.runInContext(vmContext) as RealmJob
   const realmCall = REALM_CALL.runInContext(vmContext) as RealmCall

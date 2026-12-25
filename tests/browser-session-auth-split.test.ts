@@ -1,9 +1,22 @@
 /**
  * Facade contract for the `browser-session-auth.ts` module split: the facade keeps exporting the
- * exact pre-split runtime surface (same function identities as the sub-modules), and the extracted
+ * exact runtime surface (same function identities as the sub-modules), and the extracted
  * interactive-capture runner still routes proxy, context guards, and operator navigation through
- * the facade-owned scope/egress guards, with unchanged input clamping and guaranteed cleanup.
+ * the live scope/egress policy, with unchanged input clamping and guaranteed cleanup.
  */
+import type { CaptureCdpSession } from '../src/server/boundary/auth/browser-session-auth-capture-input.ts'
+import {
+  asAuthBrowserDriver,
+  type AuthBrowserPageFake,
+  type AuthBrowserContextFake,
+} from './helpers/auth-browser-driver-fake.ts'
+import type {
+  AuthBrowserContext,
+  AuthBrowserDriver,
+  AuthBrowserPage,
+  AuthBrowserRoute,
+  AuthBrowserWebSocketRoute,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import * as facade from '../src/server/boundary/auth/browser-session-auth.ts'
@@ -19,15 +32,9 @@ import type {
   EscrowedCapture,
   InteractiveCaptureMetadata,
   InteractiveLoginCaptureSession,
-  PlaywrightBrowserLike,
-  PlaywrightCdpSessionLike,
-  PlaywrightContextLike,
-  PlaywrightPageLike,
-  PlaywrightRouteLike,
   PlaywrightStorageCookie,
   PlaywrightStorageOrigin,
   PlaywrightStorageState,
-  PlaywrightWebSocketRouteLike,
   RefreshBrowserSessionOptions,
   RefreshedBrowserSession,
   ScreencastFrame,
@@ -52,36 +59,25 @@ type PreSplitFacadeTypes = [
   EscrowedCapture,
   InteractiveCaptureMetadata,
   InteractiveLoginCaptureSession,
-  PlaywrightBrowserLike,
-  PlaywrightCdpSessionLike,
-  PlaywrightContextLike,
-  PlaywrightPageLike,
-  PlaywrightRouteLike,
+  AuthBrowserDriver,
+  AuthBrowserContext,
+  AuthBrowserPage,
+  AuthBrowserRoute,
   PlaywrightStorageCookie,
   PlaywrightStorageOrigin,
   PlaywrightStorageState,
-  PlaywrightWebSocketRouteLike,
+  AuthBrowserWebSocketRoute,
   RefreshBrowserSessionOptions,
   RefreshedBrowserSession,
   ScreencastFrame,
   StartInteractiveCaptureOptions,
 ]
 
-const PRE_SPLIT_VALUE_EXPORTS = [
+const FACADE_VALUE_EXPORTS = [
   'BrowserCaptureManager',
   'BrowserSessionRefreshBlockedError',
-  'CAPTURE_TOKEN_PREFIX',
   'CaptureEscrowStore',
-  'DEFAULT_CAPTURE_ESCROW_TTL_MS',
-  'DEFAULT_CAPTURE_TTL_MS',
-  'DEFAULT_CAPTURE_VIEWPORT',
-  'DEFAULT_REFRESH_SETTLE_MS',
-  'DEFAULT_REFRESH_TIMEOUT_MS',
-  'DEFAULT_SCREENCAST_QUALITY',
-  'MAX_CAPTURE_ESCROW_ENTRIES',
-  'MAX_CAPTURE_ESCROW_TTL_MS',
-  'MAX_CAPTURE_TTL_MS',
-  'MAX_CONCURRENT_CAPTURES',
+  'admitRefreshTarget',
   'classifyInteractiveCapturedOrigins',
   'formatChromiumSandboxLaunchError',
   'formatInteractiveNavigationError',
@@ -98,7 +94,7 @@ const PRE_SPLIT_VALUE_EXPORTS = [
 const TARGET = 'https://app.example.com'
 
 interface FakeCaptureStack {
-  launch: (opts: BrowserSessionChromiumLaunchOptions) => Promise<PlaywrightBrowserLike>
+  launch: (opts: BrowserSessionChromiumLaunchOptions) => Promise<AuthBrowserDriver>
   cdpSends: Array<{ method: string; params?: Record<string, unknown> }>
   gotoUrls: string[]
   closed: string[]
@@ -113,7 +109,7 @@ function createFakeCaptureStack(opts: { failNewPage?: boolean } = {}): FakeCaptu
   const routes: string[] = []
   let frameListener: ((payload: Record<string, unknown>) => void) | undefined
   let currentUrl = 'about:blank'
-  const page: PlaywrightPageLike = {
+  const page: AuthBrowserPageFake = {
     async goto(url) {
       gotoUrls.push(url)
       currentUrl = url
@@ -127,7 +123,7 @@ function createFakeCaptureStack(opts: { failNewPage?: boolean } = {}): FakeCaptu
       closed.push('page')
     },
   }
-  const cdp: PlaywrightCdpSessionLike = {
+  const cdp: CaptureCdpSession = {
     async send(method, params) {
       cdpSends.push({ method, ...(params ? { params } : {}) })
       return undefined
@@ -139,7 +135,7 @@ function createFakeCaptureStack(opts: { failNewPage?: boolean } = {}): FakeCaptu
       closed.push('cdp')
     },
   }
-  const context: PlaywrightContextLike = {
+  const context: AuthBrowserContextFake = {
     async newPage() {
       if (opts.failNewPage) throw new Error('newPage exploded')
       return page
@@ -171,12 +167,12 @@ function createFakeCaptureStack(opts: { failNewPage?: boolean } = {}): FakeCaptu
       closed.push('context')
     },
   }
-  const browser: PlaywrightBrowserLike = {
+  const browser = asAuthBrowserDriver({
     newContext: async () => context,
     async close() {
       closed.push('browser')
     },
-  }
+  })
   return {
     launch: async () => browser,
     cdpSends,
@@ -209,8 +205,8 @@ function startCapture(
 }
 
 describe('browser-session-auth facade split', () => {
-  test('facade exports exactly the pre-split runtime surface, bound to the sub-module implementations', () => {
-    assert.deepEqual(Object.keys(facade).sort(), PRE_SPLIT_VALUE_EXPORTS)
+  test('facade exports exactly its runtime surface, bound to the sub-module implementations', () => {
+    assert.deepEqual(Object.keys(facade).sort(), FACADE_VALUE_EXPORTS)
     assert.equal(
       facade.formatInteractiveNavigationError,
       interactive.formatInteractiveNavigationError,

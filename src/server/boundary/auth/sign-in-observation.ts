@@ -5,8 +5,8 @@
  * (`sign-in-blocked-requests.ts`). Secret-free by construction: `origin + pathname`
  * only (never query, fragment, userinfo, headers, body or any typed value).
  */
+import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { SignInErrorResponse } from './login-observation.ts'
-import type { PlaywrightFormPage } from './persona-auth-types.ts'
 import { canStopSignIn, type SignInBlockedRequest } from './sign-in-blocked-requests.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 
@@ -72,7 +72,7 @@ export function navigationStatus(response: unknown): number | null {
  * `providerControl` may leave the page, so it runs last.
  */
 export async function observeSignInPage(
-  page: PlaywrightFormPage,
+  page: AuthBrowserPage,
   step: SignInStep,
   httpStatus: number | null,
   selectors: SignInSelectors,

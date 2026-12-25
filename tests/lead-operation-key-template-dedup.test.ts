@@ -11,6 +11,7 @@ import {
   leadOperationKeyCovers,
 } from '../src/server/core/url/lead-operation-key.ts'
 import { normalizeRouteTemplate } from '../src/server/core/url/route-template.ts'
+import { calibrateRoleDominance } from '../src/server/verify/coding-prove/galois-rbac-calibration.ts'
 import {
   createConfirmedOperationLedger,
   selectWireLeads,
@@ -140,7 +141,7 @@ test('long numbered static words stay literal in lead keys, and a confirmed one 
   for (const word of [
     'oauth2callback',
     'search-results-v10',
-    'export-report-2024',
+    'report2024export',
     'google-oauth2callback',
     'oauth2-callback-v2',
   ]) {
@@ -176,6 +177,41 @@ test('real ids still fold in lead keys', () => {
     'cm1234567890abcdefghijklm',
     'xk4t-9mzq-h2vw-p8dk',
     'authorization-42',
+    // A separate number part of an opaque-length segment is an id; a static route of that shape folds with it.
+    'sales-order-1042',
+    'sales_order_1042',
+    'export-report-2024',
   ])
     assert.equal(canonicalLeadOperationKey('GET', `/api/${id}`), 'GET /api/:id', id)
+})
+
+test('a confirmed numbered object covers the lead on its sibling object', () => {
+  const ledger = createConfirmedOperationLedger()
+  ledger.observe(ORIGIN, 'GET', '/api/orders/sales-order-1042', undefined, null)
+  const { leads } = selectWireLeads({
+    rows: [row('kis-sibling', '/api/orders/sales-order-1043')],
+    confirmed: ledger.operations(),
+  })
+  assert.deepEqual(leads, [])
+})
+
+test('role calibration reads numbered objects of one route as object scoped, and a static word as unscoped', () => {
+  const calibrationsOf = (refused: string, served: string) => [
+    ...calibrateRoleDominance({
+      probePersona: 'member',
+      reads: [
+        { method: 'GET', pathAndQuery: refused, persona: 'member', outcome: 'refused' },
+        { method: 'GET', pathAndQuery: served, persona: 'member', outcome: 'served' },
+      ],
+    }).values(),
+  ]
+  assert.deepEqual(calibrationsOf('/api/orders/sales-order-1042', '/api/orders/sales-order-1043'), [
+    {
+      kind: 'object_acl_confounded',
+      confound: { kind: 'probe_served_instance', path: '/api/orders/sales-order-1043' },
+    },
+  ])
+  assert.deepEqual(calibrationsOf('/api/oauth2callback', '/api/search-results-v10'), [
+    { kind: 'calibrated', basis: 'object_unscoped' },
+  ])
 })

@@ -12,6 +12,7 @@ import { newProject, newRun } from '../src/domain.ts'
 import type { Finding } from '../src/domain.ts'
 import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { Store } from '../src/server/store.ts'
+import { confirmedFindingFingerprint } from '../src/server/verify/confirmed-finding-identity.ts'
 
 const ORIGIN = 'https://rekey.example.test'
 /** The v15 hash of every `GET /api/<word>` CWE-639 finding. */
@@ -146,4 +147,130 @@ test('v16 re-keys folded fingerprints from recorded exchanges, once and only whe
     store.upsertChainFinding(run, asset.id, finding(endpoint, hashOf(endpoint), []), '', [ORIGIN])
   assert.equal(confirmAgain('/api/user_settings')?.id, settings)
   assert.notEqual(confirmAgain('/api/user_invoices')?.id, settings)
+})
+
+test('a store already stamped v16 re-keys protocol operations on open, and a second open changes nothing', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-fingerprint-rekey-op-'))
+  let store = new Store(dir)
+  t.after(() => {
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const { run, asset, worker } = approvedRun(store)
+  const exchange = (pathAndQuery: string, headers: Record<string, string>, body: string): string =>
+    store.recordExchange({
+      runId: run.id,
+      assignmentId: worker.id,
+      scopeRevision: run.scopeRevision,
+      origin: ORIGIN,
+      finalOrigin: ORIGIN,
+      redirectOrigins: [],
+      method: 'POST',
+      pathAndQuery,
+      status: 200,
+      mediaType: 'application/json',
+      reqHeaders: headers,
+      respHeaders: {},
+      body: '{}',
+      reqBody: { text: body, wireBytes: body.length, truncated: false },
+      durationMs: 1,
+    }).id
+  const finding = (endpoint: string, fingerprintHash: string, exchangeIds: string[]) =>
+    ({
+      id: randomUUID(),
+      origin: ORIGIN,
+      title: `Cross-account write ${randomUUID()}`,
+      status: 'static_verified',
+      severity: 'high',
+      category: 'broken-access-control',
+      cwe: 'CWE-639',
+      reason: 'Differential',
+      remediation: 'Check ownership',
+      evidenceIds: [],
+      exchangeIds,
+      scopeRevision: run.scopeRevision,
+      verificationTier: 'static_verified',
+      endpoint,
+      method: 'POST',
+      fingerprintHash,
+    }) as unknown as Finding
+  const keyOf = (endpoint: string, opId: string): string =>
+    confirmedFindingFingerprint({ origin: ORIGIN, cwe: 'CWE-639', endpoint, method: 'POST', opId })
+  const formerKey = (opId: string): string =>
+    createHash('sha256').update(`${ORIGIN}|/:id#${opId}|POST||CWE-639`).digest('hex')
+  const seed = (endpoint: string, hash: string, exchangeIds: string[]): string => {
+    const f = finding(endpoint, hash, exchangeIds)
+    store.upsertChainFinding(run, asset.id, f, '', [ORIGIN])
+    return f.id
+  }
+
+  const actionId = '7f3a9c1e5b2d4860af13c97be24d6058a1b3c5d7'
+  const json = { 'content-type': 'application/json' }
+  const action = (path: string, id: string) =>
+    exchange(path, { 'next-action': id, 'content-type': 'text/plain;charset=UTF-8' }, '[]')
+  const graphql = (path: string) =>
+    exchange(path, json, JSON.stringify({ query: 'mutation { renameTeam(id: "1") { id } }' }))
+  const rpc = (path: string) =>
+    exchange(
+      path,
+      json,
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'team.rename', params: {} }),
+    )
+  const cases = [
+    {
+      path: '/account_settings',
+      opId: `next-action:${actionId}`,
+      hit: action('/account_settings', actionId),
+    },
+    {
+      path: '/graphql_endpoint',
+      opId: 'gql:mutation:renameTeam',
+      hit: graphql('/graphql_endpoint'),
+    },
+    { path: '/rpc_endpoint', opId: 'jsonrpc:team.rename', hit: rpc('/rpc_endpoint') },
+  ]
+  const rows = cases.map((c, i) => ({
+    ...c,
+    // The first row stored its concrete route; the others only their folded one.
+    id: seed(i === 0 ? c.path : '/:id', formerKey(c.opId), [c.hit]),
+  }))
+  // The hash of a real id is explained by its own exchange, whatever static route the finding also cites.
+  const realAction = 'a'.repeat(40)
+  const realKey = formerKey(`next-action:${realAction}`)
+  const realId = seed('/:id', realKey, [
+    action('/cus_9fA2bC3dE4', realAction),
+    action('/account_settings', realAction),
+  ])
+
+  const snapshot = () =>
+    store.client
+      .prepare('SELECT id, fingerprint_hash AS hash, finding FROM findings ORDER BY id')
+      .all()
+      .map(r => ({ ...r }))
+  const reopen = () => {
+    store.close()
+    store = new Store(dir)
+    assert.deepEqual(store.migrationReport.applied, [])
+  }
+  reopen()
+  const hashes = new Map(snapshot().map(r => [r.id, r.hash]))
+  for (const r of rows) assert.equal(hashes.get(r.id), keyOf(r.path, r.opId), r.opId)
+  assert.equal(hashes.get(realId), realKey)
+  const once = snapshot()
+  reopen()
+  assert.deepEqual(snapshot(), once)
+
+  for (const r of rows) {
+    const again = finding(r.path, keyOf(r.path, r.opId), [])
+    assert.equal(store.upsertChainFinding(run, asset.id, again, '', [ORIGIN])?.id, r.id, r.opId)
+  }
+  const otherAction = finding(
+    '/account_settings',
+    keyOf('/account_settings', `next-action:${realAction}`),
+    [],
+  )
+  assert.equal(
+    store.upsertChainFinding(run, asset.id, otherAction, '', [ORIGIN])?.id,
+    otherAction.id,
+  )
 })

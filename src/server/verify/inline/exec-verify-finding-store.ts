@@ -5,14 +5,14 @@
  */
 import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
-import type { Candidate, Finding, InlineVerifyFeedback, VerificationTier } from '../../../domain.ts'
+import type { Candidate, Finding, VerificationTier } from '../../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import { planRestoredChainRededup } from '../../core/dedup/index.ts'
 import type { EvidenceReview } from '../../evidence-checks.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { findings } from '../../storage/schema.ts'
 import type { Assignment, ReplaySpecRow, Run, Store } from '../../store.ts'
-import type { ReplayVerificationResult } from './exec-verify-finding-identity.ts'
+import type { ReplayVerificationResult } from '../replay/replay-verifier.ts'
 
 export function addReplayReceiptArtifact(
   storage: Store,
@@ -25,12 +25,6 @@ export function addReplayReceiptArtifact(
   verificationTier: VerificationTier | undefined,
   result: ReplayVerificationResult,
   secrets: readonly NamedSecret[],
-  extra?: {
-    tag?: string
-    attemptCount?: number
-    feedback?: InlineVerifyFeedback
-    sourceOrigins?: string[]
-  },
 ) {
   return storage.addArtifact(
     run,
@@ -40,16 +34,14 @@ export function addReplayReceiptArtifact(
     JSON.stringify(
       {
         replaySpecId: specRow.id,
-        ...(extra?.attemptCount !== undefined ? { attemptCount: extra.attemptCount } : {}),
         specSha256: specRow.specSha256,
         kind: spec.kind,
         origin: spec.origin,
         verdict: finalStatus,
         verificationTier: verificationTier ?? null,
         outcome: result.outcome,
-        ...(extra?.feedback ? { feedback: extra.feedback } : {}),
         exchangeIds: result.exchangeIds,
-        ...(extra?.sourceOrigins ? { sourceOrigins: extra.sourceOrigins } : {}),
+        sourceOrigins: specRow.sourceOrigins,
         evidenceSha256: result.evidenceSha256,
         evidencePayload: result.evidencePayload,
         receipt: result.receipt?.verification ?? null,
@@ -58,7 +50,7 @@ export function addReplayReceiptArtifact(
       null,
       2,
     ),
-    extra?.tag,
+    'replay:' + specRow.id,
     secrets,
   )
 }

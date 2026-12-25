@@ -36,8 +36,7 @@ import type {
   RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { plantedWriteAnchorOf } from '../src/server/verify/coding-prove/prove-transition-target-derivation.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
-import { newSettlementPlan } from '../src/server/verify/coding-prove/projector/sealed-settlement.ts'
+import { openJudgeBuffer } from '../src/server/verify/coding-prove/projector/judge-buffer.ts'
 
 const CALL = { oracle: 'cross_tenant_read', mode: 'read' } as const
 
@@ -133,12 +132,13 @@ const claimOf = (over: Partial<ConfirmedTenancyClaim>): ConfirmedTenancyClaim =>
 describe('dispatchCanarylessRound', () => {
   it('routes only a write or read round with one tagged probe; others keep the legacy diagnostic untouched', async () => {
     const state = stateOf([listing, probe])
-    const plan = newSettlementPlan({ kernel: createKernel() })
+    // A kernel evaluation would read the core, so none runs here either.
+    const buffer = openJudgeBuffer(untouchableCore)
     const tagged = { kind: 'probe', probe } as const
     // A read with no host string mint planted by another persona is no disclosure claim (host custody untouched).
     for (const mode of ['read', 'delete'] as const) {
       const out = await dispatchCanarylessRound(
-        plan,
+        buffer,
         untouchableCore,
         state,
         CALL,
@@ -150,7 +150,7 @@ describe('dispatchCanarylessRound', () => {
     }
     const untagged = { kind: 'missing_probe_tag', candidates: [probe] } as const
     const out = await dispatchCanarylessRound(
-      plan,
+      buffer,
       untouchableCore,
       state,
       CALL,
@@ -159,7 +159,6 @@ describe('dispatchCanarylessRound', () => {
       '/d',
     )
     assert.deepEqual(out, { kind: 'not_applicable' })
-    assert.deepEqual(plan.judgments, [], 'no judgment was sealed')
   })
 })
 

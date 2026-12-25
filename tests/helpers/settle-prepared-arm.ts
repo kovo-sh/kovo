@@ -4,7 +4,6 @@
  */
 import type { ProofScriptInput } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { resolveAutoArmerPlan } from '../../src/server/verify/coding-prove/auto-armer/plan.ts'
-import { GENERATED_ARM_SETTLEMENTS } from '../../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
 import { settlePreparedArm } from '../../src/server/verify/coding-prove/prepared-arm-settlement.ts'
 import type { ProveHostCore } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import type {
@@ -19,11 +18,5 @@ export async function settlePrepared(
 ): Promise<RoundExecutionResult> {
   const plan = resolveAutoArmerPlan(input, () => undefined)
   if (plan.kind !== 'resolved') throw new Error(`${input.oracle} has no settlement arm`)
-  return settlePreparedArm(GENERATED_ARM_SETTLEMENTS[plan.route.settlement], {
-    core,
-    state,
-    input,
-    usedPlaintexts: new Set(),
-    plan,
-  })
+  return settlePreparedArm({ core, state, input, usedPlaintexts: new Set(), plan })
 }

@@ -3,6 +3,7 @@
  * the browser holds nothing of the account's the page may, and never after. The first part is the production driver, CDP
  * gate and block recorder over a loopback app, with a scripted single-page app for a browser; the rest is the gate alone.
  */
+import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { describe, test } from 'node:test'
@@ -12,10 +13,7 @@ import {
   type SignInAnswer,
   type SignInStepIntent,
 } from '../src/server/boundary/auth/form-login-write-guard.ts'
-import {
-  PersonaAuthError,
-  type PlaywrightFormBrowserLike,
-} from '../src/server/boundary/auth/persona-auth-types.ts'
+import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { createSignInBlockRecorder } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
 import type { SignInTimers } from '../src/server/boundary/auth/sign-in-page-activity.ts'
 import { readSignInRequest } from '../src/server/boundary/auth/sign-in-write-surface.ts'
@@ -170,7 +168,7 @@ function spaBrowser(origin: string, { headers = {}, held = [] }: SpaOptions = {}
     ({
       newContext: async () => context,
       close: async () => {},
-    }) as unknown as PlaywrightFormBrowserLike
+    }) as unknown as AuthBrowserDriver
 }
 
 /** Every quiet window is over at once: the page above answers its driver only when it is done. */

@@ -165,13 +165,18 @@ const REALM_EVENT_SOURCE_SOURCE = String.raw`'use strict';
   return freeze(EventSource)
 }`
 
-/** Compile the realm `EventSource` factory once per realm over the realm `URL` class. */
+/** Compiled once per process: a `Script` holds no realm state, each round realm evaluates it afresh. */
+const REALM_EVENT_SOURCE = new Script(REALM_EVENT_SOURCE_SOURCE, {
+  filename: 'kovo-sandbox-event-source.js',
+})
+
+/** Evaluate the realm `EventSource` factory once per realm over the realm `URL` class. */
 export function installProveEventSourceRealm(
   sandbox: Context,
   realmUrl: unknown,
 ): RealmEventSourceFactory {
-  const factory = new Script(REALM_EVENT_SOURCE_SOURCE, {
-    filename: 'kovo-sandbox-event-source.js',
-  }).runInContext(sandbox) as (url: unknown) => RealmEventSourceFactory
+  const factory = REALM_EVENT_SOURCE.runInContext(sandbox) as (
+    url: unknown,
+  ) => RealmEventSourceFactory
   return factory(realmUrl)
 }

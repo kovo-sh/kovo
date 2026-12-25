@@ -19,6 +19,7 @@ import {
   RAW_FACTS_SCOPE_DIRS,
   generatedRawFactsLine,
 } from '../scripts/lib/raw-facts-justification.mts'
+import { compileCacheEnv } from './helpers/drainer-fixture.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 // One at a time: these siblings load check-worker-brief.mjs by `require` or by `await import`, which race in one graph.
@@ -52,7 +53,12 @@ const LINE = 'Raw-Facts / Subtraction: deletes the route ranking table; the mode
 const ENGINE = 'src/server/engine/widget.ts'
 const dir = mkdtempSync(join(tmpdir(), 'kovo-raw-facts-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
-const env = { PATH: process.env.PATH ?? '', HOME: dir, KOVO_POOL_OFF: '1' }
+const env = {
+  ...compileCacheEnv(),
+  PATH: process.env.PATH ?? '',
+  HOME: dir,
+  KOVO_POOL_OFF: '1',
+}
 
 let seq = 0
 const file = (name: string, text: string) => {

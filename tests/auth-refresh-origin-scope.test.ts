@@ -4,6 +4,8 @@
  * that merely redirected onto the auth origin, a rejected (4xx/5xx) write, or a read-only `GET /`
  * must never produce `Refusing automated browser session refresh on "/"`.
  */
+import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -16,7 +18,6 @@ import {
   isVerifyPathModifiedByRun,
   registerBrowserSessionPersonaFromAction,
   type BrowserSessionChromiumLaunchOptions,
-  type PlaywrightBrowserLike,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import {
@@ -79,10 +80,10 @@ describe('C7-B run-modified-paths origin scoping', () => {
 })
 
 function makeStubBrowser(capture: { launches: number }) {
-  return async (_opts: BrowserSessionChromiumLaunchOptions): Promise<PlaywrightBrowserLike> => {
+  return async (_opts: BrowserSessionChromiumLaunchOptions): Promise<AuthBrowserDriver> => {
     capture.launches += 1
     const visited: string[] = []
-    return {
+    return asAuthBrowserDriver({
       newContext: async () => ({
         addInitScript: async () => undefined,
         route: async () => undefined,
@@ -113,7 +114,7 @@ function makeStubBrowser(capture: { launches: number }) {
         close: async () => undefined,
       }),
       close: async () => undefined,
-    }
+    })
   }
 }
 

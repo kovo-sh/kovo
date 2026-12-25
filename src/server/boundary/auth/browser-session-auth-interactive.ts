@@ -20,6 +20,8 @@ import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { CaptureSummary, InteractiveCaptureMetadata } from './browser-session-auth-types.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
+import { credentialMintingOrigins } from './observed-custody-manifest.ts'
+import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
 
 // ---------------------------------------------------------------------------
 // Interactive Human Sign-In Egress (Separate from Strict Unattended Refresher)
@@ -61,21 +63,20 @@ export async function detectInteractiveProxyResponseError(
  * - `capturedAppOrigins`: visited first-party app origins (same apex or initial allowlist)
  * - `capturedIdpOrigins`: visited auth/IdP origins approved by the human operator during sign-in
  *
- * `isCredentialMintingOrigin` is the facade-owned custody-manifest predicate (`classifyInteractiveCapturedOrigins`):
- * an origin whose response minted a credential the app then sent is an observed auth/IdP origin.
+ * An origin whose response minted a credential the app then sent (`custodyManifest`) is an observed auth/IdP origin.
  */
-export function classifyCapturedOriginsWithIdpHosts(
-  isCredentialMintingOrigin: (origin: string) => boolean,
-  params: {
-    targetOrigin: string
-    initialAllowedOrigins?: readonly string[]
-    finalUrl: string
-    visitedDocOrigins: ReadonlySet<string>
-    observedRequestOrigins?: ReadonlySet<string>
-    storageState?: PlaywrightStorageState | undefined
-    allowLocalLab: boolean
-  },
-): InteractiveCaptureMetadata {
+export function classifyInteractiveCapturedOrigins(params: {
+  targetOrigin: string
+  initialAllowedOrigins?: readonly string[]
+  finalUrl: string
+  visitedDocOrigins: ReadonlySet<string>
+  observedRequestOrigins?: ReadonlySet<string>
+  storageState?: PlaywrightStorageState | undefined
+  allowLocalLab: boolean
+  custodyManifest?: ObservedCustodyManifest | undefined
+}): InteractiveCaptureMetadata {
+  const minting = credentialMintingOrigins(params.custodyManifest)
+  const isCredentialMintingOrigin = (origin: string): boolean => minting.has(origin)
   const {
     targetOrigin,
     initialAllowedOrigins = [],
@@ -199,6 +200,30 @@ export function classifyCapturedOriginsWithIdpHosts(
     capturedAppOrigins,
     capturedIdpOrigins,
   }
+}
+
+/**
+ * A capture keeps the web storage of every origin its persona may use: the app origins the sign-in visited and those the
+ * operator allowlisted. The session may live on any of them, not only where the operator ended (`verifyOrigin`). What an
+ * identity provider or an unvisited sibling stores is not this session's. Cookies stay whole (a refresh needs the
+ * provider's), and each dropped origin is named.
+ */
+export function keepAppOriginStorage(
+  state: PlaywrightStorageState,
+  { capturedAppOrigins, verifyOrigin }: InteractiveCaptureMetadata,
+  operatorAllowedOrigins: readonly string[],
+): PlaywrightStorageState {
+  const appOrigins = new Set(
+    [...capturedAppOrigins, ...operatorAllowedOrigins].map(origin => normalizeScopeOrigin(origin)),
+  )
+  const kept = state.origins.filter(entry => {
+    const origin = normalizeScopeOrigin(entry.origin)
+    return origin !== null && appOrigins.has(origin)
+  })
+  const dropped = state.origins.filter(entry => !kept.includes(entry)).map(entry => entry.origin)
+  if (dropped.length > 0)
+    console.info(JSON.stringify({ type: 'auth.capture_storage.dropped', verifyOrigin, dropped }))
+  return { ...state, origins: kept }
 }
 
 /**

@@ -29,11 +29,17 @@ const readback = (stateDigest: string, sent: number) => ({
   hostSpan: span(sent, sent + 10),
 })
 
-function framedLoad(frameId: string, contextId: string, at: number): CrossSiteRecordedWireExchange {
+function framedLoad(
+  frameId: string,
+  contextId: string,
+  at: number,
+  loadFailed: boolean,
+): CrossSiteRecordedWireExchange {
   return {
     redirectFollowUp: false,
     exchange: {
       sealed: true,
+      loadFailed,
       browserContextId: contextId,
       frameId,
       initiatorOrigin: EMBEDDER,
@@ -93,6 +99,7 @@ function arm(opts: {
   base: number
   after: string
   inputs: number
+  loadFailed: boolean
 }): CrossSiteClickjackingArm {
   const { contextId, frameId, base } = opts
   const click = witnessedClick(frameId, base + 130)
@@ -101,7 +108,7 @@ function arm(opts: {
     authenticated: opts.authenticated,
     // The framed document's own fetch carries the same frame id: it is no second document.
     exchanges: () => {
-      const load = framedLoad(frameId, contextId, base + 20)
+      const load = framedLoad(frameId, contextId, base + 20, opts.loadFailed)
       const fetched = { ...load.exchange, resourceType: 'fetch', url: `${TARGET}/api/me` }
       return [load, { ...load, exchange: fetched }]
     },
@@ -124,7 +131,11 @@ function arm(opts: {
   }
 }
 
-function record(victimInputs: number, twinInputs: number): CrossSiteClickjackingRecord {
+function record(
+  victimInputs: number,
+  twinInputs: number,
+  failed: 'none' | 'victim' | 'twin' = 'none',
+): CrossSiteClickjackingRecord {
   return {
     targetOrigin: TARGET,
     embedderOrigin: EMBEDDER,
@@ -135,6 +146,7 @@ function record(victimInputs: number, twinInputs: number): CrossSiteClickjacking
       base: 1000,
       after: 'sha256:share-public',
       inputs: victimInputs,
+      loadFailed: failed === 'victim',
     }),
     preClickStabilityReadback: readback('sha256:share-off', 1110),
     twin: arm({
@@ -144,6 +156,7 @@ function record(victimInputs: number, twinInputs: number): CrossSiteClickjacking
       base: 2000,
       after: 'sha256:share-off',
       inputs: twinInputs,
+      loadFailed: failed === 'twin',
     }),
   }
 }
@@ -166,5 +179,13 @@ describe('cross-site clickjacking: the kernel click count covers every input of 
     assert.equal(j.confirmed, false)
     assert.equal(j.reasonCode, 'clickjacking_unauth_twin_invalid')
     assert.match(j.reason, /exactly one click/)
+  })
+  it('rejects a framed document that was answered 200 but that Chromium never displayed (0 FP)', () => {
+    const victim = judgeCrossSiteClickjacking(record(1, 1, 'victim'))
+    assert.equal(victim.confirmed, false)
+    assert.equal(victim.reasonCode, 'clickjacking_framed_document_unsealed')
+    const twin = judgeCrossSiteClickjacking(record(1, 1, 'twin'))
+    assert.equal(twin.confirmed, false)
+    assert.equal(twin.reasonCode, 'clickjacking_unauth_twin_invalid')
   })
 })

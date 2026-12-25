@@ -21,7 +21,7 @@ import {
   protocolStateOutcomeOf,
 } from '../../../inline/non-authz-dispatch.ts'
 import { assertNever } from '../../../../../shared/run-status.ts'
-import type { ProjectorSettle } from '../../oracle-module-contract.ts'
+import type { ProjectorSettle, TranscriptRound } from '../../oracle-module-contract.ts'
 import { causalMissRejection } from '../../prove-causal-veto.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import {
@@ -245,5 +245,5 @@ export function settleProtocolState(
   )
 }
 
-export const settle: ProjectorSettle = ({ core, state, input }) =>
+export const settle: ProjectorSettle<TranscriptRound> = ({ core, state, input }) =>
   settleProtocolState(core, state, input)

@@ -9,6 +9,7 @@
  * per-origin map (`observedHeadersByOrigin`) beside the legacy flat `observedHeaders` map, which is still written
  * for backward compatibility with single-map bundles.
  */
+import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import { CREDENTIAL_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import type { LosslessHeaderList } from '../../core/http/header-planes.ts'
 import type { PlaywrightStorageState } from '../custody/vault-types.ts'
@@ -18,7 +19,6 @@ import { earliestJwtExpMs } from './auth-credential-codec.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import { mainFrameNavigationResponse } from './browser-session-auth-document.ts'
 import type { BrowserDocumentResponse } from './browser-session-auth-document.ts'
-import type { PlaywrightPageLike } from './browser-session-auth-types.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { createCustodyExchangeRecorder } from './observed-custody-manifest.ts'
 import { observeWireBearer, storageStateTokenCandidates } from './session-wire-truth.ts'
@@ -52,7 +52,7 @@ export interface AuthWireObservation {
 }
 
 export interface AuthWireObserver {
-  attach(page: PlaywrightPageLike): void
+  attach(page: Pick<AuthBrowserPage, 'on' | 'mainFrame'>): void
   observeRouted(req: AuthPwRequest): void
   /** The gate refused a write the signed-in page sent (`sign-in-cdp-gate.ts`): its headers show how the page signs. */
   observeRefusedWrite(

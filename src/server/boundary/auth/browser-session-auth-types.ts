@@ -1,21 +1,19 @@
 /**
- * Shared browser-session auth types: CDP screencast stream, capture session surface, Playwright
- * structural shims, and refresh options/results (split from `browser-session-auth.ts`).
+ * Shared browser-session auth types: CDP screencast stream, capture session surface, and
+ * refresh options/results (split from `browser-session-auth.ts`).
  */
+import type { AuthBrowserDriver } from './auth-browser-driver.ts'
+import type { AdmittedRefreshTarget } from './browser-session-auth-refresh.ts'
+import type { SignInTimers } from './sign-in-page-activity.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
-import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { PlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
-import type { BrowserLivenessCalibration, ObservedCustodyManifest } from '../custody/vault-types.ts'
+import type { ObservedCustodyManifest } from '../custody/vault-types.ts'
 import type {
   CaptureSnapshot,
   MintedPersonaSession,
   PlaywrightStorageState,
 } from '../custody/vault.ts'
-import type {
-  CaptureKeyInput,
-  CaptureMouseInput,
-  PlaywrightCdpSessionLike,
-} from './browser-session-auth-capture-input.ts'
+import type { CaptureKeyInput, CaptureMouseInput } from './browser-session-auth-capture-input.ts'
 
 export type BrowserSessionChromiumLaunchOptions = Readonly<PlaywrightChromiumLaunchOptions>
 
@@ -23,6 +21,7 @@ export type BrowserSessionRefreshBlockedCode =
   | 'VERIFY_PATH_MODIFIED'
   | 'SCOPE_POLICY_REQUIRED'
   | 'VERIFY_PATH_REQUIRED'
+  | 'TARGET_NOT_ADMITTED'
 
 export class BrowserSessionRefreshBlockedError extends Error {
   static {
@@ -62,58 +61,6 @@ export interface InteractiveCaptureMetadata {
 
 export type CaptureSessionState = 'active' | 'completed' | 'canceled' | 'expired'
 
-export interface PlaywrightPageLike {
-  goto(
-    url: string,
-    options?: { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle'; timeout?: number },
-  ): Promise<unknown>
-  waitForLoadState?(
-    state: 'load' | 'domcontentloaded' | 'networkidle',
-    options?: { timeout?: number },
-  ): Promise<void>
-  waitForTimeout(ms: number): Promise<void>
-  url(): string
-  content?(): Promise<string>
-  mainFrame?(): unknown
-  title?(): Promise<string>
-  on?(event: string, listener: (...args: unknown[]) => void): void
-  evaluate?<T>(fn: () => T | Promise<T>): Promise<T>
-  close(): Promise<void>
-}
-
-export interface PlaywrightRouteLike {
-  request(): { url(): string; method(): string; headers(): Record<string, string> }
-  continue(overrides?: { headers?: Record<string, string> }): Promise<void>
-  abort(errorCode?: string): Promise<void>
-}
-
-export interface PlaywrightWebSocketRouteLike {
-  url(): string
-  close(options?: { code?: number; reason?: string }): Promise<void> | void
-  connectToServer?(): Promise<void> | void
-}
-
-export interface PlaywrightContextLike {
-  newPage(): Promise<PlaywrightPageLike>
-  newCDPSession?(page: PlaywrightPageLike): Promise<PlaywrightCdpSessionLike>
-  addInitScript?(script: string): Promise<void>
-  route?(
-    pattern: string,
-    handler: (route: PlaywrightRouteLike) => Promise<void> | void,
-  ): Promise<void>
-  routeWebSocket?(
-    pattern: string,
-    handler: (ws: PlaywrightWebSocketRouteLike) => Promise<void> | void,
-  ): Promise<void>
-  storageState(options?: { indexedDB: boolean }): Promise<PlaywrightStorageState>
-  close(): Promise<void>
-}
-
-export interface PlaywrightBrowserLike {
-  newContext(options?: Record<string, unknown>): Promise<PlaywrightContextLike>
-  close(): Promise<void>
-}
-
 export interface InteractiveLoginCaptureSession {
   readonly id: string
   readonly projectId: string
@@ -136,36 +83,24 @@ export interface InteractiveLoginCaptureSession {
 }
 
 export interface RefreshBrowserSessionOptions {
+  /** The only way in: `admitRefreshTarget` judged its scope policy and its verify path against the active run. */
+  target: AdmittedRefreshTarget
+  /** Timer source of the settle's quiet window. */
+  timers: SignInTimers
   storageState: PlaywrightStorageState
-  targetOrigin: string
   /** Allowlisted origins for scoping extracted cookies/headers/storage (defaults to [targetOrigin]). */
   originAllowlist?: readonly string[]
   /** Explicit, operator-approved IdP origins (from login/IdP config — NEVER "any public HTTPS"). */
   idpOrigins?: readonly string[]
   /** Login-capture custody manifest: exact `(origin, method, path)` minters the refresher may replay. */
   custodyManifest?: ObservedCustodyManifest | undefined
-  /** Host-derived project/run ScopePolicy enforced on refresher proxy & browser routes (REQUIRED). */
-  scopePolicy: ScopePolicy
-  /** Required attestation (`true`) confirming host-derived `ScopePolicy`; enforced unconditionally (R3-08 / R4-H-3). */
-  requireScopePolicy: true
   /**
    * Opt-in to preserve third-party cookies outside allowed persona + IdP origins when seeding
    * the refresher context (default `false`: third-party cookies are stripped fail-closed).
    */
   allowThirdPartyCookies?: boolean
-  /** Paths or URLs known to have been modified by the active run; refresh refuses if `verifyPath` matches (REQUIRED). */
-  modifiedPaths: readonly string[] | ReadonlySet<string>
-  /** Explicit flag indicating `verifyPath` was modified by the active run; refuses automated refresh (REQUIRED). */
-  verifyPathModifiedByRun: boolean
-  /**
-   * Path on targetOrigin to visit so the client JS SDK refreshes tokens. When absent, the same-origin
-   * `livenessCalibration.url` is used; with neither, refresh fails with `VERIFY_PATH_REQUIRED` (never `loginUrl` / `/`).
-   */
-  verifyPath?: string
   loginUrl?: string | undefined
-  livenessCalibration?: BrowserLivenessCalibration | undefined
-  allowLocalLab?: boolean
-  /** Brief wait after page load for client-side JS SDK token rotation (default 2500ms). */
+  /** Longest wait after page load for the client-side JS SDK to rotate its tokens and fall silent (default 2500ms). */
   settleMs?: number
   /** Navigation timeout in ms (default 20_000). */
   timeoutMs?: number
@@ -179,7 +114,7 @@ export interface RefreshBrowserSessionOptions {
   isRevoked?: () => boolean
   signal?: AbortSignal | undefined
   /** Injectable browser launcher / DNS resolver for deterministic testing. */
-  launchBrowser?: (opts: BrowserSessionChromiumLaunchOptions) => Promise<PlaywrightBrowserLike>
+  launchBrowser?: (opts: BrowserSessionChromiumLaunchOptions) => Promise<AuthBrowserDriver>
   resolveHost?: ((hostname: string) => Promise<string[]>) | undefined
 }
 

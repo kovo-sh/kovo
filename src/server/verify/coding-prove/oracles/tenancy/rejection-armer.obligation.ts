@@ -21,18 +21,15 @@
  *   ONCE with that replay in the readback slot; only a confirmed one replaces the round's verdict. The original
  *   `afterRead` stays on the transcript. Exactly one `coding_prove.tenancy.jar_replay.<outcome>` terminal counter.
  *
+ * Every armer sends in-pass, at most once per (claim, probe, kind) of a round (`RoundState.tenancyRearms`): a later pass
+ * or a universal sibling finds the B10a control and the P38 witness hops on the transcript its own settlement already
+ * judged, so it keeps that verdict (`coding_prove.tenancy.rearm_spent.<kind>`); a jar replay stands in for another hop,
+ * so the one recorded replay is judged again with no new send.
+ *
  * Any other rejection, and every settlement under `RESETTLED_POLICY`, keeps the round's own verdict.
  */
 import { assertNever } from '../../../../run-status.ts'
-import type {
-  ForeignPeerControlInput,
-  ForeignPeerControlOutcome,
-} from '../../tactics/third-tenant-control.tactic.ts'
-import {
-  recordPrgDisjointWitness,
-  type PrgWitnessClaim,
-  type PrgWitnessOutcome,
-} from '../../prove-prg-disjoint-witness.ts'
+import { recordPrgDisjointWitness, type PrgWitnessClaim } from '../../prove-prg-disjoint-witness.ts'
 import {
   replayAfterReadOnBeforeJar,
   type JarReplayClaim,
@@ -41,7 +38,7 @@ import {
 import { RECORDED_AFTER_READ, type SettledAfterRead } from '../../support/settlement-probe.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
-import type { RoundExecutionResult, RoundState } from '../../prove-round-state.ts'
+import type { RoundExecutionResult, RoundState, TenancyRearmKind } from '../../prove-round-state.ts'
 import {
   armerCounterSinkOf,
   isReplayableReadProbe,
@@ -54,6 +51,7 @@ import { armThirdTenantDenialControl } from '../../auto-armer/families/auth-and-
 const BROKERED_COUNTER = 'coding_prove.tenancy.third_tenant_control_brokered'
 const PRG_WITNESS_COUNTER_PREFIX = 'coding_prove.tenancy.prg_witness'
 const JAR_REPLAY_COUNTER_PREFIX = 'coding_prove.tenancy.jar_replay'
+const REARM_SPENT_COUNTER_PREFIX = 'coding_prove.tenancy.rearm_spent'
 const AUDIENCE_COUNTER_PREFIX = 'coding_prove.tenancy.third_tenant_control'
 
 /** A rejected tenancy settlement's kernel code and the custody facts its armers read. */
@@ -70,24 +68,11 @@ export interface TenancyRejectionClaim extends PrgWitnessClaim {
   readonly victimTenant: string | null
 }
 
-/** The host ports the tenancy armers send and re-settle through (`tenancyAutoArmPorts` in production). */
-export interface TenancyAutoArmPorts {
-  readonly onCounter: ArmerCounterSink
-  /** A snapshot of the round's recorded exchanges, in host order. */
-  readonly recorded: () => readonly RecordedProveExchange[]
-  readonly armOutsiderControl: (
-    input: ForeignPeerControlInput,
-  ) => Promise<ForeignPeerControlOutcome>
-  /** Records the P38 second owner create and its readbacks on the round. */
-  readonly recordPrgWitness: (
-    claim: PrgWitnessClaim,
-    policy: Extract<RejectionArmPolicy, { kind: 'enabled' }>,
-  ) => Promise<PrgWitnessOutcome>
-  /** Sends the owner `afterRead` once more under its `beforeRead`'s jar. */
-  readonly replayOnBeforeJar: (claim: JarReplayClaim) => Promise<JarReplayOutcome>
-  /** Re-settles the SAME round (its brokered control or witness included) with `RESETTLED_POLICY`. */
-  readonly resettle: (afterRead: SettledAfterRead) => Promise<RoundExecutionResult>
-}
+/** Re-settles the SAME round (its brokered control or witness included) under `policy`. */
+export type TenancyResettle = (
+  policy: RejectionArmPolicy,
+  afterRead: SettledAfterRead,
+) => Promise<RoundExecutionResult>
 
 /** The armer's verdict: a replacement settlement, or the round keeps its own. */
 export type TenancyAutoArm =
@@ -113,55 +98,110 @@ type AudienceControlOutcome =
   | { readonly kind: 'outsider_served' }
   | { readonly kind: 'ineligible'; readonly reason: AudienceControlIneligible }
 
-/** The production ports over `state`: the third-tenant control joins the round; `settle` is the caller's settlement. */
-export function tenancyAutoArmPorts(
+/**
+ * The (claim, probe, kind) identity of one re-arm: `probe` as that kind's evidence is anchored to it, then the bound
+ * facts its arm reads. A B10a denial and a jar replay count only for the probe exchange they follow, so a re-sent probe
+ * arms its own; the P38 witness is anchored on the owner's create, so any re-send of the probe's operation shares it.
+ */
+const rearmKeyOf = (
+  kind: TenancyRearmKind,
+  probe: readonly string[],
+  claim: readonly (string | null | undefined)[],
+): string => JSON.stringify([kind, probe, claim.map(c => c ?? null)])
+
+/** The probe's operation as its persona sent it: what a host re-send of the same probe repeats. */
+const probeOperation = (p: RecordedProveExchange): readonly string[] => [
+  p.actorPersona,
+  p.method.toUpperCase(),
+  p.origin,
+  p.pathAndQuery,
+]
+
+/** Spends the round's one re-arm of `key`; `false` (counted): an earlier settlement of the round already sent it. */
+function spendRearm(
   core: ProveHostCore,
   state: RoundState,
-  settle: (
-    policy: RejectionArmPolicy,
-    afterRead: SettledAfterRead,
-  ) => Promise<RoundExecutionResult>,
-): TenancyAutoArmPorts {
-  return {
-    onCounter: armerCounterSinkOf(core),
-    recorded: () => [...state.exchanges],
-    armOutsiderControl: input => armThirdTenantDenialControl(core, state, input),
-    recordPrgWitness: (claim, policy) => recordPrgDisjointWitness(core, state, claim, policy),
-    replayOnBeforeJar: claim => replayAfterReadOnBeforeJar(core, state, claim),
-    resettle: afterRead => settle(RESETTLED_POLICY, afterRead),
+  kind: 'third_tenant_control' | 'prg_witness',
+  key: string,
+): boolean {
+  const { sent } = state.tenancyRearms
+  if (sent.has(key)) {
+    core.onCounter?.(`${REARM_SPENT_COUNTER_PREFIX}.${kind}`)
+    return false
   }
+  sent.add(key)
+  return true
+}
+
+/** The round's one jar replay of `later` under `earlier`'s jar for `probe`: sent on first demand, then held. */
+export async function jarReplayOnce(
+  core: ProveHostCore,
+  state: RoundState,
+  kind: 'after_read_jar' | 'probe_jar',
+  probe: RecordedProveExchange,
+  arms: {
+    readonly mode: string
+    readonly earlier: RecordedProveExchange | undefined
+    readonly later: RecordedProveExchange | undefined
+  },
+  send: () => Promise<JarReplayOutcome>,
+): Promise<JarReplayOutcome> {
+  const { jarReplays } = state.tenancyRearms
+  const { mode, earlier, later } = arms
+  const key = rearmKeyOf(kind, [probe.exchangeId], [mode, earlier?.exchangeId, later?.exchangeId])
+  const held = jarReplays.get(key)
+  if (held !== undefined) {
+    if (held.kind === 'replayed') core.onCounter?.(`${REARM_SPENT_COUNTER_PREFIX}.${kind}`)
+    return held
+  }
+  const replay = await send()
+  jarReplays.set(key, replay)
+  return replay
 }
 
 /** Routes a tenancy rejection to its host armer (see the module doc); `RESETTLED_POLICY` never arms. */
 export async function autoArmTenancyRejection(
+  core: ProveHostCore,
+  state: RoundState,
   claim: TenancyRejectionClaim,
   policy: RejectionArmPolicy,
-  ports: TenancyAutoArmPorts,
+  settle: TenancyResettle,
 ): Promise<TenancyAutoArm> {
   if (policy.kind === 'resettled') return KEPT
+  const onCounter = armerCounterSinkOf(core)
+  const { mode, probe, beforeRead, afterRead } = claim
   switch (claim.rejectedBy) {
     case 'collection_audience_unscoped': {
-      const outcome = await audienceControlOutcome(claim, ports)
+      const key = rearmKeyOf('third_tenant_control', [probe.exchangeId], [mode, claim.victimTenant])
+      if (!spendRearm(core, state, 'third_tenant_control', key)) return KEPT
+      const outcome = await audienceControlOutcome(core, state, claim, settle)
       const suffix = outcome.kind === 'ineligible' ? `ineligible.${outcome.reason}` : outcome.kind
-      ports.onCounter(`${AUDIENCE_COUNTER_PREFIX}.${suffix}`)
+      onCounter(`${AUDIENCE_COUNTER_PREFIX}.${suffix}`)
       return outcome.kind === 'resettled' ? { kind: 'settled', result: outcome.result } : KEPT
     }
     case 'victim_object_binding_missing': {
-      const witness = await ports.recordPrgWitness(claim, policy)
+      const key = rearmKeyOf('prg_witness', probeOperation(probe), [
+        mode,
+        claim.victimSetup?.exchangeId,
+      ])
+      if (!spendRearm(core, state, 'prg_witness', key)) return KEPT
+      const witness = await recordPrgDisjointWitness(core, state, claim, policy)
       if (witness.kind === 'ineligible') {
-        ports.onCounter(`${PRG_WITNESS_COUNTER_PREFIX}.ineligible.${witness.reason}`)
+        onCounter(`${PRG_WITNESS_COUNTER_PREFIX}.ineligible.${witness.reason}`)
         return KEPT
       }
-      const result = await ports.resettle(RECORDED_AFTER_READ)
-      ports.onCounter(
-        `${PRG_WITNESS_COUNTER_PREFIX}.${result.confirmed ? 'recovered' : 'still_unbound'}`,
-      )
+      const result = await settle(RESETTLED_POLICY, RECORDED_AFTER_READ)
+      onCounter(`${PRG_WITNESS_COUNTER_PREFIX}.${result.confirmed ? 'recovered' : 'still_unbound'}`)
       return result.confirmed ? { kind: 'settled', result } : KEPT
     }
-    case 'readback_operation_mismatch':
-      return jarReplayed(await ports.replayOnBeforeJar(claim), 'jar_replayed', ports)
+    case 'readback_operation_mismatch': {
+      const arms = { mode, earlier: beforeRead, later: afterRead }
+      const send = () => replayAfterReadOnBeforeJar(core, state, claim)
+      const replay = await jarReplayOnce(core, state, 'after_read_jar', probe, arms, send)
+      return jarReplayed(replay, 'jar_replayed', onCounter, settle)
+    }
     case 'missing_attacker_baseline_control':
-      return jarReplayed(claim.probeJarReplay, 'probe_jar_replayed', ports)
+      return jarReplayed(claim.probeJarReplay, 'probe_jar_replayed', onCounter, settle)
     default:
       return KEPT
   }
@@ -171,23 +211,25 @@ export async function autoArmTenancyRejection(
 async function jarReplayed(
   replay: JarReplayOutcome,
   slot: Exclude<SettledAfterRead['kind'], 'recorded'>,
-  ports: TenancyAutoArmPorts,
+  onCounter: ArmerCounterSink,
+  settle: TenancyResettle,
 ): Promise<TenancyAutoArm> {
   if (replay.kind === 'ineligible') {
-    ports.onCounter(`${JAR_REPLAY_COUNTER_PREFIX}.ineligible.${replay.reason}`)
+    onCounter(`${JAR_REPLAY_COUNTER_PREFIX}.ineligible.${replay.reason}`)
     return KEPT
   }
-  const result = await ports.resettle({ kind: slot, exchange: replay.exchange })
-  ports.onCounter(
-    `${JAR_REPLAY_COUNTER_PREFIX}.${result.confirmed ? 'recovered' : 'still_rejected'}`,
-  )
+  const result = await settle(RESETTLED_POLICY, { kind: slot, exchange: replay.exchange })
+  onCounter(`${JAR_REPLAY_COUNTER_PREFIX}.${result.confirmed ? 'recovered' : 'still_rejected'}`)
   return result.confirmed ? { kind: 'settled', result } : KEPT
 }
 
 async function audienceControlOutcome(
+  core: ProveHostCore,
+  state: RoundState,
   claim: TenancyRejectionClaim,
-  ports: TenancyAutoArmPorts,
+  settle: TenancyResettle,
 ): Promise<AudienceControlOutcome> {
+  const onCounter = armerCounterSinkOf(core)
   const ineligible = (reason: AudienceControlIneligible) =>
     ({ kind: 'ineligible', reason }) as const
   const { probe } = claim
@@ -195,8 +237,8 @@ async function audienceControlOutcome(
   if (!isReplayableReadProbe(probe)) return ineligible('unreplayable_probe')
   if (claim.victimTenant === null || claim.victimTenant === '')
     return ineligible('victim_tenant_unattested')
-  const recorded = ports.recorded()
-  const control = await ports.armOutsiderControl({
+  const recorded = [...state.exchanges]
+  const control = await armThirdTenantDenialControl(core, state, {
     ownerTenantId: claim.victimTenant,
     proberPersona: probe.actorPersona,
     probe,
@@ -208,12 +250,12 @@ async function audienceControlOutcome(
   if (control.ok) {
     // A post-probe denial the kernel already saw and still refused: re-settling cannot change the verdict.
     if (control.source === 'recorded') return ineligible('control_already_recorded')
-    ports.onCounter(BROKERED_COUNTER)
-    return { kind: 'resettled', result: await ports.resettle(RECORDED_AFTER_READ) }
+    onCounter(BROKERED_COUNTER)
+    return { kind: 'resettled', result: await settle(RESETTLED_POLICY, RECORDED_AFTER_READ) }
   }
   switch (control.reason) {
     case 'peer_not_denied':
-      if (replayed(control.exchangeId)) ports.onCounter(BROKERED_COUNTER)
+      if (replayed(control.exchangeId)) onCounter(BROKERED_COUNTER)
       // A third tenant served the probed listing: an all-authenticated audience, never scoped (the rejection stands).
       return { kind: 'outsider_served' }
     case 'prober_tenant_unattested':

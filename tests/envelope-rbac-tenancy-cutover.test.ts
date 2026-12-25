@@ -7,10 +7,8 @@ import { randomUUID } from 'node:crypto'
 import { describe, test, type TestContext } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import {
-  newSettlementPlan,
-  type JudgePort,
-} from '../src/server/verify/coding-prove/projector/sealed-settlement.ts'
+import { openJudgeBuffer } from '../src/server/verify/coding-prove/projector/judge-buffer.ts'
+import type { JudgePort } from '../src/server/verify/coding-prove/projector/kernel-kis-judge.ts'
 import {
   settleProveIntraTenantRbac,
   type ProveRbacSettlementDeps,
@@ -132,7 +130,7 @@ test('each RBAC judgment seals the round in its own turn: custody refuted after 
     onCounter: undefined,
   }
   const judge = await settleProveIntraTenantRbac(
-    newSettlementPlan(port),
+    openJudgeBuffer(port),
     deps,
     exchanges,
     { oracle: 'intra_tenant_rbac', script: '' },

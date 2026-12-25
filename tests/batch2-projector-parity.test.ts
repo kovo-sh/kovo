@@ -27,7 +27,6 @@ import {
   GENERATED_PROJECTOR_SETTLEMENTS,
   GENERATED_ROUTE_SETTLEMENTS,
 } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
-import type { PreparedRound } from '../src/server/verify/coding-prove/oracle-module-contract.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -485,15 +484,6 @@ describe('recorded rounds through settleRound', () => {
 
 describe('projector settlement structure', () => {
   const ARMS = ['auth_state_machine', 'field_scope_rls', 'timing_dose'] as const
-  /** What the host's preparation hands each builder for an empty round (nothing to send). */
-  const PREPARED: Readonly<Record<(typeof ARMS)[number], PreparedRound>> = {
-    auth_state_machine: { kind: 'transcript' },
-    field_scope_rls: { kind: 'transcript' },
-    timing_dose: {
-      kind: 'timing_dose',
-      collection: { kind: 'gap', reasonCode: 'missing_timing_dose_mint' },
-    },
-  }
 
   it('the three arms left the route settlement index and settle synchronously', () => {
     const core = testProveHostCore()
@@ -504,40 +494,25 @@ describe('projector settlement structure', () => {
         ...{ round: 1, mints: new Map(), exchanges: [], canaries: [], seq: 1 },
         ...{ bindings: { explicit: false, adopted: [], cliArgs: {}, params: new Map() } },
       } as unknown as RoundState
-      const settle = GENERATED_PROJECTOR_SETTLEMENTS[arm]
       const input = { oracle: arm, script: '' }
-      const out = settle({
-        envelope: sealRoundEnvelope(core, state),
-        core,
-        state,
-        input,
-        prepared: PREPARED[arm],
-      })
+      const round = { envelope: sealRoundEnvelope(core, state), core, state, input }
+      // What the host's preparation hands each builder for an empty round (nothing to send).
+      const out = {
+        auth_state_machine: () => GENERATED_PROJECTOR_SETTLEMENTS.auth_state_machine(round),
+        field_scope_rls: () =>
+          GENERATED_PROJECTOR_SETTLEMENTS.field_scope_rls({
+            ...round,
+            prepared: { kind: 'transcript' },
+          }),
+        timing_dose: () =>
+          GENERATED_PROJECTOR_SETTLEMENTS.timing_dose({
+            ...round,
+            prepared: { kind: 'gap', reasonCode: 'missing_timing_dose_mint' },
+          }),
+      }[arm]()
       assert.equal(out instanceof Promise, false)
       assert.equal(out.confirmed, false, 'an empty round proves nothing')
     }
-  })
-
-  it('a timing_dose round the host never timed fails loudly, never as a verdict', () => {
-    const state = {
-      hostClock: newRoundOrderClock(),
-      round: 1,
-      exchanges: [],
-      canaries: [],
-      seq: 1,
-    } as unknown as RoundState
-    const core = testProveHostCore()
-    assert.throws(
-      () =>
-        GENERATED_PROJECTOR_SETTLEMENTS.timing_dose({
-          envelope: sealRoundEnvelope(core, state),
-          core,
-          state,
-          input: { oracle: 'timing_dose', script: '' },
-          prepared: { kind: 'transcript' },
-        }),
-      /without its host-timed trials/,
-    )
   })
 
   it('builders and projectors hold no async construct and import no sending host module', () => {

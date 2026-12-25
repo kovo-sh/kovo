@@ -15,16 +15,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import {
   createServer,
   type IncomingMessage,
@@ -37,11 +28,11 @@ import { hostname, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import type { Duplex } from 'node:stream'
 import type { TestContext } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { listenDisposable } from '../../src/server/runtime/disposable-handles.ts'
+import { DOCKER_SHIM, shimArgv, shimReply } from './process-container-shim.ts'
 import { acceptWsUpgrade, onWsText, wsFrame } from './quirk-kit/quirks-wire.ts'
 import {
-  SHIM_CALLS_FILE,
-  SHIM_STATE_FILE,
+  shimAnswer,
   type ShimContainer,
   type ShimFault,
   type ShimLifecycle,
@@ -489,16 +480,14 @@ export interface DockerShim {
   setEngineHost(host: string): void
 }
 
+/** One engine per shim, in this process: a `docker` call is a real child, but `sh` + `curl` and not a Node start. */
 export function dockerShim(t: Teardown, topology: ShimTopology): DockerShim {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-docker-shim-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  // A short name: the directory holds a unix socket, whose path the kernel limits.
+  const dir = mkdtempSync(join(tmpdir(), 'kds-'))
   const [bin, rootDir] = [join(dir, 'bin'), join(dir, 'engine-root')]
   mkdirSync(bin)
   mkdirSync(rootDir)
-  const quote = (word: string) => `'${word.replaceAll("'", "'\\''")}'`
-  const entry = fileURLToPath(new URL('./sealed-egress-docker-shim.ts', import.meta.url))
-  const command = [process.execPath, entry, dir].map(quote).join(' ')
-  writeFileSync(join(bin, 'docker'), `#!/bin/sh\nexec ${command} "$@"\n`)
+  writeFileSync(join(bin, 'docker'), DOCKER_SHIM)
   chmodSync(join(bin, 'docker'), 0o755)
 
   let state: ShimState = {
@@ -506,32 +495,44 @@ export function dockerShim(t: Teardown, topology: ShimTopology): DockerShim {
     topology,
     fault: { kind: 'none' },
   }
-  /** Replaced by rename: a concurrent shim process reads the old or the new state, never a torn one. */
-  const update = (next: Partial<ShimState>) => {
-    state = { ...state, ...next }
-    writeFileSync(join(dir, `${SHIM_STATE_FILE}.next`), JSON.stringify(state))
-    renameSync(join(dir, `${SHIM_STATE_FILE}.next`), join(dir, SHIM_STATE_FILE))
+  const calls: (readonly string[])[] = []
+  const reply = async (req: IncomingMessage, res: ServerResponse) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of req) chunks.push(chunk as Buffer)
+    const argv = shimArgv(Buffer.concat(chunks).toString())
+    calls.push(argv)
+    const answer = shimAnswer(argv, state)
+    // A hang holds the request open: the caller has to kill its `docker`.
+    if (answer !== null) res.end(shimReply(answer, ''))
   }
-  update({})
-  const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ''}` }
-  const log = join(dir, SHIM_CALLS_FILE)
+  const socketPath = join(dir, 'engine.sock')
+  const listening = listenDisposable(
+    new AsyncDisposableStack(),
+    (req, res) => void reply(req, res).catch((error: Error) => res.destroy(error)),
+    { socketPath },
+  )
+  // Registered now, not by the listener: a test may end before the socket is bound.
+  t.after(async () => {
+    await (await listening).close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const env = {
+    ...process.env,
+    PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+    DOCKER_HOST: `unix://${socketPath}`,
+  }
   return {
     env,
     async run(argv, signal) {
+      await listening
       const out = await spawnAsync(t, join(bin, 'docker'), argv, { cwd: dir, env, signal })
       if (out.status !== 0)
         throw new Error(`Docker command failed (${argv[0]}): ${out.stderr.trim()}`)
       return out.stdout
     },
-    calls: () =>
-      existsSync(log)
-        ? readFileSync(log, 'utf8')
-            .trimEnd()
-            .split('\n')
-            .map(line => JSON.parse(line) as string[])
-        : [],
-    setFault: fault => update({ fault }),
-    setTopology: next => update({ topology: next }),
-    setEngineHost: host => update({ engine: { host, rootDir } }),
+    calls: () => [...calls],
+    setFault: fault => void (state = { ...state, fault }),
+    setTopology: next => void (state = { ...state, topology: next }),
+    setEngineHost: host => void (state = { ...state, engine: { host, rootDir } }),
   }
 }

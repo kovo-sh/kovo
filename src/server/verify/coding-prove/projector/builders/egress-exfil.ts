@@ -92,6 +92,13 @@ export type EgressRound =
       readonly cited: readonly string[]
     }
 
+type BoundEgressRound = Extract<EgressRound, { readonly kind: 'bound' }>
+
+/** The round's gap, or its bound arms beside the callbacks the host drained for them. */
+export type EgressEvidence =
+  | Exclude<EgressRound, BoundEgressRound>
+  | { readonly kind: 'drained'; readonly round: BoundEgressRound; readonly drain: EgressDrain }
+
 type RoundArms = Pick<
   Extract<EgressRound, { kind: 'bound' }>,
   'port' | 'facts' | 'probe' | 'control'
@@ -257,16 +264,12 @@ function assess(input: EgressRoundInput): EgressVerdict {
   }
 }
 
-export const settle: ProjectorSettle = ctx => {
-  const { core, state, input, prepared } = ctx
+export const settle: ProjectorSettle<EgressEvidence> = ({ core, state, input, prepared }) => {
   const no = (code: string, why: string, path: string | undefined): RoundExecutionResult =>
     rejectedSettlement(path, code, `${why} ${resolveOracleRoute(STAGE)?.note ?? ''}`, STAGE)
   const pathTemplate = inferPathTemplate(input, state)
-  const round = egressRoundOf(ctx)
-  if (round.kind === 'gap') return no(round.code, round.why, pathTemplate)
-  if (prepared.kind !== 'oob_drain')
-    throw new Error(`egress_exfil settled without its drained callbacks (${prepared.kind})`)
-  const { drain } = prepared
+  if (prepared.kind === 'gap') return no(prepared.code, prepared.why, pathTemplate)
+  const { round, drain } = prepared
   if (drain.kind !== 'drained') return no(...oobRoundDrainReject(drain), pathTemplate)
   const sealed = round.inputOf(drain)
   const { verdict } = judgeKernelWithKis(core, {

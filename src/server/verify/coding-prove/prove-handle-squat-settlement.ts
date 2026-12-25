@@ -24,7 +24,7 @@ import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { roundRoleSlotGap } from './prove-role-arity.ts'
 import { evaluateTenancyHandleSquat } from '../../kernel/index.ts'
 import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'
-import { sealJudgment, type SettlementPlan } from './projector/sealed-settlement.ts'
+import type { JudgeBuffer } from './projector/judge-buffer.ts'
 
 /** The route's canonical oracle name (equal to the kernel verdict's `oracleId`). */
 export const HANDLE_SQUAT_ORACLE = 'tenancy_handle_squat'
@@ -67,7 +67,7 @@ const isWitness = (mode: unknown): mode is HandleSquatWitness =>
   typeof mode === 'string' && Object.hasOwn(WITNESS_ROLES, mode)
 
 export async function settleHandleSquat(
-  plan: SettlementPlan,
+  buffer: JudgeBuffer,
   deps: HandleSquatSettlementDeps,
   state: RoundState,
   input: ProofScriptInput,
@@ -196,7 +196,7 @@ export async function settleHandleSquat(
           victimReadExchange: kOf('victimRead'),
         }
   const exchanges = [...state.exchanges]
-  return sealJudgment(plan, port => {
+  return buffer.settle(port => {
     const { verdict } = judgeKernelWithKis(port, {
       family: HANDLE_SQUAT_ORACLE,
       evaluate: () => evaluateTenancyHandleSquat(kernelInput),

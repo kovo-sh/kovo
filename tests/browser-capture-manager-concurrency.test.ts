@@ -4,18 +4,17 @@
  * earlier starts are still in flight, and reserved slots must never leak when startup fails or the manager
  * is disposed mid-start.
  */
+import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { type TestContext, test } from 'node:test'
-import {
-  BrowserCaptureManager,
-  type PlaywrightBrowserLike,
-} from '../src/server/boundary/auth/browser-session-auth.ts'
+import { BrowserCaptureManager } from '../src/server/boundary/auth/browser-session-auth.ts'
 
 const CAP_ERROR = /Maximum concurrent browser sign-in sessions \(2\) reached/
 
 interface GatedLauncher {
-  readonly launch: () => Promise<PlaywrightBrowserLike>
+  readonly launch: () => Promise<AuthBrowserDriver>
   readonly launches: () => number
   readonly browserCloses: () => number
   /** Settle every launch currently parked on the gate (and re-arm the gate for later launches). */
@@ -26,43 +25,44 @@ function gatedLauncher(): GatedLauncher {
   let launches = 0
   let browserCloses = 0
   let parked: Array<(outcome: 'fail' | 'succeed') => void> = []
-  const browser = (): PlaywrightBrowserLike => ({
-    async newContext() {
-      let currentUrl = 'https://app.mock.example/'
-      const page = {
-        async goto(url: string) {
-          currentUrl = url
-        },
-        async waitForTimeout() {},
-        url: () => currentUrl,
-        async title() {
-          return 'Mock Login'
-        },
-        on() {},
-        async close() {},
-      }
-      return {
-        async newPage() {
-          return page
-        },
-        async newCDPSession() {
-          return {
-            async send() {},
-            on() {},
-            async detach() {},
-          }
-        },
-        async addInitScript() {},
-        async storageState() {
-          return { cookies: [], origins: [] }
-        },
-        async close() {},
-      }
-    },
-    async close() {
-      browserCloses += 1
-    },
-  })
+  const browser = (): AuthBrowserDriver =>
+    asAuthBrowserDriver({
+      async newContext() {
+        let currentUrl = 'https://app.mock.example/'
+        const page = {
+          async goto(url: string) {
+            currentUrl = url
+          },
+          async waitForTimeout() {},
+          url: () => currentUrl,
+          async title() {
+            return 'Mock Login'
+          },
+          on() {},
+          async close() {},
+        }
+        return {
+          async newPage() {
+            return page
+          },
+          async newCDPSession() {
+            return {
+              async send() {},
+              on() {},
+              async detach() {},
+            }
+          },
+          async addInitScript() {},
+          async storageState() {
+            return { cookies: [], origins: [] }
+          },
+          async close() {},
+        }
+      },
+      async close() {
+        browserCloses += 1
+      },
+    })
   return {
     launch: async () => {
       launches += 1

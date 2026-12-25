@@ -20,9 +20,9 @@
  * time with their own structured `sandbox_api_misuse` usage line.
  * Every other strict diagnostic (strictNullChecks, implicit any, a lib-typed mismatch) is a non-blocking advisory
  * warning: incidental TS strictness never kills a runnable script.
- * Only the script file's own diagnostics are read; the immutable lib files and the SDK declaration are parsed once per
- * process (`libSourceCache`, bounded by the fixed lib set; the SDK and realm files never carry a persona) and the previous program is
- * handed to `ts.createProgram`, so each call re-checks one small file.
+ * Only the script file's own diagnostics are read; the lib files, the SDK and the realm declaration are fixed for the
+ * process and parsed once (`openPreflightHost`; none of them carries a persona), and the previous program is handed to
+ * `ts.createProgram`, so each call re-checks one small file.
  */
 import { dirname, join } from 'node:path'
 import ts from 'typescript-v6'
@@ -95,10 +95,13 @@ const ARGUMENT_CODES: ReadonlySet<number> = new Set([2345, 2559, 2769])
 /** `Cannot find name 'x'. Did you mean 'y'?` */
 const SPELLING_SUGGESTION_CODE = 2552
 
-/** Immutable TypeScript lib files, parsed once per process (bounded by the fixed lib set of `OPTIONS`). */
-const libSourceCache = new Map<string, ts.SourceFile | undefined>()
-/** The static declarations, parsed once per process: the SDK, and the realm beside it. */
-let statics: { readonly sdk: ts.SourceFile; readonly realm: ts.SourceFile } | null = null
+/** The files every program shares and the compiler host serving them; only the persona and script files change. */
+interface PreflightHost {
+  readonly host: ts.CompilerHost
+  /** Serve `personaDts` and the wrapped script `round` as the next program's own files. */
+  readonly load: (personaDts: string, round: string) => void
+}
+let shared: PreflightHost | null = null
 let previous: ts.Program | undefined
 /** The last verdict (one entry): a `--dry-run` then the real call, or a retried proof, re-checks nothing. */
 let last: { readonly key: string; readonly result: TsPreflightResult } | null = null
@@ -111,33 +114,37 @@ function bundledLib(name: string): ts.SourceFile {
   return ts.createSourceFile(name, text, ts.ScriptTarget.ES2022)
 }
 
-function staticFiles(): { readonly sdk: ts.SourceFile; readonly realm: ts.SourceFile } {
-  if (statics !== null) return statics
+/** The SDK and realm declarations (both fixed for the process) and the lib files, each parsed once. */
+function openPreflightHost(): PreflightHost {
   const sdk = ts.createSourceFile(SDK_FILE, renderKovoSdkBaseDts(), ts.ScriptTarget.ES2022)
-  const text = renderProveRealmDts(ES_LIB, sdk, bundledLib)
-  statics = { sdk, realm: ts.createSourceFile(REALM_FILE, text, ts.ScriptTarget.ES2022) }
-  return statics
-}
-
-function programOf(personaDts: string, round: string): ts.Program {
-  const files: Record<string, ts.SourceFile> = {
-    [SDK_FILE]: staticFiles().sdk,
-    [REALM_FILE]: staticFiles().realm,
-    [PERSONA_FILE]: ts.createSourceFile(PERSONA_FILE, personaDts, ts.ScriptTarget.ES2022),
-    [SCRIPT_FILE]: ts.createSourceFile(SCRIPT_FILE, round, ts.ScriptTarget.ES2022),
-  }
+  const realmText = renderProveRealmDts(ES_LIB, sdk, bundledLib)
+  const files = new Map<string, ts.SourceFile | undefined>([
+    [SDK_FILE, sdk],
+    [REALM_FILE, ts.createSourceFile(REALM_FILE, realmText, ts.ScriptTarget.ES2022)],
+  ])
   const host = ts.createCompilerHost(OPTIONS)
   const baseGet = host.getSourceFile.bind(host)
   const baseExists = host.fileExists.bind(host)
   host.getSourceFile = (name, lang, ...rest) => {
-    if (Object.hasOwn(files, name)) return files[name]
-    if (!libSourceCache.has(name)) libSourceCache.set(name, baseGet(name, lang, ...rest))
-    return libSourceCache.get(name)
+    if (!files.has(name)) files.set(name, baseGet(name, lang, ...rest))
+    return files.get(name)
   }
-  host.fileExists = name => Object.hasOwn(files, name) || baseExists(name)
-  const program = ts.createProgram(Object.keys(files), OPTIONS, host, previous)
-  previous = program
-  return program
+  host.fileExists = name => files.get(name) !== undefined || baseExists(name)
+  const load = (personaDts: string, round: string): void => {
+    // One run keeps its persona file object, so the next program reuses it like the fixed files.
+    if (files.get(PERSONA_FILE)?.text !== personaDts)
+      files.set(PERSONA_FILE, ts.createSourceFile(PERSONA_FILE, personaDts, ts.ScriptTarget.ES2022))
+    files.set(SCRIPT_FILE, ts.createSourceFile(SCRIPT_FILE, round, ts.ScriptTarget.ES2022))
+  }
+  return { host, load }
+}
+
+function programOf(personaDts: string, round: string): ts.Program {
+  const { host, load } = (shared ??= openPreflightHost())
+  load(personaDts, round)
+  const roots = [REALM_FILE, SDK_FILE, PERSONA_FILE, SCRIPT_FILE]
+  previous = ts.createProgram(roots, OPTIONS, host, previous)
+  return previous
 }
 
 /** The nodes of `sf` spanning `pos`, outermost first (`getStart` excludes leading trivia). */

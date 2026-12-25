@@ -4,6 +4,7 @@
  * comma-folded bracketed names, verbatim trailing-slash paths, epoch-ms expiries up to year 9999, IPv6 loopback hosts,
  * and long tokens / large web storage without a silent cut.
  */
+import type { AuthBrowserPage } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { cookieCodec, isJwtShaped } from '../src/server/boundary/auth/auth-credential-codec.ts'
@@ -17,7 +18,6 @@ import {
   personaCookieRecords,
 } from '../src/server/boundary/auth/persona-auth-cookies.ts'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
-import type { PlaywrightFormPage } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { crossSiteSeedCookies } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import { pageCookieOf } from '../src/server/boundary/browser/browser-session-hydration.ts'
 import { epochMs } from '../src/server/boundary/custody/persona-session-snapshot.ts'
@@ -288,7 +288,7 @@ describe('no silent size cut', () => {
           globals.window = previous
         }
       },
-    } as unknown as PlaywrightFormPage
+    } as unknown as AuthBrowserPage
     const captured = await captureStorageSnapshot(page, [ORIGIN])
     assert.deepEqual(captured.get(ORIGIN)?.localStorage, Object.fromEntries(entries))
   })

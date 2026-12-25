@@ -4,10 +4,11 @@
  * denied, and a proxy denial (`403` + `x-kovo-egress-denied`) surfaces as the login error instead of a misleading
  * "no credential inputs" failure. The real-Chromium login twin lives in `tests/ui/persona-browser-login-loopback-http`.
  */
+import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import type { PlaywrightFormBrowserLike } from '../src/server/boundary/auth/persona-auth-types.ts'
 import {
   loopbackLoginApp,
   loopbackLoginProject as project,
@@ -20,7 +21,7 @@ test('form-login proxy admits the allowlisted loopback http origin and denies no
   const origin = await loopbackLoginApp(t)
   const { storage, projectId, personaId } = project(t, origin)
   const observed: Array<{ target: string; status: number; denied: string | undefined }> = []
-  const browser: PlaywrightFormBrowserLike = {
+  const browser = asAuthBrowserDriver({
     async newContext(options) {
       const proxy = (options as { proxy: ProxyConfig }).proxy
       for (const target of [
@@ -34,7 +35,7 @@ test('form-login proxy admits the allowlisted loopback http origin and denies no
       throw new PersonaAuthError('AUTH_FAILED', 'probe-complete')
     },
     async close() {},
-  }
+  })
   const manager = new PersonaAuthManager({
     launchBrowser: async () => browser,
     resolveHost: async () => ['127.0.0.1'],
@@ -65,7 +66,7 @@ test('non-loopback http login URL stays blocked before any browser launch', asyn
 test('a 403 x-kovo-egress-denied login navigation surfaces the denial code, not a missing-input error', async t => {
   const origin = await loopbackLoginApp(t)
   const { storage, projectId, personaId } = project(t, origin)
-  const browser: PlaywrightFormBrowserLike = {
+  const browser = asAuthBrowserDriver({
     async newContext(options) {
       const proxy = (options as { proxy: ProxyConfig }).proxy
       return {
@@ -98,7 +99,7 @@ test('a 403 x-kovo-egress-denied login navigation surfaces the denial code, not 
       }
     },
     async close() {},
-  }
+  })
   const manager = new PersonaAuthManager({
     launchBrowser: async () => browser,
     resolveHost: async () => ['127.0.0.1'],

@@ -17,6 +17,11 @@
  * out-of-process frame Playwright's `requestfailed` does. A write of a worker that was terminated is told by nobody: a
  * sign-in held for it is refused when its step ends.
  */
+import type {
+  AuthBrowserContext,
+  AuthBrowserPage,
+  AuthBrowserRoute,
+} from './auth-browser-driver.ts'
 import {
   CREDENTIAL_PROVENANCE_BUDGET,
   SIGN_IN_STEP_BUDGET,
@@ -31,11 +36,6 @@ import { hasMediaType } from '../../core/http/header-read.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type { PlaywrightCdpSession } from '../browser/launch.ts'
 import type { SignInAnswer, SignInCustodyGate, SignInDelivery } from './form-login-write-guard.ts'
-import type {
-  PlaywrightFormContext,
-  PlaywrightFormPage,
-  PlaywrightFormRoute,
-} from './persona-auth-types.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import {
@@ -92,12 +92,12 @@ export type SignInCdpGate =
   | { readonly kind: 'unavailable' }
   | {
       readonly kind: 'attached'
-      readonly attachPage: (page: PlaywrightFormPage) => Promise<void>
+      readonly attachPage: (page: AuthBrowserPage) => Promise<void>
       /** Call once the context is closed: Chromium lets every request go that is still paused. */
       readonly dispose: () => Promise<void>
     }
 
-type PlaywrightRequest = ReturnType<PlaywrightFormRoute['request']>
+type PlaywrightRequest = ReturnType<AuthBrowserRoute['request']>
 
 /** What Playwright and CDP both tell of a request. */
 function requestKey(method: string, url: string): string {
@@ -111,7 +111,7 @@ class LiveRequests {
   readonly #byKey = new Map<string, Set<PlaywrightRequest>>()
 
   /** `onGone`: no request of that method and URL is left. Two alike are told apart by nobody, so both must end. */
-  constructor(context: PlaywrightFormContext, onGone: (key: string) => void) {
+  constructor(context: AuthBrowserContext, onGone: (key: string) => void) {
     context.on?.('request', request => {
       const key = requestKey(request.method?.() ?? '', request.url())
       const alike = this.#byKey.get(key) ?? new Set()
@@ -191,7 +191,7 @@ function reportFailure(err: unknown): void {
 }
 
 export async function attachSignInCdpGate(
-  context: PlaywrightFormContext,
+  context: AuthBrowserContext,
   config: SignInCdpGateConfig,
 ): Promise<SignInCdpGate> {
   const browser = context.browser?.() ?? null
@@ -388,7 +388,7 @@ export async function attachSignInCdpGate(
   if ((await context.cookies()).length === 0) writes.beginAnonymous()
 
   const newPageSession = context.newCDPSession.bind(context)
-  const attachPage = async (page: PlaywrightFormPage): Promise<void> => {
+  const attachPage = async (page: AuthBrowserPage): Promise<void> => {
     const own: Pick<PlaywrightCdpSession, 'send' | 'on'> = await newPageSession(page)
     own.on('Network.requestWillBeSent', ({ requestId }) => cookies.announce(requestId))
     own.on('Network.responseReceivedExtraInfo', ({ requestId, headers }) =>

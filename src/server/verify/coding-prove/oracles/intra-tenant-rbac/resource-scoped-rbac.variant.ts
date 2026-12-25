@@ -27,13 +27,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from '../../prove-round-state.ts'
-import type { ProveQuiesceWindow } from '../../prove-prior-run-grants.ts'
-import {
-  planned,
-  sealExpected,
-  type JudgePort,
-  type SettlementPlan,
-} from '../../projector/sealed-settlement.ts'
+import type { JudgeBuffer } from '../../projector/judge-buffer.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
 import { armPlannedAnonReplay } from '../../prove-neg-control-planner.ts'
 
@@ -58,7 +52,7 @@ export function liveWitnessesOf(
 
 /** `resource_scoped_rbac`: the scoped settlement fed the run's grant ledger; `null` = not applicable (tenant-wide). */
 export async function settleResourceScopedRound(
-  plan: SettlementPlan,
+  buffer: JudgeBuffer,
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
@@ -89,7 +83,6 @@ export async function settleResourceScopedRound(
     ...exchanges,
     ...state.exchanges.slice(exchanges.length).map(withAttestedCredential),
   ]
-  let held: ProveQuiesceWindow | undefined
   const round = {
     exchanges: recorded,
     probe,
@@ -99,29 +92,24 @@ export async function settleResourceScopedRound(
     mutationMarker: state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext,
     tenantGlobalWitnesses: liveWitnessesOf(core, probe, state.fork),
     selfTokensOf: (p: string) => [personaInfoOf(core, p).id],
-    // Read (and counted) once: the live judgment reuses the window its expected verdict was planned on.
     quiesce: (window: readonly RecordedProveExchange[]) =>
-      (held ??= roundQuiesceWindowOf(core, state, window, 'write', 'rbac', [])),
+      roundQuiesceWindowOf(core, state, window, 'write', 'rbac', []),
     priorRunGrantEpochs: priorRunGrantEpochFacts(
       roundEpochLedgerOf(core, state.fork),
       probe.origin,
     ),
   }
-  // Each judgment seals the round in its own turn, on its own counters.
-  const judge = (port: JudgePort) =>
+  // Held first: a round that is no scoped claim leaves the pass with every effect of its reading.
+  const held = buffer.hold(port =>
     settleResourceScopedRbac({
       ...round,
       envelope: sealRoundEnvelope({ ...core, onCounter: port.onCounter }, state),
       kernel: port.kernel,
       onCounter: (name, delta) => port.onCounter?.(name, delta),
-    })
-  const out = planned(plan, judge)
-  if (out.kind === 'settled')
-    return sealExpected(plan, out.result, port => {
-      const settled = judge(port)
-      if (settled.kind === 'settled') return settled.result
-      throw new Error(`resource_scoped_rbac judgment diverged: ${settled.reason}`)
-    })
+    }),
+  )
+  const out = held.value
+  if (out.kind === 'settled') return buffer.adopt(held, out.result)
   core.onCounter?.(`coding_prove.resource_rbac.not_applicable.${out.reason}`)
   return null
 }

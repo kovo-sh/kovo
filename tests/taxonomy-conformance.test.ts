@@ -4,7 +4,7 @@
  * Cross-checks all live vulnerability taxonomy tables read-only without introducing a single-source
  * refactor yet (`cq-10` remains decoupled):
  *   - `IMPACT_CLASS_CWES` (`src/server/oracle-invariants.ts`)
- *   - `cweFamilyForReceiptClass` (`src/server/exec-verify.ts`)
+ *   - `cweFamilyForReceiptClass` (`src/server/verify/inline/exec-verify-finding-identity.ts`)
  *   - `injectionFamilyFromTyped` (`src/server/oracle-invariants.ts`)
  *   - `categoryToOwaspCoverageCategory` (`src/server/coverage-category.ts`)
  *   - grader `classKey` (`benchmarks/realistic-bench/grader/match.ts`)
@@ -36,18 +36,12 @@ import {
   agentProofAttribution,
   bindConfirmedFindingIdentity,
   cweFamilyForReceiptClass,
-  isSensitiveRepoEntry as execVerifyIsSensitiveRepoEntry,
-  isSensitiveRepoRelativePath as execVerifyIsSensitiveRepoRelativePath,
-} from '../src/server/verify/inline/exec-verify.ts'
+} from '../src/server/verify/inline/exec-verify-finding-identity.ts'
 import {
   IMPACT_CLASS_CWES,
   injectionFamilyFromTyped,
   type InjectionFamily,
 } from '../src/server/oracle-invariants.ts'
-import {
-  isSensitiveRepoEntry as safetyIsSensitiveRepoEntry,
-  isSensitiveRepoRelativePath as safetyIsSensitiveRepoRelativePath,
-} from '../src/server/safety-primitives.ts'
 import { REGISTERED_V8_ORACLE_FAMILIES } from '../src/server/terminal-oracle-registry.ts'
 import {
   CANONICAL_CLASS_TO_OWASP,
@@ -644,7 +638,7 @@ test('R3-11: every known receipt class resolves without CWE-200 fallthrough and 
   assert.equal(boundUnknown.title, 'Novel boundary finding')
 })
 
-test('R3-11: src/vuln-taxonomy.ts is browser-safe, shared by coverage-category, and exec-verify delegates safety primitives', () => {
+test('R3-11: src/vuln-taxonomy.ts is browser-safe, and shared by coverage-category', () => {
   assert.ok(VULN_TAXONOMY.length >= 20)
   assert.equal(CANONICAL_CLASS_TO_OWASP['xss'], 'cors-client-side')
   assert.equal(CANONICAL_CLASS_TO_OWASP['xxe'], 'injection-input')
@@ -656,10 +650,6 @@ test('R3-11: src/vuln-taxonomy.ts is browser-safe, shared by coverage-category, 
     .join('\n')
   assert.equal(taxonomyImportLines.includes("'node:") || taxonomyImportLines.includes('"node:'), false, 'src/vuln-taxonomy.ts must not import node:* builtins')
   assert.equal(taxonomyImportLines.includes('server/'), false, 'src/vuln-taxonomy.ts must not import src/server/*')
-
-  // Safety-primitive consolidation in exec-verify.ts (R3-11 retires final R3-10 clone debt).
-  assert.strictEqual(execVerifyIsSensitiveRepoEntry, safetyIsSensitiveRepoEntry)
-  assert.strictEqual(execVerifyIsSensitiveRepoRelativePath, safetyIsSensitiveRepoRelativePath)
 
   // R3-11 F2 single-source conformance guard: every VULN_TAXONOMY entry's canonicalCwe MUST
   // dedupe-intersect every member of its cweFamily, except explicitly documented exceptions.

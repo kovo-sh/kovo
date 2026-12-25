@@ -7,6 +7,11 @@
  *   - `imported`: imported Cookie-header / JWT custody with JWT `exp`-scheduled refresh that fails closed on expiry.
  * Plus the deterministic migration of persisted legacy adapter ids onto the three universal adapters.
  */
+import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import type {
+  AuthBrowserDriver,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -32,10 +37,6 @@ import {
   isRefreshRequestAllowed,
 } from '../src/server/boundary/auth/observed-custody-manifest.ts'
 import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import type {
-  PlaywrightFormBrowserLike,
-  PlaywrightFormPage,
-} from '../src/server/boundary/auth/persona-auth-types.ts'
 import { defaultAuthAdapterRegistry } from '../src/server/boundary/auth/registry.ts'
 import { createProjectPersona, updateProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
@@ -206,7 +207,7 @@ test('browser_session: French login page logs in structurally; cookie provenance
     sid = res.headers.get('set-cookie')?.split(';')[0]?.split('=')[1] ?? null
     if (sid) currentUrl = `${origin}/tableau`
   }
-  const page: PlaywrightFormPage = {
+  const page: AuthBrowserPage = {
     async goto(url) {
       currentUrl = url
     },
@@ -238,7 +239,7 @@ test('browser_session: French login page logs in structurally; cookie provenance
     evaluate: async <T>() => ({ captcha: false }) as T,
     async close() {},
   }
-  const browser: PlaywrightFormBrowserLike = {
+  const browser = asAuthBrowserDriver({
     async newContext() {
       return {
         async route() {},
@@ -251,7 +252,7 @@ test('browser_session: French login page logs in structurally; cookie provenance
       }
     },
     async close() {},
-  }
+  })
   const { storage, projectId, persona } = project(t, origin)
   // A persisted legacy `form` row (pre-universal) dispatches to the universal browser login.
   const personaId = persona(

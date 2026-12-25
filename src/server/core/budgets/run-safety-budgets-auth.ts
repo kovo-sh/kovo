@@ -58,9 +58,22 @@ export const PERSONA_SESSION_SNAPSHOT_BUDGET = Object.freeze({
 /**
  * Interactive sign-in capture: live headed browsers at once, finished captures held in memory for pick-up, and the JPEG
  * quality of the operator's live view. A capture past either ceiling is refused or evicted by the escrow store.
+ * `captureTtlMs` and `escrowTtlMs` are default and ceiling alike: a caller may only ask for less.
  */
 export const INTERACTIVE_CAPTURE_BUDGET = Object.freeze({
+  captureTtlMs: 5 * 60_000,
+  escrowTtlMs: 5 * 60_000,
+  viewport: Object.freeze({ width: 1280, height: 800 }),
   maxConcurrentCaptures: 4,
   maxEscrowEntries: 64,
   screencastJpegQuality: 75,
+})
+
+/**
+ * One unattended `storageState` refresh: its navigation timeout, and the longest it waits for the app's own script to fall
+ * silent (`SignInPageActivity.quiet`) after the page loaded. A caller may set either within the refresher's clamps.
+ */
+export const BROWSER_REFRESH_BUDGET = Object.freeze({
+  navigationTimeoutMs: 20_000,
+  settleDeadlineMs: 2_500,
 })

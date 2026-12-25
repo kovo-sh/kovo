@@ -3,13 +3,13 @@
  * posts the typed email and password to `/auth/sign_in` as JSON, then runs the app's `PageScript`. With `oneTimeCode` the
  * page asks for a code first and posts it to `/auth/code`.
  */
+import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
 import {
   PersonaAuthManager,
   type PersonaAuthManagerOptions,
 } from '../../src/server/boundary/auth/persona-auth.ts'
 import type { SignInTimers } from '../../src/server/boundary/auth/sign-in-page-activity.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../src/server/core/budgets/run-safety-budgets-auth.ts'
-import type { PlaywrightFormBrowserLike } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { fakeRoleButtons } from './fake-sign-in-page.ts'
 import { virtualHostRuntime } from './virtual-host-runtime.ts'
 
@@ -31,7 +31,7 @@ export interface PageScript {
 export function scriptedSignInBrowser(
   origin: string,
   script: PageScript,
-): () => Promise<PlaywrightFormBrowserLike> {
+): () => Promise<AuthBrowserDriver> {
   return async () => {
     const listeners: Array<(value: unknown) => void> = []
     const requestListeners: Array<(value: unknown) => void> = []
@@ -119,7 +119,7 @@ export function scriptedSignInBrowser(
     return {
       newContext: async () => context,
       close: async () => {},
-    } as unknown as PlaywrightFormBrowserLike
+    } as unknown as AuthBrowserDriver
   }
 }
 

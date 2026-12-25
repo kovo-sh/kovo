@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { CrossSiteOriginPageSession } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import { CROSS_SITE_CDP_MAX_RECORDS } from '../src/server/boundary/browser/cross-site-cdp-witness.ts'
+import { crossSiteHostNow } from '../src/server/boundary/browser/browser-witness-wire-ledger.ts'
 import type {
   CrossSiteRecordedWireExchange,
   CrossSiteWireLog,
@@ -266,6 +267,34 @@ describe('redirect hops and their ExtraInfo', () => {
     ])
   })
 
+  test('an answered load the page could not read seals its wire, marked failed, with the body unread', async () => {
+    // CORS refuses the answer: Chromium reports no `responseReceived`, only the raw headers and the failure.
+    for (const order of interleavings(
+      [issue('/login', 'POST'), FAILED],
+      [sentInfo(['sid']), gotInfo(200)],
+    )) {
+      const { recorder, play } = await fakePage()
+      play(order)
+      assert.equal(await watchDrain(recorder)(), true)
+      assert.deepEqual(recorder.exchanges().map(factsOf), [hop('/login', 200, ['sid'], 0)])
+      const ex = recorder.exchanges()[0]!.exchange
+      assert.deepEqual([ex.loadFailed, ex.responseEntity.kind], [true, 'truncated'])
+      assert.ok(Number.isFinite(ex.hostSpan.done))
+    }
+  })
+
+  for (const [name, network] of [
+    ['never answered', [sentInfo(['sid'])]],
+    ['whose sent headers are unwitnessed', [gotInfo(200)]],
+    ['answered twice', [sentInfo(['sid']), gotInfo(200), gotInfo(200)]],
+  ] as const)
+    test(`a failed load ${name} stays unsealed`, async () => {
+      const { recorder, play } = await fakePage()
+      play([issue('/login', 'POST'), ...network, FAILED])
+      const ex = recorder.exchanges()[0]!.exchange
+      assert.deepEqual([ex.sealed, ex.loadFailed], [false, true])
+    })
+
   test('a hop answered from cache has no ExtraInfo and never takes its neighbour’s', async () => {
     const { recorder, play } = await fakePage()
     play([
@@ -352,6 +381,7 @@ describe('iframe navigations', () => {
       const { recorder, emit } = await fakePage(url)
       // Its load began on the page's session and ended before its own session listened.
       emit('Page.frameStartedLoading', { frameId: 'SINK' })
+      const reportedAfter = crossSiteHostNow()
       emit('Target.attachedToTarget', {
         sessionId: 'S1',
         waitingForDebugger: false,
@@ -364,6 +394,8 @@ describe('iframe navigations', () => {
         seen.map(g => g.kind === 'attach_failed' && g.target),
         gaps,
       )
+      for (const g of seen)
+        assert.ok(g.kind === 'attach_failed' && g.target === 'oopif' && g.since >= reportedAfter)
     })
 })
 
@@ -413,21 +445,36 @@ describe('readers of a wire log with a hole', () => {
     kind: 'lossless',
     exchanges,
   })
-  const holes: readonly ((log: CrossSiteWireLog) => CrossSiteWireLog)[] = [
-    ({ exchanges }) => ({ kind: 'overflow', exchanges, omitted: 1 }),
+  type Hole = (log: CrossSiteWireLog) => CrossSiteWireLog
+  /** Every hole whose first unseen request the host can date, dated `since`. */
+  const datedHoles = (since: number): readonly Hole[] => [
+    ({ exchanges }) => ({ kind: 'overflow', exchanges, omitted: 1, since }),
     ({ exchanges }) => ({
       kind: 'incomplete',
       exchanges,
-      gaps: [{ kind: 'attach_failed', target: 'popup', detail: 'closed' }],
+      gaps: [{ kind: 'attach_failed', target: 'oopif', detail: 'late', since }],
+    }),
+    ({ exchanges }) => ({
+      kind: 'incomplete',
+      exchanges,
+      gaps: [
+        { kind: 'attach_failed', target: 'oopif', detail: 'late', since: Infinity },
+        { kind: 'record_overflow', omitted: 1, since },
+      ],
     }),
   ]
+  const popupHole: Hole = ({ exchanges }) => ({
+    kind: 'incomplete',
+    exchanges,
+    gaps: [{ kind: 'attach_failed', target: 'popup', detail: 'closed' }],
+  })
 
   test('the one cross-site request is never named from it', () => {
     const whole = lossless([exchange('POST', `${TARGET}/transfer`, {})])
     const select = (log: CrossSiteWireLog) =>
       selectCrossSiteRequest(pageOf('ctx', true, log).session, TARGET, CANARY)
     assert.equal(select(whole)?.url, `${TARGET}/transfer`)
-    for (const hole of holes) assert.equal(select(hole(whole)), null)
+    for (const hole of [popupHole, ...datedHoles(Infinity)]) assert.equal(select(hole(whole)), null)
   })
 
   test('sso_login_csrf confirms on a whole victim log and never on one that could hide a pre-callback cookie', () => {
@@ -459,11 +506,17 @@ describe('readers of a wire log with a hole', () => {
         ],
       )?.judgement
     assert.equal(judge(victim)?.reasonCode, 'confirmed')
-    for (const hole of holes) assert.equal(judge(hole(victim))?.confirmed, false)
+    const callbackSentAt = victim.exchanges[1]!.exchange.hostSpan.sent
+    for (const since of [-Infinity, callbackSentAt - 1, callbackSentAt, Number.NaN])
+      for (const hole of [popupHole, ...datedHoles(since)])
+        assert.equal(judge(hole(victim))?.reasonCode, 'sso_malformed_input', String(since))
+    for (const hole of datedHoles(callbackSentAt + 1))
+      assert.equal(judge(hole(victim))?.reasonCode, 'confirmed')
   })
 
   test('a redirect hop past the record ceiling overflows the log', async () => {
     const { recorder, emit, play } = await fakePage()
+    const before = crossSiteHostNow()
     for (let i = 1; i < CROSS_SITE_CDP_MAX_RECORDS; i += 1) {
       const [method, params] = issue(`/a/${i}`, 'GET')
       emit(method, { ...params, requestId: `a-${i}` })
@@ -473,6 +526,8 @@ describe('readers of a wire log with a hole', () => {
     play([issue('/cb', 'GET', { status: 303, announced: true })])
     const log = recorder.wireLog()
     assert.deepEqual([log.kind, log.kind === 'overflow' && log.omitted], ['overflow', 1])
+    const lastKept = Math.max(...log.exchanges.map(e => e.exchange.hostSpan.sent))
+    assert.ok(before <= lastKept && log.kind === 'overflow' && log.since >= lastKept)
     assert.ok(log.exchanges.every(e => !e.exchange.sealed))
   })
 })
