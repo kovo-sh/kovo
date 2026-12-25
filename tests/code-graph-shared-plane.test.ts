@@ -176,10 +176,7 @@ describe('code graph on the run-shared plane', () => {
     const c = (await seed(null, bb)).counters
     assert.equal(c['surface.code_graph.built'], undefined)
     assert.equal(c['surface.code_graph.build_failed'], undefined)
-    assert.equal(
-      codeGraphOpeningLine({ hostDir: bb, mountedAt: '/kovo-shared' }),
-      '',
-    )
+    assert.equal(codeGraphOpeningLine({ hostDir: bb, mountedAt: '/kovo-shared' }), '')
   })
 
   it('the standalone builtin answers read-only queries and refuses --db / build', async () => {

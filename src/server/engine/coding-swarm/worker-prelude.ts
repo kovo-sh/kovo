@@ -53,9 +53,7 @@ const frozenAs = (prior: AppPreludeState, text: string): AppPreludeFreeze => ({
 export function freezeAppPrelude(plane: RunSharedPlane, appNote: string): AppPreludeFreeze {
   const path = join(plane.hostDir, APP_PRELUDE_FILE)
   if (existsSync(path)) return frozenAs('frozen', readFileSync(path, 'utf8'))
-  const text = [...planeSections(plane), redact(appNote.trim())]
-    .filter(Boolean)
-    .join('\n')
+  const text = [...planeSections(plane), redact(appNote.trim())].filter(Boolean).join('\n')
   mkdirShared(plane.hostDir)
   writeFileAtomic(path, text, SHARED_FILE_MODE)
   return frozenAs('unfrozen', text)

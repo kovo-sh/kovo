@@ -25,7 +25,11 @@ import type { RunSharedPlane } from './run-artifacts.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
-import type { RouteLedgerTally, SurfaceCoverage, UnvisitedGraphTally } from './seam-surface-adapter.ts'
+import type {
+  RouteLedgerTally,
+  SurfaceCoverage,
+  UnvisitedGraphTally,
+} from './seam-surface-adapter.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
 import type { WorkerModeCounts } from './worker-mode.ts'

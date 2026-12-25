@@ -146,7 +146,11 @@ describe('the Root over a real code graph', () => {
       bash("kovo-board route - <<'EOF'\nGET /users/:id web/api.ts:4\nEOF"),
       ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
     ])
-    assert.equal(seen.length, 4, 'finish_scan is accepted on its first call, files unvisited or not')
+    assert.equal(
+      seen.length,
+      4,
+      'finish_scan is accepted on its first call, files unvisited or not',
+    )
 
     assert.match(summary, /^# code graph · 7 files/)
     const opening = seen[0]!.map(m => m.content ?? '').join('\n')
