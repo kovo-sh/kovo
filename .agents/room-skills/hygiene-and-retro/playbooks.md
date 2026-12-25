@@ -42,10 +42,11 @@ const D=path.join(process.env.KOVO_GATE_STATE_DIR||path.join(require('os').homed
 for(const f of fs.existsSync(D)?fs.readdirSync(D):[]){const st=fs.statSync(path.join(D,f));if(!st.isFile()||st.mtimeMs<T0)continue;
   const L=fs.readFileSync(path.join(D,f),'utf8').split('\n').filter(l=>/^(worker-gate|run-fast-tests|run-static-checks): (PASS|FAIL)/.test(l));
   const g=L.find(l=>l.startsWith('worker-gate:'));
-  if(g)runs.push({b:f.replace(/-\d{8}T.*$/,''),t:st.mtimeMs,pass:/: PASS/.test(g),
+  if(g)runs.push({pass:/: PASS/.test(g),
     stat:L.some(l=>/^run-static-checks: FAIL|FAIL-FAST/.test(l)),test:L.some(l=>/^run-fast-tests: FAIL/.test(l))})}
-runs.sort((a,b)=>a.t-b.t);let fl=0;
-runs.forEach((r,i)=>{const n=runs.slice(i+1).find(x=>x.b===r.b);if(r.test&&!r.stat&&n&&n.pass&&n.t-r.t<12e5)fl++});
+const FL=(()=>{try{return fs.readFileSync(path.join(process.env.KOVO_GATE_STATE_DIR||S,'flake-ledger.jsonl'),'utf8').split('\n').flatMap(l=>{try{const r=JSON.parse(l);return[{...r,t:Date.parse(r.ts)}]}catch{return[]}})}catch{return null}})();
+const ff={},ago=h=>Date.now()-h*36e5;for(const r of FL||[])if(r.t>=ago(24)){const e=ff[r.file]??={c:new Set(),last:0};e.c.add(r.sha);e.last=Math.max(e.last,r.t)}
+const live=FL&&Object.keys(ff).filter(f=>ff[f].c.size>=5&&ff[f].last>=ago(6));
 const tx={},TP=process.env.KOVO_ROOM_TRANSCRIPT,hasTx=!!(TP&&fs.existsSync(TP)),ugW=[],ugSeen=new Set();
 const adds=(v,o=[])=>{if(typeof v==='string'&&/^\s*\{/.test(v)){try{v=JSON.parse(v)}catch{return o}}
   if(v&&typeof v==='object'){if(v.action==='add'&&/^gemini-/i.test(String(v.model||'')))o.push(v);else for(const c of Object.values(v))adds(c,o)}return o};
@@ -64,13 +65,14 @@ const old=sh(`git rev-list -1 --before=${H}.hours main`).trim();
 const ub=nb(fs.readFileSync('scripts/unwired-baseline.json','utf8'))-(old?nb(sh(`git show ${old}:scripts/unwired-baseline.json`)):NaN);
 const m={hours:H,workers:W.length,opsWorkers:opsN,exit42Pct:r1(W.length?100*e42/W.length:null),p50Min:r1(p50),p90Min:r1(p90),
   over30Pct:r1(I.length?100*I.filter(w=>w.min>30).length/I.length:null),gateRuns:runs.length,gatePass:runs.filter(r=>r.pass).length,staticFails:runs.filter(r=>r.stat).length,
-  testFails:runs.filter(r=>r.test).length,flakes:fl,flakePct:r1(runs.length?100*fl/runs.length:null),
+  testFails:runs.filter(r=>r.test).length,liveFlakyFiles:live&&live.length,liveFlaky:live,
+  flakeRowsPer100Gates:r1(FL&&runs.length?100*FL.filter(r=>r.t>=T0).length/runs.length:null),
   postReviewPending:pend,postReviewOpenP0:p0,reviewerOutage:outage,unwiredBaselineDelta:ub,unjustified_gemini_spawns:hasTx?ugW.length:null,
   unjustifiedGeminiWorkers:[...new Set(ugW)].slice(0,20),transcript:tx};
-const bad=[m.exit42Pct>=5&&'exit42',m.flakePct>=2&&'flakes',m.over30Pct>=2&&'stragglers',
+const bad=[m.exit42Pct>=5&&'exit42',m.liveFlakyFiles>0&&'flakes',m.over30Pct>=2&&'stragglers',
   (m.postReviewPending<0||m.postReviewOpenP0!==0||m.reviewerOutage)&&'post-review',!(m.unwiredBaselineDelta<=0)&&'unwired-growth',
   m.unjustified_gemini_spawns>0&&'unjustified-gemini'].filter(Boolean);
-const noData=[!I.length&&'workers',!runs.length&&'gate'].filter(Boolean);
+const noData=[!I.length&&'workers',!runs.length&&'gate',!FL&&'flake-ledger'].filter(Boolean);
 console.log(JSON.stringify({...m,status:bad.length?'ANOMALY':noData.length?'NO_DATA':'GREEN',anomalies:bad,noData}));
 JS
 )"
@@ -81,7 +83,7 @@ JS
 **0 samples means no data, never green** (every playbook): log the playbook as `NO_DATA` with the empty source, and file the broken reader to coord-backlog.
 
 - `exit42Pct` (handoffs / finished workers): **green** `< 5%`; lens: `workers/stragglers`.
-- `flakePct` (fast-test FAIL → same-branch PASS ≤20 min, no static fail / gate runs): **green** `< 2%`; lens: `merge/flakes`.
+- `liveFlakyFiles` (test files in `<state>/flake-ledger.jsonl` that flaked on 5 or more commits in the last 24 h and at least once in the last 6 h, listed in `liveFlaky`; a missing or unreadable ledger is `NO_DATA`): **green** `0`; `flakeRowsPer100Gates` is report-only; lens: `merge/flakes`.
 - `over30Pct` (share of `implement` runs over 30 min; `p50Min` / `p90Min` cover the same runs, report-only): **green** `< 2%`; lens: `workers/stragglers` + `coord`.
 - `postReviewPending` (`check-kernel-review.ts --list-pending`): report-only count (a pending review is the normal state after every kernel landing; R3-05 rule 6). **Red** only on `postReviewOpenP0 > 0` (`check-post-merge-review.mts --list-open --json`), `reviewerOutage` (`post-merge-review-health.json` status `auth_outage`), or `-1` (a check failed).
 - `unwiredBaselineDelta` (`scripts/unwired-baseline.json` entries vs `main` `RETRO_HOURS` ago): **green** `<= 0`; lens: Playbook B (`scripts/skills` + owning slice).
@@ -112,7 +114,7 @@ Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene r
 
 ```text
 - 2026-12-04 06:00 retro GREEN (24h): workers=<n> exit42=<x>% implement p50/p90=<a>/<b>m over30=<x>%
-  gate: runs=<n> pass=<n> static=<n> test=<n> flakes=<n> (<x>%)
+  gate: runs=<n> pass=<n> static=<n> test=<n> live flaky files=<n> flake rows/100 gates=<x>
   kernel post-review pending=<n> open P0=<n> reviewer outage=<no|yes> · unwired-baseline delta=<d> · unjustified_gemini_spawns=<0|n/a>
   transcript: <top 3 event types with counts, or "n/a">
   nightly A–G: A=ok B=ok C=ok D=ok E=ok F=ok G=ok · C2 isolated=<n>/<fast> · F GC=<GB> local/w1 · G farm=<up>/3 cassettes=<pass>/<n>
@@ -129,8 +131,8 @@ Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene r
 3. **Surface exactly one morning card** (unfenced in the real message; set `supersedes` to yesterday's open retro card) and append the 6-line log entry (`ANOMALY` + `<letter>=RED`):
 
    ```xml
-   <pino-action tag="RETRO-2026-12-04" question="06:00 retro: flakes 15.6%, 3.7% of coding jobs over 30 min, exit42 5%. Apply?" supersedes="RETRO-2026-12-03">
-     <evidence>flakes 15.6% (target < 2%) · coding jobs over 30 min 3.7% (target < 2%) · exit42 5% (target < 5%)
+   <pino-action tag="RETRO-2026-12-04" question="06:00 retro: 3 test files flaking now, 3.7% of coding jobs over 30 min, exit42 5%. Apply?" supersedes="RETRO-2026-12-03">
+     <evidence>test files flaking now 3 (target 0) · coding jobs over 30 min 3.7% (target < 2%) · exit42 5% (target < 5%)
      2 flake fixes ready on agents/fix-gate-flake-* · 1 pacing rule proposed by the coord lens</evidence>
      <option key="a" title="Merge flake fixes + adopt pacing rule" recommended>Merge the 2 flake fixes + adopt the 1 proposed pacing rule</option>
      <option key="b" title="Merge flake fixes only">Merge the flake fixes only</option>
