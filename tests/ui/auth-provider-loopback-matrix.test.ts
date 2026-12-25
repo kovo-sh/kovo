@@ -18,7 +18,10 @@
  */
 import assert from 'node:assert/strict'
 import { playwrightStorageStateOf } from '../../src/server/boundary/custody/session-snapshot-codec.ts'
-import { writeCaptureCredential } from '../helpers/persona-capture-file.ts'
+import {
+  assertCaptureNotRefreshed,
+  writeCaptureCredential,
+} from '../helpers/persona-capture-file.ts'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -474,7 +477,7 @@ describe(
             return true
           },
         )
-        assert.equal(existsSync(bundlePath), false, mode)
+        assertCaptureNotRefreshed(bundlePath, storageState, origin, mode)
       }
     })
 
@@ -506,7 +509,7 @@ describe(
             return true
           },
         )
-        assert.equal(existsSync(bundlePath), false, label)
+        assertCaptureNotRefreshed(bundlePath, storageState, origin, label)
       }
     })
 
@@ -535,7 +538,7 @@ describe(
           assert.equal(err.evidence?.httpStatus, status)
           return true
         })
-        assert.equal(existsSync(bundlePath), false, String(status))
+        assertCaptureNotRefreshed(bundlePath, storageState, origin, String(status))
       }
     })
 
@@ -577,7 +580,7 @@ describe(
             return true
           },
         )
-        assert.equal(existsSync(bundlePath), false, label)
+        assertCaptureNotRefreshed(bundlePath, storageState, origin, label)
       }
     })
   },
