@@ -244,9 +244,7 @@ test('TRAP: explore hits that are public, cross-origin, attempted, or confirmed 
   const { leads, drops } = selectUnprovedExploreLeads({
     rows,
     attempted,
-    confirmed: [
-      { origin: ORIGIN, operationKey: 'GET /api/orgs/:id/keys', scope: { kind: 'any_oracle' } },
-    ],
+    confirmed: [{ origin: ORIGIN, operationKey: 'GET /api/orgs/:id/keys' }],
   })
   assert.deepEqual(leads, [])
   assert.deepEqual(Object.fromEntries(drops), {

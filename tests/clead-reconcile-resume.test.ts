@@ -156,10 +156,10 @@ test('a resumed session hydrates committed findings: their capsules lend the opI
   const session = s.open()
   const operations = session.confirmedOperations.operations()
   assert.deepEqual(
-    operations.map(o => [o.operationKey, o.scope.kind, o.vulnClass]),
+    operations.map(o => [o.operationKey, o.vulnClass]),
     [
-      [`POST /graphql#${opId}`, 'any_oracle', 'intra_tenant_rbac_bfla'],
-      ['GET /api/files/:id', 'any_oracle', null],
+      [`POST /graphql#${opId}`, 'intra_tenant_rbac_bfla'],
+      ['GET /api/files/:id', null],
     ],
     'a capsule no finding cites confirms nothing',
   )

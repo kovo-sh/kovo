@@ -7,7 +7,7 @@
  */
 import { mintVerificationLead, type UnprovedExploreLead } from '../../../lead.ts'
 import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
-import type { ConfirmedLeadOperation, LeadOperation } from './lead-admission.ts'
+import type { LeadOperation } from './lead-admission.ts'
 import { mayNameSameObject } from '../policy-corroboration/wire-facts.ts'
 import {
   namesObjectOf,
@@ -42,7 +42,7 @@ export interface UnprovedExploreSelectionInput {
   readonly rows: Iterable<ExploreExchangeRow | RunWireSummary>
   /** Operations a sealed prove attempt already settled (`WireLeadAccumulator.attemptedOperations`). */
   readonly attempted: readonly LeadOperation[]
-  readonly confirmed: readonly ConfirmedLeadOperation[]
+  readonly confirmed: readonly LeadOperation[]
 }
 /** Why a served explore operation did not become a lead (finite, secret-free). */
 export type ExploreLeadDrop =

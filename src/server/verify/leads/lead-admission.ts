@@ -7,8 +7,8 @@
  * A rejected row admits iff ALL hold:
  *   1. its sealed probe is a live authenticated 2xx, or a live authenticated Post-Redirect-Get `302`/`303` mutation
  *      (`isLivePrgProbe`), and its own lattice class is an admit class (fail closed);
- *   2. no Tier 1 finding (nor kernel-confirmed capsule) covers the operation (template-aware either way, opId-aware);
- *      a kernel-confirmed capsule covers only its own oracle, the Tier 1 ledger (no oracle reported) every oracle;
+ *   2. no committed Tier 1 finding covers the operation, for any oracle (template-aware either way, opId-aware). A
+ *      kernel-confirmed capsule is one round of a proof, not a finding: it covers nothing;
  *   3. no row on the same (operation, persona, object: the path, plus the decoded arguments on a GraphQL / RPC endpoint)
  *      is kernel-refuted in the SAME oracle, nor integrity-failed or a
  *      write the kernel's Stage E wire-effect witness drops (e.g. the no-op decoy whose canary never persisted) in ANY
@@ -22,8 +22,9 @@
  *   5. first admissible row per (operation, oracle) only (dedupe); every later same-oracle admissible row that probed a
  *      distinct `(operation, persona, object)` rides that lead as an alternate witness (`alternateWitnesses`),
  *      so a distinct target object is never dropped as a duplicate.
- * Every admitted lead persists: no count cap exists here or in the post-loop review. A causal capsule's oracle identity is its causal family (`kisOracleIdentityOf`): one family's refutation or
- * confirmation never speaks for another family the same `causal_authz` capsule tag carries.
+ * Every admitted lead persists: no count cap exists here or in the post-loop review. A causal capsule's oracle identity
+ * is its causal family (`kisOracleIdentityOf`): one family's refutation never speaks for another family the same
+ * `causal_authz` capsule tag carries.
  * Never emits a finding, verdict, or receipt.
  */
 import {
@@ -81,24 +82,16 @@ export interface SealedKisRow {
   readonly id: string
   readonly snapshot: KernelInputSnapshotV1
 }
-/**
- * Which oracles a confirmation covers: a kernel-confirmed capsule its own oracle only; a Tier 1 ledger entry (the sink
- * reports no oracle) every oracle, fail closed.
- */
-export type ConfirmedOracleScope =
-  | { readonly kind: 'oracle'; readonly oracle: string }
-  | { readonly kind: 'any_oracle' }
 /** A canonical `(leadOrigin, canonicalLeadOperationKey)` operation identity. */
 export interface LeadOperation {
   readonly origin: string
   readonly operationKey: string
 }
-/** A canonical operation confirmed in the run, scoped by oracle. */
-export interface ConfirmedLeadOperation extends LeadOperation {
-  readonly scope: ConfirmedOracleScope
-}
-/** A ledger entry: `vulnClass` is the class the confirm proved, `null` when its record names none. */
-export interface LedgerOperation extends ConfirmedLeadOperation {
+/**
+ * An operation a committed finding proved, covered for every oracle (the sink reports none). `vulnClass` is the class the
+ * confirm proved, `null` when its record names none.
+ */
+export interface LedgerOperation extends LeadOperation {
   readonly vulnClass: string | null
 }
 /**
@@ -128,7 +121,6 @@ export function createConfirmedOperationLedger(
       const o: LedgerOperation = {
         origin: leadOrigin(origin),
         operationKey: canonicalLeadOperationKey(method, path, opId),
-        scope: { kind: 'any_oracle' },
         vulnClass,
       }
       ops.set(keyOf(o), o)
@@ -138,7 +130,7 @@ export function createConfirmedOperationLedger(
 }
 export interface WireLeadSelectionInput {
   readonly rows: readonly SealedKisRow[]
-  readonly confirmed: readonly ConfirmedLeadOperation[]
+  readonly confirmed: readonly LeadOperation[]
 }
 /** Why a rejected row did not become a lead (finite, secret-free). */
 export type WireLeadDrop =
@@ -536,27 +528,13 @@ function refutationKeysOf(
   }
 }
 
-const coversOracle = (scope: ConfirmedOracleScope, oracle: string): boolean => {
-  switch (scope.kind) {
-    case 'any_oracle':
-      return true
-    case 'oracle':
-      return scope.oracle === oracle
-    default:
-      return assertNever(scope, 'ConfirmedOracleScope')
-  }
-}
-
-const coveredBy = (c: ConfirmedLeadOperation, b: BoundRowSummary, oracle: string): boolean =>
-  coversOracle(c.scope, oracle) && sameLeadOperation(c, b)
-
 /**
  * The streaming form of the selector: `add` each decoded row in attempt order (the caller may release the hydrated
  * capsule right after), then `select` once. Retains only each row's scalar projection, never its `facts`.
  */
 export interface WireLeadAccumulator {
   add(row: SealedKisRow): void
-  select(confirmed: readonly ConfirmedLeadOperation[]): WireLeadSelection
+  select(confirmed: readonly LeadOperation[]): WireLeadSelection
   /**
    * Every bound operation a sealed prove attempt settled (`judgedAttempt`): the explore intake skips them. An attempt
    * dropped before the claim was judged (a setup gap, a missing control, host glue) leaves its operation open.
@@ -588,7 +566,7 @@ export function createWireLeadAccumulator(): WireLeadAccumulator {
 
 function selectFromSummaries(
   rows: readonly WireLeadRowSummary[],
-  confirmed: readonly ConfirmedLeadOperation[],
+  confirmed: readonly LeadOperation[],
 ): WireLeadSelection {
   const drops = new Map<WireLeadDrop, number>()
   const count = (reason: WireLeadDrop): void => void drops.set(reason, (drops.get(reason) ?? 0) + 1)
@@ -607,16 +585,6 @@ function selectFromSummaries(
         !b.anonScopedOut.includes(serve.exchangeId) &&
         !(b.target.object.kind === 'args' && serve.withheld === b.target.object.key),
     )
-  const covering: readonly ConfirmedLeadOperation[] = [
-    ...confirmed,
-    ...live
-      .filter(({ r }) => r.outcome === 'confirmed')
-      .map(({ r, b }) => ({
-        origin: b.origin,
-        operationKey: b.operationKey,
-        scope: { kind: 'oracle', oracle: r.oracle } as const,
-      })),
-  ]
   // One lead per (operation, oracle); further admissible rows on it that probed a distinct `(persona, object)` ride along
   // as alternate witnesses (a replayed copy of an already kept object is a `duplicate_operation`, never an alternate).
   const picks: {
@@ -650,7 +618,7 @@ function selectFromSummaries(
     if ((!outcomeIsOk(foldStatus(b.probeStatus)) && !b.probeLivePrg) || b.probeIsAnon)
       count('probe_not_live_authenticated_2xx')
     else if (isHardDropRejectClass(cls)) count('reject_class_not_admissible')
-    else if (covering.some(c => coveredBy(c, b, r.oracle))) count('operation_already_confirmed')
+    else if (confirmed.some(c => sameLeadOperation(c, b))) count('operation_already_confirmed')
     else if (isRefuted(refuted, r.oracle, b)) veto('operation_kernel_refuted')
     else if (b.anonVeto === 'access_control_or_tenancy' && servedAnonTo(b))
       veto('operation_anon_2xx')
