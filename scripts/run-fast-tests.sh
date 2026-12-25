@@ -5,7 +5,7 @@
 #   1. npx tsc --noEmit                         (skipped with --suites-only or --check-only)
 #   2. bash scripts/worker-gate.sh              (skipped with --suites-only or --check-only)
 #   3. Per-case v2 QUARANTINE.json validation + recursive orphan-test check + all non-excluded
-#      fast zero-LLM tests/*.test.ts and tests/{sim,kernel-prop,chaos}/*.test.ts suites
+#      fast zero-LLM tests/*.test.ts and tests/{sim,kernel-prop,chaos,coding-prove}/*.test.ts suites
 #      (INCLUDING files with per-case quarantine entries)
 #      in parallel via `node --test` under `scripts/runtime-profile.ts` hermetic env + hardened
 #      Node flags, with TAP per-case drift detection and 2-pass stale-entry verification.
@@ -526,10 +526,10 @@ const errors = []
 
 // 1. Discover all *.test.ts files recursively under tests/
 //    Fast discovery covers top-level tests/*.test.ts plus the approved nested suites
-//    tests/{sim,kernel-prop,chaos}/*.test.ts; any other nested *.test.ts must be categorized
+//    tests/{sim,kernel-prop,chaos,coding-prove}/*.test.ts; any other nested *.test.ts must be categorized
 //    in EXCLUDE_TESTS or fails the M-35 orphan-test check. tests/ui/*.test.ts is the Playwright/Chromium
 //    UI tier: accounted for (never an orphan) but only executed with --ui-only / --include-ui.
-const FAST_DISCOVERED_RE = /^tests\/(?:(?:sim|kernel-prop|chaos)\/)?[^/]+\.test\.ts$/
+const FAST_DISCOVERED_RE = /^tests\/(?:(?:sim|kernel-prop|chaos|coding-prove)\/)?[^/]+\.test\.ts$/
 const UI_TIER_RE = /^tests\/ui\/[^/]+\.test\.ts$/
 const isUiTierFile = f => UI_TIER_RE.test(f) || uiPinnedMap.has(f)
 const allDiscovered = discoverTestFiles(testsDirAbs)

@@ -450,7 +450,7 @@ async function runCensusCli(argv) {
   const read = rel => readFileSync(join(repoRoot, rel), 'utf8')
   const excluded = new Set([...read('scripts/run-fast-tests.sh').matchAll(/^\s*"[\w-]+\|(tests\/[^|"]+)\|/gm)].map(m => m[1]))
   const files = []
-  for (const dir of ['tests', 'tests/sim', 'tests/kernel-prop', 'tests/chaos']) {
+  for (const dir of ['tests', 'tests/sim', 'tests/kernel-prop', 'tests/chaos', 'tests/coding-prove']) {
     let names = []
     try { names = readdirSync(join(repoRoot, dir)) } catch { continue }
     for (const n of names) if (n.endsWith('.test.ts') && !excluded.has(`${dir}/${n}`)) files.push(`${dir}/${n}`)
