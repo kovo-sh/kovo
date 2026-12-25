@@ -1,5 +1,5 @@
 /**
- * Single-lexer consumer parity: the protocol codec, the wire-slot codec, the scope policy and request admission all read
+ * Single-lexer consumer parity: the protocol codec, the scope policy and request admission all read
  * GraphQL through `core/graphql/lexer.ts` and agree on four adversarial counterexamples. Detection is document/media-type
  * driven (never a URL path such as `/graphql` or `/metadata`), ambiguous multi-op documents fail closed everywhere, and a
  * GraphQL read at admission needs a host-confirmed endpoint: any cold-start POST is a write.
@@ -13,7 +13,6 @@ import {
   decodeProtocolRequest,
   inspectGraphqlRequestSlots,
 } from '../src/server/protocol/operation-ir.ts'
-import { decodeWireEnvelope } from '../src/server/protocol/slot-codec.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const JSON_HEADERS = { 'content-type': 'application/json' }
@@ -52,8 +51,6 @@ const decode = (c: Case) =>
     headers: JSON_HEADERS,
     body: c.body,
   })
-const slotFormat = (c: Case) =>
-  decodeWireEnvelope({ method: 'POST', path: c.path, headers: JSON_HEADERS, body: c.body }).format
 const policyRead = (c: Case, confirmedEndpoints?: readonly string[]) =>
   isVerifiedReadOnlyGraphqlQuery(
     c.path,
@@ -88,7 +85,6 @@ describe('graphql single-lexer consumer parity: adversarial counterexamples', ()
     const decoded = decode(STRAY_NAME)
     assert.equal(decoded.transport, 'rest')
     assert.equal(decoded.isReadOperation, false)
-    assert.equal(slotFormat(STRAY_NAME), 'json')
     assert.equal(policyRead(STRAY_NAME, [STRAY_NAME.path]), false)
     const admitted = admit(STRAY_NAME, [STRAY_NAME.path])
     assert.equal(admitted.kind, 'http_mutation')
@@ -112,10 +108,9 @@ describe('graphql single-lexer consumer parity: adversarial counterexamples', ()
     const confirmed = admit(COLD_SHORTHAND, [COLD_SHORTHAND.path])
     assert.equal(confirmed.kind, 'graphql_readonly_query')
     assert.equal(confirmed.isStateChanging, false)
-    assert.equal(slotFormat(COLD_SHORTHAND), 'graphql-json')
   })
 
-  it('(c) two named queries without operationName fail closed identically in codec, slot-codec, policy, admission', () => {
+  it('(c) two named queries without operationName fail closed identically in codec, policy, admission', () => {
     const decoded = decode(AMBIGUOUS)
     assert.equal(decoded.transport, 'graphql')
     assert.equal(decoded.opId, 'gql:truncated')
@@ -129,18 +124,6 @@ describe('graphql single-lexer consumer parity: adversarial counterexamples', ()
     })
     assert.equal(slots?.length, 1)
     assert.equal(slots?.[0]?.truncated, true)
-    const tree = decodeWireEnvelope({
-      method: 'POST',
-      path: AMBIGUOUS.path,
-      headers: JSON_HEADERS,
-      body: AMBIGUOUS.body,
-    })
-    assert.equal(tree.format, 'graphql-json')
-    assert.equal(
-      tree.leaves.some(leaf => leaf.path.startsWith('body.query.arg')),
-      false,
-      'no inline argument slot is exposed out of an ambiguous document',
-    )
     assert.equal(policyRead(AMBIGUOUS, [AMBIGUOUS.path]), false)
     const admitted = admit(AMBIGUOUS, [AMBIGUOUS.path])
     assert.equal(admitted.kind, 'graphql_mutation_or_unverified')
@@ -158,7 +141,6 @@ describe('graphql single-lexer consumer parity: adversarial counterexamples', ()
     const decoded = decode(METADATA_TEXT)
     assert.equal(decoded.transport, 'rest')
     assert.equal(decoded.isReadOperation, false)
-    assert.equal(slotFormat(METADATA_TEXT), 'json')
     assert.equal(policyRead(METADATA_TEXT, [METADATA_TEXT.path]), false)
     const admitted = admit(METADATA_TEXT)
     assert.equal(admitted.kind, 'http_mutation')

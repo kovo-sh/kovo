@@ -1,20 +1,18 @@
 /**
- * Wire-codec hardening regressions for the shared slot codec core and the tRPC codec.
+ * Wire-codec hardening regressions for the tRPC codec and the shared RFC 2046 multipart decoder.
  *
- * One concrete regression per audited defect class: own-property JSON reads, the
- * single shared tRPC route rule, batch overflow + v10 streaming responses, batch inference, primitive inputs,
- * Flight `$` escaping + outlined refs, RFC 2046 multipart delimiters, repeated-key slot paths, lossless unsafe
- * integers, truncated deep subtrees, path fidelity, `+`-as-space queries, leaf / byte budgets, and case-insensitive
- * header slots. Pure, in-process, no network.
+ * One concrete regression per audited defect class: own-property JSON reads, the single shared tRPC route rule, batch
+ * overflow + v10 streaming responses, batch inference, primitive inputs, numeric error codes, and RFC 2046 multipart
+ * delimiters. Pure, in-process, no network.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { decodeTrpcResponse, trpcProceduresOf } from '../src/server/protocol/codecs/trpc.ts'
 import {
+  decodeMultipartEnvelope,
   decodeProtocolRequest,
   isUnauthenticatedDenialReason,
 } from '../src/server/protocol/operation-ir.ts'
-import { decodeWireEnvelope, type WireEnvelopeInput } from '../src/server/protocol/slot-codec.ts'
 
 const JSON_CT = { 'content-type': 'application/json' }
 
@@ -40,7 +38,7 @@ test('TRPC-02 / CC-07: wire __proto__ keys are never prototype mutations', () =>
   assert.equal((decoded.args as { isAdmin?: unknown }).isAdmin, undefined)
 })
 
-test('TRPC-03: one shared tRPC route rule for the codec and the slot codec', () => {
+test('TRPC-03: one tRPC route rule for the procedure parser and the codec', () => {
   assert.deepEqual(trpcProceduresOf('/api/v1/trpc/doc.get'), ['doc.get'])
   assert.deepEqual(trpcProceduresOf('/app/trpc/a.b,c.d'), ['a.b', 'c.d'])
   assert.equal(trpcProceduresOf('/api/trpc/a/b'), null)
@@ -49,8 +47,6 @@ test('TRPC-03: one shared tRPC route rule for the codec and the slot codec', () 
     ['/app/trpc/doc.get', true],
     ['/api/trpc/a/b', false],
   ] as const) {
-    const tree = decodeWireEnvelope({ method: 'POST', path, headers: JSON_CT, body: '{"id":"x"}' })
-    assert.equal(tree.format.startsWith('trpc-'), trpc, `slot codec: ${path}`)
     assert.equal(
       decodeProtocolRequest({ method: 'POST', path, headers: JSON_CT, body: '{"id":"x"}' })
         .transport === 'trpc',
@@ -111,23 +107,15 @@ test('TRPC-05 (R3-05): non-canonical or mixed digit keys in a streaming batch ob
 
 test('TRPC-06: a single procedure with array / numeric-key input is never a batch', () => {
   for (const body of ['[1,2]', '{"0":"a","1":"b"}']) {
-    const tree = decodeWireEnvelope({
+    const decoded = decodeProtocolRequest({
       method: 'POST',
       path: '/api/trpc/doc.list',
       headers: JSON_CT,
       body,
     })
-    assert.equal(tree.format, 'trpc-json', body)
+    assert.equal(decoded.transport, 'trpc', body)
+    assert.equal(decoded.opId.startsWith('trpc:batch:'), false, body)
   }
-  assert.equal(
-    decodeWireEnvelope({
-      method: 'POST',
-      path: '/api/trpc/doc.list?batch=1',
-      headers: JSON_CT,
-      body: '{"0":{}}',
-    }).format,
-    'trpc-batch',
-  )
 })
 
 test('TRPC-07: plain primitive JSON inputs decode as the procedure input', () => {
@@ -177,166 +165,26 @@ test('TRPC-08 (R3-05): tRPC numeric error codes outrank English message text', (
   assert.equal(decode(err({ message: 'boom', code: -32603 })).outcome, 'error')
 })
 
-test('NF-06/07: Flight `$$` escapes decode and outlined `$<hex>` refs are flagged sentinels', () => {
-  const req: WireEnvelopeInput = {
-    method: 'POST',
-    path: '/settings',
-    headers: { 'next-action': 'abc123', 'content-type': 'text/plain' },
-    body: '["$$literal","$1","$a0","$K2","plain"]',
-  }
-  const tree = decodeWireEnvelope(req)
-  assert.equal(tree.format, 'next-flight-array')
-  assert.equal(tree.nodes.get('body.0')?.value, '$literal')
-  assert.equal(tree.nodes.get('body.1')?.meta?.flightSentinel, true)
-  assert.equal(tree.nodes.get('body.2')?.meta?.flightSentinel, true)
-
-  const mp = decodeWireEnvelope({
-    method: 'POST',
-    path: '/settings',
-    headers: { 'next-action': 'abc123', 'content-type': 'multipart/form-data; boundary=fb' },
-    body: multipartBody(
-      [
-        ['1_$ACTION_ID_abc', ''],
-        ['1', '["$$x","$2"]'],
-      ],
-      'fb',
-    ),
-  })
-  assert.equal(mp.nodes.get('body.1.0')?.value, '$x')
-})
-
 test('WD-21: RFC 2046 LWSP after a delimiter is accepted; a non-delimiter marker line is body text', () => {
-  const padded = multipartBody(
-    [
-      ['a', 'v1'],
-      ['b', 'v2'],
-    ],
-    'bnd',
-    ' \t',
-  )
-  const tree = decodeWireEnvelope({
-    method: 'POST',
-    path: '/upload',
-    headers: { 'content-type': 'multipart/form-data; boundary=bnd' },
-    body: padded,
-  })
-  assert.equal(tree.nodes.get('body.a')?.value, 'v1')
-  assert.equal(tree.nodes.get('body.b')?.value, 'v2')
-
+  const partsOf = (body: string) =>
+    decodeMultipartEnvelope('multipart/form-data; boundary=bnd', body)?.parts.map(p => [
+      p.name,
+      p.rawBody,
+    ])
+  const pairs = (a: string): [string, string][] => [
+    ['a', a],
+    ['b', 'v2'],
+  ]
+  assert.deepEqual(partsOf(multipartBody(pairs('v1'), 'bnd', ' \t')), pairs('v1'))
   const inner = 'line\r\n--bndX not a delimiter'
-  const body = multipartBody(
-    [
-      ['a', inner],
-      ['b', 'v2'],
-    ],
-    'bnd',
-  )
-  const t2 = decodeWireEnvelope({
-    method: 'POST',
-    path: '/upload',
-    headers: { 'content-type': 'multipart/form-data; boundary=bnd' },
-    body,
-  })
-  assert.equal(t2.nodes.get('body.a')?.value, inner)
-  assert.equal(
-    t2.nodes.get('body.b')?.value,
-    'v2',
+  assert.deepEqual(
+    partsOf(multipartBody(pairs(inner), 'bnd')),
+    pairs(inner),
     'parts after a look-alike line are never truncated',
   )
-
-  const junk = decodeWireEnvelope({
-    method: 'POST',
-    path: '/upload',
-    headers: { 'content-type': 'multipart/form-data; boundary=bnd' },
-    body: '--bndJUNK\r\nx\r\n--bnd--',
-  })
   assert.equal(
-    junk.nodes.get('body'),
+    partsOf('--bndJUNK\r\nx\r\n--bnd--'),
     undefined,
     'malformed framing fails closed (no partial parts)',
   )
-})
-
-test('WD-20: repeated keys and literal `a[1]` keys never collide on a slot path', () => {
-  const t1 = decodeWireEnvelope({ method: 'GET', path: '/s?a=1&a=2&a[1]=3' })
-  const q1 = t1.leaves.filter(l => l.location === 'query').map(l => [l.path, l.value])
-  assert.equal(new Set(q1.map(([p]) => p)).size, 3)
-  const t2 = decodeWireEnvelope({ method: 'GET', path: '/s?a[1]=3&a=1&a=2' })
-  assert.deepEqual(
-    t2.leaves.map(l => [l.path, l.value]),
-    [
-      ['path.0', 's'],
-      ['query.a[1]', '3'],
-      ['query.a', '1'],
-      ['query.a[2]', '2'],
-    ],
-  )
-})
-
-test('CC-06: unsafe 64-bit integers decode losslessly', () => {
-  const req: WireEnvelopeInput = {
-    method: 'POST',
-    path: '/api/msgs',
-    headers: JSON_CT,
-    body: '{"id":12345678901234567890,"name":"a"}',
-  }
-  const tree = decodeWireEnvelope(req)
-  assert.equal(tree.nodes.get('body.id')?.value, '12345678901234567890')
-})
-
-test('CC-08: over-deep subtrees are immutable `truncated` markers', () => {
-  let deep: unknown = { leaf: 'canary-deep' }
-  for (let i = 0; i < 20; i += 1) deep = { n: deep }
-  const body = JSON.stringify({ top: 'x', d: deep })
-  const tree = decodeWireEnvelope({ method: 'POST', path: '/api/x', headers: JSON_CT, body })
-  const truncated = [...tree.nodes.values()].filter(n => n.meta?.truncated === true)
-  assert.equal(truncated.length, 1)
-  assert.equal(truncated[0]!.mutable, false)
-  assert.equal(
-    tree.leaves.some(l => l.value === '[object Object]'),
-    false,
-  )
-  assert.ok(!tree.nodes.has(`${truncated[0]!.path}.n`), 'nothing below the marker is a slot')
-})
-
-test('CC-10 / WD-11: paths keep empty segments + trailing slash and strip origins', () => {
-  const tree = decodeWireEnvelope({ method: 'GET', path: '/api/docs//123/' })
-  assert.equal(tree.path, '/api/docs//123/')
-  assert.equal(tree.nodes.get('path.2')?.value, '123')
-  const abs = decodeWireEnvelope({ method: 'GET', path: 'https://app.example.test/api/docs/1?x=1' })
-  assert.equal(abs.path, '/api/docs/1?x=1')
-  assert.deepEqual(abs.framing.pathSegments, ['api', 'docs', '1'])
-})
-
-test('WD-10: query values decode `+` as space while untouched raw entries stay verbatim', () => {
-  const tree = decodeWireEnvelope({ method: 'GET', path: '/search?q=a+b&page=1' })
-  assert.equal(tree.nodes.get('query.q')?.value, 'a b')
-  assert.equal(tree.path, '/search?q=a+b&page=1')
-})
-
-test('CC-14: leaf and byte budgets are finite', () => {
-  const wide = decodeWireEnvelope({
-    method: 'POST',
-    path: '/w',
-    headers: JSON_CT,
-    body: JSON.stringify(Array.from({ length: 20_050 }, (_, i) => i)),
-  })
-  assert.equal(wide.leaves.length, 20_000)
-  assert.equal(wide.nodes.get('body.20049')?.meta?.truncated, true)
-  const huge = `{"pad":"${'x'.repeat(1_100_000)}"}`
-  const opaque = decodeWireEnvelope({ method: 'POST', path: '/h', headers: JSON_CT, body: huge })
-  assert.equal(opaque.nodes.get('body'), undefined)
-})
-
-test('CC-15: header slot paths are case-insensitive and credential headers stay controls', () => {
-  const tree = decodeWireEnvelope({
-    method: 'POST',
-    path: '/api/x',
-    headers: { ...JSON_CT, 'X-Team-Id': 't-1', Authorization: 'Bearer z' },
-    body: '{}',
-    allowHeaderNames: new Set(['x-team-id']),
-  })
-  assert.equal(tree.nodes.get('header.x-team-id')?.value, 't-1')
-  assert.equal(tree.nodes.get('header.x-team-id')?.mutable, true)
-  assert.equal(tree.nodes.get('header.authorization')?.mutable, false)
 })

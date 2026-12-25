@@ -114,11 +114,6 @@
       "src/server/kernel/oracles/tenancy-canary-orchestrator.ts",
       "src/server/kernel/oracles/tenancy-canary.ts",
       "src/server/kernel/oracles/tenancy-derived-copy.ts"
-    ],
-    [
-      "src/server/protocol/slot-codec-framings.ts",
-      "src/server/protocol/slot-codec-graphql.ts",
-      "src/server/protocol/slot-codec.ts"
     ]
   ],
   "exceptions": {

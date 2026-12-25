@@ -38,7 +38,7 @@ import { sha256Hex, type CausalEdgeBinding, type HopReceipt } from '../../compos
 import type { HostExchangeOrderStamp, HostOobCallbackFact } from '../../host-fact-log.ts'
 import { hostInstantOf, strictlyBeforeByHostOrder } from '../../kernel/support/host-order.ts'
 import { asJson, repeatsJsonKey } from '../../kernel/support/json-leaves.ts'
-import { getJsonAtPath } from '../../protocol/slot-codec-framings.ts'
+import { getJsonAtPath } from '../../protocol/json-path-helpers.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import type {
   BuildableChainEdge,

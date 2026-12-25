@@ -23,7 +23,7 @@ import {
   decodeProtocolResponse,
   isSemanticDenial,
 } from '../src/server/protocol/operation-ir.ts'
-import { decodeWireEnvelope, type WireEnvelopeInput } from '../src/server/protocol/slot-codec.ts'
+import { scalarLeaves } from '../src/server/verify/coding-prove/support/json-leaves.ts'
 
 type Build = 'vulnerable' | 'enforced' | 'multi_membership'
 type Family = 'server_action' | 'header_trpc' | 'header_trpc_post' | 'gql_meta' | 'delegated_handle'
@@ -243,7 +243,7 @@ const semanticDenial = (ex: TenancyCanaryExchange): boolean =>
   )
 
 /** Per-family operation builder: `op(recordId, unit)` is the attacker's own read when unit = own. */
-const FAMILY_OPS: Readonly<Record<Family, (id: number, unit: string) => WireEnvelopeInput>> = {
+const FAMILY_OPS: Readonly<Record<Family, (id: number, unit: string) => WireReq>> = {
   server_action: id => ({
     method: 'POST',
     path: '/alpha-actions',
@@ -254,14 +254,12 @@ const FAMILY_OPS: Readonly<Record<Family, (id: number, unit: string) => WireEnve
     method: 'GET',
     path: `/api/trpc/unit.record.getMany?input=${encodeURIComponent(JSON.stringify({ json: { recordId: id } }))}`,
     headers: { [UNIT_HDR]: unit },
-    allowHeaderNames: new Set([UNIT_HDR]),
   }),
   header_trpc_post: (id, unit) => ({
     method: 'POST',
     path: '/api/trpc/unit.record.getMany',
     headers: { ...JSON_CT, [UNIT_HDR]: unit },
     body: JSON.stringify({ json: { recordId: id } }),
-    allowHeaderNames: new Set([UNIT_HDR]),
   }),
   gql_meta: id => ({
     method: 'POST',
@@ -279,12 +277,12 @@ const FAMILY_OPS: Readonly<Record<Family, (id: number, unit: string) => WireEnve
 function compileProbe(family: Family, ownId: number, victimId: number): WireReq {
   const own = FAMILY_OPS[family](ownId, ATTACKER.unit)
   assert.ok(
-    decodeWireEnvelope(own).leaves.some(l => l.mutable && String(l.value) === String(ownId)),
+    scalarLeaves(decodeProtocolRequest(own).args).some(([, v]) => String(v) === String(ownId)),
     `${family}: owned record id slot found by value`,
   )
   const { method, path, headers = {}, body } = FAMILY_OPS[family](victimId, UNIT_A)
   const probe = { method, path, headers, ...(body !== undefined ? { body } : {}) }
-  const opKey = (r: WireEnvelopeInput): string => decodeProtocolRequest(r).operationKey
+  const opKey = (r: WireReq): string => decodeProtocolRequest(r).operationKey
   assert.equal(opKey(probe), opKey(own), `${family}: I1 operation identity`)
   return probe
 }

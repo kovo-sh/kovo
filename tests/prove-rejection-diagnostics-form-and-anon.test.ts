@@ -82,6 +82,22 @@ describe('prove rejection trace: form field keys in sent:[…]', () => {
     assert.equal(sentOf(ex), 'draft,caption,upload')
   })
 
+  it('multipart framing is read only from a multipart or header-less body; unnamed or malformed parts add no key', () => {
+    const named = `--b\r\nContent-Disposition: form-data; name="caption"\r\n\r\n${TOKEN_VALUE}\r\n`
+    const unnamed = `--b\r\nContent-Type: text/plain\r\n\r\n${TOKEN_VALUE}\r\n`
+    const sent = (requestBody: string, contentType?: string): string =>
+      sentOf({
+        ...base,
+        requestHeaders: contentType === undefined ? {} : { 'content-type': contentType },
+        requestBody,
+      })
+    const body = `${named}${unnamed}${named}--b--\r\n`
+    assert.equal(sent(body, 'multipart/form-data; boundary=b'), 'draft,caption')
+    assert.equal(sent(body), 'draft,caption')
+    assert.equal(sent(body, 'text/plain'), 'draft')
+    assert.equal(sent(named, 'multipart/form-data; boundary=b'), 'draft', 'unterminated envelope')
+  })
+
   it('byte-transport multipart (no content-type header) lists its recorded part names', () => {
     const wire: ProveWireBody = {
       multipartParts: [

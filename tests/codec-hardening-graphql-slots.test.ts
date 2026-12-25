@@ -1,136 +1,33 @@
 /**
- * GraphQL wire-slot codec hardening: media-type matching, REST-vs-GraphQL body detection,
- * form-encoded GET documents, multi-definition operation selection, path-agnostic detection, string /
- * block-string / big-number literals, non-finite patch refusal, and nesting-budget fail-closed.
+ * GraphQL inline-literal hardening of the one spec parser (`core/graphql/lexer.ts`): multi-definition operation
+ * selection, string / block-string / big-number literals, and nesting-budget fail-closed.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  decodeWireEnvelope,
-  type SlotTree,
-  type WireEnvelopeInput,
-} from '../src/server/protocol/slot-codec.ts'
-import { scanGraphqlInlineLiteralSpans } from '../src/server/protocol/slot-codec-graphql.ts'
+import { parseGraphqlExecutableDocument } from '../src/server/core/graphql/lexer.ts'
 
-const DOC = 'query Q { user(id: 1) { id } }'
-
-function post(path: string, body: unknown, contentType = 'application/json'): WireEnvelopeInput {
-  return {
-    method: 'POST',
-    path,
-    headers: { 'Content-Type': contentType },
-    body: typeof body === 'string' ? body : JSON.stringify(body),
-  }
+/** `[argument path, value]` of every inline literal; an invalid, over-budget or ambiguous document exposes none. */
+function literalArgs(doc: string, operationName: string | null): [string, unknown][] {
+  const parsed = parseGraphqlExecutableDocument(doc, operationName)
+  if (!parsed.ok || parsed.selected.kind === 'ambiguous') return []
+  return parsed.literalSpans.map(span => [span.keyPath.join('.'), span.value])
 }
-
-function leafValues(tree: SlotTree): Record<string, unknown> {
-  return Object.fromEntries(tree.leaves.map(leaf => [leaf.path, leaf.value]))
-}
-
-test('GQL-01: only the exact application/graphql media type decodes as a raw document', () => {
-  for (const ct of ['application/graphql+json', 'application/graphql-response+json']) {
-    const graphqlPath = decodeWireEnvelope(post('/graphql', { query: DOC }, ct))
-    assert.equal(graphqlPath.format, 'graphql-json', ct)
-    assert.equal(leafValues(graphqlPath)['body.query.arg.id'], 1)
-    const otherPath = decodeWireEnvelope(
-      post('/rpc', { operationName: 'Q' }, `${ct}; charset=utf-8`),
-    )
-    assert.equal(otherPath.format, 'graphql-json', `${ct} is a GraphQL hint`)
-  }
-  const raw = decodeWireEnvelope(post('/graphql', DOC, 'application/graphql; charset=utf-8'))
-  assert.equal(raw.format, 'graphql-raw')
-  assert.equal(leafValues(raw)['body.args.id'], 1)
-})
-
-test('WD-05: REST search bodies with a "query" field stay plain JSON without a GraphQL hint', () => {
-  const rest = decodeWireEnvelope(post('/api/search', { query: 'shoes', tenantId: 't1' }))
-  assert.equal(rest.format, 'json')
-  assert.equal(leafValues(rest)['body.tenantId'], 't1')
-  for (const query of ['query shoes', '{ unbalanced', 'mutation testing', '{}']) {
-    assert.equal(decodeWireEnvelope(post('/api/search', { query })).format, 'json', query)
-  }
-  assert.equal(decodeWireEnvelope(post('/api/search', [{ query: 'red shoes' }])).format, 'json')
-  for (const query of [DOC, '{ me { id } }', 'fragment F on User { id } query { me { ...F } }']) {
-    assert.equal(decodeWireEnvelope(post('/api/data', { query })).format, 'graphql-json', query)
-  }
-  const persisted = { extensions: { persistedQuery: { version: 1, sha256Hash: 'abc' } } }
-  assert.equal(decodeWireEnvelope(post('/api/data', persisted)).format, 'graphql-json')
-  // A URL path is never a GraphQL hint: a non-document `query` stays plain JSON even on `/graphql`.
-  assert.equal(decodeWireEnvelope(post('/graphql', { query: 'shoes' })).format, 'json')
-  assert.equal(
-    decodeWireEnvelope(post('/api/logs/search', { query: 'reset { cache }' })).format,
-    'json',
-  )
-})
-
-test('GQL-03: +-encoded GET documents decode spaces', () => {
-  const path = '/graphql?query=query+Q+{+user(id:+1)+{+id+}+}&variables=%7B%22a%22%3A+1%7D'
-  const tree = decodeWireEnvelope({ method: 'GET', path })
-  assert.equal(tree.format, 'graphql-json')
-  assert.equal(leafValues(tree)['query.query.arg.id'], 1)
-  assert.equal(leafValues(tree)['query.variables.a'], 1)
-  assert.equal(tree.path, path, 'the decoded GET stays byte-identical')
-})
 
 test('GQL-04: every top-level ( opens variable definitions across multi-definition documents', () => {
-  const fragFirst = scanGraphqlInlineLiteralSpans(
+  const fragFirst = literalArgs(
     'fragment F on T { a } query Q($s: String = "a)b") { user(id: 1) { ...F } }',
     null,
   )
-  assert.deepEqual(
-    fragFirst.map(sp => [sp.argPath, sp.value]),
-    [['id', 1]],
-  )
+  assert.deepEqual(fragFirst, [['id', 1]])
   const multiOpDoc = 'query A { a(x: 1) } query B($lim: Int = 5, $on: Boolean = true) { b(y: "z") }'
   // Literal spans cover the whole document once `operationName` resolves the selection unambiguously.
-  assert.deepEqual(
-    scanGraphqlInlineLiteralSpans(multiOpDoc, 'B').map(sp => [sp.argPath, sp.value]),
-    [
-      ['x', 1],
-      ['y', 'z'],
-    ],
-  )
+  assert.deepEqual(literalArgs(multiOpDoc, 'B'), [
+    ['x', 1],
+    ['y', 'z'],
+  ])
   // Ambiguous (no / unknown `operationName`): nothing would execute, so no inline slot is exposed (fail closed).
-  assert.deepEqual(scanGraphqlInlineLiteralSpans(multiOpDoc, null), [])
-  assert.deepEqual(scanGraphqlInlineLiteralSpans(multiOpDoc, 'C'), [])
-})
-
-test('GQL-05: detection is path-agnostic (document / media type only); GET ?query= / ?extensions= detect cleanly', () => {
-  const envelope = { operationName: 'Q', variables: { id: 1 } }
-  // No `query` document and no GraphQL media type: no path (`/graphql`, `/metadata`, ...) makes it GraphQL.
-  for (const path of [
-    '/v1/graphql',
-    '/graphql/',
-    '/metadata',
-    '/v1/metadata',
-    '/gql',
-    '/files/1/metadata',
-  ]) {
-    assert.equal(decodeWireEnvelope(post(path, envelope)).format, 'json', path)
-    assert.equal(
-      decodeWireEnvelope(post(path, { ...envelope, query: DOC })).format,
-      'graphql-json',
-      path,
-    )
-  }
-  assert.equal(decodeWireEnvelope(post('/api/items/metadata', { query: 'hello' })).format, 'json')
-  const getDoc = decodeWireEnvelope({
-    method: 'GET',
-    path: `/search?query=${encodeURIComponent(DOC)}`,
-  })
-  assert.equal(getDoc.format, 'graphql-json')
-  assert.equal(leafValues(getDoc)['query.query.arg.id'], 1)
-  const ext = encodeURIComponent(
-    JSON.stringify({ persistedQuery: { version: 1, sha256Hash: 'abc' } }),
-  )
-  assert.equal(
-    decodeWireEnvelope({ method: 'GET', path: `/api?extensions=${ext}` }).format,
-    'graphql-json',
-  )
-  assert.notEqual(
-    decodeWireEnvelope({ method: 'GET', path: '/search?query=shoes' }).format,
-    'graphql-json',
-  )
+  assert.deepEqual(literalArgs(multiOpDoc, null), [])
+  assert.deepEqual(literalArgs(multiOpDoc, 'C'), [])
 })
 
 test('GQL-09: string escapes, block strings, and unsafe integers decode losslessly', () => {
@@ -144,9 +41,7 @@ test('GQL-09: string escapes, block strings, and unsafe integers decode lossless
     '    big: 9007199254740993, neg: -9007199254740993, huge: 1e400, safe: 42, flt: 1.5)',
     '}',
   ].join('\n')
-  const values = Object.fromEntries(
-    scanGraphqlInlineLiteralSpans(doc, null).map(sp => [sp.argPath, sp.value]),
-  )
+  const values = Object.fromEntries(literalArgs(doc, null))
   assert.deepEqual(values, {
     tab: 'a\tb',
     uni: 'é😀',
@@ -158,26 +53,19 @@ test('GQL-09: string escapes, block strings, and unsafe integers decode lossless
     safe: 42,
     flt: 1.5,
   })
-  const tree = decodeWireEnvelope(post('/graphql', doc, 'application/graphql'))
-  assert.equal(leafValues(tree)['body.args.big'], '9007199254740993', 'unsafe integer lexeme')
   // A spec-invalid escape makes the whole document invalid: no slot is guessed out of it.
-  assert.deepEqual(scanGraphqlInlineLiteralSpans('query { f(bad: "\\q", ok: 1) }', null), [])
+  assert.deepEqual(literalArgs('query { f(bad: "\\q", ok: 1) }', null), [])
 })
 
 test('GQL-13: deep argument values within the parser nesting budget stay slots; over-budget documents fail closed', () => {
   const deep = `${'{k: '.repeat(20)}"}]{ ignored"${' }'.repeat(20)}`
   const doc = `query { a(deep: ${deep}, after: 7) { id } b(x: 9) { id } }`
-  const spans = scanGraphqlInlineLiteralSpans(doc, null)
-  assert.deepEqual(
-    spans.map(sp => [sp.argPath, sp.value]),
-    [
-      [['deep', ...Array.from({ length: 20 }, () => 'k')].join('.'), '}]{ ignored'],
-      ['after', 7],
-      ['x', 9],
-    ],
-  )
+  const spans = literalArgs(doc, null)
+  assert.deepEqual(spans, [
+    [['deep', ...Array.from({ length: 20 }, () => 'k')].join('.'), '}]{ ignored'],
+    ['after', 7],
+    ['x', 9],
+  ])
   const overBudget = `query { a(deep: ${'{k: '.repeat(30)}1${' }'.repeat(30)}, after: 7) { id } }`
-  assert.deepEqual(scanGraphqlInlineLiteralSpans(overBudget, null), [])
-  const tree = decodeWireEnvelope(post('/graphql', { query: doc }))
-  assert.equal(leafValues(tree)['body.query.arg.x'], 9)
+  assert.deepEqual(literalArgs(overBudget, null), [])
 })
