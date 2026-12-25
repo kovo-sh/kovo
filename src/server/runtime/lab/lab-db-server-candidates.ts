@@ -1,0 +1,113 @@
+/**
+ * Introspect-first verification of the lab's DB candidates (`layer: runtime`, `lab-db-anchor.ts` sibling). An env that
+ * declares a server engine names a candidate only: a web container configured with `POSTGRES_HOST=db` declares the same
+ * keys as the server it dials. A candidate is a database once its own catalog answers ({@link introspectCandidate}).
+ *
+ * {@link surveyDbCandidates} leaves out a server-engine candidate that did not answer only when its container is
+ * attested to be no DB server: it ships no server binary on its `PATH` (so one still starting is never left out) and
+ * its complete process list, read last, runs none. Anything unread keeps the candidate `skipped`, so callers fail closed.
+ */
+import {
+  createDbPlant,
+  type DbConnection,
+  type DbPlant,
+  type DbPlantExecutor,
+  type DbSchemaGraph,
+} from './db-plant.ts'
+import { connKey, redactSecrets } from './lab-db-anchor.ts'
+import { assertSandboxRuleArgv } from './sandbox-rule.ts'
+
+/** One candidate after its catalog introspection; `why` is scrubbed of the candidate's password. */
+export type DbCandidate =
+  | {
+      readonly kind: 'verified'
+      readonly conn: DbConnection
+      readonly plant: DbPlant
+      readonly graph: DbSchemaGraph
+    }
+  | { readonly kind: 'skipped'; readonly conn: DbConnection; readonly why: string }
+
+const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** `conn` verified by reading its catalog; only an abort throws. */
+export async function introspectCandidate(
+  conn: DbConnection,
+  exec: DbPlantExecutor,
+  signal: AbortSignal,
+): Promise<DbCandidate> {
+  const plant = createDbPlant(conn, exec)
+  try {
+    return { kind: 'verified', conn, plant, graph: await plant.introspect(signal) }
+  } catch (err) {
+    signal.throwIfAborted()
+    return { kind: 'skipped', conn, why: redactSecrets(`${conn.engine}: ${errText(err)}`, [conn]) }
+  }
+}
+
+/** Executable names of the PostgreSQL, MySQL and MariaDB servers, as the kernel reports them (`comm`). */
+const SERVER_PROCESSES: readonly string[] = ['postgres', 'postmaster', 'mysqld', 'mariadbd']
+
+/** `/proc/<pid>/comm:<name>` lines as pid -> name; null when a line is anything else or PID 1 is not listed. */
+function processNames(out: string): ReadonlyMap<string, string> | null {
+  const names = new Map<string, string>()
+  for (const line of out.split('\n')) {
+    if (line === '') continue
+    const colon = line.indexOf(':')
+    const [root, proc, pid = '', file, ...rest] = line.slice(0, colon).split('/')
+    if (colon < 0 || root !== '' || proc !== 'proc' || file !== 'comm' || rest.length > 0)
+      return null
+    names.set(pid, line.slice(colon + 1))
+  }
+  return names.has('1') ? names : null
+}
+
+/** Whether `container` is attested to be no DB server (module doc); any unread process list is not. */
+async function isNoDbServer(
+  container: string,
+  exec: DbPlantExecutor,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const answer = async (command: readonly string[]): Promise<string | null> => {
+    const argv = ['exec', container, ...command]
+    assertSandboxRuleArgv(argv, 'lab')
+    try {
+      return await exec.run(argv, signal)
+    } catch {
+      // A missing binary or an unreadable list: `null` is read by the caller, an abort still propagates.
+      signal.throwIfAborted()
+      return null
+    }
+  }
+  const shipped = await Promise.all(SERVER_PROCESSES.map(bin => answer([bin, '--version'])))
+  if (shipped.some(version => version !== null)) return false
+  const list = ['find', '/proc', '-mindepth', '2', '-maxdepth', '2', '-name', 'comm']
+  const out = await answer([...list, '-exec', 'grep', '-H', '.', '{}', '+'])
+  const names = out === null ? null : processNames(out)
+  return names !== null && ![...names.values()].some(name => SERVER_PROCESSES.includes(name))
+}
+
+/** Every distinct candidate of `conns` introspected, in order, without those of a container that is no DB server. */
+export async function surveyDbCandidates(
+  conns: readonly DbConnection[],
+  exec: DbPlantExecutor,
+  signal: AbortSignal,
+): Promise<readonly DbCandidate[]> {
+  const distinct = new Map<string, DbConnection>()
+  for (const conn of conns) if (!distinct.has(connKey(conn))) distinct.set(connKey(conn), conn)
+  const candidates = await Promise.all(
+    [...distinct.values()].map(conn => introspectCandidate(conn, exec, signal)),
+  )
+  const silent = new Set<string>()
+  for (const { kind, conn } of candidates)
+    if (kind === 'skipped' && conn.engine !== 'sqlite') silent.add(conn.container)
+  // One answering database makes its container a server, whatever its other databases say.
+  for (const { kind, conn } of candidates)
+    if (kind === 'verified' && conn.engine !== 'sqlite') silent.delete(conn.container)
+  const noServer = new Set<string>()
+  await Promise.all(
+    [...silent].map(async container => {
+      if (await isNoDbServer(container, exec, signal)) noServer.add(container)
+    }),
+  )
+  return candidates.filter(({ conn }) => conn.engine === 'sqlite' || !noServer.has(conn.container))
+}
