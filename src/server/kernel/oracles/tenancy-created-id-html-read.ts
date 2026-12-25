@@ -9,6 +9,7 @@
  * (1a collection `Location`, C10V4 chained fill, the wizard commit) of the `delete` PRG binding and the HTML bindings;
  * OB-B2: every server-rendered PRG `read` / `write` binds through the k2 PRG leg alone (`object-binding-prg-arms.ts`).
  */
+import { htmlDomTokens } from '../../core/http/html-dom-codec.ts'
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import { isHttp2xx, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
@@ -41,13 +42,7 @@ import { PUBLIC_TENANTS, isNamedTenant, normStr } from '../support/tenant-identi
 import { ambiguousTarget, requestContainsLiteral } from '../support/tenancy-visibility-helpers.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
-import {
-  exchangeAuthorities,
-  htmlTargets,
-  locationValues,
-  mentions,
-  type Contains,
-} from '../support/tenancy-wire-primitives.ts'
+import { exchangeAuthorities, jsonText, mentions } from '../support/tenancy-wire-primitives.ts'
 import {
   idTokens,
   isHtmlDocument,
@@ -326,43 +321,58 @@ const anchorLeaked = (
           anonServedId(e, id))),
   )
 /**
- * R5B-04: anonymous `e`'s RESPONSE names `id` (the request is the client's own: a followed `/login/?next=/s/42/`). A long
- * id: any whole token. A short decimal id ({@link isShortDecimalId}) only where it addresses an object: a `Location` /
- * HTML `href` / `action` target (whole token), a path segment or form-control `value` anywhere ({@link pathOrValue}),
- * an id-key value of any plane ({@link namesId}'s id-key planes: `"submissionId":42`, `data-id="42"`, `X-Item-Id`), or
- * any whole token of a JSON response (a sealed JSON reading, or a JSON `Content-Type` the parser skipped).
- * `maxlength="42"`, `Date: ... 09:42:17` or `Content-Length: 42` never name it.
+ * R5B-04: anonymous `e`'s RESPONSE names `id` (the request is the client's own: a followed `/login/?next=/s/42/`): any
+ * whole token of any plane, whatever attribute, script, text or header carries it. R3-05 P0 8641fef4ad: a short decimal id
+ * ({@link isShortDecimalId}) is excused only at a position PROVEN to be no identity ({@link lengthsBlanked},
+ * {@link isMessageMetadata}); an unknown position still vetoes, as does an id-key value ({@link namesId}).
  */
 function anonServedId(e: FactExchange, id: string): boolean {
   if (!isShortDecimalId(id)) return exchangeMentions(e, id, 'response', boundedContains)
   const body = responseText(e),
     json = sealedResponseJsonReadings(e)
-  const jsonRead =
-    json.kind === 'cut' ||
-    json.readings.some(r => r != null) ||
-    Object.entries(e.responseHeaders).some(
-      ([k, v]) => k.trim().toLowerCase() === 'content-type' && v.toLowerCase().includes('json'),
-    )
-  const targets = [...locationValues(e), ...(body === null ? [null] : htmlTargets(body))]
+  const planes = [
+    body === null ? null : lengthsBlanked(body),
+    ...(json.kind === 'cut' ? [null] : json.readings.map(jsonText)),
+    ...Object.entries(e.responseHeaders).flatMap(([k, v]) =>
+      isMessageMetadata(k, v) ? [] : [k, v],
+    ),
+  ]
   return (
-    mentions(targets, id, boundedContains, exchangeAuthorities(e)) ||
-    exchangeMentions(e, id, 'response', pathOrValue) ||
-    namesId(e, id, () => false) ||
-    (jsonRead && exchangeMentions(e, id, 'response', boundedContains))
+    mentions(planes, id, boundedContains, exchangeAuthorities(e)) || namesId(e, id, () => false)
   )
 }
-const isWordChar = (ch = ' '): boolean =>
-  (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch === '_' || ch === '-'
-/** A whole-token `needle` as a URL path segment (`/42`) or a form-control `value` (`<option value="42">`). */
-const pathOrValue: Contains = (hay, needle) => {
-  for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) {
-    if (isWordChar(hay[i - 1]) || isWordChar(hay[i + needle.length])) continue
-    const at = hay.slice(Math.max(0, i - 12), i),
-      eq = (at.endsWith('"') || at.endsWith("'") ? at.slice(0, -1) : at).trimEnd()
-    if (hay[i - 1] === '/' || (eq.endsWith('=') && eq.slice(0, -1).trimEnd().endsWith('value')))
-      return true
+/** RFC 9110 `Date` (one exact IMF-fixdate) and `Content-Length` (digits): the message's own metadata, never an object id. */
+const isMessageMetadata = (name: string, value: string): boolean => {
+  const k = name.trim().toLowerCase()
+  return k === 'date'
+    ? new Date(value).toUTCString() === value
+    : k === 'content-length' && isDigits(value)
+}
+// @syntactic-regex: rfc RFC 9110 8.6 — `1*DIGIT` (also the WHATWG valid non-negative integer)
+const isDigits = (s: string): boolean => /^\d+$/.test(s)
+// @syntactic-regex: wire-grammar WHATWG HTML 4.10 — text-control elements
+const TEXT_CONTROLS: ReadonlySet<string> = new Set(['input', 'textarea', 'select'])
+// @syntactic-regex: wire-grammar WHATWG HTML 4.10 — their non-negative-integer length / size attributes
+const LENGTH_ATTRS: ReadonlySet<string> = new Set([
+  'maxlength',
+  'minlength',
+  'size',
+  'rows',
+  'cols',
+])
+/** `body` with each all-digit {@link LENGTH_ATTRS} value of a {@link TEXT_CONTROLS} start tag blanked; all else verbatim. */
+function lengthsBlanked(body: string): string {
+  const out: string[] = []
+  let from = 0
+  for (const t of htmlDomTokens(body).tokens) {
+    if ((t.kind !== 'startTag' && t.kind !== 'rawText') || !TEXT_CONTROLS.has(t.name)) continue
+    for (const { name, value, at } of t.attributes) {
+      if (!LENGTH_ATTRS.has(name) || !isDigits(value)) continue
+      out.push(body.slice(from, at), ' '.repeat(value.length))
+      from = at + value.length
+    }
   }
-  return false
+  return out.join('') + body.slice(from)
 }
 const setsCookie = (f: FactExchange): boolean =>
   Object.keys(f.responseHeaders).some(k => k.trim().toLowerCase() === 'set-cookie')
