@@ -167,6 +167,42 @@ if [[ -n "$FILES_STREAM" ]]; then
     || { echo "FAIL: --files-stream cannot be combined with --files, --pool or --shard" >&2; exit 2; }
 fi
 
+# Share one V8 cache with hermetic children in EVERY run mode, so this sits above the scoped exec: it exports or unsets
+# NODE_COMPILE_CACHE, and buildHermeticTestEnv (runtime-profile.ts) hands that to each child. When over budget, evict the
+# least recently accessed bytecode files first so a cold checkout does not flush the warm dependency cache.
+# ONE cache dir for workers, fast tests, gates and remote runs: $HOME/.cache/kovo/node-compile-cache (node-compile-cache.mts).
+FAST_TEST_COMPILE_CACHE_DIR="${KOVO_FAST_TEST_COMPILE_CACHE:-${NODE_COMPILE_CACHE:-${HOME:-/tmp}/.cache/kovo/node-compile-cache}}"
+if [[ "$FAST_TEST_COMPILE_CACHE_DIR" == 0 || "$FAST_TEST_COMPILE_CACHE_DIR" == off || "${KOVO_NODE_COMPILE_CACHE:-}" == 0 ]] ||
+  ! mkdir -p "$FAST_TEST_COMPILE_CACHE_DIR"; then
+  unset NODE_COMPILE_CACHE
+else
+  export NODE_COMPILE_CACHE="$FAST_TEST_COMPILE_CACHE_DIR"
+  # --check-only / --print-* spawn no test child, so they skip the prune (a du + find|sort walk over ~10^5 cache entries). The
+  # walk runs at most once per 30 min per cache dir (the .kovo-prune.stamp sentinel's mtime), never on every run. Victims go to
+  # batched `xargs rm`: one `rm` fork per file held the runner ~50s on a 10^5-file backlog, past a nested runner's wall cap.
+  (( CHECK_ONLY == 1 )) || (
+    flock -n 9 || exit 0
+    stamp="$NODE_COMPILE_CACHE/.kovo-prune.stamp"
+    [[ -n "$(find "$stamp" -maxdepth 0 -mmin -30 2>/dev/null)" ]] && exit 0
+    touch -- "$stamp" 2>/dev/null || true
+    limit_mb="${KOVO_FAST_TEST_COMPILE_CACHE_MAX_MB:-2048}"
+    floor_mb="${KOVO_FAST_TEST_COMPILE_CACHE_FLOOR_MB:-0}"
+    [[ "$limit_mb" =~ ^[0-9]+$ && "$floor_mb" =~ ^[0-9]+$ ]] || exit 0
+    limit_kb=$(( (10#$limit_mb > 10#$floor_mb ? 10#$limit_mb : 10#$floor_mb) * 1024 ))
+    used_kb=$(du -skH -- "$NODE_COMPILE_CACHE" | cut -f1) || exit 0
+    (( used_kb > limit_kb )) || exit 0
+    find -H "$NODE_COMPILE_CACHE" -regextype posix-extended -type f -regex '.*/[[:xdigit:]]{8}' \
+      -printf '%A@ %k %p\0' | LC_ALL=C sort -zn | {
+      remaining_kb=$used_kb
+      while (( remaining_kb > limit_kb )) && IFS= read -r -d '' entry; do
+        entry=${entry#* }; (( remaining_kb -= ${entry%% *} ))
+        printf '%s\0' "${entry#* }"
+      done
+      echo "node-compile-cache: evicting $((used_kb - remaining_kb)) KiB at ${limit_kb}-KiB cap ($NODE_COMPILE_CACHE)" >&2
+    } | xargs -0 -r rm -f --
+  ) 9>>"$NODE_COMPILE_CACHE/.kovo-prune.lock"
+fi
+
 # Scoped worker mode (--files): only the named files, 2 GB heap, --test-force-exit, <=4 jobs, per-file
 # wall cap (--file-timeout-sec, default 60) and PASS/TEST_FAIL/TEST_TIMEOUT/OPEN_HANDLE_HANG classes.
 if (( SCOPED_MODE == 1 )); then
@@ -330,44 +366,9 @@ if (( PRINT_JOBS == 1 )); then
   exit 0
 fi
 
-# Share the parent's V8 cache with hermetic children. When over budget, evict the least recently
-# accessed bytecode files first so a cold checkout does not flush the warm dependency cache.
-# ONE cache dir for workers, fast tests, gates and remote runs: $HOME/.cache/kovo/node-compile-cache (node-compile-cache.mts).
-FAST_TEST_COMPILE_CACHE_DIR="${KOVO_FAST_TEST_COMPILE_CACHE:-${NODE_COMPILE_CACHE:-${HOME:-/tmp}/.cache/kovo/node-compile-cache}}"
-if [[ "$FAST_TEST_COMPILE_CACHE_DIR" == 0 || "$FAST_TEST_COMPILE_CACHE_DIR" == off || "${KOVO_NODE_COMPILE_CACHE:-}" == 0 ]] ||
-  ! mkdir -p "$FAST_TEST_COMPILE_CACHE_DIR"; then
-  FAST_TEST_COMPILE_CACHE_DIR=""
-else
-  export NODE_COMPILE_CACHE="$FAST_TEST_COMPILE_CACHE_DIR"
-  # --check-only / --print-* spawn no test child, so they skip the prune (a du + find|sort walk over ~10^5 cache entries). The
-  # walk runs at most once per 30 min per cache dir (the .kovo-prune.stamp sentinel's mtime), never on every run. Victims go to
-  # batched `xargs rm`: one `rm` fork per file held the runner ~50s on a 10^5-file backlog, past a nested runner's wall cap.
-  (( CHECK_ONLY == 1 )) || (
-    flock -n 9 || exit 0
-    stamp="$NODE_COMPILE_CACHE/.kovo-prune.stamp"
-    [[ -n "$(find "$stamp" -maxdepth 0 -mmin -30 2>/dev/null)" ]] && exit 0
-    touch -- "$stamp" 2>/dev/null || true
-    limit_mb="${KOVO_FAST_TEST_COMPILE_CACHE_MAX_MB:-2048}"
-    floor_mb="${KOVO_FAST_TEST_COMPILE_CACHE_FLOOR_MB:-0}"
-    [[ "$limit_mb" =~ ^[0-9]+$ && "$floor_mb" =~ ^[0-9]+$ ]] || exit 0
-    limit_kb=$(( (10#$limit_mb > 10#$floor_mb ? 10#$limit_mb : 10#$floor_mb) * 1024 ))
-    used_kb=$(du -skH -- "$NODE_COMPILE_CACHE" | cut -f1) || exit 0
-    (( used_kb > limit_kb )) || exit 0
-    find -H "$NODE_COMPILE_CACHE" -regextype posix-extended -type f -regex '.*/[[:xdigit:]]{8}' \
-      -printf '%A@ %k %p\0' | LC_ALL=C sort -zn | {
-      remaining_kb=$used_kb
-      while (( remaining_kb > limit_kb )) && IFS= read -r -d '' entry; do
-        entry=${entry#* }; (( remaining_kb -= ${entry%% *} ))
-        printf '%s\0' "${entry#* }"
-      done
-      echo "node-compile-cache: evicting $((used_kb - remaining_kb)) KiB at ${limit_kb}-KiB cap ($NODE_COMPILE_CACHE)" >&2
-    } | xargs -0 -r rm -f --
-  ) 9>>"$NODE_COMPILE_CACHE/.kovo-prune.lock"
-fi
 # Per-file wall-time history: the host-side live EMA overlay (scripts/lib/fast-test-timings-live.mts, default
 # ~/.cache/kovo/fast-test-timings-live.json) over the checked-in seed drives LPT scheduling; every run folds its
 # samples in. KOVO_FAST_TEST_TIMINGS=<path> relocates it, KOVO_FAST_TEST_TIMINGS=0 ignores and skips updating it.
-export FAST_TEST_COMPILE_CACHE_DIR
 export FAST_TEST_UPDATE_TIMINGS_SEED="$UPDATE_TIMINGS_SEED"
 
 EXCLUDED_JOINED="$(printf '%s\n' "${EXCLUDE_SPECS[@]}")"
@@ -785,7 +786,6 @@ const fileManifestMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/li
 const fileManifest = fileManifestMod.createGateFileManifest(line => writeFdAllSync(2, `${line}\n`))
 fileManifest.plan(orderedRunFiles)
 fileManifestMod.installGateFileManifestTeardown(fileManifest, process)
-const compileCacheDir = (process.env.FAST_TEST_COMPILE_CACHE_DIR || '').trim()
 
 // Optional 2-box pool sharding (`--pool` / `KOVO_FAST_TESTS_POOL=1`): splits discovered suites
 // proportionally by live headroom across local + remote (e.g. kovo-worker-1), runs both shards
@@ -1552,7 +1552,6 @@ function runOneRaw(file, attempt) {
   const uiFile = isUiTierFile(file)
   const stateDir = freshSuiteState()
   const extraEnv = { ...suiteStateEnv(stateDir), ...testChildJobsEnv(file) }
-  if (compileCacheDir) extraEnv.NODE_COMPILE_CACHE = compileCacheDir
   if (!uiFile && !allowBackendChromium) extraEnv.PLAYWRIGHT_BROWSERS_PATH = NO_CHROMIUM_SENTINEL
   // A runner nested inside a backend suite inherits the sentinel; UI suites must still find Chromium.
   if (uiFile && process.env.PLAYWRIGHT_BROWSERS_PATH === NO_CHROMIUM_SENTINEL) extraEnv.PLAYWRIGHT_BROWSERS_PATH = undefined
@@ -1629,7 +1628,6 @@ async function runWarmUnit(unit, slot) {
   const file = unit.files[0]
   const stateDir = freshSuiteState()
   const extraEnv = { ...suiteStateEnv(stateDir), ...testChildJobsEnv(file) }
-  if (compileCacheDir) extraEnv.NODE_COMPILE_CACHE = compileCacheDir
   if (!allowBackendChromium) extraEnv.PLAYWRIGHT_BROWSERS_PATH = NO_CHROMIUM_SENTINEL
   // GATE-CACHE S2b-3: a warm file is one traced shadow unit of its runner process (lib/fast-test-warm-units.mts).
   const gate = gateUnits
