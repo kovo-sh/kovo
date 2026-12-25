@@ -13,6 +13,8 @@
  * CT-1 (`clean_twin_negative_control`): an admin `GET`, an admin write to an unrelated principal, a released round and
  * a non-admin lane are admitted; a refresh with no cookie kill quarantines nothing; the half-open degraded fence lets
  * exactly ONE probe out and re-arms; a disposed run ignores late lease updates.
+ * Resume: a run sealed again under a disposed id records its leases and session-ending rounds again, and a release the
+ * disposed session still held ends none of them.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
@@ -20,10 +22,7 @@ import type { ReauthOutcome } from '../src/server/boundary/auth/session-liveness
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-auth-custody.ts'
-import {
-  createPersonaLeaseRegistry,
-  type PersonaLane,
-} from '../src/server/boundary/transport/persona-round-lease.ts'
+import type { PersonaLane } from '../src/server/boundary/transport/persona-round-lease.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import {
   type LabWireRequest,
@@ -294,13 +293,14 @@ describe('clean_twin_negative_control: rotation, refresh, fence and disposal', (
   })
 
   test('a disposed run ignores late lease acquires and fixed-pair pins', () => {
-    const registry = createPersonaLeaseRegistry()
+    const custody = new PersonaAuthCustody()
+    const registry = custody.leases
     const lease = registry.acquire({
       ...{ runKey: RUN, lane: 'prove', handle: 'principal_a', assignmentId: 'w1' },
       ...{ roundKey: 'r1:1', origin: ORIGIN, isolatedKey: 'session:w1:r1:1' },
     })
     assert.deepEqual([...registry.activeProofHandles(RUN, ORIGIN)], ['principal_a'])
-    registry.disposeRun(RUN)
+    custody.disposeRun(RUN)
     assert.equal(registry.lease(lease.id), null)
     const late = registry.acquire({ ...lease })
     assert.equal(late.id, lease.id, 'the late hop still gets its typed lease')
@@ -312,5 +312,79 @@ describe('clean_twin_negative_control: rotation, refresh, fence and disposal', (
     registry.pinFixedPair(RUN, 'unisolatable')
     assert.deepEqual(registry.tierOf(RUN), { kind: 'lane_isolated' })
     assert.equal(registry.release(RUN, 'r1:1'), 0)
+    registry.openSessionEndingRound(RUN, new Set(['principal_a']))
+    assert.equal(registry.sessionEndingShared(RUN).size, 0)
+  })
+})
+
+describe('a run resumed under its disposed id (real broker)', () => {
+  const OWN_ID: Record<string, string> = {
+    'sid=principal_a-1': PRINCIPAL_A_ID,
+    'sid=principal_b-1': PRINCIPAL_B_ID,
+  }
+  const resumableLab = (t: TestContext) => {
+    let logins = 0
+    const lab = personaBrokerLab(t, {
+      personas: [
+        labPersona('principal_a', 'cookie', 'sid=principal_a-1'),
+        labPersona('principal_b', 'cookie', 'sid=principal_b-1'),
+      ],
+      route: req => ({
+        status: 200,
+        body: JSON.stringify(req.pathname === '/api/me' ? { id: OWN_ID[req.cookie] } : {}),
+      }),
+      mintIsolatedSession: async () => ({ headers: { Cookie: `sid=round-${++logins}` } }),
+    })
+    /** One session's start: its first hop seals the run, and both personas read their own id. */
+    const start = async () => {
+      for (const persona of ['principal_a', 'principal_b']) await lab.send(persona, 'GET', '/api/me')
+    }
+    const patch = (id: string, extras = {}) =>
+      lab.send('principal_b', 'PATCH', `/api/users/${id}`, extras)
+    return { ...lab, start, patch }
+  }
+  const refusedAs = (reason: RegExp) => (e: unknown) => {
+    assert.ok(e instanceof BrokerDenied, String(e))
+    assert.match(e.message, reason)
+    return true
+  }
+
+  test('its prove leases fence admin writes again, until their round ends', async t => {
+    const lab = resumableLab(t)
+    await lab.start()
+    await lab.send('principal_a', 'GET', '/api/items', ROUND)
+    lab.broker.disposeRun(lab.runId)
+
+    await lab.start()
+    const admin = { lane: 'admin_mutation' as const }
+    assert.equal((await lab.patch(PRINCIPAL_A_ID, admin)).status, 200, 'no old lease survives')
+    const next = brokerSessionHandle('r2:1')
+    await lab.send('principal_a', 'GET', '/api/items', { session: next })
+    lab.broker.releaseRoundSessionJar(lab.runId, ROUND.session)
+    const mark = lab.mark()
+    await assert.rejects(lab.patch(PRINCIPAL_A_ID, admin), refusedAs(/^LANE_ISOLATION: /))
+    assert.equal(lab.mark(), mark, 'refused before the wire')
+    assert.equal((await lab.patch(PRINCIPAL_B_ID, admin)).status, 200, 'another principal')
+    lab.broker.releaseRoundSessionJar(lab.runId, next)
+    assert.equal((await lab.patch(PRINCIPAL_A_ID, admin)).status, 200)
+  })
+
+  test('its session-ending rounds shield again; a release from before the disposal ends none', async t => {
+    const lab = resumableLab(t)
+    const shared = new Set(['principal_a'])
+    await lab.start()
+    const releaseOld = lab.broker.openSessionEndingRound(lab.runId, shared)
+    lab.broker.disposeRun(lab.runId)
+
+    await lab.start()
+    assert.equal((await lab.patch(PRINCIPAL_A_ID)).status, 200, 'no old round survives')
+    const release = lab.broker.openSessionEndingRound(lab.runId, shared)
+    releaseOld()
+    await assert.rejects(
+      lab.patch(PRINCIPAL_A_ID),
+      refusedAs(/^SESSION_ENDING_SHARED_PRINCIPAL: /),
+    )
+    release()
+    assert.equal((await lab.patch(PRINCIPAL_A_ID)).status, 200)
   })
 })

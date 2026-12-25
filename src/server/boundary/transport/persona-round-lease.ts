@@ -16,7 +16,9 @@
  *   open ({@link PersonaLeaseRegistry.openSessionEndingRound}), a state-changing hop of ANY lane, persona or transport
  *   naming a shared persona's attested own principal id is refused before the wire.
  *
- * Every key is run-scoped (`${runKey}\0` prefix) and a disposed run ignores late acquires (R7).
+ * Every key is run-scoped (`${runKey}\0` prefix) and an ended run ignores late acquires (R7). Whether a run has ended is
+ * its egress seal's to say (`LiveEgressJudges.hasEnded`): a run resumed under the same id is sealed again before its
+ * first hop, and records its leases again from then on.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { SharedPrincipalAddress } from './broker-session-generations.ts'
@@ -89,12 +91,14 @@ const SESSION_ENDING_SHARED_PRINCIPAL_REASON = 'SESSION_ENDING_SHARED_PRINCIPAL'
 const LANE_ISOLATED: PersonaIsolationTier = Object.freeze({ kind: 'lane_isolated' })
 const ROUND_ISOLATED: PersonaIsolationTier = Object.freeze({ kind: 'round_isolated' })
 
-export function createPersonaLeaseRegistry(): PersonaLeaseRegistry {
+export function createPersonaLeaseRegistry(
+  /** Whether `runKey` was disposed and not resumed since. */
+  hasEnded: (runKey: string) => boolean,
+): PersonaLeaseRegistry {
   const leases = new Map<PersonaLeaseId, PersonaRoundLease>()
   const pinned = new Map<string, PersonaIsolationTier>()
   /** Runs that ever held an isolated round lease (`round_isolated`). */
   const isolatedRuns = new Set<string>()
-  const disposed = new Set<string>()
   /** `runKey` -> the shared handles of each open session-ending round (one entry per open). */
   const sessionEnding = new Map<string, Set<ReadonlySet<string>>>()
   const tierOf = (runKey: string): PersonaIsolationTier =>
@@ -116,7 +120,7 @@ export function createPersonaLeaseRegistry(): PersonaLeaseRegistry {
   return {
     tierOf,
     pinFixedPair(runKey, reason) {
-      if (disposed.has(runKey)) return
+      if (hasEnded(runKey)) return
       pinned.set(runKey, Object.freeze({ kind: 'fixed_pair', reason }))
       for (const l of ofRun(runKey)) leases.set(l.id, Object.freeze({ ...l, rotatable: false }))
     },
@@ -127,14 +131,14 @@ export function createPersonaLeaseRegistry(): PersonaLeaseRegistry {
       ) as PersonaLeaseId
       const held = leases.get(id)
       if (held) return held
-      if (input.isolatedKey !== null && !disposed.has(runKey)) isolatedRuns.add(runKey)
+      if (input.isolatedKey !== null && !hasEnded(runKey)) isolatedRuns.add(runKey)
       const lease: PersonaRoundLease = Object.freeze({
         ...input,
         id,
         rotatable: rotatable(runKey, input.isolatedKey),
       })
-      // A disposed run's late hop still gets its typed lease, but the registry never retains it (R7).
-      if (!disposed.has(runKey)) leases.set(id, lease)
+      // An ended run's late hop still gets its typed lease, but the registry never retains it (R7).
+      if (!hasEnded(runKey)) leases.set(id, lease)
       return lease
     },
     release(runKey, roundKey) {
@@ -151,7 +155,7 @@ export function createPersonaLeaseRegistry(): PersonaLeaseRegistry {
       return out
     },
     openSessionEndingRound(runKey, sharedHandles) {
-      if (disposed.has(runKey)) return () => undefined
+      if (hasEnded(runKey)) return () => undefined
       const entry = new Set(sharedHandles) as ReadonlySet<string>
       const open = sessionEnding.get(runKey) ?? new Set<ReadonlySet<string>>()
       open.add(entry)
@@ -167,7 +171,6 @@ export function createPersonaLeaseRegistry(): PersonaLeaseRegistry {
       return out
     },
     disposeRun(runKey) {
-      disposed.add(runKey)
       sessionEnding.delete(runKey)
       pinned.delete(runKey)
       isolatedRuns.delete(runKey)
