@@ -1,6 +1,6 @@
 /**
- * Read-only Opus 5.6 audits stay `overdue` until verified: kovo-dispatch records each clean `opus-56` /
- * `opus-cyber-56` research row in the sign-off ledger, `pending-signoffs.mts overdue` lists it from 15 minutes on,
+ * Read-only Opus 5.6 audits stay `overdue` until verified: kovo-dispatch records each clean research
+ * row that ran claude-opus-5-6 in the sign-off ledger, `pending-signoffs.mts overdue` lists it from 15 minutes on,
  * and `verify-audit` / `mark-verified` closes it. The dispatch case runs the real CLI end to end (dispatch ->
  * run-batch -> worker-exec -> dispatch-worker -> job-done); only the `claude` binary is a shim.
  */
@@ -97,8 +97,8 @@ describe('unverified Opus 5.6 audit deliveries', () => {
     const s = sandbox(t)
     s.deliver(0, { exit: 1 })
     s.deliver(0, { mode: 'implement' })
-    s.deliver(0, { model: 'opus' })
-    s.deliver(0, { model: 'opus-cyber' })
+    s.deliver(0, { model: 'fable' })
+    s.deliver(0, { model: 'fable-cyber' })
     assert.equal(s.cli(60, 'list').stdout, 'no pending sign-offs\n')
     assert.deepEqual(s.lines, [])
   })
