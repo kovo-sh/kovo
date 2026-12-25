@@ -619,7 +619,7 @@ export async function handleLoopbackConnect(
           ...policySansOrigins,
           // B5 rebind guard: the dropped `allowedOrigins` (and its `http:` twin) still grant local-lab DNS names.
           allowLocalLabOrigin: origin =>
-            [origin, plaintextTwinOrigin(origin)].some(
+            [origin, plaintextTwinOrigin(new URL(origin))].some(
               o =>
                 matchesOriginList(o, policy.allowedOrigins) ||
                 policy.allowLocalLabOrigin?.(o) === true,
@@ -640,7 +640,7 @@ export async function handleLoopbackConnect(
               return true
             }
             if (checkOne(origin)) return true
-            return checkOne(plaintextTwinOrigin(origin))
+            return checkOne(plaintextTwinOrigin(new URL(origin)))
           },
         }
       : policy

@@ -386,7 +386,7 @@ export async function egressFetch(
       const next = nextRedirectHop({
         url: validated.url,
         method,
-        headers,
+        headers: new Headers(headers),
         status: response.status,
         location: response.headers.get('location'),
       })
@@ -412,7 +412,7 @@ export async function egressFetch(
       }
 
       method = next.method
-      headers = next.headers
+      headers = headersToRecord(next.headers)
       if (next.body === 'drop') body = undefined
       currentUrl = next.url.href
     }

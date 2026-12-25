@@ -6,8 +6,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, request, type IncomingHttpHeaders } from 'node:http'
-import { connect, createServer as createTcpServer } from 'node:net'
-import type { AddressInfo, Server, Socket } from 'node:net'
+import { connect, type AddressInfo, type Socket } from 'node:net'
 import { describe, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
@@ -32,27 +31,12 @@ interface Seen {
   readonly body: string
 }
 
-async function listen(t: TestContext, server: Server): Promise<number> {
-  const sockets = new Set<Socket>()
-  server.on('connection', (s: Socket) => {
-    sockets.add(s)
-    s.on('close', () => sockets.delete(s))
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  t.after(() => {
-    for (const s of sockets) s.destroy()
-    server.close()
-  })
-  return (server.address() as AddressInfo).port
-}
-
-/** One copy of an app: answers its own name, or `redirect` when the path has one. */
+/** One copy of an app (its raw connections in `sockets`): answers its own name, or `redirect` when the path has one. */
 async function startCopy(
   t: TestContext,
   name: string,
   redirect: Readonly<Record<string, { status: number; location: string }>> = {},
-): Promise<{ origin: string; port: number; seen: Seen[] }> {
+): Promise<{ origin: string; port: number; seen: Seen[]; sockets: Socket[] }> {
   const seen: Seen[] = []
   const server = createServer(async (req, res) => {
     let body = ''
@@ -62,8 +46,16 @@ async function startCopy(
     if (to) res.writeHead(to.status, { location: to.location }).end()
     else res.end(name)
   })
-  const port = await listen(t, server)
-  return { origin: `http://127.0.0.1:${port}`, port, seen }
+  const sockets: Socket[] = []
+  server.on('connection', (socket: Socket) => sockets.push(socket))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const { port } = server.address() as AddressInfo
+  return { origin: `http://127.0.0.1:${port}`, port, seen, sockets }
 }
 
 async function openProxy(
@@ -220,11 +212,7 @@ describe('fork-bound loopback proxy', () => {
 
 describe('CONNECT through the loopback proxy', () => {
   test('an idle open tunnel outlives timeoutMs, and a reserved header name does not break it', async t => {
-    const accepted: Socket[] = []
-    const port = await listen(
-      t,
-      createTcpServer(s => accepted.push(s)),
-    )
+    const { port, sockets } = await startCopy(t, 'app')
     const { proxy } = await openProxy(t, {
       timeoutMs: 250,
       allowLocalLab: true,
@@ -235,7 +223,7 @@ describe('CONNECT through the loopback proxy', () => {
     assert.match(head, /^HTTP\/1\.1 200 /)
     await delay(900)
     assert.equal(socket.destroyed, false)
-    accepted[0]!.write('late')
+    sockets[0]!.write('late')
     const [late] = await once(socket, 'data')
     assert.equal(String(late), 'late')
   })
@@ -271,13 +259,13 @@ describe('CONNECT through the loopback proxy', () => {
 describe('redirect transition', () => {
   const from = {
     url: new URL('http://a.test/x#top'),
-    headers: {
+    headers: new Headers({
       Host: 'a.test',
       Authorization: 'Bearer t',
       'Content-Type': 'text/plain',
       'Content-Encoding': 'gzip',
       'X-Trace': '1',
-    },
+    }),
   }
   const step = (status: number, method: string, location: string | null = '/y') =>
     nextRedirectHop({ ...from, status, method, location })
@@ -301,9 +289,9 @@ describe('redirect transition', () => {
       assert.equal(next.method, expected, `${status} ${method}`)
       const dropped = method !== expected
       assert.equal(next.body, dropped ? 'drop' : 'resend')
-      assert.equal('Content-Type' in next.headers, !dropped)
-      assert.equal('Content-Encoding' in next.headers, !dropped)
-      assert.equal('Host' in next.headers, false)
+      assert.equal(next.headers.has('content-type'), !dropped)
+      assert.equal(next.headers.has('content-encoding'), !dropped)
+      assert.equal(next.headers.has('host'), false)
     }
   })
 
@@ -311,11 +299,11 @@ describe('redirect transition', () => {
     const same = step(302, 'GET')
     assert.ok(same.kind === 'follow')
     assert.equal(same.url.href, 'http://a.test/y#top')
-    assert.equal(same.headers.Authorization, 'Bearer t')
+    assert.equal(same.headers.get('authorization'), 'Bearer t')
     const cross = step(302, 'GET', 'http://a.test:81/#own')
     assert.ok(cross.kind === 'follow')
     assert.equal(cross.url.hash, '#own')
-    assert.deepEqual(Object.keys(cross.headers), ['Content-Type', 'Content-Encoding', 'X-Trace'])
+    assert.deepEqual([...cross.headers.keys()], ['content-encoding', 'content-type', 'x-trace'])
     assert.equal(step(302, 'GET', null).kind, 'final')
     assert.equal(step(304, 'GET').kind, 'final')
     assert.equal(step(302, 'GET', 'http://[').kind, 'malformed_location')

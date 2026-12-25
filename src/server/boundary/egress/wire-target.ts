@@ -57,12 +57,12 @@ export interface ConnectTarget {
 }
 
 /**
- * The `http:` origin at the port `origin` dials. Swapping only the scheme would turn an unsaid 443 into 80, so a grant
+ * The `http:` origin at the port `secure` dials. Swapping only the scheme would turn an unsaid 443 into 80, so a grant
  * for port 80 would admit a tunnel to 443.
  */
-export function plaintextTwinOrigin(origin: string): string {
-  const url = new URL(origin)
-  const port = urlDialPort(url)
+export function plaintextTwinOrigin(secure: URL): string {
+  const url = new URL(secure.href)
+  const port = urlDialPort(secure)
   url.protocol = 'http:'
   url.port = String(port)
   return url.origin
@@ -73,9 +73,9 @@ function connectTarget(hostname: string, host: string, rawPort: string): Connect
   if (!Number.isInteger(port) || port < 1 || port > 65_535) return null
   const hostHeader = `${host}:${port}`
   if (!URL.canParse(`https://${hostHeader}`)) return null
-  const secureOrigin = new URL(`https://${hostHeader}`).origin
-  const plaintextOrigin = plaintextTwinOrigin(secureOrigin)
-  return { hostname, port, hostHeader, secureOrigin, plaintextOrigin }
+  const secure = new URL(`https://${hostHeader}`)
+  const plaintextOrigin = plaintextTwinOrigin(secure)
+  return { hostname, port, hostHeader, secureOrigin: secure.origin, plaintextOrigin }
 }
 
 /** Parse a CONNECT request target (RFC 9110 §9.3.6 `host:port`); `null` when it is none. */

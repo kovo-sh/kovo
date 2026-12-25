@@ -19,7 +19,7 @@ const REQUEST_BODY_HEADERS: ReadonlySet<string> = new Set([
 export interface RedirectingHop {
   readonly url: URL
   readonly method: string
-  readonly headers: Readonly<Record<string, string>>
+  readonly headers: Headers
   readonly status: number
   /** The response's `Location`; `null` when it sent none. */
   readonly location: string | null
@@ -35,7 +35,7 @@ export type RedirectTransition =
       readonly method: string
       /** `drop`: the method was rewritten to a bodyless `GET`. */
       readonly body: 'resend' | 'drop'
-      readonly headers: Record<string, string>
+      readonly headers: Headers
     }
 
 /** `303` rewrites everything but `GET` / `HEAD`; `301` / `302` rewrite only `POST`; `307` / `308` rewrite nothing. */
@@ -53,18 +53,16 @@ export function nextRedirectHop(hop: RedirectingHop): RedirectTransition {
 
   const drop = rewritesToGet(hop.status, hop.method)
   const crossOrigin = url.origin !== hop.url.origin
-  const kept = Object.entries(hop.headers).filter(([name]) => {
-    const lower = name.toLowerCase()
-    // `Host` names the previous hop's authority; the next dial derives its own.
-    if (lower === 'host') return false
-    if (crossOrigin && CREDENTIAL_HEADERS.has(lower)) return false
-    return !(drop && REQUEST_BODY_HEADERS.has(lower))
-  })
+  const headers = new Headers(hop.headers)
+  // `Host` names the previous hop's authority; the next dial derives its own.
+  headers.delete('host')
+  if (crossOrigin) for (const name of CREDENTIAL_HEADERS) headers.delete(name)
+  if (drop) for (const name of REQUEST_BODY_HEADERS) headers.delete(name)
   return {
     kind: 'follow',
     url,
     method: drop ? 'GET' : hop.method,
     body: drop ? 'drop' : 'resend',
-    headers: Object.fromEntries(kept),
+    headers,
   }
 }
