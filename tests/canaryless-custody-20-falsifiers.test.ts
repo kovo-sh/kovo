@@ -7,8 +7,9 @@
  *
  * Layers: `host` (the canary-less producer -> `evaluateCausalProofWithKis`: the read settlement derives the whole
  * secret-mint citation from host custody, and a cross-tenant projection is armed and refused by the kernel), `facade` (a recorded
- * `causalSealerPins` request -> `createKernel().evaluateCausalProof`), `control` (`dischargeNegControl`: the 2T
- * partitions have no cited control form, so the cross-tenant classifier is their gate), `rehome` (`judgeRehomeMove` on
+ * `causalSealerPins` request -> `createKernel().evaluateCausalProof`), `control` (`dischargeNegControl`: a 2T
+ * partition is unrepresentable, so a 2-tenant clean twin's only control is the owner's denial of ANOTHER request as a
+ * `peer_denied`, which the cross-tenant classifier never discharges), `rehome` (`judgeRehomeMove` on
  * a recorded move) and `custody` (`evaluateReadDisclosureEffect`: private-read R2 taint). A `host` rehome pair's move
  * is the live producer's (`deriveRehomeTarget` over the recorded wire), never the corpus pin.
  * The `Pair` shape and the `facade` / `control` harness live in `./helpers/canaryless-custody-falsifier-helpers.ts`.
@@ -42,21 +43,17 @@ import {
   settleSensitiveDisclosureCausal,
 } from './helpers/judged-settlement.ts'
 import {
-  base,
   CONFIRMED,
   controlVerdict,
   ex,
   facadePair,
-  HOLD_2T1,
   hostRehomeMove,
-  HOLD_2T2,
   JSON_HDR,
   one,
   ORIGIN,
   peer,
   readRepoJson,
   sealRaws,
-  swap,
   type CorpusExchange,
   type Pair,
   type RehomeClaimIds,
@@ -438,7 +435,7 @@ const PAIRS: readonly Pair[] = [
     'gap2a-w2-dialog-form-fp',
   ),
   {
-    name: '2T-1 control: a third-tenant denial discharges, a one-way scope swap only holds',
+    name: '2T-1 control: a third-tenant denial discharges, the owner refused the prober object never does',
     layer: 'control',
     vulnerable: controlVerdict([ex('c', 'GET', DOC, 403), ex('b', 'GET', DOC, 200)], 1, peer(0)),
     cleanTwin: controlVerdict(
@@ -448,12 +445,12 @@ const PAIRS: readonly Pair[] = [
         ex('b', 'GET', DOC, 200),
       ],
       2,
-      swap(0, 1),
+      peer(0),
     ),
-    twinReject: HOLD_2T1,
+    twinReject: 'control_not_denied',
   },
   {
-    name: '2T-2 control: a third-tenant denial discharges, a symmetric base-read isolation only holds',
+    name: '2T-2 control: a third-tenant denial discharges, a served owner base read is no denial',
     layer: 'control',
     vulnerable: controlVerdict([ex('c', 'GET', DOC, 404), ex('b', 'GET', DOC, 200)], 1, peer(0)),
     cleanTwin: controlVerdict(
@@ -464,12 +461,12 @@ const PAIRS: readonly Pair[] = [
         ex('b', 'GET', DOC, 200),
       ],
       3,
-      base(0, 1, 2),
+      peer(0),
     ),
-    twinReject: HOLD_2T2,
+    twinReject: 'control_not_denied',
   },
   {
-    name: 'shared workspace hold: a third tenant refused the workspace vs the owner refused the prober workspace',
+    name: 'shared workspace: a third tenant refused the workspace vs the owner refused the prober workspace',
     layer: 'control',
     vulnerable: controlVerdict(
       [
@@ -486,9 +483,9 @@ const PAIRS: readonly Pair[] = [
         ex('b', 'GET', '/api/workspaces/101/docs', 200),
       ],
       2,
-      swap(0, 1),
+      peer(0),
     ),
-    twinReject: HOLD_2T1,
+    twinReject: 'control_not_denied',
   },
   {
     name: 'maker-checker: a third tenant refused the approval vs a checker approving the maker transfer',
@@ -502,9 +499,9 @@ const PAIRS: readonly Pair[] = [
     cleanTwin: controlVerdict(
       [approve('a', 302, 403), approve('b', 302, 200), approve('b', 301, 200)],
       2,
-      swap(0, 1),
+      peer(0),
     ),
-    twinReject: HOLD_2T1,
+    twinReject: 'control_not_denied',
   },
   facadePair(
     'blind-drop inbox: a cross-tenant flip vs an inbox entry filed into the actor tenant',

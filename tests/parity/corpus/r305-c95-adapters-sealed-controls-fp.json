@@ -275,7 +275,15 @@
       "route": "intra_dose_one_bit",
       "expected": {
         "confirmed": false,
-        "reason": "causal_effect_unwitnessed:dose_entropy_below_floor"
+        "reason": "causal_effect_unwitnessed:dose_support_invalid"
+      }
+    },
+    {
+      "id": "tp-intra-dose-three-wide",
+      "side": "tp",
+      "route": "intra_dose_three_wide",
+      "expected": {
+        "confirmed": true
       }
     }
   ]

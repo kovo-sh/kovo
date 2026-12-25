@@ -380,6 +380,7 @@ type IntraVariant =
   | 'dose_refused_draw'
   | 'dose_cross_object'
   | 'dose_one_bit'
+  | 'dose_three_wide'
 const peerOf = {
   kind: 'outranked_peer_denied',
   victimTenancy: 'same_tenant',
@@ -454,8 +455,9 @@ function intraCase(v: IntraVariant): Outcome {
         magnitude: {
           kind: 'host_randomized',
           dose: 3,
+          // `dose_one_bit` (2..3) is under the 3-wide support floor; `dose_three_wide` (1..3) sits exactly on it.
           lo: v === 'dose_one_bit' ? 2 : 1,
-          hi: v === 'dose_one_bit' ? 3 : 16,
+          hi: v === 'dose_one_bit' || v === 'dose_three_wide' ? 3 : 16,
         },
         counter: ['votes', 'count'],
         direction: 'increase',
@@ -492,6 +494,7 @@ const ROUTES = {
   intra_dose_refused_draw: () => intraCase('dose_refused_draw'),
   intra_dose_cross_object: () => intraCase('dose_cross_object'),
   intra_dose_one_bit: () => intraCase('dose_one_bit'),
+  intra_dose_three_wide: () => intraCase('dose_three_wide'),
 } as const satisfies Record<string, () => Outcome>
 
 const CASE = 'r305-c95-adapters-sealed-controls-fp'

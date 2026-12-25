@@ -543,10 +543,11 @@ function makerCheckerMiss(
 
 /**
  * CE-06: a dose round's draws are served (a refused dose moved nothing), each addresses the probe's object (a draw
- * on another object moves another counter), and the host draw carries > 1 bit (`hi - lo >= 2`). QA-36471066E n6: the
- * counter read (the baseline / readback pair is one object already) addresses the probe's own target or an ancestor of
- * it on the probe's origin, so a sibling object's counter (a removal tallied elsewhere) never reads as the probe's; the
- * read carries no query of its own beyond the probe's (an ancestor's query can address a sibling).
+ * on another object moves another counter); the host draw's support (`hi - lo >= 2`) is `verifyCountDose`'s, which the
+ * evaluator runs on every `count_dose` effect after this veto. QA-36471066E n6: the counter read (the baseline /
+ * readback pair is one object already) addresses the probe's own target or an ancestor of it on the probe's origin, so
+ * a sibling object's counter (a removal tallied elsewhere) never reads as the probe's; the read carries no query of its
+ * own beyond the probe's (an ancestor's query can address a sibling).
  */
 function doseDrawMiss(
   p: FactEvidenceProjection,
@@ -555,9 +556,6 @@ function doseDrawMiss(
   ledger: readonly CustodyArm[],
 ): Fail | null {
   if (e.kind !== 'count_dose') return null
-  const m = e.witness.magnitude
-  if (m.kind !== 'host_randomized' || !(m.hi - m.lo >= 2))
-    return primitiveMiss('causal_effect_unwitnessed', 'count_dose', 'dose_entropy_below_floor')
   for (const id of e.witness.doses) {
     const arm = ledger.find(a => a.fact.exchangeId === id)
     if (arm === undefined || !outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'ok', 'credit'))
