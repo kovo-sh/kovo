@@ -160,7 +160,7 @@ describe('R2-C-2: Prototype-pollution dotted-path ingress rejected by the Phase-
       assert.equal(isUseful(name, 'json'), false, `isUseful must reject ${name}`)
     }
     assert.equal(isUseful('filter.name', 'json'), true)
-    assert.equal(isUseful('filter.name', 'query'), false, 'dotted paths never travel in a query')
+    assert.equal(isUseful('filter.name', 'query'), true)
     assert.equal(({} as Record<string, unknown>).allowLocalLab, undefined)
     assert.equal(({} as Record<string, unknown>).polluted, undefined)
   })

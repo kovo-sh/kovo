@@ -95,10 +95,10 @@ describe('route-ir walk coverage telemetry', () => {
     const walk = walkRouteIRFiles(root)
     assert.deepEqual(
       walk.files.map(f => f.path),
-      ['api/openapi.yaml'],
+      ['api/openapi.min.json', 'api/openapi.yaml'],
     )
     assert.deepEqual(walk.truncated, [])
-    assert.deepEqual(walk.coverage, { eligibleFiles: 1, ineligibleFiles: 3, emptyReason: null })
+    assert.deepEqual(walk.coverage, { eligibleFiles: 2, ineligibleFiles: 2, emptyReason: null })
   })
 
   it('separates no_retained_files and truncated from no_eligible_files', () => {

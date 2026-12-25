@@ -3,12 +3,14 @@
  * framework's routes come from the AST Program Graph; SDL documents are a wire-schema codec, not a framework scan.
  * Root operations (`Query` / `Mutation` / `Subscription`) come from the one SDL reader, `route-ir/graphql-sdl.ts`.
  */
-import { existsSync, realpathSync } from 'node:fs'
-import { extname, relative, sep } from 'node:path'
+import { existsSync } from 'node:fs'
+import { extname, join } from 'node:path'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import { mintOperationKey } from '../../../protocol/operation-key.ts'
+import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../../core/budgets/run-safety-budgets-repo-topology.ts'
+import { buildRepoTopologyDigest } from '../../repo-topology.ts'
 import { parseGraphqlSdlOperations } from '../../route-ir/graphql-sdl.ts'
-import { readRepoRegularFile, walkRepoFiles } from './repo-files.ts'
+import { readRepoRegularFile } from './repo-files.ts'
 import { NEUTRAL_ENDPOINT_RISK } from './surface-classifier.ts'
 import type { StaticExtractedRoute } from './types.ts'
 
@@ -21,7 +23,7 @@ const SDL_EXTS: Readonly<Record<string, true>> = {
 export const isSdlSourcePath = (path: string): boolean =>
   Object.hasOwn(SDL_EXTS, extname(path).toLowerCase())
 
-/** GraphQL SDL documents from the static snapshot, or a disk walk of `reposDir`; null when unreadable. */
+/** GraphQL SDL documents from the static snapshot, or the ONE topology walk of `reposDir`; null when it is absent. */
 function collectSdlSourceEntries(
   reposDir: string,
   staticSnapshot?: StaticWorkspaceSnapshot,
@@ -34,17 +36,11 @@ function collectSdlSourceEntries(
     return sourceEntries
   }
   if (!reposDir || !existsSync(reposDir)) return null
-  let rootReal: string
-  try {
-    rootReal = realpathSync(reposDir)
-  } catch {
-    return null
-  }
-  for (const fullPath of walkRepoFiles(reposDir)) {
-    if (!isSdlSourcePath(fullPath)) continue
-    const code = readRepoRegularFile(fullPath)
+  for (const rel of buildRepoTopologyDigest(reposDir).repoFiles.split('\n')) {
+    if (!isSdlSourcePath(rel)) continue
+    const code = readRepoRegularFile(join(reposDir, rel), DECLARED_SPEC_MAX_FILE_BYTES)
     if (code === null) continue
-    sourceEntries.push({ rel: relative(rootReal, fullPath).split(sep).join('/'), code })
+    sourceEntries.push({ rel, code })
   }
   return sourceEntries
 }

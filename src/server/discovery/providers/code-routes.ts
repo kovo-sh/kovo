@@ -12,7 +12,6 @@
  * the unattributed count as truncation telemetry. Every monorepo workspace unit stays in scope (the host never guesses
  * which sub-app an origin deploys). Extraction ceilings are forwarded as structured truncation records.
  */
-import { dottedModuleSegment } from '../../core/url/dotted-module-path.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import type { ParamLocation } from '../../../domain.ts'
 import { extractDeclaredRouteIR } from '../route-ir/declared-spec-routes.ts'
@@ -52,7 +51,7 @@ function canonicalHttpOrigin(raw: string): string | null {
 function projectRecord(
   origin: string, r: RouteGuardIRRecord, providerId: string,
 ): { endpoint: EndpointObservation; params: DiscoveredParamCandidate[] } {
-  const method = r.method === 'ALL' ? 'GET' : r.method
+  const { method } = r
   const routeTemplate = normalizeRouteTemplate(r.pathTemplate)
   const params = r.paramSlots.map(s => ({
     origin, method, routeTemplate, name: s.name, location: SLOT_LOCATION[s.location], source: providerId,
@@ -64,7 +63,7 @@ function projectRecord(
 function routeIRDelta(approvedOrigins: readonly string[], result: RouteIRResult, providerId: string): SurfaceDelta {
   const origins = [...new Set(approvedOrigins.map(canonicalHttpOrigin).filter((o): o is string => o !== null))]
   const http = result.records.filter(r =>
-    (r.protocol === 'http' || r.protocol === 'server_action') && r.pathTemplate.startsWith('/') && !dottedModuleSegment(r.pathTemplate))
+    (r.protocol === 'http' || r.protocol === 'server_action') && r.pathTemplate.startsWith('/'))
   const truncations: Phase0TruncationRecord[] = result.truncated.map(t => ({
     providerId, budget: t.budget, limit: t.limit, dropped: t.dropped, ...(t.reason ? { reason: t.reason } : {}),
   }))

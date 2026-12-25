@@ -1,7 +1,7 @@
 /**
  * Stage-1 `$0` structural index + brief-only white-box audit lane (C56 W0 M11a).
  *   1. the live seam's `seedSharedPlane` writes a deterministic `structural-index.jsonl` (declared route / spec /
- *      schema rows projected from the ONE surface walk) beside the topology docs; a black-box seam writes nothing;
+ *      rows projected from the ONE surface walk) beside the topology docs; a black-box seam writes nothing;
  *   2. the index builder is order-independent (byte-identical rows for a shuffled input);
  *   3. the Root brief points at the index docs only when source is mounted and carries no
  *      audit-lane mandate; the host never appends lane text to a sub-worker brief.
@@ -69,7 +69,7 @@ const readIndex = (dir: string): StructuralIndexRow[] =>
     .map(l => JSON.parse(l) as StructuralIndexRow)
 
 describe('stage-1 structural index', () => {
-  it('the live seam seeds route / spec / schema rows from the one walk; black-box seeds nothing', async () => {
+  it('the live seam seeds route / spec rows from the one walk; black-box seeds nothing', async () => {
     const counters: Record<string, number> = {}
     const surface = createSeamSurface({
       runtime: liveHostRuntime,
@@ -97,20 +97,13 @@ describe('stage-1 structural index', () => {
       rows.filter(r => r.kind === 'spec'),
       [{ kind: 'spec', path: 'api/openapi.yaml', operations: 2 }],
     )
-    assert.deepEqual(
-      rows.filter(r => r.kind === 'schema'),
-      [
-        { kind: 'schema', path: 'db/migrations/001.sql', format: '.sql' },
-        { kind: 'schema', path: 'db/schema.graphql', format: '.graphql' },
-      ],
-    )
+    assert.equal(rows.length, routes.length + 1, 'only route and spec rows')
     assert.deepEqual(
       [
         counters['surface.structural_index.routes'],
         counters['surface.structural_index.specs'],
-        counters['surface.structural_index.schemas'],
       ],
-      [2, 1, 2],
+      [2, 1],
     )
 
     const blackShared = tmp('kovo-stage1-bb-')
@@ -143,10 +136,8 @@ describe('stage-1 structural index', () => {
       confidence: 1,
     })
     const records = [rec('POST', '/b', 9), rec('GET', '/a', 2), rec('GET', '/b', 5)]
-    const files = ['z.proto', 'a.ts', 'm.prisma', '']
-    const a = buildStage1StructuralIndex({ repoFiles: files, declaredRoutes: records })
+    const a = buildStage1StructuralIndex({ declaredRoutes: records })
     const b = buildStage1StructuralIndex({
-      repoFiles: [...files].reverse(),
       declaredRoutes: [...records].reverse(),
     })
     assert.equal(JSON.stringify(a), JSON.stringify(b))
@@ -157,8 +148,6 @@ describe('stage-1 structural index', () => {
         'http:GET /b@null',
         'http:POST /b@src/h.ts:3',
         'spec:spec.json',
-        'schema:m.prisma',
-        'schema:z.proto',
       ],
     )
   })
