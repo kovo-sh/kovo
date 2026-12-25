@@ -118,6 +118,8 @@ export interface PlaywrightFormCookie {
   httpOnly?: boolean
   secure?: boolean
   sameSite?: 'Strict' | 'Lax' | 'None'
+  /** The top-level site a CHIPS `Partitioned` cookie is keyed to (Chromium); absent for an unpartitioned cookie. */
+  partitionKey?: string
   /** Playwright expresses cookie expiry in seconds. */
   expires?: number
 }

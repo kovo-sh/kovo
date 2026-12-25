@@ -11,6 +11,7 @@
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import { cookieNameRequiresSecure } from '../custody/lab-cookie-origin.ts'
+import { custodySetCookieLines } from '../custody/set-cookie-lines.ts'
 import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
 import { cookieCodec } from './auth-credential-codec.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
@@ -20,10 +21,18 @@ import type { ValidatedCredentialTarget } from './persona-auth-types.ts'
 const requiresSecure = (line: string): boolean =>
   cookieNameRequiresSecure(line.slice(0, line.indexOf('=')))
 
-/** One `Set-Cookie` line without its `Secure` attribute (the leading `name=value` pair is never an attribute). */
+/**
+ * One `Set-Cookie` line without its `Secure` attribute (the leading `name=value` pair is never an attribute), nor a CHIPS
+ * `Partitioned`, which browsers refuse without `Secure`. No cross-site probe gains the cookie: without `Secure`, a
+ * `SameSite=None` cookie is never seeded, and a `Lax` one rides cross-site only top-level, inside its own partition.
+ */
 function withoutSecureAttribute(line: string): string {
   const [pair = '', ...attributes] = line.split(';')
-  return [pair, ...attributes.filter(attr => attr.trim().toLowerCase() !== 'secure')].join(';')
+  const kept = attributes.filter(attr => {
+    const name = attr.split('=', 1)[0]!.trim().toLowerCase()
+    return name !== 'secure' && name !== 'partitioned'
+  })
+  return [pair, ...kept].join(';')
 }
 
 /**
@@ -63,11 +72,6 @@ export function keepLabSecureCookiesOf(
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
 }
 
-function setCookieLines(value: string | readonly string[] | undefined): string[] {
-  if (value === undefined) return []
-  return typeof value === 'string' ? value.split('\n') : [...value]
-}
-
 /**
  * Origins whose sign-in responses set a `Secure` cookie over plain HTTP off loopback: the browser dropped every such
  * cookie (wire fact from the recorded exchanges, after the lab transform), in first-seen order.
@@ -80,7 +84,8 @@ export function droppedSecureCookieOrigins(exchanges: readonly CapturedExchange[
     if (url.protocol !== 'http:' || isTrustworthyCookieOrigin(url)) continue
     for (const [name, value] of Object.entries(exchange.responseHeaders)) {
       if (name.toLowerCase() !== 'set-cookie') continue
-      if (setCookieLines(value).some(line => cookieCodec.parseSetCookie(line, url)?.secure)) {
+      const lines = custodySetCookieLines(value)
+      if (lines.some(line => cookieCodec.parseSetCookie(line, url)?.secure)) {
         origins.add(url.origin)
       }
     }

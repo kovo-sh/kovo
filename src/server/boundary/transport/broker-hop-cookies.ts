@@ -61,10 +61,9 @@ export function selectVaultHopCookies(
   return { cookies, pathByName }
 }
 
-/** Whether cookie path `a` is more specific than `b` (a trailing `/` adds no specificity). */
+/** Whether cookie path `a` is more specific than `b` (RFC 6265 §5.4 step 2: the longer one, `/app/` over `/app`). */
 export function moreSpecificCookiePath(a: string, b: string): boolean {
-  const length = (path: string) => (path.endsWith('/') ? path.length - 1 : path.length)
-  return length(a) > length(b)
+  return a.length > b.length
 }
 
 /** Merge session-jar cookies with Persona Vault cookies, tracking provenance names cleanly for H1 & H2. */
