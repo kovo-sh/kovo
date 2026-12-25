@@ -41,6 +41,7 @@ import {
   workbookOf,
   type ExportTwin,
 } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
+import { livePhase2Signal } from './helpers/branded-seams.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { exportedArtifactLiveHost } from './helpers/exported-artifact-live-host.ts'
 import { WIRE_ONLY } from './helpers/review-offer.ts'
@@ -685,7 +686,7 @@ await kovo.prove({ probe: () => kovo.user('dan').fetch('${AUDIT}/settings', { me
 
     it('span attestor: a spelling resolves to the canonical span or not at all; every escape is path_escape', async t => {
       const { dir, root } = checkout(t)
-      const pin = await pinRepoIntake(root, join(dir, 'pins'), new AbortController().signal)
+      const pin = await pinRepoIntake(root, join(dir, 'pins'), livePhase2Signal())
       assert.ok(pin.kind === 'pinned', JSON.stringify(pin))
       t.after(() => releaseRepoIntake(pin))
       const cite = (path: string) => {

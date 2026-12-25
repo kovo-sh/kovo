@@ -172,7 +172,7 @@ function verifyOne(
     reason,
   })
   const parsed = parseRepoRelativePath(cite.path)
-  if (parsed.kind === 'rejected') return reject('path_escape')
+  if (parsed.kind !== 'ok') return reject('path_escape')
   const { path } = parsed
   const blob = readCommittedBlob(repo, path)
   if (blob.kind === 'rejected') return reject(blob.reason)

@@ -145,6 +145,10 @@ describe('parseRepoRelativePath', () => {
     for (const raw of ['src/app.ts', './src/app.ts', '/repos/src/app.ts'])
       assert.equal(repoPath(raw), 'src/app.ts')
   })
+  it('names a redundant spelling as respelled, never as ok', () => {
+    for (const raw of ['/repos/./src/app.ts', '././src/app.ts', 'src//app.ts', 'src/./app.ts'])
+      assert.deepEqual(parseRepoRelativePath(raw), { kind: 'respelled', path: 'src/app.ts' }, raw)
+  })
   it('fails closed on escapes, malformed paths and secrets', () => {
     const cases: readonly (readonly [string, string])[] = [
       ['', 'INVALID_PATH'],
@@ -152,8 +156,8 @@ describe('parseRepoRelativePath', () => {
       ['.', 'INVALID_PATH'],
       ['a\\b', 'INVALID_PATH'],
       ['src/a\0.ts', 'INVALID_PATH'],
-      ['src//app.ts', 'INVALID_PATH'],
-      ['././src/app.ts', 'INVALID_PATH'],
+      ['/repos/./', 'INVALID_PATH'],
+      ['/repos/./.env', 'SECRET_PATH'],
       ['../etc/passwd', 'PATH_TRAVERSAL'],
       ['/repos/../etc/passwd', 'PATH_TRAVERSAL'],
       ['src/../../x', 'PATH_TRAVERSAL'],

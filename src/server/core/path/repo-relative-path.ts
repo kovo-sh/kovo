@@ -13,6 +13,8 @@ export type RepoRelativePath = string & { readonly [REPO_RELATIVE_PATH]: true }
 
 export type RepoRelativePathParse =
   | { readonly kind: 'ok'; readonly path: RepoRelativePath }
+  /** A jailed path spelled with redundant `.` or empty segments; `path` is its normalized form. */
+  | { readonly kind: 'respelled'; readonly path: RepoRelativePath }
   | {
       readonly kind: 'rejected'
       readonly code: 'INVALID_PATH' | 'PATH_OUTSIDE_REPO' | 'PATH_TRAVERSAL' | 'SECRET_PATH'
@@ -28,7 +30,10 @@ function withoutMountPrefix(raw: string): string {
   return raw.startsWith(HERE) ? raw.slice(HERE.length) : raw
 }
 
-/** Parse one named path; whatever remains after its one mount prefix must already be normalized (never repaired). */
+/**
+ * Parse one named path. What remains after its one mount prefix is `ok` when already normalized; a redundant spelling is
+ * `respelled`, which a source anchor follows and a citation refuses.
+ */
 export function parseRepoRelativePath(raw: string): RepoRelativePathParse {
   const path = withoutMountPrefix(raw)
   const rejected = (
@@ -40,10 +45,14 @@ export function parseRepoRelativePath(raw: string): RepoRelativePathParse {
   if (path.includes('\\')) return rejected('INVALID_PATH', "use '/' separators, not a backslash")
   if (posix.isAbsolute(path))
     return rejected('PATH_OUTSIDE_REPO', 'pass a path relative to the repository')
-  if (path.split('/').includes('..'))
-    return rejected('PATH_TRAVERSAL', "a '..' segment is forbidden")
-  if (path === '.' || posix.normalize(path) !== path)
-    return rejected('INVALID_PATH', "the path is not normalized (drop './' and '//')")
-  if (isSecretWorkspacePath(path)) return rejected('SECRET_PATH', 'the path names a secret file')
-  return { kind: 'ok', path: path as RepoRelativePath }
+  const segments = path.split('/')
+  if (segments.includes('..')) return rejected('PATH_TRAVERSAL', "a '..' segment is forbidden")
+  const normalized = segments.filter(s => s !== '' && s !== '.').join('/')
+  if (normalized === '') return rejected('INVALID_PATH', 'the path names the repository root')
+  if (isSecretWorkspacePath(normalized))
+    return rejected('SECRET_PATH', 'the path names a secret file')
+  return {
+    kind: normalized === path ? 'ok' : 'respelled',
+    path: normalized as RepoRelativePath,
+  }
 }
