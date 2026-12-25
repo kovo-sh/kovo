@@ -97,7 +97,13 @@ test('real Chromium: a page of the persona opens signed in on every client-reada
   })
   const page = await scoped.visitPage(
     {
-      ...{ origin, pathAndQuery: '/home', persona: 'ada', runId: 'run-custody-ui', assignmentId: 'w1' },
+      ...{
+        origin,
+        pathAndQuery: '/home',
+        persona: 'ada',
+        runId: 'run-custody-ui',
+        assignmentId: 'w1',
+      },
       requestGuard: UNGUARDED_REQUESTS,
     },
     {
