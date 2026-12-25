@@ -3,7 +3,7 @@
  * cookie paths, and the Vault-vs-jar cookie precedence rule. Split out of `broker-jar.ts`, which re-exports them.
  */
 import type { IncomingHttpHeaders } from 'node:http'
-import { headerCI } from '../../core/http/header-read.ts'
+import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { cookieValueStrength } from '../identity/cookie-ablation.ts'
 import { cookieCodec } from '../auth/auth-credential-codec.ts'
@@ -103,9 +103,9 @@ export function jarCookieSupersedesVault(
  */
 export function jarSupersededVaultCookie(
   sent: ReadonlyMap<string, string>,
-  vaultHeaders: Readonly<Record<string, string>>,
+  vaultHeaders: HeaderBag,
 ): boolean {
-  const vault = parseCookieHeaderPairs(headerCI(vaultHeaders, 'cookie') ?? '')
+  const vault = parseCookieHeaderPairs(headerCI(vaultHeaders, 'cookie'))
   return [...vault].some(([name, value]) => sent.has(name) && sent.get(name) !== value)
 }
 

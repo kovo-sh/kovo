@@ -13,7 +13,12 @@ import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { ExecutionPersonaCustody } from '../src/server/orchestration/execution-persona-custody.ts'
 import { Store } from '../src/server/store.ts'
-import { LAB_ORIGIN, type LabWireReply, personaBrokerLab, tick } from './helpers/persona-broker-lab.ts'
+import {
+  LAB_ORIGIN,
+  type LabWireReply,
+  personaBrokerLab,
+  tick,
+} from './helpers/persona-broker-lab.ts'
 
 const DEGRADED = 'broker.persona_auth.degraded'
 const IMPORTED = 'sid=imported-session-one'
