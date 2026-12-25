@@ -38,6 +38,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const CANARY = 'kovo_tc_0123456789abcdef0123456789abcdef'
@@ -152,6 +153,32 @@ describe('PGI W1.11-C1 (a): production runGrantCustody plumbing + KIS hydrate', 
     assert.deepEqual(runGrantCustody.identity, { kind: 'unattested', persona: 'org-b:member' })
     assert.deepEqual(kernelInputs[0]!.freshTenantAttestation, { kind: 'unattested' })
     assert.deepEqual(kernelInputs[0]!.tenantHierarchy, { kind: 'unattested' })
+  })
+
+  it('the sealed transcript holds each exchange once, by id, and never a prior-run grant', () => {
+    const { victimSetupExchange, probeExchange, ...rest } = readInput()
+    const recorded = ex({ exchangeId: 'probe', seq: 2, responseBody: 'transcript copy' })
+    const anon = ex({ exchangeId: 'anon', seq: 3 })
+    const grant = ex({ exchangeId: 'grant', seq: 0 })
+    const recordedGrant = ex({ exchangeId: 'grant-in-round', seq: 4 })
+    const { input } = sealTenancyCanary(testProveHostCore(), {
+      ...rest,
+      victimSetupExchange: victimSetupExchange!,
+      probeExchange,
+      controlExchanges: [anon, anon],
+      anonExchanges: [anon],
+      transcript: [recorded, recordedGrant, { ...recorded, responseBody: 'second copy' }],
+      priorRunGrants: [grant, recordedGrant],
+      bindingLedger: NO_BINDING_LEDGER,
+    })
+    // The transcript's first copy wins, and a slot exchange it lacks follows it in slot order.
+    assert.deepEqual(input.transcript, [recorded, victimSetupExchange, anon])
+    assert.equal(input.probeExchange, recorded)
+    assert.deepEqual(input.controlExchanges, [anon, anon])
+    assert.deepEqual(input.anonExchanges, [anon])
+    assert.deepEqual(input.priorRunGrants, [grant, recordedGrant])
+    assert.equal('beforeReadExchange' in input, false, 'an empty slot stays absent')
+    assert.equal('mutationCanary' in input, false)
   })
 
   it('a recorded custody plane hydrates back into the tenancy kernel input', () => {

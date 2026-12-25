@@ -1,6 +1,6 @@
 /**
- * `field_scope_rls` custody builder (`layer: verify`, synchronous, zero sends): a finished round -> the
- * `field_scope_rls` projector -> the untouched `evaluateFieldScopeRls` (K2a field-scope differential mask). It only
+ * `field_scope_rls` custody builder (`layer: verify`, synchronous, zero sends): a finished round ->
+ * `judgeKernelWithKis` -> the untouched `evaluateFieldScopeRls` (K2a field-scope differential mask). It only
  * assembles sealed facts: the round's recorded exchanges (raw custody from the fact log, host event order, each
  * persona's attested tenant / role), the ONE host-ledger `victimCanary` mint and the anonymous replay of the contract
  * violation (the kernel's public-data veto), which the host records before this builder runs
@@ -14,7 +14,7 @@
  * permutation; mint order) paired with the script's `objectIds`, and the owner mints of those two canaries.
  *
  * The causal `sensitive_disclosure` route shares this settlement kind: its round arrives prepared as a `disclosure` and
- * settles through its own projector (`../disclosure-settlement.ts`).
+ * settles on its own judge (`../disclosure-settlement.ts`).
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import { buildEvidenceFactGraph } from '../../../../kernel/fact-graph/builder.ts'
@@ -40,6 +40,7 @@ import {
 } from '../../prove-oracle-routing.ts'
 import {
   inferPathTemplate,
+  roundProbeOf,
   type RoundExecutionResult,
   type RoundState,
 } from '../../prove-round-state.ts'
@@ -54,24 +55,20 @@ import { roundRoleSlotGap } from '../../prove-role-arity.ts'
 import { roundMembershipDecoys } from '../../prove-membership-decoy-mint.ts'
 import type { OracleModeSpec } from '../../oracle-spec-registry.ts'
 import { settlePreparedDisclosure } from '../disclosure-settlement.ts'
-import { settleThroughProjector, type LiveCustody } from '../live-settlement.ts'
+import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
 type FieldScopeInput = Parameters<BoundKernel['evaluateFieldScopeRls']>[0]
-type FieldScopeCustody = LiveCustody<
-  FieldScopeInput,
-  ReturnType<BoundKernel['evaluateFieldScopeRls']>
->
 
 /**
  * A round's reading before the kernel: already settled (a host gap), or armed on the exchange whose anonymous replay
- * the kernel vetoes on. `seal` reads the transcript when called, so it holds the replay once the host recorded it.
+ * the kernel vetoes on. `judge` reads the transcript when called, so it holds the replay once the host recorded it.
  */
 type FieldScopeRound =
-  | Extract<FieldScopeCustody, { readonly kind: 'settled' }>
+  | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
   | {
       readonly kind: 'armed'
       readonly anonProbe: RecordedProveExchange
-      readonly seal: () => FieldScopeCustody
+      readonly judge: () => RoundExecutionResult
     }
 
 export const settle = (ctx: PreparedSettlementContext): RoundExecutionResult =>
@@ -79,10 +76,21 @@ export const settle = (ctx: PreparedSettlementContext): RoundExecutionResult =>
     ? settlePreparedDisclosure(ctx, ctx.prepared.disclosure)
     : settleFieldScope(ctx)
 
-const settleFieldScope = settleThroughProjector('field_scope_rls', ctx => {
+function settleFieldScope(ctx: ProjectorSettlementContext): RoundExecutionResult {
   const round = fieldScopeRoundOf(ctx)
-  return round.kind === 'settled' ? round : round.seal()
-})
+  return round.kind === 'settled' ? round.result : round.judge()
+}
+
+/** The kernel's verdict on the round's sealed fact graph and claim (no KIS codec: accounted for by the round's probe). */
+function judgeFieldScope(core: ProveHostCore, state: RoundState, input: FieldScopeInput) {
+  const probe = roundProbeOf(state)
+  return judgeKernelWithKis(core, {
+    family: ORACLE,
+    evaluate: () => core.kernel.evaluateFieldScopeRls(input),
+    veto: () => null,
+    capture: () => ({ kind: 'direct', probeIds: probe ? [probe.exchangeId] : [] }),
+  }).verdict
+}
 
 /** The exchange the host replays anonymously before this round settles (`null`: a host gap settles it, nothing is sent). */
 export function fieldScopeAnonProbeOf(
@@ -202,7 +210,7 @@ function membershipRoundOf(
     { ...decoys[0]!.pair, objectId: objectIds[0] },
     { ...decoys[1]!.pair, objectId: objectIds[1] },
   ]
-  const seal = (): FieldScopeCustody => {
+  const judge = (): RoundExecutionResult => {
     const graph = buildEvidenceFactGraph({
       exchanges: roundFactExchanges(core, state).map(ex => scopedFactExchange(core, ex)),
       mintedCanaries: [m1, m2].map((mint, i) => ({
@@ -211,7 +219,7 @@ function membershipRoundOf(
         objectId: objectIds[i]!,
       })),
     })
-    const custody: FieldScopeInput = {
+    const verdict = judgeFieldScope(core, state, {
       graph,
       claim: {
         witness: {
@@ -227,34 +235,28 @@ function membershipRoundOf(
           },
         },
       },
-    }
+    })
     const resolvedPath = normalizePathTemplate(t1.path)
-    return {
-      kind: 'sealed',
-      custody,
-      relay: verdict => {
-        if (!verdict.confirmed)
-          return rejectedSettlement(
-            resolvedPath,
-            machineCode('field_scope_rls_rejected', verdict.rejectedBy),
-            verdict.reason,
-            ORACLE,
-          )
-        return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
-          oracle: verdict.oracleId,
-          mechanism: verdict.mechanism,
-          vulnClass: resolveOracleRoute(ORACLE)?.kernelVulnClass,
-          evidence: verdict.evidence,
-          exchangeIds: [
-            m1.mintExchangeId,
-            m2.mintExchangeId,
-            ...[b0, t1, f1, f2, t2, b1].map(ex => ex.exchangeId),
-          ],
-        })
-      },
-    }
+    if (!verdict.confirmed)
+      return rejectedSettlement(
+        resolvedPath,
+        machineCode('field_scope_rls_rejected', verdict.rejectedBy),
+        verdict.reason,
+        ORACLE,
+      )
+    return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
+      oracle: verdict.oracleId,
+      mechanism: verdict.mechanism,
+      vulnClass: resolveOracleRoute(ORACLE)?.kernelVulnClass,
+      evidence: verdict.evidence,
+      exchangeIds: [
+        m1.mintExchangeId,
+        m2.mintExchangeId,
+        ...[b0, t1, f1, f2, t2, b1].map(ex => ex.exchangeId),
+      ],
+    })
   }
-  return { kind: 'armed', anonProbe: t1, seal }
+  return { kind: 'armed', anonProbe: t1, judge }
 }
 
 /**
@@ -330,7 +332,7 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
       ),
     )
 
-  const seal = (): FieldScopeCustody => {
+  const judge = (): RoundExecutionResult => {
     const graph = buildEvidenceFactGraph({
       exchanges: roundFactExchanges(core, state).map(ex => scopedFactExchange(core, ex)),
       mintedCanaries: [
@@ -341,7 +343,7 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
         },
       ],
     })
-    const custody: FieldScopeInput = {
+    const verdict = judgeFieldScope(core, state, {
       graph,
       claim: {
         canary: mint.value,
@@ -350,31 +352,25 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
         privilegedExchangeId: priv.exchangeId,
         witnessExchangeId: probe.exchangeId,
       },
-    }
+    })
     const resolvedPath = normalizePathTemplate(probe.path)
-    return {
-      kind: 'sealed',
-      custody,
-      relay: verdict => {
-        if (!verdict.confirmed)
-          return withRejectFacts(
-            rejectedSettlement(
-              resolvedPath,
-              machineCode('field_scope_rls_rejected', verdict.rejectedBy),
-              verdict.reason,
-              ORACLE,
-            ),
-            binary,
-          )
-        return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
-          oracle: verdict.oracleId,
-          mechanism: verdict.mechanism,
-          vulnClass: resolveOracleRoute(ORACLE)?.kernelVulnClass,
-          evidence: verdict.evidence,
-          exchangeIds: [priv.exchangeId, ...verdict.evidence.maskExchangeIds, probe.exchangeId],
-        })
-      },
-    }
+    if (!verdict.confirmed)
+      return withRejectFacts(
+        rejectedSettlement(
+          resolvedPath,
+          machineCode('field_scope_rls_rejected', verdict.rejectedBy),
+          verdict.reason,
+          ORACLE,
+        ),
+        binary,
+      )
+    return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
+      oracle: verdict.oracleId,
+      mechanism: verdict.mechanism,
+      vulnClass: resolveOracleRoute(ORACLE)?.kernelVulnClass,
+      evidence: verdict.evidence,
+      exchangeIds: [priv.exchangeId, ...verdict.evidence.maskExchangeIds, probe.exchangeId],
+    })
   }
-  return { kind: 'armed', anonProbe: probe, seal }
+  return { kind: 'armed', anonProbe: probe, judge }
 }
