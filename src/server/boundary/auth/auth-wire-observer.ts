@@ -205,7 +205,7 @@ export function buildObservedHeaderMaps(
     !hasAuthorization(observedHeaders) ||
     (multiOrigin && !hasAuthorization(byOrigin.get(primaryOrigin)))
   ) {
-    const jwt = storageStateTokenCandidates(storageState, new Set([primaryOrigin]))[0]?.value
+    const jwt = storageStateTokenCandidates(storageState, origin => origin === primaryOrigin)[0]?.value
     if (jwt) {
       if (!hasAuthorization(observedHeaders)) observedHeaders.Authorization = `Bearer ${jwt}`
       if (multiOrigin && !hasAuthorization(byOrigin.get(primaryOrigin))) {

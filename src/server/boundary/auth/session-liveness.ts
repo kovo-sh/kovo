@@ -484,7 +484,6 @@ export {
   bindWireTruthBearers,
   classifyStorageToken,
   collectStorageTokenCandidates,
-  harvestStorageTokenCandidates,
   isJwtShaped,
   observeWireBearer,
   selectLoginWireTruthBearers,

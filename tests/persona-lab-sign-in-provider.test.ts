@@ -560,6 +560,7 @@ function clerkSignInBrowser(
     addInitScript: async () => undefined,
     routeWebSocket: async () => undefined,
     newPage: async () => page,
+    storageState: async () => ({ cookies: [], origins: [] }),
     cookies: async () =>
       current() === 'done'
         ? [

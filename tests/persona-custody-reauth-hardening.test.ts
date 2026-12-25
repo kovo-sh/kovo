@@ -620,6 +620,7 @@ function formLoginBrowser(appOrigin: string): AuthBrowserDriver {
       addInitScript: async () => {},
       routeWebSocket: async () => {},
       newPage: async () => page,
+      storageState: async () => ({ cookies: [], origins: [] }),
       cookies: async () =>
         cookie ? [{ name: 'sid', value: cookie, domain: '127.0.0.1', path: '/' }] : [],
       close: async () => {},

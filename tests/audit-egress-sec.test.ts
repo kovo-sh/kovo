@@ -936,6 +936,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
                 evaluate: async () => ({ captcha: false, mfa: false }) as never,
                 close: async () => undefined,
               }),
+              storageState: async () => ({ cookies: [], origins: [] }),
               cookies: async () => [{ name: 'sid', value: 'form_cookie_value_9988', domain: 'app.example.com', path: '/', httpOnly: true, secure: true }],
               close: async () => undefined,
             }

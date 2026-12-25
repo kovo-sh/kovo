@@ -249,6 +249,7 @@ async function signInDroppingCookie(
         async addInitScript() {},
         async routeWebSocket() {},
         newPage: async () => page,
+        storageState: async () => ({ cookies: [], origins: [] }),
         cookies: async () => [],
         async close() {},
       }

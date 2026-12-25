@@ -86,6 +86,7 @@ export async function formPageBrowser(): Promise<AuthBrowserDriver> {
     }))
   const context = {
     ...{ route: async () => {}, addInitScript: async () => {}, routeWebSocket: async () => {} },
+    storageState: async () => ({ cookies: [], origins: [] }),
     ...{ newPage: async () => page, cookies, close: async () => {} },
   }
   return {

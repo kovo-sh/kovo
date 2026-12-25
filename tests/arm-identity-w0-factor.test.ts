@@ -147,6 +147,7 @@ function otpSignInBrowser(origin: string, codes: string[]): AuthBrowserDriver {
   }
   const context = {
     ...{ route: async () => undefined, newPage: async () => page },
+    storageState: async () => ({ cookies: [], origins: [] }),
     ...{ cookies: async () => [cookie], close: async () => undefined },
   }
   return {

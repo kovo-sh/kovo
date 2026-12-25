@@ -244,6 +244,7 @@ test('browser_session: French login page logs in structurally; cookie provenance
         async addInitScript() {},
         async routeWebSocket() {},
         newPage: async () => page,
+        storageState: async () => ({ cookies: [], origins: [] }),
         cookies: async () =>
           sid ? [{ name: 'sid', value: sid, domain: '127.0.0.1', path: '/' }] : [],
         async close() {},

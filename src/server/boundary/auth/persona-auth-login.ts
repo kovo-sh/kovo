@@ -25,7 +25,7 @@ import {
   type SignedIn,
 } from './browser-login-session.ts'
 import { openAuthBrowserSession, type AuthBrowserSession } from './auth-browser-session.ts'
-import type { MintedPersonaSession } from '../custody/vault.ts'
+import { normalizePlaywrightStorageState, type MintedPersonaSession } from '../custody/vault.ts'
 import { cookieAppliesToOrigin } from '../custody/vault-bundle.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import { openLabVendorRelay } from '../browser/lab-vendor-relay.ts'
@@ -36,11 +36,12 @@ import { chooseSubmitControl, LOGIN_AFFORDANCES } from './login-affordances.ts'
 import type { SignInResponder } from './login-observation.ts'
 import {
   allowedHostnames,
-  captureStorageSnapshot,
   isOriginInScope,
   personaCookieRecords,
+  storageByOriginInScope,
 } from './persona-auth-cookies.ts'
-import { harvestStorageTokenCandidates, selectLoginWireTruthBearers } from './session-liveness.ts'
+import { selectLoginWireTruthBearers, storageStateTokenCandidates } from './session-liveness.ts'
+import { readContextStorageState } from './context-storage-state.ts'
 import {
   installFormContextEgressGuards,
   installFormLoginRouteGuard,
@@ -601,9 +602,16 @@ export async function browserLoginStrategy(
       declared: ext.headers ?? {},
     })
     const { provenOrigins } = settled
-    const storage = await harvestStorageTokenCandidates(page)
+    // Every in-scope origin's own storage: its tokens are candidates for that origin only, below what the wire showed.
+    const storageState = normalizePlaywrightStorageState(
+      await readContextStorageState(context, page),
+    )
+    const storage = storageStateTokenCandidates(
+      storageState,
+      whenCanonicalOrigin(origin => isOriginInScope(origin, persona.originAllowlist)),
+    )
     const storageTokens = storage.map(candidate => candidate.value)
-    const storageByOrigin = await captureStorageSnapshot(page, persona.originAllowlist)
+    const storageByOrigin = storageByOriginInScope(storageState, persona.originAllowlist)
     // Value-flow sign-in custody: the capture exchange that carried the vault password into a consumed credential.
     const capture = await observer.settleCustody()
     // Token headers seen on the wire are that origin's credential: its storage never adds a guessed bearer beside them.

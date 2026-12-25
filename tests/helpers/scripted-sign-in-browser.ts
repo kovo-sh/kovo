@@ -8,6 +8,7 @@ import {
   PersonaAuthManager,
   type PersonaAuthManagerOptions,
 } from '../../src/server/boundary/auth/persona-auth.ts'
+import type { PlaywrightStorageState } from '../../src/server/boundary/custody/vault-types.ts'
 import type { SignInTimers } from '../../src/server/boundary/auth/sign-in-page-activity.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../src/server/core/budgets/run-safety-budgets-auth.ts'
 import { fakeRoleButtons } from './fake-sign-in-page.ts'
@@ -25,6 +26,8 @@ export interface PageScript {
   readonly signedIn: (send: Send, answer: { res: Response; body: string }) => Promise<unknown>
   readonly cookies: ReadonlyArray<{ name: string; value: string }>
   readonly oneTimeCode?: true
+  /** What each origin's web storage holds once signed in (none when absent). */
+  readonly storage?: PlaywrightStorageState['origins']
 }
 
 /** A sign-in page over real HTTP: submitting the password form runs the app's script (sign in, then its API calls). */
@@ -94,6 +97,7 @@ export function scriptedSignInBrowser(
       }
       return self
     }
+    const stored = () => (signedIn ? (script.storage ?? []) : [])
     const page = {
       goto: async () => null,
       waitForTimeout: async () => {},
@@ -104,7 +108,13 @@ export function scriptedSignInBrowser(
         if (event === 'response') listeners.push(listener)
         if (event === 'request') requestListeners.push(listener)
       },
-      evaluate: async () => [],
+      // Playwright's own snapshot has no `sessionStorage`: the page is asked for its origin's.
+      evaluate: async () =>
+        Object.fromEntries(
+          (stored().find(entry => entry.origin === origin)?.sessionStorage ?? []).map(
+            ({ name, value }) => [name, value],
+          ),
+        ),
       close: async () => {},
     }
     const cookies = script.cookies.map(cookie => ({
@@ -114,6 +124,10 @@ export function scriptedSignInBrowser(
     }))
     const context = {
       ...{ route: async () => {}, addInitScript: async () => {}, routeWebSocket: async () => {} },
+      storageState: async () => ({
+        cookies: [],
+        origins: stored().map(({ sessionStorage: _tabOnly, ...entry }) => entry),
+      }),
       ...{ newPage: async () => page, cookies: async () => cookies, close: async () => {} },
     }
     return {

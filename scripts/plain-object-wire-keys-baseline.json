@@ -32,15 +32,6 @@
         ]
       }
     ],
-    "src/server/boundary/auth/persona-auth-cookies.ts": [
-      {
-        "symbol": "captureStorageSnapshot.captured.read",
-        "binding": "values",
-        "uses": [
-          "values[key] ="
-        ]
-      }
-    ],
     "src/server/boundary/browser/har-scratch-sink.ts": [
       {
         "symbol": "scrubHeaders",

@@ -242,8 +242,7 @@ describe('v6-auth', () => {
       frames: () => [{ url: () => options.finalUrl }],
       evaluate: async (fn: () => unknown) => {
         const source = fn.toString()
-        if (source.includes('looksJwt') || source.includes('JWT_SHAPE') || source.includes('shape.test')) return []
-        if (source.includes('localStorage') || source.includes('sessionStorage')) return options.storage ?? {}
+        if (source.includes('sessionStorage')) return options.storage?.sessionStorage ?? {}
         return null
       },
       locator: (selector: string) => svgSelectors(selector),
@@ -256,6 +255,15 @@ describe('v6-auth', () => {
       addInitScript: async () => undefined,
       routeWebSocket: async () => undefined,
       newPage: async () => page,
+      storageState: async () => ({
+        cookies: [],
+        origins: [
+          {
+            origin: new URL(currentUrl).origin,
+            localStorage: Object.entries(options.storage?.localStorage ?? {}).map(([name, value]) => ({ name, value })),
+          },
+        ],
+      }),
       cookies: async () => options.cookies ?? [],
       close: async () => undefined,
     }
@@ -465,7 +473,8 @@ describe('v6-auth', () => {
     })
     // Runtime authOrigins outside the existing allowlist are ignored by the traversal guard.
     const result = await manager.authenticatePersona(storage, projectId, persona.id)
-    assert.equal(result.headerType, 'cookie')
+    // The access token the app stored is its bearer beside the cookie: the page never sent another one.
+    assert.equal(result.headerType, 'bearer')
     assert.equal(result.adapterUsed, 'browser_session')
     assert.equal(mock.ssoClicked(), true, 'a page without credential inputs hands off through its SSO link')
 
@@ -484,7 +493,11 @@ describe('v6-auth', () => {
     const fresh = resolvedPersona(storage, projectId, persona.id)
     assert.ok(fresh.session?.bundle?.cookies?.some(cookie => cookie.name === 'app_session' && cookie.httpOnly === true))
     assert.deepEqual(fresh.session?.bundle?.storageByOrigin?.[appOrigin]?.localStorage, { 'app.access_token': 'storage-token-value-123456' })
-    assert.deepEqual(buildPersonaHeader(fresh, appOrigin), { Cookie: 'app_session=sso-session-cookie-value-445566' })
+    assert.deepEqual(buildPersonaHeader(fresh, appOrigin), {
+      Authorization: 'Bearer storage-token-value-123456',
+      Cookie: 'app_session=sso-session-cookie-value-445566',
+    })
+    assert.equal(buildPersonaHeader(fresh, requireCanonicalOrigin(idpOrigin))?.Authorization, undefined)
 
     // Route guard: IdP navigation continues, non-allowlisted identity providers are aborted —
     // even when named in a runtime authOrigins list.
