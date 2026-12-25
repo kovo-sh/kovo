@@ -33,7 +33,8 @@
  * Every row's generator and check (each loads the TypeScript compiler) runs through post-job-remote-offload.mts: on
  * a pool remote when this host's `local` node is disabled for heavy compute (the regenerated file copied back into
  * the merge worktree; a `pool_saturated` pick waits (post-job-capacity-wait.mts); no remote = fail closed), else
- * serialized under the row's host-wide post-job lock. Only the trusted kernel review runs inline here.
+ * serialized under the row's host-wide post-job lock. Only the trusted kernel review runs inline here. Both block this
+ * process: the consumer runs its preflight and compose steps in a child (merge-train-compose-child.mts).
  *
  * CLI (merge-stream.sh; a merge of <branch> onto <base> is in progress and conflicted in <wt>):
  *   node scripts/lib/merge-train-manifest-conflict.mts --worktree <wt> --base <sha> --branch <name> --deps-source <repo>

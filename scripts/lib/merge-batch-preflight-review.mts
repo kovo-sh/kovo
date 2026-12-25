@@ -15,7 +15,7 @@ import {
   type KernelReviewResult,
   reviewOutcome,
 } from './merge-infra-verdict.mts'
-import { resolveManifestConflict } from './merge-train-manifest-conflict.mts'
+import { resolveManifestConflictInChild } from './merge-train-compose-child.mts'
 
 type Member = { readonly name: string; readonly sha: string }
 
@@ -61,13 +61,13 @@ export async function settlePreflightViolation(o: {
   const { worktree, startBase, member } = o
   try {
     git(worktree, ['reset', '--hard', '-q', startBase])
-    const pm = preflightMergeStep({
+    const pm = await preflightMergeStep({
       worktree,
       base: startBase,
       branch: member,
       depsSource: o.repo,
       env: o.env,
-      resolve: resolveManifestConflict,
+      resolve: resolveManifestConflictInChild,
     })
     switch (pm.kind) {
       case 'fault':

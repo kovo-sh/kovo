@@ -66,10 +66,10 @@ export function composeMergeStep(o: {
 
 /**
  * The batch preflight merge of `branch` into the preflight worktree (HEAD = `base`). `merge` exit 1 is a conflict,
- * which `resolve` (merge-train-manifest-conflict `resolveManifestConflict`) settles; any unmerged outcome resets the
+ * which `resolve` (merge-train-compose-child `resolveManifestConflictInChild`) settles; any unmerged outcome resets the
  * worktree to `base`. Never reads a faulted git or a faulted resolution as CONFLICT_DEFERRED.
  */
-export function preflightMergeStep(o: {
+export async function preflightMergeStep(o: {
   readonly worktree: string
   readonly base: string
   readonly branch: Member
@@ -81,8 +81,8 @@ export function preflightMergeStep(o: {
     readonly branch: string
     readonly depsSource: string
     readonly env: Env
-  }) => ManifestRegenOutcome
-}): PreflightStep {
+  }) => ManifestRegenOutcome | Promise<ManifestRegenOutcome>
+}): Promise<PreflightStep> {
   const { worktree, base, branch } = o
   const message = `Merge ${branch.name} (merge batch preflight)`
   const m = git(worktree, ['merge', '--no-edit', '-q', '-m', message, branch.sha], {
@@ -100,7 +100,7 @@ export function preflightMergeStep(o: {
   }
   if (v.value === 0) return { kind: 'merged' }
   const env = { ...process.env, ...o.env }
-  const rr = o.resolve({ worktree, base, branch: branch.name, depsSource: o.depsSource, env })
+  const rr = await o.resolve({ worktree, base, branch: branch.name, depsSource: o.depsSource, env })
   if (rr.ok) return { kind: 'merged' }
   reset()
   return unresolved(rr)
