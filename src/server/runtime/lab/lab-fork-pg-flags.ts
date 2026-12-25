@@ -75,10 +75,26 @@ const STATEMENT_JOURNAL_SETTINGS = [
   // A statement the server rejects (a syntax error never reaches `log_statement`) is journaled only as its `ERROR`
   // row's `query` column, and only while `log_min_error_statement` is `error` or lower.
   'log_min_error_statement=error',
-  // Bound values ride an execute row's `detail` (`parameters: $1 = '...'`) and a failed Bind's `context` unmasked.
-  'log_parameter_max_length=-1',
-  'log_parameter_max_length_on_error=-1',
 ] as const
+
+/**
+ * Journal settings only some servers have, set to `-1` where the live one lists them: bound values ride an execute row's
+ * `detail` (`parameters: $1 = '...'`) and a failed Bind's `context` unmasked. A server without them (PostgreSQL 12) never
+ * cuts a bound value, and refuses to start on a name it does not know.
+ */
+// @syntactic-regex: wire-grammar PostgreSQL server setting names — argv grammar, never a semantic classification
+const PARAMETER_JOURNAL_SETTINGS = [
+  'log_parameter_max_length',
+  'log_parameter_max_length_on_error',
+] as const
+
+/**
+ * Which {@link PARAMETER_JOURNAL_SETTINGS} the live server has, one name per line. Only these are asked: `pg_settings`
+ * hides superuser-only ones (`log_directory`, `log_filename`) from any other login, though every server has them.
+ */
+export const PG_PARAMETER_JOURNAL_SQL =
+  'SELECT name FROM pg_catalog.pg_settings WHERE name IN ' +
+  `(${PARAMETER_JOURNAL_SETTINGS.map(name => `'${name}'`).join(', ')})`
 
 /**
  * Journal settings a superuser may override per role or per database (`ALTER ROLE ... SET`): the fence clears them.
@@ -93,8 +109,7 @@ const JOURNAL_SESSION_SETTINGS = [
   'log_error_verbosity',
   'log_min_messages',
   'log_min_error_statement',
-  'log_parameter_max_length',
-  'log_parameter_max_length_on_error',
+  ...PARAMETER_JOURNAL_SETTINGS,
 ] as const
 
 /**
@@ -223,9 +238,17 @@ export function restorePgServerArgs(args: readonly string[]): readonly string[] 
 export const pgCtlOptions = (args: readonly string[]): string =>
   args.map(arg => `'${arg.replaceAll("'", "'\\''")}'`).join(' ')
 
-/** The clone's statement-journal arguments, after the live passthrough (the last `-c` of a setting wins). */
-export const pgStatementJournalArgs = (): readonly string[] =>
-  STATEMENT_JOURNAL_SETTINGS.flatMap(setting => ['-c', setting])
+/**
+ * The clone's statement-journal arguments, after the live passthrough (the last `-c` of a setting wins), over the live
+ * server's answer to {@link PG_PARAMETER_JOURNAL_SQL}.
+ */
+export function pgStatementJournalArgs(parameterAnswer: string): readonly string[] {
+  const listed = new Set(parameterAnswer.split('\n').map(name => name.trim()))
+  const parameters = PARAMETER_JOURNAL_SETTINGS.filter(name => listed.has(name))
+  return [...STATEMENT_JOURNAL_SETTINGS, ...parameters.map(name => `${name}=-1`)].flatMap(
+    setting => ['-c', setting],
+  )
+}
 
 /**
  * The role-override fence the `S_0` restore runs after the dump: every `pg_db_role_setting` override of a journal

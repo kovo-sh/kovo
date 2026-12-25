@@ -243,13 +243,17 @@ export function mysqlForkEngine(input: {
   const currentUser = input.currentUser ?? (admin ? 'root@localhost' : 'app@%')
   const accounts = input.accounts ?? stockAccounts(flavor)
   const prefix = flavor === 'mariadb' ? 'MARIADB' : 'MYSQL'
-  const version = flavor === 'mariadb' ? '11.4.2-MariaDB-ubu2404' : '8.4.2'
+  // `mysql.role_edges`, `print_identified_with_as_hex` and the X plugin came with MySQL 8: naming one elsewhere fails.
+  const mysql8 = flavor === 'mysql' && input.persisted !== null
+  const version =
+    flavor === 'mariadb' ? '11.4.2-MariaDB-ubu2404' : mysql8 ? '8.4.2' : '5.7.44'
   const socket = flavor === 'mariadb' ? '/run/mysqld/mysqld.sock' : '/var/run/mysqld/mysqld.sock'
   const isServer = (container: string): boolean =>
     input.servers.some(h => h.container === container)
   const rows = (lines: readonly (readonly string[])[]): string =>
     lines.map(cols => `${cols.join('\t')}\n`).join('')
   function statementsFor(sql: string): string | undefined {
+    if (sql.includes('print_identified_with_as_hex') && !mysql8) return undefined
     const parts = sql.split('; ').filter(p => !p.startsWith('SET SESSION'))
     const out: string[] = []
     for (const part of parts) {
@@ -287,7 +291,14 @@ export function mysqlForkEngine(input: {
         ],
       ])
     if (sql === "SHOW VARIABLES WHERE Variable_name = 'mysqlx_socket'")
-      return flavor === 'mysql' ? rows([['mysqlx_socket', '/var/run/mysqld/mysqlx.sock']]) : ''
+      return mysql8 ? rows([['mysqlx_socket', '/var/run/mysqld/mysqlx.sock']]) : ''
+    if (sql === "SHOW VARIABLES WHERE Variable_name = 'print_identified_with_as_hex'")
+      return mysql8 ? rows([['print_identified_with_as_hex', 'OFF']]) : ''
+    if (
+      sql ===
+      "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'mysql' AND TABLE_NAME = 'role_edges'"
+    )
+      return mysql8 ? rows([['role_edges']]) : ''
     if (sql.startsWith("SHOW GLOBAL VARIABLES WHERE Variable_name IN ('read_only', "))
       return rows(writeRefusalRows(flavor, input.writeRefusals ?? {}))
     const saved = input.persisted === undefined ? [] : input.persisted
@@ -305,7 +316,7 @@ export function mysqlForkEngine(input: {
     if (sql === `SELECT User, Host, ${flavor === 'mariadb' ? 'is_role' : "'N'"} FROM mysql.user`)
       return rows(accounts.map(a => [a.user, a.role ? '' : a.host, a.role ? 'Y' : 'N']))
     if (sql === 'SELECT FROM_USER, FROM_HOST FROM mysql.role_edges')
-      return rows(input.roleEdges ?? [])
+      return mysql8 ? rows(input.roleEdges ?? []) : undefined
     if (sql === 'SELECT name, dl FROM mysql.plugin WHERE name IN (SELECT plugin FROM mysql.user)')
       return rows(input.plugins ?? [])
     if (sql.startsWith("SELECT JSON_OBJECT('n', SCHEMA_NAME)"))
@@ -343,6 +354,8 @@ export function mysqlForkEngine(input: {
     if (verb === 'run') {
       const name = nameOf(argv)
       if (name.startsWith('kovo-lab-mys0init-')) {
+        if (flavor === 'mysql' && !mysql8 && argv.some(a => a.includes('X=--mysqlx')))
+          throw new Error("[ERROR] unknown variable 'mysqlx=0'")
         engine.mysqlS0Inits.push([...argv])
         return ''
       }
