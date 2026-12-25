@@ -215,7 +215,10 @@ describe('root `GET /` Link: rel="service-desc"', () => {
     })
     const asked = [walled, crossTarget, redirected]
     // `foreign` is readable (the redirect is followed) but serves no document at its own declared location.
-    const { handoff, endpoints } = await discover(t, [...asked, foreign].map(a => a.origin))
+    const { handoff, endpoints } = await discover(
+      t,
+      [...asked, foreign].map(a => a.origin),
+    )
     for (const { origin, sent } of asked) {
       assert.deepEqual(handoff.rootServiceDescPathsByOrigin[origin], [])
       assert.ok(!sent.includes('/hidden'))
