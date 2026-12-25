@@ -11,12 +11,7 @@ const FILES = [
   { rel: 'app_a/urls.py', ext: '.py', text: "path('api/users/<int:pk>/', view)" },
   { rel: 'src/routes.ts', ext: '.ts', text: 'app.get("/a", a)\napp.get("/b", b)' },
 ]
-const SORTED = [
-  'app_a/urls.py',
-  'lib/plain.ts',
-  'src/routes.ts',
-  'src/users/users.controller.ts',
-]
+const SORTED = ['app_a/urls.py', 'lib/plain.ts', 'src/routes.ts', 'src/users/users.controller.ts']
 const indexOf = (files: typeof FILES) =>
   indexSourceModules('/repo', () => ({ files, truncated: false, oversizeSkipped: 0 }))
 

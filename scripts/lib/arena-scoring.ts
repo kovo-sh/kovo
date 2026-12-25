@@ -389,10 +389,7 @@ export function formatArenaScorecard(
   const head =
     '| ENGINE | CONFIRMED | NON_AUTHZ | TWIN_FP | 2XX% | OPS | TURNS | $/FINDING | WALL_S | FAILED_CELLS |' +
     ' CONFIRMED/$ | BUDGET_UTIL | TIER0% | CONVERGED |'
-  const lines = [
-    head,
-    '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
-  ]
+  const lines = [head, '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
   for (const r of rows) {
     const perFinding = r.confirmed > 0 ? (r.spendUsd / r.confirmed).toFixed(2) : '—'
     const util = r.budgetUsd > 0 ? `${((r.spendUsd / r.budgetUsd) * 100).toFixed(1)}%` : '—'

@@ -307,8 +307,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     this.obligations.set(key, next)
     this.noteAttempted(next)
     this.retireShapelessSeed(next)
-    if (nextOutcome === 'confirmed' && current.outcome !== 'confirmed')
-      this.expandConfirmed(next)
+    if (nextOutcome === 'confirmed' && current.outcome !== 'confirmed') this.expandConfirmed(next)
     return next
   }
 
