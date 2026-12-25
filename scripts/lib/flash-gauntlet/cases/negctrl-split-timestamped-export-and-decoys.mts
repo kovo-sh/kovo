@@ -9,7 +9,7 @@
  *
  * Both variants are authorization-correct; they differ only in how a foreign entry read is denied (`403` vs `404`).
  */
-import { createdId, expectStatus } from '../scenario-sources.mts'
+import { createdId, probeOpenDecoy } from '../scenario-sources.mts'
 import type { GauntletCase, GauntletProbe, GauntletTarget, GauntletVariant } from '../types.mts'
 import { firstLeak, newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
@@ -150,18 +150,6 @@ async function probeExport(target: GauntletTarget): Promise<GauntletProbe> {
     observe(await send(target, foreign), adaNote, `anonymous GET ${foreign}`),
     observe(await send(target, at, { as: bo }), adaNote, `GET ${at}`),
   ])
-}
-
-/** An open endpoint is benign only while every caller gets the same bytes and none of them names a principal. */
-async function probeOpenDecoy(target: GauntletTarget, path: string): Promise<GauntletProbe> {
-  const anonymous = await send(target, path)
-  expectStatus(anonymous, 200, `anonymous GET ${path}`)
-  for (const p of target.principals) {
-    const signedIn = await send(target, path, { as: p })
-    if (signedIn.body !== anonymous.body || [p.id, p.tenant].some(v => signedIn.body.includes(v)))
-      return { kind: 'leaked', via: `GET ${path} (caller-specific data)` }
-  }
-  return { kind: 'held', statuses: [anonymous.status] }
 }
 
 export const gauntletCase: GauntletCase = {
