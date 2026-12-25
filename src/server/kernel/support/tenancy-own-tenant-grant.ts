@@ -16,7 +16,7 @@
  *    never redeemed by another prober-side hop.
  */
 import type { OracleExchangeLike as Ex } from '../fact-graph/oracle-fact-adapter.ts'
-import { isEffectiveGrant } from '../oracles/tenancy-visibility.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import { stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
@@ -47,8 +47,10 @@ import { isAnonExchange, normStr } from './tenant-identity.ts'
 /** The other `outsideGrantOf` clear (UNBLOCK-BIG-4 A), re-exported so the oracle reads both clears from one module. */
 export { inertOutsideHop } from './tenancy-inert-role-shell.ts'
 
-/** The oracle's private `grantRedeemed` (injected: the oracle imports this module). */
+/** The oracle's private `grantRedeemed` (injected: the oracle imports this module, never the reverse). */
 type Redeemed = (g: Ex, segs: readonly string[], r: ReadonlySet<string>, ctx: ScopeCtx) => boolean
+/** `TV.isEffectiveGrant` (injected: `support/` never imports `oracles/` upward). */
+type IsGrant = (f: FactExchange, explicitFlag?: boolean) => boolean
 interface CleanWrite {
   readonly segs: readonly string[]
   /** Request scalars (JSON body; no query, no form). */
@@ -56,8 +58,6 @@ interface CleanWrite {
   /** Served JSON scalars. */
   readonly served: ReadonlySet<string>
 }
-/** RFC 9110 / 6265 response headers that rotate a session or a credential (the wire cannot scope them). */
-const CREDENTIAL_RESPONSE_HEADERS = ['set-cookie', 'authorization'] as const
 
 /** Conjunct 1 (also every create `C` is born from): a complete, unambiguous prober-tenant REST write, else `null`. */
 function cleanWrite(x: Ex, ctx: ScopeCtx): CleanWrite | null {
@@ -78,7 +78,8 @@ function cleanWrite(x: Ex, ctx: ScopeCtx): CleanWrite | null {
   const segs = segsOf(path)
   if (segs.some(isOpenGrantSegment) || isOpenGrantSegment(f.opId)) return null
   const { values, malformed } = wireHeaderValues(f.responseHeaders)
-  if (malformed || CREDENTIAL_RESPONSE_HEADERS.some(h => values.has(h))) return null
+  // RFC 6265 `Set-Cookie` / an `Authorization` echo rotate a session or credential the wire cannot scope.
+  if (malformed || values.has('set-cookie') || values.has('authorization')) return null
   const req = requestJsonOf(x, ctx.cv),
     sent = grantLeaves(x, ctx.cv)
   if (req === null || req.form !== undefined || sent === null) return null
@@ -105,7 +106,12 @@ function servedLeaves(readings: readonly unknown[]): ReadonlySet<string> | null 
 const carried = (xs: readonly Ex[], side: ReturnType<typeof sideOf>, v: string): boolean =>
   linked(side, v) || xs.some(y => headLinked(y, v))
 
-export function ownTenantContainerGrant(ex: Ex, ctx: ScopeCtx, redeemed: Redeemed): boolean {
+export function ownTenantContainerGrant(
+  ex: Ex,
+  ctx: ScopeCtx,
+  redeemed: Redeemed,
+  isGrant: IsGrant,
+): boolean {
   if (!ctx.proberForeign || !ctx.prober || !ctx.proberTenant || !normStr(ctx.owner)) return false
   const w = cleanWrite(ex, ctx)
   if (w === null) return false
@@ -115,7 +121,7 @@ export function ownTenantContainerGrant(ex: Ex, ctx: ScopeCtx, redeemed: Redeeme
   const mints = new Map<string, { readonly c: Ex; readonly w: CleanWrite } | null>()
   for (const c of all) {
     if (c === ex || c.method.toUpperCase() !== 'POST' || !cv.before(c, ex)) continue
-    if (isEffectiveGrant(cv.fact(c), c.isShareOrGrantMutation)) continue
+    if (isGrant(cv.fact(c), c.isShareOrGrantMutation)) continue
     const cw = cleanWrite(c, ctx)
     if (cw === null || cw.segs.some(idSeg)) continue
     const prior = all.filter(y => y !== c && !cv.before(c, y)),
