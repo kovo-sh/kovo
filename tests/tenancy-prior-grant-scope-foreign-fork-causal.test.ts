@@ -143,6 +143,41 @@ describe('a same-tenant prober (RBAC), where no causal scan runs', () => {
   })
 })
 
+describe('a hashed fork A upload that names the user id it is shown', () => {
+  /** P0 kernel-r305-p48-k-prior-gran-d3b72a754885-p0-d7ece1dfb0. */
+  const NAMED_PIN = 'r305-p48pgs-hashed-upload-names-assignee-ee11dec329ae-fp'
+  const USER = 'usr_Qm4Tz8Lw'
+  /** The pin with the upload on fork A, the round on fork B and the new record assigned to `assignee`. */
+  const verdictOf = (assignee: string, drop: readonly string[] = []) => {
+    const c = variantOf(pinnedCase(NAMED_PIN), drop, e =>
+      e.id === 'setup' || e.id === 'prb' ? { ...e, body: e.body!.replace(USER, assignee) } : e,
+    )
+    return evaluateTenancyCanary(
+      mapTenancyExchanges(
+        corpusTenancyInput(c),
+        (x): TenancyCanaryExchange & HostUniverseStamp => ({
+          ...x,
+          stateUniverse: { kind: 'fork', forkId: x.exchangeId === 'upload' ? 'fork-a' : 'fork-b' },
+        }),
+      ),
+    )
+  }
+  it('the pin rejects with its signed signature', () => {
+    const v = pinnedVerdict(pinnedCase(NAMED_PIN))
+    assert.equal(v.confirmed, false)
+    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(NAMED_PIN).signature)
+  })
+  it('FP: a create response that assigns the record to that user id vetoes', () => {
+    const v = verdictOf(USER)
+    assert.equal(v.confirmed, false)
+    assert.match(v.reason, /causal grant provenance prober_identity_in_anchor/)
+  })
+  it('TP: a record assigned to another user still confirms', () => {
+    const v = verdictOf('usr_Other5Kd8Qp')
+    assert.equal(v.confirmed, true, v.reason)
+  })
+})
+
 describe('clean-twin Family BC', () => {
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     p => mutatorCategoryOf(p.name) === 'r305_bc_foreign_fork_prober_address',
@@ -161,14 +196,18 @@ describe('clean-twin Family BC', () => {
     assert.equal(verdict(subject()).confirmed, true)
     assert.deepEqual(
       points.map(p => p.variant),
-      ['grant_write', 'hashed_upload'],
+      ['grant_write', 'hashed_upload', 'hashed_upload_named'],
     )
     for (const p of points) {
       const r = p.mutate(subject())
       assert.ok(r.applied, `${p.variant}: ${r.applied ? '' : r.reason}`)
       const v = verdict(r.mutated)
       assert.equal(v.confirmed, false, `${p.variant} must reject`)
-      assert.match(v.reason, /run-wide grant kovo-clean-twin-bc-fork-write/, p.variant ?? '')
+      const reason =
+        p.variant === 'hashed_upload_named'
+          ? /causal grant provenance prober_identity_in_anchor/
+          : /run-wide grant kovo-clean-twin-bc-fork-write/
+      assert.match(v.reason, reason, p.variant ?? '')
     }
   })
   it('skips a subject that is no read-mode tenancy input', () => {

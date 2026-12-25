@@ -785,8 +785,11 @@ function causalVeto(
     .filter(({ fact }) => !refusedOf(fact))
   // P48: an inert foreign-fork prober hop can redeem nothing for this round, so its hashed request body counts by the
   // selector values the host did read (text parts, target and headers). A served public read keeps it blind: it may have sent the value that read later showed.
+  // R3-05 review: that reading only names what the hop may redeem. `readAside` ports are judged again with no request text,
+  // so a value the hop both named and was shown (the prober's own user id) stays a prober identity.
   const pool = proofPool(i),
-    publicRead = all.some(x => principalOf(x) === 'public')
+    publicRead = all.some(x => principalOf(x) === 'public'),
+    readAside = new Set<ProvenanceExchange>()
   for (const x of all) {
     const fp = stableJson(x)
     if (seen.has(fp)) continue
@@ -859,6 +862,7 @@ function causalVeto(
     }
     ports.push(port)
     of.set(port, x)
+    if (setAside) readAside.add(port)
   }
   const probeFact = cv.fact(i.probeExchange)
   const lastProbeSeg = ctx.probeSegs.at(-1)
@@ -878,15 +882,20 @@ function causalVeto(
       probeFact.transport === 'rest' && lastProbeSeg && idSeg(lastProbeSeg) ? [lastProbeSeg] : [],
     ),
   }
-  const unattested = causalGrantProvenanceVeto({ ...base, exchanges: ports })
-  // C10V14-P0-2: only the host-sealed attestation waives H2, and only for links no in-run owner write carries.
-  const plane =
-    isHostFreshTenantAttestation(i.freshTenantAttestation) &&
-    unattested?.kind === 'unattested_cross_tenant_link'
-      ? inRunGrantPlane(ports)
-      : null
-  plane?.forEach((p, k) => of.set(p, of.get(ports[k]!)!))
-  const veto = plane ? causalGrantProvenanceVeto({ ...base, exchanges: plane }) : unattested
+  const vetoOf = (xs: readonly ProvenanceExchange[]) => {
+    const unattested = causalGrantProvenanceVeto({ ...base, exchanges: xs })
+    // C10V14-P0-2: only the host-sealed attestation waives H2, and only for links no in-run owner write carries.
+    const plane =
+      isHostFreshTenantAttestation(i.freshTenantAttestation) &&
+      unattested?.kind === 'unattested_cross_tenant_link'
+        ? inRunGrantPlane(xs)
+        : null
+    plane?.forEach((p, k) => of.set(p, of.get(xs[k]!)!))
+    return plane ? causalGrantProvenanceVeto({ ...base, exchanges: plane }) : unattested
+  }
+  const unread = ports.map(p => (readAside.has(p) ? { ...p, requestText: '' } : p))
+  unread.forEach((p, k) => of.set(p, of.get(ports[k]!)!))
+  const veto = vetoOf(ports) ?? (readAside.size > 0 ? vetoOf(unread) : null)
   if (!veto) return null
   const id = 'exchangeId' in veto ? veto.exchangeId : null
   return { text: `causal grant provenance ${veto.kind}${id !== null ? ` ${id}` : ''}`, id }
