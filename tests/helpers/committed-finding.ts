@@ -1,0 +1,48 @@
+/** A kernel-confirmed outcome for the run's real `FindingSink`, citing the exchanges its rounds confirmed on. */
+import {
+  buildConfirmedProbeReplaySpec,
+  kernelCustodyReceiptRow,
+} from '../../src/server/verify/confirmed-finding-copy.ts'
+import type { ConfirmedOutcome } from '../../src/server/verify/finding-sink.ts'
+import { ORIGIN } from './review-lead-premise-fixture.ts'
+
+export function committedFinding(over: {
+  readonly path: string
+  readonly exchangeIds: readonly string[]
+  readonly opId?: string
+}): ConfirmedOutcome {
+  const { path, exchangeIds, opId } = over
+  const vulnClass = 'intra_tenant_rbac_bfla'
+  const copy = {
+    ...{ title: `Role bypass on POST ${path}`, category: 'access_control', cwe: 'CWE-285' },
+    severity: 'high',
+    impact: 'A member runs an owner-only action.',
+    remediation: 'Check the role.',
+  } as const
+  const replaySpec = buildConfirmedProbeReplaySpec({
+    ...{ ...copy, origin: ORIGIN, method: 'POST', pathAndQuery: path },
+    ...{ stepDescription: 'probe', severityRationale: 'kernel', recheckInstructions: 'Re-run.' },
+  })
+  return {
+    ...{ kind: 'kernel', origin: ORIGIN, method: 'POST', path, vulnClass },
+    ...(opId === undefined ? {} : { opId }),
+    sourceOrigins: [ORIGIN],
+    receipt: kernelCustodyReceiptRow({
+      vulnClass,
+      target: { origin: ORIGIN, method: 'POST', pathAndQuery: path },
+      exchangeIds,
+      oobEventIds: [],
+      actor: { kind: 'unattested' },
+      tenancy: { kind: 'not_crossed' },
+      confirmed: true,
+      ...{ rule: 'coding_prove:test', reason: 'confirmed', observed: 'confirmed' },
+    }),
+    artifact: { title: 'receipt', payload: { exchangeIds } },
+    replaySpec,
+    finding: {
+      ...copy,
+      ...{ status: 'confirmed', reason: 'confirmed', recheck: 'Re-run.', confidence: 'high' },
+      ...{ verificationTier: 'runtime_confirmed', exchangeIds: [...exchangeIds] },
+    },
+  }
+}

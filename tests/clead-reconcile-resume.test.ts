@@ -23,6 +23,7 @@ import {
   REVOKE,
   stripped,
 } from './helpers/close-scan.ts'
+import { committedFinding } from './helpers/committed-finding.ts'
 import { ORIGIN, ROTATE } from './helpers/review-lead-premise-fixture.ts'
 
 test('a budget pause persists leads unreviewed; the resumed close retracts the one proven public', async t => {
@@ -119,7 +120,7 @@ test('an unreadable capsule argues nothing and erases nothing', async t => {
   assert.deepEqual(s.leads(), before)
 })
 
-test('a resumed session hydrates earlier confirmations: capsules keep their opId and oracle', async t => {
+test('a resumed session hydrates committed findings: their capsules lend the opId', async t => {
   const s = await closeScan(t)
   assert.deepEqual(s.open().confirmedOperations.operations(), [])
   const gql = stripped()
@@ -134,7 +135,17 @@ test('a resumed session hydrates earlier confirmations: capsules keep their opId
         : f,
     ),
   } as KernelInputSnapshotV1)
-  s.seal(onPath(stripped(), REVOKE))
+  // A confirmed round no finding cites: its operation stays open.
+  const uncommitted = onPath(stripped(), REVOKE)
+  s.seal({
+    ...uncommitted,
+    outcome: 'confirmed',
+    facts: uncommitted.facts.map(f => ({ ...f, exchangeId: `lone-${f.exchangeId}` })),
+    claims: { ...uncommitted.claims, probe: `lone-${uncommitted.claims.probe}` },
+  } as KernelInputSnapshotV1)
+  s.open().findingSink.confirm(
+    committedFinding({ path: '/graphql', opId, exchangeIds: [gql.claims.probe!] }),
+  )
   const superseded = s.storage.upsertVerificationLead({
     ...{ runId: s.runId, origin: ORIGIN, method: 'GET', pathTemplate: '/api/files/:id' },
     ...{ operationKey: 'GET /api/files/:id', vulnClass: 'bola', oracle: 'bola' },
@@ -147,10 +158,10 @@ test('a resumed session hydrates earlier confirmations: capsules keep their opId
   assert.deepEqual(
     operations.map(o => [o.operationKey, o.scope.kind, o.vulnClass]),
     [
-      [`POST /graphql#${opId}`, 'oracle', 'access_control'],
+      [`POST /graphql#${opId}`, 'any_oracle', 'intra_tenant_rbac_bfla'],
       ['GET /api/files/:id', 'any_oracle', null],
     ],
-    'a rejected capsule confirms nothing',
+    'a capsule no finding cites confirms nothing',
   )
   assert.equal(session.graph.trace.get('seam.lead.confirmed_observed'), 2)
 })
