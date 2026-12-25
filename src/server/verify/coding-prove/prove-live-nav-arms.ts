@@ -125,9 +125,9 @@ type RoundWireAuthCustodyOf = (exchangeId: string) => WireAuthCustodyPlane
 
 /**
  * The sealed entry exchange (the response held whole) under the round ledger's commit of the hop (`seq`, principal,
- * credential, response headers and body, host order) and the broker wire-auth custody its run fact holds (the plane every lease hop seals with, so
- * the kernel reads one credential plane per arm); `null` when its body was cut at the broker ceiling or the round never
- * committed or stamped it.
+ * credential, response headers and body, host order) and the broker wire-auth custody its run fact holds (the plane
+ * every lease hop seals with, so the kernel reads one credential plane per arm); `null` when its body was cut at the
+ * broker ceiling or the round never committed or stamped it.
  */
 function sealEntry(
   state: RoundState,
