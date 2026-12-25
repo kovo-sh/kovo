@@ -24,6 +24,7 @@ import {
   renderRouteLedgerDiff,
 } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
 import {
+  dispositionKeyOf,
   proveDispositionOf,
   settlesOperation,
 } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
@@ -293,13 +294,14 @@ describe('(c) proveDispositionOf', () => {
     )
     assert.deepEqual(get, {
       kind: 'not_applicable',
-      operationKey: 'GET /api/items/:id intra_tenant_rbac',
+      operation: 'GET /api/items/:id',
+      oracle: 'intra_tenant_rbac',
       reasonCode: 'not_applicable',
       scope: { kind: 'operation' },
     })
     assert.equal(patch.kind, 'host_unarmed')
-    assert.equal(patch.operationKey, 'PATCH /api/items/:id intra_tenant_rbac')
-    assert.notEqual(get.operationKey, patch.operationKey)
+    assert.equal(dispositionKeyOf(patch), 'PATCH /api/items/:id intra_tenant_rbac')
+    assert.notEqual(dispositionKeyOf(get), dispositionKeyOf(patch))
     const gap = proveDispositionOf(
       { oracle: 'x', opId: 'GET /a' },
       verdict({ reasonCode: 'no_isolated_id' }),
@@ -308,12 +310,13 @@ describe('(c) proveDispositionOf', () => {
     const transient = proveDispositionOf({ oracle: 'x' }, verdict({ errorClass: 'http_error' }))
     assert.deepEqual(transient, {
       kind: 'transient',
-      operationKey: null,
+      operation: null,
+      oracle: 'x',
       reasonCode: 'http_error',
       scope: { kind: 'operation' },
     })
     assert.equal(
-      proveDispositionOf({ oracle: 'x', opId: 'listItems' }, verdict({})).operationKey,
+      dispositionKeyOf(proveDispositionOf({ oracle: 'x', opId: 'listItems' }, verdict({}))),
       null,
     )
     assert.equal(
@@ -441,7 +444,7 @@ describe('(c2) what a verdict may retire', () => {
     assert.deepEqual(answered(), [ME, WIPE, RPC])
     const confirmed = { confirmed: true, receiptId: 'rc' }
     const named = proveDispositionOf({ oracle: RBAC, opId: ME }, confirmed)
-    assert.equal(named.operationKey, `${ME} ${RBAC}`)
+    assert.equal(dispositionKeyOf(named), `${ME} ${RBAC}`)
     // A flagless proof, or one naming only the transport, takes the op the host attests on its probe.
     const attested = {
       ...confirmed,
@@ -450,12 +453,12 @@ describe('(c2) what a verdict may retire', () => {
       probeProtocolOp: 'gql:mutation:wipe',
     }
     for (const input of [{ oracle: RBAC }, { oracle: RBAC, opId: 'POST /graphql' }])
-      assert.equal(proveDispositionOf(input, attested).operationKey, `${WIPE} ${RBAC}`)
+      assert.equal(dispositionKeyOf(proveDispositionOf(input, attested)), `${WIPE} ${RBAC}`)
     const rejected = verdict({
       reasonCode: 'probe_not_2xx',
       decisive: { probe: probe('bob', 'gql:query:me') },
     })
-    assert.equal(proveDispositionOf({ oracle: RBAC }, rejected).operationKey, `${ME} ${RBAC}`)
+    assert.equal(dispositionKeyOf(proveDispositionOf({ oracle: RBAC }, rejected)), `${ME} ${RBAC}`)
   })
 
   it('an explore round keys its exchanges by op, and a browser frame on a sent URL is explored', () => {

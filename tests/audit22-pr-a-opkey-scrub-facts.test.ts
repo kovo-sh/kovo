@@ -15,7 +15,10 @@ import { describe, it, type TestContext } from 'node:test'
 import type { ProofDecisiveProbe } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { foldHostMarkers } from '../src/server/core/url/host-marker-path.ts'
 import { renderRootProgressLegend } from '../src/server/engine/coding-swarm/host-facts.ts'
-import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
+import {
+  dispositionKeyOf,
+  proveDispositionOf,
+} from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import {
   renderRootFooter,
   type RootFooterFacts,
@@ -64,7 +67,7 @@ async function loopbackHost(t: TestContext, status: number) {
 
 const ORACLE = 'cross_tenant_read'
 const keyOf = (probe: ProofDecisiveProbe | null) =>
-  proveDispositionOf({ oracle: ORACLE }, { confirmed: false, decisive: { probe } }).operationKey
+  dispositionKeyOf(proveDispositionOf({ oracle: ORACLE }, { confirmed: false, decisive: { probe } }))
 
 describe('(a) direct decisive.probe on a rejected proof', () => {
   it('a tagged probe is emitted off the wire and keys the flagless disposition', async t => {
@@ -90,12 +93,12 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
       },
     })
     assert.equal(
-      proveDispositionOf({ oracle: ORACLE }, out).operationKey,
+      dispositionKeyOf(proveDispositionOf({ oracle: ORACLE }, out)),
       `GET /api/notes/:id/items/:id ${ORACLE}`,
     )
     // An explicit `--op` never re-keys the operation the host attests.
     assert.equal(
-      proveDispositionOf({ oracle: ORACLE, opId: 'PATCH /api/x' }, out).operationKey,
+      dispositionKeyOf(proveDispositionOf({ oracle: ORACLE, opId: 'PATCH /api/x' }, out)),
       `GET /api/notes/:id/items/:id ${ORACLE}`,
     )
   })
@@ -110,7 +113,7 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
     })
     assert.equal(out.decisive?.probe?.protocolOp, 'gql:query:me', JSON.stringify(out))
     assert.equal(
-      proveDispositionOf({ oracle: ORACLE }, out).operationKey,
+      dispositionKeyOf(proveDispositionOf({ oracle: ORACLE }, out)),
       `POST /graphql#gql:query:me ${ORACLE}`,
     )
   })
@@ -122,7 +125,7 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
       script: `await kovo.http('bob', 'GET /api/other')`,
     })
     assert.equal(out.decisive?.probe?.probeAnchor, 'none')
-    assert.equal(proveDispositionOf({ oracle: ORACLE }, out).operationKey, null)
+    assert.equal(dispositionKeyOf(proveDispositionOf({ oracle: ORACLE }, out)), null)
   })
 
   it('consumes every anchor and fails closed without a sound wire route', () => {

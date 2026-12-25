@@ -16,7 +16,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { checkoutFailureReasonOf } from '../../verify/coding-prove/prove-fork-checkout.ts'
 import type { ProveForkUniversePort } from '../../verify/coding-prove/prove-host-ports.ts'
-import type { RootFrontierLead } from './root-orchestration.ts'
+import type { RootFrontierLead } from './root-surface-facts.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 

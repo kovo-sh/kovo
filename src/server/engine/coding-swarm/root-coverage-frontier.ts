@@ -8,7 +8,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { CoverageSummary, LedgerObligation } from '../../core/coverage/coverage-summary.ts'
 import type { RefusedWriteFrontier } from './refused-write-lead.ts'
-import type { RootOrchestrationHost } from './root-orchestration.ts'
+import type { RootSurfaceHost } from './root-surface-facts.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
 
 export function untrackedCoverageFacts(counter: (name: string) => void): CoverageFacts {
@@ -22,7 +22,7 @@ function isLedgerObligation(o: CoverageObligation): o is LedgerObligation {
 }
 
 export type CoverageFacts = Pick<
-  RootOrchestrationHost,
+  RootSurfaceHost,
   'openFrontier' | 'sourceModulesProgress'
 > & {
   /** Tracked source directories with no inspected module, sorted (the `route-coverage.json` `untouchedDirs`). */

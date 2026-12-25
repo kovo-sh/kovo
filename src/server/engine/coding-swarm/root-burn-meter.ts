@@ -3,7 +3,7 @@
  * sub-worker width (`resolveBurnBoundMaxSubWorkers`, Harness Law #2).
  */
 import type { RealizedAgentBurn } from '../../core/budgets/run-safety-budgets-workload.ts'
-import type { RootOrchestrationHost } from './root-orchestration.ts'
+import type { RootSurfaceHost } from './root-surface-facts.ts'
 
 /**
  * Realized USD per agent-second since the Root started (Harness Law #2 live burn): agent-seconds integrate
@@ -12,7 +12,7 @@ import type { RootOrchestrationHost } from './root-orchestration.ts'
  * (one agent, a full uncached prefix) never extrapolates into an under-sized opening wave.
  */
 export class AgentBurnMeter {
-  private readonly host: Pick<RootOrchestrationHost, 'spendUsd' | 'elapsedSec' | 'activeChildren'>
+  private readonly host: Pick<RootSurfaceHost, 'spendUsd' | 'elapsedSec' | 'activeChildren'>
   private readonly warmupAgentSec: number
   private readonly spend0: number
   private lastSec: number
@@ -20,7 +20,7 @@ export class AgentBurnMeter {
   private agentSec = 0
 
   constructor(
-    host: Pick<RootOrchestrationHost, 'spendUsd' | 'elapsedSec' | 'activeChildren'>,
+    host: Pick<RootSurfaceHost, 'spendUsd' | 'elapsedSec' | 'activeChildren'>,
     warmupAgentSec: number,
   ) {
     this.host = host

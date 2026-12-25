@@ -22,13 +22,8 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { FINISH_FACTS_FILE } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import {
-  RootOrchestrator,
-  type OracleClassSplit,
-  type RootFrontierLead,
-  type RootOrchestrationHost,
-  type SourceModulesProgress,
-} from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import { RootOrchestrator, type OracleClassSplit, type RootOrchestrationHost } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import type { RootFrontierLead, SourceModulesProgress } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type {
   MinimalSwarmRuntime,
