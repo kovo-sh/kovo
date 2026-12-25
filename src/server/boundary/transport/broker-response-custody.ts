@@ -20,7 +20,7 @@ import { type NamedSecret, redactHeaders } from '../../redact.ts'
 import { KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { REDACTION_SENTINEL_RE } from '../custody/derived.ts'
 import type { SecondOrderTelemetryPort } from './canary-broker-types.ts'
-import type { BrokerExchangeResult } from './broker-types.ts'
+import type { BrokerExchangeResult, RawHttpResponse } from './broker-types.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../egress/gateway-types.ts'
 import { type CsrfWireCarriers, wireRequestCsrfOf } from './broker-csrf-wire-binding.ts'
 import {
@@ -386,13 +386,13 @@ export type CapturedResponseBody =
  * A consumer that treats a body as WHOLE (absence of a value, "sanitized", drift, digests) must narrow
  * `kind === 'complete'` first, so a broker-cut prefix can never read as a complete response.
  */
-export function readCompleteBrokerBody(capture: {
-  readonly body?: string | undefined
-  readonly bodyTruncated?: boolean | undefined
-}): CapturedResponseBody {
-  return capture.bodyTruncated === true
-    ? { kind: 'truncated', prefix: capture.body ?? '' }
-    : { kind: 'complete', text: capture.body ?? '' }
+export function readCompleteBrokerBody({
+  body = '',
+  bodyTruncated,
+}: Pick<RawHttpResponse, 'body' | 'bodyTruncated'>): CapturedResponseBody {
+  return bodyTruncated === true
+    ? { kind: 'truncated', prefix: body }
+    : { kind: 'complete', text: body }
 }
 
 /**

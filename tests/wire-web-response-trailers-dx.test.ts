@@ -53,17 +53,14 @@ interface SentRequest {
 
 function stubHost(respond: (path: string) => RuntimeHttpResponse) {
   const sent: SentRequest[] = []
-  const send = Object.assign(
-    async (
-      _persona: string | null,
-      req: { method: string; url: string; body?: string; bodyBase64?: string },
-    ) => {
-      const path = new URL(req.url).pathname
-      sent.push({ method: req.method, path, body: req.body, bodyBase64: req.bodyBase64 })
-      return respond(path)
-    },
-    { byteBodies: true },
-  )
+  const send = async (
+    _persona: string | null,
+    req: { method: string; url: string; body?: string; bodyBase64?: string },
+  ) => {
+    const path = new URL(req.url).pathname
+    sent.push({ method: req.method, path, body: req.body, bodyBase64: req.bodyBase64 })
+    return respond(path)
+  }
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
     runId: 'web-response',

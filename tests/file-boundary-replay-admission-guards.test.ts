@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bindRawWirePath } from '../src/server/boundary/egress/gateway-http1.ts'
+import { originFormOf } from '../src/server/boundary/egress/gateway-http1.ts'
 import { toBrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 
@@ -46,13 +46,13 @@ test('rawWirePath admission fails closed on request-target bytes outside \\u0021
   }
 })
 
-test('bindRawWirePath enforces Node request-target bounds before socket write', () => {
+test('originFormOf enforces Node request-target bounds before socket write', () => {
   for (const bad of ['/a b', '/a\tb', '/Ā', '/a\u{1f600}', '/a\r\nb', '/a\0b'])
     assert.throws(
-      () => bindRawWirePath(new URL(ORIGIN), bad),
+      () => originFormOf(new URL(ORIGIN), bad),
       /\\u0021-\\u00ff/,
       JSON.stringify(bad),
     )
   for (const ok of [RAW_PATH, '/a%20b', '/café'])
-    assert.doesNotThrow(() => bindRawWirePath(new URL(ORIGIN), ok), ok)
+    assert.equal(originFormOf(new URL(ORIGIN), ok), ok)
 })

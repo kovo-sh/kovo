@@ -361,7 +361,7 @@ export async function executeTwinCell(
   }
   const recording = bindRecordedEvidence(
     factLog,
-    Object.assign(send, { byteBodies: true as const }),
+    send,
   )
   let prove: ProofScriptOutcome
   try {

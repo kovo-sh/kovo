@@ -170,17 +170,13 @@ describe('only recorded exchange ids become terminal evidence', () => {
   it('bindRecordedEvidence admits only transport-stamped ids the fact log holds', async () => {
     const held = new Set(['fl:1', 'fl:3'])
     let seq = 0
-    const send: CodingProveHostOptions['send'] = Object.assign(
-      async () => {
-        const n = ++seq
-        // Hop 2 is stamped but never recorded; hop 4 carries no exchange id (host-synthesized id).
-        const headers: Record<string, string> = n === 4 ? {} : { 'x-kovo-exchange-id': `fl:${n}` }
-        return { status: n === 1 ? 401 : 200, headers, body: '{}' }
-      },
-      { byteBodies: true as const },
-    )
+    const send: CodingProveHostOptions['send'] = async () => {
+      const n = ++seq
+      // Hop 2 is stamped but never recorded; hop 4 carries no exchange id (host-synthesized id).
+      const headers: Record<string, string> = n === 4 ? {} : { 'x-kovo-exchange-id': `fl:${n}` }
+      return { status: n === 1 ? 401 : 200, headers, body: '{}' }
+    }
     const recording = bindRecordedEvidence(factLogHolding(held), send)
-    assert.equal(recording.send.byteBodies, true, 'byte-body capability survives the wrap')
     const { kernel, calls } = spyKernel()
     const host = createCodingProveHost({
       runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },

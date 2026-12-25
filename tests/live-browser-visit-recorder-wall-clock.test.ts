@@ -38,7 +38,7 @@ test('recorded browser visits are host wall-clock windowed and placed on the sea
     roleDenialLedger: { recordExchange: () => {}, markOriginTruncated: () => {} },
   })
   const before = Date.now()
-  const ids = [recorder.record(visit('/', 12)), recorder.record(visit('/settings', 0))]
+  const ids = [recorder.record(visit('/', 12), null), recorder.record(visit('/settings', 0), null)]
   const after = Date.now()
 
   for (const id of ids) {

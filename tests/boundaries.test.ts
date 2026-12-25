@@ -854,15 +854,15 @@ test('WS-20 AST lint: EgressGateway direct egress* and loopback-proxy usage stay
   // ledger-recorded moves keep their allowance without manual desync.
   const moveLedger = loadMoveLedger(repoRoot)
 
-  // Direct EgressGateway.egress* transport calls are strictly confined to broker/gateway/provider/auth
+  // Direct EgressGateway.egress* transport calls are strictly confined to broker/gateway/provider
   // (verify-rpc.ts has strictly 0 allowed bypasses after C-1 broker HTTP/2 migration).
   const egressCallAllowlist: Record<string, number> = {
     'src/server/egress-gateway.ts': Number.POSITIVE_INFINITY,
     'src/server/boundary/egress/spi.ts': Number.POSITIVE_INFINITY,
-    'src/server/broker.ts': Number.POSITIVE_INFINITY,
+    // The one pinned HTTP/1.1 dial; every other broker route opens its wire through `egress/wire-stream.ts`.
+    'src/server/broker.ts': 1,
     'src/server/runtime/llm/provider.ts': 1,
     'src/server/runtime/llm/provider-fetch-transport.ts': 1,
-    'src/server/persona-auth.ts': Number.POSITIVE_INFINITY,
     'src/server/verify-rpc.ts': 0,
     'src/server/app/update-check.ts': 1,
     'src/server/app/rpc/lab.ts': 1,
@@ -873,8 +873,6 @@ test('WS-20 AST lint: EgressGateway direct egress* and loopback-proxy usage stay
     [
       'src/server/egress-gateway.ts',
       'src/server/boundary/egress/spi.ts',
-      'src/server/persona-auth.ts',
-      'src/server/browser-session-auth.ts',
       'src/server/scoped-browser.ts',
     ].flatMap(p => expandPathAliases(p, moveLedger)),
   )

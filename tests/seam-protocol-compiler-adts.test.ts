@@ -15,21 +15,21 @@ import { binaryCarrierBodyOf } from '../src/server/verify/coding-prove/prove-htt
 test('binary projection union: text / wire kinds encode; an unprojected binary carrier throws', () => {
   const textHeaders: Record<string, string> = {}
   const text = encodeRequestBody(
-    { bodyBase64: Buffer.from('hi').toString('base64') },
+    { body: new Uint8Array() },
     textHeaders,
     {
-      binary: r => binaryCarrierBodyOf(r, false),
+      binary: binaryCarrierBodyOf,
       serializeJson: true,
     },
   )
-  assert.deepEqual(text, { body: 'hi' })
+  assert.deepEqual(text, { body: '' })
   assert.equal(textHeaders['content-type'], 'application/octet-stream')
 
   const wire = encodeRequestBody(
     { bodyBase64: Buffer.from('hi').toString('base64') },
     {},
     {
-      binary: r => binaryCarrierBodyOf(r, true),
+      binary: binaryCarrierBodyOf,
       serializeJson: true,
     },
   )

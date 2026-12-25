@@ -23,7 +23,6 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import { normalizeBooleanOperandsMintOpts } from '../src/server/verify/coding-prove/prove-boolean-operands-opts.ts'
 import {
   normalizeProveHttpCall,
-  normalizeProveByteHttpCall,
   buildProveSandboxGlobals,
   ProveSandboxApiMisuseError,
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
@@ -42,6 +41,7 @@ interface Sent {
   readonly url: string
   readonly headers: Readonly<Record<string, string>>
   readonly body: string | undefined
+  readonly bodyBase64: string | undefined
 }
 
 function hostWith(sent: Sent[]) {
@@ -51,7 +51,7 @@ function hostWith(sent: Sent[]) {
     targetOrigin: 'http://127.0.0.1:9',
     personas: attestedPersonas([...PERSONAS]),
     send: async (_persona, req) => {
-      sent.push({ url: req.url, headers: { ...req.headers }, body: req.body })
+      sent.push({ url: req.url, headers: { ...req.headers }, body: req.body, bodyBase64: req.bodyBase64 })
       return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
     },
   })
@@ -153,7 +153,7 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
     assert.deepEqual(notesOf(out), { ran: '0' })
     assert.equal(sent[0]!.headers['x-a'], 'q')
     assert.deepEqual(JSON.parse(sent[0]!.body ?? 'null'), { s: 'w' })
-    assert.equal(sent[1]!.body, 'raw')
+    assert.equal(sent[1]!.bodyBase64, Buffer.from('raw').toString('base64'))
   })
 
   it('a json body serializes on the host without running realm Date / boxed toJSON hooks', async () => {
@@ -285,7 +285,7 @@ describe('prove realm membrane snapshot: the host normalizer never runs traps or
 
   it('byte bodies and URLSearchParams carriers snapshot unchanged', () => {
     const bytes = new Uint8Array([1, 2, 3])
-    const call = normalizeProveByteHttpCall('alice', 'PUT /b', { body: bytes })
+    const call = normalizeProveHttpCall('alice', 'PUT /b', { body: bytes })
     assert.equal(call.req.bodyBase64, Buffer.from([1, 2, 3]).toString('base64'))
     const text = normalizeProveHttpCall('alice', 'PUT /b', {
       body: new URLSearchParams({ a: '1' }),

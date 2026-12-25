@@ -32,6 +32,7 @@ const ESCAPE_BODY = `return (globalThis.${ESCAPE_FLAG} = typeof process)`
 interface Sent {
   readonly headers: Readonly<Record<string, string>>
   readonly body: string | undefined
+  readonly bodyBase64: string | undefined
   readonly multipartParts: unknown
 }
 
@@ -45,21 +46,19 @@ function realm() {
   )
 }
 
-function hostWith(sent: Sent[], byteBodies: boolean) {
-  const fn = async (_persona: string, req: Parameters<CodingProveHostOptions['send']>[1]) => {
+function hostWith(sent: Sent[]) {
+  const send: CodingProveHostOptions['send'] = async (_persona: string, req: Parameters<CodingProveHostOptions['send']>[1]) => {
     sent.push({
       headers: { ...req.headers },
       body: req.body,
-      multipartParts: (req as { multipartParts?: unknown }).multipartParts,
+      bodyBase64: req.bodyBase64,
+      multipartParts: req.multipartParts,
     })
     return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
   }
-  const send = (
-    byteBodies ? Object.assign(fn, { byteBodies: true as const }) : fn
-  ) as CodingProveHostOptions['send']
   return createCodingProveHost({
     ...proveHostTestPorts(),
-    runId: `multipart-globals-${String(byteBodies)}`,
+    runId: 'multipart-globals',
     targetOrigin: 'http://127.0.0.1:9',
     personas: attestedPersonas([...PERSONAS]),
     send,
@@ -120,9 +119,9 @@ describe('prove sandbox binary / multipart globals', () => {
     })
   }
 
-  it('kovo.http FormData body -> multipart/form-data on the text transport (never a JSON {})', async () => {
+  it('kovo.http FormData body -> structured multipart parts (never a JSON {})', async () => {
     const sent: Sent[] = []
-    await hostWith(sent, false).runProofScript({
+    await hostWith(sent).runProofScript({
       oracle: 'tenancy_canary',
       script: `
         const fd = new FormData()
@@ -134,19 +133,23 @@ describe('prove sandbox binary / multipart globals', () => {
     })
     assert.equal(sent.length, 2)
     const [form, blob] = sent as [Sent, Sent]
-    assert.match(headerOf(form, 'content-type') ?? '', /^multipart\/form-data; boundary=/)
-    assert.match(form.body ?? '', /Content-Disposition: form-data; name="title"\r\n\r\ndoc\r\n/)
-    assert.match(
-      form.body ?? '',
-      /name="file"; filename="a\.svg"\r\nContent-Type: image\/svg\+xml\r\n\r\n<svg\/>\r\n/,
-    )
+    assert.equal(headerOf(form, 'content-type'), undefined, 'the broker owns the boundary')
+    assert.deepEqual(form.multipartParts, [
+      { name: 'title', value: 'doc' },
+      {
+        name: 'file',
+        value: '<svg/>',
+        filename: 'a.svg',
+        contentType: 'image/svg+xml',
+      },
+    ])
     assert.equal(headerOf(blob, 'content-type'), 'text/plain')
-    assert.equal(blob.body, 'hi')
+    assert.equal(blob.bodyBase64, Buffer.from('hi').toString('base64'))
   })
 
-  it('byte transport: non-UTF-8 File bytes ride as structured multipart parts', async () => {
+  it('non-UTF-8 File bytes ride as structured multipart parts', async () => {
     const sent: Sent[] = []
-    await hostWith(sent, true).runProofScript({
+    await hostWith(sent).runProofScript({
       oracle: 'tenancy_canary',
       script: `
         const fd = new FormData()
@@ -166,7 +169,7 @@ describe('prove sandbox binary / multipart globals', () => {
 
   it('a second carrier beside a FormData body is sandbox_api_misuse', async () => {
     const sent: Sent[] = []
-    const out = await hostWith(sent, false).runProofScript({
+    const out = await hostWith(sent).runProofScript({
       oracle: 'tenancy_canary',
       script: `
         const fd = new FormData()

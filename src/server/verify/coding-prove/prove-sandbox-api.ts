@@ -222,7 +222,11 @@ function requestShapeOf(args: readonly unknown[]): {
 
 /** The one `kovo.http` normalizer: `(persona, url | 'METHOD /path', init?)`, `(persona, METHOD,
  *  url, init?)`, `(persona, urlOrReq)`, `({ persona, url, ... })`. Unknown keys, conflicting carriers, 5+ args: misuse. */
-export function normalizeProveHttpCall(...scriptArgs: unknown[]): NormalizedProveHttpCall {
+export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpCall {
+  return normalizeHttpArgs(args)
+}
+
+function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
   // Normalizing runs on the host queue, outside the realm watchdog: only host-owned data is ever coerced below.
   const args = snapshotRealmInput(scriptArgs, 'args', HTTP_CARRIER_HANDLES, misuse) as unknown[]
   // Trailing `undefined`s are absent arguments (the host forwards optional parameters positionally).
