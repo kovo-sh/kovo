@@ -39,6 +39,10 @@ import type {
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamTrace } from '../../src/server/core/ports/run-graph.ts'
 import {
+  RefusedWriteFrontier,
+  refusedWriteLeadSink,
+} from '../../src/server/engine/coding-swarm/refused-write-lead.ts'
+import {
   postWireFactLead,
   SourceLeadEmitter,
 } from '../../src/server/engine/coding-swarm/source-leads.ts'
@@ -64,6 +68,7 @@ import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule
 import type { ProveForkUniversePort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createConfirmedOperationLedger } from '../../src/server/verify/leads/lead-admission.ts'
 import type { AttorneyBrief } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
+import type { SpanClaimCheck } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -499,7 +504,12 @@ export async function openTwoRoleRun(
 
   /** The review pass with `reviewer` behind the attorney port; `onBind` runs as the reviewer is bound. */
   const reviewWith =
-    (reviewer: ScriptedReviewer, briefs: AttorneyBrief[], onBind: () => void): PostLoopReviewPass =>
+    (
+      reviewer: ScriptedReviewer,
+      briefs: AttorneyBrief[],
+      onBind: () => void,
+      spanClaims: SpanClaimCheck = SCRIPTED_SPAN_CLAIMS,
+    ): PostLoopReviewPass =>
     (s, plan, intake, wall) =>
       startTier2JudgedPass(s, plan, intake, wall, () => {
         onBind()
@@ -507,7 +517,7 @@ export async function openTwoRoleRun(
           kind: 'bound',
           model: 'scripted',
           port: {
-            spanClaims: SCRIPTED_SPAN_CLAIMS,
+            spanClaims,
             argue: async brief => {
               briefs.push(brief)
               return { kind: 'submitted', args: reviewer(brief) }
@@ -552,9 +562,13 @@ export async function openTwoRoleRun(
     brokerRows: () => [...streamRunWireSummaries(storage, run.id, () => undefined)],
     /**
      * The run's close: settle its leads, then the one post-loop review with `reviewer` behind the attorney port. Returns
-     * every brief the reviewer was shown (`[]`: nothing was reviewable, so no reviewer was bound).
+     * every brief the reviewer was shown (`[]`: nothing was reviewable, so no reviewer was bound). The default span check
+     * never mints a source-only conviction.
      */
-    close: async (reviewer: ScriptedReviewer): Promise<readonly AttorneyBrief[]> => {
+    close: async (
+      reviewer: ScriptedReviewer,
+      spanClaims?: SpanClaimCheck,
+    ): Promise<readonly AttorneyBrief[]> => {
       const evidence = evidenceOf({ storage, trace }, run.id)
       const { leads } = settleRunSessionLeads({ storage, trace }, run, evidence)
       const briefs: AttorneyBrief[] = []
@@ -579,7 +593,7 @@ export async function openTwoRoleRun(
           profiles: [],
         },
       }
-      const pass = reviewWith(reviewer, briefs, () => undefined)
+      const pass = reviewWith(reviewer, briefs, () => undefined, spanClaims)
       await startPostLoopReview(session, { leads, evidence }, pass, livePhase2Signal())
       return briefs
     },
@@ -691,6 +705,13 @@ export async function openTwoRoleRun(
         counters,
         dispose: () => board.dispose(),
         states: () => board.leads.rows().map(r => r.state.kind),
+        /** The host's refusal of one shared-explore write of `workerId`, posted as the engine posts it. */
+        refuseWrite: (workerId: string, method: string, routeShape: string) =>
+          refusedWriteLeadSink(board, new RefusedWriteFrontier(), workerId, () => {}).refusedWrite(
+            method,
+            routeShape,
+            { kind: 'fork_available' },
+          ),
         kovoBoard: (workerId: string, ...argv: string[]) =>
           emitterOf(workerId).runBoardCommand(argv, undefined),
         /** Fold one explore round the host ran for `workerId` into the route ledger. */
