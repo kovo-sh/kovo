@@ -29,6 +29,7 @@ import {
   readVerifiedSessionFile,
 } from './vault-credential-files.ts'
 import { rollHeaderCustody } from './vault-header-custody.ts'
+import { admitSessionSnapshot } from './persona-session-snapshot-budget.ts'
 import { normalizeOriginIndexedDb } from './vault-indexeddb.ts'
 import { CUSTODY_MANIFEST } from './custody-manifest-schema.ts'
 import {
@@ -139,7 +140,8 @@ export function normalizePlaywrightStorageState(input: unknown): PlaywrightStora
 }
 
 /**
- * Normalize either a raw Playwright `storageState` JSON object or a wrapped `BrowserStorageBundle`.
+ * Normalize either a raw Playwright `storageState` JSON object or a wrapped `BrowserStorageBundle`. Throws when the
+ * normalized bundle, IndexedDB included, is over the snapshot budget.
  */
 export function normalizeBrowserStorageBundle(
   input: unknown,
@@ -224,7 +226,7 @@ export function normalizeBrowserStorageBundle(
     }
     livenessCalibration.url = url.href
   }
-  return {
+  return admitSessionSnapshot('browser_storage', {
     v: 1,
     kind: 'browser_session',
     targetOrigin,
@@ -237,7 +239,7 @@ export function normalizeBrowserStorageBundle(
     ...(Object.keys(mergedHeaders).length ? { observedHeaders: mergedHeaders } : {}),
     ...(Object.keys(observedHeadersByOrigin).length ? { observedHeadersByOrigin } : {}),
     ...(custodyManifest ? { custodyManifest } : {}),
-  }
+  })
 }
 
 /** Collect sensitive auth/session tokens, cookies, and headers inside a `BrowserStorageBundle` for redaction. */
