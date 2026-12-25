@@ -177,9 +177,9 @@ async function openStore(t: TestContext) {
   return { storage, runId }
 }
 
-test('the store keeps one row per question of an operation, and one per actor scope', async t => {
-  const { storage, runId } = await openStore(t)
-  const record = (vulnClass: string, operationKey = OPERATION) =>
+const recorderOf =
+  ({ storage, runId }: Awaited<ReturnType<typeof openStore>>) =>
+  (vulnClass: string, operationKey = OPERATION) =>
     storage.recordSourceEvidencedFinding(
       runId,
       {
@@ -196,6 +196,10 @@ test('the store keeps one row per question of an operation, and one per actor sc
       'scripted',
       existing => asksSameQuestion(existing, vulnClass),
     )
+
+test('the store keeps one row per question of an operation, and one per actor scope', async t => {
+  const { storage, runId } = await openStore(t)
+  const record = recorderOf({ storage, runId })
   const role = record('intra_tenant_rbac')
   assert.deepEqual(record('access_control'), role, 'the first reviewed row is returned unchanged')
   const tenant = record('bola')
@@ -204,6 +208,43 @@ test('the store keeps one row per question of an operation, and one per actor sc
   assert.notEqual(record('query_differential').id, role.id)
   assert.notEqual(record('access_control', 'GET /api/teams/:id').id, role.id)
   assert.equal(storage.listSourceEvidencedFindingsForRun(runId).length, 4)
+})
+
+test('an unscoped verdict and both scoped ones each keep their row, whatever the completion order', async t => {
+  const [unscoped, tenant, role] = ['unspecified', 'bola', 'intra_tenant_rbac'] as const
+  for (const order of [
+    [unscoped, tenant, role],
+    [unscoped, role, tenant],
+    [tenant, unscoped, role],
+    [role, unscoped, tenant],
+    [tenant, role, unscoped],
+    [role, tenant, unscoped],
+  ]) {
+    const opened = await openStore(t)
+    const record = recorderOf(opened)
+    const ids = order.map(vulnClass => record(vulnClass).id)
+    assert.equal(new Set(ids).size, 3, order.join())
+    // Dedup guard: the same questions under other names, or replayed, add no row.
+    assert.equal(record('cross_tenant_read').id, ids[order.indexOf(tenant)], order.join())
+    assert.equal(record('access_control').id, ids[order.indexOf(role)], order.join())
+    assert.equal(record(unscoped).id, ids[order.indexOf(unscoped)], order.join())
+    const { storage, runId } = opened
+    assert.equal(storage.listSourceEvidencedFindingsForRun(runId).length, 3, order.join())
+  }
+})
+
+test('a stored source review settles its identical question only', () => {
+  const reviewed = (vulnClass: string) => [{ origin: ORIGIN, operationKey: OPERATION, vulnClass }]
+  assert.deepEqual(
+    decide([post(null), post('bola'), post('bfla')], {
+      source: { reviewed: reviewed('unspecified') },
+    }),
+    ['already_source_reviewed', 'bola: claim bola', 'bfla: claim bfla'],
+  )
+  assert.deepEqual(decide([post(null), post('idor')], { source: { reviewed: reviewed('bola') } }), [
+    'unspecified: claim null',
+    'already_source_reviewed',
+  ])
 })
 
 const SENTINEL = 'SENTINEL-prior-judgment'
@@ -249,7 +290,7 @@ test('blindness: reviewer facts carrying a prior judgment do not typecheck', () 
     assert.ok(!(field in facts), field)
 })
 
-test('the live run argues both actor scopes of one operation and stores one row per question', async t => {
+test('the live run stores every actor scope of one operation when the untagged claim settles first', async t => {
   const { storage, runId } = await openStore(t)
   const broker = new RequestBroker({ transport: async () => assert.fail('no network') })
   t.after(async () => {
@@ -301,9 +342,9 @@ test('the live run argues both actor scopes of one operation and stores one row 
         model: 'scripted',
         port: {
           argue: async (brief, signal) => {
-            // The untagged claim answers last, so its row meets both scoped ones.
-            if (brief.caseFile.includes('class: unspecified'))
-              while (rows().length < 2 && !signal.aborted)
+            // The untagged claim answers first, so both scoped verdicts meet its stored row.
+            if (!brief.caseFile.includes('class: unspecified'))
+              while (rows().length < 1 && !signal.aborted)
                 await new Promise(resolve => setImmediate(resolve))
             return {
               kind: 'submitted',
@@ -333,6 +374,6 @@ test('the live run argues both actor scopes of one operation and stores one row 
     rows()
       .map(r => r.vulnClass)
       .toSorted(),
-    ['bola', 'intra_tenant_rbac'],
+    ['bola', 'intra_tenant_rbac', 'unspecified'],
   )
 })

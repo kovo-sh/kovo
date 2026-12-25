@@ -328,7 +328,8 @@ test('F-10 B: an earlier close settles its question, whichever of its classes la
     ['xss_stored', 'claim b'],
     // A same-tenant role review says nothing about a caller of another tenant.
     ['bola', 'claim c'],
-    'already_source_reviewed',
+    // Nor did it argue the untagged claim: a stored row settles the identical question only.
+    ['unspecified', 'claim d'],
   ])
 })
 
