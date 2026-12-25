@@ -29,7 +29,11 @@ import { resolveLiveReadFramingPremise } from '../src/server/verify/inline/live-
 import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { ensureMemberAlive } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
-import { planRoleOrderMirrors, type AliveProbeRequest, type DenialReplay } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
+import {
+  planRoleOrderMirrors,
+  type AliveProbeRequest,
+  type DenialReplay,
+} from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 

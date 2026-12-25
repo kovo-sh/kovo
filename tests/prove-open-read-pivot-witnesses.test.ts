@@ -4,7 +4,10 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { writeDenialFactsNote, writeDenialFactsOf } from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
+import {
+  writeDenialFactsNote,
+  writeDenialFactsOf,
+} from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
 
 const witnesses = [
   { method: 'DELETE', pathAndQuery: '/api/project/1/keys/2' },

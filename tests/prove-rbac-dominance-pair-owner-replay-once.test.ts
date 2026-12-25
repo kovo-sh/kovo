@@ -12,7 +12,11 @@ import { test } from 'node:test'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { replayCollectionGateOwner } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
-import { brokerDominancePair, replayReadAsOwner, type ReplayPurpose } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import {
+  brokerDominancePair,
+  replayReadAsOwner,
+  type ReplayPurpose,
+} from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 

@@ -14,8 +14,15 @@ import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreo
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import { brokerPreProbeParentWitness, ensureParentCollectionWitness } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
-import { brokerPreProbeRoleRestriction, completeRbacCausalArms, type RbacArmBrokerDeps } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import {
+  brokerPreProbeParentWitness,
+  ensureParentCollectionWitness,
+} from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import {
+  brokerPreProbeRoleRestriction,
+  completeRbacCausalArms,
+  type RbacArmBrokerDeps,
+} from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { listenDisposable } from './helpers/disposable.ts'

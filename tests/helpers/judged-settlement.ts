@@ -23,7 +23,11 @@ import {
 } from '../../src/server/verify/coding-prove/prove-causal-disclosure-producer.ts'
 import { settleHandleSquat as sealHandleSquat } from '../../src/server/verify/coding-prove/prove-handle-squat-settlement.ts'
 import type { ProveHostCore } from '../../src/server/verify/coding-prove/prove-host-core.ts'
-import { type ProveRbacSettlementDeps, type ProveRbacSettlementResult, settleProveIntraTenantRbac as sealProveIntraTenantRbac } from '../../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
+import {
+  type ProveRbacSettlementDeps,
+  type ProveRbacSettlementResult,
+  settleProveIntraTenantRbac as sealProveIntraTenantRbac,
+} from '../../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import { sealRoundEnvelope } from '../../src/server/verify/coding-prove/prove-round-envelope.ts'
 import type {
   RoundExecutionResult,

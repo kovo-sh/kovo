@@ -21,7 +21,6 @@ import type {
   RbacPremiseSource,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
-import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import {
   resolveLiveDynamicRolePremise,
   witnessesBeforeProbe,
@@ -44,6 +43,7 @@ import type {
 import type { ProveRbacSettlementDeps } from './choreography/families/rbac.choreography.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { decodedRequestOf } from './prove-request-targets.ts'
 
 /** The settlement inputs the query reads: run-scoped seams only (no send, liveness, anon-control or round seam). */
 export type RbacPremiseQueryDeps = Pick<
@@ -321,7 +321,7 @@ export function resolveProbeLivePremise(
   const before = witnessesBeforeProbe(ledger.witnesses, probe.exchangeId, host.factLogSeqOf)
   return resolveLiveDynamicRolePremise({
     probe: toRbacExchange(probe),
-    probeReq: decodeProbe(probe),
+    probeReq: decodedRequestOf(probe),
     allExchanges: exchanges.map(ex => toRbacExchange(ex)),
     witnesses: before,
     // Relative rank against the probe persona: 1 iff the privilege order says this persona outranks it.
@@ -340,16 +340,6 @@ export function resolveProbeLivePremise(
   })
 }
 
-const decodeProbe = (probe: RecordedProveExchange) =>
-  decodeProtocolRequest({
-    origin: probe.origin,
-    method: probe.method,
-    path: probe.path,
-    query: probe.query,
-    headers: probe.requestHeaders,
-    body: probe.requestJson ?? probe.requestBody,
-  })
-
 /**
  * KU-2: the `wire_role_dominance` arms of `probe` proposed from the round's own exchanges (`not_write`: a read probe,
  * whose separating effect can never sit strictly below its own, so the premise never applies).
@@ -359,7 +349,7 @@ export function resolveRoundWireRoleDominance(
   exchanges: readonly RecordedProveExchange[],
   tenant: string,
 ): WireRoleDominanceOutcome | { readonly kind: 'not_write' } {
-  const probeReq = decodeProbe(probe)
+  const probeReq = decodedRequestOf(probe)
   if (probeReq.isReadOperation) return { kind: 'not_write' }
   return resolveLiveWireRoleDominance({
     probe: toRbacExchange(probe),

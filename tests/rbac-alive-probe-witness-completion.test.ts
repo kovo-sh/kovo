@@ -16,7 +16,10 @@ import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { ensureMemberAlive } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
-import { type AliveProbeRequest, type AliveProbeSend } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
+import {
+  type AliveProbeRequest,
+  type AliveProbeSend,
+} from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import {
   resolveLiveDynamicRolePremise,
   type LiveDynamicDenialWitness,

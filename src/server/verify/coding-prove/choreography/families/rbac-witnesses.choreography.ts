@@ -24,10 +24,7 @@
  * never becomes a role-dominance witness.
  */
 import type { TypedPersonaPrivilege } from '../../../../core/auth/persona-rank.ts'
-import {
-  NO_FRAMING_HEADERS,
-  type FramingHeaderSet,
-} from '../../../../core/http/framing-headers.ts'
+import { NO_FRAMING_HEADERS, type FramingHeaderSet } from '../../../../core/http/framing-headers.ts'
 import { headerCI } from '../../../../core/http/header-read.ts'
 import {
   foldSetCookieEntry,
@@ -655,7 +652,8 @@ export async function corroborateSingleSoftDenial(input: {
   const { port, probe, tenant } = input
   const member = norm(probe.actorPersona)
   const pairKey = JSON.stringify([norm(probe.origin), member])
-  if (input.attempts.corroborated.has(pairKey)) return { kind: 'skipped', reason: 'already_corroborated' }
+  if (input.attempts.corroborated.has(pairKey))
+    return { kind: 'skipped', reason: 'already_corroborated' }
   const held = new Set([
     opKeyOf(probe.method, probe.path),
     ...input.witnesses
@@ -694,10 +692,8 @@ export async function corroborateSingleSoftDenial(input: {
 /** The two structural candidates a pair of reads can witness (never a search over owner `2xx` routes). */
 type WitnessPairShape = 'same_handler_read_framing' | 'parent_collection_read'
 
-const PAIR_COUNTERS: Readonly<Record<WitnessPairShape, string>> = {
-  same_handler_read_framing: 'coding_prove.auto_armer.rbac_witness',
-  parent_collection_read: 'coding_prove.auto_armer.rbac_parent_witness',
-}
+const pairCounterOf = (shape: WitnessPairShape): string =>
+  `coding_prove.auto_armer.${shape === 'parent_collection_read' ? 'rbac_parent_witness' : 'rbac_witness'}`
 
 type PairNotArmedReason =
   | 'premise_resolved'
@@ -734,7 +730,7 @@ function countPair(
   out: WitnessPairOutcome,
   onCounter: (name: string) => void,
 ): WitnessPairOutcome {
-  const root = PAIR_COUNTERS[shape]
+  const root = pairCounterOf(shape)
   if (out.kind === 'brokered') onCounter(`${root}_brokered`)
   else onCounter(`${root}.${out.kind === 'not_armed' ? out.reason : out.kind}`)
   return out

@@ -20,7 +20,10 @@ import {
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
 import { freshPeerTenancyProofOf } from '../src/server/verify/coding-prove/oracles/intra-tenant-rbac/tenant-wide.variant.ts'
-import { rbacRoundResultOf, retargetPeerTenancy } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
+import {
+  rbacRoundResultOf,
+  retargetPeerTenancy,
+} from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { sessionSecretValuesOf } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'

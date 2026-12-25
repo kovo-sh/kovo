@@ -15,7 +15,10 @@ import {
   resolveLiveDynamicRolePremise,
   type LiveDynamicDenialWitness,
 } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
-import { ensureMemberAlive, mergeTranscriptByFactLogSeq } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import {
+  ensureMemberAlive,
+  mergeTranscriptByFactLogSeq,
+} from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import { type AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { noSameOriginHops } from './helpers/same-origin-transcript.ts'

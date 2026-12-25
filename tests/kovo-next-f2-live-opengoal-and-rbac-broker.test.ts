@@ -30,7 +30,10 @@ import {
   LiveRoleDenialLedger,
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
-import { ensureParentCollectionWitness, ensurePreProbeRoleWitness } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import {
+  ensureParentCollectionWitness,
+  ensurePreProbeRoleWitness,
+} from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import {
   type AutoArmerPlan,
   goalStateOf,
@@ -418,7 +421,13 @@ describe('(2) one-shot parent-collection GET witness pair', () => {
     const origin = await startApp(t, new Set(['owner']))
     const sent: AliveProbeRequest[] = []
     const port = loopbackPort(origin, req => void sent.push(req))
-    const base = { witnesses: [], ownerCredKey: 'owner', attempts: newRoleWitnessAttempts(), port, onCounter: () => {} }
+    const base = {
+      witnesses: [],
+      ownerCredKey: 'owner',
+      attempts: newRoleWitnessAttempts(),
+      port,
+      onCounter: () => {},
+    }
     const cases = [
       [probeOf(origin, `${COLLECTION}/settings`), 'no_denial_witnesses', 'no_concrete_id_leaf'],
       [probeOf(origin, '/rep-42'), 'no_denial_witnesses', 'no_concrete_id_leaf'],

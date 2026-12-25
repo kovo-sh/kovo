@@ -26,7 +26,10 @@ import {
   probeSlotOf,
 } from '../../src/server/verify/coding-prove/prove-probe-tag.ts'
 import { memberAliveProbeOf } from '../../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
-import { brokeredReadRequest, type DenialReplay } from '../../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
+import {
+  brokeredReadRequest,
+  type DenialReplay,
+} from '../../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   roundSessionLifecycleOf,
