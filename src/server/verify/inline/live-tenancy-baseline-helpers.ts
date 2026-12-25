@@ -15,6 +15,8 @@ import { snakeKey } from '../../kernel/support/volatile-state-keys.ts'
 import { decodeProtocolRequest, decodeProtocolResponse, decodeRequestArgsMeta } from '../../protocol/operation-ir.ts'
 import { wireKeyRecord } from '../wire-key-fold.ts'
 
+export { snakeKey }
+
 const SELF_ID_WORD_RE = /^(?:pk|uid|guid|cuid|ulid|nanoid)$/
 const BASELINE_ID_RE = /^[A-Za-z0-9_.:-]{8,128}$/
 
