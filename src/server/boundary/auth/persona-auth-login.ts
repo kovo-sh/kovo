@@ -531,6 +531,8 @@ export async function browserLoginStrategy(
     }
 
     await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => undefined)
+    // The code field may show a moment after the password page went away.
+    await firstReached(page, [renders(OTP_INPUT)], 500)
     // One-time-code challenge (only when the IdP actually presents a code field): the persona's TOTP seed, else the
     // development test code a registered lab sign-in provider accepts for this persona's test address.
     if (await otpVisible(page)) {
@@ -569,13 +571,12 @@ export async function browserLoginStrategy(
       const intent = { kind: 'mfa', typed: code } as const
       await submitStep(codePage, intent, enterCode, [{ selector: OTP_INPUT, state: 'hidden' }])
       await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => undefined)
-    }
-    await page.waitForTimeout(500)
-
-    if (await otpVisible(page)) {
-      if (mailed?.kind === 'code')
-        throw new PersonaAuthError('AUTH_FAILED', refusedMailMessage(email, mailed.kind))
-      throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
+      await page.waitForTimeout(500)
+      if (await otpVisible(page)) {
+        if (mailed?.kind === 'code')
+          throw new PersonaAuthError('AUTH_FAILED', refusedMailMessage(email, mailed.kind))
+        throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
+      }
     }
     step = 'completion'
     // The page stays open while its session is read and proven: from here on it writes nothing.
