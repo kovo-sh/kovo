@@ -19,9 +19,12 @@ import {
   personaExtraHeaderSecrets,
   resolvePostLoginHeaders,
 } from '../src/server/boundary/custody/vault-login-headers.ts'
-import type {
-  CreateBrowserSessionPersonaInput,
-  UpdateBrowserSessionPersonaInput,
+import {
+  buildSessionFromBrowserBundle,
+  extractBrowserBundleSecrets,
+  normalizeBrowserStorageBundle,
+  type CreateBrowserSessionPersonaInput,
+  type UpdateBrowserSessionPersonaInput,
 } from '../src/server/boundary/custody/vault.ts'
 
 const APP = 'https://app.custody-w3.example'
@@ -107,4 +110,107 @@ test('browser-session persona inputs accept a read-only or absent observed heade
   }
   assert.equal(create.observedHeaders, observed)
   assert.equal(update.observedHeaders, null)
+})
+
+const stateCookie = (name: string, value: string, domain = 'app.custody-w3.example') => ({
+  name,
+  value,
+  domain,
+  path: '/',
+})
+const pairs = (count: number) =>
+  Array.from({ length: count }, (_, i) => ({ name: `k${i + 1}`, value: `v${i + 1}` }))
+
+test('every cookie, storage key and origin of a large browser profile reaches the frame', () => {
+  const origins = Array.from({ length: 70 }, (_, i) => `https://o${i + 1}.custody-w3.example`)
+  const last = origins.at(-1)!
+  const bundle = normalizeBrowserStorageBundle(
+    {
+      cookies: Array.from({ length: 300 }, (_, i) =>
+        stateCookie(`c${i + 1}`, `v${i + 1}`, '.custody-w3.example'),
+      ),
+      origins: origins.map(origin => ({ origin, localStorage: pairs(300) })),
+    },
+    last,
+  )
+  const frame = frameForSessionOrigin(
+    buildSessionFromBrowserBundle(bundle, origins),
+    origins,
+    last,
+  )
+  assert.equal(frame?.cookies.length, 300)
+  assert.match(frame?.headers.Cookie ?? '', /; c300=v300$/)
+  assert.equal(Object.keys(frame?.storage?.localStorage ?? {}).length, 300)
+  assert.equal(frame?.storage?.localStorage?.k300, 'v300')
+})
+
+test('large storage values frame whole, and only on their own origin', () => {
+  const sibling = 'https://other.custody-w3.example'
+  const token = 'tok-'.padEnd(12_000, 'x')
+  const longKey = 'oidc.'.padEnd(400, 'k')
+  const bundle = normalizeBrowserStorageBundle(
+    {
+      cookies: [],
+      origins: [
+        { origin: APP, localStorage: [{ name: longKey, value: token }] },
+        { origin: sibling, localStorage: [{ name: 'k', value: 'v' }] },
+      ],
+    },
+    APP,
+  )
+  const session = buildSessionFromBrowserBundle(bundle, [APP, sibling])
+  const storageOn = (origin: string) =>
+    frameForSessionOrigin(session, [APP, sibling], origin)?.storage
+  assert.deepEqual(storageOn(APP), { localStorage: { [longKey]: token } })
+  assert.deepEqual(storageOn(sibling), { localStorage: { k: 'v' } })
+  const inSession: MintedPersonaSession = {
+    headerType: 'cookie',
+    value: '',
+    adapterUsed: 'test',
+    bundle: { v: 2, storage: { sessionStorage: { oidc: token } } },
+  }
+  assert.equal(
+    frameForSessionOrigin(inSession, [APP], APP)?.storage?.sessionStorage?.oidc,
+    token,
+  )
+})
+
+test('IndexedDB is stored verbatim, redacts its JWTs, and is named where probes cannot carry it', t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const segment = (claims: object) => Buffer.from(JSON.stringify(claims)).toString('base64url')
+  const jwt = `${segment({ alg: 'HS256', typ: 'JWT' })}.${segment({ sub: 'user-1' })}.c2lnbmF0dXJl`
+  const rowId = '7f3c1a52-9d0e-4b8a-b1f4-2c6e8d5a9f10'
+  const indexedDB = [
+    {
+      name: 'auth',
+      version: 1,
+      stores: [
+        {
+          name: 'users',
+          autoIncrement: false,
+          indexes: [],
+          records: [{ key: 'me', value: { rowId, tokens: { access: jwt } } }],
+        },
+      ],
+    },
+  ]
+  const state = (cookies: object[]) => ({
+    cookies,
+    origins: [{ origin: APP, localStorage: [], indexedDB }],
+  })
+  const stored = normalizeBrowserStorageBundle(state([stateCookie('sid', 'abc')]), APP)
+  const reread = normalizeBrowserStorageBundle(JSON.stringify(stored))
+  assert.deepEqual(reread.storageState.origins[0]?.indexedDB, indexedDB)
+  const secrets = extractBrowserBundleSecrets(reread)
+  assert.ok(secrets.includes(jwt))
+  assert.ok(!secrets.includes(rowId), 'cached app data stays readable in evidence')
+
+  const session = buildSessionFromBrowserBundle(reread, [APP])
+  assert.equal(frameForSessionOrigin(session, [APP], APP)?.headers.Cookie, 'sid=abc')
+  assert.match(String(warn.mock.calls[0]?.arguments[0]), /custody\.indexeddb\.refresh_only/)
+
+  const only = normalizeBrowserStorageBundle(state([]), APP)
+  assert.throws(() => buildSessionFromBrowserBundle(only, [APP]), /only state is IndexedDB/)
+  const malformed = { cookies: [], origins: [{ origin: APP, localStorage: [], indexedDB: 'x' }] }
+  assert.throws(() => normalizeBrowserStorageBundle(malformed, APP), /indexedDB for .* must be/)
 })

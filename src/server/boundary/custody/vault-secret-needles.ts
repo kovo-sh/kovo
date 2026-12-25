@@ -22,6 +22,7 @@ import {
   refreshPersonaSession,
 } from './vault-credential-files.ts'
 import { issuedHeaderValues } from './vault-header-custody.ts'
+import { indexedDbSecretCandidates } from './vault-indexeddb.ts'
 import { personaTotpSeed, personaVaultSlotValue } from './vault-persona-slots.ts'
 import { personaExtraHeaderSecrets, registerLoginHeaderNeedles } from './vault-login-headers.ts'
 
@@ -467,6 +468,9 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     for (const origin of bundle.storageState.origins) {
       for (const item of origin.localStorage) {
         addStorageValue(placeholder, item.value, provenance)
+      }
+      for (const value of indexedDbSecretCandidates(origin.indexedDB ?? [])) {
+        addStorageValue(placeholder, value, provenance)
       }
     }
     const addHeaderMap = (scope: string, headers: Record<string, string> | undefined) => {
