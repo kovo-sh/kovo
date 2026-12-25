@@ -25,7 +25,6 @@ Batch manifest shape (`node scripts/kovo-dispatch.mjs --dag "$SCRATCH/shift-left
     "promptFile": "sl-<lens-id>.md",
     "model": "opus",
     "mode": "research",
-    "effort": "high",
     "out": "sl-<lens-id>.out.md"
   }
 ]

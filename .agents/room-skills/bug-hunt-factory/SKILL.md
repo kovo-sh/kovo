@@ -27,7 +27,7 @@ node scripts/bug-hunt-gate.mjs --json
 
 ## Step 2 — Wide fan-out cadence dispatch (`RUN_FULL`)
 
-All audit lenses run `--model opus-56 --mode research --effort high` ([effort policy](../room-manager/rules/routing-ladder.md#opus-reasoning-effort-policy---effort-lowmediumhigh)). Research jobs never auto-escalate, so re-dispatch a lens that refuses (exit 42) with `--model opus`. Prosecutor seats (Step 3b) and proofs (Step 3c) stay on `--model opus`.
+All audit lenses run `--model opus-56 --mode research` at the default effort ([effort policy](../room-manager/rules/routing-ladder.md#opus-reasoning-effort-policy---effort-lowmediumhigh)). Research jobs never auto-escalate, so re-dispatch a lens that refuses (exit 42) with `--model opus-cyber`. Prosecutor seats (Step 3b) and proofs (Step 3c) run `--model opus`.
 
 Before Step 3c, one Gemini Neon High seat (`--model neon --mode research --allow-gemini-research`) checks every Opus 5.6 P1 row line by line against live code ([zero trust](../room-manager/rules/review-models.md)); only rows it confirms go to proofs. No other Gemini runs on the recurring cadence.
 

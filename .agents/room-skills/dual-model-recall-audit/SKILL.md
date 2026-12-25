@@ -15,7 +15,7 @@ Raise live Critical+High recall at strict `0.0%` clean-twin FP by fixing whole c
 
 ## Step 1 — Opus Cyber false-negative hunt (one call)
 
-- Dispatch one read-only job: `node scripts/kovo-dispatch.mjs --stream fn-hunt-<slug> --model opus-cyber --mode research --effort high --prompt-file <brief> --out <artifactDir>/fn-hunt.md`. A lone job needs no `--allow-proactive-cyber` ([routing-ladder.md](../room-manager/rules/routing-ladder.md)).
+- Dispatch one read-only job: `node scripts/kovo-dispatch.mjs --stream fn-hunt-<slug> --model opus-cyber --mode research --prompt-file <brief> --out <artifactDir>/fn-hunt.md`. A lone job needs no `--allow-proactive-cyber` ([routing-ladder.md](../room-manager/rules/routing-ladder.md)).
 - The brief asks for classes of realistic true positives the whole pipeline (discovery, hunters, verify, kernel) silently drops, narrows, vetoes or never attempts. Each row cites `file:line`, its enclosing function, a TP twin and a clean twin.
 - Inline the active lease file list and exclude those files. Use neutral defensive-QA wording and zero OSS or benchmark app names ([writing-worker-briefs.md](../room-manager/rules/writing-worker-briefs.md)).
 

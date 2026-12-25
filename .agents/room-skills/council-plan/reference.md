@@ -186,10 +186,10 @@ Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary
 Run an independent ~2-minute read-only Bitter-Lesson counterexample falsification pass:
 
 - **Strict input isolation:** pass **ONLY** the Draft Blueprint (`<artifactDir>/<slug>-architecture.md`) + the verbatim smoking-gun code snippets from `main` (omit the 5 raw seat drafts and coordinator commentary so the falsification reviewer cannot anchor on group consensus).
-- **Dispatch (~2m, read-only):** run `opus --effort high` AND/OR `gemini-4-neon-xhigh` (Neon is required whenever the blueprint adopts Seat 1 claims):
-  - **Opus (`--model opus --effort high`; on `exit=42` re-run by hand with `--model opus-cyber` ([`routing-ladder.md`](../room-manager/rules/routing-ladder.md))):**
+- **Dispatch (~2m, read-only):** run `opus` AND/OR `gemini-4-neon-xhigh` (Neon is required whenever the blueprint adopts Seat 1 claims):
+  - **Opus (`--model opus`; on `exit=42` re-run by hand with `--model opus-cyber` ([`routing-ladder.md`](../room-manager/rules/routing-ladder.md))):**
     ```bash
-    node scripts/kovo-dispatch.mjs --stream c<N>-bl-audit --model opus --effort high \
+    node scripts/kovo-dispatch.mjs --stream c<N>-bl-audit --model opus \
       --mode research --pool remote \
       --prompt-file "<artifactDir>/scratch/council-<slug>-bl-audit.prompt.md" \
       --out "<artifactDir>/scratch/council-<slug>-bl-audit.md" --timeout-sec 900
