@@ -54,7 +54,8 @@ import type {
 
 /**
  * Conventional runtime locations of a served OpenAPI / Swagger document (framework-default spec endpoints, not app
- * routes). The first location per walk (one per observed mount prefix, else the root) whose body is a spec wins.
+ * routes). The first location per walk (one per observed mount prefix, else the root) that yields a spec, itself or
+ * through the documents it links, wins.
  */
 const RUNTIME_DECLARED_SPEC_PATH_TABLE: Readonly<Record<string, true>> = {
   '/openapi.json': true,
@@ -192,34 +193,42 @@ interface RuntimeSpecProjectionInput {
   readonly prefixesByOrigin: (origin: string) => readonly string[]
 }
 
-/** Route-IR source path for a fetched document: the walker admits declared specs by extension only. */
-function specSourcePath(origin: string, path: string): string {
-  const pathname = new URL(path, origin).pathname
-  const rel = `runtime-spec/${new URL(origin).host.replace(/[^A-Za-z0-9.-]/g, '_')}${pathname}`
-  return SPEC_PATH_EXTS.some(ext => rel.endsWith(ext)) ? rel : `${rel}.json`
+/**
+ * Route-IR source name of a fetched document: its URL's last segment (the walker admits declared specs by extension).
+ * URL directories are no repo directories, so they never reach the walker's vendored / build / noise prune.
+ */
+function specSourceName(url: URL): string {
+  const name = url.pathname.slice(url.pathname.lastIndexOf('/') + 1)
+  return SPEC_PATH_EXTS.some(ext => name.endsWith(ext)) ? name : `${name}.json`
 }
 
-/** One origin's probe: every document its walks projected, and why the last walk stopped early (`null`: it did not). */
+/** One origin's probe: every document its fetches projected (a redirect may name another origin's), and why the last walk stopped early (`null`: it did not). */
 interface OriginOutcome {
   readonly specs: readonly RuntimeSpecHit[]
   readonly stop: Phase0ProbeStopReason | null
   readonly transportErrors: number
 }
 
+/** A complete 2xx body, the URL that served it (after redirects) and its raw RFC 8288 `Link` value (`''` when absent). */
+export interface FetchedSpecBody {
+  readonly url: URL
+  readonly text: string
+  readonly linkHeader: string
+}
+
 /**
- * One spec-location fetch: a complete 2xx body with its raw RFC 8288 `Link` field value (`''` when absent), a skipped
- * location (non-2xx / clipped / transport error), or a stop.
+ * One spec-location fetch: a body the walked origin served, a skipped location (non-2xx / clipped / transport error /
+ * answered by another origin), or a stop.
  */
 export type MountedSpecFetchOutcome<Stop> =
-  | { readonly kind: 'body'; readonly text: string; readonly linkHeader: string }
+  | ({ readonly kind: 'body' } & FetchedSpecBody)
   | { readonly kind: 'skip' }
   | { readonly kind: 'stop'; readonly reason: Stop }
 
-/** The walk's end: the first projected document, no document on the plan, or the fetch adapter's stop. */
+/** The walk's end, with every document projected until then: the plan was read, or the fetch adapter stopped it. */
 export type MountedSpecWalkOutcome<Hit, Stop> =
-  | { readonly kind: 'found'; readonly hit: Hit }
-  | { readonly kind: 'absent' }
-  | { readonly kind: 'stopped'; readonly reason: Stop }
+  | { readonly kind: 'walked'; readonly hits: readonly Hit[] }
+  | { readonly kind: 'stopped'; readonly hits: readonly Hit[]; readonly reason: Stop }
 
 /**
  * Link depth followed from a plan location: the RFC 9727 chain is API catalog (depth 0) -> API `item` (depth 1) ->
@@ -228,8 +237,6 @@ export type MountedSpecWalkOutcome<Hit, Stop> =
  * over items; every hop is also metered by the caller's `fetch` adapter (request budget / deadline `stop`).
  */
 const MAX_SPEC_DISCOVERY_HOP_DEPTH = 2
-
-type FetchedBody = { readonly path: string; readonly text: string; readonly linkHeader: string }
 
 /**
  * How a fetched location's body names further locations: a spec location (its `Link` service descriptions, plus the
@@ -250,8 +257,8 @@ function isEmptyOpenApiStub(text: string): boolean {
 }
 
 /** Same-origin locations a fetched body links, first-seen per path, each tagged with how its own body is read. */
-function linkedPaths(origin: string, fetched: FetchedBody, kind: LinkedBodyKind): WalkLocation[] {
-  const base = new URL(fetched.path, origin)
+function linkedPaths(fetched: FetchedSpecBody, kind: LinkedBodyKind): WalkLocation[] {
+  const base = fetched.url
   const out = new Map<string, LinkedBodyKind>()
   const add = (paths: readonly string[], as: LinkedBodyKind): void => {
     for (const path of paths) if (!out.has(path)) out.set(path, as)
@@ -277,54 +284,45 @@ function linkedPaths(origin: string, fetched: FetchedBody, kind: LinkedBodyKind)
 }
 
 /**
- * The ONE mounted spec-probe walk (Phase-0 `probeOrigin` and the swarm's live-observed mount probe): each direct spec
- * location in plan order, then each API catalog location, every body projected first and then followed breadth-first
- * through the same-origin locations it links (`Link: rel="service-desc"`, a catalog's RFC 9264 linkset, an empty
- * OpenAPI stub's `<pathname>/swagger-config` and that configuration's JSON `url` / `urls[].url` / `configUrl`), down to
- * `MAX_SPEC_DISCOVERY_HOP_DEPTH`. Every location is fetched at most once (the `probed` visited set ends link cycles).
- * The first non-null projection ends the walk: a caller that wants every document repeats the walk until `absent`, its
- * `fetch` re-reading settled bodies and its `project` returning `null` for a projected one. A fetch `stop` ends
- * the walk at once. The caller's `fetch` adapter owns egress, ceilings and the complete-body check (a clipped body is a
- * `skip`, never projected or followed).
+ * The ONE mounted spec-probe walk: each direct spec location in plan order, then each API catalog location, every body
+ * projected first and, when it is no document itself, followed breadth-first through the same-origin locations it links
+ * (`Link: rel="service-desc"`, a catalog's RFC 9264 linkset, an empty OpenAPI stub's `<pathname>/swagger-config` and that
+ * configuration's JSON `url` / `urls[].url` / `configUrl`), down to `MAX_SPEC_DISCOVERY_HOP_DEPTH`. Every location is
+ * fetched at most once (the `probed` visited set ends link cycles). The first plan location that yields a document ends
+ * the walk, after every document its links name was read; the later plan locations are only guesses. A fetch `stop` ends
+ * the walk at once and keeps the documents read so far. The caller's `fetch` adapter owns egress, ceilings and the
+ * complete-body check (a clipped body is a `skip`, never projected or followed).
  */
 export async function walkMountedSpecPlan<Hit, Stop>(
   plan: MountedSpecProbePlan,
-  origin: string,
   fetch: (path: string) => Promise<MountedSpecFetchOutcome<Stop>>,
-  project: (path: string, body: string) => Hit | null,
+  project: (path: string, body: FetchedSpecBody) => Hit | null,
 ): Promise<MountedSpecWalkOutcome<Hit, Stop>> {
   const probed = new Set<string>()
+  const hits: Hit[] = []
   const seeds: WalkLocation[] = [
     ...plan.directPaths.map(path => ({ path, kind: 'spec' as const })),
     ...plan.linksetPaths.map(path => ({ path, kind: 'api_catalog' as const })),
   ]
   for (const seed of seeds) {
-    if (probed.has(seed.path)) continue
-    probed.add(seed.path)
-    const fetched = await fetch(seed.path)
-    if (fetched.kind === 'stop') return { kind: 'stopped', reason: fetched.reason }
-    if (fetched.kind === 'skip') continue
-    const self = project(seed.path, fetched.text)
-    if (self !== null) return { kind: 'found', hit: self }
-    let frontier = [linkedPaths(origin, { ...fetched, path: seed.path }, seed.kind)]
-    for (let depth = 1; depth <= MAX_SPEC_DISCOVERY_HOP_DEPTH && frontier.length > 0; depth += 1) {
-      const next: WalkLocation[][] = []
-      for (const links of frontier) {
-        for (const link of links) {
-          if (probed.has(link.path)) continue
-          probed.add(link.path)
-          const hop = await fetch(link.path)
-          if (hop.kind === 'stop') return { kind: 'stopped', reason: hop.reason }
-          if (hop.kind === 'skip') continue
-          const found = project(link.path, hop.text)
-          if (found !== null) return { kind: 'found', hit: found }
-          next.push(linkedPaths(origin, { ...hop, path: link.path }, link.kind))
-        }
+    let frontier = [seed]
+    for (let depth = 0; depth <= MAX_SPEC_DISCOVERY_HOP_DEPTH && frontier.length > 0; depth += 1) {
+      const next: WalkLocation[] = []
+      for (const { path, kind } of frontier) {
+        if (probed.has(path)) continue
+        probed.add(path)
+        const fetched = await fetch(path)
+        if (fetched.kind === 'stop') return { kind: 'stopped', hits, reason: fetched.reason }
+        if (fetched.kind === 'skip') continue
+        const hit = project(path, fetched)
+        if (hit !== null) hits.push(hit)
+        else next.push(...linkedPaths(fetched, kind))
       }
       frontier = next
     }
+    if (hits.length > 0) break
   }
-  return { kind: 'absent' }
+  return { kind: 'walked', hits }
 }
 
 /**
@@ -337,7 +335,9 @@ const isPathLevelDenial = (err: BrokerDenied): boolean =>
 
 /**
  * Probe one origin: one walk per observed mount prefix (its ancestors included), so a document under one mount never hides
- * another mount's, then the root locations when no mount served one. A location is fetched once across the walks.
+ * another mount's, then the root locations when no mount served one. A location is fetched once across the walks. A
+ * location another origin answered (a followed redirect) is no document of this one: it is projected onto the origin that
+ * served it, its links are left to that origin's own walk, and this origin's walk goes on.
  */
 async function probeOrigin(
   input: RuntimeSpecProjectionInput,
@@ -396,7 +396,10 @@ async function probeOrigin(
         return { kind: 'skip' }
       }
       if (params.signal.aborted) return { kind: 'stop', reason: 'aborted' }
-      return { kind: 'body', text: captured.text, linkHeader: headerCI(ex.respHeaders, 'link') }
+      // Concatenated, not resolved: a final path starting with `//` is a path, never another host.
+      const url = new URL(`${ex.finalOrigin}${ex.finalPathAndQuery ?? ex.pathAndQuery}`)
+      const linkHeader = headerCI(ex.respHeaders, 'link')
+      return { kind: 'body', url, text: captured.text, linkHeader }
     } catch (err) {
       if (params.signal.aborted) return { kind: 'stop', reason: 'aborted' }
       if (err instanceof BrokerCircuitOpen) return { kind: 'stop', reason: 'circuit_open' }
@@ -409,34 +412,35 @@ async function probeOrigin(
       return { kind: 'skip' }
     }
   }
-  const projectSpec = (path: string, body: string): RuntimeSpecHit | null => {
-    const delta = extractRuntimeSpecRoutesDelta(
-      origin,
-      { path: specSourcePath(origin, path), content: body },
-      params.signal,
-    )
-    const exchangeId = sent.get(path) ?? null
+  const projectSpec = (sentPath: string, { url, text }: FetchedSpecBody): RuntimeSpecHit | null => {
+    const { storage, runId, grant, scopeRevision, signal } = params
+    // A followed redirect may end on an origin the run may visit but not test (an auth origin): never its surface.
+    if (!grant.canRead(url.origin)) return null
+    const document = { path: specSourceName(url), content: text }
+    const delta = extractRuntimeSpecRoutesDelta(url.origin, document, signal)
+    const exchangeId = sent.get(sentPath) ?? null
     if (delta.endpoints.length === 0 || exchangeId === null) return null
-    const { storage, runId, grant, scopeRevision } = params
     const persisted = persistRuntimeSpecSurface({ storage, runId, grant, scopeRevision }, delta)
-    const bodyDigest = createHash('sha256').update(body).digest('hex')
-    return { origin, path, exchangeId, bodyDigest, ...persisted, truncations: delta.truncations }
+    const bodyDigest = createHash('sha256').update(text).digest('hex')
+    const path = `${url.pathname}${url.search}`
+    const { truncations } = delta
+    return { origin: url.origin, path, exchangeId, bodyDigest, ...persisted, truncations }
+  }
+  const self = new URL(origin).origin
+  const redirected: RuntimeSpecHit[] = []
+  const fetchOwn: typeof fetchLocation = async path => {
+    const fetched = await fetchLocation(path)
+    if (fetched.kind !== 'body' || fetched.url.origin === self) return fetched
+    const hit = projectSpec(path, fetched)
+    if (hit !== null) redirected.push(hit)
+    return { kind: 'skip' }
   }
   const specs: RuntimeSpecHit[] = []
   /** Walk one plan; returns the stop that must end the origin, else `null`. */
   const walk = async (plan: MountedSpecProbePlan): Promise<Phase0ProbeStopReason | null> => {
-    const walked = await walkMountedSpecPlan(plan, origin, fetchLocation, projectSpec)
-    switch (walked.kind) {
-      case 'found':
-        specs.push(walked.hit)
-        return null
-      case 'absent':
-        return null
-      case 'stopped':
-        return walked.reason
-      default:
-        return assertNever(walked)
-    }
+    const walked = await walkMountedSpecPlan(plan, fetchOwn, projectSpec)
+    specs.push(...walked.hits)
+    return walked.kind === 'stopped' ? walked.reason : null
   }
   let stop: Phase0ProbeStopReason | null = null
   for (const prefix of input.prefixesByOrigin(origin)) {
@@ -444,7 +448,7 @@ async function probeOrigin(
     if (stop !== null) break
   }
   if (stop === null && specs.length === 0) stop = await walk(buildMountedSpecProbePlan([]))
-  return { specs, stop, transportErrors }
+  return { specs: [...specs, ...redirected], stop, transportErrors }
 }
 
 /**
@@ -476,15 +480,17 @@ export async function runRuntimeDeclaredSpecDiscovery(
   const outcomes = await mapOriginsWithConcurrency(origins, origin => probeOrigin(input, origin), {
     shouldStop: () => params.signal.aborted,
   })
-  const specs: RuntimeSpecHit[] = []
+  /** One row per served document: a redirect and its target's own walk may both have read it. */
+  const served = new Map<string, RuntimeSpecHit>()
   const stops: RuntimeSpecOriginStop[] = []
   let transportErrors = 0
   outcomes.forEach((outcome, i) => {
     if (!outcome) return
     transportErrors += outcome.transportErrors
-    specs.push(...outcome.specs)
+    for (const hit of outcome.specs) served.set(`${hit.origin}${hit.path} ${hit.bodyDigest}`, hit)
     if (outcome.stop !== null) stops.push({ origin: origins[i]!, reason: outcome.stop })
   })
+  const specs = [...served.values()]
   const staticRows = Object.values(handoff.staticRowsByOrigin).reduce((sum, n) => sum + n, 0)
   const staticCoverage: StaticCoverage =
     specs.length > 0 ? 'runtime_spec' : staticRows > 0 ? 'static' : 'none'

@@ -79,6 +79,7 @@ async function discover(denylist: AdmissionExplicitDenylist) {
           body,
           bodyBytes: body.length,
           bodyTruncated: false,
+          finalOrigin: ORIGIN,
           pathAndQuery: req.pathAndQuery,
         }
       },
