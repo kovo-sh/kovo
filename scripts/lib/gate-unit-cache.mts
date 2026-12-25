@@ -523,7 +523,13 @@ export function openGateUnitSession(o: {
         if (prior !== null) {
           extra = ` warm_prior=${prior}`
           const recordRefused = recordable && inherited && l.would !== 'hit'
-          warmSamples.push({ unit: id, lookup: l, cpuMs: trace.cpuMs, recordRefused, disagreements })
+          warmSamples.push({
+            unit: id,
+            lookup: l,
+            cpuMs: trace.cpuMs,
+            recordRefused,
+            disagreements,
+          })
         }
         if (l.would === 'fresh' && l.reason.startsWith(KERNEL_READ_REASON)) kernelStats.fresh += 1
         const kernelHit =

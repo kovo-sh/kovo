@@ -154,8 +154,7 @@ test('warm-pool file units: real cpu_ms, order-free key, first-file-only record,
 
   // Another order: b opens a process and is recorded; a hits whatever ran before it, and its real run agrees.
   const swapped = await warmRun(cache, ['b.test.mjs', 'a.test.mjs'])
-  const would = (lines: readonly string[]) =>
-    unitLines(lines).map(l => / would=(\w+)/.exec(l)![1])
+  const would = (lines: readonly string[]) => unitLines(lines).map(l => / would=(\w+)/.exec(l)![1])
   assert.deepEqual(would(swapped.lines), ['miss', 'hit'], swapped.lines.join('\n'))
   assert.deepEqual(storedUnits().sort(), ['a.test.mjs', 'b.test.mjs'])
   // An entry holds its own file's reads only.
@@ -244,22 +243,18 @@ test('real process: run-fast-tests.sh runs a warm file and prints the warm shado
   for (const k of Object.keys(env)) if (k.startsWith('KOVO_GATE_UNIT_')) delete env[k]
   const file = 'tests/swarm-shared.test.ts'
   const argv = ['scripts/run-fast-tests.sh', '--suites-only', '--json']
-  const r = spawnSync(
-    'bash',
-    [...argv, '--quarantine', 'tests/QUARANTINE.json', '--file', file],
-    {
-      cwd: REPO,
-      encoding: 'utf8',
-      env: {
-        ...env,
-        KOVO_CACHE_DIR: join(scratch, 'runner-cache'),
-        KOVO_DATA_DIR: join(scratch, 'runner-data'),
-        KOVO_FAST_TEST_COMPILE_CACHE: '0',
-        KOVO_FAST_TEST_TIMINGS: '0',
-        KOVO_GATE_UNIT_CACHE: 'shadow',
-      },
+  const r = spawnSync('bash', [...argv, '--quarantine', 'tests/QUARANTINE.json', '--file', file], {
+    cwd: REPO,
+    encoding: 'utf8',
+    env: {
+      ...env,
+      KOVO_CACHE_DIR: join(scratch, 'runner-cache'),
+      KOVO_DATA_DIR: join(scratch, 'runner-data'),
+      KOVO_FAST_TEST_COMPILE_CACHE: '0',
+      KOVO_FAST_TEST_TIMINGS: '0',
+      KOVO_GATE_UNIT_CACHE: 'shadow',
     },
-  )
+  })
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
   const { files } = JSON.parse(r.stdout) as { files: { file: string; mode: string }[] }
   assert.deepEqual(
