@@ -20,7 +20,6 @@ import {
   HTTP_CARRIER_HANDLES,
   realmBodyCarrierOf,
 } from './prove-form-carriers.ts'
-import { urlArgumentOf } from './prove-realm-shim-bridge.ts'
 import { snapshotRealmInput } from './prove-realm-snapshot.ts'
 import { proveWireBodyHandleCarrier, proveWireBodyTranscript } from './prove-recorded-wire-body.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
@@ -206,7 +205,8 @@ function requestShapeOf(args: readonly unknown[]): {
   )
 }
 
-/** The one `kovo.http` normalizer: `(persona, url | URL | 'METHOD /path', init?)`, `(persona, req)`, `({ persona, url, ... })`;
+/** The one `kovo.http` normalizer: `(persona, url | 'METHOD /path', init?)`, `(persona, req)`, `({ persona, url, ... })`
+ *  (the senders resolve a `URL` to its href at the call, `urlArgumentOf`);
  *  `persona` is an id or a `KovoUser`. Unknown keys, conflicting carriers, 4+ args: misuse. */
 export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpCall {
   return normalizeHttpArgs(args)
@@ -214,9 +214,7 @@ export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpC
 
 function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
   // Normalizing runs on the host queue, outside the realm watchdog: only host-owned data is ever coerced below.
-  // A `URL` 2nd argument is its host-owned `href` string (the script's own accessors are never read).
-  const urlArgs = scriptArgs.map((arg, i) => (i === 1 ? urlArgumentOf(arg) : arg))
-  const args = snapshotRealmInput(urlArgs, 'args', HTTP_CARRIER_HANDLES, misuse) as unknown[]
+  const args = snapshotRealmInput(scriptArgs, 'args', HTTP_CARRIER_HANDLES, misuse) as unknown[]
   // Trailing `undefined`s are absent arguments (the host forwards optional parameters positionally).
   let argc = args.length
   while (argc > 1 && args[argc - 1] === undefined) argc--

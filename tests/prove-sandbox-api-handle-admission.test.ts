@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { normalizeProveHttpCall } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { urlArgumentOf } from '../src/server/verify/coding-prove/prove-realm-shim-bridge.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
 
@@ -212,8 +213,10 @@ describe('fetch takes a standard URL and the benign RequestInit fields', () => {
     assert.deepEqual(sent, [])
   })
 
-  it('a host URL argument resolves; an object that only inherits URL.prototype does not', () => {
-    assert.equal(normalizeProveHttpCall('alice', new URL('/h', ORIGIN)).req.url, `${ORIGIN}/h`)
-    assert.throws(() => normalizeProveHttpCall('alice', Object.create(URL.prototype)))
+  it('a host URL resolves to its href; an object that only inherits URL.prototype stays unresolved', () => {
+    assert.equal(urlArgumentOf(new URL('/h', ORIGIN)), `${ORIGIN}/h`)
+    const forged = Object.create(URL.prototype) as object
+    assert.equal(urlArgumentOf(forged), forged)
+    assert.throws(() => normalizeProveHttpCall('alice', forged))
   })
 })

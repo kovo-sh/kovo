@@ -87,7 +87,8 @@ export function normalizeFetchInit(
   init: Readonly<Record<string, unknown>>,
   misuse: (why: string) => ProveSandboxApiMisuseError,
 ): NormalizedFetchInit {
-  const { redirect = 'manual', headers, ...rest } = init
+  const { redirect = 'manual', headers, ...others } = init
+  const rest: Record<string, unknown> = others
   for (const [key, field] of Object.entries(BENIGN_INIT_FIELDS)) {
     if (!Object.hasOwn(rest, key)) continue
     if (rest[key] !== undefined && !field.accepts(rest[key])) throw misuse(field.problem)
