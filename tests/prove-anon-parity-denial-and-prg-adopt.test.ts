@@ -273,6 +273,9 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
       [setup, read(2, { pathAndQuery: '/projects/p-41?q=kovo_tc_1' })],
       [setup],
     ])
-      assert.equal(missingOwnerCanaryDiagnostic(seed, exchanges, 'write').reasonCode, 'setup_rejected_non2xx')
+      assert.equal(
+        missingOwnerCanaryDiagnostic(seed, exchanges, 'write').reasonCode,
+        'setup_rejected_non2xx',
+      )
   })
 })
