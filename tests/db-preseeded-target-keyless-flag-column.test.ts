@@ -42,7 +42,10 @@ async function scanOf(sql: string) {
   db.close()
   const port = bindLabDbSnapshotPort({
     exec: executor,
-    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file } as const],
+    connections: async () => ({
+      conns: [{ engine: 'sqlite', container: 'lab-db', file } as const],
+      gaps: [],
+    }),
   })
   if (port.kind !== 'bound') throw new Error(port.reason)
   const scan = await port.scanGrantRows(0, new AbortController().signal)

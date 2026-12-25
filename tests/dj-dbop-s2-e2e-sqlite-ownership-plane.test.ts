@@ -339,7 +339,10 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     writeFileSync(junk, 'not a database')
     conns.push({ engine: 'sqlite', container: 'lab-sidecar', file: junk })
   }
-  const lab = bindLabDbSnapshotPort({ exec: sqliteExecutor(), connections: async () => conns })
+  const lab = bindLabDbSnapshotPort({
+    exec: sqliteExecutor(),
+    connections: async () => ({ conns: conns, gaps: [] }),
+  })
   assert.equal(lab.kind, 'bound')
   let snapshots = 0
   const dbSnapshots: ProveDbSnapshotPort = {

@@ -113,7 +113,7 @@ async function scopeOf(databases: readonly string[], tabled: readonly string[]) 
   const withTables = new Set(tabled)
   const port = bindLabDbSnapshotPort({
     exec: pgExec(server(databases, withTables), withTables),
-    connections: async () => [CONN],
+    connections: async () => ({ conns: [CONN], gaps: [] }),
   })
   if (port.kind !== 'bound') return assert.fail('unbound port')
   return (await port.captureScope(signal)).capture

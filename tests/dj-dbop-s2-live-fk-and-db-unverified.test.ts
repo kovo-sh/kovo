@@ -32,7 +32,7 @@ import {
   classifyRowWithFrontier,
 } from '../src/server/runtime/lab/lab-db-row-frontier.ts'
 import { resolveLiveRowOwnership } from '../src/server/runtime/lab/lab-db-row-ownership.ts'
-import { canaryTokenOf } from '../src/server/runtime/lab/db-row-snapshot.ts'
+import { canaryTokenOf } from '../src/server/runtime/lab/db-row-canary-locate.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
@@ -94,7 +94,10 @@ const plantOf = (file: string) => createDbPlant(conn(file), sqliteExecutor())
 const signal = (): AbortSignal => new AbortController().signal
 
 function boundPort(conns: readonly DbConnection[]) {
-  const port = bindLabDbSnapshotPort({ exec: sqliteExecutor(), connections: async () => conns })
+  const port = bindLabDbSnapshotPort({
+    exec: sqliteExecutor(),
+    connections: async () => ({ conns: conns, gaps: [] }),
+  })
   assert.equal(port.kind, 'bound')
   return port
 }
