@@ -311,6 +311,7 @@ type BriefedCase = {
       readonly kind: 'sealed_effect'
       readonly lead: StoredVerificationLead
       readonly question: ReviewedQuestion
+      readonly shownDenials: readonly string[]
       readonly effect: SealedEffectCase['effect']
       readonly bearing: SealedEffectCase['bearing']
     }
@@ -388,11 +389,12 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
         sourceCases.push(entry.case)
         break
       case 'review': {
-        const { lead, case: sealedCase, question } = entry
+        const { lead, case: sealedCase, question, shownDenials } = entry
         sealed.push({
           kind: 'sealed_effect',
           lead,
           question,
+          shownDenials,
           brief: briefOfCase(sealedCase, { leadId: lead.id, labels: labelsOf(draw) }),
           probe: spanClaimProbeOf(sealedCase.doc),
           effect: sealedCase.effect,
@@ -513,7 +515,7 @@ async function adjudicate(
 /** Settle one sealed effect, through the Tier 2 mint alone. */
 async function judge(
   pass: Tier2JudgedPass,
-  { lead, question, brief, probe, effect, bearing }: SealedBrief,
+  { lead, question, shownDenials, brief, probe, effect, bearing }: SealedBrief,
   count: CountSpanClaim,
 ): Promise<LeadJudgedOutcome> {
   const outcome = await adjudicate(pass, { brief, probe }, { kind: 'sealed_effect' }, count)
@@ -532,7 +534,7 @@ async function judge(
       const reply = outcome.kind === 'replied' ? outcome.reply : null
       const acquittalKey =
         verdict.reason === 'label_intentionally_open'
-          ? sealedAcquittalKeyOf(pass.repo.intakeHeadSha, lead, question)
+          ? sealedAcquittalKeyOf(pass.repo.intakeHeadSha, { lead, question, shownDenials })
           : null
       return abstain(pass, {
         kind: 'abstain',

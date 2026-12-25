@@ -52,6 +52,7 @@ import {
   defenseCaseDocOf,
   probeObjectSiblingDenied,
   routedCaseLeadOf,
+  shownDenialKeysOf,
   type CaseLead,
   type DefenseCaseDoc,
   type ObservedDenialFact,
@@ -167,6 +168,8 @@ export type ReviewIntake =
       readonly case: SealedEffectCase
       /** The question this review argues (the witness's own oracle): host routing, never shown to the reviewer. */
       readonly question: ReviewedQuestion
+      /** The sibling denials the case shows (`shownDenialKeysOf`): evidence of its acquittal key, never shown as such. */
+      readonly shownDenials: readonly string[]
     }
   | { readonly kind: 'source_review'; readonly case: SourceOnlyCase }
   | {
@@ -442,6 +445,7 @@ function decideLead(
           },
         },
         question: reviewedQuestionOf(oracle),
+        shownDenials: shownDenialKeysOf({ lead: caseLead, snapshot, observedDenials }),
       }
     }
     default:
