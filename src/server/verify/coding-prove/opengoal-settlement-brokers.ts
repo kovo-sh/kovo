@@ -113,7 +113,10 @@ export function liveSettlementBrokerPorts(
       if (typeof handle !== 'string') throw new TypeError('mutationCanary mint returned no handle')
       return handle
     },
-    roleWitnesses: roundRoleWitnessesOf(state.fork, core.roleWitnesses),
+    // Read when a broker asks: the denials of the universe the round is on then.
+    get roleWitnesses() {
+      return roundRoleWitnessesOf(state.fork, core.roleWitnesses)
+    },
     anonControl: probe => sendCustodiedAnonControl(core, state, call, probe),
     peerReplay: foreignPeerReplayPort(core, state),
     replayAs: (persona, source) => sendWitnessReplay(core, state, persona, source),

@@ -348,6 +348,7 @@ async function settleRecorded(
     ...{ canaries: [{ handle: HANDLE, kind: 'victimCanary', plaintext: CANARY }], oobMints: [] },
     ...{ exchanges, seq: 100, notes: new Map(), proveCalls: [] },
     bindings: newProveRoundBindings(args),
+    fork: newSharedRoundForkLedger(),
   } as unknown as RoundState
   const result = await settleRound(core, state, { ...input, script: '' }, new Set())
   const dispatched = 'coding_prove.route_settlement.dispatched.'
@@ -498,7 +499,6 @@ describe('projector settlement structure', () => {
       const state = {
         ...{ round: 1, mints: new Map(), exchanges: [], canaries: [], seq: 1 },
         ...{ bindings: { explicit: false, adopted: [], cliArgs: {}, params: new Map() } },
-        fork: newSharedRoundForkLedger(),
       } as unknown as RoundState
       const settle = GENERATED_PROJECTOR_SETTLEMENTS[arm]
       const input = { oracle: arm, script: '' }
