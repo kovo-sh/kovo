@@ -28,7 +28,7 @@ import {
   type DisposableStreamListener,
 } from '../../src/server/runtime/disposable-handles.ts'
 import { fromTest } from './disposable.ts'
-import { DOCKER_SHIM } from './process-container-shim.ts'
+import { ATTACH_SCRIPT, DOCKER_SHIM, shimArgv, shimReply } from './process-container-shim.ts'
 
 const WORKER_BRIDGE = fileURLToPath(new URL('../../worker/bridge.ts', import.meta.url))
 const hexId = (): string => randomBytes(32).toString('hex')
@@ -275,18 +275,20 @@ class ProcessContainerEngine implements ContainerEngine {
 
   // ---- the shim's requests -------------------------------------------------------------------------------------------
 
-  async serve(path: string, body: Record<string, unknown>): Promise<unknown> {
+  /** One `docker` call: the shell text its shim runs. */
+  async answer(argv: readonly string[], attachScript: string): Promise<string> {
+    try {
+      return shimReply(await this.#dispatch(argv), attachScript)
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      this.refusals.push(`${argv.join(' ').slice(0, 300)}: ${reason}`)
+      return shimReply({ code: 1, stdout: '', stderr: `${reason}\n` }, attachScript)
+    }
+  }
+
+  /** What an attached session reports. */
+  serve(path: string, body: Record<string, unknown>): unknown {
     switch (path) {
-      case '/argv': {
-        const argv = body['argv'] as string[]
-        try {
-          return await this.#dispatch(argv)
-        } catch (error) {
-          const reason = error instanceof Error ? error.message : String(error)
-          this.refusals.push(`${argv.join(' ').slice(0, 300)}: ${reason}`)
-          return { code: 1, stdout: '', stderr: `${reason}\n` } satisfies EngineReply
-        }
-      }
       case '/attached':
         this.#container(String(body['container'])).sessionPid = Number(body['pid'])
         return {}
@@ -731,10 +733,10 @@ class ProcessContainerEngine implements ContainerEngine {
   }
 }
 
-async function bodyOf(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function bodyOf(req: IncomingMessage): Promise<string> {
   let text = ''
   for await (const chunk of req.setEncoding('utf8')) text += chunk
-  return JSON.parse(text) as Record<string, unknown>
+  return text
 }
 
 /** Start an engine under `dir` (short: it holds unix sockets); every container dies with the test. */
@@ -747,6 +749,8 @@ export async function startProcessContainerEngine(
   const shim = join(bin, 'docker')
   writeFileSync(shim, DOCKER_SHIM)
   chmodSync(shim, 0o755)
+  const attachScript = join(dir, 'docker-attach.cjs')
+  writeFileSync(attachScript, ATTACH_SCRIPT)
   const socketPath = join(dir, 'engine.sock')
   const host = fromTest(t)
   const engine = new ProcessContainerEngine(host, dir, {
@@ -757,9 +761,13 @@ export async function startProcessContainerEngine(
     host,
     (req, res) => {
       void bodyOf(req)
-        .then(body => engine.serve(req.url ?? '', body))
+        .then(body =>
+          req.url === '/argv'
+            ? engine.answer(shimArgv(body), attachScript)
+            : JSON.stringify(engine.serve(req.url ?? '', JSON.parse(body))),
+        )
         .then(
-          out => res.end(JSON.stringify(out)),
+          out => res.end(out),
           (error: unknown) => {
             engine.refusals.push(String(error))
             res.destroy()

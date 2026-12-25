@@ -2,7 +2,8 @@
  * Real-CLI white-box chaos and scale gate ($0, no Docker, no network): every case spawns the real `scripts/cli.ts scan`
  * against a running loopback app whose own source is the mounted `--repo`, and reads back what the process persisted.
  * Only external boundaries are stood in for: the model is a scripted loopback `/v1/responses` server, the container
- * engine a `docker` executable on `PATH` (`helpers/process-container-engine.ts`).
+ * engine a `docker` executable on `PATH` (`helpers/process-container-engine.ts`), and the deadline cases step the
+ * process's wall clock to the run's deadline once the lead is read (`helpers/steppable-wall-clock.ts`).
  *
  *   1. Phase 1 stops on `--timeout-sec` with a lead open: Phase 2 outlives the hard stop, also when Phase 1 takes longer
  *      than the drain window to unwind, and it and the whole close tail still persist (no write after the store closed).
@@ -27,6 +28,7 @@ import { fileURLToPath } from 'node:url'
 import { createSynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
 import type { PlannedSynthReply, SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
 import { POST_RUN_SEALED_EVENT } from '../src/server/core/ports/post-worker-adjudicator.ts'
+import { COUNTERS_CHECKPOINT_EVENT } from '../src/server/engine/coding-swarm/seam-counters-checkpoint.ts'
 import { ADJUDICATOR_CLOSED_EVENT } from '../src/server/engine/coding-swarm/post-worker-adjudicator.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
@@ -38,6 +40,7 @@ import {
   type ContainerEngine,
 } from './helpers/process-container-engine.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { steppableWallClock, type SteppableWallClock } from './helpers/steppable-wall-clock.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const HARDENED_NODE_FLAGS = [
@@ -336,6 +339,8 @@ interface Scan {
   readonly rootOutputs: readonly string[]
   readonly kinds: ReadonlySet<string>
   detailOf(kind: string): Readonly<Record<string, unknown>>
+  /** How long after the last `from` event the last `to` event was recorded. */
+  msBetween(from: string, to: string): number
   /** One engine or session counter (`0`: never counted). */
   counter(name: string): number
   /** What a failed assertion needs to be read. */
@@ -349,10 +354,11 @@ async function scan(
     readonly out: string
     readonly root: Brain
     readonly review: Brain
-    readonly timeoutSec: number
+    /** Extra Node arguments of the CLI process. */
+    readonly nodeArgs: readonly string[]
   },
 ): Promise<Scan> {
-  const { lab, out, root, review, timeoutSec } = input
+  const { lab, out, root, review, nodeArgs } = input
   let rootOutputs: readonly string[] = []
   const plan: Brain = v => {
     if (v.toolNames.includes('submit_verdict')) return review(v)
@@ -365,13 +371,13 @@ async function scan(
   const { env, personas } = await writeOperatorFiles(lab, out, model.baseUrlFor('default'))
   const args = [
     ...['scan', '--local-lab', '--origin', lab.origin, '--repo', lab.repo],
-    ...['--persona', `@${personas}`, '--output-dir', out, '--timeout-sec', String(timeoutSec)],
+    ...['--persona', `@${personas}`, '--output-dir', out, '--timeout-sec', '60'],
     ...['--worker-concurrency', '1', '--max-rps', '20'],
   ]
   const cli = await spawnAsync(
     t,
     process.execPath,
-    [...HARDENED_NODE_FLAGS, 'scripts/cli.ts', ...args],
+    [...HARDENED_NODE_FLAGS, ...nodeArgs, 'scripts/cli.ts', ...args],
     { cwd: REPO_ROOT, env, signal: t.signal },
   )
   const report = `exit ${cli.status}\n${cli.stderr}\nengine refusals: ${lab.engine.refusals.join('\n')}`
@@ -382,11 +388,12 @@ async function scan(
   const store = new Store(join(out, 'data'), { autoRecover: false })
   t.after(() => store.close())
   const events = store.eventsAfter(runId, 0)
-  const detailOf = (kind: string): Readonly<Record<string, unknown>> => {
+  const eventOf = (kind: string) => {
     const event = events.findLast(e => e.kind === kind)
     assert.ok(event, `${kind} never persisted\n${report}`)
-    return event.detail
+    return event
   }
+  const detailOf = (kind: string): Readonly<Record<string, unknown>> => eventOf(kind).detail
   const counters = {
     ...(detailOf('v9.option7.completed')['engineCounters'] as Record<string, number>),
     ...(detailOf('seam.session.closed')['trace'] as Record<string, number>),
@@ -403,6 +410,7 @@ async function scan(
     rootOutputs,
     kinds,
     detailOf,
+    msBetween: (from, to) => eventOf(to).createdAt - eventOf(from).createdAt,
     counter,
     report,
   }
@@ -411,34 +419,55 @@ async function scan(
 /** A scan its Root finishes, far inside the timeout. */
 async function finishedScan(t: TestContext, lab: Lab, root: Brain): Promise<Scan> {
   const out = join(lab.dir, 'out')
-  const s = await scan(t, { lab, out, root, review: reviewer, timeoutSec: 60 })
+  const s = await scan(t, { lab, out, root, review: reviewer, nodeArgs: [] })
   assert.equal(s.exitCode, 0, s.report)
   return s
 }
 
-/**
- * The deadline cut the lead round itself off: no lead persisted and the Root never read the round's statuses. A round
- * that did answer without leaving a lead is a defect, not a slow host, so it is not one of these.
- */
-const cutBeforeLead = (s: Scan): boolean =>
-  s.detailOf('v9.lead.settled')['persisted'] === 0 &&
-  !s.rootOutputs.some(o => o.includes('return: [200,403]'))
+type EventDetail = Readonly<Record<string, unknown>>
 
-/** Settles once the scan's run row reads `stopped` (or the test ends): the CLI gave up waiting for Phase 1. */
-async function runStopped(t: TestContext, out: string): Promise<void> {
+/** The detail of the scan's first persisted `kind` event `matches` accepts, once there is one; `null`: the test ended. */
+async function persistedEvent(
+  t: TestContext,
+  out: string,
+  kind: string,
+  matches: (detail: EventDetail) => boolean = () => true,
+): Promise<EventDetail | null> {
   const file = join(out, 'data', 'kovo.sqlite')
   const ended = new Promise<true>(done => t.after(() => done(true)))
   for (;;) {
-    if (existsSync(file)) {
-      const db = new DatabaseSync(file, { readOnly: true, timeout: 1_000 })
-      try {
-        if (db.prepare("SELECT 1 FROM runs WHERE status = 'stopped'").get()) return
-      } finally {
-        db.close()
-      }
+    if (!existsSync(file)) return null // the operator's store precedes the scan: only the lab's teardown removes it
+    const db = new DatabaseSync(file, { readOnly: true, timeout: 1_000 })
+    try {
+      const rows = db.prepare('SELECT detail FROM events WHERE kind = ? ORDER BY id').all(kind)
+      const found = rows.map(r => JSON.parse(String(r['detail'])) as EventDetail).find(matches)
+      if (found) return found
+    } finally {
+      db.close()
     }
-    if (await Promise.race([ended, delay(50, false)])) return
+    if (await Promise.race([ended, delay(50, false)])) return null
   }
+}
+
+/** `engine.stop()` records its last metrics in the turn it starts the run's drain in. */
+const DRAIN_STARTED_EVENT = 'agentic.assignment_metrics'
+
+/**
+ * Bring the run's own deadline to now, then the CLI's hard stop behind it once Phase 1's stop gate tripped on the
+ * deadline. Both instants are the ones the run recorded. Settles when the stopping CLI starts to drain the run.
+ */
+async function reachDeadline(
+  t: TestContext,
+  out: string,
+  clock: SteppableWallClock,
+): Promise<void> {
+  const armed = await persistedEvent(t, out, 'v9.run_deadline.hard_stop_capped')
+  if (armed === null) return
+  clock.stepTo(Number(armed['deadlineMs']))
+  const tripped = (d: EventDetail): boolean => d['trigger'] === 'stop_gate'
+  if ((await persistedEvent(t, out, COUNTERS_CHECKPOINT_EVENT, tripped)) === null) return
+  clock.stepTo(Number(armed['hardStopMs']))
+  await persistedEvent(t, out, DRAIN_STARTED_EVENT)
 }
 
 /** Every close step persisted, the store outlived all of them, and the process reaped every container it started. */
@@ -473,23 +502,27 @@ function findingsOf(s: Scan) {
   }
 }
 
-// Three at once: the deadline cases are nearly all fixed waits, so they share the host with the CPU-bound ones.
+/** The stopping run's default drain window (`RunContext`). */
+const DRAIN_WINDOW_MS = 5_000
+
+// Three at once: the deadline cases mostly wait out the drain window, so they share the host with the CPU-bound ones.
 describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
-  // The stopping run's default drain window is 5s. The review's wall is the whole timeout (15s or more).
-  for (const { name, unwindMs, review, liveReads } of [
+  for (const { name, unwindMs, review, liveReads, outlivesWindow } of [
     {
       // It starts half a window after the stop and is answered 2.9s in: past the end of the one, inside the other.
       name: 'Phase 2 outlives the drain window',
       unwindMs: 2_400,
       review: openReviewer({ http: SLOW_REPLY }),
       liveReads: 0,
+      outlivesWindow: TIER2_JUDGED_EVENT.settled,
     },
     {
       // Phase 1 itself outlasts the drain window: Phase 2 must still find it open, pin the repo and settle.
       name: 'Phase 1 unwinds past the drain window and Phase 2 still pins the repo',
-      unwindMs: 6_000,
+      unwindMs: DRAIN_WINDOW_MS + 300,
       review: openReviewer({}),
       liveReads: 0,
+      outlivesWindow: TIER2_JUDGED_EVENT.started,
     },
     {
       // The stop aborted Phase 1's run signal before the review began: the live read rides the review's own.
@@ -497,23 +530,30 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       unwindMs: 0,
       review: liveReviewer,
       liveReads: 1,
+      outlivesWindow: null,
     },
   ])
     it(`a deadline stop with an open lead: ${name}, and the close tail persists`, async t => {
-      // Once the lead is recorded the Root only waits: nothing but the deadline ends Phase 1.
-      const root = rootOf([LEAD_ROUND], bashReply('wait', 'sleep 0.5'))
-      const stoppedAtDeadline = async (timeoutSec: number): Promise<Scan> => {
-        const lab = await startLab(t, 'vulnerable')
-        const out = join(lab.dir, 'out')
-        // Phase 1 cannot unwind before the CLI's hard stop, so the review always starts on an already stopped run.
-        lab.engine.holdSessionRemovals(runStopped(t, out).then(() => delay(unwindMs)))
-        return scan(t, { lab, out, root, review, timeoutSec })
+      const lab = await startLab(t, 'vulnerable')
+      const out = join(lab.dir, 'out')
+      const clock = steppableWallClock(join(lab.dir, 'wall-clock'))
+      // Once it has read the lead round the Root only waits: nothing but the deadline ends Phase 1.
+      const turns = rootOf([LEAD_ROUND], bashReply('wait', 'sleep 0.2'))
+      const leadRead = Promise.withResolvers<boolean>()
+      t.after(() => leadRead.resolve(false))
+      const root: Brain = v => {
+        if (v.results.length > 0) leadRead.resolve(true)
+        return turns(v)
       }
-      // A host too loaded to record the lead inside the budget has not reached the case yet: it gets twice the budget.
-      // Such a run may even exit 0 (no worker container to hold Phase 1 open), so the exit code is read after the retry.
-      let timeoutSec = 15
-      let s = await stoppedAtDeadline(timeoutSec)
-      while (cutBeforeLead(s)) s = await stoppedAtDeadline((timeoutSec *= 2))
+      // Phase 1 cannot unwind before the CLI's hard stop, so the review always starts on an already stopped run.
+      lab.engine.holdSessionRemovals(
+        leadRead.promise.then(async read => {
+          if (!read) return
+          await reachDeadline(t, out, clock)
+          await delay(unwindMs)
+        }),
+      )
+      const s = await scan(t, { lab, out, root, review, nodeArgs: clock.nodeArgs })
 
       assert.equal(s.exitCode, 1, s.report)
       assert.equal(s.detailOf('v9.option7.completed')['stopReason'], 'deadline', s.report)
@@ -525,6 +565,8 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       assert.equal(live['adjudicator.explore_rounds'] ?? 0, liveReads, s.report)
       assert.deepEqual(liveStatusesOf(s), Array(liveReads).fill(200), s.report)
       assert.doesNotMatch(JSON.stringify(s.store.eventsAfter(s.runId, 0)), /repo_unpinned/)
+      if (outlivesWindow !== null)
+        assert.ok(s.msBetween(DRAIN_STARTED_EVENT, outlivesWindow) > DRAIN_WINDOW_MS, s.report)
       assertClosedCleanly(s, 'stopped')
     })
 
