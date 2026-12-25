@@ -5,7 +5,6 @@
  * never advice or a phase label, and the only limits they report are the operator budget and timeout.
  */
 import type { SeedRecipe } from '../../../domain/seed-recipe.ts'
-import { seedingNeedCategories } from './seed-symbolic-recorder.ts'
 import type { SeedDriftSite } from './seed-symbolic-recorder.ts'
 
 export const SEED_SYNTH_TOOL_NAMES = [
@@ -39,9 +38,8 @@ Tools (arguments are JSON objects):
 - run_step({ step }): execute ONE recipe step on the exploratory stack. step.kind is ext_mock | http | container_exec |
   browser | assert with the seed-recipe step fields and a fresh unique id. Completed steps are recorded by id; drifted
   steps are not. Requires a draft with at least one persona.
-- declare_need({ reason, fileLine, category, unblockAction }): a prerequisite that genuinely cannot be automated.
-  fileLine is <path relative to the source root>:<line> and must exist. category is one of:
-  ${seedingNeedCategories.join(' | ')}.
+- declare_need({ reason, fileLine, unblockAction }): a prerequisite that genuinely cannot be automated.
+  fileLine is <path relative to the source root>:<line> and must exist.
 - propose_recipe({ stepIds }): compile the draft plus the recorded steps (in the given order) and submit it to the
   clean-room replay. On drift you receive the typed drift site; fix the draft or record new steps and propose again.
 

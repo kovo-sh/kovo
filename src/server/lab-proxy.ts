@@ -66,7 +66,6 @@ export type {
 } from './runtime/lab/lab-proxy-container-args.ts'
 export {
   createLoopbackSocketForwarder,
-  labProxySocketMode,
   safeRemoveLabTempDir,
   validateLabRunId,
   waitForContainerPort,
@@ -281,7 +280,6 @@ export const LAB_PROXY_SCRIPT = [
   "  }catch{}",
   "  return{host:process.env.KOVO_PROXY_TARGET_HOST||'127.0.0.1',port:Number(process.env.KOVO_PROXY_TARGET_PORT||'8080')}",
   "}",
-  "const sockMode=process.env.KOVO_PROXY_SOCKET_MODE==='666'?0o666:0o600",
   "try{fs.unlinkSync(sock)}catch{}",
   "net.createServer(client=>{",
   "  const {host,port}=target()",
@@ -296,7 +294,7 @@ export const LAB_PROXY_SCRIPT = [
   "  upstream.setTimeout(120000,teardown)",
   "  client.setTimeout(120000,teardown)",
   "}).listen(sock,()=>{",
-  "  try{fs.chmodSync(sock,sockMode)}catch{}",
+  "  try{fs.chmodSync(sock,0o600)}catch{}",
   "  console.log('kovo-lab-proxy-ready')",
   "})",
   // Reverse egress sink: lab peers dial the proxy; the kernel-observed peer IP precedes every relayed byte.
@@ -345,7 +343,7 @@ export const LAB_PROXY_SCRIPT = [
   "  }",
   "  client.on('data',onData)",
   "}).listen(forkSock,()=>{",
-  "  try{fs.chmodSync(forkSock,sockMode)}catch{}",
+  "  try{fs.chmodSync(forkSock,0o600)}catch{}",
   "})",
 ].join('\n')
 
@@ -388,7 +386,6 @@ export function buildLabProxyRunArgs(input: LabProxyRunArgsInput): string[] {
     '--label', `${LAB_LABELS.role}=${LAB_RELAY_ROLES.proxy}`,
     ...labOwnerLabelArgs(input.ownerLabels),
     '--mount', `type=bind,source=${input.proxyDir},target=/kovo-proxy`,
-    '-e', 'KOVO_PROXY_SOCKET_MODE=' + input.socketMode,
     '-e', 'KOVO_PROXY_TARGET_HOST=' + input.targetHost,
     '-e', 'KOVO_PROXY_TARGET_PORT=' + String(input.targetPort),
     '-e', 'KOVO_PROXY_EGRESS_PORT=' + String(LAB_EGRESS_SINK_PORT),

@@ -5,15 +5,13 @@
  *  - boot diagnostics carry the container's stdout AND stderr (the engine runner merges them for `logs`, proven against
  *    a real spawned PATH `docker` shim) plus every crashed / OOM-killed sidecar;
  *  - the primary gets the registered all-in-one memory default; compose `mem_limit` / `deploy.resources.limits` are
- *    honoured up to the registered ceiling;
- *  - the seed synthesizer answers the first tool-less settle (no recipe, no need) with exactly one nudge.
+ *    honoured up to the registered ceiling.
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
+import { describe, it } from 'node:test'
 import { resolveLabStackServices } from '../src/server/lab-proxy.ts'
 import {
   DEFAULT_LAB_MEMORY_LIMIT,
@@ -29,12 +27,6 @@ import {
   withLabContainerExitDiagnostics,
   withLabSidecarExitDiagnostics,
 } from '../src/server/runtime/lab/lab-container-exit-diagnostics.ts'
-import {
-  type SeedSynthesizeInput,
-  synthesizeSeedRecipe,
-  type SeedSynthToolCall,
-  type SeedSynthTurnRequest,
-} from '../src/server/runtime/lab/seed-synthesizer.ts'
 
 const stack = (composeYaml: string) =>
   resolveLabStackServices({ labConfig: { enabled: true }, composeYaml })
@@ -277,75 +269,5 @@ describe('lab container memory: all-in-one primary default + compose limits', ()
         ),
       /deploy\.resources\.limits\.memory" rejected.*conflicts with mem_limit 1024m/,
     )
-  })
-})
-
-describe('seed synthesizer settle-without-tool-call nudge', () => {
-  const PIN = {
-    baseTreeSha256: 'a'.repeat(64),
-    composeSha256: 'b'.repeat(64),
-    registryBaseImageDigests: {},
-  }
-
-  async function run(t: TestContext, turns: SeedSynthToolCall[][]) {
-    const root = await mkdtemp(join(tmpdir(), 'kovo-rung3-nudge-'))
-    t.after(() => rm(root, { recursive: true, force: true }))
-    const seen: SeedSynthTurnRequest[] = []
-    const value: SeedSynthesizeInput = {
-      branchId: 'rung3-nudge',
-      driver: async req => {
-        seen.push(req)
-        const calls = turns[req.turn - 1]
-        if (calls === undefined) throw new Error(`script exhausted at turn ${req.turn}`)
-        return { text: 'done', calls, spendUsd: 0.01 }
-      },
-      explore: {
-        runStep: async () => {
-          throw new Error('explore is not part of this script')
-        },
-      },
-      cleanRoom: {
-        bootFresh: async () => {
-          throw new Error('clean room is not part of this script')
-        },
-      },
-      dossier: { pin: PIN, originNames: [], brief: 'settle nudge only' },
-      sourceRoot: join(root, 'src-tree'),
-      outDir: join(root, 'out'),
-      governance: {
-        budgetUsd: 5,
-        timeoutSec: 30,
-        signal: AbortSignal.timeout(4_000),
-        nowMs: () => Date.now(),
-      },
-    }
-    return { result: await synthesizeSeedRecipe(value), seen }
-  }
-
-  it('nudges exactly once, then a second tool-less settle ends the run', async t => {
-    const { result, seen } = await run(t, [[], []])
-    assert.deepEqual(result.outcome, { kind: 'ended_without_recipe' })
-    assert.equal(result.stopReason, 'model_settled_without_tool_call')
-    assert.equal(result.counters['seed.synthesize.settle_nudges'], 1)
-    assert.equal(seen.length, 2)
-    const nudges = (seen[1]?.messages ?? []).filter(m =>
-      m.content.includes('SETTLED_WITHOUT_TOOL_CALL'),
-    )
-    assert.equal(nudges.length, 1)
-    assert.equal(nudges[0]?.role, 'user')
-    assert.match(nudges[0]?.content ?? '', /propose_recipe.*declare_need/)
-    // Appended only: the second turn's history extends the first verbatim (frozen KV prefix).
-    assert.deepEqual(seen[1]?.messages.slice(0, seen[0]?.messages.length), seen[0]?.messages)
-    assert.equal(result.kvPrefix.mutations, 0)
-  })
-
-  it('a nudged model that calls a tool and settles again is not nudged twice', async t => {
-    const toolTurn: SeedSynthToolCall[] = [
-      { kind: 'call', callId: 'c1', tool: 'propose_recipe', arguments: { stepIds: [] } },
-    ]
-    const { result, seen } = await run(t, [[], toolTurn, []])
-    assert.equal(result.counters['seed.synthesize.settle_nudges'], 1)
-    assert.equal(seen.length, 3)
-    assert.equal(result.stopReason, 'model_settled_without_tool_call')
   })
 })

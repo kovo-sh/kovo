@@ -43,7 +43,7 @@ export interface GridRoute {
    * serves it (`endpointSourceProvenance`). `declared`: an advisory spec / AST / catalog row (uploaded OpenAPI, repo
    * SDL, runtime catalog, SPA call) no exchange attests.
    * `placeholder`: host-invented navigation start for an origin with no discovered endpoint. Only `captured` rows are
-   * owed coverage: a declared-but-undeployed operation would otherwise hold `coverage_converged` open forever.
+   * owed coverage: a declared-but-undeployed operation would otherwise stay owed forever.
    */
   provenance: GridRouteProvenance
 }

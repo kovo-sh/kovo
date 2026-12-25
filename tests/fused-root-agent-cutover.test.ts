@@ -352,7 +352,6 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
           total: 4,
           inspected,
           uninspected: [],
-          gatesCompletion: false,
           dirsTouched: 0,
           dirsTotal: 0,
         },
