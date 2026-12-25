@@ -81,20 +81,20 @@ test('cassette unit: record -> SSE-wire replay round-trip, origin port normaliza
       secrets: [{ value: namedSecret, placeholder: '[secret:persona]' }],
       manifest: { mode: 'v9-option7' },
     })
-    recorder.recordTurn(stubTurnReq('asset_planner', 1), [
+    recorder.recordTurn(stubTurnReq('asset_planner', 0), [
       { tool: 'complete', summary: JSON.stringify([{ title: 'Probe plan', routes: ['GET /items'], steps: ['1. call GET http://127.0.0.1:41001/items'] }]) },
     ], 'stop')
-    recorder.recordTurn(stubTurnReq('asset_ledger', 1), [
+    recorder.recordTurn(stubTurnReq('asset_ledger', 0), [
       {
         tool: 'http_send', principalId: 'member_b', origin: 'http://127.0.0.1:41002', method: 'POST', path: '/items',
         headers: { authorization: syntheticBearer, 'x-note': syntheticApiKey },
         body: JSON.stringify({ note: namedSecret, jwt: syntheticJwt }),
       },
     ], 'toolUse')
-    recorder.recordTurn({ ...stubTurnReq('asset_ledger', 2), messages: [{ role: 'tool', content: JSON.stringify({ exchangeId: 'ex-rec-999' }) }] }, [
+    recorder.recordTurn({ ...stubTurnReq('asset_ledger', 1), messages: [{ role: 'tool', content: JSON.stringify({ exchangeId: 'ex-rec-999' }) }] }, [
       { tool: 'verify_finding', exchangeIds: ['ex-rec-999'] },
     ], 'toolUse')
-    recorder.recordTurn(stubTurnReq('asset_ledger', 3), [
+    recorder.recordTurn(stubTurnReq('asset_ledger', 2), [
       { tool: 'complete', summary: 'done' },
     ], 'stop')
 
@@ -133,6 +133,7 @@ test('cassette unit: record -> SSE-wire replay round-trip, origin port normaliza
       assert.deepEqual(t2[0].args.exchangeIds, ['ex-live-777'], '<exchange:last> binds to the observed exchange')
       assert.equal(synth.getTelemetry('rt').secretLeaksDetected, 0)
       assert.ok(policy.served() >= 2)
+      assert.deepEqual(policy.divergence(), { unmatched: 0, outOfOrder: 0, droppedCalls: 0 })
     } finally {
       await synth.close()
     }
