@@ -4,10 +4,11 @@
  * certify draw never re-issues it.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { after, test } from 'node:test'
+import { join, resolve } from 'node:path'
+import { after, test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import {
   defaultExposedSeedsPath,
   drawUnburnedHeldoutSeedsWithMeta,
@@ -15,7 +16,11 @@ import {
 } from '../scripts/bench-ledger.ts'
 import { parseMatrixArgs } from '../scripts/benchmark-agentic-matrix.ts'
 import { parseRealisticArgs } from '../scripts/benchmark-realistic-args.ts'
+import { withFileLock } from '../scripts/lib/file-lock.mts'
 import { recordMatrixSeedExposure } from '../scripts/lib/heldout-seed-exposure.ts'
+import { spawnAsync, type SpawnAsyncResult } from './helpers/spawn-async.ts'
+
+const REPO = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
 const env = { KOVO_RB_HELDOUT_SALT: 'synthetic-test-salt-0123456789ab' }
 
@@ -82,6 +87,7 @@ test('realistic child re-recording a verified smoke claim is a no-op after the p
     recordMatrixSeedExposure(
       {
         seeds: child.seeds,
+        certifying: false,
         heldoutDraw: { domain: 'smoke', ...child.heldoutSmokeDraw! },
         exposedSeedsPath: registry,
       },
@@ -156,4 +162,80 @@ test('two concurrent --certify draws: the second record refuses the overlapping 
     )
     recordMatrixSeedExposure(third, 'certify-run-c', 'deadbeef')
   })
+})
+
+/**
+ * Two real matrix processes that both pass the unlocked parse-time exposure check before either one
+ * records: the test holds the host store lock until each process is seen waiting on it (a contender
+ * writes `<store>.lock.<pid>.*` side files). `--out-dir` is a plain file, so a process that gets past
+ * the claim stops at EEXIST and no cell ever boots.
+ */
+async function raceMatrixRuns(t: TestContext, flags: readonly string[]) {
+  const dir = mkdtempSync(join(tmpdir(), 'heldout-explicit-race-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const stateDir = join(dir, 'state')
+  mkdirSync(stateDir)
+  const outFile = join(dir, 'out-file')
+  writeFileSync(outFile, '')
+  const store = defaultExposedSeedsPath({ KOVO_BENCH_STATE_DIR: stateDir })
+  const matrix = join(REPO, 'scripts/benchmark-agentic-matrix.ts')
+  const argv = [matrix, ...flags, '--no-llm', '--no-ledger', '--out-dir', outFile]
+
+  const lock = { staleMs: 60_000, timeoutMs: 30_000, retryMs: 25, label: 'test', busyCode: 'BUSY' }
+  const runs = await withFileLock(
+    store,
+    async () => {
+      const waiting = new Set<string>()
+      const bothWaiting = Promise.withResolvers<void>()
+      const watcher = watch(stateDir, (_event, name) => {
+        const pid = /\.lock\.(\d+)\./.exec(name ?? '')?.[1]
+        if (pid !== undefined && pid !== String(process.pid)) waiting.add(pid)
+        if (waiting.size === 2) bothWaiting.resolve()
+      })
+      try {
+        const spawned = [0, 1].map(() =>
+          spawnAsync(t, process.execPath, argv, {
+            cwd: REPO,
+            env: { ...process.env, ...env, KOVO_BENCH_STATE_DIR: stateDir },
+            signal: t.signal,
+          }),
+        )
+        const early = Promise.race(spawned).then(r => {
+          throw new Error(`a matrix run exited before reaching the store lock:\n${r.stderr}`)
+        })
+        await Promise.race([bothWaiting.promise, early])
+        early.catch(() => {}) // once both wait on the lock, exiting is the expected outcome
+        return { settled: Promise.all(spawned) }
+      } finally {
+        watcher.close()
+      }
+    },
+    lock,
+  )
+  const results: SpawnAsyncResult[] = await runs.settled
+  const stored = JSON.parse(readFileSync(store, 'utf8')) as { records: { seeds: number[] }[] }
+  return {
+    refused: results.filter(r => r.status === 2),
+    passedClaim: results.filter(r => /EEXIST/.test(r.stderr)),
+    recordedSeeds: stored.records.map(r => r.seeds),
+  }
+}
+
+test('two concurrent --certify --seeds runs: one claims the seeds, the other stops naming them', async t => {
+  const seeds = [1000201, 1000202, 1000203]
+  const race = await raceMatrixRuns(t, ['--certify', '--seeds', seeds.join(',')])
+  assert.equal(race.passedClaim.length, 1, 'exactly one run goes on to score the worlds')
+  assert.equal(race.refused.length, 1)
+  assert.match(
+    race.refused[0]!.stderr,
+    /held-out seed\(s\) 1000201,1000202,1000203 were already exposed by another run/,
+  )
+  assert.deepEqual(race.recordedSeeds, [seeds], 'the refused run records nothing')
+})
+
+test('two concurrent non-certifying --seeds runs both proceed and record the seeds once', async t => {
+  const seeds = [1000301, 1000302]
+  const race = await raceMatrixRuns(t, ['--held-out', '--seeds', seeds.join(',')])
+  assert.equal(race.passedClaim.length, 2)
+  assert.deepEqual(race.recordedSeeds, [seeds])
 })

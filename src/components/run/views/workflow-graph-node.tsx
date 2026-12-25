@@ -9,7 +9,6 @@ import { worstSeverity } from '../model.ts'
 import { cn } from '../tw.ts'
 import { fmtTurns, LocalTime } from '../turn-format.ts'
 import type { WfEdge, WfNode } from './workflow-layout.ts'
-import { DevNodeOverlay, type WorkflowOverlay } from './dev-workflow-overlay.tsx'
 import type { NodeInfo } from './workflow-graph-model.ts'
 import { LastActivity } from './workflow.tsx'
 
@@ -94,13 +93,11 @@ export const NodeCard = memo(function NodeCard({
   info,
   flags,
   reportSub,
-  devOverlay,
 }: {
   n: WfNode
   info?: NodeInfo
   flags: NodeFlags
   reportSub?: string
-  devOverlay: WorkflowOverlay
 }) {
   const style: CSSProperties = { left: n.x, top: n.y }
   const opacityCls = flags.hot
@@ -246,7 +243,6 @@ export const NodeCard = memo(function NodeCard({
           {badge}
         </div>
         {lodBadge}
-        <DevNodeOverlay n={n} overlay={devOverlay} />
       </div>
     )
   }
@@ -329,7 +325,6 @@ export const NodeCard = memo(function NodeCard({
         {badge}
       </div>
       {lodBadge}
-      <DevNodeOverlay n={n} overlay={devOverlay} />
     </div>
   )
 })

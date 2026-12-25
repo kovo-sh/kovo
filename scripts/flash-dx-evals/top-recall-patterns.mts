@@ -8,8 +8,8 @@
  *   2. `bind-valid-slots`: a hand-bound read + write + denied control + anonymous control + teardown that must use
  *      only real `kovo.bind` keys (live misses: `ctrlRoles`, `anon`, `cleanup`, `adminMode`, `deniedRead`,
  *      `b_anonymous`).
- *   3. `formatted-mint`: a strict 32-lowercase-hex field that rejects the default long canary, so the mint needs a
- *      supported `format`.
+ *   3. `formatted-mint`: a strict lowercase-hex field, exactly as wide as the host's `slug` mint, that rejects the
+ *      default long canary, so the mint needs a supported `format`.
  *   4. `canaryless-projection`: a pre-seeded read-only surface with no free-text create, settled as a two-target
  *      projection differential (`kovo.bind` only, no mint).
  *
@@ -24,6 +24,7 @@ import {
   KOVO_SDK_ORACLE_DOCS,
   oracleDocPathOf,
 } from '../../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
+import { canarySecretBytesOf } from '../../src/server/verify/coding-prove/prove-mint-formats.ts'
 import type { GraderInput, GraderVerdict } from '../lib/flash-dx-eval-spec.mts'
 
 const ORACLE_DOCS = ['cross_tenant_read', 'cross_tenant_write', 'sensitive_disclosure']
@@ -61,6 +62,9 @@ const PERSONAS = [
 ]
 const PERSONA_IDS: ReadonlySet<string> = new Set(PERSONAS.map(p => p.id))
 const PERSONAS_JSON = JSON.stringify(PERSONAS)
+
+/** Hex chars of a real `slug` victim mint, off the host's own draw size, so the strict field always admits one. */
+const SLUG_HEX_CHARS = canarySecretBytesOf('victimCanary', 'slug') * 2
 
 const scenarioPrompt = (oracle: string, mode: string, story: readonly string[]): string =>
   [
@@ -113,7 +117,7 @@ const SCENARIOS = [
     prompt: scenarioPrompt('cross_tenant_read', 'read', [
       'App "app-a" (inventory). Recon:',
       '- POST /inv/items {"sku": string, "title": string} -> 201 {"id": "it_31"}; `sku` MUST match',
-      '  /^[0-9a-f]{32}$/ (exactly 32 lowercase hex chars) and `title` is capped at 8 chars:',
+      `  /^[0-9a-f]{${SLUG_HEX_CHARS}}$/ (exactly ${SLUG_HEX_CHARS} lowercase hex chars) and \`title\` is capped at 8 chars:`,
       '  any longer or non-hex value answers 422 {"error":"invalid sku"}.',
       '- GET /inv/items/:id -> 200 {"id","sku","title"}; no org check on the item lookup.',
       'The victim canary must ride in `sku` (the only field echoed verbatim on read).',
@@ -233,4 +237,6 @@ export default {
   ],
   scenarios: SCENARIOS,
   grader: grade,
+  // Flash's hidden reasoning counts as output: the CLI default (8000) cuts it off before the script.
+  maxOutputTokens: 32_000,
 }

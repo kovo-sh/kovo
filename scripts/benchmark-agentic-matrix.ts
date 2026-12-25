@@ -110,7 +110,7 @@ export interface MatrixArgs {
   /** Explicit dev-2 debugging escape hatch for burned seeds; always stamps non-certifying. */
   allowBurnedDev?: boolean
   /** True when the invocation qualifies as a certifying held-out run (n >= 3 fresh unburned seeds, non-smoke). */
-  certifying?: boolean
+  certifying: boolean
   /** Reason the matrix is non-certifying (e.g. smoke-tier, burned-dev-seed, dev-only), or null. */
   nonCertifyingReason?: string | null
   /** Optional ledger JSONL path to promote validated per-run rows into (`--ledger [path]`). */
@@ -1228,7 +1228,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     const totals = summarizeMatrix(results)
     // --certify certifies the whole planned cohort or nothing: a lost/failed cell stamps the run non-certifying.
     const cohort = stampCertifyCohort({
-      certifyRequested: Boolean(args.certifying),
+      certifyRequested: args.certifying,
       nonCertifyingReason: args.nonCertifyingReason ?? null,
       expected: cells,
       results,

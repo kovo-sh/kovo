@@ -98,7 +98,7 @@ const PARKED_STATUSES: readonly string[] = Object.freeze([
  *  operator drop, re-slice retirement, a ticket dropped mid-gate). */
 const PARKED_STATES: readonly string[] = Object.freeze(['failed', 'superseded'])
 
-/** THE parked-ticket predicate (state AND status): a branch whose ticket is parked is never re-merged by discovery. */
+/** THE parked-ticket predicate (state AND status): a parked ticket waits on an operator or an out-of-band lane. */
 export function isParkedTicket(t: {
   readonly state?: unknown
   readonly status?: unknown

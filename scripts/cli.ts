@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --disable-proto=delete --enable-experimental-regexp-engine-on-excessive-backtracks --regexp-backtracks-before-fallback=10000
 /**
  * The `kovo` entry point: harden the process, then load only the command that runs. The scan engine is a dynamic import
- * (`./lib/cli-scan.ts`), so a read-only `kovo inspect` query never pays for it.
+ * (`./lib/cli-scan.ts`), so a lightweight subcommand never pays for it.
  */
 import { existsSync, realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -12,8 +12,6 @@ export { hardenCliProcess } from './lib/cli-process-hardening.ts'
 
 async function runCommand(argv: readonly string[]): Promise<AgentExitCode> {
   switch (argv[0]) {
-    case 'inspect':
-      return (await import('./lib/inspect-cli.ts')).runInspectCli(argv.slice(1))
     case 'auth-capture':
       return (await import('./lib/cli-auth-capture.ts')).runAuthCaptureCli(argv.slice(1))
     case 'retest':

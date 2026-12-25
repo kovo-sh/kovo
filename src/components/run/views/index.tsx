@@ -6,7 +6,6 @@ import type { ViewId } from '../meta.ts'
 import { EvidenceInspector } from '../pane.tsx'
 import type { InspectorMap } from '../pane.tsx'
 import { ActivityView, activityInspectors } from './activity.tsx'
-import { devSessionInspectors } from './dev-session.tsx'
 import { ExchangesView, exchangesInspectors } from './exchanges.tsx'
 import { FindingsView, findingsInspectors } from './findings.tsx'
 import { OverviewView } from './overview.tsx'
@@ -36,7 +35,6 @@ export const INSPECTORS: InspectorMap = {
   ...exchangesInspectors,
   ...activityInspectors,
   ...reportInspectors,
-  ...devSessionInspectors,
 }
 
 /** Views whose pane shows the coordinator unless something is explicitly selected. */

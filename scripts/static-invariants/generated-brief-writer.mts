@@ -1,6 +1,6 @@
 /**
  * GENERATED-BRIEF-WRITER: every generated worker brief / prompt file in `scripts/**` is written through the one
- * redacting writers `writeGeneratedBrief` / `writeGeneratedBriefJson` (`scripts/lib/log-redact.mts`). Briefs quote raw gate / merge / dispatcher
+ * redacting writer `writeGeneratedBrief` (`scripts/lib/log-redact.mts`). Briefs quote raw gate / merge / dispatcher
  * log text; a direct write leaks a devbox home path (the dispatcher's `hardcoded-home-repo-path` brief lint then
  * refuses the job) or a secret (it reaches the worker's provider). Three point fixes in one class preceded this lock.
  *
@@ -82,7 +82,7 @@ const briefElementBindings = (node: ts.Node): Set<string> => {
 export const invariant: RepoInvariant = {
   id: 'generated-brief-writer',
   description:
-    'scripts/** write generated prompt / brief / rework files only through writeGeneratedBrief[Json] (log-redact.mts)',
+    'scripts/** write generated prompt / brief / rework files only through writeGeneratedBrief (log-redact.mts)',
   check(ctx) {
     const out: string[] = []
     for (const file of ctx.files(ROOT)) {
@@ -101,7 +101,7 @@ export const invariant: RepoInvariant = {
             const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
             out.push(
               `${file}:${line}: ${name}(${target.getText(sf)}, ..) writes a generated brief unredacted; ` +
-                'use writeGeneratedBrief / writeGeneratedBriefJson from scripts/lib/log-redact.mts',
+                'use writeGeneratedBrief from scripts/lib/log-redact.mts',
             )
           }
         }
@@ -121,7 +121,6 @@ export const invariant: RepoInvariant = {
         'writeGeneratedBrief(promptFile, text)',
         "writeFileSync(join(dir, 'state.json'), json)",
         'writeFileSync(tmp, redact(text), { mode: 0o600 })',
-        'writeGeneratedBriefJson(join(p.briefs, `${slug}.json`), brief)',
         "writeJsonAtomic(join(dir, 'merge-queue-state.json'), state)",
         "writeFileAtomic(join(dir, 'state.json'), json)",
         'for (const p of built.prompts) writeGeneratedBrief(join(dir, p.name), p.text)',

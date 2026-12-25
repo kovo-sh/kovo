@@ -258,16 +258,9 @@ export function withoutMergeLockLease(env) {
 /**
  * The merge-train queue lock (`<state>/merge-queue.lock` flock + `.owner` record, merge-train-queue.mjs
  * `acquireQueueLock`) is handed off the same way: its holder passes the acquisition's `{ lockPath, pid, nonce }`
- * lease to exactly one child via `queueLockTokenEnv`; process ancestry never confers ownership.
+ * lease to exactly one child in QUEUE_LOCK_TOKEN_ENV; process ancestry never confers ownership.
  */
 export const QUEUE_LOCK_TOKEN_ENV = 'KOVO_QUEUE_LOCK_TOKEN'
-
-/** Env carrying `lease` (a currently-held `acquireQueueLock` lease) to exactly one subprocess acting under it. */
-export function queueLockTokenEnv(lease) {
-  if (!lease?.nonce) throw new Error('queue lock lease is not currently held; nothing to hand off')
-  const { lockPath, pid, nonce } = lease
-  return { [QUEUE_LOCK_TOKEN_ENV]: JSON.stringify({ lockPath, pid, nonce }) }
-}
 
 /**
  * `<lockPath>.owner` (`pid=` / `nonce=` / boot-safe `owner=` lines), or null when absent / without a pid. `owner` is

@@ -276,7 +276,7 @@ function readHostRun(db: DatabaseSync): HostRun {
   }
 }
 
-// Durable transcripts (agent-sessions/*.sqlite, read through the `kovo inspect` session-query core)
+// Durable transcripts (agent-sessions/*.sqlite, read through the read-only session-query core)
 
 interface TurnRow {
   readonly actor: string

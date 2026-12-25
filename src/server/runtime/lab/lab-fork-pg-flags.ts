@@ -2,10 +2,12 @@
  * A live PostgreSQL server's own settings as its per-fork clone's arguments (`layer: runtime`, `lab-fork-pg-server.ts`
  * sibling): the live snapshot's arguments (`lab-fork-live-primary.ts`) read by `postgres`'s own `getopt` grammar, minus
  * every setting the clone owns, with every WAL archive / replication setting neutralised (a disposable server never
- * writes the live one's archive). The two disposable servers differ in one setting, `shared_preload_libraries`:
+ * writes the live one's archive). The two disposable servers differ in two settings, `shared_preload_libraries` and
+ * `default_transaction_read_only`:
  *   - the clone ({@link clonePgServerArgs}) never preloads a library whose worker runs jobs or sends requests by itself;
  *   - the `S_0` restore server ({@link restorePgServerArgs}) preloads them all, for a dump's `CREATE EXTENSION` of one
- *     fails without its library; it has no network, and `pg_cron` starts no job there.
+ *     fails without its library; it has no network, and `pg_cron` starts no job there. It takes writes whatever the
+ *     live server's default is ({@link S0_WRITABLE_ARGS}); the clone keeps the live default.
  * Only the clone keeps a statement journal ({@link pgStatementJournalArgs}): the server's own `csvlog` with source
  * locations (`lab-fork-statement-journal.ts`), every logging setting clone-owned so the live arguments never reach it,
  * and {@link pgJournalRoleFenceSql} (the `S_0` restore epilogue) clears every per-role / per-database override of a
@@ -141,6 +143,12 @@ const IDLE_CRON_ARGS = [
   ...['-c', 'cron.use_background_workers=off', '-c', 'cron.host=localhost'],
 ]
 
+/**
+ * The `S_0` restore server's sessions write by default: `pg_dumpall` turns a read-only default off for its first session
+ * only, not for the ones after a `\connect`. These follow the live arguments (the last `-c` of a setting wins).
+ */
+const S0_WRITABLE_ARGS = ['-c', 'default_transaction_read_only=off'] as const
+
 /** A `shared_preload_libraries` member's library name (`"$libdir/pg_cron.so"` is `pg_cron`). */
 const libraryName = (member: string): string =>
   posix.basename(member.trim().replaceAll('"', ''), '.so')
@@ -231,7 +239,7 @@ export function restorePgServerArgs(args: readonly string[]): readonly string[] 
     cron ||= preloadMembers(assignment).some(member => libraryName(member) === 'pg_cron')
     return ['-c', assignment]
   })
-  return cron ? [...kept, ...IDLE_CRON_ARGS] : kept
+  return [...kept, ...(cron ? IDLE_CRON_ARGS : []), ...S0_WRITABLE_ARGS]
 }
 
 /** `args` as one `pg_ctl --options` string: `pg_ctl` hands it to a shell, so every argument is single-quoted. */

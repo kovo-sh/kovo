@@ -61,7 +61,7 @@ function releaseProcessLock(lock: StoreProcessLock): void {
 }
 
 /**
- * Read-only open (`kovo inspect`): no mkdir, no process lock, no migrations / FTS DDL / settings writes / recovery.
+ * Read-only open: no mkdir, no process lock, no migrations / FTS DDL / settings writes / recovery.
  * The handle is `immutable=1` when no `-wal` / `-shm` exists, so any write attempt fails with SQLITE_READONLY.
  * A schema that drifts from `schema.ts` (e.g. a DB a newer or older kovo has not migrated) fails closed.
  */
@@ -303,7 +303,7 @@ export class Store {
   /** Sensor-attested DB / OS effect facts of a run's probes (written by the lab sensors; never findings). */
   readonly sealedEffectFacts: SealedEffectFactsRepository
   private readonly processLock: StoreProcessLock
-  /** `true` when opened with `readOnly: true` (`kovo inspect`): every write path fails with SQLITE_READONLY. */
+  /** `true` when opened with `readOnly: true`: every write path fails with SQLITE_READONLY. */
   readonly readOnly: boolean
   private readonly emitter = new EventEmitter()
   private ftsAvailable = false

@@ -45,7 +45,6 @@
     "scripts/lib/test-impact.ts": { "COUNT-CAP-CONST": 1 },
     "scripts/lib/upper-bound-diagnostics.ts": { "COUNT-CAP-CONST": 1, "ALIASED-CAP-CONST": 2 },
     "scripts/lib/warm-farm-topology.mjs": { "COUNT-CAP-CONST": 1 },
-    "scripts/merge-queue-daemon.mjs": { "COUNT-CAP-CONST": 3 },
     "scripts/next-council-gate.mjs": { "COUNT-CAP-CONST": 1 },
     "scripts/opus-diff-review.mjs": { "ALIASED-CAP-CONST": 2 },
     "scripts/org-in-a-box/acme-org-server.mjs": { "COUNT-CAP-CONST": 2 },

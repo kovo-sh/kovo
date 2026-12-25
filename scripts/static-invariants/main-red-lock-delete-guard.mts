@@ -127,25 +127,23 @@ const MERGE_STREAM = 'scripts/merge-stream.sh'
 const SCRIPT_FILE = /\.(mjs|mts|js|ts)$/
 const DECL_FILE = /\.d\.m?ts$/
 
-/** The primitive mutates the lock only by take-judge-put back, after the ownership predicate. */
+/** The primitive never mutates the lock itself: file-lock.mts judges it in place, then creates, replaces or removes. */
 function primitiveViolations(src: string): string[] {
   const out: string[] = []
   const hits = rawRedLockDeletes(src.replace(/\blockFile\b/g, 'redLockFile'), PRIMITIVE)
-  // swapRedLock's take (rename away), linkAsLock's create-only link, stampRedLock's replace of a foreign lock.
-  if (hits.length !== 3) out.push(`${PRIMITIVE}: expected 3 raw lock mutations, got ${hits.length}`)
-  const fnAt = src.indexOf('function swapRedLock(')
-  const fn = fnAt < 0 ? '' : src.slice(fnAt)
-  const body = fn.slice(0, fn.indexOf('\n}\n'))
-  const take = body.indexOf('renameSync(lockFile, taken)')
-  const judge = body.indexOf('owns(cur)')
-  if (!(take > 0 && judge > take && body.indexOf('linkAsLock(') > judge))
-    out.push(`${PRIMITIVE}: swapRedLock must take (rename away), judge owns(cur), then linkAsLock`)
-  for (const name of ['clearOwnedRedLock', 'clearRedLockById']) {
+  // A rename away or an unlink outside the guard opens a window where a red main reads green.
+  for (const hit of hits) out.push(`${PRIMITIVE}:${hit} (raw lock mutation: use file-lock.mts)`)
+  const bodyOf = (name: string): string => {
     const at = src.indexOf(`export function ${name}(`)
     const rest = at < 0 ? '' : src.slice(at)
-    if (!rest.slice(0, rest.indexOf('\n}\n')).includes('swapRedLock('))
-      out.push(`${PRIMITIVE}: ${name} must clear through swapRedLock`)
+    return rest.slice(0, rest.indexOf('\n}\n'))
   }
+  for (const [name, via] of [
+    ['clearOwnedRedLock', 'removeLockIf(lockFile, judged('],
+    ['clearRedLockById', 'clearOwnedRedLock('],
+    ['stampRedLock', 'replaceLockIf(lockFile, unchanged,'],
+  ] as const)
+    if (!bodyOf(name).includes(via)) out.push(`${PRIMITIVE}: ${name} must go through ${via}…)`)
   return out
 }
 
@@ -196,18 +194,15 @@ function callerViolations(ctx: RepoInvariantContext): string[] {
   return out
 }
 
-const PRIMITIVE_OK = `function swapRedLock(lockFile, owns) {
-  renameSync(lockFile, taken)
-  if (owns(cur)) return
-  linkAsLock(taken, lockFile)
-}
-function linkAsLock(tmp, lockFile) { linkSync(tmp, lockFile) }
-export function stampRedLock(lockFile, body) { renameSync(tmp, lockFile) }
-export function clearOwnedRedLock(lockFile) {
-  return swapRedLock(lockFile, () => true)
+const PRIMITIVE_OK = `export function clearOwnedRedLock(lockFile, owns) {
+  return removeLockIf(lockFile, judged(lockFile, owns)) !== null
 }
 export function clearRedLockById(lockFile, id) {
-  return swapRedLock(lockFile, () => id)
+  return clearOwnedRedLock(lockFile, cur => cur.token === id)
+}
+export function stampRedLock(lockFile, text) {
+  if (createLockFile(lockFile, text)) return
+  replaceLockIf(lockFile, unchanged, text)
 }
 `
 const HEAL_OK = 'const retired = retireCiRedLock(paths.lockFile, dry)\n'

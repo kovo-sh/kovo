@@ -424,7 +424,7 @@ test('isolation: nothing under src/ (kernel, replay, orchestration, emitters) re
   assert.ok(existsSync(join(REPO_ROOT, 'src/server/verify/diagnostics/counterfactual-diff.ts')))
   const grep = spawnSync('git', ['grep', '-l', '--untracked', '-F', '-e', 'counterfactual-diff', '--', 'src'], { cwd: REPO_ROOT, encoding: 'utf8' })
   assert.ok(grep.status === 0 || grep.status === 1, `git grep failed: status ${grep.status}`)
-  // The read-only `kovo inspect` query core (`SessionQuery.why`) is the one diagnostic consumer: it emits no verdict.
+  // The read-only session-query core (`SessionQuery.why`) is the one diagnostic consumer: it emits no verdict.
   const hits = grep.stdout.split('\n').filter(Boolean).filter(f => f !== 'src/server/verify/diagnostics/counterfactual-diff.ts')
     .filter(f => !f.startsWith('src/server/session-query/'))
   assert.deepEqual(hits, [], `diagnostic-only module referenced from production source: ${hits.join(', ')}`)
