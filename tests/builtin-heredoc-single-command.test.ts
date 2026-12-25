@@ -75,8 +75,16 @@ describe('shell syntax outside the heredoc goes to the sandbox bash through the 
 
   it('non-builtin commands are never rewritten (the real shell parses them)', () => {
     const shell = `node -e "$(cat <<'EOF'\nconsole.log(1)\nEOF\n)"`
-    assert.deepEqual(parse(shell), { kind: 'shell', command: shell })
+    assert.deepEqual(parse(shell), {
+      kind: 'shell',
+      command: shell,
+      lineArgv: ['node', '-e', "$(cat <<'EOF'\nconsole.log(1)\nEOF\n)"],
+    })
     const python = `python3 - <<'EOF'\nprint(1)\n  EOF\nEOF`
-    assert.deepEqual(parse(python), { kind: 'shell', command: python })
+    assert.deepEqual(parse(python), {
+      kind: 'shell',
+      command: python,
+      lineArgv: ['python3', '-'],
+    })
   })
 })

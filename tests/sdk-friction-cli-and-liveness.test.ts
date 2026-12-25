@@ -179,7 +179,7 @@ describe('kovo-run --prove: empty stdin is a non-zero usage error (JSON only und
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
-      role: { kind: 'child', brief: '' },
+      role: { kind: 'subworker', brief: '', coverage: null },
     })
     const outs = firstTurnResults(llm.snapshots, 4)
     assert.equal(outs.length, 4)
@@ -223,7 +223,7 @@ describe('kovo-run --prove: empty stdin is a non-zero usage error (JSON only und
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
-      role: { kind: 'child', brief: '' },
+      role: { kind: 'subworker', brief: '', coverage: null },
     })
     assert.deepEqual(
       f.proofScripts.map(p => [p.oracle, p.script, p.dryRun]),
@@ -275,7 +275,7 @@ describe('kovo-run --prove --json prints the JSON verdict', () => {
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
-      role: { kind: 'child', brief: '' },
+      role: { kind: 'subworker', brief: '', coverage: null },
     })
     assert.equal(f.proofScripts.length, 2, 'both lines ran a proof')
     const [withJson, without] = firstTurnResults(llm.snapshots, 2)

@@ -17,7 +17,7 @@ import {
   writeFileAtomic,
 } from '../../core/scratch/shared-plane-files.ts'
 import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
-import { ROOT_FOOTER_KEYS, type RootFooterKey } from './host-facts.ts'
+import type { RootFooterKey } from './host-facts.ts'
 import { renderPersonaAuth401Counts, type PersonaSendTally } from './persona-auth-401-rate.ts'
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
@@ -201,7 +201,7 @@ function renderVerbsSent(t: RouteLedgerTally | null): string {
 }
 
 /** One rendered footer segment: its key and its exact text (`key=value`, `key(...)` or the runway). */
-interface RootFooterSegment {
+export interface RootFooterSegment {
   readonly key: RootFooterKey
   readonly text: string
 }
@@ -220,7 +220,7 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
  * `board_leads`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill). `proves_run`,
  * `dirs_touched` (`0/0` on a black-box run), `live_routes` and `verbs_sent` always render, zeros included.
  */
-function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
+export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
   const { forbidden: s, rejectSplit: r } = f
   const pct = s.sends > 0 ? Math.round((100 * s.forbidden) / s.sends) : 0
   const rejects = r.notApplicable + r.noRound + r.hostUnarmed + r.kernelOpen + r.transient
@@ -276,26 +276,9 @@ export function renderRootFooter(f: RootFooterFacts): string {
     .join(' ')
 }
 
-/**
- * Split a rendered footer back into its segments: a space-separated token opens a new segment iff it starts with a
- * {@link RootFooterKey} followed by `=` or `(` (the closed key vocabulary; no value token starts that way), so
- * `segments.map(text).join(' ')` is the footer byte-for-byte.
- */
-function splitRootFooter(footer: string): RootFooterSegment[] {
-  const out: { key: RootFooterKey; text: string }[] = []
-  for (const token of footer.split(' ')) {
-    const key = ROOT_FOOTER_KEYS.find(k => token.startsWith(`${k}=`) || token.startsWith(`${k}(`))
-    const last = out.at(-1)
-    if (key !== undefined) out.push({ key, text: token })
-    else if (last !== undefined) last.text += ` ${token}`
-    else throw new Error(`splitRootFooter: footer opens with a non-key token: ${token}`)
-  }
-  return out
-}
-
 /** The Root's per-session footer baseline: each shown segment's text by key (empty = a fresh session). */
 export interface RootFooterDeltaState {
-  readonly prev: ReadonlyMap<string, string>
+  readonly prev: ReadonlyMap<RootFooterKey, string>
 }
 
 /** A fresh session's baseline: its first `[host progress]` footer carries every segment. */
@@ -307,12 +290,12 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
  * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not.
  */
 export function renderRootFooterDelta(
-  footer: string,
+  segments: readonly RootFooterSegment[],
   state: RootFooterDeltaState,
 ): { readonly text: string; readonly state: RootFooterDeltaState } {
-  const next = new Map<string, string>()
+  const next = new Map<RootFooterKey, string>()
   const out: string[] = []
-  for (const seg of splitRootFooter(footer)) {
+  for (const seg of segments) {
     if (seg.key === 'left') {
       out.push(seg.text)
       continue

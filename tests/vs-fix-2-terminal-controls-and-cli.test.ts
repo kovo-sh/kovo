@@ -166,7 +166,7 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-vs-fix-2-'))
     try {
       await runMinimalCodingWorker({
-        role: { kind: 'child', brief: '' } as const,
+        role: { kind: 'subworker', brief: '', coverage: null } as const,
         rt,
         llm,
         board: new SwarmBoard(() => {}),
@@ -220,7 +220,7 @@ describe('VS fix 2: bash heredocs and wrapped kovo-run', () => {
     const command = "python3 - <<'EOF'\n# don't split this\nprint(\"it's fine\")\nEOF"
     const out = await dispatchCodingSwarmToolCall(bash(command), h)
     assert.deepEqual(out, { exitCode: 0, text: 'ran' })
-    assert.deepEqual(shells, [['python3', '-', '<<EOF']])
+    assert.deepEqual(shells, [['python3', '-']])
   })
 
   it('still fails closed on a genuinely unbalanced quote outside any heredoc', async () => {

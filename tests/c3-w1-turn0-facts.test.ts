@@ -19,6 +19,7 @@ import {
   FRESH_ROOT_FOOTER,
   renderRootFooter,
   renderRootFooterDelta,
+  rootFooterSegments,
   type RootFooterFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { createSeamSurface } from '../src/server/engine/coding-swarm/seam-surface.ts'
@@ -204,8 +205,11 @@ describe('footer segments', () => {
       'route_coverage=/kovo-shared/route-coverage.json',
     ])
       assert.ok(footer.includes(` ${seg}`), seg)
-    const { state } = renderRootFooterDelta(footer, FRESH_ROOT_FOOTER)
-    assert.equal(renderRootFooterDelta(footer, state).text, 'left=$10.00 (100%) / 300s')
+    const { state } = renderRootFooterDelta(rootFooterSegments(ZERO), FRESH_ROOT_FOOTER)
+    assert.equal(
+      renderRootFooterDelta(rootFooterSegments(ZERO), state).text,
+      'left=$10.00 (100%) / 300s',
+    )
   })
 
   test('verbs_sent lists the standard methods, then any other; an unbound ledger says so', () => {

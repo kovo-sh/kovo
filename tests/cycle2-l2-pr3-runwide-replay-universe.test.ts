@@ -107,7 +107,7 @@ describe('run-wide <worker>:r<N> replay', () => {
       },
     }
     await runMinimalCodingWorker({
-      role: { kind: 'child', brief: '' },
+      role: { kind: 'subworker', brief: '', coverage: null },
       ...{ rt, llm, ledger, workerId },
       board: new SwarmBoard(() => {}),
       area: 'whole-target',

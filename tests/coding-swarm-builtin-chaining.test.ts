@@ -82,6 +82,10 @@ describe('compound builtin command lines are relay calls', () => {
         { builtin: 'kovo-board', argv: ['note', 'about to prove (orders) -> b'], stdin: undefined },
         { builtin: 'kovo-run', argv: ['--prove', 'cross_tenant_read'], stdin: undefined },
       ],
+      lineArgv: [
+        ...['kovo-board', 'note', 'about to prove (orders) -> b', '&&'],
+        ...['kovo-run', '--prove', 'cross_tenant_read'],
+      ],
     })
   })
 
@@ -106,6 +110,7 @@ describe('compound builtin command lines are relay calls', () => {
     assert.deepEqual(parse('rg -n x src && sed -n "1,5p" f'), {
       kind: 'shell',
       command: 'rg -n x src && sed -n "1,5p" f',
+      lineArgv: ['rg', '-n', 'x', 'src', '&&', 'sed', '-n', '1,5p', 'f'],
     })
   })
 })

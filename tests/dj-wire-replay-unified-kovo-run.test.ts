@@ -197,7 +197,7 @@ async function runScriptedWorker(
   const scratchDir = join(mkdtempSync(join(tmpdir(), 'kovo-unified-run-')), 'w1')
   dirs.push(dirname(scratchDir))
   const result = await runMinimalCodingWorker({
-    role: { kind: 'child', brief: '' } as const,
+    role: { kind: 'subworker', brief: '', coverage: null } as const,
     rt,
     llm,
     board,

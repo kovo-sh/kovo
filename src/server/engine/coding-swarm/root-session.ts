@@ -1,7 +1,7 @@
 /**
  * Role binding of one coding-swarm session (C47-MWPI W1-S4, fused Universal Root Agent cutover). The production engine
  * boots ONE Root session from Turn 0 through the shared worker loop (`worker-loop.ts`); every sub-worker the Root
- * launches with `spawn_worker` runs the same loop as a `child`. This module holds the few role-dependent decisions so
+ * launches with `spawn_worker` runs the same loop as a `subworker`. This module holds the few role-dependent decisions so
  * the loop itself stays one code path:
  *
  *   - tools: the Root's list is `bash` + the run-constant Root control tools (`spawn_worker` stays offered even when
@@ -19,8 +19,9 @@
  *   - narration: a tool-less Root reply is NEVER terminal (one `[host notice]` fact line is appended); a child's
  *     first prose-only reply is warned once (`WorkerTurnShape.endWarning`), its next one ends its session;
  *   - host facts: every Root `[host progress]` line carries the raw `active_children` / `max_children` /
- *     `proves_run` facts (`coding_swarm.root.host_facts_injected`); an Explorer's carries the raw source directories
- *     nobody has read yet (`coding_swarm.explorer.unread_dirs_injected`).
+ *     `proves_run` facts (`coding_swarm.root.host_facts_injected`); the raw source directories nobody has read yet
+ *     ride an Explorer's (`coding_swarm.explorer.unread_dirs_injected`), and the Root's own while no Explorer runs
+ *     (`coding_swarm.root.unread_dirs_injected`: a solo run always).
  */
 import type { Tool } from '@earendil-works/pi-ai'
 import {
@@ -33,7 +34,11 @@ import {
 } from './coordinator-tool-surface.ts'
 import type { CoverageFacts } from './root-coverage-frontier.ts'
 import type { RootOrchestrator } from './root-orchestration.ts'
-import { renderRootFooterDelta, type RootFooterDeltaState } from './root-finish-telemetry.ts'
+import {
+  FRESH_ROOT_FOOTER,
+  renderRootFooterDelta,
+  type RootFooterDeltaState,
+} from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardDelta } from './swarm-board.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './swarm-llm-types.ts'
@@ -54,31 +59,27 @@ export type SwarmSessionRole =
       readonly brief: string
     }
   | {
-      readonly kind: 'child'
+      readonly kind: 'subworker'
       /** The full, untruncated Root brief (`renderRootWorkerBrief`), closing its opening facts. */
       readonly brief: string
-    }
-  | {
-      /** A child spawned as a `finder`: the same session, plus the run's unread source directories every turn. */
-      readonly kind: 'explorer'
-      readonly brief: string
-      readonly coverage: SourceDirCoverage
+      /** The run's source coverage a `finder` reads every turn (`null`: a prover, which settles leads instead). */
+      readonly coverage: SourceDirCoverage | null
     }
 
 /** The run's source directories with no inspected module, beside the count of every one. */
-type SourceDirCoverage = Pick<CoverageFacts, 'untouchedDirs' | 'sourceModulesProgress'>
+export type SourceDirCoverage = Pick<CoverageFacts, 'untouchedDirs' | 'sourceModulesProgress'>
 
 /** The session role of a Root-spawned sub-worker. */
-export function childRoleOf(
+export function subworkerRoleOf(
   mode: WorkerMode,
   brief: string,
   coverage: SourceDirCoverage,
 ): SwarmSessionRole {
   switch (mode) {
     case 'finder':
-      return { kind: 'explorer', brief, coverage }
+      return { kind: 'subworker', brief, coverage }
     case 'prover':
-      return { kind: 'child', brief }
+      return { kind: 'subworker', brief, coverage: null }
     default:
       return assertNever(mode, 'WorkerMode')
   }
@@ -112,8 +113,7 @@ export function sessionTools(role: SwarmSessionRole): readonly SwarmLlmToolDef[]
   switch (role.kind) {
     case 'root':
       return ROOT_SESSION_TOOLS
-    case 'child':
-    case 'explorer':
+    case 'subworker':
       return CODING_SWARM_TOOLS
     default:
       return assertNever(role, 'SwarmSessionRole')
@@ -135,8 +135,7 @@ export function unseenBoardEvents(
       const delta = board.readDeltaSince(cursor)
       return { cursor: delta.cursor, events: delta.events.filter(e => e.workerId !== workerId) }
     }
-    case 'child':
-    case 'explorer': {
+    case 'subworker': {
       const delta = board.readScopedDeltaFor(workerId, cursor)
       if (delta.events.length > 0) counter('board.scoped_delivery', delta.events.length)
       return delta
@@ -216,53 +215,73 @@ export function acknowledgeRoleDeliveries(role: SwarmSessionRole): void {
     case 'root':
       role.orchestrator.acknowledgeDeliveries()
       return
-    case 'child':
-    case 'explorer':
+    case 'subworker':
       return
     default:
       return assertNever(role, 'SwarmSessionRole')
   }
 }
 
-/**
- * An Explorer's ` · unread_dirs=<unread>/<total>` fact: every unread directory at the session's first line, later only
- * the ones read since `footer` (keyed by directory), so the appended text stays linear in the directory count.
- */
-function unreadDirFacts(
-  coverage: SourceDirCoverage,
-  { prev }: RootFooterDeltaState,
-): { readonly text: string; readonly footer: RootFooterDeltaState } {
-  const unread = new Map(coverage.untouchedDirs().map(dir => [dir, dir]))
-  const footer = { prev: unread }
-  const read = [...prev.keys()].filter(dir => !unread.has(dir))
-  const listed = [...unread.keys()].every(dir => prev.has(dir))
-  if (listed && read.length === 0) return { text: '', footer }
-  const { dirsTotal } = coverage.sourceModulesProgress()
-  const dirs = listed ? ` (read since: ${read.join(', ')})` : `: ${[...unread.keys()].join(', ')}`
-  return { text: ` · unread_dirs=${unread.size}/${dirsTotal}${dirs}`, footer }
+/** What a session was already shown of its per-turn role facts. */
+export interface RoleProgressState {
+  readonly footer: RootFooterDeltaState
+  /** The unread source directories as of the last line that carried them. */
+  readonly unreadDirs: ReadonlySet<string>
+}
+
+/** A fresh session's baseline: its first `[host progress]` line carries every fact. */
+export const FRESH_ROLE_PROGRESS: RoleProgressState = {
+  footer: FRESH_ROOT_FOOTER,
+  unreadDirs: new Set(),
 }
 
 /**
- * Role facts appended to the `[host progress]` line (`''` for a prover child), each against its session baseline
- * `footer` and returned with the next one: the Root's footer delta (`renderRootFooterDelta`), an Explorer's unread dirs.
+ * The ` · unread_dirs=<unread>/<total>` fact: every unread directory at the session's first line, later only the ones
+ * read since `shown`, so the appended text stays linear in the directory count.
+ */
+function unreadDirFacts(
+  coverage: SourceDirCoverage,
+  shown: ReadonlySet<string>,
+): { readonly text: string; readonly unreadDirs: ReadonlySet<string> } {
+  const unreadDirs = new Set(coverage.untouchedDirs())
+  const read = [...shown].filter(dir => !unreadDirs.has(dir))
+  const listed = [...unreadDirs].every(dir => shown.has(dir))
+  if (listed && read.length === 0) return { text: '', unreadDirs }
+  const { dirsTotal } = coverage.sourceModulesProgress()
+  const dirs = listed ? ` (read since: ${read.join(', ')})` : `: ${[...unreadDirs].join(', ')}`
+  return { text: ` · unread_dirs=${unreadDirs.size}/${dirsTotal}${dirs}`, unreadDirs }
+}
+
+/**
+ * Role facts appended to the `[host progress]` line, each against what the session was already shown (`state`) and
+ * returned with the next one: the Root's footer delta (`renderRootFooterDelta`), and the unread source directories of
+ * whichever session reads source for coverage (an Explorer; the Root while no Explorer runs). `''` for a Verifier.
  */
 export function roleProgressFacts(
   role: SwarmSessionRole,
   counter: SwarmCounter,
-  footer: RootFooterDeltaState,
-): { readonly text: string; readonly footer: RootFooterDeltaState } {
+  state: RoleProgressState,
+): { readonly text: string; readonly state: RoleProgressState } {
   switch (role.kind) {
     case 'root': {
       counter('root.host_facts_injected')
-      const delta = renderRootFooterDelta(role.orchestrator.hostFacts(), footer)
-      return { text: delta.text === '' ? '' : ` · ${delta.text}`, footer: delta.state }
+      const footer = renderRootFooterDelta(role.orchestrator.footerSegments(), state.footer)
+      const coverage = role.orchestrator.unreadDirCoverage()
+      const dirs =
+        coverage === null
+          ? { text: '', unreadDirs: state.unreadDirs }
+          : unreadDirFacts(coverage, state.unreadDirs)
+      if (dirs.text !== '') counter('root.unread_dirs_injected')
+      return {
+        text: `${footer.text === '' ? '' : ` · ${footer.text}`}${dirs.text}`,
+        state: { footer: footer.state, unreadDirs: dirs.unreadDirs },
+      }
     }
-    case 'child':
-      return { text: '', footer }
-    case 'explorer': {
-      const facts = unreadDirFacts(role.coverage, footer)
-      if (facts.text !== '') counter('explorer.unread_dirs_injected')
-      return facts
+    case 'subworker': {
+      if (role.coverage === null) return { text: '', state }
+      const { text, unreadDirs } = unreadDirFacts(role.coverage, state.unreadDirs)
+      if (text !== '') counter('explorer.unread_dirs_injected')
+      return { text, state: { ...state, unreadDirs } }
     }
     default:
       return assertNever(role, 'SwarmSessionRole')
@@ -274,8 +293,7 @@ export function narrationNotice(role: SwarmSessionRole): string | null {
   switch (role.kind) {
     case 'root':
       return role.orchestrator.narrationOnly().notice
-    case 'child':
-    case 'explorer':
+    case 'subworker':
       return null
     default:
       return assertNever(role, 'SwarmSessionRole')

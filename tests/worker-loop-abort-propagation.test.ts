@@ -89,7 +89,7 @@ async function runWorker(llm: SwarmLlmPort, ac: AbortController, onExec = (_c: s
   const root = mkdtempSync(join(tmpdir(), 'worker-abort-'))
   dirs.push(root)
   const r = await runMinimalCodingWorker({
-    role: { kind: 'child', brief: '' } as const,
+    role: { kind: 'subworker', brief: '', coverage: null } as const,
     rt: workerRuntime(executed, onExec),
     llm,
     board: new SwarmBoard(() => {}),

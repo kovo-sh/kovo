@@ -1,6 +1,6 @@
 /**
  * Sub-workers of the Universal Root Agent (C43 W1 pool; C47-MWPI W1-S4 fused cutover, `coding-swarm-coordinator`): a
- * host-owned pool of the shared production coding sessions (`runMinimalCodingWorker`, role `child`) the Root launches
+ * host-owned pool of the shared production coding sessions (`runMinimalCodingWorker`, role `subworker`) the Root launches
  * through `RootOrchestrator` (`spawn_worker`). The orchestrator owns admission: the run's resolved `max_children`
  * ceiling and a pass@k attempt's group slot are checked (and the slot
  * claimed + `spawned` recorded on the board) BEFORE `launch()`, so the pool never queues, ramps or re-admits.
@@ -18,8 +18,8 @@
  *   - `wait()` wakes on ANY swarm event — a child exits, posts to the board, or a finding is confirmed — or a physical
  *     heartbeat, never on a board event the Root's latest turn already read (`SwarmBoard.reads`), and returns raw per-child facts `{ workerId, area, mode, status, turns, wireHops, proves, confirmed,
  *     elapsedSec }` (host-counted at the child's own runtime / board seams, never model claims), plus the board's
- *     `openLeadCount` (every `kovo-board lead` note) plus the delta `openLeads` posted since the previous wake
- *     (`boardLeadRows`; a surfaced non-empty delta counts `root.host_facts_injected`).
+ *     live open leads (`BoardLeadLifecycle.openSnapshot`): `openLeadCount`, and in `openLeads` the ones opened since the
+ *     previous wake (a non-empty delta counts `root.host_facts_injected` and `root.open_leads_listed`).
  *   - A settled child's report `summary` is its actual final text, else an explicit `empty_exit (...)` fact line.
  *   - Isolated child failure (edge `C43-E7`): a child whose LLM provider failed in a way the priority pool could not
  *     route around (typed `ProviderFailureError` with a failover status, or a status-less transport-retryable kind)
@@ -56,7 +56,7 @@ import { WorkerSettlementGrace } from './worker-settlement-grace.ts'
 import { messagesPast } from './board-read-cursors.ts'
 import type { CoverageFacts } from './root-coverage-frontier.ts'
 import { boardLeadRows, type OpenBoardLead } from './root-finish-telemetry.ts'
-import { childRoleOf } from './root-session.ts'
+import { subworkerRoleOf } from './root-session.ts'
 import { refusedWriteLeadSink, type RefusedWriteFrontier } from './refused-write-lead.ts'
 import type {
   RootHostSummary,
@@ -273,9 +273,9 @@ export interface SwarmWaitResult {
   /** The `workers` by mode, under the Root footer's own keys. */
   readonly active_finders: number
   readonly active_provers: number
-  /** Every `kovo-board lead` note on the board (the host never marks one covered or settled). */
+  /** Board leads open right now: not claimed, acquitted or confirmed. */
   readonly openLeadCount: number
-  /** Only the lead notes posted since the previous `wait()` that no Root turn has read (`boardLeadRows`, board order). */
+  /** The open leads posted or given back since the previous `wait()` that no Root turn has read, board order. */
   readonly openLeads: readonly OpenBoardLead[]
   readonly hostSummary: RootHostSummary
 }
@@ -494,13 +494,15 @@ export class SwarmWorkerPool {
     this.wakes.clear()
     const reports = this.unreported
     this.unreported = []
-    const board = this.o.board.readDeltaSince(0)
-    const leads = boardLeadRows(board.events)
-    const openLeadCount = leads.length
-    const seen = Math.max(this.lastOpenLeadsBoardSeq, this.rootReadSeq())
-    const openLeads = leads.filter(l => l.seq > seen)
-    this.lastOpenLeadsBoardSeq = board.cursor
-    if (openLeads.length > 0) this.o.counter('root.host_facts_injected')
+    const { board, counter } = this.o
+    const cursor = { delivered: this.lastOpenLeadsBoardSeq, read: this.rootReadSeq() }
+    const { openLeadCount, opened } = board.leads.openSnapshot(cursor)
+    const openLeads = boardLeadRows(opened)
+    this.lastOpenLeadsBoardSeq = board.head
+    if (openLeads.length > 0) {
+      counter('root.host_facts_injected')
+      counter('root.open_leads_listed', openLeads.length)
+    }
     const { finder: active_finders, prover: active_provers } = this.activeModes()
     const workers = this.activeFacts()
     return { wokeOn, reports, workers, active_finders, active_provers, openLeadCount, openLeads }
@@ -610,7 +612,7 @@ export class SwarmWorkerPool {
         workerId,
         area,
         target: o.target,
-        role: childRoleOf(w.spec.mode, renderRootWorkerBrief(workerId, w.spec), o.coverage),
+        role: subworkerRoleOf(w.spec.mode, renderRootWorkerBrief(workerId, w.spec), o.coverage),
         sessionId: `${o.sessionPrefix}:${workerId}`,
         scratchDir,
         executionPlane: workspace

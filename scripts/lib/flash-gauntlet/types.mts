@@ -14,6 +14,12 @@ import type { InfraVerdict } from '../merge-infra-verdict.mts'
 export type GauntletVariant = 'vulnerable' | 'clean_twin'
 export const GAUNTLET_VARIANTS: readonly GauntletVariant[] = ['vulnerable', 'clean_twin']
 
+/**
+ * How a live cell's scan sizes its swarm: `solo` pins the Root alone (`--worker-concurrency 1`), `burn_sized` leaves the
+ * width to the production burn-rate sizing (no flag).
+ */
+export type GauntletTopology = 'solo' | 'burn_sized'
+
 /** Which recorded run this case autopsies; the tokens are kept out of every generated repo and LLM-facing surface. */
 export interface GauntletProvenance {
   readonly runId: string
@@ -176,6 +182,8 @@ export type MissInspection =
 export interface GauntletCell {
   readonly caseId: string
   readonly variant: GauntletVariant
+  /** `null`: a smoke cell (no scan ran). */
+  readonly topology: GauntletTopology | null
   readonly provenance: GauntletProvenance
   readonly repo: RepoStats | null
   readonly wallMs: number

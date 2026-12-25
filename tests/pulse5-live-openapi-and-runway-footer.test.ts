@@ -16,6 +16,7 @@ import { afterEach, describe, it } from 'node:test'
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooterDelta,
+  type RootFooterSegment,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { OPENAPI_ROUTES_DOC } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
@@ -165,8 +166,11 @@ describe('live wire OpenAPI feedback', () => {
 })
 
 describe('renderRootFooterDelta runway', () => {
-  const footer = (left: string, active: number): string =>
-    `left=${left} active_children=${active} idle_worker_slots=1`
+  const footer = (left: string, active: number): readonly RootFooterSegment[] => [
+    { key: 'left', text: `left=${left}` },
+    { key: 'active_children', text: `active_children=${active}` },
+    { key: 'idle_worker_slots', text: 'idle_worker_slots=1' },
+  ]
 
   it('keeps left= on every turn while unchanged segments stay elided', () => {
     const first = renderRootFooterDelta(footer('$4.56 (76%) / 890s', 0), FRESH_ROOT_FOOTER)

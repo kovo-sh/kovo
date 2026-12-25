@@ -215,7 +215,7 @@ describe('wired workspace over the production seam bridge', () => {
       transcript: { recordTurn: t => void transcript.push(t), flush: async () => {} },
     }
     const result = await runMinimalCodingWorker({
-      role: { kind: 'child', brief: '' } as const,
+      role: { kind: 'subworker', brief: '', coverage: null } as const,
       rt: runtime,
       llm: scriptedLlm([
         call(explore),

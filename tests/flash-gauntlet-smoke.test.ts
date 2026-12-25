@@ -186,6 +186,7 @@ test('evaluateGauntletGate: a leaking negative control is a clean-twin FP; no ce
   const leak: GauntletCell = {
     caseId: gc.id,
     variant: 'vulnerable',
+    topology: null,
     provenance,
     repo: null,
     wallMs: 1,
@@ -242,6 +243,7 @@ test('firstLeak keeps every held status: a vacuous 500 on an earlier probe fails
   const twin: GauntletCell = {
     caseId: gc.id,
     variant: 'clean_twin',
+    topology: null,
     provenance,
     repo: null,
     wallMs: 1,

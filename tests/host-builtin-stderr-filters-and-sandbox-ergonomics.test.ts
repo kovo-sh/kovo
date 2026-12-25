@@ -56,6 +56,7 @@ describe('kovo-run stderr forms and filters', () => {
     assert.deepEqual(parse('ls 2>/dev/null | head'), {
       kind: 'shell',
       command: 'ls 2>/dev/null | head',
+      lineArgv: ['ls', '|', 'head'],
     })
   })
 })
