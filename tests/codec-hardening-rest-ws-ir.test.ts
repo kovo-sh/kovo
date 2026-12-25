@@ -104,10 +104,7 @@ describe('REST codec: error-envelope classification (RJ-04, RJ-10, WD-15, GQL-14
       assert.notEqual(typed.kind, 'error', JSON.stringify(json))
     }
     // A wire non-2xx is never re-read.
-    assert.equal(
-      servesRecord({ status: 403, json: { id: 1, error: 'FORBIDDEN' } }),
-      false,
-    )
+    assert.equal(servesRecord({ status: 403, json: { id: 1, error: 'FORBIDDEN' } }), false)
   })
 
   test('error: 0 / "0" is success, not an error envelope', () => {

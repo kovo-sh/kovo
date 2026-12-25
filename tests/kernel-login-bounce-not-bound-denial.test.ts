@@ -77,9 +77,16 @@ const bounce = entry('bounce', 'control', 303, 'principal_c', '', {
   'x-action-redirect': '/sign-in;replace',
 })
 const flightDenial = (message: string) =>
-  entry('typed', 'control', 200, 'principal_c', `0:["$@1",["dev",null]]\n1:{"error":"${message}"}`, {
-    'content-type': FLIGHT_CT,
-  })
+  entry(
+    'typed',
+    'control',
+    200,
+    'principal_c',
+    `0:["$@1",["dev",null]]\n1:{"error":"${message}"}`,
+    {
+      'content-type': FLIGHT_CT,
+    },
+  )
 const typed = flightDenial('Forbidden')
 const deadSession = flightDenial('Unauthorized')
 const opts = (termAuthd: boolean) => ({
