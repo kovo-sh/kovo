@@ -20,8 +20,9 @@
  * or on an operation whose live effect answers its question here (each post is
  * decided on its own class, and the ones left open are one case); a board post whose question the wire already refuted on
  * the exact object it names (`namesRefutedObject`; a post about a whole `/docs/:id` route stays open when one document is
- * refuted; `refuted_on_wire`: a kernel refutation or an anonymous serve the lead selector dropped a probe for, or a
- * lead refused here as a public object or a sensor-confirmed no-op; a setup gap or an unserved probe refutes nothing). A
+ * refuted, and so does one about `/doc` when only `/doc?id=1` is; `refuted_on_wire`: a kernel refutation or an anonymous
+ * serve the lead selector dropped a probe for, or a lead refused here as a public object or a sensor-confirmed no-op; a
+ * setup gap or an unserved probe refutes nothing). A
  * publicly served object and a sensor-confirmed no-op are refused for every review; so is a polluted `explore_unproved`
  * read, which has no sealed capsule a Tier 3 row could name.
  *
@@ -56,6 +57,7 @@ import {
   type DefenseCaseDoc,
   type ObservedDenialFact,
 } from './case-file.ts'
+import { exactTargetOf, targetNamedBy, type ExactTarget } from './exact-target.ts'
 import type { HostDraw } from './host-draw.ts'
 import type { RunAuthority } from './state-pollution.ts'
 import {
@@ -76,7 +78,7 @@ import {
   settlesReviewOf,
   type ReviewPremise,
 } from './verdict-facts-shared.ts'
-import { exactTargetOf, reviewedOperationOf, type ExactTarget } from './wire-facts.ts'
+import { reviewedOperationOf } from './wire-facts.ts'
 
 /** A lead whose live effect the host sealed: the ONLY case a Tier 2 reviewer is shown. */
 export type SealedEffectCase = {
@@ -465,17 +467,22 @@ interface RefutedObjectRef extends AnsweredQuestionRef {
   readonly target: ExactTarget
 }
 
-/** What a request with no arguments names beyond its path (`probedObjectOf`): nothing. */
-const NO_ARGS_KEY = '{}'
-
-/**
- * Whether the post names the very object the wire refuted. A route names an object on its path alone, so a refuted object
- * named in decoded RPC arguments, or a post whose path is a template, is never the same one: the post stays open.
- */
-function namesRefutedObject(post: BoardLeadPost, { path, object }: ExactTarget): boolean {
-  if (object.kind === 'args' && object.key !== NO_ARGS_KEY) return false
+/** Whether the post names the very object the wire refuted (`targetNamedBy`); any other post stays open. */
+function namesRefutedObject(
+  post: BoardLeadPost,
+  { target, origin, operationKey }: RefutedObjectRef,
+  routes: SourceReviewFactsOfRun['routes'],
+): boolean {
   const posted = post.routePath ?? splitLeadOperationKey(post.route ?? '').path
-  return splitOperationSuffix(posted).path.split('?')[0] === path.split('?')[0]
+  const { method } = splitLeadOperationKey(operationKey)
+  const declared = routes.filter(
+    r => r.method.toUpperCase() === method && normalizeOrigin(r.origin) === normalizeOrigin(origin),
+  )
+  return targetNamedBy(
+    target,
+    splitOperationSuffix(posted).path,
+    declared.map(r => r.pathTemplate),
+  )
 }
 
 type SourceDecision = Extract<ReviewIntake, { kind: 'source_review' | 'excluded' }>
@@ -593,7 +600,7 @@ function sourceCaseOfPosts(
     if (live.some(o => answersQuestion(o.question, question))) return 'covered_by_live_effect'
     if (sealed.some(o => answersQuestion(o.question, question))) return 'covered_by_kernel_reject'
     return refuted.some(
-      o => answersQuestion(o.question, question) && namesRefutedObject(post, o.target),
+      o => answersQuestion(o.question, question) && namesRefutedObject(post, o, source.routes),
     )
       ? 'refuted_on_wire'
       : null

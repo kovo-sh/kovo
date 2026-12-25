@@ -68,13 +68,12 @@ import {
   isAnonymousKisFact,
   outcomeExchangeOf,
   pathAndQueryOf,
-  probedObjectOf,
   servesAnonymously,
   servesProbeAnonymously,
   type AnonVetoScope,
-  type ExactTarget,
   type ProbedObject,
 } from '../policy-corroboration/wire-facts.ts'
+import { exactTargetOf, type ExactTarget } from '../policy-corroboration/exact-target.ts'
 import { wireEffectOf } from '../policy-corroboration/thin-wire-effect.ts'
 import { leadOrigin, sameLeadOperation } from './explore-lead-admission.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
@@ -241,9 +240,8 @@ interface BoundRowSummary {
   readonly probeStatus: number
   readonly probeIsAnon: boolean
   readonly probeActorPersona: string | null
-  readonly probePath: string
-  /** The object the probe names beyond its path (`probedObjectOf`). */
-  readonly probeObject: ProbedObject
+  /** The exact object the probe reached. */
+  readonly target: ExactTarget
   /** Every other sealed fact of the capsule on the probe's operation (the Judged pass truth table). */
   readonly sameOpExchangeIds: readonly string[]
   /** The lattice class of the row's reject code under its own witness. */
@@ -467,13 +465,13 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   }
   const cls = classifyKernelRejectCode(rowCode(s), witness)
   const space = op.indexOf(' ')
-  const probeObject = probedObjectOf(s, probe)
+  const target = exactTargetOf(s, probe)
   const scopedOut = [probe, ...sameOp]
     .filter(
       f => isAnonymousKisFact(s, f) && servesAnonymously(f) && !servesProbeAnonymously(s, f, probe),
     )
     .map(f => f.exchangeId)
-  const withheld = probeObject.kind === 'args' ? probeObject.key : null
+  const withheld = target.object.kind === 'args' ? target.object.key : null
   return {
     op,
     origin: op.slice(0, space),
@@ -482,8 +480,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     probeStatus: probe.status,
     probeIsAnon: isAnonymousKisFact(s, probe),
     probeActorPersona: probe.actorPersona ?? null,
-    probePath: probe.path,
-    probeObject,
+    target,
     sameOpExchangeIds: sameOp.map(f => f.exchangeId),
     cls,
     refutes: refutationOf(s, cls),
@@ -531,27 +528,27 @@ const refutationKey = (oracle: string | null, b: BoundRowSummary, object: Refute
     oracle,
     b.op,
     b.probeActorPersona,
-    b.probePath,
+    b.target.path,
     object.kind,
     object.kind === 'args' ? object.key : null,
   ])
 
 /** What a refuting row poisons: its own object, or every object of the path when it names no narrower one. */
-const poisonedObjectsOf = ({ probeObject }: BoundRowSummary): readonly RefutedObject[] => [
+const poisonedObjectsOf = ({ target: { object } }: BoundRowSummary): readonly RefutedObject[] => [
   { kind: 'some' },
-  probeObject.kind === 'args' ? probeObject : { kind: 'every' },
+  object.kind === 'args' ? object : { kind: 'every' },
 ]
 
 /** Whether a refutation reaches the row; a row naming no narrower object than its path is reached by any on it. */
 function isRefuted(refuted: ReadonlySet<string>, oracle: string, b: BoundRowSummary): boolean {
   const reaching: readonly RefutedObject[] =
-    b.probeObject.kind === 'args' ? [{ kind: 'every' }, b.probeObject] : [{ kind: 'some' }]
+    b.target.object.kind === 'args' ? [{ kind: 'every' }, b.target.object] : [{ kind: 'some' }]
   return [oracle, null].some(o => reaching.some(object => refuted.has(refutationKey(o, b, object))))
 }
 
 /** The probed object a row witnesses for its oracle: operation, probing persona, concrete path and named object. */
 const witnessObjectKey = (oracle: string, b: BoundRowSummary): string =>
-  JSON.stringify([oracle, b.op, b.probeActorPersona, b.probePath, b.probeObject])
+  JSON.stringify([oracle, b.op, b.probeActorPersona, b.target.path, b.target.object])
 
 /** The keys a refuting row poisons (`[]` when it refutes nothing). */
 function refutationKeysOf(r: WireLeadRowSummary, b: BoundRowSummary): readonly string[] {
@@ -635,7 +632,7 @@ function selectFromSummaries(
     (anonPublic.get(b.probeTarget) ?? []).some(
       serve =>
         !b.anonScopedOut.includes(serve.exchangeId) &&
-        !(b.probeObject.kind === 'args' && serve.withheld === b.probeObject.key),
+        !(b.target.object.kind === 'args' && serve.withheld === b.target.object.key),
     )
   const covering: readonly ConfirmedLeadOperation[] = [
     ...confirmed,
@@ -671,7 +668,7 @@ function selectFromSummaries(
     const object = witnessObjectKey(r.oracle, b)
     const veto = (reason: 'operation_kernel_refuted' | 'operation_anon_2xx'): void => {
       count(reason)
-      const target = { path: b.probePath, object: b.probeObject }
+      const { target } = b
       vetoed.set(JSON.stringify([claim, target]), {
         claim,
         veto: { origin: b.origin, operationKey: b.operationKey, vulnClass: r.oracle, target },
