@@ -546,7 +546,7 @@ export function buildKernelRevisionPrompt({
   ].join('\n')
 }
 
-/** Model + Claude effort a repair attempt dispatches with (`effort: null` = dispatch-worker per-mode default). */
+/** Model + Claude effort a repair attempt dispatches with (`effort: null` = dispatch-worker's `medium` default). */
 export interface RepairTier {
   readonly model: string | null
   readonly effort: string | null
@@ -573,11 +573,14 @@ export interface BouncedRow {
   readonly merge?: MergeLike | null
 }
 
-/** Escalation target model: the ladder's Opus alias (`--model opus` -> claude-opus-5-5). */
+/** Escalation target model: the ladder's Opus alias (`--model opus` -> claude-opus-5-6). */
 export const ESCALATION_MODEL = 'opus'
-/** Escalation target effort; also the ladder's top (dispatch-worker's implement default). */
+/** Escalation target effort; also the ladder's top. */
 export const ESCALATION_EFFORT = 'high'
-const BELOW_TOP_EFFORTS: ReadonlySet<string> = new Set(['low', 'medium'])
+/** Efforts below the top; `null` ran at dispatch-worker's `medium` default. */
+const BELOW_TOP_EFFORTS: ReadonlySet<string | null> = new Set([null, 'low', 'medium'])
+/** The one non-Claude repair model `isCodexModel` does not cover: it takes no effort, so it has no higher tier. */
+const EFFORTLESS_MODEL = 'opencode'
 
 const CHECK_RE = /\bcheck-[a-z0-9]+(?:-[a-z0-9]+)*\b/g
 const TEST_FILE_RE = /\btests\/[\w./-]+?\.test\.(?:ts|mts|mjs|js)\b/g
@@ -615,7 +618,7 @@ export function escalateRepairTier(
 ): RepairTier | null {
   if (!tier.model) return null
   if (isCodexModel(tier.model)) return { model: ESCALATION_MODEL, effort: ESCALATION_EFFORT }
-  if (tier.effort !== null && BELOW_TOP_EFFORTS.has(tier.effort)) {
+  if (tier.model !== EFFORTLESS_MODEL && BELOW_TOP_EFFORTS.has(tier.effort)) {
     return { model: tier.model, effort: ESCALATION_EFFORT }
   }
   return null

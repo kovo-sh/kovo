@@ -145,7 +145,7 @@ export { classifyDispatchOutcome, isTransientViolation }
 
 export { HANDOFF_EXIT_CODE, HANDOFF_FILENAME }
 export const USAGE_EXIT_CODE = 2
-export const DEFAULT_EXPECTED_MODEL = 'claude-opus-5-5'
+export const DEFAULT_EXPECTED_MODEL = 'claude-opus-5-6'
 /**
  * Tier-1.5 cyber-verified Claude proxies (`--model opus-cyber|fable-cyber`): custody, model pins and auth parsing live
  * in scripts/lib/dispatch-cyber-env.mts; only those two models ever read the cyber env file.
@@ -211,7 +211,7 @@ watchdog and a ${NEXT_TIER} / OpenCode escalation ladder on a preserved worktree
 
 Options:
   --no-preamble                        Do not prepend the Worker Velocity & Headroom preamble.
-  --effort <${CLAUDE_EFFORT_LEVELS.join('|')}>       Claude reasoning effort (default: per-mode, see CLAUDE_EFFORT_BY_MODE).
+  --effort <${CLAUDE_EFFORT_LEVELS.join('|')}>       Claude reasoning effort (default: medium in every mode).
   --prompt-cache-ttl <auto|1h>         Claude prompt-cache TTL (default: auto = 5m; 1h for long-gap review sessions).
   --tier <standard|security-adjacent>  Risk tier (default: standard). security-adjacent
                                        never spawns claude (pre-routed handoff).
@@ -223,7 +223,7 @@ Options:
   --model <${CLAUDE_MODELS.join('|')}>  claude alias (default: opus). ${OPUS_CYBER_MODEL} / ${FABLE_CYBER_MODEL}:
                                        Tier-1.5 cyber proxy; reads KOVO_CYBER_ENV_FILE (default: ${CYBER_ENV_FILENAME} in
                                        the state root; ANTHROPIC_BASE_URL + ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN),
-                                       KOVO_CYBER_OPUS_MODEL / KOVO_CYBER_FABLE_MODEL pin the model; missing file ->
+                                       KOVO_CYBER_OPUS56_MODEL / KOVO_CYBER_FABLE_MODEL pin the model; missing file ->
                                        ${CYBER_ENV_MISSING_REASON}. With --expected-model, a pin naming any other model
                                        -> ${PROXY_MODEL_MISMATCH_REASON} (exit 1, nothing spawned).
   --mode <implement|review|research>   implement: --permission-mode bypassPermissions;
@@ -467,7 +467,7 @@ export function resolveWorkerEnv(baseEnv = process.env, runtime = process) {
 }
 
 /** Explicit Claude reasoning effort per mode (`--effort` overrides); never inherit a host default. */
-export const CLAUDE_EFFORT_BY_MODE = Object.freeze({ implement: 'high', review: 'high', research: 'high', [OPS_MODE]: 'high' })
+export const CLAUDE_EFFORT_BY_MODE = Object.freeze({ implement: 'medium', review: 'medium', research: 'medium', [OPS_MODE]: 'medium' })
 
 /** True when the mode's Claude worker loads hooks (research / read-only modes run `--safe-mode`, which loads none). */
 export function claudeWorkerLoadsHooks(mode) {

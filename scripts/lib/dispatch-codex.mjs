@@ -107,7 +107,7 @@ export const CODEX_SANDBOX_BY_MODE = Object.freeze({
 /** R3-05: review jobs (kernel / merge reviews) are pinned to a fresh Claude Opus session, never codex. */
 export const CODEX_REVIEW_FORBIDDEN =
   'codex models cannot run --mode review: R3-05 reviews stay pinned to a fresh Claude Opus session ' +
-  '(claude-opus-5-5, --model opus), even in rush mode'
+  '(claude-opus-5-6, --model opus), even in rush mode'
 
 /** Usage-error text when `mode` cannot run on the codex backend, else null. */
 export function codexModeError(mode) {

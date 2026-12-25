@@ -8,7 +8,7 @@ const { neutralizeSecurityBriefText } = (await import(
   new URL('../check-worker-brief.mjs', import.meta.url).href
 )) as { neutralizeSecurityBriefText(text: string): string }
 
-export const HEAL_MODEL_ID = 'claude-opus-5-5'
+export const HEAL_MODEL_ID = 'claude-opus-5-6'
 
 /** The bounded failure dossier (ci-auto-heal.mjs buildDossier) as these briefs read it. */
 interface HealDossier {
@@ -136,7 +136,7 @@ export function buildKernelReviewPrompt({
   return [
     `# Independent R3-05 kernel review: agents/${stream} (CI heal for run ${dossier.runId})`,
     '',
-    `You are an independent, fresh Claude Opus 5.5 (\`${HEAL_MODEL_ID}\`) reviewer; you did not author this diff.`,
+    `You are an independent, fresh Claude Opus 5.6 (\`${HEAL_MODEL_ID}\`) reviewer; you did not author this diff.`,
     `Kernel files touched: ${kernelFiles.join(', ')}.`,
     '',
     `1. Read the raw diff (\`git diff ${branch}...HEAD\`) and the binding spec of each affected oracle. Zero secrets, zero raw probe strings.`,

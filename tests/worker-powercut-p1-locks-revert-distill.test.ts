@@ -744,11 +744,6 @@ test(
         throw new Error('unused')
       }) as never,
       UsageError,
-      cliKernelLane: {
-        allowKernel: undefined,
-        kernelReview: undefined,
-        syncKernelReview: undefined,
-      },
       say: (l: string) => void lines.push(l),
       signoffs: { admit: () => {} },
     })
