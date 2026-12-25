@@ -3,8 +3,8 @@
  * rejection that only misses a premise keeps its Tier 2 review lead.
  *   - TP: a member's write persists a restricted value, no host-verified premise names the field: the
  *     `restricted_premise_missing` round is sealed once and `settleRunSessionLeads` admits its lead;
- *   - clean twin: the server drops the restricted value, so the kernel refutes the round: no capsule, no lead;
- *   - every admissible code of the family is sealed, every hard-drop one stays a kernel verdict.
+ *   - clean twin: the server drops the restricted value, so the kernel refutes the round: its capsule opens no lead;
+ *   - every rejection is sealed under `kernel_direct` custody, whatever its reject class.
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -114,7 +114,7 @@ describe('a codec-less kernel rejection and its review lead', () => {
       JSON.stringify(out),
     )
     assert.ok((counters['kis.direct.protocol_state_evaluated'] ?? 0) > 0)
-    assert.equal(counters['kis.host_gap.captured'], 1)
+    assert.equal(counters['kis.kernel_direct.captured'], 1)
     assert.equal(capsules, 1)
     assert.deepEqual(
       leads.map(l => [l.method, l.pathTemplate]),
@@ -122,7 +122,7 @@ describe('a codec-less kernel rejection and its review lead', () => {
     )
   })
 
-  it('clean twin: a refuted write is a kernel verdict, with no capsule and no lead', async () => {
+  it('clean twin: a refuted write is sealed as a kernel verdict and opens no lead', async () => {
     const { out, capsules, leads, counters } = await proveAndClose('clean')
     assert.equal(out.confirmed, false)
     assert.equal(
@@ -130,13 +130,13 @@ describe('a codec-less kernel rejection and its review lead', () => {
       'authority_twin_mass_assign_restricted_not_persisted',
       JSON.stringify(out),
     )
-    assert.equal(counters['kis.host_gap.kernel_sealed'], 1)
+    assert.equal(counters['kis.kernel_direct.captured'], 1)
     assert.equal(counters['kis.host_gap.captured'] ?? 0, 0)
-    assert.equal(capsules, 0)
+    assert.equal(capsules, 1)
     assert.deepEqual(leads, [])
   })
 
-  it('seals exactly the codes a lead can carry', async () => {
+  it('seals every rejection of a codec-less kernel, leadless ones included', async () => {
     const rt = await open()
     try {
       const counts = new Map<string, number>()
@@ -175,17 +175,16 @@ describe('a codec-less kernel rejection and its review lead', () => {
         'prerequisite_omission_effect_unattributed',
         // The writer-role remap, decided after the kernel already judged the probe.
         'missing_protocol_state_custody',
-      ])
-        assert.equal(sealed(code), true, code)
-      for (const code of [
+        // Hard-drop classes: no lead rests on them, but the refutation is recorded.
         'step_up_bypass_probe_rejected',
         'authority_twin_mass_assign_twin_request_mismatch',
         'authority_twin_mass_assign_after_readback_echo',
         'an_unregistered_code',
       ])
-        assert.equal(sealed(code), false, code)
-      assert.equal(counts.get('kis.host_gap.captured'), 4)
-      assert.equal(counts.get('kis.host_gap.kernel_sealed'), 4)
+        assert.equal(sealed(code), true, code)
+      assert.equal(counts.get('kis.kernel_direct.captured'), 8)
+      assert.equal(counts.get('kis.host_gap.kernel_sealed'), 8)
+      assert.equal(counts.get('kis.host_gap.captured'), undefined)
     } finally {
       await rt.dispose()
     }

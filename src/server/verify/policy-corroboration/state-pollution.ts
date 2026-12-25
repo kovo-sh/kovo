@@ -33,6 +33,7 @@ import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
 import {
   claimReferencedIds,
   mayNameSameObject,
@@ -126,7 +127,8 @@ const sealedFactOf = (f: KisFact) => {
 function windowGrantsOf(snapshot: KernelInputSnapshotV1): KisFact[] {
   const { claims, facts } = snapshot
   const probe = facts.find(f => f.exchangeId === claims.probe)
-  if (probe === undefined) return []
+  // An actorless round's writes are its own arms: with no probe actor recorded, none is a grant to it.
+  if (probe === undefined || isActorlessKisFact(probe)) return []
   const arms = new Set([claims.probe, claims.anchor, claims.before, claims.after])
   const controls = new Set([claims.privilegedControl, ...claims.controls])
   const openId = claims.anchor ?? claims.before ?? claims.privilegedControl

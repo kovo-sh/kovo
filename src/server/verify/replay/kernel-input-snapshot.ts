@@ -146,6 +146,8 @@ export interface KisFact extends KisWindowStamps {
   readonly actorTenant: string | null
   readonly actorRole?: string | null
   readonly isAnonymous?: boolean
+  /** Set on a derived fact whose capsule names no actor: its absent persona is never an anonymous serve. */
+  readonly anonServeEligibility?: 'actorless_capsule'
   /**
    * Host credential-identity fingerprint (`IntraTenantRbacExchange.credentialFingerprint`): the kernel's principal key
    * when the recorded credential headers are scrubbed, so replay must keep it (persisted as a stable `kis-fp:` digest).
@@ -320,7 +322,7 @@ export interface KisCausalSnapshotV3 extends KisSnapshotEnvelope<typeof KIS_CAUS
 }
 /**
  * Every persisted capsule family (`schemaVersion: 1`, plus the `schemaVersion: 3` causal capsule), and the host-rejected
- * round no kernel judged (`custody: 'host_gap'`, `kis-host-gap-capsule.ts`; absent on every kernel capsule).
+ * or codec-less round with no kernel input (`custody`: `NonCodecCustody`, `kis-host-gap-capsule.ts`).
  */
 export type KernelInputSnapshotV1 =
   | KisScenarioSnapshotV1
@@ -611,8 +613,8 @@ export function readKernelInputSnapshot(
   // systemic-7f3a7c1298: every kernel-input arm (facts, causal ledger, header-contract arms, scenario arms) reads an
   // explicit identity: a stamped capsule's stripped one `fact_log_unbound`, only an unstamped one `legacy_pre_w1`.
   const schema = kisArmIdentitySchemaOf(parsed)
-  // A host_gap capsule is no kernel input (no arm was judged): it round-trips losslessly, never re-armed.
-  const armed = parsed.custody === 'host_gap' ? parsed : withCapsuleArmIdentities(parsed, schema)
+  // A non-codec capsule holds no kernel input: it round-trips losslessly, never re-armed.
+  const armed = parsed.custody !== undefined ? parsed : withCapsuleArmIdentities(parsed, schema)
   // The Tier 2 fact view of a causal / header-contract / scenario capsule is derived from its one persisted kernel input
   // (`parsed`: each arm decodes once under `schema`, so an armed pre-W1 marker is never re-decoded as a recorded one).
   const view = capsuleFactViewOf(parsed, schema)
@@ -644,7 +646,7 @@ const envelopeDecodes = (s: {
 function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   const v = isRec(raw) && raw.oracle === KIS_CAUSAL_ORACLE ? upcastKisCausalCapsule(raw) : raw
   if (!isRec(v) || typeof v.oracle !== 'string' || !Array.isArray(v.facts)) return null
-  // The custody tag is closed: a host gap decodes through its own codec (no kernel body to gate), any other is refused.
+  // The custody tag is closed: a non-codec round decodes through its own codec (no kernel body to gate), any other is refused.
   if (v.custody !== undefined) {
     const gap = v.oracle === KIS_CAUSAL_ORACLE ? null : parseHostGapCapsule(v)
     return gap !== null && envelopeDecodes(gap) ? gap : null

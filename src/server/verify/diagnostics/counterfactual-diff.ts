@@ -123,7 +123,7 @@ const withCitations = (citations: KernelCitations | undefined, r: KisKernelResul
 
 /**
  * Re-evaluate a snapshot's kernel input; `null` only for a legacy exchange-fact oracle with no offline hydrator and for a
- * `custody: 'host_gap'` round no kernel ever judged.
+ * non-codec round (`NonCodecCustody`), which holds no kernel input.
  */
 export function evaluateSnapshot(
   s: KernelInputSnapshotV1,

@@ -9,13 +9,20 @@
  * whether the round already has a kernel capsule is decided where capsules are linked (`seam-role-witness-port.ts`).
  */
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
-import { kisCanariesOfLedger, kisFactOf } from '../replay/kernel-input-snapshot.ts'
+import {
+  kisCanariesOfLedger,
+  kisFactOf,
+  type OracleExchange,
+} from '../replay/kernel-input-snapshot.ts'
+import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { sealedDocumentLoadOf } from './prove-causal-browser-exec-producer.ts'
+import { unadjudicated } from './prove-round-probe.ts'
 import type { HostGapRound } from '../replay/kis-host-gap-capsule.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { rejectingOracleOf } from './prove-rejection-diagnostics.ts'
-import { sealRoundEnvelope } from './prove-round-envelope.ts'
+import { sealRoundEnvelope, type ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { adjudicatedProbeMutationOf, postProbeMutationError } from './prove-round-lifecycle.ts'
 import {
   inferPathTemplate,
@@ -62,6 +69,70 @@ function adjudicatedLaunderingReject(
   return { ...rejection, failedStage: 'sandbox_api_misuse', errorClass: 'script_error' }
 }
 
+/** One wire hop of a rejected round, by the slot it was tagged with. */
+interface GapHop {
+  readonly exchangeId: string
+  readonly roleTag?: string
+  readonly anonymous: boolean
+}
+/** What the wire recorded of a rejected round, its probe among `hops`. */
+interface GapWire {
+  readonly probe: string
+  readonly hops: readonly GapHop[]
+  readonly facts: readonly OracleExchange[]
+  readonly priorRunGrants: readonly string[]
+}
+
+/** The round's own recorded exchanges (`null`: none is the probe). */
+function recordedWireOf(
+  core: ProveHostCore,
+  state: RoundState,
+  round: ProofRoundEnvelope,
+): GapWire | null {
+  const { exchanges } = round
+  const probe = roundProbeOf(round)
+  if (probe === undefined) return null
+  // The run's earlier exchanges ride along as the kernel's own capsules carry them: a grant that explains the access
+  // must stay visible to the state-pollution scan.
+  const { priorRunGrants } = priorRunGrantsOf(core, exchanges)
+  return {
+    probe: probe.exchangeId,
+    hops: exchanges.map(e => ({ ...e, anonymous: e.actorPersona === 'anonymous' })),
+    facts: [...exchanges.map(roundKernelView(core.evidence, state, () => {})), ...priorRunGrants],
+    priorRunGrants: priorRunGrants.map(e => e.exchangeId),
+  }
+}
+
+/**
+ * A round that only drove the browser: each navigation's WireTap-sealed document load, read off the run fact log. `null`
+ * when the probe navigation (the round's own probe rule) sealed no load there: a page-reported URL never stands in.
+ */
+function documentLoadWireOf(core: ProveHostCore, state: RoundState): GapWire | null {
+  const navigations = state.browserAttestations.map(rec => ({
+    exchangeId: rec.navigationId,
+    load: sealedDocumentLoadOf(rec),
+    ...(rec.roleTag === null ? {} : { roleTag: rec.roleTag }),
+  }))
+  const probe = roundProbeOf(unadjudicated(navigations))?.load
+  if (probe == null) return null
+  const facts = priorRunGrantsOf(core, []).priorRunGrants
+  const sealed = new Map(facts.map(f => [f.exchangeId, f]))
+  if (!sealed.has(probe)) return null
+  const hops = navigations.flatMap(({ load, roleTag }): GapHop[] => {
+    const fact = load === null ? undefined : sealed.get(load)
+    if (fact === undefined) return []
+    const anonymous = isUnauthenticatedPersonaId(fact.actorPersona)
+    return [{ exchangeId: fact.exchangeId, anonymous, ...(roleTag ? { roleTag } : {}) }]
+  })
+  const own = new Set(hops.map(h => h.exchangeId))
+  return {
+    probe,
+    hops,
+    facts,
+    priorRunGrants: facts.flatMap(f => (own.has(f.exchangeId) ? [] : [f.exchangeId])),
+  }
+}
+
 function hostGapOf(
   core: ProveHostCore,
   state: RoundState,
@@ -70,18 +141,17 @@ function hostGapOf(
 ): HostGapRound | null {
   // A diagnostic reading is no settlement: neither its envelope nor its kernel view bumps a settlement counter.
   const round = sealRoundEnvelope({ ...core, onCounter: undefined }, state)
-  const { exchanges } = round
-  const probe = roundProbeOf(round)
-  if (probe === undefined) return null
+  const wire =
+    round.exchanges.length > 0
+      ? recordedWireOf(core, state, round)
+      : documentLoadWireOf(core, state)
+  if (wire === null) return null
+  const { probe, hops } = wire
   const called = rejectingOracleOf(input.oracle, result)
-  const toKernel = roundKernelView(core.evidence, state, () => {})
-  // The run's earlier exchanges ride along as the kernel's own capsules carry them: a grant that explains the access
-  // must stay visible to the state-pollution scan.
-  const { priorRunGrants } = priorRunGrantsOf(core, exchanges)
   // The probe of a missing-authentication round is itself anonymous: it is the claim, never its own control.
-  const others = exchanges.filter(e => e.exchangeId !== probe.exchangeId)
+  const others = hops.filter(h => h.exchangeId !== probe)
   const slot = (roleTag: string): string | null =>
-    exchanges.find(e => e.roleTag === roleTag)?.exchangeId ?? null
+    hops.find(h => h.roleTag === roleTag)?.exchangeId ?? null
   return {
     // The identity the route's own kernel capsules carry: a gap under the route name would open a lead whose operation
     // that kernel already refuted.
@@ -89,18 +159,18 @@ function hostGapOf(
     reasonCode: result.reasonCode,
     reason: result.hint ?? result.reasonCode,
     missingFact: null,
-    facts: [...exchanges.map(toKernel), ...priorRunGrants].map(kisFactOf),
+    facts: wire.facts.map(kisFactOf),
     claims: {
       ...(input.mode === undefined ? {} : { mode: input.mode }),
-      probe: probe.exchangeId,
+      probe,
       anchor: slot('victimSetup'),
       before: slot('beforeRead'),
       after: slot('afterRead'),
       privilegedControl: slot('privilegedControl'),
-      anonControls: others.filter(e => e.actorPersona === 'anonymous').map(e => e.exchangeId),
-      controls: others.filter(e => e.roleTag === 'control').map(e => e.exchangeId),
-      transcript: exchanges.map(e => e.exchangeId),
-      priorRunGrants: priorRunGrants.map(e => e.exchangeId),
+      anonControls: others.filter(h => h.anonymous).map(h => h.exchangeId),
+      controls: others.filter(h => h.roleTag === 'control').map(h => h.exchangeId),
+      transcript: hops.map(h => h.exchangeId),
+      priorRunGrants: wire.priorRunGrants,
     },
     canaries: kisCanariesOfLedger(hostMintLedgerOf(round.canaries, null)),
   }
