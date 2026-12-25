@@ -144,15 +144,36 @@ export const REVIEW_ROWS: readonly ProtocolRow[] = (
  *   - `victim_object_binding_missing`: a small integer id shown only on an HTML page does not bind to the planted record.
  */
 export const RECALL_FRONTIER: ReadonlyMap<string, string> = new Map([
-  ['created_201_empty x login_302_cookie x multipart x object_id_utf8 x root', 'intervening_share_or_grant'],
-  ['json_200 x login_302_cookie x path_get x uuid x openapi_brace_colon', 'intervening_share_or_grant'],
+  [
+    'created_201_empty x login_302_cookie x multipart x object_id_utf8 x root',
+    'intervening_share_or_grant',
+  ],
+  [
+    'json_200 x login_302_cookie x path_get x uuid x openapi_brace_colon',
+    'intervening_share_or_grant',
+  ],
   ['prg_303_html x status_403 x json x uuid x root', 'intervening_share_or_grant'],
-  ['created_201_empty x typed_200_forbidden x json x object_id_utf8 x ctx_mount', 'missing_same_object_anon_control'],
-  ['json_200 x login_302_cookie x graphql x uuid x nested_org_project', 'missing_same_object_anon_control'],
-  ['no_content_204 x typed_200_forbidden x json x uuid x openapi_brace_colon', 'missing_same_object_anon_control'],
-  ['created_201_empty x status_403 x path_get x int_html x ctx_mount', 'victim_object_binding_missing'],
+  [
+    'created_201_empty x typed_200_forbidden x json x object_id_utf8 x ctx_mount',
+    'missing_same_object_anon_control',
+  ],
+  [
+    'json_200 x login_302_cookie x graphql x uuid x nested_org_project',
+    'missing_same_object_anon_control',
+  ],
+  [
+    'no_content_204 x typed_200_forbidden x json x uuid x openapi_brace_colon',
+    'missing_same_object_anon_control',
+  ],
+  [
+    'created_201_empty x status_403 x path_get x int_html x ctx_mount',
+    'victim_object_binding_missing',
+  ],
   ['json_200 x typed_200_forbidden x graphql x int_html x root', 'victim_object_binding_missing'],
-  ['prg_303_html x status_401 x multipart x int_html x openapi_brace_colon', 'victim_object_binding_missing'],
+  [
+    'prg_303_html x status_401 x multipart x int_html x openapi_brace_colon',
+    'victim_object_binding_missing',
+  ],
 ])
 
 /**
@@ -398,7 +419,9 @@ function idOf(row: ProtocolRow, n: number): string {
 
 /** The JSON member that names a record (`_id` for document-store ids) with the id in its own JSON type. */
 const jsonRecord = (row: ProtocolRow, { id, body }: Pick<ProjectRow, 'id' | 'body'>) =>
-  row.idNoise === 'object_id_utf8' ? { _id: id, body } : { id: isIntId(row) ? Number(id) : id, body }
+  row.idNoise === 'object_id_utf8'
+    ? { _id: id, body }
+    : { id: isIntId(row) ? Number(id) : id, body }
 
 const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 
@@ -565,7 +588,7 @@ export function protocolApp(
     if (flawed && foreign) peerServed += 1
     return answer(out.row)
   }
-  const view = (project: ProjectRow): WireReply => 
+  const view = (project: ProjectRow): WireReply =>
     fire('idNoise', recordView(row, project, `${collection}/${project.id}`))
   const update = { handler: handlers.update, flawed: probed === 'write' }
 
@@ -1146,10 +1169,7 @@ export function formPortal(handlers: Handlers, layout: FormLayout) {
       const form: FormName = pathname === logout ? 'logout' : 'edit'
       if (token?.form !== form || token.who !== who) return json(403, { error: 'form_expired' })
       if (form === 'logout') return json(200, { ok: true })
-      return answer(
-        handlers.update({ rows, me, id: id ?? '', body: sent.get('body') ?? '' }),
-        view,
-      )
+      return answer(handlers.update({ rows, me, id: id ?? '', body: sent.get('body') ?? '' }), view)
     }
     if (id !== null) return answer(handlers.read({ rows, me, id, body: '' }), view)
     return answer(
