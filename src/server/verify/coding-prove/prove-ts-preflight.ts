@@ -29,6 +29,7 @@ import ts from 'typescript-v6'
 import { renderKovoSdkBaseDts } from './kovo-sdk-dts.ts'
 import { renderProveRealmDts } from './prove-realm-dts.ts'
 import type { ScriptPoint } from './prove-ts-typecheck.ts'
+import { expressionSourceOf } from './prove-round-source.ts'
 import { type KovoPersonaBinding, personaIdDeclaration } from './sdk-persona-ids.ts'
 
 /** One script-file diagnostic at its 1-based script position (the script as written, not the IIFE wrapper). */
@@ -70,7 +71,7 @@ export type ScriptForm = 'body' | 'expression'
 const asRound = (script: string, form: ScriptForm): string =>
   form === 'body'
     ? `void (async () => {\n${script}\n})()\n`
-    : `void (async () => (\n${script.replace(/;\s*$/, '')}\n))()\n`
+    : `void (async () => (\n${expressionSourceOf(script)}\n))()\n`
 
 const ES_LIB = 'lib.es2022.d.ts'
 const OPTIONS: ts.CompilerOptions = {

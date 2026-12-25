@@ -43,7 +43,11 @@ import type {
   RuntimeResponseBinaryCustody,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { formatProveValue } from './prove-console.ts'
-import { PROVE_SCRIPT_LINE_OFFSET, stripRoundScriptTypes } from './prove-round-source.ts'
+import {
+  expressionSourceOf,
+  PROVE_SCRIPT_LINE_OFFSET,
+  stripRoundScriptTypes,
+} from './prove-round-source.ts'
 import { scrubbedCustodyBytes, writeRoundHarArtifact } from './prove-devtools-har.ts'
 import { bodyDigestOf } from './prove-http-body.ts'
 import { exploreWirePathOf } from './prove-explore-path.ts'
@@ -135,8 +139,8 @@ export function compileProveScript(
   allowExpression: boolean,
 ): CompiledProveScript {
   if (allowExpression) {
-    const expr = source.trim().replace(/;\s*$/, '')
-    if (expr.length > 0) {
+    const expr = expressionSourceOf(source)
+    if (expr.trim().length > 0) {
       try {
         return {
           script: new Script(stripRoundScriptTypes(`(async () => (\n${expr}\n))()`), { filename }),
