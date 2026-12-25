@@ -4,14 +4,12 @@ import {
   type AssignmentClaimRegistry,
   type ClaimHandle,
 } from '../assignment-claim.ts'
-import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
 import {
   getOrCreatePrincipalCustodyStore,
   mergeRunSecretsWithCustody,
 } from '../boundary/custody/principal.ts'
 import { personaSecrets, resolveRunPersonas } from '../boundary/custody/vault.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
-import type { CanaryBroker } from '../boundary/transport/canary-broker.ts'
 import type { TriagedFinding } from '../core/dedup/finding-codec.ts'
 import { isGate6AdvisoryEligible } from '../core/dedup/gate6-advisory-band.ts'
 import type { LabRunner } from '../lab-runner.ts'
@@ -59,8 +57,6 @@ type SafeEvent = (
 export interface PatchWorkflowHost {
   storage: Store
   broker: RequestBroker
-  browser: ScopedBrowser
-  canaryBroker: CanaryBroker
   backend: WorkerBackend
   labRunner: LabRunner
   claimRegistry: AssignmentClaimRegistry
@@ -192,9 +188,6 @@ async function runPatchWorkflowOnce(
           runId: run.id,
           replaySpec: specRow.spec,
           broker: host.broker,
-          browser: host.browser,
-          canaryBroker: host.canaryBroker,
-          backend: host.backend,
           grant: retestGrant,
           storage: host.storage,
           assignmentId: claimedRetest.id,

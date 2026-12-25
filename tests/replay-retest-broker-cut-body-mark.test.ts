@@ -20,7 +20,6 @@ import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { defaultMaxBodyBytes } from '../src/server/boundary/transport/broker-types.ts'
-import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import {
   buildPersistedProveArtifact,
   proveArtifactStorageRow,
@@ -36,7 +35,6 @@ import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 const CUT_BYTES = defaultMaxBodyBytes + 1
 const WHOLE_BYTES = 4 * 1024
@@ -103,9 +101,6 @@ function grantFor(origin: string): Grant {
   }
 }
 
-/** A retest never execs a sandbox worker: the Docker exec boundary fails loudly if anything reaches it. */
-const NO_EXEC_BACKEND: WorkerBackend = stubWorkerBackend()
-
 /** Run the replay retest over the target with the artifact persisted in a real primed `Store`. */
 async function retestOver(t: test.TestContext, size: number) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -138,7 +133,6 @@ async function retestOver(t: test.TestContext, size: number) {
   const params: VerifyReplaySpecParams = {
     spec: { kind: 'http_chain', origin: target.origin, steps: [] },
     broker: new SealedRunBroker({ rejectUnauthorized: false }),
-    backend: NO_EXEC_BACKEND,
     grant,
     signal: AbortSignal.timeout(4_000),
     storage,

@@ -37,7 +37,6 @@ import type { LabConfig } from '../src/server/lab-runner.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { Store } from '../src/server/store.ts'
-import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
@@ -868,7 +867,6 @@ test('V4-B3 ?_gcb= enforcement: Broker/Zod reject missing/malformed/reused _gcb'
       const reusedResult = await verifyReplaySpec({
         spec: reusedGcbSpec.data,
         broker,
-        backend: new LinuxWorkerBackend(),
         grant,
         signal: AbortSignal.timeout(60_000),
       })
@@ -1596,7 +1594,6 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
         assertionsJq: '{ controlPassed: (.baseline.status == 200), confirmed: (.trueProbe.body != .falseProbe.body), observed: "equal", expected: "diff" }',
       },
       broker,
-      backend: new LinuxWorkerBackend(),
       grant: makeLabGrant(benignServer.origin, { tier: 2, personas }),
       signal: AbortSignal.timeout(60_000),
       storage,
@@ -1625,7 +1622,6 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
         assertionsJq: '{ controlPassed: true, confirmed: ((.telemetry.confirmed // false) == true), observed: "forged", expected: "true" }',
       },
       broker,
-      backend: new LinuxWorkerBackend(),
       grant: makeLabGrant(benignServer.origin, { tier: 2, personas }),
       signal: AbortSignal.timeout(60_000),
       storage,

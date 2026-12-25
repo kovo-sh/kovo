@@ -373,7 +373,6 @@ test('R4-H-10 Guard 3: a legacy composite row is refused by Gate 6 and never wri
       replaySpec: seeded.spec,
       replaySpecId: seeded.specRow.id,
       broker,
-      backend: makeStubBackend(),
       grant: makeGrant(origin),
       storage,
       assignmentId: worker.id,

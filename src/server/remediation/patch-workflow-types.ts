@@ -7,9 +7,7 @@ import type { RegistryPolicy, RepoExecResult } from './repo-exec.ts'
 import { z } from 'zod'
 import type { Finding } from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
-import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
 import type { BrokerHttpRequest, Grant, RequestBroker } from '../boundary/transport/broker.ts'
-import type { CanaryBroker } from '../boundary/transport/canary-broker.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
@@ -169,9 +167,6 @@ export interface PatchLabRetestContext {
   replaySpecId?: string
   envelopeTrust?: 'host_persisted' | 'untrusted'
   broker: RequestBroker
-  browser?: ScopedBrowser
-  canaryBroker?: CanaryBroker
-  backend: WorkerBackend
   grant: Grant
   storage?: Store
   assignmentId?: string

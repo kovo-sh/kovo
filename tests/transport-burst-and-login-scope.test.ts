@@ -22,7 +22,6 @@ import {
   type Grant,
   type PublicAddress,
 } from '../src/server/boundary/transport/broker.ts'
-import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type { Store } from '../src/server/store.ts'
 import {
   buildPersistedProveArtifact,
@@ -195,7 +194,6 @@ function loginScopeHarness() {
     return retestPersistedProveArtifact({
       spec: { kind: 'http_chain', origin: RETEST_ORIGIN, steps: [] },
       broker,
-      backend: {} as WorkerBackend,
       grant,
       signal: AbortSignal.timeout(4_000),
       storage: { findingsRepo: { proveArtifact: () => row } } as unknown as Store,

@@ -15,10 +15,8 @@ import { test } from 'node:test'
 import { BrokerApprovalRequired, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { RETIRED_LEGACY_SPEC_REASON, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
@@ -209,7 +207,6 @@ test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain repl
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const broker = new RequestBroker({ rejectUnauthorized: false })
-    const backend = new LinuxWorkerBackend()
     const sig = AbortSignal.timeout(45_000)
 
     // Scope & tier denials
@@ -339,7 +336,6 @@ test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain repl
         assertionsJq: '{ controlPassed: true, confirmed: true, observed: "retired", expected: "retired" }',
       },
       broker,
-      backend,
       grant: makeLabGrant(origin, { tier: 2, personas }),
       signal: sig,
     })
@@ -427,7 +423,6 @@ test('v3 upload: Tier 3 gating, webshell & over-budget rejection, and upload_pro
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const broker = new RequestBroker({ rejectUnauthorized: false })
-    const backend = new LinuxWorkerBackend()
     const sig = AbortSignal.timeout(45_000)
 
     const benignPart = [{
@@ -555,7 +550,6 @@ test('v3 upload: Tier 3 gating, webshell & over-budget rejection, and upload_pro
     const uploadRetired = await verifyReplaySpec({
       spec: makeUploadSpec('/api/upload/inline'),
       broker,
-      backend,
       grant: makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
       signal: sig,
     })
@@ -736,7 +730,6 @@ test('v3 ReplayVerifier: a retired http_chain posture spec fails closed without 
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const broker = new RequestBroker({ rejectUnauthorized: false })
-    const backend = new LocalJqBackend()
     const grant = makeLabGrant(origin, { tier: 1 })
     const sig = AbortSignal.timeout(45_000)
 
@@ -762,7 +755,6 @@ test('v3 ReplayVerifier: a retired http_chain posture spec fails closed without 
         assertionsJq: '{ controlPassed: true, confirmed: true, observed: "model", expected: "model" }',
       },
       broker,
-      backend,
       grant,
       signal: sig,
     })

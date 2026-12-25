@@ -1,7 +1,7 @@
 {
   "schema": "kovo.bl-heuristic-baseline/v1",
   "root": "src/server",
-  "total": { "regexHits": 2792, "wordlistSets": 115 },
+  "total": { "regexHits": 2787, "wordlistSets": 115 },
   "debt": {
     "rejectedSyntacticTags": 52,
     "V2_map_entries": 28,
@@ -26,7 +26,7 @@
     "runtime": { "regexHits": 180, "wordlistSets": 0 },
     "session-query": { "regexHits": 0, "wordlistSets": 0 },
     "storage": { "regexHits": 26, "wordlistSets": 0 },
-    "verify": { "regexHits": 75, "wordlistSets": 6 }
+    "verify": { "regexHits": 70, "wordlistSets": 6 }
   },
   "files": {
     "regexHits": {
@@ -257,9 +257,8 @@
       "verify/coding-prove/tactics/causal-refuters.ts": 3, "verify/cross-tenant-self-grant-guard.ts": 2,
       "verify/finding-sink.ts": 6, "verify/inline/live-tenancy-baseline-helpers.ts": 11,
       "verify/inline/role-premise-coverage.ts": 1, "verify/leads/explore-lead-admission.ts": 1,
-      "verify/replay/composite-grant-account-aliases.ts": 5, "verify/replay/kis-sanitize.ts": 2,
-      "verify/replay/kis-v3-store-codec.ts": 1, "verify/replay/kis-wire-fidelity.ts": 1,
-      "worker-session-reader.ts": 1
+      "verify/replay/kis-sanitize.ts": 2, "verify/replay/kis-v3-store-codec.ts": 1,
+      "verify/replay/kis-wire-fidelity.ts": 1, "worker-session-reader.ts": 1
     },
     "wordlistSets": {
       "core/http/auth-custody-facts.ts": 2, "core/http/credential-headers.ts": 3,

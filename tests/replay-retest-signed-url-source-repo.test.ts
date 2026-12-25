@@ -12,7 +12,6 @@ import { join } from 'node:path'
 import test from 'node:test'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import '../src/server/remediation/github-connector.ts'
-import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../src/server/store.ts'
 import {
   buildPersistedProveArtifact,
@@ -110,7 +109,6 @@ test('Verify-Fix retest of a signed-URL artifact attests over the repos mount; n
     retestReplaySpec({
       spec: { kind: 'http_chain', origin: ORIGIN, steps: [] },
       broker: broker as never,
-      backend: {} as WorkerBackend,
       grant,
       signal: AbortSignal.timeout(4_000),
       storage,

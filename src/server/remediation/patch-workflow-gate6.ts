@@ -391,9 +391,6 @@ async function runReplayGate6Trial(
   const retest = await retestReplaySpec({
     spec: lr.replaySpec,
     broker: lr.broker,
-    browser: lr.browser,
-    canaryBroker: lr.canaryBroker,
-    backend: lr.backend,
     grant: lr.grant,
     signal: params.signal ?? AbortSignal.timeout(60_000),
     storage: lr.storage,

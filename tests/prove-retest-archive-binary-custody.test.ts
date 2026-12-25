@@ -14,7 +14,6 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { responseBinaryCustodyOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
-import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type { Store } from '../src/server/store.ts'
 import {
   buildPersistedProveArtifact,
@@ -161,7 +160,6 @@ async function replayRetest(origin: string, grant: Grant, artifact: PersistedPro
   const params: VerifyReplaySpecParams = {
     spec: { kind: 'http_chain', origin, steps: [] },
     broker: new SealedRunBroker({ rejectUnauthorized: false }),
-    backend: {} as WorkerBackend,
     grant,
     signal: AbortSignal.timeout(4_000),
     storage,

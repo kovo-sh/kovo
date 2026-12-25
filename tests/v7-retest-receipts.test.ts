@@ -12,7 +12,6 @@ import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { declarativeReplaySpecSchema, summarizeVerifiedReplaySpec } from '../src/replay-spec.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { retestReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
-import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -77,7 +76,6 @@ test('v7 retest receipts: a legacy recipe record retests inconclusive (retired),
   const origin = 'http://127.0.0.1:9'
   const grant = makeLabGrant(origin, { tier: 3 })
   const broker = new RequestBroker({ rejectUnauthorized: false })
-  const backend = new LocalJqBackend()
   const signal = AbortSignal.timeout(20_000)
   const args: BooleanOrTimingArgs = {
     origin,
@@ -94,10 +92,10 @@ test('v7 retest receipts: a legacy recipe record retests inconclusive (retired),
   const spec = { ...booleanRecipeSpecRecord(origin, args), assertionsJq: '{ controlPassed: false, confirmed: false, observed: "legacy assertion must not run", expected: "never" }' } as unknown as DeclarativeReplaySpec
 
   // H-5 default-deny: without host provenance the persisted envelope never re-runs.
-  const untrusted = await retestReplaySpec({ spec, broker, backend, grant, signal })
+  const untrusted = await retestReplaySpec({ spec, broker, grant, signal })
   assert.equal(untrusted.verdict, 'inconclusive', untrusted.replay.outcome.reason ?? 'no reason')
 
-  const retested = await retestReplaySpec({ spec, broker, backend, grant, signal, envelopeTrust: 'host_persisted' })
+  const retested = await retestReplaySpec({ spec, broker, grant, signal, envelopeTrust: 'host_persisted' })
   assert.equal(retested.verdict, 'inconclusive', retested.replay.outcome.reason ?? 'no reason')
   assert.equal(retested.replay.evidencePayload.retired, true)
   assert.equal(retested.replay.exchangeIds.length, 0)
