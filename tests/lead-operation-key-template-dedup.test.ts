@@ -177,9 +177,8 @@ test('real ids still fold in lead keys', () => {
     'cm1234567890abcdefghijklm',
     'xk4t-9mzq-h2vw-p8dk',
     'authorization-42',
-    // A separate number part is an id at any length; a static route of that shape folds with it.
+    // A separate number part of an opaque-length segment is an id; a static route of that shape folds with it.
     'sales-order-1042',
-    'sales-order-7',
     'sales_order_1042',
     'export-report-2024',
   ])

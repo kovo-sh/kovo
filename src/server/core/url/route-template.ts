@@ -31,11 +31,11 @@ export interface RouteTemplateOptions {
    */
   collapseConcreteIds?: boolean
   /**
-   * Fold a `<words>[_-]<token>` prefixed ID only when its token is all digits (`org-1`, `sales-order-1042`), so static
-   * route words with a digit inside a word (`search-v2`, `upload-s3`, `login-2fa`) stay literal; the opaque-token shapes
-   * likewise skip a {@link isNumberedWords} segment (`oauth2callback`, `search-results-v10`). A static route that ends in
-   * a separate number (`export-report-2024`) has the shape of an id and folds. Lead operation identity mode, where a
-   * folded `:id` is a coverage wildcard. Default `false`.
+   * Fold a `<word>[_-]<token>` prefixed ID only when its token is all digits (`org-1`, `usr_123`), so digit-bearing
+   * static route words (`search-v2`, `upload-s3`, `login-2fa`) stay literal; the opaque-token shapes likewise skip a
+   * {@link isNumberedWords} segment (`oauth2callback`, `search-results-v10`), never one with a separate number part
+   * (`sales-order-1042`; a static `export-report-2024` has the same shape and folds too). Lead operation identity mode,
+   * where a folded `:id` is a coverage wildcard. Default `false`.
    */
   literalDigitBearingWords?: boolean
 }
@@ -191,17 +191,13 @@ function isPrefixedOrBareHex(v: string): boolean {
 
 /**
  * `<1-12 letters>[_-]` then `[0-9a-z_-]*` whose first digit precedes its first separator (`inv_2024a`, `job-7`);
- * with `digitsOnly`, letter words then an all-digit token (`job-7`, `sales-order-7`, never `search-v2` / `login-2fa`).
+ * with `digitsOnly`, one word of any length then an all-digit token (`job-7`, never `search-v2` / `login-2fa`).
  */
 function isPrefixedDigitId(v: string, digitsOnly: boolean): boolean {
-  if (digitsOnly) {
-    const words = wordsOf(v)
-    const token = words.pop()!
-    return words.length > 0 && words.every(w => w.length > 0 && every(w, isLetter)) && isDigits(token)
-  }
   const prefix = leadRun(v, isLetter)
   if (prefix < 1 || !isIdSep(v[prefix] ?? '')) return false
   const rest = v.slice(prefix + 1)
+  if (digitsOnly) return isDigits(rest)
   return prefix <= 12 && every(rest, isAlnumOrSep) && leadRun(rest, isAlnum) > leadRun(rest, isLetter)
 }
 
