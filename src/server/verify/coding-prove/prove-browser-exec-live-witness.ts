@@ -31,7 +31,10 @@ import {
   type BrowserCredentialOf,
   type BrowserPrincipal,
 } from './prove-browser-principal.ts'
-import type { PrewriteTwinSet, SweptRender } from './prove-browser-render-sweep.ts'
+import {
+  prewriteTwinForProbe,
+  type RoundPrewriteTwins,
+} from './prove-browser-exec-twin-controls.ts'
 import type {
   BrowserAttestationRecord,
   BrowserExecNonceMintRecord,
@@ -75,12 +78,12 @@ export type LiveWitnessSelection =
   | {
       readonly kind: 'witnessed'
       readonly probe: BrowserAttestationRecord
-      readonly twin: SweptRender | null
+      readonly twin: BrowserAttestationRecord | null
     }
 
 export interface LiveWitnessHost {
   /** The round's pre-write clean twins, under the nonce they were armed with (`null` = none captured). */
-  readonly prewrite: { readonly nonce: string; readonly twins: PrewriteTwinSet } | null
+  readonly prewrite: RoundPrewriteTwins | null
   /** A persona's host credential identity: writer / viewer distinctness is decided on it, never on labels alone. */
   readonly credentialOf: BrowserCredentialOf
   readonly emitCounter: (name: string) => void
@@ -153,39 +156,6 @@ interface LiveCandidate {
   readonly writer: BrowserPrincipal | null
 }
 
-const withoutFragment = (href: string): string => {
-  const u = new URL(href)
-  u.hash = ''
-  return u.href
-}
-
-/**
- * The host pre-write twin of the live probe: captured before the probe's planting write for that writer / viewer pair,
- * rendering the same WireTap document the live probe committed. `null` = none (the kernel then rejects the missing
- * clean twin).
- */
-function prewriteTwinOf(
-  state: RoundState,
-  c: LiveCandidate,
-  prewrite: LiveWitnessHost['prewrite'],
-): SweptRender | null {
-  const load = c.probe.documentLoad
-  if (prewrite === null || prewrite.nonce !== c.mint.nonce || load == null) return null
-  const set = prewrite.twins
-  const planting = plantingWriteOf(state, c.probe, c.mint)
-  const write = planting.kind === 'resolved' ? planting.write : undefined
-  if (write === undefined || write.actorPersona !== set.writer) return null
-  const writeIndex = state.exchanges.findIndex(e => e.exchangeId === write.exchangeId)
-  if (writeIndex < set.ledgerLength) return null
-  const doc = withoutFragment(load.finalUrl)
-  // Keyed by the probe's own viewer: another persona's render of the same document never pairs.
-  return (
-    [...set.of(c.probe.persona).values()].find(
-      t => withoutFragment(t.documentLoad.finalUrl) === doc,
-    ) ?? null
-  )
-}
-
 /** Seal every armed live lease of the round and select its judged probe (see the module doc for the order). */
 export async function liveWitnessNavigationsOf(
   state: RoundState,
@@ -230,6 +200,6 @@ export async function liveWitnessNavigationsOf(
   return {
     kind: 'witnessed',
     probe: judged.probe,
-    twin: prewriteTwinOf(state, judged, host.prewrite),
+    twin: prewriteTwinForProbe(state, judged.probe, judged.mint, host.prewrite),
   }
 }

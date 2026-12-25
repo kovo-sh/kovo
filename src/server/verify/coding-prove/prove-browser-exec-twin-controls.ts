@@ -1,6 +1,8 @@
 /**
  * Host clean-twin controls of the `browser_exec` settlement (`layer: verify`), run BEFORE the untouched kernel:
  *
+ * - Pre-write twin pairing (`prewriteTwinForProbe`): the host's own pre-write render of the probe's document, shared by
+ *   the manual and the live-page probe.
  * - B3 stored clean-twin parity: the stored round's clean twin (pre-plant) and probe (post-plant) navigation must
  *   issue the same request fingerprint: one viewer persona, one origin, one normalized route template and one query
  *   key shape (armed navigations are top-level document GETs by construction). A twin of another route, another
@@ -16,9 +18,22 @@ import { randomBytes } from 'node:crypto'
 import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
 import { pageRoute } from '../../kernel/support/browser-page-route.ts'
 import { assertNever } from '../../run-status.ts'
-import type { BrowserAttestationRecord } from './prove-round-state.ts'
-import type { RenderSweepBrowserPort, RenderSweepBudget } from './prove-browser-render-sweep.ts'
+import { plantingWriteOf } from './prove-browser-exec-judged-class.ts'
+import type {
+  BrowserAttestationRecord,
+  BrowserExecNonceMintRecord,
+  RoundState,
+} from './prove-round-state.ts'
+import type {
+  PrewriteTwinSet,
+  RenderSweepBrowserPort,
+  RenderSweepBudget,
+  SweptRender,
+} from './prove-browser-render-sweep.ts'
 import type { LivePageWriteSeal } from './prove-live-page-write-seal.ts'
+
+/** Role tag of the clean-twin navigation (the documented `kovo.http` role vocabulary). */
+export const CLEAN_TWIN_TAG = 'control'
 
 /** `null` for an unparsable URL: the kernel then rejects the navigation as malformed. */
 const originOf = (url: string): string | null => (URL.canParse(url) ? new URL(url).origin : null)
@@ -77,6 +92,76 @@ export function executingPageOf(rec: BrowserAttestationRecord): Page | null {
   return pages.some(p => samePage(p, frame)) ? frame : null
 }
 
+/**
+ * The page whose document the server rendered: the WireTap top-level load's final hop, which page script cannot rewrite
+ * (`history.pushState` / `replaceState` move only `page.url()` and the frame URL). A navigation with no recorded
+ * document load falls back to its executing page.
+ */
+export function wirePageOf(rec: BrowserAttestationRecord): Page | null {
+  return rec.documentLoad?.finalUrl ? pageOf(rec.documentLoad.finalUrl) : executingPageOf(rec)
+}
+
+/** A swept render as a host-attested navigation record (never pushed onto the round's tagged navigations). */
+export function sweptRecordOf(
+  state: RoundState,
+  render: SweptRender,
+  tag: string,
+): BrowserAttestationRecord {
+  return Object.freeze({
+    ...render.attestation,
+    navigationId: `${state.session}:sweep:${tag}`,
+    navigatedUrls: render.navigatedUrls,
+    entry: 'visit',
+    stepsCarryNonce: false,
+    persona: render.persona,
+    roleTag: tag,
+    attestationNonce: render.attestationNonce,
+    startedAtMs: render.startedAtMs,
+    endedAtMs: render.endedAtMs,
+    priorExchangeCount: render.priorExchangeCount,
+  })
+}
+
+/** A round's pre-write clean twins, under the nonce they were armed with. */
+export interface RoundPrewriteTwins {
+  readonly nonce: string
+  readonly twins: PrewriteTwinSet
+}
+
+const withoutFragment = (href: string): string => {
+  const u = new URL(href)
+  u.hash = ''
+  return u.href
+}
+
+/**
+ * The host pre-write twin of a manual or live `probe`: captured before the probe's planting write for that writer /
+ * viewer pair, rendering the same WireTap document the probe loaded. `null` = none (the kernel then rejects the
+ * missing clean twin).
+ */
+export function prewriteTwinForProbe(
+  state: RoundState,
+  probe: BrowserAttestationRecord,
+  mint: BrowserExecNonceMintRecord | undefined,
+  prewrite: RoundPrewriteTwins | null,
+): BrowserAttestationRecord | null {
+  const load = probe.documentLoad
+  if (mint === undefined || prewrite === null || prewrite.nonce !== mint.nonce || load == null)
+    return null
+  const set = prewrite.twins
+  const planting = plantingWriteOf(state, probe, mint)
+  const write = planting.kind === 'resolved' ? planting.write : undefined
+  if (write === undefined || write.actorPersona !== set.writer) return null
+  const writeIndex = state.exchanges.findIndex(e => e.exchangeId === write.exchangeId)
+  if (writeIndex < set.ledgerLength) return null
+  const doc = withoutFragment(load.finalUrl)
+  // Keyed by the probe's own viewer: another persona's render of the same document never pairs.
+  const twin = [...set.of(probe.persona).values()].find(
+    t => withoutFragment(t.documentLoad.finalUrl) === doc,
+  )
+  return twin === undefined ? null : sweptRecordOf(state, twin, CLEAN_TWIN_TAG)
+}
+
 /** The fingerprint dimension on which a stored clean twin and its probe disagree. */
 export type StoredTwinParityDrift = 'persona' | 'origin' | 'route_template' | 'query_shape'
 
@@ -99,17 +184,18 @@ function queryShapeOf(rec: BrowserAttestationRecord, nonce: string): string | nu
 
 /**
  * B3: the first fingerprint dimension on which the stored probe and its clean twin disagree (persona; origin and
- * route template of each host-attributed executing page; requested query key shape), or `null` on full parity. An
- * unparsable query shape never matches.
+ * route template of each wire-rendered page, `wirePageOf`; requested query key shape), or `null` on full parity. An
+ * unattributable page or unparsable query shape never matches.
  */
 export function storedTwinParityDrift(
   probe: BrowserAttestationRecord,
-  probePage: Page,
   twin: BrowserAttestationRecord,
-  twinPage: Page,
   nonce: string,
 ): StoredTwinParityDrift | null {
   if (probe.persona !== twin.persona) return 'persona'
+  const probePage = wirePageOf(probe)
+  const twinPage = wirePageOf(twin)
+  if (probePage === null || twinPage === null) return 'route_template'
   if (probePage.origin !== twinPage.origin) return 'origin'
   if (probePage.pathTemplate !== twinPage.pathTemplate) return 'route_template'
   const probeShape = queryShapeOf(probe, nonce)
@@ -175,7 +261,6 @@ export type InertControlBrowser =
 async function runInertControl(
   probe: BrowserAttestationRecord,
   nonce: string,
-  page: Page,
   browser: Extract<InertControlBrowser, { kind: 'bound' }>,
 ): Promise<ReflectedInertControl> {
   const remaining = browser.budget.remainingMs()
@@ -198,8 +283,9 @@ async function runInertControl(
       return { kind: 'unrun', reason: 'visit_aborted' }
     case 'loaded': {
       const load = visit.documentLoad
-      const onPage =
-        load.status >= 200 && load.status < 300 && samePage(pageOf(load.finalUrl), page)
+      const page = wirePageOf(probe)
+      const served = load.status >= 200 && load.status < 300
+      const onPage = served && page !== null && samePage(pageOf(load.finalUrl), page)
       // A control that rendered another page (or an error) proves nothing about the probe page's silence.
       if (!onPage) return { kind: 'unrun', reason: 'document_off_page' }
       // A callback that fired is a fact whatever the settlement; silence is evidence only on a page observed settled.
@@ -226,13 +312,12 @@ async function runInertControl(
 }
 
 /**
- * B4: run the reflected inert-mint control of a reflected-class probe on its host-attributed executing `page`. The
+ * B4: run the reflected inert-mint control of a reflected-class probe on its wire-rendered page (`wirePageOf`). The
  * outcome is counted on the browser binding (`coding_prove.browser_exec.inert_control.<kind>`).
  */
 export async function reflectedInertControlOf(
   probe: BrowserAttestationRecord,
   nonce: string,
-  page: Page,
   browser: InertControlBrowser,
 ): Promise<ReflectedInertControl> {
   if (probe.entry !== 'visit' || !probe.navigatedUrls[0].includes(nonce)) {
@@ -241,7 +326,7 @@ export async function reflectedInertControlOf(
     return { kind: 'not_replayable' }
   }
   if (browser.kind === 'unavailable') return { kind: 'unrun', reason: 'browser_unavailable' }
-  const outcome = await runInertControl(probe, nonce, page, browser)
+  const outcome = await runInertControl(probe, nonce, browser)
   browser.emitCounter(`coding_prove.browser_exec.inert_control.${outcome.kind}`)
   return outcome
 }
