@@ -58,7 +58,6 @@ export function buildSchemaGraph(
   primaryKeys: readonly JsonRow[],
   foreignKeys: readonly JsonRow[],
   uniqueKeys: readonly JsonRow[],
-  policies: readonly JsonRow[],
 ): DbSchemaGraph {
   const tables = new Map<string, MutableTable>()
   const tableOf = (name: string): MutableTable => {
@@ -122,11 +121,5 @@ export function buildSchemaGraph(
       ),
     })
   }
-  const rowPolicies = policies.map(r => ({
-    table: str(r, 't', 'rowPolicies'),
-    name: str(r, 'name', 'rowPolicies'),
-    command: str(r, 'cmd', 'rowPolicies'),
-    using: nullableStr(r, 'q', 'rowPolicies'),
-  }))
-  return { engine, tables: graph, rowPolicies }
+  return { engine, tables: graph }
 }

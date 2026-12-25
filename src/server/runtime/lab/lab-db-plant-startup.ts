@@ -58,6 +58,7 @@ import {
 } from './lab-db-discovery.ts'
 import { sealPlantedRow, type PersonaPlantedRow } from '../../../domain/persona.ts'
 import {
+  declaredServerEngine,
   type ContainerMeta,
   dsnAliasAnchors,
   inspectContainerMeta,
@@ -324,9 +325,6 @@ async function composeContainers(
   return { metas, anchored, gaps }
 }
 
-const envWithPrefix = (env: ReadonlyMap<string, string>, prefix: string): boolean =>
-  [...env.keys()].some(k => k.startsWith(prefix))
-
 /** An env value naming a SQLite file by URL scheme (`sqlite:` / `sqlite3:` / `file:`), resolved against the workdir. */
 function sqliteUrlFile(value: string, workdir: string): string | null {
   // @syntactic-regex: rfc RFC 8089 / RFC 3986 scheme + hier-part of a SQLite file URL — not a semantic classifier.
@@ -376,13 +374,7 @@ export async function candidateConnections(
   exec: DbPlantExecutor,
   signal: AbortSignal,
 ): Promise<{ conns: DbConnection[]; gaps: LabDbGap[]; unsearchable: string[] }> {
-  const engine = envWithPrefix(meta.env, 'POSTGRES_')
-    ? 'postgres'
-    : envWithPrefix(meta.env, 'MARIADB_')
-      ? 'mariadb'
-      : envWithPrefix(meta.env, 'MYSQL_')
-        ? 'mysql'
-        : null
+  const engine = declaredServerEngine(meta.env)
   const conns: DbConnection[] = []
   const gaps: LabDbGap[] = []
   const at = shortId(meta.id)

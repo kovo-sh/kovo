@@ -42,7 +42,7 @@ describe('containment lookup dialects', () => {
           assertSandboxRuleArgv(argv, 'lab')
           const sql = argv.at(-1)!
           log.push(sql)
-          if (sql.includes('pg_policies') || sql.includes("contype = 'f'")) return '[]'
+          if (sql.includes("contype = 'f'")) return '[]'
           if (sql.includes('pg_index')) return '[]'
           if (sql.includes("contype = 'p'"))
             return JSON.stringify([{ t: 'submissions', c: 'id', seq: 1 }])
