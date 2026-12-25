@@ -1,6 +1,6 @@
 /**
- * Tier 3 **Source-Evidenced** store (`source_evidenced_findings`): one advisory row per
- * `(runId, origin, operationKey, vulnClass)` for a defect the blind Defense-Attorney argued over source spans the host
+ * Tier 3 **Source-Evidenced** store (`source_evidenced_findings`): one advisory row per reviewed question of
+ * `(runId, origin, operationKey)` (the caller says which classes ask the same one) for a defect the blind Defense-Attorney argued over source spans the host
  * re-read at the run's pinned intake commit. Rows are written ONLY from a branded `SourceEvidencedVerdict` (minted by
  * `verify/policy-corroboration/tier3-verdict-mint.ts#settleSourceEvidencedVerdict`, so a structural literal, a Tier 2
  * `PolicyCorroboratedVerdict` or a Tier 1 `KernelConfirmedVerdict` is a `tsc` error), never touch `findings`,
@@ -207,8 +207,11 @@ function fromRow(row: FindingRow): StoredSourceEvidencedFinding {
 const blank = (value: string): boolean => value.trim().length === 0
 
 /**
- * Idempotent per `(runId, origin, operationKey, vulnClass)`: a replayed close (or a second intake row on the same
- * operation and class) keeps the first reviewed row and returns it unchanged.
+ * Idempotent per `(runId, origin, operationKey)` and reviewed question: a replayed close, or a second intake row whose
+ * class asks what a stored row already answered, keeps the first reviewed row and returns it unchanged. `conflictsWith`
+ * is the caller's pure relation between a stored row's class and this verdict's (the review vocabulary lives in
+ * `verify/`, which storage never imports). It is read inside the `IMMEDIATE` transaction, so two concurrent writers
+ * cannot both miss each other's row. The same class always conflicts, whatever the caller answers.
  */
 export function recordSourceEvidencedFinding(
   source: SourceEvidencedFindingsSource,
@@ -216,6 +219,7 @@ export function recordSourceEvidencedFinding(
   subject: SourceEvidenceSubject,
   verdict: SourceEvidencedFindingRecord,
   reviewerModel: string,
+  conflictsWith: (existingVulnClass: string) => boolean,
 ): StoredSourceEvidencedFinding {
   if (verdict.citedSpans.length === 0)
     throw invariant('spans', `Source-evidenced verdict on ${subject.operationKey} cites no span.`)
@@ -236,8 +240,24 @@ export function recordSourceEvidencedFinding(
   const origin = normalizeOrigin(subject.origin)
   return source.transaction(
     () => {
+      const stored = source.db
+        .select()
+        .from(t)
+        .where(
+          and(
+            eq(t.runId, runId),
+            eq(t.origin, origin),
+            eq(t.operationKey, subject.operationKey),
+          ),
+        )
+        .orderBy(asc(t.createdAt), asc(t.id))
+        .all()
+      const existing =
+        stored.find(r => r.vulnClass === verdict.vulnClass) ??
+        stored.find(r => conflictsWith(r.vulnClass))
+      if (existing !== undefined) return fromRow(existing)
       const now = Date.now()
-      source.db
+      const row = source.db
         .insert(t)
         .values({
           id: randomUUID(),
@@ -267,19 +287,7 @@ export function recordSourceEvidencedFinding(
           createdAt: now,
           updatedAt: now,
         })
-        .onConflictDoNothing({ target: [t.runId, t.origin, t.operationKey, t.vulnClass] })
-        .run()
-      const row = source.db
-        .select()
-        .from(t)
-        .where(
-          and(
-            eq(t.runId, runId),
-            eq(t.origin, origin),
-            eq(t.operationKey, subject.operationKey),
-            eq(t.vulnClass, verdict.vulnClass),
-          ),
-        )
+        .returning()
         .get()
       if (!row)
         throw invariant(

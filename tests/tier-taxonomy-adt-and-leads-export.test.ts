@@ -263,7 +263,8 @@ test('leads.json + Markdown: only reviewed Tier 2 / Tier 3 rows; unreviewed lead
     subject,
     mintSourceEvidence(board, argued),
     'test-model',
-  )
+() => false,
+)
   const wireWitness = {
     leadId: witnessRow.id,
     kisSnapshotId: rejectedLead!.kisSnapshotId!,
@@ -281,14 +282,16 @@ test('leads.json + Markdown: only reviewed Tier 2 / Tier 3 rows; unreviewed lead
     },
     mintSourceEvidence({ intakeSource: 'kernel_reject_unreviewed', wireWitness }, argued),
     'test-model',
-  )
+() => false,
+)
   const other = (operationKey: string, origin: string) =>
     storage.recordSourceEvidencedFinding(
       runId,
       { ...subject, origin, operationKey },
       mintSourceEvidence(board, argued),
       'test-model',
-    )
+() => false,
+)
   storage.dismissSourceEvidencedFinding(runId, other('POST /dismissed', EXPLORE_ORIGIN).id, null)
   other('POST /out-of-scope', 'http://127.0.0.1:4499')
 

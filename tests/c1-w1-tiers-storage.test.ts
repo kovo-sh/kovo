@@ -146,7 +146,8 @@ async function harness(t: TestContext) {
     },
     mintSourceEvidence({ intakeSource: 'board_lead', wireWitness: null }, 'No signature check.'),
     'test-model',
-  )
+() => false,
+)
   /** Run raw SQL on the closed store file. */
   const alter = (sql: string) => {
     for (const store of opened.splice(0)) store.close()

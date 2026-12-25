@@ -133,10 +133,8 @@ const SEAM_COUNTERS = [
   'swarm.durable_transcript.turns_written',
   'swarm.sibling_sweep.spawned',
   // C19 W1 review-lead escrow seam edges (C19-E1..E7).
-  'seam.lead.tapped',
   'seam.lead.unreadable',
   'seam.lead.explore_request_unreadable',
-  'seam.lead.flushed',
   'seam.lead.evaluated',
   'seam.lead.admitted',
   'seam.lead.persisted',
@@ -146,10 +144,6 @@ const SEAM_COUNTERS = [
   'seam.lead.confirmed_observed',
   'seam.lead.settled',
   'seam.lead.event_dropped',
-  // c111 W0-D crash-safe write-through of review leads (one counter per `v9.lead.write_through` outcome).
-  'seam.lead.write_through.persisted',
-  'seam.lead.write_through.retracted',
-  'seam.lead.write_through.failed',
   // Post-loop review: leads argued per host-sealed effect, and the sandboxes open at once.
   'policy.review.effect.state_delta',
   'policy.review.effect.disclosure',
