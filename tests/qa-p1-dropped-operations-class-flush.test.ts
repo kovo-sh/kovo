@@ -4,20 +4,32 @@
  *
  *   1. `isOpenApiDocument`: an unquoted YAML `swagger: 2.0` / `openapi: 3.0` (parsed as a number) is still a spec.
  *   2. `declaredSpecDocumentOperations`: `trace` / `query` operations and local `$ref` Path Items are kept.
- *   3. `buildStaticWorkspaceSnapshot`: oversize and uncached `retainSource` files are counted, never silent.
+ *   3. Declared id-shaped literal paths (`/rpc/getUserByIdV2`) each keep their endpoint row; observed ids still fold.
+ *   4. `buildStaticWorkspaceSnapshot`: oversize and uncached `retainSource` files are counted, never silent.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
+import { newProject, newRun } from '../src/domain.ts'
+import { operationLedgerForRun } from '../src/server/boundary/ledger/operation-ledger.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   isHttpOperationMethodKey,
   isOpenApiDocument,
 } from '../src/server/core/http/openapi-document.ts'
 import { declaredSpecDocumentOperations } from '../src/server/discovery/graph/world-graph-openapi.ts'
+import { finalizePhase0DiscoverySurface } from '../src/server/discovery/providers/index.ts'
+import { ingestDeclaredSurface } from '../src/server/discovery/providers/phase0/declared-surface.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
+import { closeSharedUntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
+import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { buildStaticWorkspaceSnapshot } from '../src/server/static-workspace-snapshot.ts'
+import { Store } from '../src/server/store.ts'
+
+after(closeSharedUntrustedComputePool)
 
 const ops = (doc: Record<string, unknown>): string[] =>
   declaredSpecDocumentOperations(doc)
@@ -96,6 +108,112 @@ describe('dropped-operations: world-graph-openapi declared operations', () => {
       'the table is the lower-case document spelling',
     )
   })
+})
+
+describe('dropped-operations: declared id-shaped literal paths', () => {
+  const ORIGIN = 'https://app-a.example.com'
+  const LITERALS = [
+    '/auth/disable-2fa',
+    '/auth/enable-2fa',
+    '/rpc/deleteUserByIdV2',
+    '/rpc/getUserByIdV2',
+  ]
+  const spec = JSON.stringify({
+    openapi: '3.0.0',
+    paths: Object.fromEntries([...LITERALS, '/files/{fileId}'].map(p => [p, { post: {} }])),
+  })
+  const grant = { canRead: (origin: string) => origin === ORIGIN } as unknown as Grant
+  const signal = new AbortController().signal
+
+  const withRun = async (
+    use: (storage: Store, runId: string, dir: string) => void | Promise<void>,
+  ): Promise<void> => {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-declared-literal-'))
+    const storage = new Store(join(dir, 'data'))
+    try {
+      const project = storage.createProject(
+        newProject.parse({ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN] }),
+      )
+      storage.importProjectSpec({
+        requestId: randomUUID(),
+        projectId: project.id,
+        kind: 'openapi',
+        name: 'api',
+        content: spec,
+      })
+      const { id } = storage.createRun(
+        newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'declared' }),
+      )
+      try {
+        await use(storage, id, dir)
+      } finally {
+        runAllRunDisposers(id)
+      }
+    } finally {
+      storage.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const templatesOf = (storage: Store, runId: string, source: string): string[] =>
+    storage
+      .listEndpoints(runId)
+      .filter(r => r.source === source)
+      .map(r => r.pathTemplate)
+      .sort()
+
+  it('an imported spec keeps one endpoint per declared path', () =>
+    withRun(async (storage, runId) => {
+      await ingestDeclaredSurface({
+        storage,
+        runId,
+        scopeRevision: 1,
+        origins: [ORIGIN],
+        grant,
+        reposDir: undefined,
+        staticSnapshot: undefined,
+        signal,
+      })
+      assert.deepEqual(templatesOf(storage, runId, 'openapi'), [
+        ...LITERALS.slice(0, 2),
+        '/files/:id',
+        ...LITERALS.slice(2),
+      ])
+    }))
+
+  it('a repo spec keeps its literals while observed Base62 / UUID ids fold onto :id', () =>
+    withRun((storage, runId, dir) => {
+      const repoRoot = join(dir, 'repo')
+      mkdirSync(repoRoot)
+      writeFileSync(join(repoRoot, 'openapi.json'), spec)
+      for (const id of ['Ab3dE5fG7hJ9kL2m', '550e8400-e29b-41d4-a716-446655440000'])
+        operationLedgerForRun(runId).record(
+          {
+            origin: ORIGIN,
+            method: 'GET',
+            routeTemplate: `/seen/${id}`,
+            opKey: `GET /seen/${id}`,
+            transport: 'rest',
+            isReadOperation: true,
+            bodyShape: [],
+            headerNames: [],
+          },
+          { persona: null, stateId: '0', disposition: 'sent', source: 'wire' },
+        )
+      finalizePhase0DiscoverySurface({
+        runId,
+        origins: [ORIGIN],
+        grant,
+        signal,
+        repoRoot,
+        storage,
+      })
+      assert.deepEqual(templatesOf(storage, runId, 'repo_ast'), [
+        ...LITERALS.slice(0, 2),
+        '/files/:id',
+        ...LITERALS.slice(2),
+      ])
+      assert.deepEqual(templatesOf(storage, runId, 'spa_crawl'), ['/seen/:id'])
+    }))
 })
 
 describe('dropped-operations: static workspace snapshot telemetry', () => {

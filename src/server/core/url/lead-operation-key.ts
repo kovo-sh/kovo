@@ -250,7 +250,13 @@ export function operationPartsOf(key: CanonicalOperationKey): OperationParts {
   return { method, template, dispatch, opId }
 }
 
-/** One operation keyed for joining its source, spec and wire spellings: every parameter and concrete id reads `:id`. */
+/**
+ * What a path is: a `template` some source or spec wrote (its literals are route words, whatever they look like), or the
+ * `concrete` path of a request, whose id-shaped segments are values.
+ */
+export type PathReading = 'template' | 'concrete'
+
+/** One operation keyed for joining its source, spec and wire spellings: every parameter reads `:id`. */
 export interface SurfaceOperation extends OperationParts {
   readonly template: CanonicalRouteTemplate
   readonly key: CanonicalOperationKey
@@ -258,13 +264,21 @@ export interface SurfaceOperation extends OperationParts {
 
 /**
  * {@link parseCanonicalOperationKey} with parameter names erased, so `/orgs/{orgId}`, `/orgs/:org` and `/orgs/42` are one
- * operation; dispatch query and protocol op stay part of it. `null`: `method path` names no operation (fail closed).
+ * operation; dispatch query and protocol op stay part of it. Only a `concrete` path also folds opaque-token ids, so the
+ * template `/rpc/getUserByIdV2` stays literal. `null`: `method path` names no operation (fail closed).
  */
-export function surfaceOperationOf(method: string, path: string): SurfaceOperation | null {
+export function surfaceOperationOf(
+  method: string,
+  path: string,
+  reading: PathReading,
+): SurfaceOperation | null {
   const parsed = parseCanonicalOperationKey(`${method} ${path}`)
   if (parsed === null) return null
   const parts = operationPartsOf(parsed)
-  const template = normalizeRouteTemplate(parts.template, { literalDigitBearingWords: true })
+  const template = normalizeRouteTemplate(parts.template, {
+    collapseConcreteIds: reading === 'concrete',
+    literalDigitBearingWords: true,
+  })
   const route = parts.dispatch === '' ? template : `${template}?${parts.dispatch}`
   return { ...parts, template, key: serializeOperationKey(parts.method, route, parts.opId, false) }
 }

@@ -67,7 +67,7 @@ function persistDeclaredDocument(
         scopeRevision,
         origin,
         method: op.method,
-        pathTemplate: normalizeRouteTemplate(routePath),
+        pathTemplate: normalizeRouteTemplate(routePath, { collapseConcreteIds: false }),
         source: 'openapi',
         authRequirement,
       })

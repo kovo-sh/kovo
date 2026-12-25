@@ -16,11 +16,10 @@
  * operation AND oracle, and retire an anomaly only within its `AnomalyRetirement` scope.
  */
 import { join } from 'node:path'
-import {
-  operationIdentityOf,
-  type OperationIdentity,
-  type OperationSpelling,
-  type ScopedOperationKey,
+import type {
+  OperationIdentity,
+  OperationSpelling,
+  ScopedOperationKey,
 } from '../../core/coverage/operation-identity.ts'
 import {
   classifyProveSettlement,
@@ -507,7 +506,7 @@ export class RunSurfaceAdapter {
       const identified =
         url === null
           ? null
-          : operationIdentityOf(
+          : this.ledger.identityOf(
               hop === undefined
                 ? { origin: url.origin, method, path: url.pathname }
                 : hopSpellingOf(hop),
@@ -580,7 +579,7 @@ export class RunSurfaceAdapter {
     if (lane.kind === 'explore_round') return this.priors.hold(hop)
     const { workerId, roundId } = lane
     this.priors.add(hop, workerId, roundId)
-    const identified = operationIdentityOf(hopSpellingOf(hop))
+    const identified = this.ledger.identityOf(hopSpellingOf(hop))
     if (identified.kind === 'rejected') return this.counter('route_ledger.unparsable_exchange_path')
     const locationTemplate = hop.redirectLocationTemplate
     const by = { persona, status, locationTemplate, workerId, roundId, exchangeId }

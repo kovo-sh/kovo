@@ -57,7 +57,7 @@ function projectRecord(
   origin: string, path: string, r: RouteGuardIRRecord, providerId: string,
 ): { endpoint: EndpointObservation; params: DiscoveredParamCandidate[] } {
   const { method } = r
-  const routeTemplate = normalizeRouteTemplate(path)
+  const routeTemplate = normalizeRouteTemplate(path, { collapseConcreteIds: false }) // a declared literal is a route word
   const params = r.paramSlots.map(s => ({
     origin, method, routeTemplate, name: s.name, location: SLOT_LOCATION[s.location], source: providerId,
   }))
