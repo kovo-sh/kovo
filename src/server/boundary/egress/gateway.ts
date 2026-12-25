@@ -32,7 +32,6 @@ import { request as httpsRequest } from 'node:https'
 import type { TLSSocket } from 'node:tls'
 import { globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
-import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
@@ -51,7 +50,6 @@ import {
 import {
   bindEgressKillSwitchSignal,
   headersToRecord,
-  isRedirectStatus,
   killSwitchAwareEgressError,
   normalizeRequestBody,
 } from './gateway-headers.ts'
@@ -64,7 +62,8 @@ import {
 } from './gateway-http1.ts'
 import { startLoopbackProxy } from './gateway-loopback-proxy.ts'
 import { dialPinnedFetchStream } from './gateway-stream.ts'
-import type { VirtualUpstreamMap } from './gateway-virtual-upstream.ts'
+import { nextRedirectHop } from './redirect-transition.ts'
+import type { VirtualUpstreamRoutes } from './gateway-virtual-upstream.ts'
 import type { ConnectTunnelTap } from './ws-handshake-wire-observer.ts'
 import type {
   EgressDenyCode,
@@ -213,8 +212,9 @@ export interface LoopbackProxyPolicy
   /**
    * Host-owned virtual upstreams keyed by exact canonical `scheme://host:port`: evaluated after proxy auth, the kill
    * switch and `Proxy-Authorization` stripping; dials only the registered `127.0.0.1:<port>` (`gateway-virtual-upstream.ts`).
+   * A fork's routes (`forkVirtualUpstreamsOf`) refuse every other destination and stay fixed for the proxy's life.
    */
-  virtualUpstreams?: VirtualUpstreamMap
+  virtualUpstreams?: VirtualUpstreamRoutes
   /**
    * Read-only tap on an established `CONNECT host:port` tunnel: receives a copy of each chunk of either
    * direction, in order and before it is forwarded, or `null` to leave that tunnel unobserved. It never alters, delays
@@ -382,12 +382,15 @@ export async function egressFetch(
         signal: ksBound.signal,
       })
 
-      if (!followRedirects || !isRedirectStatus(response.status)) {
-        return response
-      }
-
-      const location = response.headers.get('location')
-      if (!location) return response
+      if (!followRedirects) return response
+      const next = nextRedirectHop({
+        url: validated.url,
+        method,
+        headers: new Headers(headers),
+        status: response.status,
+        location: response.headers.get('location'),
+      })
+      if (next.kind === 'final') return response
 
       if (hop >= maxRedirects) {
         denyWithAudit(
@@ -398,11 +401,7 @@ export async function egressFetch(
           `Egress request exceeded maximum redirect hops (${maxRedirects}).`,
         )
       }
-
-      let nextUrl: URL
-      try {
-        nextUrl = new URL(location, validated.url)
-      } catch {
+      if (next.kind === 'malformed_location') {
         denyWithAudit(
           policy,
           validated.url.href,
@@ -412,34 +411,10 @@ export async function egressFetch(
         )
       }
 
-      if (nextUrl.origin !== validated.url.origin) {
-        const stripped: Record<string, string> = {}
-        for (const [k, v] of Object.entries(headers)) {
-          const lower = k.toLowerCase()
-          if (CREDENTIAL_HEADERS.has(lower) || lower === 'host') continue
-          stripped[k] = v
-        }
-        headers = stripped
-      } else {
-        // Drop stale Host header so the next hop computes it cleanly.
-        const nextHeaders: Record<string, string> = {}
-        for (const [k, v] of Object.entries(headers)) {
-          if (k.toLowerCase() === 'host') continue
-          nextHeaders[k] = v
-        }
-        headers = nextHeaders
-      }
-
-      if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) {
-        method = 'GET'
-        body = undefined
-        for (const key of Object.keys(headers)) {
-          const lower = key.toLowerCase()
-          if (lower === 'content-length' || lower === 'content-type') delete headers[key]
-        }
-      }
-
-      currentUrl = nextUrl.toString()
+      method = next.method
+      headers = headersToRecord(next.headers)
+      if (next.body === 'drop') body = undefined
+      currentUrl = next.url.href
     }
   } catch (err) {
     throw killSwitchAwareEgressError(ks, tenantId, ksBound.signal, err)

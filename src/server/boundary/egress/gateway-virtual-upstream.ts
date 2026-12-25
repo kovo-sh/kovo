@@ -19,6 +19,26 @@ export interface VirtualUpstream {
 /** Virtual upstreams keyed by exact canonical `scheme://host:port` (always with an explicit port). */
 export type VirtualUpstreamMap = ReadonlyMap<string, VirtualUpstream>
 
+/**
+ * The routes of a proxy bound to ONE lab fork: a destination outside `upstreams` is refused, never dialed by the normal
+ * path, so a fork's browser reaches neither the live target nor another fork.
+ */
+export interface ForkConfinedUpstreams {
+  readonly kind: 'fork_confined'
+  readonly forkId: string
+  readonly upstreams: VirtualUpstreamMap
+}
+
+/** What a proxy policy routes by name: a plain table beside the normal path, or a fork's table and nothing else. */
+export type VirtualUpstreamRoutes = VirtualUpstreamMap | ForkConfinedUpstreams
+
+/** The fork confinement of `routes`, or `null` when they leave the normal path open. */
+export function forkConfinementOf(
+  routes: VirtualUpstreamRoutes | undefined,
+): ForkConfinedUpstreams | null {
+  return routes !== undefined && 'kind' in routes ? routes : null
+}
+
 export type VirtualUpstreamDecision =
   | { readonly kind: 'not_virtual' }
   | { readonly kind: 'dial'; readonly key: string; readonly upstream: VirtualUpstream }
@@ -106,13 +126,34 @@ function decide(
   return { kind: 'dial', key, upstream }
 }
 
+/** `decideIn` over the table of `routes`; under a fork confinement, what the table does not name is refused. */
+function decideRoutes(
+  routes: VirtualUpstreamRoutes | undefined,
+  destination: string,
+  decideIn: (map: VirtualUpstreamMap) => VirtualUpstreamDecision,
+): VirtualUpstreamDecision {
+  if (routes === undefined) return { kind: 'not_virtual' }
+  const fork = forkConfinementOf(routes)
+  const decision = decideIn('kind' in routes ? routes.upstreams : routes)
+  if (fork === null || decision.kind !== 'not_virtual') return decision
+  const reason = `${destination} is not served by lab fork ${fork.forkId}; no request was sent.`
+  return refused(403, 'fork_origin_not_served', reason)
+}
+
 /** Absolute-form plain-HTTP proxy request: a virtual upstream is reached only as `http:` with a matching `Host`. */
 export function decideVirtualHttpUpstream(
-  map: VirtualUpstreamMap | undefined,
+  routes: VirtualUpstreamRoutes | undefined,
   url: URL,
   hostHeader: string | undefined,
 ): VirtualUpstreamDecision {
-  if (map === undefined || map.size === 0) return { kind: 'not_virtual' }
+  return decideRoutes(routes, url.origin, map => decideHttp(map, url, hostHeader))
+}
+
+function decideHttp(
+  map: VirtualUpstreamMap,
+  url: URL,
+  hostHeader: string | undefined,
+): VirtualUpstreamDecision {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return { kind: 'not_virtual' }
   const key = virtualUpstreamKey(url.protocol, url.hostname, urlDialPort(url))
   if (url.protocol === 'https:' && map.has(key))
@@ -124,13 +165,28 @@ export function decideVirtualHttpUpstream(
   return decide(map, key, url.hostname, hostHeaderMatches(hostHeader, url.host), false)
 }
 
+interface ConnectAuthority {
+  readonly hostname: string
+  readonly port: number
+  readonly hostHeader: string
+}
+
 /** `CONNECT host:port`: only an `https:` virtual upstream admitting CONNECT tunnels, with a matching `Host` header. */
 export function decideVirtualConnectUpstream(
-  map: VirtualUpstreamMap | undefined,
-  authority: { readonly hostname: string; readonly port: number; readonly hostHeader: string },
+  routes: VirtualUpstreamRoutes | undefined,
+  authority: ConnectAuthority,
   hostHeader: string | undefined,
 ): VirtualUpstreamDecision {
-  if (map === undefined || map.size === 0) return { kind: 'not_virtual' }
+  return decideRoutes(routes, authority.hostHeader, map =>
+    decideConnect(map, authority, hostHeader),
+  )
+}
+
+function decideConnect(
+  map: VirtualUpstreamMap,
+  authority: ConnectAuthority,
+  hostHeader: string | undefined,
+): VirtualUpstreamDecision {
   const key = virtualUpstreamKey('https:', authority.hostname, authority.port)
   if (!map.has(key) && map.has(virtualUpstreamKey('http:', authority.hostname, authority.port)))
     return refused(
