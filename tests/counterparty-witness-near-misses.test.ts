@@ -135,6 +135,8 @@ describe('role line of a request that names no object', () => {
     assert.equal(witnessOf(get(ADMIN, path, log), refused(VIEWER, 401), probe), null)
     const peer = { ...ADMIN, role: 'member' }
     assert.equal(witnessOf(get(peer, path, log), refused(VIEWER), probe), null)
+    const refusedWrite: Step = { ...refused(VIEWER), method: 'POST' }
+    assert.equal(witnessOf(get(ADMIN, path, log), refusedWrite, probe), null, 'another operation')
   })
 
   test('two empty logs, or entries the actor wrote, are not another principal data', () => {
