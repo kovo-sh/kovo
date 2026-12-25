@@ -19,7 +19,7 @@
  *
  * Custody: cookie values never leave this module (HMAC'd with the recording's session key, `crossSiteCookieHmac`).
  * Frame payload bytes stay here too: `sealCrossSiteWsSession` hands the kernel only digests and the host's own canary
- * scan (`CrossSiteWsCanaryHit`). A session past the frame ceiling is `truncated`, a payload past the byte ceiling `unreadable`,
+ * scan (`CrossSiteWsCanaryHit`). A session past the retention ceiling is `truncated`, a payload past the byte ceiling `unreadable`,
  * and a socket whose handshake never settled is never sealed.
  */
 import { createHash } from 'node:crypto'
@@ -36,7 +36,7 @@ import {
 } from './browser-witness-wire-ledger.ts'
 import type { PlaywrightBrowserContext, PlaywrightLivePage } from './launch.ts'
 import { BrowserWsCloseLedger, type WsCloseEnd } from './browser-ws-witness.ts'
-import { CROSS_SITE_CDP_MAX_RECORDS } from './cross-site-cdp-witness.ts'
+import { WitnessRetention } from './witness-retention.ts'
 import type {
   CrossSiteAttachedCookies,
   CrossSiteHeaderLine,
@@ -110,7 +110,7 @@ export interface CrossSiteWsCapture {
   readonly handshake: CrossSiteWsHandshake
   readonly handshakeSpan: CrossSiteHostSpan
   readonly frames: readonly CapturedFrame[]
-  /** Frames past the per-socket record ceiling (counted, never kept: the log is then truncated). */
+  /** Frames past the page's retention ceiling (counted, never kept: the log is then truncated). */
   readonly omitted: number
   /** How the socket ended (`open`: its page is still live, so `frames` may still grow). */
   readonly end: WsCloseEnd
@@ -269,6 +269,7 @@ export function createCrossSiteWsRecorder(deps: {
   readonly lookupWsHandshake: (secWebSocketKey: string) => ObservedWsHandshake | null
 }): CrossSiteWsRecorder {
   const sockets = new Map<string, MutableSocket>()
+  const retention = new WitnessRetention('cross-site WebSocket recorder')
   let omittedSockets = 0
   const frame = (direction: 'sent' | 'received', p: Json): void => {
     const s = sockets.get(str(p.requestId) ?? '')
@@ -278,19 +279,17 @@ export function createCrossSiteWsRecorder(deps: {
     const payload = str(response.payloadData)
     // Control frames (close 8 / ping 9 / pong 10) carry no application data.
     if (opcode === 8 || opcode === 9 || opcode === 10) return
-    if (
-      s.ledger.frames.length >= CROSS_SITE_CDP_MAX_RECORDS ||
-      payload === null ||
-      (opcode !== 1 && opcode !== 2)
-    )
-      return s.ledger.omit()
+    if (payload === null || (opcode !== 1 && opcode !== 2)) return s.ledger.omit()
     const bytes = Buffer.from(payload, opcode === 2 ? 'base64' : 'utf8')
+    const digest = sha256(bytes)
+    const readable = bytes.byteLength <= CROSS_SITE_WS_FRAME_MAX_BYTES
+    if (!retention.admit(digest, readable ? payload : '')) return s.ledger.omit()
     const at = deps.hostNow()
     s.ledger.retain({
       direction,
       opcode: opcode === 2 ? 'binary' : 'text',
-      digest: sha256(bytes),
-      bytes: bytes.byteLength > CROSS_SITE_WS_FRAME_MAX_BYTES ? null : bytes,
+      digest,
+      bytes: readable ? bytes : null,
       hostSpan: { sent: at, done: at },
     })
   }
@@ -300,7 +299,7 @@ export function createCrossSiteWsRecorder(deps: {
     if (method === 'Network.webSocketCreated') {
       const url = str(p.url)
       if (url === null || sockets.has(id)) return
-      if (sockets.size >= CROSS_SITE_CDP_MAX_RECORDS) return void (omittedSockets += 1)
+      if (!retention.admit(id, url)) return void (omittedSockets += 1)
       sockets.set(id, {
         requestId: id,
         wsUrl: url,

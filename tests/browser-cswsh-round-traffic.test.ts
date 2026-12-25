@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { CROSS_SITE_CDP_MAX_RECORDS } from '../src/server/boundary/browser/cross-site-cdp-witness.ts'
+import { CROSS_SITE_WITNESS_BUDGET } from '../src/server/core/budgets/run-safety-budgets-witness.ts'
 import {
   mergeCrossSiteWireLogs,
   type CrossSiteRecordedWireExchange,
@@ -124,12 +124,17 @@ async function recorderOverFakeCdp(): Promise<{
   return { recorder, emit: (event, params) => listeners.get(event)?.(params) }
 }
 
-const issue = (emit: (e: string, p: Record<string, unknown>) => void, id: string, url: string) =>
+const issue = (
+  emit: (e: string, p: Record<string, unknown>) => void,
+  id: string,
+  url: string,
+  postData?: string,
+) =>
   emit('Network.requestWillBeSent', {
     requestId: id,
     frameId: 'F',
     type: 'Fetch',
-    request: { url, method: 'POST', headers: {} },
+    request: { url, method: 'POST', headers: {}, ...(postData !== undefined && { postData }) },
   })
 
 const recordedPage = (recorder: CrossSiteWireRecorder) =>
@@ -150,10 +155,10 @@ describe('browser_cswsh round traffic over an overflowed wire log (P0 pmr-c17e17
     assert.deepEqual(traffic, { kind: 'unplaced', count: 1 })
   })
 
-  it('fails the log closed when the page dropped requests past the record ceiling', async () => {
+  it('fails the log closed when the page dropped requests past the retention ceiling', async () => {
     const { recorder, emit } = await recorderOverFakeCdp()
-    for (let i = 0; i < CROSS_SITE_CDP_MAX_RECORDS; i += 1)
-      issue(emit, `r-${i}`, `${CANARY}/asset-${i}`)
+    const kept = 3
+    for (let i = 0; i < kept; i += 1) issue(emit, `r-${i}`, `${CANARY}/asset-${i}`)
     assert.equal(recorder.wireLog().kind, 'lossless')
     assert.deepEqual(
       cswshRoundTraffic([], [recordedPage(recorder)], () => null),
@@ -163,10 +168,15 @@ describe('browser_cswsh round traffic over an overflowed wire log (P0 pmr-c17e17
       },
     )
     // The dropped request is the owner's own write inside the bracket: it must never vanish into a lossless log.
-    issue(emit, 'r-dropped', `${TARGET}/api/delete?id=1`)
+    issue(
+      emit,
+      'r-dropped',
+      `${TARGET}/api/delete?id=1`,
+      'x'.repeat(CROSS_SITE_WITNESS_BUDGET.maxRetainedBytes),
+    )
     const log = recorder.wireLog()
     assert.equal(log.kind, 'overflow')
-    assert.equal(log.exchanges.length, CROSS_SITE_CDP_MAX_RECORDS)
+    assert.equal(log.exchanges.length, kept)
     assert.deepEqual(
       cswshRoundTraffic([], [recordedPage(recorder)], () => null),
       {

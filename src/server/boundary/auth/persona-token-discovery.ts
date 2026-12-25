@@ -2,13 +2,15 @@
  * Framework-agnostic login-token discovery: walk any JSON login response for credential-shaped values
  * (JWT-shaped or high-entropy opaque strings) instead of probing a fixed list of field names, then confirm a
  * candidate (lone or not) only by replaying it as a bearer against an allowlisted probe, sandwiched in host
- * order between two fresh decoy bearers of that candidate's own shape that must match the baseline request.
+ * order between two fresh decoy bearers of that candidate's own shape that must match the baseline request in the respect
+ * the candidate differs (its status, else its body without per-response nonces).
  */
 import { randomBytes } from 'node:crypto'
 import { PERSONA_TOKEN_DISCOVERY_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { isJwtShaped } from './auth-credential-codec.ts'
 import { classifyStorageToken, KIND_RANK, OPAQUE_TOKEN_RE } from './session-wire-truth.ts'
 import type { StorageTokenKind } from './session-wire-truth.ts'
+import { stableAuthDocument } from './stable-auth-document.ts'
 
 export interface LoginTokenCandidate {
   /** Dot path accepted by `getJsonPath` (array indexes as numeric segments). */
@@ -126,8 +128,9 @@ function withinReplayBudget(candidates: readonly LoginTokenCandidate[]): LoginTo
 /**
  * Every candidate, a lone one included, must pass replay: shape alone never decides, so a lone trace id or UUID-like
  * string a login body echoes fails closed. Each candidate is replayed as a bearer between two fresh decoy bearers of
- * its own shape (`decoyLike`); it is confirmed only when both decoys answer exactly like the baseline (stable across
- * the candidate's replay window) and the candidate answers non-error and differently. The first pass is cookie-less
+ * its own shape (`decoyLike`); it is confirmed only when it answers non-error and differently from the baseline, and both
+ * decoys answer like the baseline in that respect (stable across the candidate's replay window): the same status when the
+ * status differs (a request id in a `401` body may vary), else the same body too. The first pass is cookie-less
  * (baseline: the anonymous request). When it confirms nothing and the login also minted a cookie session, a second
  * pass sends that session on the baseline, both decoys, and the candidate, so a target that needs the cookie and the
  * bearer together can still confirm its bearer. A decoy that diverges from its baseline fails the whole selection
@@ -183,16 +186,20 @@ async function replaySandwich(
     const before = await probe(decoyLike(candidate), withCookieSession)
     // RFC 6585 §5: the target refuses any bearer of this length, so this value cannot be its bearer.
     if (before?.status === 431) continue
-    if (!sameReplay(before, baseline)) {
-      return {
-        kind: 'unstable',
-        reason: `replay baseline unstable (${label} vs ${candidate.shape} decoy before ${candidate.path})`,
-      }
+    const unstable: SandwichOutcome = {
+      kind: 'unstable',
+      reason: `replay baseline unstable (${label} vs ${candidate.shape} decoy before ${candidate.path})`,
     }
+    if (before?.status !== baseline.status) return unstable
     const res = await probe(candidate.value, withCookieSession)
-    if (!res || res.status >= 400 || sameReplay(res, baseline)) continue
+    if (!res || res.status >= 400) continue
+    const byStatus = res.status !== baseline.status
+    if (!byStatus) {
+      if (!sameDocument(before, baseline)) return unstable
+      if (sameDocument(res, baseline)) continue
+    }
     const after = await probe(decoyLike(candidate), withCookieSession)
-    if (!sameReplay(after, baseline)) {
+    if (after?.status !== baseline.status || !(byStatus || sameDocument(after, baseline))) {
       return {
         kind: 'unstable',
         reason: `replay baseline drifted across ${candidate.path} (${label} vs ${candidate.shape} decoy after)`,
@@ -203,12 +210,9 @@ async function replaySandwich(
   return { kind: 'unconfirmed' }
 }
 
-function sameReplay(
-  a: { status: number; body: string } | null,
-  b: { status: number; body: string },
-): boolean {
-  return a !== null && a.status === b.status && a.body === b.body
-}
+/** The same body once per-response nonces, anti-forgery tokens and opaque ids are left out. */
+const sameDocument = (a: { readonly body: string }, b: { readonly body: string }): boolean =>
+  stableAuthDocument(a.body, 'diff') === stableAuthDocument(b.body, 'diff')
 
 function randomBase64Url(length: number): string {
   return randomBytes(Math.ceil(length * 0.75) + 3)

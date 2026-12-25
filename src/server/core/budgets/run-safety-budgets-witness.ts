@@ -48,3 +48,13 @@ export const HOST_EXECUTION_ATTESTATION_BUDGETS = Object.freeze({
  */
 // kovo-cap: physical:LIVE_PAGE_SEAL_DEADLINE (wedged-page seal window; a missed seal fails closed, teardown proceeds)
 export const LIVE_PAGE_SEAL_DEADLINE_MS = 10_000
+
+/**
+ * Mode 2 cross-site witness (`boundary/browser/witness-retention.ts`) OOM ceiling: bytes one recorder of a page keeps (its
+ * request / response entities and headers, WebSocket frames, messages, or requests to the virtual origin). A record past it
+ * is dropped, counted and warned about, and the recorder's log then reads incomplete: fail closed, never a silent clip.
+ */
+export const CROSS_SITE_WITNESS_BUDGET = Object.freeze({
+  // kovo-cap: physical:CROSS_SITE_WITNESS_RETENTION (bytes kept per recorder; surplus counted, log fails closed)
+  maxRetainedBytes: 128 * 1024 * 1024,
+} as const)

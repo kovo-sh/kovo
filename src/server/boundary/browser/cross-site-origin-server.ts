@@ -8,8 +8,8 @@
  *   `200 OK` with a minimal HTML document so OAuth / OIDC / SAML redirect callbacks capture cleanly without pre-declaring
  *   every callback path.
  * - Fail closed: a misdirected `Host` header is rejected `421`; request bodies past the registered physical ceiling are
- *   clipped with `bodyTruncated: true` and an explicit warning; requests past `CROSS_SITE_CDP_MAX_RECORDS` are counted
- *   and warned, never retained unboundedly.
+ *   clipped with `bodyTruncated: true` and an explicit warning; requests past the retention ceiling are warned
+ *   about, never retained unboundedly.
  */
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -19,7 +19,8 @@ import type { PersonaCookieRecord } from '../custody/vault-bundle.ts'
 import type { CrossSiteLoopbackProxy } from '../egress/gateway-types.ts'
 import { BrokerDenied, type Grant } from '../transport/broker.ts'
 import { wsRedactionSecrets } from '../transport/broker-ws-redaction.ts'
-import { attachCrossSiteCdpWitness, CROSS_SITE_CDP_MAX_RECORDS } from './cross-site-cdp-witness.ts'
+import { attachCrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
+import { WitnessRetention } from './witness-retention.ts'
 import type { CrossSiteCdpWitness, CrossSiteWitnessExecution } from './cross-site-cdp-witness.ts'
 import {
   openCrossSiteOrigin,
@@ -189,7 +190,7 @@ export async function openCrossSiteOriginServer(
   let routes: ReadonlyMap<string, CrossSiteServedRoute> = new Map()
   const captured: CrossSiteCapturedRequest[] = []
   const listeners = new Set<(req: CrossSiteCapturedRequest) => void>()
-  let omitted = 0
+  const retention = new WitnessRetention('cross-site origin captured requests')
 
   const serveRoutes: CrossSiteOriginRequestHandler = host => {
     const origin = `${opts.scheme}//${host}`
@@ -214,17 +215,7 @@ export async function openCrossSiteOriginServer(
             capturedBody,
             receivedAt: crossSiteHostNow(),
           })
-          if (captured.length < CROSS_SITE_CDP_MAX_RECORDS) {
-            captured.push(record)
-          } else {
-            omitted += 1
-            if (omitted === 1) {
-              process.emitWarning(
-                `cross-site origin captured request ceiling (${CROSS_SITE_CDP_MAX_RECORDS}) reached; surplus omitted`,
-                { code: 'KOVO_CROSS_SITE_REQUEST_CAP' },
-              )
-            }
-          }
+          if (retention.admit(JSON.stringify(record))) captured.push(record)
           for (const listener of [...listeners]) listener(record)
           const route = routes.get(parsed.pathname)
           const status = route?.status ?? 200

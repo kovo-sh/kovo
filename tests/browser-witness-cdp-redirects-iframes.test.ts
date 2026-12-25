@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { CrossSiteOriginPageSession } from '../src/server/boundary/browser/cross-site-browser-session.ts'
-import { CROSS_SITE_CDP_MAX_RECORDS } from '../src/server/boundary/browser/cross-site-cdp-witness.ts'
+import { CROSS_SITE_WITNESS_BUDGET } from '../src/server/core/budgets/run-safety-budgets-witness.ts'
 import { crossSiteHostNow } from '../src/server/boundary/browser/browser-witness-wire-ledger.ts'
 import type {
   CrossSiteRecordedWireExchange,
@@ -514,20 +514,70 @@ describe('readers of a wire log with a hole', () => {
       assert.equal(judge(hole(victim))?.reasonCode, 'confirmed')
   })
 
-  test('a redirect hop past the record ceiling overflows the log', async () => {
-    const { recorder, emit, play } = await fakePage()
+  test('a redirect hop past the retention ceiling overflows the log, and nothing on it seals', async () => {
+    const { recorder, play } = await fakePage()
     const before = crossSiteHostNow()
-    for (let i = 1; i < CROSS_SITE_CDP_MAX_RECORDS; i += 1) {
-      const [method, params] = issue(`/a/${i}`, 'GET')
-      emit(method, { ...params, requestId: `a-${i}` })
-    }
     play([issue('/login', 'POST')])
     assert.equal(recorder.wireLog().kind, 'lossless')
-    play([issue('/cb', 'GET', { status: 303, announced: true })])
+    const [method, params] = issue('/cb', 'POST', { status: 307, announced: true })
+    const postData = 'x'.repeat(CROSS_SITE_WITNESS_BUDGET.maxRetainedBytes)
+    play([[method, { ...params, request: { ...(params['request'] as Params), postData } }]])
+    play([sentInfo([]), gotInfo(307), FINISHED])
     const log = recorder.wireLog()
     assert.deepEqual([log.kind, log.kind === 'overflow' && log.omitted], ['overflow', 1])
     const lastKept = Math.max(...log.exchanges.map(e => e.exchange.hostSpan.sent))
     assert.ok(before <= lastKept && log.kind === 'overflow' && log.since >= lastKept)
-    assert.ok(log.exchanges.every(e => !e.exchange.sealed))
+    assert.deepEqual(
+      log.exchanges.map(e => [new URL(e.exchange.url).pathname, e.exchange.sealed]),
+      [['/login', false]],
+    )
   })
+})
+
+// ---------------------------------------------------------------------------------------------
+// Retention
+// ---------------------------------------------------------------------------------------------
+
+describe('what the ledger retains', () => {
+  /** One whole load of `path`, answered as `mimeType`. */
+  const load = (path: string, type: string, mimeType: string): readonly Event[] => {
+    const [, request] = issue(path, 'GET')
+    const events: readonly Event[] = [
+      ['Network.requestWillBeSent', { ...request, type }],
+      sentInfo(['sid']),
+      gotInfo(200, { 'Content-Type': mimeType }),
+      ['Network.responseReceived', { hasExtraInfo: true, response: { status: 200, mimeType } }],
+      FINISHED,
+    ]
+    return events.map(([method, params]) => [method, { ...params, requestId: path }])
+  }
+
+  test('a page of 700 modules is witnessed whole, every hop sealed with its body', async () => {
+    const { recorder, play } = await fakePage()
+    for (let i = 0; i < 700; i += 1) play(load(`/m/${i}.js`, 'Script', 'text/javascript'))
+    play(load('/api/me', 'Fetch', 'application/json'))
+    assert.equal(await watchDrain(recorder)(), true)
+    const log = recorder.wireLog()
+    assert.deepEqual([log.kind, log.exchanges.length], ['lossless', 701])
+    assert.ok(
+      log.exchanges.every(e => e.exchange.sealed && e.exchange.responseEntity.kind === 'lossless'),
+    )
+  })
+
+  for (const [type, mimeType, read] of [
+    ['Image', 'image/png', false],
+    ['Font', 'font/woff2', false],
+    ['Media', 'video/mp4', false],
+    ['Image', 'image/svg+xml', true],
+    ['Image', 'application/json', true],
+    ['Fetch', 'image/png', true],
+    ['Image', '', true],
+  ] as const)
+    test(`a ${type} answered as "${mimeType}" seals with its body ${read ? 'read' : 'unread'}`, async () => {
+      const { recorder, play } = await fakePage()
+      play(load('/asset', type, mimeType))
+      assert.equal(await watchDrain(recorder)(), true)
+      const ex = recorder.exchanges()[0]!.exchange
+      assert.deepEqual([ex.sealed, ex.responseEntity.kind], [true, read ? 'lossless' : 'truncated'])
+    })
 })

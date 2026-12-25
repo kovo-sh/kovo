@@ -13,6 +13,8 @@
  * - Failed loads: `Network.loadingFailed` says what the page got, not what the target did (a fetch CORS keeps the page
  *   from reading was still sent and answered). A hop with both raw header records seals, marked `loadFailed`, with its
  *   body unread; one blocked before dispatch, or never answered, lacks a record and stays unsealed.
+ * - Retention: bounded by bytes (`witness-retention.ts`), never by a request count. Once a record or body does not fit, the
+ *   ledger has overflowed: later requests are dropped and counted, and no hop seals.
  *
  * Custody: cookie values are HMAC'd at receipt (`Cookie` / `Set-Cookie` lines keep names and attributes). The proxy
  * hop's own `Proxy-*` lines never reach the target and are not recorded.
@@ -23,9 +25,8 @@ import type {
   CrossSiteRecordedBody,
   CrossSiteWireExchange,
 } from '../../core/ports/browser-witness.ts'
+import { WitnessRetention } from './witness-retention.ts'
 
-// kovo-cap: physical:CROSS_SITE_CDP_WITNESS_RECORDS — per-session CDP request / OOPIF / postMessage records (surplus counted).
-export const CROSS_SITE_CDP_MAX_RECORDS = 512
 // kovo-cap: physical:CROSS_SITE_WIRE_RESPONSE_BODY — per-exchange response entity retained (over-ceiling = truncated).
 const CROSS_SITE_WIRE_RESPONSE_MAX_BYTES = 256 * 1024
 
@@ -122,10 +123,15 @@ interface Hop {
   readonly redirectFollowUp: boolean
   readonly sent: number
   /** The renderer's view of the response: its status and whether CDP announced a response ExtraInfo for it. */
-  answer: { readonly status: number | null; readonly announced: boolean } | null
+  answer: {
+    readonly status: number | null
+    readonly announced: boolean
+    /** Chromium's MIME type of the response (`''`: a redirect's, or unreported). */
+    readonly mimeType: string
+  } | null
   answeredAt: number | null
   done: number | null
-  /** The delivered entity's text (`null`: a redirect hop's, unread, unreadable or over-ceiling). */
+  /** The delivered entity's text (`null`: a redirect hop's, a binary asset's, unread, unreadable or over-ceiling). */
   text: string | null
 }
 
@@ -223,6 +229,16 @@ function chainSettled(chain: Chain): boolean {
 const isHttpUrl = (url: string | null): boolean =>
   url !== null && (url.startsWith('http://') || url.startsWith('https://'))
 
+/** An image, font or media load (CDP `Network.ResourceType`) that was also answered with such bytes: no text to read. */
+function binaryAsset({ resourceType, answer }: Hop): boolean {
+  if (resourceType !== 'image' && resourceType !== 'font' && resourceType !== 'media') return false
+  const mimeType = answer?.mimeType.toLowerCase() ?? ''
+  const [type] = mimeType.split('/')
+  // SVG is the one text format among them (RFC 7303 `+xml`).
+  if (mimeType.endsWith('+xml')) return false
+  return type === 'image' || type === 'font' || type === 'audio' || type === 'video'
+}
+
 /** The witnessed wire of one page and its OOPIFs (`onEvent` is the reducer; no CDP call but the body read). */
 export class CdpWireLedger {
   private readonly chains = new Map<string, Chain>()
@@ -231,7 +247,8 @@ export class CdpWireLedger {
   private readonly committed = new Map<string, string>()
   private readonly loading = new Set<string>()
   private readonly bodyReads = new Set<Promise<void>>()
-  /** Host time the first record past the ceiling was dropped. */
+  private readonly retention = new WitnessRetention('cross-site wire ledger')
+  /** Host time the first record or body past the retention ceiling was dropped. */
   private overflowedAt: number | null = null
   private omittedRequests = 0
 
@@ -249,7 +266,7 @@ export class CdpWireLedger {
     return this.overflowedAt === null ? 0 : Math.max(this.omittedRequests, 1)
   }
 
-  /** The requests past the ceiling and when the first was dropped (`null`: none was). */
+  /** The requests dropped past the ceiling and when it was reached (`null`: it was not). */
   overflow(): { readonly omitted: number; readonly since: number } | null {
     return this.overflowedAt === null ? null : { omitted: this.omitted(), since: this.overflowedAt }
   }
@@ -293,17 +310,21 @@ export class CdpWireLedger {
     const frameId = cdpStr(p.frameId)
     if (method === 'Network.requestWillBeSent' && id !== null) this.issue(session, id, p)
     else if (method === 'Network.requestWillBeSentExtraInfo' && id !== null)
-      this.chainOf(session, id)?.requestInfos.push(this.requestInfoOf(p))
+      this.keepInfo(this.chainOf(session, id)?.requestInfos, this.requestInfoOf(p))
     else if (method === 'Network.responseReceivedExtraInfo' && id !== null) {
-      const chain = this.chainOf(session, id)
-      chain?.responseInfos.push({
+      this.keepInfo(this.chainOf(session, id)?.responseInfos, {
         status: cdpNum(p.statusCode),
         lines: cdpHeaderLines(p.headers, this.hmac),
       })
     } else if (method === 'Network.responseReceived' && id !== null) {
       const hop = this.chains.get(id)?.hops.at(-1)
       if (hop === undefined) return
-      hop.answer = { status: cdpNum(cdpObj(p.response).status), announced: p.hasExtraInfo === true }
+      const response = cdpObj(p.response)
+      hop.answer = {
+        status: cdpNum(response.status),
+        announced: p.hasExtraInfo === true,
+        mimeType: cdpStr(response.mimeType) ?? '',
+      }
       hop.answeredAt ??= crossSiteHostNow()
     } else if (method === 'Network.loadingFinished' && id !== null) this.finish(session, id)
     else if (method === 'Network.loadingFailed' && id !== null) {
@@ -377,17 +398,24 @@ export class CdpWireLedger {
     return { lines: cdpHeaderLines(p.headers, this.hmac), attached, blocked }
   }
 
-  private full(): boolean {
-    const unissued = [...this.chains.values()].filter(c => c.hops.length === 0).length
-    if (this.issued.length + unissued < CROSS_SITE_CDP_MAX_RECORDS) return false
+  /** Hold `parts`, or overflow the ledger for good (nothing smaller is admitted later). */
+  private admit(...parts: readonly string[]): boolean {
+    if (this.overflowedAt === null && this.retention.admit(...parts)) return true
     this.overflowedAt ??= crossSiteHostNow()
-    return true
+    return false
+  }
+
+  /** A known chain's header record is kept even past the ceiling: its hop then still settles, though it never seals. */
+  private keepInfo<T extends RequestInfo | ResponseInfo>(infos: T[] | undefined, info: T): void {
+    if (infos === undefined) return
+    this.admit(...info.lines.flatMap(l => [l.name, l.value]))
+    infos.push(info)
   }
 
   private chainOf(session: CdpWitnessSession, requestId: string): Chain | null {
     const known = this.chains.get(requestId)
     if (known !== undefined) return known
-    if (this.full()) return null
+    if (!this.admit(requestId)) return null
     const chain: Chain = {
       requestId,
       target: session.target,
@@ -409,20 +437,20 @@ export class CdpWireLedger {
     const redirected = p.redirectResponse !== undefined
     // `data:` / `blob:` loads never leave the browser: they are no part of any wire.
     if (cdpStr(p.type) === 'WebSocket' || (!redirected && !isHttpUrl(url))) return
+    const postData = cdpStr(request.postData)
+    const admitted = this.admit(url ?? '', postData ?? '')
     const chain = this.chainOf(session, id)
     if (chain === null) return void (this.omittedRequests += 1)
     const now = crossSiteHostNow()
     const prior = chain.hops.at(-1)
     if (prior !== undefined && redirected) {
       const status = cdpNum(cdpObj(p.redirectResponse).status)
-      prior.answer = { status, announced: p.redirectHasExtraInfo === true }
+      prior.answer = { status, announced: p.redirectHasExtraInfo === true, mimeType: '' }
       prior.answeredAt ??= now
       prior.done = now
     } else if (prior !== undefined || redirected) chain.reissued = true
-    // A chain known only by its early ExtraInfo already holds the record its first hop takes.
-    if (prior !== undefined && this.full()) return void (this.omittedRequests += 1)
+    if (!admitted) return void (this.omittedRequests += 1)
     const frameId = cdpStr(p.frameId)
-    const postData = cdpStr(request.postData)
     const mediaType = Object.entries(cdpObj(request.headers)).find(
       ([name]) => name.toLowerCase() === 'content-type',
     )?.[1]
@@ -457,6 +485,7 @@ export class CdpWireLedger {
     const hop = chain.hops.at(-1)
     if (hop === undefined) return
     hop.done = crossSiteHostNow()
+    if (this.overflowedAt !== null || binaryAsset(hop)) return
     const read: Promise<void> = this.readBody(session, id, hop).finally(() => {
       this.bodyReads.delete(read)
       this.wake()
@@ -471,7 +500,9 @@ export class CdpWireLedger {
       const raw = cdpStr(res.body)
       if (raw === null) return
       const bytes = Buffer.from(raw, res.base64Encoded === true ? 'base64' : 'utf8')
-      if (bytes.byteLength <= CROSS_SITE_WIRE_RESPONSE_MAX_BYTES) hop.text = bytes.toString('utf8')
+      if (bytes.byteLength > CROSS_SITE_WIRE_RESPONSE_MAX_BYTES) return
+      const text = bytes.toString('utf8')
+      if (this.admit(text)) hop.text = text
     } catch (err) {
       // CDP keeps no body for some loads (e.g. a replaced navigation): the entity stays unread.
       process.emitWarning(`cross-site wire witness: response body unread: ${String(err)}`, {

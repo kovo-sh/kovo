@@ -11,7 +11,7 @@ import {
   readCompleteBrokerBody,
 } from '../transport/broker-response-custody.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
-import { stableAuthDocument } from './session-liveness.ts'
+import { stableAuthDocument } from './stable-auth-document.ts'
 import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
 import type { RateLimitAnswer } from './sign-in-rate-limit.ts'
 
