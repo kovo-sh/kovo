@@ -228,6 +228,8 @@ export interface BrokerHttpRequest {
    */
   onRawResponse?: (raw: {
     body: string
+    /** The exact decoded bytes `body` is the UTF-8 view of (cut where it is). */
+    rawBytes: Buffer
     /** The broker cut `body` at its ceiling: narrow via `readCompleteBrokerBody` before reading it as whole. */
     bodyTruncated: boolean
     /** The whole decoded body behind a cut `body` (`wholeBodyMaxBytes`): for a page to load, never for evidence. */

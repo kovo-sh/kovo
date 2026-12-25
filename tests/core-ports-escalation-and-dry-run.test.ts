@@ -18,11 +18,7 @@ import {
   KOVO_SHARED_DIR,
   RECEIPT_CAPSULES_SUBDIR,
 } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
-import {
-  asLegacySandboxExecResult,
-  inlineSandboxExecResult,
-  spilledSandboxExecResult,
-} from './helpers/sandbox-exec-result.ts'
+import { inlineSandboxExecResult, spilledSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 function escalationPort() {
   return createConfirmedEscalation({
@@ -84,7 +80,7 @@ describe('RuntimeSandboxExecOutcome union invariants', () => {
     assert.equal(r.truncated, false)
     assert.equal(r.totalBytes, 7)
     assert.equal('outputPath' in r, false)
-    assert.equal(asLegacySandboxExecResult(r).stdout, 'ok\n')
+    assert.equal(r.stdout, 'ok\n')
   })
 
   test('spilled arm: empty inline streams, absolute outputPath, head / tail slices', () => {
@@ -98,7 +94,6 @@ describe('RuntimeSandboxExecOutcome union invariants', () => {
     assert.equal(r.stdout, '')
     assert.equal(r.stderr, '')
     assert.ok(r.outputPath.startsWith('/'))
-    assert.equal(asLegacySandboxExecResult(r).outputPath, r.outputPath)
   })
 
   test('exhaustive narrowing on `truncated` reaches every arm', () => {

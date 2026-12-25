@@ -55,7 +55,7 @@ describe('fx-1 worker session handles', () => {
     await session![Symbol.asyncDispose]!()
     await session!.close()
     assert.equal(docker.removed.length, removedCount, 'asyncDispose / close after teardown are no-ops')
-    await assert.rejects(session!.shellExec!({ command: 'true' }, new AbortController().signal), /closed/)
+    await assert.rejects(session!.shellExec({ command: 'true' }, new AbortController().signal), /closed/)
   })
 
   it('`await using` disposes a LinuxWorkerBackend session directly', async t => {

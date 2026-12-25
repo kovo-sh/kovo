@@ -142,7 +142,7 @@ test('shell_exec: >64 KiB output spills to scratch without terminating the worke
   }
   const backend = new LinuxWorkerBackend({ runId: 'run-v6-verify-ipc' })
   const session = await backend.openSession(randomUUID(), AbortSignal.timeout(90_000))
-  const shell = session.shellExec!.bind(session)
+  const shell = session.shellExec.bind(session)
   try {
     // A genuinely large output: the combined stream spills to the worker scratch (head/tail + outputPath) instead of
     // tripping the host's 64 KiB NDJSON line guard.

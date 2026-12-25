@@ -27,10 +27,10 @@
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join, posix } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { assertNever } from '../../../shared/run-status.ts'
 import { DEFAULT_UNPRIVILEGED_LAB_USER, LAB_PROXY_IMAGE_DEFAULT } from '../../lab-proxy.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
+import { removeDockerArtifact } from '../sandbox/container-supervisor-proxy-denial.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
   connectForkBridgePeers,
@@ -43,6 +43,7 @@ import { forgetAttachForkArtifact, writeAheadAttachFork } from './lab-attach-for
 import type { AttachMount } from './lab-attach-fork-launch.ts'
 import type { ClonedServerWarmReset } from './lab-fork-warm-reset.ts'
 import type { LoopbackBind } from './lab-fork-origin.ts'
+import { readyOrExit } from './lab-fork-ready.ts'
 import { shortId } from './lab-db-anchor.ts'
 import {
   copyIntoLabVolumeClone,
@@ -506,27 +507,24 @@ export interface ForkIsolation {
   readonly resolver: LabContainerResolver
 }
 
-/** Poll `argv` (an admitted `exec` readiness probe) until it succeeds; throws its last failure at the deadline. */
-async function waitUntilReady(
+/** {@link readyOrExit} on one fixed probe; a clone that never answers is fatal to the fork. */
+async function requireReady(
   io: ForkIo,
-  argv: string[],
-  readyTimeoutMs: number,
+  input: { readonly containerName: string; readonly argv: string[]; readonly timeoutMs: number },
   signal: AbortSignal,
 ): Promise<void> {
-  const deadline = Date.now() + readyTimeoutMs
-  for (;;) {
-    signal.throwIfAborted()
-    try {
-      await io.docker(argv, AbortSignal.any([signal, AbortSignal.timeout(readyTimeoutMs)]))
-      return
-    } catch (err) {
-      if (Date.now() >= deadline)
-        throw new Error(`lab fork server: ${argv[1]} not ready after ${readyTimeoutMs}ms`, {
-          cause: err,
-        })
-    }
-    await delay(150, undefined, { signal })
-  }
+  const { containerName, timeoutMs } = input
+  const outcome = await readyOrExit(io.docker, {
+    containerName,
+    probeArgv: async () => input.argv,
+    timeoutMs,
+    attemptTimeoutMs: timeoutMs,
+    signal,
+  })
+  if (outcome.kind === 'timed_out')
+    throw new Error(`lab fork server: ${containerName} not ready after ${timeoutMs}ms`, {
+      cause: outcome.lastError,
+    })
 }
 
 /**
@@ -554,9 +552,9 @@ function clonedServerRunArgs(
 
 /**
  * Create the fork's `--internal` bridge, start its own sinkhole first when the plan names one, and, for every frozen
- * server at once, clone its `S_0` volume, serve the clone ONLY on that bridge and wait until it is ready; then dual-home every
- * attested bridgeable live peer onto it (`lab-fork-pg-bridge.ts`). Every resource lands in `ledger` (the caller
- * reaps it with {@link stopForkIsolation} whatever fails).
+ * server at once, clone its `S_0` volume, serve the clone ONLY on that bridge and wait until it is ready; then
+ * dual-home every attested bridgeable live peer onto it (`lab-fork-pg-bridge.ts`). Every resource lands in `ledger`
+ * (the caller reaps it with {@link stopForkIsolation} whatever fails).
  */
 export async function startForkIsolation(
   io: ForkIo,
@@ -576,6 +574,8 @@ export async function startForkIsolation(
   // The one lab-bridge path: an allocator-pinned `10.220.0.0/18` block, `inhibit_ipv4` (no host gateway address).
   // The bridge holds the fork app, one clone per server and each bridged peer (relay + sinkhole ride the infra headroom).
   const owner = labOwnerLabelArgs(io.supervisor.ownerExtraLabels())
+  // Ledgered before it is created: an aborted `network create` may still leave the bridge for the reaper to remove.
+  ledger.created.push({ kind: 'network', name: network })
   const { subnet } = await createLabNetworkOnSubnetSlot({
     docker: io.docker,
     runId,
@@ -584,7 +584,6 @@ export async function startForkIsolation(
     extraLabelArgs: ['--label', `${LAB_LABELS.role}=fork`, ...owner],
     signal,
   })
-  ledger.created.push({ kind: 'network', name: network })
   let resolver: LabContainerResolver
   switch (input.resolver.kind) {
     case 'engine_internal':
@@ -607,11 +606,8 @@ export async function startForkIsolation(
     await createLabVolumeClone(io.docker, { volumeName: volume, labels }, signal)
     const into = {
       kind: 'volume',
-      volumeName: volume,
-      volumeNonce: '',
-      dataDir: spec.dataMount,
-      baselineVolume: null,
-      user: spec.user,
+      ...{ volumeName: volume, volumeNonce: '', baselineVolume: null },
+      ...{ dataDir: spec.dataMount, user: spec.user },
     } as const
     const context = `lab fork ${adapter.engine} S_0 clone`
     const copy = { into, fromVolume: s0.volume, imageName: spec.image, labels, context }
@@ -622,7 +618,9 @@ export async function startForkIsolation(
     writeAheadAttachFork(io.supervisor, runId, { kind: 'container', name })
     ledger.created.push({ kind: 'container', name })
     await io.docker(argv, signal)
-    await waitUntilReady(io, adapter.readinessProbe(name, spec), input.readyTimeoutMs, signal)
+    const probe = adapter.readinessProbe(name, spec)
+    const wait = { containerName: name, argv: probe, timeoutMs: input.readyTimeoutMs }
+    await requireReady(io, wait, signal)
     return { live: spec.live, container: name }
   }
   const clones = await settleForkSteps(input.servers.map(serve), 'lab fork server clones', signal)
@@ -726,7 +724,9 @@ export async function startForkIngressRelay(
   const probeJs =
     `const s=require('net').connect(${port},'127.0.0.1',()=>{s.end();process.exit(0)});` +
     "s.on('error',()=>process.exit(1))"
-  await waitUntilReady(io, ['exec', name, 'node', '-e', probeJs], input.readyTimeoutMs, signal)
+  const probe = ['exec', name, 'node', '-e', probeJs]
+  const wait = { containerName: name, argv: probe, timeoutMs: input.readyTimeoutMs }
+  await requireReady(io, wait, signal)
   // Ledgered before it connects, after the container: the reaper detaches the relay, then removes it, then the bridge.
   ledger.created.push({ kind: 'attachment', network: input.forkNetwork, container: name })
   await io.docker(['network', 'connect', input.forkNetwork, name], signal)
@@ -746,9 +746,8 @@ const REAP_PHASE: Readonly<Record<ForkResource['kind'], number>> = {
 /**
  * Reap every resource `ledger` holds, phase by phase ({@link REAP_PHASE}; newest first within one): the sinkhole's host
  * stream closed, bridged peers and the relay detached, containers through the supervisor, then volumes and the sensor
- * dir, then the bridge, which every endpoint has left by then,
- * dropping each from the ledger and the run record once gone; rejects with every failure (idempotent). A bridge with
- * a peer that failed to detach is never removed: it stays ledgered (and in the run record) for a retry or recovery.
+ * dir, then the bridge, which every endpoint has left by then. Each leaves the ledger and the run record once gone;
+ * rejects with every failure (idempotent). A bridge whose peer failed to detach stays ledgered for a retry or recovery.
  */
 export async function stopForkIsolation(io: ForkIo, ledger: ForkLedger): Promise<void> {
   const failures: unknown[] = []
@@ -768,7 +767,11 @@ export async function stopForkIsolation(io: ForkIo, ledger: ForkLedger): Promise
         case 'network':
           if (pinned.has(resource.name))
             throw new Error(`network rm ${resource.name} skipped: a bridged peer failed to detach`)
-          await io.docker(['network', 'rm', resource.name], signal)
+          if (
+            (await removeDockerArtifact(io.docker, ['network', 'rm', resource.name], new Set())) ===
+            'retained'
+          )
+            throw new Error(`lab fork server: network ${resource.name} was not removed`)
           releaseLabNetworkSubnet(resource.name)
           break
         case 'attachment':

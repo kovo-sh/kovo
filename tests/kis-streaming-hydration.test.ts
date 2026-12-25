@@ -7,6 +7,7 @@
  *      references within and across capsules, and `settleRunSessionLeads` streams through it (then disposes it);
  *   3. the Tier 2 Judged pass hydrates ONLY its leads' snapshots (zero reads for an unreferenced run capsule).
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -408,7 +409,7 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
     },
   } as unknown as JudgedPassSession
   const attorney: AttorneyPort = {
-    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: brief => {
       argued.push(brief.leadId)
       return Promise.resolve({ kind: 'text_only' } as unknown as Awaited<

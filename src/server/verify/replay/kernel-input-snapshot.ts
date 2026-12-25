@@ -8,16 +8,10 @@
  *
  * Diagnostic data only: snapshots never feed a finding, receipt, or verdict.
  */
-import type {
-  BrowserCrossOriginReadWitness,
-  BrowserNavCarrier,
-  HeaderContractInput,
-  HeaderContractVerdict,
-} from '../../kernel/index.ts'
+import type { BrowserCrossOriginReadWitness, BrowserNavCarrier } from '../../kernel/index.ts'
 import type { HostVerifiedExchangeWitness } from '../../kernel/support/host-exchange-witness.ts'
-import type { WireHeadersLike, WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
+import type { WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
 import type {
-  HostCanaryMintRecord,
   IntraTenantRbacExchange,
   IntraTenantRbacInput,
   IntraTenantRbacVerdict,
@@ -45,33 +39,23 @@ import {
 import type { RunGrantIsolationCustody } from '../coding-prove/prove-prior-run-custody.ts'
 import {
   decodeKisPlantedRow,
-  encodeKisPlantedRow,
   KIS_PLANTED_ROW_CUSTODY_TAG,
-  liveMintPlantedRowSlot,
   type KisPlantedRowFields,
 } from './kis-planted-row-codec.ts'
-import { mintRecordDrawOf } from '../../kernel/support/formatted-canary-custody.ts'
-import {
-  decodeKisMintCustody,
-  encodeKisMintDraw,
-  type KisMintCustodyFields,
-} from './kis-mint-custody-codec.ts'
+import { decodeKisMintCustody, type KisMintCustodyFields } from './kis-mint-custody-codec.ts'
 import { KIS_SNAPSHOT_JSON_CEILING } from '../../run-safety-budgets.ts'
 import { resealHostBindingLedger } from '../coding-prove/binding-ledger-canonical.ts'
 import type { SealedHostBindingLedger } from '../../kernel/support/binding-ledger-types.ts'
-import { isKisBindingLedger } from './kis-binding-ledger-capsule.ts'
+import { isKisBindingLedger, isRec } from './kis-capsule-arms.ts'
 import {
   decodeKisTenantHierarchy,
   encodeKisTenantHierarchy,
   type KisTenantHierarchy,
 } from './kis-tenant-hierarchy-codec.ts'
-import type { CausalProofFacadeResult } from '../../kernel/index.ts'
 import {
   capsuleFactViewOf,
-  capturedLedgerArm,
+  capsuleRunWideClaimOf,
   headerContractRemintable,
-  kisWireExchange,
-  kisWireWitness,
   scenarioCapsuleParses,
   withCapsuleArmIdentities,
   type KisScenarioSnapshotV1,
@@ -85,9 +69,6 @@ import {
   type KisExchangeResolver,
 } from './kis-v3-store-codec.ts'
 import {
-  causalCapsuleCanaryValues,
-  causalCapsuleClaimsOf,
-  causalKisVerdictOf,
   isKisCausalCapsule,
   KIS_CAUSAL_ORACLE,
   KIS_CAUSAL_SCHEMA_VERSION,
@@ -99,6 +80,8 @@ import { recordKernelCall, replayKernelRecord, replayRecordWith } from './kis-ke
 
 import {
   anchorsVictimSetup,
+  kisCanariesOfLedger,
+  ownFkWitnessClaimOf,
   windowPremises,
   windowStamps,
 } from './kernel-input-snapshot-hydrator.ts'
@@ -106,16 +89,19 @@ import {
 export { recordKernelCall, replayKernelRecord } from './kis-kernel-record.ts'
 export {
   headerMapToLines,
+  hydrateCausalProofInput,
   hydrateFlowCanaryInput,
+  hydrateHeaderContractInput,
   hydrateIntraTenantRbacInput,
   hydrateTenancyCanaryInput,
+  kernelFamilyOf,
+  kisCanariesOfLedger,
+  type KisKernelFamily,
 } from './kernel-input-snapshot-hydrator.ts'
 export {
-  hydrateCausalProofInput,
-  hydrateHeaderContractInput,
-  kernelFamilyOf,
-  type KisKernelFamily,
-} from './kis-capsule-hydrate.ts'
+  captureCausalProofSnapshot,
+  captureHeaderContractSnapshot,
+} from './kis-extended-capsules.ts'
 
 export const KIS_SCHEMA_VERSION = 1 as const
 export { KIS_ARM_IDENTITY_SCHEMA_VERSION } from './kis-arm-identity.ts'
@@ -142,6 +128,11 @@ export interface KisFact extends KisWindowStamps {
   readonly method: string
   readonly path: string
   readonly query?: Readonly<Record<string, string>>
+  /**
+   * The recorded query as ordered wire pairs, exactly when a name repeats (`?tag=a&tag=b`): a single-value `query`
+   * record cannot carry it, so it is absent then. Every reader takes `kisQueryPairsOf` / `kisLosslessPathOf`.
+   */
+  readonly queryPairs?: readonly (readonly [name: string, value: string])[]
   readonly requestHeaders?: NonNullable<HeaderBag>
   readonly requestBody?: unknown
   readonly status: number
@@ -364,8 +355,6 @@ export type KisWindowStamps = Pick<
   TenancyCanaryExchange,
   'factLogSeq' | 'evidenceInvalid' | 'attestedAuthHeaders'
 > & { readonly jarLineage?: JarLineage }
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
 /** The sealed fact of one kernel exchange view (every capture's one projection). */
 export function kisFactOf(ex: OracleExchange): KisFact {
   return {
@@ -491,20 +480,6 @@ function exchangeFamilySnapshot(
   }
 }
 
-/** The witness's fact-id claim (each arm's fact is captured beside it). */
-function ownFkWitnessClaimOf(
-  w: NonNullable<TenancyCanaryInput['secondaryFkAttachWitness']>,
-): KisOwnFkWitnessClaim {
-  const [a1, a2] = w.ownWrites
-  return {
-    ownFkId: w.ownFkId,
-    ownWrites: [
-      { exchange: a1.exchange.exchangeId, canary: a1.canary },
-      { exchange: a2.exchange.exchangeId, canary: a2.canary },
-    ],
-    controlAfterRead: w.controlAfterRead.exchangeId,
-  }
-}
 export function captureTenancyCanarySnapshot(
   input: TenancyCanaryInput,
   verdict: TenancyCanaryVerdict,
@@ -545,22 +520,6 @@ export function captureTenancyCanarySnapshot(
   })
 }
 
-/** The capsule canaries of a kernel host mint ledger (tenancy and RBAC share this one codec). */
-export function kisCanariesOfLedger(
-  ledger: readonly HostCanaryMintRecord[] | undefined,
-): KisCanary[] {
-  return (Array.isArray(ledger) ? ledger : []).map((m: HostCanaryMintRecord) => ({
-    value: m.canary,
-    purpose: m.purpose,
-    ownerPersona: m.ownerPersona,
-    ownerTenant: m.ownerTenant,
-    mintedInExchangeId: m.mintedInExchangeId ?? null,
-    mintedSeq: m.mintedSeq ?? null,
-    ...encodeKisPlantedRow(liveMintPlantedRowSlot(m)),
-    ...encodeKisMintDraw(mintRecordDrawOf(m)),
-  }))
-}
-
 export function captureIntraTenantRbacSnapshot(
   input: IntraTenantRbacInput,
   verdict: IntraTenantRbacVerdict,
@@ -591,133 +550,6 @@ export function captureIntraTenantRbacSnapshot(
       ...(input.readbackField !== undefined ? { readbackField: input.readbackField } : {}),
     },
   })
-}
-
-/** One `kernel.evaluateCausalProof` evaluation (the exact settled request) + its verdict, as a `schemaVersion: 3` capsule. */
-export function captureCausalProofSnapshot(
-  request: KisCausalProofInput,
-  result: CausalProofFacadeResult,
-  meta: KisCaptureMeta = {},
-): KisCausalSnapshotV3 {
-  const v = causalKisVerdictOf(result)
-  const personas = new Map((meta.personas ?? []).map(p => [p.handle, p]))
-  for (const { actorPersona: h } of request.ledger) {
-    if (h && !personas.has(h)) personas.set(h, { handle: h, tenantRef: null, role: null })
-  }
-  const canaries = causalCapsuleCanaryValues(request).map((value): KisCanary => ({
-    value,
-    purpose: 'causal_delta_mint',
-    ownerPersona: 'host',
-    ownerTenant: null,
-    mintedInExchangeId: null,
-    mintedSeq: null,
-  }))
-  return {
-    schemaVersion: KIS_CAUSAL_SCHEMA_VERSION,
-    armIdentitySchemaVersion: KIS_ARM_IDENTITY_SCHEMA_VERSION,
-    oracle: KIS_CAUSAL_ORACLE,
-    opId: meta.opId ?? null,
-    outcome: outcomeOf(v.confirmed),
-    reasonCode: v.reasonCode,
-    failedStage: meta.failedStage ?? null,
-    facts: [],
-    personas: [...personas.values()],
-    claims: {
-      ...causalCapsuleClaimsOf(request),
-      transcript: request.ledger.map(e => e.exchangeId),
-    },
-    canaries,
-    policyPremise: null,
-    verdict: {
-      confirmed: v.confirmed,
-      reasonCode: v.reasonCode,
-      rejectedBy: v.reasonCode,
-      reason: v.reason,
-    },
-    // systemic-7f3a7c1298: every ledger arm records its identity explicitly (a live arm with none: `fact_log_unbound`).
-    causal: { ...request, ledger: request.ledger.map(capturedLedgerArm) } as KisCausalProofInput,
-  }
-}
-
-/** One `header_contract` kernel evaluation (the exact evaluated input, browser witness included) + its verdict. */
-export function captureHeaderContractSnapshot(
-  input: HeaderContractInput,
-  verdict: HeaderContractVerdict,
-  meta: KisCaptureMeta = {},
-): KisHeaderContractSnapshotV1 {
-  const cors = input.mode === 'cors_credentialed_read'
-  const headerContract: KisHeaderContractInput = cors
-    ? {
-        mode: input.mode,
-        canaryOrigin: input.canaryOrigin,
-        victimRead: kisWireExchange(input.victimRead),
-        anonControl: kisWireExchange(input.anonControl),
-        browserExecWitness: input.browserExecWitness
-          ? {
-              ...input.browserExecWitness,
-              hostWitness: kisWireWitness(input.browserExecWitness.hostWitness),
-            }
-          : null,
-      }
-    : {
-        mode: input.mode,
-        canaryOrigin: input.canaryOrigin,
-        variantProbe: kisWireExchange(input.variantProbe),
-        benignControl: kisWireExchange(input.benignControl),
-        transcript: input.transcript.map(kisWireExchange),
-        browserNavWitness: input.browserNavWitness
-          ? {
-              ...input.browserNavWitness,
-              hostWitness: kisWireWitness(input.browserNavWitness.hostWitness),
-            }
-          : null,
-      }
-  const arms =
-    headerContract.mode === 'cors_credentialed_read'
-      ? [headerContract.victimRead, headerContract.anonControl]
-      : [headerContract.variantProbe, ...headerContract.transcript]
-  const personas = new Map((meta.personas ?? []).map(p => [p.handle, p]))
-  for (const { principal: h } of arms) {
-    if (h && h !== 'anonymous' && !personas.has(h))
-      personas.set(h, { handle: h, tenantRef: null, role: null })
-  }
-  const id = (e: KisWireExchange) => e.hostWitness.signedExchangeId
-  return {
-    schemaVersion: KIS_SCHEMA_VERSION,
-    armIdentitySchemaVersion: KIS_ARM_IDENTITY_SCHEMA_VERSION,
-    oracle: 'header_contract',
-    opId: meta.opId ?? null,
-    outcome: outcomeOf(verdict.confirmed),
-    reasonCode: verdict.rejectedBy,
-    failedStage: meta.failedStage ?? null,
-    facts: [],
-    personas: [...personas.values()],
-    claims:
-      headerContract.mode === 'cors_credentialed_read'
-        ? {
-            mode: headerContract.mode,
-            probe: id(headerContract.victimRead),
-            controls: [],
-            anonControls: [id(headerContract.anonControl)],
-            transcript: null,
-          }
-        : {
-            mode: headerContract.mode,
-            probe: id(headerContract.variantProbe),
-            controls: [id(headerContract.benignControl)],
-            anonControls: [],
-            transcript: headerContract.transcript.map(id),
-          },
-    canaries: [],
-    policyPremise: null,
-    verdict: {
-      confirmed: verdict.confirmed,
-      reasonCode: verdict.rejectedBy,
-      rejectedBy: verdict.rejectedBy,
-      reason: verdict.reason,
-    },
-    headerContract,
-  }
 }
 
 /** Persisted layout a capsule was read from: v1 plain JSON / v2 `kis-tagged/v1` (both upcast on read) / v3 `kis-cas/v3`. */
@@ -783,7 +615,10 @@ export function readKernelInputSnapshot(
   // The Tier 2 fact view of a causal / header-contract / scenario capsule is derived from its one persisted kernel input
   // (`parsed`: each arm decodes once under `schema`, so an armed pre-W1 marker is never re-decoded as a recorded one).
   const view = capsuleFactViewOf(parsed, schema)
-  const snapshot = view === null ? armed : { ...armed, facts: view }
+  const snapshot =
+    view === null
+      ? armed
+      : { ...armed, facts: view, claims: { ...armed.claims, ...capsuleRunWideClaimOf(parsed) } }
   // OB-W1C: the recorded binding ledger re-sealed into the live seal's canonical host order (the identical value).
   if (recorded === undefined) return { ok: true, snapshot, storage }
   return {

@@ -51,17 +51,14 @@ function silentSessionDocker() {
 describe('runtime lifecycle + sandbox resource cleanup', () => {
   test('a session open drops its container tracking when repo staging throws', async t => {
     using _env = withEnv({ KOVO_WORKER_AUTO_PULL: undefined })
-    class StagingThrowsBackend extends LinuxWorkerBackend {
+    class ProbeBackend extends LinuxWorkerBackend {
       get trackedContainers(): number {
         return this.activeContainers.size
-      }
-      protected override acquireReposForCall(): never {
-        throw new Error('repo staging failed')
       }
     }
     const { runner, spawner } = silentSessionDocker()
     const calls: string[][] = []
-    const backend = new StagingThrowsBackend({
+    const backend = new ProbeBackend({
       dockerRunner: async (args, signal) => {
         calls.push(args)
         return runner(args, signal)
@@ -71,8 +68,10 @@ describe('runtime lifecycle + sandbox resource cleanup', () => {
     t.after(() => backend.closeWarmPool())
     for (let i = 0; i < 2; i += 1) {
       await assert.rejects(
-        backend.openSession('asgn-staging', new AbortController().signal),
-        /repo staging failed/,
+        backend.openSession('asgn-staging', new AbortController().signal, {
+          reposDir: import.meta.filename, // a file, not a checkout: staging throws
+        }),
+        /must be an existing directory/,
       )
       assert.equal(backend.trackedContainers, 0, 'the container name is untracked after the throw')
     }
@@ -142,7 +141,7 @@ describe('runtime lifecycle + sandbox resource cleanup', () => {
     const session = await backend.openSession('asgn-timeout', new AbortController().signal)
     const op = new AbortController()
     t.mock.timers.enable({ apis: ['setTimeout'] })
-    const pending = session.shellExec!({ command: 'true', timeoutMs: 1_000 }, op.signal)
+    const pending = session.shellExec({ command: 'true', timeoutMs: 1_000 }, op.signal)
     const rejected = assert.rejects(pending, /timed out/)
     for (let i = 0; i < 5 && getEventListeners(op.signal, 'abort').length === 0; i += 1)
       await Promise.resolve()

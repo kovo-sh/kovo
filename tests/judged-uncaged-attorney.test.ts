@@ -8,6 +8,7 @@
  *      `HEAD` moved mid-call never verify; comment / Markdown lines are rejected; code, YAML and annotations verify;
  *   4. a Judged verdict is persisted only to `policy_corroborated_assessments` with `ciExitPolicy === 0`.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import { bothRoles } from './helpers/review-offer.ts'
@@ -102,7 +103,7 @@ const verdictOf = (repo: PinnedRepo, cite: SpanCitation): string => {
 
 /** A stub attorney that submits a violation citing `citations` (the live port runs an LLM in a sandbox). */
 const stubPort = (citations: readonly SpanCitation[], seen: string[] = []): AttorneyPort => ({
-  spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+  spanClaims: SCRIPTED_SPAN_CLAIMS,
   argue: async brief => {
     seen.push(brief.caseFile)
     return {

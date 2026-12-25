@@ -52,6 +52,7 @@ import { machineCode } from './prove-terminal-evidence.ts'
 import { wireSwapMint } from './prove-handle-subst.ts'
 import type { ProveConsoleBuffer } from './prove-console.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
+import { newRoundOrderClock, type RoundOrderClock } from './prove-host-order.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 import { ExploreStateError } from './prove-explore-state.ts'
 import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
@@ -251,6 +252,10 @@ export interface RoundState {
   /** Real broker OOB canaries minted this proof round (explore rounds mint none). */
   readonly oobMints: ProveOobMint[]
   seq: number
+  /** The round's ONE causal clock (`prove-host-order.ts`), shared by reference with every sub-round. */
+  readonly hostClock: RoundOrderClock
+  /** Subscribers of the round jar's rotations (`onRoundJarRotated`), shared with every sub-round: one session, one jar. */
+  readonly jarRotationListeners: Set<(origin: string) => void>
   /** Script signal: aborted on timeout or when the script phase ends; NEVER re-armed (host phases own theirs). */
   readonly signal: AbortSignal
   /** The round's ONE deadline (script phase, cleanups, realm microtask drains), paused while queued for a lease. */
@@ -362,9 +367,11 @@ export interface RoundDbSnapshotLedger {
   createBracket: DbCreateBracket | null
 }
 
-/** Fresh, empty round-scoped browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
+/** Fresh, empty round-scoped clock and browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
 export const newRoundExecLedgers = (): Pick<
   RoundState,
+  | 'hostClock'
+  | 'jarRotationListeners'
   | 'browserAttestations'
   | 'browserExecNonces'
   | 'deltaMints'
@@ -376,6 +383,8 @@ export const newRoundExecLedgers = (): Pick<
   | 'fork'
   | 'jarSnapshots'
 > => ({
+  hostClock: newRoundOrderClock(),
+  jarRotationListeners: new Set(),
   browserAttestations: [],
   browserExecNonces: [],
   deltaMints: new Map(),
@@ -396,6 +405,34 @@ export const newRoundExecLedgers = (): Pick<
   fork: newSharedRoundForkLedger(),
   jarSnapshots: new Map(),
 })
+
+/** The ledgers a sub-round never shares silently: each caller names its own copy (or its parent's). */
+type SubRoundLedgers = Pick<
+  RoundState,
+  'exchanges' | 'canaries' | 'bindings' | 'browserAttestations'
+>
+
+/**
+ * THE sub-round constructor: `parent` under its `own` ledgers. The causal clock and jar-rotation listeners are the
+ * parent's objects, so the copy shares them; `seq` is a plain number that several channels increment in place, so it is
+ * bridged to the parent's (a copied value would mint colliding `seq` / `x<seq>` ids).
+ */
+export function subRoundOf(
+  parent: RoundState,
+  own: SubRoundLedgers,
+  onCounter: (name: string) => void,
+): RoundState {
+  const sub: RoundState = { ...parent, ...own }
+  Object.defineProperty(sub, 'seq', {
+    get: () => parent.seq,
+    set: (v: number) => {
+      parent.seq = v
+    },
+    enumerable: true,
+  })
+  onCounter('coding_prove.host_clock.sub_round_shared')
+  return sub
+}
 
 /**
  * Close every socket the round still holds and empty the set. Every close is attempted; close failures are

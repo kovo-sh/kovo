@@ -80,7 +80,10 @@ type RequestBodyView =
   | { readonly kind: 'opaque' }
   | { readonly kind: 'absent' }
 
-type BodyExchange = Pick<RecordedRoundExchange, 'requestJson' | 'requestBody' | 'requestHeaders'>
+type BodyExchange = Pick<
+  RecordedRoundExchange,
+  'requestJson' | 'requestBody' | 'requestHeaders' | 'wireRequestBody'
+>
 
 const contentTypeOf = (headers: BodyExchange['requestHeaders']): string | undefined =>
   Object.entries(headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1]

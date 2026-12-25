@@ -3,10 +3,7 @@
  * arm (full streams, no spill pointer) and one spilled arm (empty streams + head / tail / `outputPath`). Fakes build
  * results here instead of ad-hoc partial object literals, so an illegal half-spilled shape is a `tsc` error.
  */
-import type {
-  RuntimeSandboxExecOutcome,
-  RuntimeSandboxExecResult,
-} from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import type { RuntimeSandboxExecOutcome } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 
 type InlineArm = Extract<RuntimeSandboxExecOutcome, { readonly truncated: false }>
 type SpilledArm = Extract<RuntimeSandboxExecOutcome, { readonly truncated: true }>
@@ -40,7 +37,3 @@ export function spilledSandboxExecResult(
     truncated: true,
   }
 }
-
-/** Compile-time bridge: every ADT arm is a legacy `RuntimeSandboxExecResult` (out-of-lease consumers keep reading it). */
-export const asLegacySandboxExecResult = (r: RuntimeSandboxExecOutcome): RuntimeSandboxExecResult =>
-  r

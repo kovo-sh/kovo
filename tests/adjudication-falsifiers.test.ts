@@ -500,7 +500,7 @@ function tier2Of(c: Tier2Case): string {
     text: 't',
   }
   const checks = reply.citations.map(() => ({ kind: 'verified' as const, span }))
-  // Not a fresh literal at the call: the cutover makes the last three members required, today none is read.
+  // Not a fresh literal at the call: the mint reads the span claim from `outcome`.
   const input = {
     operation: 'PATCH /api/members/:id',
     packetSha256: '',
@@ -533,7 +533,7 @@ const UNSOUND: readonly (readonly [string, Tier2Case])[] = [
   ],
 ]
 for (const [name, unsound] of UNSOUND)
-  lands('casefile_cutover', `G3: the pure Tier 2 mint abstains on ${name}`, () => {
+  lands('conviction_core', `G3: the pure Tier 2 mint abstains on ${name}`, () => {
     assert.equal(tier2Of(unsound), 'abstain')
   })
 
@@ -941,7 +941,7 @@ lands(
     assert.equal(settledOf(snapshot), 'anonymous_public_object')
   },
 )
-lands('wire_purity', 'G5: every value of a repeated query name identifies the object', () => {
+lands('replay_arms', 'G5: every value of a repeated query name identifies the object', () => {
   const namesProbe = (anonLine: string): boolean => {
     const snapshot = collectionRound(TAGS_AB, anonLine)
     const anon = snapshot.facts.find(f => f.exchangeId === 'x6')

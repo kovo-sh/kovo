@@ -526,7 +526,7 @@ export async function releaseRunHostState(
     () => services.broker.disposeRun(runId),
     () => disposePrincipalCustodyStore(runId, storage.directory),
     () => services.canaryBroker.unsubscribeRun(runId),
-    () => services.backend?.evictRunWarmPool?.(runId),
+    () => services.backend?.evictRunWarmPool(runId),
   ]
   const errors: unknown[] = []
   let released = 0

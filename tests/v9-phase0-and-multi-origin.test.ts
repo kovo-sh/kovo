@@ -21,11 +21,12 @@ import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 function stubBackend(): WorkerBackend {
-  return { name: 'stub-v9-phase0', async run() { throw new Error('stub backend must not be invoked') } } as unknown as WorkerBackend
+  return stubWorkerBackend()
 }
 
 function htmlExchange(req: BrokerHttpRequest): BrokerExchangeResult {

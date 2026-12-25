@@ -31,7 +31,7 @@ import { dispatchExchange } from './prove-host-dispatch.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
-import type { ProveMultipartWirePart } from './prove-http-body.ts'
+import type { RuntimeMultipartPart } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 import { mapProveWireBodyText } from './prove-wire-body.ts'
@@ -138,7 +138,7 @@ export function mapFkLeaves(
 export type FkBody =
   | { readonly kind: 'json'; readonly root: object }
   | { readonly kind: 'form'; readonly text: string }
-  | { readonly kind: 'multipart'; readonly parts: readonly ProveMultipartWirePart[] }
+  | { readonly kind: 'multipart'; readonly parts: readonly RuntimeMultipartPart[] }
 
 /** `e`'s rewritable body (its resolved wire text, or its host-kept structured parts), else `null`. */
 export function fkBodyOf(e: RecordedProveExchange): FkBody | null {

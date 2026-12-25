@@ -52,7 +52,7 @@ import {
 import {
   DEFENSE_ATTORNEY_LABELS,
   settleTier2Assessment,
-  type AttorneyOutcome,
+  type AdjudicatedOutcome,
   type LabelPermutation,
   type Tier2Assessment,
 } from '../../src/server/verify/policy-corroboration/verdict.ts'
@@ -623,17 +623,14 @@ function runChain(
   })
   const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
   const labels: LabelPermutation = [a!, b!, c!]
-  const parse = decodeSubmitVerdict(
-    args,
-    offerOf(labels, { scope: 'access_control', operation: reviewedOperationOf(snapshot) }),
-  )
-  let outcome: AttorneyOutcome
+  const premise = { scope: 'access_control', operation: reviewedOperationOf(snapshot) } as const
+  const parse = decodeSubmitVerdict(args, offerOf(labels, premise))
+  let outcome: AdjudicatedOutcome
   switch (parse.kind) {
     case 'malformed':
       outcome = { kind: 'malformed', parse }
       break
-    case 'authority_rejected':
-    case 'branch_fact_rejected':
+    case 'fact_rejected':
       outcome = { kind: 'failed', detail: `${parse.reason}: ${parse.detail}` }
       break
     case 'parsed':
@@ -641,6 +638,7 @@ function runChain(
         kind: 'replied',
         reply: parse.reply,
         checks: verifiedChecks(parse.reply.citations),
+        spanClaim: { kind: 'consistent' },
       }
       break
     default:
@@ -650,6 +648,8 @@ function runChain(
     operation: `${lead.method} ${lead.pathTemplate}`,
     packetSha256: 'b'.repeat(64),
     outcome,
+    premise,
+    intakeCommitSha: '0'.repeat(40),
     thinWire: gate,
   })
   return { gate, probedObjectRefused, doc, parse, settled }
@@ -757,7 +757,7 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
         const r = runChain(wire, reordered(w, args), seed, sensorSaw('db_row_mutation'))
         const hint = replayHint(family, i, seed)
         assert.ok(
-          r.parse.kind === 'authority_rejected' || r.parse.kind === 'branch_fact_rejected',
+          r.parse.kind === 'fact_rejected',
           `${hint}: decoder must reject the contradicting conviction (got ${r.parse.kind})`,
         )
         if (Object.keys(extra).length === 0)

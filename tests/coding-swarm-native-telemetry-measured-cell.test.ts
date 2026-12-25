@@ -30,6 +30,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { noHostSummary } from './helpers/host-summary.ts'
+import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const roots: string[] = []
@@ -158,7 +159,7 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
       repo: null,
-      sandbox: { execBash: async () => ({ exitCode: 0, stdout: 'src\n', stderr: '' }) },
+      sandbox: { execBash: async () => inlineSandboxExecResult({ stdout: 'src\n' }) },
       telemetry: {
         recordEvent: () => undefined,
         recordCounter: count,

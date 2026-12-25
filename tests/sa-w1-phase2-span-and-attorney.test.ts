@@ -43,6 +43,7 @@ import { openPrimedStore } from './helpers/store-template.ts'
 import { synthProfile } from './helpers/synth-turn-driver.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
 const SEALED = { kind: 'sealed_effect' } as const
@@ -235,13 +236,7 @@ async function reviewerOver(t: TestContext, answer: Answer) {
   const repo = await pinned(t)
   const { runId } = await setupApprovedRun(storage, { budgetUsd: 10 })
   const signal = new AbortController().signal
-  const backend: WorkerBackend = {
-    run: async () => assert.fail('a review never runs a verifier job'),
-    openSession: async () => ({
-      shellExec: async () => assert.fail('no scripted reply runs a command'),
-      close: async () => undefined,
-    }),
-  }
+  const backend = stubWorkerBackend({ openSession: async () => stubWorkerSession() })
   const profile = synthProfile({ baseUrlFor: () => baseUrl } as never, 's', 'synth', 100)
   const bound = bindPinnedRepoReviewer({
     session: {

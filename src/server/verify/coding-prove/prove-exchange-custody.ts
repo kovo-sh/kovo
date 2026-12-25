@@ -19,7 +19,7 @@ import {
 import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import { armRequestDocumentOf } from '../inline/arm-request-document.ts'
 import { wireKeyRecord } from '../wire-key-fold.ts'
-import type { ProveMultipartWirePart } from './prove-http-body.ts'
+import type { RuntimeMultipartPart } from '../../core/ports/kovo-scan-runtime-http.ts'
 
 /** The recorded wire shape of one dispatched prove exchange (the broker's exchange id + the sent request). */
 export interface ProveExchangeCustodyTarget {
@@ -118,7 +118,7 @@ export type ProveCustodyMint =
  * urlencoded reading. A header-less capture infers its boundary from the body. `null` = not multipart.
  */
 function multipartSlotsOf(
-  parts: readonly ProveMultipartWirePart[] | undefined,
+  parts: readonly RuntimeMultipartPart[] | undefined,
   target: ProveExchangeCustodyTarget,
 ): Record<string, string> | null {
   const out = wireKeyRecord<string>()
@@ -141,7 +141,7 @@ function multipartSlotsOf(
 function carrierSlot(
   target: ProveExchangeCustodyTarget,
   matches: (value: string) => boolean,
-  parts?: readonly ProveMultipartWirePart[],
+  parts?: readonly RuntimeMultipartPart[],
 ): string | null {
   // The real method reaches the shared document view: only a GET carries a tRPC / GraphQL document in its query.
   const query = paramMapFromArmArgs({ path: target.pathAndQuery, method: target.method })
@@ -165,7 +165,7 @@ function carrierSlot(
 export function proveExchangeStamper(
   oracle: HostMintedOracle,
   mints: readonly ProveCustodyMint[],
-  multipartParts?: readonly ProveMultipartWirePart[],
+  multipartParts?: readonly RuntimeMultipartPart[],
 ): ProveExchangeStamper | undefined {
   if (mints.length !== 1) return undefined
   const mint = mints[0]!

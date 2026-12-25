@@ -11,6 +11,9 @@
  * anything else instead of silently re-encoding.
  */
 import { createHash, randomBytes } from 'node:crypto'
+import { assertNever } from '../../../shared/run-status.ts'
+import { encodeWireMultipart } from '../../core/http/multipart-rfc2046.ts'
+import type { RuntimeMultipartPart } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 
 /**
@@ -22,18 +25,6 @@ export interface ProveMultipartPart {
   readonly value?: string
   readonly content?: string
   readonly base64?: string
-  readonly contentBase64?: string
-  readonly filename?: string
-  readonly contentType?: string
-}
-
-/**
- * Structured wire part for the brokered byte transport (`multipartParts`): text `value` XOR canonical
- * `contentBase64`, carried as raw `Buffer` bytes end to end (never UTF-8 re-encoded).
- */
-export interface ProveMultipartWirePart {
-  readonly name: string
-  readonly value?: string
   readonly contentBase64?: string
   readonly filename?: string
   readonly contentType?: string
@@ -93,18 +84,16 @@ export function decodeStrictBase64(text: unknown, field: string): Buffer {
   return Buffer.from(compact, 'base64')
 }
 
-function headerText(value: unknown, field: string): string {
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new ProveHttpBodyError('invalid_multipart', `${field} must be a non-empty string`)
+function headerText(value: unknown, field: string, empty: 'refused' | 'allowed'): string {
+  if (typeof value !== 'string' || (empty === 'refused' && value.length === 0)) {
+    const shape = empty === 'refused' ? 'a non-empty string' : 'a string'
+    throw new ProveHttpBodyError('invalid_multipart', `${field} must be ${shape}`)
   }
   if (HEADER_BREAK_RE.test(value)) {
     throw new ProveHttpBodyError('invalid_multipart', `${field} must not contain CR, LF or NUL`)
   }
   return value
 }
-
-/** RFC 7578 quoted-string parameter: the quote is percent-encoded (as browsers do). */
-const quoteParam = (value: string): string => `"${value.replace(/"/g, '%22')}"`
 
 /** One validated part: the single parse path behind both the byte body and the structured wire parts. */
 interface ParsedPart {
@@ -135,7 +124,7 @@ function parsePart(raw: unknown, index: number): ParsedPart {
       )
     }
   }
-  const name = headerText(raw['name'], `${at}.name`)
+  const name = headerText(raw['name'], `${at}.name`, 'refused')
   const given = [...TEXT_KEYS, ...BYTE_KEYS].filter(k => raw[k] !== undefined)
   if (given.length !== 1) {
     throw new ProveHttpBodyError(
@@ -153,23 +142,18 @@ function parsePart(raw: unknown, index: number): ParsedPart {
     text = raw[key] as string
   }
   const bytes = isText ? Buffer.from(text!, 'utf8') : decodeStrictBase64(raw[key], `${at}.${key}`)
+  // `filename=""` is a real wire value (a file input with no file chosen): kept, never dropped.
   const filename =
-    raw['filename'] !== undefined ? headerText(raw['filename'], `${at}.filename`) : undefined
+    raw['filename'] !== undefined
+      ? headerText(raw['filename'], `${at}.filename`, 'allowed')
+      : undefined
   const contentType =
     raw['contentType'] !== undefined
-      ? headerText(raw['contentType'], `${at}.contentType`)
+      ? headerText(raw['contentType'], `${at}.contentType`, 'refused')
       : filename !== undefined || !isText
         ? 'application/octet-stream'
         : undefined
   return { name, filename, contentType, text, bytes }
-}
-
-function partHead(p: ParsedPart): string {
-  let disposition = `form-data; name=${quoteParam(p.name)}`
-  if (p.filename !== undefined) disposition += `; filename=${quoteParam(p.filename)}`
-  const lines = [`Content-Disposition: ${disposition}`]
-  if (p.contentType !== undefined) lines.push(`Content-Type: ${p.contentType}`)
-  return lines.join('\r\n')
 }
 
 function parseParts(parts: unknown): readonly ParsedPart[] {
@@ -182,7 +166,7 @@ function parseParts(parts: unknown): readonly ParsedPart[] {
   return parts.map((p, i) => parsePart(p, i))
 }
 
-function assertBodyBound(bytes: number): void {
+export function assertBodyBound(bytes: number): void {
   const max = PROVE_SCRIPT_IO_BUDGETS.requestBodyBytes
   if (bytes > max) {
     throw new ProveHttpBodyError(
@@ -192,49 +176,59 @@ function assertBodyBound(bytes: number): void {
   }
 }
 
-/** CRLF `multipart/form-data` with a host-random boundary that provably occurs in no part. */
+/** `parsed` framed by the one RFC 7578 serializer under a host-random boundary; a refusal throws before any wire write. */
+function frameParts(parsed: readonly ParsedPart[]): {
+  readonly bytes: Buffer
+  readonly contentType: string
+} {
+  const boundary = `----KovoFormBoundary${randomBytes(12).toString('hex')}`
+  const framed = encodeWireMultipart(
+    parsed.map(p => ({
+      name: p.name,
+      ...(p.filename !== undefined ? { filename: p.filename } : {}),
+      contentType: p.contentType ?? null,
+      content: p.bytes,
+    })),
+    boundary,
+  )
+  switch (framed.kind) {
+    case 'encoded': {
+      const { body } = framed
+      const bytes = typeof body === 'string' ? Buffer.from(body, 'utf8') : body
+      return { bytes, contentType: `multipart/form-data; boundary=${boundary}` }
+    }
+    case 'refused':
+      if (framed.reason === 'request_body_too_large')
+        throw new ProveHttpBodyError('request_body_too_large', framed.detail)
+      throw new ProveHttpBodyError('invalid_multipart', framed.detail)
+    default:
+      return assertNever(framed, 'WireMultipartEncoding')
+  }
+}
+
+/** The text-only transport's `multipart/form-data` bytes and their content type. */
 export function buildMultipartBody(parts: unknown): {
   readonly bytes: Buffer
   readonly contentType: string
 } {
-  const built = parseParts(parts).map(p => ({ head: partHead(p), body: p.bytes }))
-  assertBodyBound(built.reduce((n, p) => n + p.body.length + p.head.length, 0))
-  const boundary = `----KovoFormBoundary${randomBytes(12).toString('hex')}`
-  const needle = Buffer.from(`--${boundary}`, 'latin1')
-  if (built.some(p => p.body.includes(needle) || p.head.includes(boundary))) {
-    throw new ProveHttpBodyError(
-      'invalid_multipart',
-      'multipart boundary collided with part content',
-    )
-  }
-  const chunks: Buffer[] = []
-  for (const p of built) {
-    chunks.push(
-      Buffer.from(`--${boundary}\r\n${p.head}\r\n\r\n`, 'utf8'),
-      p.body,
-      Buffer.from('\r\n'),
-    )
-  }
-  chunks.push(Buffer.from(`--${boundary}--\r\n`))
-  const bytes = Buffer.concat(chunks)
-  assertBodyBound(bytes.length)
-  return { bytes, contentType: `multipart/form-data; boundary=${boundary}` }
+  return frameParts(parseParts(parts))
 }
 
 /**
  * Structured `multipartParts` for the brokered byte transport: text parts keep `value`, binary parts carry canonical
  * `contentBase64` (PNG / JPEG / PDF / ZIP bytes travel as raw `Buffer`s, never through a UTF-8 text body). The broker
- * owns the boundary; the bound covers every part's bytes.
+ * owns the boundary; the parts are framed once here so an oversized body is refused before any wire write.
  */
-export function buildMultipartParts(parts: unknown): readonly ProveMultipartWirePart[] {
+export function buildMultipartParts(parts: unknown): readonly RuntimeMultipartPart[] {
   const parsed = parseParts(parts)
-  assertBodyBound(parsed.reduce((n, p) => n + p.bytes.length + partHead(p).length, 0))
+  frameParts(parsed)
   return Object.freeze(
     parsed.map(p =>
       Object.freeze({
         name: p.name,
-        ...(p.text !== undefined
-          ? { value: p.text }
+        // Zero bytes are the same wire bytes as empty text (the broker admits no empty `contentBase64`).
+        ...(p.text !== undefined || p.bytes.length === 0
+          ? { value: p.text ?? '' }
           : { contentBase64: p.bytes.toString('base64') }),
         ...(p.filename !== undefined ? { filename: p.filename } : {}),
         ...(p.contentType !== undefined ? { contentType: p.contentType } : {}),

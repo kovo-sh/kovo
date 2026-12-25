@@ -104,6 +104,7 @@ import {
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { kx, ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import {
   createMockResponsesServer,
   type MockReply,
@@ -243,31 +244,31 @@ const profileOf = (endpoint: string): ResolvedModelProfile => ({
 })
 
 /** The container exec boundary: the reviewer's own fixture-reading commands over the exported `/repos` tree. */
-const execBoundary = (mounts: string[]): WorkerBackend => ({
-  run: async () => assert.fail('a review never runs a verifier job'),
-  openSession: async (_id, _signal, options) => {
-    const reposDir = options!.reposDir!
-    mounts.push(reposDir)
-    return {
-      shellExec: async ({ command }) => {
-        const ran = spawnSync('sh', ['-c', command.replaceAll('/repos', reposDir)], {
-          encoding: 'utf8',
-        })
-        return {
-          exitCode: ran.status ?? 1,
-          signal: null,
-          timedOut: false,
-          durationMs: 1,
-          totalBytes: Buffer.byteLength(ran.stdout) + Buffer.byteLength(ran.stderr),
-          truncated: false,
-          stdout: ran.stdout,
-          stderr: ran.stderr,
-        }
-      },
-      close: async () => undefined,
-    }
-  },
-})
+const execBoundary = (mounts: string[]): WorkerBackend =>
+  stubWorkerBackend({
+    openSession: async (_id, _signal, options) => {
+      const reposDir = options!.reposDir!
+      mounts.push(reposDir)
+      return {
+        shellExec: async ({ command }) => {
+          const ran = spawnSync('sh', ['-c', command.replaceAll('/repos', reposDir)], {
+            encoding: 'utf8',
+          })
+          return {
+            exitCode: ran.status ?? 1,
+            signal: null,
+            timedOut: false,
+            durationMs: 1,
+            totalBytes: Buffer.byteLength(ran.stdout) + Buffer.byteLength(ran.stderr),
+            truncated: false,
+            stdout: ran.stdout,
+            stderr: ran.stderr,
+          }
+        },
+        close: async () => undefined,
+      }
+    },
+  })
 
 interface Scan {
   readonly storage: Store
@@ -1151,11 +1152,11 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     // A write restriction says nothing about a request the host decoded as a read.
     const writeBasis = { restrictionBasis: 'same_entity_same_operation_restricted' }
     assert.equal(decode(writeBasis, 'access_control', 'unstated').kind, 'parsed')
-    assert.equal(decode(writeBasis, 'access_control', 'read').kind, 'branch_fact_rejected')
+    assert.equal(decode(writeBasis, 'access_control', 'read').kind, 'fact_rejected')
     // A missing role can still be completed: it is rejected, but admits nothing.
     for (const c of DEFECT_ARGS.citations) {
       const decoded = decode({ citations: [c] }, 'access_control')
-      assert.equal(decoded.kind, 'branch_fact_rejected', c.role)
+      assert.equal(decoded.kind, 'fact_rejected', c.role)
       assert.equal(selfContradictionOf(decoded), null)
     }
   })
@@ -1181,12 +1182,12 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     assert.equal(decode(na, 'not_access_control').kind, 'parsed')
     assert.equal(
       decode({ ...na, citations: [restriction] }, 'not_access_control').kind,
-      'branch_fact_rejected',
+      'fact_rejected',
     )
     for (const requirementBasis of ['non_executable_text_only', 'none_found'])
       assert.equal(
         decode({ ...sink, requirementBasis }, 'not_access_control').kind,
-        'branch_fact_rejected',
+        'fact_rejected',
       )
     assert.notEqual(decode({}, 'not_access_control').kind, 'parsed')
   })
@@ -1289,7 +1290,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
             const citations = [at(c.truthCitations[0]!, 'unguarded_path'), at(decoy, 'restriction')]
             return { kind: 'submitted', args: { ...DEFECT_ARGS, citations } }
           },
-          spanClaims: { kind: 'model', verify: async () => ({ kind: 'consistent' }) },
+          spanClaims: { verify: async () => ({ kind: 'consistent' }) },
         },
         effects: WIRE_ONLY,
         personaLabelOf: () => null,
@@ -1333,7 +1334,6 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
           return { kind: 'submitted', args: { ...DEFECT_ARGS, citations } }
         },
         spanClaims: {
-          kind: 'model',
           verify: async claims => {
             checked.push(claims)
             return { kind: 'consistent' }
@@ -1401,7 +1401,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
             const verdict = brief.leadId === sealed.id ? label : VIOLATED
             return { kind: 'submitted', args: { ...DEFECT_ARGS, label: verdict, citations } }
           },
-          spanClaims: { kind: 'model', verify: async () => ({ kind: 'consistent' }) },
+          spanClaims: { verify: async () => ({ kind: 'consistent' }) },
         },
         effects: WIRE_ONLY,
         personaLabelOf: () => null,

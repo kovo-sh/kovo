@@ -48,6 +48,7 @@ import { createTier2PollDeadline } from '../scripts/lib/tier2-poll-deadline.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { noHostSummary } from './helpers/host-summary.ts'
+import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 const DRAIN_MS = 8_000
 const T0 = 1_700_000_000_000
@@ -271,7 +272,7 @@ function settlementPool(deadlineMs: () => number | null) {
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
     repo: null,
-    sandbox: { execBash: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
+    sandbox: { execBash: async () => inlineSandboxExecResult() },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: count,

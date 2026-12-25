@@ -9,7 +9,6 @@ import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import { redact } from '../../redact.ts'
 import { isPatchTrialActive, withLabExclusiveLease } from '../../runtime/lab/lab-exclusive-lease.ts'
-import { LinuxWorkerBackend } from '../../runtime/sandbox/worker-backend.ts'
 import { findings } from '../../storage/schema.ts'
 import type { Assignment, ReplaySpecRow, Run, Store } from '../../store.ts'
 import { retestReplaySpec } from '../replay/replay-verifier.ts'
@@ -124,7 +123,7 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
    * compilers instead of exposing a script tool that can never run.
    */
   backendSupportsVerifyScript(): boolean {
-    return this.backend instanceof LinuxWorkerBackend
+    return this.backend.supportsVerifyScript
   }
 
   /**

@@ -145,7 +145,10 @@ function settledVerdict(
       kind: 'replied',
       reply,
       checks: verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, reply.citations),
+      spanClaim: { kind: 'consistent' },
     },
+    premise: offer,
+    intakeCommitSha: repo.intakeHeadSha,
     thinWire: {
       kind: 'live_effect',
       effect: { kind: 'disclosure', probeExchangeId: item.id, mint: 'none', leafCount: 1 },

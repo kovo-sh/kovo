@@ -46,6 +46,7 @@ import { inertScanRuntimePorts } from './inert-scan-runtime-ports.ts'
 import { testKernelPort } from './kernel-port-test-factory.ts'
 import { synthProfile, testRunHorizon, type SynthDriverEvent } from './synth-turn-driver.ts'
 import { forkableAtS0 } from './forkable-at-s0.ts'
+import { inlineSandboxExecResult } from './sandbox-exec-result.ts'
 
 /** The scripted Root: one reply per request, read from the request's own wire structure (turn, tool results). */
 export type RootBrain = (view: SynthRequestView) => PlannedSynthReply
@@ -201,11 +202,8 @@ export function chaosRuntime(o: ChaosRuntimeOptions) {
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
     sandbox: {
-      execBash: async ({ command }) => ({
-        exitCode: 0,
-        stdout: o.execBash ? await o.execBash(command) : 'src\n',
-        stderr: '',
-      }),
+      execBash: async ({ command }) =>
+        inlineSandboxExecResult({ stdout: o.execBash ? await o.execBash(command) : 'src\n' }),
     },
     repo: null,
     telemetry: {

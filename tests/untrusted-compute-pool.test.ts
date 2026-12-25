@@ -195,12 +195,14 @@ test('ContainerSupervisor tracks owner-PID labels, skips live sibling PIDs, and 
       if (name.includes('-proxy-')) {
         const mountArg = args.find(arg => arg.startsWith('type=bind,source=')) ?? ''
         const dir = mountArg.slice('type=bind,source='.length, mountArg.indexOf(',target='))
-        const server = createServer(socket => {
-          socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'))
-          socket.on('error', () => undefined)
-        })
-        await new Promise<void>(resolvePromise => server.listen(join(dir, 'proxy.sock'), resolvePromise))
-        servers.push(server)
+        for (const file of ['proxy.sock', 'fork.sock']) {
+          const server = createServer(socket => {
+            socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'))
+            socket.on('error', () => undefined)
+          })
+          await new Promise<void>(resolvePromise => server.listen(join(dir, file), resolvePromise))
+          servers.push(server)
+        }
       }
       seq += 1
       let runId = ''

@@ -11,8 +11,6 @@
  *                                        registered lane width bounds these, so lanes parked on a barrier never starve
  *                                        a sibling;
  *   - `close()`                       -> disposes every idle and dedicated session and wakes every waiter (run-scoped).
- *
- * A backend session that cannot `shell_exec` fails the open (fail closed; never a silent no-shell lease).
  */
 import type {
   ShellExecRequest,
@@ -26,13 +24,13 @@ export interface WorkerShellSession {
   close(): Promise<void>
 }
 
-/** Structural subset of `WorkerBackend` the pool opens sessions on (`shellExec` is checked at open). */
+/** Structural subset of `WorkerBackend` the pool opens sessions on. */
 export interface WorkerShellBackendPort {
   openSession(
     assignmentId: string,
     signal: AbortSignal,
     options: WorkerSessionOptions,
-  ): Promise<{ shellExec?: WorkerShellSession['shellExec']; close(): Promise<void> }>
+  ): Promise<WorkerShellSession>
 }
 
 /**
@@ -111,14 +109,11 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
         ...(mounts ? { sharedDir: mounts.sharedDir } : {}),
       },
     )
-    const shellExec = session.shellExec?.bind(session)
-    if (!shellExec || signal.aborted) {
+    if (signal.aborted) {
       await dispose(session)
-      throw new Error(
-        shellExec ? 'Worker shell open aborted.' : 'Worker session cannot shell_exec.',
-      )
+      throw new Error('Worker shell open aborted.')
     }
-    return { shellExec, close: () => session.close() }
+    return session
   }
   // A backend session dies with the signal it was opened under, and a pooled one is reused by later lanes: the
   // acquiring lane (or `close()`) aborts the open, never the opened session.

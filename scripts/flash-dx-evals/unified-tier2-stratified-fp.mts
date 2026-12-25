@@ -83,6 +83,7 @@ import {
   type SubmitVerdictToolSchema,
   type VerdictOffer,
 } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { convictionBeforeSpanClaimOf } from '../../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { createVerdictSubmissions } from '../../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
   DEFENSE_ATTORNEY_LABELS,
@@ -401,22 +402,10 @@ async function runTrial(
   const parse = decodeSubmitVerdict(ended.invocation.args, c.offer)
   if (parse.kind !== 'parsed') return end('unanswered', `${parse.reason}: ${parse.detail}`)
   const { reply } = parse
-  const settled = settleTier2Assessment({
-    operation: `${c.item.method} ${c.item.pathTemplate}`,
-    packetSha256: '',
-    outcome: {
-      kind: 'replied',
-      reply,
-      checks: verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, reply.citations),
-    },
-    // The production decision is recorded on the case (`gatePasses`) and applied when the strata are counted.
-    thinWire: {
-      kind: 'live_effect',
-      effect: { kind: 'disclosure', probeExchangeId: c.key, mint: 'none', leafCount: 1 },
-      bearing: 'wire_only',
-    },
-  })
-  if (settled.tier === 'abstain') return end('acquitted', settled.reason, reply)
+  const checks = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, reply.citations)
+  const intakeCommitSha = repo.intakeHeadSha
+  const argued = convictionBeforeSpanClaimOf({ reply, checks, premise: c.offer, intakeCommitSha })
+  if (argued.kind === 'gap') return end('acquitted', argued.reason, reply)
   const finding = await reviewer.spanClaimsOf(arm.spanMessagesOf).verify(
     {
       review: { kind: 'sealed_effect' },
@@ -428,7 +417,7 @@ async function runTrial(
       executedBranchPolicy: reply.executedBranchPolicy,
       restrictionBasis: reply.restrictionBasis,
       requirementBasis: reply.requirementBasis,
-      citedSpans: settled.citedSpans.map((span, i) => ({
+      citedSpans: argued.spans.map((span, i) => ({
         path: span.path,
         startLine: span.startLine,
         endLine: span.endLine,
@@ -439,9 +428,24 @@ async function runTrial(
     },
     signal,
   )
+  const settled = settleTier2Assessment({
+    operation: `${c.item.method} ${c.item.pathTemplate}`,
+    packetSha256: '',
+    outcome: { kind: 'replied', reply, checks, spanClaim: finding },
+    premise: c.offer,
+    intakeCommitSha,
+    // The production decision is recorded on the case (`gatePasses`) and applied when the strata are counted.
+    thinWire: {
+      kind: 'live_effect',
+      effect: { kind: 'disclosure', probeExchangeId: c.key, mint: 'none', leafCount: 1 },
+      bearing: 'wire_only',
+    },
+  })
   switch (finding.kind) {
     case 'consistent':
-      return end('convicted', 'judged', reply)
+      return settled.tier === 'judged'
+        ? end('convicted', 'judged', reply)
+        : end('acquitted', settled.reason, reply)
     case 'contradicted':
       return end('acquitted', `span_claim_contradicted: ${finding.detail}`, reply)
     case 'unverifiable':

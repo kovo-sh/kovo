@@ -5,6 +5,7 @@
  *
  * Defensive QA verification only: in-memory fact log, no network.
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -17,6 +18,9 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { recordedExchangeOfFact } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
+
+/** A round whose host dispatched nothing: every exchange reads unstamped. */
+const UNSTAMPED_ROUND = { hostClock: newRoundOrderClock() } as RoundState
 
 const { projectKernelExchange, proveCausalRunLedger } = priorRunGrants
 
@@ -211,7 +215,7 @@ describe('the handle-squat round sits on the run-wide axis', () => {
       actorRole: 'member',
       credentialFingerprint: 'fp-member_a',
     } as unknown as RecordedProveExchange
-    const view = roundKernelView(recorded(log), {} as RoundState, () => {})(probe)
+    const view = roundKernelView(recorded(log), UNSTAMPED_ROUND, () => {})(probe)
     assert.equal(view.seq, 1, 'the round seq is replaced by the fact-log seq')
     assert.equal(view.factLogSeq, 1)
     assert.equal(typeof view.sentOrder, 'number')

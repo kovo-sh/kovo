@@ -192,6 +192,8 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
         volumesRemoved: 0,
         tempDirsRemoved: 0,
         recoveredFromRecord: false,
+        proxyDenied: [],
+        residual: null,
       }
     }
     if (this.active.has(runId)) {
@@ -208,6 +210,8 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       volumesRemoved: 0,
       tempDirsRemoved: 0,
       recoveredFromRecord: record !== null,
+      proxyDenied: [],
+      residual: null,
     }
     const denied = new Set<string>()
     let listingIncomplete = false
@@ -289,7 +293,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     }
     // Extra networks beyond the record's one are label-discoverable; the record keeps the first for resumption.
     const residualNetwork = residualNetworks[0] ?? ''
-    const residual = this.settleRunRecord(
+    result.residual = this.settleRunRecord(
       runId,
       {
         containerNames: residualContainers,
@@ -300,7 +304,6 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       },
       record ?? { startedAt: Date.now() },
     )
-    if (residual) result.residual = residual
     return result
   }
 

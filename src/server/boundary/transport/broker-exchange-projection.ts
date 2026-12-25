@@ -175,6 +175,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       try {
         req.onRawResponse({
           body: rawBody,
+          rawBytes: response.rawBytes ?? Buffer.from(rawBody, 'utf8'),
           bodyTruncated: response.bodyTruncated === true,
           ...(response.wholeBytes !== undefined ? { wholeBytes: response.wholeBytes } : {}),
           headers: { ...rawResponseHeaders },
