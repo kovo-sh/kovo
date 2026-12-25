@@ -222,7 +222,7 @@ describe('S2-R3: a multiplexed refutation speaks for its own object', () => {
       row('a2', ADMIT, gql(1)),
     ])
     assert.deepEqual(
-      leads.map(l => [l.kisSnapshotId, l.alternateKisSnapshotIds]),
+      leads.map(l => [l.kisSnapshotId, l.alternateWitnesses.map(w => w.kisSnapshotId)]),
       [['a', ['b']]],
     )
     assert.equal(drops.get('duplicate_operation'), 1)

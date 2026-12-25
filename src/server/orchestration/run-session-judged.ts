@@ -46,6 +46,7 @@ import { leadSnapshotSource } from './judged-lead-snapshots.ts'
 import { sealedWireVetoesOf } from './run-session-leads.ts'
 import {
   runTier2JudgedPass,
+  type AbstainedOutcome,
   type AttorneyInvocation,
   type AttorneyPort,
   type LeadAbstention,
@@ -164,25 +165,9 @@ const sourceAbstainDetailOf = ({ subject, settlement, reply, acquittalKey }: Sou
   ciExitPolicy: settlement.ciExitPolicy,
 })
 
-/**
- * One `policy.tier2_judged.lead_abstained` event per abstained case (advisory telemetry: never a finding, CI exit `0`).
- * Returns the summary without the abstentions, so the pass end event carries counts only.
- */
-function recordAbstentions(
-  session: Tier2JudgedSession,
-  summary: PassSummary,
-  denialCounts: ReadonlyMap<string, number>,
-): Record<string, unknown> {
-  const { abstentions, sourceAbstentions, sourceOnly, ...counts } = summary
-  const abstained = (detail: Record<string, unknown>): void =>
-    reviewEvent(session, TIER2_JUDGED_EVENT.leadAbstained, 'Post-loop review abstained.', detail)
-  for (const a of abstentions)
-    abstained({
-      ...sealedAbstainDetailOf(a),
-      // An empty denial index is visible per lead (`null`: the lead's case file was never built).
-      observedDenialCount: denialCounts.get(a.lead.id) ?? null,
-    })
-  for (const a of sourceAbstentions) abstained(sourceAbstainDetailOf(a))
+/** The summary's counts, for the pass end event (each abstain has its own event). */
+function countsOf(summary: PassSummary): Record<string, unknown> {
+  const { abstentions: _sealed, sourceAbstentions: _source, sourceOnly, ...counts } = summary
   return { ...counts, sourceOnly: sourceOnly.length }
 }
 
@@ -308,24 +293,25 @@ const skipJudged = (
     ...diag,
   })
 
-/** The run's reviewable leads and posts, or `null` when the pass has nothing to argue (the skip is recorded). */
-export function planTier2JudgedPass(session: Tier2JudgedSession): Tier2JudgedPlan | null {
+/**
+ * What the pass argues: the leads this close reconciled (`settleRunSessionLeads`, never a re-read of the store, which may
+ * still hold a row the operator kept and newer evidence refuted) and the open board posts. `null` when there is nothing
+ * to argue (the skip is recorded).
+ */
+export function planTier2JudgedPass(
+  session: Tier2JudgedSession,
+  reconciled: readonly StoredVerificationLead[],
+): Tier2JudgedPlan | null {
   if (session.repoDir === null) {
     skipJudged(session, 'no_mounted_repo')
     return null
   }
-  // Every lead the operator has not dismissed: an operator Re-verify (`reverify_requested`) asks for MORE scrutiny, so
-  // it must never starve the lead out of Defense-Attorney corroboration (repeat upserts keep the disposition).
-  const { storage } = session.graph
-  const open = storage
-    .listVerificationLeadsForRun(session.run.id)
-    .filter(l => l.operatorDisposition !== 'dismissed')
   // Sealed-capsule leads first; an `explore_unproved` lead (no capsule) is argued over its cited raw wire rows
   // (`judged-lead-snapshots.ts`), under the run's own state pollution, and must still pass the `$0` thin wire
   // before any attorney call.
   const leads = [
-    ...open.filter(l => l.kisSnapshotId !== null),
-    ...open.filter(l => l.kisSnapshotId === null && l.admitClass === 'explore_unproved'),
+    ...reconciled.filter(l => l.kisSnapshotId !== null),
+    ...reconciled.filter(l => l.kisSnapshotId === null && l.admitClass === 'explore_unproved'),
   ]
   const boardLeads = openBoardLeadsOf(session)
   if (leads.length + boardLeads.length === 0) {
@@ -480,6 +466,19 @@ export async function startTier2JudgedPass(
         ciExitPolicy: verdict.ciExitPolicy,
       })
     }
+    // Durable as each case settles: a crash later in the pass never costs a resumed run its acquittals.
+    const onAbstain = (o: AbstainedOutcome): void => {
+      if (!recording) return
+      const detail =
+        o.kind === 'abstain'
+          ? {
+              ...sealedAbstainDetailOf(o.abstention),
+              // An empty denial index is visible per lead (`null`: the lead's case file was never built).
+              observedDenialCount: denialCounts.get(o.abstention.lead.id) ?? null,
+            }
+          : sourceAbstainDetailOf(o.abstention)
+      reviewEvent(session, TIER2_JUDGED_EVENT.leadAbstained, 'Post-loop review abstained.', detail)
+    }
     const { port: attorney, model } = binding
     const recordSource = (subject: SourceReviewSubject, verdict: SettledSourceEvidence): void => {
       if (!recording) return
@@ -509,6 +508,7 @@ export async function startTier2JudgedPass(
                 ])
           },
           record,
+          onAbstain,
           attorney,
           liveness: LEXICAL_SPAN_LIVENESS,
           random: { kind: 'crypto' },
@@ -545,7 +545,7 @@ export async function startTier2JudgedPass(
     switch (end.kind) {
       case 'settled':
         reviewEvent(session, TIER2_JUDGED_EVENT.settled, 'Tier 2 Judged pass settled.', {
-          ...recordAbstentions(session, end.summary, denialCounts),
+          ...countsOf(end.summary),
           ...common,
         })
         break
@@ -558,14 +558,14 @@ export async function startTier2JudgedPass(
       case 'lead_faulted':
         reviewEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged lead settlement failed.', {
           errorName: 'Tier2JudgedLeadFault',
-          ...recordAbstentions(session, end.summary, denialCounts),
+          ...countsOf(end.summary),
           ...common,
         })
         break
       case 'wall_exhausted':
         reviewEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged pass hit its wall budget.', {
           errorName: 'Tier2JudgedWallBudgetExhausted',
-          ...recordAbstentions(session, end.summary, denialCounts),
+          ...countsOf(end.summary),
           ...common,
         })
         break

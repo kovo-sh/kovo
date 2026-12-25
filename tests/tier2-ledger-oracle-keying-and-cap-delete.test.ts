@@ -425,7 +425,7 @@ describe('uncapped Tier 2 lead admission', () => {
     assert.equal(leads.length, 41)
     const rotate = leads.find(l => l.kisSnapshotId === 'alt-0')
     assert.deepEqual(
-      rotate?.alternateKisSnapshotIds,
+      rotate?.alternateWitnesses.map(w => w.kisSnapshotId),
       alternates.slice(1).map(r => r.id),
     )
   })

@@ -289,6 +289,7 @@ async function passOf(
   assert.equal(leads.length, 1, `${item.id}: admitted`)
   let calls = 0
   const summary = await runTier2JudgedPass({
+    onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     effects: WIRE_ONLY,
     lanes: 4,

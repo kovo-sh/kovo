@@ -155,9 +155,10 @@ function closeUnsettled(s: Scan, binder: Tier2AttorneyBinder): Promise<void> | n
     },
     () => undefined,
     null,
-    (session, parent) =>
+    (session, leads, parent) =>
       startPostLoopReview(
         session,
+        leads,
         (rs, plan, intake, wall) => startTier2JudgedPass(rs, plan, intake, wall, binder),
         parent,
       ),

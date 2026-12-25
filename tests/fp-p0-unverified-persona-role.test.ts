@@ -185,6 +185,7 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
   assert.equal(leads.length, 1, 'the served delete is admitted')
   const briefs: AttorneyBrief[] = []
   const summary = await runTier2JudgedPass({
+    onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     effects: SENSOR_SAW_MUTATION,
     lanes: 1,

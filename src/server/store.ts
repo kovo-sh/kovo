@@ -600,8 +600,8 @@ export class Store {
   countVerificationLeadsForRun(...args: Parameters<VerificationLeadsRepository['countVerificationLeadsForRun']>) {
     return this.verificationLeads.countVerificationLeadsForRun(...args)
   }
-  retractVerificationLead(...args: Parameters<VerificationLeadsRepository['retractVerificationLead']>) {
-    return this.verificationLeads.retractVerificationLead(...args)
+  reconcileRunLeads(...args: Parameters<VerificationLeadsRepository['reconcileRunLeads']>) {
+    return this.verificationLeads.reconcileRunLeads(...args)
   }
   supersedeVerificationLeadByOperation(...args: Parameters<VerificationLeadsRepository['supersedeVerificationLeadByOperation']>) {
     return this.verificationLeads.supersedeVerificationLeadByOperation(...args)

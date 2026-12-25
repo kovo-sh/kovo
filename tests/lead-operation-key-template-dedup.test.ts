@@ -105,7 +105,7 @@ test('selectWireLeads dedups 8 literal-ID hits of one parameterized route into 1
   // Every distinct probed object of the one operation rides the lead as an alternate witness (never a new lead, never
   // dropped by a pre-persistence cap).
   assert.deepEqual(
-    leads[0]!.alternateKisSnapshotIds,
+    leads[0]!.alternateWitnesses.map(w => w.kisSnapshotId),
     RANDOM_IDS.slice(1).map((_, i) => `kis-${i + 1}`),
   )
   assert.deepEqual(Object.fromEntries(drops), {})

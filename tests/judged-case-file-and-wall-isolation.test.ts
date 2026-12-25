@@ -172,6 +172,7 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
       brief.leadId === 'hang' ? new Promise(() => undefined) : Promise.resolve(violation),
   }
   const pass = runTier2JudgedPass({
+    onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     effects: WIRE_ONLY,
     lanes: 4,

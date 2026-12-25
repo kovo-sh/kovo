@@ -380,6 +380,7 @@ async function promotionBrief(): Promise<AttorneyBrief> {
     observedDenialsOf: () => [SELF_REFUSED],
     personaLabelOf: () => null,
     record: () => undefined,
+    onAbstain: () => undefined,
     attorney: {
       spanClaims: { kind: 'model' as const, verify: async () => ({ kind: 'consistent' as const }) },
       argue: async (brief: AttorneyBrief) => {

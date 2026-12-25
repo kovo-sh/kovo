@@ -179,6 +179,7 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
     let briefs = 0
     const recorded: string[] = []
     const summary = await runTier2JudgedPass({
+      onAbstain: () => undefined,
       source: NO_SOURCE_FACTS,
       effects: WIRE_ONLY,
       lanes: 4,
