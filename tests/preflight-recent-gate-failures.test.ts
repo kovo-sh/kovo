@@ -117,7 +117,9 @@ describe('recent gate failures of other branches (fixture repo)', () => {
   })
 
   test('a repo-wide guard is promoted; a test the change cannot reach is not', t => {
-    const sel = withLedger(t, [failed('agents/other', [REPO_GUARD, UNRELATED, 'tests/gone.test.ts'])])
+    const sel = withLedger(t, [
+      failed('agents/other', [REPO_GUARD, UNRELATED, 'tests/gone.test.ts']),
+    ])
     assert.ok(sel.selectedTests.includes(REPO_GUARD), sel.reason)
     for (const absent of [UNRELATED, 'tests/gone.test.ts'])
       assert.ok(![...sel.selectedTests, ...sel.deferredTests].includes(absent), sel.reason)
@@ -163,12 +165,14 @@ describe('recent gate failures of other branches (fixture repo)', () => {
 
   test('a missing ledger is empty; a malformed one is unreadable and leaves the selection as it was', t => {
     const missing = stateWith(t, {})
-    assert.deepEqual(
-      readGateFailureHistory(root, envFor(missing, 1)),
-      NO_GATE_FAILURE_HISTORY,
-    )
+    assert.deepEqual(readGateFailureHistory(root, envFor(missing, 1)), NO_GATE_FAILURE_HISTORY)
     const plain = select(missing)
-    for (const body of ['{ torn', 'null', { observations: {} }, { observations: [{}], filed: [] }]) {
+    for (const body of [
+      '{ torn',
+      'null',
+      { observations: {} },
+      { observations: [{}], filed: [] },
+    ]) {
       const sel = select(stateWith(t, { [LEDGER]: body }))
       assert.equal(sel.mode, 'scoped')
       assert.deepEqual(sel.selectedTests, plain.selectedTests)
