@@ -36,7 +36,7 @@ for(const f of fs.existsSync(LD)?fs.readdirSync(LD):[]){const lp=path.join(LD,f)
   const l=(fs.readFileSync(lp,'utf8').match(/^\[dispatch-worker\] DONE status=.*$/gm)||[]).at(-1);
   const d=l&&/ exit=(\d+)\b.* mode=(\S+).* dur=(?:(\d+)m)?(\d+)s/.exec(l);if(d)Wall.push({exitCode:+d[1],mode:d[2],min:+(d[3]||0)+d[4]/60})}
 const W=Wall.filter(w=>w.mode!=='ops'),opsN=Wall.length-W.length;
-const dur=W.map(w=>w.min),p50=q(dur,.5),p90=q(dur,.9),r1=x=>x==null?null:+x.toFixed(1);
+const I=W.filter(w=>w.mode==='implement'),dur=I.map(w=>w.min),p50=q(dur,.5),p90=q(dur,.9),r1=x=>x==null?null:+x.toFixed(1);
 const e42=W.filter(w=>w.exitCode===42).length;
 const D=path.join(process.env.KOVO_GATE_STATE_DIR||path.join(require('os').homedir(),'.config/kovo'),'merge-logs'),runs=[];
 for(const f of fs.existsSync(D)?fs.readdirSync(D):[]){const st=fs.statSync(path.join(D,f));if(!st.isFile()||st.mtimeMs<T0)continue;
@@ -63,14 +63,14 @@ const nb=j=>{try{const b=JSON.parse(j);return['baselinedExports','ticketedAdditi
 const old=sh(`git rev-list -1 --before=${H}.hours main`).trim();
 const ub=nb(fs.readFileSync('scripts/unwired-baseline.json','utf8'))-(old?nb(sh(`git show ${old}:scripts/unwired-baseline.json`)):NaN);
 const m={hours:H,workers:W.length,opsWorkers:opsN,exit42Pct:r1(W.length?100*e42/W.length:null),p50Min:r1(p50),p90Min:r1(p90),
-  p90p50:p50?+(p90/p50).toFixed(2):null,gateRuns:runs.length,gatePass:runs.filter(r=>r.pass).length,staticFails:runs.filter(r=>r.stat).length,
+  over30Pct:r1(I.length?100*I.filter(w=>w.min>30).length/I.length:null),gateRuns:runs.length,gatePass:runs.filter(r=>r.pass).length,staticFails:runs.filter(r=>r.stat).length,
   testFails:runs.filter(r=>r.test).length,flakes:fl,flakePct:r1(runs.length?100*fl/runs.length:null),
   postReviewPending:pend,postReviewOpenP0:p0,reviewerOutage:outage,unwiredBaselineDelta:ub,unjustified_gemini_spawns:hasTx?ugW.length:null,
   unjustifiedGeminiWorkers:[...new Set(ugW)].slice(0,20),transcript:tx};
-const bad=[m.exit42Pct>=5&&'exit42',m.flakePct>=2&&'flakes',m.p90p50>=2.5&&'stragglers',
+const bad=[m.exit42Pct>=5&&'exit42',m.flakePct>=2&&'flakes',m.over30Pct>=2&&'stragglers',
   (m.postReviewPending<0||m.postReviewOpenP0!==0||m.reviewerOutage)&&'post-review',!(m.unwiredBaselineDelta<=0)&&'unwired-growth',
   m.unjustified_gemini_spawns>0&&'unjustified-gemini'].filter(Boolean);
-const noData=[!W.length&&'workers',!runs.length&&'gate'].filter(Boolean);
+const noData=[!I.length&&'workers',!runs.length&&'gate'].filter(Boolean);
 console.log(JSON.stringify({...m,status:bad.length?'ANOMALY':noData.length?'NO_DATA':'GREEN',anomalies:bad,noData}));
 JS
 )"
@@ -82,7 +82,7 @@ JS
 
 - `exit42Pct` (handoffs / finished workers): **green** `< 5%`; lens: `workers/stragglers`.
 - `flakePct` (fast-test FAIL → same-branch PASS ≤20 min, no static fail / gate runs): **green** `< 2%`; lens: `merge/flakes`.
-- `p90p50` (worker wall-clock p90 / p50): **green** `< 2.5x`; lens: `workers/stragglers` + `coord`.
+- `over30Pct` (share of `implement` runs over 30 min; `p50Min` / `p90Min` cover the same runs, report-only): **green** `< 2%`; lens: `workers/stragglers` + `coord`.
 - `postReviewPending` (`check-kernel-review.ts --list-pending`): report-only count (a pending review is the normal state after every kernel landing; R3-05 rule 6). **Red** only on `postReviewOpenP0 > 0` (`check-post-merge-review.mts --list-open --json`), `reviewerOutage` (`post-merge-review-health.json` status `auth_outage`), or `-1` (a check failed).
 - `unwiredBaselineDelta` (`scripts/unwired-baseline.json` entries vs `main` `RETRO_HOURS` ago): **green** `<= 0`; lens: Playbook B (`scripts/skills` + owning slice).
 - `unjustified_gemini_spawns` (room-transcript `swarm` `add` with `model` `gemini-*` excluding read-only `c*-carbon`/`c*-neon` seats, agent-docs workers carrying `Agent-docs-author: gemini-4-neon`, and briefs citing `exit=42` + `worker-logs/…log` + `.kovo-handoff.json`; `null` = no transcript): **green** `0` (`> 0` trips the morning anomaly card); lens: `coord` + card lists `unjustifiedGeminiWorkers`.
@@ -111,7 +111,7 @@ The hygiene runner checks every merged `fix-p0-kernel-*` branch: each needs a cl
 Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene retro log` **below** `<!-- AUTO:LIVE-END -->` (create heading if missing; never write inside AUTO:LIVE markers; keep only the latest 7 entries = 42 lines). **Post nothing to chat** ([`quiet-turns-and-memory.md`](../room-manager/rules/quiet-turns-and-memory.md)).
 
 ```text
-- 2026-12-04 06:00 retro GREEN (24h): workers=<n> exit42=<x>% p50/p90=<a>/<b>m (<r>x)
+- 2026-12-04 06:00 retro GREEN (24h): workers=<n> exit42=<x>% implement p50/p90=<a>/<b>m over30=<x>%
   gate: runs=<n> pass=<n> static=<n> test=<n> flakes=<n> (<x>%)
   kernel post-review pending=<n> open P0=<n> reviewer outage=<no|yes> · unwired-baseline delta=<d> · unjustified_gemini_spawns=<0|n/a>
   transcript: <top 3 event types with counts, or "n/a">
@@ -129,8 +129,8 @@ Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene r
 3. **Surface exactly one morning card** (unfenced in the real message; set `supersedes` to yesterday's open retro card) and append the 6-line log entry (`ANOMALY` + `<letter>=RED`):
 
    ```xml
-   <pino-action tag="RETRO-2026-12-04" question="06:00 retro: flakes 15.6%, p90/p50 2.8x, exit42 5%. Apply?" supersedes="RETRO-2026-12-03">
-     <evidence>flakes 15.6% (target < 2%) · p90/p50 2.8x (target < 2.5x) · exit42 5% (target < 5%)
+   <pino-action tag="RETRO-2026-12-04" question="06:00 retro: flakes 15.6%, 3.7% of coding jobs over 30 min, exit42 5%. Apply?" supersedes="RETRO-2026-12-03">
+     <evidence>flakes 15.6% (target < 2%) · coding jobs over 30 min 3.7% (target < 2%) · exit42 5% (target < 5%)
      2 flake fixes ready on agents/fix-gate-flake-* · 1 pacing rule proposed by the coord lens</evidence>
      <option key="a" title="Merge flake fixes + adopt pacing rule" recommended>Merge the 2 flake fixes + adopt the 1 proposed pacing rule</option>
      <option key="b" title="Merge flake fixes only">Merge the flake fixes only</option>
