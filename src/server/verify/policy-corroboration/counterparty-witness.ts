@@ -11,7 +11,8 @@
  *     all and the route draws a role line: a higher-ranked same-tenant principal was served it and another was refused;
  *   - `counterparty_written_value`: the probe shows a value another principal wrote, which the actor never sent, which its
  *     own later read of the same operation does not show, and which no write on the actor's side (its own, a same-tenant
- *     or an anonymous one) since that read sent itself or may have produced as a server default (`statesField`);
+ *     or an anonymous one) since that read sent itself or may have produced as a server default (`statesField`); a
+ *     write that names no field of that record and whose strings the probe does not show touched another record;
  *   - `same_object_refused`: a same-tenant peer of equal or higher rank was refused that very object, so the route does
  *     read the selector and restricts it (`restrictingPeerDenials`).
  */
@@ -120,6 +121,21 @@ function statesField(write: KisFact, path: ScalarLeaf[0]): boolean {
     stated.set(record, states || stated.get(record) === true)
   }
   return stated.size > 0 && [...stated.values()].every(Boolean)
+}
+
+const fieldNamesOf = (f: KisFact): ReadonlySet<string> =>
+  new Set(sentLeavesOf(f).flatMap(([path]) => (path.length > 0 ? [path.at(-1)!] : [])))
+
+/**
+ * The write `i` may have put a row into what the probe shows: it names a field of the record `w` wrote, the probe shows
+ * a string it sent, or it sent no string at all (nothing to tell it apart by). One that sent strings, none shown and no
+ * field of that record (a login, a preference), cannot have defaulted a field it does not know.
+ */
+function mayTouchRecord(i: KisFact, w: KisFact, shown: Leaves): boolean {
+  const strings = writtenStringsOf(i)
+  if (strings.length === 0 || strings.some(({ text }) => leavesHold(shown, text))) return true
+  const fields = fieldNamesOf(w)
+  return [...fieldNamesOf(i)].some(name => fields.has(name))
 }
 
 /** A state change that may have landed: only a `4xx` answer says it did not. */
@@ -270,6 +286,7 @@ export function counterpartyWitnessOf(
               actorSideWrites.every(
                 i =>
                   !mayFallBetween(i, b.fact, probe) ||
+                  !mayTouchRecord(i, w, leaves) ||
                   (statesField(i, path) && !requestTextOf(i).includes(text)),
               ),
           ),
