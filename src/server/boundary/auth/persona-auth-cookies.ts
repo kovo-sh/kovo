@@ -294,7 +294,9 @@ export function personaCookieRecords(
       ...(c.httpOnly ? { httpOnly: true } : {}),
       ...(c.secure ? { secure: true } : {}),
       ...(c.sameSite ? { sameSite: c.sameSite } : {}),
-      ...(typeof c.partitionKey === 'string' ? { partitioned: true } : {}),
+      ...(typeof c.partitionKey === 'string' 
+        ? { partitioned: true, partitionKey: c.partitionKey }
+        : {}),
       ...(typeof c.expires === 'number' && c.expires > 0
         ? { expires: Math.floor(c.expires * 1000) }
         : {}),

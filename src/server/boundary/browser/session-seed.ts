@@ -59,7 +59,8 @@ export function filterCookiesForOrigin(
 /**
  * `cookie` as Playwright's `addCookies` / `storageState` takes it on `origin`; `null` once it expired. `SameSite=None`
  * without `Secure` is repaired, since Chromium otherwise rejects the WHOLE batch: marked `Secure` on a trustworthy
- * origin (`https:` / loopback), downgraded to `Lax` elsewhere.
+ * origin (`https:` / loopback), downgraded to `Lax` elsewhere. A CHIPS partition is left out: Mode 2 seeding alone
+ * places it (`crossSiteSeedCookies`).
  */
 export function pageCookieOf(
   cookie: CustodyCookie,
@@ -67,7 +68,12 @@ export function pageCookieOf(
   nowMs = Date.now(),
 ): PlaywrightStorageCookie | null {
   if (cookie.lifetime.kind === 'until' && cookie.lifetime.at <= nowMs) return null
-  const { partitioned: _p, issuedSameSite: _i, ...seed } = playwrightCookieOf(cookie)
+  const {
+    partitioned: _p,
+    partitionKey: _k,
+    issuedSameSite: _i,
+    ...seed
+  } = playwrightCookieOf(cookie)
   if (seed.sameSite !== 'None' || seed.secure) return seed
   const url = URL.parse(origin)
   return url !== null && isTrustworthyCookieOrigin(url)

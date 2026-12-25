@@ -143,12 +143,10 @@ describe('cross-site origin primitives (unit)', () => {
     assert.equal(crossSiteVirtualScheme(new URL('http://mock-idp:8080')), 'http:')
   })
 
-  test('strict seeding: Lax/Strict/None+Secure kept, omitted -> explicit Lax, None without Secure and Partitioned dropped', () => {
+  test('strict seeding: Lax/Strict/None+Secure kept, omitted -> explicit Lax, None without Secure and foreign-keyed Partitioned dropped', () => {
     const target = new URL('http://127.0.0.1:9')
-    const partitioned = {
-      ...cookie('chips', { secure: true, sameSite: 'None' }),
-      partitioned: true,
-    }
+    const chips = (name: string, extra: Partial<BrowserSeedCookie>) =>
+      cookie(name, { secure: true, sameSite: 'None', partitioned: true, ...extra })
     const { seeds, dropped } = crossSiteSeedCookies(
       [
         cookie('lax', { sameSite: 'Lax', httpOnly: true }),
@@ -156,7 +154,10 @@ describe('cross-site origin primitives (unit)', () => {
         cookie('none_secure', { sameSite: 'None', secure: true, httpOnly: true }),
         cookie('omitted', {}),
         cookie('none_plain', { sameSite: 'None' }),
-        partitioned,
+        chips('chips', {}),
+        chips('chips_own', { partitionKey: 'http://127.0.0.1' }),
+        chips('chips_foreign', { partitionKey: 'https://embedder.example' }),
+        chips('chips_plain', { secure: false, sameSite: 'Lax' }),
         cookie('expired', { expires: Date.now() - 60_000 }),
         { ...cookie('other_host', {}), domain: 'other.example.test' },
       ],
@@ -169,11 +170,19 @@ describe('cross-site origin primitives (unit)', () => {
         ['strict', 'Strict', false, false],
         ['none_secure', 'None', true, true],
         ['omitted', 'Lax', false, false],
+        ['chips', 'None', true, false],
+        ['chips_own', 'None', true, false],
       ],
     )
+    for (const seed of seeds) {
+      const own = seed.name.startsWith('chips')
+      assert.equal(seed.partitionKey, own ? 'http://127.0.0.1' : undefined, seed.name)
+      assert.equal(seed._crHasCrossSiteAncestor, own ? false : undefined, seed.name)
+    }
     assert.deepEqual(dropped, [
       { name: 'none_plain', reason: 'samesite_none_without_secure' },
-      { name: 'chips', reason: 'partitioned' },
+      { name: 'chips_foreign', reason: 'partitioned' },
+      { name: 'chips_plain', reason: 'partitioned' },
       { name: 'expired', reason: 'expired' },
     ])
   })
