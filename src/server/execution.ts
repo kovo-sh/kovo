@@ -24,11 +24,10 @@ import { RunWallClockBudgets, type ExecutionWallClockOptions } from './orchestra
 import { readEngineRunConfig } from './core/config/index.ts'
 import { resolveLlmTurnTimeoutBudgets } from './run-safety-budgets.ts'
 import { AssignmentClaimRegistry, claimAssignment, purgeActiveJobsForRun } from './assignment-claim.ts'
-import {
-  findFindingRow,
-  type ExecActiveJob,
-  type ExecCoordinatorTask,
-  type ExecCoreServices,
+import type {
+  ExecActiveJob,
+  ExecCoordinatorTask,
+  ExecCoreServices,
 } from './orchestration/exec-exchange.ts'
 import {
   ExecReconPlanner,
@@ -104,11 +103,9 @@ import {
   currentCoordinator,
   grantAuditHook,
   grantStateChangeApprover,
-  markEndpointCoverage,
   permitted,
   projectReposMount,
 } from './orchestration/execution-grants.ts'
-import { cancelSiblingTrialsForStep } from './orchestration/execution-lanes.ts'
 import { drainPendingOob, driveVerification, scheduleFinalReport } from './orchestration/execution-scheduling.ts'
 import { wakeExecution } from './orchestration/execution-wake.ts'
 import type { RunActorDisposeOptions, SpawnTaskOptions, SupervisedTask, TerminalRunActorState } from './run-actor.ts'
@@ -360,17 +357,10 @@ export class Execution {
       check: job => check(this, job),
       isCanaryDnsConfigured,
       isCanaryListenerConfigured,
-      markEndpointCoverage: (run, o, m, p, c, status) => markEndpointCoverage(this, run, o, m, p, c, status),
       waitForTier3Approval: (job, input, signal) => this.tier3Approvals.waitForTier3Approval(job, input, signal),
       postVerificationVerdict: (run, opts) => this.board.postVerificationVerdict(run, opts),
-      cancelSiblingTrialsOnConfirmation: (run, stepId, findingId) => { cancelSiblingTrialsForStep(this, run, stepId, null, findingId) },
       recordSpecVerification: (runId, specId, feedback, summary) =>
         this.storage.recordReplaySpecVerification(runId, specId, feedback, summary),
-      resolveInlineVerdictRow: (runId, findingRow) => {
-        const verdictRow = findingRow ? findFindingRow(this.storage, runId, findingRow.id) : undefined
-        return verdictRow
-      },
-      capabilityVaultFor: runId => this.capabilityVaultFor(runId),
     })
     this.reconPlanner = new ExecReconPlanner({
       ...core, active: this.active, coordinator: this.coordinator,

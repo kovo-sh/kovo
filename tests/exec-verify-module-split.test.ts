@@ -1,20 +1,24 @@
 /**
- * `src/server/verify/inline/exec-verify.ts` module split: the facade keeps re-exporting the exact
- * sibling bindings (no wrapper drift), and `ExecVerifier` methods whose bodies moved into sibling
- * modules still delegate to the host's storage with unchanged early-exit behavior.
+ * `src/server/verify/inline/exec-verify.ts` module split: finding identity and persistence live only in
+ * their sibling modules (no facade re-export, no pass-through `ExecVerifier` wrapper), and the pruned
+ * inline paths stay deleted.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import * as facade from '../src/server/verify/inline/exec-verify.ts'
-import { ExecVerifier, type ExecVerifyHost } from '../src/server/verify/inline/exec-verify.ts'
 import * as identity from '../src/server/verify/inline/exec-verify-finding-identity.ts'
+import {
+  restoreSupersededFindings,
+  selectBaselineFindingRow,
+  upsertBaselineFinding,
+} from '../src/server/verify/inline/exec-verify-finding-store.ts'
 import * as replayFeedback from '../src/server/replay-feedback.ts'
 import * as replayVerifier from '../src/server/verify/replay/replay-verifier.ts'
 import { persistedAgentScriptOf } from '../src/server/verify/replay/replay-verifier.ts'
 import type { Candidate, Finding } from '../src/domain.ts'
 import type { EvidenceReview } from '../src/server/evidence-checks.ts'
-import type { Run } from '../src/server/store.ts'
+import type { Run, Store } from '../src/server/store.ts'
 
 type QueryResult = { all: () => unknown[]; get: () => unknown }
 
@@ -42,12 +46,7 @@ function fakeStorage(opts: { rows?: unknown[]; row?: unknown; runThrows?: boolea
       },
     },
   }
-  return { storage, calls }
-}
-
-function verifierWith(storage: unknown, approved = new Set<string>()): ExecVerifier {
-  const host = { storage, approvedOriginsSet: () => approved } as unknown as ExecVerifyHost
-  return new ExecVerifier(host)
+  return { storage: storage as unknown as Store, calls }
 }
 
 const RUN = {
@@ -58,61 +57,50 @@ const RUN = {
   approved: [],
 } as unknown as Run
 
-describe('exec-verify facade re-exports', () => {
-  test('finding-identity helpers resolve to the sibling bindings', () => {
-    const pairs: Array<[unknown, unknown]> = [
-      [facade.agentProofAttribution, identity.agentProofAttribution],
-      [facade.bindConfirmedFindingIdentity, identity.bindConfirmedFindingIdentity],
-      [facade.cweFamilyForReceiptClass, identity.cweFamilyForReceiptClass],
-      [facade.isLiveRuntimeVerificationRun, identity.isLiveRuntimeVerificationRun],
-      [facade.replayUnclassifiedConfirmationNote, identity.replayUnclassifiedConfirmationNote],
-    ]
-    for (const [fromFacade, fromSibling] of pairs) assert.equal(fromFacade, fromSibling)
+describe('inline verifier has one path per helper', () => {
+  test('exec-verify.ts exports only the verifier and the receipt-mode reader', () => {
+    assert.deepEqual(Object.keys(facade).sort(), ['ExecVerifier', 'effectiveProofReceiptMode'])
   })
 
-  test('re-exported helpers keep their behavior', () => {
+  test('ExecVerifier keeps no pass-through wrapper', () => {
+    for (const member of [
+      'capabilityVaultFor',
+      'restoreSupersededDependents',
+      'demoteFindingToNonConfirmed',
+      'baselineFinding',
+      'saveBaselineFinding',
+    ])
+      assert.equal(member in facade.ExecVerifier.prototype, false, `${member} must stay retired`)
+  })
+
+  test('live-runtime classification excludes prepared runs', () => {
     const live = { capabilityTier: 1, sourceMode: 'public' } as const
-    assert.equal(facade.isLiveRuntimeVerificationRun(live, true), true)
+    assert.equal(identity.isLiveRuntimeVerificationRun(live, true), true)
     assert.equal(
-      facade.isLiveRuntimeVerificationRun({ ...live, sourceMode: 'prepared' }, true),
+      identity.isLiveRuntimeVerificationRun({ ...live, sourceMode: 'prepared' }, true),
       false,
     )
   })
 })
 
-describe('ExecVerifier delegation to split modules', () => {
-  test('restoreSupersededDependents and baselineFinding read through the host storage', () => {
+describe('finding store helpers', () => {
+  test('restoreSupersededFindings and selectBaselineFindingRow read through the storage', () => {
     const row = { id: 'baseline-row' }
     const { storage, calls } = fakeStorage({ rows: [], row })
-    const verifier = verifierWith(storage)
-    const restore = (
-      verifier as unknown as {
-        restoreSupersededDependents: (run: Run, findingId: string) => string[]
-      }
-    ).restoreSupersededDependents.bind(verifier)
-    assert.deepEqual(restore(RUN, 'finding-1'), [])
+    assert.deepEqual(restoreSupersededFindings(storage, RUN, 'finding-1'), [])
     assert.equal(calls.length, 0, 'no dependents → no origin-policy lookup or updates')
     const review = { rule: { id: 'hsts' }, coverage: { caseId: 'c1' } } as unknown as EvidenceReview
-    assert.equal(verifier.baselineFinding(RUN, { id: 'a1' } as Candidate, review), row)
+    assert.equal(selectBaselineFindingRow(storage, RUN, { id: 'a1' } as Candidate, review), row)
   })
 
-  test('saveBaselineFinding persists the verification-class mapping', () => {
+  test('upsertBaselineFinding persists the verification-class mapping', () => {
     const { storage, calls } = fakeStorage()
     const review = {
       rule: { id: 'hsts', title: 'HSTS', category: 'misconfig-exposure', cwe: 'CWE-319' },
       coverage: { caseId: 'c1', expected: 'x', observed: 'y' },
     } as unknown as EvidenceReview
     const asset = { id: 'a1', origin: 'https://app.test' } as Candidate
-    const status: Finding['status'] = 'inconclusive'
-    verifierWith(storage).saveBaselineFinding(
-      RUN,
-      asset,
-      review,
-      status,
-      'no record',
-      ['ev1'],
-      'f1',
-    )
+    upsertBaselineFinding(storage, RUN, asset, review, 'inconclusive', 'no record', ['ev1'], 'f1')
     const [call] = calls
     assert.equal(call?.op, 'upsertFindingRecord')
     const record = call?.args[0] as Record<string, unknown> & { finding: Finding }

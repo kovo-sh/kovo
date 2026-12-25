@@ -1,6 +1,6 @@
 /**
  * `Execution` grant helpers: origin admission, per-worker broker grant hooks (tier-3 state-change approval, broker
- * audit + circuit handling), capability vaults and endpoint/replay coverage marks.
+ * audit + circuit handling), and capability vaults.
  */
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type { ExecutionContext } from './execution-contract.ts'
@@ -311,26 +311,4 @@ export function capabilityVaultFor(ctx: ExecutionContext, runId: string): Derive
   const custody = getOrCreatePrincipalCustodyStore(runId, { persistDir: ctx.storage.directory })
   if (!ctx.capabilityVaults.has(runId)) ctx.capabilityVaults.set(runId, custody.vault)
   return custody.vault
-}
-
-/** Persist real per-endpoint coverage for one exercised request. */
-export function markEndpointCoverage(
-  ctx: Pick<ExecutionContext, 'storage'>,
-  run: Run,
-  origin: string,
-  method: string,
-  pathAndQuery: string,
-  testedClass: string,
-  status: number,
-): void {
-  ctx.storage.noteEndpointProbe({
-    runId: run.id,
-    scopeRevision: run.scopeRevision,
-    origin,
-    method,
-    pathAndQuery,
-    testedClass,
-    source: 'surface_probe',
-    status,
-  })
 }
