@@ -4,7 +4,13 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import ts from 'typescript-v6'
+import { createRequire } from 'node:module'
+import type TS from 'typescript-v6'
+
+const require = createRequire(import.meta.url)
+let loaded: typeof TS | undefined
+/** The compiler, loaded on the first parse: most importers only read the move ledger and never parse a file. */
+const compiler = (): typeof TS => (loaded ??= require('typescript-v6') as typeof TS)
 
 export interface ReexportShimInspection {
   readonly ok: boolean
@@ -16,13 +22,14 @@ export interface ReexportShimInspection {
 
 // ---- Pure re-export shim detection ----
 
-function parseTs(filePath: string, text: string): ts.SourceFile {
+function parseTs(filePath: string, text: string): TS.SourceFile {
+  const ts = compiler()
   const kind = /\.tsx$/i.test(filePath) ? ts.ScriptKind.TSX : ts.ScriptKind.TS
   return ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, kind)
 }
 
-function parseDiagnosticsOf(sf: ts.SourceFile): readonly ts.Diagnostic[] {
-  return (sf as unknown as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? []
+function parseDiagnosticsOf(sf: TS.SourceFile): readonly TS.Diagnostic[] {
+  return (sf as unknown as { parseDiagnostics?: readonly TS.Diagnostic[] }).parseDiagnostics ?? []
 }
 
 const rejectShim = (reason: string): ReexportShimInspection => ({
@@ -49,6 +56,7 @@ export function inspectReexportShimSource(
   text: string,
   filePath = 'module.ts',
 ): ReexportShimInspection {
+  const ts = compiler()
   const sf = parseTs(filePath, text)
   const diags = parseDiagnosticsOf(sf)
   if (diags.length > 0) {
@@ -86,9 +94,10 @@ export function isPureReexportShim(filePath: string): boolean {
 
 // ---- Declaration AST fingerprint ----
 
-function declaredNamesOf(stmt: ts.Statement): string[] {
+function declaredNamesOf(stmt: TS.Statement): string[] {
+  const ts = compiler()
   const names: string[] = []
-  const addBinding = (name: ts.BindingName): void => {
+  const addBinding = (name: TS.BindingName): void => {
     if (ts.isIdentifier(name)) names.push(name.text)
     else for (const el of name.elements) if (ts.isBindingElement(el)) addBinding(el.name)
   }
@@ -109,12 +118,14 @@ function declaredNamesOf(stmt: ts.Statement): string[] {
   return names
 }
 
-function isDynamicImportCall(node: ts.Node): node is ts.CallExpression {
+function isDynamicImportCall(node: TS.Node): node is TS.CallExpression {
+  const ts = compiler()
   return ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
 }
 
 /** Comment/whitespace/export-modifier/module-specifier-insensitive structural serialization. */
-function serializeNode(node: ts.Node, out: string[]): void {
+function serializeNode(node: TS.Node, out: string[]): void {
+  const ts = compiler()
   if (node.kind === ts.SyntaxKind.ExportKeyword) return
   out.push(`(${ts.SyntaxKind[node.kind]}`)
   if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) {
@@ -156,6 +167,7 @@ export function computeDeclarationsAstFingerprint(
   filePath: string,
   symbols?: readonly string[],
 ): string {
+  const ts = compiler()
   if (!existsSync(filePath)) throw new Error(`cannot fingerprint missing file ${filePath}`)
   const text = readFileSync(filePath, 'utf8')
   const sf = parseTs(filePath, text)

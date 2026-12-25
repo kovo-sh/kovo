@@ -276,3 +276,24 @@ test('a tip composes in a child while this event loop runs; a child without a re
   assert.equal(broken.faults[0]?.fault, 'no_verdict')
   assert.match(broken.faults[0]?.detail ?? '', /tip commit dates unreadable/)
 })
+
+test('the compose child loads neither merge-batch.mjs nor the TypeScript compiler', () => {
+  // It starts once per composed tip: each of those imports more than doubles its CPU.
+  const child = new URL('../scripts/lib/merge-train-compose-child.mts', import.meta.url).href
+  const probe = `
+    import { registerHooks } from 'node:module'
+    const urls = []
+    registerHooks({ load: (url, ctx, next) => (urls.push(url), next(url, ctx)) })
+    await import(${JSON.stringify(child)})
+    console.log(JSON.stringify(urls))
+    process.exit(0)`
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  const urls = JSON.parse(r.stdout) as string[]
+  assert.ok(urls.includes(child))
+  const heavy = /\/scripts\/merge-batch\.mjs$|\/node_modules\/typescript/
+  assert.deepEqual(
+    urls.filter(u => heavy.test(u)),
+    [],
+  )
+})

@@ -54,7 +54,7 @@ export function redGateOf<B>(res: {
   return { baseSha, tip, group, gateLog: read ? readFileSync(logPath, 'utf8') : '' }
 }
 
-/** base + one member as a commit, from merge-batch.mjs `buildTip`: anything but a clean composition is no verdict. */
+/** base + one member as a commit, from merge-batch-build-tip.mts `buildTip`: anything but a clean composition is no verdict. */
 export async function composedTip(
   build: () => Promise<{
     readonly tip: string

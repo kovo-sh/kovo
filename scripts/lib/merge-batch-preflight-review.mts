@@ -7,7 +7,7 @@
  * any member once every earlier sibling was reset away) needs no re-check: its refusal is already solo.
  */
 import { preflightReviewStatus } from './merge-batch-gate-exit.mts'
-import { git } from './merge-batch-default-gate.mts'
+import { git } from './merge-batch-git.mts'
 import { preflightMergeStep } from './merge-batch-git-verdict.mts'
 import {
   assertNever,

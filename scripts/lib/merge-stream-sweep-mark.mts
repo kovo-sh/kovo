@@ -14,7 +14,7 @@ import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { markScopedGatePass } from './post-merge-full-sweep-mark.mts'
-import { scheduleFullSweepAfterLanding } from './post-merge-full-sweep.mts'
+import { scheduleFullSweepAfterLanding } from './post-merge-full-sweep-owe.mts'
 
 function cli(argv: readonly string[]): number {
   const [cmd, ...rest] = argv

@@ -3,7 +3,8 @@
  * The merge train's compose steps in an awaited child (merge-train-kernel-review-child.mts `runTrainChild`). Composing a
  * tip or resolving a generated-JSON conflict runs row tools through merge-train-manifest-conflict.mts `runOnRowHost`,
  * which blocks its process for a whole pool capacity wait; here that process is never the consumer:
- *   - `buildTipInChild`: merge-batch.mjs `buildTip` (batch, speculative / critical candidate, static attribution);
+ *   - `buildTipInChild`: merge-batch-build-tip.mts `buildTip` (batch, speculative / critical candidate, static
+ *     attribution). This child starts once per composed tip, so it loads neither merge-batch.mjs nor the compiler;
  *   - `resolveManifestConflictInChild`: `resolveManifestConflict` on the preflight worktree.
  * A child that ends without a result is an infra fault: of every member (`buildTipInChild`, nothing composed), or of the
  * resolution. The caller resets its own worktree.
@@ -12,14 +13,13 @@
  */
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { type BuiltTip, buildTip, type TipMember } from './merge-batch-build-tip.mts'
 import {
   childVerdict,
   faultOutcome,
   foldInfraVerdict,
-  type InfraFault,
   type InfraVerdict,
 } from './merge-infra-verdict.mts'
-import type { GeneratedTip } from './merge-train-generated-reset.mts'
 import { runTrainChild, stderrLine } from './merge-train-kernel-review-child.mts'
 import {
   type ManifestRegenOutcome,
@@ -28,18 +28,7 @@ import {
 
 const SELF = fileURLToPath(import.meta.url)
 
-type Member = { readonly name: string; readonly sha: string }
 type ResolveRequest = Parameters<typeof resolveManifestConflict>[0]
-
-/** merge-batch.mjs `buildTip`'s result. */
-export interface BuiltTip<B extends Member> {
-  readonly tip: string
-  readonly generatedReset: GeneratedTip
-  readonly included: readonly B[]
-  readonly conflicts: readonly (B & { readonly reason: string })[]
-  readonly faults: readonly (B & { readonly fault: InfraFault; readonly detail: string })[]
-}
-type BuildTip = (repo: string, baseSha: string, branches: readonly Member[]) => BuiltTip<Member>
 
 async function runStep<T>(
   step: 'tip' | 'resolve',
@@ -64,7 +53,7 @@ async function runStep<T>(
 }
 
 /** `buildTip` of `branches` on `baseSha`, off this process's event loop; `included` holds the caller's own members. */
-export async function buildTipInChild<B extends Member>(
+export async function buildTipInChild<B extends TipMember>(
   repo: string,
   baseSha: string,
   branches: readonly B[],
@@ -106,10 +95,11 @@ export async function resolveManifestConflictInChild(
 async function main([step, json = '']: readonly string[]): Promise<object> {
   switch (step) {
     case 'tip': {
-      const { buildTip } = (await import(new URL('../merge-batch.mjs', import.meta.url).href)) as {
-        buildTip: BuildTip
+      const r = JSON.parse(json) as {
+        repo: string
+        baseSha: string
+        branches: readonly TipMember[]
       }
-      const r = JSON.parse(json) as { repo: string; baseSha: string; branches: readonly Member[] }
       return buildTip(r.repo, r.baseSha, r.branches)
     }
     case 'resolve': {

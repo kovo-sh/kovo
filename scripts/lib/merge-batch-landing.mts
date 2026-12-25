@@ -43,7 +43,7 @@ import {
 import type { TicketPriority } from './merge-train-priority.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { mergeLogFileName } from './merge-log-clock.mts'
-import { scheduleFullSweepAfterLanding } from './post-merge-full-sweep.mts'
+import { scheduleFullSweepAfterLanding } from './post-merge-full-sweep-owe.mts'
 import {
   isLocalNodeDisabled,
   type SchedulerSpawn,
