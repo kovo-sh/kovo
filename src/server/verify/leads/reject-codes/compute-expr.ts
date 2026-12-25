@@ -30,7 +30,7 @@ export const COMPUTE_EXPR_REJECT_CODES: OracleRejectCodes = {
     answer_in_request: true,
     challenge_not_distinct: true,
     challenge_trivial: true,
-    challenge_unsolved: true,
+    challenge_unsolved: 'target_safe',
     control_lacks_literal: true,
     eval_request_carries_expr: true,
     operand_outside_expr: true,

@@ -59,9 +59,9 @@ import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import {
   classifyKernelRejectCode,
-  isAttemptDefectCode,
   isClassifiedRejectCode,
   isHardDropRejectClass,
+  isTargetSafeCode,
   type RejectCodeWitness,
 } from './reject-lattice.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
@@ -350,8 +350,8 @@ function refutationOf(
 
 /**
  * Whether the rejection alone shows the target safe: the write never persisted (Stage E), or the kernel refuted the
- * claim for a reason that is no defect of the attempt. Unjudged evidence (a round the host rejected before any oracle
- * ran included) and broken evidence never do.
+ * claim with a code registered `target_safe`. A code that may name an incomplete attempt (a missing or stale control)
+ * never does, nor does unjudged evidence (a round the host rejected before any oracle ran included) or broken evidence.
  */
 function refutesAlone(
   s: KernelInputSnapshotV1,
@@ -361,7 +361,7 @@ function refutesAlone(
 ): boolean {
   if (s.outcome !== 'rejected' || s.custody === 'host_gap') return false
   if (cls === 'integrity' || cls === 'inconclusive') return false
-  return stageE === 'refuted' || (cls === 'refuted' && !isAttemptDefectCode(code))
+  return stageE === 'refuted' || (cls === 'refuted' && isTargetSafeCode(code))
 }
 
 /**

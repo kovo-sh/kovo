@@ -4,11 +4,12 @@ import type { LeadRejectClass } from '../../../../lead.ts'
 export type NonRefutedRejectClass = Exclude<LeadRejectClass, 'refuted'>
 
 /**
- * What a refuted literal speaks about: `true` the target (it behaved safely, or its answer contradicts the claim),
- * `attempt_defect` only the attempt (who sent the probe, or a read sent as the write). Another attempt on the same
- * object may still prove a claim an `attempt_defect` refuted.
+ * What a refuted literal proves by itself. `target_safe`: a well-formed attempt was answered safely (or the data is
+ * public), at EVERY kernel site that emits the code. `true`: the claim is refuted, but the code may also name an
+ * incomplete or malformed attempt (a missing control, a wrong sender, a stale mask) or a response nobody could read;
+ * another attempt on the same object may still prove the claim. The default is `true`, so a new code never vetoes alone.
  */
-export type RefutedReading = true | 'attempt_defect'
+export type RefutedReading = true | 'target_safe'
 
 /**
  * One oracle family's slice of the closed reject lattice. Each family owns its module under `reject-codes/`, so an

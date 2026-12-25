@@ -189,7 +189,7 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     open_endpoint: true,
     parallel_delta_not_exceeding: true,
     parallel_effect_unattested: true,
-    parallel_within_limit: true,
+    parallel_within_limit: 'target_safe',
     probe_canary_not_isolated: true,
     probe_missing_canary: true,
     probe_missing_restricted_field: true,

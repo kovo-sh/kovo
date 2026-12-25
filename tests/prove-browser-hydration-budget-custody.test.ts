@@ -110,7 +110,7 @@ async function recordProbe(quiescence: BrowserHydrationQuiescence) {
 
 describe('armed kovo.browser probe: hydration budget custody', () => {
   test('premise: the kernel code an un-invoked binding relays is a refutation', () => {
-    assert.equal(BROWSER_REJECT_CODES.refuted.binding_not_invoked, true)
+    assert.equal(BROWSER_REJECT_CODES.refuted.binding_not_invoked, 'target_safe')
   })
 
   test('a budget-exhausted probe visit carries its hydration outcome into round custody', async () => {
