@@ -51,6 +51,14 @@ function isHighEntropyOpaque(value: string): boolean {
   return bits >= 3
 }
 
+/** JWTs before opaque values, then best kind first; the sort is stable, so ties keep the body's own order. */
+function byShapeAndKind(a: LoginTokenCandidate, b: LoginTokenCandidate): number {
+  return (
+    Number(a.shape === 'opaque') - Number(b.shape === 'opaque') ||
+    KIND_RANK[a.kind] - KIND_RANK[b.kind]
+  )
+}
+
 /** Recursive credential-shape walk over a parsed login body; `exclude` drops echoed secrets (password, refresh token). */
 export function discoverLoginTokenCandidates(
   body: unknown,
@@ -91,13 +99,7 @@ export function discoverLoginTokenCandidates(
     })
   }
   visit(body, [])
-  const candidates = [...byValue.values()].sort(
-    (a, b) =>
-      Number(a.shape === 'opaque') - Number(b.shape === 'opaque') ||
-      KIND_RANK[a.kind] - KIND_RANK[b.kind] ||
-      // A long opaque value may be plain data (an inline base64 image): replay the short ones first.
-      (a.shape === 'opaque' ? a.value.length - b.value.length : 0),
-  )
+  const candidates = [...byValue.values()].sort(byShapeAndKind)
   return { candidates, truncated }
 }
 
@@ -125,7 +127,14 @@ export async function selectLoginToken(
   }
   const { probe } = options
   if (!probe) return { verdict: 'ambiguous', token: null, reason: 'no replay probe for candidates' }
-  const replayable = candidates.slice(0, PERSONA_TOKEN_DISCOVERY_BUDGET.maxReplayCandidates)
+  // Length orders the replays but never picks who is replayed: ids shorter than the bearer must not use up the budget.
+  // A long opaque value may be plain data (an inline base64 image), so the short ones go first.
+  const replayable = candidates
+    .slice(0, PERSONA_TOKEN_DISCOVERY_BUDGET.maxReplayCandidates)
+    .sort(
+      (a, b) =>
+        byShapeAndKind(a, b) || (a.shape === 'opaque' ? a.value.length - b.value.length : 0),
+    )
   const cookieless = await replaySandwich(replayable, probe, false)
   const pass =
     cookieless.kind === 'unconfirmed' && options.hasCookieSession
