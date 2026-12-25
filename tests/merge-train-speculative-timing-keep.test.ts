@@ -105,15 +105,29 @@ async function pipeline(t: TestContext, sc: Scenario) {
         priorityLane: 'landing',
         shardRequest: DEFAULT_SHARD_REQUEST,
       })
-      if (r.ok) main = sc.regateMovesTip && pass === 2 ? `${tipSha}+recomposed` : (r.gatedTip ?? tipSha)
+      if (r.ok)
+        main = sc.regateMovesTip && pass === 2 ? `${tipSha}+recomposed` : (r.gatedTip ?? tipSha)
       const claims = new Map(entries.map(e => [e.branch, e.sha]))
       // A timing-only failure names no verdict (GATE_UNAVAILABLE infra fault: re-queued free); an assertion fails.
       const rows = branches.map(branch =>
         r.ok
           ? { branch, status: 'MERGED', sha: main, outcome: 'pass' }
           : sc.headLog === TIMING_LOG
-            ? { branch, status: 'GATE_UNAVAILABLE', sha: claims.get(branch), outcome: 'infra_fault', fault: 'no_verdict', logPath }
-            : { branch, status: 'GATE_FAILED', sha: claims.get(branch), outcome: 'violation', logPath },
+            ? {
+                branch,
+                status: 'GATE_UNAVAILABLE',
+                sha: claims.get(branch),
+                outcome: 'infra_fault',
+                fault: 'no_verdict',
+                logPath,
+              }
+            : {
+                branch,
+                status: 'GATE_FAILED',
+                sha: claims.get(branch),
+                outcome: 'violation',
+                logPath,
+              },
       )
       return {
         base: 'main',
@@ -155,7 +169,8 @@ async function pipeline(t: TestContext, sc: Scenario) {
   }
   await runSpeculativeBatches({ repo: dir, base: 'main' }, {}, { file }, io)
   const entry = (b: string): Entry => q.readQueue(file).entries.find((e: Entry) => e.branch === b)
-  const released = (b: string) => (entry(b).requeues ?? []).filter(r => r.cause.kind === 'released').length
+  const released = (b: string) =>
+    (entry(b).requeues ?? []).filter(r => r.cause.kind === 'released').length
   return { heads, innerGates, specGates, logs, entry, released }
 }
 
@@ -163,14 +178,23 @@ test('timing-only head failure, re-gate lands the same tip: the kept candidate v
   const r = await pipeline(t, { headLog: TIMING_LOG, regateMovesTip: false })
   const text = r.logs.join('\n')
   assert.ok(
-    r.logs.includes(`SPECULATIVE_KEEP reason=head_timing_regate gate=2 on=m0+${HEAD} tip=m0+${HEAD}+${CAND}`),
+    r.logs.includes(
+      `SPECULATIVE_KEEP reason=head_timing_regate gate=2 on=m0+${HEAD} tip=m0+${HEAD}+${CAND}`,
+    ),
     text,
   )
   assert.ok(!r.logs.some(l => l.startsWith('SPECULATIVE_DISCARD')), text)
-  assert.ok(r.logs.some(l => l.startsWith(`SPECULATIVE_REUSE gate=2 on=m0+${HEAD} ok=true`)), text)
+  assert.ok(
+    r.logs.some(l => l.startsWith(`SPECULATIVE_REUSE gate=2 on=m0+${HEAD} ok=true`)),
+    text,
+  )
   assert.deepEqual(r.heads, [[HEAD], [HEAD], [CAND]], 'the head re-gates, then the candidate lands')
   assert.deepEqual(r.specGates, [[CAND]], 'the candidate gated once')
-  assert.deepEqual(r.innerGates, [[HEAD], [HEAD]], 'the candidate pass reused its verdict: no fresh gate')
+  assert.deepEqual(
+    r.innerGates,
+    [[HEAD], [HEAD]],
+    'the candidate pass reused its verdict: no fresh gate',
+  )
   assert.equal(r.released(CAND), 0, 'no released requeue of the kept candidate')
   assert.equal(r.entry(HEAD).state, 'landed')
   assert.equal(r.entry(CAND).state, 'landed')
@@ -181,20 +205,31 @@ test('non-timing head failure: the candidate is discarded and released as before
   const text = r.logs.join('\n')
   assert.ok(!r.logs.some(l => l.startsWith('SPECULATIVE_KEEP')), text)
   assert.ok(
-    r.logs.some(l => /^SPECULATIVE_DISCARD reason=head_not_landed gate=2 .*branches=agents\/cand$/.test(l)),
+    r.logs.some(l =>
+      /^SPECULATIVE_DISCARD reason=head_not_landed gate=2 .*branches=agents\/cand$/.test(l),
+    ),
     text,
   )
   assert.equal(r.released(CAND), 1)
-  assert.deepEqual(r.innerGates.at(-1), [CAND], 'the released candidate re-gates fresh as the next head')
+  assert.deepEqual(
+    r.innerGates.at(-1),
+    [CAND],
+    'the released candidate re-gates fresh as the next head',
+  )
   assert.notEqual(r.entry(HEAD).state, 'landed')
 })
 
 test('timing-only head failure whose re-gate lands a different tip: the kept candidate is discarded', async t => {
   const r = await pipeline(t, { headLog: TIMING_LOG, regateMovesTip: true })
   const text = r.logs.join('\n')
-  assert.ok(r.logs.some(l => l.startsWith('SPECULATIVE_KEEP reason=head_timing_regate gate=2')), text)
   assert.ok(
-    r.logs.some(l => /^SPECULATIVE_DISCARD reason=base_mismatch:main=\S+ gate=2 .*branches=agents\/cand$/.test(l)),
+    r.logs.some(l => l.startsWith('SPECULATIVE_KEEP reason=head_timing_regate gate=2')),
+    text,
+  )
+  assert.ok(
+    r.logs.some(l =>
+      /^SPECULATIVE_DISCARD reason=base_mismatch:main=\S+ gate=2 .*branches=agents\/cand$/.test(l),
+    ),
     text,
   )
   assert.ok(!r.logs.some(l => l.startsWith('SPECULATIVE_REUSE')), text)

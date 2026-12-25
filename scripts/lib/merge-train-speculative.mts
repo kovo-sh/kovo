@@ -803,8 +803,12 @@ export async function runSpeculativeBatches(
    * SPECULATIVE_KEEP (module doc): the head's exact tickets re-claimed for an immediate re-gate when `last` (the head
    * pass, main unmoved since its gate) re-queued every head on timing evidence alone and `spec` PASSED; else null.
    */
-  const timingRegate = async (spec: Speculation, last: Pass): Promise<readonly QueueClaim[] | null> => {
-    if (!spec.result || !last.claims.every(c => last.settled.requeued.includes(c.branch))) return null
+  const timingRegate = async (
+    spec: Speculation,
+    last: Pass,
+  ): Promise<readonly QueueClaim[] | null> => {
+    if (!spec.result || !last.claims.every(c => last.settled.requeued.includes(c.branch)))
+      return null
     const rows = new Map(last.s.results.map(r => [r.branch, r]))
     const timingOnly = (path: string | undefined) =>
       !!path && existsSync(path) && timingOnlyGateLog(readFileSync(path, 'utf8'))
@@ -812,12 +816,17 @@ export async function runSpeculativeBatches(
     const r = await spec.result
     if (r.ok !== true || r.unavailable) return null
     const shas = new Map(last.claims.map(c => [c.branch, c.sha]))
-    const claims = io.queue.dequeueReadyBatch({ ...queueOpts, admit: e => shas.get(e.branch) === e.sha })
+    const claims = io.queue.dequeueReadyBatch({
+      ...queueOpts,
+      admit: e => shas.get(e.branch) === e.sha,
+    })
     if (claims.length !== shas.size || claims.some(c => shas.get(c.branch) !== c.sha)) {
       if (claims.length) io.queue.releaseClaims(claims, queueOpts)
       return null
     }
-    log(`SPECULATIVE_KEEP reason=head_timing_regate gate=${spec.k} on=${spec.onSha} tip=${spec.tip}`)
+    log(
+      `SPECULATIVE_KEEP reason=head_timing_regate gate=${spec.k} on=${spec.onSha} tip=${spec.tip}`,
+    )
     return claims
   }
 
