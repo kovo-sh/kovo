@@ -2,6 +2,7 @@
  * What the host tells an unattended browser session refresh about the runs of its project: the scope it may reach and
  * the paths those runs modified. Read from storage right before every refresh, over every active run, never a sample.
  */
+import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import type { BoundaryStore } from '../../core/ports/boundary-storage.ts'
 import { environmentModes, normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
@@ -27,6 +28,8 @@ function unionScope(policies: readonly [ScopePolicy, ...ScopePolicy[]]): ScopePo
 
 /**
  * The runs share the live target, so a write of ANY active run bars the path it modified, whichever run refreshes.
+ * This refresh only ever reaches the live target (a lab fork's login host refuses captured sessions), so a write that
+ * ran in a fork bars nothing; one whose universe was never attested may have reached the live target, so it still bars.
  * Scope is an approval: a refresh for one run keeps to what that run approved, and only a refresh for no run in
  * particular takes the union of the active runs (the project's own origins when none is active).
  */
@@ -78,8 +81,11 @@ export function resolveBrowserRefresherHostInputs(
         }
       : unionScope([first, ...others])
   const writers = new Set([...(ownRunId === null ? [] : [ownRunId]), ...activeRunIds])
+  const liveWrites = boundaryRows
+    .runWriteExchanges([...writers])
+    .filter(({ forkId }) => forkId === null || forkId === CANONICAL_UNIVERSE)
   return {
     scopePolicy,
-    modifiedPaths: collectRunModifiedPaths(boundaryRows.runWriteExchanges([...writers])),
+    modifiedPaths: collectRunModifiedPaths(liveWrites),
   }
 }

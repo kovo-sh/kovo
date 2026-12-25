@@ -104,6 +104,8 @@ export interface RunWriteExchangeColumns {
   status: number
   mediaType: string
   reqHeaders: Record<string, string>
+  /** The universe the write ran in (`core/ids/exchange-universe.ts`); `null`: unattested. */
+  forkId: string | null
 }
 
 /**
