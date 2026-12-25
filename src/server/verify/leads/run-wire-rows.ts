@@ -16,6 +16,7 @@ import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import { canonicalRouteKeyOf, type LeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { isObservedOperation } from '../../kernel/support/observed-operation.ts'
 import { inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
+import { operationCallIds } from '../../protocol/operation-calls.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import { authDenialOf, foldOutcome, foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { tryParseJson } from '../coding-prove/support/json-leaves.ts'
@@ -172,7 +173,7 @@ function callsOf(f: KisFact): Pick<WireTarget, 'calls' | 'document'> {
     ...(f.requestHeaders ? { headers: f.requestHeaders } : {}),
     body: f.requestBody,
   })
-  if (slots === null) return { calls: decoded.subOperations ?? [decoded.opId], document: null }
+  if (slots === null) return { calls: operationCallIds(decoded), document: null }
   if (slots.some(s => s.truncated)) return none
   return {
     calls: slots.flatMap(s =>

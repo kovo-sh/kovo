@@ -36,7 +36,7 @@ import {
   classifyAntiForgeryFormField,
 } from '../../core/http/credential-headers.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
-import { decodeMultipartEnvelope, multipartBoundaryOf } from '../../protocol/codecs/rest.ts'
+import { decodeMultipartEnvelope, multipartBoundaryOf } from '../../protocol/multipart-envelope.ts'
 import type { ProveMultipartPart } from './prove-http-body.ts'
 import type { KovoPageRequest } from './prove-playwright-page-wrap.ts'
 import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'

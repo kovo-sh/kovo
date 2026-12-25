@@ -11,7 +11,7 @@ import { describe, test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { hasPublicAccessVeto } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { errorSignals } from '../src/server/protocol/codecs/jsonrpc-ws.ts'
+import { errorSignals } from '../src/server/protocol/codecs/ws.ts'
 import { protocolOperationsOverlapForPublicVeto } from '../src/server/protocol/operation-ir.ts'
 
 const ORIGIN = 'http://127.0.0.1:4000'

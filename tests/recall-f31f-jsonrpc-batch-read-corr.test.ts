@@ -21,7 +21,7 @@ import {
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { exchangeRefusal } from '../src/server/kernel/support/canonical-refusal.ts'
 import { jsonRpcBatchVetoScopedOut } from '../src/server/kernel/fact-graph/jsonrpc-batch-veto-scope.ts'
-import { correlateJsonRpcBatch } from '../src/server/protocol/codecs/jsonrpc-reply-ids.ts'
+import { correlateJsonRpcBatch } from '../src/server/protocol/operation-calls.ts'
 
 const JSON_CT = { 'content-type': 'application/json' }
 const ORIGIN = 'http://127.0.0.1:4000'

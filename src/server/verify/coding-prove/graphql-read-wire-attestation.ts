@@ -10,8 +10,7 @@
  */
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
-import { inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
-import type { GraphqlSlotInfo } from '../../protocol/codecs/graphql.ts'
+import { inspectGraphqlRequestSlots, type GraphqlSlotInfo } from '../../protocol/operation-ir.ts'
 
 const ENVELOPE_KEYS: ReadonlySet<string> = new Set(['data', 'errors', 'extensions'])
 

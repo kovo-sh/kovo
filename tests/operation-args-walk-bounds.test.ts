@@ -7,8 +7,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import { decodeMultipartEnvelope as codecMultipart } from '../src/server/protocol/codecs/rest.ts'
-import { encodeWsFramesJson as codecWsFrames } from '../src/server/protocol/codecs/jsonrpc-ws.ts'
+import { decodeMultipartEnvelope as codecMultipart } from '../src/server/protocol/multipart-envelope.ts'
+import { encodeWsFramesJson as codecWsFrames } from '../src/server/protocol/codecs/ws.ts'
 import {
   protocolRequestOfArm,
   semanticHttpStatus,

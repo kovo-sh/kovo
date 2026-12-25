@@ -22,9 +22,9 @@ import {
   decodeGraphqlWsFrame,
   decodeGraphqlWsResponse,
 } from '../src/server/protocol/codecs/graphql-ws.ts'
-import { encodeWsFramesJson, wsTextFramesOf } from '../src/server/protocol/codecs/jsonrpc-ws.ts'
+import { encodeWsFramesJson, wsTextFramesOf } from '../src/server/protocol/codecs/ws.ts'
 import { nextActionArgsDecodable } from '../src/server/protocol/codecs/next-action.ts'
-import { decodeMultipartEnvelope } from '../src/server/protocol/codecs/multipart-envelope.ts'
+import { decodeMultipartEnvelope } from '../src/server/protocol/multipart-envelope.ts'
 import { hasMediaType } from '../src/server/protocol/codecs/rest.ts'
 import { parseSocketIoPacket } from '../src/server/protocol/codecs/socketio-packet.ts'
 import { wsArrayFrameArgs } from '../src/server/protocol/codecs/ws-array-frame.ts'

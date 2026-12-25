@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { decodeJsonRpcResponse } from '../src/server/protocol/codecs/jsonrpc-ws.ts'
+import { decodeJsonRpcResponse } from '../src/server/protocol/codecs/ws.ts'
 import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
 import { probedObjectServedAnonymously } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type {

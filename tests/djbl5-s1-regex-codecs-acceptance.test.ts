@@ -15,7 +15,7 @@ import { describe, test } from 'node:test'
 import { scanSemanticSource } from '../scripts/check-no-semantic-regex.ts'
 import * as authDenialCodes from '../src/server/core/http/auth-denial-codes.ts'
 import * as nextFlight from '../src/server/core/http/next-flight.ts'
-import * as multipart from '../src/server/protocol/codecs/multipart-envelope.ts'
+import * as multipart from '../src/server/protocol/multipart-envelope.ts'
 import * as rest from '../src/server/protocol/codecs/rest.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')

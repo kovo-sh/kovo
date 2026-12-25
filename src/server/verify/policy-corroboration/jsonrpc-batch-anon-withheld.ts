@@ -14,7 +14,7 @@
  * anonymous serve is scoped out only when the kernel scopes it out for EVERY candidate (more candidates only keep the
  * veto). A probe with no candidate, or any fact the graph cannot read, keeps the exchange-wide reading.
  */
-import { correlateJsonRpcBatch } from '../../protocol/codecs/jsonrpc-reply-ids.ts'
+import { correlateJsonRpcBatch } from '../../protocol/operation-calls.ts'
 import { jsonRpcBatchVetoScopedOut } from '../../kernel/fact-graph/jsonrpc-batch-veto-scope.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'

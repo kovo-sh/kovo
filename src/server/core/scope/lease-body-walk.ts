@@ -11,7 +11,7 @@ import {
   decodeMultipartEnvelope,
   multipartBoundaryOf,
   type MultipartPart,
-} from '../../protocol/codecs/multipart-envelope.ts'
+} from '../../protocol/multipart-envelope.ts'
 import { parseWireJsonText } from '../json/wire-json.ts'
 import { parseStrictJson } from './policy-strict-json.ts'
 

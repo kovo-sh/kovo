@@ -18,7 +18,7 @@ import {
   headerCI,
   isAuthRedirect,
 } from '../src/server/protocol/codecs/rest.ts'
-import { decodeWsResponse } from '../src/server/protocol/codecs/jsonrpc-ws.ts'
+import { decodeWsResponse } from '../src/server/protocol/codecs/ws.ts'
 import {
   jsonValueOf,
   MAX_JSON_PARSE_CHARS,

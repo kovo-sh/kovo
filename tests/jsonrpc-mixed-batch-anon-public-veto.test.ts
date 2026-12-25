@@ -14,7 +14,7 @@ import { describe, test } from 'node:test'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { evaluateMustBeNonPublicStage } from '../src/server/proof-kernel/publicness.ts'
-import { decodeJsonRpcResponse } from '../src/server/protocol/codecs/jsonrpc-ws.ts'
+import { decodeJsonRpcResponse } from '../src/server/protocol/codecs/ws.ts'
 import { foldWsMemberOutcomes } from '../src/server/protocol/codecs/ws-array-frame.ts'
 
 const JSON_CT = { 'content-type': 'application/json' }

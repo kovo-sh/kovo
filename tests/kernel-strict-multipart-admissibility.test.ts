@@ -14,7 +14,7 @@ import {
   decodeAddressPlanes,
   foldRequestHeaders,
 } from '../src/server/kernel/support/object-address-planes.ts'
-import { decodeMultipartEnvelope } from '../src/server/protocol/codecs/multipart-envelope.ts'
+import { decodeMultipartEnvelope } from '../src/server/protocol/multipart-envelope.ts'
 
 const CT = 'multipart/form-data; boundary=B'
 const NAMED = 'Content-Disposition: form-data; name="id"'

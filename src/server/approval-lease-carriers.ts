@@ -24,8 +24,7 @@ import type { HeaderBag } from './core/http/header-read.ts'
 import { requestRepresentationFacts } from './core/http/representation-facts.ts'
 import { parseWireJsonText } from './core/json/wire-json.ts'
 import { decodeProtocolRequest } from './protocol/operation-ir.ts'
-import { jsonRpcCallMethods } from './protocol/codecs/jsonrpc-ws.ts'
-import type { MultipartPart } from './protocol/codecs/multipart-envelope.ts'
+import type { MultipartPart } from './protocol/multipart-envelope.ts'
 
 const LEASE_DESTRUCTIVE_BODY_ACTION_KEYS: Readonly<Record<string, true>> = {
   action: true,
@@ -333,9 +332,9 @@ export function readJsonRpcCarrier(
     body: value,
   })
   if (decoded.transport !== 'jsonrpc') return { kind: 'malformed' }
-  const operations = decoded.subOperations ?? [decoded.opId]
-  const methods = operations.length === items.length ? jsonRpcCallMethods(operations) : null
-  if (methods === null) return { kind: 'malformed' }
+  const methods = decoded.calls.flatMap(c => (c.kind === 'call' ? [c.method] : []))
+  // An undecodable member or a call past the decode bound leaves fewer methods than members.
+  if (methods.length !== items.length) return { kind: 'malformed' }
   return { kind: 'calls', methods, hasDestructiveMethod: methods.some(hasDestructiveActionToken) }
 }
 
