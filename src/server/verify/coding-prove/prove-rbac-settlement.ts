@@ -12,9 +12,8 @@
  * named guard anchor never binds and falls through (`RETIRED_GUARD_ANCHOR`, kept as telemetry).
  * The untouched kernel judges premise, control and probe.
  */
-import { GENERATED_ORACLE_PROJECTORS } from './oracles/generated-oracle-projectors.ts'
-import { liveInputOf, slotFactsOf } from './projector/live-slot-facts.ts'
-import { planned, type JudgePort, type SettlementPlan } from './projector/sealed-settlement.ts'
+import { judgeKernelWithKis, type JudgePort } from './projector/kernel-kis-judge.ts'
+import { planned, type SettlementPlan } from './projector/sealed-settlement.ts'
 import { isDenialWitness } from '../../core/auth/persona-rank.ts'
 import type {
   ProofScriptGuardAnchor,
@@ -540,7 +539,11 @@ export async function settleProveIntraTenantRbac(
     ...rbacMarkerLedgerOf(markerMint, probe),
     ...plantedOwnerLedgerOf(canaries, probe),
   ]
-  /** The kernel input over the round as `round` seals it: every arm carries its sealed planes, as its replay does. */
+  /**
+   * The kernel input over the round as `round` seals it: every arm carries its sealed planes, as its replay does. The
+   * transcript (injected ledger witnesses, then the recorded round) holds each exchange once, by id, and a slot reads
+   * the transcript's own copy; the tenant claim rides only beside a premise.
+   */
   const rbacInputOf = (round: ProofRoundEnvelope): IntraTenantRbacInput => {
     const factOf = sealedFactReader(round)
     const shift = merged?.roundShift ?? preRoundShift([])
@@ -556,26 +559,45 @@ export async function settleProveIntraTenantRbac(
     }
     // Injected ledger witnesses are fact-log hops too: the same sealed planes, so no round pair mixes planes.
     const injected = witnessHops.map(w => ({ ...w, ...sealedWitnessPlanesOf(round, w.exchangeId) }))
-    const { intra_tenant_rbac: projector } = GENERATED_ORACLE_PROJECTORS
-    const placed = {
-      probeExchange: toKernel(probe),
-      privilegedControlExchange: privControl && toKernel(privControl),
-      beforeReadExchange: beforeRead && toKernel(beforeRead),
-      afterReadExchange: afterRead && toKernel(afterRead),
-      controlExchanges: controlExchangesFor(premise, controlExchanges).map(toKernel),
-      anonExchanges: anonExchanges.map(toKernel),
+    const probeExchange = toKernel(probe)
+    const privilegedControlExchange = privControl && toKernel(privControl)
+    const beforeReadExchange = beforeRead && toKernel(beforeRead)
+    const afterReadExchange = afterRead && toKernel(afterRead)
+    const controls = controlExchangesFor(premise, controlExchanges).map(toKernel)
+    const anons = anonExchanges.map(toKernel)
+    const byId = new Map<string, IntraTenantRbacExchange>()
+    for (const e of [
+      ...injected,
+      ...recorded.map(toKernel),
+      probeExchange,
+      privilegedControlExchange,
+      beforeReadExchange,
+      afterReadExchange,
+      ...controls,
+      ...anons,
+    ])
+      if (e && !byId.has(e.exchangeId)) byId.set(e.exchangeId, e)
+    const held = (e: IntraTenantRbacExchange): IntraTenantRbacExchange =>
+      byId.get(e.exchangeId) ?? e
+    const { actorTenant } = held(probeExchange)
+    return {
+      ...(mutationMarker ? { readbackMarker: mutationMarker } : {}),
+      ...(readbackField ? { readbackField } : {}),
+      hostMintLedger,
+      ...(premise ? { premise } : {}),
+      ...(premise && actorTenant !== null ? { targetTenant: actorTenant } : {}),
+      probeExchange: held(probeExchange),
+      ...(privilegedControlExchange
+        ? { privilegedControlExchange: held(privilegedControlExchange) }
+        : {}),
+      ...(beforeReadExchange ? { beforeReadExchange: held(beforeReadExchange) } : {}),
+      ...(afterReadExchange ? { afterReadExchange: held(afterReadExchange) } : {}),
+      controlExchanges: controls.map(held),
+      anonExchanges: anons.map(held),
+      transcript: [...byId.values()],
+      // The round places no sibling worker's prior-run grant, so none can reach the transcript.
+      priorRunGrants: [],
     }
-    const assembled = projector.assemble({
-      facts: slotFactsOf(projector.intentKeys, placed, [...injected, ...recorded.map(toKernel)]),
-      custody: {
-        premiseLedger: premise ? [premise] : [],
-        ...(mutationMarker ? { readbackMarker: mutationMarker } : {}),
-        ...(readbackField ? { readbackField } : {}),
-        hostMintLedger,
-      },
-      anonControls: { kind: 'explicit' },
-    })
-    return liveInputOf(projector.family, assembled)
   }
   // C93 M4: read vs write by the shared decoder's decoded operation (a POST-carried read is a read), never the verb.
   const probeOp = { ...probe, isReadOperation: decodedRequestOf(probe).isReadOperation }
@@ -589,7 +611,7 @@ export async function settleProveIntraTenantRbac(
     refused &&
     isTenantWideDenial({ probe, privControl, exchanges: recorded, mutationMarker })
   return besideProbeRtd((port, probeRtd) => {
-    const { kernel, kernelSnapshots, onCounter, sealEnvelope } = depsOn(deps, port)
+    const { onCounter, sealEnvelope } = depsOn(deps, port)
     onCounter('coding_prove.projector.pure_settled.intra_tenant_rbac')
     if (quiesceReject) {
       const code = machineCode('intra_tenant_rbac_rejected', quiesceReject)
@@ -612,9 +634,15 @@ export async function settleProveIntraTenantRbac(
     // Sealed in the kernel call's own turn: a guest cookie the run promoted since the last send is no guest credential.
     const witnessIds = witnessHops.map(w => w.exchangeId)
     const rbacInput = rbacInputOf(sealEnvelope(onCounter, witnessIds))
-    const verdict = kernel.evaluateIntraTenantRbac(rbacInput)
-    if (kernelSnapshots.kind === 'bound') kernelSnapshots.onRbacKernel(rbacInput, verdict)
-    else onCounter(`coding_prove.kis_unavailable.${kernelSnapshots.reason}`)
+    const { verdict } = judgeKernelWithKis(port, {
+      family: 'intra_tenant_rbac',
+      evaluate: () => port.kernel.evaluateIntraTenantRbac(rbacInput),
+      veto: () => null,
+      capture: judged => ({
+        kind: 'codec',
+        seal: snapshots => snapshots.onRbacKernel(rbacInput, judged.verdict),
+      }),
+    })
     const resolvedPath = normalizePathTemplate(probe.path)
     if (!verdict.confirmed) {
       const code = machineCode('intra_tenant_rbac_rejected', verdict.rejectedBy)

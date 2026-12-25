@@ -101,6 +101,7 @@ async function settle(opts: {
   readonly roleWitnesses?: ProveRoleWitnessPort
 }) {
   const counters = new Map<string, number>()
+  const inputs: IntraTenantRbacInput[] = []
   let premise: IntraTenantRbacInput['premise'] | null = null
   let kernelCalls = 0
   const out = await settleProveIntraTenantRbac(
@@ -117,6 +118,7 @@ async function settle(opts: {
         onRbacKernel: input => {
           kernelCalls += 1
           premise = input.premise ?? null
+          inputs.push(input)
         },
         onTenancyCanaryEvaluated: () => undefined,
         onProjectorSettled: () => undefined,
@@ -139,7 +141,13 @@ async function settle(opts: {
     markerMintForTest(MARK),
     [],
   )
-  return { out, premise: premise as IntraTenantRbacInput['premise'] | null, counters, kernelCalls }
+  return {
+    out,
+    premise: premise as IntraTenantRbacInput['premise'] | null,
+    counters,
+    kernelCalls,
+    inputs,
+  }
 }
 
 describe('RBAC premise cascade: a failing named guard anchor is advisory, never an early abort', () => {
@@ -154,6 +162,21 @@ describe('RBAC premise cascade: a failing named guard anchor is advisory, never 
     assert.equal(res.counters.get(`coding_prove.rbac.guard_anchor_fallthrough.${stage}`), 1)
     assert.match(res.out.hint ?? '', new RegExp(`guard_anchor_fallthrough=${stage}`))
     assert.equal(classifyProveOutcome(res.out), 'open')
+    assert.equal('premise' in res.inputs[0]!, false)
+    assert.equal('targetTenant' in res.inputs[0]!, false, 'no premise, so no tenant claim')
+  })
+
+  it('the kernel transcript holds each recorded exchange once, by id', async () => {
+    const exchanges = round()
+    const ids = exchanges.map(e => e.exchangeId)
+    const { inputs } = await settle({ exchanges: [...exchanges, { ...exchanges.at(-1)! }] })
+    const [input] = inputs
+    assert.deepEqual(
+      input?.transcript?.map(e => e.exchangeId),
+      ids,
+    )
+    assert.ok(input?.transcript?.includes(input.probeExchange), 'a slot reads the transcript copy')
+    assert.deepEqual(input?.priorRunGrants, [])
   })
 
   it('the bound live wire denial witness settles first (anchor superseded)', async () => {
@@ -192,6 +215,11 @@ describe('RBAC premise cascade: a failing named guard anchor is advisory, never 
       (res.out.receipt?.evidence as { premiseKind?: string }).premiseKind,
       'dynamic_sibling_denial',
     )
+    const [input] = res.inputs
+    assert.equal(input?.targetTenant, 'tenant-a', 'the premise is claimed over the probe tenant')
+    const ids = input?.transcript?.map(e => e.exchangeId) ?? []
+    assert.ok(ids.includes('w-mem'), 'the injected ledger witness joins the transcript')
+    assert.equal(new Set(ids).size, ids.length)
     assert.equal(res.counters.get('coding_prove.rbac.guard_anchor_superseded'), 1)
     assert.equal(
       res.counters.get('coding_prove.rbac.guard_anchor_fallthrough.guard_anchor_unavailable'),

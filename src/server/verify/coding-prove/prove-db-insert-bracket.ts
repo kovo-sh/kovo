@@ -35,9 +35,7 @@ import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich } from './prove-arm-sandwich.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import type { CausalProofFacadeResult } from '../../kernel/index.ts'
-import { GENERATED_ORACLE_PROJECTORS } from './oracles/generated-oracle-projectors.ts'
-import { evaluateIdSlotRequest } from './projector/live-settlement.ts'
-import { citedLedgerFactsOf } from './projector/live-slot-facts.ts'
+import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'
 import {
   openDbBracketCursor,
   signRoundDbRead,
@@ -277,14 +275,20 @@ export async function armDbInsertBracket(
   return { kind: 'armed', request, exchangeIds }
 }
 
-/** The kernel's verdict over an armed bracket, through the `missing_authentication` projector (synchronous, KIS-tapped). */
+/** The kernel's verdict over an armed bracket, captured (confirmed AND rejected) by the causal KIS codec (synchronous). */
 export function judgeDbInsertBracket(
   core: ProveHostCore,
-  { ledger, ...custody }: MissingAuthnCausalRequest,
+  request: MissingAuthnCausalRequest,
 ): CausalProofFacadeResult {
-  const { missing_authentication: projector } = GENERATED_ORACLE_PROJECTORS
-  const facts = citedLedgerFactsOf(projector.intentKeys, custody, ledger)
-  const { result } = evaluateIdSlotRequest(core, projector, facts, custody)
+  const { verdict: result } = judgeKernelWithKis(core, {
+    family: 'missing_authentication',
+    evaluate: () => core.kernel.evaluateCausalProof(request),
+    veto: () => null,
+    capture: ({ verdict }) => ({
+      kind: 'codec',
+      seal: port => port.onCausalProofEvaluated(request, verdict),
+    }),
+  })
   core.onCounter?.(
     `coding_prove.db_row_insert.${result.ok ? 'confirmed' : `vetoed.${vetoReasonOf(result)}`}`,
   )
