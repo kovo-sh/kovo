@@ -189,9 +189,14 @@ describe('a typed 2xx refusal of the same object by an equal-rank peer', () => {
   test('a refused write counts only with the request custody of the probe', () => {
     const archive = gql('mutation A($id: Int!) { archive(id: $id) { id } }', { id: 9 })
     const headers = { ...JSON_HEADERS, 'x-client-version': '3' }
-    const write = send('member_a', archive, { data: { archive: { id: 9 } } }, {
-      requestHeaders: headers,
-    })
+    const write = send(
+      'member_a',
+      archive,
+      { data: { archive: { id: 9 } } },
+      {
+        requestHeaders: headers,
+      },
+    )
     const peer = (requestHeaders: Record<string, string>): KisFact =>
       send('member_b', archive, typed, { requestHeaders })
     assert.equal(denials(peer(headers), write), 1)
