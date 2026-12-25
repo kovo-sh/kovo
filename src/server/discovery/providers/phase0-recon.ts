@@ -28,7 +28,7 @@ import { mapOriginsWithConcurrency } from './phase0-concurrency.ts'
 import { resolvePhase0RequestTimeoutMs } from './phase0-timeout.ts'
 import { ingestDeclaredSurface } from './phase0/declared-surface.ts'
 import { phase0MountedRepos } from './phase0/repo-files.ts'
-import { isSdlSourcePath } from './phase0/static-routes.ts'
+import { isSdlSourcePath } from '../route-ir/graphql-sdl.ts'
 import { probeOriginLiveness, type Phase0ProbeLedger, type Phase0ProbeStopReason } from './phase0/root-probe.ts'
 import type {
   DeclaredSurfaceSummary, Phase0DeadHostRecord, Phase0ReconParams, Phase0ReconResult,

@@ -4,38 +4,33 @@
  * Root operations (`Query` / `Mutation` / `Subscription`) come from the one SDL reader, `route-ir/graphql-sdl.ts`.
  */
 import { existsSync } from 'node:fs'
-import { extname, join } from 'node:path'
+import { join } from 'node:path'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import { mintOperationKey } from '../../../protocol/operation-key.ts'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../../core/budgets/run-safety-budgets-repo-topology.ts'
-import type { RepoTopologyDigest } from '../../repo-topology.ts'
-import { buildSurfaceTopology } from '../../surface-topology.ts'
-import { parseGraphqlSdlOperations } from '../../route-ir/graphql-sdl.ts'
+import { buildSurfaceTopology, type SurfaceTopology } from '../../surface-topology.ts'
+import { isSdlSourcePath, parseGraphqlSdlOperations } from '../../route-ir/graphql-sdl.ts'
 import { readRepoRegularFile } from './repo-files.ts'
 import type { StaticExtractedRoute } from './types.ts'
 
-const SDL_EXTS: Readonly<Record<string, true>> = {
-  '.graphql': true,
-  '.graphqls': true,
-  '.gql': true,
-}
-/** GraphQL SDL document path: the one file family the Phase-0 static snapshot's source cache feeds. */
-export const isSdlSourcePath = (path: string): boolean =>
-  Object.hasOwn(SDL_EXTS, extname(path).toLowerCase())
-
-/** The repo's GraphQL SDL documents, read from a topology walk's own file list (never a second walk). */
+/**
+ * The repo's GraphQL SDL documents, read from a topology walk's own file lists (never a second walk). A document the
+ * digest withholds as a sensitive path is kept only when it declares a root operation.
+ */
 export function readSdlDocuments(
   repoRoot: string,
-  digest: RepoTopologyDigest,
+  { digest, withheldSdlPaths }: SurfaceTopology,
 ): { readonly documents: Array<{ rel: string; code: string }>; readonly unread: number } {
   const documents: Array<{ rel: string; code: string }> = []
   let unread = 0
-  for (const rel of digest.repoFiles.split('\n')) {
-    if (!isSdlSourcePath(rel)) continue
+  const read = (rel: string, withheld: boolean): void => {
     const code = readRepoRegularFile(join(repoRoot, rel), DECLARED_SPEC_MAX_FILE_BYTES)
     if (code === null) unread += 1
-    else documents.push({ rel, code })
+    else if (!withheld || parseGraphqlSdlOperations(code, rel).length > 0)
+      documents.push({ rel, code })
   }
+  for (const rel of digest.repoFiles.split('\n')) if (isSdlSourcePath(rel)) read(rel, false)
+  for (const rel of withheldSdlPaths) read(rel, true)
   return { documents, unread }
 }
 
@@ -52,7 +47,7 @@ function collectSdlSourceEntries(
     return sourceEntries
   }
   if (!reposDir || !existsSync(reposDir)) return null
-  return readSdlDocuments(reposDir, buildSurfaceTopology(reposDir, null).digest).documents
+  return readSdlDocuments(reposDir, buildSurfaceTopology(reposDir, null)).documents
 }
 
 /**

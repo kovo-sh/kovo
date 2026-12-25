@@ -14,7 +14,7 @@
  * unlistable directory, unreadable file) is counted in `truncated`; nothing is dropped silently. Pruned vendored /
  * build trees, gitignored paths, symlinks, binaries (NUL byte in the sniff window) and `isSensitiveRepoPath` paths
  * are excluded from both docs by design, not truncation. The declared-spec candidates among the sensitive paths go to
- * the host's spec reader only (`withheldSpecPaths`). The pruned trees are listed in `repo-tree.md`, because their name
+ * the host's spec readers only (`withheldSpecPaths`, `withheldSdlPaths`). The pruned trees are listed in `repo-tree.md`, because their name
  * table (`PRUNED_DIRS` / `NOISE_DIRS`) is a Residual Heuristic (Debt) that can hide first-party source. An unreadable
  * repository root fails fast.
  */
@@ -36,6 +36,7 @@ import {
 } from '../core/budgets/run-safety-budgets-repo-topology.ts'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../core/scratch/shared-plane-files.ts'
 import { isSensitiveRepoPath } from '../core/repo-sensitive-filter.ts'
+import { isSdlSourcePath } from './route-ir/graphql-sdl.ts'
 import type { RouteIRBudget } from './route-ir/types.ts'
 import {
   DEFAULT_ROUTE_IR_BUDGET,
@@ -155,11 +156,16 @@ export interface RepoTopologyWalk {
    * published as a file list.
    */
   readonly withheldSpecPaths: readonly string[]
+  /**
+   * GraphQL SDL files the digest withholds the same way (`services/credentials/schema.graphql`). For the host's SDL
+   * reader only, which keeps nothing but documents declaring a root operation; never published as a file list.
+   */
+  readonly withheldSdlPaths: readonly string[]
   /** Tells a later caller whether the walk is still current. */
   readonly seal: RepoWalkSeal
 }
 
-/** {@link buildRepoTopologyDigest} plus its withheld spec candidates and seal. */
+/** {@link buildRepoTopologyDigest} plus its withheld spec / SDL candidates and seal. */
 export function walkRepoTopology(
   repoRoot: string,
   budget: Pick<RouteIRBudget, 'maxFiles' | 'maxDepth'> = DEFAULT_ROUTE_IR_BUDGET,
@@ -172,6 +178,7 @@ export function walkRepoTopology(
   const stamper = new WalkStamper(repoRoot)
   const files: string[] = []
   const withheldSpecPaths: string[] = []
+  const withheldSdlPaths: string[] = []
   const prunedDirs: string[] = []
   let truncated = 0
   const visit = (relDir: string, depth: number, scopes: readonly IgnoreScope[]): void => {
@@ -206,8 +213,10 @@ export function walkRepoTopology(
         continue
       }
       if (!entry.isFile() || isIgnored(local, rel, false)) continue
-      if (sensitive && !isDeclaredSpecPath(rel)) continue
-      if (files.length + withheldSpecPaths.length >= budget.maxFiles) {
+      const sdl = isSdlSourcePath(rel)
+      if (sensitive && !sdl && !isDeclaredSpecPath(rel)) continue
+      const admitted = files.length + withheldSpecPaths.length + withheldSdlPaths.length
+      if (admitted >= budget.maxFiles) {
         truncated += 1
         continue
       }
@@ -215,7 +224,8 @@ export function walkRepoTopology(
       try {
         stamper.stamp(rel)
         if (sensitive) {
-          withheldSpecPaths.push(rel) // the spec reader opens it and reports a failed read itself
+          // The spec / SDL reader opens it and reports a failed read itself.
+          ;(sdl ? withheldSdlPaths : withheldSpecPaths).push(rel)
           continue
         }
         text = isTextFile(join(abs, entry.name))
@@ -233,7 +243,7 @@ export function walkRepoTopology(
     repoTree: renderRepoTree(files, telemetry, prunedDirs),
     telemetry,
   }
-  return { digest, withheldSpecPaths, seal: stamper.seal() }
+  return { digest, withheldSpecPaths, withheldSdlPaths, seal: stamper.seal() }
 }
 
 const histogram = (exts: readonly string[]): string =>
