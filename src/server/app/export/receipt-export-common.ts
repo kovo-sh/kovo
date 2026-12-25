@@ -31,17 +31,6 @@ function scrubHeaders(
   return out
 }
 
-// kovo-cap: render:redacted-body-preview-in-transcript-slice
-const TRANSCRIPT_PREVIEW_CHARS = 2048
-
-/**
- * Redact-then-clip: export redaction runs over the full stored preview before the render clip, so an export-keyring
- * value straddling the clip boundary is matched whole instead of shipping its leading fragment.
- */
-function scrubPreview(value: string, secrets: readonly NamedSecret[], zdr: boolean): string {
-  return scrubText(value, secrets, zdr).slice(0, TRANSCRIPT_PREVIEW_CHARS)
-}
-
 /** The one redacted projection of a broker-recorded exchange every export surface (receipts, report appendix) ships. */
 export function scrubTranscriptSlice(
   ex: typeof brokerExchanges.$inferSelect,
@@ -59,7 +48,7 @@ export function scrubTranscriptSlice(
     mediaType: ex.mediaType,
     reqHeaders: scrubHeaders(ex.reqHeaders, secrets, zdr),
     respHeaders: scrubHeaders(ex.respHeaders, secrets, zdr),
-    bodyPreview: scrubPreview(ex.bodyPreview, secrets, zdr),
+    bodyPreview: scrubText(ex.bodyPreview, secrets, zdr),
     bodySha256: ex.bodySha256,
     durationMs: ex.durationMs,
     capturedAt: new Date(ex.createdAt).toISOString(),

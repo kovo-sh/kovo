@@ -543,7 +543,7 @@ test('U4: server computes authoritative PSL scope ranking and consent.tsx no lon
   assert.match(consentSrc, /detail\.recommendedScopeAssetIds/, 'consent.tsx must consume server recommendedScopeAssetIds')
   assert.match(consentSrc, /detail\.highSignalScopeAssetIds/, 'consent.tsx must consume server highSignalScopeAssetIds')
 
-  // Server-authoritative PSL ranking handles .co.uk, shared PaaS isolation, and Top-30 sprawl suppression
+  // Server-authoritative PSL ranking handles .co.uk, shared PaaS isolation, and every anchored host (no count cap)
   const ukCandidates = [
     { id: 'seed-uk', origin: 'https://acme.co.uk', source: 'Project seed', thirdParty: false, includeSubdomains: true },
     { id: 'api-uk', origin: 'https://api.acme.co.uk', source: 'subdomain_discovery', thirdParty: false, dnsSource: { zone: 'acme.co.uk' } },
@@ -564,7 +564,8 @@ test('U4: server computes authoritative PSL scope ranking and consent.tsx no lon
     ['https://acme.co.uk'],
     SERVER_PROJECTION_DEPS,
   )
-  assert.equal(ukRanking.recommendedScopeAssetIds.length, 30)
+  const picked = new Set(ukRanking.recommendedScopeAssetIds)
+  assert.ok(ukCandidates.filter(c => c.id.startsWith('noisy')).every(c => picked.has(c.id)), 'no count cap')
   assert.ok(ukRanking.recommendedScopeAssetIds.includes('seed-uk'))
   assert.ok(ukRanking.recommendedScopeAssetIds.includes('api-uk'))
   assert.equal(ukRanking.recommendedScopeAssetIds.includes('evil-uk'), false, 'unrelated .co.uk apex must be excluded')

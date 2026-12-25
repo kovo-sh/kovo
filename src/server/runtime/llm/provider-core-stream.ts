@@ -2,13 +2,7 @@
  * Single-profile stream implementation: pi-ai model + protocol stream wiring over the facade-owned
  * `makeFetch` (via `ProviderCoreHost`), and the `provider()` model registry.
  */
-import type {
-  Api,
-  AssistantMessageEvent,
-  Model,
-  OpenRouterRouting,
-  ProviderStreams,
-} from '@earendil-works/pi-ai'
+import type { Api, AssistantMessageEvent, Model, ProviderStreams } from '@earendil-works/pi-ai'
 import { lazyStream } from '@earendil-works/pi-ai'
 import {
   stream as messages,
@@ -33,7 +27,6 @@ import {
 } from '../../provider-runtime-policy.ts'
 import {
   compactWireSessionKey,
-  defaultMaxCalls,
   providerId,
   resolveProviderTimeouts,
   type MakeFetchInternalOptions,
@@ -58,15 +51,7 @@ export interface ModelCompat {
   cacheControlFormat?: 'anthropic'
   supportsCacheControlOnTools?: boolean
   maxTokensField?: 'max_tokens'
-  /** OpenRouter `provider` routing object; present only on OpenRouter endpoints. */
-  openRouterRouting?: OpenRouterRouting
 }
-
-/** OpenRouter default: cheapest healthy upstream first, with OpenRouter-side fallback to the next provider. */
-const DEFAULT_OPENROUTER_ROUTING: Readonly<OpenRouterRouting> = Object.freeze({
-  sort: 'price',
-  allow_fallbacks: true,
-})
 
 /**
  * Cross-provider wire compat derived from the single `resolveCacheStrategy` (endpoint + protocol + vendor namespace):
@@ -79,16 +64,15 @@ export function buildModelCompat(
   settings: Pick<ProviderConfig, 'endpoint'> & Partial<Pick<ProviderConfig, 'protocol' | 'model'>>,
 ): ModelCompat {
   const strategy = resolveCacheStrategy(settings)
-  const openRouter = isOpenRouterEndpoint(settings.endpoint)
-  const sessionAffinityFormat = openRouter ? ('openrouter' as const) : ('openai' as const)
-  const routing = openRouter ? { openRouterRouting: { ...DEFAULT_OPENROUTER_ROUTING } } : {}
+  const sessionAffinityFormat = isOpenRouterEndpoint(settings.endpoint)
+    ? ('openrouter' as const)
+    : ('openai' as const)
   if (strategy === 'disabled') {
     return {
       promptCacheKeyMode: 'disabled',
       sendSessionAffinityHeaders: false,
       sessionAffinityFormat,
       maxTokensField: 'max_tokens',
-      ...routing,
     }
   }
   const explicitBreakpoints =
@@ -100,26 +84,6 @@ export function buildModelCompat(
     ...(explicitBreakpoints
       ? { cacheControlFormat: 'anthropic' as const, supportsCacheControlOnTools: true }
       : {}),
-    ...routing,
-  }
-}
-
-type PayloadHook = (payload: unknown, model: Model<Api>) => unknown
-
-/**
- * pi-ai maps `compat.openRouterRouting` onto `provider` only for chat-completions; the Responses API ignores it, so
- * stamp the same object on the Responses body here (after any caller `onPayload`) to keep one routing contract.
- */
-function withOpenRouterRoutingPayload(
-  routing: OpenRouterRouting | undefined,
-  inner: PayloadHook | undefined,
-): PayloadHook | undefined {
-  if (!routing) return inner
-  return async (payload, model) => {
-    const next = inner ? await inner(payload, model) : undefined
-    const body = next === undefined ? payload : next
-    if (typeof body !== 'object' || body === null) return body
-    return { ...body, provider: routing }
   }
 }
 
@@ -177,7 +141,6 @@ export function buildSingleStreamImpl(
   const activeThinking = candidatePolicy.thinkingLevel
   const thinkingEnabled = activeThinking !== 'off'
   const model = buildProviderModel(settings, api, candidatePolicy)
-  const openRouterRouting = (model.compat as ModelCompat | undefined)?.openRouterRouting
   const connection = scenario === 'connection'
   const redactError = (text: string) => redactProviderText(text, settings.key, options.secrets)
   const effectiveTotalTimeoutMs = resolveProviderTimeouts(options.timeouts, candidatePolicy).totalMs
@@ -223,7 +186,6 @@ export function buildSingleStreamImpl(
           responses(selected as Model<'openai-responses'>, transcript, {
             ...sOpts,
             ...streamOpts,
-            onPayload: withOpenRouterRoutingPayload(openRouterRouting, sOpts?.onPayload),
             ...(effectiveThinking !== 'off'
               ? { reasoningEffort: effectiveThinking }
               : { reasoningEffort: undefined }),
@@ -239,7 +201,6 @@ export function buildSingleStreamImpl(
           simpleResponses(selected as Model<'openai-responses'>, transcript, {
             ...sOpts,
             ...streamOpts,
-            onPayload: withOpenRouterRoutingPayload(openRouterRouting, sOpts?.onPayload),
             ...(effectiveThinking !== 'off'
               ? { reasoning: effectiveThinking }
               : { reasoning: undefined }),
@@ -382,7 +343,7 @@ export function providerWithHost(
   options: ProviderOptions,
   testSeams: ProviderTestSeams,
 ) {
-  const callCounter = { count: 0, maxCalls: options.maxCalls ?? defaultMaxCalls }
+  const callCounter = { count: 0, maxCalls: options.maxCalls ?? Number.POSITIVE_INFINITY }
   const governed = governSingleProfileStreams(settings, options)
   const { model, implementation } = buildSingleStreamImpl(
     host,

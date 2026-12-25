@@ -76,7 +76,7 @@ import { noLabForkPort } from './runtime/lab/lab-no-lab-fork-port.ts'
 import { labForkTemplateOf, newLabLaunchProfile, recordLabServiceLaunch, type LabLaunchProfile } from './runtime/lab/lab-launch-profile.ts'
 import type { LabExtResolverMap } from './runtime/lab/lab-ext-resolver.ts'
 import {
-  LAB_HEALTH_PATH_CANDIDATES,
+  LAB_HEALTH_PATH_DEFAULT,
   LAB_PORT_ENV_DEFAULT,
   buildLabFsSentinelMountArgs,
   labFsSentinelHostView,
@@ -558,14 +558,14 @@ export class LabRunner extends LabRunnerBase {
         await this.stopActiveStack(params.runId)
       }
       stackStarted = true
-      // The implicit single-service stack pre-fills `:8080` + `/health`; only real configuration counts as explicit.
+      // The implicit single-service stack pre-fills `:8080`; only real configuration counts as explicit.
       const implicitStack = !composeDocument && !labConfig.services?.length
       const explicitPort = implicitStack ? labConfig.internalPort : primaryService.internalPort ?? labConfig.internalPort
       const explicitHealthPath = implicitStack
         ? labConfig.healthPath
         : primaryService.healthPath ?? deriveHealthPathFromHealthcheck(primaryService.healthcheck) ?? labConfig.healthPath
       let internalPort = explicitPort ?? LAB_PORT_ENV_DEFAULT
-      let healthPath = explicitHealthPath ?? LAB_HEALTH_PATH_CANDIDATES[0]
+      let healthPath = explicitHealthPath ?? LAB_HEALTH_PATH_DEFAULT
       const runSlug = params.runId.replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase() || 'run'
       const shortRand = createHash('sha256').update(`${params.runId}:${randomUUID()}`).digest('hex').slice(0, 8)
       networkName = `kovo-lab-${runSlug}-${shortRand}`

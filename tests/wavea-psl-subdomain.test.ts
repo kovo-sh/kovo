@@ -358,11 +358,9 @@ test('canonical PSL-backed registrableApex and rankScopeAssets handle .co.uk, .c
   assert.equal(paasRanked.find(r => r.asset.id === 'own')?.sameApexAsSeed, true)
   assert.equal(paasRanked.find(r => r.asset.id === 'sibling')?.sameApexAsSeed, false)
 
-  // maxAssets and includeThirdParty filtering options work cleanly
-  const top3FirstParty = rankScopeAssets(candidates, ['https://app.acme.co.uk'], {
+  // the includeThirdParty filtering option works cleanly
+  const firstParty = rankScopeAssets(candidates, ['https://app.acme.co.uk'], {
     includeThirdParty: false,
-    maxAssets: 3,
   })
-  assert.equal(top3FirstParty.length, 3)
-  assert.equal(top3FirstParty.some(r => r.asset.thirdParty), false)
+  assert.equal(firstParty.some(r => r.asset.thirdParty), false)
 })

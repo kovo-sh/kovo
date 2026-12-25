@@ -16,6 +16,7 @@ import {
   LAB_IDP_SIGN_IN_PATH,
   labIdpProof,
 } from '../../core/auth/lab-idp-challenge.ts'
+import { LAB_IDP_TOKEN_LIFETIME_SEC } from '../../core/budgets/run-safety-budgets-lab.ts'
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import { MockOidcProvider } from './ext-mock-oidc.ts'
 import { labIdpConfigSchema } from './lab-idp-config.ts'
@@ -36,14 +37,9 @@ import {
 } from './lab-idp-shapes.ts'
 import type { LabIdpEndpoint } from './lab-idp-shapes.ts'
 
-const TOKEN_LIFETIME_SEC = 3600
-/** How long a sign-in page stays answerable. */
-const SIGN_IN_LIFETIME_MS = 10 * 60_000
-
 const sealedRequestSchema = z.strictObject({
   provider: z.enum(['google', 'microsoft', 'oidc']),
   query: z.string(),
-  expiresAtMs: z.number(),
 })
 
 /** One provider as `lab-idp.ts` drives it: `base` is the path prefix of its own routes (its issuer's path). */
@@ -137,7 +133,7 @@ export class LabIdp {
         kept?.issuer === issuer
           ? kept
           : MockOidcProvider.create(
-              { issuer, tokenLifetimeSec: TOKEN_LIFETIME_SEC, grantBudgetBytes },
+              { issuer, tokenLifetimeSec: LAB_IDP_TOKEN_LIFETIME_SEC, grantBudgetBytes },
               nowMs,
               primary,
             )
@@ -289,7 +285,6 @@ export class LabIdp {
     const request = this.#seal({
       provider: served.kind,
       query: query.toString(),
-      expiresAtMs: this.#nowMs() + SIGN_IN_LIFETIME_MS,
     })
     return {
       status: 302,
@@ -348,14 +343,11 @@ export class LabIdp {
     return `${payload}.${this.#mac(payload)}`
   }
 
-  /** A sign-in request this provider sealed and that has not expired; null for anything else. */
+  /** A sign-in request this provider sealed; null for anything else. */
   #open(sealed: string): z.infer<typeof sealedRequestSchema> | null {
     const dot = sealed.indexOf('.')
     const payload = sealed.slice(0, Math.max(dot, 0))
     if (dot <= 0 || !sameText(sealed.slice(dot + 1), this.#mac(payload))) return null
-    const request = sealedRequestSchema.parse(
-      JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')),
-    )
-    return request.expiresAtMs > this.#nowMs() ? request : null
+    return sealedRequestSchema.parse(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')))
   }
 }

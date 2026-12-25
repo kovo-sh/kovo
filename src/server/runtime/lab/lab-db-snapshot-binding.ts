@@ -223,7 +223,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       if (r.kind !== 'resolved') return failedCapture([], r)
       const only = onlyPlant(r.resolved)
       if (typeof only === 'string') return refusedRead([], only)
-      return captureDbScopeSnapshot(only.one.plant, only.one.graph, signal, 'sealed')
+      return captureDbScopeSnapshot(only.one.plant, only.one.graph, signal)
     },
     // P40: host-only, never sealed, so EVERY tabled verified database is digested (no row ceiling, no ONE-DB rule); a
     // skipped candidate (it may be the one the app writes) still attests nothing. The catalog is read afresh every time:

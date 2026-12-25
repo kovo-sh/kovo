@@ -322,7 +322,7 @@ describe('the provider refuses what it did not issue', () => {
     assert.equal(await status(google, token), 401, 'an expired token')
   })
 
-  test('nobody signs in as another account: hints, wrong proofs, altered and stale sign-in pages', async t => {
+  test('nobody signs in as another account: hints, wrong proofs, altered sign-in pages', async t => {
     const lab = await google(t)
     const victimSub = String(
       (await openIdLogin(lab, 'https://accounts.google.com/.well-known/openid-configuration', ADA))
@@ -353,8 +353,6 @@ describe('the provider refuses what it did not issue', () => {
       Buffer.from(payload, 'base64url').toString().replace('st-1', 'st-2'),
     ).toString('base64url')
     assert.equal((await answer(`${altered}.${mac}`)).status, 400, 'an altered request')
-    lab.advance(11 * 60_000)
-    assert.equal((await answer(request)).status, 400, 'a stale page')
   })
 
   test('only the sign-in hosts are routed, and other paths on them answer 404', async t => {

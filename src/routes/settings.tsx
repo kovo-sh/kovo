@@ -18,7 +18,6 @@ import { useAction } from '../components/common.tsx'
 import { useGithubDeviceFlow } from '../components/github/useGithubDeviceFlow.ts'
 import { GithubInstallBanner } from '../components/project/GithubInstallBanner.tsx'
 import { Icon } from '../components/run/icons.tsx'
-import { CodeAuditorBackendCard, loadCodeAuditorBackend } from '../components/settings/CodeAuditorBackendCard.tsx'
 import {
   GithubDeviceFlowPanel,
   GithubDisconnectDialog,
@@ -50,16 +49,15 @@ export { HEALTH_POLL_MS } from '../components/settings/model-pool-live.ts'
 export const Route = createFileRoute('/settings')({
   validateSearch: (search): { runId?: string } => ({ runId: id.safeParse(search.runId).data }),
   loader: async () => {
-    const [profiles, providers, githubStatus, workspaceSummary, telemetry, codeAuditor] = await Promise.all([
+    const [profiles, providers, githubStatus, workspaceSummary, telemetry] = await Promise.all([
       listModels(),
       listProviders(),
       getGithubStatus(),
       workspaceData(),
       // Telemetry must never break Settings: an unreadable state renders as "Unavailable".
       getTelemetryStateAction().catch(() => null),
-      loadCodeAuditorBackend(),
     ])
-    return { profiles, providers, githubStatus, workspace: workspaceSummary.workspace, telemetry, codeAuditor }
+    return { profiles, providers, githubStatus, workspace: workspaceSummary.workspace, telemetry }
   },
   component: SettingsWorkbenchPage,
 })
@@ -454,7 +452,7 @@ function WorkspaceSettingsBand({ workspace }: { workspace: { id: string; name: s
 }
 
 function SettingsWorkbenchPage() {
-  const { profiles: loaderProfiles, providers, githubStatus, workspace, telemetry, codeAuditor } = Route.useLoaderData()
+  const { profiles: loaderProfiles, providers, githubStatus, workspace, telemetry } = Route.useLoaderData()
   const live = useLiveProfiles(loaderProfiles)
   const profiles = live.profiles
   const { runId } = Route.useSearch()
@@ -655,7 +653,6 @@ function SettingsWorkbenchPage() {
         </section>
 
         <ProvidersSection providers={providers} onStatus={setPageStatus} />
-        <CodeAuditorBackendCard load={codeAuditor} profiles={profiles} />
         <GithubConnectionBand initialStatus={githubStatus} />
         <WorkspaceSettingsBand workspace={workspace} />
         <TelemetrySettingsBand initialState={telemetry} />

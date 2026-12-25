@@ -1,12 +1,11 @@
 /**
- * Declared-FK-parent and catalog-key identity disambiguation (`lab-db-plant-identity.ts` `disambiguate`). Rung 1,
+ * Declared-FK-parent identity disambiguation (`lab-db-plant-identity.ts` `disambiguate`). Rung 1,
  * hermetic, `$0`, < 5s (real SQLite via node:sqlite behind the SANDBOX-RULE admission).
  *
  * A persona value naming one row in each of >= 2 tables settles to ONE row only from the catalog and the rows' cells:
  *   - TP 1: the declared FK parent every other named row reaches through its own NOT NULL UNIQUE (1:1) FK cell
  *     (`kunden` <- `adressen`), the other named rows settling as its 1:1 `facets`;
- *   - TP 2: the one named row matched on a single-column UNIQUE text column (`personen.mail` vs an `rechnungen` copy);
- * and fails closed (`identity_ambiguous`, 0 FP) on two rows of one table, two UNIQUE matches, two non-key matches, an
+ * and fails closed (`identity_ambiguous`, 0 FP) on two rows of one table, matches no 1:1 FK joins, an
  * FK cell naming another parent row, a non-UNIQUE (shared, multi-row) FK, and any row another persona's value also names. Seed adoption over the settled
  * identity keeps `owner_fk_foreign` / `owner_fk_unproven` (unresolved outsider) intact and surfaces the identity
  * refusal reason beside `owner_identity_unresolved`. Table names are deliberately non-English: no name is ever read.
@@ -137,14 +136,13 @@ describe('identity disambiguation: true positives', () => {
     assert.deepEqual(await facetsOf(fkSchema()), [['adressen:21'], ['adressen:22']])
   })
 
-  test('F5: a grandchild on a 1:1 chain is a facet too; a key-narrowed copy is never one', async () => {
+  test('F5: a grandchild on a 1:1 chain is a facet too', async () => {
     // `posten` references `auftraege`, so `auftraege` is a principal table the exact stage reads.
     const chain = fkSchema(`INSERT INTO auftraege VALUES (51, 21, 'anna@x.test');`).replace(
       'CREATE TABLE auftraege',
       'CREATE TABLE posten (id INTEGER PRIMARY KEY, auftrag_id INTEGER REFERENCES auftraege(id));\nCREATE TABLE auftraege',
     )
     assert.deepEqual(await facetsOf(chain), [['adressen:21', 'auftraege:51'], ['adressen:22']])
-    assert.deepEqual(await facetsOf(uniqueSchema('')), [[], []])
   })
 
   test('TP 1 (2 hops): a grandchild reaching the parent through a named child settles to the parent', async () => {
@@ -153,10 +151,6 @@ describe('identity disambiguation: true positives', () => {
       'CREATE TABLE posten (id INTEGER PRIMARY KEY, auftrag_id INTEGER REFERENCES auftraege(id));\nCREATE TABLE auftraege',
     )
     assert.deepEqual(await identitiesOf(schema), ['kunden:11', 'kunden:12'])
-  })
-
-  test('TP 2: the single-column UNIQUE match outranks a non-key copy (no FK between them)', async () => {
-    assert.deepEqual(await identitiesOf(uniqueSchema('')), ['personen:31', 'personen:32'])
   })
 })
 
@@ -200,23 +194,6 @@ describe('F5: genuine 1:1 UNIQUE FK companions become facets on every resolution
     ])
   })
 
-  test('intersection: the ONE row every ambiguous value names gains its 1:1 companion', async () => {
-    const schema = `
-      CREATE TABLE admins (id INTEGER PRIMARY KEY, mail TEXT NOT NULL, kurz TEXT);
-      CREATE TABLE kunden (id INTEGER PRIMARY KEY, mail TEXT NOT NULL, kurz TEXT);
-      CREATE TABLE a_log (id INTEGER PRIMARY KEY, admin_id INTEGER REFERENCES admins(id));
-      CREATE TABLE k_profil (id INTEGER PRIMARY KEY, kunde_id INTEGER NOT NULL UNIQUE REFERENCES kunden(id));
-      CREATE TABLE k_notiz (id INTEGER PRIMARY KEY, kunde_id INTEGER NOT NULL REFERENCES kunden(id));
-      INSERT INTO admins VALUES (1, 'anna@x.test', 'andere'), (3, 'zzz', 'a-2');
-      INSERT INTO kunden VALUES (2, 'anna@x.test', 'a-2'), (4, 'bernd@x.test', NULL);
-      INSERT INTO k_profil VALUES (5, 2), (6, 4);
-      INSERT INTO k_notiz VALUES (7, 2);
-    `
-    const anna = persona('anna', 'a-2')
-    assert.deepEqual(await identitiesOf(schema, [anna, BERND]), ['kunden:2', 'kunden:4'])
-    assert.deepEqual(await facetsOf(schema, [anna, BERND]), [['k_profil:5'], ['k_profil:6']])
-  })
-
   test('credential principal: the catalog-key row it names gains its 1:1 companions', async () => {
     const anna: LabPlantPersona = {
       handle: 'anna',
@@ -248,6 +225,13 @@ describe('identity disambiguation: negative controls (identity_ambiguous)', () =
   test('(a) two rows of ONE table naming the value never settle', async () => {
     const schema = fkSchema(`INSERT INTO kunden VALUES (13, 'anna@x.test', NULL);`)
     assert.deepEqual(await identitiesOf(schema), ['identity_ambiguous', 'kunden:12'])
+  })
+
+  test('(b0) a UNIQUE-column match never outranks a non-key copy (no FK between them)', async () => {
+    assert.deepEqual(await identitiesOf(uniqueSchema('')), [
+      'identity_ambiguous',
+      'identity_ambiguous',
+    ])
   })
 
   test('(b) two tables both matching on a single-column UNIQUE column never settle', async () => {

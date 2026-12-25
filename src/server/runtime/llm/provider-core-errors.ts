@@ -116,7 +116,7 @@ export function extractConciseProviderErrorDetail(
   }
   const normalized = detail.replace(/\s+/g, ' ').trim()
   if (!normalized) return ''
-  return redactProviderText(normalized, key, secrets).slice(0, 200)
+  return redactProviderText(normalized, key, secrets)
 }
 
 export function diagnoseLocalMutation400(

@@ -336,15 +336,15 @@ export async function executeHttpFault(
       )
       return 'handled'
     case 'http_400_reasoning':
-      sendJson(
-        res,
-        400,
-        err(
-          'Synth: reasoning is not supported by this model.',
-          'invalid_request_error',
-          'unsupported_parameter',
-        ),
-      )
+      // The recorded OpenAI-compatible envelope: the rejected knob is named by `param`, never only by prose.
+      sendJson(res, 400, {
+        error: {
+          message: "Unsupported parameter: 'reasoning.effort' is not supported with this model.",
+          type: 'invalid_request_error',
+          param: 'reasoning.effort',
+          code: 'unsupported_parameter',
+        },
+      })
       return 'handled'
     case 'http_400_context_overflow':
       sendJson(

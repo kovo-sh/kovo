@@ -9,8 +9,6 @@
  * `scoredBenchmarkEligible: false` before the run starts, so a report-assisted run is permanently marked in its own
  * `kovo.sqlite` and can never be scored as an unassisted run. `--focus-report` stamps `focusReport: true` on the same
  * intake (still `scoredBenchmarkEligible: false`): the engine then boots a seeded-lead micro-run over the report.
- * The intake is independent of `KOVO_VARIANT_LEADS_PATH` (the sanctioned assisted-arm `/surface/` leads), which it
- * neither reads nor sets.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import {

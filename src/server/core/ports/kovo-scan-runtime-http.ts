@@ -353,27 +353,10 @@ export interface RuntimeSurfaceTemplate extends RuntimeWireTemplate {
   readonly sources: readonly RuntimeSurfaceTemplateSource[]
 }
 
-/** A validated pre-computed advisory variant lead (`/surface/ghsa-variant-leads.json`): an unedited sibling file. */
-export interface RuntimeSurfaceVariantLead {
-  /** Repo-relative sibling file that shares structure with a patched file. */
-  readonly sibling: string
-  /** Repo-relative file the advisory fix patched. */
-  readonly patchedFile: string
-  readonly status: string
-  readonly score: number
-}
-
-/** Repo priority hints (`/surface/ghsa-variant-leads.json`); advisory only. */
-export interface RuntimeSurfacePriorityHints {
-  readonly variantLeads: readonly RuntimeSurfaceVariantLead[]
-}
-
 /** Parsed secret-free `/surface/` projection the host wrote for this run. */
 export interface RuntimeSurfaceSnapshot {
   readonly templates: readonly RuntimeSurfaceTemplate[]
   readonly roleDenials: readonly RuntimeSurfaceRoleDenial[]
-  /** Empty `variantLeads` when no variant-leads file was configured. */
-  readonly priorityHints: RuntimeSurfacePriorityHints
   /** White-box `$0` repo topology digest (`repo-tree.md`); `null` on black-box runs (no repository). */
   readonly repoTree: string | null
 }

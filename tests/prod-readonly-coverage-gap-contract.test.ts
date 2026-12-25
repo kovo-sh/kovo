@@ -206,3 +206,19 @@ describe('prod_readonly refusal → broker.denied reasonCode → coverage gap (r
     })
   }
 })
+
+describe('coverage gaps come from host events, never from exchange statuses', () => {
+  test('a tarpit quarantine is one host_skipped gap; a circuit event is one waf_blocked gap', t => {
+    const { storage, runId } = seedRun(t, 'staging_isolated')
+    const detail = { origin: APP_ORIGIN }
+    storage.event(runId, 'broker.origin_quarantined', 'Tarpit quarantine: wire timeouts.', detail)
+    storage.event(runId, 'broker.circuit_open', 'Circuit open.', detail)
+    const { countsByKind, gaps } = buildCoverageGapReport(storage, runId)
+    assert.equal(countsByKind.host_skipped, 1)
+    assert.equal(countsByKind.waf_blocked, 1)
+    assert.equal(countsByKind.auth_failed, 0)
+    const skipped = gaps.find(g => g.kind === 'host_skipped')
+    assert.equal(skipped?.origin, APP_ORIGIN)
+    assert.match(skipped?.summary ?? '', /Tarpit quarantine: wire timeouts/)
+  })
+})

@@ -31,7 +31,6 @@ export const DEFAULT_WORKER_RESOURCE_LIMITS: Readonly<
 }
 
 export const DEFAULT_UNTRUSTED_TASK_TIMEOUT_MS = 5_000
-export const DEFAULT_UNTRUSTED_MAX_CONCURRENCY = 2
 // kovo-cap: physical:UNTRUSTED_POOL_BACKPRESSURE_GUARD — fail-closed pending-task queue depth per pool.
 export const DEFAULT_UNTRUSTED_MAX_QUEUE_SIZE = 64
 export const DEFAULT_UNTRUSTED_MAX_PAYLOAD_BYTES = 4 * 1024 * 1024
@@ -81,7 +80,7 @@ export class UntrustedComputeWorkerError extends Error {
 }
 
 export interface UntrustedComputePoolOptions {
-  /** Maximum concurrent worker isolates (clamped 1..16). Defaults to 2. */
+  /** Maximum concurrent worker isolates (clamped 1..16). Defaults to the host's available cores. */
   maxConcurrency?: number
   /** Maximum pending tasks waiting for a worker slot (clamped 1..1024). Defaults to 64. */
   maxQueueSize?: number
@@ -89,8 +88,6 @@ export interface UntrustedComputePoolOptions {
   defaultTimeoutMs?: number
   /** V8 resource limits enforced per worker isolate. */
   resourceLimits?: ResourceLimits
-  /** Recycle a worker after this many completed tasks (defaults to 100). */
-  maxTasksPerWorker?: number
   /** Maximum serialized body size accepted per task in bytes (defaults to 4 MiB). */
   maxPayloadBytes?: number
   /** Optional custom worker script URL/path (defaults to `../../parser-worker-entry.ts`). */

@@ -78,7 +78,7 @@ export interface CliOptions {
   /** `--known-advisories <file>`: offline OSV/GHSA records for the advisory duplicate check (needs --advisory-out). */
   knownAdvisoriesPath?: string
   /** `--report <path>`: external report staged at `/kovo-shared/external-report.*` as unverified hypotheses; the run is
-   *  durably stamped `scoredBenchmarkEligible: false` (independent of `KOVO_VARIANT_LEADS_PATH`). */
+   *  durably stamped `scoredBenchmarkEligible: false`. */
   reportPath?: string
   /** `--focus-report` (needs `--report`): a seeded-lead micro-run. The engine skips the full-repo floor crawl and the
    *  depth-0 browser seed (the 1-GET/persona auth preflight still runs) and the Root brief points at the report. */

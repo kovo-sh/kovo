@@ -4,14 +4,13 @@
  * pinned against its clean twin (0 FP). Rung 1, hermetic, `$0`, < 5s (real SQLite via node:sqlite behind the
  * SANDBOX-RULE admission; Postgres pinned by its catalog SQL):
  *   1. a partial UNIQUE index (`WHERE deleted_at IS NULL`) is never a table-wide unique key (`indpred` / `partial`);
- *   2. the plant writes its canary into the marker column only (sibling format kept) and never plants into a table
- *      holding a persona's attested login value (a per-account address table);
+ *   2. the plant writes its canary into the marker column only (sibling format kept);
  *   3. one row holding the marker in two columns adopts; two rows still refuse `row_ambiguous`;
  *   4. a `find` failing on a directory the container user cannot search is retried with that directory pruned and
  *      OS-attested (typed `unsearchable` provenance, no veto); any unattested gap still vetoes `database_unverified`;
  *   5. `owner_fk_unproven` carries `blockedBy` (unresolved outsiders + blocking tables) beside its `U1`-`U6` code;
  *   6. a 1:1 UNIQUE-FK companion row is an identity facet; a non-unique / partial-unique FK stays ambiguous;
- *   7. role-scoped principal tables (the same login value in two tables) resolve by the persona's other value; a
+ *   7. role-scoped principal tables (the same login value in two tables) stay ambiguous; a
  *      cross-tenant collision on one row refuses both holders `identity_shared`;
  *   8. several marker rows narrow to the one FK-dominant row only when every row is the owner's; else ambiguous.
  */
@@ -183,7 +182,7 @@ describe('2. format-preserving plant', () => {
   const ALICE = persona('alice', ['alice@lab.test', 'alice'])
   const BOB = persona('bob', ['bob@lab.test', 'bob'])
 
-  test('the canary sits in the marker column only; the login table is never planted into', async () => {
+  test('the canary sits in the marker column only', async () => {
     const file = db(SCHEMA)
     const outcome = await runLabDbPlantStartup({
       exec: lab(file),
@@ -194,21 +193,9 @@ describe('2. format-preserving plant', () => {
     assert.equal(outcome.kind, 'planted', JSON.stringify(outcome))
     if (outcome.kind !== 'planted') return
     const [report] = outcome.databases
-    assert.deepEqual(report!.attestedTablesSkipped, ['emails'])
-    assert.ok(
-      report!.rows.every(r => r.table !== 'emails'),
-      JSON.stringify(report!.rows),
-    )
+    assert.ok(report!.rows.length > 0)
     const check = new DatabaseSync(file)
     try {
-      // The login table keeps exactly its two app-valid email rows.
-      assert.deepEqual(
-        check
-          .prepare('SELECT email_address FROM emails ORDER BY id')
-          .all()
-          .map(r => r['email_address']),
-        ['alice@lab.test', 'bob@lab.test'],
-      )
       const [planted] = (outcome.plantedRowsByPersona.get('alice') ?? []).filter(
         r => r.table === 'posts',
       )
@@ -395,54 +382,37 @@ describe('7. role-scoped principal tables', () => {
     return resolveIdentities(plant, await plant.introspect(signal), people, signal)
   }
 
-  test('each persona class resolves its own table from the row all its values name', async () => {
+  test('a login value two principal tables share is discarded: only an unambiguous value resolves', async () => {
     const file = db(SCHEMA)
     const people = [
       persona('admin', ['shared@lab.test', '1']),
       persona('cust', ['shared@lab.test', '7']),
+      persona('lone', ['shared@lab.test']),
     ]
-    const [admin, cust] = await identities(file, people)
-    assert.deepEqual(admin, {
-      kind: 'row',
-      row: { table: 'admins', pk: '1' },
-      facets: [],
-      tenantRoots: [],
-    })
-    assert.deepEqual(cust, {
-      kind: 'row',
-      row: { table: 'customers', pk: '7' },
-      facets: [],
-      tenantRoots: [],
-    })
+    const [admin, cust, lone] = await identities(file, people)
+    // `1` keys a row in both tables, so every value of the admin is ambiguous; `7` keys the one customer row.
+    for (const o of [admin, lone])
+      assert.deepEqual(o, { kind: 'refused', reason: 'identity_ambiguous' })
+    assert.deepEqual(cust?.kind === 'row' && cust.row, { table: 'customers', pk: '7' })
     const outcome = await adopt(file, people, [
       { persona: 'admin', plaintext: M.a },
       { persona: 'cust', plaintext: M.b },
     ])
-    assert.deepEqual(outcome.rows.map(brief), [
-      'adopted:admin_notes:71:body',
-      'adopted:orders:81:memo',
-    ])
+    assert.equal(outcome.rows[0]!.status, 'refused')
   })
 
-  test('clean twins: a lone ambiguous value refuses; a cross-tenant collision refuses both holders', async () => {
+  test('a cross-tenant collision on one row refuses both holders', async () => {
     const file = db(SCHEMA)
-    const [lone] = await identities(file, [persona('admin', ['shared@lab.test'])])
-    assert.deepEqual(lone, { kind: 'refused', reason: 'identity_ambiguous' })
-    const twins = [
-      persona('admin', ['shared@lab.test', '1']),
-      persona('mallory', ['shared@lab.test', '1']),
-    ]
+    const twins = [persona('one', ['other@lab.test']), persona('two', ['other@lab.test'])]
     const planted = await runLabDbPlantStartup({ exec: lab(file), scope, personas: twins, signal })
     assert.equal(planted.kind, 'planted')
     if (planted.kind !== 'planted') return
-    const shared = { kind: 'cross_tenant_holder_shared', table: 'admins' } as const
+    const shared = { kind: 'cross_tenant_holder_shared', table: 'customers' } as const
     assert.deepEqual(planted.databases[0]!.identityRefusals, [
-      { persona: 'admin', reason: 'identity_shared', shared },
-      { persona: 'mallory', reason: 'identity_shared', shared },
+      { persona: 'one', reason: 'identity_shared', shared },
+      { persona: 'two', reason: 'identity_shared', shared },
     ])
     assert.equal(planted.plantedRowsByPersona.size, 0)
-    const outcome = await adopt(file, twins, [{ persona: 'admin', plaintext: M.a }])
-    assert.deepEqual(outcome.rows.map(brief), ['refused:owner_fk_foreign'])
   })
 })
 

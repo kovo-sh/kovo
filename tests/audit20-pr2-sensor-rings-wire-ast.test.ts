@@ -98,30 +98,12 @@ test('a sensor gap truncates only the kinds that sensor feeds', () => {
   assert.equal(journal.envelopeFor('host_exec_observer').status, 'complete')
 })
 
-test('the skeleton ignores values and moves with structure', () => {
-  const same = (protocol: 'postgres' | 'mysql', a: string, b: string): void =>
-    assert.equal(
-      factOf(protocol, a).normalizedAstSkeletonHash,
-      factOf(protocol, b).normalizedAstSkeletonHash,
-      `${a} ~ ${b}`,
-    )
-  const differ = (protocol: 'postgres' | 'mysql', a: string, b: string): void =>
-    assert.notEqual(
-      factOf(protocol, a).normalizedAstSkeletonHash,
-      factOf(protocol, b).normalizedAstSkeletonHash,
-      `${a} !~ ${b}`,
-    )
-  same('postgres', "SELECT a FROM t WHERE b = 'x'", "select a\nFROM t where b='it''s -- ok'")
-  same('postgres', "SELECT a FROM t WHERE b = 'x'", "SELECT a FROM t WHERE b =  E'it\\'s'")
-  same('postgres', "SELECT $q$x' OR 1=1$q$", "SELECT 'y'")
-  same('postgres', 'SELECT 5 /* a /* b */ c */', 'SELECT -1.5e-3')
-  same('postgres', 'SELECT a FROM t ORDER BY "a"', 'SELECT a FROM t ORDER BY "b"" , (1)"')
-  same('mysql', 'SELECT a FROM t WHERE b IN (1)', "SELECT a FROM t WHERE b IN ('x', 2,-3) # tail")
-  same('mysql', 'INSERT INTO t VALUES (1)', 'INSERT INTO t VALUES (1),(2),(3)')
-  differ('postgres', "SELECT a FROM t WHERE b = 'x'", "SELECT a FROM t WHERE b = 'x' OR 1=1")
-  differ('postgres', 'SELECT a FROM t WHERE b = 1', 'SELECT a FROM t WHERE b = 1or 1=1')
-  differ('postgres', 'SELECT 5', 'SELECT 5-5')
-  differ('mysql', 'SELECT 1', 'SELECT 1 /*!50000 UNION SELECT 2 */')
+test('the command digest is the command as sent, per dialect, with its bound placeholder count', () => {
+  const hash = (protocol: 'postgres' | 'mysql', sql: string): string =>
+    factOf(protocol, sql).normalizedAstSkeletonHash
+  assert.equal(hash('postgres', 'SELECT 1'), hash('postgres', 'SELECT 1'))
+  assert.notEqual(hash('postgres', 'SELECT 1'), hash('postgres', 'SELECT 1 OR 1=1'))
+  assert.notEqual(hash('postgres', 'SELECT 1'), hash('mysql', 'SELECT 1'))
   assert.equal(factOf('postgres', 'SELECT $1, $2, $1').boundParamCount, 2)
   assert.equal(factOf('mysql', 'SELECT ?, ?').boundParamCount, 2)
 })

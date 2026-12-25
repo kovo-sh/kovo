@@ -29,6 +29,7 @@ import {
   withProviderFailureContext,
   type FailureContext,
 } from './provider-core-errors.ts'
+import { LLM_CHARS_PER_TOKEN } from '../../core/budgets/run-safety-budgets-llm.ts'
 import {
   createTelemetryEmitter,
   defaultMaxRequestBytes,
@@ -85,7 +86,6 @@ export { BudgetExceededError, ProviderFailureError, QuotaExhaustedError } from '
 export {
   defaultFirstEventTimeoutMs,
   defaultIdleTimeoutMs,
-  defaultMaxCalls,
   defaultTotalTimeoutMs,
   defaultExplicitProviderTimeouts,
   estimateCostUsd,
@@ -489,7 +489,7 @@ function makeFetch(
               // estimate output from streamed deltas + input from the outbound request (served prefix cached), as an estimate.
               effectiveInputTokens = abortUsage.inputTokens // no usage frame: hasReportedUsage is false on this branch
               effectiveCachedInputTokens = abortUsage.cachedInputTokens
-              effectiveOutputTokens = deltaChars > 0 ? Math.max(1, Math.ceil(deltaChars / 4)) : 0
+              effectiveOutputTokens = deltaChars > 0 ? Math.max(1, Math.ceil(deltaChars / LLM_CHARS_PER_TOKEN)) : 0
               costUsd = estimateUsageCostUsd(settings, { ...usage, ...abortUsage, outputTokens: effectiveOutputTokens })
               costEstimated = true
               costSource = 'abort_delta_estimate'

@@ -536,8 +536,8 @@ test('M1.2 roleAffinity tiered routing: priority vs role precedence, single-prof
 
   // Verify orderProfiles respects preferredRole over raw priority while preserving legacy priority when omitted
   const allProfiles = privateModelProfiles(storage)
-  assert.deepEqual(orderProfiles(allProfiles, 1000).map(p => p.id), [reasoningId, anyId, fastId])
-  assert.deepEqual(orderProfiles(allProfiles, 1000, 'fast').map(p => p.id), [fastId, anyId, reasoningId])
+  assert.deepEqual(orderProfiles(allProfiles).map(p => p.id), [reasoningId, anyId, fastId])
+  assert.deepEqual(orderProfiles(allProfiles, 'fast').map(p => p.id), [fastId, anyId, reasoningId])
 
   // Verify providerPool with roleAffinity: 'fast' hits fast first (NOT any/reasoning), and fails over to any
   const { models, model } = providerPool(allProfiles, 'compactor', {

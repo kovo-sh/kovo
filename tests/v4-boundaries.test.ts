@@ -1234,6 +1234,7 @@ test('V4-B5 LabRunner multi-service --internal isolation: rejects unsafe compose
     '  app:',
     '    image: node:24-bookworm-slim',
     '    command: node /app/app.js',
+    '    expose: ["8080"]',
     '  sidecar:',
     '    image: node:24-bookworm-slim',
     '    command: node /app/sidecar.js',

@@ -53,8 +53,6 @@ type KovoTargetLogsResult =
       readonly lines: readonly string[]
       readonly cursor: string
       readonly truncated: boolean
-      /** Every redacted line of the read (\`/kovo-scratch/logs/\`) when \`lines\` dropped some. */
-      readonly path?: string
       readonly sqlStatus?: 'live' | 'armed_now' | 'unavailable'
       readonly sqlUnavailableReason?: string
     }

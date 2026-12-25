@@ -67,7 +67,6 @@ function writeAheadBootingLabContainer(
 
 /** In-image path of the baked repo copy (the image `WORKDIR`); resolved start commands address it. */
 const LAB_OVERLAY_APP_DIR = '/app'
-const LAB_FALLBACK_BASE_IMAGE = 'node:24-bookworm-slim'
 
 export interface LabServiceImageInput {
   readonly docker: DockerRunner
@@ -206,10 +205,14 @@ export async function resolveLabServiceImage(
         '(or labConfig.startCommand for the primary): the lab never infers one from repo file names.',
     )
   }
-  const base = assertSafeLabImageReference(
-    service.image || labConfig.image || LAB_FALLBACK_BASE_IMAGE,
-    `lab service "${service.name}"`,
-  )
+  const declaredImage = service.image || labConfig.image
+  if (!declaredImage) {
+    throw new LabBootError(
+      'LAB_IMAGE_REQUIRED',
+      `lab service "${service.name}" declares a command but no image to run it in; set its image (or labConfig.image).`,
+    )
+  }
+  const base = assertSafeLabImageReference(declaredImage, `lab service "${service.name}"`)
   if (isPrebuiltApplicationImage(input) || (cmd.length === 0 && entrypoint === undefined)) {
     return {
       imageName: base,

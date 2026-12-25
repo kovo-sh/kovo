@@ -26,7 +26,7 @@ export interface TargetLogQuery {
   readonly sinceEpochMs?: number
   /** Only lines after the cursor a previous read returned. */
   readonly cursor?: TargetLogCursor
-  /** Newest lines to read (default: the inline line bound). */
+  /** Newest lines to read (default: every line the read's byte bound holds). */
   readonly tail?: number
   /** Case-insensitive literal substring (never a regex), matched on the sanitized line. */
   readonly grep?: string
@@ -38,10 +38,8 @@ export type TargetLogReadResult =
       readonly source: TargetLogSource
       readonly lines: readonly string[]
       readonly cursor: TargetLogCursor
-      /** Lines or bytes were dropped (inline bounds or the engine tail-keep ring). */
+      /** Lines or bytes were dropped (`tail` or the engine tail-keep ring). */
       readonly truncated: boolean
-      /** Every sanitized line of the read when the inline window dropped some (byte-bounded). */
-      readonly spillBytes?: string
       readonly sqlStatus?: 'live' | 'armed_now' | 'unavailable'
       readonly sqlUnavailableReason?: string
     }

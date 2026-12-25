@@ -394,16 +394,9 @@ export function applyUnifiedDiffToDirectory(
         } else if (matchesAt(nominalIdx)) {
           matchIdx = nominalIdx
         } else {
-          for (let delta = 1; delta <= 15; delta++) {
-            if (matchesAt(nominalIdx + delta)) {
-              matchIdx = nominalIdx + delta
-              break
-            }
-            if (matchesAt(nominalIdx - delta)) {
-              matchIdx = nominalIdx - delta
-              break
-            }
-          }
+          // A drifted hunk applies only where its old lines occur exactly once: never a guess between copies.
+          const found = lines.flatMap((_, idx) => (matchesAt(idx) ? [idx] : []))
+          if (found.length === 1) matchIdx = found[0]!
         }
 
         if (matchIdx === -1) {

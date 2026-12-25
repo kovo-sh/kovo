@@ -585,9 +585,6 @@ async function runLocal(opts: MicroCliOptions, signal: AbortSignal): Promise<Mic
   // The only targets are this script's own 127.0.0.1 fixtures; the fixture repos have no third-party deps to SCA-scan.
   process.env.KOVO_ALLOW_LOCAL_LAB = '1'
   process.env.KOVO_SCA_TRIVY ??= 'off'
-  // Fixture cells are unassisted (no variant-leads file), like an unassisted arena cell: clear any ambient leads path so
-  // `/surface/` never projects another target's leads. Sweep-wide, since cells share `process.env` concurrently.
-  delete process.env.KOVO_VARIANT_LEADS_PATH
   await verifyFixtures(opts.exercises)
   const cell = await loadCellRuntime()
   const cellsRoot = opts.cellsDir ?? mkdtempSync(join(tmpdir(), 'kovo-micro-cells-'))

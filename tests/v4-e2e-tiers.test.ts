@@ -1812,7 +1812,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await saveModelProfile({ ...base, name: 'HealthyFast', priority: 100, enabled: true, roleAffinity: 'fast' } as unknown as Parameters<typeof saveModelProfile>[0], storage, { skipConnectionCheck: true })
     const pool = resolvePool('fast', storage)
     assert.ok(!pool.some(p => p.name === 'Disabled'))
-    const ordered = orderProfiles(pool as never, 1000, 'fast')
+    const ordered = orderProfiles(pool as never, 'fast')
     assert.deepEqual(ordered.map(p => p.name), ['HealthyFast'])
   })
 

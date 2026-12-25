@@ -151,10 +151,9 @@ function acceptedPrincipalOf(whoami: WhoamiOutcome | null): CredentialPrincipal[
 }
 
 /**
- * Planting identities of one persona. A static persona's readback-attested value REPLACES its synthetic handle (a
- * handle-shaped row can never outvote the app's own current-user answer); absent an attested readback, the operator's
- * declared seeded `email` replaces it the same way, then a wire-accepted credential principal (which joins any
- * attested value or email, never the handle); a login persona keeps handle + login email.
+ * Planting identities of one persona, never its synthetic handle: a login persona's login email; a static persona's
+ * readback-attested value, else the operator's declared seeded `email`, joined by its wire-accepted credential
+ * principal. A persona with none has no identity, so the plant refuses it.
  */
 export function plantPersonaOf(
   entry: PersonaBundleEntry,
@@ -169,9 +168,9 @@ export function plantPersonaOf(
         : []
   const identities =
     entry.authKind === 'login'
-      ? [entry.handle, ...(entry.loginConfig.email ? [entry.loginConfig.email] : [])]
-      : attested.length > 0 || principal.length > 0
-        ? [...attested, ...principal]
-        : [entry.handle]
+      ? entry.loginConfig.email
+        ? [entry.loginConfig.email]
+        : []
+      : [...attested, ...principal]
   return { handle: entry.handle, tenant: entry.tenantRef, identities }
 }

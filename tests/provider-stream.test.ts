@@ -375,10 +375,9 @@ test('multi-profile LLM failover pool handles 429->402 quota circuit breaking, c
     contextWindow: 200_000,
   }, storage, { skipConnectionCheck: true })
 
-  // Context window filtering: 100k estimated tokens skips 64k primary and picks 200k backup
   const initialProfiles = privateModelProfiles(storage)
   assert.equal(initialProfiles.length, 2)
-  assert.deepEqual(orderProfiles(initialProfiles, 100_000).map(p => p.id), [p2.id])
+  assert.deepEqual(orderProfiles(initialProfiles).map(p => p.id), [p1.id, p2.id])
 
   // Safe-window failover on 429 quota body -> 402 hard trip -> routes cleanly to backup
   const failures: Array<{ id: string; hard: boolean }> = []
@@ -413,7 +412,7 @@ test('multi-profile LLM failover pool handles 429->402 quota circuit breaking, c
   const publicProfiles = listModelProfiles(storage)
   assert.equal(publicProfiles.find(p => p.id === p1.id)?.healthState, 'open')
   assert.equal(publicProfiles.find(p => p.id === p2.id)?.healthState, 'closed')
-  assert.deepEqual(orderProfiles(privateModelProfiles(storage), 1000).map(p => p.id), [p2.id])
+  assert.deepEqual(orderProfiles(privateModelProfiles(storage)).map(p => p.id), [p2.id])
 
   // Safe-window invariant: once an event is emitted from primary, mid-stream failure must NOT fail over to backup
   recordProfileSuccess(p1.id, storage)
