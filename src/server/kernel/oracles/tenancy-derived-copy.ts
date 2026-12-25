@@ -44,7 +44,6 @@ import {
   exchangeIsPostRedirectGet,
   exchangeNamesCreatedLocation,
 } from '../support/typed-outcome.ts'
-import { PRG_STATIC_SEGMENT_RE } from './tenancy-location-id.ts'
 import {
   buildOracleFactGraph,
   isShareOrGrantFact,
@@ -127,12 +126,15 @@ function bodyNamesHandle(
   if (p.kind !== 'text' || !isDecimalIntKey(id)) return bodyNamesId(v, f, id, jsonNames)
   return mentions([p.text], id, namesHandle, exchangeAuthorities(f)) ? 'names' : 'absent'
 }
+/** A static path word (`edit`: a letter, then letters, `_` or `-`; the `%`-free pathname is ASCII): never an id. */
+const isStaticSegment = (s: string): boolean =>
+  s !== '' &&
+  [...s.toLowerCase()].every((c, i) => (c >= 'a' && c <= 'z') || (i > 0 && '_-'.includes(c)))
 /**
- * R5B-11: the derivation's created-object `Location` (a `201`, or a `302` / `303` PRG clone through
- * {@link exchangeNamesCreatedLocation}: one same-origin non-auth-sink target) names `copyId` as its one path segment at or
- * past the prefix it shares with the request path, followed only by static segments (`POST /templates/7/clone` ->
- * `/templates/9/edit`). A parent the request already carried (`POST /orgs/9/templates/7/clone` -> `/orgs/9/templates`),
- * a query, a fragment or a percent-escape never binds.
+ * R5B-11: the derivation's created-object `Location` (a `201`, or a `302` / `303` PRG clone: {@link exchangeNamesCreatedLocation},
+ * one same-origin non-auth-sink target) names `copyId` as its one segment at or past the prefix it shares with the request
+ * path, then only static segments (`POST /templates/7/clone` -> `/templates/9/edit`). A parent the request carried
+ * (`POST /orgs/9/templates/7/clone` -> `/orgs/9/templates`), a query, a fragment or a percent-escape never binds.
  */
 function locationNamesCopy(pf: FactExchange, copyId: string): boolean {
   const loc = exchangeNamesCreatedLocation(pf)
@@ -147,7 +149,7 @@ function locationNamesCopy(pf: FactExchange, copyId: string): boolean {
     k >= shared &&
     segs.lastIndexOf(copyId) === k &&
     !loc.target.pathname.includes('%') &&
-    segs.slice(k + 1).every(s => PRG_STATIC_SEGMENT_RE.test(s))
+    segs.slice(k + 1).every(isStaticSegment)
   )
 }
 /**
