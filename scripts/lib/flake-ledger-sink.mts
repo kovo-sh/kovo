@@ -25,6 +25,10 @@ export const FLAKE_LEDGER_FILE = 'flake-ledger.jsonl'
 const ROW_MARKER = 'FLAKE_LEDGER_ROW'
 const ROW_RE = /^FLAKE_LEDGER_ROW (.*)$/gm
 
+/** THE node:test text of a test cancelled because its parent (suite, test or hook) ended first. The parent may have
+ *  timed out or thrown: each reader decides what else it needs to call the row a timeout. */
+export const CANCELLED_BY_PARENT_RE = /\btest did not finish before its parent\b/
+
 type Env = Readonly<Record<string, string | undefined>>
 /** One test child's host test-slot accounting at spawn (run-fast-tests.mjs createTestSlotPool lease). */
 export interface ChildSlotSample {
