@@ -19,7 +19,7 @@ import {
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { ObligationTier } from '../ports/kovo-scan-runtime.ts'
 import type { OperationProtocol, RouteFamilyKey } from '../ports/surface-types.ts'
-import { normalizeRouteTemplate } from '../url/route-template.ts'
+import { isPlaceholderSegment, normalizeRouteTemplate } from '../url/route-template.ts'
 
 export const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
@@ -87,26 +87,24 @@ const multiplexMarker = (pathTemplate: string, opId: string | undefined): string
 
 // ---- route family / namespace --------------------------------------------------------------------------------
 
-/** Template placeholders: `:id`, `[id]`, `[...slug]`, `[[...slug]]`, `{id}`, `<id>`, `*` / `*rest`. */
-const TEMPLATE_PARAM_RE = /^(?::.+|\[{1,2}[^\]]+\]{1,2}|\{[^}]+\}|<[^>]+>|\*.*)$/
 /** API version segment (`v1`, `v2beta`, `v1.2`). */
 const VERSION_SEGMENT_RE = /^v\d+(?:[.\w-]*)$/i
 
 /**
  * Template placeholder, or a concrete object identifier per the canonical route normalizer (UUIDs, ULIDs, CUIDs and
  * other opaque tokens, numeric / hex / prefixed ids), so every producer's concrete ids fold into one route family.
+ * Digit-bearing static words (`enable-2fa` / `disable-2fa`) stay literal, as in `canonicalLeadOperationKey`: folding
+ * them would merge distinct writes into one shape.
  */
 const isObjectIdSegment = (s: string): boolean =>
-  TEMPLATE_PARAM_RE.test(s) || normalizeRouteTemplate(`/${s}`) === '/:id'
+  isPlaceholderSegment(s) ||
+  normalizeRouteTemplate(`/${s}`, { literalDigitBearingWords: true }) === '/:id'
+
 function segmentsOf(pathTemplate: string): string[] {
   return pathOnly(pathTemplate)
     .split('/')
     .filter(s => s.length > 0)
 }
-
-/** Template placeholder segment in any syntax, percent-encoded or not (never a concrete id). */
-export const isPlaceholderSegment = (s: string): boolean =>
-  normalizeRouteTemplate(`/${s}`, { collapseConcreteIds: false }) === '/:id'
 
 /**
  * Concrete leading segments of a numeric mount (`['app', '2']` for `/app/2/...`), the numeric segment last; empty when

@@ -8,7 +8,7 @@
  * structured truncation telemetry; nothing is dropped silently. In-memory inputs (a runtime-served spec document) go
  * through the same eligibility + budget filter via `selectRouteIRFiles`.
  */
-import { lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../core/budgets/run-safety-budgets-repo-topology.ts'
 import type {
@@ -60,7 +60,14 @@ export const NOISE_DIRS: ReadonlySet<string> = new Set(Object.keys(NOISE_DIRS_TA
 
 export interface RouteIRWalkResult {
   readonly files: RouteIRSourceFile[]
+  /** Every ceiling hit so far, `readReferenced` reads included (read it after the last reference is resolved). */
   readonly truncated: RouteIRTruncation[]
+  /**
+   * Text of a repo-relative file a retained document points at (`$ref: ./paths/users.yaml`), else `null`. Jailed to the
+   * files this walk itself reached (so never out of root, ignored, excluded, too deep or a symlink) and charged to the
+   * same budget; an in-memory selection reads no referenced file.
+   */
+  readonly readReferenced: (path: string) => string | null
   readonly coverage: RouteIRWalkCoverage
 }
 
@@ -200,6 +207,11 @@ class WalkBudget {
   eligible = 0
   ineligible = 0
 
+  /** Eligible files read and dropped by `retainsContent`: the only extra files a `$ref` may name. */
+  readonly fragments = new Set<string>()
+  /** Referenced fragments read on demand (each holds a `maxFiles` slot and its bytes, as a retained file does). */
+  referenced = 0
+
   /** Unreadable entries by fs error code; bounded by distinct causes. */
   readonly unreadable = new Map<string, number>()
   noteUnreadable(cause: string): void { this.unreadable.set(cause, (this.unreadable.get(cause) ?? 0) + 1) }
@@ -208,20 +220,21 @@ class WalkBudget {
   /** Admit one eligible file of `size` bytes; returns false (and counts the drop) when over budget. */
   admit(size: number): boolean {
     if (size > this.budget.maxFileBytes) { this.dropped.maxFileBytes++; return false }
-    if (this.files.length >= this.budget.maxFiles) { this.dropped.maxFiles++; return false }
+    if (this.files.length + this.referenced >= this.budget.maxFiles) { this.dropped.maxFiles++; return false }
     if (this.totalBytes + size > this.budget.maxTotalBytes) { this.dropped.maxTotalBytes++; return false }
     this.totalBytes += size
     return true
   }
 
-  /** The walk result: retained files, truncation telemetry, and counts-only coverage. */
-  result(): RouteIRWalkResult {
+  /** The walk result: retained files, truncation telemetry, counts-only coverage, and the jailed `$ref` reader. */
+  result(readReferenced: RouteIRWalkResult['readReferenced']): RouteIRWalkResult {
     const truncated = this.truncations()
     const emptyReason: RouteIRWalkEmptyReason | null = this.files.length > 0
       ? null
       : this.eligible === 0 ? 'no_eligible_files' : truncated.length > 0 ? 'truncated' : 'no_retained_files'
     const coverage = { eligibleFiles: this.eligible, ineligibleFiles: this.ineligible, emptyReason }
-    return { files: this.files, truncated, coverage }
+    const current = (): RouteIRTruncation[] => this.truncations()
+    return { files: this.files, get truncated() { return current() }, coverage, readReferenced }
   }
 
   truncations(): RouteIRTruncation[] {
@@ -272,7 +285,7 @@ export function walkRouteIRFiles(
     }
   }
   visit('', 0, [])
-  return acc.result()
+  return acc.result(path => readReferencedFile(acc, root, path))
 }
 
 /**
@@ -280,21 +293,46 @@ export function walkRouteIRFiles(
  * when `retainsContent` holds; non-retained or unreadable files refund their bytes. The one read path of every disk walk.
  */
 function readAdmitted(acc: WalkBudget, abs: string, rel: string): void {
+  const read = chargedRead(acc, abs)
+  if (read === null) return
+  if (retainsContent(read.content)) acc.files.push({ path: rel, content: read.content })
+  else {
+    acc.refund(read.size)
+    acc.fragments.add(rel)
+  }
+}
+
+/** Admit then read one regular file; its bytes stay charged unless the read fails (`null`: refused or unreadable). */
+function chargedRead(acc: WalkBudget, abs: string): { readonly content: string; readonly size: number } | null {
   let size: number
   try {
     const st = lstatSync(abs)
-    if (!st.isFile()) return
+    if (!st.isFile()) return null
     size = st.size
-  } catch (error) { acc.noteUnreadable(fsErrorCode(error)); return }
-  if (!acc.admit(size)) return
-  let content: string
-  try { content = readFileSync(abs, 'utf8') } catch (error) {
+  } catch (error) { acc.noteUnreadable(fsErrorCode(error)); return null }
+  if (!acc.admit(size)) return null
+  try { return { content: readFileSync(abs, 'utf8'), size } } catch (error) {
     acc.refund(size)
     acc.noteUnreadable(fsErrorCode(error))
-    return
+    return null
   }
-  if (retainsContent(content)) acc.files.push({ path: rel, content })
-  else acc.refund(size)
+}
+
+/** `RouteIRWalkResult.readReferenced` of an on-disk walk: a retained document as held, else a walked fragment re-read. */
+function readReferencedFile(acc: WalkBudget, root: string, rel: string): string | null {
+  const held = acc.files.find(f => f.path === rel)
+  if (held) return held.content
+  if (!acc.fragments.has(rel)) return null
+  const abs = join(root, rel)
+  // A listed path may run through a symlinked directory: only a file at its own real location under `root` is read.
+  try { if (realpathSync(abs) !== join(realpathSync(root), rel)) return null } catch (error) {
+    acc.noteUnreadable(fsErrorCode(error))
+    return null
+  }
+  const read = chargedRead(acc, abs)
+  if (read === null) return null
+  acc.referenced++
+  return read.content
 }
 
 /**
@@ -320,7 +358,7 @@ export function readRouteIRPaths(
     if (segs.length - 1 > budget.maxDepth) { acc.dropped.maxDepth++; continue }
     readAdmitted(acc, join(root, rel), rel)
   }
-  return acc.result()
+  return acc.result(path => readReferencedFile(acc, root, path))
 }
 
 /** Apply the walker's eligibility + budget rules to in-memory sources (deterministic path order). */
@@ -340,5 +378,5 @@ export function selectRouteIRFiles(
     if (!retainsContent(file.content)) continue
     if (acc.admit(file.content.length)) acc.files.push({ path, content: file.content })
   }
-  return acc.result()
+  return acc.result(() => null)
 }

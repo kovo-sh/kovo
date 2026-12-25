@@ -5,12 +5,9 @@
  * the untouched `normalizePathTemplate`). `matchesTemplate` joins a template to a concrete request path.
  */
 import { normalizePathTemplate } from './path-shape.ts'
+import { isPlaceholderSegment } from './route-template.ts'
 
-/** Template placeholders: `:id`, `[id]`, `[...slug]`, `[[...slug]]`, `{id}`, `<id>` / `<int:id>`, `*` / `*rest`. */
-const PLACEHOLDER_SEGMENT_RE = /^(?::.+|\[{1,2}[^\]]+\]{1,2}|\{[^}]+\}|<[^>]+>|\*.*)$/
 const REPEATED_SLASH_RE = /\/{2,}/g
-
-const isPlaceholderSegment = (segment: string): boolean => PLACEHOLDER_SEGMENT_RE.test(segment)
 
 /** A concrete segment the kernel normalizer folds to `:id` (UUID / numeric / long hex token). */
 const isKernelIdSegment = (segment: string): boolean =>

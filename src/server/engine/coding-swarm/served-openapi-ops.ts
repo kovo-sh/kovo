@@ -51,6 +51,8 @@ export interface ServedSpecRoutes {
   readonly rows: readonly { readonly op: string; readonly row: OpenapiRouteRow }[]
   readonly truncated: readonly RouteIRTruncation[]
   readonly parseFailures: number
+  /** `$ref`s of the body that resolve to nothing (a served document never reads another file). */
+  readonly unresolvedPathRefs: number
   /** The default server's origin was out of scope and rebound to the live target (`served_spec_server_origin_rebound`). */
   readonly rebound: boolean
 }
@@ -72,8 +74,7 @@ export function servedSpecRoutesOf(
     signal: null,
   })
   const { truncated, diagnostics } = ir
-  if (ir.records.length === 0)
-    return { rows: [], truncated, parseFailures: diagnostics.parseFailures, rebound: false }
+  if (ir.records.length === 0) return { rows: [], truncated, ...diagnostics, rebound: false }
   // The codec admitted a structural spec document: read its default server's origin (the shared mount resolver). The
   // codec already mounted the server pathname on every record, so a rebind only drops the origin.
   const doc = parseJsonOrYaml(body)
@@ -94,7 +95,7 @@ export function servedSpecRoutesOf(
       },
     }
   })
-  return { rows, truncated, parseFailures: diagnostics.parseFailures, rebound }
+  return { rows, truncated, ...diagnostics, rebound }
 }
 
 /** One explore round's archived exchanges to scan for served OpenAPI / Swagger documents (`foldServedSpecs`). */
@@ -170,6 +171,8 @@ function admitServedSpec(
     s.counter(`route_ledger.served_spec_truncated.${t.budget}`, t.dropped)
   if (spec.parseFailures > 0)
     s.counter('route_ledger.served_spec_parse_failures', spec.parseFailures)
+  if (spec.unresolvedPathRefs > 0)
+    s.counter('route_ledger.served_spec_unresolved_path_refs', spec.unresolvedPathRefs)
   if (spec.rows.length === 0) return []
   s.digests.add(digest)
   s.counter('route_ledger.served_spec_documents')
@@ -420,6 +423,7 @@ export function projectSpecOpenapiRowsOf(
   const rows: OpenapiRouteRow[] = []
   const truncated: RouteIRTruncation[] = []
   let parseFailures = 0
+  let unresolvedPathRefs = 0
   for (const spec of storage.listProjectSpecsFull(run.projectId)) {
     if (spec.kind !== 'openapi') continue
     const doc = parseJsonOrYaml(spec.content)
@@ -439,6 +443,7 @@ export function projectSpecOpenapiRowsOf(
     })
     truncated.push(...ir.truncated)
     parseFailures += ir.diagnostics.parseFailures
+    unresolvedPathRefs += ir.diagnostics.unresolvedPathRefs
     for (const origin of targets) {
       const where = origin.toLowerCase() === primary.toLowerCase() ? '' : origin.toLowerCase()
       for (const r of ir.records) {
@@ -448,7 +453,7 @@ export function projectSpecOpenapiRowsOf(
       }
     }
   }
-  if (truncated.length > 0 || parseFailures > 0)
+  if (truncated.length > 0 || parseFailures > 0 || unresolvedPathRefs > 0)
     storage.event(
       run.id,
       'surface.project_spec_routes',
@@ -456,6 +461,7 @@ export function projectSpecOpenapiRowsOf(
       {
         truncated,
         parseFailures,
+        unresolvedPathRefs,
       },
     )
   return rows

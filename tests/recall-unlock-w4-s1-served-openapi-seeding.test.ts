@@ -192,7 +192,10 @@ describe('project spec rows seed openapi-routes.jsonl before turn 1 (one declare
     ])
     assert.equal(rows[2]!.pathTemplate, `${OTHER}/rpc/items`)
     assert.deepEqual(events, [
-      { kind: 'surface.project_spec_routes', detail: { truncated: [], parseFailures: 1 } },
+      {
+        kind: 'surface.project_spec_routes',
+        detail: { truncated: [], parseFailures: 1, unresolvedPathRefs: 0 },
+      },
     ])
   })
 
