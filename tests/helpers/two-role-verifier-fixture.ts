@@ -19,6 +19,7 @@
  * process edges only: the lab's container checkout, its in-container `sqlite3` CLI, and the reviewer model.
  */
 import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
+import { streamRunWireSummaries } from '../../src/server/verify/leads/run-wire-rows.ts'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -539,7 +540,7 @@ export async function openTwoRoleRun(
       }
     },
     counter: (name: Parameters<typeof trace.get>[0]) => trace.get(name),
-    brokerRows: () => storage.findingsRepo.listRunBrokerOriginRows(run.id),
+    brokerRows: () => [...streamRunWireSummaries(storage, run.id)],
     /**
      * The run's close: settle its leads, then the one post-loop review with `reviewer` behind the attorney port. Returns
      * every brief the reviewer was shown (`[]`: nothing was reviewable, so no reviewer was bound).

@@ -33,6 +33,7 @@ import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend
 import { withEnv } from './helpers/with-env.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 const exec = promisify(execFile)
 const appOrigin = 'https://app.m2test.example'
@@ -146,7 +147,7 @@ function makeSignedJwt(header: Record<string, unknown>, payload: Record<string, 
 }
 
 function createJqBackend(): WorkerBackend {
-  return {
+  return stubWorkerBackend({
     async run(job, signal) {
       const dir = mkdtempSync(join(tmpdir(), 'kovo-m2-jq-'))
       try {
@@ -175,10 +176,7 @@ function createJqBackend(): WorkerBackend {
         rmSync(dir, { recursive: true, force: true })
       }
     },
-    async openSession() {
-      throw new Error('Not needed in M2 test.')
-    },
-  }
+  })
 }
 
 // ============================================================================

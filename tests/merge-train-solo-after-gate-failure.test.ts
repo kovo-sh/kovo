@@ -66,8 +66,9 @@ function queueOf(t: TestContext, rows: readonly Row[]) {
       nonKernel: true,
       state: 'queued',
       preEnqueue: VERIFIED,
-      requeues: [],
       ...r,
+      // A re-arm stamps the ticket's `enqueuedAt` and its row's `at` together (enqueueBranch).
+      requeues: (r.requeues ?? []).map(row => ({ ...row, at: enqueuedAt })),
       sha: sha(i + 1),
       attempts: 0,
       infraFaults: 0,

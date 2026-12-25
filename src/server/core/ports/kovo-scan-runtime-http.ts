@@ -18,11 +18,8 @@ export type RuntimeHopRound =
   | { readonly kind: 'round'; readonly session: string }
   | { readonly kind: 'no_round'; readonly reason: string }
 
-export interface RuntimeHttpRequest {
-  readonly method: string
-  readonly url: string
-  readonly headers?: Readonly<Record<string, string>>
-  readonly body?: string
+/** The structured byte carriers of a request body: at most one is set, never beside a text `body`. */
+export interface RuntimeWireBody {
   /**
    * Structured multipart body sent as raw bytes (the transport owns the boundary and `content-type`). Mutually
    * exclusive with `body` / `bodyBase64`.
@@ -30,6 +27,13 @@ export interface RuntimeHttpRequest {
   readonly multipartParts?: readonly RuntimeMultipartPart[]
   /** Raw binary body as canonical base64, sent verbatim as bytes. Mutually exclusive with `body` / `multipartParts`. */
   readonly bodyBase64?: string
+}
+
+export interface RuntimeHttpRequest extends RuntimeWireBody {
+  readonly method: string
+  readonly url: string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly body?: string
   /**
    * Round-isolated cookie/CSRF jar key (`explore:<n>`, `r1:<n>`, `r2:<n>`): a `Set-Cookie` (any method, GET included)
    * rides only later sends of the same key and persona, never another round. Absent => the persona's run jar.

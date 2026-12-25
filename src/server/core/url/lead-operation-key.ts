@@ -32,9 +32,21 @@ import {
 import { canonicalParamsOf } from './exact-operation.ts'
 import { foldHostMarkers } from './host-marker-path.ts'
 import { normalizePathTemplate } from './path-shape.ts'
+import { resolveUniqueRouteTemplate, type RouteTemplateResolution } from './route-shape.ts'
 import { normalizeRouteTemplate } from './route-template.ts'
 
 export type { CanonicalOperationKey }
+
+declare const LEAD_OPERATION_KEY: unique symbol
+/**
+ * The persisted lead identity `METHOD /template[#opId]`. Never a {@link CanonicalOperationKey}: that one keeps the
+ * `?dispatch` query and folds digit-bearing words, so one operation may read differently under the two.
+ */
+export type LeadOperationKey = string & { readonly [LEAD_OPERATION_KEY]: true }
+
+/** The one mint of the brand: every producer below serializes through the shared operation-key serializer first. */
+const leadKeyOf = (key: CanonicalOperationKey): LeadOperationKey =>
+  key as string as LeadOperationKey
 
 /** What is known about the operation behind one `METHOD path`; every {@link canonicalRouteKeyOf} caller states it. */
 export type OperationDiscriminator =
@@ -59,21 +71,23 @@ export function canonicalRouteKeyOf(
   method: string,
   rawPath: string,
   disc: OperationDiscriminator,
-): CanonicalOperationKey {
+): LeadOperationKey {
   // A folded `:id` is a coverage wildcard (`leadOperationKeyCovers`): digit-bearing static words stay literal.
   const shaped = normalizeRouteTemplate(splitOperationSuffix(rawPath).path, {
     literalDigitBearingWords: true,
   })
   switch (disc.kind) {
     case 'rest':
-      return mintOperationKey({ method, endpoint: shaped })
+      return leadKeyOf(mintOperationKey({ method, endpoint: shaped }))
     case 'multiplexed': {
       const opId = protocolOpIdOf(disc.opId)
       if (opId === '') return canonicalRouteKeyOf(method, rawPath, { kind: 'undecoded' })
-      return mintOperationKey({ method, endpoint: withOperationSuffix(shaped, opId) })
+      return leadKeyOf(mintOperationKey({ method, endpoint: withOperationSuffix(shaped, opId) }))
     }
     case 'undecoded':
-      return serializeOperationKey(canonicalMethod(method) || '*', shaped, UNDECODED_OP, false)
+      return leadKeyOf(
+        serializeOperationKey(canonicalMethod(method) || '*', shaped, UNDECODED_OP, false),
+      )
   }
 }
 
@@ -85,13 +99,59 @@ export function canonicalLeadOperationKey(
   method: string,
   rawPath: string,
   opId?: string | null,
-): string {
+): LeadOperationKey {
   const named = protocolOpIdOf(opId) || splitOperationSuffix(rawPath).opId
   return canonicalRouteKeyOf(
     method,
     rawPath,
     named === '' ? { kind: 'rest' } : { kind: 'multiplexed', opId: named },
   )
+}
+
+/** One persona's concrete request, as the run's authority timeline compares its answers. */
+export interface ConcreteRequest {
+  readonly personaHandle: string
+  readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
+  /** Decoded protocol opId; `''`: REST, or a request naming no observed call. */
+  readonly opId: string
+  /** The object the request names on its path. */
+  readonly objectKey: string
+}
+
+/**
+ * Equal only for the same persona asking the same thing: the concrete path (`/docs/7` is not `/docs/8`) and, on a
+ * multiplexed endpoint, the same call on the same object (`/rpc` call A is not call B).
+ */
+export const concreteRequestKeyOf = (r: ConcreteRequest): string =>
+  JSON.stringify([
+    r.personaHandle,
+    r.origin,
+    r.method.toUpperCase(),
+    r.pathAndQuery,
+    r.opId,
+    r.objectKey,
+  ])
+
+/**
+ * The declared route one recorded request names. A decoded protocol call reads the routes declared for that call first,
+ * then the bare endpoint, never another call's route, so the operations of one `/graphql` never tie. With no decoded
+ * call (`decodedOpId` `''`) the path alone decides, and such operations stay `ambiguous`.
+ */
+export function routeOf(
+  templates: readonly string[],
+  concretePath: string,
+  decodedOpId: string,
+): RouteTemplateResolution {
+  if (decodedOpId === '') return resolveUniqueRouteTemplate(templates, concretePath)
+  const declaredFor = (opId: string): RouteTemplateResolution =>
+    resolveUniqueRouteTemplate(
+      templates.filter(t => splitOperationSuffix(t).opId === opId),
+      concretePath,
+    )
+  const own = declaredFor(decodedOpId)
+  return own.kind === 'unmatched' ? declaredFor('') : own
 }
 
 /** Split a `METHOD path[#opId]` key into its method and path (method `''` when the key has no method token). */

@@ -42,7 +42,8 @@ import { LabRunner } from '../src/server/lab-runner.ts'
 import { checkRunLiveness } from '../src/server/lifecycle.ts'
 import { isTerminalRunStatus, RUN_STATUSES } from '../src/server/run-status.ts'
 import { Store } from '../src/server/store.ts'
-import type { WorkerBackend, WorkerSession } from '../src/server/runtime/sandbox/worker-backend.ts'
+import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
 
 const ORIGIN = 'https://crash-recovery.example.test'
 
@@ -84,14 +85,10 @@ function recordingLabRunner(t: test.TestContext, onExec: (args: readonly string[
 }
 
 function stubBackend(): WorkerBackend {
-  return {
-    async run() { return { exitCode: 0, stdout: '{}', stderr: '', outputs: {} } },
-    async openSession(): Promise<WorkerSession> {
-      return {
-        close: async () => undefined,
-      }
-    },
-  }
+  return stubWorkerBackend({
+    run: async () => ({ exitCode: 0, stdout: '{}', stderr: '', outputs: {} }),
+    openSession: async () => stubWorkerSession(),
+  })
 }
 
 /**

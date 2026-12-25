@@ -21,6 +21,7 @@ import {
   shellReadPaths,
 } from '../src/server/engine/runtime-coverage-binding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -140,14 +141,14 @@ describe('shell read credit', () => {
     ])
     let exitCode = 2
     const inner: RuntimeSandboxPort = {
-      execBash: async () => ({ exitCode, stdout: '', stderr: '' }),
+      execBash: async () => inlineSandboxExecResult({ exitCode }),
     }
-    const { sandbox } = binding.observeSandbox({ sandbox: inner })
+    const sandbox = binding.observeSandbox(inner)
     const touched = () => binding.port.getSummary().sourceModules.dirsTouched
-    await sandbox!.execBash({ command: 'rg "a|b" /repos/app/x.ts' })
+    await sandbox.execBash({ command: 'rg "a|b" /repos/app/x.ts' })
     assert.equal(touched(), 0)
     exitCode = 0
-    await sandbox!.execBash({ command: 'rg "a|b" /repos/app/x.ts' })
+    await sandbox.execBash({ command: 'rg "a|b" /repos/app/x.ts' })
     assert.equal(touched(), 1)
   })
 })

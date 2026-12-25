@@ -2,7 +2,8 @@
  * Host-attested observed denials for the Tier 2 Judged case file: raw broker wire facts, never a model claim.
  *
  * From the run's recorded `broker_exchanges` (`listRunBrokerOriginRows`), every host-credentialed exchange is joined to
- * exactly one of the run's routes (`session.routes`, same origin + method, `resolveUniqueRouteTemplate`; among several
+ * exactly one of the run's routes (`session.routes`, same origin + method, `routeOf`: a decoded protocol call never ties
+ * with another call of its endpoint; among several
  * matching templates the one with the most literal segments wins, as in any router; a path matching none, or tied between
  * equally literal DIFFERENT routes, is dropped, fail closed; two spellings of one route, `{param}` and `:id`, are one
  * route). Per `(origin, method, routeTemplate)` and per refused persona,
@@ -19,11 +20,12 @@
  * the case file then keeps only the probe actor's refusals and blinds every party (`case-file.ts`).
  */
 import type { PublicPersona } from '../../domain/persona.ts'
-import type { BrokerExchangeOriginLike } from '../core/dedup/origin-policy.ts'
-import { erasedRoute, resolveUniqueRouteTemplate } from '../core/url/route-shape.ts'
-import { foldStatus, outcomeIsOk } from '../protocol/wire-outcome.ts'
+import { routeOf } from '../core/url/lead-operation-key.ts'
+import { erasedRoute } from '../core/url/route-shape.ts'
+import { splitOperationSuffix } from '../protocol/operation-key.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
+import { decodedWireOf, type WireRow } from '../verify/leads/run-wire-rows.ts'
 import type {
   ObservedDenialFact,
   ObservedExchangeFact,
@@ -41,7 +43,8 @@ import type { KisPersona } from '../verify/replay/kernel-input-snapshot.ts'
 type ProvisionedPersonaFacts = Pick<PublicPersona, 'privilege' | 'tenantRef'>
 
 interface ObservedDenialIndexInput {
-  readonly rows: readonly BrokerExchangeOriginLike[]
+  /** Read once, in broker record order: the caller may hydrate each row's bodies lazily (none is retained). */
+  readonly rows: Iterable<WireRow & { readonly finalOrigin?: string | null }>
   readonly routes: readonly Pick<GridRoute, 'origin' | 'method' | 'pathTemplate'>[]
   readonly personas: ReadonlyMap<string, ProvisionedPersonaFacts>
 }
@@ -56,14 +59,23 @@ interface RouteGroup {
   readonly method: string
   /** The declared spelling the group's first row matched. */
   readonly routeTemplate: string
-  /** Every distinct refused exchange per persona handle (`pathAndQuery` + status; broker record order). */
-  readonly refused: Map<string, Map<string, ObservedExchangeFact>>
-  /** Every distinct served exchange, keyed by persona handle + path (insertion = broker record order). */
-  readonly served: Map<string, ObservedExchangeFact>
+  readonly opId: string
+  /** Every distinct refused exchange per persona handle (object + `pathAndQuery` + status; broker record order). */
+  readonly refused: Map<string, Map<string, IndexedExchange>>
+  /** Every distinct served exchange, keyed by persona handle + object + path (insertion = broker record order). */
+  readonly served: Map<string, IndexedExchange>
+}
+
+/** `objectKey`: the object a protocol call names in its body, which its path cannot tell (`RunWireSummary.target`). */
+interface IndexedExchange {
+  readonly objectKey: string
+  readonly fact: ObservedExchangeFact
 }
 
 interface OriginDenial {
   readonly origin: string
+  /** The decoded protocol call both sides made (`''`: REST). */
+  readonly opId: string
   readonly fact: ObservedDenialFact
 }
 
@@ -87,38 +99,42 @@ export function observedDenialIndexOf(
   const groups = new Map<string, RouteGroup>()
   for (const row of input.rows) {
     const handle = row.personaHandle ?? null
-    const status = row.status
-    if (handle === null || status === null) continue
+    const wire = handle === null ? null : decodedWireOf(row)
+    if (handle === null || wire === null) continue
+    const { status, opId } = wire
     const refused = denialOutcomeOf(status) !== null
-    if (!refused && !outcomeIsOk(foldStatus(status))) continue
+    // A protocol `200` that refused or errored in its envelope served nobody.
+    if (!refused && wire.reading !== 'served') continue
     const origin = originOf(row.origin)
     if (origin === null) continue
     if (row.finalOrigin != null && originOf(row.finalOrigin) !== origin) continue
     const method = row.method.toUpperCase()
     const path = row.pathAndQuery
-    const route = resolveUniqueRouteTemplate(routesByOp.get(`${origin} ${method}`) ?? [], path)
+    const route = routeOf(routesByOp.get(`${origin} ${method}`) ?? [], path, opId)
     if (route.kind !== 'unique') continue
-    const key = `${origin} ${method} ${route.identity}`
+    const key = JSON.stringify([origin, method, route.identity, opId])
     let group = groups.get(key)
     if (group === undefined) {
       group = {
         origin,
         method,
         routeTemplate: route.template,
+        opId,
         refused: new Map(),
         served: new Map(),
       }
       groups.set(key, group)
     }
-    const fact: ObservedExchangeFact = { persona: personaOf(handle), path, status }
+    const { objectKey } = wire.target
+    const seen: IndexedExchange = { objectKey, fact: { persona: personaOf(handle), path, status } }
     if (refused) {
-      const mine = group.refused.get(handle) ?? new Map<string, ObservedExchangeFact>()
-      const exchangeKey = `${status} ${path}`
-      if (!mine.has(exchangeKey)) mine.set(exchangeKey, fact)
+      const mine = group.refused.get(handle) ?? new Map<string, IndexedExchange>()
+      const exchangeKey = JSON.stringify([status, path, objectKey])
+      if (!mine.has(exchangeKey)) mine.set(exchangeKey, seen)
       group.refused.set(handle, mine)
     } else {
-      const servedKey = JSON.stringify([handle, path])
-      if (!group.served.has(servedKey)) group.served.set(servedKey, fact)
+      const servedKey = JSON.stringify([handle, path, objectKey])
+      if (!group.served.has(servedKey)) group.served.set(servedKey, seen)
     }
   }
   const denials: OriginDenial[] = []
@@ -126,23 +142,35 @@ export function observedDenialIndexOf(
     for (const [handle, refusals] of g.refused)
       for (const refused of refusals.values()) {
         const served = [...g.served.values()].find(
-          s => s.persona.handle !== handle && isSameObjectDenial(g.routeTemplate, refused, s),
+          s =>
+            s.fact.persona.handle !== handle &&
+            (g.opId === '' || s.objectKey === refused.objectKey) &&
+            isSameObjectDenial(g.routeTemplate, refused.fact, s.fact),
         )
         if (served === undefined) continue
         denials.push({
           origin: g.origin,
-          fact: { method: g.method, routeTemplate: g.routeTemplate, refused, served },
+          opId: g.opId,
+          fact: {
+            method: g.method,
+            routeTemplate: g.routeTemplate,
+            refused: refused.fact,
+            served: served.fact,
+          },
         })
       }
   return lead => {
     const origin = originOf(lead.origin)
     const method = lead.method.toUpperCase()
     const own = erasedRoute(lead.pathTemplate)
+    const { opId } = splitOperationSuffix(lead.pathTemplate)
+    // A side naming no protocol call may be any call of the endpoint, so it counts as the lead's own (fail closed).
+    const isOwnCall = (d: OriginDenial): boolean => opId === '' || d.opId === '' || d.opId === opId
     return denials
       .filter(
         d =>
           d.origin === origin &&
-          !(d.fact.method === method && erasedRoute(d.fact.routeTemplate) === own),
+          !(d.fact.method === method && erasedRoute(d.fact.routeTemplate) === own && isOwnCall(d)),
       )
       .map(d => d.fact)
   }

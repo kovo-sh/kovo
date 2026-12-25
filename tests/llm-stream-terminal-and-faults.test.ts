@@ -116,6 +116,7 @@ async function drive(
   open: (options: ProviderOptions) => Pick<ReturnType<typeof provider>, 'models' | 'model'>,
   runId: string,
   extra: Partial<ProviderOptions> = {},
+  onEvent: (type: string) => void = () => {},
 ) {
   runIds.push(runId)
   return withEnv({ KOVO_ALLOW_LOCAL_MODEL: '1' }, async () => {
@@ -131,9 +132,7 @@ async function drive(
       messages: [{ role: 'user', content: 'hi', timestamp: Date.now() }],
       tools: [],
     })
-    for await (const _event of stream) {
-      /* drain */
-    }
+    for await (const event of stream) onEvent(event.type)
     return stream.result()
   })
 }
@@ -338,4 +337,78 @@ test('one delta walk: mirrored reasoning is redacted twice but billed once', () 
   const usage = new SseUsageAccumulator()
   usage.feedData(data)
   assert.equal(usage.streamedDeltaCharsSnapshot(), 'think'.length + 'ok'.length)
+})
+
+describe('an accepted HTTP 200 fails over until the model produces output', () => {
+  const created: Wire = { type: 'response.created', response: { id: 'r', status: 'in_progress' } }
+  const overloaded: Wire = { type: 'error', error: { code: 'server_error', message: 'overloaded' } }
+  const faults: readonly [string, (res: ServerResponse) => void][] = [
+    ['an in-stream error frame', res => res.end(sse([created, overloaded]))],
+    ['a keepalive then a stall', res => res.write(': PROCESSING\n\n' + sse([created]))],
+    [
+      'a keepalive then a reset',
+      res => res.write(': PROCESSING\n\n', () => setTimeout(() => res.destroy(), 20)),
+    ],
+  ]
+  for (const [name, fault] of faults) {
+    test(`${name} is served by the backup after one attempt, with one start event`, async t => {
+      const primary = await loopback(t, fault)
+      const backup = await loopback(t, res => res.end(sse(completedTurn)))
+      const pool = [profile('a', primary.endpoint, 200), profile('b', backup.endpoint)]
+      const types: string[] = []
+      const result = await drive(
+        options => providerPool(pool, 'pre-token', options),
+        `run-pre-token-${name}`,
+        { timeouts: { kind: 'explicit', firstEventMs: 200, idleMs: 200, totalMs: 3_000 } },
+        type => types.push(type),
+      )
+      assert.equal(textOf(result.content), answer)
+      assert.deepEqual([primary.calls(), backup.calls()], [1, 1])
+      assert.equal(types.filter(type => type === 'start').length, 1)
+      assert.ok(!types.includes('error'))
+    })
+  }
+
+  test('a drop after model output is surfaced, never re-sent to the backup', async t => {
+    const partial: Wire = { type: 'response.output_text.delta', output_index: 0, delta: 'half' }
+    const primary = await loopback(t, res => {
+      res.write(sse([created, partial]), () => setTimeout(() => res.destroy(), 20))
+    })
+    const backup = await loopback(t, res => res.end(sse(completedTurn)))
+    const pool = [profile('a', primary.endpoint, 200), profile('b', backup.endpoint)]
+    const result = await drive(
+      options => providerPool(pool, 'post-token', options),
+      'run-post-token',
+    )
+    assert.equal(result.stopReason, 'error')
+    assert.deepEqual([primary.calls(), backup.calls()], [1, 0])
+  })
+
+  test('a lone profile is not re-sent a prompt whose stream it already accepted', async t => {
+    const server = await loopback(t, res => res.end(sse([created, overloaded])))
+    const result = await drive(
+      options => provider(profile('a', server.endpoint), 'solo', options),
+      'run-solo-accepted',
+    )
+    assert.equal(result.stopReason, 'error')
+    assert.equal(server.calls(), 1)
+  })
+
+  test('overlapping calls on one pool each surface their own failure', async () => {
+    let calls = 0
+    const refuse: typeof fetch = async () => {
+      const status = ++calls === 1 ? 401 : 503
+      return new Response('{}', { status, headers: { 'content-type': 'application/json' } })
+    }
+    const options: ProviderOptions = {
+      timeouts: { kind: 'explicit', firstEventMs: 1_000, idleMs: 1_000, totalMs: 3_000 },
+      maxTransportRetries: 0,
+    }
+    const lone = [profile('overlap', 'https://overlap.provider.test/v1')]
+    const { models, model } = providerPool(lone, 'overlap', options, { fetch: refuse })
+    const call = () => models.stream(model, { messages: [], tools: [] }).result()
+    const settled = await Promise.allSettled([call(), call()])
+    const statuses = settled.map(s => (s.status === 'rejected' ? s.reason.status : null))
+    assert.deepEqual(statuses.sort(), [401, 503])
+  })
 })

@@ -75,10 +75,10 @@ export interface LabRecoveryResult {
   volumesRemoved: number
   tempDirsRemoved: number
   recoveredFromRecord: boolean
-  /** Docker verbs (e.g. `network rm`) a socket proxy refused with HTTP 403; resources may remain. */
-  proxyDenied?: string[]
-  /** Present when some owned resources could not be removed; the run record was retained with exactly these. */
-  residual?: LabResidualCounts
+  /** Docker verbs (e.g. `network rm`) a socket proxy refused with HTTP 403 (resources may remain); empty = none. */
+  proxyDenied: string[]
+  /** Owned resources that could not be removed (the run record was retained with exactly these); `null` = none. */
+  residual: LabResidualCounts | null
 }
 
 /** Counts of owned resources still held by the engine after a cleanup pass (record retained). */

@@ -1,9 +1,8 @@
 /**
- * Single-profile stream implementation: pi-ai model + protocol stream wiring over the facade-owned
- * `makeFetch` (via `ProviderCoreHost`), and the `provider()` model registry.
+ * One provider attempt: the `pi-ai` model of a profile and `openProfileStream`, its protocol stream over `makeFetch`
+ * under the profile's AIMD permit.
  */
-import type { Api, AssistantMessageEvent, Model, ProviderStreams } from '@earendil-works/pi-ai'
-import { lazyStream } from '@earendil-works/pi-ai'
+import type { Model, ProviderStreams } from '@earendil-works/pi-ai'
 import {
   stream as messages,
   streamSimple as simpleMessages,
@@ -16,7 +15,6 @@ import {
   stream as responses,
   streamSimple as simpleResponses,
 } from '@earendil-works/pi-ai/api/openai-responses'
-import { createModels, createProvider } from '@earendil-works/pi-ai/models'
 import { DEFAULT_PROVIDER, type ProviderSettings, type ThinkingLevel } from '../../../domain.ts'
 import {
   isOpenRouterEndpoint,
@@ -25,14 +23,14 @@ import {
   resolveProviderRuntimePolicy,
   type ProviderRuntimePolicy,
 } from '../../provider-runtime-policy.ts'
+import { assertNever } from '../../run-status.ts'
 import {
   compactWireSessionKey,
   providerId,
   resolveProviderTimeouts,
-  type MakeFetchInternalOptions,
   type Protocol,
+  type ProviderAttemptState,
   type ProviderConfig,
-  type ProviderCoreHost,
   type ProviderOptions,
   type ProviderTestSeams,
 } from './provider-core-options.ts'
@@ -40,7 +38,11 @@ import {
   SseToolCallArgTracker,
   wrapStreamWithToolCallIntegrity,
 } from './provider-core-tool-args.ts'
-import { llmConcurrencyGovernorFor, type ReleaseLlmPermit } from './llm-concurrency-governor.ts'
+import {
+  llmConcurrencyGovernorFor,
+  type LlmConcurrencyGovernor,
+} from './llm-concurrency-governor.ts'
+import { makeFetch } from './provider-fetch-transport.ts'
 import { redactProviderText } from './provider-stream.ts'
 import { runProviderBeforeRequestHooks } from './provider-transport-hooks.ts'
 
@@ -93,11 +95,32 @@ function protocolToApi(protocol: ProviderSettings['protocol']): Protocol {
   return 'anthropic-messages'
 }
 
-function buildProviderModel(
+/** The thinking level and runtime policy one attempt on `settings` runs under. */
+function resolveAttemptPolicy(
   settings: ProviderConfig,
-  api: Protocol,
-  candidatePolicy: ProviderRuntimePolicy,
+  scenario: string,
+  options: ProviderOptions,
+): { thinking: ThinkingLevel; policy: ProviderRuntimePolicy } {
+  const connection = scenario === 'connection'
+  const thinking = connection
+    ? 'off'
+    : (options.thinkingLevel ?? settings.thinkingLevel ?? DEFAULT_PROVIDER.thinkingLevel)
+  const policy = resolveProviderRuntimePolicy(settings, {
+    role: options.roleAffinity,
+    purpose: connection ? 'connection' : options.purpose,
+    thinkingLevel: thinking,
+  })
+  return { thinking, policy }
+}
+
+/** The `pi-ai` model of a profile under the caller's role, purpose, and thinking level. */
+export function buildProviderModel(
+  settings: ProviderConfig,
+  scenario: string,
+  options: ProviderOptions,
 ): Model<Protocol> {
+  const { policy: candidatePolicy } = resolveAttemptPolicy(settings, scenario, options)
+  const api = protocolToApi(settings.protocol)
   return {
     id: settings.model,
     name: settings.model,
@@ -119,258 +142,132 @@ function buildProviderModel(
   }
 }
 
-export function buildSingleStreamImpl(
-  host: ProviderCoreHost,
-  settings: ProviderConfig,
-  scenario: string,
-  options: ProviderOptions,
-  callCounter: { count: number; maxCalls: number },
-  profileId: string | undefined,
-  fetchInternal: Omit<MakeFetchInternalOptions, 'affinity'>,
-) {
-  const api = protocolToApi(settings.protocol)
-  const effectiveThinking: ThinkingLevel =
-    scenario === 'connection'
-      ? 'off'
-      : (options.thinkingLevel ?? settings.thinkingLevel ?? DEFAULT_PROVIDER.thinkingLevel)
-  const candidatePolicy = resolveProviderRuntimePolicy(settings, {
-    role: options.roleAffinity,
-    purpose: scenario === 'connection' ? 'connection' : options.purpose,
-    thinkingLevel: effectiveThinking,
-  })
-  const activeThinking = candidatePolicy.thinkingLevel
-  const thinkingEnabled = activeThinking !== 'off'
-  const model = buildProviderModel(settings, api, candidatePolicy)
-  const connection = scenario === 'connection'
-  const redactError = (text: string) => redactProviderText(text, settings.key, options.secrets)
-  const effectiveTotalTimeoutMs = resolveProviderTimeouts(options.timeouts, candidatePolicy).totalMs
-  const makeCallContext = (effectiveSessionId?: string) => {
-    // Transport hooks run exactly once per call; `makeFetch` stamps the same resolved affinity on the wire.
-    const hooked = runProviderBeforeRequestHooks({
-      endpoint: settings.endpoint,
-      model: settings.model,
-      sessionId: effectiveSessionId,
-      runId: options.runId,
-      scenario,
-    })
-    const resolvedSessionId = compactWireSessionKey(hooked.sessionId)
-    options.onCandidatePolicy?.(candidatePolicy, settings)
-    const tracker = new SseToolCallArgTracker()
-    const send = host.makeFetch(settings, scenario, options, callCounter, profileId, {
-      ...fetchInternal,
-      argTracker: tracker,
-      candidatePolicy,
-      affinity: {
-        headers: hooked.headers,
-        ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
-      },
-    })
-    const streamOpts = {
-      fetch: send,
-      maxTokens: candidatePolicy.maxTokens,
-      maxRetries: 0,
-      timeoutMs: effectiveTotalTimeoutMs,
-      ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
-      // R2-H-2: Applied LAST so primary/caller `sOpts.apiKey` can never overwrite it.
-      apiKey: settings.key,
-    }
-    return { tracker, streamOpts }
-  }
+export interface ProfileStreamCall {
+  readonly method: 'stream' | 'streamSimple'
+  readonly transcript: Parameters<ProviderStreams['stream']>[1]
+  readonly streamOptions: Parameters<ProviderStreams['stream']>[2]
+}
 
-  let implementation: ProviderStreams
-  if (api === 'openai-responses') {
-    implementation = {
-      stream: (selected, transcript, sOpts) => {
-        const { tracker, streamOpts } = makeCallContext(sOpts?.sessionId ?? options.sessionId)
-        return wrapStreamWithToolCallIntegrity(
-          responses(selected as Model<'openai-responses'>, transcript, {
-            ...sOpts,
-            ...streamOpts,
-            ...(effectiveThinking !== 'off'
-              ? { reasoningEffort: effectiveThinking }
-              : { reasoningEffort: undefined }),
-            ...(connection ? { toolChoice: 'required' as const } : {}),
-          }),
-          tracker,
-          redactError,
-        )
-      },
-      streamSimple: (selected, transcript, sOpts) => {
-        const { tracker, streamOpts } = makeCallContext(sOpts?.sessionId ?? options.sessionId)
-        return wrapStreamWithToolCallIntegrity(
-          simpleResponses(selected as Model<'openai-responses'>, transcript, {
-            ...sOpts,
-            ...streamOpts,
-            ...(effectiveThinking !== 'off'
-              ? { reasoning: effectiveThinking }
-              : { reasoning: undefined }),
-          }),
-          tracker,
-          redactError,
-        )
-      },
-    }
-  } else if (api === 'openai-completions') {
-    implementation = {
-      stream: (selected, transcript, sOpts) => {
-        const { tracker, streamOpts } = makeCallContext(sOpts?.sessionId ?? options.sessionId)
-        return wrapStreamWithToolCallIntegrity(
-          chatCompletions(selected as Model<'openai-completions'>, transcript, {
-            ...sOpts,
-            ...streamOpts,
-            ...(effectiveThinking !== 'off'
-              ? { reasoningEffort: effectiveThinking }
-              : { reasoningEffort: undefined }),
-            ...(connection ? { toolChoice: 'required' as const } : {}),
-          }),
-          tracker,
-          redactError,
-        )
-      },
-      streamSimple: (selected, transcript, sOpts) => {
-        const { tracker, streamOpts } = makeCallContext(sOpts?.sessionId ?? options.sessionId)
-        return wrapStreamWithToolCallIntegrity(
-          simpleChatCompletions(selected as Model<'openai-completions'>, transcript, {
-            ...sOpts,
-            ...streamOpts,
-            ...(effectiveThinking !== 'off'
-              ? { reasoning: effectiveThinking }
-              : { reasoning: undefined }),
-          }),
-          tracker,
-          redactError,
-        )
-      },
-    }
-  } else {
-    implementation = {
-      stream: (selected, transcript, sOpts) => {
-        const { tracker, streamOpts } = makeCallContext(sOpts?.sessionId ?? options.sessionId)
-        return wrapStreamWithToolCallIntegrity(
-          messages(selected as Model<'anthropic-messages'>, transcript, {
-            ...sOpts,
-            ...streamOpts,
-            thinkingEnabled,
-            ...(activeThinking !== 'off' ? { effort: activeThinking } : {}),
-            ...(connection
-              ? { toolChoice: { type: 'tool' as const, name: 'kovo_connection' } }
-              : {}),
-          }),
-          tracker,
-          redactError,
-        )
-      },
-      streamSimple: (selected, transcript, sOpts) => {
-        const { tracker, streamOpts } = makeCallContext(sOpts?.sessionId ?? options.sessionId)
-        return wrapStreamWithToolCallIntegrity(
-          simpleMessages(selected as Model<'anthropic-messages'>, transcript, {
-            ...sOpts,
-            ...streamOpts,
-            ...(activeThinking !== 'off' ? { reasoning: activeThinking } : {}),
-          }),
-          tracker,
-          redactError,
-        )
-      },
-    }
-  }
-
-  return { model, implementation }
+/** An attempt holding its profile's AIMD permit: the caller drains `stream`, settles the outcome, then releases. */
+export interface OpenProfileStream {
+  readonly stream: ReturnType<ProviderStreams['stream']>
+  readonly attempt: ProviderAttemptState
+  readonly governor: LlmConcurrencyGovernor
+  /** Idempotent; must run before any retry backoff and on every exit path. */
+  readonly release: () => void
 }
 
 /**
- * C26 W0 parity with `providerPool`: the single-profile path holds one permit of the profile's process-wide AIMD
- * governor per logical call (released when the stream settles, any outcome). Every HTTP 429 — including the
- * transient retries `makeFetch` absorbs in-fetch — and every proactive burst cooldown shrink the limit; a call that
- * settles without an error and without a throttle in its window grows it.
+ * Open exactly one attempt on `settings`: run-limit check, one AIMD permit, one upstream request. It never retries or
+ * fails over; `attempt` carries what the transport typed once the stream settles.
  */
-function governSingleProfileStreams(
-  settings: ProviderConfig,
-  options: ProviderOptions,
-): { options: ProviderOptions; govern: (implementation: ProviderStreams) => ProviderStreams } {
-  const governor = options.governor ?? llmConcurrencyGovernorFor(settings.id ?? '', options.runtime)
-  let throttles = 0
-  const governedOptions: ProviderOptions = {
-    ...options,
-    onTelemetry: event => {
-      if (event.http429) {
-        throttles++
-        governor.noteThrottle('http_429')
-      }
-      options.onTelemetry?.(event)
-    },
-    onProfileFailure: (profileId, err, hard, meta) => {
-      if (meta?.burstExhausted) {
-        throttles++
-        governor.noteThrottle('burst_cooldown')
-      }
-      options.onProfileFailure?.(profileId, err, hard, meta)
-    },
-  }
-  const permitted = (
-    selected: Model<Api>,
-    start: () => AsyncIterable<AssistantMessageEvent>,
-  ): ReturnType<ProviderStreams['stream']> => {
-    let release: ReleaseLlmPermit | undefined
-    let throttlesAtGrant = 0
-    const setup = async () => {
-      release = await governor.acquire(options.signal)
-      options.onPermitGranted?.()
-      throttlesAtGrant = throttles
-      return start()
-    }
-    const onResult = (result: { stopReason?: string } | undefined) => {
-      release?.()
-      const clean =
-        result !== undefined && result.stopReason !== 'error' && result.stopReason !== 'aborted'
-      if (release && clean && throttles === throttlesAtGrant) governor.noteSuccess()
-    }
-    return lazyStream(selected, setup, { onResult }, options.signal)
-  }
-  const govern = (implementation: ProviderStreams): ProviderStreams => ({
-    stream: (selected, transcript, sOpts) =>
-      permitted(selected, () => implementation.stream(selected, transcript, sOpts)),
-    streamSimple: (selected, transcript, sOpts) =>
-      permitted(selected, () => implementation.streamSimple(selected, transcript, sOpts)),
-  })
-  return { options: governedOptions, govern }
-}
-
-export function providerWithHost(
-  host: ProviderCoreHost,
+export async function openProfileStream(
   settings: ProviderConfig,
   scenario: string,
   options: ProviderOptions,
   testSeams: ProviderTestSeams,
-) {
-  const callCounter = { count: 0, maxCalls: options.maxCalls ?? Number.POSITIVE_INFINITY }
-  const governed = governSingleProfileStreams(settings, options)
-  const { model, implementation } = buildSingleStreamImpl(
-    host,
-    settings,
+  call: ProfileStreamCall,
+): Promise<OpenProfileStream> {
+  options.beforeCall?.()
+  const governor = options.governor ?? llmConcurrencyGovernorFor(settings.id ?? '', options.runtime)
+  const release = await governor.acquire(options.signal)
+  try {
+    options.onPermitGranted?.()
+    const attempt: ProviderAttemptState = {
+      streamAccepted: false,
+      outputStarted: false,
+      telemetryRecorded: false,
+    }
+    const stream = startProtocolStream(settings, scenario, options, testSeams, call, attempt)
+    return { stream, attempt, governor, release }
+  } catch (error) {
+    release()
+    throw error
+  }
+}
+
+function startProtocolStream(
+  settings: ProviderConfig,
+  scenario: string,
+  options: ProviderOptions,
+  testSeams: ProviderTestSeams,
+  { method, transcript, streamOptions }: ProfileStreamCall,
+  attempt: ProviderAttemptState,
+): ReturnType<ProviderStreams['stream']> {
+  const { thinking, policy } = resolveAttemptPolicy(settings, scenario, options)
+  const connection = scenario === 'connection'
+  const simple = method === 'streamSimple'
+  // Transport hooks run exactly once per attempt; `makeFetch` stamps the same resolved affinity on the wire.
+  const hooked = runProviderBeforeRequestHooks({
+    endpoint: settings.endpoint,
+    model: settings.model,
+    sessionId: streamOptions?.sessionId ?? options.sessionId,
+    runId: options.runId,
     scenario,
-    governed.options,
-    callCounter,
-    settings.id,
-    {
-      chargeLogicalTurn: true,
-      retryTransientInFetch: true,
+  })
+  const sessionId = compactWireSessionKey(hooked.sessionId)
+  options.onCandidatePolicy?.(policy, settings)
+  const argTracker = new SseToolCallArgTracker()
+  const wireOptions = {
+    ...streamOptions,
+    fetch: makeFetch(settings, scenario, options, {
+      attempt,
+      argTracker,
+      candidatePolicy: policy,
+      affinity: { headers: hooked.headers, ...(sessionId ? { sessionId } : {}) },
       testSeams,
-    },
-  )
-  const models = createModels({ identity: { attribution: null } })
-  models.setProvider(
-    createProvider<Api>({
-      id: providerId,
-      auth: {
-        apiKey: {
-          name: 'Workspace provider key',
-          resolve: async () => ({ auth: { apiKey: settings.key } }),
-        },
-      },
-      api: governed.govern(implementation),
-      models: [model],
     }),
+    maxTokens: policy.maxTokens,
+    maxRetries: 0,
+    timeoutMs: resolveProviderTimeouts(options.timeouts, policy).totalMs,
+    ...(sessionId ? { sessionId } : {}),
+    // R2-H-2: applied LAST so a caller's `apiKey` can never replace this profile's.
+    apiKey: settings.key,
+  }
+  const model = buildProviderModel(settings, scenario, options)
+  const effort = thinking === 'off' ? undefined : thinking
+
+  const open = (): ReturnType<ProviderStreams['stream']> => {
+    switch (settings.protocol) {
+      case 'responses': {
+        const selected = model as Model<'openai-responses'>
+        if (simple)
+          return simpleResponses(selected, transcript, { ...wireOptions, reasoning: effort })
+        return responses(selected, transcript, {
+          ...wireOptions,
+          reasoningEffort: effort,
+          ...(connection ? { toolChoice: 'required' as const } : {}),
+        })
+      }
+      case 'chat-completions': {
+        const selected = model as Model<'openai-completions'>
+        if (simple)
+          return simpleChatCompletions(selected, transcript, { ...wireOptions, reasoning: effort })
+        return chatCompletions(selected, transcript, {
+          ...wireOptions,
+          reasoningEffort: effort,
+          ...(connection ? { toolChoice: 'required' as const } : {}),
+        })
+      }
+      case 'messages': {
+        const selected = model as Model<'anthropic-messages'>
+        if (simple)
+          return simpleMessages(selected, transcript, {
+            ...wireOptions,
+            ...(effort ? { reasoning: effort } : {}),
+          })
+        return messages(selected, transcript, {
+          ...wireOptions,
+          thinkingEnabled: effort !== undefined,
+          ...(effort ? { effort } : {}),
+          ...(connection ? { toolChoice: { type: 'tool' as const, name: 'kovo_connection' } } : {}),
+        })
+      }
+      default:
+        return assertNever(settings.protocol, 'Unknown provider protocol')
+    }
+  }
+  return wrapStreamWithToolCallIntegrity(open(), argTracker, text =>
+    redactProviderText(text, settings.key, options.secrets),
   )
-  return { models, model }
 }

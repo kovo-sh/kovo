@@ -186,6 +186,7 @@ describe('kovo.http responses are a Web Platform Response', () => {
     const raw = Buffer.concat([PNG, Buffer.from(secret, 'latin1')])
     const view = frameProveHttpResponse(
       {
+        method: 'GET',
         status: 302,
         origin: ORIGIN,
         pathAndQuery: `/r?t=${secret}`,
@@ -393,6 +394,7 @@ describe('response trailers (H1 chunked trailer section / H2 trailing HEADERS)',
     const handle = '__KOVO_MINT_0123456789abcdef__'
     const view = frameProveHttpResponse(
       {
+        method: 'GET',
         status: 200,
         origin: ORIGIN,
         pathAndQuery: '/t',

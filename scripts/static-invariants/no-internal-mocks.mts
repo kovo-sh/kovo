@@ -62,7 +62,6 @@ export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
   'coding-prove-oob-custody-terminal-target': 1,
   'coding-swarm-wired-workspace': 1,
   'coordinator-horizon-drain-prefix': 1,
-  'cq-13a-redaction-restore': 1,
   'dbadopt-option-a-async202-and-cta': 1,
   'distilled-v4-boolean-diff-quote-frame': 1,
   'dj-bhw-s3-body-handle-loopback': 1,
@@ -191,7 +190,6 @@ export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
   'transport-burst-and-login-scope': 1,
   'untrusted-compute-pool': 1,
   'v7-cut3e-retire': 1,
-  'v9-phase0-and-multi-origin': 1,
   'verify-worker-persona-canaries': 1,
   'xff-ratelimit-prove-route': 1,
 }

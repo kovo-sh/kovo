@@ -21,6 +21,7 @@ import {
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
+import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 
 const ORIGIN = 'http://app-a.test'
 const fact = (over: Partial<KisFact>): KisFact => ({
@@ -166,14 +167,17 @@ test('a peer login redirect is an authentication guard, a wire 401 / 403 restric
 })
 
 test('authority flips: 403 / 2xx moves the policy line, 404 -> 2xx one target; 401 and 410 speak for neither', () => {
-  const row = (method: string, status: number, personaHandle: string): AuthorityRow => ({
-    origin: ORIGIN,
-    method,
-    pathAndQuery: method === 'GET' ? '/items/7' : '/members',
-    personaHandle,
-    status,
-    forkId: CANONICAL_UNIVERSE,
-  })
+  const row = (method: string, status: number, personaHandle: string): AuthorityRow =>
+    wireSummariesOf([
+      {
+        origin: ORIGIN,
+        method,
+        pathAndQuery: method === 'GET' ? '/items/7' : '/members',
+        personaHandle,
+        status,
+        forkId: CANONICAL_UNIVERSE,
+      },
+    ])[0]!
   const reach = (before: number, write: number, after: number): string | undefined =>
     authorityFlipsOf([
       row('GET', before, 'member_a'),

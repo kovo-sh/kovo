@@ -54,6 +54,7 @@ import {
 import { kx, ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
 const UNSETTLED = 'INSUFFICIENT_EVIDENCE'
@@ -266,10 +267,7 @@ async function liveRun(t: TestContext) {
     {
       storage,
       broker,
-      backend: {
-        run: async () => assert.fail('no verifier job'),
-        openSession: async () => assert.fail('no sandbox'),
-      },
+      backend: stubWorkerBackend(),
       personaAuth: new PersonaAuthManager(),
       canaryBroker: new CanaryBroker({ storage }),
       profiles: [],

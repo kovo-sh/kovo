@@ -4862,7 +4862,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
           `}, 500);`,
       ].join('\n')
       const encoded = Buffer.from(probe).toString('base64')
-      const shellRes = await session.shellExec!(
+      const shellRes = await session.shellExec(
         { command: `node --input-type=module -e "$(printf %s ${encoded} | base64 -d)"`, timeoutMs: 30_000 },
         AbortSignal.timeout(45_000),
       )

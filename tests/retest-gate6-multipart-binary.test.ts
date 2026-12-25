@@ -32,6 +32,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 /** Never valid UTF-8, with a NUL and a CRLF inside: any text round trip changes it. */
 const OCTETS = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x00, 0xff, 0xfe, 0xc3, 0x28, 0x0a])
@@ -166,10 +167,7 @@ interface Retest {
 type Run = (origin: string, grant: Grant, artifact: PersistedProveArtifact) => Promise<Retest>
 
 /** A retest never execs a sandbox worker: the Docker exec boundary fails loudly if anything reaches it. */
-const NO_EXEC_BACKEND: WorkerBackend = {
-  run: () => Promise.reject(new Error('replay retest must not reach the worker exec boundary')),
-  openSession: () => Promise.reject(new Error('replay retest must not open a worker session')),
-}
+const NO_EXEC_BACKEND: WorkerBackend = stubWorkerBackend()
 
 /** Verify-Fix over the artifact persisted in a real primed `Store`. */
 const replayRetest: Run = async (origin, grant, artifact) => {

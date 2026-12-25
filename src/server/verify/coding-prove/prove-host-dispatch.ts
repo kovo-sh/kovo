@@ -54,7 +54,6 @@ import {
   proveWireBodyHandleCarrier,
   proveWireBodyOf,
   proveWireBodyTranscript,
-  rememberProveWireBody,
   type ProveWireBody,
 } from './prove-wire-body.ts'
 import {
@@ -371,6 +370,9 @@ async function prepareHop(
 /** An answered hop carried >= 1 host-computed `stepUpFactor` code. */
 const STEP_UP_FACTOR_DISPATCHED_COUNTER = 'coding_prove.step_up.factor_dispatched'
 
+/** A recorded hop sealed the structured byte body it sent (`wireRequestBody`). */
+const WIRE_BODY_SEALED_COUNTER = 'coding_prove.wire_body.sealed'
+
 /** Every text a hop's secret placeholders could ride in. */
 const hopCarriersOf = (
   url: string,
@@ -550,6 +552,7 @@ export function recordPreparedExchange(
       requestHeaders: view.headers,
       requestBody: view.body,
       requestJson: tryParseJson(view.body),
+      ...(p.resolvedWireBody ? { wireRequestBody: p.resolvedWireBody } : {}),
       status: res.status,
       responseHeaders: resHeaders,
       responseBody: resBody,
@@ -570,7 +573,7 @@ export function recordPreparedExchange(
       usedHandles: [...usedHandles],
     }),
   })
-  rememberProveWireBody(committed, p.resolvedWireBody)
+  if (committed.wireRequestBody) core.onCounter?.(WIRE_BODY_SEALED_COUNTER)
   recordForkScope(state, committed.exchangeId, p, res.status)
   if (wire.jarSnapshot) state.jarSnapshots.set(committed.exchangeId, wire.jarSnapshot)
   return committed

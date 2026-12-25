@@ -22,7 +22,7 @@ import {
   MAX_SHELL_TIMEOUT_MS,
   MIN_SHELL_TIMEOUT_MS,
 } from '../../core/budgets/run-safety-budgets-shell.ts'
-import type { RuntimeSandboxExecResult } from '../../core/ports/kovo-scan-runtime.ts'
+import type { RuntimeSandboxExecOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   renderKovoRunArgs,
   renderKovoRunPremiseArgs,
@@ -458,26 +458,24 @@ export async function dispatchCodingSwarmBuiltin(
 }
 
 /** The omission marker of a spilled result: the exact gap and the command that reads it back (as `spill-output.ts`). */
-function sandboxSpillMarker(r: RuntimeSandboxExecResult): string {
-  const path = r.outputPath ?? '(no path)'
-  const gap = r.omitted
-  const range = gap
-    ? `; omitted bytes ${gap.firstByte}-${gap.lastByte}, lines ${gap.firstLine}-${gap.lastLine}: ` +
-      `sed -n '${gap.firstLine},${gap.lastLine}p' ${path}`
-    : '; omitted range not reported'
+function sandboxSpillMarker(
+  r: Extract<RuntimeSandboxExecOutcome, { readonly truncated: true }>,
+): string {
+  const { omitted: gap, outputPath: path } = r
+  const range =
+    `; omitted bytes ${gap.firstByte}-${gap.lastByte}, lines ${gap.firstLine}-${gap.lastLine}: ` +
+    `sed -n '${gap.firstLine},${gap.lastLine}p' ${path}`
   const ceiling = r.spillTruncated ? '; the spill itself hit the sandbox disk ceiling' : ''
-  return `… [sandbox output spilled: ${r.totalBytes ?? 'unknown'} bytes total; full output: ${path}${range}${ceiling}] …`
+  return `… [sandbox output spilled: ${r.totalBytes} bytes total; full output: ${path}${range}${ceiling}] …`
 }
 
 /**
  * Render a sandbox exec result without dropping any port field: when the sandbox spilled the combined output
  * (`truncated`, empty streams), the head / tail slices, total size, omitted range and `outputPath` are surfaced.
  */
-export function renderSandboxResult(r: RuntimeSandboxExecResult): string {
+export function renderSandboxResult(r: RuntimeSandboxExecOutcome): string {
   // The head ends with its own newline, which the join below supplies.
-  const spill = r.truncated
-    ? [(r.head ?? '').replace(/\n$/, ''), sandboxSpillMarker(r), r.tail ?? '']
-    : []
+  const spill = r.truncated ? [r.head.replace(/\n$/, ''), sandboxSpillMarker(r), r.tail] : []
   const parts = [
     r.stdout,
     r.stderr ? `[stderr]\n${r.stderr}` : '',

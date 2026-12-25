@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -281,7 +282,7 @@ test(
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
       repo: null,
-      sandbox: { execBash: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
+      sandbox: { execBash: async () => inlineSandboxExecResult() },
       telemetry: {
         recordEvent: () => undefined,
         recordCounter: () => {},

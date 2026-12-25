@@ -24,6 +24,7 @@ import type {
   RuntimeResponseHeaderCustody,
   RuntimeWireRequestAttestation,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import type { RuntimeWireBody } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { JarLineage } from '../../core/ports/kernel-host-ports.ts'
 import {
   ORACLE_SPEC_REGISTRY,
@@ -76,6 +77,8 @@ export interface RecordedProveExchange {
   readonly requestHeaders: Readonly<Record<string, string>>
   readonly requestBody: string | undefined
   readonly requestJson: unknown
+  /** The structured byte body the hop sent, sealed at record time (replays resend it exactly); absent = a text body. */
+  readonly wireRequestBody?: RuntimeWireBody
   readonly status: number
   readonly responseHeaders: Readonly<Record<string, string>>
   readonly responseBody: string

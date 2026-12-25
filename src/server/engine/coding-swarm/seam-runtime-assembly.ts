@@ -608,12 +608,11 @@ export function seamWorkspaceFields(
     case 'docker_pool': {
       const { sandbox } = binding
       return {
-        ...coverage.observeSandbox({ sandbox: sandbox.port }),
+        sandbox: coverage.observeSandbox(sandbox.port),
         openWorkspace: async (workerId, signal) => {
           const ws = await sandbox.openWorkspace(workerId, signal)
           // Workspace shell reads feed coverage exactly like run-sandbox reads.
-          const observed = coverage.observeSandbox({ sandbox: ws.sandbox }).sandbox
-          return { ...ws, sandbox: observed ?? ws.sandbox }
+          return { ...ws, sandbox: coverage.observeSandbox(ws.sandbox) }
         },
       }
     }
