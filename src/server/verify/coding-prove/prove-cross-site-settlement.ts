@@ -183,12 +183,7 @@ function settleCswshRound(
   if (diffs.length !== 1) {
     count('rejected.cross_site_recording_count')
     const why = `${diffs.length} cross-site diff recording(s) in the round`
-    return rejectedSettlement(
-      fallbackPath(),
-      'cross_site_recording_count',
-      why,
-      stage,
-    )
+    return rejectedSettlement(fallbackPath(), 'cross_site_recording_count', why, stage)
   }
   const diff = diffs[0]!
   const judged = judgeCrossSiteCswsh(diff, hostCanariesOf(core, state), {
@@ -203,12 +198,7 @@ function settleCswshRound(
   })
   if (judged.kind === 'incomplete') {
     count(`rejected.${judged.reasonCode}`)
-    return rejectedSettlement(
-      fallbackPath(),
-      judged.reasonCode,
-      judged.reason,
-      stage,
-    )
+    return rejectedSettlement(fallbackPath(), judged.reasonCode, judged.reason, stage)
   }
   const path = URL.parse(judged.wsUrl)?.pathname ?? fallbackPath()
   const verdict = judged.judgement
@@ -324,22 +314,12 @@ function settleClickjackingRound(
     count('rejected.cross_site_recording_count')
     const why = `${recorded.length} cross-site diff recording(s) in the round`
     const path = inferPathTemplate(input, state.exchanges)
-    return rejectedSettlement(
-      path,
-      'cross_site_recording_count',
-      why,
-      stage,
-    )
+    return rejectedSettlement(path, 'cross_site_recording_count', why, stage)
   }
   if (entry.kind === 'incomplete') {
     count(`rejected.${entry.reasonCode}`)
     const path = inferPathTemplate(input, state.exchanges)
-    return rejectedSettlement(
-      path,
-      entry.reasonCode,
-      entry.reason,
-      stage,
-    )
+    return rejectedSettlement(path, entry.reasonCode, entry.reason, stage)
   }
   const judged = judgeCrossSiteClickjacking(entry.record)
   const framedPath = judged.framedUrl === null ? null : URL.parse(judged.framedUrl)?.pathname

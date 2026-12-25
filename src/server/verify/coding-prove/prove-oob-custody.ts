@@ -477,9 +477,7 @@ function noHitCallbackBaseDiagnostic(
   const fallback = loopback.length > 0 && probeHost !== null && !isLoopbackLiteral(probeHost)
   const baseFact =
     `Live callback base(s) the target was given: ${origins.join(', ') || 'none recorded'}` +
-    (loopback.length > 0
-      ? ` (host-loopback: ${loopback.join(', ')}).`
-      : '.') +
+    (loopback.length > 0 ? ` (host-loopback: ${loopback.join(', ')}).` : '.') +
     (fallback ? ` loopbackFallback=true, probeTargetOrigin=${probe?.origin}.` : '')
   return `${probeRejectionFact(live, probe)}${baseFact} ${internalSentinelFact(sentinel)}`
 }

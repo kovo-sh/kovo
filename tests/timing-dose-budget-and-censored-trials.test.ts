@@ -30,9 +30,7 @@ import {
   ProveSettlementPhaseEndedError,
   settlementPhaseRemainingMs,
 } from '../src/server/verify/coding-prove/prove-settlement-clock.ts'
-import {
-  timingDoseSchedulePlan,
-} from '../src/server/verify/coding-prove/prove-timing-dose-budget.ts'
+import { timingDoseSchedulePlan } from '../src/server/verify/coding-prove/prove-timing-dose-budget.ts'
 import { settle as settleTimingDose } from '../src/server/verify/coding-prove/projector/builders/timing-dose.ts'
 import { collectTimingDoseTrials } from '../src/server/verify/coding-prove/prove-timing-dose-settlement.ts'
 import {

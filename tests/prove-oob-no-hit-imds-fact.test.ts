@@ -150,7 +150,7 @@ async function proveSilent(runId: string, oobBroker: ProveOobBroker) {
 }
 
 describe('oob_no_connection_hit (0 broker callbacks) surfaces the live callback base host fact', () => {
-  it("names the host-loopback callback base and the available internal sentinel", async () => {
+  it('names the host-loopback callback base and the available internal sentinel', async () => {
     const { outcome, factLog } = await proveSilent('oob-no-hit-imds', broker)
     assert.equal(outcome.confirmed, false)
     assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
@@ -163,7 +163,7 @@ describe('oob_no_connection_hit (0 broker callbacks) surfaces the live callback 
     assert.doesNotMatch(hint, /kovo-canary-[0-9a-f]{24}/, 'the base fact is secret-free (no token)')
   })
 
-  it("without an internal metadata base it states the base fact and the unavailable sentinel", async () => {
+  it('without an internal metadata base it states the base fact and the unavailable sentinel', async () => {
     const { outcome, factLog } = await proveSilent('oob-no-hit-no-imds', noImdsBroker())
     assert.equal(outcome.confirmed, false)
     assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)

@@ -364,11 +364,8 @@ function sealBrowserExecNavigations(
   writerPrivilegeOf: StoredWriterPrivilegeOf,
 ): SealedBrowserExecRound {
   const fallbackPath = inferPathTemplate(input, state.exchanges)
-  const reject = (
-    code: BrowserExecSettlementRejectCode,
-    path = fallbackPath,
-    hint = '',
-  ) => settledReject(path, code, hint)
+  const reject = (code: BrowserExecSettlementRejectCode, path = fallbackPath, hint = '') =>
+    settledReject(path, code, hint)
   if (state.browserExecNonces.length === 0) return reject('browser_exec_nonce_not_minted')
   const mint = state.browserExecNonces.find(m => m.nonce === probe.attestationNonce)
   if (mint === undefined) return reject('browser_exec_nonce_not_host_minted')
