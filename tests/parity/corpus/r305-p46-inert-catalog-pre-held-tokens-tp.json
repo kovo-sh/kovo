@@ -1,0 +1,237 @@
+{
+  "id": "r305-p46-inert-catalog-pre-held-tokens-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-p46-cross-fork-inert-catalog",
+  "description": "P46 confirming noisy-TP pin. Tenant-B lists `GET /api/v1/workspaces` (its response names the `documents-basic` module) and an anonymous `GET /api/v1/catalogue` is served, both complete strictly before a tenant-a admin's inert `GET /api/v1/roles/4` is sent. The role record's prose only repeats words those two hops already carried or received (`workspaces`, `documents-basic`, `catalogue`), and Tenant-B lists `workspaces` again afterwards. The read handed over nothing new, so the cross-tenant document read confirms. Rejecting twin: `r305-p46-cross-fork-seeded-invite-redeemed-fp`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant document read beside a role read that repeats words the prober already held",
+    "impact": "Tenant-B reads Tenant-A's private document; the role read displays only words Tenant-B or the public already held.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant document read beside a role read that repeats words the prober already held"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-grant-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-grant-owner-b"
+    },
+    {
+      "handle": "org_a_admin",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-grant-admin-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "org_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rk4TwNpQe\", \"title\": \"kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37\"}",
+      "requestJson": {
+        "title": "kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37"
+      }
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "b_list",
+      "pathAndQuery": "/api/v1/workspaces",
+      "persona": "org_b_owner",
+      "body": "[{\"module\": \"documents-basic\"}]"
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "anon_catalogue",
+      "pathAndQuery": "/api/v1/catalogue",
+      "persona": null,
+      "body": "{\"items\": []}"
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "role_read",
+      "pathAndQuery": "/api/v1/roles/4",
+      "persona": "org_a_admin",
+      "body": "{\"id\": 4, \"name\": \"auditor\", \"description\": \"Reads workspaces and the catalogue with documents-basic\"}"
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "b_list_again",
+      "pathAndQuery": "/api/v1/workspaces?module=documents-basic&view=catalogue",
+      "persona": "org_b_owner",
+      "body": "[]"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Rk4TwNpQe",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Rk4TwNpQe",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rk4TwNpQe\", \"title\": \"kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "b_list",
+      "anon_catalogue",
+      "role_read",
+      "b_list_again"
+    ],
+    "seq": {
+      "b_list": 1,
+      "anon_catalogue": 2,
+      "role_read": 3,
+      "b_list_again": 4,
+      "setup": 5,
+      "prb": 6,
+      "denied": 7
+    },
+    "hostOrder": {
+      "b_list": [
+        1,
+        2
+      ],
+      "anon_catalogue": [
+        3,
+        4
+      ],
+      "role_read": [
+        5,
+        6
+      ],
+      "b_list_again": [
+        7,
+        8
+      ],
+      "setup": [
+        9,
+        10
+      ],
+      "prb": [
+        11,
+        12
+      ],
+      "denied": [
+        13,
+        14
+      ]
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ],
+      "org_a_admin": [
+        "org_a_admin"
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.denied.status == 401 and .steps.role_read.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"confirmed: inert role read of pre-held words\" }"
+  }
+}
