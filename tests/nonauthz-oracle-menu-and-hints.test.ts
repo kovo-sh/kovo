@@ -3,6 +3,7 @@
  * non-AuthZ settlement rejections lead with an actionable script repair, and a rejected `protocol_state` round keys
  * its lead by the actual sub-oracle (never collapsed onto a sibling alias).
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
@@ -62,6 +63,7 @@ function exchange(roleTag: string, extra: Record<string, unknown> = {}) {
 
 function roundState(exchanges: unknown[], canaries: unknown[] = []): RoundState {
   return {
+    hostClock: newRoundOrderClock(),
     round: 1,
     explore: false,
     mints: new Map(),

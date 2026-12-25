@@ -29,7 +29,6 @@ import {
   planSmallIntFkControl,
   smallIntFkControlPremiseOf,
 } from '../src/server/verify/coding-prove/prove-secondary-fk-int-control.ts'
-import { rememberProveWireBody } from '../src/server/verify/coding-prove/prove-wire-body.ts'
 
 function exchange(over: Partial<RecordedProveExchange> = {}): RecordedProveExchange {
   return {
@@ -381,8 +380,10 @@ describe('secondary-FK unissued-id control: form and multipart bodies', () => {
       { name: 'note', value: 'keep MUTATIONxyz' },
       { name: 'team_id', filename: 'a.txt', contentBase64: Buffer.from('42').toString('base64') },
     ]
-    const probe = exchange({ requestBody: '--part name="team_id"\r\n42' })
-    rememberProveWireBody(probe, { multipartParts })
+    const probe = exchange({
+      requestBody: '--part name="team_id"\r\n42',
+      wireRequestBody: { multipartParts },
+    })
     const plan = planSmallIntFkControl(premise, probe, [probe], mintState(['MUTATIONxyz']), draw)
     assert.ok(plan.kind === 'send', JSON.stringify(plan))
     assert.equal(plan.request.body, undefined)

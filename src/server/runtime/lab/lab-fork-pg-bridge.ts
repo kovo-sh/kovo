@@ -18,9 +18,10 @@
  */
 import { chownSync, mkdtempSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { removeDockerArtifact } from '../sandbox/container-supervisor-proxy-denial.ts'
 import { startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
 import { forgetAttachForkArtifact, writeAheadAttachFork } from './lab-attach-fork-launch.ts'
-import { isMissingNetworkError, parseNetworkInspectContainers } from './lab-network-inspect.ts'
+import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import type { ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
 import { releaseLabNetworkSubnet } from './lab-proxy-container-args.ts'
@@ -87,15 +88,9 @@ export async function disconnectForkBridgePeer(
  * Remove a fork's emptied bridge, return its subnet block and release its claim. One that is already missing (its
  * `network create` never landed) is gone; any other failure rejects and keeps it claimed.
  */
-export async function removeForkBridge(
-  io: ForkIo,
-  runId: string,
-  network: string,
-  signal: AbortSignal,
-): Promise<void> {
-  await io.docker(['network', 'rm', network], signal).catch((err: unknown) => {
-    if (!isMissingNetworkError(err)) throw err
-  })
+export async function removeForkBridge(io: ForkIo, runId: string, network: string): Promise<void> {
+  const outcome = await removeDockerArtifact(io.docker, ['network', 'rm', network], new Set())
+  if (outcome === 'retained') throw new Error(`lab fork server: network ${network} was not removed`)
   releaseLabNetworkSubnet(network)
   forgetAttachForkArtifact(io.supervisor, runId, { kind: 'fork_network', name: network })
 }

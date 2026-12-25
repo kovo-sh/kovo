@@ -13,15 +13,12 @@
  *    returned as the same object, so a current capsule replays byte-for-byte; an unknown bracket kind is left untouched
  *    and refused whole by the gate (never coerced).
  */
+import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
 
 /** The `causal_authz` capsule version (the only causal one written; every other KIS family stays `1`). */
 export const KIS_CAUSAL_SCHEMA_VERSION = 3 as const
 const KIS_CAUSAL_V2 = 2
 
-export const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-export const isStr = (v: unknown): v is string => typeof v === 'string'
-export const isStrList = (v: unknown): boolean => Array.isArray(v) && v.every(isStr)
 export const isTenancy = (v: unknown): boolean => v === 'same_tenant' || v === 'cross_tenant'
 const isCount = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v)
 

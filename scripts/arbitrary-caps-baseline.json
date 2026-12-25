@@ -60,11 +60,6 @@
     "scripts/test-tiers.ts": { "COUNT-CAP-CONST": 2 },
     "scripts/wave-forensics-summary.mjs": { "COUNT-CAP-CONST": 1 },
     "src/server/app/update-check.ts": { "COUNT-CAP-CONST": 1 },
-    "src/server/boundary/auth/browser-session-auth.ts": {
-      "ARBITRARY-SLICE": 1,
-      "COUNT-CAP-CONST": 3
-    },
-    "src/server/boundary/auth/persona-auth.ts": { "COUNT-CAP-CONST": 2 },
     "src/server/boundary/browser/scoped-browser-probe-snapshot.ts": { "ALIASED-CAP-CONST": 1 },
     "src/server/boundary/browser/scoped-browser-visit-validation.ts": { "ALIASED-CAP-CONST": 1 },
     "src/server/boundary/browser/wire-tap.ts": { "ALIASED-CAP-CONST": 2 },

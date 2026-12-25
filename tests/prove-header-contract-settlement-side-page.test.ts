@@ -3,6 +3,7 @@
  * traffic, so arms pair only when the variant and control are the round's only root script pages that navigated. A
  * canary-free side page (one that rewrites a stored landing preference between the arms) fails closed.
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
@@ -41,7 +42,12 @@ const custodyOf = (pathAndQuery: string | null): LiveNavCustody =>
 const variantPath = `/login?next=${encodeURIComponent(`${CANARY}/landing`)}`
 
 async function roundOf(paths: readonly (string | null)[]): Promise<RoundState> {
-  const state = { exchanges: [], canaries: [], seq: 0 } as unknown as RoundState
+  const state = {
+    hostClock: newRoundOrderClock(),
+    exchanges: [],
+    canaries: [],
+    seq: 0,
+  } as unknown as RoundState
   const enter = roundLiveEntry(state)
   for (const p of paths) await enter('anon', custodyOf(p), async () => undefined)
   return state

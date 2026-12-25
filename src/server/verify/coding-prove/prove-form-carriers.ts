@@ -15,10 +15,10 @@
  *     `Date`), is refused as `sandbox_api_misuse` by name, never flattened to its (empty) own data.
  * The browser's `<input type=file>` carrier (`browserInputFilesOf`: in-memory upload records) lives here too.
  */
-import { isUtf8 } from 'node:buffer'
 import { isProxy } from 'node:util/types'
 
 import { assertNever } from '../../../shared/run-status.ts'
+import { isBinaryResource } from '../../core/http/binary-resource.ts'
 import type { RuntimeBrowserInputFile } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   headerKeyOf,
@@ -200,8 +200,9 @@ export const HTTP_CARRIER_HANDLES = realmShimHandles((v, path) => {
 })
 
 /**
- * A realm `FormData` part as a `multipart` part. UTF-8 file bytes ride as a text `value` (byte-identical on the wire)
- * so minted handles inside an uploaded file are substituted like any text part; other bytes ride as base64.
+ * A realm `FormData` part as a `multipart` part. Text file bytes ride as a text `value` (byte-identical on the wire) so
+ * minted handles inside an uploaded file are substituted like any text part; binary bytes (a tar of ASCII files
+ * included) ride as base64, whose substitution keeps their layout (`mapProveWireBodyText`).
  */
 function multipartPartOf(entry: RealmFormEntrySnapshot): ProveMultipartPart {
   switch (entry.kind) {
@@ -210,9 +211,9 @@ function multipartPartOf(entry: RealmFormEntrySnapshot): ProveMultipartPart {
     case 'file': {
       const { bytes, name: filename, type: contentType } = entry.file
       const type = contentType === '' ? {} : { contentType }
-      return isUtf8(bytes)
-        ? { name: entry.name, value: bytes.toString('utf8'), filename, ...type }
-        : { name: entry.name, base64: bytes.toString('base64'), filename, ...type }
+      return isBinaryResource(bytes)
+        ? { name: entry.name, base64: bytes.toString('base64'), filename, ...type }
+        : { name: entry.name, value: bytes.toString('utf8'), filename, ...type }
     }
     default:
       return assertNever(entry, 'realm FormData entry snapshot')

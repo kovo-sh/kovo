@@ -13,9 +13,8 @@
  * Anything but a decoded `consistent` report (a contradiction, an undecodable report, a model fault) makes the runner
  * abstain `INSUFFICIENT_EVIDENCE` (fail closed: the check can only withhold a verdict, never mint one).
  *
- * `SpanClaimCheck` is the injected seam: `model` in the live attorney binder (the run's configured scan model), and
- * `unwired` for offline replays and scripted attorneys (no model client exists there, so the settled verdict stays a
- * deterministic function of the recorded reply).
+ * `SpanClaimCheck` is the injected seam: the live attorney binder asks the run's configured scan model, and an offline
+ * replay injects its own explicit check (`scripts/lib/scripted-span-claims.mts`). Both mints require the finding.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { CaseSlot } from './blindness.ts'
@@ -85,22 +84,45 @@ export interface SpanClaimCheckInput extends SourceReviewFacts {
   readonly probe: SpanClaimProbe | null
 }
 
-/** The check's settled report: only `consistent` lets a verdict settle `judged`. */
+/** The check's settled report: only `consistent` lets either tier mint a verdict. */
 export type SpanClaimFinding =
   | { readonly kind: 'consistent' }
   | { readonly kind: 'contradicted'; readonly detail: string }
   | { readonly kind: 'unverifiable'; readonly detail: string }
 
-/** The injected check: a live model client, or none (offline replay / scripted attorney). */
+/** The injected check every would-be conviction passes. */
 export type SpanClaimCheck =
   | {
-      readonly kind: 'model'
       readonly verify: (
         input: SpanClaimCheckInput,
         signal: AbortSignal,
       ) => Promise<SpanClaimFinding>
     }
-  | { readonly kind: 'unwired'; readonly reason: 'offline_replay' }
+  | UnwiredSpanClaimCheck
+
+/**
+ * The retired offline-replay arm. Nothing in this tree builds it: the pre-enqueue recall ratchet grades a branch's `src`
+ * with the replay scripts of its merge base, which still pass it. Delete it once no merge base does.
+ */
+export interface UnwiredSpanClaimCheck {
+  readonly kind: 'unwired'
+  readonly reason: 'offline_replay'
+}
+
+/** The explicit finding of the retired arm: a source-only review has nothing else behind it, so it fails closed. */
+export function unwiredSpanClaimOf(
+  { reason }: UnwiredSpanClaimCheck,
+  review: SpanClaimReview,
+): SpanClaimFinding {
+  switch (review.kind) {
+    case 'sealed_effect':
+      return { kind: 'consistent' }
+    case 'source_only':
+      return { kind: 'unverifiable', detail: reason }
+    default:
+      return assertNever(review, 'SpanClaimReview')
+  }
+}
 
 /**
  * The probe exchange of a projected case document (`null` when the snapshot carried none), with exactly the wire facts

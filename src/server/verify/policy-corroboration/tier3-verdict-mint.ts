@@ -2,7 +2,8 @@
  * Tier 3 **Source-Evidenced** verdict ADT + the deterministic host gate that settles one blind Defense-Attorney source
  * review (advisory, never a kernel verdict, never wire proof).
  *
- * The host mints the branded `SourceEvidencedVerdict` (`src/shared/brands.ts`) iff ALL of:
+ * The host mints the branded `SourceEvidencedVerdict` (`src/shared/brands.ts`) iff ALL of the shared conviction gate
+ * (`reviewer-reply.ts#settleAdjudicatedConviction`, the same one Tier 2 mints behind) holds:
  *   - the reply chose `EXPLICIT_RESTRICTION_VIOLATED` from the per-call label permutation it was offered, with a
  *     non-blank `violationCase` and `steelmanDefense`;
  *   - its five structured facts are the convicting tuple of the class (`verdict-facts-shared.ts`);
@@ -23,10 +24,13 @@
 import type { LeadAdmitClass } from '../../../lead.ts'
 import type { SourceEvidencedVerdict } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { replyGapOf, type AttorneyOutcome, type ReplyGapReason } from './reviewer-reply.ts'
+import {
+  settleAdjudicatedConviction,
+  type AdjudicatedOutcome,
+  type ConvictionGapReason,
+} from './reviewer-reply.ts'
 import type { CitedSpan } from './span-attestor.ts'
-import type { SpanClaimFinding } from './span-claim-check.ts'
-import { factScopeOf, nonConvictingKeyOf, type ReviewedOperation } from './verdict-facts-shared.ts'
+import { factScopeOf, type ReviewedOperation } from './verdict-facts-shared.ts'
 
 /** The host-witnessed wire context of a kernel-rejected, KIS-bound lead whose wire shows no live effect. */
 export interface SourceEvidenceWireWitness {
@@ -67,14 +71,6 @@ export type SourceEvidenceIntakeRef =
       readonly wireWitness: SourceEvidenceWireWitness
     }
 
-/** What the host gate settles: the reviewer's outcome, a reply carrying the independent check of its cited spans. */
-export type SourceEvidenceOutcome =
-  | Exclude<AttorneyOutcome, { kind: 'replied' }>
-  | (Extract<AttorneyOutcome, { kind: 'replied' }> & {
-      /** `consistent` is the only finding that keeps a defect. */
-      readonly spanClaim: SpanClaimFinding
-    })
-
 export interface SourceEvidenceSettleInput {
   readonly intake: SourceEvidenceIntakeRef
   readonly vulnClass: string
@@ -84,18 +80,13 @@ export interface SourceEvidenceSettleInput {
   readonly unproved: string
   readonly intakeCommitSha: string
   readonly packetSha256: string
-  readonly outcome: SourceEvidenceOutcome
+  readonly outcome: AdjudicatedOutcome
 }
 
 export type SourceEvidenceAbstainReason =
-  | ReplyGapReason
+  | ConvictionGapReason
   | 'attorney_failed'
   | 'malformed_reply'
-  | 'fact_rejected'
-  | 'blank_argument'
-  | 'no_restriction_span'
-  | 'span_claim_mismatch'
-  | 'span_claim_check_failed'
 
 export type SourceEvidenceSettlement =
   | { readonly kind: 'source_evidenced'; readonly verdict: SettledSourceEvidence }
@@ -132,49 +123,22 @@ export function settleSourceEvidencedVerdict(
     case 'replied':
       break
     default:
-      return assertNever(outcome, 'SourceEvidenceOutcome')
+      return assertNever(outcome, 'AdjudicatedOutcome')
   }
   const { reply, checks, spanClaim } = outcome
-  const gap = replyGapOf(reply, checks)
-  if (reply.label !== 'EXPLICIT_RESTRICTION_VIOLATED' && 'reason' in gap)
-    return abstain(gap.reason, gap.detail)
-  for (const [field, value] of [
-    ['vulnClass', input.vulnClass],
-    ['unproved', input.unproved],
-    ['intakeCommitSha', input.intakeCommitSha],
-    ['violationCase', reply.violationCase],
-  ] as const)
-    if (blank(value)) return abstain('blank_argument', `${field} is blank`)
-  const scope = factScopeOf(input.vulnClass)
-  const contradiction = nonConvictingKeyOf(reply, { scope, operation: input.operation })
-  if (contradiction !== null)
-    return abstain('fact_rejected', `${contradiction} ${reply[contradiction]}`)
-  if (
-    scope === 'access_control' &&
-    reply.citations.length > 0 &&
-    !checks.some((c, i) => c.kind === 'verified' && reply.citations[i]?.role === 'restriction')
-  )
-    return abstain('no_restriction_span', 'no restriction citation resolved onto executable source')
-  if ('reason' in gap) return abstain(gap.reason, gap.detail)
-  const { verified } = gap
-  const elsewhere = verified.find(s => s.commitSha !== input.intakeCommitSha)
-  if (elsewhere !== undefined)
-    return abstain(
-      'span_unverified',
-      `${elsewhere.path}: resolved at ${elsewhere.commitSha}, not the pinned ${input.intakeCommitSha}`,
-    )
-  switch (spanClaim.kind) {
-    case 'consistent':
-      break
-    case 'contradicted':
-      return abstain('span_claim_mismatch', spanClaim.detail)
-    case 'unverifiable':
-      return abstain('span_claim_check_failed', spanClaim.detail)
-    default:
-      return assertNever(spanClaim, 'SpanClaimFinding')
-  }
-  const [first, ...rest] = verified
-  if (first === undefined) return abstain('no_citation', 'no verified span')
+  const { intakeCommitSha } = input
+  const premise = { scope: factScopeOf(input.vulnClass), operation: input.operation }
+  const conviction = settleAdjudicatedConviction({
+    reply,
+    checks,
+    premise,
+    intakeCommitSha,
+    spanClaim,
+  })
+  if (conviction.kind === 'gap') return abstain(conviction.reason, conviction.detail)
+  if (blank(input.vulnClass)) return abstain('blank_argument', 'vulnClass is blank')
+  if (blank(input.unproved)) return abstain('blank_argument', 'unproved is blank')
+  const { spans } = conviction
   // The single mint of the Tier 3 brand, reached only after the full conjunction above held (the literal is typed
   // first, so a missing or misspelled fact is a `tsc` error rather than hidden by the brand assertion).
   const settled: SourceEvidenceFacts &
@@ -193,13 +157,13 @@ export function settleSourceEvidencedVerdict(
     vulnClass: input.vulnClass,
     vulnerabilityCase: reply.violationCase,
     steelmanDefense: reply.steelmanDefense,
-    guardCheckTrace: verified
+    guardCheckTrace: spans
       .map((s, i) => `${s.path}:${s.startLine}-${s.endLine} (${reply.citations[i]!.role})`)
       .join('\n'),
     missingRuntimeProofReason: input.unproved,
-    intakeCommitSha: input.intakeCommitSha,
+    intakeCommitSha,
     packetSha256,
-    citedSpans: [first, ...rest],
+    citedSpans: spans,
   }
   return { kind: 'source_evidenced', verdict: Object.freeze(settled) as SettledSourceEvidence }
 }

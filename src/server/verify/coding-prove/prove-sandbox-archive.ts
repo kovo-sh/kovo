@@ -1,11 +1,15 @@
 /**
  * In-memory `archive.zip` / `archive.tar` builders of the proof-script sandbox (`layer: verify`), split out of
  * `prove-sandbox-binary.ts`: stored ZIP and POSIX ustar bodies sized against `requestBodyBytes` before allocation.
+ *
+ * Both builders are deterministic, so the bytes of an archive they built ARE its recipe: {@link remapHostArchive} reads
+ * the entries back, and only when rebuilding them reproduces the very same bytes does it map each entry and build the
+ * archive again (fresh CRCs, sizes, offsets and header checksums). Any other archive is not one of these: `undefined`.
  */
 import { isUint8Array } from 'node:util/types'
 import { crc32 } from 'node:zlib'
 
-import { ProveHttpBodyError } from './prove-http-body.ts'
+import { assertBodyBound, ProveHttpBodyError } from './prove-http-body.ts'
 import { PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { hostBytes } from './prove-sandbox-host-bytes.ts'
 
@@ -22,6 +26,7 @@ interface ArchiveLayout {
   readonly trailerBytes: number
 }
 
+const ZIP_LOCAL_MAGIC = 0x04034b50
 const ZIP_LOCAL_HEADER_BYTES = 30
 const ZIP_CENTRAL_HEADER_BYTES = 46
 const ZIP_EOCD_BYTES = 22
@@ -114,7 +119,7 @@ export function buildZipArchive(entries: readonly ArchiveEntryBytes[]): Buffer {
   let at = 0
   entries.forEach((e, i) => {
     offsets.push(at)
-    at = writeZipEntryFields(out, out.writeUInt32LE(0x04034b50, at), e, crcs[i]!)
+    at = writeZipEntryFields(out, out.writeUInt32LE(ZIP_LOCAL_MAGIC, at), e, crcs[i]!)
     at += e.name.copy(out, at)
     at += e.data.copy(out, at)
   })
@@ -184,4 +189,74 @@ export function buildTarArchive(entries: readonly ArchiveEntryBytes[]): Buffer {
     at += tarPaddedBytes(e.data.length)
   })
   return out
+}
+
+/** The entries of a stored ZIP this module may have built, read off its local headers (untrusted until rebuilt). */
+function zipEntriesOf(b: Buffer): ArchiveEntryBytes[] {
+  const entries: ArchiveEntryBytes[] = []
+  let at = 0
+  while (at + ZIP_LOCAL_HEADER_BYTES <= b.length && b.readUInt32LE(at) === ZIP_LOCAL_MAGIC) {
+    const dataBytes = b.readUInt32LE(at + 18)
+    const nameAt = at + ZIP_LOCAL_HEADER_BYTES
+    const dataAt = nameAt + b.readUInt16LE(at + 26)
+    at = dataAt + dataBytes
+    entries.push({ name: b.subarray(nameAt, dataAt), data: b.subarray(dataAt, at) })
+  }
+  return entries
+}
+
+/** A NUL-terminated (or full-width) ustar header field. */
+function ustarField(b: Buffer, at: number, width: number): Buffer {
+  const field = b.subarray(at, at + width)
+  const end = field.indexOf(0)
+  return end === -1 ? field : field.subarray(0, end)
+}
+
+/** The entries of a ustar archive this module may have built (untrusted until rebuilt). */
+function tarEntriesOf(b: Buffer): ArchiveEntryBytes[] {
+  const entries: ArchiveEntryBytes[] = []
+  let at = 0
+  while (at + TAR_BLOCK_BYTES <= b.length && b.toString('latin1', at + 257, at + 262) === 'ustar') {
+    const dataBytes = Number.parseInt(ustarField(b, at + 124, 12).toString('latin1'), 8)
+    if (!Number.isSafeInteger(dataBytes) || dataBytes < 0) return []
+    const prefix = ustarField(b, at + 345, 155)
+    const name = ustarField(b, at, 100)
+    const dataAt = at + TAR_BLOCK_BYTES
+    entries.push({
+      name: prefix.length === 0 ? name : Buffer.concat([prefix, Buffer.from('/'), name]),
+      data: b.subarray(dataAt, dataAt + dataBytes),
+    })
+    at = dataAt + tarPaddedBytes(dataBytes)
+  }
+  return entries
+}
+
+/** The two formats this module builds: read back, exact size, and build. */
+const HOST_ARCHIVES = [
+  { layout: ZIP_LAYOUT, read: zipEntriesOf, build: buildZipArchive },
+  { layout: TAR_LAYOUT, read: tarEntriesOf, build: buildTarArchive },
+] as const
+
+const archiveBytesOf = (layout: ArchiveLayout, entries: readonly ArchiveEntryBytes[]): number =>
+  entries.reduce((n, e) => n + layout.entryBytes(e.name.length, e.data.length), layout.trailerBytes)
+
+/**
+ * `archive` rebuilt with every entry name and data mapped by `map`, or `undefined` when its bytes are not exactly what
+ * `archive.zip` / `archive.tar` builds from its own entries (see the module header). An entry the format cannot hold, or
+ * an archive past the request body bound, is refused by name.
+ */
+export function remapHostArchive(
+  archive: Buffer,
+  map: (bytes: Buffer) => Buffer,
+): Buffer | undefined {
+  for (const { layout, read, build } of HOST_ARCHIVES) {
+    const entries = read(archive)
+    // The exact size first: a body that only starts like an archive is never rebuilt.
+    if (entries.length === 0 || archiveBytesOf(layout, entries) !== archive.length) continue
+    if (!build(entries).equals(archive)) continue
+    const mapped = entries.map(e => ({ name: map(e.name), data: map(e.data) }))
+    assertBodyBound(archiveBytesOf(layout, mapped))
+    return build(mapped)
+  }
+  return undefined
 }

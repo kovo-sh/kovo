@@ -16,7 +16,6 @@ import {
 } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
 import {
   proveWireBodyTranscript,
-  rememberProveWireBody,
   type ProveWireBody,
 } from '../src/server/verify/coding-prove/prove-wire-body.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -57,6 +56,7 @@ const ex = (seq: number, o: Hop) => {
     },
     requestBody: typeof o.body === 'string' ? o.body : proveWireBodyTranscript(o.body),
     requestJson: undefined,
+    ...(typeof o.body === 'string' ? {} : { wireRequestBody: o.body }),
     status: o.status ?? 200,
     responseHeaders: o.location === undefined ? {} : { location: o.location },
     responseBody: '',
@@ -65,7 +65,6 @@ const ex = (seq: number, o: Hop) => {
     credentialFingerprint: 'fp-alice',
     wireRequest: { hostAddedHeaders: [], csrf: 'not_bound' },
   }
-  if (typeof o.body !== 'string') rememberProveWireBody(recorded, o.body)
   return recorded
 }
 

@@ -311,6 +311,7 @@ describe('kovo.browser archives every in-scope loaded script chunk into /kovo-sh
       const asset = ASSETS[pathAndQuery] ?? { mediaType: 'text/plain', body: 'missing' }
       return frameProveHttpResponse(
         {
+          method: 'GET',
           status: ASSETS[pathAndQuery] ? 200 : 404,
           origin: APP,
           pathAndQuery,

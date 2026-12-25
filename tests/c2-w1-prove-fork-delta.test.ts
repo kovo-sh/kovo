@@ -43,6 +43,7 @@ import {
   roundHopDialOf,
 } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import {
+  newRoundOrderClock,
   nextHostTick,
   recordHostOrder,
   roundHostNsSpan,
@@ -322,7 +323,10 @@ describe('HostDbMutationWitness: the host-signed row delta of one probe', () => 
 
 describe('one monotonic host order clock for every round hop', () => {
   it('each tick is stamped on processHostOrderClock(): one epoch, strictly increasing ns', () => {
-    const state = { fork: newSharedRoundForkLedger() } as unknown as RoundState
+    const state = {
+      hostClock: newRoundOrderClock(),
+      fork: newSharedRoundForkLedger(),
+    } as unknown as RoundState
     const ticks = [nextHostTick(state), nextHostTick(state), nextHostTick(state)]
     recordHostOrder(state, 'ex-a', ticks[0]!, ticks[1]!)
     recordHostOrder(state, 'ex-b', ticks[1]!, ticks[2]!)

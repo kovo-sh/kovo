@@ -195,7 +195,7 @@ function readbackDeltaOf(
       (inRound(f) || f.path === probe.path || reach.object(f)),
   )
   const target = (f: KisFact): string =>
-    JSON.stringify([f.actorPersona, f.method, f.path, f.query ?? {}])
+    JSON.stringify([f.actorPersona, f.method, f.path, f.queryPairs ?? f.query ?? {}])
   const latest = (a: KisFact, b: KisFact): KisFact => (precedes(a, b) ? b : a)
   for (const key of new Set(reads.map(target))) {
     const same = reads.filter(f => target(f) === key)

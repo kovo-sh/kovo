@@ -10,6 +10,7 @@
  * The settlement routes an explicit `identity_binding` call (the advertised `auth_state_machine` mode) to the
  * identity-binding kernel, with the host canary ledger (`mintedCanaries`) in the fact graph.
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -472,6 +473,7 @@ function round(
   })
   const canaries = [{ handle: HANDLE, kind: 'victimCanary', plaintext: C }]
   const state = {
+    hostClock: newRoundOrderClock(),
     round: 1,
     exchanges,
     canaries,

@@ -14,6 +14,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
+import { CANONICAL_LOGIN } from '../../broker-session-isolation.ts'
 import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
@@ -361,6 +362,7 @@ export async function openIsolatedLivePage(
       acquire: () =>
         host.createVisitLoopbackProxy({
           grant,
+          universe: CANONICAL_LOGIN,
           tier,
           allowLocalLab,
           assetScope,

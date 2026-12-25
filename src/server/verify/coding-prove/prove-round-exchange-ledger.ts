@@ -25,18 +25,13 @@ export interface RoundExchangeCommit {
   }) => RecordedRoundExchange
 }
 
-/** Listeners of a round's jar rotations (round-scoped: they die with their `RoundState`). */
-const JAR_ROTATION_LISTENERS = new WeakMap<RoundState, Set<(origin: string) => void>>()
-
 /** Subscribe to every committed round exchange whose response rotated a jar (`Set-Cookie`); returns unsubscribe. */
 export function onRoundJarRotated(
   state: RoundState,
   listener: (origin: string) => void,
 ): () => void {
-  let listeners = JAR_ROTATION_LISTENERS.get(state)
-  if (listeners === undefined) JAR_ROTATION_LISTENERS.set(state, (listeners = new Set()))
-  listeners.add(listener)
-  return () => void listeners.delete(listener)
+  state.jarRotationListeners.add(listener)
+  return () => void state.jarRotationListeners.delete(listener)
 }
 
 /**
@@ -63,7 +58,6 @@ export function commitRoundExchange(
   recordHostOrder(state, exchangeId, c.sentOrder, c.doneOrder)
   state.exchanges.push(recorded)
   const rotated = Object.keys(recorded.responseHeaders).some(k => k.toLowerCase() === 'set-cookie')
-  if (rotated)
-    for (const listener of [...(JAR_ROTATION_LISTENERS.get(state) ?? [])]) listener(recorded.origin)
+  if (rotated) for (const listener of [...state.jarRotationListeners]) listener(recorded.origin)
   return recorded
 }

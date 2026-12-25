@@ -6,6 +6,7 @@
  * `roundFactExchanges` (every fact-graph settlement) and `factLogArmIdentity` (the RBAC `toKernel` dep).
  * Defensive QA verification only.
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { test, type TestContext } from 'node:test'
@@ -117,6 +118,7 @@ async function liveRound(t: TestContext, hops: readonly Hop[]) {
         : { kind: 'unbound', reason: 'no_fact_log_bound' },
     })
   const state = {
+    hostClock: newRoundOrderClock(),
     exchanges: ids.map((exchangeId, i) => ({
       exchangeId,
       seq: i + 1,

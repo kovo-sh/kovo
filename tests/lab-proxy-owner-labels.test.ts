@@ -49,8 +49,11 @@ function proxyInput(runId: string, ownerLabels: Record<string, string>): LabProx
     runId,
     proxyDir: `/tmp/kovo-lab-proxy-${runId}`,
     user: '1000:1000',
-    targetHost: `kovo-lab-app-${runId}`,
-    targetPort: 8080,
+    ingress: {
+      kind: 'live_and_forks' as const,
+      targetHost: `kovo-lab-app-${runId}`,
+      targetPort: 8080,
+    },
     ownerLabels,
   }
 }

@@ -7,6 +7,7 @@
  *   3. a CSRF `403` is no peer denial (FC-9);
  *   4. a rejection the wire cannot carry further keeps its ordinary `REJECTED` verdict, hint and recipe.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -36,7 +37,11 @@ import {
   type Tier2JudgedSummary,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import { settleTier2Assessment } from '../src/server/verify/policy-corroboration/verdict.ts'
+import type { SpanClaimFinding } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import {
+  settleTier2Assessment,
+  type DefenseAttorneyReply,
+} from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
   thinWireEffectOf,
   type ThinWireSettlement,
@@ -192,7 +197,10 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
     kind: 'replied' as const,
     reply,
     checks: reply.citations.map(() => ({ kind: 'verified' as const, span })),
+    spanClaim: { kind: 'consistent' as const },
   }
+  const premise = { scope: 'access_control', operation: 'read' } as const
+  const base = { operation: 'op', packetSha256: '', outcome, premise, intakeCommitSha: 'c' }
   const refusals: readonly (readonly [ThinWireSettlement, string])[] = [
     [
       { kind: 'refused', reason: 'anonymous_public_object', detail: 'd' },
@@ -208,16 +216,55 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
     ],
   ]
   for (const [thinWire, reason] of refusals) {
-    const settled = settleTier2Assessment({ operation: 'op', packetSha256: '', outcome, thinWire })
+    const settled = settleTier2Assessment({ ...base, thinWire })
     assert.equal(settled.tier === 'abstain' && settled.reason, reason)
   }
-  const ok = settleTier2Assessment({
-    operation: 'op',
-    packetSha256: '',
-    outcome,
-    thinWire: LIVE_EFFECT,
-  })
+  const ok = settleTier2Assessment({ ...base, thinWire: LIVE_EFFECT })
   assert.equal(ok.tier, 'judged')
+
+  // The mint re-checks the whole conviction itself, over a live effect: the same conjuncts Tier 3 requires.
+  const reasonOf = (over: {
+    readonly reply?: Partial<DefenseAttorneyReply>
+    readonly spanClaim?: SpanClaimFinding
+    readonly intakeCommitSha?: string
+    readonly operation?: 'read' | 'write'
+  }) => {
+    const settled = settleTier2Assessment({
+      ...base,
+      outcome: {
+        ...outcome,
+        reply: { ...reply, ...over.reply },
+        spanClaim: over.spanClaim ?? outcome.spanClaim,
+      },
+      premise: { ...premise, operation: over.operation ?? 'read' },
+      intakeCommitSha: over.intakeCommitSha ?? 'c',
+      thinWire: LIVE_EFFECT,
+    })
+    return settled.tier === 'abstain' ? settled.reason : settled.tier
+  }
+  const writeBasis = { restrictionBasis: 'same_entity_same_operation_restricted' } as const
+  const unguardedOnly = reply.citations.map(c => ({ ...c, role: 'unguarded_path' as const }))
+  assert.equal(
+    reasonOf({ reply: { platformGlobalAuthority: 'checked_and_held' } }),
+    'fact_rejected',
+  )
+  assert.equal(reasonOf({ reply: writeBasis }), 'fact_rejected')
+  assert.equal(reasonOf({ reply: writeBasis, operation: 'write' }), 'judged')
+  assert.equal(reasonOf({ reply: { violationCase: ' ' } }), 'blank_argument')
+  assert.equal(reasonOf({ reply: { citations: unguardedOnly } }), 'no_restriction_span')
+  assert.equal(reasonOf({ intakeCommitSha: 'elsewhere' }), 'span_unverified')
+  assert.equal(
+    reasonOf({ spanClaim: { kind: 'contradicted', detail: 'd' } }),
+    'span_claim_mismatch',
+  )
+  assert.equal(
+    reasonOf({ spanClaim: { kind: 'unverifiable', detail: 'd' } }),
+    'span_claim_check_failed',
+  )
+  assert.equal(
+    reasonOf({ reply: { label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' } }),
+    'label_intentionally_open',
+  )
 })
 
 // ------------------------------------------------------------------------------------------------
@@ -256,7 +303,7 @@ async function passOf(
     personaLabelOf: () => null,
     record: () => undefined,
     attorney: {
-      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         calls += 1
         return { kind: 'submitted', args: args(brief) }

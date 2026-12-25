@@ -117,6 +117,7 @@ describe('kovo.fetchPageBundles extracts assets without regex scanning', () => {
     const get = async (_persona: unknown, url: unknown) =>
       frameProveHttpResponse(
         {
+          method: 'GET',
           status: 200,
           origin: 'https://app.test',
           pathAndQuery: String(url),

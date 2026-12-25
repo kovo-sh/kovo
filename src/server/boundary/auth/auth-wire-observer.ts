@@ -11,6 +11,7 @@
  */
 import { CREDENTIAL_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import type { LosslessHeaderList } from '../../core/http/header-planes.ts'
+import type { PlaywrightStorageState } from '../custody/vault-types.ts'
 import type { LabPublicHeader } from '../../../domain.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { earliestJwtExpMs } from './auth-credential-codec.ts'
@@ -20,7 +21,7 @@ import type { BrowserDocumentResponse } from './browser-session-auth-document.ts
 import type { PlaywrightPageLike } from './browser-session-auth-types.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { createCustodyExchangeRecorder } from './observed-custody-manifest.ts'
-import { observeWireBearer } from './session-wire-truth.ts'
+import { observeWireBearer, storageStateTokenCandidates } from './session-wire-truth.ts'
 import { isLabPublicHeader } from './sign-in-write-surface.ts'
 
 type HeaderMap = Record<string, string>
@@ -182,13 +183,14 @@ function hasAuthorization(headers: HeaderMap | undefined): boolean {
 /**
  * Capture-time header maps. `orderedOrigins` lists first-party app origins with `primaryOrigin` last
  * (it wins the flat map). The per-origin map is emitted only when 2+ origins observed headers, so a
- * single-origin capture keeps the exact legacy single-map bundle shape.
+ * single-origin capture keeps the exact legacy single-map bundle shape. The storage fallback reads only
+ * `primaryOrigin`'s own storage: a sibling origin's token is never bound to it.
  */
 export function buildObservedHeaderMaps(
   bucketsByOrigin: ReadonlyMap<string, Readonly<HeaderMap>>,
   orderedOrigins: readonly string[],
   primaryOrigin: string,
-  storageJwt: () => string | null,
+  storageState: PlaywrightStorageState,
 ): { observedHeaders: HeaderMap; observedHeadersByOrigin?: HeadersByOrigin } {
   const observedHeaders: HeaderMap = {}
   const byOrigin = new Map<string, HeaderMap>()
@@ -203,7 +205,7 @@ export function buildObservedHeaderMaps(
     !hasAuthorization(observedHeaders) ||
     (multiOrigin && !hasAuthorization(byOrigin.get(primaryOrigin)))
   ) {
-    const jwt = storageJwt()
+    const jwt = storageStateTokenCandidates(storageState, new Set([primaryOrigin]))[0]?.value
     if (jwt) {
       if (!hasAuthorization(observedHeaders)) observedHeaders.Authorization = `Bearer ${jwt}`
       if (multiOrigin && !hasAuthorization(byOrigin.get(primaryOrigin))) {

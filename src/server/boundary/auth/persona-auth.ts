@@ -25,6 +25,9 @@ import type { ResolvedPersona } from '../custody/vault.ts'
 import type { CustodyVault } from '../custody/spi.ts'
 import { createEgressBoundary, defaultEgressBoundary } from '../egress/spi.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
+import type { EgressPolicy } from '../egress/gateway.ts'
+import { forkDialContextOf, forkVirtualUpstreamsOf } from '../egress/wire-target.ts'
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS } from '../egress/gateway-headers.ts'
 import { globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
@@ -40,7 +43,6 @@ import { runSignInPair } from './sign-in-pair.ts'
 import { collectRunModifiedPaths } from './run-modified-paths.ts'
 import { browserSessionLoginStrategy } from './persona-auth-browser.ts'
 import { PersonaAuthManagerBase } from './persona-auth-manager-base.ts'
-import { forkLoginEgress } from './fork-login-egress.ts'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import { jsonLoginStrategy } from './persona-auth-json.ts'
 import { importedLoginStrategy } from './persona-auth-imported.ts'
@@ -144,21 +146,13 @@ function mfaAbortMessage(email: string): string {
   return `Authentication aborted: Multi-factor authentication (MFA / second factor) is required for ${email}. Kovo cannot bypass MFA — capture a browser session, import a cookie/token (imported adapter), or use a test account without MFA.`
 }
 
-const MAX_JWT_SCAN_CHARS = 256 * 1024
-const MAX_LINEAR_JWT_LENGTH = 4_096
-
 /**
  * Strictly linear O(N) single-pass JWT candidate scanner (R2-H-23).
  * Visits every character at most once by partitioning input into disjoint `[A-Za-z0-9_.-]+` runs,
- * eliminating quadratic backtracking on crafted `-eyJ...` or dotted inputs.
+ * eliminating quadratic backtracking on crafted `-eyJ...` or dotted inputs. The caller bounds (and reports) the input.
  */
-export function scanJwtCandidatesLinear(
-  text: string,
-  options: { maxInputChars?: number; maxTokenChars?: number; maxCandidates?: number } = {},
-): string[] {
-  const limit = Math.min(text.length, Math.max(0, options.maxInputChars ?? MAX_JWT_SCAN_CHARS))
-  const maxTokenChars = Math.max(64, options.maxTokenChars ?? MAX_LINEAR_JWT_LENGTH)
-  const maxCandidates = Math.max(1, options.maxCandidates ?? 24)
+export function scanJwtCandidatesLinear(text: string): string[] {
+  const limit = text.length
   const out: string[] = []
   let i = 0
   while (i < limit) {
@@ -180,14 +174,13 @@ export function scanJwtCandidatesLinear(
     }
     const len = i - start
     if (extraDot || dot1 === -1 || dot2 === -1) continue
-    if (len < 38 || len > maxTokenChars) continue
+    if (len < 38) continue
     const seg1Len = dot1 - start
     const seg2Len = dot2 - (dot1 + 1)
     const seg3Len = i - (dot2 + 1)
     if (seg1Len < 13 || seg2Len < 13 || seg3Len < 10) continue
     if (!text.startsWith('eyJ', start) || !text.startsWith('eyJ', dot1 + 1)) continue
     out.push(text.slice(start, i))
-    if (out.length >= maxCandidates) break
   }
   return out
 }
@@ -461,5 +454,54 @@ class ForkPersonaAuthManager extends PersonaAuthManager {
   protected override authenticateBrowserSession(): Promise<AuthenticateResult> {
     const reason = 'A captured browser session cannot be refreshed inside a lab fork.'
     return Promise.reject(new PersonaAuthError('UNSUPPORTED_ADAPTER', reason))
+  }
+}
+
+const notServed = (origin: string): string =>
+  `${origin} is not served by the lab fork this login runs in; no request was sent.`
+
+/**
+ * Credential egress of a persona login inside ONE lab fork (`LoginUniverse` `fork`): the login keeps the canonical
+ * target URL and `Host` bytes, and only the socket dials the fork's host loopback forwarder (as the broker's
+ * `preserve_logical` fork remap does for the hop itself). Fail closed: any other origin, the live target's sibling
+ * ports and third-party sign-in hosts included, is refused before a byte is sent, since no fork serves it.
+ */
+export function forkLoginEgress(base: EgressBoundary, dial: RuntimeForkDial): EgressBoundary {
+  const fork = forkDialContextOf(dial)
+  if (fork === null)
+    throw new PersonaAuthError('ORIGIN_REFUSED', 'The lab fork has no loopback forwarder to dial.')
+  return createEgressBoundary({
+    fetch: async (urlInput, init = {}, policy = {}) => {
+      const url = new URL(urlInput)
+      if (url.origin !== fork.canonical.origin)
+        throw new PersonaAuthError('ORIGIN_REFUSED', notServed(url.origin))
+      const physical = new URL(url.href)
+      physical.protocol = 'http:'
+      physical.host = `${fork.physicalHost}:${fork.physicalPort}`
+      const headers = new Headers(init.headers)
+      headers.set('host', url.host)
+      const sent = { ...init, headers, redirect: 'manual' } as const
+      return base.fetch(physical.href, sent, forwarderPolicy(policy, fork.physicalHost))
+    },
+    // The sign-in browser's proxy: the gateway serves the fork's canonical origin and refuses all else.
+    createLoopbackProxy: policy =>
+      base.createLoopbackProxy({ ...policy, virtualUpstreams: forkVirtualUpstreamsOf(fork) }),
+  })
+}
+
+/** The login's own limits and audit hooks on the ONE forwarder address (its scope was judged on the canonical URL). */
+function forwarderPolicy(policy: EgressPolicy, forwarderHost: string): EgressPolicy {
+  const { timeoutMs, maxResponseBytes, tenantId, killSwitch, onDenied, onAllow } = policy
+  return {
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {}),
+    ...(tenantId !== undefined ? { tenantId } : {}),
+    ...(killSwitch !== undefined ? { killSwitch } : {}),
+    ...(onDenied !== undefined ? { onDenied } : {}),
+    ...(onAllow !== undefined ? { onAllow } : {}),
+    pinnedAddresses: [forwarderHost],
+    allowedLoopbackOnlyHosts: [forwarderHost],
+    allowHttp: true,
+    followRedirects: false,
   }
 }

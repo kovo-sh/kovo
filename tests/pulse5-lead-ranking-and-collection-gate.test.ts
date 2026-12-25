@@ -9,6 +9,7 @@
  *      read as the outranking same-tenant owner: owner `200` pairs a `collection_read_gate` witness the UNTOUCHED
  *      kernel confirms; an owner `403` pairs nothing and the kernel rejects (0 FP).
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
@@ -157,7 +158,7 @@ async function pass(
     personaLabelOf: () => null,
     record: () => undefined,
     attorney: {
-      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         argued.push(
           brief.caseFile.includes(`/api/orgs/${RESTRICTED_OBJECT}/api-keys`)

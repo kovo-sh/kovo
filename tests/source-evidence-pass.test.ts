@@ -1152,11 +1152,11 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     // A write restriction says nothing about a request the host decoded as a read.
     const writeBasis = { restrictionBasis: 'same_entity_same_operation_restricted' }
     assert.equal(decode(writeBasis, 'access_control', 'unstated').kind, 'parsed')
-    assert.equal(decode(writeBasis, 'access_control', 'read').kind, 'branch_fact_rejected')
+    assert.equal(decode(writeBasis, 'access_control', 'read').kind, 'fact_rejected')
     // A missing role can still be completed: it is rejected, but admits nothing.
     for (const c of DEFECT_ARGS.citations) {
       const decoded = decode({ citations: [c] }, 'access_control')
-      assert.equal(decoded.kind, 'branch_fact_rejected', c.role)
+      assert.equal(decoded.kind, 'fact_rejected', c.role)
       assert.equal(selfContradictionOf(decoded), null)
     }
   })
@@ -1182,12 +1182,12 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     assert.equal(decode(na, 'not_access_control').kind, 'parsed')
     assert.equal(
       decode({ ...na, citations: [restriction] }, 'not_access_control').kind,
-      'branch_fact_rejected',
+      'fact_rejected',
     )
     for (const requirementBasis of ['non_executable_text_only', 'none_found'])
       assert.equal(
         decode({ ...sink, requirementBasis }, 'not_access_control').kind,
-        'branch_fact_rejected',
+        'fact_rejected',
       )
     assert.notEqual(decode({}, 'not_access_control').kind, 'parsed')
   })
@@ -1290,7 +1290,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
             const citations = [at(c.truthCitations[0]!, 'unguarded_path'), at(decoy, 'restriction')]
             return { kind: 'submitted', args: { ...DEFECT_ARGS, citations } }
           },
-          spanClaims: { kind: 'model', verify: async () => ({ kind: 'consistent' }) },
+          spanClaims: { verify: async () => ({ kind: 'consistent' }) },
         },
         effects: WIRE_ONLY,
         personaLabelOf: () => null,
@@ -1334,7 +1334,6 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
           return { kind: 'submitted', args: { ...DEFECT_ARGS, citations } }
         },
         spanClaims: {
-          kind: 'model',
           verify: async claims => {
             checked.push(claims)
             return { kind: 'consistent' }
@@ -1402,7 +1401,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
             const verdict = brief.leadId === sealed.id ? label : VIOLATED
             return { kind: 'submitted', args: { ...DEFECT_ARGS, label: verdict, citations } }
           },
-          spanClaims: { kind: 'model', verify: async () => ({ kind: 'consistent' }) },
+          spanClaims: { verify: async () => ({ kind: 'consistent' }) },
         },
         effects: WIRE_ONLY,
         personaLabelOf: () => null,

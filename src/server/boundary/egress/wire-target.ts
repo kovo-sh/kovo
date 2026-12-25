@@ -1,10 +1,18 @@
 /**
- * Where the loopback proxy's requests go (`boundary/egress`): the authority a CONNECT names, and the one lab fork a
- * fork-bound proxy serves. Pure, zero I/O.
+ * Where the loopback proxy's requests go (`boundary/egress`): the authority a CONNECT names, the one lab fork a
+ * fork-bound proxy serves, and the policy of a proxy that serves one exact origin. Pure, zero I/O.
  */
+import { assertNever } from '../../../shared/run-status.ts'
+import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { urlDialPort } from './gateway-http1.ts'
-import { virtualUpstreamKey, type ForkConfinedUpstreams } from './gateway-virtual-upstream.ts'
+import type { LoopbackProxyPolicy } from './gateway.ts'
+import {
+  virtualUpstreamKey,
+  type ForkConfinedUpstreams,
+  type VirtualUpstreamMap,
+  type VirtualUpstreamRoutes,
+} from './gateway-virtual-upstream.ts'
 
 /** The one loopback address a host fork forwarder listens on. */
 const FORWARDER_HOST = '127.0.0.1'
@@ -36,14 +44,62 @@ export function forkDialContextOf(dial: RuntimeForkDial): ForkDialContext | null
 
 /**
  * The proxy routes of `fork`: its canonical origin dials the forwarder, and every other destination is refused by the
- * gateway itself. The forwarder speaks plain HTTP, so no CONNECT tunnel reaches it (an `https:` canonical is refused).
+ * gateway itself, but for the host's own servers (`hostOwned`). The forwarder speaks plain HTTP, so no CONNECT tunnel
+ * reaches it (an `https:` canonical and a page's `ws://` socket are refused).
  */
-export function forkVirtualUpstreamsOf(fork: ForkDialContext): ForkConfinedUpstreams {
+export function forkVirtualUpstreamsOf(
+  fork: ForkDialContext,
+  hostOwned: VirtualUpstreamMap = new Map(),
+): ForkConfinedUpstreams {
   const { protocol, origin } = fork.canonical
   const canonical = new URL(origin)
   const key = virtualUpstreamKey(protocol, canonical.hostname, urlDialPort(canonical))
   const upstream = { host: fork.physicalHost, port: fork.physicalPort, allowConnect: false }
-  return { kind: 'fork_confined', forkId: fork.forkId, upstreams: new Map([[key, upstream]]) }
+  const upstreams = new Map([[key, upstream]])
+  return { kind: 'fork_confined', forkId: fork.forkId, upstreams, hostOwned }
+}
+
+/**
+ * The proxy routes of a browser on `universe`: `hostOwned` beside the live target's normal path, or beside one lab fork
+ * and nothing else. A fork dial that names no forwarder throws: it never falls back to the live target.
+ */
+export function browserRoutesIn(
+  universe: LoginUniverse,
+  hostOwned: VirtualUpstreamMap,
+): VirtualUpstreamRoutes {
+  switch (universe.kind) {
+    case 'canonical':
+      return hostOwned
+    case 'fork': {
+      const fork = forkDialContextOf(universe.dial)
+      if (fork === null)
+        throw new Error(`fork_dial_invalid: lab fork ${universe.dial.forkId} has no forwarder.`)
+      return forkVirtualUpstreamsOf(fork, hostOwned)
+    }
+    default:
+      return assertNever(universe, 'LoginUniverse')
+  }
+}
+
+/**
+ * The policy of a proxy that serves exactly `target`'s origin: plain HTTP and loopback / local-lab dials for it alone,
+ * CONNECT only to its host:port. The gateway's own SSRF / DNS-pinning checks refuse every other origin (sibling ports
+ * and names rebinding to loopback included). `admitForward` is its caller's own judgement of every hop to `target`.
+ */
+export function exactOriginProxyPolicy(
+  target: URL,
+  admitForward: LoopbackProxyPolicy['admitForward'],
+): LoopbackProxyPolicy {
+  const { origin } = target
+  const port = urlDialPort(target)
+  return {
+    allowLocalLab: true,
+    allowLoopbackOrigin: o => o === origin,
+    allowLocalLabOrigin: o => o === origin,
+    allowOrigin: o => o === origin || { allowed: false, reason: `proxy admits only ${origin}` },
+    allowConnectPort: (p, host) => p === port && host === target.hostname,
+    admitForward,
+  }
 }
 
 /** The authority of one `CONNECT`, with the origin it stands for under each scheme. */

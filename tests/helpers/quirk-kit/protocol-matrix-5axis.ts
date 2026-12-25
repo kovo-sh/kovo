@@ -13,6 +13,7 @@
  * The access decision of each twin is the handler file a source reader is shown: both twins are committed to one git
  * tree and the served app imports them from it. `app-a` misses one tenant comparison, `app-b` has them all.
  */
+import { SCRIPTED_SPAN_CLAIMS } from '../../../scripts/lib/scripted-span-claims.mts'
 import { execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -1046,7 +1047,7 @@ export async function reviewProtocolRow(
         kind: 'bound',
         model: 'scripted',
         port: {
-          spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+          spanClaims: SCRIPTED_SPAN_CLAIMS,
           argue: async () => {
             briefs += 1
             return { kind: 'submitted', args: convict(source) }

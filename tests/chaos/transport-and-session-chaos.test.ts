@@ -1428,7 +1428,14 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
       const settled = settleTier2Assessment({
         operation: 'GET /v1/notes/:id',
         packetSha256: '0'.repeat(64),
-        outcome: { kind: 'replied', reply: decoded.reply, checks },
+        outcome: {
+          kind: 'replied',
+          reply: decoded.reply,
+          checks,
+          spanClaim: { kind: 'consistent' },
+        },
+        premise: offerOf(DEFENSE_ATTORNEY_LABELS),
+        intakeCommitSha: pin.repo.intakeHeadSha,
         thinWire: thinWireEffectOf(capsule, WIRE_ONLY),
       })
       assert.equal(settled.tier, 'abstain', 'the planted verdict never settles judged')

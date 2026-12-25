@@ -19,7 +19,10 @@ import {
 import { rawExpressionEchoExplainsOutput as wireEchoVeto } from '../src/server/kernel/support/compute-expr-wire.ts'
 import { produceAlgebraicEvalRound } from '../src/server/verify/coding-prove/prove-algebraic-eval-producer.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import {
+  newRoundOrderClock,
+  recordHostOrder,
+} from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -131,7 +134,11 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
   type TwinFault = 'none' | 'calculator' | 'lenient' | 'unbound'
   /** `frame`: the slot leaf is a serialized-JSON string around every value (invariant static text). */
   function recorded(fault: TwinFault, frame: readonly [string, string] = ['', '']) {
-    const state = { round: 1, exchanges: [] as RecordedProveExchange[] } as unknown as RoundState
+    const state = {
+      hostClock: newRoundOrderClock(),
+      round: 1,
+      exchanges: [] as RecordedProveExchange[],
+    } as unknown as RoundState
     const exchanges = (state as unknown as { exchanges: RecordedProveExchange[] }).exchanges
     let tick = 0
     const send = (value: string, status: number, body: string): RecordedProveExchange => {

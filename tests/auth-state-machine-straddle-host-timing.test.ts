@@ -12,7 +12,10 @@ import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-e
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settle as settleAuthStateMachine } from '../src/server/verify/coding-prove/projector/builders/auth-state-machine.ts'
-import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import {
+  newRoundOrderClock,
+  recordHostOrder,
+} from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
 const ORIGIN = 'http://127.0.0.1:4183'
@@ -142,7 +145,14 @@ function round(hops: readonly Hop[]): { core: ProveHostCore; state: RoundState }
   } as unknown as ProveHostCore
   const bindings = newProveRoundBindings({})
   bindings.params.set('flawedParameter', 'grantAdmin')
-  const state = { round: 1, exchanges, canaries: [], bindings, seq: 100 } as unknown as RoundState
+  const state = {
+    hostClock: newRoundOrderClock(),
+    round: 1,
+    exchanges,
+    canaries: [],
+    bindings,
+    seq: 100,
+  } as unknown as RoundState
   hops.forEach((h, i) => h.span && recordHostOrder(state, `asm-ex-${i + 1}`, h.span[0], h.span[1]))
   return { core, state }
 }

@@ -2,7 +2,7 @@
  * C-REDACT-DOM page-response custody for the scoped-browser wire tap: which bytes Chromium executes for one broker
  * exchange, and the visit-wide redaction union DOM egress re-redacts those bytes with.
  */
-import type { HeaderBag } from '../../core/http/header-read.ts'
+import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { BROWSER_FULFILL_BODY_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
@@ -11,6 +11,8 @@ import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 /** The broker's host-only, in-process pre-redaction capture of one exchange (`BrokerHttpRequest.onRawResponse`). */
 export interface RawUpstreamResponse {
   readonly body: string
+  /** The exact decoded bytes `body` is the UTF-8 view of. */
+  readonly rawBytes: Buffer
   /** The whole decoded body when `body` is a cut capture: only the page reads it, never a record or a fact. */
   readonly wholeBytes?: Buffer
   /** Read-only upstream header plane; an absent plane falls back to the exchange's redacted `respHeaders`. */
@@ -35,6 +37,8 @@ type PageResponseHeaders = Readonly<Record<string, string>> & {
  */
 export interface PageResponse {
   readonly headers: PageResponseHeaders
+  /** The upstream `Content-Type` (its `charset` decodes the exact bytes); the projection's media type otherwise. */
+  readonly contentType: string
   readonly body: string | Buffer
   readonly secrets: readonly NamedSecret[]
 }
@@ -53,7 +57,7 @@ export function admitVisitSecrets(collector: NamedSecret[], secrets: readonly Na
 /**
  * C-REDACT-DOM: redaction is a persistence / LLM projection, and rewriting JS/HTML/CSS bytes with `[redacted]` breaks
  * page syntax (`password: /re/` -> `password: [redacted]`), so the page is fulfilled from the broker's pre-redaction
- * capture and clean binary from its exact custody bytes. The page response is never recorded: every LLM-facing browser
+ * capture, byte for byte (never a re-encoded text view). The page response is never recorded: every LLM-facing browser
  * output (records, frames, chunks, XHR previews) reads the redacted `exchange`, and DOM reads re-redact at egress.
  * A broker that delivers no capture (`onRawResponse` is optional on the port) is served its redacted projection.
  * A body past the capture ceiling is served from `wholeBytes`; the wire tap refuses a cut capture that has none.
@@ -65,12 +69,12 @@ export function pageResponseOf(
   const headers = Object.freeze({
     ...(raw?.headers ?? exchange.respHeaders),
   }) as PageResponseHeaders
-  const secrets = raw?.redactionSecrets ?? []
-  if (raw?.wholeBytes !== undefined) return { headers, body: raw.wholeBytes, secrets }
-  if (exchange.rawResponseBodyBase64 !== undefined) {
-    return { headers, body: Buffer.from(exchange.rawResponseBodyBase64, 'base64'), secrets }
-  }
-  return { headers, body: raw?.body ?? exchange.body, secrets }
+  const { mediaType } = exchange
+  const projected = mediaType === 'unknown' ? 'application/octet-stream' : mediaType
+  if (raw === null) return { headers, contentType: projected, body: exchange.body, secrets: [] }
+  const contentType = headerCI(raw.headers, 'content-type') ?? projected
+  const body = raw.wholeBytes ?? raw.rawBytes
+  return { headers, contentType, body, secrets: raw.redactionSecrets }
 }
 
 /**
