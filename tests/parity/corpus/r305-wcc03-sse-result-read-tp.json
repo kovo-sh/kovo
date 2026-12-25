@@ -8,7 +8,7 @@
       "src/server/kernel/fact-graph/builder.ts",
       "src/server/kernel/oracles/tenancy-context-swap.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts",
-      "src/server/protocol/codecs/jsonrpc-sse.ts",
+      "src/server/protocol/codecs/jsonrpc.ts",
       "src/server/protocol/codecs/ws.ts",
       "src/server/protocol/operation-ir.ts"
     ],
