@@ -150,7 +150,7 @@ export interface RootFooterFacts {
   readonly activeChildren: number
   /** The running sub-workers by mode (`active_finders`, `active_provers`). */
   readonly activeModes: WorkerModeCounts
-  /** Unsettled board leads no running worker follows (`unassigned_leads`; an observed count, never a gate). */
+  /** Board leads in state `open`: not claimed, acquitted or confirmed (`unassigned_leads`; a raw count, never a gate). */
   readonly unassignedLeads: number
   readonly maxChildren: number
   /** Settled sub-worker reports `wait_for_workers` has not delivered yet (`uncollected_reports`). */
@@ -164,7 +164,7 @@ export interface RootFooterFacts {
   readonly authenticatedSends: readonly PersonaSendTally[]
   /** The target-surface collapse segment (`targetSurfaceCollapseFact`, `''` when none). */
   readonly surfaceCollapse: string
-  /** `kovo-board lead` notes posted on the run board so far (the host never marks one covered or settled). */
+  /** `kovo-board lead` notes posted on the run board so far, whatever their `BoardLeadLifecycle` state. */
   readonly boardLeads: number
   readonly tier0Open: number
   readonly sourceModules: SourceModulesProgress
@@ -326,9 +326,9 @@ export function renderRootFooterDelta(
 
 /**
  * One `kovo-board lead` note (the `board_leads` footer count + `wait_for_workers.openLeads` row): its exact route /
- * oracle anchor and its text (bounded at the board entry ceiling, `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES`) so the Root can
- * re-dispatch it without re-reading the board history. Raw board facts only: whether a lead is covered or settled is
- * the Root's judgment from worker reports and confirmations, never a host-side claim fold.
+ * oracle anchor and its text (bounded at the board entry ceiling, `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES`), readable without
+ * the board history. The row is the note as posted: its state (open, claimed, acquitted, confirmed) lives in
+ * `BoardLeadLifecycle`, where workers claim leads themselves.
  */
 export interface OpenBoardLead extends LeadAnchor {
   readonly seq: number
