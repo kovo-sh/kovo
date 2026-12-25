@@ -47,7 +47,8 @@ const TWIN_UNRESOLVED_HINT =
   'Send m.expr verbatim (both host-minted operands in order) so the host can replay its separator and malformed twins.'
 /** The host found no single decoded request leaf holding both of challenge A's operands. */
 const SLOT_UNRESOLVED_HINT =
-  'Send m.expr verbatim as ONE decoded request value (a query parameter, form field or JSON string) in every arm.'
+  'Send m.expr verbatim as ONE decoded request value (a whole path segment, query parameter, form field or JSON ' +
+  'string) in every arm.'
 
 /** A host math challenge a request carried, with the exchange that sent its host benign literal (when one did). */
 export interface UsedChallenge {

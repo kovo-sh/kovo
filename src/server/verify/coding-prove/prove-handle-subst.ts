@@ -153,22 +153,29 @@ export function replaceHandlesRaw(text: string, mints: MintLookup): string {
   return text.replace(MINT_HANDLE_RE, token => mints.get(token)?.plaintext ?? token)
 }
 
+/** Every opaque handle as its `encodeURIComponent` plaintext: one path segment, query value or form value on the wire. */
+const replaceHandlesPercentEncoded = (text: string, mints: MintLookup): string =>
+  // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
+  text.replace(MINT_HANDLE_RE, token => {
+    const plaintext = mints.get(token)?.plaintext
+    return plaintext === undefined ? token : encodeURIComponent(plaintext)
+  })
+
+/**
+ * Swaps the handles of `rawUrl`'s path and query, percent-encoded alike: a `%`, `/` or `?` in a path handle's plaintext
+ * stays inside its own segment. Only a changed component is written back, so `?flag`, `+`, `%2e` and key order stay
+ * byte-exact (no `URLSearchParams` re-serialize).
+ */
 export function substituteUrlHandles(
   rawUrl: string,
   targetOrigin: string,
   mints: MintLookup,
 ): string {
   const parsed = new URL(rawUrl, targetOrigin)
-  parsed.pathname = replaceHandlesRaw(parsed.pathname, mints)
-  // Raw swap of URL-safe handles only: `?flag`, `+`, `%2e`, key order stay byte-exact (no URLSearchParams re-serialize).
-  // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
-  if (parsed.search.search(MINT_HANDLE_RE) !== -1) {
-    // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
-    parsed.search = parsed.search.replace(MINT_HANDLE_RE, token => {
-      const plaintext = mints.get(token)?.plaintext
-      return plaintext === undefined ? token : encodeURIComponent(plaintext)
-    })
-  }
+  const pathname = replaceHandlesPercentEncoded(parsed.pathname, mints)
+  if (pathname !== parsed.pathname) parsed.pathname = pathname
+  const search = replaceHandlesPercentEncoded(parsed.search, mints)
+  if (search !== parsed.search) parsed.search = search
   return parsed.href
 }
 
@@ -183,13 +190,8 @@ export function substituteBodyHandles(
   if (rawBody.search(MINT_HANDLE_RE) === -1) return rawBody
   // A form-urlencoded body is a query string on the wire: the plaintext is percent-encoded exactly as a query-string
   // handle is, so a space/tab/`&`/`=` in it stays one field value instead of breaking the form grammar.
-  if (hasMediaType(headers, 'application/x-www-form-urlencoded')) {
-    // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
-    return rawBody.replace(MINT_HANDLE_RE, token => {
-      const plaintext = mints.get(token)?.plaintext
-      return plaintext === undefined ? token : encodeURIComponent(plaintext)
-    })
-  }
+  if (hasMediaType(headers, 'application/x-www-form-urlencoded'))
+    return replaceHandlesPercentEncoded(rawBody, mints)
   // Valid JSON: a handle can only sit inside a string literal, so a raw-text swap of the JSON-escaped plaintext keeps
   // every other byte (2^53+ integers, signed/HMAC whitespace, key order) exactly as the script wrote it.
   if (tryParseJson(rawBody) === undefined) return replaceHandlesRaw(rawBody, mints)
