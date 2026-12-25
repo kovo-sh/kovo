@@ -130,7 +130,11 @@ describe('host ledger: ordered, cited prior-run grant epochs', () => {
       ORIGIN,
       'm_pat',
     )
-    principalEpochLedgerOf(originStateEpochLedgerOf(core), 'alice').invalidatePrincipalEpoch(ANCHOR, ORIGIN, 'm_alice')
+    principalEpochLedgerOf(originStateEpochLedgerOf(core), 'alice').invalidatePrincipalEpoch(
+      ANCHOR,
+      ORIGIN,
+      'm_alice',
+    )
     principalEpochLedgerOf(originStateEpochLedgerOf(core), 'pat').invalidatePrincipalEpoch(
       { ...ANCHOR, value: 'u_pat' },
       ORIGIN,
@@ -140,8 +144,14 @@ describe('host ledger: ordered, cited prior-run grant epochs', () => {
       { principal: 'pat', grantExchangeId: 'm_pat', openOrdinal: 1 },
       { principal: 'alice', grantExchangeId: 'm_alice', openOrdinal: 2 },
     ])
-    assert.equal(priorGrantEpochsWellFormed(priorRunGrantEpochFacts(originStateEpochLedgerOf(core), ORIGIN)), true)
-    assert.deepEqual(priorRunGrantEpochFacts(originStateEpochLedgerOf(core), 'http://127.0.0.1:4411'), [])
+    assert.equal(
+      priorGrantEpochsWellFormed(priorRunGrantEpochFacts(originStateEpochLedgerOf(core), ORIGIN)),
+      true,
+    )
+    assert.deepEqual(
+      priorRunGrantEpochFacts(originStateEpochLedgerOf(core), 'http://127.0.0.1:4411'),
+      [],
+    )
   })
   test('a restore ticket and a quarantine keep the first citation and ordinal', async () => {
     const counters: string[] = []

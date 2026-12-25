@@ -76,7 +76,11 @@ describe('OriginStateEpochLedger restore custody', () => {
     const state = { gateStatus: 200, aliveStatus: 200 }
     const order: string[] = []
     const deferred = roundDeferred()
-    principalEpochLedgerOf(originStateEpochLedgerOf(core), 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN, GRANT_M)
+    principalEpochLedgerOf(originStateEpochLedgerOf(core), 'principal_a').invalidatePrincipalEpoch(
+      ANCHOR,
+      ORIGIN,
+      GRANT_M,
+    )
     // The script registered its restore first; the host hold is queued after settlement.
     deferred.push(() => {
       order.push('script_restore')
@@ -103,9 +107,19 @@ describe('OriginStateEpochLedger restore custody', () => {
   test('an unrestored grant quarantines the (origin, principal) key by its custody anchor', async () => {
     const { core, counters } = fakeCore()
     const deferred = roundDeferred()
-    principalEpochLedgerOf(originStateEpochLedgerOf(core), 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN, GRANT_M)
+    principalEpochLedgerOf(originStateEpochLedgerOf(core), 'principal_a').invalidatePrincipalEpoch(
+      ANCHOR,
+      ORIGIN,
+      GRANT_M,
+    )
     const reprobe = wire({ gateStatus: 200, aliveStatus: 200 })
-    holdQuietWindowUntilRestored(originStateEpochLedgerOf(core), { deferred }, ORIGIN, [probe('principal_a')], reprobe)
+    holdQuietWindowUntilRestored(
+      originStateEpochLedgerOf(core),
+      { deferred },
+      ORIGIN,
+      [probe('principal_a')],
+      reprobe,
+    )
     await runDeferred(deferred)
     assert.deepEqual(openOn(core, ORIGIN), ['principal_a'])
     assert.deepEqual(openOn(core, 'http://127.0.0.1:4200'), [])
@@ -117,7 +131,13 @@ describe('OriginStateEpochLedger restore custody', () => {
     const { core, counters } = fakeCore()
     const deferred = roundDeferred()
     const reprobe = wire({ gateStatus: 403, aliveStatus: 401 })
-    holdQuietWindowUntilRestored(originStateEpochLedgerOf(core), { deferred }, ORIGIN, [probe('principal_a')], reprobe)
+    holdQuietWindowUntilRestored(
+      originStateEpochLedgerOf(core),
+      { deferred },
+      ORIGIN,
+      [probe('principal_a')],
+      reprobe,
+    )
     await runDeferred(deferred)
     assert.deepEqual(openOn(core, ORIGIN), ['principal_a'])
     assert.equal(counters.get('coding_prove.self_grant.restore_verified'), undefined)
@@ -140,7 +160,13 @@ describe('OriginStateEpochLedger restore custody', () => {
       [noSelfRead],
       wire({ gateStatus: 403, aliveStatus: 200 }),
     )
-    holdQuietWindowUntilRestored(originStateEpochLedgerOf(core), { deferred }, ORIGIN, [probe('principal_b')], failing)
+    holdQuietWindowUntilRestored(
+      originStateEpochLedgerOf(core),
+      { deferred },
+      ORIGIN,
+      [probe('principal_b')],
+      failing,
+    )
     await runDeferred(deferred)
     assert.deepEqual([...openOn(core, ORIGIN)].sort(), ['principal_a', 'principal_b'])
     assert.equal(counters.get('coding_prove.state_epoch.quarantined.liveness_unverifiable'), 1)
@@ -178,7 +204,11 @@ describe('OriginStateEpochLedger restore custody', () => {
   test('an epoch whose restore verification never ran stays open (fail closed)', () => {
     const { core } = fakeCore()
     const deferred = roundDeferred()
-    principalEpochLedgerOf(originStateEpochLedgerOf(core), 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN, GRANT_M)
+    principalEpochLedgerOf(originStateEpochLedgerOf(core), 'principal_a').invalidatePrincipalEpoch(
+      ANCHOR,
+      ORIGIN,
+      GRANT_M,
+    )
     holdQuietWindowUntilRestored(
       originStateEpochLedgerOf(core),
       { deferred },
@@ -256,7 +286,13 @@ describe('OriginStateEpochLedger 4-worker concurrency soak', () => {
             await tick(Math.floor(rand() * 3))
             return exchange(src.path, p, src.path === '/gate' ? (restores ? 403 : 200) : 200)
           }
-          holdQuietWindowUntilRestored(originStateEpochLedgerOf(core), { deferred }, origin, [probe(persona)], reprobe)
+          holdQuietWindowUntilRestored(
+            originStateEpochLedgerOf(core),
+            { deferred },
+            origin,
+            [probe(persona)],
+            reprobe,
+          )
           await tick(Math.floor(rand() * 3))
           await runDeferred(deferred)
         }

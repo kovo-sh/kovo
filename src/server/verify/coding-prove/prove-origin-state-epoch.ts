@@ -281,7 +281,10 @@ export type GrantRestoreReprobe = (
   persona: string,
 ) => Promise<RecordedProveExchange>
 
-const LEDGERS = new WeakMap<ProveHostCore, OriginStateEpochLedger>()
+/** What a host core's live ledger is keyed on and counts through. */
+type EpochLedgerCore = Pick<ProveHostCore, 'onCounter'>
+
+const LEDGERS = new WeakMap<EpochLedgerCore, OriginStateEpochLedger>()
 
 /** Per-round restore slot: the `deferred` length once the sandbox registered its round-open host teardown. */
 const RESTORE_SLOTS = new WeakMap<RoundState['deferred'], number>()
@@ -295,7 +298,7 @@ export function pinRestoreVerificationSlot(state: Pick<RoundState, 'deferred'>):
 }
 
 /** The live target's run-scoped epoch ledger (created on first use, dropped with the core). */
-export function originStateEpochLedgerOf(core: ProveHostCore): OriginStateEpochLedger {
+export function originStateEpochLedgerOf(core: EpochLedgerCore): OriginStateEpochLedger {
   let ledger = LEDGERS.get(core)
   if (!ledger) LEDGERS.set(core, (ledger = new OriginStateEpochLedger(n => core.onCounter?.(n))))
   return ledger
@@ -306,7 +309,7 @@ export function originStateEpochLedgerOf(core: ProveHostCore): OriginStateEpochL
  * round reads and opens its own fork's; every other round the live target's.
  */
 export function roundEpochLedgerOf(
-  core: ProveHostCore,
+  core: EpochLedgerCore,
   { universe }: Pick<RoundForkLedger, 'universe'>,
 ): OriginStateEpochLedger {
   switch (universe.kind) {

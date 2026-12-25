@@ -102,7 +102,10 @@ export async function settleResourceScopedRound(
     // Read (and counted) once: the live judgment reuses the window its expected verdict was planned on.
     quiesce: (window: readonly RecordedProveExchange[]) =>
       (held ??= roundQuiesceWindowOf(core, state, window, 'write', 'rbac', [])),
-    priorRunGrantEpochs: priorRunGrantEpochFacts(roundEpochLedgerOf(core, state.fork), probe.origin),
+    priorRunGrantEpochs: priorRunGrantEpochFacts(
+      roundEpochLedgerOf(core, state.fork),
+      probe.origin,
+    ),
   }
   // Each judgment seals the round in its own turn, on its own counters.
   const judge = (port: JudgePort) =>

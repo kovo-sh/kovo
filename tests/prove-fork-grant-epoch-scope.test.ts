@@ -35,7 +35,6 @@ import {
   forkHopDialOf,
   type RoundForkLedger,
 } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   OriginStateEpochLedger,
   roundEpochLedgerOf,
@@ -346,7 +345,7 @@ describe('the epoch filter reads one universe', () => {
     memberExchange: { persona: 'mia' },
   } as unknown as LiveDynamicDenialWitness
   const witnesses = boundRoleWitnessTestPort(() => [denial])
-  const core = { roleWitnesses: witnesses } as unknown as ProveHostCore
+  const core = { roleWitnesses: witnesses, onCounter: undefined }
   const forkOf = (forkId: string): Pick<RoundForkLedger, 'universe'> => {
     const fork = { forkId, origin: 'http://127.0.0.1:4101' } as ProveForkUniverse
     return {

@@ -148,7 +148,7 @@ export function queryRbacPremiseOnHost(
  * verbatim and unfiltered (a dropped hop could be the template's refuting receipt).
  */
 export function epochFilteredRoleWitnesses(
-  core: ProveHostCore,
+  core: Pick<ProveHostCore, 'roleWitnesses' | 'onCounter'>,
   fork: Pick<RoundForkLedger, 'universe'>,
 ): ProveRoleWitnessPort {
   const port = roundRoleWitnessesOf(fork, core.roleWitnesses)
