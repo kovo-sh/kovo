@@ -22,8 +22,8 @@ import type { ContextMessage, Option7TurnRequest } from '../src/server/engine/en
 import {
   ProviderCircuitBreakerRouter,
   type ProviderCircuitFailureInput,
+  type ProviderFailbackEvent,
 } from '../src/server/runtime/llm/provider-circuit.ts'
-import type { ProviderFailbackEvent } from '../src/server/engine/provider-failback-demotion.ts'
 import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
 import { createSynthTurnDriver } from './helpers/synth-turn-driver.ts'
 import { withEnv } from './helpers/with-env.ts'
