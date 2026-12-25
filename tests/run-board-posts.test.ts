@@ -212,7 +212,8 @@ for (const settle of ['approved', 'denied', 'canceled'] as const) {
       [],
     )
     const resolution = board.find(m => m.kind === 'status')
-    assert.ok(resolution?.body.startsWith(`Tier-3 ${settle} · DELETE app.example.test/api/x?key=`))
+    assert.ok(resolution)
+    assert.ok(resolution.body.startsWith(`Tier-3 ${settle} · DELETE app.example.test/api/x?key=`))
     assert.ok(resolution.body.includes(placeholder))
   })
 }
