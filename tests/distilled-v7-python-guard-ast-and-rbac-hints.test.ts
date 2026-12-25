@@ -108,6 +108,7 @@ describe('intra_tenant_rbac settlement: kernel-cited intervening exchange', () =
           onProjectorSettled: () => undefined,
           onCausalProofEvaluated: () => undefined,
           onScenarioOracleEvaluated: () => undefined,
+          onDirectKernelEvaluated: () => undefined,
         },
         onCounter: () => undefined,
         hostOrder: sequentialRoundHostOrder(() => exchanges),

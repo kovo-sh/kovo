@@ -42,6 +42,7 @@ import type {
   TacticDischarge,
   TacticRefusalCode,
 } from './opengoal-tactic-engine.ts'
+import { resetSandwichLedger } from './prove-arm-sandwich.ts'
 import { probeDeltaMint } from './prove-causal-authz-settlement.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
@@ -199,9 +200,14 @@ async function hostSends(
   return { kind: 'sent' }
 }
 
-/** {@link hostSends} of a broker that re-sends the round's probe: spends the round's one probe re-send. */
+/**
+ * {@link hostSends} of a broker that re-sends the round's probe: spends the round's one probe re-send and drops the
+ * first bracket's arm demands, so the fresh bracket sends its own controls before probe2 and its own readbacks after it.
+ */
 function rebracket(...args: Parameters<typeof hostSends>): Promise<TacticDischarge> {
-  RESENT.add(args[0])
+  const [state] = args
+  RESENT.add(state)
+  resetSandwichLedger(state.exchanges)
   return hostSends(...args)
 }
 

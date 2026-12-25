@@ -4,6 +4,7 @@
  * the host WireTap + broker (persona custody, origin allowlist, exchange recording). Text that leaves the page is
  * scrubbed of grant secrets and wire placeholders; nothing here can forge a response or an attestation.
  */
+import type { LiveExecWitness } from './scoped-browser-live-attest.ts'
 import type { PlaywrightLivePage as Page, PlaywrightLocator as Locator } from './launch.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { ObservedDialog } from './scoped-browser-attestor.ts'
@@ -220,6 +221,8 @@ export interface LiveNavCustody {
   actions(): readonly string[]
   /** Append one canonically serialized non-entry action (`recordArmActionTranscript`). */
   recordAction(action: string): void
+  /** The C-8 execution witness of the lease (`unarmed` for a page no live lease backs). */
+  execWitness(): LiveExecWitness
 }
 
 /** The first root document a `navigate` lease brokered and Chromium committed, as the run recorder persisted it. */

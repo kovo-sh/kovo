@@ -29,8 +29,8 @@ import {
   newRun,
   runCommand,
 } from '../src/domain.ts'
+import { detectSessionExpiry } from '../src/server/boundary/auth/session-liveness.ts'
 import {
-  detectSessionExpiry,
   PersonaAuthError,
   PersonaAuthManager,
   PersonaSessionPool,
@@ -1265,11 +1265,11 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
     assert.equal(workerA.persona.session?.generation, 2)
   })
 
-  test('H-23: detectSessionExpiry cleanly identifies 401, Clerk signed-out, login-redirect, and 403 expiry without RBAC false positives', async t => {
+  test('H-23: detectSessionExpiry cleanly identifies 401, login-redirect, and 403 invalid_token challenges without RBAC or app-body false positives', async t => {
     assert.deepEqual(detectSessionExpiry({ status: 401 }), { expired: true, reason: 'http_401' })
     assert.deepEqual(
       detectSessionExpiry({ status: 200, headers: { 'X-Clerk-Auth-Status': 'signed-out' } }),
-      { expired: true, reason: 'clerk_signed_out' },
+      { expired: false, reason: null },
     )
     assert.deepEqual(
       detectSessionExpiry({
@@ -1293,7 +1293,7 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
         status: 403,
         body: JSON.stringify({ error: 'session_expired', message: 'Your session has expired' }),
       }),
-      { expired: true, reason: 'http_403_session_expired' },
+      { expired: false, reason: null, inconclusive: 'unexpected_status' },
     )
     assert.deepEqual(
       detectSessionExpiry({
@@ -1337,7 +1337,8 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
         res.end(`<html><body>Sign in ${randomUUID()}</body></html>`)
         return
       }
-      res.writeHead(403, { 'content-type': 'application/json' })
+      const challenge = req.url === '/api/data' ? { 'www-authenticate': 'Bearer error="invalid_token"' } : {}
+      res.writeHead(403, { 'content-type': 'application/json', ...challenge })
       res.end(JSON.stringify({ error: 'token_expired' }))
     })
     server.listen(0, '127.0.0.1')
@@ -1379,5 +1380,9 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
     assert.equal(forbiddenRes.status, 403)
     assert.equal(forbiddenRes.outcome, 'expired')
     assert.match(forbiddenRes.authHint, /Session expired \(HTTP 403\)/)
+
+    // The same body without the challenge is the app's own denial, never an expired session.
+    const bodyOnly = await testPersonaAuth(storage, broker, { projectId: project.id, personaId: persona.id, origin, path: '/api/invite' })
+    assert.equal(bodyOnly.outcome, 'rejected')
   })
 })

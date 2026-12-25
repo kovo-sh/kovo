@@ -165,6 +165,7 @@ export function boundKernelSnapshotTestPort(
     onProjectorSettled: () => undefined,
     onCausalProofEvaluated: () => undefined,
     onScenarioOracleEvaluated: () => undefined,
+    onDirectKernelEvaluated: () => undefined,
     ...taps,
   }
 }

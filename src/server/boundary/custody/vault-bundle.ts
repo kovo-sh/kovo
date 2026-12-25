@@ -38,8 +38,10 @@ export interface PersonaCookieRecord {
    * attachment value.
    */
   issuedSameSite?: 'Strict' | 'Lax' | 'None' | 'omitted'
-  /** CHIPS `Partitioned` cookie (keyed to a top-level site); Mode 2 cross-site seeding drops it, never repairs it. */
+  /** Issued with CHIPS `Partitioned`: a browser keys it to the top-level site it was set under. */
   partitioned?: boolean
+  /** That top-level site, when a browser jar reported it; absent when custody only saw the `Set-Cookie` line. */
+  partitionKey?: string
   /** Epoch milliseconds; omitted for session cookies. */
   expires?: number
 }
@@ -240,6 +242,7 @@ function sanitizeCookieRecords(input: unknown): PersonaCookieRecord[] {
         : {}),
       ...(isIssuedSameSite(rec.issuedSameSite) ? { issuedSameSite: rec.issuedSameSite } : {}),
       ...(rec.partitioned === true ? { partitioned: true } : {}),
+      ...(typeof rec.partitionKey === 'string' ? { partitionKey: rec.partitionKey } : {}),
       ...(typeof rec.expires === 'number' && Number.isFinite(rec.expires) && rec.expires > 0
         ? { expires: Math.floor(rec.expires) }
         : {}),

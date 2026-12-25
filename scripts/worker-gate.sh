@@ -1000,9 +1000,6 @@ if [[ -n "$SCRATCH_TOP" && "$(realpath -- "$SCRATCH_TOP")" != "$(realpath -- "$R
   exit 75
 fi
 GATE_LOG_DIR="$(mktemp -d "$KOVO_TMPDIR/kovo-worker-gate-XXXXXX")" || exit 2
-# GATE-HOST-ISOLATION: per-gate-run suite state root (removed with GATE_LOG_DIR). run-fast-tests.sh gives every suite
-# child a fresh dir under it for KOVO_STATE_DIR and each state override env; the gate's own bookkeeping keeps the host's.
-export KOVO_SUITE_STATE_ROOT="$GATE_LOG_DIR/suite-state"
 
 # Every background check runs in its OWN process group (`set -m` while forking) so fail-fast can
 # kill a whole subtree (run-fast-tests.sh -> node --test -> suites) with one `kill -- -<pgid>`.

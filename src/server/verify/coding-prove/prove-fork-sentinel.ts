@@ -64,7 +64,7 @@ function mirrorInto(hostDir: string, tree: MirroredSentinel): void {
 }
 
 /** Mirror every planted tree into `fork` (a fork without a sentinel mount carries none). */
-export function mirrorForkSentinels(
+function mirrorForkSentinels(
   ledger: ForkSentinelLedger,
   fork: Pick<ProveForkUniverse, 'fsSentinel'>,
 ): void {

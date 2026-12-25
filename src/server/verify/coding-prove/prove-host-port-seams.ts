@@ -105,6 +105,8 @@ export type ProveKernelSnapshotPort =
       ) => void
       /** C103-W0-D: every scenario oracle evaluation (`same_tenant_refused_then_done`, `economic_conservation`). */
       readonly onScenarioOracleEvaluated: (evaluation: KisScenarioEvaluation) => void
+      /** A kernel evaluation whose family has no KIS codec: its probe exchanges, so a round it refuted is no host gap. */
+      readonly onDirectKernelEvaluated: (probeIds: readonly string[]) => void
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 

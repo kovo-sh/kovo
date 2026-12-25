@@ -173,6 +173,7 @@ export function loopbackBrokerSend(
   origin: string,
   personas: readonly LoopbackPersona[],
   factLog: HostFactLog,
+  redirects: 'followed' | 'recorded' = 'followed',
 ): CodingProveHostOptions['send'] {
   const broker = loopbackBroker(t)
   const grant = loopbackGrant(origin, personas)
@@ -188,6 +189,7 @@ export function loopbackBrokerSend(
       headers: { ...(req.headers ?? {}) },
       ...(req.body !== undefined ? { body: req.body } : {}),
       ...(actor === 'anonymous' ? {} : { persona: actor }),
+      ...(redirects === 'recorded' ? { followRedirects: false } : {}),
       ...(req.forkDial ? { forkDial: req.forkDial } : {}),
     }
     // The production hop recorder (`broker-prove-hop.ts`): host clock stamp, wire-auth + credential custody.
@@ -226,6 +228,8 @@ export interface LoopbackProveHostPorts {
   readonly statementJournal?: CodingProveHostOptions['statementJournal']
   /** `loopback_broker`: `kovo.ws` rides {@link loopbackWsSend}; `unavailable` otherwise. */
   readonly sendWebsocket?: 'loopback_broker'
+  /** `recorded`: a proof hop keeps its own `3xx`, as `seam-runtime-bridge.ts` sends it; else the broker follows it. */
+  readonly redirects?: 'followed' | 'recorded'
 }
 
 /** A real `CodingProveHost` over the brokered loopback origin, counting every host counter. */
@@ -236,10 +240,10 @@ export function loopbackProveHost(
   ports: LoopbackProveHostPorts = {},
 ) {
   const factLog = new HostFactLog()
-  const brokerSend = loopbackBrokerSend(t, origin, personas, factLog)
+  const { browserPort, sendWebsocket, redirects, ...bound } = ports
+  const brokerSend = loopbackBrokerSend(t, origin, personas, factLog, redirects)
   const recording = bindRecordedEvidence(factLog, brokerSend)
   const counters = new Map<string, number>()
-  const { browserPort, sendWebsocket, ...bound } = ports
   const host = createCodingProveHost({
     ...proveHostTestPorts(recording.evidence),
     ...bound,
@@ -297,6 +301,7 @@ export function loopbackKisCapture(origin: string, personas: readonly LoopbackPe
   const port: CodingProveHostOptions['kernelSnapshots'] = {
     kind: 'bound',
     ...liveKernelKisTaps(() => sink, vault),
+    onDirectKernelEvaluated: () => undefined,
   }
   const read = (row: LoopbackKisRow): KernelInputSnapshotV1 | null => {
     const out = readKernelInputSnapshot(row.snapshotJson, sha256 => bodies.get(sha256) ?? null)

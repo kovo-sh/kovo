@@ -28,6 +28,7 @@ import {
   routeSettlesNonAuthz,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { boundKernelSnapshotTestPort } from './helpers/prove-host-test-ports.ts'
 
 const C = 'kovo_w3b1_5c8e2a9f4b7d1e3a6c'
 const OBJ = 'doc_7f3a'
@@ -402,6 +403,7 @@ function round(arms: readonly Arm[], params: Readonly<Record<string, unknown>>, 
     runId: 'run-field-scope-w3b1',
     targetOrigin: ORIGIN,
     kernel: createProveHostKernel(),
+    kernelSnapshots: boundKernelSnapshotTestPort({}),
     evidence: {
       kind: 'recorded',
       factLog: { getExchange: (id: string) => facts.get(id) },

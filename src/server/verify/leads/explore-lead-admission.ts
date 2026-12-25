@@ -72,6 +72,13 @@ interface LoginChallenge {
   readonly hit: ExploreHit
   readonly at: number
 }
+/** A persona's last serve of one exact object; `place` is its endpoint and concrete path. */
+interface PersonaServe {
+  readonly principal: string
+  readonly place: string
+  readonly target: WireTarget
+  readonly at: number
+}
 /** Per-operation explore wire facts (first exchange per persona and concrete object, broker record order). */
 interface ExploreOperation extends LeadOperation {
   readonly served: Map<string, ExploreHit[]>
@@ -109,9 +116,10 @@ function exploreOperationsOf(
   const ops = new Map<string, ExploreOperation>()
   const anonServedOn = new Map<string, WireTarget[]>()
   const challenges: LoginChallenge[] = []
-  // Per concrete object: whether an anonymous request was refused there, and when each persona was last served there.
-  const anonRefused = new Set<string>()
-  const lastServed = new Map<string, { principal: string; object: string; at: number }>()
+  // Per endpoint and concrete path: each request an anonymous sender was refused, by its exact object.
+  const anonRefused = new Map<string, Map<string, WireTarget>>()
+  // When each persona was last served each exact object.
+  const lastServed = new Map<string, PersonaServe>()
   let at = 0
   for (const row of rows) {
     at += 1
@@ -126,11 +134,13 @@ function exploreOperationsOf(
     const endpoint = `${origin} ${endpointKey}`
     const anonServed = anonServedOn.get(endpoint) ?? []
     anonServedOn.set(endpoint, anonServed)
-    const object = JSON.stringify([endpoint, target.objectKey])
+    const place = JSON.stringify([endpoint, target.path])
     // An anonymous refusal proves authentication only, never per-principal authorization: no witness.
     if (row.personaHandle === null || wire.isAnonymous) {
-      if (!served) anonRefused.add(object)
-      else if (wire.servesAnonymously) anonServed.push(target)
+      if (!served) {
+        const refusedThere = anonRefused.get(place) ?? new Map<string, WireTarget>()
+        anonRefused.set(place, refusedThere.set(target.objectKey, target))
+      } else if (wire.servesAnonymously) anonServed.push(target)
       continue
     }
     // A refused document the host cannot name refuses nothing it could compare.
@@ -150,13 +160,20 @@ function exploreOperationsOf(
     if (reading === 'login') challenges.push({ operation: o, persona, hit, at })
     else keepHit(served ? o.served : o.refused, persona, hit)
     const principal = JSON.stringify([origin, persona])
-    if (served) lastServed.set(JSON.stringify([principal, object]), { principal, object, at })
+    if (served)
+      lastServed.set(JSON.stringify([principal, place, target.objectKey]), {
+        principal,
+        place,
+        target,
+        at,
+      })
   }
   // An expired session is bounced to the login page everywhere, so a bounce alone refuses no one. It is the persona's own
-  // refusal once the persona is served, later, an object an anonymous request was refused: its session was live.
+  // refusal once the persona is served, later, an object an anonymous request was refused: its session was live. Whether
+  // both name one object is the judged gate's rule (`namesObjectOf`), never key equality: a view argument is no object.
   const liveUntil = new Map<string, number>()
   for (const s of lastServed.values())
-    if (anonRefused.has(s.object))
+    if ([...(anonRefused.get(s.place)?.values() ?? [])].some(r => namesObjectOf(r, s.target)))
       liveUntil.set(s.principal, Math.max(s.at, liveUntil.get(s.principal) ?? 0))
   for (const c of challenges)
     if ((liveUntil.get(JSON.stringify([c.operation.origin, c.persona])) ?? 0) > c.at)

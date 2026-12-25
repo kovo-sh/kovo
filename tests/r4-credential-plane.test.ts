@@ -489,7 +489,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
     )
   })
 
-  test('evaluateBrowserSessionProxyOrigin blocks non-GET/HEAD mutations to target origins while allowing approved IdP POST', () => {
+  test('evaluateBrowserSessionProxyOrigin blocks non-GET/HEAD mutations to target and approved IdP origins without a custody manifest', () => {
     const policy = refreshPolicy({
       targetUrl: new URL('https://app.northstar.example'),
       allowLocalLab: false,
@@ -523,8 +523,8 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       assert.equal(verdict.allowed, false, `${method} ${path} to target origin MUST be blocked in unattended refresher`)
     }
 
-    // Approved IdP token endpoint POST allowed, while IdP DELETE is blocked
-    assert.equal(egressVerdict(policy, 'https://idp.northstar-auth.example', 'POST', new URL('https://idp.northstar-auth.example/oauth/token')).allowed, true)
+    // Approving an IdP origin grants no write: without a captured minter tuple its POST is blocked like its DELETE
+    assert.equal(egressVerdict(policy, 'https://idp.northstar-auth.example', 'POST', new URL('https://idp.northstar-auth.example/oauth/token')).allowed, false)
     assert.equal(egressVerdict(policy, 'https://idp.northstar-auth.example', 'DELETE', new URL('https://idp.northstar-auth.example/oauth/token')).allowed, false)
   })
 
@@ -690,9 +690,10 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       await evalRoute(`${targetOrigin}/api/items/42`, 'DELETE'),
       { aborted: true, continued: false },
     )
-    // Allowed target GET and approved IdP POST continue cleanly
+    // Target and approved IdP reads continue; this persona's imported state captured no minter, so an IdP POST aborts
     assert.deepEqual(await evalRoute(`${targetOrigin}/api/me`, 'GET'), { aborted: false, continued: true })
-    assert.deepEqual(await evalRoute(`${idpOrigin}/oauth/token`, 'POST'), { aborted: false, continued: true })
+    assert.deepEqual(await evalRoute(`${idpOrigin}/authorize`, 'GET'), { aborted: false, continued: true })
+    assert.deepEqual(await evalRoute(`${idpOrigin}/oauth/token`, 'POST'), { aborted: true, continued: false })
 
     // 2. Simulate the active run recording a write exchange (POST /dashboard?tab=1) in broker_exchanges
     const assignmentId = randomUUID()

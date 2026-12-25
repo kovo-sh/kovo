@@ -19,6 +19,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it } from 'node:test'
 
+import { NO_LIVE_LEASE } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import type {
   ScopedLiveFrameLocator,
@@ -173,6 +174,7 @@ function runtime(fake: Fake): ScopedBrowserRuntime {
           submitResponses: () => [],
           actions: () => [...actions],
           recordAction: (a: string) => void actions.push(a),
+          execWitness: () => NO_LIVE_LEASE,
         },
       })
     },

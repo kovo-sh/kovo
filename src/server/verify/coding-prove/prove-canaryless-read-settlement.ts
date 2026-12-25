@@ -54,7 +54,8 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { causalReadUnarmedOf } from './prove-custody-gap-facts.ts'
 import { withRejectFacts, type RoundRejectFacts } from './prove-reject-facts-types.ts'
-import { isHttp2xx, isTenantAttributedActor } from './prove-request-targets.ts'
+import { isTenantAttributedActor } from './prove-request-targets.ts'
+import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import {
   citedArmsOf,
@@ -66,6 +67,7 @@ import { sealJudgment, type SettlementPlan } from './projector/sealed-settlement
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
 import type { AnonControlCall } from './auto-armer/plan.ts'
+import { isWireOk } from './support/wire-reading.ts'
 
 /** The canary-less settlement of one read round (the write settlement's own two-state result). */
 export type CanarylessReadSettlement = CanarylessWriteSettlement
@@ -223,14 +225,16 @@ async function settleReadSpec(
   pathTemplate: string | undefined,
   arms: ReadArms,
 ): Promise<CanarylessReadSettlement> {
-  const sealed = sealDisclosure(core, state, await bindSensitiveDisclosureSpec(core, state, spec))
-  const exchanges = [...state.exchanges]
+  const bound = await bindSensitiveDisclosureSpec(core, state, spec)
+  // Sealed after the producer's last send, in the turn that seals the judgment.
+  const round = sealRoundEnvelope(core, state)
+  const sealed = sealDisclosure(round, bound)
   const result = sealJudgment(plan, port => {
     const settled = judgeDisclosure(port, sealed)
     if (settled.kind === 'unarmed') {
       const { reason } = settled
       const gap = unarmedControlGapOf(reason)
-      return unarmedReadRejection(exchanges, pathTemplate, reason.kind, arms, gap)
+      return unarmedReadRejection(round.exchanges, pathTemplate, reason.kind, arms, gap)
     }
     const { request, result: verdict } = settled
     if (!verdict.ok) {
@@ -281,7 +285,7 @@ const scalarKeyOf = (leaf: CodecLeaf): string | null =>
 
 /** Every scalar position of a served JSON read (`null`: not served, not JSON, or not positional). */
 function servedLeavesOf(e: RecordedProveExchange): readonly PositionedLeaf[] | null {
-  if (!isHttp2xx(e.status) || e.responseJson === undefined) return null
+  if (!isWireOk(e) || e.responseJson === undefined) return null
   const walk = positionedLeaves({ kind: 'json', root: e.responseJson })
   return walk.ok ? walk.leaves : null
 }

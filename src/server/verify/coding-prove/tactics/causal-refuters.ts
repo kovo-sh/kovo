@@ -7,8 +7,8 @@
  *
  * {@link completeTenancyCausalArms} sends every post-probe arm of a tenancy claim in order: the refuters, then the owner's
  * `afterRead` (its recorded bodiless `beforeRead` replayed verbatim, never a mutating replay or a guessed path) and one
- * more read of it, the persistence witness. An exchange already filling a slot is reused; a failed send is counted and the
- * kernel judges the missing arm fail closed.
+ * more read of it, the persistence witness. An exchange already filling a slot is reused, an owner `afterRead` only when
+ * the host sequenced it after the probe; a failed send is counted and the kernel judges the missing arm fail closed.
  */
 import type {
   ArmDemandCode,
@@ -444,7 +444,7 @@ function afterReadReplayOf(
   { mode, beforeRead, afterRead }: TenancyArmPlanInput,
 ): ArmDecision<ReadbackArm> {
   if (mode !== 'write' && mode !== 'delete') return { kind: 'not_applicable' }
-  if (afterRead) return { kind: 'present' }
+  if (afterRead && afterRead.seq > probe.seq) return { kind: 'present' }
   if (!beforeRead || beforeRead.actorPersona === ANONYMOUS_PERSONA)
     return { kind: 'not_applicable' }
   if (beforeRead.actorPersona === probe.actorPersona) return { kind: 'not_applicable' }

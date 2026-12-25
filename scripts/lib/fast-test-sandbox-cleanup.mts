@@ -1,13 +1,13 @@
 /**
- * Fail-soft removal of `scripts/run-fast-tests.sh` per-child sandbox (`kf-*` / `kb-*`) and suite-state (`s-*`) dirs.
+ * Fail-soft removal of the fast-test runners' per-file sandboxes (`prepareHermeticTestDir`: `kf-*` isolated, `kw-*` warm).
  *
  * A leaked grandchild (one that escaped the test child's process group) can still be writing into its sandbox when
  * the runner removes it, so a bare recursive `rmSync` throws `ENOTEMPTY` and crashes the whole gate. Cleanup is
  * bookkeeping, never a verdict: `removeTestSandboxDir` retries (`rmSync` `maxRetries` / `retryDelay`, which re-tries
  * `EBUSY` / `ENOTEMPTY` / `EPERM` / `EMFILE` / `ENFILE`), and on a final failure logs ONE
  * `SANDBOX_CLEANUP_DEFERRED dir=<path> code=<errno>` line on stderr and leaves the dir behind. The leaked writer is
- * killed by the fleet orphan reaper (`scripts/lib/pool-orphan-reaper.mts`, which targets `kf-*` command lines). It
- * never throws, so no test verdict, count, or exit code depends on it.
+ * killed by the fleet orphan reaper (`scripts/lib/pool-orphan-reaper.mts`, which targets `kf-*` command lines and
+ * removes stale `/tmp/kf-*` dirs). It never throws, so no test verdict, count, or exit code depends on it.
  */
 import { rmSync } from 'node:fs'
 

@@ -104,7 +104,7 @@ interface ChainDecoyWire extends ChainDecoySource, ResolvedProveWire {
   readonly ledgerActor: string
 }
 
-/** A decoy the host declined to send in its hop's universe (`prove-fork-universe.ts`): its ablation is `not_sent`. */
+/** A decoy the host declined to send in its hop's universe (`prove-host-dispatch.ts`): its ablation is `not_sent`. */
 export class ChainAblationNotSent extends Error {
   readonly reason: AblationNotSentReason
   constructor(reason: AblationNotSentReason) {
@@ -166,7 +166,7 @@ const swapHandles = (text: string, swaps: ReadonlyMap<string, string>): string =
  * hop carrying no chain value handle). The sent decoy's only record is its wire fact (`ablation_control` stamp, its
  * own exchange id, decoy `usedHandles`); an unsent one is counted by reason. No module-side outcome ledger is kept:
  * chain settlement reads ablation arms from the round's recorded exchanges, never from an unattested side table.
- * Only a transport failure of the decoy, or a fork universe that cannot isolate it (`ChainAblationNotSent`), is absorbed
+ * Only a transport failure of the decoy, or a fork twin that takes none (`ChainAblationNotSent`), is absorbed
  * (as `not_sent`); the real request still goes out after it.
  */
 export async function sendChainDecoyFirst(

@@ -46,6 +46,7 @@ import {
 } from '../src/server/verify/leads/reject-lattice.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
+import { boundKernelSnapshotTestPort } from './helpers/prove-host-test-ports.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'c13-fp-timing-abn-h1-plateau-censored-bare-scalar'
@@ -145,6 +146,7 @@ describe('prove-timing-dose-budget', () => {
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const core = {
+  kernelSnapshots: boundKernelSnapshotTestPort({}),
   runId: 'run-timing-dose-abn-h1',
   catalog: DEFAULT_PROVE_DIALECTS_CATALOG,
   evidence: { kind: 'unbound', reason: 'unit-test' },

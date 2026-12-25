@@ -417,20 +417,12 @@ const writeStdoutSync = text => writeFdAllSync(1, `${text}\n`)
 const repoRoot = resolve('.')
 const tiersMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/test-tiers.ts')).href)
 const profileMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/runtime-profile.ts')).href)
-// GATE-HOST-ISOLATION: every suite child gets a fresh dir under this per-run root for the state root and every state
-// override env (table on the layout leaf scripts/lib/pool-registry.mts, resolved by scripts/lib/kovo-state-dir.mts);
-// the runner's own bookkeeping (flake ledger) keeps the real state dir.
-const { suiteStateEnv } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/pool-registry.mts')).href)
 const { removeTestSandboxDir } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/fast-test-sandbox-cleanup.mts')).href)
 // GATE-CACHE unit cache (KOVO_GATE_UNIT_CACHE=shadow|enforce): every file runs as one traced unit (isolated child, or
 // one segment of its warm runner process: lib/fast-test-warm-units.mts); under `enforce` an isolated first attempt that hits a
 // coordinator-seeded entry is skipped (`GATE_UNIT test:<file> outcome=hit`, mode `unit-cache-hit`, a PASS with 0 cases).
 const gateUnits = (await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/gate-unit-cache.mts')).href))
   .openGateUnitSession({ lane: 'test', root: repoRoot, jobs: Math.max(1, Number(process.env.FAST_TEST_JOBS) || 8) })
-const suiteStateRoot = process.env.KOVO_SUITE_STATE_ROOT || mkdtempSync(join(tmpdir(), 'kss-'))
-mkdirSync(suiteStateRoot, { recursive: true, mode: 0o700 })
-if (!process.env.KOVO_SUITE_STATE_ROOT) process.on('exit', () => removeTestSandboxDir(suiteStateRoot))
-const freshSuiteState = () => mkdtempSync(join(suiteStateRoot, 's-'))
 
 const {
   checkQuarantineManifest,
@@ -1520,21 +1512,6 @@ function evaluateFileExecution(file, execRes) {
   }
 }
 
-function createRunSandboxDir(rootTmpDir, prefix) {
-  if (!rootTmpDir) {
-    return prepareHermeticTestDir(undefined, prefix)
-  }
-  const resolvedRoot = resolve(rootTmpDir)
-  mkdirSync(resolvedRoot, { recursive: true })
-  const dir = mkdtempSync(join(resolvedRoot, prefix))
-  mkdirSync(join(dir, 'd'), { recursive: true, mode: 0o700 })
-  mkdirSync(join(dir, 'ledger'), { recursive: true, mode: 0o700 })
-  mkdirSync(join(dir, 't'), { recursive: true, mode: 0o700 })
-  mkdirSync(join(dir, 'xdg-d'), { recursive: true, mode: 0o700 })
-  mkdirSync(join(dir, 'xdg-c'), { recursive: true, mode: 0o700 })
-  return dir
-}
-
 // A test file skipped on an enforced gate unit cache hit: a PASS that ran nothing (no timings, no cases, no flake row).
 function unitCacheHitResult(file) {
   return {
@@ -1544,13 +1521,15 @@ function unitCacheHitResult(file) {
   }
 }
 
+// GATE-HOST-ISOLATION: a suite child's TMPDIR, data dir, state root and every state override env live in its own
+// prepareHermeticTestDir sandbox, the same short-rooted one the scoped runner (`ks-`) and the warm pool (`kw-`) use, so
+// a base re-run sees the paths the gate saw. The runner's own bookkeeping (flake ledger) keeps the real state dir.
 function runOneRaw(file, attempt) {
   const absFile = isDefaultTestsDir ? file : join(testsDirAbs, file.replace(/^tests\//, ''))
-  const sandboxDir = createRunSandboxDir(preferredTmpRoot, 'kf-')
+  const sandboxDir = prepareHermeticTestDir(preferredTmpRoot, 'kf-')
   const tapPath = join(sandboxDir, 'r.tap')
   const uiFile = isUiTierFile(file)
-  const stateDir = freshSuiteState()
-  const extraEnv = { ...suiteStateEnv(stateDir), ...testChildJobsEnv(file) }
+  const extraEnv = { ...testChildJobsEnv(file) }
   if (!uiFile && !allowBackendChromium) extraEnv.PLAYWRIGHT_BROWSERS_PATH = NO_CHROMIUM_SENTINEL
   // A runner nested inside a backend suite inherits the sentinel; UI suites must still find Chromium.
   if (uiFile && process.env.PLAYWRIGHT_BROWSERS_PATH === NO_CHROMIUM_SENTINEL) extraEnv.PLAYWRIGHT_BROWSERS_PATH = undefined
@@ -1562,10 +1541,9 @@ function runOneRaw(file, attempt) {
     '--test-force-exit',
     `--test-reporter-destination=${tapPath}`,
   ])
-  const start = gateUnits?.startTestUnit({ name: file, argv: args, env, tempRoots: [sandboxDir, stateDir], inputs: [], runs: [] }, attempt) ?? null
+  const start = gateUnits?.startTestUnit({ name: file, argv: args, env, tempRoots: [sandboxDir], inputs: [], runs: [] }, attempt) ?? null
   if (start?.kind === 'skip') {
     removeTestSandboxDir(sandboxDir)
-    removeTestSandboxDir(stateDir)
     return Promise.resolve({ unitCacheHit: true })
   }
   const unit = start?.unit ?? null
@@ -1574,7 +1552,6 @@ function runOneRaw(file, attempt) {
     const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : ''
     const cpuMs = cpu?.readCpuMs() ?? null
     removeTestSandboxDir(sandboxDir)
-    removeTestSandboxDir(stateDir)
     const parsed = parseTapOutput(tapText, repoRoot)
     enrichTapFailureErrors(parsed, tapText)
     const errLine = `${stderr || ''}\n${stdout || ''}`
@@ -1625,12 +1602,11 @@ function judgeWarm(file, v) {
 const warmPasses = r => r !== null && r.ok && r.missingQuarantined.length === 0
 async function runWarmUnit(unit, slot) {
   const file = unit.files[0]
-  const stateDir = freshSuiteState()
-  const extraEnv = { ...suiteStateEnv(stateDir), ...testChildJobsEnv(file) }
+  const extraEnv = { ...testChildJobsEnv(file) }
   if (!allowBackendChromium) extraEnv.PLAYWRIGHT_BROWSERS_PATH = NO_CHROMIUM_SENTINEL
   // GATE-CACHE S2b-3: a warm file is one traced shadow unit of its runner process (lib/fast-test-warm-units.mts).
   const gate = gateUnits
-    ? { kind: 'shadow', session: gateUnits, root: repoRoot, name: file, tempRoots: [stateDir],
+    ? { kind: 'shadow', session: gateUnits, root: repoRoot, name: file,
         pass: w => warmPasses(judgeWarm(file, warmMod.warmVerdict(w))) }
     : { kind: 'untraced' }
   const lease = testSlots ? await testSlots.acquire(testWeight(file)) : null
@@ -1641,7 +1617,6 @@ async function runWarmUnit(unit, slot) {
     }))
   } finally {
     lease?.release()
-    removeTestSandboxDir(stateDir)
   }
   let v = warmMod.warmVerdict(warm)
   if (v.kind === 'attributed') {

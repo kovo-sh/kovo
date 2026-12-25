@@ -120,6 +120,7 @@ function causalRound(
       kind: 'bound',
       onCausalProofEvaluated: (r: CausalProofRequest) => taps.push(r),
       onScenarioOracleEvaluated: () => undefined,
+      onDirectKernelEvaluated: () => undefined,
     },
     onCounter: (name: string) => counters.push(name),
   } as unknown as ProveHostCore

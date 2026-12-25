@@ -9,8 +9,8 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { detectSessionExpiry, fingerprintLoginShell, PersonaAuthManager, reauthSucceeded } from '../src/server/boundary/auth/persona-auth.ts'
-import { poolRefreshToReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
+import { fingerprintLoginShell, PersonaAuthManager, reauthSucceeded } from '../src/server/boundary/auth/persona-auth.ts'
+import { detectSessionExpiry, poolRefreshToReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 
 const ORIGIN = 'https://gql.example.test'

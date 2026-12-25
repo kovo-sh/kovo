@@ -454,7 +454,7 @@ function settleDeclaredChain(
     return refused(settlement.code, where)
   }
   const edges = settlement.edges
-  // P5C: every hop on the live target, or every hop on ONE kovo.fork() probe fork with each decoy on its own sibling.
+  // P5C: every hop and decoy on the live target, or every one of them on ONE probe fork.
   const decoyOf = edges.map(e => String(e.ablation.exchange))
   const forkSplit = chainForkScopeRefusalOf(state.fork.scopes, chain.hops.map(String), decoyOf)
   if (forkSplit !== null) return refused('chain_fork_scope_split', forkSplit)

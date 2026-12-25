@@ -14,13 +14,7 @@
  * option, a stored inline payload attests on a clean URL, a fragment-delivered DOM payload and a `page.route` lease are
  * tainted, the live surface exposes no `addInitScript`, and a lease opened before any mint stays unarmed.
  */
-import {
-  attestorHelper,
-  custodyDouble,
-  FEED,
-  liveRound,
-  type CredentialOf,
-} from './helpers/live-witness-round.ts'
+import { attestorHelper, FEED, liveRound, type CredentialOf } from './helpers/live-witness-round.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -32,10 +26,8 @@ import {
 } from '../src/server/boundary/browser/launch.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
-import {
-  LiveExecAttestation,
-  liveExecWitnessOf,
-} from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
+import { LiveExecAttestation } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
+import { crossSiteActionCustody } from '../src/server/verify/coding-prove/prove-playwright-page-wrap.ts'
 import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
@@ -239,7 +231,7 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
   })
 
   test('a custody no lease armed reads unarmed', () => {
-    assert.deepEqual(liveExecWitnessOf(custodyDouble()), {
+    assert.deepEqual(crossSiteActionCustody().execWitness(), {
       kind: 'unarmed',
       reason: 'no_live_lease',
     })
@@ -250,9 +242,7 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
       signal: new AbortController().signal,
       sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,
     })
-    const custody = custodyDouble()
-    lease.register(custody)
-    assert.deepEqual(liveExecWitnessOf(custody), { kind: 'unarmed', reason: 'no_minted_nonce' })
+    assert.deepEqual(lease.witness(), { kind: 'unarmed', reason: 'no_minted_nonce' })
   })
 })
 
@@ -336,7 +326,7 @@ describe('live lease auto-arms the host C-8 binding (real Chromium, loopback app
   }
 
   const sealOf = async (custody: LiveNavCustody) => {
-    const witness = liveExecWitnessOf(custody)
+    const witness = custody.execWitness()
     assert.equal(witness.kind, 'armed')
     if (witness.kind !== 'armed') throw new Error('unarmed')
     return witness.seal()
@@ -353,7 +343,7 @@ describe('live lease auto-arms the host C-8 binding (real Chromium, loopback app
       assert.equal(snap.attestation.callbacks[0]?.runtimeOrigin, origin)
       assert.deepEqual(snap.taints, [])
       assert.deepEqual(snap.committedUrls, [`${origin}/feed`])
-      assert.equal(snap.documentLoad?.status, 200)
+      assert.equal(snap.documents.at(-1)?.wire.status, 200)
       assert.equal('addInitScript' in live, false, 'the live surface exposes no addInitScript')
       assert.equal('evaluate' in live, false, 'the live surface exposes no evaluate')
     } finally {
@@ -390,7 +380,7 @@ describe('live lease auto-arms the host C-8 binding (real Chromium, loopback app
     const live = await open([])
     try {
       await live.goto(`${origin}/feed`)
-      assert.deepEqual(liveExecWitnessOf(live.navCustody), {
+      assert.deepEqual(live.navCustody.execWitness(), {
         kind: 'unarmed',
         reason: 'no_minted_nonce',
       })
