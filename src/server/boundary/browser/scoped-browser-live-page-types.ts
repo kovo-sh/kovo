@@ -4,6 +4,7 @@
  * the host WireTap + broker (persona custody, origin allowlist, exchange recording). Text that leaves the page is
  * scrubbed of grant secrets and wire placeholders; nothing here can forge a response or an attestation.
  */
+import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import type { LiveExecWitness } from './scoped-browser-live-attest.ts'
 import type { PlaywrightLivePage as Page, PlaywrightLocator as Locator } from './launch.ts'
 import type { VisitExchangeSink } from './wire-tap-page-response.ts'
@@ -332,6 +333,8 @@ export interface LivePageRequest {
   /** Credentialed persona handle, `null` for the unauthenticated persona (zero credentials attach). */
   readonly persona: string | null
   readonly runId: string | null
+  /** The copy of the target every hop, socket and jar of the page belongs to: the live one, or one lab fork. */
+  readonly universe: LoginUniverse
   readonly quiesceOf: BrowserQuiesceOf
   readonly requestGuard: BrowserRequestGuard
   /** Host-minted nonces the passive dialog observer watches for (`dialog_nonce_seen` diagnostics only). */

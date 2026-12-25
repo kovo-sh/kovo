@@ -1,6 +1,6 @@
 /**
  * Structural hydration quiescence + node-bound CDP CSP telemetry of one isolated visit (replaces the fixed post-load
- * sleep). Before navigation {@link attachHydrationCspProbe} opens a host CDP session on the page that tracks every
+ * sleep). Before navigation {@link attachHydrationCspProbe} subscribes to the page's host CDP session and tracks every
  * in-flight request (`Network.*`) and, on an attestation-armed visit, every `Audits.issueAdded` CSP issue. After the
  * interactive actions {@link awaitHydrationQuiesceAndCsp} runs ONE structural reveal (scroll to the document end,
  * open every closed `<details>`) identically on every arm (any hop it triggers still rides the WireTap, which aborts
@@ -10,10 +10,13 @@
  *
  * A CSP issue counts as `nonceNodeBlocked` ONLY when it is enforced and its `violatingNodeId` resolves (via
  * `DOM.describeNode`, which page script cannot intercept) to a node whose own attributes or own text carry the visit's
- * minted attestation nonce. Telemetry only: it never confirms, refutes, or gates a finding.
+ * minted attestation nonce. The channel also counts each request origin's initiators, which
+ * {@link withDeniedInitiators} joins onto the visit's refused origins. Telemetry only: none of it confirms, refutes or
+ * gates a finding, or admits a request.
  */
-import { field, openCdpEventSession } from './subresource-initiator-tally.ts'
-import type { CdpEventSession } from './subresource-initiator-tally.ts'
+import type { RuntimeBrowserSubresources } from '../../core/ports/kovo-scan-runtime.ts'
+import { hostCdpSessionOf, type HostCdpSession } from './browser-witness-cdp.ts'
+import { cdpObj } from './browser-witness-wire-ledger.ts'
 import type {
   BrowserCspTelemetry,
   BrowserHydrationQuiescence,
@@ -43,36 +46,36 @@ const TEXT_NODE_TYPE = 3
  * `<script>` body). Descendant elements never count, so an ancestor of the payload node never binds.
  */
 function describedNodeCarriesNonce(node: unknown, nonce: string): boolean {
-  const attributes = field(node, 'attributes')
+  const { attributes, children } = cdpObj(node)
   if (Array.isArray(attributes)) {
     for (let i = 1; i < attributes.length; i += 2) {
       const value: unknown = attributes[i]
       if (typeof value === 'string' && value.includes(nonce)) return true
     }
   }
-  const children = field(node, 'children')
   if (!Array.isArray(children)) return false
   return children.some(child => {
-    const text = field(child, 'nodeValue')
-    return (
-      field(child, 'nodeType') === TEXT_NODE_TYPE &&
-      typeof text === 'string' &&
-      text.includes(nonce)
-    )
+    const { nodeType, nodeValue: text } = cdpObj(child)
+    return nodeType === TEXT_NODE_TYPE && typeof text === 'string' && text.includes(nonce)
   })
 }
 
-/** Host CDP channel of one visit: in-flight request ids plus node-bound CSP issue tallies. */
+type DeniedInitiators = NonNullable<RuntimeBrowserSubresources['deniedInitiators']>[number]
+type InitiatorCounts = Omit<DeniedInitiators, 'origin'>
+const NO_REQUESTS: InitiatorCounts = { parser: 0, script: 0, other: 0 }
+
+/** Host CDP channel of one visit: in-flight request ids, initiators per origin and node-bound CSP issue tallies. */
 class CdpHydrationChannel {
   private readonly inflight = new Set<string>()
   private readonly pending = new Set<Promise<void>>()
   private issues = 0
   private nonceNodeBlocked = 0
   private resolutionFailures = 0
-  private readonly session: CdpEventSession
+  private readonly initiators = new Map<string, InitiatorCounts>()
+  private readonly session: HostCdpSession
   private readonly nonce: string | null
 
-  constructor(session: CdpEventSession, nonce: string | null) {
+  constructor(session: HostCdpSession, nonce: string | null) {
     this.session = session
     this.nonce = nonce
   }
@@ -82,24 +85,37 @@ class CdpHydrationChannel {
   }
 
   observeRequest(params: unknown): void {
-    const id = field(params, 'requestId')
-    const type = field(params, 'type')
+    const { requestId: id, type, request, initiator } = cdpObj(params)
+    this.countInitiator(cdpObj(request).url, cdpObj(initiator).type)
     if (typeof id !== 'string' || type === EVENT_STREAM_RESOURCE_TYPE) return
     this.inflight.add(id)
   }
 
+  /** `parser` = document markup, `script` = a running script inserted it, anything else = `other`. */
+  private countInitiator(url: unknown, type: unknown): void {
+    const parsed = typeof url === 'string' ? URL.parse(url) : null
+    if (parsed === null || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) return
+    const kind = type === 'parser' || type === 'script' ? type : 'other'
+    const counts = this.initiators.get(parsed.origin) ?? NO_REQUESTS
+    this.initiators.set(parsed.origin, { ...counts, [kind]: counts[kind] + 1 })
+  }
+
+  initiatorsOf(origin: string): InitiatorCounts {
+    return this.initiators.get(origin) ?? NO_REQUESTS
+  }
+
   observeSettled(params: unknown): void {
-    const id = field(params, 'requestId')
+    const id = cdpObj(params).requestId
     if (typeof id === 'string') this.inflight.delete(id)
   }
 
   observeIssue(params: unknown): void {
-    const issue = field(params, 'issue')
-    if (field(issue, 'code') !== 'ContentSecurityPolicyIssue') return
+    const issue = cdpObj(cdpObj(params).issue)
+    if (issue.code !== 'ContentSecurityPolicyIssue') return
     this.issues += 1
-    const details = field(field(issue, 'details'), 'contentSecurityPolicyIssueDetails')
-    const backendNodeId = field(details, 'violatingNodeId')
-    if (field(details, 'isReportOnly') !== false || typeof backendNodeId !== 'number') return
+    const details = cdpObj(cdpObj(issue.details).contentSecurityPolicyIssueDetails)
+    const backendNodeId = details.violatingNodeId
+    if (details.isReportOnly !== false || typeof backendNodeId !== 'number') return
     if (this.nonce === null) return
     const read = this.resolveNode(backendNodeId, this.nonce).finally(() => {
       this.pending.delete(read)
@@ -110,7 +126,7 @@ class CdpHydrationChannel {
   private async resolveNode(backendNodeId: number, nonce: string): Promise<void> {
     try {
       const described = await this.session.send('DOM.describeNode', { backendNodeId, depth: 1 })
-      if (describedNodeCarriesNonce(field(described, 'node'), nonce)) this.nonceNodeBlocked += 1
+      if (describedNodeCarriesNonce(cdpObj(described).node, nonce)) this.nonceNodeBlocked += 1
     } catch (err) {
       // A detached / unreadable violating node is counted (`unresolved`), never treated as bound.
       this.resolutionFailures += 1
@@ -141,11 +157,11 @@ type HydrationCspProbe =
  */
 export async function attachHydrationCspProbe(
   context: unknown,
-  page: unknown,
+  page: object,
   nonce: string | null,
 ): Promise<HydrationCspProbe> {
   try {
-    const session = await openCdpEventSession(context, page)
+    const session = await hostCdpSessionOf(context, page)
     if (session === null) return { kind: 'unavailable', reason: 'cdp_session_unavailable' }
     const channel = new CdpHydrationChannel(session, nonce)
     session.on('Network.requestWillBeSent', p => channel.observeRequest(p))
@@ -160,6 +176,20 @@ export async function attachHydrationCspProbe(
   } catch (err) {
     return { kind: 'unavailable', reason: `cdp_attach_failed: ${errorText(err)}` }
   }
+}
+
+/** `report` plus each refused origin's initiator split; unchanged when the visit has no CDP channel. */
+export function withDeniedInitiators(
+  probe: HydrationCspProbe,
+  report: RuntimeBrowserSubresources,
+): RuntimeBrowserSubresources {
+  if (probe.kind !== 'cdp') return report
+  const { channel } = probe
+  const deniedInitiators = report.denied.map(({ origin }) => ({
+    origin,
+    ...channel.initiatorsOf(origin),
+  }))
+  return { ...report, deniedInitiators }
 }
 
 interface HydrationCycle {
@@ -201,10 +231,9 @@ async function pageHydrationCycle(reveal: boolean): Promise<HydrationCycle> {
 }
 
 function isHydrationCycle(value: unknown): value is HydrationCycle {
+  const { revealed, mutations, complete } = cdpObj(value)
   return (
-    typeof field(value, 'revealed') === 'number' &&
-    typeof field(value, 'mutations') === 'number' &&
-    typeof field(value, 'complete') === 'boolean'
+    typeof revealed === 'number' && typeof mutations === 'number' && typeof complete === 'boolean'
   )
 }
 

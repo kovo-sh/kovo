@@ -13,7 +13,7 @@ import {
 } from '../src/server/boundary/browser/scoped-browser-chromium-pool.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { IsolatedBrowserHost } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
-import { scopedContextOptions } from '../src/server/boundary/browser/session-seed.ts'
+import { scopedContextOptions } from '../src/server/boundary/browser/browser-session-hydration.ts'
 import type {
   BrowserVisitRequest,
   PlaywrightBrowserLike,

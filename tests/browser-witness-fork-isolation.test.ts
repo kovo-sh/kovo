@@ -2,7 +2,7 @@
  * Browser visits inside a lab fork, over real loopback sockets and (where the node has one) real Chromium: every hop of
  * a fork's page, the redirect hops Chromium sends through its proxy included, reaches that fork alone, on its own jar;
  * the page gets the exact upstream bytes; the visit guard still judges a fork's hops; and what a fork does not serve is
- * refused, never sent to the live target.
+ * refused, never sent to the live target. Every host reader of a page shares its one CDP session.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -22,6 +22,10 @@ import {
 } from '../src/server/boundary/browser/launch.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser-types.ts'
+import type { LiveRoundTap } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
+import { liveJarScopeOf } from '../src/server/boundary/browser/scoped-browser-live-page-jar.ts'
+import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { BrowserRequestGuard } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
 import { browserRoutesIn } from '../src/server/boundary/egress/wire-target.ts'
@@ -210,6 +214,184 @@ describe('a scoped browser visit inside a lab fork (real Chromium)', () => {
       message: /fork_dial_invalid/,
     })
     assert.deepEqual(live.seen, [])
+  })
+})
+
+/** One copy of an app whose page spells out `document.cookie` on click (dotted: the lease redacts jar values) and tries to leave for the `localhost` spelling. */
+async function startLiveCopy(t: TestContext, name: string) {
+  const seen: Seen[] = []
+  const { origin } = await listenDisposable(t, (req, res) => {
+    const { host = '', cookie = '' } = req.headers
+    seen.push({ line: `${req.method} ${req.url}`, host, cookie })
+    const { pathname, port } = new URL(req.url ?? '/', `http://${host}`)
+    if (pathname === '/alias')
+      return void res.writeHead(307, { location: `http://localhost:${port}/landed` }).end()
+    if (pathname === '/rotate')
+      return void res.writeHead(200, { 'set-cookie': `at=${name}-rotated; Path=/` }).end('ok')
+    if (pathname === '/chunk.js')
+      return void res
+        .writeHead(200, {
+          'content-type': 'text/javascript',
+          'cache-control': 'public, max-age=31536000, immutable',
+        })
+        .end(`document.getElementById('chunk').textContent = 'script of ${name.toUpperCase()}'`)
+    res
+      .writeHead(200, { 'content-type': 'text/html', 'set-cookie': `at=${name}; Path=/` })
+      .end(
+        `<!doctype html><button onclick="out.textContent = [...document.cookie].join('.')">show</button>` +
+          `<p id="out"></p><p id="chunk"></p><script src="/chunk.js"></script>`,
+      )
+  })
+  return { origin, seen }
+}
+
+const viewerOn = (origin: string) =>
+  ({
+    ...{ id: 'p_viewer', handle: 'viewer', roleLabel: 'viewer', tenantRef: 'org-a' },
+    ...{ originAllowlist: [origin], canaryMarkers: [], authKind: 'cookie', headerName: 'Cookie' },
+    secret: 'viewersession=forkLiveViewerSecret42',
+  }) as unknown as ResolvedPersona
+
+describe('a live persona page inside a lab fork (real Chromium)', () => {
+  test("a fork's page lives on that fork alone: jar, rotations, scripts, and no way back to live", async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const [live, fork] = await Promise.all([startLiveCopy(t, 'live'), startLiveCopy(t, 'fork')])
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
+    const browser = new ScopedBrowser(broker, { launchBrowser })
+    t.after(async () => {
+      await browser.close()
+      await broker.closeTransport()
+    })
+    const grant = makeLabGrant(live.origin, {
+      ...{ tier: 3, maxRpsPerOrigin: 1_000 },
+      canRead: o => o === live.origin || o === live.origin.replace('127.0.0.1', 'localhost'),
+      personas: new Map([['viewer', viewerOn(live.origin)]]),
+    }) as unknown as Grant
+    const runId = `run-${randomUUID()}`
+    const rotated = new Set<(origin: string) => void>()
+    let ticks = 0
+    const tap: LiveRoundTap = {
+      scopeRef: 'r1',
+      assignment: { kind: 'bound', assignmentId: 'a1' },
+      jarFork: () => ({ kind: 'round' }),
+      tick: () => (ticks += 1),
+      commit: () => null,
+      beforeSend: async () => undefined,
+      onUnrecorded: () => undefined,
+      onJarRotated: listener => {
+        rotated.add(listener)
+        return () => void rotated.delete(listener)
+      },
+    }
+    const open = (universe: LoginUniverse) =>
+      browser.openLivePage(
+        {
+          ...{ persona: 'viewer', runId, universe, quiesceOf: HOP_LEASE_ONLY },
+          ...{ requestGuard: UNGUARDED_REQUESTS, dialogNonces: [], onExchange: null },
+          ...{ scrub: (text: string) => text, entry: { kind: 'navigate' } as const },
+          jar: { jar: 'round', tap },
+        },
+        grant,
+        AbortSignal.timeout(20_000),
+      )
+    const inFork = forkOf(dialOf('f1', fork.origin, live.origin))
+    const { page } = await open(inFork)
+    const text = async (p: typeof page, id: string) => (await p.locator(id).textContent()) ?? ''
+    const cookies = async (p: typeof page) => {
+      await p.locator('button').click()
+      return (await text(p, '#out')).replaceAll('.', '')
+    }
+    await page.goto(`${live.origin}/`)
+    assert.equal(page.url(), `${live.origin}/`)
+    assert.equal(await text(page, '#chunk'), 'script of FORK')
+    assert.match(await cookies(page), /at=fork$/)
+
+    // A round hop on the fork's jar rotates the cookie: the open page follows its own fork's jar.
+    const { status } = await broker.executeHttp(
+      {
+        ...{ origin: live.origin, method: 'GET', pathAndQuery: '/rotate', persona: 'viewer' },
+        ...{ hopCustody: 'isolated_prove', egress: { plane: 'script_http', roundId: 'r1' } },
+        ...liveJarScopeOf(runId, tap, tap.scopeRef, inFork),
+      } as Parameters<typeof broker.executeHttp>[0],
+      grant,
+      AbortSignal.timeout(5_000),
+    )
+    assert.equal(status, 200)
+    for (const listener of rotated) listener(live.origin)
+    await t.waitFor(async () => assert.match(await cookies(page), /at=fork-rotated$/))
+
+    // The other spelling of the loopback host is the live target: granted, and still never reached from a fork.
+    await page.goto(`${live.origin}/alias`).catch(() => null)
+    assert.ok(fork.seen.some(s => s.line === 'GET /alias'))
+    assert.equal(live.seen.length, 0)
+
+    // TP twin: the same page of the same round on the live target has its own jar and script, and follows the redirect.
+    const twin = (await open(CANONICAL_LOGIN)).page
+    await twin.goto(`${live.origin}/`)
+    assert.equal(await text(twin, '#chunk'), 'script of LIVE')
+    assert.match(await cookies(twin), /at=live$/)
+    await twin.goto(`${live.origin}/alias`)
+    assert.ok(live.seen.some(s => s.line === 'GET /landed'))
+    assert.ok(!live.seen.some(s => s.cookie.includes('at=fork')), "no fork's session rides a live hop")
+  })
+})
+
+describe('the one CDP session of a page (real Chromium)', () => {
+  test('every host reader of a visited or live page shares it, armed for execution or not', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { origin } = await startLiveCopy(t, 'live')
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
+    const opened: object[] = []
+    const browser = new ScopedBrowser(broker, {
+      launchBrowser: async () => {
+        const real = await launchBrowser()
+        const newContext = real.newContext.bind(real)
+        real.newContext = async (...args) => {
+          const context = await newContext(...args)
+          const cdp = context as unknown as { newCDPSession(page: object): Promise<unknown> }
+          const attach = cdp.newCDPSession.bind(cdp)
+          cdp.newCDPSession = page => {
+            opened.push(page)
+            return attach(page)
+          }
+          return context
+        }
+        return real
+      },
+    })
+    t.after(async () => {
+      await browser.close()
+      await broker.closeTransport()
+    })
+    const grant = makeLabGrant(origin, { tier: 3, maxRpsPerOrigin: 1_000 }) as unknown as Grant
+    const nonce = 'oneSessionNonce0123456789abcdefABCDEF'
+    const visit = await browser.visitPage(
+      {
+        ...{ origin, pathAndQuery: '/', timeoutMs: 15_000, attestationNonce: nonce },
+        requestGuard: UNGUARDED_REQUESTS,
+      },
+      grant,
+      AbortSignal.timeout(20_000),
+    )
+    assert.equal(opened.length, 1)
+    assert.equal(visit.hydration.quiescence.kind, 'quiesced')
+    assert.equal(visit.hydration.csp.kind, 'observed', 'the shared session feeds the CSP channel')
+    assert.equal(visit.attestation?.shortAlias.status, 'intact', 'and the execution binding')
+
+    const { page, navCustody } = await browser.openLivePage(
+      {
+        ...{ persona: null, runId: null, universe: CANONICAL_LOGIN, quiesceOf: HOP_LEASE_ONLY },
+        ...{ requestGuard: UNGUARDED_REQUESTS, dialogNonces: [nonce], onExchange: null },
+        ...{ scrub: (text: string) => text, entry: { kind: 'navigate' } as const },
+        jar: { jar: 'lease' },
+      },
+      grant,
+      AbortSignal.timeout(20_000),
+    )
+    await page.goto(`${origin}/`)
+    assert.equal(navCustody.execWitness().kind, 'armed')
+    assert.equal(opened.length, 2)
+    assert.equal(new Set(opened).size, 2, 'one per page')
   })
 })
 

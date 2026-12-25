@@ -37,6 +37,8 @@ export type EgressScope =
 /** Where the hop is really dialed, whatever its URL says. */
 export type EgressDialTarget =
   | { readonly kind: 'fork'; readonly forkId: string }
+  /** A fork's hop sent to another spelling of its target's loopback host: no forwarder serves that, the live target does. */
+  | { readonly kind: 'fork_escape'; readonly forkId: string; readonly origin: string }
   | {
       readonly kind: 'pinned'
       readonly origin: string
@@ -98,6 +100,7 @@ export type EgressRefusalCode =
   | 'read_only_write_refused'
   | 'opaque_live_tunnel'
   | 'untapped_page_ws'
+  | 'fork_escape'
   | 'forkability_unsettled'
 
 /** Proof that a judge admitted `hop`; dialers take this, never a bare hop. */

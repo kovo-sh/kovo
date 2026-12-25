@@ -17,6 +17,7 @@
  *  FP   clean twin: an anonymous page hop commits as `anonymous` with a null credential fingerprint and no credential
  *       header, so it can never stand in for an authenticated principal; a raw-bytes hop is never committed.
  */
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -243,7 +244,6 @@ interface PageReq {
 }
 
 const noopContext: WireTapContext = {
-  addInitScript: async () => undefined,
   route: async () => undefined,
 }
 
@@ -704,7 +704,7 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
       // The live page's own scope; its hop enters on a per-hop lease (`HOP_LEASE_ONLY`: no worker on the hop).
       const h = harness({
         persona: 'owner',
-        brokerScope: liveJarScopeOf(core.runId, tapRound, tapRound.scopeRef),
+        brokerScope: liveJarScopeOf(core.runId, tapRound, tapRound.scopeRef, CANONICAL_LOGIN),
       })
       assert.deepEqual(await tap(h.site, { method: 'POST', postData: '{}' }), ['fulfill:200'])
       // `HOP_LEASE_ONLY` stamps the page hop's host custody: a non-round page hop is a shared explore hop.
@@ -726,10 +726,10 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
     const tapRound = openPlaywrightRoundRecorder(core, state)
     assert.deepEqual(tapRound.assignment, { kind: 'unavailable', reason: 'test_no_round_broker' })
     assert.throws(
-      () => liveJarScopeOf(core.runId, tapRound, tapRound.scopeRef),
+      () => liveJarScopeOf(core.runId, tapRound, tapRound.scopeRef, CANONICAL_LOGIN),
       /live_page_round_jar_unbound: test_no_round_broker/,
     )
     // A `lease` jar keys its own session handle (no round assignment).
-    assert.deepEqual(liveJarScopeOf(null, null, 'lp_x'), { runId: undefined, session: 'lp_x' })
+    assert.deepEqual(liveJarScopeOf(null, null, 'lp_x', CANONICAL_LOGIN), { runId: undefined, session: 'lp_x' })
   })
 })

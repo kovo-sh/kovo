@@ -13,7 +13,7 @@ import {
   matchLabVendorHost,
   NO_LAB_VENDOR_ROUTES,
 } from '../egress/lab-vendor-route.ts'
-import type { TappedNavigation } from './wire-tap-document-load.ts'
+import type { TappedNavigation } from './browser-session-hydration.ts'
 import { deniedRequestOf } from './wire-tap-nav-ledger.ts'
 import { wireGuardRefuses } from './wire-tap-request-guard.ts'
 import type { TappedBody } from './wire-tap-resource-types.ts'

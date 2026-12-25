@@ -11,6 +11,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import { BrokerDenied } from '../transport/broker.ts'
 import type { LiveJarBinding, LiveRoundTap } from './scoped-browser-live-page-types.ts'
 import type { WireTapBrokerScope } from './wire-tap.ts'
@@ -39,23 +40,24 @@ export function livePageJarOf(
   runId: string | null,
   binding: LiveJarBinding,
   persona: string | null,
+  universe: LoginUniverse,
 ): LivePageJar {
   switch (binding.jar) {
     case 'lease': {
       const session = leaseSessionHandle()
-      return { session, scope: liveJarScopeOf(runId, null, session), owner: 'lease' }
+      return { session, scope: liveJarScopeOf(runId, null, session, universe), owner: 'lease' }
     }
     case 'round': {
       const tap = binding.tap
       if (persona !== null)
         return {
           session: tap.scopeRef,
-          scope: liveJarScopeOf(runId, tap, tap.scopeRef),
+          scope: liveJarScopeOf(runId, tap, tap.scopeRef, universe),
           owner: 'round',
         }
       const session = leaseSessionHandle()
       // A `kovo.diff` phase fork already names the round as its parent; a page outside one forks it under `default`.
-      const scope = { forkFromRound: tap.scopeRef, ...liveJarScopeOf(runId, tap, session) }
+      const scope = { forkFromRound: tap.scopeRef, ...liveJarScopeOf(runId, tap, session, universe) }
       return { session, scope, owner: 'lease' }
     }
     default:
@@ -68,14 +70,19 @@ export function livePageJarOf(
  * round's assignment (the one its `kovo.http` hops and `user.loginAs` mints ride), on any admission: a per-hop lease
  * presents no worker, so the scope must. A `lease` jar (its own session handle) carries none. A round page opened in a
  * `kovo.diff` `control` / `probe` phase (`round.jarFork()`, read in the opener's async context) rides the broker's fork
- * of the round jar: `sessionGroupRole` + `forkFromRound` (the round's session handle).
+ * of the round jar: `sessionGroupRole` + `forkFromRound` (the round's session handle). In a lab fork the scope carries the
+ * fork's dial, so its hops, their jar mirror and the rotation re-mirror all read that fork's own jar.
  */
 export function liveJarScopeOf(
   runId: string | null,
   round: LiveRoundTap | null,
   session: string,
+  universe: LoginUniverse,
 ): WireTapBrokerScope {
-  const scope = { runId: runId ?? undefined, session, ...roundJarAssignmentOf(round) }
+  const scope = {
+    ...{ runId: runId ?? undefined, session, ...roundJarAssignmentOf(round) },
+    ...(universe.kind === 'fork' ? { forkDial: universe.dial } : {}),
+  }
   if (round === null) return scope
   const fork = round.jarFork()
   switch (fork.kind) {

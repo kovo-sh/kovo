@@ -14,7 +14,6 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
-import { CANONICAL_LOGIN } from '../../broker-session-isolation.ts'
 import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
@@ -51,7 +50,11 @@ import type {
   ScopedLivePage,
   ScopedLiveResponse,
 } from './scoped-browser-live-page-types.ts'
-import { validateSafeSelector, wireTapDeps } from './scoped-browser-request-policy.ts'
+import {
+  forkConfinedGrant,
+  validateSafeSelector,
+  wireTapDeps,
+} from './scoped-browser-request-policy.ts'
 import {
   assertBrowserTierEnabled,
   resolveVisitTimeoutMs,
@@ -87,15 +90,16 @@ import {
   scopedContextOptions,
   seededContextOptions,
 } from './browser-session-hydration.ts'
-import { openCdpEventSession } from './subresource-initiator-tally.ts'
+import { hostCdpSessionOf } from './browser-witness-cdp.ts'
 import {
+  CdpNavRequestListener,
   deniesOrigin,
   isSubmitRequest,
   WireTapNavLedger,
+  type CdpNavAttach,
   type RootNavAttempt,
 } from './wire-tap-nav-ledger.ts'
 import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-live-page-entry.ts'
-import { CdpNavRequestListener, type CdpNavAttach } from './cdp-nav-request-listener.ts'
 import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
 import { tearDownLivePage } from './scoped-browser-live-page-teardown.ts'
 import { livePageJarOf } from './scoped-browser-live-page-jar.ts'
@@ -183,9 +187,6 @@ function asLivePlaywrightContext(raw: unknown): BrowserContext {
 /** The WireTap's context view; its route runs behind the lease's sealed entry (a `navigate` lease passes through). */
 function tapContextOf(context: BrowserContext, entry: LiveEntryCustody): WireTapContext {
   return {
-    addInitScript: async script => {
-      await context.addInitScript(script)
-    },
     route: async (url, handler) => {
       await context.route(url, route =>
         hopRequestStore.run(route.request(), () => entry.route(route, handler)),
@@ -202,11 +203,11 @@ function tapContextOf(context: BrowserContext, entry: LiveEntryCustody): WireTap
  */
 async function disableHttpCache(
   context: unknown,
-  page: unknown,
+  page: object,
 ): Promise<
   { readonly kind: 'disabled' } | { readonly kind: 'unavailable'; readonly reason: string }
 > {
-  const session = await openCdpEventSession(context, page)
+  const session = await hostCdpSessionOf(context, page)
   if (session === null) return { kind: 'unavailable', reason: 'page_exposes_no_cdp_session' }
   await session.send('Network.enable')
   await session.send('Network.setCacheDisabled', { cacheDisabled: true })
@@ -220,15 +221,18 @@ async function disableHttpCache(
 export async function openIsolatedLivePage(
   host: IsolatedBrowserHost,
   req: LivePageRequest,
-  grant: Grant,
+  pageGrant: Grant,
   signal: AbortSignal,
 ): Promise<LivePageSession> {
+  const { universe } = req
+  const grant =
+    universe.kind === 'fork' ? forkConfinedGrant(pageGrant, universe.dial) : pageGrant
   const tier = assertBrowserTierEnabled(grant)
   signal.throwIfAborted()
   const round = req.jar.jar === 'round' ? req.jar.tap : null
   // Every page hop, the jar mirror and the rotation re-mirror ride this one key (fails closed on an unbound round jar);
   // its session handle is the custody `jarRef` (an anonymous round page rides its own fork of the round jar).
-  const jar = livePageJarOf(req.runId, req.jar, req.persona)
+  const jar = livePageJarOf(req.runId, req.jar, req.persona, universe)
   const jarScope = jar.scope
   // A round lease's hops commit (and run their pre-send hook) in the async context that opened the lease: the opener's
   // `kovo.diff` phase owns the page (it closes with the phase), so the round attributes its hops to that phase.
@@ -366,7 +370,7 @@ export async function openIsolatedLivePage(
       acquire: () =>
         host.createVisitLoopbackProxy({
           grant,
-          universe: CANONICAL_LOGIN,
+          universe,
           tier,
           allowLocalLab,
           assetScope,

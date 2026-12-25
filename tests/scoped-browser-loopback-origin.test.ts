@@ -28,7 +28,6 @@ const OTHER_LOOPBACK = 'http://127.0.0.1:13102'
 const FOREIGN = 'https://foreign.example'
 const PLAINTEXT_PUBLIC = 'http://public.example'
 const noopContext: WireTapContext = {
-  addInitScript: async () => undefined,
   route: async () => undefined,
 }
 

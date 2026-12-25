@@ -11,6 +11,7 @@
  *  Parity:      a credentialed persona's page keeps riding the round jar itself; an anon page's own jar is released on
  *               the lease's teardown, a round jar never is.
  */
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { NO_LIVE_LEASE } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
@@ -151,10 +152,10 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
       const tap = roundTap()
       const round = { jar: 'round', tap } as const
       // The round's own anonymous jar carries a cookie the anon `user.fetch` hops earned before the pages opened.
-      const roundScope = liveJarScopeOf(RUN, tap, tap.scopeRef)
+      const roundScope = liveJarScopeOf(RUN, tap, tap.scopeRef, CANONICAL_LOGIN)
       await h.send('/set/seed/r0', roundScope)
-      const p1 = livePageJarOf(RUN, round, null)
-      const p2 = livePageJarOf(RUN, round, null)
+      const p1 = livePageJarOf(RUN, round, null, CANONICAL_LOGIN)
+      const p2 = livePageJarOf(RUN, round, null, CANONICAL_LOGIN)
       assert.notEqual(p1.session, p2.session, 'each anon page mints its own jar handle')
       assert.notEqual(p1.session, tap.scopeRef)
       assert.equal(p1.owner, 'lease')
@@ -177,12 +178,12 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
   })
 
   test('clean twin: one page (one jarRef) as both variant and control still rejects (0 FP)', () => {
-    const page = custodyOf(livePageJarOf(RUN, { jar: 'round', tap: roundTap() }, null).session)
+    const page = custodyOf(livePageJarOf(RUN, { jar: 'round', tap: roundTap() }, null, CANONICAL_LOGIN).session)
     assert.equal(armBinding(page, page), 'redirect_browser_nav_witness_not_isolated_chromium')
     // Two credentialed pages share the round jar: never reported isolated.
     const tap = roundTap()
-    const o1 = livePageJarOf(RUN, { jar: 'round', tap }, 'owner')
-    const o2 = livePageJarOf(RUN, { jar: 'round', tap }, 'owner')
+    const o1 = livePageJarOf(RUN, { jar: 'round', tap }, 'owner', CANONICAL_LOGIN)
+    const o2 = livePageJarOf(RUN, { jar: 'round', tap }, 'owner', CANONICAL_LOGIN)
     assert.equal(
       armBinding(custodyOf(o1.session), custodyOf(o2.session)),
       'redirect_browser_nav_witness_not_isolated_chromium',
@@ -191,10 +192,10 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
 
   test("a credentialed page keeps riding the round jar itself (its logins are the round's)", () => {
     const tap = roundTap()
-    const owner = livePageJarOf(RUN, { jar: 'round', tap }, 'owner')
+    const owner = livePageJarOf(RUN, { jar: 'round', tap }, 'owner', CANONICAL_LOGIN)
     assert.deepEqual(owner, {
       session: tap.scopeRef,
-      scope: liveJarScopeOf(RUN, tap, tap.scopeRef),
+      scope: liveJarScopeOf(RUN, tap, tap.scopeRef, CANONICAL_LOGIN),
       owner: 'round',
     })
     assert.equal(owner.scope.forkFromRound, undefined)
@@ -229,6 +230,7 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
       const req: LivePageRequest = {
         persona,
         runId: RUN,
+        universe: CANONICAL_LOGIN,
         quiesceOf: HOP_LEASE_ONLY,
         requestGuard: UNGUARDED_REQUESTS,
         dialogNonces: [],

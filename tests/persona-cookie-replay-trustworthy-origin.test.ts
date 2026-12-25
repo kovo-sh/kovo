@@ -11,7 +11,7 @@ import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 
 import { assembleJsonLoginSession } from '../src/server/boundary/auth/persona-auth-json-bundle.ts'
-import { filterCookiesForOrigin } from '../src/server/boundary/browser/session-seed.ts'
+import { filterCookiesForOrigin } from '../src/server/boundary/browser/browser-session-hydration.ts'
 import {
   frameForSessionOrigin,
   isTrustworthyCookieOrigin,

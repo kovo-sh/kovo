@@ -9,6 +9,7 @@
  *
  * A fork is jar-only: it rides the persona's existing upstream session (never an isolated `control` login).
  */
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { liveJarScopeOf } from '../src/server/boundary/browser/scoped-browser-live-page-jar.ts'
@@ -92,7 +93,7 @@ function roundTap() {
   const state = { session: 'r1:7', exchanges: [], seq: 0 } as unknown as RoundState
   const tap = openPlaywrightRoundRecorder(core, state)
   /** The page scope a `user.newPage()` opened in the calling async context rides. */
-  const pageScope = () => liveJarScopeOf(RUN, tap, tap.scopeRef)
+  const pageScope = () => liveJarScopeOf(RUN, tap, tap.scopeRef, CANONICAL_LOGIN)
   return { tap, pageScope }
 }
 

@@ -2,7 +2,7 @@
  * Deep Audit R2 L05 regressions (browser boundary):
  *  - P0-1: the `safe_interactive` destructive guard resolves the effective verb through the canonical
  *    `detectMethodOverride` (header / `_method` carriers) and never matches URL paths against vocabulary.
- *  - P0-3: the WireTap static-chunk cache is partitioned by `(personaId, origin, url)` and never stores
+ *  - P0-3: the WireTap static-chunk cache is partitioned by `(forkId, personaId, origin, url)` and never stores
  *    credential-varying (`Vary: Cookie|Authorization|*`) or private / no-store responses.
  */
 import assert from 'node:assert/strict'
@@ -25,6 +25,7 @@ import type {
   PublicAddress,
   RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
+import type { RuntimeForkDial } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
@@ -98,7 +99,6 @@ const deps: WireTapDeps = {
   resolvePersona: resolvePersonaForBrowserRequest,
 }
 const noopContext: WireTapContext = {
-  addInitScript: async () => undefined,
   route: async () => undefined,
 }
 
@@ -150,7 +150,7 @@ function harness(runId: string, respHeaders: Record<string, string>) {
     audit: () => undefined,
     personas: new Map(PERSONAS.map(p => [p.handle, p])),
   }
-  const site = (persona: string | undefined): WireTapSite => ({
+  const site = (persona: string | undefined, forkDial?: RuntimeForkDial): WireTapSite => ({
     broker,
     grant,
     tier: 2,
@@ -158,7 +158,7 @@ function harness(runId: string, respHeaders: Record<string, string>) {
     assetScope: undefined,
     pageOrigin: APP,
     persona,
-    brokerScope: { runId },
+    brokerScope: { runId, forkDial },
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [],
@@ -168,7 +168,10 @@ function harness(runId: string, respHeaders: Record<string, string>) {
     onDenied: () => undefined,
     onRecord: () => undefined,
   })
-  const load = async (persona: string | undefined): Promise<string> => {
+  const load = async (
+    persona: string | undefined,
+    forkDial?: RuntimeForkDial,
+  ): Promise<string> => {
     let body = ''
     const route: WireTapRoute = {
       request: () => ({
@@ -187,7 +190,7 @@ function harness(runId: string, respHeaders: Record<string, string>) {
         body = String(response.body ?? '')
       },
     }
-    await interceptBrowserRequest(route, noopContext, deps, site(persona))
+    await interceptBrowserRequest(route, noopContext, deps, site(persona, forkDial))
     return body
   }
   return { calls, load }
@@ -209,6 +212,21 @@ describe('WireTap static-chunk cache never crosses personas', () => {
         ['alice', 'bob'],
         'each persona fetches once; replays stay inside its own partition',
       )
+    } finally {
+      runAllRunDisposers(runId)
+    }
+  })
+
+  test("a live chunk is never replayed into a lab fork's page, on the same grant and run", async () => {
+    const runId = 'run-da2-chunk-fork'
+    try {
+      const { calls, load } = harness(runId, { 'cache-control': 'public, immutable' })
+      assert.equal(await load('alice'), 'self.persona="alice"')
+      // No forwarder serves this https origin, so a hop that misses the cache is refused: only a replay has a body.
+      const dial = { forkId: 'f1', loopbackOrigin: 'http://127.0.0.1:9', canonicalOrigin: APP }
+      assert.equal(await load('alice', dial), '')
+      assert.equal(await load('alice'), 'self.persona="alice"')
+      assert.equal(calls.length, 1)
     } finally {
       runAllRunDisposers(runId)
     }

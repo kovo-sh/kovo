@@ -36,7 +36,7 @@ import {
   bindRootDocumentPage,
   documentLoadOf,
   tappedNavigationOf,
-} from '../src/server/boundary/browser/wire-tap-document-load.ts'
+} from '../src/server/boundary/browser/browser-session-hydration.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import type {
@@ -160,7 +160,6 @@ function fakeRoute(r: FakeRequest): WireTapRoute {
 }
 
 const noopContext: WireTapContext = {
-  addInitScript: async () => undefined,
   route: async () => undefined,
 }
 
@@ -358,7 +357,6 @@ describe('genuine Chromium form POST navigation (real Chromium)', () => {
     const calls: BrokerCall[] = []
     const exchanges: BrokerExchangeResult[] = []
     const seam: WireTapContext = {
-      addInitScript: s => ctx.addInitScript(s),
       route: (url, handler) =>
         ctx.route(url, route => {
           const r = route.request()

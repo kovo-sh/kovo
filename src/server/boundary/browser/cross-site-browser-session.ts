@@ -55,10 +55,13 @@ import {
 } from './launch.ts'
 import type { ChromiumPlaywrightLauncher, PlaywrightBrowser, PlaywrightLivePage } from './launch.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
-import { scopedContextOptions } from './session-seed.ts'
 import { assertBrowserTierEnabled } from './scoped-browser-visit-validation.ts'
 import { custodyCookieOfRecord } from '../custody/session-snapshot-codec.ts'
-import { filterCookiesForOrigin, pageCookieOf } from './session-seed.ts'
+import {
+  filterCookiesForOrigin,
+  pageCookieOf,
+  scopedContextOptions,
+} from './browser-session-hydration.ts'
 import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.ts'
 
 export type { CrossSiteOriginPageSession, CrossSiteSessionCookie }

@@ -222,7 +222,6 @@ function makeTapSite(opts: { harvest?: boolean; responseMedia?: string; response
 }
 
 const noopContext: WireTapContext = {
-  addInitScript: async () => undefined,
   route: async () => undefined,
 }
 

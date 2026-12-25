@@ -14,6 +14,7 @@
  * option, a stored inline payload attests on a clean URL, a fragment-delivered DOM payload and a `page.route` lease are
  * tainted, the live surface exposes no `addInitScript`, and a lease opened before any mint stays unarmed.
  */
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { attestorHelper, FEED, liveRound, type CredentialOf } from './helpers/live-witness-round.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -317,6 +318,7 @@ describe('live lease auto-arms the host C-8 binding (real Chromium, loopback app
     if (runtime === null) throw new Error('runtime unbound')
     return runtime.openLivePage('viewer', {
       signal: new AbortController().signal,
+      universe: CANONICAL_LOGIN,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: UNGUARDED_REQUESTS,
       dialogNonces: nonces,

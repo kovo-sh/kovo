@@ -24,6 +24,7 @@ import type {
   SealedEntryDocument,
 } from '../../../boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../../../boundary/browser/wire-tap.ts'
+import { CANONICAL_LOGIN } from '../../../broker-session-isolation.ts'
 import { assertNever } from '../../../run-status.ts'
 import { createHostVerifiedExchangeWitness, evaluateHeaderContract } from '../../../kernel/index.ts'
 import { wireHeaderValues, type WitnessedWireExchange } from '../../../kernel/wire-leaves.ts'
@@ -152,6 +153,7 @@ async function renderArm(
   try {
     page = await runtime.openLivePage(persona, {
       signal,
+      universe: CANONICAL_LOGIN,
       // Replaced by the round's own admission (`forRound` -> `withBrowserQuiesce`).
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: seal.requestGuard,
