@@ -170,6 +170,7 @@ async function discover(served: Readonly<Record<string, Served>>, notFoundLink =
       staticRowsByOrigin: {},
       prepassRequestsUsed: 0,
       observedPathsByOrigin: {},
+      rootServiceDescPathsByOrigin: {},
     },
   } as unknown as RuntimeSpecDiscoveryParams
   await runRuntimeDeclaredSpecDiscovery(params)
@@ -194,7 +195,7 @@ describe('runRuntimeDeclaredSpecDiscovery over standard web links', () => {
       summary.specs.map(s => s.path),
       ['/contract/v1.json'],
     )
-    assert.equal(probed.at(-1), '/contract/v1.json')
+    assert.equal(probed[probed.indexOf('/api-docs') + 1], '/contract/v1.json')
   })
 
   it('walks /.well-known/api-catalog -> item -> service-desc', async () => {
