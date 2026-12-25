@@ -117,7 +117,12 @@ function round(w: Write): CausalProofRequest {
   return {
     family: 'browser_exec',
     delivery: 'authorized_stored_write',
-    ledger: rows.map(([exchangeId, raw], i) => ({ origin: ORIGIN, ...raw, exchangeId, seq: i + 1 })),
+    ledger: rows.map(([exchangeId, raw], i) => ({
+      origin: ORIGIN,
+      ...raw,
+      exchangeId,
+      seq: i + 1,
+    })),
     write: 'write-load',
     probe: 'view-load',
     controlTwin: 'twin-load',
@@ -146,7 +151,10 @@ function liveAndReplay(request: CausalProofRequest) {
   })
   assert.ok(read.ok, JSON.stringify(read))
   for (const secret of SECRETS)
-    assert.ok(!bodies.some(b => b.includes(secret)), 'a credential value reached the stored capsule')
+    assert.ok(
+      !bodies.some(b => b.includes(secret)),
+      'a credential value reached the stored capsule',
+    )
   const replay = evaluateSnapshot(read.snapshot)
   assert.ok(replay)
   const { confirmed, reasonCode, reason } = replay

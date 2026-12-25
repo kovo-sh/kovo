@@ -23,7 +23,9 @@ interface PairShield {
 /** `text` (one urlencoded value spelling) sealed over its decoded value and spelled urlencoded again. */
 const sealSpelling = (text: string, seal: CredentialSlotSeal): string => {
   const decoded = new URLSearchParams(`v=${text}`).get('v') ?? ''
-  return decoded === REDACTED ? text : new URLSearchParams([['', seal(decoded)]]).toString().slice(1)
+  return decoded === REDACTED
+    ? text
+    : new URLSearchParams([['', seal(decoded)]]).toString().slice(1)
 }
 
 /** One `&` segment with its value sealed when `redact()` would drop its `name=`; `null`: leave it to `redact()`. */
