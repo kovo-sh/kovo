@@ -9,6 +9,7 @@
  * backfilled hop vetoes but never corroborates (a declared rank never credits a replay).
  */
 import type { VerifiedSoftWitness } from '../../core/auth/persona-rank.ts'
+import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
   assessSoftDenial,
@@ -27,7 +28,6 @@ import type {
 
 const norm = (s: string | null | undefined): string =>
   typeof s === 'string' ? s.trim().toLowerCase() : ''
-const normOrigin = (s: string): string => s.trim().toLowerCase().replace(/\/+$/, '')
 
 /**
  * A recorded response as the kernel's leaf owner reads it (`responseLeaves`): raw body text plus decoded JSON, a
@@ -105,7 +105,7 @@ export function provenSoftDenial(
   if (tx.kind === 'truncated') return { ok: false, code: 'soft_denial_skeleton_undecodable' }
   const standing = splitStanding(w, tx.backfilled)
   if (standing === null) return { ok: false, code: 'soft_denial_candidate_ineligible' }
-  const origin = normOrigin(w.origin),
+  const origin = normalizeOrigin(w.origin),
     roundIds = new Set(input.allExchanges.map(e => e.exchangeId))
   // Transcript hops first; the witness's own minted snapshots (host-order stamped) win for the same exchange id.
   const ledger = new Map<string, RecordedRequestExchange>()
@@ -118,7 +118,7 @@ export function provenSoftDenial(
     if (!roundIds.has(e.exchangeId)) ledger.set(e.exchangeId, e)
   const recorded = [...ledger.values()].sort((a, b) => a.timestampMs - b.timestampMs)
   const round = [...input.allExchanges]
-    .filter(e => normOrigin(e.origin) === origin)
+    .filter(e => normalizeOrigin(e.origin) === origin)
     .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
     .map((e): RecordedRequestExchange => ({
       exchangeId: e.exchangeId,

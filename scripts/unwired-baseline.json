@@ -86,10 +86,7 @@
     "src/server/storage/repos/findings.ts::floorEnvelopeTrustForFinding",
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-    "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
-    "src/server/verify/inline/role-premise-projection.ts::buildHostRolePremisesFromPolicy",
-    "src/server/verify/inline/role-premise-projection.ts::canonicalizePremiseOpKey",
-    "src/server/verify/inline/role-premise-projection.ts::routeHintParts"
+    "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential"
   ],
   "ticketedAdditions": [
     {
@@ -193,24 +190,6 @@
       "owner": "c104a-w0-c2-webauthn-mint",
       "ticket": "C104A-W1-WEBAUTHN-MINT-WIRING",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/role-premise-projection.ts::buildHostRolePremisesFromPolicy",
-      "owner": "djbl-s4-delete-audit-syntax",
-      "ticket": "djbl-s5-retire-static-role-premise-projection",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/verify/inline/role-premise-projection.ts::canonicalizePremiseOpKey",
-      "owner": "djbl-s4-delete-audit-syntax",
-      "ticket": "djbl-s5-retire-static-role-premise-projection",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/verify/inline/role-premise-projection.ts::routeHintParts",
-      "owner": "djbl-s4-delete-audit-syntax",
-      "ticket": "djbl-s5-retire-static-role-premise-projection",
-      "expires": "2027-01-17"
     }
   ]
 }

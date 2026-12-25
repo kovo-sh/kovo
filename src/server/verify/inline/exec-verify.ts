@@ -40,8 +40,6 @@ import { isSensitiveRepoEntry, isSensitiveRepoRelativePath } from '../../safety-
 import { findings } from '../../storage/schema.ts'
 
 export { isSensitiveRepoEntry, isSensitiveRepoRelativePath }
-import { isGenericSharedAuthOrUtilityEndpoint } from '../../storage/repos/findings.ts'
-export { isGenericSharedAuthOrUtilityEndpoint }
 import {
   assessmentAssignments,
   type Assignment,

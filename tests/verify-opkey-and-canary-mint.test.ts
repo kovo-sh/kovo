@@ -1,7 +1,6 @@
 /**
- * C31-W1: verify-layer operation identity + host canary mint custody.
+ * C31-W1: verify-layer host canary mint custody.
  *
- *   - the role-premise projection mints premise keys through the ONE canonical `mintOperationKey` primitive;
  *   - `mintHostTenancyCanary` refuses a blank owner (fail closed, no unsealed fallback) and every verify-layer
  *     `kovo_tc_` mint routes through the host mint helper.
  */
@@ -11,43 +10,10 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import type { HostCanaryMintRecord } from '../src/server/kernel/index.ts'
-import { mintOperationKey } from '../src/server/protocol/operation-key.ts'
 import {
   mintHostTenancyCanary,
   registerBaselineIdsFromExchange,
 } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
-import { canonicalizePremiseOpKey } from '../src/server/verify/inline/role-premise-projection.ts'
-
-const OP_A = 'gql:mutation:rotateKeys'
-
-test('role-premise projection: premise keys are minted by the canonical operation-key primitive', () => {
-  assert.equal(canonicalizePremiseOpKey(`post /graphql#${OP_A}`), `POST /graphql#${OP_A}`)
-  assert.equal(
-    canonicalizePremiseOpKey(`POST /graphql#${OP_A}`),
-    mintOperationKey({ method: 'POST', endpoint: '/graphql', opId: OP_A }),
-  )
-  assert.equal(
-    canonicalizePremiseOpKey('PATCH /orgs/{orgId}/members/:mid'),
-    'PATCH /orgs/:id/members/:id',
-  )
-  assert.equal(
-    canonicalizePremiseOpKey('POST /settings#next-action:abc123'),
-    'POST /settings#next-action:abc123',
-  )
-  assert.equal(
-    canonicalizePremiseOpKey('POST /metadata#removeWorkspaceMember'),
-    'POST /metadata#removeWorkspaceMember',
-    'a bare white-box #opName stays distinct (never widens to the whole mount)',
-  )
-  assert.notEqual(
-    canonicalizePremiseOpKey('POST /metadata#removeWorkspaceMember'),
-    canonicalizePremiseOpKey('POST /metadata#createOneField'),
-  )
-  assert.equal(
-    canonicalizePremiseOpKey('POST /socket.io#ns:/admin|event:kick'),
-    mintOperationKey({ method: 'POST', endpoint: '/socket.io', opId: 'ns:/admin|event:kick' }),
-  )
-})
 
 const ownerExchange = (canary: string, persona: string, tenant: string) => ({
   exchangeId: `ex-${persona}`,

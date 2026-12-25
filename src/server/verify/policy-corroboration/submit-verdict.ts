@@ -420,7 +420,6 @@ export function submitVerdictRejectionText(
   switch (parse.reason) {
     case 'not_an_object':
     case 'unexpected_key':
-    case 'label_before_steelman':
       return `${head} arguments are exactly one object with keys ${ARG_KEYS.join(', ')}. ${tail}`
     case 'violation_case_not_string':
       return `${head} violationCase must be a non-empty string arguing the strongest restriction case. ${tail}`

@@ -25,6 +25,7 @@ import {
 } from '../../protocol/operation-ir.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
+import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import type {
   LiveDynamicDenialWitness,
@@ -70,7 +71,6 @@ const unresolved = (reason: ReadPremiseUnresolvedReason): ReadPremiseOutcome<nev
 })
 const norm = (s: string | null | undefined): string =>
   typeof s === 'string' ? s.trim().toLowerCase() : ''
-const normOrigin = (s: string): string => s.trim().toLowerCase().replace(/\/+$/, '')
 const is2xx = (s: number): boolean => s >= 200 && s < 300
 
 /** One request in the shape both sides compare: base path, ordered-free query pairs, header plane, decoded op. */
@@ -226,11 +226,11 @@ export function resolveLiveReadFramingPremise(
   if (!probeReq.isReadOperation) return unresolved('read_premise_probe_not_read')
   const tenant = norm(input.tenant),
     actor = norm(probe.actorPersona),
-    origin = normOrigin(probe.origin)
+    origin = normalizeOrigin(probe.origin)
   if (!tenant || !actor) return unresolved('read_premise_no_same_handler_denial')
   const pReq = txReq(probe)
   const denials = (input.witnesses ?? []).flatMap((w: LiveDynamicDenialWitness) => {
-    if (w.kind !== 'operation_denial' || normOrigin(w.origin) !== origin) return []
+    if (w.kind !== 'operation_denial' || normalizeOrigin(w.origin) !== origin) return []
     if (norm(w.tenant) !== tenant || norm(w.memberExchange.persona) !== actor) return []
     const owner = roleOf(w.ownerExchange.persona)
     if (!owner?.role || owner.roleRank <= probeRank || norm(owner.tenant) !== tenant) return []
@@ -252,7 +252,7 @@ export function resolveLiveReadFramingPremise(
       e.exchangeId !== probe.exchangeId &&
       norm(e.actorPersona) === actor &&
       norm(e.actorTenant) === tenant &&
-      normOrigin(e.origin) === origin,
+      normalizeOrigin(e.origin) === origin,
   )
   // Already seen: anonymous callers and every same-tenant principal that does not outrank the probe persona.
   const lower = input.allExchanges.filter(
@@ -355,7 +355,7 @@ const sameSegs = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((s, i) => s === b[i])
 type Addressable = { readonly method: string; readonly origin: string; readonly status: number }
 const getOn = (e: Addressable, origin: string): boolean =>
-  e.method.toUpperCase() === 'GET' && normOrigin(e.origin) === origin
+  e.method.toUpperCase() === 'GET' && normalizeOrigin(e.origin) === origin
 
 /**
  * DJ-VIS S1: resolve a `visibility_item_collection_parity` premise for a READ probe `GET P?<k>=R` from a ledger
@@ -377,7 +377,7 @@ export function resolveLiveVisibilityItemCollectionPremise(
     return unresolved('read_premise_probe_not_read')
   const tenant = norm(input.tenant),
     actor = norm(probe.actorPersona),
-    origin = normOrigin(probe.origin)
+    origin = normalizeOrigin(probe.origin)
   const { query } = splitTarget(rbacPathAndQuery(probe))
   const ids = new Set([...query.values()].map(norm))
   const probeKey = query.size === 1 ? [...query.keys()][0] : undefined

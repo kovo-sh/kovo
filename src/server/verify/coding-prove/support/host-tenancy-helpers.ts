@@ -4,7 +4,7 @@
  * The live engine/orchestration callers (`live-adapters.ts`, `live-egress.ts`,
  * `session-static-surface.ts`) import these pure, host-derived helpers from here instead of the legacy
  * verify entry points (retired in DEL-LEGACY W1/W2A), so those modules carry no live edge. Nothing here evaluates the kernel: mint ledgers, own-scope
- * builders, role premises, fact logs and the rejection lead tap are host custody only.
+ * builders, fact logs and the rejection lead tap are host custody only.
  */
 import type { PersonaLifecycle, PersonaPlantedRow } from '../../../../domain.ts'
 import {
@@ -19,7 +19,7 @@ import {
   type HostFactLogOptions,
 } from '../../../host-fact-log.ts'
 import type { HostCanaryMintRecord, IntraTenantRolePremise } from '../../../kernel/index.ts'
-import { TENANCY_MUT_CANARY_RE } from '../../inline/live-tenancy-baseline-helpers.ts'
+import { isHighEntropyTenancyCanary } from '../../../kernel/support/value-provenance.ts'
 import { buildPersonaDirectory, HOST_MARKER_RE } from './host-persona-directory.ts'
 import { parseJsonSafe } from '../../adjudicator/v11-claim-adjudicator.ts'
 import { carriesBodyTruncatedMark } from '../prove-web-response.ts'
@@ -27,7 +27,6 @@ import { carriesBodyTruncatedMark } from '../prove-web-response.ts'
 export type { HostCanaryMintRecord, IntraTenantRolePremise }
 export { registerBaselineIdsFromExchange } from '../../inline/live-tenancy-baseline-helpers.ts'
 export { ownScopeOfRecorded } from './host-persona-directory.ts'
-export { buildHostRolePremisesFromPolicy } from '../../inline/role-premise-projection.ts'
 export { liveExchangeWallClock } from './oob-custody-assembly.ts'
 
 /**
@@ -119,7 +118,9 @@ export function seedHostMintLedgerFromGrant(
       const key = `${canary}|${ident.tenant}`
       if (seen.has(key)) continue
       seen.add(key)
-      if (!TENANCY_MUT_CANARY_RE.test(canary) && !HOST_MARKER_RE.test(canary)) {
+      // Annotated `boolean`: the canary type guard must not narrow a rejected marker to `never`.
+      const hostMinted: boolean = isHighEntropyTenancyCanary(canary) || HOST_MARKER_RE.test(canary)
+      if (!hostMinted) {
         // The vault auto-appends a login persona's own email (`withLoginEmailCanary`): never a seed, never an alarm.
         if (ident.email !== '' && canary.toLowerCase() === ident.email) continue
         dropped.push({ persona: ident.handle, reason: 'seed_marker_not_host_minted' })
