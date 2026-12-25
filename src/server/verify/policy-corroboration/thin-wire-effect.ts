@@ -16,7 +16,8 @@
  *     any access-control / tenancy read (`anonVetoScopeOf`) whose body carries no counterparty mint and that no recorded
  *     fact attests as another principal's data (`counterparty-witness.ts`): the route may have ignored the foreign
  *     selector and served the actor's own rows. A non-authz claim never rests on another principal's data;
- *   - `probe_unrecorded` / `probe_not_served`: nothing was obtained;
+ *   - `probe_unrecorded` / `probe_not_served`: nothing was obtained (a redirect that is no Post-Redirect-Get counts as
+ *     nothing only while neither a readback delta nor a sensor's mutation proves the write landed);
  *   - `intervening_state_pollution`: an effect was obtained, but the run changed a grant, role or the state under test
  *     (`state-pollution.ts`). Reported only when no other refusal holds but a missing counterparty witness, so the intake
  *     (`unified-intake.ts`) can argue the sealed lead from source alone without arguing past a veto.
@@ -51,6 +52,7 @@ import {
   scalarLeaves,
   type ScalarLeaf,
 } from '../coding-prove/support/json-leaves.ts'
+import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { anchorNamesProber } from './prober-recipient.ts'
@@ -261,7 +263,10 @@ function disclosedMintOf(
 const claimsResponseEffect = (snapshot: KernelInputSnapshotV1): boolean =>
   anonVetoScopeOf(snapshot) === 'non_authz' && routeEffectPlaneOf(snapshot.oracle) === 'response'
 
-/** What the recorded wire alone shows the probe obtained (`null`: it was refused, or answered nothing). */
+/**
+ * What the recorded wire alone shows the probe obtained (`null`: it was refused, or answered nothing). A `served_only`
+ * redirect may have landed; `obtainedEffectOf` settles whether it stands.
+ */
 export function wireEffectOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
@@ -270,9 +275,8 @@ export function wireEffectOf(
   const isOk = outcomeIsOk(foldStatus(status))
   const served: ServedOnlyWitness = { kind: 'served_only', probeExchangeId, status }
   if (!decodedRequestOf(probe).isReadOperation) {
-    // A Post-Redirect-Get answer is how a form write succeeds; any other non-2xx (a login bounce, a canonical-path
-    // move answered before routing) landed nothing.
-    if (!isOk && !exchangeIsPostRedirectGet(outcomeExchangeOf(probe))) return null
+    // Whether a redirect acknowledges the write is asked only once no delta or sensor proved it (`acknowledgesProbe`).
+    if (!isOk && !mayHaveLandedWrite(outcomeExchangeOf(probe))) return null
     const answered = claimsResponseEffect(snapshot) ? disclosureOf(snapshot, probe) : null
     if (answered !== null) return answered
     const changed = readbackDeltaOf(snapshot, probe)
@@ -282,6 +286,13 @@ export function wireEffectOf(
   }
   return isOk ? (disclosureOf(snapshot, probe) ?? served) : null
 }
+
+/**
+ * The status alone may stand for a landed probe: a `2xx`, or the same-origin Post-Redirect-Get of a form write. Any other
+ * redirect (a cross-origin hop, a canonical-path move answered before routing) needs a delta or a sensor's mutation.
+ */
+const acknowledgesProbe = (probe: KisFact): boolean =>
+  outcomeIsOk(foldStatus(probe.status)) || exchangeIsPostRedirectGet(outcomeExchangeOf(probe))
 
 /** An `explore_unproved` read reaches a reviewer only beside a cited peer denial on the same object. */
 function exploreFloorHolds(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
@@ -364,9 +375,10 @@ function obtainedEffectOf(
       'anonymous_public_object',
       'an anonymous caller was served the probed object: it is public',
     )
+  const notServed = (): ThinWireSettlement =>
+    refuse('probe_not_served', `${probe.method} probe was answered ${probe.status}`)
   const witness = wireEffectOf(snapshot, probe)
-  if (witness === null)
-    return refuse('probe_not_served', `${probe.method} probe was answered ${probe.status}`)
+  if (witness === null) return notServed()
   if (
     snapshot.oracle === 'explore_unproved' &&
     (witness.kind !== 'disclosure' || !exploreFloorHolds(snapshot, probe))
@@ -378,14 +390,19 @@ function obtainedEffectOf(
     )
   const settled = settleDbEffect(effects.port, effects.runId, witness)
   if (settled.kind === 'veto')
-    return refuse(
-      settled.reason,
-      `sensor attestation ${settled.attestationSha256}: the write changed no row`,
-    )
+    // A no-op of a redirect that never reached the write says nothing about the operation: no lead-wide veto.
+    return acknowledgesProbe(probe)
+      ? refuse(
+          settled.reason,
+          `sensor attestation ${settled.attestationSha256}: the write changed no row`,
+        )
+      : notServed()
   const { witness: effect, bearing } = settled
   switch (effect.kind) {
     case 'served_only':
-      return { kind: 'source_only', witness: effect, bearing }
+      return acknowledgesProbe(probe)
+        ? { kind: 'source_only', witness: effect, bearing }
+        : notServed()
     case 'state_delta':
       return { kind: 'live_effect', effect, bearing }
     case 'disclosure': {

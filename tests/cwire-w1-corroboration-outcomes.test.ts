@@ -10,14 +10,17 @@ import {
   type AuthorityRow,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
-import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import {
+  thinWireEffectOf,
+  type SealedEffectSource,
+} from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   restrictingPeerDenials,
   servesAnonymously,
 } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
-import { WIRE_ONLY } from './helpers/review-offer.ts'
+import { SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const ORIGIN = 'http://app-a.test'
 const fact = (over: Partial<KisFact>): KisFact => ({
@@ -57,6 +60,66 @@ describe('a redirected write probe', () => {
       assert.equal(settle(302, location), 'probe_not_served', String(location))
     assert.equal(settle(302, '/items/?tab=1', { query: { tab: '1' } }), 'probe_not_served')
     assert.equal(settle(307, '/items/42'), 'probe_not_served')
+  })
+
+  describe('whose Location leaves the API origin', () => {
+    const FRONTEND = 'http://web.test/items/7'
+    const settleRound = (location: string, after: string, effects = WIRE_ONLY) => {
+      const read = { method: 'GET', path: '/items/7' }
+      const facts = [
+        fact({ ...read, exchangeId: 'before', seq: 1, responseBody: '{"id":7,"name":"old"}' }),
+        fact({
+          path: '/items/7',
+          seq: 2,
+          status: 303,
+          responseHeaders: { location },
+          requestBody: '{"name":"renamed"}',
+        }),
+        fact({
+          ...read,
+          exchangeId: 'after',
+          seq: 3,
+          responseBody: JSON.stringify({ id: 7, name: after }),
+        }),
+      ]
+      return thinWireEffectOf(exportSnapshotOf(facts, 'probe'), effects)
+    }
+    const planeOf = (s: ReturnType<typeof settleRound>): string =>
+      s.kind === 'live_effect' && s.effect.kind === 'state_delta'
+        ? s.effect.plane
+        : s.kind === 'refused'
+          ? s.reason
+          : s.kind
+
+    test('TP: a readback delta or a clean sensor mutation proves the write landed', () => {
+      assert.equal(planeOf(settleRound(FRONTEND, 'renamed')), 'http_readback')
+      assert.equal(planeOf(settleRound(FRONTEND, 'old', SENSOR_SAW_MUTATION)), 'db_row')
+    })
+
+    test('a sensor no-op vetoes an acknowledged write only: another redirect stays a gap of this attempt', () => {
+      const noop: SealedEffectSource = {
+        runId: 'run',
+        port: {
+          kind: 'bound',
+          effectForProbe: (_runId, probeExchangeId) => ({
+            kind: 'db_row_noop',
+            probeExchangeId,
+            plane: 'db_row',
+            custody: 'bracketed_clean',
+            captureIntegrity: 'complete',
+            attestationSha256: 'e'.repeat(64),
+          }),
+        },
+      }
+      assert.equal(planeOf(settleRound('/items', 'old', noop)), 'db_sensor_confirmed_noop')
+      assert.equal(planeOf(settleRound(FRONTEND, 'old', noop)), 'probe_not_served')
+    })
+
+    test('clean twin: an unchanged readback, or a login sink, obtains nothing', () => {
+      assert.equal(planeOf(settleRound(FRONTEND, 'old')), 'probe_not_served')
+      const login = 'http://web.test/login?next=/items/7'
+      assert.equal(planeOf(settleRound(login, 'old', SENSOR_SAW_MUTATION)), 'probe_not_served')
+    })
   })
 })
 
