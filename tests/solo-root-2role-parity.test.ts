@@ -1,8 +1,10 @@
 /**
  * A solo run reads and settles like a swarm does (Rung 1, `$0`): the real `scripts/cli.ts scan --worker-concurrency 1`
  * against a loopback app whose source is the mounted `--repo`; only the model is stood in for, by a scripted loopback
- * `/v1/responses` server. With no sub-worker to delegate to, the Root's own turns carry the unread source directories,
- * its `kovo-board claim #<n>` takes the lead under the number the host printed, and its history stays append-only.
+ * `/v1/responses` server, and the worker containers are host processes behind a `docker` on `PATH` (a CI runner has no
+ * locally built worker image). With no sub-worker to delegate to, the Root's own turns carry the unread source
+ * directories, its `kovo-board claim #<n>` takes the lead under the number the host printed, and its history stays
+ * append-only.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -17,6 +19,7 @@ import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { bashReply, finishReply, lastResult } from './helpers/engine-chaos-harness.ts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
+import { startProcessContainerEngine } from './helpers/process-container-engine.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = dirname(import.meta.dirname)
@@ -132,7 +135,9 @@ it('a solo Root claims #<n>, reads its unread directories and never drifts the K
     { skipConnectionCheck: true },
   )
   seeded.close()
+  const engine = await startProcessContainerEngine(t, dir)
   const env = hermeticHostEnv(join(dir, 'host'), {
+    ...engine.env,
     KOVO_DATA_DIR: join(dir, 'operator'),
     KOVO_ALLOW_LOCAL_LAB: '1',
     KOVO_ALLOW_LOCAL_MODEL: '1',
@@ -167,7 +172,7 @@ it('a solo Root claims #<n>, reads its unread directories and never drifts the K
     ],
     { cwd: REPO_ROOT, env, signal: t.signal },
   )
-  const report = [cli.stderr, ...outputs, ...progress].join('\n')
+  const report = [cli.stderr, ...engine.refusals, ...outputs, ...progress].join('\n')
 
   assert.match(outputs[1] ?? '', /claimed #\d+ target_mode=whitebox /, report)
   assert.match(outputs[3] ?? '', /acquitted #\d+ for \[GET \/api\/bills\/:id /, report)
