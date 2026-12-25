@@ -413,7 +413,6 @@ describe('c57 seed synthesizer cassette', () => {
       call('declare_need', {
         reason: 'startup requires a vendor-signed RSA license',
         fileLine,
-        category: 'license_key',
         unblockAction: 'place a vendor license PEM in the lab boot env',
       })
     const { driver, seen } = cassette([
@@ -429,6 +428,7 @@ describe('c57 seed synthesizer cassette', () => {
     assert.match(toolText[2] ?? '', /NEED_EVIDENCE_UNVERIFIED: \.\.\/escape\.ts:1/)
     assert.equal(result.seedingNeedsPath, join(root, 'out', 'SEEDING_NEEDS.md'))
     const md = await readFile(result.seedingNeedsPath, 'utf8')
+    assert.match(md, /^## 1\. startup requires a vendor-signed RSA license$/m)
     assert.match(md, /Evidence: `lib\/license\.ts:3`/)
     assert.match(md, /requireRsaLicense\(process\.env\.LICENSE_PEM\)/)
     assert.doesNotMatch(md, /license\.ts:99|escape\.ts/)

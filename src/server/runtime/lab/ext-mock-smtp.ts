@@ -20,7 +20,6 @@ export interface CapturedMail {
   mailFrom: string
   rcptTo: string[]
   subject: string
-  messageId: string | null
   /** Dot-unstuffed DATA bytes as a `latin1` (byte-preserving) string. */
   raw: string
   receivedAtMs: number
@@ -55,12 +54,12 @@ export interface SmtpInboxTelemetry extends CaptureRingTelemetry {
   protocolErrors: Record<SmtpProtocolErrorCode, number>
 }
 
-const mailSchema = z.strictObject({
+/** Strips unknown keys: mail persisted before `messageId` was removed still carries one. */
+const mailSchema = z.object({
   seq: z.number().int().positive(),
   mailFrom: z.string(),
   rcptTo: z.array(z.string()),
   subject: z.string(),
-  messageId: z.string().nullable(),
   raw: z.string(),
   receivedAtMs: z.number(),
 })
@@ -146,13 +145,10 @@ export class MockSmtpInbox {
   }
 
   /** Host-only: retained mail matching the filter (oldest first); a match the ring may have evicted raises drift. */
-  list(filter: { to?: string; subjectIncludes?: string }): CapturedMail[] {
+  list(filter: { to?: string }): CapturedMail[] {
     const to = filter.to === undefined ? null : normalizeAddress(filter.to)
-    const subject = filter.subjectIncludes
     return this.#ring.query(
-      mail =>
-        (to === null || mail.rcptTo.some(r => normalizeAddress(r) === to)) &&
-        (subject === undefined || mail.subject.includes(subject)),
+      mail => to === null || mail.rcptTo.some(r => normalizeAddress(r) === to),
       to,
     )
   }
@@ -229,7 +225,6 @@ export class MockSmtpInbox {
       mailFrom: envelope.mailFrom,
       rcptTo: [...envelope.rcptTo],
       subject: decodeEncodedWords(headers.get('subject') ?? ''),
-      messageId: headers.get('message-id') ?? null,
       raw,
       receivedAtMs,
     }))

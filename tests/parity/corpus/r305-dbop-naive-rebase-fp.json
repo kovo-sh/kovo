@@ -9,8 +9,7 @@
       "src/server/kernel/causal/db-row-scope-rebase.ts",
       "src/server/kernel/causal/db-row-read-stage.ts",
       "src/server/kernel/causal/db-row-diff-controls.ts",
-      "src/server/kernel/causal/cross-tenant-control.ts",
-      "src/server/kernel/causal/cross-tenant-control-helpers.ts"
+      "src/server/kernel/causal/cross-tenant-control.ts"
     ],
     "classes": [
       "idor",

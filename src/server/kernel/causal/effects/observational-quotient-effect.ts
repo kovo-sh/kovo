@@ -7,12 +7,9 @@
  * differs`):
  *  - `http_abba`: the response (status + Unicode tokens) modulo repeat drift `Noise = Drift(base_1, base_2) ∪
  *    Drift(t1, t2) ∪ Drift(f1, f2)` (`httpQuotient`); confirms `base ≈ true ≠ false` across both pairs only on a
- *    true / false difference outside Noise (every difference inside Noise is `ambiguous`). Its boolean-pair operands
- *    are numeric (they must fit a 64-bit integer), so the 127-bit canary floor binds the snapshot plane only; the
- *    HTTP operands stay pairwise-fresh host-minted, token-symmetric and ABBA-ordered
- *    (`OperandRule`);
- *  - `db_snapshot_diff`: the per-arm host-signed `(pre, post)` read pair bracketing that arm alone under broker origin
- *    quiescence; confirms the row delta homomorphism `Delta(base) = Delta(true) ≠ Delta(false)` strictly;
+ *    true / false difference outside Noise (every difference inside Noise is `ambiguous`). Its operands stay
+ *    pairwise-fresh host-minted, token-symmetric and ABBA-ordered (`pairControl`); any other plane kind rejects
+ *    (`plane_unsupported`);
  *  - `stored_trigger_abba` (two-step `store -> trigger`, `storedScheduleQuotient`): NOT six arms but `2 + 2K` STORE
  *    steps (the slot rides them), two baselines then `K >= 34` ADJACENT pairs (`[inj[2k], inj[2k + 1]]`, one true and
  *    one false step each, pairwise-fresh host canaries), each store followed by one host-sent trigger read on one
@@ -31,15 +28,13 @@
  *    deterministic first-seen / last-seen or period-2 / period-4 twin matches outright.
  * Ported `query-differential.ts` guards: causal ordering, `route_mismatch`, `operation_unbound`,
  * `request_contradicted`, `same_request_arms`, `true_arm_replays_baseline`, `false_arm_error` (plus fresh repeats and
- * all six arms `2xx`). The two observational planes (`http_abba`, `db_snapshot_diff`) credit `base ≈ true ≠ false`
- * only over controlled, host-fresh operands (`operandControl`). Council 2 M2 deleted the `db_wire_ast_diff` whole-window
+ * all six arms `2xx`). The observational plane (`http_abba`) credits `base ≈ true ≠ false` only over controlled,
+ * host-fresh operands (`operandControl`). Council 2 M2 deleted the `db_wire_ast_diff` whole-window
  * query-multiset plane (it diffed skeletons of unstripped literals); a statement-journal SQL breakout is the 1-request
  * Token-Containment Law (`sql-containment.ts`). Every failure is a typed miss in the evaluator's
  * `CausalRejectCode`.
  */
 import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
-import type { DbRowObservation, HostDbRowSnapshotFact } from '../../../host-db-snapshot-log.ts'
-import type { DbRowDiffOriginQuiesce } from '../db-row-diff-types.ts'
 import {
   deriveRepeatDrift,
   operandSymmetryKey,
@@ -51,8 +46,6 @@ import { booleanCarrierRejection } from '../../support/boolean-pair.ts'
 import { foldStatus, outcomeIsOk } from '../../support/typed-outcome.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
 
-/** Uniform canary floor (bits) of the snapshot plane's exact canary words: a coincidental hit occurs w.p. <= 2^-127. */
-const CANARY_FLOOR_BITS = 127
 /**
  * Per-round floor of an `http_abba` boolean-pair canary (as `query-differential.ts`): the weakest host mint
  * (`booleanPair`, 81,000 draws) clears it; two independent rounds leave <= 2^-32 per stored phrase.
@@ -101,19 +94,11 @@ export type QuotientCanary =
 /** One host-minted canary per ABBA round (`round_1` = `true_1 / false_1`); the observational planes' fresh words. */
 export type QuotientRound = 'round_1' | 'round_2'
 export type RoundCanaries = Readonly<Record<QuotientRound, QuotientCanary>>
-export interface SnapshotPair {
-  readonly pre: HostDbRowSnapshotFact
-  readonly post: HostDbRowSnapshotFact
+/** The six-arm plane (a stored schedule is `StoredSchedulePlane`). */
+export type ObservationPlane = {
+  readonly kind: 'http_abba'
+  readonly operandCanaries: RoundCanaries
 }
-/** The six-arm planes (a stored schedule is `StoredSchedulePlane`). */
-export type ObservationPlane =
-  | { readonly kind: 'http_abba'; readonly operandCanaries: RoundCanaries }
-  | {
-      readonly kind: 'db_snapshot_diff'
-      readonly originQuiesce: DbRowDiffOriginQuiesce
-      readonly snapshots: Readonly<Record<QuotientArmName, SnapshotPair>>
-      readonly operandCanaries: RoundCanaries
-    }
 export interface ObservationalQuotientInput {
   readonly slot: string
   readonly arms: Readonly<Record<QuotientArmName, QuotientArm>>
@@ -279,16 +264,9 @@ export function evaluateObservationalQuotientEffect(
   if (![a.true_1, a.true_2].every(x => is2xx(x.response))) return unwitnessed('true_arm_error')
   if (![a.false_1, a.false_2].every(x => is2xx(x.response))) return uncontrolled('false_arm_error')
   const p = i.plane
-  switch (p.kind) {
-    case 'http_abba':
-      return controlled(v, p.operandCanaries, 'http_boolean_pair', httpQuotient(a))
-    case 'db_snapshot_diff':
-      return controlled(v, p.operandCanaries, 'exact_canary_words', snapshotQuotient(p, a))
-    default: {
-      const unknown: never = p
-      return spec(`plane_unsupported:${canon(unknown)}`)
-    }
-  }
+  // A cast or decoded plane of any other kind (the retired `db_snapshot_diff` included) observes nothing: fail closed.
+  if (p.kind !== 'http_abba') return spec(`plane_unsupported:${canon(p)}`)
+  return controlled(v, p.operandCanaries, httpQuotient(a))
 }
 
 /**
@@ -326,7 +304,7 @@ function sharedRegion(t: string, f: string): readonly [string, string] {
 }
 
 /**
- * Operand control for the observational planes, checked after the plane's quotient so every plane defect keeps its own
+ * Operand control for the observational plane, checked after the plane's quotient so every plane defect keeps its own
  * reason (as `query-differential.ts`). `base ≈ true ≠ false` is a predicate result only when nothing but evaluation
  * can split the arms:
  *  - `intentional_query_dsl_slot`: the baseline carrier is a scalar literal, never a query-DSL clause evaluated by design;
@@ -336,37 +314,25 @@ function sharedRegion(t: string, f: string): readonly [string, string] {
  *    stripping or otherwise normalizing store / search cannot collapse a true arm onto the baseline while its
  *    permuted false twin stays apart;
  *  - `operand_not_host_fresh`: each round's host-minted canary words ride both operands, none in the baseline nor in
- *    the other round's canary (pairwise-fresh); `exact_canary_words` (snapshot plane, 127-bit floor): every word an
- *    operand adds beyond the baseline is a canary word; `http_boolean_pair` (16-bit round floor, as
- *    `query-differential.ts`): with the canary words masked the two operands are token-identical, so only the canary
- *    words' order splits them. Symmetry alone never stops an order-sensitive match (a substring / phrase / trigram
+ *    the other round's canary (pairwise-fresh), each canary clearing the 16-bit round floor (as
+ *    `query-differential.ts`), and with the canary words masked the two operands are token-identical, so only the
+ *    canary words' order splits them. Symmetry alone never stops an order-sensitive match (a substring / phrase / trigram
  *    search over `base w1 w2` vs `base w2 w1` with `w1 w2` in the data); a fresh word no stored value carries leaves
  *    only evaluation to split the arms.
  */
-type OperandRule = 'exact_canary_words' | 'http_boolean_pair'
-const FLOOR_BITS: Readonly<Record<OperandRule, number>> = Object.freeze({
-  exact_canary_words: CANARY_FLOOR_BITS,
-  http_boolean_pair: HTTP_ROUND_FLOOR_BITS,
-})
 function operandControl(
   v: Readonly<Record<QuotientArmName, string>>,
   canaries: RoundCanaries,
-  rule: OperandRule,
 ): Fail | null {
-  return pairControl(
-    v.base_1,
-    [
-      [v.true_1, v.false_1, canaries.round_1],
-      [v.true_2, v.false_2, canaries.round_2],
-    ],
-    rule,
-  )
+  return pairControl(v.base_1, [
+    [v.true_1, v.false_1, canaries.round_1],
+    [v.true_2, v.false_2, canaries.round_2],
+  ])
 }
 /** `operandControl` over any number of `[true, false, canary]` pairs (a stored schedule's K pairs). */
 function pairControl(
   base: string,
   pairs: readonly (readonly [string, string, QuotientCanary])[],
-  rule: OperandRule,
 ): Fail | null {
   if (booleanCarrierRejection(base) !== null) return uncontrolled('intentional_query_dsl_slot')
   const baseTokens = unicodeTokens(base)
@@ -376,7 +342,7 @@ function pairControl(
       return uncontrolled('operand_token_asymmetry')
     if (!sharedRegion(t, f).some(r => r.includes(base))) return uncontrolled('baseline_not_carried')
     if (c.kind !== 'host_minted' || c.value.length === 0) return spec('canary_not_host_minted')
-    if (!(c.entropyBits >= FLOOR_BITS[rule])) return spec('canary_entropy_too_narrow')
+    if (!(c.entropyBits >= HTTP_ROUND_FLOOR_BITS)) return spec('canary_entropy_too_narrow')
     const fresh = unicodeTokens(c.value)
     const [tt, ft] = [unicodeTokens(t), unicodeTokens(f)]
     const masked = (ts: readonly string[]): string =>
@@ -386,9 +352,7 @@ function pairControl(
       fresh.some(
         x => baseTokens.includes(x) || seen.includes(x) || !tt.includes(x) || !ft.includes(x),
       ) ||
-      (rule === 'http_boolean_pair'
-        ? masked(tt) !== masked(ft)
-        : tt.some(x => !baseTokens.includes(x) && !fresh.includes(x)))
+      masked(tt) !== masked(ft)
     )
       return uncontrolled('operand_not_host_fresh')
     seen.push(...fresh)
@@ -398,9 +362,8 @@ function pairControl(
 const controlled = (
   v: Readonly<Record<QuotientArmName, string>>,
   canaries: RoundCanaries,
-  rule: OperandRule,
   r: ObservationalQuotientResult,
-): ObservationalQuotientResult => (r.ok ? (operandControl(v, canaries, rule) ?? r) : r)
+): ObservationalQuotientResult => (r.ok ? (operandControl(v, canaries) ?? r) : r)
 
 const httpClass = (r: QuotientResponse): Obs =>
   r.kind === 'whole' ? cls(canon([r.status, r.text])) : AMBIGUOUS
@@ -574,86 +537,7 @@ function storedScheduleQuotient(
     trues.map(s => s.trigger.response),
     falses.map(s => s.trigger.response),
   )
-  return r.ok ? (pairControl(base!, pairs, 'http_boolean_pair') ?? r) : r
-}
-
-/** `base ≈ true ≠ false` on both pairs; every same-request repeat stable (`equal`), every inequality `differs`. */
-function booleanQuotient(
-  observe: (n: QuotientArmName) => Obs,
-  entropyBits: number,
-): ObservationalQuotientResult {
-  const o = Object.fromEntries(ARM_NAMES.map(n => [n, observe(n)])) as Record<QuotientArmName, Obs>
-  if (relate(o.base_1, o.base_2) !== 'equal') return unwitnessed('ambiguous_baseline_volatile')
-  if (relate(o.true_1, o.true_2) !== 'equal' || relate(o.false_1, o.false_2) !== 'equal')
-    return unwitnessed('ambiguous_repeat_volatile')
-  if (relate(o.true_1, o.base_1) !== 'equal' || relate(o.true_2, o.base_1) !== 'equal')
-    return unwitnessed('true_not_baseline_equivalent')
-  if (relate(o.true_1, o.false_1) !== 'differs' || relate(o.true_2, o.false_2) !== 'differs')
-    return unwitnessed('false_arm_not_differs')
-  return Object.freeze({ ok: true, entropyBits })
-}
-
-/** Per-arm `(pre, post)` brackets under origin quiescence; the arm's class is its strict row delta. */
-function snapshotQuotient(
-  p: Extract<ObservationPlane, { kind: 'db_snapshot_diff' }>,
-  a: Readonly<Record<QuotientArmName, QuotientArm>>,
-): ObservationalQuotientResult {
-  const pairs = ARM_NAMES.map(n => p.snapshots[n])
-  const snaps = pairs.flatMap(s => [s.pre, s.post])
-  const s0 = snaps[0]!
-  if (snaps.some(s => s.epochId !== s0.epochId || s.catalogDigest !== s0.catalogDigest))
-    return spec('snapshot_epoch_mismatch')
-  if (
-    snaps.some(
-      s =>
-        !isOrder(s.span.startOrder) ||
-        !isOrder(s.span.endOrder) ||
-        s.span.startOrder > s.span.endOrder,
-    )
-  )
-    return spec('snapshot_stamp_malformed')
-  for (const n of ARM_NAMES) {
-    const { pre, post } = p.snapshots[n]
-    const lo = pre.span.startOrder
-    const hi = post.span.endOrder
-    const span = a[n].span
-    if (!before(pre.span, span) || !before(span, post.span))
-      return uncontrolled('snapshot_bracket_unbound')
-    if (ARM_NAMES.some(m => m !== n && a[m].span.endOrder >= lo && a[m].span.startOrder <= hi))
-      return uncontrolled('snapshot_bracket_unbound')
-  }
-  const lo = Math.min(...snaps.map(s => s.span.startOrder))
-  const hi = Math.max(...snaps.map(s => s.span.endOrder))
-  const q = p.originQuiesce
-  if (
-    q.kind !== 'broker_origin_quiesced' ||
-    q.uncertainEpoch ||
-    q.foreignMutationsInWindow !== 0 ||
-    q.epochDelta !== q.ownMutatingExchanges ||
-    !(q.windowStartOrder <= lo) ||
-    !(hi <= q.windowEndOrder)
-  )
-    return uncontrolled('origin_not_quiesced')
-  if (snaps.some(s => s.capture.kind !== 'complete')) return unwitnessed('snapshot_truncated')
-  const rowsOf = (s: HostDbRowSnapshotFact): Map<string, string> =>
-    new Map(
-      (s.capture.kind === 'complete' ? s.capture.rows : []).map((r: DbRowObservation) => [
-        canon([r.table, r.pk]),
-        canon(r),
-      ]),
-    )
-  const delta = (n: QuotientArmName): Obs => {
-    const [pre, post] = [rowsOf(p.snapshots[n].pre), rowsOf(p.snapshots[n].post)]
-    const keys = [...new Set([...pre.keys(), ...post.keys()])].sort()
-    return cls(
-      canon(
-        keys.flatMap(k =>
-          pre.get(k) === post.get(k) ? [] : [[k, pre.get(k) ?? null, post.get(k) ?? null]],
-        ),
-      ),
-    )
-  }
-  return booleanQuotient(delta, 0)
+  return r.ok ? (pairControl(base!, pairs) ?? r) : r
 }
 
 /**

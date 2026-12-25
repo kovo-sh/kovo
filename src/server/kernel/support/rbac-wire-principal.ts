@@ -35,6 +35,7 @@ import {
 } from '../support/typed-outcome.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
 import { requestTokens, sameDecodedOperation } from './rbac-wire-readback.ts'
+import { hasRedirHdr } from './rbac-wire-visibility-calibration.ts'
 import { normStr } from '../support/tenant-identity.ts'
 import type { PrincipalRelation } from './rbac-markup-readback.ts'
 
@@ -48,12 +49,6 @@ const SESSION_TEARDOWN_HDRS: readonly string[] = Object.freeze([
   'set-cookie',
   'clear-site-data',
   'proxy-authenticate',
-])
-/** Redirect response headers: a same-principal redirect between the `401` and the probe may be a re-auth hop. */
-const REDIRECT_HDRS: readonly string[] = Object.freeze([
-  'location',
-  'x-nextjs-redirect',
-  'x-action-redirect',
 ])
 
 export interface SelfIdentityInput {
@@ -622,8 +617,7 @@ export function guarded401DenialGap(
     principalCredParity(f, mem) === 'same'
   // A same-principal redirect (3xx / redirect header) is a GET-shaped re-auth (magic link, SSO callback): fail closed.
   const redir = (f: FactExchange): boolean =>
-    outcomeIsRedirect(foldStatus(f.status)) ||
-    REDIRECT_HDRS.some(h => (f.responseHeaders[h] ?? '').trim().length > 0)
+    outcomeIsRedirect(foldStatus(f.status)) || hasRedirHdr(f)
   // H3 P10: a same-principal 2xx read can carry a step-up code (`GET ?code=`); only the alive witness itself is exempt,
   // and only as an input-free read (no query, no request body, the 401's exact non-credential header plane).
   const inputFreeAlive = (f: FactExchange): boolean => {

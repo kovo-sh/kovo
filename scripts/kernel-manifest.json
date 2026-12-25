@@ -79,7 +79,6 @@
     "src/server/kernel/causal/calibrated-submitter-custody.ts",
     "src/server/kernel/causal/count-dose.ts",
     "src/server/kernel/causal/credential-custody.ts",
-    "src/server/kernel/causal/cross-tenant-control-helpers.ts",
     "src/server/kernel/causal/cross-tenant-control.ts",
     "src/server/kernel/causal/db-row-actor-reach.ts",
     "src/server/kernel/causal/db-row-create-binding.ts",
@@ -1877,14 +1876,6 @@
     },
     {
       "file": "src/server/kernel/causal/credential-custody.ts",
-      "reasons": [
-        "kernel_directory"
-      ],
-      "matchedExports": [],
-      "reachableFrom": []
-    },
-    {
-      "file": "src/server/kernel/causal/cross-tenant-control-helpers.ts",
       "reasons": [
         "kernel_directory"
       ],

@@ -61,7 +61,7 @@ test('digest-only envelope: sign -> JSON round trip -> host_signed read is byte-
   const secret = 's'.repeat(40)
   const digest = sensors.watchSecret(secret)
   sensors.record(webhook(1), bytes(`{"leak":"${secret}","note":"body-text-marker"}`))
-  const signed = sensors.seal('webhook_delivery', KEY)
+  const signed = signSensorFactEnvelope(sensors.envelopeFor('webhook_delivery'), KEY)
   const wire = JSON.stringify(signed)
   assert.ok(!wire.includes(secret), 'raw secret never enters a signed envelope')
   assert.ok(!wire.includes('body-text-marker'), 'raw body text never enters a signed envelope')
@@ -133,10 +133,14 @@ test('all four closed forward variants seal and read; malformed / unknown / atim
     { kind: 'absent' },
   )
   const reads = LAB_PHYSICAL_SENSOR_KINDS.map(kind =>
-    readSensorFactEnvelope(sensors.seal(kind, KEY), clock.orderEpochId, {
-      kind: 'host_signed',
-      signingKey: KEY,
-    }),
+    readSensorFactEnvelope(
+      signSensorFactEnvelope(sensors.envelopeFor(kind), KEY),
+      clock.orderEpochId,
+      {
+        kind: 'host_signed',
+        signingKey: KEY,
+      },
+    ),
   )
   assert.ok(reads.every(read => read.kind === 'admitted'))
   const admitted = reads
@@ -200,13 +204,20 @@ test('one shared HostOrderClock orders fact-log exchanges and sensor records; ep
   )
   assert.equal(log.getExchangeOrderStamp('p2a1-unknown'), undefined)
 
-  assert.equal(log.admitSensorEnvelope(sensors.seal('webhook_delivery', KEY)).kind, 'admitted')
+  assert.equal(
+    log.admitSensorEnvelope(signSensorFactEnvelope(sensors.envelopeFor('webhook_delivery'), KEY))
+      .kind,
+    'admitted',
+  )
   const foreign = journal(fixedClock('epoch-other'))
   foreign.record(webhook(1), bytes('{}'))
-  assert.deepEqual(log.admitSensorEnvelope(foreign.seal('webhook_delivery', KEY)), {
-    kind: 'rejected',
-    code: 'order_epoch_mismatch',
-  })
+  assert.deepEqual(
+    log.admitSensorEnvelope(signSensorFactEnvelope(foreign.envelopeFor('webhook_delivery'), KEY)),
+    {
+      kind: 'rejected',
+      code: 'order_epoch_mismatch',
+    },
+  )
 
   // A record smuggled in under a foreign epoch, even inside an envelope stamped with the right one, rejects.
   const env = sensors.envelopeFor('webhook_delivery')
@@ -231,10 +242,15 @@ test('one shared HostOrderClock orders fact-log exchanges and sensor records; ep
     kind: 'unstamped',
     reason: 'no_order_clock_bound',
   })
-  assert.deepEqual(unclocked.admitSensorEnvelope(sensors.seal('webhook_delivery', KEY)), {
-    kind: 'rejected',
-    code: 'no_order_clock_bound',
-  })
+  assert.deepEqual(
+    unclocked.admitSensorEnvelope(
+      signSensorFactEnvelope(sensors.envelopeFor('webhook_delivery'), KEY),
+    ),
+    {
+      kind: 'rejected',
+      code: 'no_order_clock_bound',
+    },
+  )
 })
 
 test('capture status is sticky truncated after a ring eviction and after a null oversize drop', () => {
@@ -291,7 +307,7 @@ test('ReplayOnlyTrust is branded: no null live key, no forged replay trust, keyl
   const clock = fixedClock('epoch-trust')
   const sensors = journal(clock)
   sensors.record(webhook(1), bytes('{}'))
-  const signed = sensors.seal('webhook_delivery', KEY)
+  const signed = signSensorFactEnvelope(sensors.envelopeFor('webhook_delivery'), KEY)
 
   // @ts-expect-error a live reader can never pass `signingKey: null`
   const nullKey: SensorEnvelopeTrust = { kind: 'host_signed', signingKey: null }
