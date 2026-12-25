@@ -55,7 +55,6 @@
     "src/server/run-safety-budgets.ts": 1,
     "src/server/runtime/app-paths.ts": 1,
     "src/server/runtime/llm/model-settings.ts": 1,
-    "src/server/runtime/llm/provider-fetch-transport.ts": 1,
     "src/server/runtime/sandbox/container-supervisor.ts": 2,
     "src/server/runtime/sandbox/untrusted-compute-pool.ts": 1,
     "src/server/runtime/sandbox/worker-backend.ts": 20,

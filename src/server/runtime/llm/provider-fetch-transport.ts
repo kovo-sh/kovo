@@ -5,6 +5,7 @@
 import { isLocalModelEnvEnabled } from '../../../domain.ts'
 import { EgressDeniedError, EgressGateway } from '../../boundary/egress/gateway.ts'
 import { type HostTimer, liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import type { LlmStallPhase } from '../../core/ports/llm-telemetry.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { resolveStatusFailureRule } from './failure-policy.ts'
@@ -172,7 +173,7 @@ export function makeFetch(
     if (actual.href !== endpoint || request.method !== 'POST')
       throw new Error('Unexpected model endpoint.')
     if (
-      process.env.KOVO_OFFLINE === '1' &&
+      defaultRuntimeEnv().env.KOVO_OFFLINE === '1' &&
       actual.hostname !== '127.0.0.1' &&
       actual.hostname !== 'localhost'
     ) {
