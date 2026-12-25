@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -24,7 +25,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { type TestContext, test } from 'node:test'
+import { after, type TestContext, test } from 'node:test'
+import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -54,28 +56,30 @@ out({ type: 'assistant', message: { model, content: [{ type: 'text', text: 'VERD
 out({ type: 'result', subtype: 'success', is_error: false, result: 'VERDICT: APPROVED' })
 `
 
-function cyberHop(t: TestContext, custodyModel: string, key = 'KOVO_CYBER_OPUS56_MODEL') {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-kr-cyber-hop-pin-')))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const wt = join(dir, 'wt')
-  mkdirSync(wt)
-  const gitEnv = {
-    ...process.env,
-    ...{ GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't' },
-    ...{
-      GIT_COMMITTER_EMAIL: 't@example.invalid',
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_CONFIG_NOSYSTEM: '1',
-    },
-  }
+const tempDir = () => realpathSync(mkdtempSync(join(tmpdir(), 'kovo-kr-cyber-hop-pin-')))
+
+/** The one-commit reviewed repo, built once; every case dispatches on its own copy. */
+const TEMPLATE = tempDir()
+after(() => rmSync(TEMPLATE, { recursive: true, force: true }))
+const TEMPLATE_WT = join(TEMPLATE, 'wt')
+{
+  mkdirSync(TEMPLATE_WT)
+  const env = hermeticHostEnv(TEMPLATE)
   const git = (...args: string[]) => {
-    const r = spawnSync('git', args, { cwd: wt, encoding: 'utf8', env: gitEnv })
+    const r = spawnSync('git', args, { cwd: TEMPLATE_WT, encoding: 'utf8', env })
     assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
   }
-  git('init', '-q', '-b', 'main')
-  writeFileSync(join(wt, 'kernel.txt'), 'v1\n')
+  git('init', '-q', '-b', 'main', '--template=')
+  writeFileSync(join(TEMPLATE_WT, 'kernel.txt'), 'v1\n')
   git('add', '-A')
   git('commit', '-q', '-m', 'kernel change')
+}
+
+function cyberHop(t: TestContext, custodyModel: string, key = 'KOVO_CYBER_OPUS56_MODEL') {
+  const dir = tempDir()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const wt = join(dir, 'wt')
+  cpSync(TEMPLATE_WT, wt, { recursive: true })
   const shim = join(dir, 'claude')
   writeFileSync(shim, CLAUDE_SHIM)
   chmodSync(shim, 0o755)
@@ -92,16 +96,12 @@ function cyberHop(t: TestContext, custodyModel: string, key = 'KOVO_CYBER_OPUS56
   const r = spawnSync(process.execPath, argv, {
     cwd: ROOT,
     encoding: 'utf8',
-    env: {
-      ...gitEnv,
-      HOME: dir,
-      NODE_TEST_CONTEXT: '',
+    // Hermetic: no sync-priorities `git status` fan-out over the host's real worktrees, no real systemd scope.
+    env: hermeticHostEnv(dir, {
       KOVO_CYBER_ENV_FILE: custody,
       KOVO_DISPATCH_CLAUDE_BIN: shim,
-      KOVO_STATE_DIR: join(dir, 'state'),
-      KOVO_TMP_DIR: join(dir, 'tmp'),
       STUB_LOG: stubLog,
-    },
+    }),
   })
   const calls = existsSync(stubLog)
     ? readFileSync(stubLog, 'utf8')
