@@ -16,6 +16,10 @@
  *     <subset> --json` with `KOVO_GATE_BASE_REF=<base>`, wall-capped by the registered `remoteGateWallMs` budget.
  *     Only a completed run (sentinel, one result per listed check, exit 0 / 1 for each) is conclusive; anything else
  *     is `inconclusive` (base state unknown: never blame, never red).
+ *   - makeRerunChecksAtCommits(): the same re-run at several commits (the base, then base + each member of a red batch:
+ *     merge-batch-static-attribution) in ONE pool placement, never on this host. A carrier commit (the base tree, every
+ *     commit a parent) ships them all; the node checks each one out in turn. It also re-runs the `typecheck` phase,
+ *     which the static registry does not declare and which the MAIN_RED re-run above leaves unmatched.
  *   - createBaseCheckClassifier(): per-run memo (baseSha -> phase -> red / clean / absent) and the verdict:
  *     `none` (no failing phase is a base check), `branch` (>= 1 failing check passes on base), `red` (every one fails
  *     on base; `unmatched` lists failing phases the base registry does not declare), or `inconclusive`.
@@ -34,14 +38,18 @@ import {
   assertNever,
   closeExit,
   conclusive,
+  gateVerdict,
   inconclusive,
 } from './merge-infra-verdict.mts'
-import { parseFailedPhases } from './merge-gate-phases.mts'
+import { GATE_PHASE_EXITS, parseFailedPhases } from './merge-gate-phases.mts'
+import { HEAP_PLAN_JS } from './merge-train-claim-typecheck.mts'
 import { shellQuote } from './pool-remote-run.mts'
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
 /** worker-gate.sh `phase_record "…" "static: <label>"`: a static-registry check's phase label. */
 const STATIC_PHASE_PREFIX = 'static: '
+/** worker-gate.sh `phase_record` label of the typecheck phase (not a static-registry check). */
+const TYPECHECK_PHASE = 'typecheck'
 
 /** Sorted unique root-cause (FAIL) phases of the gate log, by the one phase grammar (`parseFailedPhases`). Pure. */
 export function failedGatePhases(text: string): string[] {
@@ -64,6 +72,16 @@ export type RerunChecksOnBase = (req: {
   readonly baseSha: string
   readonly phases: readonly string[]
 }) => Promise<BaseChecksRerun>
+
+/** The checks of every requested commit, keyed by commit; conclusive only when each one is. */
+export type ChecksAtCommitsRerun = InfraVerdict<ReadonlyMap<string, BaseChecks>>
+export type RerunChecksAtCommits = (req: {
+  readonly repo: string
+  /** What the checks diff against (`KOVO_GATE_BASE_REF`), like the gate that failed. */
+  readonly baseSha: string
+  readonly commits: readonly string[]
+  readonly phases: readonly string[]
+}) => Promise<ChecksAtCommitsRerun>
 
 const EXIT_SENTINEL = 'KOVO_BASE_CHECKS_EXIT='
 const LISTED_SENTINEL = 'KOVO_BASE_CHECKS_LISTED='
@@ -147,6 +165,99 @@ export function parseBaseChecks(
   return conclusive({ failing })
 }
 
+const COMMIT_SENTINEL = 'KOVO_CHECKS_AT='
+const CHECKOUT_FAILED = 'KOVO_CHECKS_CHECKOUT_FAILED'
+const TYPECHECK_SENTINEL = 'KOVO_CHECKS_TYPECHECK_EXIT='
+
+/** Shell function `types`: the gate's typecheck of the checkout (its heap plan, its entry), then its exit sentinel. */
+const typecheckFn = (baseSha: string, wallMs: number): string[] => [
+  'types() (',
+  `  export KOVO_GATE_BASE_REF=${shellQuote(baseSha)}`,
+  '  rc=127', // never ran: exitFault reads it as a spawn fault, no verdict
+  '  if [ -f tsconfig.json ] && [ -f scripts/lib/incremental-tsc.mts ] &&',
+  `    h=$(bash scripts/worker-gate.sh --print-parallelism | node -e ${shellQuote(HEAP_PLAN_JS)}); then`,
+  '    [ -z "$h" ] || export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=$h"',
+  `    timeout -s KILL ${Math.max(1, Math.ceil(wallMs / 1000))} node scripts/lib/incremental-tsc.mts --gate >/dev/null 2>&1`,
+  '    rc=$?',
+  '  fi',
+  `  echo "${TYPECHECK_SENTINEL}$rc"`,
+  ')',
+]
+
+/**
+ * `phases` at each of `commits` in one checkout: check it out, run, next; then HEAD goes back where it was (a moved
+ * HEAD would be pulled back as the job's result). Every check diffs against `baseSha`. Always exits 0. Pure.
+ */
+function commitChecksCmd(
+  baseSha: string,
+  commits: readonly string[],
+  phases: readonly string[],
+  wallMs: number,
+): string {
+  const registry = phases.filter(p => p !== TYPECHECK_PHASE)
+  const types = phases.includes(TYPECHECK_PHASE)
+  const steps = [...(registry.length ? ['checks'] : []), ...(types ? ['types'] : [])]
+  return [
+    'head=$(git symbolic-ref -q --short HEAD || git rev-parse HEAD)',
+    'go() { git -c core.hooksPath=/dev/null checkout --quiet --force "$@"; }',
+    `trap 'go "$head"' EXIT`,
+    ...(registry.length ? [`checks() (\n${baseChecksCmd(baseSha, registry, wallMs)}\n)`] : []),
+    ...(types ? typecheckFn(baseSha, wallMs) : []),
+    `for c in ${commits.map(shellQuote).join(' ')}; do`,
+    `  echo "${COMMIT_SENTINEL}$c"`,
+    `  if go --detach "$c"; then ${steps.join('; ')}; else echo "${CHECKOUT_FAILED}"; fi`,
+    'done',
+    'exit 0',
+  ].join('\n')
+}
+
+/** One commit's section of `commitChecksCmd` output. Pure. */
+function parseCommitSection(
+  section: string,
+  phases: readonly string[],
+  where: string,
+): BaseChecksRerun {
+  const lines = section.split('\n').map(l => l.replace(ANSI_RE, '').trim())
+  if (lines.includes(CHECKOUT_FAILED)) return inconclusive('setup', `${where}: checkout failed`)
+  const registry = phases.filter(p => p !== TYPECHECK_PHASE)
+  const failing = new Map<string, boolean>()
+  if (registry.length) {
+    const checks = parseBaseChecks(section, registry, where)
+    if (checks.kind === 'inconclusive') return checks
+    for (const [p, red] of checks.value.failing) failing.set(p, red)
+  }
+  if (phases.includes(TYPECHECK_PHASE)) {
+    const rc = lines.find(l => l.startsWith(TYPECHECK_SENTINEL))
+    if (rc === undefined)
+      return inconclusive('no_verdict', `typecheck @${where}: ended without a completion sentinel`)
+    const code = Number(rc.slice(TYPECHECK_SENTINEL.length))
+    const v = gateVerdict(code, `typecheck @${where}`, GATE_PHASE_EXITS)
+    if (v.kind === 'inconclusive') return v
+    failing.set(TYPECHECK_PHASE, v.value === 'fail')
+  }
+  return conclusive({ failing })
+}
+
+/** Every commit's checks, or inconclusive when any one of them has no complete verdict. Pure. */
+function parseCommitChecks(
+  out: string,
+  commits: readonly string[],
+  phases: readonly string[],
+): ChecksAtCommitsRerun {
+  const sections = `\n${out}`.split(`\n${COMMIT_SENTINEL}`).slice(1)
+  const at = new Map<string, BaseChecks>()
+  for (const commit of commits) {
+    const where = commit.slice(0, 12)
+    const own = sections.filter(s => s.split('\n', 1)[0]!.trim() === commit)
+    if (own.length !== 1)
+      return inconclusive('no_verdict', `checks @${where}: ${own.length} sections in the output`)
+    const parsed = parseCommitSection(own[0]!, phases, where)
+    if (parsed.kind === 'inconclusive') return parsed
+    at.set(commit, parsed.value)
+  }
+  return conclusive(at)
+}
+
 const git = (cwd: string, args: string[]) =>
   spawnSync('git', args, { cwd, encoding: 'utf8', env: ensureKovoTmpEnv(), maxBuffer: 16 << 20 })
 
@@ -209,6 +320,7 @@ async function runOnPoolNode(
   repo: string,
   baseSha: string,
   cmd: string,
+  label: 'base-check-rerun' | 'static-attribution',
   io: BaseRerunPoolIo,
 ): Promise<InfraVerdict<string>> {
   const { runOnPlacedPoolNodeAtRef } = await import('./post-job-remote-offload.mts')
@@ -216,7 +328,6 @@ async function runOnPoolNode(
   try {
     const timeoutMs = checksWallMs() + LANDING_GIT_TIMEOUT_MS
     const [scheduler, gate] = [await io.scheduler(), await io.gate()]
-    const label = 'base-check-rerun'
     const place = gatePlacement(gate, { label, budgetMs: timeoutMs, say: io.say })
     const run = { label, cwd: repo, baseRef: baseSha, argv: ['bash', '-c', cmd], writes: [] }
     const via = {
@@ -229,19 +340,19 @@ async function runOnPoolNode(
     const out = await runOnPlacedPoolNodeAtRef({ ...run, ...via }, place)
     switch (out.where) {
       case 'unplaced':
-        return inconclusive('remote', `no pool node ran the base check re-run: ${out.reason}`)
+        return inconclusive('remote', `no pool node ran the ${label}: ${out.reason}`)
       case 'remote':
         if (out.result.status !== 0)
           return inconclusive(
             'crash',
-            `base check re-run @${out.node} remote-exec exit=${out.result.status ?? 'signal'}`,
+            `${label} @${out.node} remote-exec exit=${out.result.status ?? 'signal'}`,
           )
         return conclusive(`${out.result.stderr}\n${out.result.stdout}`)
       default:
         return assertNever(out)
     }
   } catch (err) {
-    return inconclusive('remote', `pool base check re-run faulted: ${(err as Error).message}`)
+    return inconclusive('remote', `pool ${label} faulted: ${(err as Error).message}`)
   }
 }
 
@@ -259,7 +370,7 @@ export function makeRerunChecksOnBase(io: BaseRerunPoolIo): RerunChecksOnBase {
       return inconclusive('setup', `pool registry unreadable (${(err as Error).message})`)
     }
     const ran = pool
-      ? await runOnPoolNode(repo, baseSha, cmd, io)
+      ? await runOnPoolNode(repo, baseSha, cmd, 'base-check-rerun', io)
       : await runInLocalWorktree(repo, baseSha, cmd)
     return ran.kind === 'conclusive'
       ? parseBaseChecks(ran.value, phases, pool ? 'pool' : 'local')
@@ -267,13 +378,38 @@ export function makeRerunChecksOnBase(io: BaseRerunPoolIo): RerunChecksOnBase {
   }
 }
 
-/** The production base check re-run: the real pool-scheduler transport (loaded lazily), routing lines on stderr. */
-export const rerunChecksOnBase: RerunChecksOnBase = makeRerunChecksOnBase({
+const CARRIER_IDENTITY = [
+  '-c',
+  'user.name=kovo-static-attribution',
+  '-c',
+  'user.email=static-attribution@kovo.invalid',
+]
+
+/** Re-run `phases` at every commit of `commits` in one pool placement (never this host, whatever the registry says). */
+export function makeRerunChecksAtCommits(io: BaseRerunPoolIo): RerunChecksAtCommits {
+  return async ({ repo, baseSha, commits, phases }) => {
+    const parents = [...new Set([baseSha, ...commits])].flatMap(c => ['-p', c])
+    const msg = 'static attribution carrier'
+    const args = [...CARRIER_IDENTITY, 'commit-tree', `${baseSha}^{tree}`, ...parents, '-m', msg]
+    const made = io.git(repo, args, '')
+    const carrier = made.stdout.trim()
+    if (made.status !== 0 || !carrier)
+      return inconclusive('setup', `carrier commit-tree rc=${made.status}: ${made.stderr.trim()}`)
+    const cmd = commitChecksCmd(baseSha, commits, phases, checksWallMs())
+    const ran = await runOnPoolNode(repo, carrier, cmd, 'static-attribution', io)
+    return ran.kind === 'conclusive' ? parseCommitChecks(ran.value, commits, phases) : ran
+  }
+}
+
+/** The production pool I/O: the real pool-scheduler transport (loaded lazily), routing lines on stderr. */
+const PRODUCTION_IO: BaseRerunPoolIo = {
   git: spawnGit,
   scheduler: async () => (await import('./post-job-remote-offload.mts')).spawnPoolScheduler,
   gate: loadBaseRerunGate,
   say: line => process.stderr.write(`${line}\n`),
-})
+}
+export const rerunChecksOnBase: RerunChecksOnBase = makeRerunChecksOnBase(PRODUCTION_IO)
+export const rerunChecksAtCommits: RerunChecksAtCommits = makeRerunChecksAtCommits(PRODUCTION_IO)
 
 /** What the base says about a gate's failing phases. */
 export type BaseCheckVerdict =

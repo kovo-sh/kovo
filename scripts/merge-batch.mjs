@@ -5,6 +5,7 @@
  * N ready branches -> ONE combined ephemeral merge tip -> ONE gate. PASS fast-forwards <base> in a single CAS ref update. FAIL
  * (not MAIN_RED) ejects the culprits a triage model names (lib/merge-batch-smart-triage.mts), else the owners of every failing
  * test (lib/merge-batch-blame.mts), and re-gates the rest; else each member gates SOLO, one per pool node, rolling landings.
+ * A typecheck / static-only FAIL ejects its culprits round by round instead (lib/merge-batch-static-attribution.mts).
  *
  * Invariants (shared with scripts/merge-stream.sh):
  *   - `main-red.lock` blocks everything unless --clear-red-lock (lock removed only after a PASS landing);
@@ -78,8 +79,8 @@ import { entryPriority } from './lib/merge-train-priority.mts'
 import { mainLandingPathsIn } from './lib/main-landing-bus.mts'
 import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMergeLock } from './lib/merge-batch-build-cache.mts'
 import { plannedShardedGate } from './lib/merge-tip-plan.mts'
-import { MAIN_RED_UNKNOWN, createMainRedClassifier, openFlakyTests, rerunTestsOnBase, lockRedBase, rerunChecksOnBase }
-  from './lib/merge-batch-main-red.mts'
+import { MAIN_RED_UNKNOWN, createMainRedClassifier, openFlakyTests, rerunTestsOnBase, lockRedBase,
+  rerunChecksAtCommits, rerunChecksOnBase } from './lib/merge-batch-main-red.mts'
 import { makeRemoteRerunOnBase } from './lib/merge-batch-remote-rerun.mts'
 import { probeBaseFiles, spawnGit } from './lib/merge-batch-base-rerun-io.mts'
 import { startDetachedProbe } from './lib/gate-worker-health.mts'
@@ -90,7 +91,7 @@ import { isKernelOrCriticalTestFileWithTags } from './test-tiers.ts'
 import { runBinarySplit, runBlameEjection, runSoloFanout, serialLanding } from './lib/merge-batch-solo-fanout.mts'
 import { testReachIn } from './lib/merge-batch-flake-attribution.mts'
 import { createBatchDecisionLedger } from './lib/merge-batch-decision-ledger.mts'
-import { redGateOwnership } from './lib/merge-batch-static-findings.mts'
+import { composedTip, createStaticAttribution, redGateOf } from './lib/merge-batch-static-attribution.mts'
 import { createSmartTriage } from './lib/merge-batch-smart-triage.mts'
 import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync }
   from './lib/merge-batch-publish.mts'
@@ -217,6 +218,7 @@ export function consumeMergeHookEnv(env = process.env) {
  *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failedCases, error }> (ONE base re-run of failing tests; 3x:
  *     >=2/3 red -> MAIN_RED lock, 1/3 FLAKY (same cases) -> ledger, one re-gate lands on a pass; default: a
  *     pool node via runRemoteJob, local worktree fallback — lib/merge-batch-remote-rerun.mts)
+ *   rerunChecksAtCommits({ repo, baseSha, commits, phases }) (static attribution; default: one pool placement)
  *   flakyDispatch: Partial<FlakyDispatchDeps> (fix-worker spawn for the first FLAKY row per test; lib/flaky-test-dispatch.mts)
  *   wrapGate(gate) => gate (speculative train / critical lane: reuse an exact base+tree stacked verdict, observe the head tip)
  *   pickBisectHosts() / pickSoloFanoutHosts() => Promise<string[] | null> (bisect pair / solo fan-out pool hosts)
@@ -281,6 +283,9 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   const flaky = createFlakyTracker({ repo, stateDir: opts.stateDir, queueDir: opts.queueDir, dryRun: opts.dryRun, isKernelTest,
     now, say, dispatch: { ...defaultFlakyDispatchDeps(say), ...deps.flakyDispatch } })
   const smartTriage = createSmartTriage({ git, repo, opts, say, model: deps.smartTriageModel }) // SMART-TRIAGE: model names culprits
+  const statics = createStaticAttribution({ git, repo, say, record: (d, baseSha) => ledger.staticAttributed(d, baseSha),
+    compose: (baseSha, b) => composedTip(() => buildTip(repo, baseSha, [b], idEnv)),
+    rerun: deps.rerunChecksAtCommits || rerunChecksAtCommits })
   const postMergeReview = deps.postMergeReview || startPostMergeReview
   const opusCleared = new Map() // branch sha -> 'PREMERGE_NOTE' (a bound premerge note; the range review may skip)
   let postMerge = null; const landingChecks = deps.landingChecks || runLandingChecks
@@ -638,18 +643,19 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     if (!res.triaged) return smartTriage(res, { gateLog, baseRed, regate: (rest) => test(rest, 'any'), land: (r) => land(r, retries),
       regateFailed: (r) => settleFail({ ...r, triaged: true }, retries), record: (d) => ledger.triage(d, res.baseSha),
       fallback: () => ejectOrFanout({ ...res, triaged: true }, red, retries) })
-    const { own, lines, note } = redGateOwnership(git, repo, { ...res, gateLog, baseRed }, { reach: testReachIn(repo) })
-    for (const line of lines) say(line)
-    return runBlameEjection(own, res.group, { record: (o) => ledger.blame(o, res.baseSha), gated: (r) => r.group,
-      regate: (rest) => test(rest, 'any'),
+    const first = await statics.first({ ...res, gateLog }, baseRed, { reach: testReachIn(repo) })
+    return runBlameEjection(first, res.group, { record: (o) => ledger.blame(o, res.baseSha), gated: (r) => r.group,
+      regate: (rest) => test(rest, 'any'), attribute: (r, round) => statics.round(redGateOf(r), round), alone: (g) => soloGates(g, retries),
       isPass: (r) => r.group.length > 0 && r.pass, land: (r) => land(r, retries), fanout: (g) => soloFanout(g, retries),
-      blame: (b, tests) => foldInfraVerdict(blameVerdict(tests.length ? [b] : [], `${b.name} reaches no failing test alone`), {
+      blame: (b, tests, note) => foldInfraVerdict(blameVerdict(tests.length ? [b] : [], `${b.name} reaches no failing test alone`), {
         inconclusive: (f, detail) => fault([b], 'gate', f, detail, { logPath: res.logPath }),
-        conclusive: () => set(b.name, 'GATE_FAILED', b.sha, note(b, tests), res.logPath, null, baseRed) }) })
+        conclusive: () => set(b.name, 'GATE_FAILED', b.sha, note, res.logPath, null, baseRed) }) })
   }
   /** Red group: >= 3 members binary-split (bisect); <= 2 every member solo, passers landing in rolling groups. */
   async function soloFanout(group, retries) { // lib/merge-batch-solo-fanout.mts runSoloFanout; each failure settles on its solo log
-    if (group.length >= 3) return bisect(group, retries)
+    return group.length >= 3 ? bisect(group, retries) : soloGates(group, retries)
+  }
+  async function soloGates(group, retries) {
     return runSoloFanout(group, { hosts: soloHosts, local: localGateState, now, say, fanout: ledger.soloFanout, landed: ledger.rollingLand,
       gateOne: async (b, slot) => ledger.solo(await test([b], slot.hint, slot.host)),
       roll: (passers, slot) => rollPassers(passers, slot, retries), settle: (res) => settleFail(res, retries),

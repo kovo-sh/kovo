@@ -10,7 +10,7 @@
  *  - no culprit, every member a culprit (nothing left to prove), a malformed reply, a timeout or a spawn error:
  *    today's path unchanged on the original red batch.
  * A gate whose every failed phase is typecheck / a static check never asks the model: that log names its culprits
- * by line itself, so merge-batch-static-findings `redGateOwnership` stays the one ejection path for that class.
+ * by line, or re-running the check does, so merge-batch-static-attribution stays the one ejection path for that class.
  * The model call is the post-merge reviewer's own Claude invocation (opus-diff-review.mjs `runReviewer`: pinned
  * model, its runaway ceiling, its per-file diff cap); this module adds no numeric cap of its own.
  */

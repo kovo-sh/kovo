@@ -1,7 +1,7 @@
 /**
  * Durable ledger of merge-batch split decisions: `<state>/merge-batch-decisions.jsonl`, one JSON row per decision a
- * red batch takes (blame ejection, ambiguous blame, solo fan-out and its per-member results, rolling landings, binary
- * splits, and smart triage's verdicts / ejections / re-gate / fallback). Rows are a discriminated union on `kind`;
+ * red batch takes (blame ejection, ambiguous blame, static attribution rounds, solo fan-out and its per-member
+ * results, rolling landings, binary splits, and smart triage's verdicts / ejections / re-gate / fallback). Rows are a discriminated union on `kind`;
  * readers switch on it with `assertNever`. The same decisions still print to the consumer's stdout/stderr; the
  * ledger is what the live view reads when that stream went to a dead socket. A failed append prints
  * `BATCH_DECISION_LEDGER_WRITE_FAILED` to stderr and never throws: the ledger never stops a landing.
@@ -54,9 +54,22 @@ export type TriageDecision =
       readonly evidence: string
     }
 
+/** One attributed round of a typecheck / static-only red gate (merge-batch-static-attribution). */
+export interface StaticAttributedDecision {
+  readonly kind: 'static_attributed'
+  /** Members the red gate of this round gated. */
+  readonly batch: number
+  /** 1 = the batch gate itself; each later round is the red re-gate without the culprits before it. */
+  readonly round: number
+  readonly by: 'line' | 'rerun'
+  readonly branches: readonly string[]
+  readonly phases: readonly string[]
+}
+
 /** One split decision (the `attributeFailingTests` result rides on the blame rows). */
 export type BatchDecision =
   | TriageDecision
+  | StaticAttributedDecision
   | {
       readonly kind: 'blame_eject'
       readonly owners: readonly {
@@ -187,6 +200,8 @@ export function createBatchDecisionLedger(o: BatchDecisionLedgerOpts) {
     triage: (decision: TriageDecision, baseSha?: string) => record(decision, baseSha),
     blame: (own: TestOwnership<{ readonly name: string }>, baseSha?: string) =>
       record(blameDecision(own), baseSha),
+    staticAttributed: (decision: StaticAttributedDecision, baseSha: string) =>
+      record(decision, baseSha),
     batchFail: (res: LedgerGateResult, baseRed: readonly string[]) =>
       record(
         {

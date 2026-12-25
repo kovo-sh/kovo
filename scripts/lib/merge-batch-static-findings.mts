@@ -1,34 +1,32 @@
 /**
  * Line-level typecheck / static-check blame for a red merge-batch gate: a gate whose every FAIL phase is `typecheck`
  * or a `static: <check>` lane names its culprits in the log itself (`path(line,col): error TSnnnn` / `path:line`), so
- * the train ejects exactly their owners and re-gates the rest ONCE (merge-batch-solo-fanout `runBlameEjection`) instead
- * of gating every member solo.
+ * the train ejects exactly their owners and re-gates the rest together (merge-batch-solo-fanout `runBlameEjection`)
+ * instead of gating every member solo. A red re-gate is read the same way, round after round.
  *
  *   - `gateFindings`: the failed phases' findings, each from that phase's full `== <step>` section (never the truncated
  *     phase tail): tsc diagnostics through `tscErrorFiles`, static checks through their `path:line` /
  *     `path(line,col)` positions. Fail closed (`unparsable`): a phase without its section, a section naming no
  *     position, an absolute / `..` path. Any other failed phase (fast tests, unwired, ...) or an INFRA fault is `other`.
- *   - `redGateOwnership`: each finding -> ONE member via merge-batch-static-findings-blame `lineEvidence` (the member
+ *   - `lineOwnership`: each finding -> ONE member via merge-batch-static-findings-blame `lineEvidence` (the member
  *     whose own hunk / blamed commit covers the cited line; touching the file is never enough, even as its sole
  *     toucher), then `planOpusEjection` ejects exactly those owners. A finding whose line evidence names 0 or 2+
- *     members keeps today's path (the failing-test owner set, else the solo fan-out), as do an owner set covering
- *     the whole group and a carried owner.
- * The green re-gate of the rest is the proof; a red re-gate falls back to the solo fan-out (runBlameEjection).
+ *     members is `unnamed`, as are an owner set covering the whole group and a carried owner: the caller
+ *     (merge-batch-static-attribution) then re-runs the failed checks on base + each member alone.
+ * The green re-gate of the rest is the proof of a first-round owner; after a red one every owner gates on its own.
  */
 import { isAbsolute } from 'node:path'
 import {
-  attributeFailingTests,
-  formatTestOwnershipLine,
   planOpusEjection,
+  type EjectOwners,
   type Finding,
   type GitRunner,
   type OwnedBranch,
   type TestOwnership,
-  type TestOwnershipIo,
 } from './merge-batch-blame.mts'
-import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 import { lineEvidence, type LineEvidence } from './merge-batch-static-findings-blame.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
+import { assertNever } from './merge-infra-verdict.mts'
 import { tscErrorFiles } from './merge-train-claim-typecheck.mts'
 
 /** worker-gate.sh `phase_record` label of the typecheck phase (its `step` header is the same text). */
@@ -52,7 +50,11 @@ export type GateFindings =
       readonly phases: readonly string[]
       readonly findings: readonly GateFinding[]
     }
-  | { readonly kind: 'unparsable'; readonly reason: string }
+  | {
+      readonly kind: 'unparsable'
+      readonly phases: readonly string[]
+      readonly reason: string
+    }
   | { readonly kind: 'other'; readonly reason: string }
 
 type Positions =
@@ -107,9 +109,15 @@ export function gateFindings(gateLog: string): GateFindings {
   for (const phase of failed) {
     const header = phase === TYPECHECK_PHASE ? phase : phase.slice(STATIC_PHASE_PREFIX.length)
     const section = gateSection(gateLog, header)
-    if (section === null) return { kind: 'unparsable', reason: `gate log has no ${header} section` }
+    if (section === null)
+      return {
+        kind: 'unparsable',
+        phases: failed,
+        reason: `gate log has no ${header} section`,
+      }
     const pos = phase === TYPECHECK_PHASE ? tscPositions(section) : staticPositions(section)
-    if (pos.kind === 'unparsable') return { kind: 'unparsable', reason: `${phase}: ${pos.reason}` }
+    if (pos.kind === 'unparsable')
+      return { kind: 'unparsable', phases: failed, reason: `${phase}: ${pos.reason}` }
     for (const p of pos.at) {
       const key = `${p.file}:${p.line}`
       if (!findings.has(key)) findings.set(key, { file: p.file, line: p.line, phase })
@@ -165,19 +173,25 @@ function findingOwnership<B extends OwnedBranch>(
   return { kind: 'eject', owners, tests: unique(findings.map(f => f.file)) }
 }
 
-/** A red batch gate's ejection plan, its telemetry lines, and the GATE_FAILED note of a blamed member. */
-export interface RedGateOwnership<B> {
-  readonly own: TestOwnership<B>
-  readonly lines: readonly string[]
-  readonly note: (b: B, files: readonly string[]) => string
-}
-
 /**
- * Who to eject from a red (non-MAIN_RED) batch gate (scripts/merge-batch.mjs): typecheck / static-check findings ->
- * their owners (`STATIC_EJECT` line); otherwise, or when that attribution keeps today's split (`STATIC_KEPT`), the
- * failing-test owner set (`BLAME_*` line, merge-batch-blame `attributeFailingTests`).
+ * What a red gate's own log says about its culprits (merge-batch-static-attribution reads it first):
+ *  - `eject`: line evidence names the owners (`line`: the STATIC_EJECT telemetry; `note`: a blamed owner's row);
+ *  - `unnamed`: typecheck / static checks alone are red, but no line names one owner of every finding;
+ *  - `not_static`: another phase failed, an infra fault, or no failed phase at all.
  */
-export function redGateOwnership<B extends OwnedBranch>(
+export type LineOwnership<B> =
+  | {
+      readonly kind: 'eject'
+      readonly own: EjectOwners<B>
+      readonly phases: readonly string[]
+      readonly line: string
+      readonly note: (b: B, files: readonly string[]) => string
+    }
+  | { readonly kind: 'unnamed'; readonly phases: readonly string[]; readonly reason: string }
+  | { readonly kind: 'not_static'; readonly reason: string }
+
+/** The line-level owners of a red (non-MAIN_RED) typecheck / static-only gate (scripts/merge-batch.mjs). */
+export function lineOwnership<B extends OwnedBranch>(
   git: GitRunner,
   repo: string,
   o: {
@@ -185,33 +199,36 @@ export function redGateOwnership<B extends OwnedBranch>(
     readonly tip: string
     readonly group: readonly B[]
     readonly gateLog: string
-    readonly baseRed: readonly string[]
   },
-  io: TestOwnershipIo,
-): RedGateOwnership<B> {
+): LineOwnership<B> {
   const found = gateFindings(o.gateLog)
-  const head = `batch=${o.group.length}`
-  const lines: string[] = []
-  if (found.kind === 'findings') {
-    const own = findingOwnership(git, repo, o, found.findings)
-    if (own.kind === 'eject') {
+  switch (found.kind) {
+    case 'other':
+      return { kind: 'not_static', reason: found.reason }
+    case 'unparsable':
+      return { kind: 'unnamed', phases: found.phases, reason: found.reason }
+    case 'findings': {
+      const own = findingOwnership(git, repo, o, found.findings)
+      if (own.kind === 'ambiguous')
+        return { kind: 'unnamed', phases: found.phases, reason: own.reason }
       const names = own.owners.map(w => w.member.name).join(',')
       const at = found.findings.map(f => `${f.file}:${f.line}`).join(',')
       const phases = found.phases.join(';')
-      lines.push(`STATIC_EJECT ${head} branches=${names} phases=${phases} findings=${at}`)
+      const head = `STATIC_EJECT batch=${o.group.length}`
       const note = (b: B, files: readonly string[]) => {
         const sibs = o.group.filter(m => m !== b).map(m => `${m.name}@${short(m.sha)}`)
         const merged = `merged with ${short(o.baseSha)}${sibs.length ? ` + sibling(s) ${sibs.join(',')}` : ''}`
         return `ejected: ${phases} errors in ${files.join(',')} ${merged}; rest re-gated green`
       }
-      return { own, lines, note }
+      return {
+        kind: 'eject',
+        own,
+        phases: found.phases,
+        line: `${head} branches=${names} phases=${phases} findings=${at}`,
+        note,
+      }
     }
-    lines.push(`STATIC_KEPT ${head} reason=${own.reason}`)
-  } else if (found.kind === 'unparsable') lines.push(`STATIC_KEPT ${head} reason=${found.reason}`)
-  const failing = failingTestFilesFromGateLog(o.gateLog)
-  const own = attributeFailingTests(git, repo, { ...o, failing }, io)
-  lines.push(formatTestOwnershipLine(own, o.group.length))
-  const note = (_b: B, tests: readonly string[]) =>
-    `ejected: owns failing ${tests.join(',')}; rest re-gated green`
-  return { own, lines, note }
+    default:
+      return assertNever(found)
+  }
 }
