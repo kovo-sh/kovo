@@ -1,7 +1,8 @@
 /**
  * The pure half of a `sensitive_disclosure` settlement (`layer: verify`, synchronous, zero sends): a citation the host
  * already bound to its custody (`prove-sensitive-disclosure-route.ts`, which sends the anonymous and third-tenant
- * controls) plus the round's raw ledger -> `kernel.evaluateCausalProof`, the only verdict source, relayed verbatim. The host never judges a status or a body.
+ * controls) plus the round's raw ledger -> `kernel.evaluateCausalProof`, the only verdict source, relayed verbatim.
+ * The host never judges a status or a body.
  */
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import {
