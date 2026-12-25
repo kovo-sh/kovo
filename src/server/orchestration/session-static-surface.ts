@@ -163,8 +163,6 @@ export function buildSessionStaticSurface(
     event('lab.provisioning.attested_tenants', 'Lab provisioning attested tenants', {
       tenants: lab.tenants,
       personas: lab.personas,
-      crossTenantPairs: lab.crossTenantPairs,
-      intraTenantRolePairs: lab.intraTenantRolePairs,
     })
   return surface
 }
@@ -182,8 +180,6 @@ function labProvisioningCounts(lab: LabProvisioningMetadata | undefined): Record
   return {
     labPersonas: lab.personas,
     labTenants: lab.tenants,
-    labCrossTenantPairs: lab.crossTenantPairs,
-    labIntraTenantRolePairs: lab.intraTenantRolePairs,
     labCustodySentinels: lab.fsCustodySentinels,
   }
 }

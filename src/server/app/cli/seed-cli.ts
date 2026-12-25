@@ -11,7 +11,7 @@
  *
  * Docker boot, pin observation, and the model turn driver are injected ports ({@link SeedCliDeps}). Every stack and
  * ext host the CLI opens is closed in LIFO order before it reports; the summary carries the open/close counters and
- * the lingering count (must be 0). The cross-tenant `foreignReadAtSeed` probe is never run or reported here.
+ * the lingering count (must be 0). Cross-tenant reads are never probed here.
  * All scratch (ext-host state, sockets) lives in a sibling `.kovo-seed-work-*` dir removed on every exit path.
  */
 import { createHash, randomBytes } from 'node:crypto'
@@ -443,7 +443,6 @@ async function runApply(
     generationDir: args.outDir,
     extHostStatePath: ext.statePath,
     // Cross-tenant readback is host-only telemetry; the CLI never runs or reports it.
-    foreignRead: { kind: 'skip', reason: 'kovo seed apply keeps foreign readback out of the CLI' },
   })
   const { manifest } = generation
   const dbPlant = await plantGeneration(stack.dbPlant, generation, signal)
@@ -629,10 +628,7 @@ async function runVerify(
       'seed.apply.steps_executed': 0,
     },
   }
-  const report = await verifySeededState(state, {
-    kind: 'skip',
-    reason: 'kovo seed verify is non-interfering',
-  })
+  const report = await verifySeededState(state)
   for (const [i, p] of manifest.personas.entries())
     if (report.principals.get(p.handle) !== p.principalId)
       throw seedDrift(

@@ -33,7 +33,6 @@ import {
   defaultLabDatabasePort,
   deriveHealthPathFromHealthcheck,
   detectLabDatabaseKind,
-  labProxySocketMode,
   resolveLabContainerUser,
   resolveLabStackServices,
   rewriteSqliteDatabaseUrl,
@@ -86,26 +85,14 @@ import {
   cloneLabPrimaryVolume, reapLabLaunchContainers, resolveLabServiceImage, writeAheadLabContainer,
 } from './runtime/lab/lab-runner-launch.ts'
 import type {
-  LabFsSentinelHostView,
-  LabFsSentinelMount,
-  LabTargetHandle,
-  LaunchedLabService,
-  LaunchLabServiceParams,
-  SeededPersonaSummary,
+  LabFsSentinelHostView, LabFsSentinelMount, LabTargetHandle, LaunchedLabService, LaunchLabServiceParams, SeededPersonaSummary,
   StartLabTargetParams,
 } from './runtime/lab/lab-runner-types.ts'
 
 // Re-export ContainerSupervisor and extracted proxy, network, compose, and overlay modules.
 export {
-  ContainerSupervisor,
-  LAB_OWNER_PID_LABEL,
-  bindLabSignalHooks,
-  getSharedContainerSupervisor,
-  labRunRecordPath,
-  labStateDir,
-  readLabRunRecord,
-  removeLabRunRecord,
-  writeLabRunRecord,
+  ContainerSupervisor, LAB_OWNER_PID_LABEL, bindLabSignalHooks, getSharedContainerSupervisor, labRunRecordPath, labStateDir,
+  readLabRunRecord, removeLabRunRecord, writeLabRunRecord,
 }
 export type {
   ContainerSupervisorOptions, LabContainerStatus, LabContainerStore, LabRecoveryResult, LabRunRecord,
@@ -129,7 +116,6 @@ export {
   deriveHealthPathFromHealthcheck,
   detectLabDatabaseKind,
   labDataVolumeName,
-  labProxySocketMode,
   normalizeImageRepository,
   parseAndSanitizeComposeYaml,
   resolveLabContainerUser,
@@ -588,7 +574,6 @@ export class LabRunner extends LabRunnerBase {
       labRunEvent(params.storage, params.runId, 'lab.sandbox_staged', 'Repo staged on disk-backed CoW scratch', staged.detail)
       proxyDir = createLabProxyDir(params.runId, containerUser)
       proxyContainerName = `kovo-lab-proxy-${shortRand}`
-      const socketMode = labProxySocketMode(containerUser)
       // Pre-bound forwarder (dials the proxy socket per connection): the primary origin is known before any launch.
       const proxy = await createLoopbackSocketForwarder(join(proxyDir, LAB_PROXY_SOCKET_FILE))
       forwarder = proxy.server
@@ -678,7 +663,6 @@ export class LabRunner extends LabRunnerBase {
         user: containerUser,
         targetHost: primaryLaunched.containerName,
         targetPort: internalPort,
-        socketMode,
         ownerLabels: this.supervisor.ownerExtraLabels(),
       }), params.signal, 'relay')
       this.supervisor.recordContainerRow(params.storage, params.runId, proxyContainerName, proxyImage, 'running')

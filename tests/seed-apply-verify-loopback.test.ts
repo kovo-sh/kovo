@@ -277,7 +277,6 @@ async function fixture(
       bootGenerationId: 'boot-1',
       generationDir: join(root, 'gen', 'boot-1'),
       extHostStatePath,
-      foreignRead: { kind: 'probe' },
     },
   }
 }
@@ -347,13 +346,6 @@ describe('c57 seed apply + verify loopback', () => {
     assert.equal(gen.counters['seed.verify.whoami_distinct_ok'], 2)
     assert.equal(gen.counters['seed.verify.owner_canaries_ok'], 2)
     assert.equal(gen.counters['seed.verify.shared_audience_ok'], 1)
-    assert.deepEqual(
-      gen.hostTelemetry.foreignReadAtSeed.map(r => [r.slug, r.reader, r.outcome]),
-      [
-        ['note-a', 'bob', 'exposed'],
-        ['invite-a', null, 'skipped_finite_use'],
-      ],
-    )
     const inviteId = gen.captures.get('invite-a.id') ?? ''
     assert.equal(f.app.inviteUses(inviteId), 1, 'finite-use object not consumed by verification')
 
@@ -362,7 +354,6 @@ describe('c57 seed apply + verify loopback', () => {
     for (const name of files)
       assert.equal((await stat(join(gen.generationDir, name))).mode & 0o777, 0o600, name)
     const manifestText = await readFile(join(gen.generationDir, 'seed-manifest.json'), 'utf8')
-    assert.equal(manifestText.includes('foreignReadAtSeed'), false)
     assert.equal(containsHostMarkerLiteral(JSON.parse(manifestText)), false)
     assert.equal(
       manifestText.split(/[^A-Za-z0-9_-]+/).filter(tok => HOST_MARKER_RE.test(tok)).length,

@@ -25,10 +25,10 @@ import {
   LAB_FS_SENTINEL_FILE_ENV,
   loadLabFsSentinelFromEnv,
   readLabFsSentinelDescriptor,
-  writeLabFsSentinelDescriptor,
 } from '../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import { mintLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import { closeSharedUntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
+import { writeLabFsSentinelDescriptor } from './helpers/fs-sentinel-descriptor.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const ORIGIN = 'http://127.0.0.1:41873'

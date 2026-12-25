@@ -101,7 +101,7 @@ test('a truncated DB wire tap never poisons host_exec_observer; the truncated ki
     // Each kind admits on its own, carrying its own status through the signed envelope.
     const log = new HostFactLog({ signingKey: KEY, orderClock: clock })
     const statuses = LAB_PHYSICAL_SENSOR_KINDS.map(kind => {
-      const read = log.admitSensorEnvelope(sensors.seal(kind, KEY))
+      const read = log.admitSensorEnvelope(signSensorFactEnvelope(sensors.envelopeFor(kind), KEY))
       assert.equal(read.kind, 'admitted', kind)
       return read.kind === 'admitted' ? read.envelope.status : null
     })
@@ -128,7 +128,7 @@ test('a per-kind envelope is sealed over its kind: a foreign-kind record or a re
     code: 'malformed_sensor_record',
   })
 
-  const signed = sensors.seal('db_wire_ast', KEY)
+  const signed = signSensorFactEnvelope(sensors.envelopeFor('db_wire_ast'), KEY)
   const relabeled = { ...signed, envelope: { ...signed.envelope, sensor: 'host_exec_observer' } }
   assert.deepEqual(readSensorFactEnvelope(relabeled, clock.orderEpochId, trust), {
     kind: 'rejected',
