@@ -1,6 +1,7 @@
 /**
  * Typed provider failure errors plus the HTTP/body helpers that build them (quota bodies,
- * Retry-After parsing, local request-mutation 400 diagnostics). Classification lives in `provider.ts`.
+ * Retry-After parsing, local request-mutation 400 diagnostics). Classification lives in
+ * `provider-fetch-transport.ts`.
  */
 import type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
 import type { NamedSecret } from '../../redact.ts'
