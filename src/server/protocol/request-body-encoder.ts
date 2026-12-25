@@ -12,6 +12,7 @@
  * Pure, sync, zero I/O.
  */
 
+import { brandAcrossModuleCopies } from '../core/js/module-copy-brand.ts'
 import { safeJsonParse } from '../core/ports/store-primitives.ts'
 
 export const REQUEST_BODY_CARRIERS = ['json', 'form', 'multipart', 'body', 'bodyBase64'] as const
@@ -19,6 +20,9 @@ export type RequestBodyCarrier = (typeof REQUEST_BODY_CARRIERS)[number]
 
 /** Structured carrier refusal: `problem` names the offending key (never its value). */
 export class RequestCarrierError extends TypeError {
+  static {
+    brandAcrossModuleCopies(this, 'RequestCarrierError')
+  }
   readonly problem: string
   constructor(problem: string) {
     super(problem)

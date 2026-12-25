@@ -192,7 +192,11 @@ describe('lossless multipart over a real loopback', () => {
 
   test('an upload past the registered budget is refused before the wire', async t => {
     const { send, received } = await loopback(t)
-    const big = { name: 'f', contentType: 'text/plain', content: 'A'.repeat(REQUEST_BODY_MAX_BYTES) }
+    const big = {
+      name: 'f',
+      contentType: 'text/plain',
+      content: 'A'.repeat(REQUEST_BODY_MAX_BYTES),
+    }
     await assert.rejects(send({ multipartParts: [big] }, null), (err: unknown) => {
       assert.ok(err instanceof BrokerDenied)
       assert.match(err.message, /request_body_too_large/)
@@ -245,7 +249,10 @@ describe('serializer and stamp edges', () => {
         before: { body: undefined, multipartParts: undefined, contentType },
         after: { body: Buffer.from(after), multipartParts: undefined, contentType },
       })
-      assert.ok(stamp?.bodyFields.some(f => f.name === name && f.kind === 'carrier'), contentType)
+      assert.ok(
+        stamp?.bodyFields.some(f => f.name === name && f.kind === 'carrier'),
+        contentType,
+      )
     }
   })
 })

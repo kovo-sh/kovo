@@ -493,7 +493,9 @@ test('v3 upload: Tier 3 gating, webshell & over-budget rejection, and upload_pro
           origin,
           method: 'POST',
           pathAndQuery: '/api/upload/inline',
-          multipartParts: [{ name: 'file', filename: 'oversize.txt', contentType: 'text/plain', content: 'A'.repeat(REQUEST_BODY_MAX_BYTES) }],
+          multipartParts: [
+            { name: 'file', filename: 'oversize.txt', contentType: 'text/plain', content: 'A'.repeat(REQUEST_BODY_MAX_BYTES) },
+          ],
         },
         makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         sig,

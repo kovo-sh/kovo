@@ -54,7 +54,7 @@ export function encodeWireMultipart(
   const marker = `--${boundary}`
   const chunks: Array<string | Buffer> = []
   for (const [index, part] of parts.entries()) {
-    if (/[\r\n\0]/.test(part.contentType))
+    if (['\r', '\n', '\0'].some(c => part.contentType.includes(c)))
       return {
         ...{ kind: 'refused', reason: 'invalid_part_header' },
         detail: `the content type of multipart part ${index} holds a line break or NUL`,
