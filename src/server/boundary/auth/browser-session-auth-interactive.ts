@@ -203,22 +203,25 @@ export function classifyInteractiveCapturedOrigins(params: {
 }
 
 /**
- * A capture keeps the web storage of every origin its persona may use: the app origins the sign-in visited and those the
- * operator allowlisted. The session may live on any of them, not only where the operator ended (`verifyOrigin`). What an
- * identity provider or an unvisited sibling stores is not this session's. Cookies stay whole (a refresh needs the
- * provider's), and each dropped origin is named.
+ * A capture keeps the web storage of every origin the unattended refresher may seed: the app origins and identity
+ * providers the sign-in captured, and those the operator allowlisted or approved. The session may live on any app origin,
+ * not only where the operator ended (`verifyOrigin`), and a provider that keeps its sign-in in web storage renews the
+ * app's token only from there. `scopeToPersona` still leaves provider state out of the persona's own session. What any
+ * other origin stores is not this session's: it is dropped and named. Cookies stay whole.
  */
-export function keepAppOriginStorage(
+export function keepRefreshableOriginStorage(
   state: PlaywrightStorageState,
-  { capturedAppOrigins, verifyOrigin }: InteractiveCaptureMetadata,
-  operatorAllowedOrigins: readonly string[],
+  { capturedAppOrigins, capturedIdpOrigins, verifyOrigin }: InteractiveCaptureMetadata,
+  operatorApprovedOrigins: readonly string[],
 ): PlaywrightStorageState {
-  const appOrigins = new Set(
-    [...capturedAppOrigins, ...operatorAllowedOrigins].map(origin => normalizeScopeOrigin(origin)),
+  const refreshable = new Set(
+    [...capturedAppOrigins, ...capturedIdpOrigins, ...operatorApprovedOrigins].map(origin =>
+      normalizeScopeOrigin(origin),
+    ),
   )
   const kept = state.origins.filter(entry => {
     const origin = normalizeScopeOrigin(entry.origin)
-    return origin !== null && appOrigins.has(origin)
+    return origin !== null && refreshable.has(origin)
   })
   const dropped = state.origins.filter(entry => !kept.includes(entry)).map(entry => entry.origin)
   if (dropped.length > 0)

@@ -36,7 +36,7 @@ import {
   classifyInteractiveCapturedOrigins,
   detectInteractiveProxyResponseError,
   formatInteractiveNavigationError,
-  keepAppOriginStorage,
+  keepRefreshableOriginStorage,
 } from './browser-session-auth-interactive.ts'
 import { admitBrowserHttpUrl, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthPolicyCell } from './auth-loopback-proxy.ts'
@@ -587,7 +587,10 @@ async function runInteractiveLoginCapture(
             ? await pairedCaptureCalibration(page, targetUrl.href, anonymous, capturedDocument)
             : undefined
         const bundle = buildCapturedBrowserBundle(
-          keepAppOriginStorage(storageState, meta, initialAllowedOrigins),
+          keepRefreshableOriginStorage(storageState, meta, [
+            ...initialAllowedOrigins,
+            ...cell.current.idpOrigins,
+          ]),
           meta,
           observer.snapshot().headersByOrigin,
           custodyManifest,
