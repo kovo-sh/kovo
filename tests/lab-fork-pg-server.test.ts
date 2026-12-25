@@ -462,7 +462,7 @@ test('startForkPgIsolation runs a hardened clone only on a fresh --internal brid
   const cloneName = clone[clone.indexOf('--name') + 1]!
   assert.deepEqual(iso.clones, [{ live: LIVE, container: cloneName }])
   // The clone volume is a copy of S_0 (an offline `cp -a` helper), mounted at the live data mount.
-  const copy = h.calls.find(a => a[0] === 'run' && a.includes('cp'))
+  const copy = h.calls.find(a => a[0] === 'run' && a.some(v => v.startsWith('kovo-lab-volclone-')))
   assert.ok(
     copy?.some(a => a.startsWith(`type=volume,source=${s0.volume},`) && a.endsWith(',readonly')),
   )

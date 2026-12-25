@@ -295,7 +295,7 @@ export function pgForkEngine(input: {
           list.push([...argv])
           return ''
         }
-      if (argv.includes('--entrypoint') && argv[argv.indexOf('--entrypoint') + 1] === 'cp')
+      if (name.startsWith('kovo-lab-volclone-'))
         return engine.volumes.some(v => argv.some(a => a.includes(`source=${v},`))) ? '' : undefined
       const network = argv[argv.indexOf('--network') + 1] ?? ''
       if (engine.networks.includes(network)) {

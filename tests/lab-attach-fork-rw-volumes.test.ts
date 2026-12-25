@@ -161,7 +161,7 @@ function appCloneOf(calls: readonly string[][], source: string) {
   const helper = calls.find(
     a =>
       a[0] === 'run' &&
-      a[a.indexOf('--entrypoint') + 1] === 'cp' &&
+      (nameOf(a) ?? '').startsWith('kovo-lab-volclone-') &&
       flagValues(a, '--mount').includes(
         `type=volume,source=${source},target=/kovo-baseline,readonly`,
       ),

@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { ProviderCircuitBreakerRouter } from '../src/server/engine/provider-circuit-breaker.ts'
+import { ProviderCircuitBreakerRouter } from '../src/server/runtime/llm/provider-circuit.ts'
 
 const WORKER = 'run_1:asset_a:worker_1'
 const POOL = [{ id: 'profile-a' }, { id: 'profile-b' }] as const

@@ -30,6 +30,7 @@ import {
   createLabVolumeClone,
   labVolumeCloneLabels,
 } from './lab-fork-volume-clone.ts'
+import type { LabVolumeCloneContent } from './lab-fork-volume-clone.ts'
 
 /** Exclusive `0600` create (`wx`: never follows or reuses an existing path) for secret-bearing lab files. */
 function writeOwnerOnlyFile(path: string, body: string): void {
@@ -257,10 +258,10 @@ export async function cloneLabPrimaryVolume(
     readonly fromVolume: string
     readonly imageName: string
     readonly signal: AbortSignal | undefined
-    readonly tolerableVanishedPaths: readonly string[]
+    readonly content: LabVolumeCloneContent
   },
 ): Promise<LabPrimaryVolume> {
-  const { runId, data, fromVolume, imageName, signal, tolerableVanishedPaths } = input
+  const { runId, data, fromVolume, imageName, signal, content } = input
   const service = deps.supervisor.getActiveRun(runId)?.primaryService.name
   if (!service) throw new Error(`No active local-lab target found for run ${runId}.`)
   const volumeNonce = randomBytes(4).toString('hex')
@@ -277,7 +278,7 @@ export async function cloneLabPrimaryVolume(
     const context = `lab volume clone "${service}"`
     await copyIntoLabVolumeClone(
       deps.docker,
-      { into, fromVolume, imageName, labels, context, tolerableVanishedPaths },
+      { into, fromVolume, imageName, labels, context, content },
       signal,
     )
   } catch (err) {

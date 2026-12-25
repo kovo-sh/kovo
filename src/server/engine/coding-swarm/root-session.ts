@@ -20,8 +20,8 @@
  *     first prose-only reply is warned once (`WorkerTurnShape.endWarning`), its next one ends its session;
  *   - host facts: every Root `[host progress]` line carries the raw `active_children` / `max_children` /
  *     `proves_run` facts (`coding_swarm.root.host_facts_injected`); the raw source directories nobody has read yet
- *     ride an Explorer's (`coding_swarm.explorer.unread_dirs_injected`), and the Root's own while no Explorer runs
- *     (`coding_swarm.root.unread_dirs_injected`: a solo run always).
+ *     ride an Explorer's (`coding_swarm.explorer.unread_dirs_injected`) and the Root's own
+ *     (`coding_swarm.root.unread_dirs_injected`), whatever workers run.
  */
 import type { Tool } from '@earendil-works/pi-ai'
 import {
@@ -255,7 +255,7 @@ function unreadDirFacts(
 /**
  * Role facts appended to the `[host progress]` line, each against what the session was already shown (`state`) and
  * returned with the next one: the Root's footer delta (`renderRootFooterDelta`), and the unread source directories of
- * whichever session reads source for coverage (an Explorer; the Root while no Explorer runs). `''` for a Verifier.
+ * whichever session reads source for coverage (an Explorer, the Root). `''` for a Verifier.
  */
 export function roleProgressFacts(
   role: SwarmSessionRole,
@@ -266,11 +266,7 @@ export function roleProgressFacts(
     case 'root': {
       counter('root.host_facts_injected')
       const footer = renderRootFooterDelta(role.orchestrator.footerSegments(), state.footer)
-      const coverage = role.orchestrator.unreadDirCoverage()
-      const dirs =
-        coverage === null
-          ? { text: '', unreadDirs: state.unreadDirs }
-          : unreadDirFacts(coverage, state.unreadDirs)
+      const dirs = unreadDirFacts(role.orchestrator.unreadDirCoverage(), state.unreadDirs)
       if (dirs.text !== '') counter('root.unread_dirs_injected')
       return {
         text: `${footer.text === '' ? '' : ` · ${footer.text}`}${dirs.text}`,

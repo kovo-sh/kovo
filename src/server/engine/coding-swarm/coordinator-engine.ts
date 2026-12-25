@@ -328,7 +328,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     orchestrator.bindSharedPlane(scratch.shared) // `finish_scan` spills `/kovo-shared/finish-facts.json`
     spillFinalCoverage = () => orchestrator.spillRouteCoverage()
     routeLedger.seedDeclaredRoutes(planeOpenapiRoutesOf(scratch.shared.hostDir)) // raw coverage only
-    routeLedger.seedServedSpecDigests(srt.phase0SpecDigests)
+    routeLedger.seedServedSpecDocuments(srt.phase0SpecDocuments)
     // `route-coverage.json` carries `untouchedDirs` and the declared-spec ops from turn 0.
     orchestrator.spillRouteCoverage()
     const brief = renderRootBriefFor({ ctx, scratch, maxChildren })

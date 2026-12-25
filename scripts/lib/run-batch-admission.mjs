@@ -35,7 +35,8 @@ import { join } from 'node:path'
 import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { CAPACITY_WAIT_REASONS } from '../pool-scheduler.mjs'
 import { PRIORITY_YIELD_REASON, admissionBoardDir } from './pool-scheduler-priority.mts'
-import { LEDGER_ERROR_REASON, guardedPoolWrite } from './run-batch-leases.mjs'
+import { judgedEveryNode } from './pool-offline-deadline.mts'
+import { LEDGER_ERROR_REASON, LEDGER_FAULT_REASON, guardedPoolWrite } from './run-batch-leases.mjs'
 import {
   TICKET_PRIORITIES,
   effectiveRank,
@@ -49,6 +50,22 @@ export const ADMISSION_WAIT_REASONS = Object.freeze([
   PRIORITY_YIELD_REASON,
   LEDGER_ERROR_REASON,
 ])
+
+const isRefusal = d => d.action !== 'place' && !ADMISSION_WAIT_REASONS.includes(d.reason)
+
+/**
+ * THE rule for ending a job as unplaceable (exit 69): `decision` is a permanent refusal that judged EVERY node of
+ * `eligible`. Nodes held back from it (reserved by an earlier blocked job, contested on the board) may take the job
+ * later, so a partial view never refuses one. A permanent ledger fault is no node verdict: it always ends the job.
+ */
+export function isUnplaceable(decision, eligible) {
+  if (!isRefusal(decision)) return false
+  if (decision.reason === LEDGER_FAULT_REASON) return true
+  return judgedEveryNode(
+    decision.rejected,
+    eligible.map(n => n.name),
+  )
+}
 
 /** run-batch job `priority` field: absent -> `{}`; a lane or p0..p3 alias -> `{ priority: <lane> }`; else throws. */
 export function jobPriorityField(job, UsageError) {
@@ -243,7 +260,8 @@ const isPowerOfTwo = n => n > 0 && (n & (n - 1)) === 0
 
 /**
  * Select + lease `job` over its probed eligible nodes `view`, minus the nodes a more urgent waiter of another
- * batch holds on `board` (every node contested -> a `priority_yield` wait; lightweight jobs never yield). Returns
+ * batch holds on `board` (every node contested, or every open one refusing the job permanently -> a `priority_yield`
+ * wait; lightweight jobs never yield). Returns
  * `ledger.place`'s `{ decision, lease, activeLeases }`; a lightweight job's skipped capacity wait comes back as a
  * forced place carrying `lightweight: true` and the wait's `bestHeadroom` / `waitReason`. A capacity / priority wait
  * posts the job on `board`; a placement takes it off.
@@ -259,7 +277,9 @@ export function admitPending(ledger, job, view, board) {
     }
   }
   const open = contest.kind === 'yield' ? view.filter(n => !contest.nodes.has(n.name)) : view
-  if (contest.kind === 'yield' && open.length === 0) {
+  const res = contest.kind === 'yield' && open.length === 0 ? null : placeOn(ledger, job, open)
+  const yields = !res || (isRefusal(res.decision) && !isUnplaceable(res.decision, view))
+  if (contest.kind === 'yield' && yields) {
     board.wait(job, view)
     const behind = `${contest.by.job}:${contest.by.priority}`
     return {
@@ -268,7 +288,6 @@ export function admitPending(ledger, job, view, board) {
       activeLeases: ledger.size,
     }
   }
-  const res = placeOn(ledger, job, open)
   if (res.decision.action === 'place') board.drop(job)
   else if (CAPACITY_WAIT_REASONS.includes(res.decision.reason)) board.wait(job, view)
   return res

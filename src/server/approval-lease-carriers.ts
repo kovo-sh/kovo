@@ -10,12 +10,22 @@ import {
   isReadOnlyHttpMethod,
   isVerifiedReadOnlyGraphqlQuery,
 } from './core/scope/policy.ts'
-import { parseStrictJson } from './core/scope/policy-strict-json.ts'
+import { parseStrictJson, validateStrictJson } from './core/scope/policy-strict-json.ts'
 import { isDocumentBoundApqExtension } from './core/scope/policy-graphql.ts'
 import { parseGraphqlExecutableDocument } from './core/graphql/lexer.ts'
 import type { EnvironmentMode } from './core/scope/policy.ts'
-import { LEASE_BODY_SCAN_MAX_CHARS, scanLeaseBody } from './core/scope/lease-body-walk.ts'
+import {
+  LEASE_BODY_SCAN_MAX_CHARS,
+  readLeaseMultipart,
+  scanLeaseBody,
+} from './core/scope/lease-body-walk.ts'
 import type { LeaseBodyScanResult } from './core/scope/lease-body-walk.ts'
+import type { HeaderBag } from './core/http/header-read.ts'
+import { requestRepresentationFacts } from './core/http/representation-facts.ts'
+import { parseWireJsonText } from './core/json/wire-json.ts'
+import { decodeProtocolRequest } from './protocol/operation-ir.ts'
+import { jsonRpcCallMethods } from './protocol/codecs/jsonrpc-ws.ts'
+import type { MultipartPart } from './protocol/codecs/multipart-envelope.ts'
 
 const LEASE_DESTRUCTIVE_BODY_ACTION_KEYS: Readonly<Record<string, true>> = {
   action: true,
@@ -152,20 +162,15 @@ export function leaseHeaderLookup(
   return ''
 }
 
+/** Lease multipart class: the shared envelope reading, plus the caller's own `hasMultipart` fact for a body-less check. */
 export function detectLeaseMultipartKind(input: {
   headers?: Record<string, string>
   hasMultipart?: boolean
   body?: string | null
 }): 'none' | 'multipart' | 'malformed_multipart' {
-  const contentType = leaseHeaderLookup(input.headers, 'content-type').trim()
-  const declared = /^multipart\//i.test(contentType)
-  const head = (input.body ?? '').slice(0, LEASE_BODY_SCAN_MAX_CHARS)
-  const boundaryBody =
-    /(?:^|\r?\n)--[-A-Za-z0-9'()+_,./:=?]{1,70}\r?\n/i.test(head) ||
-    /content-disposition:\s*form-data/i.test(head)
-  if (!input.hasMultipart && !declared && !boundaryBody) return 'none'
-  if (declared && !/\bboundary\s*=\s*\S+/i.test(contentType)) return 'malformed_multipart'
-  return 'multipart'
+  const reading = readLeaseMultipart(input.body, leaseHeaderLookup(input.headers, 'content-type'))
+  if (reading.kind === 'malformed') return 'malformed_multipart'
+  return reading.kind === 'parts' || input.hasMultipart ? 'multipart' : 'none'
 }
 
 function isGraphqlPathForLease(pathAndQuery: string): boolean {
@@ -216,6 +221,25 @@ function graphqlParamsMayMutate(params: URLSearchParams): boolean {
   )
 }
 
+/** GraphQL carried by multipart fields: `operations` (multipart request spec) or plain `query` / `extensions` fields. */
+function classifyGraphqlPartsForLease(
+  parts: readonly MultipartPart[],
+): 'none' | 'mutation' | 'ambiguous' {
+  const params = new URLSearchParams()
+  let ambiguous = false
+  for (const { name, rawBody } of parts) {
+    if (name === 'query' || name === 'extensions') params.append(name, rawBody)
+    const value = rawBody.trim()
+    if (name !== 'operations' || (value[0] !== '{' && value[0] !== '[')) continue
+    const parsed = parseStrictJson(value)
+    if (parsed === undefined) ambiguous = true
+    else if ((Array.isArray(parsed) ? parsed : [parsed]).some(graphqlEnvelopeMayMutate))
+      return 'mutation'
+  }
+  if (graphqlParamsMayMutate(params)) return 'mutation'
+  return ambiguous ? 'ambiguous' : 'none'
+}
+
 /**
  * Lease-side GraphQL body class: `mutation` = a document/persisted query that may run a non-`query` operation
  * (or an unverified request on a GraphQL mount/media type); `ambiguous` = a JSON root the strict validator
@@ -228,7 +252,9 @@ function classifyGraphqlBodyForLease(
   options: { confirmedEndpoints?: readonly string[]; origin?: string; method: string },
 ): 'none' | 'mutation' | 'ambiguous' {
   const trimmed = (body ?? '').trim()
-  const contentType = leaseHeaderLookup(headers, 'content-type').toLowerCase()
+  // The multipart boundary is case-sensitive: only media-type checks read the lower-cased spelling.
+  const contentTypeRaw = leaseHeaderLookup(headers, 'content-type')
+  const contentType = contentTypeRaw.toLowerCase()
   // GraphQL-over-HTTP servers also read `query` / `extensions` URL params on POST: judged before any body verdict.
   const queryAt = pathAndQuery.indexOf('?')
   const search = queryAt >= 0 ? (pathAndQuery.slice(queryAt + 1).split('#', 1)[0] ?? '') : ''
@@ -247,6 +273,12 @@ function classifyGraphqlBodyForLease(
   if (!trimmed) return 'none'
   // Over-cap bodies are refused structurally before this runs; never classify a partial view as safe.
   if (trimmed.length > LEASE_BODY_SCAN_MAX_CHARS) return 'ambiguous'
+  const multipart = readLeaseMultipart(body, contentTypeRaw)
+  if (multipart.kind === 'malformed') return 'ambiguous'
+  if (multipart.kind === 'parts') {
+    const verdict = classifyGraphqlPartsForLease(multipart.parts)
+    if (multipart.declared || verdict !== 'none') return verdict
+  }
   let mayMutate: boolean
   if (trimmed[0] === '{' || trimmed[0] === '[') {
     // Strict for object AND array roots: a duplicate `query` key must never let the last copy mask a mutation.
@@ -261,50 +293,60 @@ function classifyGraphqlBodyForLease(
   return mayMutate ? 'mutation' : 'none'
 }
 
-const hasJsonRpcEnvelope = (parsed: unknown): boolean =>
-  (Array.isArray(parsed) ? (parsed as unknown[]) : [parsed]).some(it =>
-    Boolean(it && typeof it === 'object' && !Array.isArray(it) && 'jsonrpc' in it),
-  )
-/** Lenient decode of a strict-rejected body; undecodable JSON-shaped text fails closed. */
-function decodesToJsonRpcEnvelope(text: string): boolean {
-  try {
-    return hasJsonRpcEnvelope(JSON.parse(text))
-  } catch {
-    return true
-  }
-}
-/** Lease-side JSON-RPC envelope parse; like admission, a method name never proves a read. */
-function classifyJsonRpcForLease(
+/** One JSON-RPC reading of a request body, shared by request admission and approval leases. */
+export type JsonRpcCarrier =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'malformed' }
+  | { readonly kind: 'calls'; readonly methods: string[]; readonly hasDestructiveMethod: boolean }
+
+const JSON_RPC_MEDIA_TYPE = 'application/json-rpc'
+
+/**
+ * Reads a JSON body as JSON-RPC through the lossless wire parser and the shared protocol codec. An envelope is JSON-RPC
+ * once any member carries a decoded `jsonrpc` key (`"j\u0073onrpc"` included) or the media type declares it (1.0 has no
+ * marker). Fails closed as `malformed`: undecodable text (it may hide an envelope), a strict-JSON rejection, and any
+ * envelope the codec does not decode completely (mixed or over-long batch, invalid method, another transport).
+ */
+export function readJsonRpcCarrier(
   body: string | null | undefined,
-  headers?: Record<string, string>,
-): 'none' | 'mutation' | 'destructive' | 'malformed' {
+  headers?: HeaderBag,
+): JsonRpcCarrier {
   const trimmed = (body ?? '').trim()
-  if (
-    !trimmed ||
-    (trimmed[0] !== '{' && trimmed[0] !== '[') ||
-    trimmed.length > LEASE_BODY_SCAN_MAX_CHARS
-  )
-    return 'none'
-  const contentType = leaseHeaderLookup(headers, 'content-type').toLowerCase()
-  if (contentType && !contentType.includes('json')) return 'none'
-  // No textual pre-filter: an escaped key (`"j\\u0073onrpc"`) only reveals `jsonrpc` once decoded. A strict rejection whose
-  // lenient decode is a JSON-RPC envelope (or undecodable) is malformed; other rejections fall to the body scan.
-  const parsed = parseStrictJson(trimmed)
-  if (parsed === undefined) return decodesToJsonRpcEnvelope(trimmed) ? 'malformed' : 'none'
-  if (!hasJsonRpcEnvelope(parsed)) return 'none'
-  const items = Array.isArray(parsed) ? parsed : [parsed]
-  for (const item of items) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return 'malformed'
-    const rec = item as Record<string, unknown>
-    if (rec.jsonrpc !== '2.0' || typeof rec.method !== 'string' || !rec.method.trim())
-      return 'malformed'
-    if (hasDestructiveActionToken(rec.method.trim())) return 'destructive'
-  }
-  return 'mutation'
+  if (trimmed[0] !== '{' && trimmed[0] !== '[') return { kind: 'none' }
+  const { contentType, mediaType } = requestRepresentationFacts(headers)
+  if (contentType && !contentType.toLowerCase().includes('json')) return { kind: 'none' }
+  const wire = parseWireJsonText(trimmed)
+  if (wire.kind === 'invalid_or_truncated') return { kind: 'malformed' }
+  // Repeated keys never change which keys exist, so either reading shows the marker; the strict check refuses it below.
+  const value = wire.kind === 'unique' ? wire.value : wire.lastWins
+  const items: readonly unknown[] = Array.isArray(value) ? value : [value]
+  const framed =
+    mediaType === JSON_RPC_MEDIA_TYPE ||
+    items.some(it => it !== null && typeof it === 'object' && Object.hasOwn(it, 'jsonrpc'))
+  if (!framed) return { kind: 'none' }
+  if (trimmed.length > LEASE_BODY_SCAN_MAX_CHARS || !validateStrictJson(trimmed))
+    return { kind: 'malformed' }
+  const decoded = decodeProtocolRequest({
+    method: 'POST',
+    path: '/',
+    headers: headers ?? undefined,
+    body: value,
+  })
+  if (decoded.transport !== 'jsonrpc') return { kind: 'malformed' }
+  const operations = decoded.subOperations ?? [decoded.opId]
+  const methods = operations.length === items.length ? jsonRpcCallMethods(operations) : null
+  if (methods === null) return { kind: 'malformed' }
+  return { kind: 'calls', methods, hasDestructiveMethod: methods.some(hasDestructiveActionToken) }
+}
+
+/** Lease-side JSON-RPC class; like admission, a method name never proves a read. */
+function jsonRpcLeaseClass(carrier: JsonRpcCarrier): LeaseJsonRpcBody {
+  if (carrier.kind !== 'calls') return carrier.kind
+  return carrier.hasDestructiveMethod ? 'destructive' : 'mutation'
 }
 
 type LeaseGraphqlBody = ReturnType<typeof classifyGraphqlBodyForLease>
-type LeaseJsonRpcBody = ReturnType<typeof classifyJsonRpcForLease>
+type LeaseJsonRpcBody = 'none' | 'mutation' | 'destructive' | 'malformed'
 
 export function classifyLeaseMutationCarriers(
   input: LeaseEligibilityInput,
@@ -318,7 +360,7 @@ export function classifyLeaseMutationCarriers(
         ? 'malformed'
         : input.mutationKind === 'jsonrpc_mutation'
           ? 'mutation'
-          : classifyJsonRpcForLease(input.body ?? null, input.headers)
+          : jsonRpcLeaseClass(readJsonRpcCarrier(input.body, input.headers))
   const graphqlBody: LeaseGraphqlBody =
     input.mutationKind === 'graphql_mutation_or_unverified'
       ? 'mutation'

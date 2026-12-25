@@ -50,6 +50,7 @@ import {
   createLabVolumeClone,
   labVolumeCloneLabels,
   removeForkVolume,
+  settleForkSteps,
 } from './lab-fork-volume-clone.ts'
 import { createLabNetworkOnSubnetSlot, labOwnerLabelArgs } from './lab-proxy-container-args.ts'
 import type { LabContainerResolver } from './lab-proxy-container-args.ts'
@@ -177,7 +178,7 @@ export interface ClonedServerAdapter<
   }
   /** The `docker exec` readiness probe argv of a started clone. */
   readinessProbe(container: string, spec: ClonedServerSpec<L, X>): string[]
-  /** How a running clone goes back to a checkpoint of itself (`lab-fork-warm-reset.ts`). */
+  /** How a running clone goes back to its `S_0` (`lab-fork-warm-reset.ts`). */
   readonly warmReset: ClonedServerWarmReset<L, X>
 }
 
@@ -546,10 +547,10 @@ function clonedServerRunArgs(
 }
 
 /**
- * Create the fork's `--internal` bridge, start its own sinkhole first when the plan names one, and, per frozen server,
- * clone its `S_0` volume and serve the clone ONLY on that bridge; then dual-home every attested bridgeable live peer
- * onto it (`lab-fork-pg-bridge.ts`); resolves once every clone is ready. Every resource lands in `ledger` (the caller
- * reaps it with {@link stopForkIsolation} whatever fails).
+ * Create the fork's `--internal` bridge, start its own sinkhole first when the plan names one, and, for every frozen
+ * server at once, clone its `S_0` volume, serve the clone ONLY on that bridge and wait until it is ready; then
+ * dual-home every attested bridgeable live peer onto it (`lab-fork-pg-bridge.ts`). Every resource lands in `ledger`
+ * (the caller reaps it with {@link stopForkIsolation} whatever fails).
  */
 export async function startForkIsolation(
   io: ForkIo,
@@ -593,8 +594,7 @@ export async function startForkIsolation(
     default:
       resolver = assertNever(input.resolver)
   }
-  const clones: { live: ClonedServerLive; container: string }[] = []
-  for (const s0 of input.servers) {
+  const serve = async (s0: ClonedServerS0): Promise<ForkIsolation['clones'][number]> => {
     const { spec, adapter } = s0
     const volume = `${adapter.names.cloneVolume}${hex()}`
     const labels = labelArgs(io, runId, adapter.names.cloneRole)
@@ -603,35 +603,25 @@ export async function startForkIsolation(
     await createLabVolumeClone(io.docker, { volumeName: volume, labels }, signal)
     const into = {
       kind: 'volume',
-      volumeName: volume,
-      volumeNonce: '',
-      dataDir: spec.dataMount,
-      baselineVolume: null,
-      user: spec.user,
+      ...{ volumeName: volume, volumeNonce: '', baselineVolume: null },
+      ...{ dataDir: spec.dataMount, user: spec.user },
     } as const
     const context = `lab fork ${adapter.engine} S_0 clone`
-    await copyIntoLabVolumeClone(
-      io.docker,
-      { into, fromVolume: s0.volume, imageName: spec.image, labels, context },
-      signal,
-    )
+    const copy = { into, fromVolume: s0.volume, imageName: spec.image, labels, context }
+    await copyIntoLabVolumeClone(io.docker, { ...copy, content: { kind: 'whole' } }, signal)
     const name = `${adapter.names.clone}${hex()}`
     const argv = clonedServerRunArgs(io, { runId, name, network, volume, s0 })
     assertSandboxRuleArgv(argv, 'lab')
     writeAheadAttachFork(io.supervisor, runId, { kind: 'container', name })
     ledger.created.push({ kind: 'container', name })
     await io.docker(argv, signal)
-    clones.push({ live: spec.live, container: name })
-  }
-  await connectForkBridgePeers(io, { network, peers: input.peers, signal }, ledger)
-  for (const [at, { container }] of clones.entries()) {
-    const s0 = input.servers[at]
-    if (s0 === undefined)
-      throw new Error(`lab fork server: clone ${container} has no frozen server`)
-    const argv = s0.adapter.readinessProbe(container, s0.spec)
-    const wait = { containerName: container, argv, timeoutMs: input.readyTimeoutMs }
+    const probe = adapter.readinessProbe(name, spec)
+    const wait = { containerName: name, argv: probe, timeoutMs: input.readyTimeoutMs }
     await requireReady(io, wait, signal)
+    return { live: spec.live, container: name }
   }
+  const clones = await settleForkSteps(input.servers.map(serve), 'lab fork server clones', signal)
+  await connectForkBridgePeers(io, { network, peers: input.peers, signal }, ledger)
   return { network, clones, resolver }
 }
 
@@ -740,18 +730,29 @@ export async function startForkIngressRelay(
   return { container: name }
 }
 
+/** The reap order by kind: servers clone side by side, so the ledger's own order says nothing across kinds. */
+const REAP_PHASE: Readonly<Record<ForkResource['kind'], number>> = {
+  host_stream: 0,
+  attachment: 1,
+  container: 2,
+  volume: 3,
+  sensor_dir: 3,
+  network: 4,
+}
+
 /**
- * Reap every resource `ledger` holds, newest first (bridged peers and the relay detached, the sinkhole's host stream
- * closed, containers through the supervisor, then volumes and the sensor dir, then the bridge, which
- * every endpoint has left by then),
- * dropping each from the ledger and the run record once gone; rejects with every failure (idempotent). A bridge with
- * a peer that failed to detach is never removed: it stays ledgered (and in the run record) for a retry or recovery.
+ * Reap every resource `ledger` holds, phase by phase ({@link REAP_PHASE}; newest first within one): the sinkhole's host
+ * stream closed, bridged peers and the relay detached, containers through the supervisor, then volumes and the sensor
+ * dir, then the bridge, which every endpoint has left by then. Each leaves the ledger and the run record once gone;
+ * rejects with every failure (idempotent). A bridge whose peer failed to detach stays ledgered for a retry or recovery.
  */
 export async function stopForkIsolation(io: ForkIo, ledger: ForkLedger): Promise<void> {
   const failures: unknown[] = []
   const signal = new AbortController().signal
   const pinned = new Set<string>()
-  for (const resource of [...ledger.created].reverse()) {
+  const order = [...ledger.created].reverse()
+  order.sort((a, b) => REAP_PHASE[a.kind] - REAP_PHASE[b.kind])
+  for (const resource of order) {
     try {
       switch (resource.kind) {
         case 'container':

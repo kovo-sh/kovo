@@ -112,7 +112,6 @@ import { attachUnresolvedFinding } from './lab-attach-unresolved.ts'
 import { discoverLabForkLiveDbs, forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
 import { forkOriginAt, type LoopbackBind } from './lab-fork-origin.ts'
-import { installForkSqliteSnapshot } from './lab-fork-volume-clone.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { LabPrimaryData, LabPrimaryVolume } from './lab-runner-base.ts'
@@ -668,10 +667,9 @@ export class LabAttachForkRouter {
           volumeName: labDataVolumeName(runId, 'fork', randomBytes(4).toString('hex')),
         }
         const imageName = started.template.image
-        const copy = { runId, imageName, fromVolume: live.volumeName, into, liveFile }
+        const content = { kind: 'sqlite_fork', liveFile, forkFile } as const
+        const copy = { runId, imageName, fromVolume: live.volumeName, into, content }
         await cloneAttachForkVolume(this.#io, copy, clones, signal)
-        const install = { runId, forkVolume: into, imageName, liveFile, forkFile }
-        await installForkSqliteSnapshot(this.#docker, install, signal)
         volume = { kind: 'clone', live, cloneName: into.volumeName }
       }
       const { forkUser, template } = started
@@ -734,7 +732,7 @@ export class LabAttachForkRouter {
       const set = [containerName, published, ...isolation.clones.map(c => c.container)]
       this.#rss.sample(runId, () => measureForkSetRss(this.#docker, set, signal))
       const unwatch = await this.#deps.watchForkSensors(runId, containerName, signal) // last step: nothing throws after
-      const warm = openForkWarmReset(this.#deps.exec, { servers, isolation, connections })
+      const warmReset = openForkWarmReset(this.#deps.exec, { servers, isolation })
       const fork: LabForkUniverse = {
         forkId,
         backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',
@@ -742,10 +740,10 @@ export class LabAttachForkRouter {
         containerName,
         connections,
         fsSentinel: forkFsSentinelOf(sentinelDir),
-        warmReset: warm.port,
+        warmReset,
         dispose: () => {
           void unwatch() // `watch_remove` goes out first, never awaited (`lab-runner-sensors.ts`)
-          return warm.stop().then(dispose)
+          return dispose()
         },
       }
       return { kind: 'forked', fork, readmit: db.readmit }

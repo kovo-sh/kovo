@@ -238,7 +238,7 @@ describe('claim is one compare-and-swap', () => {
 })
 
 describe('acquit on source', () => {
-  it('retires the exact (route, oracle) pair only, and its event survives the board', t => {
+  it('retires the claimed lead only, never a sibling of its pair, and its event survives the board', t => {
     const h = harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.ok('w1', ...lead('bola', 'the same pair, worded otherwise'))
@@ -249,11 +249,11 @@ describe('acquit on source', () => {
     h.refused('w3', /#1 is claimed by w2: only the worker/, 'acquit', '1', ...GUARD)
     assert.equal(
       h.ok('w2', 'acquit', '1', ...GUARD),
-      `acquitted #1 #2 for [${ROUTE} bola] on source evidence`,
+      `acquitted #1 for [${ROUTE} bola] on source evidence`,
     )
     assert.deepEqual(
       h.board.leads.rows().map(r => r.state.kind),
-      ['acquitted', 'acquitted', 'open', 'open'],
+      ['acquitted', 'open', 'open', 'open'],
     )
     h.refused('w2', /#1 is acquitted by w2/, 'acquit', '1', ...GUARD)
     assert.equal(h.counters.get('board.lead_acquitted_source'), 1)
@@ -269,7 +269,7 @@ describe('acquit on source', () => {
           anchor: { path: FILE, line: 2 },
           steelman: 'the query binds the session org',
         },
-        retiredSeqs: [1, 2],
+        retiredSeqs: [1],
       },
     ])
   })

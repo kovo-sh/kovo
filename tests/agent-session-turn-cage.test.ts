@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { agentTurn } from '../src/server/runtime/agent/agent-session.ts'
+import { soloModelProfile } from './helpers/solo-model-profile.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -63,12 +64,14 @@ function coordinatorJob(directory: string, endpoint: string, requestId: string) 
     sessionId: 'coordinator-cage',
     requestId,
     prompt: 'Summarize the run status.',
-    settings: {
-      endpoint,
-      model: 'synthetic',
-      protocol: 'chat-completions' as const,
-      key: 'inert-cage-fixture-key',
-    },
+    profiles: [
+      soloModelProfile({
+        endpoint,
+        model: 'synthetic',
+        protocol: 'chat-completions',
+        key: 'inert-cage-fixture-key',
+      }),
+    ],
     scenario: 'coordinator' as const,
     roleAffinity: 'fast' as const,
     thinkingLevel: 'off' as const,

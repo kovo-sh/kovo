@@ -530,6 +530,7 @@ export function recordPreparedExchange(
       ? { headers: sent.wire.secrets.labeledHeaders, body: sent.wire.secrets.labeledBody }
       : { headers: p.resolvedHeaders, body: p.resolvedBody }
   const committed = commitRoundExchange(core, state, {
+    channel: 'http',
     recorderExchangeId: resHeaders[EXCHANGE_ID_HEADER] ?? null,
     persona,
     usedHandles,

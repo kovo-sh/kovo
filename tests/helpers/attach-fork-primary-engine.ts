@@ -32,15 +32,15 @@ export const isForkRun = (argv: readonly string[]): boolean =>
 /** The helper copying the primary's volume into a clone (never a cloned server's `S_0` copy). */
 export const isStateCopy = (argv: readonly string[]): boolean =>
   argv[0] === 'run' &&
-  argv[argv.indexOf('--entrypoint') + 1] === 'cp' &&
+  nameOfRun(argv).startsWith('kovo-lab-volclone-') &&
   flagValues(argv, '--mount').some(m => m.startsWith(`type=volume,source=${DATA_MOUNT.Name},`))
 export const isVolumeCreate = (argv: readonly string[], prefix: string): boolean =>
   argv[0] === 'volume' && argv[1] === 'create' && (argv.at(-1) ?? '').startsWith(prefix)
 
-/** The engine's own verdict on a state copy: the image needs a `cp`, the target must be writable by `--user`. */
+/** The engine's own verdict on a state copy: the image needs a shell and `cp`, the target must be writable by `--user`. */
 function assertCopyRuns(argv: readonly string[]): void {
   if (argv.includes(PRIMARY_IMAGE))
-    throw new Error('exec: "cp": executable file not found in $PATH')
+    throw new Error('exec: "sh": executable file not found in $PATH')
   const [, into = ''] = flagValues(argv, '--mount')
   if (!into.endsWith(',target=/tmp'))
     throw new Error(`cp: cannot create regular file '${into}': Permission denied`)
