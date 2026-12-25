@@ -43,7 +43,7 @@ test('the Root prompt carries progress facts (no solo probe workflow); a sub-wor
   const prompt = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'root')
   assert.equal(buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'root'), prompt)
   assert.ok(prompt.includes(SWARM_IMPACT_GOAL))
-  // The probe-first workflow line is a verify worker's; the Root fans areas out instead of probing solo.
+  // The sub-worker workflow line is a verify worker's; the Root fans areas out instead of probing solo.
   assert.ok(!prompt.includes(WORKER_WORKFLOW_LINE))
   assert.ok(
     buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'child_verify').includes(
@@ -60,7 +60,7 @@ test('the Root prompt carries progress facts (no solo probe workflow); a sub-wor
     area: 'area',
     brief: 'verify a concrete boundary',
   })
-  assert.match(WORKER_WORKFLOW_LINE, /before reading transitive helpers/)
+  assert.match(WORKER_WORKFLOW_LINE, /read on the full call path/)
   assert.equal(
     brief.includes(WORKER_WORKFLOW_LINE),
     false,
