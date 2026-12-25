@@ -381,8 +381,9 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
   })
 
   // The suite the budget defers (tests/b.test.ts, 2 hops from a.mts) already failed a merge gate.
+  const NO_LOCAL = { kind: 'local', recent: [], ownBranches: [], unreadable: 0 } as const
   const failedFor = (changedFiles: string[]): GateFailureHistory => ({
-    ...NO_GATE_FAILURE_HISTORY,
+    ...NO_LOCAL,
     records: [{ changedFiles, failedTests: ['tests/b.test.ts', 'tests/gone.test.ts'] }],
   })
 
@@ -455,7 +456,7 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
       }),
     )
     assert.deepEqual(readGateFailureHistory(repo, { KOVO_STATE_DIR: state }), {
-      ...NO_GATE_FAILURE_HISTORY,
+      ...NO_LOCAL,
       records: [{ changedFiles: ['scripts/lib/a.mts'], failedTests: ['tests/b.test.ts'] }],
       unreadable: 1,
     })
@@ -517,7 +518,7 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
       )
       assert.deepEqual(diffed, [sha('1'), sha('6')])
       assert.deepEqual(history, {
-        ...NO_GATE_FAILURE_HISTORY,
+        ...NO_LOCAL,
         records: [
           { changedFiles: ['src/1.ts'], failedTests: ['tests/open.test.ts'] },
           { changedFiles: ['src/6.ts'], failedTests: ['tests/again.test.ts'] },

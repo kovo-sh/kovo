@@ -76,9 +76,14 @@ function realChecksReceipt(main: string, fail: boolean): PreEnqueueResult {
   }
 }
 
-/** Node-side `pre-enqueue-remote-plan.mts --checks` stand-in: the plan line, then no receipt (a lost run, exit 75). */
+/** Node-side `pre-enqueue-remote-plan.mts --checks` stand-in: the plan line, then no receipt (a lost run, exit 75).
+ * It reads its arguments exactly as a checkout cut before `--gate-failures` does (only the flags it knows, exit 2 on a
+ * bad range), so the fanout below also proves that such a checkout still completes its plan. */
 const PLAN_STUB = (log: string, planLine: string) => `
 import { appendFileSync } from 'node:fs'
+const argv = process.argv.slice(2)
+const flag = f => (argv.includes(f) ? (argv[argv.indexOf(f) + 1] ?? '') : '')
+if (![flag('--main'), flag('--tip')].every(s => /^[0-9a-f]{40}$/.test(s)) || !argv.includes('--checks')) process.exit(2)
 appendFileSync(${JSON.stringify(log)}, JSON.stringify({ role: 'plan-checks', node: process.env.KOVO_POOL_NODE, argv: process.argv.slice(2) }) + '\\n')
 process.stdout.write(${JSON.stringify(planLine)} + '\\n')
 process.exit(75)
@@ -194,7 +199,9 @@ function sandbox(t: TestContext, checks: readonly (PreEnqueueResult | null)[]) {
     KOVO_SCP_BIN: scp,
   }
   mkdirSync(join(dir, 'tmp'))
-  const request = { repo: local, main, tip, merged: tip, primary: { node: PRIMARY, host: PRIMARY } }
+  const primary = { node: PRIMARY, host: PRIMARY }
+  const gateFailures = { kind: 'sent', overlap: [TESTS[0]], recent: [TESTS[1]], unreadable: 1 }
+  const request = { repo: local, main, tip, merged: tip, primary, gateFailures }
   const fanout = () =>
     spawnSync(process.execPath, [CLI, 'pre-enqueue-fanout'], {
       cwd: local,
@@ -236,6 +243,14 @@ test('real process: a lost shard-1 plan + checks run is retried cross-node as tr
     [PRIMARY],
     'shard 1 plan + checks ran on the primary',
   )
+  // The coordinator's recorded failures reach the plan through the real remote-gate shell, and only the plan.
+  const { argv } = planRuns[0]
+  assert.deepEqual(JSON.parse(argv[argv.indexOf('--gate-failures') + 1]), {
+    overlap: [TESTS[0]],
+    recent: [TESTS[1]],
+    unreadable: 1,
+  })
+  assert.ok(runs.every(x => x.role === 'plan-checks' || !x.argv.includes('--gate-failures')))
   const checkRuns = runs.filter(x => x.role === 'checks')
   assert.equal(checkRuns.length, 1, 'exactly one checks retry')
   assert.ok(PEERS.includes(checkRuns[0].node), `checks retried on a peer: ${checkRuns[0].node}`)
