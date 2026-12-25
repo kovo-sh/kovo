@@ -128,7 +128,7 @@ describe('R3-05 P0 own-tenant container grant scope', () => {
       const { runGrantCustody: _custody, ...input } = corpusTenancyInput(load(id))
       return { kind: 'oracle_input', oracle: 'tenancy_canary', input: structuredClone(input) }
     }
-    it('registers all three P0 variants', () => assert.equal(points.length, 3))
+    it('registers all four P0 variants', () => assert.equal(points.length, 4))
     for (const id of ['r305-r3k2-tp-own-team-teammate-add', NOISY_TP]) {
       it(`${id}: the unmutated seed confirms`, () => {
         const s = seed(id) as { readonly input: TenancyCanaryInput }
