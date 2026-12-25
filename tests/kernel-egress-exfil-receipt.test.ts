@@ -1,10 +1,10 @@
 // @kernel
 /**
- * C80-SF-EGRESS-EXFIL-SIGNED-RECEIPT: `assessEgressExfilReceipt` settles `egress_exfil` on `replaySignedEchoEvents`,
- * which re-derives every hit from host-signed `ReceiptOobEvent`s whose digest-only `echoDigests` plane
- * `signOobCallback` covers. Pins: the signed cross-principal
- * clean twin confirms, a post-signing echo digest rewrite fails closed, and every ORACLE-SHAPE-D2 rejecting variant
- * keeps its exact verdict on receipt replay.
+ * C80-SF-EGRESS-EXFIL-SIGNED-RECEIPT: `replaySignedEchoEvents` re-derives every `egress_exfil` hit from host-signed
+ * `ReceiptOobEvent`s whose digest-only `echoDigests` plane `signOobCallback` covers; `assessEgressExfil` judges only a
+ * `verified` replay's hits (a `rejected` one fails closed). Pins: the signed cross-principal clean twin confirms, a
+ * post-signing echo digest rewrite fails closed, and every ORACLE-SHAPE-D2 rejecting variant keeps its exact verdict on
+ * receipt replay.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -13,9 +13,9 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   assessEgressExfil,
-  assessEgressExfilReceipt,
   type EgressExfilInput,
   type EgressExfilRejectCode,
+  type EgressExfilVerdict,
 } from '../src/server/kernel/oracles/egress-exfil.ts'
 import {
   replaySignedEchoEvents,
@@ -55,8 +55,16 @@ const fp = readCase(FP_ID)
 const receipt = fp['egressExfilReceiptPins'] as ReceiptPins
 const d2 = readCase('r305-oracle-shape-d2-self-secret-egress-fp')['egressExfilPins'] as D2Pin[]
 const pinOf = (id: string) => receipt.pins.find(p => p.id === id)!
+/** The oracle over a signed receipt replay's hits only: a rejected replay fails closed with its reason. */
+const assessReceipt = (
+  custody: Omit<EgressExfilInput, 'hits'>,
+  r: ReturnType<typeof replaySignedEchoEvents>,
+): EgressExfilVerdict =>
+  r.kind === 'verified'
+    ? assessEgressExfil({ ...custody, hits: r.hits })
+    : { confirmed: false, code: 'egress_exfil_malformed_input', reason: r.reason }
 const replay = (oobEvents: readonly ReceiptOobEvent[], signingKey = receipt.signingKey) =>
-  assessEgressExfilReceipt(receipt.custody, replaySignedEchoEvents(oobEvents, signingKey))
+  assessReceipt(receipt.custody, replaySignedEchoEvents(oobEvents, signingKey))
 const assertVerdict = (v: ReturnType<typeof replay>, expected: Expected, label: string): void => {
   assert.equal(v.confirmed, expected.confirmed, `${label}: ${JSON.stringify(v)}`)
   if (!v.confirmed && !expected.confirmed) assert.equal(v.code, expected.code, label)
@@ -125,8 +133,6 @@ describe('egress_exfil signed receipt replay (C80-SF)', () => {
       assert.equal(v.code, 'egress_exfil_malformed_input', label)
     }
     assert.equal(replay(signed, 'another-host-key').confirmed, false)
-    const rejected = assessEgressExfilReceipt(receipt.custody, { kind: 'rejected', reason: 'x' })
-    assert.ok(!rejected.confirmed && rejected.code === 'egress_exfil_malformed_input')
     assert.equal(replay(signed, '').confirmed, false)
   })
 
@@ -135,10 +141,7 @@ describe('egress_exfil signed receipt replay (C80-SF)', () => {
     for (const pin of d2) {
       const { hits, ...custody } = pin.input
       const events = signEchoReceiptEvents(hits, receipt.signingKey)
-      const v = assessEgressExfilReceipt(
-        custody,
-        replaySignedEchoEvents(events, receipt.signingKey),
-      )
+      const v = assessReceipt(custody, replaySignedEchoEvents(events, receipt.signingKey))
       assertVerdict(v, pin.expected, pin.id)
       assert.deepEqual(v, assessEgressExfil(pin.input), `${pin.id}: receipt replay == live`)
     }
@@ -179,7 +182,7 @@ describe('egress_exfil signed receipt replay (C80-SF)', () => {
     assert.deepEqual(reviewCase['expected'], { confirmed: false })
     const reviewReceipt = reviewCase['egressExfilReceiptPins'] as ReceiptPins
     for (const pin of reviewReceipt.pins) {
-      const v = assessEgressExfilReceipt(
+      const v = assessReceipt(
         reviewReceipt.custody,
         replaySignedEchoEvents(pin.oobEvents, reviewReceipt.signingKey),
       )
@@ -249,22 +252,6 @@ describe('egress_exfil signed receipt replay (C80-SF)', () => {
       ),
       false,
     )
-
-    // Missing custody or blank rejected reason must fail closed without throwing.
-    const noCustody = assessEgressExfilReceipt(
-      null as unknown as Omit<EgressExfilInput, 'hits'>,
-      replaySignedEchoEvents(twin, reviewReceipt.signingKey),
-    )
-    assert.ok(!noCustody.confirmed && noCustody.code === 'egress_exfil_malformed_input')
-    const blankReason = assessEgressExfilReceipt(reviewReceipt.custody, {
-      kind: 'rejected',
-      reason: '   ',
-    })
-    assert.ok(
-      !blankReason.confirmed &&
-        blankReason.code === 'egress_exfil_malformed_input' &&
-        blankReason.reason.length > 0,
-    )
   })
 
   it('R3-05 (delta): pins hmacVerified non-boolean alias, unattested echo, send-boundary/zero-epoch timing, and hostile custody/array shapes', () => {
@@ -273,7 +260,7 @@ describe('egress_exfil signed receipt replay (C80-SF)', () => {
     assert.deepEqual(reviewCase['expected'], { confirmed: false })
     const reviewReceipt = reviewCase['egressExfilReceiptPins'] as ReceiptPins
     for (const pin of reviewReceipt.pins) {
-      const v = assessEgressExfilReceipt(
+      const v = assessReceipt(
         reviewReceipt.custody,
         replaySignedEchoEvents(pin.oobEvents, reviewReceipt.signingKey),
       )
@@ -337,20 +324,10 @@ describe('egress_exfil signed receipt replay (C80-SF)', () => {
         reviewReceipt.signingKey,
       ),
     }
-    const arrVerdict = assessEgressExfilReceipt(
+    const arrVerdict = assessReceipt(
       reviewReceipt.custody,
       replaySignedEchoEvents([twin[0]!, arrayPlaneEvent], reviewReceipt.signingKey),
     )
     assert.ok(!arrVerdict.confirmed && arrVerdict.code === 'egress_exfil_malformed_input')
-
-    // Incomplete or array custody objects must fail closed instead of throwing TypeError.
-    const verifiedTwin = replaySignedEchoEvents(twin, reviewReceipt.signingKey)
-    for (const badCustody of [{}, [], { transcript: [], mints: [], probe: null, control: null }]) {
-      const v = assessEgressExfilReceipt(
-        badCustody as unknown as Omit<EgressExfilInput, 'hits'>,
-        verifiedTwin,
-      )
-      assert.ok(!v.confirmed && v.code === 'egress_exfil_malformed_input')
-    }
   })
 })

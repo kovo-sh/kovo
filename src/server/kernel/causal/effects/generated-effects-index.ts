@@ -12,8 +12,6 @@ import { exportedArtifactReadEffectModule } from './exported-artifact-read-effec
 import { observationalQuotientEffectModule } from './observational-quotient-effect.ts'
 import { blindExecEffectModule, oobCallbackEffectModule } from './oob-blind-exec-effect.ts'
 import { readDisclosureEffectModule } from './read-disclosure-effect.ts'
-import { retainedReadEffectModule } from './retained-read-effect.ts'
-import { tenancyCanaryEffectModule } from './tenancy-canary-effect.ts'
 
 const MODULES = {
   algebraic_eval: algebraicEvalEffectModule,
@@ -25,8 +23,6 @@ const MODULES = {
   observational_quotient: observationalQuotientEffectModule,
   oob_callback: oobCallbackEffectModule,
   read_disclosure: readDisclosureEffectModule,
-  retained_private_read: retainedReadEffectModule,
-  tenancy_canary: tenancyCanaryEffectModule,
 }
 type EffectModules = typeof MODULES
 

@@ -375,6 +375,16 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     // production callers) were deleted outright; their FP pins keep citing them as evidence of the bypasses they rejected.
     'src/server/kernel/causal/run-grant-isolation.ts',
     'src/server/kernel/causal/adapters/tenancy-run-grant-adapter.ts',
+    // HEURISTIC-PURGE-WAVE-2 K1 (S6-041, S6-042): the unwired causal `tenancy_canary` effect, its five adapter gates and
+    // the unwired `retained_private_read` effect (zero coding-prove/ producers) were deleted outright; their FP pins keep
+    // citing them as evidence of the bypasses they rejected.
+    'src/server/kernel/causal/effects/tenancy-canary-effect.ts',
+    'src/server/kernel/causal/adapters/tenancy-visibility-gates.ts',
+    'src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts',
+    'src/server/kernel/causal/adapters/tenancy-window-grant.ts',
+    'src/server/kernel/causal/adapters/tenancy-anon-refusal.ts',
+    'src/server/kernel/causal/adapters/query-swap-denial-redirect.ts',
+    'src/server/kernel/causal/effects/retained-read-effect.ts',
     // P2-2D-4a1: the legacy `compute_expr` oracle was deleted once its settlement cut over to the sealed `algebraic_eval`
     // round (`kernel/causal/adapters/algebraic-eval-adapter.ts`); its pins keep citing it and replay as rejections.
     'src/server/kernel/oracles/compute-expr.ts',

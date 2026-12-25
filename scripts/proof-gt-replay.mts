@@ -28,10 +28,6 @@
  * `accountingHealth` is broken (ACCOUNTING_BROKEN), 2 when the replayed tree's own kernel throws on a
  * well-formed cassette (ProofGtKernelThrew: a verdict on that tree), 64 usage, 75 host fault (an unreadable /
  * malformed bundle, a replay process lost or OOM-killed, an unwritable output): no verdict on the tree.
- *
- * `--compare-tenancy-causal` (P2-2C P-2e, `scripts/lib/proof-gt-tenancy-causal-compare.mts`) instead replays every
- * selected `schemaVersion: 1` tenancy cassette through the legacy replay AND `evaluateTenancyCanaryEffect` side by side,
- * printing (and with `--json`, writing) the parity summary; `--fail-on-fp` exits 1 when ANY decoy confirms on either path.
  */
 import { randomUUID } from 'node:crypto'
 import {
@@ -75,7 +71,7 @@ import { ProofGtKernelThrew, replayCassettesParallel } from './lib/proof-gt-repl
 const USAGE =
   'Usage: node scripts/proof-gt-replay.mts [--cassettes <path>] [--baseline <prev.json>] [--bucket <reason>] ' +
   '[--apps <a,b>] [--target <bucket-or-app>] [--summary] [--jobs <n>] [--fail-on-fp] [--json <out.json>] ' +
-  '[--write-live-md <path>] [--max-age-hours <h>] [--compare-tenancy-causal]'
+  '[--write-live-md <path>] [--max-age-hours <h>]'
 
 class UsageError extends Error {}
 
@@ -437,7 +433,6 @@ function parseCliArgs() {
         'max-age-hours': { type: 'string' },
         json: { type: 'string' },
         'write-live-md': { type: 'string' },
-        'compare-tenancy-causal': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     })
@@ -462,7 +457,6 @@ async function main(): Promise<number> {
           .filter(a => a !== ''),
       )
     : null
-  if (values['compare-tenancy-causal']) return compareMode(cassettes, apps, values)
   const maxAgeHours = parseMaxAgeHours(values['max-age-hours'])
   const jobs = parseJobs(values.jobs) ?? defaultJobs(values['write-live-md'] !== undefined)
   const { report, replayProcessMaxRssBytes } = await buildReport({
@@ -512,40 +506,6 @@ async function main(): Promise<number> {
   // Broken accounting is never opt-in: no fpP0 is trustworthy when no finding joins any decoy, so every caller is refused.
   if (report.accountingHealth.status !== 'ok') {
     process.stderr.write(`proof-gt-replay: ${accountingBrokenText(report)}\n`)
-    return 1
-  }
-  return 0
-}
-
-/** `--compare-tenancy-causal`: the legacy-vs-causal tenancy parity summary (no ceiling report, no live doc). */
-async function compareMode(
-  cassettes: string,
-  apps: ReadonlySet<string> | null,
-  values: ReturnType<typeof parseCliArgs>['values'],
-): Promise<number> {
-  for (const flag of ['baseline', 'write-live-md', 'summary', 'jobs', 'max-age-hours'] as const) {
-    if (values[flag] !== undefined)
-      throw new UsageError(`--compare-tenancy-causal does not take --${flag}`)
-  }
-  // Lazy: the compare module loads the kernel graph; the default replay parent stays kernel-free (heap-bounded tree).
-  const { compareTenancyCausal, renderTenancyCausalCompare } =
-    await import('./lib/proof-gt-tenancy-causal-compare.mts')
-  const report = await compareTenancyCausal(cassettes, {
-    apps: apps === null ? null : [...apps],
-    bucket: values.bucket ?? null,
-    target: values.target ?? null,
-  })
-  if (values.json) {
-    const path = resolve(values.json)
-    mkdirSync(dirname(path), { recursive: true })
-    atomicWriteJsonSync(path, report)
-  }
-  process.stdout.write(renderTenancyCausalCompare(report))
-  if (values['fail-on-fp'] && !report.gatePassed) {
-    process.stderr.write(
-      `proof-gt-replay: 0.0% FP gate failed: ${report.fpDecoys.length} tenancy decoy(s) confirmed ` +
-        `(legacy=${report.legacy.confirmedDecoys} causal=${report.causal.confirmedDecoys})\n`,
-    )
     return 1
   }
   return 0
