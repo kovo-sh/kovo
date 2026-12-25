@@ -100,7 +100,7 @@ export interface RefreshBrowserSessionOptions {
    */
   allowThirdPartyCookies?: boolean
   loginUrl?: string | undefined
-  /** Longest wait after page load for the client-side JS SDK to rotate its tokens and fall silent (default 2500ms). */
+  /** Longest wait after page load for the client-side JS SDK to rotate its tokens and fall silent (default 4000ms). */
   settleMs?: number
   /** Navigation timeout in ms (default 20_000). */
   timeoutMs?: number

@@ -72,8 +72,11 @@ export const INTERACTIVE_CAPTURE_BUDGET = Object.freeze({
 /**
  * One unattended `storageState` refresh: its navigation timeout, and the longest it waits for the app's own script to fall
  * silent (`SignInPageActivity.quiet`) after the page loaded. A caller may set either within the refresher's clamps.
+ * `quietSettleMs`: the silence that ends the wait early. It is longer than a sign-in step's, because an SDK rotates its
+ * tokens on a timer of its own after the load, and a rotation cut off half way leaves a spent refresh token in the vault.
  */
 export const BROWSER_REFRESH_BUDGET = Object.freeze({
   navigationTimeoutMs: 20_000,
-  settleDeadlineMs: 2_500,
+  settleDeadlineMs: 4_000,
+  quietSettleMs: 2_000,
 })

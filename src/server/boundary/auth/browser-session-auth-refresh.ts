@@ -244,8 +244,13 @@ export async function refreshBrowserSession(
       navigationEpochNow() === verifyEpoch && verifyPage.url() === landedUrl && isSameDocument()
     throwIfRefreshAborted(signal, 'during navigation')
 
-    // The app's own JS SDK refreshes its tokens in the background: go on once the loaded page has fallen silent.
-    await activity.quiet(signal ?? new AbortController().signal, settleMs)
+    // The app's own JS SDK refreshes its tokens in the background, often on a timer some time after the load: go on once
+    // the loaded page has stayed silent for the refresh's own, longer window.
+    await activity.quiet(
+      signal ?? new AbortController().signal,
+      settleMs,
+      BROWSER_REFRESH_BUDGET.quietSettleMs,
+    )
     throwIfRefreshAborted(signal, 'while settling')
     // Behavioral liveness: login redirect / login shell / 401 / GraphQL UNAUTHENTICATED / MFA never yield `refreshed`.
     await assertBrowserSessionLive({

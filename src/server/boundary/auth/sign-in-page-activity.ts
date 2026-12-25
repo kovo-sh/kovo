@@ -120,8 +120,12 @@ export class SignInPageActivity {
     this.#changed()
   }
 
-  /** Resolves when `over` aborts, when the loaded page has sent nothing for `quietSettleMs`, or at `timeoutMs`. */
-  async quiet(over: AbortSignal, timeoutMs: number): Promise<void> {
+  /** Resolves when `over` aborts, when the loaded page has sent nothing for `silenceMs`, or at `timeoutMs`. */
+  async quiet(
+    over: AbortSignal,
+    timeoutMs: number,
+    silenceMs: number = SIGN_IN_STEP_BUDGET.quietSettleMs,
+  ): Promise<void> {
     if (over.aborted) return
     const done = Promise.withResolvers<void>()
     const stop = (): void => done.resolve()
@@ -131,7 +135,7 @@ export class SignInPageActivity {
     this.#changed = () => {
       still?.dispose()
       if (this.#inFlight.size === 0 && this.#loading === null)
-        still = this.#timers.schedule(SIGN_IN_STEP_BUDGET.quietSettleMs, stop, 'ref')
+        still = this.#timers.schedule(silenceMs, stop, 'ref')
     }
     this.#changed()
     try {
