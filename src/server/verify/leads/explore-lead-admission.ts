@@ -306,13 +306,11 @@ export function selectUnprovedExploreLeads(
             { kind: 'explore_served_2xx', exchangeIds: [witnessed.probe, ...witnessed.denials] },
           ],
           kisSnapshotId: null,
-          alternateWitnesses: further.map(
-            ({ probe, denials }): ExploreWitnessRef => ({
-              kind: 'explore',
-              probeExchangeId: probe,
-              denialExchangeIds: denials,
-            }),
-          ),
+          alternateWitnesses: further.map(({ probe, denials }): ExploreWitnessRef => ({
+            kind: 'explore',
+            probeExchangeId: probe,
+            denialExchangeIds: denials,
+          })),
           missingFact: null,
         }),
       )

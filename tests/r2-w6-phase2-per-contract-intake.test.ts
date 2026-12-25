@@ -1,8 +1,7 @@
 /**
  * Rung-1 (<5s, no network, no LLM): a settled operation excludes the post-loop review of its own QUESTION only.
  *   a. a confirm (Tier 1) or a corroboration (Tier 2) of one contract leaves a lead of another contract open;
- *   b. a lead of the settled contract and actors stays excluded, also where the kernel class and the lead's oracle differ in name;
- *   c. a settled row that names no class excludes the whole operation.
+ *   b. a lead of the settled contract and actors stays excluded, also where the kernel class and the lead's oracle differ in name.
  * The last test drives the real run session: sink -> ledger -> store -> `startPostLoopReview`; only the model behind
  * `AttorneyPort` is scripted.
  */
@@ -77,9 +76,11 @@ const decide = (oracles: readonly (string | null)[], source: Partial<SourceRevie
 const proved = (...classes: readonly string[]) => {
   const ledger = createConfirmedOperationLedger()
   for (const c of classes) ledger.observe(ORIGIN, 'GET', '/api/docs/7', undefined, c)
-  return ledger
-    .operations()
-    .map(({ origin, operationKey, scope }) => ({ origin, operationKey, vulnClass: scope.vulnClass }))
+  return ledger.operations().map(({ origin, operationKey, scope }) => ({
+    origin,
+    operationKey,
+    vulnClass: scope.vulnClass,
+  }))
 }
 
 test('a. a lead of another contract on a settled operation is still reviewed', () => {
@@ -196,7 +197,13 @@ test('the live run threads the class from the sink and the store into the review
     })
   // A row an older build superseded whatever its class: the finding proved access control there, never this lead's class.
   leadOn('/api/files/:id', 'compute_expr')
-  storage.supersedeVerificationLeadByOperation(runId, ORIGIN, 'GET /api/files/:id', ref.findingId, () => true)
+  storage.supersedeVerificationLeadByOperation(
+    runId,
+    ORIGIN,
+    'GET /api/files/:id',
+    ref.findingId,
+    () => true,
+  )
   // An earlier close corroborated this access-control lead (SYNTHETIC verdict).
   const teams = leadOn('/api/teams/:id', 'bola')
   storage.setVerificationLeadDisposition(runId, teams.id, 'dismissed')

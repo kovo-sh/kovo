@@ -233,9 +233,7 @@ export function alternateWitnessRefsOf(
   const recorded = (lead.evidence[WITNESS_REFS_EVIDENCE_KEY] ?? []) as readonly WitnessRef[]
   const own = ownWitnessRefOf(lead)
   if (own.kind === 'explore')
-    return recorded.filter(
-      r => r.kind === 'explore' && r.probeExchangeId !== own.probeExchangeId,
-    )
+    return recorded.filter(r => r.kind === 'explore' && r.probeExchangeId !== own.probeExchangeId)
   return ids
     .filter(id => id !== lead.kisSnapshotId)
     .map(kisSnapshotId => {

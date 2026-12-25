@@ -95,7 +95,9 @@ test('TP: a host_gap capsule settles no attempt and keeps the explore_unproved l
 
 test('TRAP: the kernel-sealed twin still settles the operation and drops the explore lead', () => {
   const { attempted, leads, drops } = intake(kernelSealed())
-  assert.deepEqual(attempted, [{ origin: ORIGIN, operationKey: 'GET /api/orgs/:id/members', oracle: 'intra_tenant_rbac' }])
+  assert.deepEqual(attempted, [
+    { origin: ORIGIN, operationKey: 'GET /api/orgs/:id/members', oracle: 'intra_tenant_rbac' },
+  ])
   assert.deepEqual(leads, [])
   assert.equal(drops.get('operation_prove_attempted'), 1)
 })

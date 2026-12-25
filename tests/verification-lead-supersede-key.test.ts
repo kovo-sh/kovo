@@ -85,7 +85,10 @@ test('cross-session supersede: a minted `{orgId}` finding key supersedes the `:i
   assert.equal(saved.operationKey, 'GET /orgs/:id/members/:id')
   const findingKey = mintOperationKey({ method: 'GET', endpoint: '/orgs/org-1/members/{memberId}' })
   assert.equal(findingKey, 'GET /orgs/org-1/members/{memberId}')
-  assert.equal(storage.supersedeVerificationLeadByOperation(run.id, origin, findingKey, 'f_1', isBola), 1)
+  assert.equal(
+    storage.supersedeVerificationLeadByOperation(run.id, origin, findingKey, 'f_1', isBola),
+    1,
+  )
   assert.equal(state(saved.id), 'f_1')
   assert.equal(state(other.id), null)
 
@@ -107,14 +110,23 @@ test('multiplexed GraphQL isolation: confirming #createWidget supersedes ONLY th
   const del = lead('POST', '/graphql', DELETE)
   const bare = lead('POST', '/graphql')
   const findingKey = mintOperationKey({ method: 'POST', endpoint: '/graphql', opId: CREATE })
-  assert.equal(storage.supersedeVerificationLeadByOperation(run.id, origin, findingKey, 'f_c', isBola), 1)
+  assert.equal(
+    storage.supersedeVerificationLeadByOperation(run.id, origin, findingKey, 'f_c', isBola),
+    1,
+  )
   assert.equal(state(create.id), 'f_c')
   assert.equal(state(del.id), null)
   assert.equal(state(bare.id), null, 'an opId-less lead on the transport is never superseded')
   // A plain REST key still supersedes its own (suffix-free) row.
   const rest = lead('DELETE', '/users/{id}')
   assert.equal(
-    storage.supersedeVerificationLeadByOperation(run.id, origin, 'DELETE /users/:id', 'f_r', isBola),
+    storage.supersedeVerificationLeadByOperation(
+      run.id,
+      origin,
+      'DELETE /users/:id',
+      'f_r',
+      isBola,
+    ),
     1,
   )
   assert.equal(state(rest.id), 'f_r')
