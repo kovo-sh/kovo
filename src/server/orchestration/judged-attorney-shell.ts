@@ -79,10 +79,7 @@ const notServed = (name: string) =>
   usageError(`${name}: not served in this review; the only host builtin is kovo-graph (--help)`)
 
 /** The reviewer's relay table: `kovo-graph` over its own plane; every other host builtin is refused (exit 2). */
-export const attorneyBuiltinsOf = (
-  plane: RunSharedPlane,
-  bump: Bump,
-): CodingSwarmToolHandlers => ({
+export const attorneyBuiltinsOf = (plane: RunSharedPlane, bump: Bump): CodingSwarmToolHandlers => ({
   kovoRun: async () => notServed('kovo-run'),
   kovoBoard: () => notServed('kovo-board'),
   kovoGraph: (argv, stdin) => runKovoGraphBuiltin(plane, argv, stdin, bump),

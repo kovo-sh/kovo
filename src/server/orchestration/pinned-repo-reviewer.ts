@@ -279,9 +279,9 @@ export function bindPinnedRepoReviewer(
       }),
   })
   /** Code-graph build and query counts of this pass, recorded as one run event at close. */
-  const graphCounts: Record<string, number> = {}
+  const graphCounts = new Map<string, number>()
   const bumpGraph = (name: string, delta = 1): void => {
-    graphCounts[name] = (graphCounts[name] ?? 0) + delta
+    graphCounts.set(name, (graphCounts.get(name) ?? 0) + delta)
   }
   const codeGraph = createPinnedCodeGraph(mounted.dir, graph.runtime, bumpGraph)
   // `runScratchDir: null`: a fresh plane per pass, never the scan's (`wire-index`, worker scratch stay unseen).
@@ -431,8 +431,10 @@ export function bindPinnedRepoReviewer(
     close: async () => {
       try {
         await codeGraph.drain() // before the plane it writes to and the tree it reads are removed
-        if (Object.keys(graphCounts).length > 0)
-          reviewEvent(session, 'post_loop_review.code_graph', 'Reviewer code graph.', graphCounts)
+        if (graphCounts.size > 0)
+          reviewEvent(session, 'post_loop_review.code_graph', 'Reviewer code graph.', {
+            ...Object.fromEntries(graphCounts),
+          })
         await sandbox.dispose()
         await shells.close()
       } finally {

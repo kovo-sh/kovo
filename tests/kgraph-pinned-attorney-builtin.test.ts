@@ -272,7 +272,7 @@ test('blindness: later commits, the working tree, live scratch and board files n
     `kovo-graph --db ${join(f.liveScratch, 'shared', 'code-graph.sqlite')} overview`,
     `kovo-graph build ${f.liveRepo}`,
     'kovo-board list; echo "exit=$?"',
-    "kovo-run --prove bola <<'EOF'\nkovo.prove({})\nEOF\necho \"exit=$?\"",
+    'kovo-run --prove bola <<\'EOF\'\nkovo.prove({})\nEOF\necho "exit=$?"',
     `grep -rlaF ${LEAK} /repos /kovo-shared; echo "exit=$?"`,
     'ls /kovo-shared',
   ])
