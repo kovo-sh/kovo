@@ -204,8 +204,9 @@ const lastTool = (req: SwarmLlmRequest): string =>
   req.messages.findLast(m => m.role === 'tool')?.content ?? ''
 
 const EXPLORE = "await kovo.http('alice', { url: '/api/items/1' })"
-/** Settles non-confirmed: the target never differs by object owner. */
-const PROVE = `kovo.bind({ victimSetup: await kovo.http('bob', { url: '/api/items/1' }) })
+/** The kernel rejects it (`kernel_open`): the owner plants a host canary the target never shows the other tenant. */
+const PROVE = `const json = { name: kovo.mint('victimCanary') }
+kovo.bind({ victimSetup: await kovo.http('bob', { method: 'POST', url: '/api/items', json }) })
 await kovo.diff({ probe: () => kovo.http('alice', { url: '/api/items/1' }) })`
 const PROVE_COMMAND = "kovo-run --prove cross_tenant_read --op 'GET /api/items/:id'"
 

@@ -133,7 +133,10 @@ describe('(b) the attested operation beats a named --op', () => {
   })
 
   test('the named --op still keys a verdict whose round attests no operation', () => {
-    const unanchored = { ...rejected, decisive: { probe: { ...probe, probeAnchor: 'none' } } } as const
+    const unanchored = {
+      ...rejected,
+      decisive: { probe: { ...probe, probeAnchor: 'none' } },
+    } as const
     const d = proveDispositionOf({ oracle: TENANCY, opId: 'GET /api/docs/7' }, unanchored)
     assert.equal(d.operationKey, `GET /api/docs/:id ${TENANCY}`)
   })
