@@ -56,6 +56,7 @@ A milestone closes ONLY after one ~3m read-only `kovo-dispatch.mjs --dag` 4-lens
 - **Executing room:** never declare the work 100% complete. Send the originating room `<pino-msg to="<origin>" kind="signoff">` listing the merged SHAs.
 - **Originating room:** run a deep read-only audit against live `main` (one dispatched Opus research pass). Check every locked decision; that replaced legacy paths are deleted; that no new unwired waiver was added to `scripts/unwired-baseline.json`; the live rendered artifacts agents see (the rendered `kovo.d.ts`, prompts); that false-positive pins build and actually exercise their guard (non-vacuous); that every new kernel oracle or wire-codec/egress PR has an unmocked `CodingProveHost` → live egress → seal → kernel test ([`test-ladder.md`](../../../rules/test-ladder.md) Rung 1) and no new mock of an internal seam (same file, no internal mocks); and the live runtime and declared surfaces, docs, tests, and worker commit notes for silent deferrals.
 - **Reply:** `ACCEPTED` closes the handoff; `GAPS FOUND` lists each missing item for follow-up work. The milestone stays open until `ACCEPTED`.
+- **After `ACCEPTED`:** a council that changed recall code gets an automatic recall audit ([proactive reflex #27](proactive-reflexes.md)); no room starts or cards it. Any sign-off left open for that council holds it back.
 
 ## Perf sign-off (performance landings)
 
