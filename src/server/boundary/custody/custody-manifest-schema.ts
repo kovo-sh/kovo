@@ -1,6 +1,6 @@
 /**
- * The ONE persisted `ObservedCustodyManifest` schema, shared by the captured browser bundle reader
- * (`vault-browser-session.ts`) and the minted login session reader (`vault-credential-files.ts`).
+ * The ONE persisted `ObservedCustodyManifest` schema, shared by the session snapshot codec
+ * (`session-snapshot-codec.ts`) and the legacy session reader (`vault-credential-files.ts`).
  */
 import { z } from 'zod'
 

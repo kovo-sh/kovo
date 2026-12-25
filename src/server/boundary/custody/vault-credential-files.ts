@@ -1,4 +1,4 @@
-import { accessSync, constants, readFileSync, statSync } from 'node:fs'
+import { accessSync, constants, readFileSync, type Stats, statSync } from 'node:fs'
 import {
   CUSTODY_MANIFEST,
   ISSUED_HEADERS,
@@ -8,12 +8,19 @@ import { issuedHeaderValues } from './vault-header-custody.ts'
 import { staticPersonaFrame } from './persona-extra-headers.ts'
 import { loginPersonaFrame } from './vault-login-headers.ts'
 import { withPersonaRoutingHeaders } from './persona-routing-headers.ts'
+import {
+  parseStoredSessionFile,
+  sessionOfSnapshot,
+  type StoredSessionFile,
+} from './session-snapshot-codec.ts'
 import type { LoginCredentialFilePayload, ResolvedPersona } from './vault-types.ts'
 import {
   frameForSessionOrigin,
   type MintedPersonaSession,
   normalizePersonaBundle,
+  type PersonaCredentialBundle,
   type PersonaCredentialFrame,
+  type PersonaStorageSnapshot,
 } from './vault-bundle.ts'
 
 export function readVerifiedSecretFile(path: string): {
@@ -31,28 +38,77 @@ export function readVerifiedSecretFile(path: string): {
   return { secret, mtimeMs: stat.mtimeMs, ino: stat.ino }
 }
 
-/** A session file as written; `issuedHeaders` only by a version that compared accounts with each other. */
-type SessionPayload = Partial<MintedPersonaSession> & { readonly issuedHeaders?: unknown }
+/** A legacy (`<credId>.session`) file as written; `issuedHeaders` only by a version that compared accounts. */
+type SessionPayload = Partial<MintedPersonaSession> & {
+  readonly issuedHeaders?: unknown
+  readonly bundle?: PersonaCredentialBundle & {
+    readonly storage?: PersonaStorageSnapshot
+    readonly storageOrigins?: readonly string[]
+  }
+}
 
-/** The parsed JSON of an owner-only session file, unvalidated; null when there is none. */
-function readSessionPayload(
-  path: string,
-): { parsed: SessionPayload; mtimeMs: number; ino: number } | null {
-  let stat: ReturnType<typeof statSync>
+/** A session file of either version, unvalidated for a legacy one. */
+export type SessionFileRead = { readonly mtimeMs: number; readonly ino: number } & (
+  | { readonly kind: 'v3'; readonly file: StoredSessionFile }
+  | { readonly kind: 'legacy'; readonly parsed: SessionPayload }
+)
+
+export const SESSION_SNAPSHOT_SUFFIX = '.v3.session'
+export const LEGACY_SESSION_SUFFIX = '.session'
+
+/** The `<credId>` file a session file belongs to. */
+export function credentialPathOf(sessionPath: string): string {
+  for (const suffix of [SESSION_SNAPSHOT_SUFFIX, LEGACY_SESSION_SUFFIX])
+    if (sessionPath.endsWith(suffix)) return sessionPath.slice(0, -suffix.length)
+  return sessionPath
+}
+
+export function statIfPresent(path: string): Stats | null {
   try {
-    stat = statSync(path)
+    return statSync(path)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw err
   }
+}
+
+/**
+ * The file that holds the session of `sessionPath`: itself, or its legacy sibling when that is the only one or the
+ * newer one (a rolled-back server signed in again after the snapshot was written).
+ */
+function activeSessionFile(sessionPath: string): { path: string; stat: Stats } | null {
+  const own = statIfPresent(sessionPath)
+  const legacyPath = credentialPathOf(sessionPath) + LEGACY_SESSION_SUFFIX
+  const legacy = sessionPath.endsWith(SESSION_SNAPSHOT_SUFFIX) ? statIfPresent(legacyPath) : null
+  if (legacy !== null && (own === null || legacy.mtimeMs > own.mtimeMs))
+    return { path: legacyPath, stat: legacy }
+  return own === null ? null : { path: sessionPath, stat: own }
+}
+
+/** The session file of `sessionPath`; null when there is none. */
+export function readSessionFile(sessionPath: string): SessionFileRead | null {
+  const active = activeSessionFile(sessionPath)
+  if (active === null) return null
+  const { path, stat } = active
   if ((stat.mode & 0o077) !== 0)
     throw new Error('Persona session file must have owner-only permissions.')
   if (!stat.isFile() || stat.size === 0) return null
   accessSync(path, constants.R_OK)
   const raw = readFileSync(path, 'utf8').trim()
   if (!raw) return null
-  const parsed = JSON.parse(raw) as SessionPayload
-  return { parsed, mtimeMs: stat.mtimeMs, ino: stat.ino }
+  const parsed = JSON.parse(raw) as SessionPayload & { readonly v?: unknown }
+  const at = { mtimeMs: stat.mtimeMs, ino: stat.ino }
+  return parsed.v === 3
+    ? { kind: 'v3', file: parseStoredSessionFile(parsed), ...at }
+    : { kind: 'legacy', parsed, ...at }
+}
+
+/** A legacy bundle; one written before per-origin storage keyed its one snapshot by `storageOrigins`. */
+function legacyBundleOf({ bundle }: SessionPayload): PersonaCredentialBundle | undefined {
+  if (!bundle?.storage || bundle.storageByOrigin) return normalizePersonaBundle(bundle)
+  const { storage } = bundle
+  const byOrigin = (bundle.storageOrigins ?? []).map(origin => [origin, storage] as const)
+  return normalizePersonaBundle({ ...bundle, storageByOrigin: Object.fromEntries(byOrigin) })
 }
 
 const scrubTokensOf = ({ scrubTokens }: SessionPayload): string[] =>
@@ -81,15 +137,15 @@ function headerCustodyOf(parsed: SessionPayload): MintedPersonaSession['headerCu
  * writer already put the cookie values worth scrubbing among `scrubTokens`.
  */
 export function readLegacyIssuedHeaderNeedles(path: string): string[] {
-  const payload = readSessionPayload(path)
-  if (payload === null) return []
-  const { parsed } = payload
+  const read = readSessionFile(path)
+  if (read?.kind !== 'legacy') return []
+  const { parsed } = read
   if (!isUntrustedHeaderSession(parsed)) return []
   const recorded = ISSUED_HEADERS.safeParse(parsed.issuedHeaders)
   if (!recorded.success) throw new Error('Invalid persona session issued headers.')
   const issued = Object.values(recorded.data).flatMap(headers => Object.values(headers))
   const headerCustody = headerCustodyOf(parsed)
-  const bundle = normalizePersonaBundle(parsed.bundle)
+  const bundle = legacyBundleOf(parsed)
   const held = issuedHeaderValues({
     ...(bundle ? { bundle } : {}),
     ...(headerCustody ? { headerCustody } : {}),
@@ -104,9 +160,16 @@ export function readLegacyIssuedHeaderNeedles(path: string): string[] {
 export function readVerifiedSessionFile(
   path: string,
 ): { session: MintedPersonaSession; mtimeMs: number; ino: number } | null {
-  const payload = readSessionPayload(path)
-  if (payload === null) return null
-  const { parsed, mtimeMs, ino } = payload
+  const read = readSessionFile(path)
+  if (read === null) return null
+  const { mtimeMs, ino } = read
+  if (read.kind === 'v3') {
+    const { session, scrubTokens, updatedAt } = read.file
+    if (session === null) return null
+    const minted = { ...sessionOfSnapshot(session), scrubTokens: [...scrubTokens], updatedAt }
+    return { session: minted, mtimeMs, ino }
+  }
+  const { parsed } = read
   if (
     (parsed.headerType !== 'cookie' &&
       parsed.headerType !== 'bearer' &&
@@ -117,7 +180,7 @@ export function readVerifiedSessionFile(
   ) {
     return null
   }
-  const bundle = normalizePersonaBundle(parsed.bundle)
+  const bundle = legacyBundleOf(parsed)
   const custody =
     parsed.custodyManifest === undefined
       ? undefined
@@ -183,6 +246,12 @@ export function readLoginCredentialFile(
   return { email: parsed.email, password: parsed.password, mtimeMs, ino }
 }
 
+/** The current stamp of the file `refreshPersonaSession` compares against. */
+export function sessionFileStamp(sessionPath: string): { mtimeMs: number; ino: number } | null {
+  const stat = activeSessionFile(sessionPath)?.stat
+  return stat === undefined ? null : { mtimeMs: stat.mtimeMs, ino: stat.ino }
+}
+
 function appendHistory(persona: ResolvedPersona, values: readonly (string | undefined)[]) {
   const history = persona.secretHistory ?? (persona.secret ? [persona.secret] : [])
   for (const val of values) {
@@ -220,35 +289,11 @@ export function refreshPersonaSecret(persona: ResolvedPersona): string {
   return persona.secret
 }
 
-/**
- * Install a custody-adopted session (rotation escrow / re-mint) on the persona and pin the session file's CURRENT
- * `mtimeMs` / `ino`, so {@link refreshPersonaSession} never silently overwrites the adopted credential with the older
- * file; a later rewrite of the file (a newer credential) still wins. An absent file leaves the stamp as is.
- */
-export function adoptPersonaSession(persona: ResolvedPersona, session: MintedPersonaSession): void {
-  persona.session = session
-  if (!persona.sessionPath) return
-  let stat: ReturnType<typeof statSync>
-  try {
-    stat = statSync(persona.sessionPath)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
-    throw err
-  }
-  persona.sessionMtimeMs = stat.mtimeMs
-  persona.sessionIno = stat.ino
-}
-
 export function refreshPersonaSession(persona: ResolvedPersona): MintedPersonaSession | null {
   if (persona.authKind !== 'login') return null
   if (!persona.sessionPath) return persona.session ?? null
-  let stat: ReturnType<typeof statSync>
-  try {
-    stat = statSync(persona.sessionPath)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return persona.session ?? null
-    throw err
-  }
+  const stat = activeSessionFile(persona.sessionPath)?.stat
+  if (stat === undefined) return persona.session ?? null
   if ((stat.mode & 0o077) !== 0)
     throw new Error('Persona session file must have owner-only permissions.')
   if (!stat.isFile() || stat.size === 0) return persona.session ?? null

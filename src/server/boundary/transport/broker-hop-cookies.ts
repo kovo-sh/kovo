@@ -5,10 +5,12 @@
  * `broker-session-isolation.ts` re-exports the jar half.
  */
 import { secureCookieRidesTo } from '../custody/lab-cookie-origin.ts'
+import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
+import { attachedSameSite } from '../custody/session-snapshot-codec.ts'
 import { orderCookiesByPathSpecificity } from '../custody/vault-bundle.ts'
 import {
+  cookieDomainMatchesHost,
   cookiePathMatches,
-  type StoredCookieHostScope,
   storedCookieHostAdmits,
 } from '../../core/http/cookie-scope.ts'
 
@@ -67,7 +69,7 @@ export function moreSpecificCookiePath(a: string, b: string): boolean {
 }
 
 /** Merge session-jar cookies with Persona Vault cookies, tracking provenance names cleanly for H1 & H2. */
-export function mergeJarAndVaultCookieMaps<T extends { value: string }>(params: {
+export function mergeJarAndVaultCookieMaps<T extends { readonly cookie: { readonly value: string } }>(params: {
   jarCookieByName: ReadonlyMap<string, T>
   vaultCookies: ReadonlyMap<string, string>
   supersedes: (entry: T, vaultVal: string) => boolean
@@ -82,7 +84,7 @@ export function mergeJarAndVaultCookieMaps<T extends { value: string }>(params: 
   for (const [name, entry] of params.jarCookieByName) {
     const vaultVal = params.vaultCookies.get(name)
     if (vaultVal === undefined || params.supersedes(entry, vaultVal)) {
-      mergedCookies.set(name, entry.value)
+      mergedCookies.set(name, entry.cookie.value)
       jarCookieNames.push(name)
     }
   }
@@ -107,20 +109,46 @@ export function jarCookieRidesToOrigin(
   return secureCookieRidesTo(entry, url)
 }
 
+/** A jarred cookie and the origin that issued it. */
+export interface JarredCookie {
+  readonly origin: string
+  readonly cookie: CustodyCookie
+}
+
+/** Whether a jarred cookie's host scope admits `url`: a host-only one only its issuing origin, port included. */
+export function jarredCookieAdmits({ origin, cookie: { scope } }: JarredCookie, url: URL): boolean {
+  return storedCookieHostAdmits(
+    scope.kind === 'host_only'
+      ? { hostOnly: true, origin, domain: scope.host }
+      : { hostOnly: false, origin, domain: scope.domain },
+    url,
+  )
+}
+
+/**
+ * RFC-6265 single custody test: `entry` rides to `origin` (host `originHost`) — it was issued by that origin, or it is
+ * a Domain cookie whose scope covers the host. The one predicate a jar purge uses to decide what an origin holds.
+ */
+export function jarReaches(
+  { origin: issuer, cookie: { scope } }: JarredCookie,
+  origin: string,
+  originHost: string,
+): boolean {
+  return (
+    issuer === origin ||
+    (scope.kind === 'domain' && cookieDomainMatchesHost(scope.domain, originHost))
+  )
+}
+
+export const cookieExpired = ({ lifetime }: Pick<CustodyCookie, 'lifetime'>, nowMs: number) =>
+  lifetime.kind === 'until' && lifetime.at <= nowMs
+
 /**
  * Session-jar cookies eligible for `url` under the shared host/path scope (`cookie-scope.ts`) plus the
  * secure/expiry/SameSite rules, longest path first. A name held at several paths rides with its longest-path entry; at
  * equal length (host-only beside `Domain`) the jar's last write wins, since the jar keeps no creation time.
  */
-export function selectEligibleJarCookies<
-  T extends StoredCookieHostScope & {
-    name: string
-    expiresAt?: number
-    secure: boolean
-    path: string
-    sameSite?: string | null
-  },
->(params: {
+export function selectEligibleJarCookies<T extends JarredCookie>(params: {
   cookies: Iterable<T> | undefined
   url: URL
   isCrossOriginHop: boolean
@@ -130,16 +158,20 @@ export function selectEligibleJarCookies<
   const now = Date.now()
   const safeMethod = params.activeMethod === 'GET' || params.activeMethod === 'HEAD'
   for (const entry of params.cookies ?? []) {
-    if (!storedCookieHostAdmits(entry, params.url)) continue
-    if (entry.expiresAt !== undefined && entry.expiresAt <= now) continue
-    if (!jarCookieRidesToOrigin(entry, params.url)) continue
-    if (!cookiePathMatches(params.url.pathname, entry.path)) continue
-    const sameSite = entry.sameSite?.toLowerCase()
-    if (params.isCrossOriginHop && sameSite === 'strict') continue
-    if (params.isCrossOriginHop && sameSite === 'lax' && !safeMethod) continue
-    const held = byName.get(entry.name)
-    if (held && moreSpecificCookiePath(held.path, entry.path)) continue
-    byName.set(entry.name, entry)
+    const { cookie } = entry
+    if (!jarredCookieAdmits(entry, params.url)) continue
+    if (cookieExpired(cookie, now)) continue
+    if (!jarCookieRidesToOrigin(cookie, params.url)) continue
+    if (!cookiePathMatches(params.url.pathname, cookie.path)) continue
+    const sameSite = attachedSameSite(cookie)
+    if (params.isCrossOriginHop && sameSite === 'Strict') continue
+    if (params.isCrossOriginHop && sameSite === 'Lax' && !safeMethod) continue
+    const held = byName.get(cookie.name)
+    if (held && moreSpecificCookiePath(held.cookie.path, cookie.path)) continue
+    byName.set(cookie.name, entry)
   }
-  return new Map(orderCookiesByPathSpecificity([...byName.values()]).map(e => [e.name, e]))
+  const ordered = orderCookiesByPathSpecificity(
+    [...byName].map(([name, entry]) => ({ name, entry, path: entry.cookie.path })),
+  )
+  return new Map(ordered.map(({ name, entry }) => [name, entry]))
 }

@@ -157,24 +157,12 @@ export function buildImportedBundle(params: {
     })
   }
 
-  const storageByOrigin: Record<string, PersonaStorageSnapshot> = {}
-  const storageOrigins: string[] = []
-  for (const [origin, snapshot] of params.storageByOrigin) {
-    if (!origins.has(origin)) continue
-    const perOrigin: PersonaStorageSnapshot = {}
-    if (snapshot.localStorage && Object.keys(snapshot.localStorage).length) {
-      perOrigin.localStorage = { ...snapshot.localStorage }
-    }
-    if (snapshot.sessionStorage && Object.keys(snapshot.sessionStorage).length) {
-      perOrigin.sessionStorage = { ...snapshot.sessionStorage }
-    }
-    if (perOrigin.localStorage || perOrigin.sessionStorage) {
-      storageByOrigin[origin] = perOrigin
-      storageOrigins.push(origin)
-    }
-  }
-
-  const hasStorage = storageOrigins.length > 0
+  const storageByOrigin = Object.fromEntries(
+    [...params.storageByOrigin].filter(
+      ([origin, storage]) => origins.has(origin) && Object.keys(storage).length > 0,
+    ),
+  )
+  const hasStorage = Object.keys(storageByOrigin).length > 0
   if (!cookies.length && !attachments.some(a => a.headers) && !hasStorage) {
     throw new PersonaAuthError(
       'AUTH_FAILED',
@@ -211,20 +199,7 @@ export function buildImportedBundle(params: {
   const cookieHeader = cookieCodec.serializeCookieHeader(
     applicableCookies.length ? applicableCookies : cookies,
   )
-  const primaryStorage = primaryOrigin ? storageByOrigin[primaryOrigin] : undefined
-  const fallbackStorage =
-    primaryStorage ?? (storageOrigins[0] ? storageByOrigin[storageOrigins[0]] : undefined)
-  const bundle = normalizePersonaBundle({
-    cookies,
-    ...(hasStorage
-      ? {
-          ...(fallbackStorage ? { storage: fallbackStorage } : {}),
-          storageOrigins,
-          storageByOrigin,
-        }
-      : {}),
-    attachments,
-  })
+  const bundle = normalizePersonaBundle({ cookies, storageByOrigin, attachments })
   const firstCustomHeader = topHeaders
     ? Object.entries(topHeaders).find(([k]) => k.toLowerCase() !== 'cookie')
     : undefined
@@ -232,15 +207,13 @@ export function buildImportedBundle(params: {
     ? 'bearer'
     : cookieHeader
       ? 'cookie'
-      : firstCustomHeader
-        ? 'header'
-        : 'cookie'
+      : 'header'
   const session: MintedPersonaSession = {
     headerType,
     ...(headerType === 'header' && firstCustomHeader ? { headerName: firstCustomHeader[0] } : {}),
     ...(bearer
       ? { value: bearer }
-      : { value: cookieHeader || firstCustomHeader?.[1] || 'imported-session-state' }),
+      : { value: cookieHeader || (firstCustomHeader?.[1] ?? '') }),
     adapterUsed: 'import',
     scrubTokens: [...bundleSecrets(bundle)],
     ...(bundle ? { bundle } : {}),

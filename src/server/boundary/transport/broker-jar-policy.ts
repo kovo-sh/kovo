@@ -140,6 +140,7 @@ export function newSessionJar(
     ...(fields.persona !== undefined ? { persona: fields.persona } : {}),
     scopeRevision: fields.scopeRevision,
     cookies: new Map(),
+    cleared: new Map(),
     csrfTokens: new Map(),
     csrfWorkers: resolved.runScoped ? new Map() : null,
     csrfWorker: null,
@@ -184,6 +185,7 @@ export function mergeDetachedJar(
   for (const [key] of from.cookies) moveSlot(`cookie:${key}`)
   const moved = [...from.cookies].map(([key, entry]) => ({ kind: 'set' as const, key, entry }))
   writeJarCookies(registry, into, moved, 'bump')
+  for (const [key, slot] of from.cleared) into.cleared.set(key, slot)
   for (const [key, token] of from.csrfTokens) {
     moveSlot(`csrf:${key}`)
     moveSlot(`csrf_raw:${key}`)

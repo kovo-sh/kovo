@@ -107,6 +107,7 @@ export function deletePersonaCredentialFiles(
     for (const candidate of [
       basePath,
       `${basePath}.session`,
+      `${basePath}.v3.session`,
       `${basePath}.headers`,
       `${basePath}.retired`,
     ]) {
