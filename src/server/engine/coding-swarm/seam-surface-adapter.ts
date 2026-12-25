@@ -96,13 +96,17 @@ export interface SurfaceOperationRow {
   readonly liveExemplar: string | null
 }
 
-/** Every operation and mount sighting of the run, first-seen order: complete, unclipped, never a gate. */
+/** Every operation (first-seen order), mount sighting and raw spec / file fact: complete, unclipped, never a gate. */
 export interface SurfaceCoverage {
   readonly operations: readonly SurfaceOperationRow[]
   readonly mounts: readonly ObservedMountFact[]
+  /** `RunSurfaceSnapshot.declaredSpecOps`, spelled as the footer spells it. */
+  readonly declared_spec_ops: number
+  /** `RunSurfaceSnapshot.unanchoredSiblingFiles`: every path the footer's count stands for. */
+  readonly unanchored_sibling_files: readonly string[]
 }
 
-/** Raw operation and send counts (the footer's `route_ledger`, `unsent_operations`, `live_routes` and `verbs_sent`). */
+/** Raw surface counts (the footer's `route_ledger` through `unanchored_sibling_files`). */
 export interface RouteLedgerTally {
   /** Distinct operations something named. */
   readonly discovered: number
@@ -114,6 +118,10 @@ export interface RouteLedgerTally {
   readonly live: number
   /** Answered sends per effective HTTP method (every send counted, not distinct operations; unsent methods absent). */
   readonly verbsSent: Readonly<Record<string, number>>
+  /** Distinct operations a declared or served spec names. */
+  readonly declaredSpecOps: number
+  /** Files beside a route's handler file that hold no registered route. */
+  readonly unanchoredSiblingFiles: number
 }
 
 /** One cross-round differential on one exact operation; `sightings` in first-seen order. */
@@ -248,10 +256,25 @@ export class RunSurfaceAdapter {
     this.counter('route_ledger.declared_routes_seeded', rows.length)
   }
 
-  /** Record routes a worker read in the source, as the source spells them (a mount is its own fact, never a prefix). */
-  declareSource(rows: readonly NamedRoute[]): void {
-    for (const r of rows) this.discover(spellingOf(r, this.target), 'source_attested')
+  /**
+   * Record routes a worker read in the source, as the source spells them (a mount is its own fact, never a prefix).
+   * Returns the rows the ledger took.
+   */
+  declareSource(rows: readonly NamedRoute[]): ReadonlySet<NamedRoute> {
+    const taken = new Set<NamedRoute>()
+    for (const r of rows)
+      if (this.discover(spellingOf(r, this.target), 'source_attested') !== null) taken.add(r)
     this.counter('route_ledger.source_routes_registered', rows.length)
+    return taken
+  }
+
+  /** Record the handler file of a route the ledger took; an unreadable directory is counted, never an empty one. */
+  recordRouteFile(file: string, filesIn: (dir: string) => readonly string[]): void {
+    try {
+      this.ledger.recordRouteFile(file, filesIn)
+    } catch {
+      this.counter('route_ledger.route_dir_unreadable')
+    }
   }
 
   /**
@@ -394,7 +417,7 @@ export class RunSurfaceAdapter {
 
   /** Raw operation and per-method send counts: `0` / `0` is an empty ledger, never a covered one. */
   tally(): RouteLedgerTally {
-    const { operations } = this.ledger.snapshot()
+    const { operations, declaredSpecOps, unanchoredSiblingFiles } = this.ledger.snapshot()
     const count = (is: (o: SurfaceOperationRecord) => boolean): number =>
       operations.filter(is).length
     return {
@@ -403,12 +426,14 @@ export class RunSurfaceAdapter {
       unsent: count(o => !wasSent(o)),
       live: count(o => o.answers.some(a => a.status >= 200 && a.status < 400)),
       verbsSent: Object.fromEntries(this.verbsSent),
+      declaredSpecOps,
+      unanchoredSiblingFiles: unanchoredSiblingFiles.length,
     }
   }
 
-  /** Every raw operation row and mount sighting in one read (the `route-coverage.json` spill). */
+  /** Every raw operation row, mount sighting and spec / file fact in one read (the `route-coverage.json` spill). */
   coverage(): SurfaceCoverage {
-    const { operations, mounts } = this.ledger.snapshot()
+    const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = this.ledger.snapshot()
     return {
       operations: operations.map(o => ({
         op: o.identity.operation.key,
@@ -420,6 +445,8 @@ export class RunSurfaceAdapter {
         liveExemplar: o.liveExemplar,
       })),
       mounts,
+      declared_spec_ops: declaredSpecOps,
+      unanchored_sibling_files: unanchoredSiblingFiles,
     }
   }
 

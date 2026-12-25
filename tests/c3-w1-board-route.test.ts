@@ -34,7 +34,11 @@ import type {
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import {
+  noForkBoot,
+  noOpenRounds,
+  unwiredPremiseQuery,
+} from './helpers/kernel-port-test-factory.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { discoveredOps } from './helpers/route-coverage.ts'
@@ -100,7 +104,12 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
     onAnomaly: () => {},
   })
   const sourceRoutes = new SourceRouteSink()
-  sourceRoutes.bind({ repoRoot, plane: { hostDir, mountedAt: '/kovo-shared' }, routeLedger })
+  sourceRoutes.bind({
+    repoRoot,
+    plane: { hostDir, mountedAt: '/kovo-shared' },
+    routeLedger,
+    spillRouteCoverage: () => {},
+  })
   const { board, mirrored } = factBoundBoard()
   const postSourceLead = bindSwarmLeadPersistence(store, store.run(runId), [])
   const rt = { kernel: { postSourceLead } } as unknown as MinimalSwarmRuntime
@@ -378,6 +387,7 @@ describe('production wiring', () => {
       },
       kernel: {
         drainProofs: noOpenRounds,
+        observedForkBootMs: noForkBoot,
         listOracles: () => [],
         runProofScript: async () => assert.fail('no proof round expected'),
         runExploreScript: async () => assert.fail('no explore round expected'),

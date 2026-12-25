@@ -15,7 +15,12 @@ import { roundProbeAnchorOf, type RoundProbeSource } from './prove-round-probe.t
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from 'node:vm'
-import { type ProveRoundClock, REALM_PROMISE, settleFromRealm } from './prove-realm-microtasks.ts'
+import {
+  type ProveRoundClock,
+  REALM_PROMISE,
+  type RoundClockBreakdown,
+  settleFromRealm,
+} from './prove-realm-microtasks.ts'
 import { scriptFreeDataOf, trapFreeChain } from './prove-realm-snapshot.ts'
 import {
   runSettlePoll,
@@ -137,6 +142,19 @@ async function settlesWithin(
   }
 }
 
+/** Where a timed-out script phase's wall clock went (`coding_prove.round_clock_expired.*_ms`; a zero is not counted). */
+function countExpiredClock(spent: RoundClockBreakdown, onCounter: Counter): void {
+  const count = (kind: string, ms: number): void => {
+    if (ms > 0) onCounter?.(`coding_prove.round_clock_expired.${kind}_ms`, ms)
+  }
+  count('fork_wait', spent.forkWaitMs)
+  count('queue_wait', spent.queueWaitMs)
+  count('http_wait', spent.httpWaitMs)
+  count('db_snapshot', spent.dbSnapshotMs)
+  count('script', spent.scriptMs)
+  count('uncredited_wait', spent.uncreditedWaitMs)
+}
+
 /** The realm a round's script runs in and the round clock bounding it. */
 export interface DrivenRealm {
   readonly realm: Context
@@ -165,8 +183,9 @@ export async function runRoundScriptWithTimeout(opts: {
   let onCancel = noop
   // Armed BEFORE the script starts: a hop the script's synchronous part issues may already queue for a lease.
   const timeout = new Promise<never>((_resolve, reject) => {
-    clock.arm(opts.timeoutMs, cause => {
+    clock.arm(opts.timeoutMs, (cause, breakdown) => {
       if (cause === 'realm_microtasks') opts.onCounter?.('coding_prove.realm_microtasks_timeout')
+      countExpiredClock(breakdown, opts.onCounter)
       reject(
         new ProveSandboxTimeoutError(
           `Verification script round ${opts.round} exceeded ${opts.timeoutMs}ms timeout`,

@@ -130,6 +130,7 @@ describe('(b) open rounds are drained first', () => {
       runId: 'surface-drain',
       target: TARGET,
       kernel: {
+        observedForkBootMs: () => null,
         drainProofs: async () => {
           await new Promise(resolve => setImmediate(resolve))
           surfaceLedger.recordDiscovery({

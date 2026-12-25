@@ -7,6 +7,7 @@
  *     includes the engine's `dropStarted`: a started universe is never merely forgotten.
  */
 import type { StandingUnforkableReason } from '../../core/ports/target-forkability.ts'
+import type { LabForkStandbyLoad } from '../../run-safety-budgets.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import type { ForkReadmission } from './lab-fork-pg-route.ts'
 import type {
@@ -107,6 +108,9 @@ export interface ForkTemplateKey {
   readonly id: string
 }
 
+/** What the pool knows of a run when it sizes the standbys; the engine adds the memory facts. */
+export type StandbyDemand = Pick<LabForkStandbyLoad, 'observedBootMs' | 'demand' | 'readyStandbys'>
+
 /** How one router starts, launches and drops a run's universe. */
 export interface ForkPoolEngine<
   S extends StartedUniverse,
@@ -131,8 +135,8 @@ export interface ForkPoolEngine<
   survey(runId: string, started: S, exec: DbPlantExecutor, signal: AbortSignal): Promise<S0Finding>
   /** The run's current launch template key, or `undefined` while it has no target. */
   keyOf(runId: string): K | undefined
-  /** Memory of one fork's whole container set on `key`'s template: bounds the standbys. */
-  forkMemoryBytes(runId: string, started: S, key: K): number
+  /** Warm standbys the run keeps on `key`'s template under `demand`, bounded by memory. */
+  standbyDepth(runId: string, started: S, key: K, demand: StandbyDemand): number
   /** Launch one fork on `key`'s template; a thrown launch has already torn down what it started. */
   launch(runId: string, started: S, key: K, signal: AbortSignal): Promise<PoolLaunchOutcome<F>>
   /** Drop what the run's start left behind (`null`: it never became ready). Called more than once: idempotent. */

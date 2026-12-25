@@ -64,7 +64,7 @@ import {
   S0Ledger,
   unsettled,
 } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { boundForkUniverse, pooledLaunch } from './helpers/fork-db-ports.ts'
+import { testStandbyDepth, boundForkUniverse, pooledLaunch } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 // One opt-in for the whole file: its tests run concurrently.
@@ -168,7 +168,7 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
     originOf: () => template.origin,
     primaryIdOf: () => undefined,
     keyOf: () => (template.present ? { id: 'template' } : undefined),
-    forkMemoryBytes: () => 1024 ** 3,
+    standbyDepth: testStandbyDepth(),
     launch: async (_runId, _started, _key, signal) => {
       const admitted = await admitIsolatedFork(io, admission(signal))
       return admitted.kind === 'admitted'
@@ -300,7 +300,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
       },
       survey: async () => ({ kind: 'forkable' }),
       keyOf: () => undefined,
-      forkMemoryBytes: () => 1024 ** 3,
+      standbyDepth: testStandbyDepth(),
       launch: () => assert.fail('no fork launches'),
       dropStarted: runId => universe.disposeRun(runId),
     })
@@ -358,7 +358,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
       },
       survey: async () => ({ kind: 'forkable' }),
       keyOf: () => ({ id: template.origin ?? '' }),
-      forkMemoryBytes: () => 1024 ** 3,
+      standbyDepth: testStandbyDepth(),
       launch: async () => {
         const forkId = `fork-${++forks}`
         if (forks === 1) await cold.promise

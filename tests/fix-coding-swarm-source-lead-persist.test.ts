@@ -13,7 +13,11 @@
  *   - Redaction order: the binding redacts RAW worker text before encoding, so quoted unregistered credential shapes
  *     (JSON key, double- / single-quoted assignment) are scrubbed, not hidden from the heuristic layer by entities.
  */
-import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import {
+  noForkBoot,
+  noOpenRounds,
+  unwiredPremiseQuery,
+} from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 import assert from 'node:assert/strict'
@@ -138,6 +142,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       },
       kernel: {
         drainProofs: noOpenRounds,
+        observedForkBootMs: noForkBoot,
         listOracles: () => [],
         runProofScript: async () => assert.fail('no proof round expected'),
         runExploreScript: async () => assert.fail('this child never explores'),

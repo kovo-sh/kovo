@@ -12,7 +12,11 @@
  *   - `wait_for_workers` forwards `waitSec` to `pool.wait`; the production provider transport sends
  *     `parallel_tool_calls: true` on tool-bearing requests.
  */
-import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import {
+  noForkBoot,
+  noOpenRounds,
+  unwiredPremiseQuery,
+} from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
@@ -131,6 +135,7 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
       drainProofs: noOpenRounds,
+      observedForkBootMs: noForkBoot,
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {}, // no durable run board in this harness
       listOracles: () => ['cross_tenant_read'],

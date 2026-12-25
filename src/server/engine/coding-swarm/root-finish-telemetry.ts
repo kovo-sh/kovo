@@ -170,7 +170,7 @@ export interface RootFooterFacts {
   readonly refusedWrites: number
   /** Source directories a verified anchor names (`anchored_dirs`). */
   readonly anchoredDirs: number
-  /** Raw surface-ledger counts, shown even at zero (`route_ledger`, `unsent_operations`, `live_routes`, `verbs_sent`). */
+  /** Raw surface-ledger counts, `route_ledger` through `unanchored_sibling_files` (only the last is elided at zero). */
   readonly surface: RouteLedgerTally
   /** Path commands read the latest `route-coverage.json` spill at (`null`: none written yet). */
   readonly routeCoverageFile: string | null
@@ -216,8 +216,9 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
 /**
  * The footer's segments in render order. Elided segments (`active_finders`, `unassigned_leads`, `uncollected_reports`,
  * `transport_error_unresolved`, `reject_split`, `status_403`,
- * `board_leads`, `refused_writes`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill). `active_provers`, `proves_run`,
- * `anchored_dirs` (`0` on a black-box run), `unsent_operations`, `live_routes` and `verbs_sent` always render, zeros included.
+ * `board_leads`, `refused_writes`, `unanchored_sibling_files`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill). `active_provers`, `proves_run`,
+ * `anchored_dirs` (`0` on a black-box run), `unsent_operations`, `live_routes`, `verbs_sent` and
+ * `declared_spec_ops` always render, zeros included.
  */
 export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
   const { forbidden: s, rejectSplit: r } = f
@@ -261,6 +262,8 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     { key: 'unsent_operations', text: `unsent_operations=${f.surface.unsent}` },
     { key: 'live_routes', text: `live_routes=${f.surface.live}` },
     { key: 'verbs_sent', text: renderVerbsSent(f.surface) },
+    { key: 'declared_spec_ops', text: `declared_spec_ops=${f.surface.declaredSpecOps}` },
+    ...counted('unanchored_sibling_files', f.surface.unanchoredSiblingFiles),
     ...(f.routeCoverageFile === null
       ? []
       : [{ key: 'route_coverage' as const, text: `route_coverage=${f.routeCoverageFile}` }]),
@@ -358,7 +361,7 @@ export function writeFinishFacts(plane: RunSharedPlane, facts: FinishFacts): str
 /** The route-coverage spill on the run-shared plane (`/kovo-shared/route-coverage.json`, latest round fold / finish). */
 export const ROUTE_COVERAGE_FILE = 'route-coverage.json'
 
-/** The run's raw operation rows and mounts, and the source directories a verified anchor names, unclipped. */
+/** The run's raw surface facts (`SurfaceCoverage`), and the source directories a verified anchor names, unclipped. */
 export interface RouteCoverageFacts extends SurfaceCoverage {
   readonly anchoredDirs: readonly string[]
 }

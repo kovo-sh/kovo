@@ -21,6 +21,8 @@ import type {
   TargetLogUnavailableReason,
 } from '../../core/ports/kovo-scan-runtime-logs.ts'
 import { assertNever } from '../../run-status.ts'
+import { heldForDbSnapshot } from './prove-db-snapshot-hold.ts'
+import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 /** The run's target log binding (`CodingProveHostOptions.targetLogs`). */
@@ -61,6 +63,8 @@ export interface ProveLogsRoundContext {
   /** The round's minted-value scrub (runs on every line). */
   readonly scrub: (text: string) => string
   readonly signal: AbortSignal
+  /** The round's clock: a log read pauses it (host instrumentation, never script time). */
+  readonly clock: Pick<ProveRoundClock, 'holdForDbSnapshot'>
   readonly onCounter: ((name: string, delta?: number) => void) | undefined
 }
 
@@ -237,6 +241,7 @@ export function createProveLogsApi(
       ...(opts.tail === undefined ? {} : { tail: opts.tail }),
       ...(opts.grep === undefined ? {} : { grep: opts.grep }),
     }
-    return project(await port.reader.read(query, ctx.signal))
+    const { reader } = port
+    return project(await heldForDbSnapshot(ctx, ctx.clock, () => reader.read(query, ctx.signal)))
   }
 }

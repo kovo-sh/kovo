@@ -9,7 +9,11 @@
  * 4. ex10 / ex11 repeat Round 1 -> Round 2 deterministically, and ex11 echoes a non-numeric divisor verbatim (200)
  *    where formulas are evaluated while the clean twin rejects it.
  */
-import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import {
+  noForkBoot,
+  noOpenRounds,
+  unwiredPremiseQuery,
+} from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -139,6 +143,7 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
       broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
       kernel: {
         drainProofs: noOpenRounds,
+        observedForkBootMs: noForkBoot,
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {}, // no durable run board in this harness
         listOracles: () => ['bola'],

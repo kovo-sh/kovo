@@ -8,8 +8,15 @@
  *     a later, heavier fork tightens the bound at once.
  *   - Unmeasured (no sample yet, an unreadable `docker stats` line, a failed read): the limit estimate (the primary at
  *     its own `--memory` limit, each cloned server at the sidecar default), the conservative bound it replaces.
+ *
+ * Every change of a run's sizing is published on the `lab.fork.standby_sized` diagnostics channel.
  */
-import { MAX_LAB_CONTAINER_MEMORY_BYTES } from '../../run-safety-budgets.ts'
+import { channel } from 'node:diagnostics_channel'
+import {
+  MAX_LAB_CONTAINER_MEMORY_BYTES,
+  resolveLabForkStandbyDepth,
+} from '../../run-safety-budgets.ts'
+import type { LabForkStandbyLoad, LabForkStandbySizing } from '../../run-safety-budgets.ts'
 import type { ForkLifetime } from './lab-fork-pool-types.ts'
 import type { PgForkRunServers } from './lab-fork-pg-route.ts'
 import { parseDockerMemoryLimitMb } from './lab-proxy-compose.ts'
@@ -18,7 +25,16 @@ import { DEFAULT_LAB_MEMORY_LIMIT } from './lab-runner-boot.ts'
 
 const MIB = 1024 ** 2
 
-/** An unreadable limit counts as the whole ceiling, which keeps the run at its default standby depth. */
+const standbySized = channel('lab.fork.standby_sized')
+
+/** One `lab.fork.standby_sized` record: the facts a run's standby depth was sized from, and the depth. */
+export interface LabForkStandbySized extends LabForkStandbyLoad, LabForkStandbySizing {
+  readonly runId: string
+  /** Whether `forkMemoryBytes` is the measured peak or the limit estimate. */
+  readonly forkMemory: LabForkRssReading['kind']
+}
+
+/** An unreadable limit counts as the whole per-container ceiling (the most one container can hold). */
 const limitBytes = (limit: string): number => {
   const mb = parseDockerMemoryLimitMb(limit)
   return mb === null ? MAX_LAB_CONTAINER_MEMORY_BYTES : mb * MIB
@@ -108,6 +124,8 @@ export class LabForkRssLedger {
   readonly #peak = new Map<string, number>()
   readonly #unmeasured = new Map<string, string>()
   readonly #inflight = new Map<string, Set<Promise<void>>>()
+  /** Each run's last reported sizing: only a change is reported. */
+  readonly #sized = new Map<string, string>()
 
   /**
    * Start one sample of a pooled fork's set: the fork's teardown aborts it and waits for it, so no `docker stats` reads
@@ -153,6 +171,27 @@ export class LabForkRssLedger {
     return reading.kind === 'measured' ? reading.bytes : limitEstimateBytes(primaryLimit, pg)
   }
 
+  /** The run's standby depth under `load`, reported whenever the sizing changes. */
+  standbyDepth(
+    runId: string,
+    primaryLimit: string,
+    pg: PgForkRunServers,
+    load: Omit<LabForkStandbyLoad, 'forkMemoryBytes'>,
+  ): number {
+    const sizedBy = { ...load, forkMemoryBytes: this.forkMemoryBytes(runId, primaryLimit, pg) }
+    const sizing = resolveLabForkStandbyDepth(sizedBy)
+    const forkMemory = this.readingOf(runId).kind
+    const { depth, wanted } = sizing
+    const seen = [depth, wanted, forkMemory, sizedBy.forkMemoryBytes].join('/')
+    if (this.#sized.get(runId) === seen) return depth
+    this.#sized.set(runId, seen)
+    const record: LabForkStandbySized = { runId, forkMemory, ...sizedBy, ...sizing }
+    standbySized.publish(record)
+    if (depth < wanted)
+      console.warn(`[lab] fork standbys bounded by host memory: ${JSON.stringify(record)}`)
+    return depth
+  }
+
   /** Await the run's in-flight samples, then forget it. */
   async drop(runId: string): Promise<void> {
     const pending = this.#inflight.get(runId)
@@ -161,5 +200,6 @@ export class LabForkRssLedger {
     pending?.clear()
     this.#peak.delete(runId)
     this.#unmeasured.delete(runId)
+    this.#sized.delete(runId)
   }
 }

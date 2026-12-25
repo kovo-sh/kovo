@@ -19,7 +19,6 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
 import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { MAX_LAB_CONTAINER_MEMORY_BYTES } from '../src/server/run-safety-budgets.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import type {
   ClonedServerLive,
@@ -48,7 +47,12 @@ import type {
   ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { FORK_ALIVE, NO_WARM_RESET, pooledLaunch } from './helpers/fork-db-ports.ts'
+import {
+  FORK_ALIVE,
+  NO_WARM_RESET,
+  pooledLaunch,
+  testStandbyDepth,
+} from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
@@ -327,7 +331,7 @@ const RUN = 'run-vel-b'
 const GIB = 1024 ** 3
 
 /** The real run state over a scripted launcher: each launch and re-admission parks until the test lets it through. */
-function pool(t: TestContext, forkMemoryBytes = GIB) {
+function pool(t: TestContext, forkBytes = GIB, hostBytes = 64 * GIB) {
   const boots: PromiseWithResolvers<void>[] = []
   const resources = new Set<string>()
   let admit: Promise<ForkReadmission> = Promise.resolve({ kind: 'admitted' })
@@ -341,7 +345,10 @@ function pool(t: TestContext, forkMemoryBytes = GIB) {
     exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
     survey: async () => ({ kind: 'forkable' }),
     keyOf: () => ({ id: 'template' }),
-    forkMemoryBytes: () => forkMemoryBytes,
+    standbyDepth: testStandbyDepth(forkBytes, () => {
+      const booted = [...resources].filter(r => r.endsWith(':container')).length
+      return hostBytes - booted * forkBytes
+    }),
     launch: async (
       _run,
       _started,
@@ -418,12 +425,13 @@ describe('delivering a ready standby boots its replacement at once', () => {
     assert.equal(forkOf(await p.state.fork(RUN, AbortSignal.timeout(4_000))).forkId, 'f2')
   })
 
-  it('held demand never keeps more idle forks than the memory ceiling fits', async t => {
-    const p = pool(t, MAX_LAB_CONTAINER_MEMORY_BYTES / 2)
+  it('held demand never keeps more idle forks than the host memory left beside them fits', async t => {
+    const p = pool(t, 4 * GIB, 32 * GIB)
     await p.prewarm()
     for (let at = 1; at <= 4; at++) {
       assert.equal(forkOf(await p.state.fork(RUN, AbortSignal.timeout(4_000))).forkId, `f${at}`)
-      assert.ok(p.launched() - at <= 2, `${p.launched() - at} idle after ${at} checkouts`)
+      const idle = p.launched() - at
+      assert.ok((idle + at) * 4 <= 32, `${idle} idle after ${at} checkouts`)
       await p.boot(at + 1)
     }
     assert.equal(p.launched(), 6, 'four held forks want four standbys: the ceiling fits two')

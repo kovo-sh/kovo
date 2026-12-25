@@ -19,7 +19,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { createReviewRouter } from '../scripts/lib/opus-diff-review-remote.mts'
+import { createReviewRouter, planReviewRoutes } from '../scripts/lib/opus-diff-review-remote.mts'
 import type { ReviewRouteDeps } from '../scripts/lib/opus-diff-review-remote.mts'
 import { classifyReviewError, runPostMergeReview } from '../scripts/lib/post-merge-review.mts'
 import { readOutage } from '../scripts/lib/review-proxy-outage.mts'
@@ -430,4 +430,47 @@ test('clean twin: reviewer PASS with a stray P2 beside a valid P1 still parses t
     ],
   })
   assert.equal(shardVerdict(stdout), 'PASS')
+})
+
+test('a node without a Claude login fails over on its probe alone, and is used once it has one', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'odr-login-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { repo: repoDir, base, head } = repo(dir)
+  const home = join(dir, 'home')
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  const ssh = join(dir, 'ssh')
+  // `ssh … -- host script`: the script runs here under the node's own bare env.
+  writeFileSync(
+    ssh,
+    `#!/bin/bash\necho call >> '${dir}/calls'\nexec env -i PATH="$PATH" HOME='${home}' sh -c "\${@: -1}"\n`,
+  )
+  chmodSync(ssh, 0o755)
+  const node = { name: 'n1', host: 'n1', layout: { repo: repoDir } }
+  const deps = {
+    loadPool: () => [node],
+    probe: async () => ({ nodes: [{ ...node, online: true, hasClaude: true }] }),
+    select: () => ({ action: 'wait' }),
+    authWarning: () => 'none',
+    proxyCustody: () => ({ ok: false, reason: 'cyber-env-missing', detail: 'test' }),
+  } as unknown as ReviewRouteDeps
+  const setup = async () => {
+    const plan = await planReviewRoutes(
+      {
+        env: { PATH: process.env.PATH, KOVO_SSH_BIN: ssh },
+        claudeArgs: [],
+        killSwitchEnv: {},
+        reviewed: { repoDir, base, sha: head },
+      },
+      deps,
+    )
+    assert.deepEqual(
+      plan.routes.map(r => r.id),
+      ['remote:n1'],
+    )
+    return plan.routes[0]!.materialise()
+  }
+  assert.equal(await setup(), 'auth_missing: no Claude login on this node')
+  assert.equal(readFileSync(join(dir, 'calls'), 'utf8'), 'call\n', 'one probe, no head shipped')
+  writeFileSync(join(home, '.claude', '.credentials.json'), '{}')
+  assert.equal(await setup(), null, 'logged in and holding the head: ready')
 })

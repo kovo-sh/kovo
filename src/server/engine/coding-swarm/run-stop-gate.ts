@@ -10,13 +10,18 @@
  * persists. The deadline timer stays armed behind it. The deadline closes admission of turns AND script rounds; when
  * script rounds (`observe()`: proof and explore) are in flight, the abort waits for them to settle, at most
  * `runSettleGraceMs` past the deadline itself: the deadline sits one reserve inside the outer hard stop and the grace is half of it, so a trip that
- * fires late (a blocked event loop) spends its grace instead of moving the settle past the hard stop. Every other
+ * fires late (a blocked event loop) spends its grace instead of moving the settle past the hard stop. A run whose fork
+ * checkouts wait on slow boots gets a grace as long as its latest measured wait: the gate closes admission that much
+ * earlier (`runDeadlineReserveMs`), so the settle still ends at the same instant. Every other
  * trip (operator cancel, failure) aborts the controller at once, also inside that grace.
  *
  * Teardown is `dispose()`: it clears the timer and aborts the controller WITHOUT a trip, so a run that ended on its own
  * records no spurious `coding_swarm.stop_gate.*` counter (the retired `run_end` trip).
  */
-import { runSettleGraceMs } from '../../core/budgets/run-safety-budgets-deadline.ts'
+import {
+  runDeadlineReserveMs,
+  runSettleGraceMs,
+} from '../../core/budgets/run-safety-budgets-deadline.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import type {
   KovoEngineConfig,
@@ -88,7 +93,10 @@ export class RunStopGate {
   private timer: HostTimer | null = null
   private deadlinePassed = false
   private activeRounds = 0
-  private readonly settleGraceMs: number
+  /** The window left when the gate opened: what the grace is a share of. */
+  private readonly windowMs: number
+  /** The latest measured fork checkout wait of the observed runtime (`null`: none yet). */
+  private forkBootMs: () => number | null = () => null
 
   constructor(rt: KovoScanRuntime, cfg: KovoEngineConfig) {
     this.rt = rt
@@ -96,8 +104,8 @@ export class RunStopGate {
     this.budget = operatorBudgetOf(cfg)
     this.runtime = rt.hostRuntime
     // Sized from the window left at the start, never more than the grace the run's whole duration would give.
-    const deadline = this.deadlineMs()
-    this.settleGraceMs = deadline === null ? 0 : runSettleGraceMs(deadline - this.runtime.wallNow())
+    const deadline = this.runDeadlineMs()
+    this.windowMs = deadline === null ? 0 : deadline - this.runtime.wallNow()
     this.armDeadline()
   }
   get signal(): AbortSignal {
@@ -130,6 +138,7 @@ export class RunStopGate {
   /** `rt` whose real proof and explore rounds the deadline waits for, and which it no longer admits once passed. */
   observe<R extends KovoScanRuntime>(rt: R): R {
     const { kernel: k } = rt
+    this.forkBootMs = () => k.observedForkBootMs()
     const kernel: KovoScanRuntime['kernel'] = {
       ...k,
       runExploreScript: input => this.trackRound(() => k.runExploreScript(input)),
@@ -151,9 +160,12 @@ export class RunStopGate {
       // Next timer turn: the caller books the outcome (board, ledger) before the abort reaches it.
       if (this.deadlinePassed && this.activeRounds === 0 && !this.signal.aborted)
         this.abortAfter(0, 'proofs_settled')
+      else if (!this.deadlinePassed) this.rearmDeadline() // the round may have measured a fork boot
     }
   }
   private assertRoundAdmitted(): void {
+    const deadline = this.deadlineMs()
+    if (deadline !== null && this.runtime.wallNow() >= deadline) this.stop('deadline')
     if (!this.deadlinePassed) return
     this.rt.telemetry.recordCounter('coding_swarm.deadline_settle.round_refused')
     throw new Error('the run deadline passed: no new round may start')
@@ -167,12 +179,13 @@ export class RunStopGate {
     this.rt.telemetry.recordCounter('coding_swarm.deadline_settle.deferred', this.activeRounds)
     this.abortAfter(graceMs, 'grace_expired')
   }
-  /** What is left of the grace now: it ends `settleGraceMs` past the live deadline, however late the trip fired. */
+  /** What is left of the grace now: it ends one grace past the live deadline, however late the trip fired. */
   private settleGraceLeftMs(): number {
     const deadline = this.deadlineMs()
     if (deadline === null) return 0
-    const leftMs = deadline + this.settleGraceMs - this.runtime.wallNow()
-    return Math.min(this.settleGraceMs, Math.max(0, leftMs))
+    const graceMs = runSettleGraceMs(this.windowMs, this.forkBootMs())
+    const leftMs = deadline + graceMs - this.runtime.wallNow()
+    return Math.min(graceMs, Math.max(0, leftMs))
   }
   private abortAfter(ms: number, why: 'proofs_settled' | 'grace_expired'): void {
     this.clearTimer()
@@ -220,8 +233,18 @@ export class RunStopGate {
     const deadline = this.deadlineMs()
     return deadline !== null && this.runtime.wallNow() >= deadline ? 'deadline' : null
   }
-  /** The live deadline (`cfg.deadlineMs` moves with every credited provider stall); `null` without one. */
+  /** The live admission deadline: the run's own, less what a slow fork boot adds to the reserve; `null` without one. */
   private deadlineMs(): number | null {
+    const deadline = this.runDeadlineMs()
+    if (deadline === null) return null
+    const { windowMs } = this
+    return (
+      deadline -
+      (runDeadlineReserveMs(windowMs, this.forkBootMs()) - runDeadlineReserveMs(windowMs))
+    )
+  }
+  /** The run's live deadline (`cfg.deadlineMs` moves with every credited provider stall); `null` without one. */
+  private runDeadlineMs(): number | null {
     switch (this.budget.kind) {
       case 'usd_and_deadline':
         return this.cfg.deadlineMs ?? this.budget.deadlineMs
@@ -241,6 +264,18 @@ export class RunStopGate {
       this.stop('deadline')
       return
     }
+    this.timer = this.runtime.schedule(
+      Math.min(waitMs, NODE_TIMER_MAX_DELAY_MS),
+      () => this.armDeadline(),
+      'ref',
+    )
+  }
+  /** Re-arm after a round settled: a deadline that moved into the past still trips on a later timer turn. */
+  private rearmDeadline(): void {
+    const deadline = this.deadlineMs()
+    if (deadline === null || this.signal.aborted) return
+    this.clearTimer()
+    const waitMs = Math.max(0, deadline - this.runtime.wallNow())
     this.timer = this.runtime.schedule(
       Math.min(waitMs, NODE_TIMER_MAX_DELAY_MS),
       () => this.armDeadline(),

@@ -1,5 +1,6 @@
 /** The surface half of a `RootSurfaceHost` on a run that has recorded nothing, for tests of the Root's other facts. */
 import type { RootSurfaceHost } from '../../src/server/engine/coding-swarm/root-surface-facts.ts'
+import type { RouteCoverageFacts } from '../../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import type {
   RouteLedgerTally,
   SurfaceOperationRow,
@@ -12,6 +13,16 @@ export const EMPTY_TALLY: RouteLedgerTally = {
   unsent: 0,
   live: 0,
   verbsSent: {},
+  declaredSpecOps: 0,
+  unanchoredSiblingFiles: 0,
+}
+
+export const EMPTY_COVERAGE: RouteCoverageFacts = {
+  operations: [],
+  mounts: [],
+  declared_spec_ops: 0,
+  unanchored_sibling_files: [],
+  anchoredDirs: [],
 }
 
 export const emptySurfaceHost = (): Pick<
@@ -21,7 +32,7 @@ export const emptySurfaceHost = (): Pick<
   refusedWrites: () => [],
   anchoredDirs: () => [],
   surfaceTally: () => EMPTY_TALLY,
-  routeCoverage: () => ({ operations: [], mounts: [], anchoredDirs: [] }),
+  routeCoverage: () => EMPTY_COVERAGE,
 })
 
 /** One `route-coverage.json` operation row on a fixture target, unsent unless `facts` says otherwise. */
