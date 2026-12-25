@@ -58,6 +58,7 @@ import {
 } from './lib/reviewer-spawn.mts'
 import {
   SEAM_RULE_IDS,
+  SEAM_SEVERITY_CONTRACT_TEXT,
   TRAIN_ADVERSARIAL_RULE_TEXT,
   TRAIN_PRODUCTION_RE,
   renderSeamReviewerRules,
@@ -242,11 +243,7 @@ export function buildPrompt({
 Review ONLY the production diff below (${base}..${head}). Use repo-relative file paths in findings.
 Never quote raw untrusted input or test-vector strings in proofs; refer to them by oracle or input class.
 
-SEVERITY CONTRACT:
-- Reserve P0 strictly for indisputable, concrete correctness or security bugs, broken production wiring,
-  or broken fail-closed invariants. Cite the failing behavior and the code that proves it.
-- Speculative style nitpicks, test-helper preferences, and additive Wave-0 primitives with explicit unit or
-  loopback tests do not justify P0. Classify evidence-backed advisory suggestions as P1, never P0.
+${SEAM_SEVERITY_CONTRACT_TEXT}
 
 VERIFICATION CONTRACT (full depth, no turn budget):
 - Use Read/Grep/Glob as much as you need: read callers, callees and the surrounding module of every symbol the
@@ -302,7 +299,7 @@ ${diff}
 
 /** Review-contract version for the verdict cache: any prompt/contract edit invalidates every cached verdict. */
 export const REVIEW_CONTRACT_VERSION = sha256(
-  [buildPrompt.toString(), REVIEWER_RULES_TEXT, HARNESS_REAL_PROCESS_RULE_TEXT, SHARED_SPINE_RULE_TEXT,
+  [buildPrompt.toString(), SEAM_SEVERITY_CONTRACT_TEXT, REVIEWER_RULES_TEXT, HARNESS_REAL_PROCESS_RULE_TEXT, SHARED_SPINE_RULE_TEXT,
     FRAMEWORK_HEURISTIC_RULE_TEXT, TRAIN_ADVERSARIAL_RULE_TEXT, GOLDEN_ARCH_REVIEWER_TEXT, VERDICT_SHAPE, MAX_PROMPT_DIFF_BYTES,
     REVIEW_MODEL]
     .join('\n'),

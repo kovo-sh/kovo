@@ -58,6 +58,7 @@ export function buildReviewerPrompt({
   notes = NO_NOTES,
 }: ReviewerPromptInput): string {
   const corpus = `${CORPUS_DIR}/${bypassId}.json`
+  const tpId = `${bypassId.replace(/-fp$/, '')}-tp`
   const trailers = reviewId
     ? `the git trailer paragraph \`Reviewed-by: ${reviewerModel} ${bypassId}\` + \`Closes-post-review: ${reviewId}\`` +
       ' (BOTH on the same commit, unindented, in the final blank-line-separated paragraph)'
@@ -82,6 +83,21 @@ export function buildReviewerPrompt({
     "3. Do NOT edit any src/, scripts/, or non-parity test file. Do not fix the author's code.",
     '',
     ...receipt,
+    '## Symmetric boundary pins (REQUIRED when the diff adds or tightens a veto, refusal or exclusion)',
+    '- Such a diff needs BOTH pins beside the same boundary: `>= 1` rejecting clean-twin FP bypass pin (`"side": "fp"`) AND',
+    '  `>= 1` confirming noisy-TP pin (`"side": "tp"`, `"expected": { "confirmed": true }`). The FP pin is always yours. The TP pin',
+    '  may already be in the diff: check that it exercises this boundary; otherwise author it (steps below).',
+    '- Noisy TP = a real violation carrying ordinary traffic the new veto could misread. Try each shape the boundary can see:',
+    '  `204`/`302`/`303` PRG writes, RFC 3339 timestamps, a bare `%` in a body, small integer IDs, `charset=utf-8` content types,',
+    '  Mongo `_id` keys, prior `4xx` setup retries.',
+    `- A noisy TP that confirms at ${base} but rejects at HEAD is a recall loss: never pin it as confirming or relabel it as an FP.`,
+    '  Report it as P1 `hardening_advisory` with probeClass `tp_loss`, naming the veto line and the traffic shape, and pin the closest',
+    '  noisy TP that still confirms. If none confirms, say so in that finding.',
+    '',
+    '## Net-deletion fast path',
+    '- A diff that only deletes dead code or heuristics is APPROVED unless you construct a concrete clean-twin FP counterexample.',
+    '  Deleting a guard is not dead-code deletion when a benign transcript reaches it: test that transcript first.',
+    '',
     '## If the diff holds (APPROVED)',
     `- Author ONE rejecting negative-control parity case (id "${bypassId}", \`"side": "fp"\`, \`"expected": { "confirmed": false }\`,`,
     '  at least 2 entry points enabled in `paths`) that encodes the strongest counterexample variant you tested. Scaffold it from the',
@@ -91,7 +107,16 @@ export function buildReviewerPrompt({
     '  rejection signature the parity pin test prints in the pin-signature file. Prove both discriminate and are pinned:',
     `  \`${poolTestCommand(['tests/kernel-parity-pin.test.ts', 'tests/kernel-parity-pin-per-file-directory.test.ts', 'tests/path-parity.test.ts'])}\`.`,
     '  You may prune the matching rule from FP_RULE_BACKFILL_RATCHET in tests/path-parity.test.ts if the R3-12 ratchet demands it.',
-    `- Commit ONLY those files (the corpus case AND its pin signature) with ${trailers} (keep audit IDs out of the subject).`,
+    `- When a noisy-TP pin is required and missing, also author \`${CORPUS_DIR}/${tpId}.json\` from the closest confirming TP case. It`,
+    '  gets NO pin-signature file (that directory holds FP rejections only).',
+    '- Corpus JSON contract, every field REQUIRED in each case you author: `id` (equal to the file name without `.json`), `side`',
+    '  (`"fp"` or `"tp"`), `archetype` and `description` (non-empty; replace the scaffold TODO), `covers` (`files` from',
+    '  `scripts/kernel-manifest.json`, `classes`), `canonicalLabel`, `personas` and `exchanges` (arrays), `paths` (live entry points),',
+    '  `expected.confirmed` (boolean: `false` for fp, `true` for tp), plus the `composite` or `proofReceipt` evidence `paths` enables.',
+    '  The pin-signature file holds exactly `{ "id", "signature" }`, in that order, with the signature the kernel prints.',
+    '- Pre-submit check (REQUIRED before you commit; must exit 0 for every case you authored):',
+    `  \`node scripts/add-parity-pin.mts --case ${corpus} --check\` (same command for the TP case). Fix the JSON, never the check.`,
+    `- Commit ONLY those files (the corpus case AND its pin signature, plus any TP case) with ${trailers} (keep audit IDs out of the subject).`,
     `- Verify \`node scripts/check-kernel-review.ts --base ${base}\` passes (it rejects --head).`,
     ...(reviewId
       ? [
@@ -99,7 +124,11 @@ export function buildReviewerPrompt({
         ]
       : []),
     '',
-    '## If you find a counterexample or invariant gap (REJECTED)',
+    '## If you reproduced a clean-twin counterexample (REJECTED)',
+    '- P0 bar: a blocking P0 MUST include a concrete, reproducible clean-twin exchange sequence (ordered control and variant',
+    '  exchanges a compliant app can emit) that falsely confirms at HEAD, encoded in its `reproScript`.',
+    '- A speculative critique ("could fail if upstream violated its sealed contract"), or an invariant gap with no such sequence,',
+    '  is a P1 advisory, never P0: it does not reject the diff.',
     '- Do not commit anything. Describe each gap structurally (file, line, violated invariant, probe class, a one-line',
     '  summary, and optionally the path of the repro test you wrote). No raw input strings.',
     '',
