@@ -23,6 +23,10 @@ export interface NextCouncilSummaryInput {
   readonly researchRoom?: string
   readonly trajectoryAudit?: { readonly reasons: readonly string[] }
   readonly instruction?: string
+  readonly fnHunt?: {
+    readonly slug?: string
+    readonly shards?: readonly { readonly path: string }[]
+  }
   readonly candidates?: readonly SummaryCandidate[]
 }
 
@@ -39,6 +43,8 @@ export function renderSummary(r: NextCouncilSummaryInput): string {
     lines.push(`  stale launched (not in priorities.md): ${staleLaunched.join(' ')}`)
   if (r.action === 'AUTO_BL_AUDIT')
     lines.push(`  bl-audit: src/server/${r.recommendedCluster} -> ${r.researchRoom}`)
+  if (r.action === 'AUTO_FN_HUNT')
+    lines.push(`  fn-hunt: ${r.fnHunt!.slug} -> ${r.fnHunt!.shards!.map(s => s.path).join(' ')}`)
   if (r.action === 'RECOMMEND_TRAJECTORY_AUDIT')
     lines.push(`  trajectory-audit: ${r.trajectoryAudit!.reasons.join(', ')} -> ${r.instruction}`)
   for (const c of r.candidates ?? []) {

@@ -42,6 +42,8 @@ export function emptyLedger() {
     camCompletionPct: null,
     confirmationConversionPct: null,
     confirmedByVulnClass: null,
+    lastFnHuntSha: null,
+    huntedCouncils: {},
   }
 }
 
@@ -65,6 +67,8 @@ export function loadLedger(path) {
     appsCovered: Array.isArray(raw.appsCovered)
       ? raw.appsCovered.filter(a => typeof a === 'string')
       : [],
+    lastFnHuntSha: typeof raw.lastFnHuntSha === 'string' ? raw.lastFnHuntSha : null,
+    huntedCouncils: isObj(raw.huntedCouncils) ? raw.huntedCouncils : {},
   }
 }
 
@@ -160,6 +164,35 @@ export function markSweep({ ledgerPath, sweep, now }) {
     appsCovered: ledger.appsCovered,
     ledger: ledgerPath,
   }
+}
+
+/** Mark one recall hunt delivered: its slug never re-fires and commit drift restarts at `sha`. */
+export function recordFnHunt({ ledgerPath, slug, sha, now }) {
+  if (!TOPIC_RE.test(slug)) throw fail('--record-fn-hunt: slug must match [A-Za-z0-9_.:/-]{1,120}')
+  if (typeof sha !== 'string' || !/^[0-9a-f]{7,64}$/.test(sha))
+    throw fail('--record-fn-hunt needs --sha <hunted commit>')
+  const huntedAt = nowIso(now)
+  const ledger = loadLedger(ledgerPath)
+  ledger.lastFnHuntSha = sha
+  ledger.huntedCouncils = { ...ledger.huntedCouncils, [slug]: { sha, huntedAt } }
+  saveLedger(ledgerPath, ledger)
+  return { action: 'RECORDED_FN_HUNT', slug, sha, huntedAt, ledger: ledgerPath }
+}
+
+/** Completed councils whose net LOC feeds `ARCH_DEBT_TRIPWIRE`. */
+export const LOC_WINDOW_COUNCILS = 3
+
+/** Net non-test LOC over the last 3 completed councils; a simplification pass resets the window. */
+export function netLocAcrossCouncils(ledger) {
+  const done = ledger.proposals
+    .filter(p => p.status === 'completed')
+    .sort((a, b) =>
+      cmpStr(String(a.updatedAt ?? a.createdAt ?? ''), String(b.updatedAt ?? b.createdAt ?? '')),
+    )
+    .slice(-LOC_WINDOW_COUNCILS)
+  if (done.some(p => p.simplificationPass === true)) return 0
+  const deltas = done.map(p => finiteOrNull(p.netLocDelta)).filter(v => v !== null)
+  return deltas.length ? deltas.reduce((a, b) => a + b, 0) : null
 }
 
 // ---------------------------------------------------------------------------------------------

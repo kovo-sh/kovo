@@ -20,6 +20,8 @@
  * Bitter-Lesson feeder (`AUTO_BL_AUDIT`): `signals.blAuditCandidates` ranks unaudited/stale
  * `src/server/<subdir>` debt hotspots (`scripts/lib/bl-audit-debt.mts`, ledger `--bl-audit-ledger`); a
  * full pipeline with headroom >= 30% routes the top one to `@coordinator` (ephemeral Gemini audit subagent) instead of YIELD.
+ * Recall hunt (`AUTO_FN_HUNT`, any pipeline load, headroom >= 30%): a signed-off council gone quiet for 30m, or recall-path
+ * drift since the last hunt (`scripts/lib/auto-fn-hunt-gate.mts`); every other result carries its yield reason in `fnHunt`.
  * Cohort firewall: every death-map target (either source) is tunable only when `resolveLabelCohort` over the corpus
  * manifest (`--corpus-manifest`, default `scripts/lib/oss-corpus-manifest.mjs` path) says it is not held out (fail-closed).
  * Usage: [--json] [--ledger p] [--red-lock p] [--priorities p] [--death-map-json p | --runs-dir d] [--corpus-manifest p]
@@ -27,6 +29,7 @@
  *   [signal overrides...]
  *   | --record-proposal <json> | --snooze <topic> [--hours 24] | --mark-sweep <json>
  *   | --record-bl-audit <subdir> [--sha <sha>]   ([--bl-audit-ledger p] [--bl-audit-root d])
+ *   | --record-fn-hunt <slug> --sha <sha>   ([--signoffs p] [--fn-hunt-drift-commits n])
  * Exit: 0 ok (any action) | 1 bad input | 2 corrupt ledger / unreadable signal file.
  */
 import { execFileSync } from 'node:child_process'
@@ -37,6 +40,7 @@ import { parseArgs } from 'node:util'
 import { computeDelta } from './bug-hunt-gate.mjs'
 import { readRedLock } from './lib/main-red-lock-ownership.mts'
 import { classifyPairMember, PAIR_ROLES } from './lib/arena-pair-eligibility.mts'
+import { admitFnHunt, collectFnHunt } from './lib/auto-fn-hunt-gate.mts'
 import { autoBlAudit, collectBlAuditCandidates, recordBlAudit } from './lib/bl-audit-debt.mts'
 import { fail, isObj, jsonObject } from './lib/fingerprint-ledger.mjs'
 import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.mts'
@@ -50,9 +54,12 @@ import {
   HOUR_MS,
   isoMs,
   loadLedger,
+  LOC_WINDOW_COUNCILS,
+  netLocAcrossCouncils,
   nowIso,
   parsePrioritiesCouncilState,
   pruneSnoozes,
+  recordFnHunt,
   recordProposal,
   round1,
   markSweep,
@@ -62,6 +69,7 @@ import {
 import { baseApp, homeNodeFor, loadWarmFarmTopology } from './lib/warm-farm-topology.mjs'
 import { canonicalFleet } from './lib/warm-farm-topology.mjs'
 import { renderSummary } from './next-council-summary.mts'
+import { pendingSignoffsPath } from './pending-signoffs.mts'
 
 export { countCouncils, parsePrioritiesCouncilState } from './lib/next-council-ledger.mjs'
 export { renderSummary } from './next-council-summary.mts'
@@ -91,7 +99,7 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   maxNetLocDelta: 3000,
   /** Consecutive completed councils with non-increasing recallPct that recommend a trajectory audit. */
   plateauCouncils: 2,
-  /** Headless headroom (%) at which a full council pipeline backfills BL audits (`AUTO_BL_AUDIT`). */
+  /** Headless headroom (%) at which a read-only audit starts (`AUTO_BL_AUDIT`, `AUTO_FN_HUNT`). */
   minBlAuditHeadroomPct: 30,
 })
 /** Repo-relative trajectory-audit skill path: `.agents/room-skills/` wins when present, else `.agents/skills/`. */
@@ -101,7 +109,6 @@ export function resolveTrajectoryAuditSkill(root = fileURLToPath(new URL('..', i
 }
 export const TRAJECTORY_AUDIT_SKILL = resolveTrajectoryAuditSkill()
 const TOP_N = 3
-const LOC_WINDOW_COUNCILS = 3
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const STATE_DIR = resolveKovoStateDir()
 // The red lock lives where merge-stream.sh writes it: `gate` never follows KOVO_STATE_DIR.
@@ -233,19 +240,6 @@ export function claudeQuotaWeeklyUsedPct(pool) {
   return remaining === null ? null : round1(100 - remaining)
 }
 
-/** Net non-test LOC over the last 3 completed councils; a simplification pass resets the window. */
-export function netLocAcrossCouncils(ledger) {
-  const done = ledger.proposals
-    .filter(p => p.status === 'completed')
-    .sort((a, b) =>
-      cmpStr(String(a.updatedAt ?? a.createdAt ?? ''), String(b.updatedAt ?? b.createdAt ?? '')),
-    )
-    .slice(-LOC_WINDOW_COUNCILS)
-  if (done.some(p => p.simplificationPass === true)) return 0
-  const deltas = done.map(p => finiteOrNull(p.netLocDelta)).filter(v => v !== null)
-  return deltas.length ? deltas.reduce((a, b) => a + b, 0) : null
-}
-
 // ---------------------------------------------------------------------------------------------
 // Pure evaluation
 // ---------------------------------------------------------------------------------------------
@@ -364,14 +358,15 @@ export function rankCouncilCandidates(
 
 /**
  * Pure gate. `signals` is the normalized projection of every input (see `collectSignals`); the action
- * branches strictly in the order YIELD -> REFRESH_DATA_FIRST -> RECOMMEND_TRAJECTORY_AUDIT ->
+ * branches strictly in the order YIELD -> AUTO_FN_HUNT -> REFRESH_DATA_FIRST -> RECOMMEND_TRAJECTORY_AUDIT ->
  * PROPOSE_NEXT_COUNCIL -> YIELD.
  */
 export function evaluateNextCouncilGate(signals, thresholds = {}) {
   const t = { ...DEFAULT_THRESHOLDS, ...thresholds }
   const s = { ...signals }
   const nowMs = Date.parse(s.now)
-  const base = { schema: SCHEMA, now: s.now }
+  const fnHunt = s.fnHunt && admitFnHunt(s.fnHunt, s.headroomPct, t.minBlAuditHeadroomPct)
+  const base = { schema: SCHEMA, now: s.now, ...(fnHunt ? { fnHunt } : {}) }
   const coding = s.codingCouncils ?? 0
   const deliberating = s.deliberatingCouncils ?? 0
   const summary = {
@@ -396,6 +391,8 @@ export function evaluateNextCouncilGate(signals, thresholds = {}) {
     return { ...yieldOn('main_red_lock'), redLockReason: s.redLock.reason ?? null }
   // A failed live pool probe leaves headroom unknown, so fail closed.
   if (s.poolUnavailable) return yieldOn('pool_status_unavailable')
+  if (fnHunt?.kind === 'fire')
+    return { ...yieldOn(`fn_hunt_${fnHunt.trigger}`), action: 'AUTO_FN_HUNT' }
   const full = coding >= t.maxCodingCouncils || deliberating >= t.maxDeliberatingCouncils
   const blAuto =
     full && autoBlAudit(summary.blAuditCandidates, s.headroomPct, t.minBlAuditHeadroomPct)
@@ -652,6 +649,7 @@ export async function collectSignals(o) {
     netLocDelta: netLocAcrossCouncils(ledger),
     councilTrajectory: councilTrajectory(ledger),
     snoozedTopics: pruneSnoozes(ledger.snoozedTopics, nowMs),
+    fnHunt: collectFnHunt({ repo: o.repo, ledger, nowMs, probeErrors, ...o.fnHunt }),
     blAuditCandidates: collectBlAuditCandidates({ ...o.blAudit, probeErrors }),
     // Operator-pinned home node, else null: that app is placed at sweep time by warm-farm-placement's anyNode
     // peak-RSS lease (rendered `app@any_node`), never by a static home.
@@ -673,7 +671,10 @@ function numFlag(raw, flag, { min = 0, int = true } = {}) {
   return n
 }
 
-const MUTATION_FLAGS = ['record-proposal', 'snooze', 'mark-sweep', 'record-bl-audit']
+const MUTATION_FLAGS = [
+  ...['record-proposal', 'snooze', 'mark-sweep'],
+  ...['record-bl-audit', 'record-fn-hunt'],
+]
 const OPTIONS = {
   json: { type: 'boolean', default: false },
   ledger: { type: 'string', default: join(STATE_DIR, 'next-council-ledger.json') },
@@ -699,6 +700,9 @@ const OPTIONS = {
   hours: { type: 'string', default: '24' },
   'mark-sweep': { type: 'string' },
   'record-bl-audit': { type: 'string' },
+  'record-fn-hunt': { type: 'string' },
+  signoffs: { type: 'string', default: pendingSignoffsPath(process.env) },
+  'fn-hunt-drift-commits': { type: 'string' },
   sha: { type: 'string' },
   'bl-audit-ledger': { type: 'string', default: join(STATE_DIR, 'bl-audit-ledger.json') },
   'bl-audit-root': { type: 'string' },
@@ -729,6 +733,8 @@ export async function main(argv = process.argv.slice(2), out = s => process.stdo
     } else if (v['record-bl-audit'] !== undefined) {
       const at = { ...blAudit, now: nowIso(v.now), sha: v.sha }
       result = recordBlAudit({ ...at, subdir: v['record-bl-audit'] })
+    } else if (v['record-fn-hunt'] !== undefined) {
+      result = recordFnHunt({ ledgerPath, slug: v['record-fn-hunt'], sha: v.sha, now: v.now })
     } else {
       const num = (flag, o) => numFlag(v[flag], `--${flag}`, o)
       const overrides = {
@@ -759,6 +765,10 @@ export async function main(argv = process.argv.slice(2), out = s => process.stdo
         pulseJson: opt(v['pulse-json']),
         skipProbe: v['skip-telemetry-probe'],
         blAudit: { ...blAudit, root: resolve(v['bl-audit-root'] ?? join('src', 'server')) },
+        fnHunt: {
+          signoffsPath: resolve(v.signoffs),
+          driftCommits: num('fn-hunt-drift-commits', { min: 1 }),
+        },
         overrides,
       })
       result = {
