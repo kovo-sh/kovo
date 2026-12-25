@@ -6,11 +6,13 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { leadSnapshotSource } from '../src/server/orchestration/judged-lead-snapshots.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { projectSourceCase } from '../src/server/verify/policy-corroboration/source-only-case.ts'
 import {
+  authorityFlipReader,
   authorityFlipsOf,
   flipReaching,
   PERSONA_AUTHORITY_CHANGED,
@@ -128,7 +130,16 @@ describe('1. a grant before the probe', () => {
   })
 })
 
-const row = (who: string, method: string, path: string, status: number): AuthorityRow => ({
+const row = (
+  who: string,
+  method: string,
+  path: string,
+  status: number,
+  forkId: string | null = null,
+  id = 'x',
+): AuthorityRow & { readonly id: string } => ({
+  id,
+  forkId,
   origin: ORIGIN,
   method,
   pathAndQuery: path,
@@ -238,6 +249,67 @@ describe('2. a persona authority flip', () => {
     const { unproved, brief } = sourceReviewOf(entry)
     const event = `GET ${DOC} answered one persona 403, then 200, across a served write`
     for (const text of [unproved, brief]) assert.ok(text.includes(event), text)
+  })
+})
+
+describe('2b. each fork has its own authority timeline', () => {
+  const OTHER = 'owner_a'
+  const refused = (forkId: string | null, id = 'x') => row('member_a', 'GET', DOC, 403, forkId, id)
+  const served = (forkId: string | null, id = 'x') => row('member_a', 'GET', DOC, 200, forkId, id)
+  const write = (forkId: string | null) => row(OTHER, 'PATCH', '/api/users/3', 200, forkId)
+  const universes = (rows: readonly AuthorityRow[]) => authorityFlipsOf(rows).map(f => f.forkId)
+  const LIVE = CANONICAL_UNIVERSE
+
+  test("a sibling fork's write or answer is no flip; a fork's own is", () => {
+    assert.deepEqual(universes([refused('f1'), write('f2'), served('f2')]), [])
+    assert.deepEqual(universes([refused('f1'), write('f2'), served('f1')]), [])
+    assert.deepEqual(universes([refused('f1'), write('f1'), served('f1')]), ['f1'])
+    // Interleaved siblings neither hide nor borrow it.
+    const mixed = [refused('f1'), served('f2'), write('f1'), refused('f2'), served('f1')]
+    assert.deepEqual(universes(mixed), ['f1'])
+  })
+
+  test('a fork inherits what the live target saw before its first exchange, and nothing after', () => {
+    assert.deepEqual(universes([refused(LIVE), write(LIVE), served('f1')]), ['f1'])
+    assert.deepEqual(universes([refused(LIVE), write(LIVE), served(LIVE), served('f1')]), [
+      LIVE,
+      'f1',
+    ])
+    assert.deepEqual(universes([refused('f1'), write(LIVE), served('f1')]), [])
+    assert.deepEqual(universes([refused('f1'), refused(LIVE), write(LIVE), served(LIVE)]), [LIVE])
+  })
+
+  test('an unattested row may belong to any universe, so it joins every timeline', () => {
+    assert.deepEqual(universes([refused('f1'), write(null), served('f1')]), ['f1'])
+    assert.deepEqual(universes([refused(null), write('f1'), served('f1')]), ['f1'])
+    assert.deepEqual(universes([refused(null), write(null), served(null)]), [LIVE])
+  })
+
+  test('a capsule of one attested fork takes that fork alone; any other takes the whole run', () => {
+    const flipped = [refused('f2'), write('f2'), served('f2')]
+    const reachOf = (probeFork: string | null, peerFork: string | null) =>
+      authorityFlipReader([
+        ...flipped,
+        row('member_a', 'GET', DOC, 200, probeFork, 'p'),
+        row('member_c', 'GET', DOC, 403, peerFork, 'peer'),
+      ])([PROBE, PEER_REFUSED]).kind
+    assert.equal(reachOf('f1', 'f1'), 'other_universe')
+    assert.equal(reachOf('f2', 'f2'), 'flipped')
+    assert.equal(reachOf('f1', 'f3'), 'flipped', 'answers of two states prove no restriction')
+    for (const [probe, peer] of [
+      [null, 'f1'],
+      ['f1', null],
+      [null, null],
+    ] as const)
+      assert.equal(reachOf(probe, peer), 'flipped', `${probe} / ${peer}`)
+    const unrecorded = authorityFlipReader(flipped)([PROBE, PEER_REFUSED])
+    assert.equal(unrecorded.kind, 'flipped', 'an exchange the run never recorded')
+  })
+
+  test('a refusal on one fork and a granted read on another stay demoted', () => {
+    const rows = [refused('f1'), row('member_c', 'GET', DOC, 403, 'f1', 'peer'), write('f2')]
+    const reader = authorityFlipReader([...rows, served('f2', 'p')])
+    assert.equal(reader([PROBE, PEER_REFUSED]).kind, 'flipped')
   })
 })
 

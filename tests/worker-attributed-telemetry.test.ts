@@ -25,6 +25,7 @@ const ATTRIBUTION_COLUMNS = [
   'lease_mode',
   'lock_wait_ms',
   'origin_mutation_epoch',
+  'fork_id',
 ] as const
 
 function openRun(store: Store) {
@@ -106,17 +107,18 @@ test('fresh store persists wireSeq and attested worker attribution on broker_exc
     leaseMode: 'exclusive',
     lockWaitMs: 42,
     originMutationEpoch: 7,
+    forkId: 'fork-1',
   })
   const bare = record(store, ctx, '/b')
   const a = store.getExchange(ctx.run.id, attributed.id)
   assert.deepEqual(
-    [a.workerId, a.authGeneration, a.leaseMode, a.lockWaitMs, a.originMutationEpoch],
-    ['worker-a', 3, 'exclusive', 42, 7],
+    [a.workerId, a.authGeneration, a.leaseMode, a.lockWaitMs, a.originMutationEpoch, a.forkId],
+    ['worker-a', 3, 'exclusive', 42, 7, 'fork-1'],
   )
   const b = store.getExchange(ctx.run.id, bare.id)
   assert.deepEqual(
-    [b.workerId, b.authGeneration, b.leaseMode, b.lockWaitMs, b.originMutationEpoch],
-    [null, null, null, null, null],
+    [b.workerId, b.authGeneration, b.leaseMode, b.lockWaitMs, b.originMutationEpoch, b.forkId],
+    [null, null, null, null, null, null],
   )
   assert.equal(typeof a.wireSeq, 'number')
   assert.equal(b.wireSeq, a.wireSeq! + 1)
