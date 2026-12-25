@@ -38,14 +38,14 @@ const FIXTURES: readonly Fixture[] = [
     status: 200,
     body: '0:E{"digest":"NEXT_HTTP_ERROR_FALLBACK;403"}\n',
     outcome: 'denied',
-    denial: { kind: 'forbidden', basis: 'rsc_auth_denial' },
+    denial: { kind: 'forbidden', basis: 'rsc_auth_denial', refusesLiveSession: false },
   },
   {
     name: '401 fallback digest',
     status: 200,
     body: '0:E{"digest":"NEXT_HTTP_ERROR_FALLBACK;401"}\n',
     outcome: 'denied',
-    denial: { kind: 'unauthenticated', basis: 'rsc_auth_denial' },
+    denial: { kind: 'unauthenticated', basis: 'rsc_auth_denial', refusesLiveSession: false },
   },
   {
     name: 'login redirect digest',
@@ -59,7 +59,7 @@ const FIXTURES: readonly Fixture[] = [
     status: 200,
     body: `${PAGE}3:E{"digest":"NEXT_HTTP_ERROR_FALLBACK;403"}\n`,
     outcome: 'denied',
-    denial: { kind: 'forbidden', basis: 'rsc_auth_denial' },
+    denial: { kind: 'forbidden', basis: 'rsc_auth_denial', refusesLiveSession: false },
   },
   {
     name: 'not-found digest',

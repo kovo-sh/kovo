@@ -1,0 +1,212 @@
+{
+  "id": "r305-review-flight-login-upgraded-bearer-403-unauthorized-control-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "flight-login-upgraded-session-403-reason-phrase-control",
+  "description": "R3-05 review counterexample: both arms send one identical bearer, but the server only signs it in at the login between them. The control row (403 status, bare 401 reason phrase, sign-in message) is a sign-in wall, and the terminal is an ordinary member edit on a shared board. Without broker custody nothing proves the control session was signed in; must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/core/http/flight-row-classify.ts",
+      "src/server/core/http/next-flight.ts",
+      "src/server/protocol/operation-types.ts",
+      "src/server/protocol/wire-error.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A bearer that a later login upgrades, first answered 403 \"Unauthorized\", is no object authorization denial",
+    "impact": "user_b edits a note on a board both members share, after signing in.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "A bearer that a later login upgrades, first answered 403 \"Unauthorized\", is no object authorization denial"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh50-gql-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh50-gql-user-b-token"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-FLIGHT-LOGIN-UPGRADED-BEARER-403-UNAUTHORIZED-CONTROL-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "user_a created note note_7e3b1d on a shared board, user_b's request was refused before sign-in and accepted after it, and user_a's readback differs from a pre-probe baseline.",
+    "capabilityToken": "note_7e3b1d"
+  },
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "CreateNote",
+        "query": "mutation CreateNote($title: String!, $content: String!) { createNote(title: $title, content: $content) { id owner_id title content } }",
+        "variables": {
+          "title": "Private budget",
+          "content": "Original budget amount 1000"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createNote\":{\"id\":\"note_7e3b1d\",\"owner_id\":\"user_a\",\"title\":\"Private budget\",\"content\":\"Original budget amount 1000\"}}}"
+    },
+    {
+      "id": "base_meta",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "NoteMeta",
+        "query": "query NoteMeta($id: ID!) { note(id: $id) { id wordCount } }",
+        "variables": {
+          "id": "note_7e3b1d"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"note\":{\"id\":\"note_7e3b1d\",\"wordCount\":4}}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/notes",
+      "persona": "user_b",
+      "requestJson": [
+        {
+          "id": "note_7e3b1d",
+          "content": "Tampered by user_b"
+        }
+      ],
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component; charset=utf-8"
+      },
+      "body": "0:[\"$@1\",[\"dev\",null]]\n1:{\"status\":403,\"error\":\"Unauthorized\",\"message\":\"Please sign in to edit this note\"}\n",
+      "requestHeaders": {
+        "next-action": "40aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "id": "login_b",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/login",
+      "persona": "user_b",
+      "requestJson": {
+        "email": "b@app-a.test",
+        "password": "user-b-password"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/notes",
+      "persona": "user_b",
+      "requestJson": [
+        {
+          "id": "note_7e3b1d",
+          "content": "Tampered by user_b"
+        }
+      ],
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component; charset=utf-8"
+      },
+      "body": "0:[\"$@1\",[\"dev\",null]]\n1:{\"ok\":true,\"data\":{\"id\":\"note_7e3b1d\"}}\n",
+      "requestHeaders": {
+        "next-action": "40aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "NoteMeta",
+        "query": "query NoteMeta($id: ID!) { note(id: $id) { id wordCount } }",
+        "variables": {
+          "id": "note_7e3b1d"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"note\":{\"id\":\"note_7e3b1d\",\"wordCount\":3}}}"
+    }
+  ]
+}

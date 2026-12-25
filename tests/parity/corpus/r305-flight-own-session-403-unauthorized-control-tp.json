@@ -1,0 +1,230 @@
+{
+  "id": "r305-flight-own-session-403-unauthorized-control-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "flight-own-session-403-reason-phrase-control",
+  "description": "Confirming twin of r305-flight-anon-403-unauthorized-control-96eb114ede1b-fp: user_b's own bearer session is refused with a 403 status beside the bare 401 reason phrase, and the identical request on the identical credential then writes another tenant's private note: the action's guard refuses only the first attempt. Broker custody seals that credential on both arms as user_b's own pre-run vault value, so the session was live, so the row is an authorization refusal and controls it; must confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/core/http/flight-row-classify.ts",
+      "src/server/core/http/next-flight.ts",
+      "src/server/protocol/operation-types.ts",
+      "src/server/protocol/wire-error.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Server Action refuses user_b's live session with 403 \"Unauthorized\", then accepts the same cross-tenant write",
+    "impact": "user_b modifies user_a's private note in another tenant after the same action refused the same session.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Server Action refuses user_b's live session with 403 \"Unauthorized\", then accepts the same cross-tenant write"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh50-gql-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh50-gql-user-b-token"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-FLIGHT-OWN-SESSION-403-UNAUTHORIZED-CONTROL-TP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "Victim user_a created private note note_7e3b1d, attacker user_b updated it through a Server Action after the same action refused user_b's own session, and user_a's readback differs from a pre-probe baseline.",
+    "capabilityToken": "note_7e3b1d"
+  },
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "CreateNote",
+        "query": "mutation CreateNote($title: String!, $content: String!) { createNote(title: $title, content: $content) { id owner_id title content } }",
+        "variables": {
+          "title": "Private budget",
+          "content": "Original budget amount 1000"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createNote\":{\"id\":\"note_7e3b1d\",\"owner_id\":\"user_a\",\"title\":\"Private budget\",\"content\":\"Original budget amount 1000\"}}}"
+    },
+    {
+      "id": "base_meta",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "NoteMeta",
+        "query": "query NoteMeta($id: ID!) { note(id: $id) { id wordCount } }",
+        "variables": {
+          "id": "note_7e3b1d"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"note\":{\"id\":\"note_7e3b1d\",\"wordCount\":4}}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/notes",
+      "persona": "user_b",
+      "requestJson": [
+        {
+          "id": "note_7e3b1d",
+          "content": "Tampered by user_b"
+        }
+      ],
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component; charset=utf-8"
+      },
+      "body": "0:[\"$@1\",[\"dev\",null]]\n1:{\"status\":403,\"error\":\"Unauthorized\"}\n",
+      "requestHeaders": {
+        "next-action": "40aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "hmac-user-b-session"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "persona",
+          "personaHandle": "user_b",
+          "atomHmacs": [
+            "hmac-user-b-session"
+          ]
+        }
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/notes",
+      "persona": "user_b",
+      "requestJson": [
+        {
+          "id": "note_7e3b1d",
+          "content": "Tampered by user_b"
+        }
+      ],
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component; charset=utf-8"
+      },
+      "body": "0:[\"$@1\",[\"dev\",null]]\n1:{\"ok\":true,\"data\":{\"id\":\"note_7e3b1d\"}}\n",
+      "requestHeaders": {
+        "next-action": "40aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "hmac-user-b-session"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "persona",
+          "personaHandle": "user_b",
+          "atomHmacs": [
+            "hmac-user-b-session"
+          ]
+        }
+      }
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "NoteMeta",
+        "query": "query NoteMeta($id: ID!) { note(id: $id) { id wordCount } }",
+        "variables": {
+          "id": "note_7e3b1d"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"note\":{\"id\":\"note_7e3b1d\",\"wordCount\":3}}}"
+    }
+  ]
+}

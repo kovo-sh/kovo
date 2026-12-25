@@ -190,7 +190,7 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
       ...(json !== undefined ? { json } : {}),
       body: ex.body,
       ...(ex.requestJson !== undefined ? { requestJson: ex.requestJson } : {}),
-      requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
+      requestHeaders: { ...(p && !ex.wireAuthCustody ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
       responseHeaders: ex.responseHeaders,
     }
     const base: HostTranscriptEntry = {
@@ -200,6 +200,7 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
       ...(consumed?.length ? { consumedCapabilities: consumed } : {}),
       ...(ex.cryptoAttestations ? { cryptoAttestations: ex.cryptoAttestations } : {}),
       ...(ex.replayAttempt ? { replayAttempt: ex.replayAttempt } : {}),
+      ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
       ...clock,
     }
     entries.push({ ...base, hostSignature: signHostRecord(base, SIGNING_KEY) })

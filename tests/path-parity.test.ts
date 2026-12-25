@@ -645,7 +645,7 @@ function buildCompositeFixture(c: ParityCase, origin: string): {
       body: ex.body,
       ...(ex.requestJson !== undefined ? { requestJson: ex.requestJson } : {}),
       requestHeaders: {
-        ...(p ? { [p.headerName]: p.headerValue } : {}),
+        ...(p && !ex.wireAuthCustody ? { [p.headerName]: p.headerValue } : {}),
         ...(ex.requestHeaders ?? {}),
       },
       responseHeaders: ex.responseHeaders,
@@ -661,6 +661,7 @@ function buildCompositeFixture(c: ParityCase, origin: string): {
       ...(consumed?.length ? { consumedCapabilities: consumed } : {}),
       ...(ex.cryptoAttestations ? { cryptoAttestations: ex.cryptoAttestations } : {}),
       ...(ex.replayAttempt ? { replayAttempt: ex.replayAttempt } : {}),
+      ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
       ...clock,
     }
     const base: HostTranscriptEntry = { exchangeId: ex.id, step, ...extra }

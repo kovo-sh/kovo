@@ -14,6 +14,7 @@ import {
   type AuthDenialKind,
   wireCodeOf,
 } from '../core/http/auth-denial-codes.ts'
+import type { RowDenialKind } from '../core/http/flight-row-classify.ts'
 import { headerCI } from '../core/http/header-read.ts'
 import {
   httpAuthDenialKind,
@@ -428,13 +429,20 @@ export const statusFailureDecode = (status: number): CodecResponseDecode => ({
   hasSubstantiveData: false,
 })
 
-/** Decode of a Flight denial: its own 401 / 403 kind is read off the rows, which its class label never names. */
-export const flightDenialDecode = (cls: string, kind: AuthDenialKind): CodecResponseDecode => ({
+/**
+ * Decode of a Flight denial: its own 401 / 403 kind is read off the rows, which its class label never names. An
+ * ambiguous row fails closed to `unauthenticated` and keeps the ambiguity as `refusesLiveSession`.
+ */
+export const flightDenialDecode = (cls: string, kind: RowDenialKind): CodecResponseDecode => ({
   outcome: 'denied',
   denial:
     cls === AUTH_REDIRECT_CLASS
       ? { kind: 'unauthenticated', basis: 'auth_redirect' }
-      : { kind, basis: 'rsc_auth_denial' },
+      : {
+          kind: kind === 'refused_or_dead' ? 'unauthenticated' : kind,
+          basis: 'rsc_auth_denial',
+          refusesLiveSession: kind === 'refused_or_dead',
+        },
   hasSubstantiveData: false,
 })
 

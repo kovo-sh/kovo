@@ -51,23 +51,28 @@ export function navigationMembers(row: Readonly<Record<string, unknown>>): strin
 const HTTP_401_REASON_PHRASES: ReadonlySet<string> = new Set(['UNAUTHORIZED', 'UNAUTHORISED'])
 
 /**
+ * {@link rowDenialKind} of one row. `refused_or_dead`: an explicit 403 status beside the bare 401 reason phrase. The
+ * row alone cannot say which the server meant; only proof that the caller's session was live can.
+ */
+export type RowDenialKind = AuthDenialKind | 'refused_or_dead'
+
+/**
  * Kind of an auth-denial row, over every slot the row classifier reads (its own, or an error member's):
  * `unauthenticated` when any names a dead / absent session: a 401 status (`statusKind`, the classifier's own status
  * grammar), a whole `unauthenticated` table code, or an authentication flag. One such slot wins over any `forbidden`
  * sibling, so a dead-session row never reads as an authorization refusal. One exception: the bare 401 reason phrase
- * in a message / error text slot names no session state, so an explicit 403 status on the same error or on the row
- * around it decides (a status outranks message text, as in the REST reading). Code and status slots never yield.
+ * in a message / error text slot names no session state, so beside an explicit 403 status on the same error or on the
+ * row around it the row is `refused_or_dead`. Code and status slots are never ambiguous.
  */
 export function rowDenialKind(
   row: Readonly<Record<string, unknown>>,
   statusKind: (raw: unknown) => AuthDenialKind | null,
-): AuthDenialKind {
+): RowDenialKind {
   if (row.unauthorized === true || row.unauthenticated === true || row.authenticated === false)
     return 'unauthenticated'
   const isDeadCode = (v: unknown): boolean => authDenialCodeKindOf(v) === 'unauthenticated'
-  const isDeadText = (v: unknown, refused: boolean): boolean =>
-    isDeadCode(v) &&
-    !(refused && typeof v === 'string' && HTTP_401_REASON_PHRASES.has(wireCodeOf(v)))
+  const isReasonPhrase = (v: unknown): boolean =>
+    typeof v === 'string' && HTTP_401_REASON_PHRASES.has(wireCodeOf(v))
   const statusesOf = (o: Readonly<Record<string, unknown>>): readonly unknown[] => [
     o.status,
     o.statusCode,
@@ -80,16 +85,24 @@ export function rowDenialKind(
     ...[row.error, row.err, row.errorMessage, row.error_message, row.serverError],
     ...(Array.isArray(row.errors) ? (row.errors as unknown[]) : []),
   ]
-  const dead = [row, ...errors].some(carrier => {
-    if (!carrier || typeof carrier !== 'object' || Array.isArray(carrier))
-      return isDeadText(carrier, rowRefused)
-    const o = carrier as Record<string, unknown>
-    const refused = rowRefused || names403(o)
-    return (
-      statusesOf(o).some(s => statusKind(s) === 'unauthenticated' || isDeadCode(s)) ||
-      [o.state, o.result, o.outcome, o.code, o.errorCode, o.error_code].some(isDeadCode) ||
-      [o.error, o.message, o.detail, o.reason, o.msg].some(v => isDeadText(v, refused))
+  let ambiguous = false
+  for (const carrier of [row, ...errors]) {
+    const o =
+      carrier && typeof carrier === 'object' && !Array.isArray(carrier)
+        ? (carrier as Record<string, unknown>)
+        : null
+    if (
+      o !== null &&
+      (statusesOf(o).some(s => statusKind(s) === 'unauthenticated' || isDeadCode(s)) ||
+        [o.state, o.result, o.outcome, o.code, o.errorCode, o.error_code].some(isDeadCode))
     )
-  })
-  return dead ? 'unauthenticated' : 'forbidden'
+      return 'unauthenticated'
+    const refused = rowRefused || (o !== null && names403(o))
+    const texts = o === null ? [carrier] : [o.error, o.message, o.detail, o.reason, o.msg]
+    for (const text of texts.filter(isDeadCode)) {
+      if (!refused || !isReasonPhrase(text)) return 'unauthenticated'
+      ambiguous = true
+    }
+  }
+  return ambiguous ? 'refused_or_dead' : 'forbidden'
 }

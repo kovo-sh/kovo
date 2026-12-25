@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
+import type { HostWireAuthCustody } from '../src/server/core/ports/kernel-host-ports.ts'
 import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
 import { buildCompositeVerifyOptionsFromGrant } from './helpers/composite-grant-test-options.ts'
@@ -40,6 +41,8 @@ interface Exchange {
   replayAttempt?: HostTranscriptEntry['replayAttempt']
   executedSentinels?: string[]
   wireCredentialProvenance?: WireCredentialProvenance
+  /** Sealed broker custody; the recorded hop then carries no persona credential header (the broker strips it). */
+  wireAuthCustody?: HostWireAuthCustody
 }
 interface Comp {
   /** Worker-authored causal edges (the host never infers a DAG for the receipt). */
@@ -81,7 +84,7 @@ function compositeConfirmed(c: Case, tamper?: Tamper): boolean {
       ...(json !== undefined ? { json } : {}),
       body: ex.body,
       ...(ex.requestJson !== undefined ? { requestJson: ex.requestJson } : {}),
-      requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
+      requestHeaders: { ...(p && !ex.wireAuthCustody ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
       responseHeaders: ex.responseHeaders,
     }
     const entry: HostTranscriptEntry = {
@@ -91,6 +94,7 @@ function compositeConfirmed(c: Case, tamper?: Tamper): boolean {
       ...(emitted?.length ? { emittedCapabilities: emitted } : {}),
       ...(consumed?.length ? { consumedCapabilities: consumed } : {}),
       ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
+      ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
       ...(ex.cryptoAttestations ? { cryptoAttestations: ex.cryptoAttestations } : {}),
       ...(ex.replayAttempt ? { replayAttempt: ex.replayAttempt } : {}),
     }

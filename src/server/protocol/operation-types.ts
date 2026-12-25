@@ -166,7 +166,12 @@ export type DecodedRequest = DecodedOperation & {
 export type DenialEvidence =
   | { readonly kind: AuthDenialKind; readonly basis: 'http_status' }
   | { readonly kind: 'unauthenticated'; readonly basis: 'auth_redirect' }
-  | { readonly kind: AuthDenialKind; readonly basis: 'rsc_auth_denial' }
+  | {
+      readonly kind: AuthDenialKind
+      readonly basis: 'rsc_auth_denial'
+      /** A 403 row that only says "Unauthorized": `unauthenticated`, unless the caller's session is proven live. */
+      readonly refusesLiveSession: boolean
+    }
   | {
       readonly kind: AuthDenialKind
       readonly basis: 'structured_code'
