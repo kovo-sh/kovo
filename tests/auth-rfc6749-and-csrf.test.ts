@@ -124,7 +124,9 @@ async function signIn(t: TestContext, routes: Routes, config: Record<string, unk
 const tokenLogin = (): Answer =>
   json(
     { access_token: 'access-token-1-3f9a', refresh_token: 'refresh+token/1=3f9a' },
-    { headers: { 'set-cookie': ['sid=session-cookie-1; Path=/; HttpOnly', 'old=stale-1; Path=/'] } },
+    {
+      headers: { 'set-cookie': ['sid=session-cookie-1; Path=/; HttpOnly', 'old=stale-1; Path=/'] },
+    },
   )
 
 /** A strict-schema login: any body key it does not declare is a 422. */

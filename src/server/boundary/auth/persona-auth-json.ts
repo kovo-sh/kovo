@@ -526,8 +526,7 @@ export async function jsonLoginStrategy(
       ...credentialUserAgent(config.headers),
     }
     if (bearer) headers.Authorization = `Bearer ${bearer}`
-    if (frameCookies.length)
-      headers.Cookie = frameCookies.map(({ name, value }) => `${name}=${value}`).join('; ')
+    if (frameCookies.length) headers.Cookie = cookieCodec.serializeCookieHeader(frameCookies)
     const probeInit = { method: 'GET', headers, redirect: 'manual' as const }
     const probeTimeoutMs = Math.min(deps.timeoutMs, 8_000)
     const probeRes = await deps.credentialFetch(
