@@ -2,7 +2,7 @@
  * PULSE10-P0 S1: the raw surface facts `wait_for_workers` appends to its JSON result (append-only tool result: the KV
  * prefix is never rewritten). Signal-dense, complete and never a gate:
  *
- *   - `slots: 'idle'` (a worker slot is free): open tier-0 obligations, `unprovedLive2xxOps` verbatim, the unprobed
+ *   - `slots: 'idle'` (a worker slot is free): open obligations (every tier), `unprovedLive2xxOps` verbatim, the unprobed
  *     write routes new since the previous idle result, risk-first (`UnprobedWriteRouteDeltas`), every live-`2xx` GET joined with its unsent write siblings
  *     (spec-less: the live-`2xx` id GETs no write was sent on, `observedReadOnlyIdRoutes`),
  *     the concrete live `2xx` paths, the unprobed ops a live path carries ids for, the received pages' links and forms no
@@ -110,7 +110,7 @@ export class UnprobedWriteRouteDeltas {
 
 /** The live inputs of one {@link RootFooterRows} read. */
 export interface RootFooterRowsInput {
-  /** Every board lead no worker was spawned on, board order. */
+  /** Every unsettled board lead no running worker follows, board order. */
   readonly unassignedLeads: readonly OpenBoardLead[]
   readonly leadPacket: LeadPacketReader
   readonly routes: RouteCoverageFacts

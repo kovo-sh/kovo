@@ -1,6 +1,6 @@
 /**
  * The coding-swarm engine's coverage facts (extracted from `coordinator-engine.ts`): the host earned-completion
- * ledger's open tier-0 frontier and inspected / seeded source modules the Root reads per turn.
+ * ledger's open frontier (every tier) and inspected / seeded source modules the Root reads per turn.
  */
 import type {
   CoverageObligation,
@@ -37,8 +37,8 @@ export const UNTRACKED_COVERAGE_FACTS: CoverageFacts = {
 }
 
 /**
- * The run's coverage facts from the host's earned-completion ledger (`getCoverageSummary`): the open tier-0 frontier
- * (frontier order) and inspected / seeded source modules — read per turn by the Root and once at stop for the host
+ * The run's coverage facts from the host's earned-completion ledger (`getCoverageSummary`): the open frontier
+ * (every tier, best tier first) and inspected / seeded source modules — read per turn by the Root and once at stop for the host
  * summary. `null` when the summary carries no source-module progress.
  */
 export function coverageFactsOf(srt: MinimalSwarmRuntime): CoverageFacts | null {
@@ -56,7 +56,7 @@ export function coverageFactsOf(srt: MinimalSwarmRuntime): CoverageFacts | null 
       return o
     })
   return {
-    openFrontier: () => ({ tier0Open: pending().filter(o => o.tier === 0) }),
+    openFrontier: () => ({ tier0Open: pending() }),
     untouchedDirs: () => full().sourceModules.untouchedDirs,
     sourceModulesProgress: () => {
       const { inspected, total, dirsTouched, dirsTotal } = full().sourceModules
