@@ -22,7 +22,7 @@
  *     may be cloning: `lab-universe-scratch-file.ts` names those files for the clone (`lab-fork-volume-clone.ts`) and
  *     for SQLite discovery.
  *   - Teardown (`disposeRun`, `disposeAll`, a handle's `dispose`) drops every fork and `S_0` and rejects with every
- *     drop failure; `runEphemeralDestructive` drops its fork in `finally` whatever the probe does.
+ *     drop failure.
  */
 import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -30,7 +30,6 @@ import { sqlRunner } from './db-plant-sql-client.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import type {
   LabUniverseBackend,
-  LabUniverseEphemeralOutcome,
   LabUniverseForkBackend,
   LabUniverseForkHandle,
   LabUniverseForkOutcome,
@@ -382,27 +381,6 @@ export function createLabUniversePort(options: { readonly standby: number }): La
       return { kind: 'warm', backend: forker.backend, standby }
     },
     checkout,
-    async runEphemeralDestructive<T>(
-      runId: string,
-      probe: (handle: LabUniverseForkHandle) => Promise<T>,
-    ): Promise<LabUniverseEphemeralOutcome<T>> {
-      const outcome = checkout(runId)
-      if (outcome.kind === 'unsupported') return outcome
-      let value: T
-      try {
-        value = await probe(outcome.handle)
-      } catch (error) {
-        await outcome.handle.dispose().catch((teardown: unknown) => {
-          throw new AggregateError(
-            [error, teardown],
-            'ephemeral fork probe and teardown both failed',
-          )
-        })
-        throw error
-      }
-      await outcome.handle.dispose()
-      return { kind: 'ran', value, backend: outcome.backend, checkoutMs: outcome.checkoutMs }
-    },
     disposeRun,
     async disposeAll() {
       const settled = await Promise.allSettled([...runs.keys()].map(disposeRun))

@@ -8,7 +8,7 @@
  * Origin-scoped: only edges on the responding exchange's own origin are emitted.
  * Secret-free by construction: URLs are reduced to `origin + route template` (query string, fragment, and opaque
  * id/token segments are dropped via the shared `normalizeRouteTemplate`). Each edge carries `source`: the request's
- * canonical protocol operation key (`decodeProtocolRequest`), so saturation estimators dedupe identical replays of
+ * canonical protocol operation key (`decodeProtocolRequest`), so consumers dedupe identical replays of
  * one operation while distinct operations multiplexed on one endpoint (GraphQL / JSON-RPC / tRPC / Server Actions
  * behind a single `POST /graphql`-style route) count as the independent sources they are.
  */
@@ -19,7 +19,7 @@ export type ResponseDiscoveryEdgeKind = 'endpoint' | 'api_link' | 'graphql_type'
 
 export interface ResponseDiscoveryEdge {
   readonly kind: ResponseDiscoveryEdgeKind
-  /** Stable, secret-free species key (`kind|...`) used for frontier dedupe and coverage estimation. */
+  /** Stable, secret-free species key (`kind|...`) used for frontier dedupe. */
   readonly species: string
   /**
    * Canonical operation key (origin excluded, no concrete values) of the request whose response yielded this edge:
@@ -42,7 +42,7 @@ export interface ResponseExchangeRequest {
   readonly headers: Readonly<Record<string, string>>
   /**
    * Text request body as sent; `null` when the request carried no text body (none, multipart parts, raw bytes). A
-   * `null` body still decodes to the coarser endpoint key, which can only under-count sources (never fake saturation).
+   * `null` body still decodes to the coarser endpoint key, which can only under-count sources.
    */
   readonly body: string | null
 }
@@ -79,7 +79,7 @@ interface UrlShape {
 /**
  * Resolve `raw` against `base`; only same-origin http(s) targets survive. A response reveals discovery edges for the
  * origin that served it: off-origin links (preconnect CDNs, IdP redirects, external `links` URLs) are outside the
- * scanned surface, so they never feed saturation or seed coverage obligations.
+ * scanned surface, so they never seed coverage obligations.
  */
 function urlShape(raw: string, base: URL): UrlShape | null {
   const trimmed = raw.trim()
@@ -187,7 +187,7 @@ function parseJsonBody(body: string, contentType: string): unknown {
 
 /**
  * Extract every secret-free discovery edge one HTTP exchange reveals. Edges are deduped per exchange by
- * `species`; duplicates across exchanges are the caller's (saturation estimator's) concern.
+ * `species`; duplicates across exchanges are the caller's concern.
  */
 export function extractResponseDiscoveryEdges(exchange: ResponseExchange): ResponseDiscoveryEdge[] {
   let base: URL

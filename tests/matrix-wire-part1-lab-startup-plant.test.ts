@@ -521,10 +521,10 @@ describe('lab DB detection over the image env contract (`<KEY>_FILE` secrets, ba
           argvLog.filter(a => a.at(-1) === '--version'),
           [['exec', 'ctr-db', engine, '--version']],
         )
-      // Catalog reads (columns, primary / foreign / unique keys; postgres also reads row policies) + the key-counter
+      // Catalog reads (columns, primary / foreign / unique keys) + the key-counter
       // catalog read (no counters, so no key-max read or raise) + the server's sibling-database enumeration (0 planted:
       // `pg_database` / `information_schema.SCHEMATA`, read through the same login here).
-      assert.equal(client.length, engine === 'postgres' ? 7 : 6)
+      assert.equal(client.length, 6)
       for (const a of client) {
         assert.deepEqual(
           a.slice(1, 3),

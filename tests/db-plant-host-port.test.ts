@@ -124,7 +124,6 @@ describe('DbPlant over real SQLite (introspection, UPDATE-only plant, PK readbac
   it('introspects tables, primary keys and FKs from the catalog (implicit parent-PK reference resolved)', async () => {
     const graph = await plant.introspect(signal)
     assert.equal(graph.engine, 'sqlite')
-    assert.deepEqual(graph.rowPolicies, [])
     const notes = graph.tables.get('notes')!
     assert.deepEqual(notes.primaryKey, ['id'])
     assert.deepEqual(
@@ -244,7 +243,6 @@ const catalogOf = (varchar: string) => ({
     { t: 'docs', c: 'id', seq: 1 },
   ],
   foreignKeys: [{ t: 'docs', k: 'docs_org_fk', seq: 1, c: 'org_id', rt: 'orgs', rc: 'id' }],
-  rowPolicies: [{ t: 'docs', name: 'org_isolation', cmd: 'SELECT', q: '(org_id = 1)' }],
 })
 
 /** Answers catalog queries by their target, then simulates one `docs` row by primary key. */
@@ -264,7 +262,6 @@ function scriptedServerExecutor(
       }
       argvLog.push([...argv])
       const sql = argv.at(-1)!.replace(/^--(command|execute)=/, '')
-      if (/pg_policies/.test(sql)) return JSON.stringify(CATALOG.rowPolicies)
       if (/pg_index|information_schema\.STATISTICS/.test(sql)) return '[]'
       if (/contype = 'f'|REFERENCED_TABLE_NAME/.test(sql))
         return JSON.stringify(CATALOG.foreignKeys)
@@ -318,7 +315,6 @@ describe('DbPlant server-engine argv (postgres / mysql / mariadb)', () => {
       assert.deepEqual(graph.tables.get('docs')?.foreignKeys, [
         { column: 'org_id', refTable: 'orgs', refColumn: 'id' },
       ])
-      assert.equal(graph.rowPolicies.length, conn.engine === 'postgres' ? 1 : 0)
       for (const [column, reason] of [
         ['tag', 'column_too_short'],
         ['meta', 'column_not_text'],

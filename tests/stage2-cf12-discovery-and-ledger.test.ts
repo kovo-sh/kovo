@@ -130,7 +130,7 @@ describe('captured REST operations settle against observed attempts', () => {
       'alice GET /api/items enforced_control x1',
       'alice POST /api/items/:id/archive enforced_control x1',
     ])
-    assert.equal(h.binding.port.yieldDecision(), 'coverage_converged')
+    assert.deepEqual(h.owed(), [])
   })
 
   test('a parameterized attempt retires the seed; its own row carries the outcome', () => {
@@ -141,7 +141,7 @@ describe('captured REST operations settle against observed attempts', () => {
       'alice POST /api/items enforced_control x1',
       'alice POST /api/items not_applicable x0',
     ])
-    assert.equal(h.binding.port.yieldDecision(), 'coverage_converged')
+    assert.deepEqual(h.owed(), [])
   })
 
   test('an unresolved parameterized attempt stays owed on its own row', () => {

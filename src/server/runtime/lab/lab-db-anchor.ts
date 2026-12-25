@@ -416,6 +416,16 @@ async function firstEnvValue(
   return { kind: 'absent' }
 }
 
+/** The server engine whose official-image env namespace (`POSTGRES_*` / `MARIADB_*` / `MYSQL_*`) `env` declares. */
+export function declaredServerEngine(
+  env: ReadonlyMap<string, string>,
+): 'postgres' | 'mysql' | 'mariadb' | null {
+  const has = (prefix: string): boolean => [...env.keys()].some(k => k.startsWith(prefix))
+  if (has('POSTGRES_')) return 'postgres'
+  if (has('MARIADB_')) return 'mariadb'
+  return has('MYSQL_') ? 'mysql' : null
+}
+
 export type ServerCandidate =
   | { readonly kind: 'connection'; readonly conn: DbConnection }
   | { readonly kind: 'none' }

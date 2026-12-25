@@ -25,7 +25,6 @@ import {
   LAB_FS_SENTINEL_FILE_ENV,
   loadLabFsSentinelFromEnv,
   readLabFsSentinelDescriptor,
-  writeLabFsSentinelDescriptor,
 } from '../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import {
   buildLabFsSentinelMountArgs,
@@ -33,6 +32,7 @@ import {
   mintLabFsSentinel,
   removeLabFsSentinel,
 } from '../src/server/runtime/lab/oss-onboarder.ts'
+import { writeLabFsSentinelDescriptor } from './helpers/fs-sentinel-descriptor.ts'
 
 const ORIGIN = 'http://127.0.0.1:9000'
 const BOUND = LAB_FS_SENTINEL_HEX_BYTES
