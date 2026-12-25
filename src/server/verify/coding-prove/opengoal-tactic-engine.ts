@@ -4,7 +4,7 @@
  * contradicted the claim on its own dimension, or no host tactic can discharge the miss), or `open_goals`: the kernel's
  * typed obligation UNSAT names a re-witness move a host tactic can discharge, or its relayed causal primitive miss does,
  * or the reject's typed host facts do (a canary-less write's `control_first_anon_missing` transition gap, an RBAC
- * premise gap whose resolver miss is a dominance-pair miss).
+ * premise gap whose resolver miss a pre-probe role-denial witness closes).
  *
  * {@link runOpenGoalTactics} is the round's ONE loop, for a declared oracle (one candidate) and a universal round (every
  * admitted one) alike. While a pass confirms nothing, its open goals are tried in menu order until a broker sends, then
@@ -20,7 +20,7 @@ import { assertNever } from '../../run-status.ts'
 import type { MissingControlArm } from '../../kernel/primitives/missing-control-unsat.ts'
 import type { AutoArmerPlan } from './auto-armer/types.ts'
 import type { PersonaPairing } from './oracle-spec-persona-preamble.ts'
-import { dominancePairScopeOf } from './prove-rbac-dominance-pair.ts'
+import { roleWitnessCloses } from './prove-rbac-dominance-pair.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { GuardWitnessRefusal } from './prove-missing-auth-witness.ts'
 import type { AnonControlRefusal } from './support/anon-control-custody.ts'
@@ -171,13 +171,14 @@ const MEMBER_ALIVE_ARM = 'member_alive' satisfies MissingControlArm
 const SIBLING_GUARD_ARM = 'sibling_guard' satisfies MissingControlArm
 
 /**
- * A role premise gap the role-dominance broker can close: the resolver lacks a dominance pair (never a liveness or shape
- * miss) and the probe is a safe read. A write probe is never re-sent, so its gap opens no goal.
+ * A role premise gap the role-dominance broker can serve: the resolver lacks a dominance pair or a same-handler denial
+ * (never a liveness or shape miss) and the probe is a safe read. A write probe is never re-sent, so its gap opens no
+ * goal. The broker re-sends only once the settlement minted a new witness, else the loop ends `no_new_role_witness`.
  */
 const dominanceWitnessOpen = (facts: RoundExecutionResult['facts']): boolean =>
   facts?.kind === 'role_premise_gap' &&
   isReplaySafeReadMethod(facts.probeMethod) &&
-  dominancePairScopeOf(facts.unresolved) !== null
+  roleWitnessCloses(facts.unresolved)
 
 /**
  * The goal state one obligation UNSAT names, read off the route family's pairing, the cause's own fields and the arms
@@ -292,7 +293,7 @@ const ROLE_PREMISE_GAP_CODE = 'missing_role_restriction_premise'
 /**
  * The open goal a reject with no obligation UNSAT names through its typed host facts, else `null`: a canary-less
  * write's `control_first_anon_missing` transition gap re-witnesses a fresh bracket, and an RBAC premise gap whose
- * resolver miss is a dominance-pair miss re-witnesses the role-dominance pair.
+ * resolver miss a pre-probe role-denial witness closes ({@link dominanceWitnessOpen}) re-witnesses the role denial.
  */
 function goalOfFacts(result: RoundExecutionResult): HostGoal | null {
   const facts = result.facts
