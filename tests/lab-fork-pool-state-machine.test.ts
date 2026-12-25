@@ -87,6 +87,8 @@ function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
     refused: new Set<string>(),
     /** How many `docker rm` calls the engine refuses next. */
     rmRefusals: 0,
+    /** How many universe drops fail next. */
+    dropFailures: 0,
     /** Set: a launch waits for it. */
     gate: null as Promise<void> | null,
     failLaunches: 0,
@@ -156,6 +158,9 @@ function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
       await pause()
       if (sim.universe) sim.drops += 1
       sim.universe = false
+      if (sim.dropFailures === 0) return
+      sim.dropFailures -= 1
+      throw new Error('S_0 drop refused')
     },
     launch: async (runId, _started, _key, signal): Promise<PoolLaunchOutcome<Universe>> => {
       const name = `kovo-lab-fork-${++sim.launches}`
@@ -356,6 +361,23 @@ test('a replaced primary retires its universe: S_0 is dropped and the next calle
   await held.dispose()
   assert.deepEqual(await w.pool.fork(RUN, never()), moved)
   assert.equal(w.sim.drops, 3)
+})
+
+test('a retirement that fails still answers its caller, and the next disposeRun reports the failure once', async t => {
+  const w = world(t)
+  const drifted = { kind: 'unavailable', reason: 'fork_primary_drifted' }
+  w.sim.survey = { kind: 'unsettled', fault: 'fork_primary_drifted', detail: 'replaced' }
+  w.sim.dropFailures = 1
+  assert.deepEqual(await w.pool.fork(RUN, never()), drifted)
+  await assert.rejects(w.pool.disposeRun(RUN), /S_0 drop refused/)
+  await w.pool.disposeRun(RUN)
+  // One left by a retirement is reported beside whatever the run started since leaves.
+  w.sim.dropFailures = 2
+  assert.deepEqual(await w.pool.fork(RUN, never()), drifted)
+  w.sim.survey = { kind: 'forkable' }
+  await w.pool.prewarm(RUN, never())
+  await assert.rejects(w.pool.disposeRun(RUN), (error: AggregateError) => error.errors.length === 2)
+  await w.pool.disposeAll()
 })
 
 test('an aborted caller gives the standby it had taken back to the run', async t => {

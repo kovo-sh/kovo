@@ -767,7 +767,7 @@ test('a booted fork with an armed FS sentinel gets its own write dir and is neve
   const outcome = await h.fork()
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
-  const mounts = flagValues(assertIsolated(h.calls, h.engine, NETWORK), '--mount')
+  const mounts = flagValues(assertIsolated(h.calls, h.engine, PROXY.container), '--mount')
   const [read, write] = sentinelArgs.filter((_a, i) => i % 2 === 1)
   assert.ok(mounts.includes(`${read}`), 'the read sentinel rides readonly, as live')
   assert.ok(read?.endsWith(',readonly'))

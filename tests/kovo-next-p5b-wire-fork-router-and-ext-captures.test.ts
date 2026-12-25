@@ -315,17 +315,20 @@ test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled ro
   // Isolated: only the fork's own bridge, on the engine resolver (no sinkhole sits on that bridge).
   assert.deepEqual(flagValues(flags, '--network'), [network])
   assert.ok(!flags.includes('--dns'))
-  // Every shared live mount rides `readonly`; only the fork's own mounts (cloned volume, sentinel dir) stay writable.
-  const shared = ['--mount', 'type=volume,source=uploads,target=/data', '--tmpfs', '/run:rw']
+  // No live source is ever shared: a mount without a clone of the fork's own refuses the launch.
+  const liveMounts = ['--mount', 'type=volume,source=uploads,target=/data', '--tmpfs', '/run:rw']
   const own = ['type=volume,source=kovo-lab-fork-clone,target=/db']
-  const mounted = buildLabForkRunArgs(
-    { runArgs: runArgsInput({ DATABASE_URL: 'x' }, { mountArgs: shared }) },
-    { ...input, ownMounts: [], addedMounts: own },
+  const template = { runArgs: runArgsInput({ DATABASE_URL: 'x' }, { mountArgs: liveMounts }) }
+  const clone = {
+    live: { kind: 'volume', name: 'uploads', target: '/data', readOnly: false },
+    value: 'type=volume,source=kovo-lab-fork-uploads,target=/data',
+  } as const
+  assert.throws(
+    () => buildLabForkRunArgs(template, { ...input, ownMounts: [], addedMounts: own }),
+    /volume uploads at \/data has no per-fork clone/,
   )
-  assert.deepEqual(flagValues(mounted, '--mount'), [
-    'type=volume,source=uploads,target=/data,readonly',
-    'type=volume,source=kovo-lab-fork-clone,target=/db',
-  ])
+  const mounted = buildLabForkRunArgs(template, { ...input, ownMounts: [clone], addedMounts: own })
+  assert.deepEqual(flagValues(mounted, '--mount'), [...own, clone.value])
   assert.ok(flagValues(mounted, '--tmpfs').includes('/run:rw'), 'a tmpfs owns no shared source')
   // A bridge-IPv4 pin is never admitted any more (SANDBOX-RULE): `--add-host` is loopback-only.
   assert.throws(() =>

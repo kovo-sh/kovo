@@ -216,6 +216,24 @@ function harness(
   return { router, stateDir, universe, ledger }
 }
 
+const proxyNameOf = (engine: ReturnType<typeof fakeEngine>): string => {
+  const [proxy] = engine.ingress.proxies
+  assert.ok(proxy && engine.ingress.proxies.length === 1, 'one proxy serves every fork of the run')
+  return proxy[proxy.indexOf('--name') + 1] ?? ''
+}
+
+/** No fork outlives its dispose or failed launch: all the run still holds is the proxy its next fork reuses. */
+function assertRecordHoldsIngressOnly(
+  h: ReturnType<typeof harness>,
+  engine: ReturnType<typeof fakeEngine>,
+  runId: string,
+): void {
+  const record = readLabRunRecord(h.stateDir, runId)
+  assert.deepEqual(record?.containerNames, [proxyNameOf(engine)])
+  assert.deepEqual(record?.forkNetworks, [...engine.ingress.holders])
+  assert.deepEqual(record?.volumes, [])
+}
+
 /** Exactly the checked-out tuple (the pool's first standby mint, `width` members) was dropped by its handle. */
 function assertCheckoutDropped(h: ReturnType<typeof harness>, width = 1): void {
   const { forks, dropped } = h.ledger()
@@ -628,9 +646,10 @@ test('attach fork (SQLite nested in a named volume, code-configured): exact volu
     a => a[0] === 'volume' && a[1] === 'rm' && a.includes(cloneName),
   )
   assert.ok(reap >= 0 && drop > reap, 'the container is reaped before its cloned volume is removed')
-  assert.equal(readLabRunRecord(h.stateDir, 'run-nested'), null, 'the record is cleared')
+  assertRecordHoldsIngressOnly(h, engine, 'run-nested')
   assertCheckoutDropped(h)
   await h.router.disposeRun('run-nested')
+  assert.equal(readLabRunRecord(h.stateDir, 'run-nested'), null, 'the record is cleared')
   assertUniverseReleased(h)
 })
 
@@ -754,7 +773,7 @@ test('attach fork fails closed: root-owned SQLite and a primary docker.sock bind
   )
   assert.deepEqual(sock.pg.removedNetworks, sock.pg.networks, 'its bridge is reaped')
   assertPoolUntouched(h3)
-  assert.deepEqual(readLabRunRecord(h3.stateDir, 'run-s')?.containerNames, [])
+  assert.deepEqual(readLabRunRecord(h3.stateDir, 'run-s')?.containerNames, [proxyNameOf(sock)])
   await h3.router.disposeRun('run-s')
   assert.equal(readLabRunRecord(h3.stateDir, 'run-s'), null, 'the run S_0 goes with the run')
 })
@@ -886,6 +905,8 @@ test('attach fork (SQLite staged): disposeRun and a failed launch remove the sta
   )
   assert.deepEqual(stagedDirs(h2.stateDir), [], 'a failed launch removes the staged snapshot')
   assertCheckoutDropped(h2)
+  assertRecordHoldsIngressOnly(h2, failing, 'run-f')
+  await h2.router.disposeRun('run-f')
   assert.equal(readLabRunRecord(h2.stateDir, 'run-f'), null)
 })
 

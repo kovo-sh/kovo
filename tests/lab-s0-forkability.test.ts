@@ -314,10 +314,13 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     const h = surveyed(t, stack(['web', 'worker']))
     const first = await h.port.forkability(t.signal)
     assert.equal(standingOf(first).reason, 'fork_peers_unreachable')
-    h.template.origin = 'http://127.0.0.1:3001'
-    assert.equal(faultOf(await h.port.forkability(t.signal)), 'template_retargeting')
-    assert.deepEqual(h.drops, ['ready'], 'the idle universe of the old target is dropped')
+    assert.deepEqual(h.drops, ['ready'], 'nothing forks an unforkable target: its universe goes')
     h.shim.setTopology(stack(['web']))
+    h.template.origin = 'http://127.0.0.1:3001'
+    assert.equal(valueOf(await h.port.forkability(t.signal)).kind, 'forkable', 'attested afresh')
+    h.template.origin = 'http://127.0.0.1:3002'
+    assert.equal(faultOf(await h.port.forkability(t.signal)), 'template_retargeting')
+    assert.deepEqual(h.drops, ['ready', 'ready'], 'the idle universe of the old target is dropped')
     assert.equal(valueOf(await h.port.forkability(t.signal)).kind, 'forkable', 'attested afresh')
     h.template.origin = `${ORIGIN}/`
     assert.equal(await h.port.forkability(t.signal), first)

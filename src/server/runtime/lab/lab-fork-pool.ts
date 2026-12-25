@@ -6,7 +6,8 @@
  *     signal. A start that fails or is refused is dropped before anyone is answered, so the next caller starts afresh.
  *   - Forkability: the `S_0` reading (`lab-s0-forkability.ts`) is attested once per target and frozen in the ledger the
  *     routers share. An unsettled one freezes nothing. A target that is permanently unforkable, replaced, or whose
- *     primary drifted retires the universe once no caller uses it.
+ *     primary drifted retires the universe once no caller uses it. The caller that retires it still gets its answer: a
+ *     teardown that fails is reported by the next `disposeRun`.
  *   - Hand-over: every fork, standby or cold, is delivered only after its live-stack re-admission AND its own
  *     containers' vitality were read. A standby that fails either is closed and the next one tried, then a cold launch.
  *     Its replacement launches only after a healthy delivery: until then the taken standby still holds its slot.
@@ -106,6 +107,8 @@ export class LabForkPool<
   readonly #phases = new Map<string, RunPoolPhase<S, K, F>>()
   /** Leases whose teardown left something behind, by run and fork id: they outlive the run's phase. */
   readonly #retained = new Map<string, Map<string, ForkLease<F>>>()
+  /** What the retirements of a run could not tear down, until `disposeRun` reports it. */
+  readonly #retireFaults = new Map<string, unknown[]>()
 
   constructor(engine: ForkPoolEngine<S, K, F>) {
     this.#engine = engine
@@ -192,17 +195,18 @@ export class LabForkPool<
     const phase = this.#phases.get(runId)
     switch (phase?.kind) {
       case undefined:
-        if (!this.#retained.has(runId)) return
+        if (!this.#retained.has(runId) && !this.#retireFaults.has(runId)) return
         return this.#end(runId, 'disposing', RUN_DISPOSED, async () =>
-          throwAll(await this.#closeAll(runId, null, []), this.#teardownMessage(runId)),
+          throwAll(
+            [...this.#takeRetireFaults(runId), ...(await this.#closeAll(runId, null, []))],
+            this.#teardownMessage(runId),
+          ),
         )
       case 'disposing':
         return phase.done
-      case 'retiring': {
-        const retired = await Promise.allSettled([phase.done])
-        const disposed = await Promise.allSettled([this.disposeRun(runId)])
-        return throwAll(rejectionsOf([...retired, ...disposed]), this.#teardownMessage(runId))
-      }
+      case 'retiring':
+        await phase.done
+        return this.disposeRun(runId)
       case 'starting':
         return this.#end(runId, 'disposing', RUN_DISPOSED, () => this.#abandon(runId, phase))
       case 'ready':
@@ -220,7 +224,10 @@ export class LabForkPool<
   }
 
   async disposeAll(): Promise<void> {
-    const runs = new Set([...this.#phases.keys(), ...this.#retained.keys()])
+    const runs = new Set([
+      ...[...this.#phases.keys(), ...this.#retained.keys()],
+      ...this.#retireFaults.keys(),
+    ])
     const settled = await Promise.allSettled([...runs].map(id => this.disposeRun(id)))
     throwAll(rejectionsOf(settled), `${this.#engine.label} disposeAll failed`)
   }
@@ -415,9 +422,7 @@ export class LabForkPool<
     const { origin } = life
     if (origin === undefined) {
       life.ended = TEMPLATE_RETARGETING
-      await this.#end(runId, 'retiring', TEMPLATE_RETARGETING, () =>
-        engine.dropStarted(runId, universe),
-      )
+      await this.#endRetired(runId, TEMPLATE_RETARGETING, () => engine.dropStarted(runId, universe))
       const reading = unsettled('template_retargeting', `run ${runId} started without a target`)
       return { kind: 'refused', reading }
     }
@@ -462,7 +467,26 @@ export class LabForkPool<
     if (run.leases.size + run.checkouts > 0) return
     run.life.ended = refusal
     // The attestation that retires the run is one of its callers, so the teardown never waits for them.
-    await this.#end(runId, 'retiring', refusal, () => this.#teardown(runId, run, new Set()))
+    await this.#endRetired(runId, refusal, () => this.#teardown(runId, run, new Set()))
+  }
+
+  /** {@link #end} a run nobody asked to end: its caller is owed the refusal, `disposeRun` the failure. */
+  #endRetired(
+    runId: string,
+    refusal: ForkCheckoutRefusal,
+    teardown: () => Promise<void>,
+  ): Promise<void> {
+    return this.#end(runId, 'retiring', refusal, () =>
+      teardown().catch((error: unknown) => {
+        this.#retireFaults.set(runId, [...(this.#retireFaults.get(runId) ?? []), error])
+      }),
+    )
+  }
+
+  #takeRetireFaults(runId: string): readonly unknown[] {
+    const faults = this.#retireFaults.get(runId) ?? []
+    this.#retireFaults.delete(runId)
+    return faults
   }
 
   #teardownMessage(runId: string): string {
@@ -497,7 +521,8 @@ export class LabForkPool<
   /** Drop what the run's start left, then throw its failure with the `earlier` ones. */
   async #drop(runId: string, started: S | null, earlier: readonly unknown[]): Promise<void> {
     const dropped = await Promise.allSettled([this.#engine.dropStarted(runId, started)])
-    throwAll([...earlier, ...rejectionsOf(dropped)], this.#teardownMessage(runId))
+    const failures = [...this.#takeRetireFaults(runId), ...earlier, ...rejectionsOf(dropped)]
+    throwAll(failures, this.#teardownMessage(runId))
   }
 
   // ---- Leases ----

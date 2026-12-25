@@ -140,6 +140,9 @@ const VACUUM_FILE = (argv: readonly string[]): string | undefined =>
   argv[2] === 'sqlite3' && argv.at(-1)?.startsWith('VACUUM INTO') ? argv.at(-2) : undefined
 
 const nameOf = (argv: readonly string[]): string => argv[argv.indexOf('--name') + 1] ?? ''
+/** A fork's app container launch (its volume-clone helper is labelled `role=fork` too). */
+const isForkRun = (argv: readonly string[]): boolean =>
+  argv[0] === 'run' && nameOf(argv).startsWith('kovo-lab-fork-')
 
 function runArgs(env: Record<string, string>, mountArgs: string[]): LabForkTemplate['runArgs'] {
   return {
@@ -204,7 +207,7 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
   const gate = { hold: false, release: deferred(), parked: 0 }
   const engineCli: DockerRunner = async (args, signal) => {
     calls.push([...args])
-    if (args[0] === 'run' && args.includes('dev.kovo.role=fork') && gate.hold) {
+    if (isForkRun(args) && gate.hold) {
       gate.parked++
       await Promise.race([gate.release.promise, rejectOnAbort(signal)])
     }
@@ -303,7 +306,7 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
   })
   t.after(() => router.disposeAll())
   const launched = (): string[] =>
-    calls.filter(a => a[0] === 'run' && a.includes('dev.kovo.role=fork')).map(nameOf)
+    calls.filter(isForkRun).map(nameOf)
   function reaped(name: string): boolean {
     return calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(name))
   }

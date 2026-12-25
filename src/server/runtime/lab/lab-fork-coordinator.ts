@@ -323,8 +323,8 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
   readonly #rss = new LabForkRssLedger()
   /** Failed launches whose teardown left something behind, by run: the pool never owned them. */
   readonly #stranded = new Map<string, Set<ForkLifetimeScope>>()
-  /** Runs whose last drop failed, so a later `disposeRun` still has something to retry. */
-  readonly #undropped = new Set<string>()
+  /** Runs whose drop has not succeeded yet, with the frozen servers still to remove: a later `disposeRun` retries. */
+  readonly #undropped = new Map<string, Set<PgForkRunServers>>()
 
   constructor(adapter: ForkTargetAdapter<Facts, K>, deps: LabForkCoordinatorDeps) {
     this.#adapter = adapter
@@ -375,7 +375,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
   }
 
   #leftoverRuns(): ReadonlySet<string> {
-    return new Set([...this.#stranded.keys(), ...this.#undropped])
+    return new Set([...this.#stranded.keys(), ...this.#undropped.keys()])
   }
 
   #dropMessage(runId: string): string {
@@ -386,20 +386,21 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
 
   /** Drop the run's stranded launches, warm pool, frozen server `S_0`s and ingress; each step is idempotent. */
   async #dropStarted(runId: string, started: ReadyStart<Facts> | null): Promise<void> {
+    const undropped = this.#undropped.get(runId) ?? new Set<PgForkRunServers>()
+    this.#undropped.set(runId, undropped)
+    if (started !== null) undropped.add(started.pg)
     const failures = await this.#closeStranded(runId)
-    const drop = async (...work: Promise<void>[]): Promise<void> =>
-      void failures.push(...rejectionsOf(await Promise.allSettled(work)))
-    await drop(this.#deps.universe.disposeRun(runId), this.#rss.drop(runId))
-    if (started !== null) await drop(dropClonedForkServers(this.#deps, runId, started.pg))
-    await drop(this.#dropAdapter(runId))
+    const pools = [this.#deps.universe.disposeRun(runId), this.#rss.drop(runId)]
+    failures.push(...rejectionsOf(await Promise.allSettled(pools)))
+    failures.push(...(await this.#dropHeld(runId)))
     throwAll(failures, this.#dropMessage(runId))
   }
 
   /** Drop what an ended run's earlier drop left. */
   async #dropLeftovers(runId: string): Promise<void> {
     const failures = await this.#closeStranded(runId)
-    const dropped = rejectionsOf(await Promise.allSettled([this.#dropAdapter(runId)]))
-    throwAll([...failures, ...dropped], this.#dropMessage(runId))
+    failures.push(...(await this.#dropHeld(runId)))
+    throwAll(failures, this.#dropMessage(runId))
   }
 
   /** Retry the teardown of every stranded launch; answers what still failed. */
@@ -418,10 +419,21 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     return failures
   }
 
-  async #dropAdapter(runId: string): Promise<void> {
-    this.#undropped.add(runId)
-    await this.#adapter.drop(runId)
-    this.#undropped.delete(runId)
+  /** Remove the run's frozen servers, then what its adapter holds; answers every failure and keeps what it left. */
+  async #dropHeld(runId: string): Promise<unknown[]> {
+    const undropped = this.#undropped.get(runId) ?? new Set<PgForkRunServers>()
+    const servers = await Promise.allSettled(
+      [...undropped].map(async pg => {
+        await dropClonedForkServers(this.#deps, runId, pg)
+        undropped.delete(pg)
+      }),
+    )
+    const failures = rejectionsOf([
+      ...servers,
+      ...(await Promise.allSettled([this.#adapter.drop(runId)])),
+    ])
+    if (failures.length === 0) this.#undropped.delete(runId)
+    return failures
   }
 
   /** Attest the target, then freeze its ONE `S_0`: every live server's volume, or the warm DB pool. */
