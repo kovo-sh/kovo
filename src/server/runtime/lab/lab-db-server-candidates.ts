@@ -45,20 +45,23 @@ export async function introspectCandidate(
 }
 
 /** Executable names of the PostgreSQL, MySQL and MariaDB servers, as the kernel reports them (`comm`). */
-const SERVER_PROCESSES: readonly string[] = ['postgres', 'postmaster', 'mysqld', 'mariadbd']
+type DbServerProcess = 'postgres' | 'postmaster' | 'mysqld' | 'mariadbd'
+const SERVER_PROCESSES: readonly DbServerProcess[] = ['postgres', 'postmaster', 'mysqld', 'mariadbd']
 
-/** `/proc/<pid>/comm:<name>` lines as pid -> name; null when a line is anything else or PID 1 is not listed. */
-function processNames(out: string): ReadonlyMap<string, string> | null {
-  const names = new Map<string, string>()
+/** The names of `/proc/<pid>/comm:<name>` lines; null when a line is anything else or PID 1 is not listed. */
+function processNames(out: string): ReadonlySet<string> | null {
+  const names = new Set<string>()
+  let init = false
   for (const line of out.split('\n')) {
     if (line === '') continue
     const colon = line.indexOf(':')
     const [root, proc, pid = '', file, ...rest] = line.slice(0, colon).split('/')
     if (colon < 0 || root !== '' || proc !== 'proc' || file !== 'comm' || rest.length > 0)
       return null
-    names.set(pid, line.slice(colon + 1))
+    init ||= pid === '1'
+    names.add(line.slice(colon + 1))
   }
-  return names.has('1') ? names : null
+  return init ? names : null
 }
 
 /** Whether `container` is attested to be no DB server (module doc); any unread process list is not. */
@@ -83,7 +86,7 @@ async function isNoDbServer(
   const list = ['find', '/proc', '-mindepth', '2', '-maxdepth', '2', '-name', 'comm']
   const out = await answer([...list, '-exec', 'grep', '-H', '.', '{}', '+'])
   const names = out === null ? null : processNames(out)
-  return names !== null && ![...names.values()].some(name => SERVER_PROCESSES.includes(name))
+  return names !== null && !SERVER_PROCESSES.some(name => names.has(name))
 }
 
 /** Every distinct candidate of `conns` introspected, in order, without those of a container that is no DB server. */

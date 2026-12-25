@@ -12,7 +12,7 @@ import { describe, test } from 'node:test'
 import type { TeardownHost } from '../src/server/core/fx/run-scope.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { createSqlClient } from '../src/server/runtime/lab/db-plant-read-session.ts'
-import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
 import * as binding from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
@@ -164,10 +164,13 @@ describe('introspect-first lab DB discovery', () => {
 
   test('the admin login reads a sibling inside a READ ONLY transaction and refuses writes', async () => {
     const { exec } = lab()
-    const app = {
-      ...{ engine: 'mysql', container: DB, user: 'app', database: 'appdb' },
+    const app: DbConnection = {
+      engine: 'mysql',
+      container: DB,
+      user: 'app',
+      database: 'appdb',
       auth: { kind: 'password_env', password: APP_PW },
-    } as const
+    }
     const { conns } = await expandServerSiblingDatabases([app], exec, signal)
     const billing = conns.find(c => c.engine !== 'sqlite' && c.database === 'billing')!
     assert.equal(billing.engine !== 'sqlite' && billing.user, 'root')
