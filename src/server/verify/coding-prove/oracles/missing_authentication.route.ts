@@ -9,6 +9,7 @@ export const spec: RouteRow = {
   menuRank: 140,
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
+  effectPlane: 'state',
 }
 
 /** Universal `kovo-run --prove` candidate (auto): an unauthenticated probe. */

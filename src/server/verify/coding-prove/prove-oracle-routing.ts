@@ -18,6 +18,7 @@ import {
   resolveReceiptRule,
 } from '../../oracle-spec.ts'
 import type { OracleModeSpec, ProveSettlementKind, RouteOracleSpec } from './oracle-spec-compile.ts'
+import type { RouteEffectPlane } from './oracle-spec-row-helpers.ts'
 import { ROUTE_ORACLE_SPECS, v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG, type ProveDialectEntry } from './prove-dialects-catalog.ts'
 
@@ -38,7 +39,8 @@ export interface ProveOracleRoute {
 /**
  * Load-time invariant over a route row's own declarations: an OOB-class route (canonical taxonomy, `isOobLabel`) settles
  * only on a host-minted OOB canary callback, so it is round-unique (`token_unique`) and non-AuthZ. A row that declares
- * otherwise throws at module load (never a silently mis-leased or mis-tallied route).
+ * otherwise throws at module load (never a silently mis-leased or mis-tallied route). So does an AuthZ row on the
+ * `response` effect plane: a write it claims must leave a state change, whatever its answer echoes.
  */
 function checkedRouteSpec(spec: RouteOracleSpec): RouteOracleSpec {
   if (
@@ -47,6 +49,10 @@ function checkedRouteSpec(spec: RouteOracleSpec): RouteOracleSpec {
   )
     throw new TypeError(
       `oracle routing: OOB-class route "${spec.canonicalName}" must declare isolation token_unique and nonAuthz true`,
+    )
+  if (spec.effectPlane === 'response' && !spec.nonAuthz)
+    throw new TypeError(
+      `oracle routing: AuthZ route "${spec.canonicalName}" must declare effectPlane state`,
     )
   return spec
 }
@@ -388,6 +394,11 @@ export function oracleNotRoutableHint(name: unknown): string {
  */
 export function routeSettlesNonAuthz(route: Pick<ProveOracleRoute, 'spec'>): boolean {
   return route.spec.nonAuthz
+}
+
+/** Where the effect a routable oracle claims shows (its row's `effectPlane`); an unroutable name claims `state`. */
+export function routeEffectPlaneOf(oracle: string): RouteEffectPlane {
+  return resolveOracleRoute(oracle)?.spec.effectPlane ?? 'state'
 }
 
 /**

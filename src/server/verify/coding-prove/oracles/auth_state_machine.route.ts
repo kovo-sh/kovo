@@ -9,6 +9,7 @@ export const spec: RouteRow = {
   menuRank: 120,
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
+  effectPlane: 'state',
 }
 
 /**

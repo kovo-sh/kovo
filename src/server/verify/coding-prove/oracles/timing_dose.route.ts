@@ -6,6 +6,7 @@ import { unwitnessed, witnessedOnly, minted } from '../prove-sealed-round-facts.
 export const spec: RouteRow = {
   isolation: { kind: 'origin_bound' },
   nonAuthz: true,
+  effectPlane: 'response',
   menuRank: 210,
   personas: 'any',
   route: ['timing_dose', 'timing_dose', 'sqli_time'],

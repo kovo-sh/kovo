@@ -14,6 +14,7 @@ export const spec: RouteRow = {
   menuRank: 50,
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
   nonAuthz: false,
+  effectPlane: 'state',
   sealedAs: 'access_control',
 }
 

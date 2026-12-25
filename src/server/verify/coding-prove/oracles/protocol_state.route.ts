@@ -79,6 +79,7 @@ kovo.bind({ afterRead: await read(id) })`,
 export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
   nonAuthz: true,
+  effectPlane: 'state',
   menuRank: 180,
   // C56 M8 `mixed_op_race` joins the `protocol_state` sub-oracles here (its host shaping is in
   // `prove-protocol-race-settlement.ts`); the other sub-oracle rows live in `oracle-spec-authz-rows.ts`.
