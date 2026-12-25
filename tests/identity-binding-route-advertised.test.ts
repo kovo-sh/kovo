@@ -37,6 +37,7 @@ import {
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
+import { boundKernelSnapshotTestPort } from './helpers/prove-host-test-ports.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CASE_ID = 'c80-authenticated-self-reset-s1-fp'
@@ -109,6 +110,7 @@ function roundOf(c: IdentityBindingCase): { core: ProveHostCore; state: RoundSta
     runId: 'run-c80-sb',
     targetOrigin: 'https://app.test',
     kernel: createProveHostKernel(),
+    kernelSnapshots: boundKernelSnapshotTestPort({}),
     evidence: { kind: 'recorded', factLog, recordedIds: new Set<string>() },
     personaMap: new Map(),
     planeCaptures: { kind: 'unavailable', reason: 'test_no_lab_ext' },
@@ -209,7 +211,10 @@ describe(`c80 S-B: ${CASE_ID}`, () => {
       const { r, counters } = settle(FOREIGN_TWIN, input)
       assert.equal(r.confirmed, true, JSON.stringify(r))
       assert.equal(receiptOracle(r), 'identity_binding')
-      assert.deepEqual(counters, ['coding_prove.identity_binding.confirmed'])
+      assert.deepEqual(counters, [
+        'kis.direct.identity_binding_evaluated',
+        'coding_prove.identity_binding.confirmed',
+      ])
     }
   })
 

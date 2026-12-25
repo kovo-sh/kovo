@@ -15,12 +15,13 @@ import { KOVO_SDK_ORACLE_DOCS } from '../src/server/verify/coding-prove/kovo-sdk
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { settleProtocolState } from '../src/server/verify/coding-prove/projector/builders/protocol-state.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
+import { boundKernelSnapshotTestPort, testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 
 const core = {
   runId: 'run-menu-hints',
+  kernelSnapshots: boundKernelSnapshotTestPort({}),
   evidence: { kind: 'unbound', reason: 'fact_log_unbound' },
   fsSentinels: { kind: 'host_local_tmp', reason: 'test_loopback_colocated_target' },
   personaMap: new Map([

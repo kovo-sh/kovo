@@ -77,9 +77,7 @@ function judgeProjected<F extends LiveFamily>(
       })
       // A refusal means the builder sealed a required field empty: fail closed, no verdict.
       if (out.kind === 'refused')
-        throw new Error(
-          `${family} projector refused a live round: ${JSON.stringify(out.refusal)}`,
-        )
+        throw new Error(`${family} projector refused a live round: ${JSON.stringify(out.refusal)}`)
       return out.result
     },
     veto: () => null,

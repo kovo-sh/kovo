@@ -297,6 +297,7 @@ export function loopbackKisCapture(origin: string, personas: readonly LoopbackPe
   const port: CodingProveHostOptions['kernelSnapshots'] = {
     kind: 'bound',
     ...liveKernelKisTaps(() => sink, vault),
+    onDirectKernelEvaluated: () => undefined,
   }
   const read = (row: LoopbackKisRow): KernelInputSnapshotV1 | null => {
     const out = readKernelInputSnapshot(row.snapshotJson, sha256 => bodies.get(sha256) ?? null)
