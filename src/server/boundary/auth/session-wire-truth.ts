@@ -48,8 +48,8 @@ function isWireSessionHeader(name: string): boolean {
   return lower === 'cookie' || ANTI_FORGERY_HEADER_NAMES.includes(lower)
 }
 
-const OPAQUE_TOKEN_RE = /^[A-Za-z0-9._~+/=-]{16,8192}$/
-const KIND_RANK: Record<StorageTokenKind, number> = { access: 0, unknown: 1, id: 2 }
+export const OPAQUE_TOKEN_RE = /^[A-Za-z0-9._~+/=-]{16,8192}$/
+export const KIND_RANK: Record<StorageTokenKind, number> = { access: 0, unknown: 1, id: 2 }
 const byKindRank = (a: StorageTokenCandidate, b: StorageTokenCandidate) =>
   KIND_RANK[a.kind] - KIND_RANK[b.kind]
 /** JSON nesting walked inside one storage value. */

@@ -16,7 +16,7 @@
  * that request and is telemetered. Budgets: `LIVE_ROLE_DENIAL_LEDGER_BUDGETS`.
  */
 import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budgets-witness.ts'
-import { decodeURIComponentSafe } from '../core/dedup/dedupe.ts'
+import { decodeURIComponentSafe } from '../core/url/decode-uri-component.ts'
 import { parseJsonSafe } from '../protocol/json-path-helpers.ts'
 import {
   NonAuthzLeafDepthExceededError,

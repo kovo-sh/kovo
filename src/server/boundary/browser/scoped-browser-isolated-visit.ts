@@ -764,7 +764,6 @@ export async function runIsolatedVisit(
       runtimeSecrets: [...secrets, ...host.broker.getRegisteredSecrets()],
       origin: initialOrigin,
       initialHref: targetUrl.href,
-      endpoint: req.pathAndQuery,
       identity: { runId: req.runId, assignmentId: req.assignmentId, persona: req.persona },
       secondOrderStorage,
       canaryToken,

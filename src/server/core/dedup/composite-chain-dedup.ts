@@ -77,9 +77,6 @@ interface SecondaryCompositeReceipt {
   readonly terminalOracleFamily?: string | null
 }
 
-/** Bound on preserved secondary composite receipts per finding (mirrors the blast-radius rollup bound). */
-const MAX_SECONDARY_COMPOSITE_RECEIPTS = 16
-
 /**
  * Origin- and run-agnostic chain signature of a composite evidence object (hop count + terminal key + sorted
  * non-generic hop keys; never the per-run chainId); `null` without a >=2-hop composite receipt.
@@ -114,7 +111,6 @@ function mergeSecondaryCompositeReceipts(
   if (added.length === 0) return target
   const secondaryCompositeReceipts = [...current, ...added]
     .sort((a, b) => (b.hopCount - a.hopCount) || (a.chainSignature < b.chainSignature ? -1 : a.chainSignature > b.chainSignature ? 1 : 0))
-    .slice(0, MAX_SECONDARY_COMPOSITE_RECEIPTS)
   return { ...(target ?? {}), secondaryCompositeReceipts }
 }
 

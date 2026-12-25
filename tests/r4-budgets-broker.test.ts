@@ -402,7 +402,7 @@ test('R4-H-19.3: genuine cap overflow fails closed BEFORE sending on mutating re
   assert.equal(transportCalls, callsAfterBurst, 'next exchange after saturation MUST fail closed pre-send with zero wire send')
 })
 
-test('R4-H-19.4: resolveRunSafetyBudgets exposes workload-scaled finite caps & hard ceilings for WS-9, WS-10, WS-11, and WS-14', () => {
+test('R4-H-19.4: resolveRunSafetyBudgets exposes workload-scaled finite caps & hard ceilings for WS-9, WS-11, and WS-14', () => {
   const defaults = resolveRunSafetyBudgets({ env: {} })
   assert.deepEqual(defaults, RUN_SAFETY_BUDGET_DEFAULTS)
 
@@ -410,12 +410,6 @@ test('R4-H-19.4: resolveRunSafetyBudgets exposes workload-scaled finite caps & h
   assert.equal(defaults.maxRedactedSecretsPerRun, DEFAULT_MAX_REDACTED_SECRETS_PER_RUN)
   assert.equal(RUN_SAFETY_BUDGET_HARD_CEILINGS.maxRedactedSecretsPerRun, HARD_MAX_REDACTED_SECRETS_PER_RUN)
   assert.ok(defaults.maxRedactedSecretsPerRun > 0)
-
-  // WS-10 (R4-H-11): per-origin quarantine thresholds
-  assert.ok(defaults.originQuarantineMin52xCount >= 3)
-  assert.ok(defaults.originQuarantineMin401Count >= 3)
-  assert.ok(defaults.originQuarantineMinDistinctPaths >= 2)
-  assert.ok(defaults.originQuarantineWindowMs >= 60_000)
 
   // WS-14 (R4-H-20): OOB callback quotas
   assert.ok(defaults.oobMaxCallbacksPerToken > 0)

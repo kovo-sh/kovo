@@ -3,8 +3,8 @@
  * rule), the D2=B origin policy, composite-chain DAG dedup, the
  * `RootViolationEdge` quotient + blast-radius rollup, and finding fingerprints.
  *
- * Deliberately excludes `./dedupe.ts` (LLM semantic judge) and `./finding-codec.ts` (SQLite row codec):
- * import those modules directly so confirmation-kernel importers of this barrel stay I/O-free.
+ * Deliberately excludes `./finding-codec.ts` (SQLite row codec): import it directly so
+ * confirmation-kernel importers of this barrel stay I/O-free.
  */
 export * from './spi.ts'
 export * from './composite-chain-dedup.ts'

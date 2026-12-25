@@ -674,14 +674,13 @@ export function blastRadiusImpactsEquivalent(a: BlastRadiusImpact, b: BlastRadiu
 
 /**
  * Fold `incoming` into a blast radius: deduplicate equivalent lateral effects (keeping the higher
- * `impactRank` and any known `findingId`), sort by descending rank then origin/route/method, and bound
- * the result to `maxEntries`. Returns a new frozen array; inputs are never mutated.
+ * `impactRank` and any known `findingId`) and sort by descending rank then origin/route/method.
+ * Returns a new frozen array; inputs are never mutated.
  */
 export function rollupBlastRadius(
   existing: readonly BlastRadiusImpact[],
   incoming: BlastRadiusImpact,
   policy: DedupPolicy,
-  maxEntries = 16,
 ): readonly BlastRadiusImpact[] {
   const out: BlastRadiusImpact[] = []
   for (const raw of [...existing, incoming]) {
@@ -698,6 +697,5 @@ export function rollupBlastRadius(
     out[index] = Object.freeze({ ...winner, ...(findingId ? { findingId } : {}) })
   }
   out.sort((x, y) => (y.impactRank - x.impactRank) || cmp(x.origin, y.origin) || cmp(x.routeTemplate, y.routeTemplate) || cmp(x.method ?? '', y.method ?? ''))
-  const cap = Number.isFinite(maxEntries) ? Math.max(0, Math.floor(maxEntries)) : 16
-  return Object.freeze(out.slice(0, cap))
+  return Object.freeze(out)
 }

@@ -18,7 +18,7 @@
  * The host-arm I/O (mint, dispatch, attest) arrives as an explicit {@link OobHostArmPort}: this module never imports
  * the dispatch or custody runtime.
  */
-import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
+import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
 import type { OobAddressClass } from '../../kernel/support/oob-custody-trigger.ts'
 import { escalateOobArms } from './auto-armer/families/oob.ts'
 import {

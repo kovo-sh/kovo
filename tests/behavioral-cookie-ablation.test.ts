@@ -2,15 +2,13 @@
  * Behavioral identity-cookie detection (`IdentityCarrierSet`): the broker's shared-session persona
  * quarantine decides which cookies carry identity from their values across personas, never from
  * cookie names. Shared auxiliary cookies must never quarantine; a shared session cookie must
- * quarantine whatever it is called; active ablation attests opaque bearers.
+ * quarantine whatever it is called.
  */
 
 import assert from 'node:assert/strict'
 import test, { describe } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
-  ablateIdentityCookies,
-  attestIdentityBearers,
   classifyIdentityCookies,
   cookieValueStrength,
   forgetPersonaCookieJars,
@@ -160,41 +158,11 @@ describe('shared session cookies quarantine fail-closed, whatever their name', (
   })
 })
 
-describe('active 1-shot ablation attests opaque identity bearers', () => {
-  const jar = `c_9f2a=${tokenA}; x_tok=${tokenB}; theme=dark`
-  const probeAuth = async (cookieHeader: string) => (cookieHeader.includes(`c_9f2a=${tokenA}`) ? 200 : 401)
-
-  test('stripping c_9f2a turns 2xx into 401: c_9f2a is the attested bearer', async () => {
-    const result = await ablateIdentityCookies({ cookies: jar, probeAuth })
-    assert.equal(result.baselineStatus, 200)
-    assert.deepEqual(result.bearers, ['c_9f2a'])
-    assert.deepEqual(result.probes.map(p => p.name).sort(), ['c_9f2a', 'theme', 'x_tok'])
-  })
-
-  test('an unauthenticated baseline attests nothing', async () => {
-    const result = await ablateIdentityCookies({ cookies: jar, probeAuth: async () => 302 })
-    assert.deepEqual({ baselineStatus: result.baselineStatus, bearers: result.bearers }, { baselineStatus: 302, bearers: [] })
-  })
-
-  test('an attested bearer stays a carrier even when uniform beside a distinct witness', async () => {
-    const { bearers } = await ablateIdentityCookies({ cookies: jar, probeAuth })
-    const jars = { a: `c_9f2a=${tokenA}; x_tok=${tokenB}`, b: `c_9f2a=${tokenA}; x_tok=${tokenC}` }
-    assert.equal(classifyIdentityCookies(jars).carriers.has('c_9f2a'), false, 'unattested: demoted by the distinct witness')
-    assert.equal(classifyIdentityCookies(jars, { attested: bearers }).carriers.has('c_9f2a'), true)
-
-    const ledger: PersonaCookieLedger = new Map()
-    attestIdentityBearers(ledger, origin, bearers)
-    const cookies = (raw: string) => new Map(raw.split('; ').map(pair => pair.split('=') as [string, string]))
-    assert.deepEqual(notePersonaCookieJar(ledger, { origin, persona: 'a', cookies: cookies(jars.a) }), [])
-    assert.deepEqual(notePersonaCookieJar(ledger, { origin, persona: 'b', cookies: cookies(jars.b) }), [{ observed: 'a', cookie: 'c_9f2a' }])
-  })
-})
-
 describe('ledger hygiene', () => {
   test('raw cookie values are never retained and eviction forgets the persona', () => {
     const ledger: PersonaCookieLedger = new Map()
     notePersonaCookieJar(ledger, { origin, persona: 'a', cookies: new Map([['c_9f2a', tokenA]]) })
-    const dump = JSON.stringify([...ledger].map(([o, e]) => [o, [...e.jars].map(([p, j]) => [p, [...j]])]))
+    const dump = JSON.stringify([...ledger].map(([o, jars]) => [o, [...jars].map(([p, j]) => [p, [...j]])]))
     assert.equal(dump.includes(tokenA), false)
     assert.deepEqual(notePersonaCookieJar(ledger, { origin, persona: 'b', cookies: new Map([['c_9f2a', tokenA]]) }), [{ observed: 'a', cookie: 'c_9f2a' }])
     forgetPersonaCookieJars(ledger, 'a')

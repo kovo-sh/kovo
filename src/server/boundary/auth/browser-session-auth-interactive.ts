@@ -27,22 +27,7 @@ import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 export function formatInteractiveNavigationError(err: unknown, attemptedUrl: string): string {
   const raw = err instanceof Error ? err.message : String(err ?? '')
   const firstLine = raw.split('\n')[0]?.trim() || 'Navigation failed.'
-  if (/ERR_TUNNEL_CONNECTION_FAILED/i.test(firstLine)) {
-    return `Could not connect to ${attemptedUrl} through the security proxy (ERR_TUNNEL_CONNECTION_FAILED). Check that the hostname resolves to a public address or try another host.`
-  }
-  if (/ERR_NAME_NOT_RESOLVED/i.test(firstLine)) {
-    return `Could not resolve hostname for ${attemptedUrl} (ERR_NAME_NOT_RESOLVED). Check the URL in the address bar.`
-  }
-  if (/ERR_CONNECTION_REFUSED/i.test(firstLine)) {
-    return `Connection refused by ${attemptedUrl} (ERR_CONNECTION_REFUSED). Verify the target server is reachable.`
-  }
-  if (/ERR_CERT_|ERR_SSL_/i.test(firstLine)) {
-    return `TLS/certificate error while loading ${attemptedUrl}.`
-  }
-  if (/Timeout|ERR_TIMED_OUT/i.test(firstLine)) {
-    return `Timed out while loading ${attemptedUrl}. You can retry or enter another URL in the address bar.`
-  }
-  return `Failed to load ${attemptedUrl}: ${firstLine.replace(/^page\.goto:\s*/i, '').slice(0, 220)}`
+  return `Failed to load ${attemptedUrl}: ${firstLine}`
 }
 
 export async function detectInteractiveProxyResponseError(

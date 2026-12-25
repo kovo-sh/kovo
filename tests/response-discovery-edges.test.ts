@@ -209,8 +209,6 @@ describe('indexSourceModules (language-agnostic $0 source frontier)', () => {
         maxFileBytes: 1_000_000,
         maxTotalBytes: 10_000_000,
         maxDepth: 20,
-        maxObligations: 1,
-        maxSitesPerFile: 1,
       })
       assert.equal(cut.filesScanned, 1)
       assert.equal(cut.truncated, true)
