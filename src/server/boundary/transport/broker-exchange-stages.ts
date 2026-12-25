@@ -440,7 +440,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
             return settled
           },
       initialOrigin: s.initialOrigin,
-      clearJoinedJar: rebuilt => this.clearRefreshedJarCookies(s.jar, rebuilt),
+      clearJar: rebuilt => this.clearRefreshedJarCookies(s.jar, rebuilt),
     })
     // A dead fork login nobody could replace: its signed-out answer is no access-control evidence.
     if (req.forkDial && recovery?.kind === 'failed' && recovery.errorClass !== null)

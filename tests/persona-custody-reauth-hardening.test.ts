@@ -321,7 +321,7 @@ test('3. one shared re-auth flight heals the custody once; a joiner of another o
       },
       callerSignal: undefined,
       initialOrigin: exchangeOrigin,
-      clearJoinedJar: () => {},
+      clearJar: () => {},
     })
   }
   const leader = sentinel('http://app-a.test')
@@ -380,7 +380,7 @@ test('3b. a run-bound recover caller joining a broker-wide flight on the same ke
       },
       callerSignal: undefined,
       initialOrigin: 'http://app-a.test',
-      clearJoinedJar: () => {},
+      clearJar: () => {},
     })
   // Leader B: no run binding yet, so it starts the broker-wide refresh flight.
   const broker = sentinel()
