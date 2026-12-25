@@ -1323,7 +1323,8 @@ export function victimIssuedHandle(
           ...raw.flatMap(s => [...toks(unesc(s), true), ...extractMailboxes(unesc(s))]),
           ...relayCredVals(f),
         ]
-        const shows = got && [...got, ...respMailboxes(f), ...respRawVals(f)].filter(t => !own.has(t))
+        const shows =
+          got && [...got, ...respMailboxes(f), ...respRawVals(f)].filter(t => !own.has(t))
         return [
           {
             f,
@@ -1342,7 +1343,9 @@ export function victimIssuedHandle(
       b = sealed.body(f)
     if (!ex || side(ex)) return null
     if (b.kind === 'wire')
-      return restMultipart(f) && isTextOnlyMultipart(f, b.text) ? { text: b.text, json: b.json } : null
+      return restMultipart(f) && isTextOnlyMultipart(f, b.text)
+        ? { text: b.text, json: b.json }
+        : null
     return b.kind === 'lossy' && onForeignFork(ex, [probe, ...pending]) && confinedOf().has(f)
       ? { text: (factSelectorValues(f) ?? []).join('\n'), json: undefined }
       : null

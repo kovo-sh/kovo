@@ -72,7 +72,11 @@ const on = (u: EgressUniverse | undefined): Partial<Hop> => (u ? { stateUniverse
 /** principal_b's invite listing: it issues `HANDLE`. */
 const listing = (u?: EgressUniverse) =>
   hop(3, 'owner_b', '/api/invites', { items: [{ code: HANDLE }] }, on(u))
-const upload = (u: EgressUniverse | undefined, o: Partial<Hop> = {}, json: unknown = { ok: true }) =>
+const upload = (
+  u: EgressUniverse | undefined,
+  o: Partial<Hop> = {},
+  json: unknown = { ok: true },
+) =>
   hop(5, 'member_a', '/api/files', json, {
     method: 'POST',
     status: 201,
@@ -104,7 +108,9 @@ function verdict(prior: readonly Hop[], round?: EgressUniverse, probe: Partial<H
       ...at,
     }),
     probeExchange: hop(21, 'member_a', DOC, doc, { ...at, ...probe }),
-    anonExchanges: [hop(22, null, DOC, { error: 'authentication_required' }, { status: 401, ...at })],
+    anonExchanges: [
+      hop(22, null, DOC, { error: 'authentication_required' }, { status: 401, ...at }),
+    ],
     transcript: [],
     priorRunGrants: prior,
   })
@@ -142,21 +148,41 @@ describe('P48 blind upload on a disposed foreign fork', () => {
     confirms('fork B proof', verdict([listing(FORK_A), upload(FORK_A)], FORK_B))
     confirms('live proof', verdict([listing(FORK_A), upload(FORK_A)], LIVE))
     confirms('live issuer', verdict([listing(LIVE), upload(FORK_A)], FORK_B))
-    const second = upload(FORK_A, { exchangeId: 'h6', seq: 6, factLogSeq: 6, sentOrder: 12, doneOrder: 13 })
+    const second = upload(FORK_A, {
+      exchangeId: 'h6',
+      seq: 6,
+      factLogSeq: 6,
+      sentOrder: 12,
+      doneOrder: 13,
+    })
     confirms('two uploads', verdict([listing(FORK_A), upload(FORK_A), second], FORK_B))
     const at = { 'content-type': 'application/json', location: '/api/files/9041' }
-    confirms('created at', verdict([listing(FORK_A), upload(FORK_A, { responseHeaders: at })], FORK_B))
+    confirms(
+      'created at',
+      verdict([listing(FORK_A), upload(FORK_A, { responseHeaders: at })], FORK_B),
+    )
   })
   it('FP iv: the same fork, the live target or any unattested hop still fails closed', () => {
     vetoes('same fork', verdict([listing(FORK_B), upload(FORK_B)], FORK_B), 'blind_redeemer')
     vetoes('live upload', verdict([listing(FORK_A), upload(LIVE)], FORK_B), 'blind_redeemer')
-    vetoes('unattested upload', verdict([listing(FORK_A), upload(undefined)], FORK_B), 'blind_redeemer')
+    vetoes(
+      'unattested upload',
+      verdict([listing(FORK_A), upload(undefined)], FORK_B),
+      'blind_redeemer',
+    )
     vetoes('unattested round', verdict([listing(FORK_A), upload(FORK_A)]), 'blind_redeemer')
     const cut = { requestBody: opaqueBody().slice(0, -(BOUNDARY.length + 8)) }
-    vetoes('cut, same fork', verdict([listing(FORK_B), upload(FORK_B, cut)], FORK_B), 'blind_redeemer')
+    vetoes(
+      'cut, same fork',
+      verdict([listing(FORK_B), upload(FORK_B, cut)], FORK_B),
+      'blind_redeemer',
+    )
   })
   it('FP: a value or credential the upload was handed that may reach the round keeps the veto', () => {
-    const prior = (json: unknown, o: Partial<Hop> = {}) => [listing(FORK_A), upload(FORK_A, o, json)]
+    const prior = (json: unknown, o: Partial<Hop> = {}) => [
+      listing(FORK_A),
+      upload(FORK_A, o, json),
+    ]
     const pass = 'sess7Qm2Zx9Kd'
     vetoes('relayed', verdict(prior({ pass }), FORK_B, sent(pass)), 'blind_redeemer')
     const via = hop(7, 'member_a', `/api/exchange?p=${pass}`, { pass: 'next4Rt8Lw1Vb' }, on(FORK_A))
@@ -166,18 +192,28 @@ describe('P48 blind upload on a disposed foreign fork', () => {
       'blind_redeemer',
     )
     const cookie = { 'content-type': 'application/json', 'set-cookie': 'sid=q8W2e7R4t1; Path=/' }
-    vetoes('cookie', verdict(prior({ ok: true }, { responseHeaders: cookie }), FORK_B), 'blind_redeemer')
+    vetoes(
+      'cookie',
+      verdict(prior({ ok: true }, { responseHeaders: cookie }), FORK_B),
+      'blind_redeemer',
+    )
     const cutHeaders = { 'content-type': 'application/json', 'content-length': '4096' }
     vetoes('cut response', verdict(prior({ ok: true }, { responseHeaders: cutHeaders }), FORK_B))
     confirms('unrelated value', verdict(prior({ fileRef: pass }), FORK_B))
   })
   it('FP i: a token issued on fork A and visibly replayed on fork B vetoes', () => {
     vetoes('probe', verdict([listing(FORK_A)], FORK_B, sent(HANDLE)), 'token')
-    const redeem = hop(7, 'member_a', '/api/join', { ok: true }, {
-      method: 'POST',
-      requestBody: { code: HANDLE },
-      ...on(FORK_B),
-    })
+    const redeem = hop(
+      7,
+      'member_a',
+      '/api/join',
+      { ok: true },
+      {
+        method: 'POST',
+        requestBody: { code: HANDLE },
+        ...on(FORK_B),
+      },
+    )
     vetoes('round-fork hop', verdict([listing(FORK_A), redeem], FORK_B), 'token')
     const field = upload(FORK_A, { requestBody: opaqueBody(HANDLE) })
     vetoes('text field beside a hashed part', verdict([listing(FORK_A), field], FORK_B), 'token')
@@ -202,7 +238,10 @@ describe('P48 state-only grant on a disposed foreign fork', () => {
     vetoes('live', verdict([seat(LIVE, body)], FORK_B))
     vetoes('unattested', verdict([seat(undefined, body)], FORK_B))
     vetoes('displayed code', verdict([seat(FORK_A, body, { code: HANDLE })], FORK_B, sent(HANDLE)))
-    vetoes('owner-chosen code', verdict([seat(FORK_A, { ...body, code: HANDLE })], FORK_B, sent(HANDLE)))
+    vetoes(
+      'owner-chosen code',
+      verdict([seat(FORK_A, { ...body, code: HANDLE })], FORK_B, sent(HANDLE)),
+    )
   })
 })
 
@@ -236,14 +275,30 @@ describe('P48 refusals', () => {
         responseHeaders: { 'content-type': 'application/json', ...h },
         ...on(FORK_A),
       })
-    vetoes('body', verdict([refused({ error: 'forbidden', next: code })], FORK_B, sent(code)), 'token')
-    vetoes('header', verdict([refused({ error: 'forbidden' }, { 'x-next': code })], FORK_B, sent(code)), 'token')
+    vetoes(
+      'body',
+      verdict([refused({ error: 'forbidden', next: code })], FORK_B, sent(code)),
+      'token',
+    )
+    vetoes(
+      'header',
+      verdict([refused({ error: 'forbidden' }, { 'x-next': code })], FORK_B, sent(code)),
+      'token',
+    )
   })
   it('FP iii: a 403 beside a data / result payload naming the object still redeemed what it was sent', () => {
     const rpc = { jsonrpc: '2.0', id: 1 }
     const cases: readonly [string, object, object][] = [
-      ['/graphql', { query: 'mutation { join(code: "%") { id } }' }, { data: { join: { id: 'doc_Rk4TwNpQe' } } }],
-      ['/rpc', { ...rpc, method: 'join', params: { code: '%' } }, { ...rpc, result: { id: 'doc_Rk4TwNpQe' } }],
+      [
+        '/graphql',
+        { query: 'mutation { join(code: "%") { id } }' },
+        { data: { join: { id: 'doc_Rk4TwNpQe' } } },
+      ],
+      [
+        '/rpc',
+        { ...rpc, method: 'join', params: { code: '%' } },
+        { ...rpc, result: { id: 'doc_Rk4TwNpQe' } },
+      ],
     ]
     for (const [path, request, json] of cases) {
       const redeem = hop(5, 'member_a', path, json, {
@@ -262,7 +317,14 @@ describe('P48 host seam and diagnostics', () => {
   /** principal_b's listing and principal_a's binary upload, dispatched on `u` and projected by the real host chain. */
   function projected(u: EgressUniverse): readonly Hop[] {
     const log = new HostFactLog()
-    const record = (id: string, actor: Who, method: string, path: string, json: unknown, body?: string) => {
+    const record = (
+      id: string,
+      actor: Who,
+      method: string,
+      path: string,
+      json: unknown,
+      body?: string,
+    ) => {
       const d = originDispatchLedgerOf(log).dispatch(ORIGIN, method, u)
       d.admitted()
       d.recorded(
@@ -303,13 +365,18 @@ describe('P48 host seam and diagnostics', () => {
     assert.ok(line, lines.join('\n'))
     assert.match(line, /issuer=issue\S* redeemer=upload\S* /)
     assert.ok(
-      line.endsWith('issuer_universe=fork:fork-b-2 redeemer_universe=fork:fork-b-2 round_universe=fork:fork-b-2'),
+      line.endsWith(
+        'issuer_universe=fork:fork-b-2 redeemer_universe=fork:fork-b-2 round_universe=fork:fork-b-2',
+      ),
       line,
     )
   })
   it('a visible cross-fork relay names both forks', () => {
     const v = verdict([listing(FORK_A)], FORK_B, sent(HANDLE))
     const c = v.handleCollision
-    assert.deepEqual([c?.issuerUniverse, c?.redeemerUniverse, c?.roundUniverse], [FORK_A, FORK_B, FORK_B])
+    assert.deepEqual(
+      [c?.issuerUniverse, c?.redeemerUniverse, c?.roundUniverse],
+      [FORK_A, FORK_B, FORK_B],
+    )
   })
 })

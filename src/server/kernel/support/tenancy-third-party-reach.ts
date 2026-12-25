@@ -934,7 +934,8 @@ function handsOverValue(
   for (const y of handoverCarriers(g, ctx)) {
     const fy = ctx.cv.fact(y),
       judged = forkSent !== null && landedForkWrite(y, fy, ctx),
-      req = requestJsonOf(y, ctx.cv) ?? (judged ? { json: fy.args, form: undefined, text: '' } : null),
+      req =
+        requestJsonOf(y, ctx.cv) ?? (judged ? { json: fy.args, form: undefined, text: '' } : null),
       heads = identityHeaders(fy.requestHeaders)
     if (heads === null || req === null) return true
     // R3-05 review: every parsed body reading's leaves / keys and form pair too (a `\u`-escaped or duplicate-key value;

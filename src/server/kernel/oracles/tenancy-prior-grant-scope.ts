@@ -606,7 +606,9 @@ export function priorRunGrantVeto<
   // P48: a grant that only changed state on a foreign fork reaches no proof hop, in this scan or the causal one.
   const live = run.filter(ex => {
     const f = cv.fact(ex)
-    return !TV.isEffectiveGrant(f, ex.isShareOrGrantMutation) || !TPR.foreignForkStateOnly(ex, f, ctx)
+    return (
+      !TV.isEffectiveGrant(f, ex.isShareOrGrantMutation) || !TPR.foreignForkStateOnly(ex, f, ctx)
+    )
   })
   for (const ex of live) {
     if (ids.has(k(ex)) || TPR.sentAfterProofWindow(cv, pool, ex)) continue

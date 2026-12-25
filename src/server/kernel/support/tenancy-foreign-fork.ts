@@ -37,9 +37,7 @@ export function onForeignFork(g: Stamped, round: readonly Stamped[]): boolean {
   const at = g.stateUniverse
   if (at?.kind !== 'fork' || at.forkId === '' || round.length === 0) return false
   return round.every(({ stateUniverse: u }) =>
-    u === undefined
-      ? false
-      : u.kind === 'canonical' || (u.forkId !== '' && u.forkId !== at.forkId),
+    u === undefined ? false : u.kind === 'canonical' || (u.forkId !== '' && u.forkId !== at.forkId),
   )
 }
 
