@@ -216,10 +216,7 @@ describe('TSFN-3A producers and replay', () => {
     } as typeof snap
     const hydrated = hydrateTenancyCanaryInput(legacy)
     const hops = [hydrated.probeExchange, ...hydrated.priorRunGrants]
-    assert.deepEqual(
-      hops.map(handleUniverseOf),
-      [UNATTESTED, UNATTESTED, UNATTESTED],
-    )
+    assert.deepEqual(hops.map(handleUniverseOf), [UNATTESTED, UNATTESTED, UNATTESTED])
     vetoes('legacy', hydrated, 'blind_redeemer')
   })
 })
