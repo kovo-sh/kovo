@@ -535,7 +535,12 @@ const keptSource = (k: Kept): string => {
   }
 }
 const KEPT_FILES: Readonly<Record<string, string>> = Object.fromEntries(
-  KEPT.map(k => [k.file, keptSource(k)]),
+  KEPT.map(({ file }) => [
+    file,
+    KEPT.filter(k => k.file === file)
+      .map(keptSource)
+      .join(''),
+  ]),
 )
 const CLEAN: Readonly<Record<string, string>> = {
   ...KEPT_FILES,

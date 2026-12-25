@@ -63,12 +63,7 @@ describe('JSON-RPC: admission and leases agree', () => {
       '{"method":"items.delete","params":[1],"id":1}',
       'jsonrpc_destructive',
     ],
-    [
-      'declared but not a call',
-      'application/json-rpc',
-      '{"name":"widget"}',
-      'jsonrpc_malformed',
-    ],
+    ['declared but not a call', 'application/json-rpc', '{"name":"widget"}', 'jsonrpc_malformed'],
   ]
   for (const [label, contentType, body, kind] of refused) {
     test(`${label}: ${kind}`, () => {
