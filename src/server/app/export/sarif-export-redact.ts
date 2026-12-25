@@ -6,10 +6,7 @@
  */
 import { redactExportJson } from '../../core/redact/redact-export.ts'
 import { redactExportText, type RedactionPolicy } from '../../redact.ts'
-import {
-  exactRedactPatchCode,
-  exportablePatchDiff,
-} from '../../remediation/patch-code-redaction.ts'
+import { exportablePatchDiff } from '../../remediation/patch-code-redaction.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { parseUnifiedDiff } from '../../unified-diff.ts'
 import type { SarifArtifactChange, SarifFix, SarifPatchInput } from './sarif-export-types.ts'
@@ -22,11 +19,7 @@ export function parseArtifactChangesFromPatch(
   patch: SarifPatchInput,
   secrets: readonly NamedSecret[],
 ): SarifArtifactChange[] {
-  if (
-    exportablePatchDiff(patch, secrets) === null ||
-    exactRedactPatchCode(patch.fixAfter ?? '', secrets).altered
-  )
-    return []
+  if (exportablePatchDiff(patch, secrets) === null) return []
   const changes: SarifArtifactChange[] = []
 
   // M-24: Parse unified diff hunks strictly by declared line counts via shared parser,
@@ -65,24 +58,8 @@ export function parseArtifactChangesFromPatch(
       }
     }
   } catch {
-    // Fall through to explicit codeLocations + fixAfter fallback when diff is unparseable.
-  }
-
-  // Fallback to explicit codeLocations + fixAfter if diff had no parseable hunks.
-  if (changes.length === 0 && patch.codeLocations?.length && patch.fixAfter !== undefined) {
-    const loc = patch.codeLocations[0]
-    changes.push({
-      artifactLocation: { uri: loc.file },
-      replacements: [
-        {
-          deletedRegion: {
-            startLine: Math.max(1, loc.startLine),
-            endLine: Math.max(loc.startLine, loc.endLine ?? loc.startLine),
-          },
-          insertedContent: { text: patch.fixAfter },
-        },
-      ],
-    })
+    // An unparseable diff has no hunks to cite, so the patch exports no `artifactChanges`.
+    return []
   }
 
   return changes

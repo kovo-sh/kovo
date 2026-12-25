@@ -5,7 +5,7 @@
  * (exchanges, events, endpoints, facts, coverage entries, open proof gaps, OOB subscriptions).
  * Gaps are NEVER fabricated or hidden: if authentication failed, a WAF blocked requests,
  * prod_readonly refused mutations, OOB was unreachable, preconditions emptied a class queue,
- * hypotheses were capped out, hosts were skipped/quarantined, or discovered `(method, route, class)`
+ * hosts were skipped/quarantined, or discovered `(method, route, class)`
  * tuples went untested, the report states it plainly with exchange/event counts.
  */
 import {
@@ -17,7 +17,7 @@ import type { NamedSecret } from '../../../redact.ts'
 import { routePatternForPath } from '../../../core/scope/policy.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../../protocol/operation-key.ts'
 import { erasedRoute, kernelRoute, matchesTemplate } from '../../../core/url/route-shape.ts'
-import { collectCappedOutGaps, createGapBuckets, formatRouteLabel, normalizeMethodAndRoute, scrub } from './coverage-gaps-capped.ts'
+import { createGapBuckets, formatRouteLabel, normalizeMethodAndRoute, scrub } from './coverage-gaps-capped.ts'
 import { exchangeOperationId, operationRoutePattern } from './coverage-gaps-operation.ts'
 import type { Store } from '../../../store.ts'
 import type { RunCoverageTelemetry } from '../../../storage/repos/run-telemetry-rows.ts'
@@ -29,7 +29,6 @@ export const coverageGapKinds = [
   'oob_unreachable',
   'uncovered_routes',
   'precondition_unmet',
-  'capped_out',
   'host_skipped',
 ] as const
 export type CoverageGapKind = typeof coverageGapKinds[number]
@@ -41,7 +40,6 @@ export interface CoverageGapEntry {
   route?: string
   vulnClass?: string
   precondition?: string
-  stage?: string
   count: number
   summary: string
   exchangeIds: string[]
@@ -119,50 +117,6 @@ function isWafBlockedExchange(status: number, respHeaders: Record<string, string
 }
 
 /**
- * `capped_out` / `auditor_missions_incomplete`: a USD or wall-clock cutoff stopped the Code-Auditor mission scheduler
- * with Tier A/B/C/D missions still unaudited (`auditor.missions_incomplete` events). One gap per cutoff kind.
- */
-function collectAuditorMissionGaps(
-  runEvents: readonly RunEvent[],
-  defaultOrigin: string,
-  secrets: readonly NamedSecret[],
-  zdr: boolean,
-): CoverageGapEntry[] {
-  const byCutoff = new Map<string, { missions: number; eventIds: number[]; tiers: Map<string, number> }>()
-  for (const ev of runEvents) {
-    if (ev.kind !== 'auditor.missions_incomplete') continue
-    const detail = ev.detail ?? {}
-    const cutoff = typeof detail.cutoff === 'string' && detail.cutoff.trim() ? detail.cutoff.trim() : 'budget'
-    const bucket = byCutoff.get(cutoff) ?? { missions: 0, eventIds: [], tiers: new Map<string, number>() }
-    const missions = typeof detail.missions === 'number' && detail.missions > 0 ? Math.floor(detail.missions) : 1
-    bucket.missions += missions
-    bucket.eventIds.push(ev.id)
-    const byTier = detail.byTier && typeof detail.byTier === 'object' ? detail.byTier as Record<string, unknown> : {}
-    for (const [tier, n] of Object.entries(byTier)) {
-      if (typeof n === 'number' && n > 0) bucket.tiers.set(tier, (bucket.tiers.get(tier) ?? 0) + n)
-    }
-    byCutoff.set(cutoff, bucket)
-  }
-  return [...byCutoff].map(([cutoff, b]) => {
-    const tiers = [...b.tiers].sort().map(([tier, n]) => `tier ${tier}=${n}`).join(', ')
-    return {
-      kind: 'capped_out' as const,
-      origin: defaultOrigin,
-      vulnClass: 'all',
-      stage: 'auditor_missions_incomplete',
-      count: b.missions,
-      summary: scrub(
-        `Code auditor left ${b.missions} mission(s) unaudited at the ${cutoff} cutoff${tiers ? ` (${tiers})` : ''}.`,
-        secrets,
-        zdr,
-      ),
-      exchangeIds: [],
-      eventIds: [...new Set(b.eventIds)],
-    }
-  })
-}
-
-/**
  * Derive an honest, structured `CoverageGapReport` from real persisted run telemetry.
  * Every reported gap cites actual exchange IDs, event IDs, or discovered endpoint records.
  */
@@ -189,7 +143,6 @@ export function buildCoverageGapReport(
   const runEndpoints = telemetry.endpoints.filter(ep => inScope(ep.origin))
   const runCoverage = telemetry.coverage.filter(c => inScope(c.origin))
   const runFindings = telemetry.findings
-  const runFacts = telemetry.facts.filter(f => inScope(f.origin))
   const defaultOrigin = run.approved[0] ?? 'run'
 
   const gaps: CoverageGapEntry[] = []
@@ -269,10 +222,7 @@ export function buildCoverageGapReport(
   gaps.push(...precond.emit('precondition_unmet', (b, extra) =>
     `Precondition unmet (${b.scope.precondition}) skipped ${b.scope.vulnClass} on ${b.scope.route} (${b.count} item(s))${extra}.`))
 
-  // 6. capped_out: structured floor/planner cap events keyed per (origin, method, route, class).
-  gaps.push(...collectCappedOutGaps({ runEvents, runFacts, inScope, defaultOrigin, secrets, zdr }))
-  gaps.push(...collectAuditorMissionGaps(runEvents, defaultOrigin, secrets, zdr))
-  // 7. host_skipped: structured host skip / origin quarantine events keyed per (origin, method, route, class).
+  // 6. host_skipped: structured host skip / origin quarantine events keyed per (origin, method, route, class).
   const hostSkipped = createGapBuckets(secrets, zdr)
   for (const ev of runEvents) {
     if (ev.kind !== 'coverage.host_skipped' && ev.kind !== 'planner.origin_quarantined' && !ev.kind.endsWith('.host_skipped')) continue
@@ -290,7 +240,7 @@ export function buildCoverageGapReport(
   gaps.push(...hostSkipped.emit('host_skipped', (b, extra) =>
     `Host skipped/quarantined for ${b.scope.vulnClass} on ${b.scope.route} (${b.count} event(s))${extra}.`))
 
-  // 8. uncovered_routes: keyed per (origin, method, route, class) — never marks a route covered
+  // 7. uncovered_routes: keyed per (origin, method, route, class) — never marks a route covered
   //    across HTTP methods or untested sink classes after a single unrelated exchange.
   //    Templated routes (`/orgs/{orgId}/items/:itemId`) join concrete exchanges (`/orgs/42/items/99`) through
   //    `matchesTemplate` over each (origin, method, protocol opId)'s distinct kernel-view exchange paths.
@@ -451,7 +401,6 @@ export function buildCoverageGapReport(
     oob_unreachable: 0,
     uncovered_routes: 0,
     precondition_unmet: 0,
-    capped_out: 0,
     host_skipped: 0,
   }
   for (const gap of gaps) {
@@ -461,7 +410,7 @@ export function buildCoverageGapReport(
   const totalGaps = gaps.length
   const activeKinds = coverageGapKinds.filter(k => countsByKind[k] > 0)
   const honestSummary = totalGaps === 0
-    ? 'No operational coverage gaps (auth failures, WAF blocks, read-only skips, OOB unreachability, unmet preconditions, capped-out hypotheses, skipped hosts, or untested discovered routes) were recorded in run telemetry.'
+    ? 'No operational coverage gaps (auth failures, WAF blocks, read-only skips, OOB unreachability, unmet preconditions, skipped hosts, or untested discovered routes) were recorded in run telemetry.'
     : `Recorded ${totalGaps} operational coverage gap(s) across ${activeKinds.map(k => `${k}=${countsByKind[k]}`).join(', ')}. Absent findings in these areas must not be interpreted as clean passes.`
 
   return {

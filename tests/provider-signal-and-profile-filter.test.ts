@@ -7,16 +7,23 @@
  * filter that matches nothing.
  */
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, test } from 'node:test'
 import { obj, str } from '@earendil-works/pi-schema'
 
 import { LLM_COUNTERS, LLM_FINISH_COUNTERS } from '../src/server/core/ports/llm-telemetry.ts'
+import { llmRunHooks } from '../src/server/orchestration/exec-exchange.ts'
 import {
+  privateModelProfiles,
+  saveModelProfile,
   selectProfilePool,
   type ResolvedModelProfile,
 } from '../src/server/runtime/llm/model-settings.ts'
 import {
   defaultExplicitProviderTimeouts,
+  provider,
   providerPool,
 } from '../src/server/runtime/llm/provider.ts'
 import {
@@ -29,6 +36,7 @@ import {
   type RunTokenTelemetrySummary,
 } from '../src/server/runtime/llm/token-telemetry.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
+import { Store } from '../src/server/store.ts'
 import { measuredRunTelemetry, nonZeroRunLlmCounters } from './helpers/run-telemetry.ts'
 
 const runIds: string[] = []
@@ -353,6 +361,110 @@ describe('c60 inbound tool-call argument fragments', () => {
       assert.notEqual(joined, '{}')
     })
   }
+})
+
+describe('typed provider failure facts (never prose, never a side channel)', () => {
+  /** Stream one delta, then abort with `reason`; returns the run's telemetry. */
+  async function abortedTurn(runId: string, reason: Error) {
+    runIds.push(runId)
+    const caller = new AbortController()
+    const { models, model } = provider(
+      profile(),
+      'worker-investigation',
+      { runId, signal: caller.signal, timeouts: defaultExplicitProviderTimeouts },
+      {
+        fetch: async () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                const frame = chatChunk({ role: 'assistant', content: 'partial' }, null)
+                controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`))
+                setTimeout(() => caller.abort(reason), 20)
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'text/event-stream' } },
+          ),
+      },
+    )
+    const stream = models.stream(model, {
+      systemPrompt: 'loopback',
+      messages: [{ role: 'user', content: 'hi', timestamp: Date.now() }],
+      tools: [],
+    })
+    for await (const _event of stream) {
+      /* drain */
+    }
+    await stream.result()
+    return measuredRunTelemetry(runId)
+  }
+
+  test('a caller abort whose free text says "stalled" / "timed out" is an abort, not a provider stall', async () => {
+    const summary = await abortedTurn(
+      'run-caller-abort',
+      new Error('stop_worker: worker stalled, sibling timed out'),
+    )
+    assert.equal(summary.stallPhases.deadline, 0)
+  })
+
+  test('a deadline `TimeoutError` still counts as a deadline stall', async () => {
+    const summary = await abortedTurn(
+      'run-deadline-abort',
+      new DOMException('deadline', 'TimeoutError'),
+    )
+    assert.equal(summary.stallPhases.deadline, 1)
+  })
+
+  test('llmRunHooks persists the pool failure kind, status and Retry-After cooldown from the callback meta', async t => {
+    const directory = mkdtempSync(join(tmpdir(), 'kovo-failure-meta-'))
+    const storage = new Store(directory)
+    t.after(() => {
+      storage.close()
+      rmSync(directory, { recursive: true, force: true })
+    })
+    const saved = await saveModelProfile(
+      {
+        name: 'Throttled',
+        endpoint: 'https://llm-a.invalid/v1',
+        model: 'model-a',
+        protocol: 'chat-completions',
+        key: 'sk-c45-fixture-key-0001',
+        priority: 100,
+        contextWindow: 64_000,
+      },
+      storage,
+      { skipConnectionCheck: true },
+    )
+    const { onProfileFailure } = llmRunHooks(storage, 'run-failure-meta')
+    const startedAt = Date.now()
+    const { models, model } = providerPool(
+      privateModelProfiles(storage),
+      'worker-investigation',
+      { onProfileFailure, maxTransportRetries: 0, timeouts: defaultExplicitProviderTimeouts },
+      {
+        fetch: async () =>
+          new Response(JSON.stringify({ error: { message: 'slow down' } }), {
+            status: 429,
+            headers: { 'content-type': 'application/json', 'retry-after': '45' },
+          }),
+      },
+    )
+    const stream = models.stream(model, {
+      systemPrompt: 'loopback',
+      messages: [{ role: 'user', content: 'hi', timestamp: Date.now() }],
+      tools: [],
+    })
+    await assert.rejects(async () => {
+      for await (const _event of stream) {
+        /* drain */
+      }
+      const res = await stream.result()
+      if (res.stopReason === 'error') throw new Error(res.errorMessage)
+    })
+    const row = privateModelProfiles(storage).find(p => p.id === saved.id)
+    assert.equal(row?.healthState, 'open')
+    const cooldownMs = (row?.cooldownUntil ?? 0) - startedAt
+    assert.ok(cooldownMs >= 45_000 && cooldownMs < 60_000, `Retry-After honored, got ${cooldownMs}`)
+  })
 })
 
 describe('C45-S01 selectProfilePool', () => {

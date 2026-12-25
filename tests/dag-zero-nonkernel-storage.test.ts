@@ -98,7 +98,7 @@ describe('zero non-kernel storage edges', () => {
     const telemetry = store.runTelemetryRows.coverageTelemetry(randomUUID())
     assert.deepEqual(
       Object.values(telemetry).map(rows => rows.length),
-      [0, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0],
     )
     assert.equal(store.runTelemetryRows.assignment(randomUUID()), undefined)
   })

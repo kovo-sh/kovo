@@ -159,7 +159,7 @@ export interface ProviderOptionsForInput {
   onStreamActivity?: () => void
   onPermitGranted?: () => void
   onProfileSuccess?: (profileId: string) => void
-  onProfileFailure?: (profileId: string, err: string, hard: boolean) => void
+  onProfileFailure?: ProviderOptions['onProfileFailure']
   onCandidatePolicy?: (policy: ProviderRuntimePolicy, candidate: ProviderConfig) => void
   beforeCall?: () => void
   record?: CallRecorder

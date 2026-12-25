@@ -132,10 +132,6 @@ export interface TurnContextTelemetryInput {
   reasoningTokens?: number
   /** Source of the token fields (absent = a provider usage frame); `estimated` turns are never bucketed. */
   usageProvenance?: LlmUsageProvenance
-  /** Bytes of the request prefix that were byte-identical to the previous turn (prompt-cache reusable). */
-  prefixReuseBytes?: number
-  /** True when the transcript was folded / compacted before this turn. */
-  folded?: boolean
   /** Time to first streamed token (ms). */
   ttftMs?: number
   /** Wall-clock turn duration (ms). */
@@ -148,8 +144,6 @@ export interface TurnContextBucketStats {
   cachedInputTokens: number
   cacheWriteInputTokens: number
   cacheHitRate: number
-  foldedTurns: number
-  prefixReuseBytes: number
   avgTtftMs: number
   maxTtftMs: number
   avgElapsedMs: number
@@ -158,8 +152,6 @@ export interface TurnContextBucketStats {
 
 export interface TurnContextTelemetrySummary {
   turns: number
-  foldedTurns: number
-  prefixReuseBytes: number
   maxInputTokens: number
   buckets: Record<TurnContextBucket, TurnContextBucketStats>
 }
@@ -169,8 +161,6 @@ interface TurnContextBucketAccumulator {
   inputTokens: number
   cachedInputTokens: number
   cacheWriteInputTokens: number
-  foldedTurns: number
-  prefixReuseBytes: number
   ttftSamples: number
   ttftTotalMs: number
   maxTtftMs: number
@@ -376,8 +366,6 @@ function createEmptyTurnBucket(): TurnContextBucketAccumulator {
     inputTokens: 0,
     cachedInputTokens: 0,
     cacheWriteInputTokens: 0,
-    foldedTurns: 0,
-    prefixReuseBytes: 0,
     ttftSamples: 0,
     ttftTotalMs: 0,
     maxTtftMs: 0,
@@ -536,7 +524,7 @@ function recordEstimatedUsage(state: RunTokenTelemetryState, input: ProviderUsag
 }
 
 /**
- * Record one worker turn's prompt size, cache reuse, fold, and latency into its quartile bucket. Totals for tokens /
+ * Record one worker turn's prompt size, cache reuse, and latency into its quartile bucket. Totals for tokens /
  * cost stay owned by `recordProviderUsageTelemetry` (no double counting); this only feeds `turnContext`.
  * An attested `workerId` also feeds the bounded per-worker bucket (`workerBuckets`); `turn` / `profileId` are accepted
  * for call-site symmetry but never stored (bounded memory).
@@ -553,8 +541,6 @@ export function recordTurnContext(input: TurnContextTelemetryInput): void {
   bucket.inputTokens += inputTokens
   bucket.cachedInputTokens += cached
   bucket.cacheWriteInputTokens += cacheWrite
-  bucket.prefixReuseBytes += nonNegInt(input.prefixReuseBytes)
-  if (input.folded) bucket.foldedTurns += 1
   if (typeof input.ttftMs === 'number' && Number.isFinite(input.ttftMs) && input.ttftMs >= 0) {
     bucket.ttftSamples += 1
     bucket.ttftTotalMs += input.ttftMs
@@ -609,28 +595,22 @@ function summarizeWorkerBuckets(state: RunTokenTelemetryState): Record<string, W
 function summarizeTurnContext(state: RunTokenTelemetryState): TurnContextTelemetrySummary {
   const buckets = {} as Record<TurnContextBucket, TurnContextBucketStats>
   let turns = 0
-  let foldedTurns = 0
-  let prefixReuseBytes = 0
   TURN_CONTEXT_BUCKETS.forEach((label, index) => {
     const acc = state.turnBuckets[index]!
     turns += acc.turns
-    foldedTurns += acc.foldedTurns
-    prefixReuseBytes += acc.prefixReuseBytes
     buckets[label] = {
       turns: acc.turns,
       inputTokens: acc.inputTokens,
       cachedInputTokens: acc.cachedInputTokens,
       cacheWriteInputTokens: acc.cacheWriteInputTokens,
       cacheHitRate: cacheHitRateOf(acc.cachedInputTokens, acc.inputTokens - acc.cachedInputTokens),
-      foldedTurns: acc.foldedTurns,
-      prefixReuseBytes: acc.prefixReuseBytes,
       avgTtftMs: acc.ttftSamples > 0 ? acc.ttftTotalMs / acc.ttftSamples : 0,
       maxTtftMs: acc.maxTtftMs,
       avgElapsedMs: acc.elapsedSamples > 0 ? acc.elapsedTotalMs / acc.elapsedSamples : 0,
       maxElapsedMs: acc.maxElapsedMs,
     }
   })
-  return { turns, foldedTurns, prefixReuseBytes, maxInputTokens: state.maxTurnInputTokens, buckets }
+  return { turns, maxInputTokens: state.maxTurnInputTokens, buckets }
 }
 
 /**

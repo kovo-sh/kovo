@@ -390,15 +390,11 @@ describe('per-turn context and tool-byte telemetry', () => {
         inputTokens: 150_000,
         cachedInputTokens: 0,
         cacheWriteInputTokens: 140_000,
-        folded: true,
-        prefixReuseBytes: 1_234,
         ttftMs: 20_000,
       })
       recordTurnContext({ runId, inputTokens: 300_000, cachedInputTokens: 290_000 })
       const tc = measuredRunTelemetry(runId).turnContext
       assert.equal(tc.turns, 4)
-      assert.equal(tc.foldedTurns, 1)
-      assert.equal(tc.prefixReuseBytes, 1_234)
       assert.equal(tc.maxInputTokens, 300_000)
       assert.equal(tc.buckets['0-64K'].turns, 2)
       assert.equal(tc.buckets['0-64K'].avgTtftMs, 2_000)

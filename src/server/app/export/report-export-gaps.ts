@@ -106,7 +106,6 @@ export function filterCoverageGapsAsOfReport(
     oob_unreachable: 0,
     uncovered_routes: 0,
     precondition_unmet: 0,
-    capped_out: 0,
     host_skipped: 0,
   }
   for (const g of filteredGaps) countsByKind[g.kind] += 1

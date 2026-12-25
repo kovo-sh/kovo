@@ -305,7 +305,7 @@ describe('C3: provider.ts SSRF, DNS rebinding, and domain.ts endpoint hardening'
         protocol: 'responses',
         key: 'sk-local-test-1234',
       }),
-      /egress|loopback|plaintext http/i,
+      (err: unknown) => err instanceof EgressDeniedError && /egress|loopback|plaintext http/i.test(err.message),
     )
     assert.equal(hits, 0, 'local server must never be dialed when KOVO_ALLOW_LOCAL_MODEL is unset')
 
@@ -346,7 +346,22 @@ describe('C3: provider.ts SSRF, DNS rebinding, and domain.ts endpoint hardening'
         protocol: 'responses',
         key: 'sk-local-test-1234',
       }),
-      /redirect/i,
+      (err: unknown) => err instanceof EgressDeniedError && err.code === 'redirect_blocked',
+    )
+
+    // 4b) A provider error that merely mentions a redirect is a provider failure, never an egress denial
+    await assert.rejects(
+      testProvider(
+        { endpoint: 'https://mock-provider.example/v1', model: 'mock-model', protocol: 'responses', key: 'sk-mock-test-1234' },
+        undefined,
+        {
+          fetch: async () => new Response(JSON.stringify({ error: { message: 'invalid redirect setting' } }), {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+          }),
+        },
+      ),
+      (err: unknown) => err instanceof Error && !(err instanceof EgressDeniedError),
     )
 
     // 5) RFC1918, IPv6 ULA, and cloud metadata DNS answers MUST STILL be blocked EVEN with KOVO_ALLOW_LOCAL_MODEL=1
@@ -362,7 +377,7 @@ describe('C3: provider.ts SSRF, DNS rebinding, and domain.ts endpoint hardening'
           undefined,
           { resolveHost: async () => [badIp] },
         ),
-        /SSRF|never permitted|metadata|non-public|private/i,
+        (err: unknown) => err instanceof EgressDeniedError && /SSRF|never permitted|metadata|non-public|private/i.test(err.message),
         `provider must block DNS resolution to ${badIp}`,
       )
     }

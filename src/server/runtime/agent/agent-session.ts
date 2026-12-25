@@ -5,6 +5,7 @@ import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/conte
 import { createRegistry, Harness } from "@earendil-works/pi-durable"
 import type { SubmissionDraft } from "@earendil-works/pi-durable"
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"
+import { DEFAULT_PROVIDER } from "../../../domain.ts"
 import type { RoleAffinity, ThinkingLevel } from "../../../domain.ts"
 import { isProfileHealthy, resolveProfilePoolForRole } from "../llm/model-settings.ts"
 import type { ResolvedModelProfile } from "../llm/model-settings.ts"
@@ -12,7 +13,7 @@ import { defaultExplicitProviderTimeouts, defaultFirstEventTimeoutMs, defaultIdl
 import type { CallRecorder, ProviderConfig, ProviderOptions, SecretSource, UsageCallback } from "../llm/provider.ts"
 import { redact } from "../../redact.ts"
 import type { NamedSecret } from "../../redact.ts"
-import { coordinatorInstructions, defaultThinkingForRole } from "./agent-prompts.ts"
+import { coordinatorInstructions } from "./agent-prompts.ts"
 import type { AgentScenario } from "./agent-prompts.ts"
 
 /**
@@ -43,7 +44,7 @@ export interface AgentTurnJob {
   signal: AbortSignal
   /** Operator tool-round ceiling handed to the harness as-is; unset = no turn cage (deadline/budget/abort bound the turn). */
   maxTurns?: number
-  /** Defaults to the role/profile thinking level (`defaultThinkingForRole`). */
+  /** Defaults to the profile thinking level. */
   thinkingLevel?: ThinkingLevel
   roleAffinity: RoleAffinity
   secrets?: SecretSource
@@ -51,7 +52,7 @@ export interface AgentTurnJob {
   beforeCall?: () => void
   onUsage?: UsageCallback
   onProfileSuccess?: (profileId: string) => void
-  onProfileFailure?: (profileId: string, err: string, hard: boolean) => void
+  onProfileFailure?: ProviderOptions['onProfileFailure']
 }
 
 /** Prepare the durable transcript file (`agent-sessions/<sessionId>.sqlite`, owner-only). */
@@ -129,7 +130,7 @@ export async function agentTurn(job: AgentTurnJob): Promise<string> {
   const primarySettings = (profiles ? (profiles.find(p => isProfileHealthy(p, now)) ?? profiles[0]) : undefined) ?? job.settings
   if (!primarySettings) throw new Error('agentTurn requires either profiles or settings.')
 
-  const thinkingLevel = job.thinkingLevel ?? defaultThinkingForRole(role, primarySettings.thinkingLevel)
+  const thinkingLevel = job.thinkingLevel ?? primarySettings.thinkingLevel ?? DEFAULT_PROVIDER.thinkingLevel
   const sessionPath = ensureSessionFile(job.directory, job.sessionId)
 
   // H-8: read the live secret set on every model-boundary scrub (never snapshot at session start).

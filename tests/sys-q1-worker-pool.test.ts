@@ -1,7 +1,7 @@
 /**
  * Systemic Quality Move Q1 Regression & Unit Tests:
  *  1. Tool-call malformed/truncated JSON preservation (`SseToolCallArgTracker`): stops silent
- *     `'{}'` erasure and returns an explicit repair diagnostic (`TOOL_CALL_JSON_REPAIR_HINT`)
+ *     `'{}'` erasure and returns an explicit parse diagnostic (`TOOL_CALL_ARGS_ERROR_PREFIX`)
  *     without leaking secrets.
  *  2. Concurrent-worker `warmPools` map safety in `LinuxWorkerBackend` during `openSession` / LRU eviction.
  *  3. Ephemeral `derive_evidence` SQLite write hygiene (`shouldPersistDeriveEvidenceArtifact`
@@ -18,7 +18,7 @@ import { describe, test } from 'node:test'
 
 import {
   SseToolCallArgTracker,
-  TOOL_CALL_JSON_REPAIR_HINT,
+  TOOL_CALL_ARGS_ERROR_PREFIX,
 } from '../src/server/runtime/llm/provider.ts'
 import {
   LinuxWorkerBackend,
@@ -83,10 +83,16 @@ describe('Q1.1: Malformed/truncated tool-call JSON diagnostic preservation', () 
       item_id: 'fc_trunc',
       delta: `{"script":"const x = '${secret}'; await ctx.prove_access_boundary({`,
     })
+    // Without the wire's own truncation signal, a cut-off body is only malformed JSON.
+    assert.equal(truncTracker.diagnosticForToolCall({ id: 'call_trunc|fc_trunc', name: 'kovo_verify' }, 0, redact)?.kind, 'malformed_json')
+    truncTracker.feedData({
+      type: 'response.incomplete',
+      response: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } },
+    })
     const diagResp = truncTracker.diagnosticForToolCall({ id: 'call_trunc|fc_trunc', name: 'kovo_verify' }, 0, redact)
     assert.ok(diagResp, 'truncated Responses JSON must produce diagnostic')
     assert.equal(diagResp.kind, 'truncated_json')
-    assert.ok(diagResp.errorMessage.includes(TOOL_CALL_JSON_REPAIR_HINT))
+    assert.ok(diagResp.errorMessage.includes(TOOL_CALL_ARGS_ERROR_PREFIX))
     assert.equal(diagResp.errorMessage.includes(secret), false, 'diagnostic must never leak secret')
     assert.equal(diagResp.parseError.includes(secret), false, 'parseError must never leak secret')
 
@@ -105,7 +111,7 @@ describe('Q1.1: Malformed/truncated tool-call JSON diagnostic preservation', () 
     const diagMsg = msgTracker.diagnosticForToolCall({ id: 'toolu_mal', name: 'kovo_verify' }, 0, redact)
     assert.ok(diagMsg, 'malformed Messages JSON must produce diagnostic')
     assert.equal(diagMsg.kind, 'malformed_json')
-    assert.ok(diagMsg.errorMessage.includes(TOOL_CALL_JSON_REPAIR_HINT))
+    assert.ok(diagMsg.errorMessage.includes(TOOL_CALL_ARGS_ERROR_PREFIX))
     assert.equal(diagMsg.errorMessage.includes(secret), false)
   })
 })

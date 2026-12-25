@@ -196,18 +196,6 @@ export class SseUsageAccumulator {
       this.reasoningTokens = reasoning
   }
 
-  feedSseText(sseText: string): void {
-    for (const line of sseText.split('\n')) {
-      if (!line.startsWith('data: ') || line === 'data: [DONE]') continue
-      try {
-        const data = JSON.parse(line.slice(6)) as Record<string, unknown>
-        this.feedData(data)
-      } catch {
-        // Ignore unparseable frames.
-      }
-    }
-  }
-
   reasoningSnapshot(): number {
     return this.reasoningTokens
   }

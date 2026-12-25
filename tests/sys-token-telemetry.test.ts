@@ -16,7 +16,7 @@ import { afterEach, describe, test } from 'node:test'
 
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import {
-  TOOL_CALL_JSON_REPAIR_HINT,
+  TOOL_CALL_ARGS_ERROR_PREFIX,
   defaultExplicitProviderTimeouts,
   defaultFirstEventTimeoutMs,
   defaultTotalTimeoutMs,
@@ -491,7 +491,7 @@ describe('Gap #4: provider.ts & providerPool() Streaming Telemetry Integration',
     for await (const _ev of s1) { /* drain */ }
     const res1 = await s1.result()
     const toolPart = res1.content.find(part => part.type === 'toolCall') as { argumentsError?: string } | undefined
-    assert.ok(toolPart?.argumentsError?.includes(TOOL_CALL_JSON_REPAIR_HINT), 'Q1 tool-call repair hint must stay intact')
+    assert.ok(toolPart?.argumentsError?.includes(TOOL_CALL_ARGS_ERROR_PREFIX), 'the tool-call argument error must stay attached')
 
     // 2. No-token stall after emitting partial message_start usage on Anthropic Messages (`message_start` is not
     //    substantive output, so the first-substantive-token window owns the stall)
