@@ -63,8 +63,14 @@ function captureStderr(t: TestContext) {
 
 const alive = (pid: number) => {
   // A zombie awaiting its reaper is dead: signal 0 alone would call it alive.
-  const stat = `/proc/${pid}/stat`
-  return existsSync(stat) && !/\) Z /.test(readFileSync(stat, 'utf8'))
+  try {
+    return !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'))
+  } catch (e) {
+    // No such entry, or the process was reaped between the open and the read: both mean it is gone.
+    const { code } = e as NodeJS.ErrnoException
+    if (code === 'ENOENT' || code === 'ESRCH') return false
+    throw e
+  }
 }
 async function until(what: string, ok: () => boolean) {
   for (let i = 0; i < 200; i++) {
