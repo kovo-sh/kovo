@@ -106,8 +106,6 @@ export type { LabForkDbEnvLaunch } from './lab-fork-db-env.ts'
 import { forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
 import {
-  installForkSqliteSnapshot,
-  rebasedSqliteSidecarPaths,
   removeForkVolume,
 } from './lab-fork-volume-clone.ts'
 import { cloneForkAppMounts, reapForkClones } from './lab-fork-app-mounts.ts'
@@ -695,12 +693,10 @@ export class LabForkRouter {
           const { volume: live, liveFile, forkFile } = rewrite
           const { imageName } = template.runArgs
           const from = live.volumeName
-          const sidecars = rebasedSqliteSidecarPaths(live.dataDir, liveFile)
-          const cloned = await volumes.clone(runId, live, from, imageName, signal, sidecars)
+          const content = { kind: 'sqlite_fork', liveFile, forkFile } as const
+          const cloned = await volumes.clone(runId, live, from, imageName, signal, content)
           forkVolume = cloned
           clone = { live, cloneName: cloned.volumeName }
-          const install = { runId, forkVolume: cloned, imageName, liveFile, forkFile }
-          await installForkSqliteSnapshot(docker, install, signal)
         }
       }
       // Every fork, whatever its engine, runs only on its own `--internal` bridge (a pool fork's holds no clone).
@@ -772,7 +768,7 @@ export class LabForkRouter {
       const set = [containerName, targetHost, ...isolation.clones.map(c => c.container)]
       this.#rss.sample(runId, () => measureForkSetRss(docker, set, signal))
       const unwatch = await this.#deps.watchForkSensors(runId, containerName, signal) // last step: nothing throws after
-      const warm = openForkWarmReset(this.#deps.exec, { servers, isolation, connections })
+      const warmReset = openForkWarmReset(this.#deps.exec, { servers, isolation })
       const fork: LabForkUniverse = {
         forkId,
         backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',
@@ -780,10 +776,10 @@ export class LabForkRouter {
         containerName,
         connections,
         fsSentinel: forkFsSentinelOf(sentinelDir),
-        warmReset: warm.port,
+        warmReset,
         dispose: () => {
           void unwatch() // `watch_remove` goes out first, never awaited (`lab-runner-sensors.ts`)
-          return warm.stop().then(dispose)
+          return dispose()
         },
       }
       return { kind: 'forked', fork, readmit: db.readmit }

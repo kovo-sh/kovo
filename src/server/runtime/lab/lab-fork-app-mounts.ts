@@ -31,13 +31,15 @@ import {
   copyMountIntoLabVolumeClone,
   mountCloneValue,
   removeForkVolume,
+  settleForkSteps,
 } from './lab-fork-volume-clone.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
 
 /**
  * The fork's own replacement of every one of `mounts`, for one fork running as `forkUser`: a writer-free read-only volume
- * as itself, any other mount as a clone, whose volume is appended to `clones`.
+ * as itself, any other mount as a clone, whose volume is appended to `clones`. Every mount is copied at once, each by its
+ * own helper; a failure rejects only after every copy ended, so the caller reaps volumes no helper still fills.
  */
 export async function cloneForkAppMounts(
   io: AttachForkVolumeIo & { readonly exec: DbPlantExecutor },
@@ -59,12 +61,9 @@ export async function cloneForkAppMounts(
     ownForkRoles: OWN_FORK_ROLES,
     protectedIds: new Set([primary.id]),
   })
-  const own: ForkOwnMount[] = []
-  for (const live of mounts) {
-    if (live.kind === 'volume' && live.readOnly && shareable.has(live.name)) {
-      own.push({ live, value: `type=volume,source=${live.name},target=${live.target},readonly` })
-      continue
-    }
+  const ownOf = async (live: AttachMount): Promise<ForkOwnMount> => {
+    if (live.kind === 'volume' && live.readOnly && shareable.has(live.name))
+      return { live, value: `type=volume,source=${live.name},target=${live.target},readonly` }
     const volumeName = labDataVolumeName(runId, 'fork', randomBytes(4).toString('hex'))
     const into: LabPrimaryVolume = {
       kind: 'volume',
@@ -74,6 +73,7 @@ export async function cloneForkAppMounts(
       baselineVolume: null,
       user,
     }
+    // Runs up to its first engine call before the next mount starts: `clones` and the run record keep mount order.
     const labels = await createForkCloneVolume(io, { runId, into }, clones, signal)
     const source =
       live.kind === 'volume' ? `type=volume,source=${live.name}` : `type=bind,source=${live.source}`
@@ -81,9 +81,9 @@ export async function cloneForkAppMounts(
     const copy = { volumeName, user, source, imageName, labels, context }
     await copyMountIntoLabVolumeClone(io.docker, copy, signal)
     const value = mountCloneValue(volumeName, live.target)
-    own.push({ live, value: live.readOnly ? `${value},readonly` : value })
+    return { live, value: live.readOnly ? `${value},readonly` : value }
   }
-  return own
+  return settleForkSteps(mounts.map(ownOf), 'lab fork app mount clones', signal)
 }
 
 /**

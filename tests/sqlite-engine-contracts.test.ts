@@ -9,7 +9,7 @@
  *     closed.
  *   - Isolation: two forks staged from one `S_0` write through their own WAL / SHM files; neither sees the other's
  *     writes nor live's post-snapshot writes, and live never sees a fork's.
- *   - Journal swap: `installForkSqliteSnapshot` (drop the live `-wal` / `-shm` / `-journal`, then move `S_0` over the
+ *   - Journal swap: `copyIntoLabVolumeClone` (drop the live `-wal` / `-shm` / `-journal`, then move `S_0` over the
  *     live path) opens exactly `S_0`; keeping the stale live WAL instead replays live's post-snapshot rows into the
  *     fork, which is why the drop step exists.
  *   - Write / rollback parity: a rolled-back fork transaction leaves `S_0` content intact, and the same committed write
@@ -43,7 +43,7 @@ import {
   removeAttachSqliteFork,
   stageAttachSqliteFork,
 } from '../src/server/runtime/lab/lab-attach-sqlite-stage.ts'
-import { installForkSqliteSnapshot } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
+import { copyIntoLabVolumeClone } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-base.ts'
 
@@ -99,6 +99,7 @@ const primaryExec: DbPlantExecutor = {
 }
 
 const VALUE_FLAGS = new Set([
+  '--name',
   '--network',
   '--user',
   '--cap-drop',
@@ -141,7 +142,7 @@ function volumeHelperEngine(volumes: ReadonlyMap<string, string>): {
     const onHost = (arg: string): string => {
       for (const m of mounts)
         if (arg === m.target || arg.startsWith(`${m.target}/`))
-          return join(m.host, posix.relative(m.target, arg))
+          return `${m.host}${arg.slice(m.target.length)}`
       return arg
     }
     const [entrypoint] = flags.get('--entrypoint') ?? []
@@ -244,7 +245,7 @@ test('isolation: sibling forks of one S_0 write only their own WAL; live and for
   assert.deepEqual(rows(open(t, join(dir, 's0.db'))), s0Rows, 'S_0 itself never moves')
 })
 
-test('journal swap: installForkSqliteSnapshot opens exactly S_0; a kept stale live WAL leaks live state', async t => {
+test('journal swap: copyIntoLabVolumeClone opens exactly S_0; a kept stale live WAL leaks live state', async t => {
   const root = scratchDir(t, 'ksec-swap-')
   const liveVolume = join(root, 'live-volume')
   mkdirSync(liveVolume)
@@ -271,9 +272,15 @@ test('journal swap: installForkSqliteSnapshot opens exactly S_0; a kept stale li
   assert.notEqual(digest(leaked), s0Digest)
   leaked.close()
 
-  const forkHost = cloneOf('fork-volume')
-  const engine = volumeHelperEngine(new Map([['kovo-lab-fork-data', forkHost]]))
-  const forkVolume: LabPrimaryVolume = {
+  const forkHost = join(root, 'fork-volume')
+  mkdirSync(forkHost)
+  const engine = volumeHelperEngine(
+    new Map([
+      ['app-a_data', liveVolume],
+      ['kovo-lab-fork-data', forkHost],
+    ]),
+  )
+  const into: LabPrimaryVolume = {
     kind: 'volume',
     volumeName: 'kovo-lab-fork-data',
     volumeNonce: 'n1',
@@ -281,22 +288,19 @@ test('journal swap: installForkSqliteSnapshot opens exactly S_0; a kept stale li
     baselineVolume: null,
     user: `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
   }
-  await installForkSqliteSnapshot(
+  await copyIntoLabVolumeClone(
     engine.docker,
     {
-      runId: 'run-swap',
-      forkVolume,
-      imageName: 'app-a:latest',
-      liveFile: posix.join(DATA_DIR, 'app.db'),
-      forkFile: posix.join(DATA_DIR, 's0.db'),
+      ...{ into, fromVolume: 'app-a_data', imageName: 'app-a:latest', labels: [], context: 'swap' },
+      content: {
+        kind: 'sqlite_fork',
+        liveFile: posix.join(DATA_DIR, 'app.db'),
+        forkFile: posix.join(DATA_DIR, 's0.db'),
+      },
     },
     AbortSignal.timeout(5_000),
   )
-  assert.deepEqual(
-    engine.calls.map(argv => argv[argv.indexOf('--entrypoint') + 1]),
-    ['rm', 'mv'],
-    'journals drop before S_0 moves over the live path',
-  )
+  assert.equal(engine.calls.length, 1, 'one helper copies, drops the journals and installs S_0')
   assert.deepEqual(readdirSync(forkHost).sort(), ['app.db'])
   const fork = open(t, join(forkHost, 'app.db'))
   assert.equal(digest(fork), s0Digest, 'the fork opens exactly S_0')
