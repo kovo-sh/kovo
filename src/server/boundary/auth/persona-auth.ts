@@ -144,21 +144,13 @@ function mfaAbortMessage(email: string): string {
   return `Authentication aborted: Multi-factor authentication (MFA / second factor) is required for ${email}. Kovo cannot bypass MFA — capture a browser session, import a cookie/token (imported adapter), or use a test account without MFA.`
 }
 
-const MAX_JWT_SCAN_CHARS = 256 * 1024
-const MAX_LINEAR_JWT_LENGTH = 4_096
-
 /**
  * Strictly linear O(N) single-pass JWT candidate scanner (R2-H-23).
  * Visits every character at most once by partitioning input into disjoint `[A-Za-z0-9_.-]+` runs,
- * eliminating quadratic backtracking on crafted `-eyJ...` or dotted inputs.
+ * eliminating quadratic backtracking on crafted `-eyJ...` or dotted inputs. The caller bounds (and reports) the input.
  */
-export function scanJwtCandidatesLinear(
-  text: string,
-  options: { maxInputChars?: number; maxTokenChars?: number; maxCandidates?: number } = {},
-): string[] {
-  const limit = Math.min(text.length, Math.max(0, options.maxInputChars ?? MAX_JWT_SCAN_CHARS))
-  const maxTokenChars = Math.max(64, options.maxTokenChars ?? MAX_LINEAR_JWT_LENGTH)
-  const maxCandidates = Math.max(1, options.maxCandidates ?? 24)
+export function scanJwtCandidatesLinear(text: string): string[] {
+  const limit = text.length
   const out: string[] = []
   let i = 0
   while (i < limit) {
@@ -180,14 +172,13 @@ export function scanJwtCandidatesLinear(
     }
     const len = i - start
     if (extraDot || dot1 === -1 || dot2 === -1) continue
-    if (len < 38 || len > maxTokenChars) continue
+    if (len < 38) continue
     const seg1Len = dot1 - start
     const seg2Len = dot2 - (dot1 + 1)
     const seg3Len = i - (dot2 + 1)
     if (seg1Len < 13 || seg2Len < 13 || seg3Len < 10) continue
     if (!text.startsWith('eyJ', start) || !text.startsWith('eyJ', dot1 + 1)) continue
     out.push(text.slice(start, i))
-    if (out.length >= maxCandidates) break
   }
   return out
 }

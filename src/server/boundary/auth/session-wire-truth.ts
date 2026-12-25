@@ -10,6 +10,7 @@ import {
   ANTI_FORGERY_HEADER_NAMES,
   CREDENTIAL_HEADERS,
 } from '../../core/http/credential-headers.ts'
+import { PERSONA_TOKEN_DISCOVERY_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { bearerToken68 } from '../../core/http/auth-credentials.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -48,14 +49,11 @@ function isWireSessionHeader(name: string): boolean {
   return lower === 'cookie' || ANTI_FORGERY_HEADER_NAMES.includes(lower)
 }
 
-export const OPAQUE_TOKEN_RE = /^[A-Za-z0-9._~+/=-]{16,8192}$/
+/** token68-shaped value of at least 16 chars; no upper bound, so a large bearer is held (and scrubbed) whole. */
+export const OPAQUE_TOKEN_RE = /^[A-Za-z0-9._~+/=-]{16,}$/
 export const KIND_RANK: Record<StorageTokenKind, number> = { access: 0, unknown: 1, id: 2 }
 const byKindRank = (a: StorageTokenCandidate, b: StorageTokenCandidate) =>
   KIND_RANK[a.kind] - KIND_RANK[b.kind]
-/** JSON nesting walked inside one storage value. */
-const MAX_STORAGE_SCAN_DEPTH = 3
-/** Storage values larger than this are never parsed for tokens. */
-const MAX_STORAGE_VALUE_BYTES = 65_536
 
 /** Claims (`token_use` / `typ`) beat key names; `scope`/`scp` marks access, `nonce` without scope marks ID. */
 export function classifyStorageToken(keyPath: string, value: string): StorageTokenKind {
@@ -72,10 +70,20 @@ export function classifyStorageToken(keyPath: string, value: string): StorageTok
   return claims && claims.nonce !== undefined ? 'id' : 'unknown'
 }
 
+/** One pending value of a storage entry's breadth-first walk. */
+interface StorageNode {
+  readonly value: unknown
+  readonly keyPath: string
+  readonly depth: number
+}
+
 /**
  * JWTs under any key, plus opaque values only under an explicit access-token key; best kind first. `storageUrl` is any
  * URL on the storage's origin; candidates are labeled with its `CanonicalOrigin`, and an opaque-origin storage (no
  * tuple origin, e.g. `about:` / `file:`) yields none rather than aliasing every such page onto the shared `"null"`.
+ *
+ * Each entry is walked breadth-first under its own `PERSONA_TOKEN_DISCOVERY_BUDGET` depth / node bound, so one huge
+ * cached document never starves another entry's token; a clipped walk reports `auth.storage_scan.truncated`.
  */
 export function collectStorageTokenCandidates(
   storageUrl: string,
@@ -90,30 +98,55 @@ export function collectStorageTokenCandidates(
     if (!prior || KIND_RANK[kind] < KIND_RANK[prior.kind])
       out.set(value, { origin, keyPath, value, kind })
   }
-  const visit = (value: unknown, keyPath: string, depth: number): void => {
-    if (depth > MAX_STORAGE_SCAN_DEPTH || value === null || value === undefined) return
-    if (Array.isArray(value))
-      return value.forEach((item, index) => visit(item, `${keyPath}[${index}]`, depth + 1))
-    if (typeof value === 'object') {
-      for (const [key, nested] of Object.entries(value as Record<string, unknown>))
-        visit(nested, `${keyPath}.${key}`, depth + 1)
-      return
-    }
-    if (typeof value !== 'string') return
-    const trimmed = value.trim()
-    if (isJwtShaped(trimmed)) return push(keyPath, trimmed)
-    if (classifyStorageToken(keyPath, '') === 'access' && OPAQUE_TOKEN_RE.test(trimmed))
-      return push(keyPath, trimmed)
-    if (/^[{["]/.test(trimmed) && trimmed.length <= MAX_STORAGE_VALUE_BYTES) {
-      try {
-        visit(JSON.parse(trimmed), keyPath, depth + 1)
-      } catch {
-        /* plain string, not JSON */
+  const { maxDepth, maxNodes } = PERSONA_TOKEN_DISCOVERY_BUDGET
+  let truncatedEntries = 0
+  for (const [entryKey, entryValue] of entries) {
+    const queue: StorageNode[] = [{ value: entryValue, keyPath: entryKey, depth: 0 }]
+    let nodes = 0
+    let truncated = false
+    // `queue` grows while it is iterated: children are appended, so shallow nodes are always read first.
+    for (const { value, keyPath, depth } of queue) {
+      if (value === null || value === undefined) continue
+      if (nodes >= maxNodes) {
+        truncated = true
+        break
+      }
+      if (depth > maxDepth) {
+        truncated = true
+        continue
+      }
+      nodes += 1
+      if (Array.isArray(value)) {
+        for (const [index, item] of value.entries())
+          queue.push({ value: item, keyPath: `${keyPath}[${index}]`, depth: depth + 1 })
+      } else if (typeof value === 'object') {
+        for (const [key, nested] of Object.entries(value))
+          queue.push({ value: nested, keyPath: `${keyPath}.${key}`, depth: depth + 1 })
+      } else if (typeof value === 'string') {
+        const trimmed = value.trim()
+        const opaqueAccess = () =>
+          classifyStorageToken(keyPath, '') === 'access' && OPAQUE_TOKEN_RE.test(trimmed)
+        if (isJwtShaped(trimmed) || opaqueAccess()) {
+          push(keyPath, trimmed)
+        } else if (/^[{["]/.test(trimmed)) {
+          try {
+            queue.push({ value: JSON.parse(trimmed), keyPath, depth: depth + 1 })
+          } catch {
+            /* plain string, not JSON */
+          }
+        }
       }
     }
+    if (truncated) truncatedEntries += 1
   }
-  for (const [key, value] of entries) {
-    if (typeof value === 'string' && value.length <= MAX_STORAGE_VALUE_BYTES) visit(value, key, 0)
+  if (truncatedEntries > 0) {
+    // Counts only: a storage key can itself carry a user identifier.
+    console.warn(
+      JSON.stringify({
+        type: 'auth.storage_scan.truncated',
+        ...{ origin, truncatedEntries, maxDepth, maxNodes },
+      }),
+    )
   }
   return [...out.values()].sort(byKindRank)
 }
@@ -232,7 +265,7 @@ export async function harvestStorageTokenCandidates(page: {
         for (let i = 0; i < store.length; i += 1) {
           const key = store.key(i)
           const value = key ? store.getItem(key) : null
-          if (key && value && value.length <= 65_536) dump.push([key, value])
+          if (key && value) dump.push([key, value])
         }
       }
       return dump
