@@ -119,6 +119,29 @@ test('a low burst never takes the rotation turn from a higher lane; it rides, le
   assert.deepEqual(names(aged.picked), ['agents/l1'])
 })
 
+test('a drum batch fills its spare slots down to low instead of leaving a low burst waiting', () => {
+  const drum = {
+    branch: 'agents/drum',
+    priority: 'high',
+    drum: { kind: 'feeds', drumId: 'd1' },
+    enqueuedAt: at(0),
+  }
+  const ready = [
+    { branch: 'agents/l1', priority: 'low', enqueuedAt: at(10) },
+    { branch: 'agents/l2', priority: 'low', enqueuedAt: at(9) },
+    { branch: 'agents/norm', priority: 'normal', enqueuedAt: at(1) },
+    drum,
+  ]
+  const sel = selectPriorityBatch(ready, null, 3, AGING, 'd1')
+  assert.equal(sel.kind, 'drum')
+  assert.deepEqual(names(sel.picked), ['agents/drum', 'agents/norm', 'agents/l1'])
+  assert.deepEqual(
+    names(sel.piggybacked),
+    ['agents/norm', 'agents/l1'],
+    'ejected first on a red gate',
+  )
+})
+
 test('real queue claim: the boosted ticket leads an adaptive-size batch instead of a one-branch batch', (t: TestContext) => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-mtq-spare-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

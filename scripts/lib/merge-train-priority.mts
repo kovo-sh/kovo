@@ -18,7 +18,7 @@
  * review, red lock and every gate still apply to the P0 batch.
  * Drum lane (TOC-SYSTEMS-V2: b): a ticket enqueued `high` that feeds the ACTIVE value-stream drum
  * (merge-train-drum.mts) claims in its own `drum` lane: critical > drum > high > normal > low. A drum batch holds the
- * drum tickets first, then piggybacked `high`, then `normal` tickets; a P0 batch piggybacks drum feeders before
+ * drum tickets first, then piggybacked `high`, `normal`, then `low` tickets; a P0 batch piggybacks drum feeders before
  * plain highs. With no active drum (or no ready feeder) selection is exactly the four-lane one.
  * Starvation guard: when tickets ranked below the previous claimed batch's lane are ready, the next batch is the
  * lane of the OLDEST such ticket, so every lane down to `normal` gets a turn after at most one batch per higher lane.
@@ -166,9 +166,9 @@ export type LaneSelection<T> =
       readonly kind: 'drum'
       readonly lane: 'drum'
       readonly drumId: string
-      /** Claim order: the drum tickets first, then the piggybacked `high`, then `normal` tickets. */
+      /** Claim order: the drum tickets first, then the piggybacked `high`, `normal`, then `low` tickets. */
       readonly picked: readonly T[]
-      /** The `high` / `normal` tickets filling the drum batch's spare slots (a suffix of `picked`). */
+      /** The `high` / `normal` / `low` tickets filling the drum batch's spare slots (a suffix of `picked`). */
       readonly piggybacked: readonly T[]
     }
 
@@ -242,13 +242,14 @@ export function selectPriorityBatch<T extends LaneClassified>(
   const inLane = ready.filter(e => laneOf(e) === lane)
   if (lane === 'drum') {
     // Drum batch: the drum tickets (all enqueued `high`, never boosted) lead; spare slots go to tickets enqueued
-    // `high`, then `normal` (oldest first; piggybacked, ejected first on a red gate by merge-batch).
+    // `high`, `normal`, then `low` (oldest first; piggybacked, ejected first on a red gate by merge-batch).
     if (activeDrum === null) throw new Error('merge-train drum lane without an active drum')
     const own = inLane.slice(0, max)
     const rest = ready.filter(e => !inLane.includes(e))
     const piggybacked = [
       ...rest.filter(e => entryPriority(e) === 'high'),
       ...rest.filter(e => entryPriority(e) === 'normal'),
+      ...rest.filter(e => entryPriority(e) === 'low'),
     ].slice(0, max - own.length)
     return { kind: 'drum', lane, drumId: activeDrum, picked: [...own, ...piggybacked], piggybacked }
   }
