@@ -10,13 +10,17 @@ import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { projectSourceCase } from '../src/server/verify/policy-corroboration/source-only-case.ts'
-import { NO_RUN_AUTHORITY, type RunAuthority, authorityFlipReader,
+import {
+  NO_RUN_AUTHORITY,
+  type RunAuthority,
+  authorityFlipReader,
   authorityFlipsOf,
   flipReaching,
   PERSONA_AUTHORITY_CHANGED,
   SEALED_GRANT_BEFORE_PROBE,
   statePollutionOf,
-  type AuthorityRow, } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+  type AuthorityRow,
+} from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   selectUnifiedReviewCandidates,
@@ -201,17 +205,17 @@ describe('2. a persona authority flip', () => {
   })
 
   test('through the production snapshot source: only the reached lead carries the flip', () => {
-    const judge = (
-      rows: readonly AuthorityRow[],
-      sealed: KernelInputSnapshotV1 = capsule(),
-    ) => {
+    const judge = (rows: readonly AuthorityRow[], sealed: KernelInputSnapshotV1 = capsule()) => {
       const storage = {
         findingsRepo: { listRunBrokerOriginRows: () => rows },
         getExchange: bodylessExchange,
         listKernelInputSnapshots: () => [{ id: 'kis-1', snapshotJson: JSON.stringify(sealed) }],
         createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
       }
-      return reviewedWitness(storage, 'run-1', { kisSnapshotId: 'kis-1', admitClass: 'premise_gap' })
+      return reviewedWitness(storage, 'run-1', {
+        kisSnapshotId: 'kis-1',
+        admitClass: 'premise_gap',
+      })
     }
     assert.equal(judge(flipOn(DOC)).pollution?.code, PERSONA_AUTHORITY_CHANGED)
     assert.equal(judge(flipOn('/api/billing/2')).pollution, null)

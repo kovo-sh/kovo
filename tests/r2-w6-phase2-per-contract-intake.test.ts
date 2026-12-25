@@ -244,7 +244,12 @@ test('the live run threads the class from the sink and the store into the review
   const cite = { path: 'src/docs.js', startLine: 1, endLine: 1, role: 'unguarded_path' }
   const review = startPostLoopReview(
     session,
-    { leads: storage.listVerificationLeadsForRun(runId).filter(l => l.operatorDisposition !== 'dismissed'), evidence: readRunEvidence(session.graph, runId, session.confirmedOperations) },
+    {
+      leads: storage
+        .listVerificationLeadsForRun(runId)
+        .filter(l => l.operatorDisposition !== 'dismissed'),
+      evidence: readRunEvidence(session.graph, runId, session.confirmedOperations),
+    },
     (s, plan, intake, wall) =>
       startTier2JudgedPass(s, plan, intake, wall, () => ({
         kind: 'bound',

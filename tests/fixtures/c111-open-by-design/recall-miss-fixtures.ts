@@ -156,15 +156,18 @@ const settingsWrite = (id: string, code: string, probeStatus: number): SealedKis
   ])
 
 let bx = 0
-const ex = (persona: string | null, status: number, path: string): RunWireSummary => wireSummariesOf([{
-  id: `rm-bx-${++bx}`,
-  origin: RECALL_MISS_ORIGIN,
-  finalOrigin: RECALL_MISS_ORIGIN,
-  method: 'GET',
-  pathAndQuery: path,
-  personaHandle: persona,
-  status,
-}])[0]!
+const ex = (persona: string | null, status: number, path: string): RunWireSummary =>
+  wireSummariesOf([
+    {
+      id: `rm-bx-${++bx}`,
+      origin: RECALL_MISS_ORIGIN,
+      finalOrigin: RECALL_MISS_ORIGIN,
+      method: 'GET',
+      pathAndQuery: path,
+      personaHandle: persona,
+      status,
+    },
+  ])[0]!
 
 export const rpcInput = (id: string): string =>
   `input=${encodeURIComponent(JSON.stringify({ id }))}`
@@ -183,17 +186,16 @@ const rpcRead = (id: string): SealedKisRow =>
     { id: `${id}-anon`, method: 'GET', path: '/api/rpc/doc.get', status: 401, persona: null },
   ])
 
-const broker = (
-  pathAndQuery: string,
-  personaHandle: string,
-  status: number,
-): RunWireSummary => wireSummariesOf([{
-  origin: RECALL_MISS_ORIGIN,
-  method: 'GET',
-  pathAndQuery,
-  personaHandle,
-  status,
-}])[0]!
+const broker = (pathAndQuery: string, personaHandle: string, status: number): RunWireSummary =>
+  wireSummariesOf([
+    {
+      origin: RECALL_MISS_ORIGIN,
+      method: 'GET',
+      pathAndQuery,
+      personaHandle,
+      status,
+    },
+  ])[0]!
 
 const HISTORY = '/api/rpc/doc.history'
 const COMMENTS = '/api/rpc/doc.comments'

@@ -29,13 +29,15 @@ const denialsOf = (
   lead = LEAD,
 ) =>
   observedDenialIndexOf({
-    rows: wireSummariesOf(hits.map(([personaHandle, status, pathAndQuery]): BrokerExchangeOriginLike => ({
-      origin: ORIGIN,
-      method,
-      pathAndQuery,
-      personaHandle,
-      status,
-    }))),
+    rows: wireSummariesOf(
+      hits.map(([personaHandle, status, pathAndQuery]): BrokerExchangeOriginLike => ({
+        origin: ORIGIN,
+        method,
+        pathAndQuery,
+        personaHandle,
+        status,
+      })),
+    ),
     routes: templates.map(pathTemplate => ({ origin: ORIGIN, method, pathTemplate })),
     personas: PERSONAS,
   })(lead)

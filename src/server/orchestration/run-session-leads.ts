@@ -22,7 +22,10 @@ import type {
   VerificationLeadInput,
 } from '../storage/repos/verification-leads.ts'
 import { leadOrigin } from '../verify/leads/explore-lead-admission.ts'
-import { confirmedOperationOfCapsule, type LedgerOperation } from '../verify/leads/lead-admission.ts'
+import {
+  confirmedOperationOfCapsule,
+  type LedgerOperation,
+} from '../verify/leads/lead-admission.ts'
 import { readKernelInputSnapshot } from '../verify/replay/kernel-input-snapshot.ts'
 import type { RunEvidence } from './run-evidence.ts'
 

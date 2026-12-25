@@ -48,11 +48,7 @@ import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operat
 import { foldStatus, outcomeIsAuthDenial } from '../../protocol/wire-outcome.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
-import type {
-  KernelInputSnapshotV1,
-  KisFact,
-  KisPersona,
-} from '../replay/kernel-input-snapshot.ts'
+import type { KernelInputSnapshotV1, KisFact, KisPersona } from '../replay/kernel-input-snapshot.ts'
 import { kisLosslessPathOf, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { redactKeepingCanaries } from '../replay/kis-wire-fidelity.ts'
 import {

@@ -635,13 +635,8 @@ test('(7) a real store and kernel: only a grant or handle that can reach an expl
       ...{ admitClass: 'explore_unproved', kisSnapshotId: null, evidence: {} },
       exchangeIds: READS.map(h => at(h).exchangeId),
     } as unknown as StoredVerificationLead
-    const personas = new Map(
-      handles.map(h => [h, { privilege: 'member', tenantRef: tenantOf(h) }]),
-    )
-    return [
-      verdict.reason,
-      settledKindOf(reviewedWitness(storage, run.id, lead, personas).wire),
-    ]
+    const personas = new Map(handles.map(h => [h, { privilege: 'member', tenantRef: tenantOf(h) }]))
+    return [verdict.reason, settledKindOf(reviewedWitness(storage, run.id, lead, personas).wire)]
   }
 
   let activated = 0

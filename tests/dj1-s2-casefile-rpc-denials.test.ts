@@ -110,7 +110,11 @@ test('TP-1: the probed-object RPC 403 after an unrelated 403 is kept; cross-cred
     row('GET', '/api/docs/target-1', 'member_a_token', 403),
     row('GET', '/api/docs/target-1', 'owner_a', 200),
   ]
-  const facts = observedDenialIndexOf({ rows: wireSummariesOf(rows), routes: ROUTES, personas: PERSONAS })(lead)
+  const facts = observedDenialIndexOf({
+    rows: wireSummariesOf(rows),
+    routes: ROUTES,
+    personas: PERSONAS,
+  })(lead)
   assert.deepEqual(
     facts.map(f => `${f.routeTemplate} ${f.refused.persona.handle} ${f.refused.path}`),
     [
@@ -167,7 +171,11 @@ test('clean twin: a public resource served to everyone yields zero denials; othe
     row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, h, 200),
     row('GET', '/api/docs/target-1', h, 200),
   ])
-  const open = observedDenialIndexOf({ rows: wireSummariesOf(served), routes: ROUTES, personas: PERSONAS })(lead)
+  const open = observedDenialIndexOf({
+    rows: wireSummariesOf(served),
+    routes: ROUTES,
+    personas: PERSONAS,
+  })(lead)
   assert.deepEqual(open, [], 'no refusal recorded: nothing fabricated')
   assert.ok(!projectDefenseCaseFile(docOf(open)).includes('observed denials'))
 
@@ -177,7 +185,11 @@ test('clean twin: a public resource served to everyone yields zero denials; othe
     row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'member_b', 403),
     row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'member_a', 200),
   ]
-  const facts = observedDenialIndexOf({ rows: wireSummariesOf(nonPeer), routes: ROUTES, personas: PERSONAS })(lead)
+  const facts = observedDenialIndexOf({
+    rows: wireSummariesOf(nonPeer),
+    routes: ROUTES,
+    personas: PERSONAS,
+  })(lead)
   assert.equal(facts.length, 2, 'both refusals are indexed run-wide')
   assert.deepEqual(
     docOf(facts).observedDenials.map(d => d.refused.party.unverifiedConfigRole),
@@ -190,7 +202,11 @@ test('clean twin: a public resource served to everyone yields zero denials; othe
     row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'owner_a', 403),
     row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'member_b', 200),
   ]
-  const up = observedDenialIndexOf({ rows: wireSummariesOf(superior), routes: ROUTES, personas: PERSONAS })(lead)
+  const up = observedDenialIndexOf({
+    rows: wireSummariesOf(superior),
+    routes: ROUTES,
+    personas: PERSONAS,
+  })(lead)
   assert.deepEqual(
     docOf(up).observedDenials.map(d => d.refused.party.unverifiedConfigRole),
     ['owner'],

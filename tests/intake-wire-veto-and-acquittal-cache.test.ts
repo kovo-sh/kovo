@@ -134,7 +134,10 @@ function besideLead(
   const intake = selectUnifiedReviewCandidates(
     {
       leads: [storedLeadOf('veto', wire!)],
-      witnessesOf: () => ({ readable: [leadWitness(storedLeadOf('veto', wire!), snapshot)], complete: true }),
+      witnessesOf: () => ({
+        readable: [leadWitness(storedLeadOf('veto', wire!), snapshot)],
+        complete: true,
+      }),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects,

@@ -372,9 +372,7 @@ function censusTrace(storage: Store, trace: CensusTrace): CensusRow {
     runId,
     createConfirmedOperationLedger(),
   )
-  const snapshotOf = (
-    witness: Parameters<typeof witnessLead>[2],
-  ): KernelInputSnapshotV1 | null => {
+  const snapshotOf = (witness: Parameters<typeof witnessLead>[2]): KernelInputSnapshotV1 | null => {
     const lead = witnessLead(trace, runId, witness)
     return evidence.snapshotOf(lead, ownWitnessRefOf(lead), personas)
   }
@@ -397,7 +395,8 @@ function censusTrace(storage: Store, trace: CensusTrace): CensusRow {
           ? { bucket: 'T1_already_fixed', evidence: 'kernel_replay_confirms', source: 'capsule' }
           : {
               ...classifyWitness(snapshot, probe, statePollutionOf(snapshot, evidence.authority)),
-              source: 'capsule' },
+              source: 'capsule',
+            },
       )
     }
 

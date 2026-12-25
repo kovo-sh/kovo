@@ -15,9 +15,7 @@ import {
   isHardDropRejectClass,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
-import {
-  selectUnprovedExploreLeads,
-} from '../src/server/verify/leads/explore-lead-admission.ts'
+import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
 import {
   createWireLeadAccumulator,
   selectWireLeads,

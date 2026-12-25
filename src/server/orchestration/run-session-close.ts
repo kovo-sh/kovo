@@ -451,9 +451,7 @@ export function closeRunSession(
   const settledLeads =
     standing === null
       ? undefined
-      : guard('settle_review_leads', () =>
-          settleRunSessionLeads(graph, run, evidence),
-        )
+      : guard('settle_review_leads', () => settleRunSessionLeads(graph, run, evidence))
   const releaseLiveTargets = (): Promise<void> => {
     guard('release_world_state', () => releaseV9RunWorldState(run.id, session.wireCatalog))
     guard('dispose_clones', disposeClones)

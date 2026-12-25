@@ -14,14 +14,8 @@ import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
-import {
-  selectUnprovedExploreLeads,
-} from '../src/server/verify/leads/explore-lead-admission.ts'
-import {
-  
-  selectWireLeads,
-  type SealedKisRow,
-} from '../src/server/verify/leads/lead-admission.ts'
+import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
+import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { reviewedWitness, evidenceOf } from './helpers/lead-witness.ts'

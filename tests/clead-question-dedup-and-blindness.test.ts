@@ -337,7 +337,10 @@ test('the live run stores every actor scope of one operation when the untagged c
   const cite = { path: 'src/orders.js', startLine: 1, endLine: 1 }
   const review = startPostLoopReview(
     session,
-    { leads: storage.listVerificationLeadsForRun(runId), evidence: evidenceOf(session.graph, runId) },
+    {
+      leads: storage.listVerificationLeadsForRun(runId),
+      evidence: evidenceOf(session.graph, runId),
+    },
     (s, plan, intake, wall) =>
       startTier2JudgedPass(s, plan, intake, wall, () => ({
         kind: 'bound',

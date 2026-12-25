@@ -11,9 +11,7 @@
 import { WIRE_ONLY } from './helpers/review-offer.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import {
-  selectUnprovedExploreLeads,
-} from '../src/server/verify/leads/explore-lead-admission.ts'
+import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
 import {
   createWireLeadAccumulator,
   selectWireLeads,

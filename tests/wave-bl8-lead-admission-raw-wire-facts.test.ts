@@ -9,9 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  selectUnprovedExploreLeads,
-} from '../src/server/verify/leads/explore-lead-admission.ts'
+import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
 import {
   selectWireLeads,
   type SealedKisRow,

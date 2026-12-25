@@ -317,15 +317,17 @@ export function loopbackKisCapture(origin: string, personas: readonly LoopbackPe
  * and status. The same rows feed the explore lead intake and the Tier 2 observed-denial index.
  */
 export const loopbackBrokerOriginRows = (factLog: HostFactLog): RunWireSummary[] =>
-  wireSummariesOf(factLog.orderedExchanges().map(x => ({
-    id: x.exchangeId,
-    origin: x.origin,
-    finalOrigin: x.origin,
-    method: x.method,
-    pathAndQuery: x.pathAndQuery,
-    personaHandle: x.actor === null || x.actor === 'anonymous' ? null : x.actor,
-    status: x.status,
-  })))
+  wireSummariesOf(
+    factLog.orderedExchanges().map(x => ({
+      id: x.exchangeId,
+      origin: x.origin,
+      finalOrigin: x.origin,
+      method: x.method,
+      pathAndQuery: x.pathAndQuery,
+      personaHandle: x.actor === null || x.actor === 'anonymous' ? null : x.actor,
+      status: x.status,
+    })),
+  )
 
 // =====================================================================================================================
 // Decoy zoo: one clean-twin multi-route app combining the common false-positive decoy shapes (benign synthetic routes)

@@ -74,7 +74,11 @@ async function fixture(t: TestContext) {
       runId: run.id,
     }).saved,
   )
-  settleRunSessionLeads({ storage, trace: createSeamTrace() }, { id: run.id }, evidenceOf({ storage, trace: createSeamTrace() }, run.id))
+  settleRunSessionLeads(
+    { storage, trace: createSeamTrace() },
+    { id: run.id },
+    evidenceOf({ storage, trace: createSeamTrace() }, run.id),
+  )
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const recording = new Proxy(storage, {
     get(target, prop) {

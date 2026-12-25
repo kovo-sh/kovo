@@ -419,7 +419,10 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
   const cite = { path: 'src/docs.js', startLine: 1, endLine: 1 }
   const review = startPostLoopReview(
     session,
-    { leads: storage.listVerificationLeadsForRun(runId), evidence: evidenceOf(session.graph, session.run.id) },
+    {
+      leads: storage.listVerificationLeadsForRun(runId),
+      evidence: evidenceOf(session.graph, session.run.id),
+    },
     (s, plan, intake, wall) =>
       startTier2JudgedPass(s, plan, intake, wall, () => ({
         kind: 'bound',

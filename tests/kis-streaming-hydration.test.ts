@@ -31,7 +31,6 @@ import {
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { pinRepoIntake } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
-  
   createWireLeadAccumulator,
   selectWireLeads,
   type SealedKisRow,

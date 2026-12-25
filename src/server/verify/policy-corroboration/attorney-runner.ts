@@ -31,11 +31,7 @@
 import { createHash } from 'node:crypto'
 import type { NamedSecret } from '../../redact.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
-import {
-  alternateWitnessRefsOf,
-  ownWitnessRefOf,
-  type StoredWitnessRef,
-} from '../../../lead.ts'
+import { alternateWitnessRefsOf, ownWitnessRefOf, type StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { runBoundedParallel } from '../../core/budgets/run-safety-budgets-parallel.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
@@ -72,11 +68,7 @@ import {
   type LabelPermutation,
 } from './reviewer-reply.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
-import {
-  sealedAcquittalKeyOf,
-  sourceAcquittalKeyOf,
-  withoutAcquitted,
-} from './acquittal-cache.ts'
+import { sealedAcquittalKeyOf, sourceAcquittalKeyOf, withoutAcquitted } from './acquittal-cache.ts'
 import {
   settleTier2Assessment,
   thinWireGapOf,
@@ -691,7 +683,8 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
   // Sealed conversations. They are queued first, so every one is under way before a source-only case waits on it.
   const settling: { sealed: SealedBrief; outcome: Promise<LeadJudgedOutcome> }[] = []
   // Source-only cases under way: two of one operation and question are argued one after the other, in queue order.
-  const reviewing: { subject: SourceReviewSubject; vulnClass: string; outcome: SourceOutcome }[] = []
+  const reviewing: { subject: SourceReviewSubject; vulnClass: string; outcome: SourceOutcome }[] =
+    []
   const argueSource = async (c: SourceBrief, earlier: readonly SourceOutcome[]) => {
     const question = reviewedQuestionOf(c.case.vulnClass)
     const sameReview = await Promise.all(

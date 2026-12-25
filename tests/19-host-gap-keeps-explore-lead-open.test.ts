@@ -8,9 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  selectUnprovedExploreLeads,
-} from '../src/server/verify/leads/explore-lead-admission.ts'
+import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
 import { createWireLeadAccumulator } from '../src/server/verify/leads/lead-admission.ts'
 import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
 import type {
@@ -80,7 +78,10 @@ const intake = (snapshot: KernelInputSnapshotV1) => {
   const acc = createWireLeadAccumulator()
   acc.add({ id: 'kis-1', snapshot })
   const attempted = acc.attemptedOperations()
-  return { attempted, ...selectUnprovedExploreLeads({ rows: wireSummariesOf(EXPLORE), attempted, confirmed: [] }) }
+  return {
+    attempted,
+    ...selectUnprovedExploreLeads({ rows: wireSummariesOf(EXPLORE), attempted, confirmed: [] }),
+  }
 }
 
 test('TP: a host_gap capsule settles no attempt and keeps the explore_unproved lead open', () => {

@@ -163,7 +163,11 @@ async function recordRun(
   })
   const snapshot = JSON.parse(strippedSnapshotRow().snapshotJson)
   assert.ok(saveKernelInputSnapshot(storage, snapshot, { runId }).saved)
-  settleRunSessionLeads({ storage, trace: createSeamTrace() }, { id: runId }, evidenceOf({ storage, trace: createSeamTrace() }, runId))
+  settleRunSessionLeads(
+    { storage, trace: createSeamTrace() },
+    { id: runId },
+    evidenceOf({ storage, trace: createSeamTrace() }, runId),
+  )
   const post = bindSwarmLeadPersistence(storage, storage.run(runId), [])
   for (const [route, oracle, text] of BOARD)
     post({

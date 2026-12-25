@@ -145,7 +145,11 @@ async function storeWithLead(t: TestContext) {
   const { run } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
   const snapshot = JSON.parse(strippedSnapshotRow().snapshotJson) as KernelInputSnapshotV1
   assert.ok(saveKernelInputSnapshot(storage, snapshot, { runId: run.id }).saved)
-  settleRunSessionLeads({ storage, trace: createSeamTrace() }, { id: run.id }, evidenceOf({ storage, trace: createSeamTrace() }, run.id))
+  settleRunSessionLeads(
+    { storage, trace: createSeamTrace() },
+    { id: run.id },
+    evidenceOf({ storage, trace: createSeamTrace() }, run.id),
+  )
   assert.equal(storage.listVerificationLeadsForRun(run.id, { disposition: 'open' }).length, 1)
   return { storage, runId: run.id }
 }

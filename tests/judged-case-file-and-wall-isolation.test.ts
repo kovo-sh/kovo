@@ -448,7 +448,11 @@ const rotateLead = {
 } as StoredVerificationLead
 
 test('6. observed denials: actor + same-tenant peers of every rank, one per route, neutral claim tokens, P2 byte-identity', () => {
-  const denialsOf = observedDenialIndexOf({ rows: wireSummariesOf(BROKER_ROWS), routes: ROUTES, personas: PERSONAS })
+  const denialsOf = observedDenialIndexOf({
+    rows: wireSummariesOf(BROKER_ROWS),
+    routes: ROUTES,
+    personas: PERSONAS,
+  })
   const facts = denialsOf(rotateLead)
   assert.deepEqual(
     facts.map(
@@ -625,7 +629,11 @@ test('6b. a denial party carries the typed privilege tier, never the free-text r
     ],
     ['auditor_b', { roleLabel: 'owner', privilege: null, tenantRef: 'tenant-b' }],
   ])
-  const [fact] = observedDenialIndexOf({ rows: wireSummariesOf(BROKER_ROWS), routes: ROUTES, personas })(rotateLead)
+  const [fact] = observedDenialIndexOf({
+    rows: wireSummariesOf(BROKER_ROWS),
+    routes: ROUTES,
+    personas,
+  })(rotateLead)
   assert.equal(
     fact?.refused.persona.role,
     'member',

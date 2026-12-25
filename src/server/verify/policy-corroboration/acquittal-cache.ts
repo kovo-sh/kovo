@@ -29,7 +29,10 @@ import {
 function witnessIdsOf(lead: StoredVerificationLead): readonly string[] {
   if (lead.kisSnapshotId === null) return lead.exchangeIds
   const alternates = alternateWitnessRefsOf(lead) ?? []
-  return [lead.kisSnapshotId, ...alternates.flatMap(r => ('kisSnapshotId' in r ? r.kisSnapshotId : []))]
+  return [
+    lead.kisSnapshotId,
+    ...alternates.flatMap(r => ('kisSnapshotId' in r ? r.kisSnapshotId : [])),
+  ]
 }
 
 const keyOf = (

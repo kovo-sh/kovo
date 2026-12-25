@@ -492,34 +492,31 @@ export async function startTier2JudgedPass(
     const reviewAll = async (): Promise<PassEnd> => {
       const routes = judgedRoutesOf(session)
       const settling = runTier2JudgedPass({
-          repo,
-          leads,
-          source: { ...sourceFactsOf(session, plan, routes), record: recordSource },
-          snapshotOf: (lead, witness) => evidence.snapshotOf(lead, witness, session.personas),
-          authority: evidence.authority,
-          observedDenialsOf: observedDenialsIn(routes),
-          personaLabelOf: handle => {
-            const persona = session.personas.get(handle)
-            return persona === undefined
-              ? null
-              : personaLabelOf(persona.roleLabel, [
-                  persona.secret,
-                  ...(persona.secretHistory ?? []),
-                ])
-          },
-          record,
-          onAbstain,
-          attorney,
-          liveness: LEXICAL_SPAN_LIVENESS,
-          random: { kind: 'crypto' },
-          secrets: session.secrets,
-          effects: {
-            runId: session.run.id,
-            port: session.graph.storage.sealedEffectFacts.port(),
-          },
-          lanes: session.run.workerConcurrency,
-          signal,
-        })
+        repo,
+        leads,
+        source: { ...sourceFactsOf(session, plan, routes), record: recordSource },
+        snapshotOf: (lead, witness) => evidence.snapshotOf(lead, witness, session.personas),
+        authority: evidence.authority,
+        observedDenialsOf: observedDenialsIn(routes),
+        personaLabelOf: handle => {
+          const persona = session.personas.get(handle)
+          return persona === undefined
+            ? null
+            : personaLabelOf(persona.roleLabel, [persona.secret, ...(persona.secretHistory ?? [])])
+        },
+        record,
+        onAbstain,
+        attorney,
+        liveness: LEXICAL_SPAN_LIVENESS,
+        random: { kind: 'crypto' },
+        secrets: session.secrets,
+        effects: {
+          runId: session.run.id,
+          port: session.graph.storage.sealedEffectFacts.port(),
+        },
+        lanes: session.run.workerConcurrency,
+        signal,
+      })
       // The pass built every brief before it returned: no recorded body is held through the conversations.
       releaseEvidence()
       return passEndOf(await settling)

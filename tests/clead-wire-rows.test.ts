@@ -40,7 +40,6 @@ import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { reviewedWitness, evidenceOf } from './helpers/lead-witness.ts'
 
-
 const ORIGIN = 'http://127.0.0.1:4433'
 const JSON_TYPE = { 'content-type': 'application/json' }
 const IN_BAND_REFUSAL = '{"data":null,"errors":[{"extensions":{"code":"FORBIDDEN"}}]}'

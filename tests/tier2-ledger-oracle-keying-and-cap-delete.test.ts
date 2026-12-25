@@ -449,7 +449,11 @@ describe('uncapped Tier 2 lead admission', () => {
         ex(`b${n}`, 'member_b', 403, `/api/r${n}`),
       ]).flat(),
     ]
-    const { leads, drops } = selectUnprovedExploreLeads({ rows: wireSummariesOf(rows), attempted: [], confirmed: [] })
+    const { leads, drops } = selectUnprovedExploreLeads({
+      rows: wireSummariesOf(rows),
+      attempted: [],
+      confirmed: [],
+    })
     assert.equal(leads.length, 21)
     assert.equal(drops.size, 0)
   })

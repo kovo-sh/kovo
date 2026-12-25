@@ -38,10 +38,13 @@ import { RunContext } from '../src/server/run-context.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { NO_RUN_AUTHORITY, authorityTaintReaches,
+import {
+  NO_RUN_AUTHORITY,
+  authorityTaintReaches,
   SEALED_GRANT_BEFORE_PROBE,
   sealedAuthorityTaintOf,
-  statePollutionOf, } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+  statePollutionOf,
+} from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   saveKernelInputSnapshot,
   type KernelInputSnapshotV1,

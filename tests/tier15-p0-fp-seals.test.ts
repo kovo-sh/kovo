@@ -285,13 +285,15 @@ const ROUTES = [
 /** The run's denial index over `[persona, path, status]` GET rows, read for the archive lead. */
 const denialsOf = (rows: readonly (readonly [string, string, number])[]) =>
   observedDenialIndexOf({
-    rows: wireSummariesOf(rows.map(([personaHandle, pathAndQuery, status]) => ({
-      origin: ORIGIN,
-      method: 'GET',
-      pathAndQuery,
-      personaHandle,
-      status,
-    }))),
+    rows: wireSummariesOf(
+      rows.map(([personaHandle, pathAndQuery, status]) => ({
+        origin: ORIGIN,
+        method: 'GET',
+        pathAndQuery,
+        personaHandle,
+        status,
+      })),
+    ),
     routes: ROUTES,
     personas: new Map(
       PERSONAS.map(p => [
