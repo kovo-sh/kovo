@@ -21,9 +21,10 @@
  *      (offline replay) is skipped for a sealed effect; a source-only case has nothing else behind it and abstains.
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2) and a source-only case only through
  * `tier3-verdict-mint.ts` (`source_evidenced`, Tier 3); the two record sinks take different brands. Sealed effects are
- * queued first, and a source-only case waits for the sealed ones on its own operation AND contract: once one of them
- * settled `judged` or was acquitted (`label_intentionally_open`), that contract is not argued again there, while a case of
- * another contract (an injection beside an access-control review) keeps its own review. Every abstain is returned with its full detail (advisory telemetry);
+ * queued first, and a source-only case waits for the sealed ones on its own operation AND question (contract and
+ * actors): once one of them settled `judged` or was acquitted (`label_intentionally_open`), that question is not argued
+ * again there, while a case of another contract (an injection beside an access-control review) or other actors (a
+ * same-tenant role claim beside a cross-tenant review) keeps its own review. Every abstain is returned with its full detail (advisory telemetry);
  * nothing here writes `findings`, reaches the kernel, or changes a confirmed count or CI exit code.
  */
 import { createHash } from 'node:crypto'
@@ -72,7 +73,12 @@ import {
 } from './verdict.ts'
 import { projectSourceCase, sourceReviewerSystemPromptOf } from './source-only-case.ts'
 import type { SealedEffectSource, ThinWireSettlement } from './thin-wire-effect.ts'
-import { reviewedContractOf, type FactScope } from './verdict-facts-shared.ts'
+import {
+  answersQuestion,
+  reviewedQuestionOf,
+  type FactScope,
+  type ReviewedQuestion,
+} from './verdict-facts-shared.ts'
 import {
   settleSourceEvidencedVerdict,
   type SettledSourceEvidence,
@@ -299,7 +305,7 @@ type BriefedCase = {
   | {
       readonly kind: 'sealed_effect'
       readonly lead: StoredVerificationLead
-      readonly contract: string
+      readonly question: ReviewedQuestion
       readonly effect: SealedEffectCase['effect']
       readonly bearing: SealedEffectCase['bearing']
     }
@@ -378,11 +384,11 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
         sourceCases.push(entry.case)
         break
       case 'review': {
-        const { lead, case: sealedCase, contract } = entry
+        const { lead, case: sealedCase, question } = entry
         sealed.push({
           kind: 'sealed_effect',
           lead,
-          contract,
+          question,
           brief: briefOfCase(sealedCase, { leadId: lead.id, network, labels: labelsOf(draw) }),
           probe: spanClaimProbeOf(sealedCase.doc),
           effect: sealedCase.effect,
@@ -630,7 +636,7 @@ const outcomeKey = (o: LeadJudgedOutcome): string => {
   }
 }
 
-/** What the settled sealed reviews of one operation and contract leave a source-only case on it (`null`: its own review). */
+/** What the settled sealed reviews of one operation and question (contract and actors) leave a source-only case on it (`null`: its own review). */
 function sealedExclusionOf(settled: readonly LeadJudgedOutcome[]): SourceReviewExclusion | null {
   if (settled.some(o => o.kind === 'judged')) return 'already_corroborated'
   // An acquittal answered the same question over a live effect: another draw would only fish for a conviction.
@@ -677,10 +683,10 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
         return outcome
       }
       case 'source_only': {
-        const contract = reviewedContractOf(c.case.vulnClass)
+        const question = reviewedQuestionOf(c.case.vulnClass)
         const sameReview = await Promise.all(
           settling.flatMap(({ sealed, outcome }) =>
-            sealed.contract === contract && coversOperation(sealed.lead, c.case.subject)
+            answersQuestion(sealed.question, question) && coversOperation(sealed.lead, c.case.subject)
               ? [outcome]
               : [],
           ),

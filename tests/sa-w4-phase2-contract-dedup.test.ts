@@ -149,8 +149,8 @@ const post = (id: string, oracle: string | null, route = 'GET /api/docs/{id}'): 
   text: `claim ${id}`,
 })
 
-test('F-10 A: a settled live effect takes its same-contract siblings with it, convicted or acquitted', async t => {
-  for (const siblingClass of ['bola', 'intra_tenant_rbac', 'bfla']) {
+test('F-10 A: a settled live effect takes its same-question siblings with it, convicted or acquitted', async t => {
+  for (const siblingClass of ['bola', 'idor', 'cross_tenant_write']) {
     assert.deepEqual(await siblingRun(t, OPEN, siblingClass), {
       argued: ['sealed'],
       outcomes: {
@@ -161,6 +161,17 @@ test('F-10 A: a settled live effect takes its same-contract siblings with it, co
     assert.deepEqual(await siblingRun(t, VIOLATED, siblingClass), {
       argued: ['sealed'],
       outcomes: { judged: 1, 'source_excluded.already_corroborated': 1 },
+    })
+  }
+  // The cross-tenant review settles nothing about a same-tenant role claim on the operation: it is still read.
+  for (const siblingClass of ['intra_tenant_rbac', 'bfla']) {
+    assert.deepEqual(await siblingRun(t, OPEN, siblingClass), {
+      argued: ['sealed', 'sibling'],
+      outcomes: { 'abstain.label_intentionally_open': 1, source_evidenced: 1 },
+    })
+    assert.deepEqual(await siblingRun(t, VIOLATED, siblingClass), {
+      argued: ['sealed', 'sibling'],
+      outcomes: { judged: 1, source_evidenced: 1 },
     })
   }
   // Control: a review that settled nothing is no acquittal, so the source is still read.
