@@ -4,6 +4,7 @@
  * universal candidate predicate in `GENERATED_ROUTE_CAN_SETTLE` (duplicate / non-literal ranks and a missing
  * `canSettle` fail closed). A custody builder `projector/builders/<name>.ts` is listed in `GENERATED_PROJECTOR_SETTLEMENTS`
  * under its snake_case arm and settles that arm, every settlement arm has one, and a settlement under `oracles/` is a stray;
+ * a host-leg module `choreography/<name>.choreography.ts` is listed in `GENERATED_CHOREOGRAPHIES` under its key;
  * invalid builders, key collisions and stray files fail closed, the zero-contention registry check gates
  * index drift, and the merge train regenerates every output. The committed-tree `--check` spawns the real generator
  * process; every temp-root case drives the same exported `main` in-process (a cold spawn reloads the TypeScript parser).
@@ -41,6 +42,7 @@ import type { ResolvedAutoArmerPlan } from '../src/server/verify/coding-prove/au
 import type {
   ArmSettlementTable,
   ArmPreparationIndex,
+  ChoreographyIndex,
 } from '../src/server/verify/coding-prove/oracle-module-contract.ts'
 import { GENERATED_PROJECTOR_SETTLEMENTS } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
 import { GENERATED_ROUTE_SPECS } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
@@ -51,8 +53,10 @@ const GEN = join(REPO, 'scripts', 'gen-oracle-module-index.mts')
 const ORACLES_REL = 'src/server/verify/coding-prove/oracles'
 const BUILDERS_REL = 'src/server/verify/coding-prove/projector/builders'
 const PREPARATIONS_REL = 'src/server/verify/coding-prove/preparations'
+const CHOREOGRAPHY_REL = 'src/server/verify/coding-prove/choreography'
 const SPECS_REL = `${ORACLES_REL}/generated-oracle-specs.ts`
 const SETTLEMENTS_REL = `${ORACLES_REL}/generated-oracle-settlements.ts`
+const CHOREOGRAPHIES_REL = `${ORACLES_REL}/generated-oracle-choreographies.ts`
 /** The runtime import closure of the committed route rows (so a temp root can load the generated index). */
 const ROUTE_ROW_DEPS = [
   // The settlement-kind vocabulary the zero-contention route-branch ratchet reads (`SETTLEMENT_KINDS`).
@@ -122,7 +126,13 @@ function tempRoot(t: TestContext, extra: readonly string[] = []): string {
   const root = mkdtempSync(join(tmpdir(), 'oracle-modules-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   cpSync(join(REPO, ORACLES_REL), join(root, ORACLES_REL), { recursive: true })
-  for (const rel of [BUILDERS_REL, PREPARATIONS_REL, ...ROUTE_ROW_DEPS, ...extra]) {
+  for (const rel of [
+    BUILDERS_REL,
+    PREPARATIONS_REL,
+    CHOREOGRAPHY_REL,
+    ...ROUTE_ROW_DEPS,
+    ...extra,
+  ]) {
     mkdirSync(dirname(join(root, rel)), { recursive: true })
     cpSync(join(REPO, rel), join(root, rel), { recursive: true })
   }
@@ -368,6 +378,57 @@ describe('oracle route index', () => {
       assert.ok(bad.stderr.includes(want), bad.stderr)
   })
 
+  it('auto-registers a choreography module; a misnamed, malformed or twin one fails closed', async t => {
+    const root = tempRoot(t)
+    const put = (name: string, text: string): void =>
+      writeFileSync(join(root, CHOREOGRAPHY_REL, name), text)
+    const module = (hook: string): string =>
+      `export const choreography = { legs: [{ hook: '${hook}', send: async () => {} }] }\n`
+    const others = [read(root, SPECS_REL), read(root, SETTLEMENTS_REL)]
+    put('csrf-bypass.choreography.ts', module('before_settle'))
+    put('tenancy.choreography.ts', module('after_control'))
+    put('legs.ts', 'export const support = 1\n')
+    assert.equal((await runGen(['--root', root, '--check'])).status, 1)
+    const wrote = await runGen(['--root', root, '--write'])
+    assert.equal(wrote.status, 0, wrote.stderr)
+    assert.ok(wrote.stdout.includes('choreographies: csrf_bypass, tenancy'), wrote.stdout)
+    assert.equal((await runGen(['--root', root, '--check'])).status, 0)
+    assert.deepEqual([read(root, SPECS_REL), read(root, SETTLEMENTS_REL)], others)
+    const { GENERATED_CHOREOGRAPHIES: index } = (await import(
+      pathToFileURL(join(root, CHOREOGRAPHIES_REL)).href
+    )) as { GENERATED_CHOREOGRAPHIES: ChoreographyIndex }
+    assert.deepEqual(Object.keys(index), ['csrf_bypass', 'tenancy'])
+    assert.equal(index.csrf_bypass?.legs[0]?.hook, 'before_settle')
+    assert.ok(Object.isFrozen(index))
+
+    const written = read(root, CHOREOGRAPHIES_REL)
+    put('csrf_bypass.choreography.ts', module('before_settle'))
+    put('empty.choreography.ts', 'export const x = 1\n')
+    put('Upper.choreography.ts', module('before_settle'))
+    put('misnamed.ts', module('before_settle'))
+    put('notes.md', 'x\n')
+    mkdirSync(join(root, CHOREOGRAPHY_REL, 'nested'))
+    const bad = await runGen(['--root', root, '--write'])
+    assert.equal(bad.status, 1)
+    for (const want of [
+      "choreography key 'csrf_bypass' is claimed by both csrf-bypass.choreography.ts and csrf_bypass.choreography.ts",
+      `${CHOREOGRAPHY_REL}/empty.choreography.ts: expected exactly one top-level \`export const choreography\`, found 0`,
+      `${CHOREOGRAPHY_REL}/Upper.choreography.ts: not a file named`,
+      `${CHOREOGRAPHY_REL}/misnamed.ts: a module exporting \`choreography\` is named <name>.choreography.ts`,
+      `${CHOREOGRAPHY_REL}/notes.md: not a file named`,
+      `${CHOREOGRAPHY_REL}/nested: not a file named`,
+    ])
+      assert.ok(bad.stderr.includes(want), bad.stderr)
+    assert.equal(read(root, CHOREOGRAPHIES_REL), written)
+  })
+
+  it('a choreography keyed by no arm or sub-oracle is a tsc error', () => {
+    const known = { step_up_bypass: { legs: [] } } satisfies ChoreographyIndex
+    // @ts-expect-error -- neither a settlement arm nor a protocol sub-oracle
+    const unknown = { no_such_oracle: { legs: [] } } satisfies ChoreographyIndex
+    assert.notDeepEqual(known, unknown)
+  })
+
   it('fails closed on every ambiguous layout and never writes the index', async t => {
     const root = tempRoot(t)
     const committed = [read(root, SPECS_REL), read(root, SETTLEMENTS_REL)]
@@ -472,7 +533,7 @@ describe('zero-contention wiring', () => {
   it('the merge train regenerates every per-oracle index output from the discovery root', () => {
     const [kind] = ZERO_CONTENTION_KINDS
     assert.ok(kind)
-    assert.deepEqual(kind.outputs, [SPECS_REL, SETTLEMENTS_REL])
+    assert.deepEqual(kind.outputs, [SPECS_REL, SETTLEMENTS_REL, CHOREOGRAPHIES_REL])
     for (const path of kind.outputs) {
       const row = GENERATED_JSON_REGISTRY.find(r => r.path === path)
       assert.ok(row, `${path} has a merge-train regen row`)
@@ -483,6 +544,7 @@ describe('zero-contention wiring', () => {
       assert.deepEqual(res.regen.host.writes, kind.outputs)
       assert.deepEqual(res.inputs, kind.inputs)
       assert.ok(res.inputs.includes(ORACLES_REL) && res.inputs.includes(BUILDERS_REL))
+      assert.ok(res.inputs.includes(CHOREOGRAPHY_REL))
       assert.equal(res.baseReset, 'none')
       assert.deepEqual(row.check.argv.slice(-2), ['scripts/gen-oracle-module-index.mts', '--check'])
     }

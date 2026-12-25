@@ -23,7 +23,7 @@ import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot
 import { brokerPreProbeParentWitness } from '../src/server/verify/coding-prove/auto-armer/families/rbac.ts'
 import { snapshotPortOn } from '../src/server/verify/coding-prove/prove-db-universe-port.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
-import { parentCollectionOf } from '../src/server/verify/coding-prove/prove-request-targets.ts'
+import { slugSafeParentCollectionOf } from '../src/server/verify/coding-prove/choreography/path-parent.ts'
 import { dump, prove, type Proved } from './helpers/db-create-binding-harness.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
@@ -149,14 +149,14 @@ async function brokeredParent(t: TestContext, item: string, served: (persona: st
 describe('(2) the parent collection keeps the scoping query', () => {
   for (const [item, parent] of PARENTS)
     it(`${item} -> ${parent}`, async t => {
-      assert.equal(parentCollectionOf(item), parent)
+      assert.equal(slugSafeParentCollectionOf(item), parent)
       const { hops } = await brokeredParent(t, item, () => true)
       assert.equal(hops[0]?.split(' ')[1], parent)
     })
 
   it('no collection above the item is still none', () => {
     for (const path of ['/42?org=a', '/', '/?org=a', '/api/items/42#x'])
-      assert.equal(parentCollectionOf(path), null, path)
+      assert.equal(slugSafeParentCollectionOf(path), null, path)
   })
 
   it('a listing that requires its scope pairs the owner 2xx with the member denial', async t => {

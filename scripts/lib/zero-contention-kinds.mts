@@ -50,10 +50,12 @@ export const ZERO_CONTENTION_KINDS: readonly ZeroContentionKind[] = Object.freez
       ORACLE_MODULES_ROOT,
       `${CODING_PROVE}/projector/builders`,
       `${CODING_PROVE}/preparations`,
+      `${CODING_PROVE}/choreography`,
     ]),
     outputs: Object.freeze([
       `${ORACLE_MODULES_ROOT}/generated-oracle-specs.ts`,
       `${ORACLE_MODULES_ROOT}/generated-oracle-settlements.ts`,
+      `${ORACLE_MODULES_ROOT}/generated-oracle-choreographies.ts`,
     ]),
   }),
 ])

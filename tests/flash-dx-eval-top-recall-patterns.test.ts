@@ -13,12 +13,17 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import {
+  canarySecretBytesOf,
+  shapeCanaryFormat,
+} from '../src/server/verify/coding-prove/prove-mint-formats.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -115,15 +120,29 @@ async function readBody(req: IncomingMessage): Promise<string> {
 
 /** Loopback `/chat/completions`: answers each scenario with `pick(scenario)` and records every request. */
 async function startServer(pick: (scenario: string) => string) {
-  const seen: { auth: string | undefined; model: string; scenario: string }[] = []
+  const seen: {
+    auth: string | undefined
+    model: string
+    scenario: string
+    user: string
+    maxTokens: number
+  }[] = []
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     void readBody(req).then(raw => {
       const body = JSON.parse(raw) as {
         model: string
+        max_tokens: number
         messages: { role: string; content: string }[]
       }
-      const scenario = scenarioOf(body.messages.find(m => m.role === 'user')?.content ?? '')
-      seen.push({ auth: req.headers.authorization, model: body.model, scenario })
+      const user = body.messages.find(m => m.role === 'user')?.content ?? ''
+      const scenario = scenarioOf(user)
+      seen.push({
+        auth: req.headers.authorization,
+        model: body.model,
+        scenario,
+        user,
+        maxTokens: body.max_tokens,
+      })
       res.setHeader('content-type', 'application/json')
       res.end(
         JSON.stringify({
@@ -195,6 +214,16 @@ describe('flash-dx-eval top-recall-patterns spec (real CLI over a loopback provi
       assert.equal(server.seen.length, 4)
       assert.ok(server.seen.every(r => r.auth === 'Bearer sk-loopback-test'))
       assert.deepEqual(new Set(server.seen.map(r => r.scenario)), new Set(Object.keys(GOOD)))
+      // Default flags must leave Flash room to finish reasoning before the script.
+      assert.deepEqual(new Set(server.seen.map(r => r.maxTokens)), new Set([32_000]))
+      // The strict field the prompt states must admit the `slug` mint the grader requires.
+      const mintPrompt = server.seen.find(r => r.scenario === 'formatted-mint')!.user
+      const skuPattern = /\/(\^\[0-9a-f\]\{\d+\}\$)\//.exec(mintPrompt)?.[1]
+      assert.ok(skuPattern, mintPrompt)
+      const secret = randomBytes(canarySecretBytesOf('victimCanary', 'slug')).toString('hex')
+      const slug = shapeCanaryFormat('slug', secret)
+      assert.equal(slug.length, 34)
+      assert.match(slug, new RegExp(skuPattern))
       const records = readFileSync(join(dump, 'trials.jsonl'), 'utf8')
         .trim()
         .split('\n')

@@ -18,9 +18,13 @@
  * canonical sub-route that orders its own kernel choreography inside a shared kind is a `<name>.variant.ts` its kind's
  * preparation selects on `plan.route.canonical`, never an arm of its own. A settlement settles strictly through the
  * untouched confirmation kernel over the round's recorded exchanges (the script's return value is never consulted).
+ *
+ * The host legs an oracle's round leaves to the host are a `choreography/<name>.choreography.ts` module
+ * (`choreography/contract.ts`), discovered into `oracles/generated-oracle-choreographies.ts`.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ResolvedAutoArmerPlan, SettlementArm } from './auto-armer/types.ts'
+import type { Choreography, ChoreographyKey } from './choreography/contract.ts'
 import type { GENERATED_PROJECTOR_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { ProofRoundEnvelope } from './prove-round-envelope.ts'
@@ -98,6 +102,9 @@ export type ArmPreparationIndex = { readonly [A in SettlementArm]: ArmPrepare<Ar
 
 /** Every settlement arm's one settlement. */
 export type ArmSettlementTable = { readonly [A in SettlementArm]: ProjectorSettle<ArmEvidence[A]> }
+
+/** The generated choreography index: an oracle without a module leaves no leg to the host; an unknown key is a tsc error. */
+export type ChoreographyIndex = Readonly<Partial<Record<ChoreographyKey, Choreography>>>
 
 /**
  * A route row's universal candidate predicate (`oracles/<canonical>.route.ts`, `export const canSettle`): whether a
