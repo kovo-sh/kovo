@@ -192,12 +192,6 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
-      "owner": "c104a-w0-c2-webauthn-mint",
-      "ticket": "C104A-W1-WEBAUTHN-MINT-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/verify/coding-prove/oracles/anti_abuse_parity.projector.ts::projector",
       "owner": "cpproj-w1-kis-leased",
       "ticket": "cpproj-w2-delete-projectors",
@@ -436,6 +430,12 @@
       "owner": "cpproj-w1-kis-leased",
       "ticket": "cpproj-w2-delete-projectors",
       "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
+      "owner": "c104a-w0-c2-webauthn-mint",
+      "ticket": "C104A-W1-WEBAUTHN-MINT-WIRING",
+      "expires": "2027-01-31"
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "schema": "kovo.bl-heuristic-baseline/v1",
   "root": "src/server",
-  "total": { "regexHits": 2794, "wordlistSets": 115 },
+  "total": { "regexHits": 2792, "wordlistSets": 115 },
   "debt": {
     "rejectedSyntacticTags": 52,
     "V2_map_entries": 28,
@@ -21,7 +21,7 @@
     "kernel": { "regexHits": 1564, "wordlistSets": 78 },
     "orchestration": { "regexHits": 22, "wordlistSets": 0 },
     "proof-kernel": { "regexHits": 133, "wordlistSets": 2 },
-    "protocol": { "regexHits": 62, "wordlistSets": 11 },
+    "protocol": { "regexHits": 60, "wordlistSets": 11 },
     "remediation": { "regexHits": 23, "wordlistSets": 0 },
     "runtime": { "regexHits": 180, "wordlistSets": 0 },
     "session-query": { "regexHits": 0, "wordlistSets": 0 },
@@ -199,7 +199,7 @@
       "protocol/codecs/trpc.ts": 6, "protocol/codecs/ws.ts": 4,
       "protocol/graphql-document-ops.ts": 1, "protocol/operation-args.ts": 8,
       "protocol/operation-ir.ts": 4, "protocol/operation-key.ts": 10,
-      "protocol/wire-error.ts": 5, "protocol/wire-target.ts": 5,
+      "protocol/wire-error.ts": 3, "protocol/wire-target.ts": 5,
       "provider-runtime-policy.ts": 2, "public-suffix.ts": 6,
       "qa-anomalies.ts": 10, "redact.ts": 13,
       "remediation/github-auth-vault.ts": 5, "remediation/github-repo-sync-api.ts": 3,
