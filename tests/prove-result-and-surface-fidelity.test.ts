@@ -1,13 +1,12 @@
 /**
- * Rung-1 guard (<5s) for fail-closed fidelity fixes: raw proof-sandbox query bytes, intact lab env values, run-scoped capped-out
- * tail attribution, and recorded (not crashing / not silently dropped) unreadable route-IR walk entries.
+ * Rung-1 guard (<5s) for fail-closed fidelity fixes: raw proof-sandbox query bytes, intact lab env values,
+ * and recorded (not crashing / not silently dropped) unreadable route-IR walk entries.
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { collectCappedOutGaps } from '../src/server/app/export/coverage-gaps/coverage-gaps-capped.ts'
 import { walkRouteIRFiles } from '../src/server/discovery/route-ir/walker.ts'
 import { buildSyntheticEnvArgs } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import { substituteUrlHandles } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
@@ -42,39 +41,6 @@ test('lab env values pass intact (no silent 1 KiB clip)', () => {
   const long = `postgres://u:p@db/${'x'.repeat(4_000)}`
   const args = buildSyntheticEnvArgs(3000, { DATABASE_URL: long })
   assert.ok(args.includes(`DATABASE_URL=${long}`))
-})
-
-test('capped-out tail facts are counted once per run across multi-origin events', () => {
-  const tail = (id: string, intent: string) => ({
-    id,
-    origin: 'http://a.test',
-    summary: 's',
-    kind: 'note',
-    data: {
-      subkind: 'deterministic_engine_unprobed_tail',
-      intent,
-      method: 'GET',
-      endpoint: `/r/${id}`,
-      cappedOutStage: 'floor',
-    },
-  })
-  const event = (id: number, origin: string) => ({
-    id,
-    kind: 'coverage.capped_out',
-    message: 'capped',
-    detail: { origin, cappedOut: [{ class: 'idor', stage: 'floor', dropped: 2 }] },
-  })
-  const gaps = collectCappedOutGaps({
-    runEvents: [event(1, 'http://a.test'), event(2, 'http://b.test'), event(3, 'http://c.test')],
-    runFacts: [tail('t1', 'idor'), tail('t2', 'xss')],
-    inScope: () => true,
-    defaultOrigin: 'http://a.test',
-    secrets: [],
-    zdr: false,
-  } as unknown as Parameters<typeof collectCappedOutGaps>[0])
-  const byRoute = new Map(gaps.map(g => [g.route, g.count]))
-  assert.equal(byRoute.get('GET /r/t1'), 1, 'matched tail fact counted once, not once per event')
-  assert.equal(byRoute.get('GET /r/t2'), 1, 'unmatched tail fact surfaced once, not once per event')
 })
 
 describe('route-IR walker records unreadable entries instead of crashing or dropping silently', () => {

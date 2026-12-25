@@ -1,7 +1,7 @@
 /**
  * The kernel's dedicated text-export owner-corroboration channel (`terminalImpact.textExportCorroborationExchangeIds`)
  * survives every downstream receipt consumer: the shared citation enumeration carries it (row serialization,
- * persistence, portable export with transcript slices), and the patch-retest replay remaps it onto fresh reads.
+ * persistence, portable export with transcript slices).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -9,12 +9,7 @@ import { buildPortableCompositeReceiptRecord } from '../src/server/app/export/re
 import {
   compositeProofReceiptSchema,
   type CompositeProofReceipt,
-  type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import {
-  buildReplayedCompositeReceipt,
-  createRetestTranscript,
-} from '../src/server/remediation/patch-workflow-composite-hops.ts'
 import { terminalImpactExchangeIds } from '../src/server/verify/receipt-exchange-ids.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -42,23 +37,6 @@ function receipt(corroboration?: string[]): CompositeProofReceipt {
       ...(corroboration ? { textExportCorroborationExchangeIds: corroboration } : {}),
     },
   })
-}
-
-function entry(exchangeId: string, arm: 'probe' | 'setup' | 'control'): HostTranscriptEntry {
-  return {
-    exchangeId,
-    origin: ORIGIN,
-    timestampMs: 1,
-    actorPersona: 'member_b',
-    cleanSession: true,
-    step: {
-      id: exchangeId,
-      arm,
-      method: 'GET',
-      status: 200,
-      pathAndQuery: '/files/export/t-b/report.csv',
-    },
-  } as HostTranscriptEntry
 }
 
 describe('text-export corroboration channel wiring', () => {
@@ -97,19 +75,5 @@ describe('text-export corroboration channel wiring', () => {
     const legacy = buildPortableCompositeReceiptRecord({ receipt: receipt() }, ctx)
     assert.equal('textExportCorroborationExchangeIds' in legacy.terminalImpact, false)
     assert.ok(!legacy.transcriptSlices.some(s => s.exchangeId === 'ex-owner'))
-  })
-
-  it('patch-retest replay cites the fresh corroboration reads, never stale pre-patch ids', () => {
-    const st = createRetestTranscript()
-    st.allEntries.push(entry('rt-term', 'probe'), entry('rt-owner', 'setup'))
-    st.extraCorrob.push('rt-owner')
-    const fresh = buildReplayedCompositeReceipt(receipt(['ex-owner']), st)
-    assert.deepEqual(fresh.terminalImpact.textExportCorroborationExchangeIds, ['rt-owner'])
-
-    // No fresh corroboration read: the stale id is absent from the retest transcript and is dropped (fail closed).
-    const st2 = createRetestTranscript()
-    st2.allEntries.push(entry('rt-term', 'probe'))
-    const stale = buildReplayedCompositeReceipt(receipt(['ex-owner']), st2)
-    assert.deepEqual(stale.terminalImpact.textExportCorroborationExchangeIds, [])
   })
 })

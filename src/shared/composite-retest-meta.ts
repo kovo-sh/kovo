@@ -10,7 +10,7 @@
  *   3. Non-fixed verdicts NEVER carry a `patchBrokeHopId`.
  */
 
-/** Composite DAG patch-retest outcome (mirrors `CompositePatchRetestVerdict` in remediation). */
+/** Composite DAG patch-retest outcome persisted on legacy (pre-v9) retest rows. */
 export type CompositeRetestClass =
   | 'fixed'
   | 'still_vulnerable'

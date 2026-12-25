@@ -1,5 +1,5 @@
 /**
- * The Patch Author's universal tools (`RETIRE-PATCH-REVIEWER: a`): `read` (line-windowed repo file), `rg` (ripgrep over
+ * The Patch Author's universal tools (`RETIRE-PATCH-REVIEWER: a`): `read` (the exact requested lines), `rg` (ripgrep over
  * the checkout), and `exec` (`kovo.repoExec` against the checkout with the author's latest diff applied). Every tool
  * goes through the same jailed, H-39-filtered primitives the host gates use; results return verbatim up to the
  * registered `PATCH_AUTHOR_BUDGETS.toolOutputBytes` ceiling (head kept, `truncated` marked, counter bumped).
@@ -9,8 +9,8 @@ import { z } from 'zod'
 import { PATCH_AUTHOR_BUDGETS } from '../core/budgets/run-safety-budgets-patch-author.ts'
 import { isSensitiveRepoRelativePath } from '../safety-primitives.ts'
 import { parseRipgrepJsonRecords } from './patch-search-records.ts'
-import { SKIP_SCAN_DIRS } from './patch-workflow-git.ts'
-import { admitRawRepoRelPath, patchWorkflowHost } from './patch-workflow-types.ts'
+import { safeReadRepoFile } from './patch-workflow-git.ts'
+import { admitRawRepoRelPath, type RepoRelPath } from './patch-workflow-types.ts'
 import { execOnPatchedRepoCopy } from './patch-workflow-validate.ts'
 import type { RegistryPolicy } from './repo-exec.ts'
 
@@ -56,6 +56,39 @@ function boundToolText(
   }
 }
 
+/** Lines `startLine`..`endLine` (1-based, inclusive; default the whole file) of one repo file, byte-verbatim. */
+export interface RepoFileLines {
+  readonly file: string
+  readonly totalLines: number
+  readonly startLine: number
+  readonly endLine: number
+  /** The registered byte ceiling cut `content` (head kept). */
+  readonly truncated: boolean
+  readonly content: string
+}
+
+/** Read exactly the requested lines through the repo jail; `null` when the file is absent or refused. */
+export function readRepoFileLines(
+  ctx: Pick<AuthorToolContext, 'repoRoot' | 'onCounter'>,
+  file: RepoRelPath,
+  range: { startLine?: number; endLine?: number } = {},
+): RepoFileLines | null {
+  const raw = safeReadRepoFile(ctx.repoRoot, file)
+  if (raw === null) return null
+  const rows = raw.split('\n')
+  const startLine = range.startLine ?? 1
+  const endLine = Math.min(range.endLine ?? rows.length, rows.length)
+  const bounded = boundToolText(rows.slice(startLine - 1, endLine).join('\n'), ctx.onCounter)
+  return {
+    file,
+    totalLines: rows.length,
+    startLine,
+    endLine,
+    truncated: bounded.truncated,
+    content: bounded.text,
+  }
+}
+
 /** Spawn ripgrep, collecting stdout up to the registered byte ceiling (the process is stopped past it). */
 function runRipgrep(
   repoRoot: string,
@@ -63,15 +96,7 @@ function runRipgrep(
   glob: string | undefined,
   signal?: AbortSignal,
 ): Promise<{ exitCode: number | null; stdout: string; stderr: string; overflow: boolean }> {
-  const args = [
-    '--json',
-    ...[...SKIP_SCAN_DIRS].flatMap(dir => ['--glob', `!${dir}`]),
-    ...(glob ? ['--glob', glob] : []),
-    '-e',
-    pattern,
-    '--',
-    '.',
-  ]
+  const args = ['--json', ...(glob ? ['--glob', glob] : []), '-e', pattern, '--', '.']
   return new Promise(resolve => {
     const child = spawn('rg', args, {
       cwd: repoRoot,
@@ -119,22 +144,12 @@ export async function runAuthorTool(
     if (isSensitiveRepoRelativePath(file)) {
       return JSON.stringify({ tool: 'read', file: req.file, error: 'path refused (sensitive)' })
     }
-    const ranges = req.startLine
-      ? [{ startLine: req.startLine, endLine: req.endLine ?? req.startLine }]
-      : []
-    const context = patchWorkflowHost().extractFocusedFileContext(ctx.repoRoot, file, ranges)
-    if (context.content === null) {
-      return JSON.stringify({ tool: 'read', file, error: 'file not found or not a regular file' })
-    }
-    const bounded = boundToolText(context.content, ctx.onCounter)
-    return JSON.stringify({
-      tool: 'read',
-      file,
-      totalLines: context.totalLines,
-      includedRanges: context.includedRanges,
-      truncated: context.truncated || bounded.truncated,
-      content: bounded.text,
-    })
+    const lines = readRepoFileLines(ctx, file, req)
+    return JSON.stringify(
+      lines
+        ? { tool: 'read', ...lines }
+        : { tool: 'read', file, error: 'file not found or not a regular file' },
+    )
   }
   if (req.tool === 'rg') {
     const res = await runRipgrep(ctx.repoRoot, req.pattern, req.glob, ctx.signal)

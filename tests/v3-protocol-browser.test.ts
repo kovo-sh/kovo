@@ -20,7 +20,7 @@ import { RETIRED_LEGACY_SPEC_REASON, verifyReplaySpec } from '../src/server/veri
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'

@@ -158,6 +158,6 @@ describe('PRG 303 Set-Cookie context switch named as the probe', () => {
     const { out } = await prove(t, 'vulnerable', 'tenancy_canary', SWITCH_IN_PROBE_THUNK)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'sandbox_api_misuse')
-    assert.match(String(out.hint ?? ''), /session context switch.*switch in setup, probe the read/)
+    assert.match(String(out.hint ?? ''), /attributed to its one state-changing request/)
   })
 })

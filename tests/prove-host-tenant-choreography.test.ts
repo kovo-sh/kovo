@@ -4,7 +4,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { withTenantPersonaHint } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   attributeCanaryMints,
   type ProveCanaryMint,
@@ -195,15 +194,13 @@ describe('prove-host tenant persona choreography', () => {
     assert.equal((await prove(anonControlFirst)).confirmed, false)
   })
 
-  it('c) an anonymous-only probe stays rejected and names the authenticated personas (no secrets)', async () => {
+  it('c) an anonymous-only probe stays rejected (no secrets)', async () => {
     const { prove } = await harness()
     const out = await prove(`${SETUP}
       await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id }) });
     `)
     assert.equal(out.confirmed, false)
-    assert.match(out.hint ?? '', /personas \(.*probeCredential=unauthenticated/)
-    assert.match(out.hint ?? '', /org_a \(tenant tenant-a\), org_b \(tenant tenant-b\)/)
-    assert.doesNotMatch(out.hint ?? '', /retry:/, 'facts only, no canned recipe')
+    assert.doesNotMatch(out.hint ?? '', /personas \(|retry:/, 'facts only, no canned recipe')
     assert.doesNotMatch(JSON.stringify(out), /tok-a|tok-b|x-session/)
   })
 
@@ -277,7 +274,7 @@ describe('prove-host tenant persona choreography', () => {
     assert.doesNotMatch(out.hint ?? '', /Mint victimCanary via/)
   })
 
-  it('write-mode missing setup names the four authenticated exchanges without credentials', async () => {
+  it('write-mode missing setup names the missing role slot without credentials', async () => {
     const { prove } = await harness()
     const out = await prove(
       `
@@ -287,7 +284,6 @@ describe('prove-host tenant persona choreography', () => {
     )
     assert.equal(out.reasonCode, 'missing_host_victim_canary')
     assert.doesNotMatch(out.hint ?? '', /1\).*2\).*3\).*4\)/, 'no canned multi-step recipe')
-    assert.match(out.hint ?? '', /org_a \(tenant tenant-a\), org_b \(tenant tenant-b\)/)
     assert.ok(out.expectedRoles?.missing.includes('victimSetup'), JSON.stringify(out.expectedRoles))
     assert.doesNotMatch(JSON.stringify(out), /tok-a|tok-b|x-session/)
   })
@@ -438,22 +434,6 @@ describe('settlement probe and owner canary selectors', () => {
     )
   })
 
-  it('lists the configured personas, never a canned recipe, for both missing canary rejection codes', () => {
-    const personas = [
-      { id: 'org_a', tenant: 'tenant-a', role: 'member', authenticated: true },
-      { id: 'org_b', tenant: 'tenant-b', role: 'member', authenticated: true },
-    ]
-    for (const reasonCode of ['missing_host_victim_canary', 'unminted_mutation_canary']) {
-      const rejected: { confirmed: boolean; reasonCode: string; hint?: string } = {
-        confirmed: false,
-        reasonCode,
-      }
-      const result = withTenantPersonaHint(rejected, [], personas)
-      assert.match(result.hint ?? '', /org_a \(tenant tenant-a\), org_b \(tenant tenant-b\)/)
-      assert.doesNotMatch(result.hint ?? '', /retry:|1\)/)
-    }
-  })
-
   it('keeps a tagged anonymous probe verbatim and never retags it', () => {
     const anon = ex({ exchangeId: 'a', roleTag: 'probe' })
     const peer = ex({
@@ -468,24 +448,6 @@ describe('settlement probe and owner canary selectors', () => {
       { kind: 'probe', probe: anon },
     )
     assert.deepEqual(exchanges, [anon, peer], 'no retag, no authenticated substitute')
-  })
-
-  it('adds no roster to a confirmed round; every rejected tenancy round gets the raw roster facts', () => {
-    const personas = [{ id: 'org_a', tenant: 'tenant-a', role: 'member', authenticated: true }]
-    const ok = { confirmed: true, reasonCode: 'kernel_confirmed' }
-    assert.equal(withTenantPersonaHint(ok, [], personas), ok)
-    for (const reasonCode of ['probe_not_ok_or_empty_data', 'missing_cross_tenant_probe']) {
-      const rejected: { confirmed: boolean; reasonCode: string; hint?: string } = {
-        confirmed: false,
-        reasonCode,
-        hint: 'kernel',
-      }
-      const out = withTenantPersonaHint(rejected, [], personas)
-      assert.equal(
-        out.hint,
-        `kernel\npersonas (${reasonCode}): authenticated=[org_a (tenant tenant-a)] distinctTenants=1 probeCredential=none`,
-      )
-    }
   })
 
   it('an untagged round never picks a probe: it lists authenticated non-slot candidates only', () => {

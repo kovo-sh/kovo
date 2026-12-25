@@ -43,6 +43,7 @@ import {
   type DecodedResponse,
 } from '../support/response-skeleton.ts'
 import { canonicalBodyText } from '../fact-graph/oracle-fact-adapter.ts'
+import { hasRedirHdr } from '../support/rbac-wire-visibility-calibration.ts'
 
 /**
  * The split differential role of one sample (DJ-SDR S2): `veto` = its 2xx carrying the template refutes it (c);
@@ -398,11 +399,6 @@ export function sealedViewTemplate(view: EvidenceView, ref: AttestedExchangeRef)
   return res === null || res === UNSEEN ? null : res.skeleton
 }
 
-const hasRedirectHeader = (f: FactExchange): boolean =>
-  ['location', 'x-nextjs-redirect', 'x-action-redirect'].some(h =>
-    Boolean((f.responseHeaders[h] ?? '').trim()),
-  )
-
 /**
  * Kernel re-derivation over the transcript facts: `denied` is soft-denied iff the differential holds over every
  * same-origin fact (sealed as one view), with `principalOf` the credential identity and `outranks` the strict
@@ -430,7 +426,7 @@ function factSample(
     id: f.exchangeId,
     principal: f.isAnonymous ? '' : principalOf(f),
     role,
-    ok2xx: isHttp2xx(f.status) && !hasRedirectHeader(f),
+    ok2xx: isHttp2xx(f.status) && !hasRedirHdr(f),
     substantive: isSubstantiveSuccess(f),
     method: f.method,
     pathAndQuery: f.pathAndQuery,

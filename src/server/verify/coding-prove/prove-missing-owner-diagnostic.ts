@@ -2,11 +2,7 @@
  * The no-anchor tenancy settlement diagnostic (`layer: verify`, pure): when settlement bound no owner anchor it names
  * the ONE hop that broke as a reason code plus the recorded steps it was read from. Facts only, no advice.
  */
-import {
-  deferredSetupLine,
-  redirectCreatedSetupOf,
-  redirectedSetupLine,
-} from './prove-redirect-create.ts'
+import { redirectCreatedSetupOf } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   isAuthenticatedActor,
@@ -74,8 +70,7 @@ export function missingOwnerCanaryDiagnostic(
   if (ownerSends.length > 0 && ownerSends.every(e => !isHttp2xx(e.status) && !provenPrg.has(e))) {
     const tagged = ownerSends.filter(e => e.roleTag === 'victimSetup')
     const setups = tagged.length > 0 ? tagged : ownerSends
-    const rejected = broken('setup_rejected_non2xx', setups)
-    return { ...rejected, hint: redirectedSetupLine(exchanges, setups, seeds) ?? rejected.hint }
+    return broken('setup_rejected_non2xx', setups)
   }
   if (seedSends.length > 0 && ownerSends.length === 0) {
     const untenanted = seedSends.filter(e => isAuthenticatedActor(e) && !isTenantAttributedActor(e))
@@ -83,6 +78,5 @@ export function missingOwnerCanaryDiagnostic(
       ? broken('victim_owner_not_tenant_attributed', untenanted)
       : broken('victim_canary_not_owner_sent', seedSends)
   }
-  const missing = broken('missing_host_victim_canary', [])
-  return { ...missing, hint: `${deferredSetupLine(exchanges, seeds) ?? ''}${missing.hint}` }
+  return broken('missing_host_victim_canary', [])
 }

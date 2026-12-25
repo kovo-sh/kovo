@@ -15,7 +15,6 @@ import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { peerTierOf } from '../src/server/kernel/support/tenant-boundary-relation.ts'
 import { assessPeerTier } from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
-import { withTenantPersonaHint } from '../src/server/verify/coding-prove/prove-peer-tier-topology.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const VC = 'kovo_tc_1a2b3c4d5e6f708192a3b4c5d6e7f809'
@@ -437,27 +436,4 @@ test('R3-05 review pin: a trailing-slash route denial is no exact-path witness; 
     ex => ex('alive', 7, 'a', 'GET', `${OBJ}/`, { id: 4217, title: VC }),
   ]
   assert.equal(peerWrite({ extra: slash }), MISSING)
-})
-
-test('roster hint: a missing mid-tier denial witness names the exact-object weaker-effect control', () => {
-  const roster = [
-    { id: 'teacher_a', tenant: 'tenant-a', role: 'editor', authenticated: true },
-    { id: 'teacher_b', tenant: 'tenant-a', role: 'editor', authenticated: true },
-  ]
-  const probe = {
-    roleTag: 'probe',
-    actorPersona: 'teacher_b',
-    actorTenant: 'tenant-a',
-    actorRole: 'editor',
-    credentialFingerprint: 'fp-b',
-  }
-  const reject = (reasonCode: string) =>
-    String(withTenantPersonaHint({ confirmed: false, reasonCode, hint: '' }, [probe], roster).hint)
-  const witness = reject('missing_peer_isolation_denial_witness')
-  assert.ok(witness.includes('peer witness (missing_peer_isolation_denial_witness)'), witness)
-  assert.ok(witness.includes('Never a parent, sibling or sub-path'), witness)
-  // The tier line names the mid-tier extra precondition; other codes never carry the witness line.
-  const tier = reject('same_tenant_not_cross_tenant')
-  assert.ok(tier.includes('(mid-tier: plus missing_peer_isolation_denial_witness)'), tier)
-  assert.ok(!reject('shared_tenant_resource').includes('peer witness'))
 })

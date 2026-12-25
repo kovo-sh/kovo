@@ -57,7 +57,7 @@ const json = (value: unknown) => ({
 })
 
 describe('adoptRecordedValue on a server-rendered response', () => {
-  it('never advises a JSON Accept header; names the DOMParser, Location and owner-readback reads', () => {
+  it('states the recorded response facts, never a recovery recipe', () => {
     const page = exchange({ seq: 1, path: '/items', ...html('<a href="/items/k7">k7</a>') })
     let message = ''
     assert.throws(
@@ -69,11 +69,12 @@ describe('adoptRecordedValue on a server-rendered response', () => {
         }),
       (e: Error) => ((message = e.message), true),
     )
-    assert.match(message, /response is not JSON \(Content-Type: text\/html; charset=utf-8\)/)
-    assert.doesNotMatch(message, /Accept/i)
-    assert.match(message, /new DOMParser\(\)\.parseFromString/)
-    assert.match(message, /owner's 2xx readback page/)
-    assert.match(message, /from: 'location' \} on a 201 \/ PRG 302 \/ 303 create/)
+    assert.match(
+      message,
+      /response is not JSON \(status=200 content-type=text\/html; charset=utf-8 /,
+    )
+    assert.doesNotMatch(message, /Accept|DOMParser|readback|omit the bind/i)
+    assert.match(message, /location=none/)
   })
 })
 

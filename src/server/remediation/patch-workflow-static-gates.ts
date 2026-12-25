@@ -1,6 +1,6 @@
 /**
  * Host static gates (`RETIRE-PATCH-REVIEWER: a`): gate rows derived only from host-observed facts about the authored
- * patch — the diff applied, offline syntax / static AST, the repo's own build/test run (`kovo.repoExec`), the cited
+ * patch — the diff applied, offline syntax, the repo's own build/test run (`kovo.repoExec`), the cited
  * enforcing file actually changed, and the author's sibling coverage inventory. No LLM reviewer, no source regexes.
  *
  * Gate 4 (caller compatibility) is NEVER decided here: only the Gate-6 lab trial's before/after benign baseline caller

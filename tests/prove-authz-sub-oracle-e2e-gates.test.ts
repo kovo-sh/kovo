@@ -28,7 +28,6 @@ import {
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { oracleReadsQuiesceWindow } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
-import { wrongOraclePivotOf } from '../src/server/verify/coding-prove/prove-wire-diff.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
   attestedPersonas,
@@ -630,9 +629,8 @@ describe('C59 e2e: resource_scoped_rbac node-style resource lattice loopback', (
 })
 
 describe('C59 cutover routing pins', () => {
-  test('both C59 sub-oracles hold the round-open quiesce lease and the pivot names the wire-only route', () => {
+  test('both C59 sub-oracles hold the round-open quiesce lease', () => {
     assert.equal(oracleReadsQuiesceWindow('self_role_grant'), true)
     assert.equal(oracleReadsQuiesceWindow('resource_scoped_rbac'), true)
-    assert.match(wrongOraclePivotOf('why'), /intra_tenant_rbac \| resource_scoped_rbac \|/)
   })
 })

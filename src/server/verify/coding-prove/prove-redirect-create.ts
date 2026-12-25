@@ -19,7 +19,7 @@
  *     binds a server-rendered PRG's created id from that header and cannot see a repeat Node's parser folded away.
  * The setup stays the mint exchange (the host never forges one); the untouched kernel judges every anchor and probe.
  * PRG is the kernel's own {@link exchangeIsPostRedirectGet} (a same-origin, non-login-sink 302 / 303): a `301`, a
- * method-preserving `307` / `308`, a login-sink or a cross-origin bounce never binds, and each gets its own recipe.
+ * method-preserving `307` / `308`, a login-sink or a cross-origin bounce never binds.
  * A `202 Accepted` owner write ({@link deferredCreateProven}) is the deferred-commit variant: RFC 9110 §15.3.3 says
  * processing has not completed, so it binds only on the same proving readback (no flash hop to skip: it never
  * redirects). `createdLocationDocument` is the ONE `adoptRecordedValue` view of a created-object `Location` (`201` or PRG).
@@ -29,10 +29,9 @@
  */
 import { HEADER_VALUE_CEILING_CHARS } from '../../boundary/transport/broker-response-custody.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
-import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { hasMediaType } from '../../core/http/header-read.ts'
 import type { AttestedSentCookieSource } from '../../core/ports/kernel-host-ports.ts'
 import {
-  exchangeIsCanonicalPathRedirect,
   exchangeIsPostRedirectGet,
   exchangeNamesCreatedLocation,
   type CreatedLocation,
@@ -49,7 +48,6 @@ import {
   isTenantAttributedActor,
   pathSegmentsOf,
   requestTargetsOf,
-  stepOf,
 } from './prove-request-targets.ts'
 
 /** The host mint fields the PRG binding reads: the opaque handle the script sent and its substituted plaintext. */
@@ -57,9 +55,6 @@ interface SeedMint {
   readonly handle: string
   readonly plaintext: string
 }
-
-/** RFC 9110 §15.4.3 / §15.4.4: the redirects a user agent follows with a GET after a form POST (the PRG pattern). */
-const isPrgRedirect = (status: number): boolean => status === 302 || status === 303
 
 /** RFC 9110 §15.3.3 `202 Accepted`: the request was accepted, but its processing (the commit) has not completed. */
 const isDeferredAccept = (status: number): boolean => status === 202
@@ -413,30 +408,6 @@ export function deferredCreateProven(
   return provingReadbackOf(exchanges, setup, mint, credentialLineagesOf(exchanges)) !== undefined
 }
 
-/**
- * The deferred-create line of an unbound seed: an owner `202 Accepted` write carried it but no later owner readback
- * served it yet (`undefined` when no such setup exists).
- */
-export function deferredSetupLine(
-  exchanges: readonly RecordedProveExchange[],
-  seeds: readonly SeedMint[],
-): string | undefined {
-  const setup = exchanges.findLast(
-    e =>
-      isDeferredAccept(e.status) &&
-      isTenantAttributedActor(e) &&
-      e.roleTag !== 'probe' &&
-      seeds.some(m => e.usedHandles.includes(m.handle)) &&
-      !decodedRequestOf(e).isReadOperation,
-  )
-  if (!setup) return undefined
-  return (
-    `${setup.actorPersona} setup ${stepOf(exchanges, setup)} answered 202 Accepted (the commit is deferred, so it ` +
-    `never proves the object exists): before the probe, poll a ${setup.actorPersona} read of the created object ` +
-    'until its response serves the seeded victimCanary; that readback binds the setup.\n'
-  )
-}
-
 /** The `adoptRecordedValue` view of a created-object `Location`: its decoded path segments and query values. */
 export interface CreatedLocationDocument {
   readonly location: {
@@ -540,149 +511,9 @@ export function createdLocationReadbackOf<E extends RecordedProveExchange>(
   )
 }
 
-/** Why a 302 / 303 setup is not the kernel's PRG ({@link exchangeIsPostRedirectGet}). */
-const OFF_PRG_LOCATION_GAP =
-  'its Location is a login / SSO sink, another origin, or missing, which never names a created object'
-
-/**
- * P25-1: why a 302 / 303 setup that only canonicalized its own path ({@link exchangeIsCanonicalPathRedirect}: a prefix /
- * trailing-slash move, query unchanged) is not a PRG, naming the raw request target and `Location` the host recorded.
- */
-const canonicalMoveGap = (setup: RecordedProveExchange): string =>
-  `its Location ${headerCI(setup.responseHeaders, 'location')} only canonicalizes the request path ` +
-  `${setup.pathAndQuery} (answered before routing: the write never ran and its body was dropped)`
-
 /** A non-probe 2xx read operation whose response echoes `mint` (stored state, or a flash / reflection replay). */
 const echoesMint = (e: RecordedProveExchange, mint: SeedMint): boolean =>
   e.roleTag !== 'probe' &&
   isHttp2xx(e.status) &&
   decodedRequestOf(e).isReadOperation &&
   e.responseBody.includes(mint.plaintext)
-
-/**
- * Why the latest read echoing the canary after a PRG setup did not prove it (none echoes => undefined). An echo off the
- * setup's credential lineage names the credential mismatch itself (another persona, or a credential the host never saw
- * the setup's session jar rotate into), never the generic redirect advice.
- */
-function echoGapOf<E extends RecordedProveExchange>(
-  exchanges: readonly E[],
-  setup: E,
-  mint: SeedMint,
-  lineages: CredentialLineages,
-): { readonly echo: E; readonly gap: string } | undefined {
-  const after = exchanges.filter(e => e.seq > setup.seq).sort((a, b) => a.seq - b.seq)
-  const later = after.filter(e => sameCredential(lineages, e, setup))
-  const echo = later.findLast(e => echoesMint(e, mint))
-  if (!echo) return credentialMismatchGapOf(after, setup, mint)
-  if (exchangeIsCanonicalPathRedirect(setup)) return { echo, gap: canonicalMoveGap(setup) }
-  if (!exchangeIsPostRedirectGet(setup)) return { echo, gap: OFF_PRG_LOCATION_GAP }
-  if (locationCustodyBroken(setup))
-    return {
-      echo,
-      gap: 'the broker saw a duplicated or clipped Location on the setup, which never names the created object',
-    }
-  if (requestCarries(echo, mint))
-    return { echo, gap: 'its own request carries the canary (a reflection, not stored state)' }
-  const reread = later.find(e => e.seq > echo.seq && sameTarget(e, echo))
-  if (later.indexOf(echo) === 0 && reread !== undefined)
-    return {
-      echo,
-      gap:
-        `the owner re-read of the same URL ${stepOf(exchanges, reread)} no longer serves it (one-shot flash of the ` +
-        'submitted form, not stored state: the create did not persist) — fix the setup request until it persists',
-    }
-  if (later.indexOf(echo) === 0)
-    return {
-      echo,
-      gap:
-        'it is the first request on that credential after the redirect (a failed create can replay its form ' +
-        'input from one-shot flash there) — send one more owner read of the created object after it',
-    }
-  return { echo, gap: 'another persona or credential sent the canary before it' }
-}
-
-/** The latest canary echo after `setup` on another persona or credential lineage, named as a credential mismatch. */
-function credentialMismatchGapOf<E extends RecordedProveExchange>(
-  after: readonly E[],
-  setup: E,
-  mint: SeedMint,
-): { readonly echo: E; readonly gap: string } | undefined {
-  const echo = after.findLast(e => echoesMint(e, mint) && !requestCarries(e, mint))
-  if (!echo) return undefined
-  if (echo.actorPersona !== setup.actorPersona || echo.actorTenant !== setup.actorTenant)
-    return {
-      echo,
-      gap:
-        `credential mismatch: it was sent by persona ${echo.actorPersona}, not the setup owner ` +
-        `${setup.actorPersona} — read the created object back as ${setup.actorPersona}`,
-    }
-  return {
-    echo,
-    gap:
-      'credential mismatch: it rode a different credential than the setup (its fingerprint changed without a ' +
-      `host-observed Set-Cookie rotation of ${setup.actorPersona}'s session jar, or a request carried a ` +
-      'script-supplied Cookie / Authorization header) — let the persona session jar carry the owner credential',
-  }
-}
-
-/**
- * Owner setup answered only 3xx: prove-mode `kovo.http` never follows redirects. When a read after a PRG setup
- * already echoes the seed canary, names that readback and why it did not bind (a credential mismatch included); else
- * the redirect line.
- */
-export function redirectedSetupLine<E extends RecordedProveExchange>(
-  exchanges: readonly E[],
-  setups: readonly E[],
-  seeds: readonly SeedMint[],
-): string | undefined {
-  const first = setups[0]
-  if (!first || !setups.every(e => e.status >= 300 && e.status < 400)) return undefined
-  const lineages = credentialLineagesOf(exchanges)
-  for (const setup of [...setups].reverse()) {
-    if (!isPrgRedirect(setup.status)) continue
-    for (const mint of seeds) {
-      const hit = setup.usedHandles.includes(mint.handle)
-        ? echoGapOf(exchanges, setup, mint, lineages)
-        : undefined
-      const reader = hit?.echo.actorPersona === setup.actorPersona ? 'owner readback' : 'readback'
-      if (hit)
-        return (
-          `${setup.actorPersona} setup ${stepOf(exchanges, setup)} (PRG) has an echoing ${reader} ` +
-          `${stepOf(exchanges, hit.echo)} that did not bind the victimCanary: ${hit.gap}.`
-        )
-    }
-  }
-  return redirectFallbackLine(setups.find(e => isPrgRedirect(e.status)) ?? first)
-}
-
-/**
- * No read after the redirect echoes the canary yet. A 302 / 303 gets the PRG recipe {@link redirectCreatedSetupOf}
- * binds (follow `Location`, then a later 2xx owner read echoing the canary; the first read after the redirect never
- * binds); a 301 / 307 / 308 is not PRG, so the write goes to its `Location` or a 2xx write endpoint instead.
- */
-function redirectFallbackLine(setup: RecordedProveExchange): string {
-  const owner = setup.actorPersona
-  const head = `${owner} setup returned HTTP ${setup.status} (PRG/redirect; followRedirects is disabled in prove mode) — `
-  if (setup.status === 307 || setup.status === 308)
-    return (
-      `${head}a ${setup.status} is not PRG and never binds via a readback: it preserves the method and body, so ` +
-      `re-send the same write as ${owner} to its Location (a login Location means the session lapsed).`
-    )
-  if (!isPrgRedirect(setup.status))
-    return (
-      `${head}a ${setup.status} is not PRG and never binds via a readback: re-send the write to its Location ` +
-      'or seed via a 2xx write endpoint (or check Location for login redirect).'
-    )
-  if (exchangeIsCanonicalPathRedirect(setup))
-    return (
-      `${head}${canonicalMoveGap(setup)}: re-send the same ${setup.method} write as ${owner} directly to ` +
-      `${headerCI(setup.responseHeaders, 'location')} (never follow it with a GET).`
-    )
-  if (!exchangeIsPostRedirectGet(setup))
-    return `${head}${OFF_PRG_LOCATION_GAP}: re-authenticate ${owner} or seed via a same-origin write endpoint.`
-  return (
-    `${head}complete the PRG as ${owner}: send a follow-up GET to the Location target (a login Location means the ` +
-    `session lapsed), then one more ${owner} 2xx read of the created object whose response echoes the seeded ` +
-    'victimCanary (the first read after the redirect can replay one-shot flash input and never binds alone).'
-  )
-}

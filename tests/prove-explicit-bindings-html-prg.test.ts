@@ -177,9 +177,10 @@ describe('a formatted mint is never adopted', () => {
       }
     })
 
-    it(`${format}: a pointer miss never advertises the minted leaves`, () => {
+    it(`${format}: a pointer miss names root keys only, never a minted leaf`, () => {
       const { message } = thrown(adoptFormatted(json, '/missing').run)
-      assert.match(message, /adoptable scalar pointers: \[\/id\]/)
+      assert.match(message, /top-level keys: \[id, name, slug\]/)
+      assert.ok(!message.includes(minted), message)
     })
 
     it(`${format}: clean twin, the target-generated id adopts`, () => {

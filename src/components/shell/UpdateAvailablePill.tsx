@@ -16,7 +16,6 @@ export interface ShellUpdateStatus {
   latestVersion: string | null
   updateAvailable: boolean
   releaseUrl: string | null
-  releaseSummary: string | null
   publishedAt: string | null
 }
 
@@ -227,15 +226,9 @@ export function UpdateKovoDialog({
             ) : null}
           </div>
 
-          {status.releaseSummary ? (
-            <DialogDescription className="m-0 line-clamp-4 text-[12.5px] leading-[18px] text-fg-muted" data-testid="update-release-summary">
-              {status.releaseSummary}
-            </DialogDescription>
-          ) : (
-            <DialogDescription className="m-0 text-[12.5px] leading-[18px] text-fg-muted">
-              A newer Kovo release is available.
-            </DialogDescription>
-          )}
+          <DialogDescription className="m-0 text-[12.5px] leading-[18px] text-fg-muted">
+            A newer Kovo release is available.
+          </DialogDescription>
 
           {activeScan ? (
             <div

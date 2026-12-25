@@ -24,7 +24,7 @@ import type {
   ScopedLivePage,
 } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'

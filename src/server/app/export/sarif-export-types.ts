@@ -75,8 +75,6 @@ export interface SarifPatchInput {
   status: 'draft' | 'approved' | 'rejected' | 'withheld' | 'export_blocked'
   callerCompatibility?: 'attacker_only' | 'needs_operator_step' | 'breaks_callers'
   diff: string
-  fixBefore?: string
-  fixAfter?: string
   codeLocations?: SarifCodeLocation[] | null
   reviewNotes?: string | null
   dynamicRetestVerdict?: 'fixed' | 'reproduced' | 'skipped'

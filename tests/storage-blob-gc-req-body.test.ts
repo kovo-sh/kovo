@@ -30,7 +30,7 @@ import { artifactShardFile, tenantBlobFile } from '../src/server/storage/store-s
 import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'https://blob-gc.example.test'

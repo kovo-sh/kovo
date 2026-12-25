@@ -33,7 +33,9 @@ import { withEnv } from './helpers/with-env.ts'
 
 function sseUsage(sseText: string, protocol: Parameters<SseUsageAccumulator['snapshot']>[0]) {
   const acc = new SseUsageAccumulator()
-  acc.feedSseText(sseText)
+  for (const line of sseText.split('\n')) {
+    if (line.startsWith('data: ') && line !== 'data: [DONE]') acc.feedData(JSON.parse(line.slice(6)))
+  }
   return acc.snapshot(protocol)
 }
 
@@ -391,9 +393,9 @@ test('multi-profile LLM failover pool handles 429->402 quota circuit breaking, c
     roleAffinity: 'fast',
     thinkingLevel: 'off',
     signal: AbortSignal.timeout(8_000),
-    onProfileFailure: (id, err, hard) => {
+    onProfileFailure: (id, err, hard, meta) => {
       failures.push({ id, hard })
-      recordProfileFailure(id, err, hard, storage)
+      recordProfileFailure(id, err, hard, storage, meta)
     },
     onProfileSuccess: id => {
       successes.push(id)

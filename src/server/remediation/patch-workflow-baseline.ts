@@ -1,9 +1,8 @@
 /**
  * Gate-6 safe baseline-caller candidates (split from `patch-workflow.ts`): read-only / idempotent
- * (`GET` / `HEAD`) request synthesis from verification recipes and declarative replay-spec control steps,
- * with credential-header stripping, structural path grammar, probe-arm custody exclusion, and grant
- * read-scope enforcement. The facade routes the explicit caller through the same envelope and owns
- * the final fallback order.
+ * (`GET` / `HEAD`) request synthesis from declarative replay-spec control steps, with credential-header stripping,
+ * structural path grammar, probe-arm custody exclusion, and grant read-scope enforcement. The facade routes the explicit
+ * caller through the same envelope and owns the final fallback order.
  */
 import type { DeclarativeReplaySpec, ReplayStep } from '../../replay-spec.ts'
 import type { BrokerHttpRequest, Grant } from '../boundary/transport/broker.ts'
@@ -110,136 +109,6 @@ export function buildSafeBaselineCandidate(input: {
     egress: { plane: 'retest_replay', roundId: null },
     ...(persona ? { persona } : {}),
     ...(headers ? { headers } : {}),
-  }
-}
-
-export function synthesizeFromRecipe(
-  spec: DeclarativeReplaySpec,
-  grant?: Grant,
-): { caller: BrokerHttpRequest; expectStatus: number[] } | null {
-  if (!spec.recipe) return null
-  const args = spec.recipe.args as Record<string, unknown>
-  const origin = (typeof args.origin === 'string' && args.origin) || spec.origin
-  const actorOf = (o: unknown) =>
-    o && typeof o === 'object' && typeof (o as { handle?: unknown }).handle === 'string'
-      ? (o as { handle: string }).handle
-      : undefined
-  const baseH =
-    args.headers && typeof args.headers === 'object' && !Array.isArray(args.headers)
-      ? (args.headers as Record<string, string>)
-      : undefined
-  const tryReq = (
-    method: unknown,
-    pathAndQuery: unknown,
-    persona?: string,
-    headers?: Record<string, string>,
-    expectStatus = [200, 201, 202, 204],
-  ) => {
-    const caller = controlArmOnly(
-      spec,
-      buildSafeBaselineCandidate({ origin, method, pathAndQuery, persona, headers, grant }),
-    )
-    return caller ? { caller, expectStatus } : null
-  }
-  switch (spec.recipe.recipeId) {
-    case 'access_boundary':
-    case 'disclosure':
-      return (
-        tryReq(
-          args.method ?? 'GET',
-          args.baselinePathAndQuery ?? args.pathAndQuery,
-          actorOf(args.owner),
-          baseH,
-        ) ??
-        (typeof args.baselinePathAndQuery === 'string'
-          ? tryReq('GET', args.baselinePathAndQuery, actorOf(args.owner), baseH)
-          : null)
-      )
-    case 'persisted_mutation':
-      return tryReq(
-        args.readbackMethod ?? args.baselineMethod ?? 'GET',
-        args.readbackPathAndQuery ?? args.baselinePathAndQuery,
-        actorOf(args.readbackActor) ?? actorOf(args.actor),
-        baseH,
-      )
-    case 'boolean_or_timing': {
-      const ctrl = args.controlRequest as
-        | { pathAndQuery?: unknown; headers?: Record<string, string> }
-        | undefined
-      return (
-        tryReq(
-          args.method ?? 'GET',
-          ctrl?.pathAndQuery ?? args.controlPathAndQuery ?? args.pathAndQuery,
-          actorOf(args.actor),
-          ctrl?.headers ?? baseH,
-        ) ??
-        (typeof args.primePath === 'string'
-          ? tryReq('GET', args.primePath, actorOf(args.actor))
-          : null)
-      )
-    }
-    case 'conserved_balance': {
-      const rb = args.readback as
-        | {
-            method?: unknown
-            pathAndQuery?: unknown
-            actor?: unknown
-            headers?: Record<string, string>
-          }
-        | undefined
-      return rb
-        ? tryReq(
-            rb.method ?? 'GET',
-            rb.pathAndQuery,
-            actorOf(rb.actor) ?? actorOf(args.actor),
-            rb.headers,
-          )
-        : null
-    }
-    case 'redirect':
-      return tryReq(
-        args.method ?? 'GET',
-        args.controlPathAndQuery ?? args.pathAndQuery,
-        actorOf(args.actor),
-        baseH,
-        [200, 201, 202, 204, 301, 302, 303, 307, 308],
-      )
-    case 'browser_sink': {
-      const ctrl = Array.isArray(args.steps)
-        ? (args.steps as Array<{ role?: string; pathAndQuery?: string; persona?: string }>).find(
-            s => s.role === 'control' && typeof s.pathAndQuery === 'string',
-          )
-        : undefined
-      return tryReq(
-        'GET',
-        ctrl?.pathAndQuery ?? args.pathAndQuery,
-        ctrl?.persona ?? actorOf(args.actor),
-      )
-    }
-    case 'injection_fingerprint':
-    case 'oob_callback':
-      return tryReq(args.method ?? 'GET', args.pathAndQuery, actorOf(args.actor), baseH)
-    case 'race_burst': {
-      for (const st of Array.isArray(args.setupSteps)
-        ? (args.setupSteps as Array<{
-            method?: string
-            pathAndQuery?: string
-            actor?: unknown
-            headers?: Record<string, string>
-          }>)
-        : []) {
-        const hit = tryReq(
-          st.method,
-          st.pathAndQuery,
-          actorOf(st.actor) ?? actorOf(args.actor),
-          st.headers,
-        )
-        if (hit) return hit
-      }
-      return tryReq(args.method, args.pathAndQuery, actorOf(args.actor), baseH)
-    }
-    default:
-      return null
   }
 }
 

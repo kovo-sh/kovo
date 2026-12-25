@@ -97,7 +97,7 @@ function pgExec(file: string, statements: string[]): DbPlantExecutor {
         return JSON.stringify(['/lab-db-1', ['POSTGRES_USER=app', 'POSTGRES_DB=app'], '/'])
       assert.ok(argv.includes('psql'), JSON.stringify(argv))
       const sql = argv.at(-1)!.replace(/^--command=/, '')
-      if (sql.includes('pg_policies') || sql.includes('pg_index')) return '[]'
+      if (sql.includes('pg_index')) return '[]'
       if (sql.includes("contype = 'f'")) return JSON.stringify(CATALOG.foreignKeys)
       if (sql.includes("contype = 'p'")) return JSON.stringify(CATALOG.primaryKeys)
       if (sql.includes('information_schema.columns')) return JSON.stringify(CATALOG.columns)

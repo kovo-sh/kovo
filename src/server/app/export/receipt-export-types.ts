@@ -17,7 +17,7 @@ import type {
   ReplayMode,
 } from '../../composite-receipt.ts'
 import type { CoverageGapReport } from './coverage-gaps/coverage-gaps.ts'
-import type { CompositePatchRetestVerdict } from '../../remediation/patch-workflow.ts'
+import type { CompositeRetestClass } from '../../../shared/composite-retest-meta.ts'
 import type { ProofReceipt } from '../../proof-receipt.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { brokerExchanges } from '../../storage/schema.ts'
@@ -61,7 +61,7 @@ export interface PortablePatchRetestProof {
   summary: string
   exchangeIds: string[]
   testedAt: string
-  compositeVerdict?: CompositePatchRetestVerdict
+  compositeVerdict?: CompositeRetestClass
   patchBrokeHopId?: string | null
 }
 
@@ -116,7 +116,7 @@ export interface CompositeReceiptExportInput {
   /** Optional post-patch retest verdict if retested. */
   patchRetestVerdict?: 'reproduced' | 'fixed' | 'inconclusive' | null
   /** Optional structured multi-hop composite verdict (`fixed` | `still_vulnerable` | `inconclusive` | `precondition_changed`). */
-  compositeVerdict?: CompositePatchRetestVerdict | null
+  compositeVerdict?: CompositeRetestClass | null
 }
 
 export interface PortableCompositeHopSummary {
@@ -186,7 +186,7 @@ export interface PortableCompositeReceiptRecord {
   }
   patchBrokeHopId: string | null
   patchRetestVerdict: 'reproduced' | 'fixed' | 'inconclusive' | null
-  compositeVerdict?: CompositePatchRetestVerdict | null
+  compositeVerdict?: CompositeRetestClass | null
   transcriptSlices: PortableTranscriptSlice[]
   recordSha256: string
 }

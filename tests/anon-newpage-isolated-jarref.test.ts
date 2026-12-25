@@ -27,7 +27,7 @@ import type {
   LiveRoundTap,
 } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY, type WireTapBrokerScope } from '../src/server/boundary/browser/wire-tap.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type {
   BrokerHttpRequest,

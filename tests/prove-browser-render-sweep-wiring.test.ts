@@ -52,7 +52,7 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'

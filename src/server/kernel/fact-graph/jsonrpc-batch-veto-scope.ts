@@ -24,7 +24,10 @@
  * Commit readings (`mutationMayHaveCommitted`, `servedBesideRefusal`) are untouched: this only answers "did the anon
  * exchange disclose the target", never "may it have landed".
  */
-import { correlateJsonRpcBatch } from '../../protocol/codecs/jsonrpc-reply-ids.ts'
+import {
+  correlateJsonRpcBatch,
+  sortedKeyJsonText,
+} from '../../protocol/codecs/jsonrpc-reply-ids.ts'
 import type {
   CorrelatedJsonRpcBatch,
   CorrelatedJsonRpcCall,
@@ -37,7 +40,7 @@ import type { FactExchange, MintedCanaryFact } from './types.ts'
 
 /**
  * The exchange's exactly correlated batch over its sealed wire bodies (a body kept only pre-parsed, cut or unobservable
- * reads nothing), its every sealed response JSON reading equal to the lossless one.
+ * reads nothing), its every sealed response JSON reading the lossless one as a JSON value (key order never counts).
  */
 function exactBatchOf(f: FactExchange): CorrelatedJsonRpcBatch | null {
   if (f.transport !== 'jsonrpc') return null
@@ -50,8 +53,9 @@ function exactBatchOf(f: FactExchange): CorrelatedJsonRpcBatch | null {
   if (batch === null) return null
   const sealed = sealedResponseJsonReadings(f)
   if (sealed.kind !== 'read') return null
-  const want = JSON.stringify(batch.reply)
-  return sealed.readings.every(r => JSON.stringify(r) === want) ? batch : null
+  // Object member order is no JSON value difference: a stored reading's key order never flips the comparison.
+  const want = sortedKeyJsonText(batch.reply)
+  return sealed.readings.every(r => sortedKeyJsonText(r) === want) ? batch : null
 }
 
 /**

@@ -135,7 +135,6 @@
     "src/server/redact.ts": { "COUNT-CAP-CONST": 6 },
     "src/server/remediation/github-repo-sync-git.ts": { "ALIASED-CAP-CONST": 1 },
     "src/server/remediation/github-repo-sync.ts": { "ARBITRARY-SLICE": 3 },
-    "src/server/remediation/patch-workflow.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/replay-feedback.ts": { "ARBITRARY-SLICE": 1, "ALIASED-CAP-CONST": 2 },
     "src/server/run-actor.ts": { "COUNT-CAP-CONST": 2 },
     "src/server/run-snapshot.ts": { "ARBITRARY-SLICE": 1 },

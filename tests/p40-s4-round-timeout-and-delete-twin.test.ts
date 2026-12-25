@@ -1,13 +1,12 @@
 /**
- * P40-S4 (Rung 1, <1s, `$0`): the registered round wall clock, the same-target destructive control guard and the
+ * P40-S4 (Rung 1, <1s, `$0`): the registered round wall clock, destructive control rounds and the
  * actionable mint-handle hint.
  *
  *   1. `DEFAULT_PROVE_ROUND_TIMEOUT_MS` / `MAX_PROVE_ROUND_TIMEOUT_MS` live in `run-safety-budgets.ts`; `kovo-run
  *      --timeout-ms <ms>` parses as a positive integer (explore and prove) and its round input clamps to
  *      `min(registered max, remaining run wall)`, counting the bound that clamped it.
- *   2. `kovo.diff` refuses as `sandbox_api_misuse` a control `DELETE` that succeeded on the exact URL the probe then
- *      deleted (`204` then `404`), naming two setup-created targets; distinct targets, a denied control `DELETE` and
- *      a non-`DELETE` control proceed and record.
+ *   2. `kovo.diff` records every control / probe `DELETE` pair, same-target (`204` then `404`) included: the kernel
+ *      alone judges the round.
  *   3. A forged / edited mint handle's refusal says `.slice()` invalidates it and names the slug mint.
  */
 import assert from 'node:assert/strict'
@@ -125,31 +124,17 @@ function harness() {
   return { diff: kovoDiffApi(deps), send, recorded }
 }
 
-describe('P40-S4 same-target destructive control guard', () => {
-  it('refuses a successful control DELETE that consumed the probe target (204 -> 404)', async () => {
-    const h = harness()
-    await assert.rejects(
-      h.diff({
-        setup: () => '/api/notes/7',
-        control: (s: string) => h.send('owner', 'DELETE', s, 204),
-        probe: (s: string) => h.send('outsider', 'DELETE', s, 404),
-      }),
-      (e: unknown) => {
-        assert.ok(e instanceof ProveSandboxApiMisuseError)
-        assert.equal(e.reasonCode, 'sandbox_api_misuse')
-        assert.ok(e.message.includes("consumed the probe's target"), e.message)
-        assert.ok(e.message.includes('create two resources in setup'), e.message)
-        return true
-      },
-    )
-    assert.deepEqual(h.recorded, [])
-  })
-
+describe('P40-S4 destructive control rounds settle in the kernel', () => {
   const proceeds: ReadonlyArray<{
     readonly name: string
     readonly control: readonly [string, string, number]
     readonly probe: readonly [string, string, number]
   }> = [
+    {
+      name: 'a control DELETE of the same target',
+      control: ['DELETE', '/api/notes/7', 204],
+      probe: ['DELETE', '/api/notes/7', 404],
+    },
     {
       name: 'distinct targets',
       control: ['DELETE', '/api/notes/7', 204],

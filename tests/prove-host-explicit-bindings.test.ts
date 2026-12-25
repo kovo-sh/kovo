@@ -223,7 +223,7 @@ describe('kovo.bind / adoptRecordedValue fail closed and drive the diagnostics',
     assert.notEqual(control.reasonCode, 'sandbox_api_misuse', JSON.stringify(control))
   })
 
-  it('adoptRecordedValue names a non-JSON Content-Type and says to omit it when a minted handle names the object', () => {
+  it('adoptRecordedValue names a non-JSON content-type as a bare fact', () => {
     const recorded = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
       exchangeId: 'x1',
       seq: 1,
@@ -260,15 +260,12 @@ describe('kovo.bind / adoptRecordedValue fail closed and drive the diagnostics',
     assert.throws(
       adopt(recorded({}), '/pages/0/id'),
       (e: Error) =>
-        /x1 response is not JSON \(Content-Type: application\/xml; charset=UTF-8\)/.test(
+        /x1 response is not JSON \(status=200 content-type=application\/xml; charset=UTF-8 /.test(
           e.message,
-        ) &&
-        !/Accept: application\/json/.test(e.message) &&
-        /new DOMParser\(\)/.test(e.message) &&
-        /omit the bind/.test(e.message),
+        ) && !/Accept: application\/json|DOMParser|omit the bind/.test(e.message),
     )
     const text = recorded({ responseHeaders: {}, responseBody: 'ok' })
-    assert.throws(adopt(text, ''), /response is not JSON \(Content-Type: \(none\)\)/)
+    assert.throws(adopt(text, ''), /response is not JSON \(status=200 content-type=\(none\) /)
     const json = recorded({
       responseHeaders: { 'content-type': 'application/json' },
       responseJson: { id: 'p-1' },
@@ -279,9 +276,7 @@ describe('kovo.bind / adoptRecordedValue fail closed and drive the diagnostics',
     )
     assert.throws(
       adopt(json, '/id', true),
-      (e: Error) =>
-        /reflects a host-minted value; omit the bind/.test(e.message) &&
-        /minted\s+handle already names this object and carries host custody/.test(e.message),
+      /\/id of x1 reflects a host-minted value \(carriesMintedSecret=true\)/,
     )
     assert.equal(adopt(json, '/id')(), 'p-1')
   })

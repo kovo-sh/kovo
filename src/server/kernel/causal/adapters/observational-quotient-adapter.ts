@@ -4,12 +4,12 @@
  * (`../effects/observational-quotient-effect.ts`): the round is a ledger of sealed arms (host order stamp on the
  * round's one counter, the host's single-pass `QuotientRequest` decode `decoded | contradicted | truncated`, the
  * whole-or-truncated response) plus either one citation per six-arm name (`base_1 < base_2 < t1 < f1 < f2 < t2`, or
- * the mirror; an arm the host never recorded is `missing`) and the round's observation plane (`http_abba |
- * db_snapshot_diff`), or a `stored_trigger_abba` schedule citing every store and trigger read of its
- * `2 + 2K` host-randomized steps from the same ledger (`StoredQuotientRound`). Stored pairs are ADJACENT (Space 2,
- * `O_K`; sync with the effect's module doc): pair `k` is `[injected[2k], injected[2k + 1]]`, one true and one false
- * step in the orientation the host drew by CSPRNG after every pre-window exchange committed; the effect judges the
- * shape (`K >= STORED_SCHEDULE_PAIR_FLOOR`, balance, never globally alternating), the adapter only cites and custodies.
+ * the mirror; an arm the host never recorded is `missing`) and the round's observation plane (`http_abba`), or a
+ * `stored_trigger_abba` schedule citing every store and trigger read of its `2 + 2K` host-randomized steps from the
+ * same ledger (`StoredQuotientRound`). Stored pairs are ADJACENT (Space 2, `O_K`; sync with the effect's module doc):
+ * pair `k` is `[injected[2k], injected[2k + 1]]`, one true and one false step in the orientation the host drew by
+ * CSPRNG after every pre-window exchange committed; the effect judges the shape (`K >= STORED_SCHEDULE_PAIR_FLOOR`,
+ * balance, never globally alternating), the adapter only cites and custodies.
  *
  * The adapter only resolves citations and checks custody; every ordering, request, response and plane rule is the
  * effect's. It adds:
@@ -138,18 +138,12 @@ const fail = (rejectCode: Code, reason: string): Fail =>
     }),
   })
 
-/** Every operand canary the plane credits (the two round canaries). */
-function planeCanaries(p: ObservationPlane): readonly QuotientCanary[] {
-  switch (p.kind) {
-    case 'http_abba':
-    case 'db_snapshot_diff':
-      return [p.operandCanaries.round_1, p.operandCanaries.round_2]
-    default: {
-      const unknown: never = p
-      return unknown
-    }
-  }
-}
+/**
+ * Every operand canary the plane credits (the two round canaries). A cast plane of any other kind credits none; the
+ * effect then rejects it `plane_unsupported`.
+ */
+const planeCanaries = (p: ObservationPlane): readonly QuotientCanary[] =>
+  p.kind === 'http_abba' ? [p.operandCanaries.round_1, p.operandCanaries.round_2] : []
 
 /** Resolves, custody-checks and settles one sealed six-arm or stored-schedule round (module doc); pure. */
 export function settleObservationalQuotientRound(

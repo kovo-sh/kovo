@@ -706,7 +706,6 @@ export class CodingProveHost {
         result: r,
         notes,
         onCounter: this.core.onCounter,
-        evidence: this.core.evidence,
         detail: [
           ...preflightAdvisoriesOf(input.script, r.reasonCode),
           ...proveRejectionDetailOf({ result: r, exchanges, evidence: this.core.evidence }),

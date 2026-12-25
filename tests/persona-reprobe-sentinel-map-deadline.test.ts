@@ -24,9 +24,9 @@ import {
   loadLabFsSentinelFromEnv,
   loadLabFsSentinelMap,
   resolveLabFsSentinelForOrigins,
-  writeLabFsSentinelDescriptor,
 } from '../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import { mintLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
+import { writeLabFsSentinelDescriptor } from './helpers/fs-sentinel-descriptor.ts'
 import {
   type LabWireRequest,
   type LabWireReply,

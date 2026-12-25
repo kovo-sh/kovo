@@ -24,7 +24,7 @@ import {
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import { documentLoadOf } from '../src/server/boundary/browser/wire-tap-document-load.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RuntimeBrowserDocumentLoad } from '../src/server/core/ports/kovo-scan-runtime.ts'

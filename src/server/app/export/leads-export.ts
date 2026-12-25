@@ -118,22 +118,6 @@ const REVIEWED_LEADS_HEADING = '## Reviewed Leads (Not Confirmed Findings)'
 const LEADS_NOTICE =
   'Reviewed leads were argued from source by a blind reviewer and pinned to committed lines, but Kovo did not prove ' +
   'them at runtime. They are not findings and are excluded from confirmed counts.'
-const ID_SEGMENT_RE =
-  /^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,})$/i
-
-function templatePath(raw: string): string | null {
-  let path = raw
-  try {
-    path = new URL(raw, 'http://lead.invalid').pathname
-  } catch {
-    path = raw.split(/[?#]/)[0] ?? raw
-  }
-  if (!path.startsWith('/')) return null
-  return path
-    .split('/')
-    .map(seg => (ID_SEGMENT_RE.test(seg) ? '{id}' : seg))
-    .join('/')
-}
 
 /** Project one stored kernel-rejected verification lead (no severity, no replay spec). */
 export function buildStoredLeadRecord(lead: StoredVerificationLead): UnverifiedLeadRecord {
@@ -149,7 +133,7 @@ export function buildStoredLeadRecord(lead: StoredVerificationLead): UnverifiedL
     severity: null,
     status: lead.operatorDisposition,
     method: lead.method,
-    pathTemplate: templatePath(lead.pathTemplate) ?? lead.pathTemplate,
+    pathTemplate: lead.pathTemplate,
     oracle: lead.oracle,
     rejectCode: lead.rejectCode ?? lead.admitClass,
     missingFact: lead.missingFact,

@@ -3,29 +3,18 @@
  * `tests/broker-body-truncation-union-guard.test.ts` (the capture / replay fail-closed behaviour stays a runtime test
  * there): remediation + replay broker consumers narrow a brokered capture (`BrokerExchangeResult`, the host-only
  * `onRawResponse` capture) via `readCompleteBrokerBody` / `bodyTruncatedMark` / a `.bodyTruncated` check before
- * reading its `.body` as whole. Pre-existing sites are pinned by exact count (ratchet down only). The scanner shapes
- * are pinned in `tests/static-invariants-runner.test.ts`.
+ * reading its `.body` as whole (zero exceptions). The scanner shapes are pinned in `tests/static-invariants-runner.test.ts`.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant } from '../check-repo-invariants.mts'
 
 const SCAN_DIRS = ['src/server/remediation', 'src/server/verify/replay'] as const
-const HOP_TARGETS = 'src/server/remediation/patch-workflow-hop-targets.ts'
 
 /** Type text naming a brokered capture: the exchange result or the host-only raw `onRawResponse` capture. */
 const BROKER_CAPTURE_TYPE = /\bBrokerExchangeResult\b(?!\s*\[)|\bonRawResponse\b/
 /** Source text any flagged read needs (the binding sources the scanner tracks). */
 const CAPTURE_SOURCE = /\bBrokerExchangeResult\b|\bonRawResponse\b|\bexecuteHttp\b/
 const NARROWING_CALLS = new Set(['readCompleteBrokerBody', 'bodyTruncatedMark'])
-/**
- * Pre-existing un-narrowed whole-body reads outside this stream's lease (exact counts, ratchet down only): the pre-chain
- * control / readback replays read a possibly cut body for drift and signed transcript evidence. Follow-up: migrate
- * them onto `readCompleteBrokerBody` and fail closed like `replayHopTarget`.
- */
-const BASELINE: Readonly<Record<string, number>> = {
-  'src/server/remediation/patch-workflow-replay-state.ts': 4,
-}
-
 export interface BrokerBodyRead {
   readonly line: number
   readonly path: string
@@ -149,7 +138,6 @@ const NARROWED = `import type { BrokerExchangeResult } from './broker.ts'
 export function f(r: BrokerExchangeResult) { const c = readCompleteBrokerBody(r); return r.body }
 `
 const UNNARROWED = `export async function a(ctx: any) { const res = await ctx.broker.executeHttp({}); return res.body }\n`
-const unnarrowed = (n: number): string => UNNARROWED.repeat(n)
 
 export const invariant: RepoInvariant = {
   id: 'broker-body-truncation-union-guard',
@@ -157,38 +145,25 @@ export const invariant: RepoInvariant = {
     'remediation + replay broker consumers narrow a capture before reading its body as whole',
   check(ctx) {
     const out: string[] = []
-    const counts = new Map<string, number>()
     for (const dir of SCAN_DIRS)
       for (const file of ctx.files(dir)) {
         if (!file.endsWith('.ts') || file.endsWith('.test.ts')) continue
         // A read is flagged only on a path bound to a capture type, `onRawResponse` or `executeHttp`: skip parsing the rest.
         if (!CAPTURE_SOURCE.test(ctx.read(file))) continue
-        const found = scanBrokerBodyReads(ctx.sourceFile(file))
-        if (found.length === 0) continue
-        counts.set(file, found.length)
-        if (BASELINE[file] === undefined)
-          for (const v of found)
-            out.push(
-              `${file}:${v.line}: un-narrowed ${v.path}.body read (narrow via readCompleteBrokerBody)`,
-            )
+        for (const v of scanBrokerBodyReads(ctx.sourceFile(file)))
+          out.push(
+            `${file}:${v.line}: un-narrowed ${v.path}.body read (narrow via readCompleteBrokerBody)`,
+          )
       }
-    for (const [file, n] of Object.entries(BASELINE))
-      if ((counts.get(file) ?? 0) !== n)
-        out.push(
-          `${file}: ${counts.get(file) ?? 0} un-narrowed read(s), baseline ${n} (lower it, never raise it)`,
-        )
-    if (counts.has(HOP_TARGETS)) out.push(`${HOP_TARGETS} must stay fully narrowed`)
     return out
   },
   fixtures: {
     clean: {
-      ...Object.fromEntries(Object.entries(BASELINE).map(([f, n]) => [f, unnarrowed(n)])),
-      [HOP_TARGETS]: NARROWED,
+      'src/server/remediation/patch-workflow-gate6-prove.ts': NARROWED,
       'src/server/verify/replay/replay.ts': NARROWED,
     },
     violating: {
-      ...Object.fromEntries(Object.entries(BASELINE).map(([f, n]) => [f, unnarrowed(n + 1)])),
-      [HOP_TARGETS]: NARROWED,
+      'src/server/remediation/patch-workflow-gate6-prove.ts': NARROWED,
       'src/server/verify/replay/replay.ts': UNNARROWED,
     },
   },

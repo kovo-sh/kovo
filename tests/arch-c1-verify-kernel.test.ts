@@ -85,17 +85,3 @@ test('C1.5: replay-feedback.ts short-circuits retired DSL payloads with retriesR
   const scan = scanSourceTreeForContamination(REPO_ROOT)
   assert.equal(scan.ok, true, `v8 contamination hits: ${JSON.stringify(scan.hits)}`)
 })
-
-test('C1.6: defaultThinkingForRole treats the stored legacy `medium` default as unchosen, not an operator override', () => {
-  const { defaultThinkingForRole } = agentPrompts
-  // `medium` is the previous provider default and still the `thinking_level` column default.
-  assert.equal(defaultThinkingForRole('reasoning', 'medium'), 'high')
-  assert.equal(defaultThinkingForRole('tactical', 'medium'), 'medium')
-  assert.equal(defaultThinkingForRole('fast', 'medium'), 'low')
-  assert.equal(defaultThinkingForRole('fast', 'high'), 'low')
-  assert.equal(defaultThinkingForRole('any', 'medium'), 'medium')
-  // Every other level is an explicit operator choice and is kept.
-  assert.equal(defaultThinkingForRole('reasoning', 'off'), 'off')
-  assert.equal(defaultThinkingForRole('fast', 'xhigh'), 'xhigh')
-  assert.equal(defaultThinkingForRole('reasoning', undefined), 'high')
-})

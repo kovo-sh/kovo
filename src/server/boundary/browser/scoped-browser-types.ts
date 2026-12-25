@@ -132,7 +132,7 @@ export interface BrowserVisitRequest {
   traceId?: string
   /** Origin quiesce admission of every subrequest (a proof round's held leases); absent = the visit runs for no round. */
   quiesceOf?: BrowserQuiesceOf
-  /** Pre-send per-request WireTap guard (a render sweep's safety fence); unfenced visits pass `UNGUARDED_REQUESTS`. */
+  /** Pre-send per-request WireTap guard (a render sweep's safety fence); an unfenced visit names `unguarded`. */
   requestGuard: BrowserRequestGuard
   checkKind?: 'dom_xss' | 'postmessage' | 'client_storage' | 'xhr_leak'
   canaryToken?: string

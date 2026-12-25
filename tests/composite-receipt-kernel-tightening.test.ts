@@ -6,8 +6,7 @@
  *       after the target spent a one-time value (or still in flight when the target was sent) is denied by consumed
  *       state, not by the missing value, so the edge stays decorative and the chain rejects.
  *   (b) The host `verifyTerminalImpact` hook never maps a class: an unmapped class rejects `terminal_class_unmapped`
- *       before the hook runs, so a confirming hook cannot bypass it, and a vetoing hook is never attested as a typed
- *       remediation rejection for an unmapped class.
+ *       before the hook runs, so a confirming hook cannot bypass it.
  *   (c) QA-799f24772 n13: `collectEntryDigests` walks JSON on the canonical `BoundedJsonResult` walk; an exhausted walk
  *       response vetoes `liveDigest` first appearance, loses its request reading, and otherwise keeps the seen prefix.
  *   (d) The W1-C loopback suites (`tests/chain-loopback.test.ts`, `tests/chain-settlement.test.ts`) run unchanged.
@@ -25,11 +24,6 @@ import {
 } from '../src/server/composite-receipt.ts'
 import { collectEntryDigests } from '../src/server/kernel/receipts/composite-receipt-2.ts'
 import { tokenAppearedBeforeSrc } from '../src/server/kernel/support/hydrate-6.ts'
-import {
-  HOST_TERMINAL_ORACLE_REJECTED,
-  attestHostTerminalOracle,
-  classifyTerminalImpactRejection,
-} from '../src/server/remediation/patch-workflow-persist.ts'
 
 const ORIGIN = 'https://app.kernel-lane.test'
 const TOKEN = 'inv_once_9d27c4b1e6a05f83'
@@ -395,19 +389,6 @@ describe('@kernel C82-W2K (b): the terminal hook never maps a class', () => {
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'terminal_class_unmapped', v.reason)
     assert.equal(calls, 0, 'the hook never runs for an unmapped class')
-  })
-
-  test('a vetoing hook on an unmapped class is never attested as a typed remediation rejection', () => {
-    const oracle = attestHostTerminalOracle({
-      ...opts,
-      verifyTerminalImpact: () => ({ confirmed: false, reason: 'invariant preserved' }),
-    })
-    const v = oracle.tag(
-      verifyCompositeReceipt(single('kernel_lane_unmapped_class'), tx, oracle.options),
-    )
-    assert.equal(v.rejectedBy, 'terminal_class_unmapped', v.reason)
-    assert.notEqual(v.rejectedBy, HOST_TERMINAL_ORACLE_REJECTED)
-    assert.equal(classifyTerminalImpactRejection(v).kind, 'receipt_structural')
   })
 
   test('on a mapped class the hook still vetoes', () => {

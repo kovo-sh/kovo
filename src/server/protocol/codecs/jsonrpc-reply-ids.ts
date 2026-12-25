@@ -12,6 +12,23 @@ import { isRecord } from './rest.ts'
 
 const hasOwn = Object.prototype.hasOwnProperty
 
+/**
+ * The key-order-free JSON text of a decoded JSON value: every object's own keys in sorted (UTF-16 code unit) order, so
+ * two readings of one JSON value (RFC 8259: an object is an unordered member set) serialize identically whatever member
+ * order their wire text or stored copy spelled. An own `__proto__` key stays an own data key (`Object.fromEntries`).
+ */
+export function sortedKeyJsonText(value: unknown): string {
+  return JSON.stringify(value, (_k, v: unknown) =>
+    isRecord(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map(k => [k, v[k]]),
+        )
+      : v,
+  )
+}
+
 /** Stable JSON-RPC id key for batch correlation (`''` = notification, i.e. no `id` member). */
 export function rpcIdKey(v: unknown): string {
   return isRecord(v) && 'id' in v ? JSON.stringify(v.id ?? null) : ''
@@ -94,8 +111,8 @@ export function reconcileRpcReplyIds(
  * `(method, params)` calls a request body carries, and whether a batch reply serves every one of them.
  *
  * A call's identity is its `method` string and its `params` member exactly as decoded from the wire (an absent `params`
- * never equals `params: null` or `[]`), serialized once by `JSON.stringify` of the lossless reading: two calls share an
- * identity only when their method and params are the same JSON value. The JSON-RPC `id` is correlation, never identity.
+ * never equals `params: null` or `[]`), serialized once by {@link sortedKeyJsonText} of the lossless reading: two calls
+ * share an identity only when their method and params are the same JSON value (object member order never counts). The JSON-RPC `id` is correlation, never identity.
  * Every ambiguity fails closed as `unreadable`: a repeated object key, a numeral the IEEE-754 double cannot carry, a
  * malformed / cut text, a call member outside the JSON-RPC request grammar, a notification (no attributed `id`), or two
  * batch items sharing one `id` (a reply could not be paired).
@@ -135,7 +152,7 @@ function callOf(v: unknown): { readonly identity: string; readonly id: string } 
   if (!Object.keys(v).every(k => REQUEST_MEMBERS.has(k))) return null
   if (!hasOwn.call(v, 'id') || v.id === null) return null
   const params = hasOwn.call(v, 'params') ? [v.params] : []
-  return { identity: JSON.stringify([v.method, params]), id: rpcIdKey(v) }
+  return { identity: sortedKeyJsonText([v.method, params]), id: rpcIdKey(v) }
 }
 
 /**

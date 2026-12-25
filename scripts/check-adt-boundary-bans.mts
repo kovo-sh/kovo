@@ -682,9 +682,7 @@ if (isMainModule) process.exitCode = main(process.argv.slice(2))
     "src/server/kernel/support/text-export-evidence.ts": 3,
     "src/server/orchestration/planner/exec-recon-planner-phase0.ts": 2,
     "src/server/provider-runtime-policy.ts": 1,
-    "src/server/public-suffix.ts": 1,
-    "src/server/remediation/patch-workflow-composite.ts": 1,
-    "src/server/remediation/patch-workflow-replay-state.ts": 4
+    "src/server/public-suffix.ts": 1
   }
 }
 */

@@ -1,6 +1,6 @@
 /**
- * Pure Gate-4 + Gate-6 decision: fold the normalized dynamic retest verdict (prove script, single replay spec, or
- * composite chain) and the benign baseline caller replayed BEFORE and AFTER the patch into one outcome. Fail closed:
+ * Pure Gate-4 + Gate-6 decision: fold the normalized dynamic retest verdict (prove script or single replay
+ * spec) and the benign baseline caller replayed BEFORE and AFTER the patch into one outcome. Fail closed:
  * Gate 6 passes only when the retest reports `fixed` AND the resolved baseline caller was healthy on both sides.
  * Gate 4 (caller compatibility) is decided strictly by the before/after replay: healthy -> healthy is `attacker_only`,
  * healthy -> unhealthy is `breaks_callers`, an unhealthy pre-patch baseline is `precondition_changed` (no verdict).
@@ -10,7 +10,7 @@
  */
 
 /**
- * The normalized dynamic retest verdict a Gate-6 trial (single replay spec or composite chain)
+ * The normalized dynamic retest verdict a Gate-6 trial (prove script or single replay spec)
  * produced.
  */
 export type Gate6RetestVerdict = 'reproduced' | 'fixed' | 'inconclusive'
