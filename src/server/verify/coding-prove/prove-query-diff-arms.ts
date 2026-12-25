@@ -14,6 +14,7 @@ import {
   armActorParityFailure,
   byteParityRequestOf,
   resolveBooleanPairArms,
+  sharesArmPath,
   verifyByteEnvelopeArmParity,
   type BooleanOperandsMintRecord,
   type BooleanPairBaselineGap,
@@ -76,7 +77,7 @@ const precedesArms = (
 /**
  * Match ONE record against the exchanges no earlier record claimed. Handle-carrying arms win; a role-tag fallback
  * requires the tagged request to carry one of this record's own handles. The baseline (tagged first, else an
- * untagged same-path request carrying neither arm handle) must precede both arms.
+ * untagged request carrying neither arm handle, on the true arm's path outside its handle segments) must precede both arms.
  */
 function matchOperandRow(
   rec: BooleanOperandsMintRecord,
@@ -97,7 +98,7 @@ function matchOperandRow(
   const baselineSlot = (e: RecordedProveExchange) =>
     e !== trueEx &&
     e !== falseEx &&
-    (!trueEx || e.path === trueEx.path) &&
+    (!trueEx || sharesArmPath(e, trueEx, [rec.aHandle, rec.bEqualHandle])) &&
     precedesArms(e, trueEx, falseEx)
   // Untagged, only the LATEST earlier request of the true arm's own method + actor (persona and credential) stands
   // in for the baseline: an earlier setup write on the same path is never the clean baseline.

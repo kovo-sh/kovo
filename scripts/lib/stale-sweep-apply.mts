@@ -6,7 +6,8 @@
  */
 import { readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { ARCHIVE_PATH, declarationOf } from './stale-sweep-callers.mts'
+import { baselinesOf, dropBaselineEntries } from './stale-sweep-baselines.mts'
+import { ARCHIVE_PATH } from './stale-sweep-callers.mts'
 import { BEACON_HELPER, hasBeacon, withBeacon, withoutBeacon } from './stale-sweep-beacon.mts'
 import type { Verdict } from './stale-sweep-plan.mts'
 import { git, gitText, type SweptRepo } from './stale-sweep-sources.mts'
@@ -92,20 +93,24 @@ export function applyPlan(repo: SweptRepo, plan: readonly Verdict[], now: number
 
     const due = plan.filter(v => v.state === 'due')
     const deletions = new Map<string, string | null>()
-    for (const { path, tests } of due)
-      for (const gone of [path, declarationOf(path, files), ...tests])
-        if (gone !== null) deletions.set(gone, null)
+    const gone = new Set(due.flatMap(({ path, also }) => [path, ...also]))
+    for (const path of gone) deletions.set(path, null)
+    for (const [path, text] of baselinesOf(files)) {
+      const pruned = dropBaselineEntries(text, gone).text
+      if (pruned !== text) deletions.set(path, pruned)
+    }
     const deleted = commit(
-      'chore(stale-scripts): delete scripts with no caller and no recorded use',
+      'chore(stale-scripts): delete scripts with no caller and no recent use',
       deletions,
     )
 
     if (due.length > 0) {
       const archive = files.get(ARCHIVE_PATH) ?? ARCHIVE_HEADER
-      const rows = due.map(
-        v =>
-          `${v.path} | none since ${v.watchedSince} | ${deleted} | ${purposeOf(files.get(v.path)!)}\n`,
-      )
+      const rows = due.map(({ path, lastUsed, watchedSince, also }) => {
+        const purpose = [purposeOf(files.get(path)!)]
+        if (also.length > 0) purpose.push(`(also: ${also.join(', ')})`)
+        return `${path} | ${lastUsed ?? `none since ${watchedSince}`} | ${deleted} | ${purpose.join(' ')}\n`
+      })
       commit(
         'chore(stale-scripts): archive the deleted scripts',
         new Map([[ARCHIVE_PATH, archive.replace(/\n*$/, '\n') + rows.join('')]]),

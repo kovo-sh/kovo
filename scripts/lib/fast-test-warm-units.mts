@@ -7,17 +7,21 @@
  *   - Boot: the process starts with the unit tracer preloaded as a traced root (its boot record is scratch, never
  *     merged), so every read it makes from boot on is held.
  *   - Per file: the driver opens the file's own trace segment (`test-import-trace.mts` `UnitSegmentApi`), which
- *     replays the process's whole cumulative read set and every taint, then traces the file; the segment's `end`
- *     carries the file's own CPU (`cpu_ms`). Children the file spawns inherit the unit's trace dir in its env.
- *   - Key: the unit's argv (driver flags + driver + file) and out-of-band inputs: the ordered list of files this
- *     process ran before it and its affinity, so a would-hit needs the same history.
+ *     replays the process's boot reads and every taint it holds, then traces the file; the segment's `end` carries the
+ *     file's own CPU (`cpu_ms`). Children the file spawns inherit the unit's trace dir in its env.
+ *   - Key: the unit's argv (driver flags + driver + file) and its process affinity. Never the files the process ran
+ *     before it: scheduling follows live timings, so that list differs between gates of one tree.
+ *   - Record: only a process's FIRST file. Module instances, globals and caches an earlier file left in memory can decide
+ *     a later file's verdict and are no traced read, so a later file's PASS is not a function of its key and is never
+ *     stored. A first file ran on boot state alone: its verdict is a function of argv, affinity and its trace.
+ *   - Match: any warm run of the file, whatever ran before it. A hit claims the file passes from a fresh process, which is
+ *     the verdict the gate settles on anyway (a warm failure re-runs isolated, and the isolated run is authoritative).
+ *     When state an earlier file left breaks the real run, the falsifier reports the would-hit as unsound.
  *   - Recycle: a unit that leaves its process tainted or holding a kernel read (`carriesResidue`) would hand that on
  *     to every later unit, so the process is retired after it, its first unit included: the driver's `ready` reports
  *     whether its traced boot already holds a taint (`UnitSegmentApi.tainted`), and only a boot-tainted process is
  *     kept (its residue is the boot's own, which a fresh process would only repeat).
- * Under `shadow` every would-hit still runs and is checked by the session's trace-diff falsifier. Under `enforce`
- * (Slice 3) a hit on a coordinator-seeded entry is skipped (`skip`): the file never reaches the process, and the
- * process's history does not grow, so its next file keys exactly as if the skipped one was never scheduled there.
+ * Every would-hit still runs, under `shadow` and `enforce` alike, and is checked by the session's falsifier.
  */
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -50,15 +54,15 @@ export type WarmGateUnit =
     }
 
 /**
- * One warm process's unit history: the files it ran (in order) and whether it is residue-free before its next file
+ * One warm process's unit history: how many files it ran and whether it is residue-free before its next file
  * (set from the boot's taint on `ready`, then by each finished unit).
  */
 export interface WarmUnitHistory {
-  readonly prior: string[]
+  ran: number
   clean: boolean
 }
 
-export const freshUnitHistory = (): WarmUnitHistory => ({ prior: [], clean: false })
+export const freshUnitHistory = (): WarmUnitHistory => ({ ran: 0, clean: false })
 
 /** Slot key suffix: traced and untraced processes never share files. */
 export const warmTraceKey = (gate: WarmGateUnit): string =>
@@ -94,16 +98,12 @@ export interface WarmSegment {
 }
 
 export interface WarmUnitRun {
-  readonly kind: 'run'
   /** The file's whole env: its hermetic env plus the unit's tracer plumbing minus the root token (segment-borne). */
   readonly env: NodeJS.ProcessEnv
   readonly segment: WarmSegment | null
   /** Classify / log / record the finished file; true when its process must be retired before its next file. */
   finish(warm: WarmFileResult): boolean
 }
-
-/** A warm file's start: run it on the process, or skip it on an enforced gate unit cache hit (`entry`: its key). */
-export type WarmUnitStart = WarmUnitRun | { readonly kind: 'skip'; readonly entry: string }
 
 /**
  * Begin `file`'s unit on the warm process `proc` (its argv key: the driver's own command line plus the file; `env`:
@@ -119,23 +119,21 @@ export function beginWarmUnit(
   file: string,
   fileEnv: NodeJS.ProcessEnv,
   tempRoots: readonly string[],
-): WarmUnitStart {
+): WarmUnitRun {
   const history = proc.history
   if (gate.kind === 'untraced') {
-    history.prior.push(file)
-    return { kind: 'run', env: fileEnv, segment: null, finish: () => false }
+    history.ran += 1
+    return { env: fileEnv, segment: null, finish: () => false }
   }
   const spec = {
     name: gate.name,
     argv: [...proc.argv, file],
     env: fileEnv,
     tempRoots: [...tempRoots, ...gate.tempRoots],
-    inputs: [`warm-affinity:${proc.key}`, `warm-prior:${JSON.stringify(history.prior)}`],
+    inputs: [`warm-affinity:${proc.key}`],
     runs: [],
   }
-  const start = gate.session.startTestUnit(spec, 'first')
-  if (start.kind === 'skip') return start
-  const unit = start.unit
+  const unit = gate.session.beginWarm(spec, history.ran)
   const { [UNIT_TOKEN_ENV]: token, ...plumbing } = unit.env
   const dir = plumbing[UNIT_TRACE_DIR_ENV]
   const roots = plumbing[UNIT_TEMP_ROOTS_ENV]
@@ -143,9 +141,8 @@ export function beginWarmUnit(
     throw new Error(
       'fast-test-warm-units: shadow unit env lacks its token / trace dir / temp roots',
     )
-  history.prior.push(file)
+  history.ran += 1
   return {
-    kind: 'run',
     env: { ...fileEnv, ...plumbing },
     segment: { dir, token, tempRoots: JSON.parse(roots) as string[] },
     finish(warm) {

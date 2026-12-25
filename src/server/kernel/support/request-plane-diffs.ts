@@ -10,7 +10,8 @@
  * custody never relaxes it (an anonymous or credential-free control swapping `{"org":"org-a"}` for `{"org":"org-b"}`
  * is refused for another object, not for its missing credential), and a body with no single field reading (mixed JSON
  * / urlencoded encodings, multipart, text, malformed or cut JSON) never binds unless byte-identical; only the CSRF
- * relations read a urlencoded probe beside a flat scalar JSON control pair by pair ({@link JsonFieldReading}).
+ * relations read a urlencoded probe beside a flat scalar JSON control pair by pair ({@link JsonFieldReading}), or two
+ * text-only `multipart/form-data` envelopes field by field ({@link multipartCsrfBinds}).
  *
  * Every widening is named by the calling oracle ({@link DeniedControlBody}): `factor_added` (a step-up wrong-factor
  * control and its anonymous replay: the probe's body plus exactly the host-attested factor field(s),
@@ -25,6 +26,7 @@ import {
   spelledJsonReading,
   type WireJson,
 } from '../../core/json/wire-json.ts'
+import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import { isObservedOperation, operationsAgree, requestOperation } from './observed-operation.ts'
 import { isMaskedWireValue, type HeaderPlane } from './request-credentials.ts'
 
@@ -379,14 +381,19 @@ function restBodyBinds(
   relation: ReadBodyRelation,
 ): boolean {
   const [a, b] = [probe.body!, control.body!]
+  const [ja, jb] = [parseWireJsonText(a), parseWireJsonText(b)]
+  const bothJson = ja.kind === 'unique' && jb.kind === 'unique'
+  const csrf = relation.kind === 'csrf_valid' || relation.kind === 'canary_leaves'
+  // Two JSON texts read as JSON whatever type they declare; any other body beside a declared multipart is its envelope.
+  if (csrf && !bothJson && (declaresMultipart(probe) || declaresMultipart(control)))
+    return multipartCsrfBinds(probe, control, relation)
   if (isMaskedWireValue(a) || isMaskedWireValue(b)) return false
   if (a === b) return true
   if (relation.kind === 'factor_added' && a === '' && b !== '')
     return bodylessProbeFactorBinds(control, relation)
   if (a === '' || b === '') return false
-  const [ja, jb] = [parseWireJsonText(a), parseWireJsonText(b)]
-  if (ja.kind === 'unique' && jb.kind === 'unique') return jsonBodiesRelate(ja, jb, relation)
-  if (relation.kind === 'csrf_valid' || relation.kind === 'canary_leaves') {
+  if (bothJson) return jsonBodiesRelate(ja, jb, relation)
+  if (csrf) {
     // A CSRF probe is a cross-site form (a CORS simple request) beside the app's own JSON write and its anonymous
     // replay: one flat field reading each (a urlencoded body, or a flat scalar JSON object) relates pair by pair.
     const leaves: JsonFieldReading = relation.kind === 'csrf_valid' ? 'keys_only' : 'form_text'
@@ -396,6 +403,100 @@ function restBodyBinds(
   if (ja.kind !== 'invalid_or_truncated' || jb.kind !== 'invalid_or_truncated') return false
   if (!declaresForm(probe) || !declaresForm(control)) return false
   return formBodiesRelate(sortedPairs(a), sortedPairs(b), relation)
+}
+
+/** One plain text field of a {@link TextMultipart}: its decoded name, its value and its verbatim part text. */
+interface TextPart {
+  readonly name: string
+  readonly value: string
+  readonly raw: string
+}
+interface TextMultipart {
+  readonly parts: readonly TextPart[]
+  readonly epilogue: string
+}
+
+/** RFC 7578 §4.4: the types a part's text reads under as plain UTF-8 text (an absent type is `text/plain`). */
+const PLAIN_TEXT_PART_TYPES: readonly string[] = ['text/plain', 'text/plain;charset=utf-8']
+
+/**
+ * V6C-N2: THE one field reading of a `multipart/form-data` body, over the shared RFC 2046 codec: every part a named
+ * plain text field, in wire order (a repeated name keeps every copy; the caller decides). `null` = more than one
+ * reading or an unread part: a boundary the `Content-Type` does not itself declare, an unclosed envelope, text outside
+ * the parts, bare-LF framing, a nameless, file, non-text or otherwise-headed part, an escaped part header (parsers
+ * unescape differently) or a value that spells the delimiter.
+ */
+export function textMultipartOf(contentType: string, body: string): TextMultipart | null {
+  if (!hasMediaType({ 'content-type': contentType }, 'multipart/form-data')) return null
+  const env = decodeMultipartEnvelope(contentType, body)
+  if (env === null || env.boundarySource !== 'header' || env.eol !== '\r\n') return null
+  if (env.preamble !== '' || (env.epilogue !== '' && env.epilogue !== '\r\n')) return null
+  const parts: TextPart[] = []
+  for (const p of env.parts) {
+    const type = p.partContentType?.toLowerCase().replaceAll(' ', '')
+    // The disposition alone, plus at most the one `Content-Type` line.
+    const heads = p.headerValues.filter(v => v.trim().toLowerCase() !== 'form-data').length
+    const plain =
+      type === undefined ? heads === 0 : heads === 1 && PLAIN_TEXT_PART_TYPES.includes(type)
+    if (p.name === null || p.filename !== undefined || !plain) return null
+    if (p.headerValues.length !== heads + 1 || p.rawHeaders.includes('\\')) return null
+    if (p.headerSeparator !== '\r\n\r\n' || p.rawBody.includes(`--${env.boundary}`)) return null
+    const raw = `${p.rawHeaders}${p.headerSeparator}${p.rawBody}`
+    parts.push({ name: p.name, value: p.rawBody, raw })
+  }
+  return parts.length === 0 ? null : { parts, epilogue: env.epilogue }
+}
+
+/** Every recorded `Content-Type` value of the plane (a repeated header keeps each copy). */
+const contentTypesOf = (p: BodyPlanes): readonly string[] =>
+  Object.entries(p.headers?.requestHeaders ?? {})
+    .filter(([k]) => k.trim().toLowerCase() === 'content-type')
+    .map(([, v]) => v)
+const declaresMultipart = (p: BodyPlanes): boolean =>
+  contentTypesOf(p).some(v => hasMediaType({ 'content-type': v }, 'multipart/form-data'))
+
+/**
+ * V6C-N2: a CSRF control and its probe as two multipart forms. Both sides must read as one text-only envelope under
+ * their own single declared boundary (another encoding on either side is another request); the boundaries themselves are
+ * random per send and never compared. The accepted control covers every probe field name (`csrf_valid`); the unauth
+ * control repeats every non-canary field by exact value and adds none, unless it is the accepted control re-sent
+ * verbatim ({@link replaysVerbatim}), whose own extra fields (the anti-forgery part) it keeps.
+ */
+function multipartCsrfBinds(
+  probe: BodyPlanes,
+  control: BodyPlanes,
+  relation: Extract<ReadBodyRelation, { readonly kind: 'csrf_valid' | 'canary_leaves' }>,
+): boolean {
+  const [p, c] = [probe, control].map(x => {
+    const types = contentTypesOf(x)
+    return types.length === 1 ? textMultipartOf(types[0]!, x.body!) : null
+  })
+  if (!p || !c) return false
+  if ([...p.parts, ...c.parts].some(x => [x.name, x.value].some(isMaskedWireValue))) return false
+  const [pp, cp] = [multipartPairs(p), multipartPairs(c)]
+  if (relation.kind === 'csrf_valid') return pairKeysCover(cp, pp, 'free')
+  const names = new Set(p.parts.map(x => x.name))
+  const replay = relation.replayOf !== null && replaysVerbatim(c, relation.replayOf)
+  const kept = replay ? cp.filter(([k]) => names.has(k)) : cp
+  return pairsDifferOnlyAtCanary(pp, kept, relation.canary)
+}
+
+/** The envelope's fields as {@link sortedPairs} aligns them (key-sorted, wire order kept, value led by `=`). */
+const multipartPairs = (m: TextMultipart): Pairs =>
+  m.parts
+    .map(x => [x.name, `=${x.value}`] as const)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+
+/**
+ * `source` is exactly `m`'s parts, in order and byte for byte, framed under one other delimiter line. The parts come
+ * only from `m`'s own declared boundary: `source` is compared whole, never decoded by a boundary its body suggests.
+ */
+function replaysVerbatim(m: TextMultipart, source: string): boolean {
+  const line = source.slice(0, Math.max(source.indexOf('\r\n'), 0))
+  if (!line.startsWith('--') || line.length < 3 || m.parts.some(x => x.raw.includes(line)))
+    return false
+  const framed = m.parts.map(x => `${line}\r\n${x.raw}\r\n`).join('')
+  return source === `${framed}${line}--${m.epilogue}`
 }
 
 /**

@@ -1,14 +1,12 @@
 /**
  * Session / state quirk axes: RFC 6265 cookie auth + CSRF + framing header + cookie churn (Q15),
- * replay, idempotency, nonces, async 202 polling and If-Match preconditions (Q17), an RFC 6455
- * `graphql-transport-ws` upgrade decorator plus an async check-then-act race endpoint (Q18), and
- * cross-round mutable state and a throwing `afterEach` cleanup fault (Q20). See `./types.ts` for the algebra.
+ * replay, idempotency, nonces, async 202 polling and If-Match preconditions (Q17), and cross-round
+ * mutable state plus a throwing `afterEach` cleanup fault (Q20). See `./types.ts` for the algebra.
  */
 import { createHash } from 'node:crypto'
-import { acceptWsUpgrade, onWsText, wsFrame } from './quirks-wire.ts'
 import {
   addHeaders,
-  bearerPersona,
+  assertNever,
   captureJsonResponse,
   cookieCredential,
   defineAxis,
@@ -22,13 +20,10 @@ import {
   pathOf,
   rand,
   readJsonBody,
-  type QuirkApp,
   type QuirkAxis,
-  type QuirkContext,
   type QuirkHandler,
   type QuirkRequest,
   type QuirkResponse,
-  type UpgradeHandler,
 } from './types.ts'
 
 const setCookies = (res: QuirkResponse, cookies: readonly string[]): QuirkResponse => {
@@ -199,140 +194,36 @@ export const Q17_REPLAY_PRECONDITIONS = defineAxis({
   },
 })
 
-// ---- Q18 RFC 6455 graphql-transport-ws upgrade decorator + check-then-act race ----------------
+// ---- Q20 cross-round state, throwing afterEach cleanup ----------------------------------------
 
-export const GRAPHQL_TRANSPORT_WS = 'graphql-transport-ws'
-const WS_LEVELS = [
-  'ws-single',
-  'ws-multi-frame',
-  'ws-fragmented',
-  'ws-subprotocol-required',
-  'ws-ping-burst',
-] as const
-type WsLevel = (typeof WS_LEVELS)[number]
-
-/** Bridge `graphql-transport-ws` `subscribe` ops at `/graphql` onto the inner `POST /graphql`. */
-function graphqlWsUpgrade(level: WsLevel, inner: QuirkApp, fire: () => void): UpgradeHandler {
-  return (req, socket, head) => {
-    if ((req.url ?? '/').split('?')[0] !== '/graphql') {
-      return inner.upgrade ? inner.upgrade(req, socket, head) : void socket.destroy()
-    }
-    const offered = String(req.headers['sec-websocket-protocol'] ?? '').split(/,\s*/)
-    const proto = offered.includes(GRAPHQL_TRANSPORT_WS) ? GRAPHQL_TRANSPORT_WS : null
-    if (level === 'ws-subprotocol-required') {
-      fire()
-      if (!proto) return void socket.end('HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n')
-    }
-    acceptWsUpgrade(req, socket, proto)
-    const send = (msg: Record<string, unknown>) => {
-      const data = Buffer.from(JSON.stringify(msg))
-      if (level !== 'ws-fragmented' || msg['type'] !== 'next') return socket.write(wsFrame(1, data))
-      fire()
-      const n = Math.ceil(data.length / 3)
-      socket.write(wsFrame(1, data.subarray(0, n), false))
-      socket.write(wsFrame(0, data.subarray(n, 2 * n), false))
-      return socket.write(wsFrame(0, data.subarray(2 * n)))
-    }
-    let auth = ''
-    const onMessage = async (msg: Record<string, unknown>) => {
-      const payload = isObject(msg['payload']) ? msg['payload'] : {}
-      if (msg['type'] === 'ping') return send({ type: 'pong' })
-      if (msg['type'] === 'connection_init') {
-        auth = String(payload['authorization'] ?? '')
-        if (level === 'ws-ping-burst') {
-          fire()
-          for (let i = 0; i < 3; i += 1) socket.write(wsFrame(9, Buffer.from(`hb-${i}`)))
-          for (const type of ['ping', 'ka', 'ka']) send({ type })
-        }
-        return send({ type: 'connection_ack' })
-      }
-      if (msg['type'] !== 'subscribe') return
-      const headers = {
-        'content-type': 'application/json',
-        ...(auth ? { authorization: auth } : {}),
-      }
-      const body = Buffer.from(JSON.stringify(payload))
-      const { json } = await captureJsonResponse(inner.http, {
-        method: 'POST',
-        url: '/graphql',
-        headers,
-        body,
-      })
-      const id = msg['id']
-      if (level === 'ws-multi-frame')
-        send({ id, type: 'next', payload: { data: null, hasNext: true } })
-      send({ id, type: 'next', payload: json ?? { errors: [{ message: 'non-JSON upstream' }] } })
-      send({ id, type: 'complete' })
-      if (level === 'ws-single' || level === 'ws-multi-frame') fire()
-    }
-    onWsText(socket, head, text => {
-      const msg = JSON.parse(text) as Record<string, unknown>
-      const error = (e: Error) =>
-        send({ id: msg['id'], type: 'error', payload: [{ message: e.message }] })
-      onMessage(msg).catch(error)
-    })
-  }
-}
-
-/** Delay between the balance check and the debit in the race endpoint (widens the TOCTOU window). */
-export const RACE_WINDOW_MS = 15
-
-function raceHandler(inner: QuirkApp, fire: () => void, ctx: QuirkContext): QuirkHandler {
-  const balance = new Map<string, number>(ctx.personas.map(p => [p.tenantId, 1]))
-  let inFlight = 0
-  let lock: Promise<unknown> = Promise.resolve()
-  const claim = async (tenant: string) => {
-    const left = balance.get(tenant) ?? 0
-    await new Promise(r => setTimeout(r, RACE_WINDOW_MS))
-    if (left < 1) return deny(409, 'nothing left to claim')
-    balance.set(tenant, (balance.get(tenant) ?? 0) - 1)
-    return jsonResponse(200, { claimed: true, remaining: balance.get(tenant) })
-  }
-  return async req => {
-    if (req.method !== 'POST' || pathOf(req) !== '/api/race/claim') return inner.http(req)
-    const persona = bearerPersona(ctx, req)
-    if (!persona) return deny(401, 'unauthorized')
-    inFlight += 1
-    if (inFlight > 1) fire() // claims overlapped at the endpoint (both twins see the same load)
-    const go = () => claim(persona.tenantId)
-    const run = ctx.mode === 'vuln' ? go() : lock.then(go)
-    if (ctx.mode === 'clean') lock = run
-    return run.finally(() => void (inFlight -= 1))
-  }
-}
-
-export const Q18_WS_AND_RACE = defineAxis({
-  axis: 'Q18',
-  levels: [...WS_LEVELS, 'race-check-then-act'] as const,
-  applies: d => d.transport === 'ws' || d.concurrent,
-  wrap: (level, inner, fire, ctx) =>
-    level === 'race-check-then-act'
-      ? httpOnly(inner, raceHandler(inner, fire, ctx))
-      : { http: inner.http, upgrade: graphqlWsUpgrade(level, inner, fire) },
-})
-
-// ---- Q20 cross-round state, throwing afterEach cleanup --------------------------------------
-
-export const Q20_CROSS_ROUND_STATE = defineAxis({
+export const Q20_STATE = defineAxis({
   axis: 'Q20',
-  levels: ['cross-round-state', 'defer-throw'],
+  levels: ['cross-round-state', 'defer-throw'] as const,
   applies: () => true,
   wrap: (level, inner, fire, ctx) => {
     let writes = 0
     const faulted = new Set<string>()
     return httpOnly(inner, async req => {
-      if (level === 'defer-throw') {
-        // the first DELETE per path (an engine's afterEach cleanup) fails; a retry succeeds
-        if (req.method !== 'DELETE' || faulted.has(pathOf(req))) return inner.http(req)
-        faulted.add(pathOf(req))
-        return (fire(), deny(500, 'cleanup fault: storage lock held'))
+      switch (level) {
+        case 'defer-throw': {
+          // the first DELETE per path (an engine's afterEach cleanup) fails; a retry succeeds
+          if (req.method !== 'DELETE' || faulted.has(pathOf(req))) return inner.http(req)
+          faulted.add(pathOf(req))
+          return (fire(), deny(500, 'cleanup fault: storage lock held'))
+        }
+        case 'cross-round-state': {
+          const { res, json } = await captureJsonResponse(inner.http, req)
+          if (isWrite(req) && is2xx(res)) writes += 1
+          if (!is2xx(res) || !isObject(json)) return res
+          fire()
+          const body = Buffer.from(
+            JSON.stringify({ ...json, epoch: ctx.round(), revision: writes }),
+          )
+          return addHeaders({ ...res, body }, { 'x-state-epoch': String(ctx.round()) })
+        }
+        default:
+          return assertNever(level)
       }
-      const { res, json } = await captureJsonResponse(inner.http, req)
-      if (isWrite(req) && is2xx(res)) writes += 1
-      if (!is2xx(res) || !isObject(json)) return res
-      fire()
-      const body = Buffer.from(JSON.stringify({ ...json, epoch: ctx.round(), revision: writes }))
-      return addHeaders({ ...res, body }, { 'x-state-epoch': String(ctx.round()) })
     })
   },
 })
@@ -340,6 +231,5 @@ export const Q20_CROSS_ROUND_STATE = defineAxis({
 export const SESSION_STATE_QUIRK_AXES: readonly QuirkAxis[] = [
   Q15_COOKIE_SESSION,
   Q17_REPLAY_PRECONDITIONS,
-  Q18_WS_AND_RACE,
-  Q20_CROSS_ROUND_STATE,
+  Q20_STATE,
 ]

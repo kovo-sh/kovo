@@ -231,7 +231,7 @@ describe('query_differential oracle guards (@kernel)', () => {
       qdCode({
         f2: { ...qx('f2', 'f2', body([], 5)), pathAndQuery: '/api/v1/other?id=7&kovo_arm=b-q2.p2' },
       }),
-      'route_mismatch',
+      'slot_variance',
     )
     assert.equal(qdCode({ f1: qx('f1', 't1', body([], 3)) }), 'slot_unresolved')
   })

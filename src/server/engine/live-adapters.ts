@@ -5,6 +5,7 @@
  */
 import { runSettleGraceMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
+import { CANONICAL_UNIVERSE } from '../core/ids/exchange-universe.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
 import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
 import { type NamedSecret, redact } from '../redact.ts'
@@ -320,7 +321,8 @@ export function buildV9LiveSeam(
         assignmentId: assignment.id,
         exchange,
         secrets,
-        attribution: { workerId: assignment.id },
+        // No fork dial reroutes a rendered visit: the browser always drives the live target.
+        attribution: { workerId: assignment.id, forkId: CANONICAL_UNIVERSE },
       }).id,
   })
 

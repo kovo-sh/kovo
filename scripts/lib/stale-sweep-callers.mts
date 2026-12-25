@@ -46,16 +46,19 @@ export interface SystemText {
   readonly path: string
   readonly text: string
 }
-export type FileKind = 'code' | 'test' | 'doc' | 'generated'
+/** `ignored`: names scripts without needing them (generated censuses, archived docs). */
+export type FileKind = 'code' | 'test' | 'doc' | 'ignored'
 
 export function fileKind(path: string, text: string): FileKind {
-  if (path === ARCHIVE_PATH || path === 'scripts/fast-test-timings.json') return 'generated'
+  if (path === ARCHIVE_PATH || path === 'scripts/fast-test-timings.json') return 'ignored'
+  // Old plans say what a script was for, not that someone still needs it.
+  if (path.startsWith('archive/') && path.endsWith('.md')) return 'ignored'
   if (path.endsWith('.md') || path.endsWith('.mdx')) return 'doc'
   if (TEST_DIR.test(path) || TEST_ENTRY.test(path)) return 'test'
   // Ratchet censuses list files; they never run them.
-  if (path.endsWith('-baseline.json')) return 'generated'
+  if (path.endsWith('-baseline.json')) return 'ignored'
   if (path.endsWith('.json') && /^\{\s*(?:"version":[^,]*,\s*)?"generator":/.test(text))
-    return 'generated'
+    return 'ignored'
   return 'code'
 }
 
@@ -335,7 +338,7 @@ export function findCallers(
       const at = `${repo.name}:${path}`
       const kind = fileKind(path, text)
       switch (kind) {
-        case 'generated':
+        case 'ignored':
           break
         case 'doc':
           for (const e of named(text)) e.docs.push(at)

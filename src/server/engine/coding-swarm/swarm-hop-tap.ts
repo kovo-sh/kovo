@@ -17,9 +17,10 @@ import type {
   ExplorePriorSighting,
   RuntimeHttpRequest,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { type EgressUniverse, egressUniverseOf } from '../live-egress-disposable.ts'
+import { egressUniverseOf } from '../live-egress-disposable.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import { dispatchQueryOf, effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
+import { type EgressUniverse, exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { redirectLocationTemplateOf } from '../../core/http/redirect-location.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -211,7 +212,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
 /** A ledger line's tapped hop facts (all `null`: the exchange crossed no tapped broker send). */
 export const hopFactsOf = (hop: RouteHop | undefined) => ({
   origin: hop?.origin ?? null,
-  fork: hop === undefined ? null : hop.fork.kind === 'fork' ? hop.fork.forkId : 'canonical',
+  fork: hop === undefined ? null : exchangeUniverseIdOf(hop.fork),
   opId: hop?.opId ?? null,
 })
 

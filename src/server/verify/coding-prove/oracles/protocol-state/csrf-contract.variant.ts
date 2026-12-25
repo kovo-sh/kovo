@@ -13,10 +13,10 @@ import { causalRoleReceiptGap, causalRoleReceipts } from '../../prove-exchange-v
 import { causalSlotRefusalMessage } from '../../prove-causal-slot-resolver.ts'
 import {
   contractOf,
+  csrfArmOf,
   NO_CONFIRMED_VETO,
   protocolCustodyRequest,
   type ProtocolVariant,
-  timedArmOf,
 } from '../../prove-protocol-state-contracts.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 
@@ -52,10 +52,10 @@ export const variant: ProtocolVariant = {
       return { reasonCode: 'missing_protocol_state_custody', gap: CSRF_CARRIER_GAP, subGap }
     }
     const timed = (ex: RecordedRoundExchange | undefined) =>
-      ex ? timedArmOf(core, state, ex) : null
-    const probeArm = probe && { ...timedArmOf(core, state, probe), csrfToken: tokenState ?? null }
+      ex ? csrfArmOf(core, state, ex) : null
+    const probeArm = probe && { ...csrfArmOf(core, state, probe), csrfToken: tokenState ?? null }
     const controlArm = control && {
-      ...timedArmOf(core, state, control),
+      ...csrfArmOf(core, state, control),
       csrfToken: 'valid' as const,
     }
     const request = protocolCustodyRequest({
@@ -68,7 +68,7 @@ export const variant: ProtocolVariant = {
         beforeReadback: timed(before),
         afterReadback: timed(after),
         // Host-complete round transcript: the kernel vetoes any uncited write inside the readback window.
-        transcript: state.exchanges.map(ex => timedArmOf(core, state, ex)),
+        transcript: state.exchanges.map(ex => csrfArmOf(core, state, ex)),
         // Host-attested SameSite of the probe's authenticating cookie (fact-log `Set-Cookie`, omitted = `Lax`).
         sessionCookieSameSite: probe
           ? (evidenceFactLog(core.evidence)?.resolveSameSite(probe.exchangeId) ?? null)

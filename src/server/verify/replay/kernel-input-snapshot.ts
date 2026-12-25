@@ -57,10 +57,8 @@ import {
   type KisMintCustodyFields,
 } from './kis-mint-custody-codec.ts'
 import { KIS_SNAPSHOT_JSON_CEILING } from '../../run-safety-budgets.ts'
-import {
-  sealHostBindingLedger,
-  type SealedHostBindingLedger,
-} from '../coding-prove/prove-binding-ledger.ts'
+import { resealHostBindingLedger } from '../coding-prove/binding-ledger-canonical.ts'
+import type { SealedHostBindingLedger } from '../../kernel/support/binding-ledger-types.ts'
 import { isKisBindingLedger } from './kis-binding-ledger-capsule.ts'
 import {
   decodeKisTenantHierarchy,
@@ -790,7 +788,7 @@ export function readKernelInputSnapshot(
   if (recorded === undefined) return { ok: true, snapshot, storage }
   return {
     ok: true,
-    snapshot: { ...snapshot, bindingLedger: sealHostBindingLedger({ kind: 'replay', recorded }) },
+    snapshot: { ...snapshot, bindingLedger: resealHostBindingLedger(recorded) },
     storage,
   }
 }

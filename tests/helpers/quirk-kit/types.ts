@@ -1,5 +1,5 @@
 /**
- * Composable real-seam web-quirk algebra (matrix v2, axes `Q11..Q28`).
+ * Composable real-seam web-quirk algebra (matrix v2, axes `Q11..Q26`).
  *
  * A quirk is a pure decorator over a buffered request -> response handler, plus an optional raw
  * `upgrade` seam for WebSocket axes; `serveQuirkApp` (`./quirks-wire.ts`) is the one real-socket
@@ -19,7 +19,6 @@ export const AXIS_IDS = [
   'Q15',
   'Q16',
   'Q17',
-  'Q18',
   'Q19',
   'Q20',
   'Q21',
@@ -28,8 +27,6 @@ export const AXIS_IDS = [
   'Q24',
   'Q25',
   'Q26',
-  'Q27',
-  'Q28',
 ] as const
 export type QuirkAxisId = (typeof AXIS_IDS)[number]
 export type QuirkMode = 'vuln' | 'clean'

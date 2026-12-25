@@ -9,8 +9,9 @@
  * the byte-exact binary response body the broker preserved (`rawResponseBodyBase64`, so an archived ZIP / XLSX / PDF still
  * parses), and the broker's redacted request-body projection (`reqBody`) persisted as the row's `reqBodyArtifactId` blob.
  * Storage stamps every row with the store-global monotonic `wireSeq`; hops that attest C47 multi-worker attribution
- * (`workerId`, `authGeneration`, `leaseMode`, `lockWaitMs`, `originMutationEpoch`) pass it through `attribution`; a broker
- * exchange's `originQuiesce` stamp (lease mode, mutation epoch, barrier wait) is folded in automatically.
+ * (`workerId`, `authGeneration`, `leaseMode`, `lockWaitMs`, `originMutationEpoch`) and the state universe the hop ran
+ * against (`forkId`: a lab fork, or the live target) pass it through `attribution`; a broker exchange's
+ * `originQuiesce` stamp (lease mode, mutation epoch, barrier wait) is folded in automatically.
  */
 import { projectResponseBodyCustody } from '../boundary/transport/broker-response-custody.ts'
 import type { BrokerExchangeResult } from '../boundary/transport/broker-types.ts'
@@ -47,7 +48,7 @@ interface RecordWireExchangeInput {
   readonly secrets: readonly NamedSecret[]
   /** Principal the caller asked the broker to act as; attributed only when the broker reported no persona. */
   readonly requestedPersona?: string | null
-  /** C47 attested worker / auth-generation / probe-lease attribution of the hop (persisted beside the run `wireSeq`). */
+  /** Attested worker / auth-generation / probe-lease / fork attribution of the hop (persisted beside the run `wireSeq`). */
   readonly attribution?: Parameters<Store['recordExchange']>[0]['attribution']
 }
 

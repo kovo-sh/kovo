@@ -1,17 +1,14 @@
 /**
  * stale-sweep-plan: the retirement policy of scripts/stale-script-sweep.mts, pure over already-read facts.
  *
- * A caller-less script is `watch`ed from the commit that put its beacon on `main`; when its window passes with no
- * ledger row it is `due`, unless something makes deletion unsafe, which reports it as `held` with every reason.
+ * A caller-less script is `watch`ed from the commit that put its beacon on `main`, or its last edit there. It is `due`
+ * when a whole window has passed since then and no host logged a run inside the last window. A recent run, or anything
+ * that makes deletion unsafe, reports it as `held` with the reasons; a held script keeps its beacon.
  */
-import type { CallerFacts } from './stale-sweep-callers.mts'
+import { baselinesOf, dropBaselineEntries } from './stale-sweep-baselines.mts'
+import { declarationOf, type CallerFacts } from './stale-sweep-callers.mts'
 import { UNATTRIBUTED } from './stale-sweep-beacon.mts'
-import {
-  rowMatches,
-  type BeaconLanding,
-  type HostLedger,
-  type UsageRow,
-} from './stale-sweep-sources.mts'
+import { rowMatches, type HostLedger, type UsageRow } from './stale-sweep-sources.mts'
 
 const DAY_MS = 86_400_000
 /** Retirement windows from the human decision of 2026-12-24 (policy, not runtime caps). */
@@ -31,7 +28,10 @@ export type Verdict =
       readonly state: 'due'
       readonly path: string
       readonly watchedSince: string
-      readonly tests: readonly string[]
+      /** Day of the newest logged run, always older than the window; null = never. */
+      readonly lastUsed: string | null
+      /** What is deleted with the script: its declaration and its exclusive tests. */
+      readonly also: readonly string[]
     }
   | {
       readonly state: 'held'
@@ -49,9 +49,11 @@ export type Verdict =
 export interface PlanInput {
   readonly repo: string
   readonly sweptRepos: ReadonlySet<string>
+  readonly files: ReadonlyMap<string, string>
   readonly callers: ReadonlyMap<string, CallerFacts>
   readonly beaconed: ReadonlySet<string>
-  readonly landings: ReadonlyMap<string, BeaconLanding>
+  /** When each beaconed script's clock started (epoch ms). */
+  readonly watchStarts: ReadonlyMap<string, number>
   readonly ledgers: readonly HostLedger[]
   readonly systemProblems: readonly string[]
   /** Active-lease files, or null when the lease scan was truncated. */
@@ -59,7 +61,6 @@ export interface PlanInput {
   readonly now: number
 }
 
-export const USED = 'needs-caller-or-keep-rare'
 const day = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
 
 /** Reasons that block every deletion of the run, whatever the script. */
@@ -84,42 +85,54 @@ function verdictFor(
   if (facts.caller !== null)
     return beaconed ? { state: 'unwatch', path, beacon: 'remove', reason: facts.caller } : null
   const uses = rows.filter(r => rowMatches(r, input.repo, path, input.sweptRepos))
-  if (uses.length > 0) {
-    const reason = `${USED} (last used ${day(Math.max(...uses.map(r => r.at)))})`
-    return beaconed
-      ? { state: 'unwatch', path, beacon: 'remove', reason }
-      : { state: 'held', path, beacon: 'none', reasons: [reason] }
-  }
+  const lastUse = uses.reduce<number | null>((max, r) => Math.max(max ?? r.at, r.at), null)
+  const days =
+    facts.mentionedByTest || facts.docs.length > 0
+      ? WATCH_WINDOW_DAYS
+      : UNMENTIONED_WATCH_WINDOW_DAYS
+  const windowStart = input.now - days * DAY_MS
   const beacon: BeaconEdit = beaconed ? 'none' : 'plant'
+  if (lastUse !== null && lastUse >= windowStart)
+    return { state: 'held', path, beacon, reasons: [`used ${day(lastUse)}`] }
   if (facts.docs.length > 0)
     return { state: 'held', path, beacon, reasons: [`doc-reference: ${facts.docs.join(', ')}`] }
   if (!beaconed) return { state: 'watch', path, beacon, dueAt: null }
 
-  const landing = input.landings.get(path)
-  if (!landing) return { state: 'held', path, beacon, reasons: ['beacon-landing-not-found'] }
-  const days = facts.mentionedByTest ? WATCH_WINDOW_DAYS : UNMENTIONED_WATCH_WINDOW_DAYS
-  const dueAt = landing.landedAt + days * DAY_MS
-  if (input.now < dueAt)
-    return { state: 'watch', path, beacon, dueAt: new Date(dueAt).toISOString() }
+  const watchStart = input.watchStarts.get(path)
+  if (watchStart === undefined)
+    return { state: 'held', path, beacon, reasons: ['beacon-landing-not-found'] }
+  if (watchStart > windowStart) {
+    const dueAt = new Date(watchStart + days * DAY_MS).toISOString()
+    return { state: 'watch', path, beacon, dueAt }
+  }
 
-  const goes = [path, ...facts.dedicatedTests.map(t => t.path)]
+  const declaration = declarationOf(path, input.files)
+  const also = [
+    ...(declaration === null ? [] : [declaration]),
+    ...facts.dedicatedTests.map(t => t.path),
+  ]
+  const goes = [path, ...also]
   const leased = goes.filter(p => input.leases?.has(p))
   const unattributed = rows.some(
-    r => rowMatches(r, input.repo, UNATTRIBUTED, input.sweptRepos) && r.at >= landing.landedAt,
+    r => rowMatches(r, input.repo, UNATTRIBUTED, input.sweptRepos) && r.at >= windowStart,
+  )
+  const oddBaselines = [...baselinesOf(input.files)].filter(
+    ([, text]) => dropBaselineEntries(text, new Set(goes)).odd.size > 0,
   )
   const reasons = [
     ...blocks,
     ...(leased.length ? [`active-lease: ${leased.join(', ')}`] : []),
-    ...(landing.changedSince ? ['changed-after-beacon'] : []),
     ...(unattributed ? ['unattributed-use'] : []),
+    ...oddBaselines.map(([file]) => `baseline-entry: ${file}`),
   ]
   return reasons.length
     ? { state: 'held', path, beacon, reasons }
     : {
         state: 'due',
         path,
-        watchedSince: day(landing.landedAt),
-        tests: facts.dedicatedTests.map(t => t.path),
+        watchedSince: day(watchStart),
+        lastUsed: lastUse === null ? null : day(lastUse),
+        also,
       }
 }
 

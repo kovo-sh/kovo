@@ -4,7 +4,8 @@
  * Every persisted exchange row carries a store-global monotonic `wireSeq` (allocated at the single storage
  * chokepoint, `FindingsRepository.recordExchange`, so concurrent workers interleave on one total order), plus the
  * attested worker / auth-generation / probe-lease attribution of the hop that produced it. Attribution fields are
- * NULL whenever the recording hop did not attest them (legacy rows, replay transcripts), never guessed.
+ * NULL whenever the recording hop did not attest them (legacy rows, replay transcripts), never guessed. `forkId` names
+ * the state universe the hop ran against (`core/ids/exchange-universe.ts`): a lab fork's id, or the live target's.
  *
  * The same column set drives the drizzle table (`schema.ts`) and the idempotent `ALTER TABLE` repair applied on
  * every store open (`store-facade-startup.ts`), so fresh and pre-C47 databases converge on one shape.
@@ -23,6 +24,7 @@ export interface BrokerExchangeAttribution {
   readonly leaseMode?: ExchangeLeaseMode
   readonly lockWaitMs?: number
   readonly originMutationEpoch?: number
+  readonly forkId?: string
 }
 
 /** Drizzle columns spread into `brokerExchanges` (all nullable: legacy rows predate attribution). */
@@ -34,6 +36,7 @@ export function brokerExchangeAttributionColumns() {
     leaseMode: text('lease_mode').$type<ExchangeLeaseMode>(),
     lockWaitMs: integer('lock_wait_ms'),
     originMutationEpoch: integer('origin_mutation_epoch'),
+    forkId: text('fork_id'),
   }
 }
 
@@ -48,6 +51,7 @@ export const BROKER_EXCHANGE_ATTRIBUTION_DDL: readonly (readonly [
   ['lease_mode', 'TEXT'],
   ['lock_wait_ms', 'INTEGER'],
   ['origin_mutation_epoch', 'INTEGER'],
+  ['fork_id', 'TEXT'],
 ]
 
 interface BrokerExchangeAttributionRow {
@@ -56,6 +60,7 @@ interface BrokerExchangeAttributionRow {
   leaseMode: ExchangeLeaseMode | null
   lockWaitMs: number | null
   originMutationEpoch: number | null
+  forkId: string | null
 }
 
 function attestedCount(field: string, value: number | undefined): number | null {
@@ -81,6 +86,7 @@ export function brokerExchangeAttributionRow(
     leaseMode,
     lockWaitMs: attestedCount('lockWaitMs', input?.lockWaitMs),
     originMutationEpoch: attestedCount('originMutationEpoch', input?.originMutationEpoch),
+    forkId: input?.forkId?.trim() || null,
   }
 }
 

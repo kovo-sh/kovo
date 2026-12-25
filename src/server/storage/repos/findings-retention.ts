@@ -537,9 +537,11 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
   /**
    * P2 Fix 2a: run-level host-witnessed exchanges (alias-witness columns only; body length, never the body). `id` is
    * the persisted exchange identity (the explore lead intake's probe id). Rows come in broker record order across every
-   * origin, whichever index the query planner picks.
+   * origin, whichever index the query planner picks. `forkId` is the universe the exchange ran against (`null`: unattested).
    */
-  listRunBrokerOriginRows(runId: string): (BrokerExchangeOriginLike & { readonly id: string })[] {
+  listRunBrokerOriginRows(
+    runId: string,
+  ): (BrokerExchangeOriginLike & { readonly id: string; readonly forkId: string | null })[] {
     this.assertTenantRun(runId)
     this.session.flushNow()
     const x = tables.brokerExchanges
@@ -547,6 +549,7 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
     return this.session.db
       .select({
         id: x.id,
+        forkId: x.forkId,
         origin: x.origin,
         finalOrigin: x.finalOrigin,
         redirectOrigins: x.redirectOrigins,
