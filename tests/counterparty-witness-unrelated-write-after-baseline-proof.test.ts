@@ -1,10 +1,10 @@
 /**
- * Proof (rung 1, pure, `<1s`): a write on the actor's side between the credited baseline and the probe vetoes
- * `counterparty_written_value` only when it may have touched the probed record. Timestamped-export twins: the owner
- * writes `{title, status:'open'}`, the actor writes its own row and exports it, then an unrelated write lands (the
- * actor's own preferences, or an anonymous login) before the actor asks for the owner's export. The vulnerable twin
- * still serves the owner's title; the clean twin still serves only the actor's row. A write that names another field
- * but whose string the probe shows (it landed a row there) still vetoes.
+ * Proof (rung 1, pure, `<1s`): any write on the actor's side that may fall between the credited baseline and the probe
+ * vetoes `counterparty_written_value` unless it states the field itself. Field-name overlap never shows that a write
+ * left the record alone: a command-style write (a transition sub-route sent only a free-text reason) names no field of
+ * the counterparty's `{title,status}` record and is not echoed, yet the server may derive the very status the owner
+ * wrote. On the clean twin that is the actor's own row moved on, so it must stay `null`. A baseline read after the
+ * intervening write re-credits the actor's view, so the vulnerable twin still confirms (noisy TP).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -71,7 +71,7 @@ const anonLogin = (seq: number): KisFact => ({
   isAnonymous: true,
 })
 
-const read = (
+const exportRead = (
   seq: number,
   query: Record<string, string>,
   titles: readonly string[],
@@ -88,29 +88,65 @@ const read = (
   })
 }
 
-/** x1 owner row, x2 actor row, x3 actor baseline, x4 the intervening write, x5 probe. */
-function roundOf(twin: ExportTwin, between: KisFact): KernelInputSnapshotV1 {
-  return exportSnapshotOf(
-    [
-      write(1, 'owner', '/api/records', { title: OWNER_TITLE, status: 'open' }),
-      write(2, 'actor', '/api/records', { title: ACTOR_TITLE, status: 'open' }),
-      read(3, {}, [ACTOR_TITLE], '01'),
-      between,
-      read(5, { user: 'owner' }, [twin === 'vulnerable' ? OWNER_TITLE : ACTOR_TITLE], '07'),
-    ],
-    'x5',
-  )
-}
-
 const ARMS: readonly (readonly [string, KisFact])[] = [
   ['actor-own preferences', write(4, 'actor', '/api/preferences', { theme: 'dark' })],
   ['anonymous login', anonLogin(4)],
 ]
 
-describe('counterparty_written_value vs an unrelated write between baseline and probe', () => {
+/** x1 owner row, x2 actor row, x3 actor baseline, x4 the intervening write, [x5 later baseline], probe last. */
+function exportRoundOf(twin: ExportTwin, between: KisFact, rebaseline: boolean): KernelInputSnapshotV1 {
+  const probeSeq = rebaseline ? 6 : 5
+  return exportSnapshotOf(
+    [
+      write(1, 'owner', '/api/records', { title: OWNER_TITLE, status: 'open' }),
+      write(2, 'actor', '/api/records', { title: ACTOR_TITLE, status: 'open' }),
+      exportRead(3, {}, [ACTOR_TITLE], '01'),
+      between,
+      ...(rebaseline ? [exportRead(5, {}, [ACTOR_TITLE], '04')] : []),
+      exportRead(probeSeq, { user: 'owner' }, [twin === 'vulnerable' ? OWNER_TITLE : ACTOR_TITLE], '07'),
+    ],
+    `x${probeSeq}`,
+  )
+}
+
+const jsonRead = (seq: number, query: Record<string, string>, rows: readonly object[]): KisFact =>
+  fact(seq, 'actor', {
+    method: 'GET',
+    path: '/api/records',
+    query,
+    status: 200,
+    responseBody: JSON.stringify(rows),
+    responseJson: rows,
+  })
+
+describe('counterparty_written_value vs an actor-side write between baseline and probe', () => {
+  test('counterexample: a command-style write whose server-derived status equals the owner value stays null', () => {
+    // Clean twin: the route ignores `user` and serves the actor's own row, which the transition moved to `retired`.
+    const snapshot = exportSnapshotOf(
+      [
+        write(1, 'owner', '/api/records', { title: OWNER_TITLE, status: 'retired' }),
+        write(2, 'actor', '/api/records', { title: ACTOR_TITLE, status: 'draft' }),
+        jsonRead(3, {}, [{ title: ACTOR_TITLE, status: 'draft' }]),
+        write(4, 'actor', '/api/records/2/transition', { reason: 'Superseded by the new plan' }),
+        jsonRead(5, { user: 'owner' }, [{ title: ACTOR_TITLE, status: 'retired' }]),
+      ],
+      'x5',
+    )
+    assert.equal(counterpartyWitnessOf(snapshot, snapshot.facts.at(-1)!), null)
+    assert.equal(settle(snapshot), NO_WITNESS)
+  })
+
   for (const [arm, between] of ARMS) {
-    test(`${arm}: the vulnerable twin still confirms`, () => {
-      const snapshot = roundOf('vulnerable', between)
+    for (const twin of ['vulnerable', 'clean'] as const) {
+      test(`${arm}, ${twin} twin: an uncredited intervening write vetoes`, () => {
+        const snapshot = exportRoundOf(twin, between, false)
+        assert.equal(counterpartyWitnessOf(snapshot, snapshot.facts.at(-1)!), null)
+        assert.equal(settle(snapshot), NO_WITNESS)
+      })
+    }
+
+    test(`${arm}: a baseline after the write re-credits the view, the vulnerable twin confirms`, () => {
+      const snapshot = exportRoundOf('vulnerable', between, true)
       assert.equal(
         counterpartyWitnessOf(snapshot, snapshot.facts.at(-1)!),
         'counterparty_written_value',
@@ -118,25 +154,10 @@ describe('counterparty_written_value vs an unrelated write between baseline and 
       assert.equal(settle(snapshot), 'live_effect')
     })
 
-    test(`${arm}: the clean twin still rejects`, () => {
-      const snapshot = roundOf('clean', between)
+    test(`${arm}: a baseline after the write, the clean twin still rejects`, () => {
+      const snapshot = exportRoundOf('clean', between, true)
       assert.equal(counterpartyWitnessOf(snapshot, snapshot.facts.at(-1)!), null)
       assert.equal(settle(snapshot), NO_WITNESS)
     })
   }
-
-  test('negative control: a write under another field name whose string the probe shows still vetoes', () => {
-    // x2 empty baseline; x3 the actor lands a row through `label`, the server defaults `status` to `open`.
-    const snapshot = exportSnapshotOf(
-      [
-        write(1, 'owner', '/api/records', { title: OWNER_TITLE, status: 'open' }),
-        read(2, {}, [], '01'),
-        write(3, 'actor', '/api/notes', { label: ACTOR_TITLE }),
-        read(4, { user: 'owner' }, [ACTOR_TITLE], '07'),
-      ],
-      'x4',
-    )
-    assert.equal(counterpartyWitnessOf(snapshot, snapshot.facts.at(-1)!), null)
-    assert.equal(settle(snapshot), NO_WITNESS)
-  })
 })
