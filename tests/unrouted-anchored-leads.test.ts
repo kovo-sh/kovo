@@ -68,7 +68,7 @@ async function harness(t: TestContext) {
     personas: [],
     onAnomaly: () => {},
   })
-  sourceRoutes.bind({ repoRoot, plane, routeLedger })
+  sourceRoutes.bind({ repoRoot, plane, routeLedger, spillRouteCoverage: () => {} })
   const emitters = new Map<string, SourceLeadEmitter>()
   const run = (workerId: string, ...argv: string[]) => {
     const role = { kind: 'subworker', brief: 'verify leads' } as const
