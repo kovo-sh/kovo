@@ -54,7 +54,10 @@ import {
 import type { SourceEvidenceWireWitness } from './tier3-verdict-mint.ts'
 import {
   factScopeOf,
+  answersQuestion,
   reviewedContractOf,
+  reviewedQuestionOf,
+  type ReviewedQuestion,
   settlesReviewOf,
   type ReviewPremise,
 } from './verdict-facts-shared.ts'
@@ -150,8 +153,8 @@ export type ReviewIntake =
       readonly kind: 'review'
       readonly lead: StoredVerificationLead
       readonly case: SealedEffectCase
-      /** The contract this review argues (the witness's own oracle): host routing, never shown to the reviewer. */
-      readonly contract: string
+      /** The question this review argues (the witness's own oracle): host routing, never shown to the reviewer. */
+      readonly question: ReviewedQuestion
     }
   | { readonly kind: 'source_review'; readonly case: SourceOnlyCase }
   | {
@@ -342,7 +345,7 @@ function decideLead(
             operation: reviewedOperationOf(snapshot),
           },
         },
-        contract: reviewedContractOf(oracle),
+        question: reviewedQuestionOf(oracle),
       }
     }
     default:
@@ -356,9 +359,9 @@ export const coversOperation = (a: ReviewedOperationRef, b: ReviewedOperationRef
   (leadOperationKeyCovers(a.operationKey, b.operationKey) ||
     leadOperationKeyCovers(b.operationKey, a.operationKey))
 
-/** An operation whose sealed live effect this pass argues, and the contract that review argues on it. */
+/** An operation whose sealed live effect this pass argues, and the question that review argues on it. */
 interface LiveEffectRef extends ReviewedOperationRef {
-  readonly contract: string
+  readonly question: ReviewedQuestion
 }
 
 type SourceDecision = Extract<ReviewIntake, { kind: 'source_review' | 'excluded' }>
@@ -460,9 +463,9 @@ function sourceCaseOfPosts(
   const vulnClass = classOfPost(posts.find(p => p.oracle !== null) ?? first)
   const settled = settledExclusionOf(source, subject, vulnClass)
   if (settled !== null) return excluded(first.id, settled)
-  // Only a sealed review of the same contract argues the post's claim: another class on the operation is its own case.
-  const contract = reviewedContractOf(vulnClass)
-  if (liveEffects.some(o => o.contract === contract && coversOperation(o, subject)))
+  // Only a sealed review of the same contract and actors argues the post's claim: anything else is its own case.
+  const question = reviewedQuestionOf(vulnClass)
+  if (liveEffects.some(o => answersQuestion(o.question, question) && coversOperation(o, subject)))
     return excluded(first.id, 'covered_by_live_effect')
   return {
     kind: 'source_review',
@@ -508,7 +511,7 @@ export function selectUnifiedReviewCandidates(
   const decided = input.leads.map(lead => decideLead(input, lead, draw))
   const liveEffects = decided.flatMap((d): LiveEffectRef[] =>
     d.kind === 'review'
-      ? [{ origin: d.lead.origin, operationKey: d.lead.operationKey, contract: d.contract }]
+      ? [{ origin: d.lead.origin, operationKey: d.lead.operationKey, question: d.question }]
       : [],
   )
   const leads = decided.map((d): ReviewIntake =>

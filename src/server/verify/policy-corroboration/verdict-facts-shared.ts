@@ -271,6 +271,50 @@ export function reviewedContractOf(vulnClass: string): string {
   return resolveOracleRoute(vulnClass)?.canonical ?? vulnClass.trim().toLowerCase()
 }
 
+/**
+ * The actors one access-control review argues about, read from its oracle route's declared persona pairing:
+ * `cross_tenant` (a caller in another tenant than the owner) or `same_tenant` (two principals of one tenant, a role
+ * question). `unscoped`: a non-authz class, an unrouted label, or a route pairing any or distinct principals.
+ */
+export type ReviewActorScope = 'cross_tenant' | 'same_tenant' | 'unscoped'
+
+export function reviewActorScopeOf(vulnClass: string): ReviewActorScope {
+  if (factScopeOf(vulnClass) !== 'access_control') return 'unscoped'
+  const pairing = resolveOracleRoute(vulnClass)?.spec.personas
+  switch (pairing) {
+    case 'cross_tenant':
+      return 'cross_tenant'
+    case 'same_tenant':
+    case 'same_tenant_principals':
+      return 'same_tenant'
+    case 'distinct_principals':
+    case 'any':
+    case undefined:
+      return 'unscoped'
+    default:
+      return assertNever(pairing, 'PersonaPairing')
+  }
+}
+
+/** The question one sealed review argues on its operation: its contract, and the actors it concerns. */
+export interface ReviewedQuestion {
+  readonly contract: string
+  readonly actor: ReviewActorScope
+}
+
+export const reviewedQuestionOf = (vulnClass: string): ReviewedQuestion => ({
+  contract: reviewedContractOf(vulnClass),
+  actor: reviewActorScopeOf(vulnClass),
+})
+
+/**
+ * Whether a review of `settled` answers `claimed`: one contract, about the same actors. A same-tenant role review
+ * never answers a cross-tenant question (or the reverse); a class naming no actors meets either.
+ */
+export const answersQuestion = (settled: ReviewedQuestion, claimed: ReviewedQuestion): boolean =>
+  settled.contract === claimed.contract &&
+  (settled.actor === claimed.actor || settled.actor === 'unscoped' || claimed.actor === 'unscoped')
+
 /** The class as named, and the kernel class its oracle route reports a confirm under. */
 const classNamesOf = (vulnClass: string): readonly string[] => {
   const route = resolveOracleRoute(vulnClass)
