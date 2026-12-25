@@ -34,31 +34,9 @@ import {
 import type { VirtualUpstream, VirtualUpstreamDecision } from './gateway-virtual-upstream.ts'
 import type { EgressGatewayHost, LoopbackForwardHop, PinnedAddress } from './gateway-types.ts'
 import type { EgressPolicy, LoopbackProxyPolicy } from './gateway.ts'
+import { parseConnectAuthority, plaintextTwinOrigin } from './wire-target.ts'
 import type { ConnectTunnelTap } from './ws-handshake-wire-observer.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
-
-export function parseConnectAuthority(
-  rawAuthority: string,
-): { hostname: string; port: number; hostHeader: string } | null {
-  const trimmed = rawAuthority.trim()
-  if (!trimmed || /[\s/@\\]/.test(trimmed)) return null
-  if (trimmed.startsWith('[')) {
-    const closeBracket = trimmed.indexOf(']')
-    if (closeBracket <= 1) return null
-    const hostname = trimmed.slice(1, closeBracket)
-    const rest = trimmed.slice(closeBracket + 1)
-    if (!rest.startsWith(':')) return null
-    const port = Number(rest.slice(1))
-    if (!Number.isInteger(port) || port < 1 || port > 65_535) return null
-    return { hostname, port, hostHeader: `[${hostname}]:${port}` }
-  }
-  const colonIdx = trimmed.lastIndexOf(':')
-  if (colonIdx <= 0) return null
-  const hostname = trimmed.slice(0, colonIdx)
-  const port = Number(trimmed.slice(colonIdx + 1))
-  if (!hostname || !Number.isInteger(port) || port < 1 || port > 65_535) return null
-  return { hostname, port, hostHeader: `${hostname}:${port}` }
-}
 
 export function writeProxyErrorResponse(
   res: ServerResponse,
@@ -559,14 +537,10 @@ export async function handleLoopbackConnect(
   const { egress: policy, scopePolicy } = runtime.host.resolveDynamicLoopbackPolicy(state)
   const allowLocalLab = Boolean(policy.allowLocalLab)
 
-  const candidateOrigin =
-    parsed.port === 443
-      ? `https://${parsed.hostname.includes(':') ? `[${parsed.hostname}]` : parsed.hostname}`
-      : `https://${parsed.hostHeader}`
+  const { secureOrigin: candidateOrigin, plaintextOrigin: httpAltOrigin } = parsed
 
   // Chromium tunnels `ws://` to a granted plaintext loopback origin through CONNECT: the exact `http:` origin grant
   // (scheme + host + port; never a sibling port or a DNS name) covers its own tunnel without local-lab.
-  const httpAltOrigin = candidateOrigin.replace(/^https:/i, 'http:')
   const plaintextLoopbackGranted =
     !isLoopbackOriginGranted(policy, candidateOrigin) &&
     isLoopbackOriginGranted(policy, httpAltOrigin)
@@ -584,7 +558,8 @@ export async function handleLoopbackConnect(
   }
 
   // Host-owned virtual upstreams: decided after auth + kill switch; the tunnel never carries `Proxy-Authorization`.
-  const virtual = decideVirtualConnectUpstream(state.virtualUpstreams, parsed, req.headers.host)
+  const { host: hostHeader } = parseRawHeadersNullProto(req.rawHeaders)
+  const virtual = decideVirtualConnectUpstream(state.virtualUpstreams, parsed, hostHeader)
   const tunnel: ConnectTunnelContext = { runtime, state, ks, tenantId, policy, clientSocket, head }
   if (virtual.kind !== 'not_virtual') return openVirtualConnectTunnel(tunnel, virtual, parsed)
 
@@ -644,7 +619,7 @@ export async function handleLoopbackConnect(
           ...policySansOrigins,
           // B5 rebind guard: the dropped `allowedOrigins` (and its `http:` twin) still grant local-lab DNS names.
           allowLocalLabOrigin: origin =>
-            [origin, origin.replace(/^https:/i, 'http:')].some(
+            [origin, plaintextTwinOrigin(origin)].some(
               o =>
                 matchesOriginList(o, policy.allowedOrigins) ||
                 policy.allowLocalLabOrigin?.(o) === true,
@@ -665,8 +640,7 @@ export async function handleLoopbackConnect(
               return true
             }
             if (checkOne(origin)) return true
-            const httpAlt = origin.replace(/^https:/i, 'http:')
-            return checkOne(httpAlt)
+            return checkOne(plaintextTwinOrigin(origin))
           },
         }
       : policy
@@ -754,6 +728,8 @@ function openLoopbackConnectTunnel(
   let established = false
   upstream.once('connect', () => {
     established = true
+    // `timeoutMs` bounds the dial. An idle open tunnel (a quiet `wss://`) lives to the tunnel lifetime ceiling.
+    upstream.setTimeout(0)
     if (clientSocket.destroyed) {
       upstream.destroy()
       return

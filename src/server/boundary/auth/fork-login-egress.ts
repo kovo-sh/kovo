@@ -5,49 +5,40 @@
  * ports and third-party sign-in hosts included, is refused before a byte is sent, since no fork serves it.
  */
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
-import type { EgressPolicy, LoopbackProxyPolicy } from '../egress/gateway.ts'
-import { virtualUpstreamKey, type VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
+import type { EgressPolicy } from '../egress/gateway.ts'
 import { createEgressBoundary, type EgressBoundary } from '../egress/spi.ts'
+import { forkDialContextOf, forkVirtualUpstreamsOf } from '../egress/wire-target.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-
-/** The one loopback address a host fork forwarder listens on. */
-const FORWARDER_HOST = '127.0.0.1'
 
 const notServed = (origin: string): string =>
   `${origin} is not served by the lab fork this login runs in; no request was sent.`
 
-/** The forwarder's dialable origin (`http://127.0.0.1:<port>`); anything else is no fork forwarder. */
-function forwarderOf(dial: RuntimeForkDial): URL {
-  const url = new URL(dial.loopbackOrigin)
-  if (url.protocol !== 'http:' || url.hostname !== FORWARDER_HOST || url.port === '')
-    throw new PersonaAuthError('ORIGIN_REFUSED', 'The lab fork has no loopback forwarder to dial.')
-  return url
-}
-
 /** `base` confined to the lab fork `dial` (module doc). */
 export function forkLoginEgress(base: EgressBoundary, dial: RuntimeForkDial): EgressBoundary {
-  const forwarder = forwarderOf(dial)
-  const canonical = new URL(dial.canonicalOrigin)
+  const fork = forkDialContextOf(dial)
+  if (fork === null)
+    throw new PersonaAuthError('ORIGIN_REFUSED', 'The lab fork has no loopback forwarder to dial.')
   return createEgressBoundary({
     fetch: async (urlInput, init = {}, policy = {}) => {
       const url = new URL(urlInput)
-      if (url.origin !== canonical.origin)
+      if (url.origin !== fork.canonical.origin)
         throw new PersonaAuthError('ORIGIN_REFUSED', notServed(url.origin))
       const physical = new URL(url.href)
-      physical.protocol = forwarder.protocol
-      physical.host = forwarder.host
+      physical.protocol = 'http:'
+      physical.host = `${fork.physicalHost}:${fork.physicalPort}`
       const headers = new Headers(init.headers)
       headers.set('host', url.host)
       const sent = { ...init, headers, redirect: 'manual' } as const
-      return base.fetch(physical.href, sent, forwarderPolicy(policy))
+      return base.fetch(physical.href, sent, forwarderPolicy(policy, fork.physicalHost))
     },
+    // The sign-in browser's proxy: the gateway serves the fork's canonical origin and refuses all else.
     createLoopbackProxy: policy =>
-      base.createLoopbackProxy(forkProxyPolicy(policy, canonical, forwarder)),
+      base.createLoopbackProxy({ ...policy, virtualUpstreams: forkVirtualUpstreamsOf(fork) }),
   })
 }
 
 /** The login's own limits and audit hooks on the ONE forwarder address (its scope was judged on the canonical URL). */
-function forwarderPolicy(policy: EgressPolicy): EgressPolicy {
+function forwarderPolicy(policy: EgressPolicy, forwarderHost: string): EgressPolicy {
   const { timeoutMs, maxResponseBytes, tenantId, killSwitch, onDenied, onAllow } = policy
   return {
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
@@ -56,36 +47,9 @@ function forwarderPolicy(policy: EgressPolicy): EgressPolicy {
     ...(killSwitch !== undefined ? { killSwitch } : {}),
     ...(onDenied !== undefined ? { onDenied } : {}),
     ...(onAllow !== undefined ? { onAllow } : {}),
-    pinnedAddresses: [FORWARDER_HOST],
-    allowedLoopbackOnlyHosts: [FORWARDER_HOST],
+    pinnedAddresses: [forwarderHost],
+    allowedLoopbackOnlyHosts: [forwarderHost],
     allowHttp: true,
     followRedirects: false,
-  }
-}
-
-/** The sign-in browser's proxy: the canonical origin is a virtual upstream on the forwarder, all else is refused. */
-function forkProxyPolicy(
-  policy: LoopbackProxyPolicy,
-  canonical: URL,
-  forwarder: URL,
-): LoopbackProxyPolicy {
-  const port = Number(canonical.port || 80)
-  const virtualUpstreams: VirtualUpstreamMap = new Map([
-    [
-      virtualUpstreamKey('http:', canonical.hostname, port),
-      { host: FORWARDER_HOST, port: Number(forwarder.port), allowConnect: false },
-    ],
-  ])
-  return {
-    ...policy,
-    virtualUpstreams,
-    allowConnectPort: () => false,
-    allowOrigin: (origin, method, url) =>
-      origin === canonical.origin
-        ? (policy.allowOrigin?.(origin, method, url) ?? true)
-        : { allowed: false, reason: notServed(origin) },
-    // Never asked for the virtual upstream, so every flow reaching it leaves the fork.
-    admitForward: () =>
-      Promise.reject(new PersonaAuthError('ORIGIN_REFUSED', notServed('That destination'))),
   }
 }
