@@ -6,7 +6,12 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { isAuthBoundaryTerminalLabel, resolveTerminalContractKind } from '../../oracle-spec.ts'
 import type { SpanCitation } from './span-attestor.ts'
-import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
+import {
+  describeOracles,
+  resolveOracleRoute,
+  routeSettlesNonAuthz,
+  type ProveOracleDescriptor,
+} from '../coding-prove/prove-oracle-routing.ts'
 
 /**
  * Whether production code on the executed branch explicitly checks a platform-global / cross-tenant authority flag:
@@ -274,13 +279,29 @@ export function reviewedContractOf(vulnClass: string): string {
 /**
  * The actors one access-control review argues about, read from its oracle route's declared persona pairing:
  * `cross_tenant` (a caller in another tenant than the owner) or `same_tenant` (two principals of one tenant, a role
- * question). `unscoped`: a non-authz class, an unrouted label, or a route pairing any or distinct principals.
+ * question). A sealed capsule's oracle label (`sealedAs`, e.g. a native RBAC review stamped `access_control`) speaks
+ * for the routes sealing under it, so it reads their pairing. `unscoped`: a non-authz class, a label no route names or
+ * seals under, routes that disagree on their actors, or a route pairing any or distinct principals.
  */
 export type ReviewActorScope = 'cross_tenant' | 'same_tenant' | 'unscoped'
 
+/** The routes a label speaks for: the route it names (canonical, alias or near miss), else every route sealing under it. */
+const routesOfLabel = (vulnClass: string): readonly ProveOracleDescriptor[] => {
+  const route = resolveOracleRoute(vulnClass)
+  if (route !== null) return [route]
+  const label = vulnClass.trim().toLowerCase()
+  return describeOracles().filter(r => r.spec.sealedAs.toLowerCase() === label)
+}
+
 export function reviewActorScopeOf(vulnClass: string): ReviewActorScope {
   if (factScopeOf(vulnClass) !== 'access_control') return 'unscoped'
-  const pairing = resolveOracleRoute(vulnClass)?.spec.personas
+  const scopes = new Set(routesOfLabel(vulnClass).map(routeActorScopeOf))
+  const [only] = scopes
+  return scopes.size === 1 && only !== undefined ? only : 'unscoped'
+}
+
+function routeActorScopeOf(route: ProveOracleDescriptor): ReviewActorScope {
+  const pairing = route.spec.personas
   switch (pairing) {
     case 'cross_tenant':
       return 'cross_tenant'
