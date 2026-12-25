@@ -1,6 +1,6 @@
 /**
  * `protocol_state` custody builder (`layer: verify`, synchronous, zero sends): maps a finished round's role-tagged,
- * host-recorded exchanges onto the untouched protocol-state kernel sub-oracles through the `protocol_state` projector.
+ * host-recorded exchanges onto the untouched protocol-state kernel sub-oracles through `judgeKernelWithKis`.
  * Each sub-oracle is one `oracles/protocol-state/<sub-oracle>.variant.ts` (`ProtocolVariant`, shared kit in
  * `prove-protocol-state-contracts.ts`); this module names the sub-oracle, renders the registry-derived arm choreography
  * into every rejection hint, relays the kernel verdict and applies the variant's confirmation obligation (PGT-E5
@@ -15,6 +15,7 @@
  */
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
+import { evaluateProtocolStateOracle } from '../../../../kernel/index.ts'
 import {
   type NonAuthzCustodyOutcome,
   protocolStateOutcomeOf,
@@ -60,7 +61,7 @@ import {
   rejectedSettlement,
   relayCustodyOutcome,
 } from '../../prove-terminal-evidence.ts'
-import { projectLive } from '../live-settlement.ts'
+import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 import { variant as authorityTwinMassAssign } from '../../oracles/protocol-state/authority-twin-mass-assign.variant.ts'
 import { variant as credentialRedemption } from '../../oracles/protocol-state/credential-redemption.variant.ts'
 import { variant as csrfBypass } from '../../oracles/protocol-state/csrf-contract.variant.ts'
@@ -158,7 +159,7 @@ function relayCausal(
   })
 }
 
-/** The round's shaped sub-oracle request -> the `protocol_state` projector -> the untouched kernel verdict, relayed. */
+/** The round's shaped sub-oracle request -> the untouched kernel -> its verdict, vetoed or relayed. */
 export function settleProtocolState(
   core: ProveHostCore,
   state: RoundState,
@@ -199,7 +200,19 @@ export function settleProtocolState(
     return reject(shaped.reasonCode, hint, custody(shaped.subGap ?? armGap()))
   }
   if ('causal' in shaped) return relayCausal(oracle, shaped, pathTemplate)
-  const out = protocolStateOutcomeOf(projectLive(core, 'protocol_state', shaped.request.input))
+  const { input: request } = shaped.request
+  const cited = shaped.cited.filter((e): e is RecordedRoundExchange => e !== undefined)
+  const probe = roundProbeOf(unadjudicated(cited))
+  const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
+  const judged = judgeKernelWithKis(core, {
+    family: 'protocol_state',
+    evaluate: () => protocolStateOutcomeOf(evaluateProtocolStateOracle(request)),
+    // A confirmation the variant's host obligation refuses is vetoed (never upgraded; PGT-E5 `mixed_op_race`).
+    veto: v => (v.confirmed ? variant.vetoConfirmed(core, state, resolvedPath) : null),
+    capture: () => ({ kind: 'direct', probeIds: probe ? [probe.exchangeId] : [] }),
+  })
+  if (judged.kind === 'vetoed') return judged.veto
+  const out = judged.verdict
   // The untouched kernel judges first; ONLY its exact refusal of the host-defaulted writer tier is remapped (b13104363).
   if (shaped.writerRoleGap && kernelRejected(out, 'elevated_writer_role_dependent_premise'))
     return reject(
@@ -207,9 +220,6 @@ export function settleProtocolState(
       `${shaped.writerRoleGap}. ${armHintOf(oracle)}`,
       null,
     )
-  const cited = shaped.cited.filter((e): e is RecordedRoundExchange => e !== undefined)
-  const probe = roundProbeOf(unadjudicated(cited))
-  const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
   const receipt = {
     mode: oracle,
     vulnClass: shaped.vulnClass,
@@ -229,13 +239,10 @@ export function settleProtocolState(
   const targetFacts = targetMismatch
     ? armTargetMismatchOf(contractOf(oracle), cited, 'control')
     : null
-  const relayed = withRejectFacts(
+  return withRejectFacts(
     relayCustodyOutcome(out, resolvedPath, receipt, rejectionHint),
     custody(targetFacts ?? armGap()),
   )
-  // A confirmation the variant's host obligation refuses is vetoed (never upgraded; PGT-E5 `mixed_op_race`).
-  const veto = relayed.confirmed ? variant.vetoConfirmed(core, state, resolvedPath) : null
-  return veto ?? relayed
 }
 
 export const settle: ProjectorSettle = ({ core, state, input }) =>

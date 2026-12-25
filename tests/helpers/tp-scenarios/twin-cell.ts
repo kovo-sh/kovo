@@ -372,7 +372,7 @@ export async function executeTwinCell(
       allowedOrigins: [origin],
       send: recording.send,
       personas: provePersonasOfGrant(grant),
-      kernelSnapshots: { kind: 'bound', ...taps },
+      kernelSnapshots: { kind: 'bound', ...taps, onDirectKernelEvaluated: () => undefined },
     })
     prove = await host.runProofScript(variant.proof(recipe))
   } finally {

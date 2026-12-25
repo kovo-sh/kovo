@@ -122,6 +122,7 @@ async function settle(opts: {
         onProjectorSettled: () => undefined,
         onCausalProofEvaluated: () => undefined,
         onScenarioOracleEvaluated: () => undefined,
+        onDirectKernelEvaluated: () => undefined,
       },
       onCounter: n => void counters.set(n, (counters.get(n) ?? 0) + 1),
       hostOrder: sequentialRoundHostOrder(() => opts.exchanges),

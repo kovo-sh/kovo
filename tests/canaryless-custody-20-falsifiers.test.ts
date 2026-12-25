@@ -135,6 +135,7 @@ function hostRound(steps: readonly Step[]) {
       kind: 'bound',
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: () => undefined,
+      onDirectKernelEvaluated: () => undefined,
     },
     onCounter: () => undefined,
   } as unknown as ProveHostCore

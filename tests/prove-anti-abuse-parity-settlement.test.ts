@@ -33,6 +33,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { boundKernelSnapshotTestPort } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4307'
 const LOGIN = '/api/session'
@@ -148,6 +149,7 @@ function round(hops: readonly Hop[], opts: RoundOpts = {}) {
     runId: 'run-anti-abuse-parity',
     targetOrigin: ORIGIN,
     kernel: createProveHostKernel(),
+    kernelSnapshots: boundKernelSnapshotTestPort({}),
     evidence:
       opts.bound === false
         ? { kind: 'unbound', reason: 'no_recording_transport' }
