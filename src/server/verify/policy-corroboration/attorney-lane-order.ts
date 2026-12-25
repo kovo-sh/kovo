@@ -7,13 +7,13 @@ import { coversOperation, type ReviewedOperationRef } from './unified-intake.ts'
 import {
   answersQuestion,
   reviewedQuestionOf,
-  type ReviewedQuestion,
+  type ReviewQuestion,
 } from './verdict-facts-shared.ts'
 
 /** What the order reads of a sealed review. */
 export interface SealedLane {
   readonly lead: ReviewedOperationRef
-  readonly question: ReviewedQuestion
+  readonly question: ReviewQuestion
 }
 
 /** What the order reads of a source-only review. */

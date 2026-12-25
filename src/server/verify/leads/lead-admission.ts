@@ -18,7 +18,7 @@
  *      setup gap (`tenancySetupGapOf`) never judged the claim: it refutes nothing. A write Stage E could not settle also
  *      holds the lead back, but is no refutation either (`wireVetoes`). A refutation with no admissible attempt beside
  *      it is a veto too, when it shows the target safe (`refutesAlone`);
- *   4. on an access-control / tenancy capsule (`anonVetoScopeOf`), no sealed anonymous 2xx served substantive data
+ *   4. on an access-control / tenancy capsule (`publicServeRefutes`), no sealed anonymous 2xx served substantive data
  *      on the probe's EXACT request target (operation + concrete pathname, any row; never a template-erased sibling
  *      object): a public object never admits. A non-authz capsule (header contract, browser execution, OOB custody,
  *      protocol state, ...) is never vetoed by an anonymous 2xx;
@@ -66,13 +66,12 @@ import {
 } from './reject-lattice.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
-  anonVetoScopeOf,
   isAnonymousKisFact,
   outcomeExchangeOf,
   pathAndQueryOf,
+  publicServeRefutes,
   servesAnonymously,
   servesProbeAnonymously,
-  type AnonVetoScope,
   type ProbedObject,
 } from '../policy-corroboration/wire-facts.ts'
 import { redirectAcknowledgesWrite } from '../policy-corroboration/redirect-acknowledgement.ts'
@@ -263,8 +262,8 @@ interface BoundRowSummary {
   readonly anonServedTargets: readonly AnonServe[]
   /** Anonymous exchanges whose serve never reached this probe's own calls (`servesProbeAnonymously` scoped them out). */
   readonly anonScopedOut: readonly string[]
-  /** Whether an anonymous 2xx on the probe's exact target vetoes this capsule's claim (`anonVetoScopeOf`). */
-  readonly anonVeto: AnonVetoScope
+  /** Whether an anonymous 2xx on the probe's exact target vetoes this capsule's claim (`publicServeRefutes`). */
+  readonly publicServeRefutes: boolean
 }
 
 /**
@@ -505,7 +504,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
       ]
     }),
     anonScopedOut: scopedOut,
-    anonVeto: anonVetoScopeOf(s),
+    publicServeRefutes: publicServeRefutes(s),
   }
 }
 
@@ -688,7 +687,7 @@ function selectFromSummaries(
       if (b.refutesAlone && !isProved(r, b)) recordVeto()
     } else if (isProved(r, b)) count('operation_already_confirmed')
     else if (isRefuted(refuted, r.oracle, b)) veto('operation_kernel_refuted')
-    else if (b.anonVeto === 'access_control_or_tenancy' && servedAnonTo(b))
+    else if (b.publicServeRefutes && servedAnonTo(b))
       veto('operation_anon_2xx')
     // Held by a Stage E gap alone: no lead rests on it, but the wire refuted nothing, so it is no veto.
     else if (isRefuted(held, r.oracle, b)) count('operation_kernel_refuted')

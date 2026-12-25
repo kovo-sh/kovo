@@ -13,7 +13,7 @@
  *     the object, so its mints are not classified at all;
  *   - `wire_read_lacks_counterparty_data`: an `explore_unproved` read (raw crawl rows, no prove round) with no
  *     same-tenant peer that restricts the actor (`wirePeerDenialsOf`) refused the same object: without this floor every crawl `200` is a
- *     lead; or any access-control / tenancy read (`anonVetoScopeOf`) whose body carries no counterparty mint and that no recorded
+ *     lead; or any access-control / tenancy read (`publicServeRefutes`) whose body carries no counterparty mint and that no recorded
  *     fact attests as another principal's data (`counterparty-witness.ts`): the route may have ignored the foreign
  *     selector and served the actor's own rows. A non-authz claim never rests on another principal's data;
  *   - `probe_unrecorded` / `probe_not_served`: nothing was obtained (a redirect that is no Post-Redirect-Get counts as
@@ -64,13 +64,13 @@ import {
 } from './state-pollution.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {
-  anonVetoScopeOf,
   decodedRequestOf,
   isAnonymousKisFact,
   leafCarries,
   mintsOf,
   outcomeExchangeOf,
   probedObjectServedAnonymously,
+  publicServeRefutes,
   requestTextOf,
   responseLeavesOf,
   wirePeerDenialsOf,
@@ -170,7 +170,7 @@ function disclosureBearingOf(
   leaves: ReadonlyMap<string, string>,
 ): DisclosureBearing {
   const mint =
-    anonVetoScopeOf(snapshot) === 'non_authz' ? 'none' : disclosedMintOf(snapshot, probe, leaves)
+    publicServeRefutes(snapshot) ? disclosedMintOf(snapshot, probe, leaves) : 'none'
   return mint === 'none' && isDefectClaim(snapshot)
     ? { kind: 'answer' }
     : { kind: 'principal', mint }
@@ -205,7 +205,7 @@ function leakedMintOf(snapshot: KernelInputSnapshotV1, probe: KisFact): Disclosu
 
 /**
  * A claim reviewed as a defect of the code, not as a question of who may call it (`factScopeOf`, the scope its reviewer is
- * briefed in). Narrower than `anonVetoScopeOf`'s `non_authz`: a missing-authentication or sensitive-disclosure claim skips
+ * briefed in). Narrower than what `publicServeRefutes` leaves out: a missing-authentication or sensitive-disclosure claim skips
  * the anonymous veto, yet what it was served IS its effect, so its disclosure stays live.
  */
 const isDefectClaim = (snapshot: KernelInputSnapshotV1): boolean =>
@@ -308,21 +308,21 @@ function isAddressedToProber(
   const probe = probeOf(snapshot)
   return (
     probe !== undefined &&
-    anonVetoScopeOf(snapshot) !== 'non_authz' &&
+    publicServeRefutes(snapshot) &&
     anchorNamesProber(snapshot, probe)
   )
 }
 
 /**
  * An access-control / tenancy disclosure with no counterparty mint that no recorded fact ties to another principal.
- * A non-authz claim (`anonVetoScopeOf`) never rests on another principal's data, so the floor does not apply to it.
+ * A non-authz claim (`publicServeRefutes`) never rests on another principal's data, so the floor does not apply to it.
  */
 function isUnwitnessedRead(
   snapshot: KernelInputSnapshotV1,
   settled: Exclude<ThinWireSettlement, { readonly kind: 'refused' }>,
 ): boolean {
   if (settled.kind !== 'live_effect' || settled.effect.kind !== 'disclosure') return false
-  if (anonVetoScopeOf(snapshot) === 'non_authz') return false
+  if (!publicServeRefutes(snapshot)) return false
   const probe = probeOf(snapshot)
   return (
     settled.effect.bearing.mint === 'none' &&
