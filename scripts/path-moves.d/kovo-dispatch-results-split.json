@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "scripts/lib/kovo-dispatch-results.mjs",
+      "to": "scripts/lib/kovo-dispatch-merge-failure.mts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split"
+    }
+  ]
+}
