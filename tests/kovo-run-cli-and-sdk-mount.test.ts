@@ -289,7 +289,6 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
         scratchDir: join(fresh('kovo-c48-cli-'), 'w1'),
         signal: new AbortController().signal,
         admitTurn: () => true,
-        admitsWork: () => true,
         contextWindow: 32_000,
         toolOutputMaxBytes: 16_384,
       })

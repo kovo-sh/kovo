@@ -8,7 +8,7 @@
     "V3_split_literal": 88,
     "V4_probed_binding": 108,
     "V5_inline_probed_array": 60,
-    "lookup_record": 220
+    "lookup_record": 219
   },
   "subdirs": {
     "<root>": { "regexHits": 169, "wordlistSets": 10 },

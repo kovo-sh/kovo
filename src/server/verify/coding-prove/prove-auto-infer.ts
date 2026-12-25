@@ -381,7 +381,7 @@ export const roundFirstSightOf = (
   inferFirstSightBindings(evidenceFactLog(core.evidence) ?? null, { exchanges: state.exchanges })
 
 /**
- * The settlement's adopted-value slot: host adopts (an `adoptRecordedValue` binding, a fresh-object reanchor) always
+ * The settlement's adopted-value slot: a round's recorded adopted values always
  * win; with none, an unambiguous firstSight binding fills it, anchored on its owner readback. An id the kernel never accepts as a read
  * baseline (`isValidBaselineObjectId`: e.g. a small integer) is never fed: it could not confirm, and the round keeps its
  * own missing-owner diagnostic instead of an adopt-ineligibility one the script never asked for.

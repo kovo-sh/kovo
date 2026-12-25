@@ -63,7 +63,7 @@ function ledgerOf(declared: readonly string[]) {
       }),
     )
     writeFileSync(wireIndexFile, `${lines.join('\n')}\n`)
-    ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: [], wireIndexFile })
+    ledger.foldWireIndex(wireIndexFile)
   }
   const unprobed = () => [...ledger.probeCoverage().unprobedRoutes]
   const notFound = () => ledger.probeCoverage().notFoundOnlyRoutes.map(r => r.op)

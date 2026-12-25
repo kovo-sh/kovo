@@ -1,9 +1,9 @@
 /**
  * Prove feedback completeness + actor-scoped dispositions (Rung 1, hermetic, `$0`, zero internal mocks):
  *
- *   - structural completeness property: every non-empty diagnostic field of a rejection (`expectedRoles.missing`,
- *     `autoMatrixSweep`) appears in the rendered plain text, the `--json` v2 document AND the staged
- *     `exchanges/p<N>.json`, on EVERY miss of one session (never only the first), for every field subset;
+ *   - structural completeness property: the diagnostic field of a rejection (`expectedRoles.missing`)
+ *     appears in the rendered plain text, the `--json` v2 document AND the staged
+ *     `exchanges/p<N>.json`, on EVERY miss of one session (never only the first);
  *   - an `enforced_control` denial (one persona's `403`) is `actor`-scoped: it never settles the operation for other
  *     personas (the route ledger keeps the operation unproved, the peer reject fact names the refused persona), while
  *     an operation-wide `not_applicable` still settles it;
@@ -21,7 +21,6 @@ import type {
   ProofScriptExpectedRoles,
   ProofScriptOutcome,
   ProofScriptTimelineExchange,
-  ProveAutoMatrixReading,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { KovoRunRecipeCards } from '../src/server/engine/coding-swarm/kovo-run-prove-render.ts'
 import { renderProveRun } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
@@ -49,22 +48,13 @@ const ROLES: ProofScriptExpectedRoles = {
   present: ['victimSetup'],
   missing: ['probe'],
 }
-const SWEEP: ProveAutoMatrixReading = {
-  wire: 'no_wire_leak',
-  summary: 'group owner->peer: 3 cells probed, 0 leaked',
-  leakCells: [],
-}
 
 interface DiagSubset {
   readonly roles: boolean
-  readonly sweep: boolean
 }
 
-/** Every subset of the two diagnostic fields (the property's input space, exhaustive). */
-const SUBSETS: readonly DiagSubset[] = [0, 1, 2, 3].map(n => ({
-  roles: (n & 1) !== 0,
-  sweep: (n & 2) !== 0,
-}))
+/** Both states of the conditional diagnostic field (the property's input space, exhaustive). */
+const SUBSETS: readonly DiagSubset[] = [{ roles: false }, { roles: true }]
 
 const rejection = (s: DiagSubset): ProofScriptOutcome => ({
   confirmed: false,
@@ -74,14 +64,10 @@ const rejection = (s: DiagSubset): ProofScriptOutcome => ({
   reasonCode: 'missing_host_victim_canary',
   // A complete role contract still rides the outcome: only a non-empty `missing` is a diagnostic to surface.
   expectedRoles: s.roles ? ROLES : { ...ROLES, present: ROLES.required, missing: [] },
-  ...(s.sweep ? { autoMatrixSweep: SWEEP } : {}),
 })
 
 /** Every non-empty diagnostic of `s` as the leaf strings a reader must find (property oracle). */
-const expectedLeaves = (s: DiagSubset): string[] => [
-  ...(s.roles ? ROLES.missing : []),
-  ...(s.sweep ? [SWEEP.summary] : []),
-]
+const expectedLeaves = (s: DiagSubset): readonly string[] => (s.roles ? ROLES.missing : [])
 
 describe('prove diagnostics: structural completeness across repeated misses', () => {
   it('every non-empty field appears in text, --json v2 and p<N>.json on every miss', () => {
@@ -112,16 +98,10 @@ describe('prove diagnostics: structural completeness across repeated misses', ()
               subset.roles,
               `${label}: roles line`,
             )
-            assert.equal(
-              lines.some(l => l.startsWith('sweep: ')),
-              subset.sweep,
-              `${label}: sweep line`,
-            )
           } else {
             const doc = JSON.parse(r.text) as { diagnostics: Record<string, unknown> }
             assert.deepEqual(doc.diagnostics, {
               expectedRoles: subset.roles ? ROLES : null,
-              autoMatrixSweep: subset.sweep ? SWEEP : null,
               trace: [],
               candidateRejects: [],
             })
@@ -147,7 +127,6 @@ describe('prove diagnostics: structural completeness across repeated misses', ()
             saved.diagnostics,
             {
               expectedRoles: subset.roles ? ROLES : null,
-              autoMatrixSweep: subset.sweep ? SWEEP : null,
               trace: [],
               candidateRejects: [],
             },

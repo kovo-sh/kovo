@@ -7,8 +7,6 @@ import type {
   ProofScriptErrorClass,
   ProofScriptInput,
   ProofScriptOutcomeAdt,
-  ProofSettlementSource,
-  ProveAutoMatrixReading,
   RuntimeBrowserAttestedCallback,
   RuntimeBrowserPriorNonceCalls,
   RuntimeBrowserDocumentLoad,
@@ -271,7 +269,7 @@ export interface RoundState {
   readonly personaSessionOf: (persona: string) => string
   /** C93 M1: the round's host-stamped caller; every hop and origin lease of the round is attributed to it. */
   readonly caller: RuntimeRoundCaller
-  /** `kovo.bind` / `adoptRecordedValue` explicit settlement bindings (round-scoped). */
+  /** `kovo.bind` explicit settlement bindings (round-scoped). */
   readonly bindings: ProveRoundBindings
   /** Host-attested C-8 browser navigations of the round (`browser_exec` settlement input). */
   readonly browserAttestations: BrowserAttestationRecord[]
@@ -294,8 +292,6 @@ export interface RoundState {
   readonly settlementIntent: RoundSettlementIntent
   /** Broker Retry-After policy of every hop of the round (`raw_429`: a rate-limit route's proof round). */
   readonly retryAfter: RoundRetryAfterPolicy
-  /** The proof's host-stamped provenance (`ProofScriptInput.settlementSource`; absent: a caller-authored script). */
-  readonly settlementSource?: ProofSettlementSource
   /** DJ-DBDIFF: the round's host DB row-diff bracket around its write probe (`prove-db-row-bracket.ts`). */
   readonly dbRowSnapshots: RoundDbSnapshotLedger
   /**
@@ -358,8 +354,6 @@ export interface RoundDbSnapshotLedger {
   }[]
   /** The write bracket's third-tenant peer replay and the dispatch it rode (`null`: none armed). */
   peerReplay: DbPeerReplay | null
-  /** The proof's host-nominated write bracket peer (`ProofScriptInput.bracketPeer`; `null`: none nominated). */
-  nominatedPeer: string | null
   /** The round's read bracket (`null`: none opened). */
   read: ReadBracketState | null
   /** A G5b replay's own locate, consumed by the pre-window its dispatch opens (`null`: no replay in flight). */
@@ -395,7 +389,6 @@ export const newRoundExecLedgers = (): Pick<
     scope: null,
     snapshots: [],
     peerReplay: null,
-    nominatedPeer: null,
     read: null,
     replayLocated: null,
     createBracket: null,
@@ -454,8 +447,6 @@ export interface RoundExecutionResult {
   readonly primitiveMiss?: CausalPrimitiveMiss | undefined
   readonly receipt?: Readonly<Record<string, unknown>> | undefined
   readonly errorLine?: number | undefined
-  /** The host auto-matrix sweep's typed reading of this round (absent: no sweep ran; `prove-auto-matrix.ts`). */
-  readonly autoMatrixSweep?: ProveAutoMatrixReading | undefined
   /** C93 M4: set only by `retargetPeerTenancy` on a rejected RBAC round (the driver launches a fresh tenancy proof). */
   readonly peerRetarget?: PeerTenancyRetarget | undefined
   /**

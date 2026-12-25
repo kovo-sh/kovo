@@ -4,7 +4,6 @@
  *   - secondary_fk_write settles ONLY from script bindings: vulnerable confirms, both clean twins reject (0 FP);
  *   - kovo.bind fails closed on unknown keys, unrecorded ids and slot conflicts, and rewrites the round's slot tags
  *     (trace and setup_rejected_non2xx diagnostics read the bound slots);
- *   - host `adoptRecordedValue` binds a victim baseline id from the exact recorded exchange and refuses non-2xx sources;
  *   - RBAC privilege is relative (declared order or a non-contradicted denial witness), never a role-name cutoff.
  */
 import assert from 'node:assert/strict'
@@ -13,10 +12,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { after, describe, it } from 'node:test'
 import type { BoundKernel, IntraTenantRbacInput } from '../src/server/kernel/index.ts'
 import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
-import {
-  adoptRecordedValue,
-  newProveRoundBindings,
-} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -179,7 +174,7 @@ describe('secondary_fk_write settles from explicit bindings only', () => {
   })
 })
 
-describe('kovo.bind / adoptRecordedValue fail closed and drive the diagnostics', () => {
+describe('kovo.bind fails closed and drive the diagnostics', () => {
   it('refuses unknown keys, unrecorded ids and slot conflicts', async () => {
     const { prove } = await harness()
     // A non-literal slot object reaches the host's bind check (a literal one is refused by the kovo.d.ts preflight).
@@ -221,64 +216,6 @@ describe('kovo.bind / adoptRecordedValue fail closed and drive the diagnostics',
     )
     // C46: `control: res` is the single-exchange alias of `controls: [res]` (never a misuse).
     assert.notEqual(control.reasonCode, 'sandbox_api_misuse', JSON.stringify(control))
-  })
-
-  it('adoptRecordedValue names a non-JSON content-type as a bare fact', () => {
-    const recorded = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
-      exchangeId: 'x1',
-      seq: 1,
-      origin: 'http://o',
-      method: 'GET',
-      path: '/rest/pages',
-      pathAndQuery: '/rest/pages',
-      query: {},
-      rawRequestUrl: '/rest/pages',
-      rawRequestHeaders: {},
-      rawRequestBody: undefined,
-      requestHeaders: {},
-      requestBody: undefined,
-      requestJson: undefined,
-      status: 200,
-      responseHeaders: { 'Content-Type': 'application/xml; charset=UTF-8' },
-      responseBody: '<pages><page id="p1"/></pages>',
-      responseJson: undefined,
-      actorPersona: 'org_a',
-      actorTenant: 'tenant-a',
-      actorRole: 'owner',
-      credentialFingerprint: 'fp-a',
-      usedHandles: [],
-      ...over,
-    })
-    const adopt =
-      (ex: RecordedProveExchange, pointer: string, minted = false) =>
-      () =>
-        adoptRecordedValue(newProveRoundBindings(), [ex], 'x1', pointer, undefined, {
-          maskMinted: t => (minted ? `${t}__KOVO_MINT_0000000000000001__` : t),
-          carriesMint: () => minted,
-          onCounter: () => {},
-        })
-    assert.throws(
-      adopt(recorded({}), '/pages/0/id'),
-      (e: Error) =>
-        /x1 response is not JSON \(status=200 content-type=application\/xml; charset=UTF-8 /.test(
-          e.message,
-        ) && !/Accept: application\/json|DOMParser|omit the bind/.test(e.message),
-    )
-    const text = recorded({ responseHeaders: {}, responseBody: 'ok' })
-    assert.throws(adopt(text, ''), /response is not JSON \(status=200 content-type=\(none\) /)
-    const json = recorded({
-      responseHeaders: { 'content-type': 'application/json' },
-      responseJson: { id: 'p-1' },
-    })
-    assert.throws(
-      adopt(json, '/missing'),
-      /not a non-empty string or number \(Content-Type: application\/json\)/,
-    )
-    assert.throws(
-      adopt(json, '/id', true),
-      /\/id of x1 reflects a host-minted value \(carriesMintedSecret=true\)/,
-    )
-    assert.equal(adopt(json, '/id')(), 'p-1')
   })
 
   it('adoptedOwnerBinding anchors on the adopted exchange, never a later read that echoes the id', () => {

@@ -103,7 +103,6 @@ function harness(
       input: {
         script: '',
         archive: { scratchDir: dir, shared: { dir, containerDir: '/kovo-shared' }, runTag },
-        autoMatrix: { kind: 'gated', admit: () => true },
       },
       outcome: {
         ok: true,
@@ -311,7 +310,7 @@ describe('(e) browser coverage leads', () => {
     const wireIndexFile = join(dir, 'wire-index.jsonl')
     const frame = { method: 'GET', url: `${TARGET}/api/exports/3`, persona: 'alice', status: 200 }
     writeFileSync(wireIndexFile, `${JSON.stringify({ ...frame, visit: 'v1', line: 1 })}\n`)
-    ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: [], wireIndexFile })
+    ledger.foldWireIndex(wireIndexFile)
     const leads = () =>
       board
         .readDeltaSince(0)
@@ -378,7 +377,6 @@ describe('(f) a child re-reads the board before it exits', () => {
       sessionPrefix: 'link3',
       signal: run.signal,
       admitTurn: () => true,
-      admitsWork: () => true,
       budgetUsd: 1,
       deadlineMs: () => null,
       contextWindow: 200_000,

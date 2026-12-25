@@ -3,8 +3,8 @@
  *
  * 1. `platformScope` ingress: an operator's `platformScope: true` on a `@bundle` entry AND on a per-file persona JSON
  *    survives `loadPersonaSpecs` -> `cliPersonaCreateInput` -> SQLite vault -> `declaredGridRoleOf` ->
- *    `holdsPlatformScope`, so a platform admin is never a cross-tenant auto-matrix prober (0 FP), while a tenant admin
- *    with no declared platform scope stays a valid cross-tenant probe against `team-b` (TP kept).
+ *    `holdsPlatformScope`, so a platform admin is never a host peer control, while a tenant admin with no
+ *    declared platform scope stays tenant-scoped.
  * 2. Non-destructive recon: in local-lab a `shared_explore` hop's destructive state change (an RPC-style org delete, a
  *    `DELETE`) is refused before the wire with a typed `shared_recon_destructive_refused` reason, while an
  *    `isolated_prove` round's identical delete reaches the wire unrestricted; a benign recon create still passes.
@@ -40,12 +40,7 @@ import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
 import { reconIsolatedAlternativeOf } from '../src/server/engine/live-seam-helpers.ts'
 import { toBrokerRequest } from '../src/server/engine/live-egress.ts'
 import { loadPersonaBundleFile } from '../src/server/runtime/lab/persona-bundle.ts'
-import {
-  holdsPlatformScope,
-  sweepProbesOf,
-} from '../src/server/verify/coding-prove/prove-auto-matrix.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { holdsPlatformScope } from '../src/server/verify/coding-prove/wire-replay-custody.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas } from './helpers/prove-host-test-ports.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
@@ -79,7 +74,7 @@ function vaultProject(t: TestContext) {
   return { storage, projectId }
 }
 
-/** SQLite vault -> live grid projection -> prove persona view: `global` is platform scope, `admin_a` a prober. */
+/** SQLite vault -> live grid projection -> prove persona view: `global` is platform scope, `admin_a` is not. */
 function assertPlatformScopeSurvives(
   storage: ReturnType<typeof openPrimedStore>,
   projectId: string,
@@ -106,18 +101,6 @@ function assertPlatformScopeSurvives(
   assert.notEqual(declaredGridRoleOf(scopedAdmin, false), 'superadmin')
   assert.equal(holdsPlatformScope(personas.find(p => p.id === 'global')!), true)
   assert.equal(holdsPlatformScope(personas.find(p => p.id === 'admin_a')!), false)
-  const core = {
-    personaMap: new Map(personas.map(p => [p.id, p])),
-    hostPersonaSessions: new Map(),
-    disposablePool: { vaultUsers: new Map() },
-  } as unknown as ProveHostCore
-  const probes = sweepProbesOf(
-    core,
-    {} as RoundState,
-    personas.find(p => p.id === 'member_b')!,
-  )
-  assert.ok(!probes.includes('global'), probes.join(','))
-  assert.ok(probes.includes('admin_a'), probes.join(','))
 }
 
 describe('platformScope survives @bundle and per-file persona ingress', () => {

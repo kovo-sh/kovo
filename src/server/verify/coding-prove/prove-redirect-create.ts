@@ -22,7 +22,7 @@
  * method-preserving `307` / `308`, a login-sink or a cross-origin bounce never binds.
  * A `202 Accepted` owner write ({@link deferredCreateProven}) is the deferred-commit variant: RFC 9110 §15.3.3 says
  * processing has not completed, so it binds only on the same proving readback (no flash hop to skip: it never
- * redirects). `createdLocationDocument` is the ONE `adoptRecordedValue` view of a created-object `Location` (`201` or PRG).
+ * redirects). `createdLocationDocument` is the ONE decoded view of a created-object `Location` (`201` or PRG).
  * When every owner echo of a read-mode PRG setup still sits in a kernel flash slot ({@link inFlashSlot}),
  * {@link prgFlashDrainOf} plans the host's ONE bare owner re-read of its URL (`prove-prg-flash-drain.ts`): stored state
  * echoes again and anchors; a drained flash never does. Write and delete rounds never get it (no post-probe intrusion).
@@ -408,7 +408,7 @@ export function deferredCreateProven(
   return provingReadbackOf(exchanges, setup, mint, credentialLineagesOf(exchanges)) !== undefined
 }
 
-/** The `adoptRecordedValue` view of a created-object `Location`: its decoded path segments and query values. */
+/** The decoded view of a created-object `Location`: its decoded path segments and query values. */
 export interface CreatedLocationDocument {
   readonly location: {
     readonly path: readonly string[]

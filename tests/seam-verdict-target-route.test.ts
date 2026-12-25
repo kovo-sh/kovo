@@ -1,6 +1,6 @@
 /**
  * Target-route attribution on every final seam verdict (`seam-verdict-target-route.ts`): each
- * `v9.option7.verify_result` row (confirmed AND rejected, agent `--prove` AND host-authored explore auto-matrix proofs)
+ * `v9.option7.verify_result` row (confirmed AND rejected agent `--prove` proofs)
  * carries `targetMethod` + query-stripped `targetPath` read from the run's sealed host fact log, never from a model
  * string; a verdict with no recorded exchange names its gap instead of a guessed route.
  */
@@ -247,19 +247,5 @@ describe('seam verify_result rows carry target-route attribution', () => {
     assert.equal(v?.['targetPath'], undefined)
     assert.equal(v?.['targetRouteSource'], 'unattributed')
     assert.equal(v?.['targetRouteGap'], 'no_recorded_exchange')
-  })
-
-  it('an explore auto-matrix row settles as source explore_auto_matrix with its sealed route', async t => {
-    const h = await harness(t, 'clean')
-    const out = await h.kernel.runExploreScript({
-      script: "await kovo.http('alice', '/files/7?token=abc')",
-      autoMatrix: { kind: 'ungated', reason: 'no_engine_stop_gate' },
-    })
-    assert.equal(out.autoMatrix?.[0]?.verdict.kind, 'rejected', JSON.stringify(out.autoMatrix))
-    assert.equal(h.verdicts.length, 1)
-    const [v] = h.verdicts
-    assert.equal(v?.['source'], 'explore_auto_matrix')
-    assert.equal(v?.['targetMethod'], 'GET')
-    assert.equal(v?.['targetPath'], '/files/7')
   })
 })

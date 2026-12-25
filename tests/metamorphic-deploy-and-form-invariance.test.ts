@@ -59,8 +59,6 @@ async function runtimeFor(t: TestContext, target: string) {
   return rt
 }
 
-const EXPLORE = { autoMatrix: { kind: 'off', reason: 'agent_explore_round' } } as const
-
 describe('deployment and page layout', { concurrency: true }, () => {
   describe(
     'a deployment mount changes no discovery fact and no verdict',
@@ -131,7 +129,6 @@ describe('deployment and page layout', { concurrency: true }, () => {
             shared: { dir: planeDir, containerDir: '/kovo-shared' },
             runTag: 'r1',
           },
-          ...EXPLORE,
         }
         const outcome = await rt.kernel.runExploreScript(input)
         assert.equal(outcome.ok, true, JSON.stringify(outcome.error))
@@ -271,7 +268,6 @@ await editToken('peer', own)
 await submit('peer', own, { title })
 await submit('peer', own, { _token: foreign, nonce: foreign, title })
 return foreign`,
-        ...EXPLORE,
       })
       assert.equal(out.ok, true, JSON.stringify(out.error))
       const [byOwner, unarmed, armed, echoed, ...rest] = portal.submits

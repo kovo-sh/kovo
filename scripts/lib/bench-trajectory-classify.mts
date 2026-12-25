@@ -358,7 +358,7 @@ const isSettlementMode = (v: unknown): v is HostReceiptSettlement =>
 
 /** A `v9.option7.verify_result` row's source: its tag, else its host settlement `mode`; `untagged` = neither. */
 export function settlementSourceOf(detail: Row): VerifySettlementSource | 'untagged' {
-  const tagged = verifySettlementSourceOf(detail)
-  if (tagged !== 'untagged') return tagged
+  // An explicit tag is never re-read from `mode`: a retired source's rows stay `untagged`, never an agent settlement.
+  if (typeof detail.source === 'string') return verifySettlementSourceOf(detail)
   return isSettlementMode(detail.mode) ? SOURCE_OF_SETTLEMENT_MODE[detail.mode] : 'untagged'
 }

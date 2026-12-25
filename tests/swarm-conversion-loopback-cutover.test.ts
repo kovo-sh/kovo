@@ -117,12 +117,11 @@ describe('coordinator engine cutover over the in-process seam (loopback)', () =>
     }
   })
 
-  it('retires the legacy auto-matrix boarding module and the probe-coverage plane', () => {
+  it('retires the explore auto-matrix and auto refused-then-done boarding and the probe-coverage plane', () => {
     const dir = join(import.meta.dirname, '..', 'src', 'server', 'engine', 'coding-swarm')
     assert.ok(!existsSync(join(dir, 'explore-auto-matrix-boarding.ts')))
-    assert.equal(typeof boarding.exploreAutoMatrixConfirmationsOf, 'function')
-    assert.equal(typeof boarding.floorAutoMatrixConfirmationsOf, 'function')
-    assert.equal(typeof boarding.autoRefusedThenDoneConfirmationsOf, 'function')
+    assert.ok(!('exploreAutoMatrixConfirmationsOf' in boarding))
+    assert.ok(!('autoRefusedThenDoneConfirmationsOf' in boarding))
     assert.ok(!('appendProbeCoverage' in planeSurface))
     assert.ok(!('PROBE_COVERAGE_FILE' in planeSurface))
     assert.ok(!renderSharedPlaneReadme().includes('probe-coverage.jsonl'))

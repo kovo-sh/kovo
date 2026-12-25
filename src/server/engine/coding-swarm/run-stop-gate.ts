@@ -143,7 +143,7 @@ export class RunStopGate {
     }
     return { ...rt, kernel }
   }
-  /** Run one admitted script round, counted in flight until it settles (an explore round's auto-matrix may still confirm). */
+  /** Run one admitted script round, counted in flight until it settles. */
   private async trackRound<T>(round: () => Promise<T>): Promise<T> {
     this.assertRoundAdmitted()
     this.activeRounds += 1
@@ -215,10 +215,6 @@ export class RunStopGate {
       default:
         return assertNever(refusal, 'AdmissionRefusal')
     }
-  }
-  /** `open()` as a pure read: the same refusal, but it never trips the gate (a session's explore-row admission). */
-  admits(): boolean {
-    return this.refusal() === null
   }
   /** Why new work is refused now (`closed`: already tripped or aborted), `null` while admitted. Pure. */
   private refusal(): 'closed' | 'usd_budget' | 'deadline' | null {

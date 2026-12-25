@@ -839,12 +839,15 @@ test('drainProofs joins a live explore round, refuses new ones, and the child ab
   assert.equal(at('kernel.proof_drain_ms'), -1, 'the drain waits for the round on the wire')
 
   h.child.abort(new Error('worker abandoned'))
-  const out = await round
   await drained
+  assert.ok(at('kernel.proof_drain_ms') >= 0, h.bumps.join())
+  assert.deepEqual(
+    h.requests,
+    ['GET /api/slow', 'POST /api/restore'],
+    'the drain ends only after the aborted round ran its cleanup; no late round was sent',
+  )
+  const out = await round
   assert.equal(out.error?.reasonCode, 'run_aborted', JSON.stringify(out.error))
-  const settledAt = at('kernel.explore_auto_matrix_off') // the round's own last settlement step
-  assert.ok(settledAt >= 0 && settledAt < at('kernel.proof_drain_ms'), h.bumps.join())
-  assert.deepEqual(h.requests, ['GET /api/slow', 'POST /api/restore'], 'no late round was sent')
 })
 
 test('bridge close aborts a code-graph build in flight, after the run telemetry is durable', async t => {

@@ -63,9 +63,6 @@ for (const family of Object.keys(GENERATED_CANDIDATE_ROLE_SLOTS))
   if (v8FamilySpecOf(family) === null || resolveOracleRoute(family) !== null)
     throw new Error(`prove-host-settlement: candidate ${family} is no unrouted kernel v8 family`)
 
-/** A declared round settles alone: no earlier universal candidate confirmed anything. */
-const NO_PRIOR_KERNEL: ReadonlySet<string> = new Set()
-
 export async function settleRound(
   core: ProveHostCore,
   state: RoundState,
@@ -85,7 +82,7 @@ export async function settleRound(
     const { settled } = await runOpenGoalTactics({
       scope: 'coding_prove.opengoal',
       pass: async () => {
-        const c = await settleDeclared(round, called, usedPlaintexts, NO_PRIOR_KERNEL)
+        const c = await settleDeclared(round, called, usedPlaintexts)
         return { out: c.result, candidates: [c] }
       },
       onCounter,
@@ -110,18 +107,18 @@ export async function settleRound(
         const input = { ...called, oracle, ...(mode === undefined ? {} : { mode }) }
         const own = new Set(usedPlaintexts)
         plaintexts.set(oracle, own)
-        const declared = (prior: ReadonlySet<string>) => async () => {
-          const settled = await settleDeclared(round, input, own, prior)
+        const declared = async () => {
+          const settled = await settleDeclared(round, input, own)
           settledOf.set(oracle, settled)
           return settled.result
         }
         const slots = Object.hasOwn(GENERATED_CANDIDATE_ROLE_SLOTS, oracle)
           ? GENERATED_CANDIDATE_ROLE_SLOTS[oracle]!
           : null
-        const settle = (prior: ReadonlySet<string>) =>
+        const settle = () =>
           slots === null
-            ? declared(prior)()
-            : settleUnderRoleSlots(state.exchanges, facts.arms, slots, declared(prior))
+            ? declared()
+            : settleUnderRoleSlots(state.exchanges, facts.arms, slots, declared)
         return { oracle, settle }
       })
     // Several `kovo.prove` probes that no candidate admits: name the conflicting steps, never a missing oracle.
@@ -196,7 +193,6 @@ async function settleDeclared(
   round: SettlingRound,
   called: ProofScriptInput,
   usedPlaintexts: Set<string>,
-  priorKernelConfirmations: ReadonlySet<string>,
 ): Promise<SettledCandidate> {
   const { core, state, onCounter } = round
   const input = { ...called, oracle: settlementOracleName(called.oracle) }
@@ -212,7 +208,6 @@ async function settleDeclared(
         state,
         input,
         usedPlaintexts,
-        priorKernelConfirmations,
         plan: p,
       }),
     onCounter,

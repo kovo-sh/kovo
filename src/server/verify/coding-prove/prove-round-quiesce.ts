@@ -203,7 +203,7 @@ export function yieldRoundSubspanHold(
 }
 
 /**
- * After settlement (and the host's auto refused-then-done replays), BEFORE `afterEach` cleanups: a non-quiet-window
+ * After settlement, BEFORE `afterEach` cleanups: a non-quiet-window
  * round's verdict is fixed, so it releases every granted origin hold and its cleanup hops ride per-hop leases. A
  * quiet-window round keeps its hold through cleanups (C59 restore custody re-probes under it); a still-pending
  * acquisition is released by round end (`releaseRoundQuiesce`).

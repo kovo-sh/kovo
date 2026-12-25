@@ -6,7 +6,7 @@
  *    (CC-R4) a DELETE on `settleCanarylessCausalWrite`, a READ on `settleCanarylessCausalRead`; every other mode keeps
  *    the legacy diagnostic (`not_applicable`).
  *  - `vetoConfirmedTenancy`: a kernel-confirmed tenancy verdict is re-judged, veto-only (it never confirms), by CT-A
- *    baseline custody of a no-mint read baseline (an `adoptRecordedValue` value or the host's firstSight inference).
+ *    baseline custody of a no-mint read baseline (an adopted value or the host's firstSight inference).
  *    Seeing an id in a response does not prove the owner tenant's exclusive custody: an id that first appears in a
  *    plain owner `GET` of a shared authenticated catalog is served to every tenant. The round's earliest pre-probe
  *    response showing the id classifies its custody (attested host values only, never vocabulary): `write_minted` (a

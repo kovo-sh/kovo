@@ -115,8 +115,8 @@ export type IsolationWitness =
   | { readonly kind: 'origin_subspan' }
 
 /**
- * A proof round's isolation state on the host: `proving` until its settlement (and the host's auto refused-then-done
- * replays) ran; then a non-quiet-window round is `settled` and its `afterEach` cleanups ride per-hop leases.
+ * A proof round's isolation state on the host: `proving` until its settlement
+ * ran; then a non-quiet-window round is `settled` and its `afterEach` cleanups ride per-hop leases.
  */
 export type RoundIsolation =
   | { readonly phase: 'proving'; readonly claim: IsolationClaim }

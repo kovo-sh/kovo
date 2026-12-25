@@ -189,7 +189,6 @@ describe('one ok2xxOps writer', () => {
       scratchDir: join(dir, 'w1'),
       signal: new AbortController().signal,
       admitTurn: () => true,
-      admitsWork: () => true,
       contextWindow: 200_000,
       toolOutputMaxBytes: 64_000,
       role: { kind: 'child', brief: 'b' },

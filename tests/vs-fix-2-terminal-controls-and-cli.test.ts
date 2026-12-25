@@ -177,7 +177,6 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
         scratchDir: join(root, 'w1'),
         signal: new AbortController().signal,
         admitTurn: () => true,
-        admitsWork: () => true,
         contextWindow: 32_000,
         toolOutputMaxBytes: 16_384,
       })

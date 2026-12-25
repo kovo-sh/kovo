@@ -77,7 +77,6 @@ export async function loopbackKernel(o: { readonly store: 'ok' | 'dead' }) {
       worker.kernel.runExploreScript({
         script,
         timeoutMs: 20_000,
-        autoMatrix: { kind: 'off', reason: 'agent_explore_round' },
       }),
     received: async (request: string): Promise<void> => {
       while (!requests.includes(request)) await new Promise(resolve => setTimeout(resolve, 5))

@@ -131,7 +131,6 @@ function poolOf(o: {
     sessionPrefix: 'audit10',
     signal: run.signal,
     admitTurn: () => !run.signal.aborted,
-    admitsWork: () => !run.signal.aborted,
     budgetUsd: 1,
     deadlineMs: () => null,
     contextWindow: 200_000,

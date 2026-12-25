@@ -137,7 +137,6 @@ describe('worker loop: length-truncated text turn', () => {
       scratchDir: join(root, 'w1'),
       signal: new AbortController().signal,
       admitTurn: () => true,
-      admitsWork: () => true,
       contextWindow: 128_000,
       toolOutputMaxBytes: 16_384,
     })

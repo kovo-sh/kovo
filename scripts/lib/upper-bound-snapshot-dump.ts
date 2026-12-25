@@ -61,7 +61,7 @@ const sealedBy = (...settlements: ProveSettlementKind[]): CapsuleScope => ({
 })
 
 const CAPSULE_SCOPE: Readonly<Record<PersistedKisOracle, CapsuleScope>> = {
-  // Tenancy kernel (read / write / handle-squat rounds; the auto-matrix read adopts the same tap).
+  // Tenancy kernel (read / write / handle-squat rounds).
   tenancy_canary: sealedBy('tenancy'),
   // RBAC kernel (`captureIntraTenantRbacSnapshot` persists `access_control`).
   access_control: sealedBy('intra_tenant_rbac'),
@@ -106,7 +106,7 @@ export function capsuleSealableByRoute(capsuleOracle: string, attemptOracle: str
  * The capsule of the case's SETTLED verdict, or `null`. Only an attributed designated verdict settles a case, and only
  * a structurally valid capsule its route's settlement seals (`capsuleSealableByRoute`) whose sealed `verdict.confirmed` equals the settled
  * verdict may stand for it (latest such row wins). There is deliberately no cross-oracle / "latest capsule" fallback:
- * a run also seals capsules for auto-matrix and floor probes, and exporting one of those for a case whose settled
+ * a run also seals capsules for floor probes, and exporting one of those for a case whose settled
  * oracle sealed none (or sealed the opposite verdict) makes offline replay disagree with the live verdict — e.g. a
  * live-rejected case replaying as a confirmed FP. Unscored runs have no settled verdict and export `null`.
  */

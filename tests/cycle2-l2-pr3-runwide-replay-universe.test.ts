@@ -115,7 +115,6 @@ describe('run-wide <worker>:r<N> replay', () => {
       scratchDir: join(dir, workerId),
       signal: new AbortController().signal,
       admitTurn: () => true,
-      admitsWork: () => true,
       contextWindow: 200_000,
       toolOutputMaxBytes: 65_536,
     })
@@ -214,7 +213,6 @@ describe('raw universe footer', () => {
           shared: { dir, containerDir: '/kovo-shared' },
           runTag: roundId,
         },
-        autoMatrix: { kind: 'off', reason: 'agent_explore_round' } as const,
       }
       const outcome = await rt.kernel.runExploreScript(input)
       assert.equal(outcome.ok, true, JSON.stringify(outcome.error))

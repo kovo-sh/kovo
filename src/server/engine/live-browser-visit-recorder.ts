@@ -29,7 +29,6 @@ import {
 } from '../verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { bodyTruncatedMark } from '../verify/coding-prove/prove-web-response.ts'
 import { liveExchangeWallClock } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
-import { recordPhysicalEffectCandidate } from '../verify/coding-prove/wire-replay-matrix.ts'
 import { sessionExpiredOf } from './live-egress.ts'
 import { factActorWitnessOf } from './live-egress-witness-fields.ts'
 import {
@@ -124,7 +123,6 @@ export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): Brow
       const dispatchedAfter = fact && outcome === 'recorded' ? ledger.dispatchedAfterSeq(fact) : 0
       const custody = credentialCustodySnapshotOf(x)
       if (fact) recordFactCredentialCustody(fact, custody) // EP-PROBE-ISO P0-2: the hop's immutable identity
-      if (fact) recordPhysicalEffectCandidate({ factLog, source: 'browser_wire_tap', fact })
       feed.feed({
         credentialFingerprint: custody.kind === 'attested' ? custody.fingerprint : undefined,
         factLogSeq: fact?.seq,

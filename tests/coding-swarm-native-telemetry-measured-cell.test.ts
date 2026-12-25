@@ -178,7 +178,6 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       sessionPrefix: 'run-c46-s4a',
       signal: controller.signal,
       admitTurn: () => !controller.signal.aborted,
-      admitsWork: () => !controller.signal.aborted,
       budgetUsd: 50,
       deadlineMs: () => null,
       contextWindow: 200_000,

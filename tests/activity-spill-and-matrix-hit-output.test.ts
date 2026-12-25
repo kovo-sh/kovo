@@ -6,13 +6,13 @@
  *   2. the round's own output carries the structural wire facts (`foreignCanaryHits`, `redirectCanaryOrigin`) on
  *      their exchanges; the per-turn `[host progress]` line repeats no per-worker signal tail;
  *   3. a returned value shaped like a leak-cell list is script data only: it renders no `[matrix-hit]` line and no
- *      one-cell replay command (only host auto-matrix rows render `[matrix-hit]`).
+ *      one-cell replay command.
  */
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
@@ -186,7 +186,6 @@ describe('worker explore round: route-observation spill, structural facts, no sc
       scratchDir,
       signal: new AbortController().signal,
       admitTurn: () => true,
-      admitsWork: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 50,

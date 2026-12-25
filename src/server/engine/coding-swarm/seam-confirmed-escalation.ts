@@ -18,10 +18,7 @@
  * No byte cap of its own: the pointer walk reads each cited fact-log body (already bounded by the registered capture
  * budgets) once; a body that is not one unambiguous JSON document (truncated, HTML, repeated key) adds no pointer.
  */
-import { confirmedHostSideReceiptIdsOf } from '../../core/ports/host-side-confirmations.ts'
 import type {
-  ExploreScriptOutcome,
-  KernelExploreInput,
   ObligationOutcome,
   ObligationTier,
   ProofScriptInput,
@@ -46,7 +43,6 @@ import {
 interface EscalationKernel {
   prove(input: RuntimeProveInput): Promise<RuntimeProveResult>
   runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome>
-  runExploreScript(input: KernelExploreInput): Promise<ExploreScriptOutcome>
 }
 
 /** One coverage obligation as the escalation counts it (route, tier, outcome). */
@@ -98,11 +94,6 @@ export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): Confir
   const remember = (ok: boolean, receiptId: string | undefined): void => {
     if (ok && receiptId !== undefined && receiptId.length > 0) confirmed.add(receiptId)
   }
-  // Host-side confirmations (explore auto-matrix + auto refused-then-done rows) are boarded receipts of this run too.
-  const rememberHostSide = (out: Parameters<typeof confirmedHostSideReceiptIdsOf>[0]): void => {
-    for (const id of confirmedHostSideReceiptIdsOf(out)) remember(true, id)
-  }
-
   const refuseParents = (input: ProofScriptInput): ProofScriptOutcome | null => {
     const parents = input.parentReceiptIds ?? []
     if (input.dryRun === true || parents.length === 0) return null
@@ -153,7 +144,6 @@ export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): Confir
   }
 
   const settle = (input: ProofScriptInput, outcome: ProofScriptOutcome): ProofScriptOutcome => {
-    rememberHostSide(outcome)
     const receiptId = outcome.receiptId
     if (!outcome.confirmed || receiptId === undefined || receiptId.length === 0) return outcome
     remember(true, receiptId)
@@ -175,11 +165,6 @@ export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): Confir
           const refused = refuseParents(input)
           if (refused !== null) return refused
           return settle(input, await kernel.runProofScript(input))
-        },
-        async runExploreScript(input: KernelExploreInput): Promise<ExploreScriptOutcome> {
-          const out = await kernel.runExploreScript(input)
-          rememberHostSide(out)
-          return out
         },
       }
     },

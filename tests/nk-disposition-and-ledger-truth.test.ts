@@ -37,21 +37,16 @@ const confirmed = (oracle: string) =>
   proveDispositionOf({ oracle, opId: OP }, { confirmed: true, receiptId: 'rc-1' })
 
 describe('(a) a single-oracle not_applicable leaves the operation open', () => {
-  test('has / ops / hasFamily stay open while the oracle-scoped anomaly is retired', () => {
+  test('has / ops / hasFamily stay open and the differential anomaly stays posted', () => {
     const counters: string[] = []
     const s = new RouteLedgerSettlement(name => void counters.push(name))
-    const own = { kind: 'oracle', oracle: RBAC } as const
-    const other = { kind: 'oracle', oracle: TENANCY } as const
-    assert.equal(s.admit('wire_leak_unconfirmed', OP, own), true)
     assert.equal(s.admit('principal_split', OP, ANY_ORACLE), true)
 
     s.settle(inapplicable(RBAC))
     assert.equal(s.has(OP), false)
     assert.deepEqual(s.ops(), [])
     assert.equal(s.hasFamily(FAMILY), false)
-    assert.deepEqual(counters, ['wire_lead.retired.wire_leak_unconfirmed'])
-    assert.equal(s.admit('foreign_canary', OP, own), false, 'its own oracle already answered it')
-    assert.equal(s.admit('foreign_canary', OP, other), true)
+    assert.equal(counters.length, 0, 'a single-oracle not_applicable retires nothing')
 
     s.settle(confirmed(RBAC))
     assert.equal(s.has(OP), true, 'a confirmation upgrades the same oracle')

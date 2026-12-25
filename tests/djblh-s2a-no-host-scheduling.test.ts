@@ -1,6 +1,5 @@
 /**
- * DJBLH S2a — live `NO-HOST-SCHEDULING` cutover (`<5s`, `$0`, real prompt renders / orchestrator / receipt plane /
- * worker loop over a scripted kernel):
+ * DJBLH S2a — live `NO-HOST-SCHEDULING` cutover (`<5s`, `$0`, real prompt renders / orchestrator / receipt plane):
  *
  *   (a) Turn 0 delivers raw host facts inline (personas + planted counts, observed routes, white-box structure) and the
  *       Root owns the full read / explore / prove loop: no Turn-0 blind fan-out imperative, no class-balance cue, no
@@ -8,9 +7,7 @@
  *   (b) `spawn_worker` offers no lens; its optional `mode` (C3-M5 sign-off) only frames the brief: a bare
  *       `{ area, brief }` spawn launches a full Script API worker;
  *   (c) every kernel-settled unconfirmed prove appends one `outcome: 'rejected'` raw fact line beside the
- *       `outcome: 'confirmed'` rows of `/kovo-shared/confirmed-findings.jsonl`;
- *   (d) an agent's own explore round admits each auto-matrix proof through its live stop facts (`{ kind: 'gated' }`:
- *       abort, operator deadline, USD budget), and the seam still drops the rows of an `off` round.
+ *       `outcome: 'confirmed'` rows of `/kovo-shared/confirmed-findings.jsonl`.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -18,12 +15,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import { withoutExploreAutoMatrix } from '../src/server/core/ports/explore-auto-matrix.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
-import type {
-  ExploreScriptOutcome,
-  KernelExploreInput,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { SPAWN_WORKER_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import {
@@ -38,22 +29,12 @@ import {
 } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
 import { buildRootOrientationCard } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import type {
-  SwarmLlmPort,
-  SwarmLlmToolCall,
-} from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
+import type { SwarmLlmToolCall } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import {
   buildWorkerSystemPrompt,
   SESSION_OPENING_TAIL,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import {
-  createSwarmRunLedger,
-  runMinimalCodingWorker,
-  type MinimalSwarmRuntime,
-} from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { renderWorkerModeLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
-import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -286,125 +267,5 @@ describe('(c) raw reject facts ride confirmed-findings.jsonl', () => {
     assert.equal(lines[1]?.['outcome'], 'confirmed')
     assert.equal(lines[1]?.['receiptId'], 'rcpt-1')
     assert.equal(counts['shared_plane.reject_fact_written'], 1)
-  })
-})
-
-/** One explore round whose runtime still returns host auto-matrix rows. */
-const ROUND: ExploreScriptOutcome = {
-  ok: true,
-  exitCode: 0,
-  consoleLines: [],
-  notes: [],
-  browserExchanges: 0,
-  autoSettle: NO_AUTO_SETTLE,
-  exchanges: [],
-  autoMatrix: [
-    {
-      owner: 'a',
-      replay: { trigger: 'canary_bytes', headers: {} },
-      url: `${TARGET}/api/docs/5`,
-      endpoint: `GET ${TARGET}/api/docs/:id`,
-      verdict: { kind: 'pending' },
-    },
-  ],
-}
-
-function scriptedLlm(): SwarmLlmPort {
-  let calls = 0
-  const usage = { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 }
-  return {
-    model: 'mock',
-    contextWindow: 200_000,
-    calls: () => calls,
-    spendUsd: () => 0,
-    async complete() {
-      calls += 1
-      const args = { command: 'kovo-run', stdin: "await kovo.http('a', '/api/docs/5')" }
-      const fn = { name: 'bash', arguments: JSON.stringify(args) }
-      const toolCalls = calls === 1 ? [{ id: 'c0', type: 'function' as const, function: fn }] : []
-      return {
-        text: 'probe',
-        toolCalls,
-        finishReason: toolCalls.length > 0 ? 'tool_calls' : 'stop',
-        usage,
-        model: 'mock',
-      }
-    },
-  }
-}
-
-describe('(d) worker-explore auto_matrix is gated on the session stop facts', () => {
-  it('admits a row only while the session is live and the run stop gate admits new work', async () => {
-    const explores: KernelExploreInput[] = []
-    const llm = scriptedLlm()
-    const ac = new AbortController()
-    let gateAdmits = true // the run stop gate's pure `admits()` read (any trip, spent USD, passed deadline)
-    const rt: MinimalSwarmRuntime = {
-      ...inertScanRuntimePorts(),
-      allowedOrigins: [TARGET],
-      llm,
-      personas: [{ id: 'a', authenticated: true, tenant: 't1', role: null }],
-      broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
-      kernel: {
-        queryRbacPremise: unwiredPremiseQuery,
-        postSourceLead: () => {},
-        prove: async i => ({
-          confirmed: false,
-          oracle: i.oracle,
-          reasonCode: 'insufficient_evidence',
-        }),
-        listOracles: () => ['tenancy_canary'],
-        runProofScript: async () => assert.fail('the model never proves in this round'),
-        runExploreScript: async i => (explores.push(i), withoutExploreAutoMatrix(ROUND)),
-      },
-      vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      repo: null,
-      transcript: { recordTurn: () => {}, flush: async () => {} },
-      telemetry: {
-        recordEvent: () => undefined,
-        recordCounter: () => {},
-        spendUsd: () => 0,
-        elapsedSec: () => 1,
-      },
-      surface: { read: () => null },
-    }
-    const board = new SwarmBoard(() => {})
-    await runMinimalCodingWorker({
-      role: { kind: 'child', brief: '' } as const,
-      rt,
-      llm,
-      board,
-      ledger: createSwarmRunLedger(),
-      workerId: 'w1',
-      area: 'repo:svc',
-      target: TARGET,
-      sessionId: 's-w1',
-      scratchDir: join(tempDir('worker'), 'w1'),
-      signal: ac.signal,
-      admitTurn: () => true,
-      admitsWork: () => gateAdmits,
-      contextWindow: 32_000,
-      toolOutputMaxBytes: 16_384,
-      budgetUsd: 50,
-      deadlineMs: () => null,
-    })
-    assert.equal(explores.length, 1)
-    const admission = explores[0]!.autoMatrix
-    assert.ok(admission.kind === 'gated')
-    assert.equal(admission.admit(), true, 'live session, the run gate admits')
-    gateAdmits = false
-    assert.equal(admission.admit(), false, 'the run stop gate refuses new work')
-    gateAdmits = true
-    assert.equal(admission.admit(), true, 'the gate is re-read per row')
-    ac.abort()
-    assert.equal(admission.admit(), false, 'aborted')
-    assert.equal(board.confirmedCount, 0)
-    board.dispose()
-  })
-
-  it('an off round carries no auto-matrix rows', () => {
-    const out = withoutExploreAutoMatrix(ROUND)
-    assert.equal('autoMatrix' in out, false)
-    assert.equal(out.exitCode, 0)
   })
 })

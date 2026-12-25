@@ -147,23 +147,14 @@ function thirdTenantHolder(
 }
 
 /**
- * The third-tenant peer a bracket replays the probe as, among the personas owning one of `rows` (`null`: none): the
- * round's host-nominated peer when it is admissible itself (`RoundDbSnapshotLedger.nominatedPeer`), else the default pick.
+ * The third-tenant peer a bracket replays the probe as, among the personas owning one of `rows` (`null`: none).
  */
 export const bracketPeerOf = (
   core: ProveHostCore,
   at: BracketAddress,
   rows: readonly DbRowTarget[],
   actor: string,
-  nominated: string | null,
-): string | null => {
-  const holds = (id: string): boolean => peerRowOf(core, at, rows, id) !== null
-  const seated =
-    nominated === null
-      ? null
-      : thirdTenantHolder(core, at, actor, id => id === nominated && holds(id))
-  return seated ?? thirdTenantHolder(core, at, actor, holds)
-}
+): string | null => thirdTenantHolder(core, at, actor, id => peerRowOf(core, at, rows, id) !== null)
 
 /**
  * A pre-existing row of the judged table some third-tenant peer live-owns, for a bracket whose claimed rows
@@ -186,7 +177,7 @@ export async function discoverPeerRow(
   signal: AbortSignal,
 ): Promise<DbRowTarget | null> {
   const port = boundSnapshotPort(core, state)
-  if (port === null || bracketPeerOf(core, at, scope.targets, actor, null) !== null) return null
+  if (port === null || bracketPeerOf(core, at, scope.targets, actor) !== null) return null
   const refused = new Set<string>()
   const nextPeer = (): string | null => thirdTenantHolder(core, at, actor, id => !refused.has(id))
   if (nextPeer() === null) return null

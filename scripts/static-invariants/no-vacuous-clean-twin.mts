@@ -75,14 +75,13 @@ const REASON_ASSERTS: ReadonlySet<string> = new Set([
  */
 const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'parked:awaiting-host-or-kernel-fix': 5,
-  'vacuous:pre-rule-reject-pin': 5,
+  'vacuous:pre-rule-reject-pin': 3,
 }
 /**
  * Shrink-only `PARKED-LOOPBACK-TP` ledger for parked cases that predate the rule, keyed by suite stem
  * (`tests/<stem>.test.ts`) -> exact parked-case count. Zero new stems; un-parking a case means shrinking its count.
  */
 const LEGACY_DEBT: Readonly<Record<string, number>> = {
-  'choreography-loopback-twin': 1,
   'tenancy-b10a-third-tenant-control-loopback-twin': 1,
 }
 const DEBT_ANNOTATION = /kovo-twin-debt:\s*([a-z-]+:[a-z][\w-]*)/

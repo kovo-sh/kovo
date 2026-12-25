@@ -58,7 +58,7 @@ function foldWireIndex(ledger: SwarmRouteLedger, ops: readonly string[]): void {
     })
   })
   writeFileSync(file, `${lines.join('\n')}\n`)
-  ledger.foldRound({ workerId: 'root', roundId: 'r1', autoMatrix: [], wireIndexFile: file })
+  ledger.foldWireIndex(file)
 }
 
 const hop = (

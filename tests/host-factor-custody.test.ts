@@ -93,7 +93,6 @@ async function stepUpApp(t: TestContext, enrolled: boolean, onAnswered: () => vo
   if (enrolled) record.loginConfig = personaWith(SEED).loginConfig ?? null
   const explore = (script: string) =>
     rt.kernel.runExploreScript({
-      autoMatrix: { kind: 'ungated', reason: 'no_engine_stop_gate' },
       timeoutMs: 10_000,
       script,
     })

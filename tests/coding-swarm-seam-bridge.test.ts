@@ -52,9 +52,6 @@ import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 
-/** Direct kernel explore calls with no engine stop gate (auto-matrix proofs always admitted). */
-const UNGATED_AUTO_MATRIX = { kind: 'ungated', reason: 'no_engine_stop_gate' } as const
-
 /** A persona hop carries the broker's credential attestation, exactly as live egress forwards it. */
 const withBrokerAttestation = (
   req: V9EngineHttpRequest,
@@ -1373,7 +1370,6 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
       return { connected: r.connected, frames: r.frames.map(f => f.data) }
     `
     const out = await bridge.runtime.kernel.runExploreScript({
-      autoMatrix: UNGATED_AUTO_MATRIX,
       script,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -1387,7 +1383,6 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     const bare = harness()
     const bareBridge = buildCodingSwarmRuntimeFromSeam(bare.seam, { id: 'run-ws-bare' })
     const refused = await bareBridge.runtime.kernel.runExploreScript({
-      autoMatrix: UNGATED_AUTO_MATRIX,
       script,
     })
     assert.equal(refused.ok, false)
@@ -1399,7 +1394,6 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     const h = harness({ transport: rawCaptureTransport() })
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-explore' })
     const out = await bridge.runtime.kernel.runExploreScript({
-      autoMatrix: UNGATED_AUTO_MATRIX,
       script: EXPLORE_ECHO_SCRIPT,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -1426,7 +1420,6 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     const h = harness({ transport: rawCaptureTransport() })
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-follow' })
     const out = await bridge.runtime.kernel.runExploreScript({
-      autoMatrix: UNGATED_AUTO_MATRIX,
       script: `
         await kovo.http('victim', 'GET /start')
         await kovo.http('victim', 'GET /start', { followRedirects: true })
@@ -1456,7 +1449,6 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-binary' })
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB'
     const out = await bridge.runtime.kernel.runExploreScript({
-      autoMatrix: UNGATED_AUTO_MATRIX,
       script: `await kovo.http('victim', 'POST /upload', { bodyBase64: '${png}' })`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -1490,7 +1482,6 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     })
     try {
       const out = await rt.kernel.runExploreScript({
-        autoMatrix: UNGATED_AUTO_MATRIX,
         script: EXPLORE_ECHO_SCRIPT,
       })
       assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -1503,7 +1494,6 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
       })
       assert.ok(!JSON.stringify(out).includes(PERSONA_BEARER.slice('Bearer '.length)))
       const follow = await rt.kernel.runExploreScript({
-        autoMatrix: UNGATED_AUTO_MATRIX,
         script: `
           const a = await kovo.http('victim', 'GET /start')
           const b = await kovo.http('victim', 'GET /start', { followRedirects: true })
@@ -1546,7 +1536,6 @@ describe('coding swarm seam bridge: in-process exact-scrub needles', () => {
     })
     try {
       const out = await rt.kernel.runExploreScript({
-        autoMatrix: UNGATED_AUTO_MATRIX,
         script: `const r = await kovo.http('victim', 'GET /echo'); return (await r.json())`,
       })
       assert.equal(out.ok, true, JSON.stringify(out.error))

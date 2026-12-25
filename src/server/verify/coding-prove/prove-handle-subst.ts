@@ -92,7 +92,7 @@ export const wireCarriesMint = (text: string, plaintext: string): boolean =>
 /**
  * The ONE mint swap: every wire spelling of `plaintext` in `text` becomes `replacement` in the same spelling (a raw
  * occurrence takes it raw, a percent-encoded one takes `encodeURIComponent(replacement)`); every other byte stays
- * exactly as written. Used for handle scrubs, secret blanking and fresh re-anchor swaps alike.
+ * exactly as written. Used for handle scrubs, secret blanking and PRG witness swaps alike.
  */
 export function wireSwapMint(text: string, plaintext: string, replacement: string): string {
   const spans = mintWireSpans(text, plaintext)

@@ -80,7 +80,6 @@ function parkedPool(deadline: number | null) {
     sessionPrefix: 'c87-test',
     signal: controller.signal,
     admitTurn: () => !controller.signal.aborted,
-    admitsWork: () => !controller.signal.aborted,
     budgetUsd: 1,
     deadlineMs: () => deadline,
     contextWindow: 200_000,

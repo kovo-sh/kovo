@@ -562,6 +562,5 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     rejectionFacts,
     ...(candidateRejects.length > 0 ? { candidateRejects } : {}),
     unsatDiagnostic: { span },
-    ...(r.autoMatrixSweep ? { autoMatrixSweep: r.autoMatrixSweep } : {}),
   }
 }

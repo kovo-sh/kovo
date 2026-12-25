@@ -481,30 +481,15 @@ test('a host-confirmed multiplexed operation carries its host-stamped protocol o
   assert.equal(rest.confirms[0]!.opId, undefined)
 })
 
-test('explore auto-matrix rows settle as source explore_auto_matrix; a clean no-wire-leak sweep links pre-kernel', async t => {
+test('an explore round over planted rows settles nothing: no verdict, no kernel request, no finding', async t => {
   const h = await harness(t)
   const out = await h.kernel.runExploreScript({
     script: "await kovo.http('alice', '/api/r0/5100')\nawait kovo.http('alice', '/api/r1/5101')",
-    autoMatrix: { kind: 'ungated', reason: 'no_engine_stop_gate' },
   })
-  assert.deepEqual(
-    (out.autoMatrix ?? []).map(r => r.verdict.kind === 'rejected' && r.verdict.reasonCode),
-    ['auto_matrix_no_wire_leak', 'attacker_already_entitled'],
-    JSON.stringify(out.autoMatrix),
-  )
-  assert.deepEqual(
-    h.verdicts.map(v => [v['source'], v['rejectedBy']]),
-    [
-      ['explore_auto_matrix', 'auto_matrix_no_wire_leak'],
-      ['explore_auto_matrix', 'attacker_already_entitled'],
-    ],
-  )
-  // Only the clean sweep links pre-kernel; the kernel rejection keeps its kernel linkage path.
-  assert.equal(h.counters.get('kis.verify_result_pre_kernel_reject_count'), 1)
-  assert.equal(h.counters.get('kernel.pre_kernel.auto_matrix_no_wire_leak'), 1)
-  assert.equal(h.counters.get('kernel.rejected.attacker_already_entitled'), 1)
-  assert.equal(h.counters.get('kernel.rejected.missing_host_victim_canary'), undefined)
-  assert.equal(h.counters.get('kernel.rejected.auto_matrix_no_wire_leak'), undefined)
+  assert.equal(out.ok, true, JSON.stringify(out.error))
+  assert.equal(out.exchanges.length, 2, 'only the hops the script sent')
+  assert.deepEqual(h.verdicts, [])
+  assert.equal(h.counters.get('kernel.prove_calls'), undefined)
   assert.equal(h.confirms.length, 0)
 })
 

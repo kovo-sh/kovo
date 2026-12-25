@@ -1,11 +1,9 @@
 /**
  * Rung-1 (<3s, `$0`, loopback) replay of the live window-isolation shape: a sibling worker fires an admin `PATCH` on
- * the target origin in a tight loop while a host-authored owner-readback `tenancy_canary` read proof runs its
- * read-only planted-row `auto_matrix` sweep. Real wire seams: loopback HTTP twin <- real `RequestBroker` (persona vault
+ * the target origin in a tight loop while an agent-authored cross-tenant `tenancy_canary` read proof runs. Real wire seams: loopback HTTP twin <- real `RequestBroker` (persona vault
  * injection + the run's real `OriginQuiesceBarrier`, entered by every hop) <- real `CodingProveHost` (its quiesce port
  * bound to that broker barrier exactly like the run seam) -> real `HostFactLog` -> untouched `createKernel()`.
- *   a. vulnerable twin: the round's `exclusive_prove` hold (taken on its first target hop, released at round end, the
- *      sweep and its representative settlement inside it) parks every sibling `PATCH` outside the window, so the leak
+ *   a. vulnerable twin: the round's `exclusive_prove` hold (taken on its first target hop, released at round end) parks every sibling `PATCH` outside the window, so the leak
  *      confirms with zero `intervening_share_or_grant` vetoes;
  *   b. clean twin (403 to the cross-tenant probe): the same sibling traffic, strict 0 confirmations;
  *   c. a genuine in-window share grant inside the round still vetoes `intervening_share_or_grant` (no kernel loosening).
@@ -246,12 +244,13 @@ async function replayHost(t: Pick<TestContext, 'after'>, twin: Twin) {
 
   const prove = (script: string) =>
     host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', timeoutMs: 5_000, script })
-  const counter = (name: string) => counters.get(name) ?? 0
-  return { events, prove, counter, startSibling }
+  return { events, prove, startSibling }
 }
 
-/** The host-authored owner-readback proof an explore row settles through (`prove-explore-auto-matrix.ts`). */
 const OWNER_READBACK = `kovo.bind({ victimSetup: await kovo.http('alice', { url: '${RECORD}' }) })`
+/** The agent-authored cross-tenant read proof the sibling traffic races. */
+const CROSS_TENANT_READ = `${OWNER_READBACK}
+await kovo.diff({ probe: () => kovo.http('bob', { url: '${RECORD}' }) })`
 
 /**
  * Every proof round's exclusive hold (granted .. released) and the sibling `PATCH`es around it: none served inside a
@@ -280,16 +279,14 @@ function windowIsolation(events: readonly WireEvent[]) {
 
 const VETO = 'intervening_share_or_grant'
 
-describe('window isolation: a concurrent sibling PATCH never lands inside the auto_matrix proof window', () => {
-  it('a) vulnerable twin: the sweep confirms with 0 intervening_share_or_grant vetoes', async t => {
-    const { events, prove, counter, startSibling } = await replayHost(t, 'vulnerable')
+describe('window isolation: a concurrent sibling PATCH never lands inside the proof window', () => {
+  it('a) vulnerable twin: the leak confirms, never vetoed intervening_share_or_grant', async t => {
+    const { events, prove, startSibling } = await replayHost(t, 'vulnerable')
     const sibling = startSibling()
     await sibling.first
-    const out = await prove(OWNER_READBACK)
+    const out = await prove(CROSS_TENANT_READ)
     const patches = await sibling.stop()
     assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
-    assert.ok(counter('coding_prove.auto_matrix.adopted') >= 1)
-    assert.equal(counter(`coding_prove.auto_matrix.rejected.${VETO}`), 0)
     const iso = windowIsolation(events)
     assert.ok(iso.holds >= 1)
     assert.equal(iso.servedInside, 0, 'no sibling PATCH served inside a round hold')
@@ -298,14 +295,13 @@ describe('window isolation: a concurrent sibling PATCH never lands inside the au
   })
 
   it('b) clean twin: the same sibling traffic confirms nothing (0 FP)', async t => {
-    const { events, prove, counter, startSibling } = await replayHost(t, 'clean')
+    const { events, prove, startSibling } = await replayHost(t, 'clean')
     const sibling = startSibling()
     await sibling.first
-    const out = await prove(OWNER_READBACK)
+    const out = await prove(CROSS_TENANT_READ)
     await sibling.stop()
     assert.equal(out.confirmed, false)
-    assert.equal(counter('coding_prove.auto_matrix.adopted'), 0)
-    assert.equal(counter(`coding_prove.auto_matrix.rejected.${VETO}`), 0)
+    assert.notEqual(out.reasonCode, VETO, out.hint ?? 'no hint')
     assert.equal(windowIsolation(events).servedInside, 0)
   })
 

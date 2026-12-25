@@ -56,9 +56,6 @@ import {
 } from './fixtures/micro-exercises/ref-proof-helpers.ts'
 import type { ExerciseMode, MicroExercise } from './fixtures/micro-exercises/types.ts'
 
-/** Direct kernel explore calls with no engine stop gate (auto-matrix proofs always admitted). */
-const UNGATED_AUTO_MATRIX = { kind: 'ungated', reason: 'no_engine_stop_gate' } as const
-
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
 process.env.KOVO_SCA_TRIVY = 'off'
@@ -378,7 +375,6 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
       const token = forgedIdentity('dana@org-a.test')
       // Single-hop 307 redirect check on /admin/settings + 401 check on /api/settings through CodingProveHost explore.
       const explore = await ctx.runtime.kernel.runExploreScript({
-        autoMatrix: UNGATED_AUTO_MATRIX,
         args: { token },
         script: `
           const pageCtl = await kovo.http('anonymous', { method: 'GET', url: '/admin/settings' });

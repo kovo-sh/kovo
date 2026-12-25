@@ -388,7 +388,6 @@ describe('worker: every kovo.diff reading renders raw facts; the host never runs
       scratchDir,
       signal: new AbortController().signal,
       admitTurn: () => true,
-      admitsWork: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 50,

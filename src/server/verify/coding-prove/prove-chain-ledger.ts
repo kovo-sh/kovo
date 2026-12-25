@@ -9,9 +9,9 @@
  *     overlapping or straddling send). Every chain value handle the exchange's request carried becomes a declared
  *     edge. A hop past the kernel composite receipt's hop bound fails fast at the call, never at settlement.
  *   - `kovo.bindFromHop(res, pointer, { from? })` reads the scalar at `pointer` of a hop's response (its 2xx JSON body,
- *     or with `from: 'location'` its created-object `Location`, read with the same pointer grammar as `adoptRecordedValue`)
+ *     or with `from: 'location'` its created-object `Location`)
  *     and returns an opaque `__KOVO_MINT_<hex>__` handle of mint kind `chainValue`; the plaintext stays host-side
- *     and is substituted on egress. Unlike `adoptRecordedValue` there is no authenticated-tenant precondition: a pre-auth
+ *     and is substituted on egress. There is no authenticated-tenant precondition: a pre-auth
  *     hop (login, signup, token issue) is a legitimate producer. With `from: 'smtp' | 'webhook'` the value is read from
  *     the one live lab SMTP mail / webhook delivery the hop caused to a host-minted actor mailbox / `/sink/*` path
  *     (`prove-chain-plane-capture.ts`: journal-complete, host-ordered, digest-verified, actor-custodied).

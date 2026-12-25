@@ -5,8 +5,8 @@
  * Law 3): counts and wire values, no directive.
  */
 import type {
+  ExploreScriptInput,
   ExploreScriptOutcome,
-  KernelExploreInput,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from './seam-contracts.ts'
 import { callerWorkerIdOf } from './seam-worker-identity.ts'
@@ -74,7 +74,7 @@ export function renderRoundRawFacts(f: RoundRawFacts): string {
  */
 export function foldExploreRound(o: {
   readonly ledger: SwarmRouteLedger
-  readonly input: KernelExploreInput
+  readonly input: ExploreScriptInput
   readonly outcome: ExploreScriptOutcome
   readonly personas: readonly SwarmFloorPersona[]
   readonly sessionWorkerId: string

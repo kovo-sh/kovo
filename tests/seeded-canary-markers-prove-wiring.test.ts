@@ -247,7 +247,7 @@ describe('b) kovo-run --prove: an attested grant seed marker settles as victim_s
   })
 
   it("the probing persona's own seeded record never binds (self-read is not cross-tenant)", async t => {
-    // Clean twin: both reads are own-tenant reads there too, and the host's auto-matrix finds no real leak to adopt.
+    // Clean twin: both reads are own-tenant reads there too.
     const origin = await startSeededApp(t, 'clean')
     const { host } = brokeredProveHost(origin, grantOf(origin))
     // The probe returns the peer's OWN marker: only the victim's (absent from the probe) may bind, so the kernel
@@ -267,12 +267,8 @@ describe('b) kovo-run --prove: an attested grant seed marker settles as victim_s
     const script = `await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/4711' }) });`
     const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    // The round itself binds no anchor; the only grant seed binding is the host auto-matrix representative's, which
-    // rides the host's own owner-first re-read of the probe-served seeded record (foreign-seed row), never a guess.
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
-    const n = (k: string) => counters.get(`coding_prove.auto_matrix.${k}`) ?? 0
-    assert.equal(counters.get(GRANT_SEED_BOUND_COUNTER) ?? 0, n('confirmed') + n('rejected'))
-    assert.equal(n('confirmed'), 0)
+    assert.equal(counters.get(GRANT_SEED_BOUND_COUNTER) ?? 0, 0)
   })
 })
 

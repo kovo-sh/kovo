@@ -18,7 +18,7 @@ import { after, describe, it } from 'node:test'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type {
   ExploreScriptOutcome,
-  KernelExploreInput,
+  ExploreScriptInput,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import {
@@ -60,7 +60,6 @@ const OUTCOME: ExploreScriptOutcome = {
   browserExchanges: 0,
   autoSettle: NO_AUTO_SETTLE,
   exchanges: [],
-  autoMatrix: [],
 }
 const USAGE = { inputTokens: 1200, cachedInputTokens: 800, outputTokens: 64, costUsd: 0.0042 }
 
@@ -103,7 +102,7 @@ describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage'
       bump: () => {},
     } as unknown as SeamBridgeState
     const binding = createSeamTranscript(st, writer)
-    const explores: KernelExploreInput[] = []
+    const explores: ExploreScriptInput[] = []
     const llm = scriptedLlm()
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
@@ -147,7 +146,6 @@ describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage'
       scratchDir,
       signal: new AbortController().signal,
       admitTurn: () => true,
-      admitsWork: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 50,

@@ -100,7 +100,6 @@ async function runWorker(llm: SwarmLlmPort, ac: AbortController, onExec = (_c: s
     scratchDir: join(root, 'w1'),
     signal: ac.signal,
     admitTurn: () => true,
-    admitsWork: () => true,
     contextWindow: 64_000,
     toolOutputMaxBytes: 16_384,
   })

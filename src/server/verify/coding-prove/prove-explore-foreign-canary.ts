@@ -18,7 +18,6 @@
  * A `grant_seed` plaintext is masked as `[planted_marker:<owner>]` inside hit snippets only (previews stay verbatim).
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { isHighEntropyTenancyCanary } from '../../kernel/support/value-provenance.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { ExploreForeignCanaryHit } from '../../core/ports/kovo-scan-runtime.ts'
 import { isNamedTenant, norm } from '../inline/live-tenancy-baseline-helpers.ts'
@@ -286,29 +285,6 @@ export function foreignCanaryHitsOf(
     }
   }
   return hits
-}
-
-/**
- * DJ-WIRE-REPLAY-MATRIX S2 trigger input: the holder personas of every high-entropy (`isHighEntropyTenancyCanary`: a
- * weak persona login e-mail never triggers) planted `grant_seed` canary the exchange's full response body serves to a
- * principal of ANOTHER tenant (`foreign_canary`, unechoed), the same hits the explore round renders. A holder's own
- * readback of the route is the planted row the host auto-matrix sweeps (`wire-replay-matrix.ts`).
- */
-export function foreignSeedHoldersOf(
-  ex: ForeignCanaryExchangeView,
-  personas: Iterable<PlantedPersonaView>,
-): readonly string[] {
-  const seeds = ownedPlantedCanariesOf(personas).filter(c =>
-    isHighEntropyTenancyCanary(c.plaintext),
-  )
-  const holders = new Set<string>()
-  for (const c of seeds) {
-    if (c.source !== 'grant_seed') continue
-    // The snippet is never read here: the raw body stands in for the scrubbed one (no byte leaves this call).
-    const [hit] = foreignCanaryHitsOf(ex, ex.responseBody, [c])
-    if (hit?.relation === 'foreign_canary') for (const id of c.ownerPersonaIds) holders.add(id)
-  }
-  return [...holders]
 }
 
 /**

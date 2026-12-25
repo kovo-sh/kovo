@@ -104,10 +104,7 @@ function harness(t: TestContext, target = TARGET) {
       capturedAt: '2026-01-01T00:00:00.000Z',
     })
     v.close([])
-    ledger.foldRound({
-      ...{ workerId: 'w1', roundId: `r${(seq += 1)}`, autoMatrix: [] },
-      wireIndexFile: join(shared.dir, 'wire-index.jsonl'),
-    })
+    ledger.foldWireIndex(join(shared.dir, 'wire-index.jsonl'))
     foldHtml()
   }
   const facts = () => ({ ...ledger.coverage(), untouchedDirs: [], thrashRoutes: [] })

@@ -73,25 +73,20 @@ export function rolePartitioned(
 
 /**
  * Which settled verdicts retire an anomaly (and keep it from posting): `any_oracle`, a raw differential fact any
- * oracle's confirmation explains (one oracle's `not_applicable` says nothing about the others); `oracle`, an auto-matrix
- * wire leak only its own oracle's verdict answers; `never`, a host canary that crossed principals on the wire.
+ * oracle's confirmation explains (one oracle's `not_applicable` says nothing about the
+ * others); `never`, a host canary that crossed principals on the wire.
  */
-export type AnomalyRetirement =
-  | { readonly kind: 'any_oracle' }
-  | { readonly kind: 'oracle'; readonly oracle: string }
-  | { readonly kind: 'never' }
+export type AnomalyRetirement = { readonly kind: 'any_oracle' } | { readonly kind: 'never' }
 export const ANY_ORACLE: AnomalyRetirement = { kind: 'any_oracle' }
 export const CANARY_WITNESS: AnomalyRetirement = { kind: 'never' }
 
 /** The verdict one oracle settled an operation with (`settlesOperation`). */
 type SettledVerdict = 'confirmed' | 'not_applicable'
 
-function retiredBy(r: AnomalyRetirement, oracle: string, verdict: SettledVerdict): boolean {
+function retiredBy(r: AnomalyRetirement, verdict: SettledVerdict): boolean {
   switch (r.kind) {
     case 'any_oracle':
       return verdict === 'confirmed'
-    case 'oracle':
-      return r.oracle === oracle
     case 'never':
       return false
     default:
@@ -137,8 +132,7 @@ export class RouteLedgerSettlement {
     oracles.set(oracle, verdict)
     if (verdict === 'confirmed') this.families.add(methodFamilyOf(method, template))
     for (const a of this.anomalies.values()) {
-      if (a.retired || !sameOperation(op, a.route) || !retiredBy(a.retirement, oracle, verdict))
-        continue
+      if (a.retired || !sameOperation(op, a.route) || !retiredBy(a.retirement, verdict)) continue
       a.retired = true
       this.counter(`wire_lead.retired.${a.kind}`)
     }
@@ -150,7 +144,7 @@ export class RouteLedgerSettlement {
     if (this.anomalies.has(key)) return false
     const settled = [...this.settledOps].some(
       ([op, oracles]) =>
-        sameOperation(op, route) && [...oracles].some(([o, v]) => retiredBy(retirement, o, v)),
+        sameOperation(op, route) && [...oracles.values()].some(v => retiredBy(retirement, v)),
     )
     if (settled) {
       this.counter('wire_lead.settled_before_post')

@@ -1,9 +1,8 @@
 /**
  * PULSE13-P0 S2: the universal (`kovo-run --prove` without `<oracle>`) set settlement dedupes confirmations by their
  * underlying kernel identity, never by wrapper candidate name.
- *   1. `cross_tenant_read` + `intra_tenant_rbac` (auto-matrix adoption) both confirming through the ONE `tenancy_canary`
- *      read kernel settle CONFIRMED `cross_tenant_read` (never `ambiguous_multi_oracle`); the RBAC auto-matrix sweep is
- *      skipped once the tenancy read kernel already confirmed; a round 2 whose wrapper differs but whose kernel is the
+ *   1. `cross_tenant_read` + `intra_tenant_rbac` both confirming through the ONE `tenancy_canary`
+ *      read kernel settle CONFIRMED `cross_tenant_read` (never `ambiguous_multi_oracle`); a round 2 whose wrapper differs but whose kernel is the
  *      same stays that one confirmation.
  *   2. Two genuinely distinct kernels (`browser_exec` + `query_differential`) still fail closed `ambiguous_multi_oracle`,
  *      as does a receipt naming no kernel oracle (it never collapses into another candidate).
@@ -12,17 +11,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { settleRbacAutoMatrix } from './helpers/judged-settlement.ts'
 import {
   type KovoUsers,
   kovoUserApi,
 } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type {
-  RoundExecutionResult,
-  RoundState,
-} from '../src/server/verify/coding-prove/prove-round-state.ts'
+import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import {
   confirmedKernelIdentityOf,
@@ -39,13 +32,6 @@ const confirmed = (receipt: Record<string, unknown>): RoundExecutionResult => ({
   pathTemplate: '/api/docs/:id',
   reasonCode: 'kernel_confirmed',
   receipt,
-})
-
-const rejected = (reasonCode: string): RoundExecutionResult => ({
-  confirmed: false,
-  pathTemplate: '/api/docs/:id',
-  failedStage: reasonCode,
-  reasonCode,
 })
 
 /** A tenancy READ kernel confirmation (the receipt `tenancyVerdictResult` builds). */
@@ -65,19 +51,12 @@ const candidate = (oracle: string, settle: UniversalCandidate['settle']): Univer
 describe('1. same-kernel self-collision settles as ONE confirmation', () => {
   it('cross_tenant_read + intra_tenant_rbac through tenancy_canary confirm cross_tenant_read', async () => {
     const counters: string[] = []
-    const priors: string[][] = []
     const out = await settleUniversalSet(
       FACTS,
       [
-        candidate('cross_tenant_read', async prior => {
-          priors.push([...prior])
-          return tenancyRead(['e1', 'e2'])
-        }),
-        candidate('intra_tenant_rbac', async prior => {
-          priors.push([...prior])
-          // The RBAC auto-matrix adopted a same-endpoint cell confirmed by the SAME tenancy read kernel.
-          return tenancyRead(['cell1', 'cell2'])
-        }),
+        candidate('cross_tenant_read', async () => tenancyRead(['e1', 'e2'])),
+        // Another wrapper confirming through the SAME tenancy read kernel.
+        candidate('intra_tenant_rbac', async () => tenancyRead(['cell1', 'cell2'])),
       ],
       n => void counters.push(n),
     )
@@ -93,26 +72,9 @@ describe('1. same-kernel self-collision settles as ONE confirmation', () => {
       ['e1', 'e2'],
       'the first (menu-order) receipt stands',
     )
-    assert.deepEqual(priors, [[], ['tenancy_canary:read']])
     assert.ok(counters.includes('coding_prove.universal.same_kernel_deduped'))
     assert.ok(counters.includes('coding_prove.universal.settled.cross_tenant_read'))
     assert.ok(!counters.includes('coding_prove.universal.ambiguous_multi_oracle'))
-  })
-
-  it('the RBAC auto-matrix sweep is skipped once the tenancy read kernel confirmed (own verdict kept)', async () => {
-    const counters: string[] = []
-    const core = { onCounter: (n: string) => void counters.push(n) } as unknown as ProveHostCore
-    const own = rejected('rbac_no_privilege_delta')
-    const out = await settleRbacAutoMatrix(
-      core,
-      { exchanges: [] } as unknown as RoundState,
-      { oracle: 'intra_tenant_rbac', script: '' } as ProofScriptInput,
-      new Set(),
-      new Set(['tenancy_canary:read']),
-      own,
-    )
-    assert.equal(out, own)
-    assert.deepEqual(counters, ['coding_prove.auto_matrix.rbac_skipped_prior_tenancy_confirmation'])
   })
 
   it('round 2 confirming the same kernel under another wrapper is not ambiguous', () => {

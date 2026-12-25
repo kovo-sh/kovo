@@ -24,9 +24,6 @@ import { toBrokerRequest, type V9EngineHttpRequest } from '../src/server/engine/
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
-/** Direct kernel explore calls with no engine stop gate (auto-matrix proofs always admitted). */
-const UNGATED_AUTO_MATRIX = { kind: 'ungated', reason: 'no_engine_stop_gate' } as const
-
 const ORIGIN = 'https://app.vault-login.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 const EMAIL = 'alice@vault-login.example'
@@ -189,7 +186,7 @@ function harness(runId: string, opts: { readonly vault: boolean; readonly mintDe
     [{ id: 'alice', tenant: 'tenant-a', role: 'member', authenticated: true, routingHeaders: {} }],
   )
   const explore = (script: string, timeoutMs = 10_000) =>
-    kernel.runExploreScript({ autoMatrix: UNGATED_AUTO_MATRIX, script, timeoutMs })
+    kernel.runExploreScript({ script, timeoutMs })
   return { explore, target, mints, counters, events, close: () => broker.closeTransport() }
 }
 

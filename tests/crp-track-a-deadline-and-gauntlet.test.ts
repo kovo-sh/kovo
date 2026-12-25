@@ -202,7 +202,6 @@ describe('2. the deadline settles proofs in flight', () => {
     await assert.rejects(
       kernel.runExploreScript({
         script: 's',
-        autoMatrix: { kind: 'off', reason: 'agent_explore_round' },
       }),
       /no new round may start/,
     )

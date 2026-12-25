@@ -8,7 +8,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   bindDbPlantedCanaryToOwnerReadback,
-  isPlantedOwnerReadback,
   originProvenanceOf,
 } from '../src/server/verify/coding-prove/prove-db-plant-binding.ts'
 import {
@@ -102,7 +101,6 @@ describe('origin provenance classification', () => {
 
 describe('unattested_read_seed never becomes a trusted owner seed', () => {
   it('the binder names the unattested readback; with no readback it stays no_owner_readback', () => {
-    assert.equal(isPlantedOwnerReadback(unattested, ownerRead), false)
     const gap = (exchanges: RecordedProveExchange[]) => {
       const b = bindDbPlantedCanaryToOwnerReadback(unattested, probe, exchanges)
       return b.kind === 'unbound' ? b.gap : 'bound'
@@ -113,7 +111,6 @@ describe('unattested_read_seed never becomes a trusted owner seed', () => {
 
   it('the same readback under custody binds and hands its row to the mint', () => {
     const attested = { ...unattested, origin: custodyOrigin('i-row') }
-    assert.equal(isPlantedOwnerReadback(attested, ownerRead), true)
     const b = bindDbPlantedCanaryToOwnerReadback(attested, probe, [ownerRead, probe])
     assert.equal(b.kind, 'bound')
     assert.deepEqual(b.kind === 'bound' ? b.mint.plantedRow : null, {

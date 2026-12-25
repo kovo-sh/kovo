@@ -1308,7 +1308,6 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
     )
     const loopHitsBefore = hitsOf('/v1/loop')
     const explore = await rt.kernel.runExploreScript({
-      autoMatrix: { kind: 'off', reason: 'agent_explore_round' },
       script: `
         const out = {}
         for (const p of ${JSON.stringify(HOSTILE_PATHS)}) {

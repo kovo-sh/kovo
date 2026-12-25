@@ -236,7 +236,6 @@ async function runWorker(delays: Readonly<Record<string, number>>) {
     scratchDir: join(root, 'w1'),
     signal: new AbortController().signal,
     admitTurn: () => true,
-    admitsWork: () => true,
     contextWindow: 64_000,
     toolOutputMaxBytes: 16_384,
   })

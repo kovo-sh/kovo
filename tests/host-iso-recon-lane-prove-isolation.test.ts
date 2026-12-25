@@ -1,8 +1,8 @@
 /**
  * PULSE3-P0 recon-lane isolation (`<5s`, `$0`, zero LLM): admin recon reads ride the recon lane, never a prove actor.
  *
- * A run whose roster declares `prove_lane` accounts beside `shared_any` admins boots (floor crawl, depth-0 seed,
- * auto-matrix) as the `shared_any` recon lane only (`bootPersonasOf`), so the admins' Phase-1 `GET /api/v1/roles/1`
+ * A run whose roster declares `prove_lane` accounts beside `shared_any` admins boots (floor crawl, depth-0 seed)
+ * as the `shared_any` recon lane only (`bootPersonasOf`), so the admins' Phase-1 `GET /api/v1/roles/1`
  * reads are recorded run-wide as THIRD-tenant hops, never as the prove actor's own. One real loopback HTTP server
  * answers every hop; the untouched kernel (`evaluateTenancyCanary`) settles the isolated prove lane's cross-tenant read
  * over those recorded run-wide reads as `priorRunGrants`.

@@ -17,7 +17,7 @@ import test from 'node:test'
 import { eq } from 'drizzle-orm'
 import type {
   ExploreScriptOutcome,
-  KernelExploreInput,
+  ExploreScriptInput,
   ProofScriptInput,
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -88,7 +88,7 @@ function escalationPort() {
       calls.push(input)
       return queue.shift()!
     },
-    runExploreScript: async (_i: KernelExploreInput) => explores.shift()!,
+    runExploreScript: async (_i: ExploreScriptInput) => explores.shift()!,
   })
   return { kernel, counters, calls, queue, explores, dispose: () => port.dispose() }
 }
@@ -136,58 +136,6 @@ test('seam preflight: a never-confirmed parent is refused before any round (exit
     parentReceiptIds: ['finding-parent'],
   })
   assert.equal(afterClose.reasonCode, 'invalid_parent_receipt', 'per-run memory released at close')
-})
-
-test('seam preflight: host-side confirmations (explore auto-matrix, auto refused-then-done) are valid parents', async () => {
-  const p = escalationPort()
-  p.explores.push({
-    ok: true,
-    exitCode: 0,
-    consoleLines: [],
-    notes: [],
-    exchanges: [],
-    browserExchanges: 0,
-    autoSettle: { kind: 'none' },
-    autoMatrix: [
-      {
-        owner: 'alice',
-        replay: { trigger: 'canary_bytes', headers: {} },
-        url: `${ORIGIN}/v1/items/1`,
-        endpoint: `GET ${ORIGIN}/v1/items/{id}`,
-        verdict: { kind: 'confirmed', oracle: 'tenancy_canary', receiptId: 'finding-auto' },
-      },
-    ],
-  })
-  await p.kernel.runExploreScript({
-    script: 's',
-    autoMatrix: { kind: 'ungated', reason: 'no_engine_stop_gate' },
-  })
-  p.queue.push({
-    confirmed: false,
-    oracle: 'bola',
-    round: 1,
-    reasonCode: 'kernel_rejected',
-    autoRefusedThenDone: [
-      {
-        endpoint: `POST ${ORIGIN}/v1/items`,
-        actor: 'bob',
-        readbackPersona: 'carol',
-        verdict: { kind: 'persisted', findingId: 'finding-rtd', oracle: 'intra_tenant_rbac' },
-      },
-    ],
-  })
-  await p.kernel.runProofScript({ oracle: 'bola', script: 's' })
-  p.queue.push(confirmedOutcome('finding-child'))
-  const child = await p.kernel.runProofScript({
-    oracle: 'bola',
-    script: 's',
-    parentReceiptIds: ['finding-auto', 'finding-rtd'],
-  })
-  assert.equal(child.preflightRefused, undefined, 'host-side receipts are confirmed parents')
-  assert.equal(child.confirmed, true)
-  assert.equal(child.escalation?.siblingReceipts, 2)
-  assert.equal(p.counters.get('finding.chain_promoted'), 1)
-  assert.equal(p.counters.get('kernel.invalid_parent_receipt'), undefined)
 })
 
 async function approvedRun(storage: Store) {

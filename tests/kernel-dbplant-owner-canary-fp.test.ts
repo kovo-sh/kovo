@@ -5,18 +5,16 @@
  * `RequestBroker` <- real `CodingProveHost` round -> real run-wide `HostFactLog` -> untouched kernel.
  *
  * Positive pins (vulnerable twins):
- *   1. cross-tenant (`kitapp` shape): a team-b member reads a team-a member's planted record by id, anonymous 401;
- *   2. same-tenant peer on a query-bearing item path (`servapp` shape): the auto-matrix brokers the peer's baseline on
- *      the query-stripped parent collection instead of dropping the cell as `no_parent_collection`.
+ *   1. cross-tenant (`kitapp` shape): a team-b member reads a team-a member's planted record by id, anonymous 401.
  * Rejecting FP pins (strict 0 FP):
- *   3. prober-written marker: the prober sent the planted value in an EARLIER round (run-wide fact log), or in this
+ *   2. prober-written marker: the prober sent the planted value in an EARLIER round (run-wide fact log), or in this
  *      round's own requests, so the owner readback may serve a value the prober wrote;
- *   4. shared team collection: the prober's own baseline listing already serves the planted record;
- *   5. unplanted string: a record value no persona's grant registered never binds (`missing_host_victim_canary`).
+ *   3. shared team collection: the prober's own baseline listing already serves the planted record;
+ *   4. unplanted string: a record value no persona's grant registered never binds (`missing_host_victim_canary`).
  * Same-tenant tier pins (`kitapp` / `servapp` shapes): a same-tenant admin, or the owner tenant's viewer-role token,
- * reading the owner's planted record is tier visibility: the auto-matrix never sweeps it, and a proof round naming it
+ * reading the owner's planted record is tier visibility: a proof round naming it
  * settles `same_tenant_not_cross_tenant` (never a misleading `missing_host_victim_canary`); cross-tenant probers of any
- * tier and equal-tier peers still sweep and confirm.
+ * tier still confirm.
  * Binding unit pins: same-tenant tier admission (kernel `assessPeerTier` / `holderOutranks` mirror) and untagged-probe
  * attribution.
  */
@@ -233,28 +231,6 @@ describe('positive: a host-planted owner canary confirms through the untouched k
     assert.equal(counter('coding_prove.unattested_read_seed_blocked'), 1)
     assert.equal(counter('coding_prove.origin_provenance_classified'), 1)
   })
-
-  it('same-tenant peer on a query-bearing item path (servapp shape): baseline on the stripped parent', async t => {
-    const app = await startApp(t, 'private', MARKER)
-    const { host, counter } = plantHost(app.origin, ['member_a', 'peer_a'])
-    // The round's own probe misses; the auto-matrix sweeps the owner's query-bearing readback row.
-    const out = await host.runProofScript({
-      oracle: 'tenancy_canary',
-      mode: 'read',
-      script: [
-        `kovo.bind({ victimSetup: await kovo.http('member_a', { url: '${ITEM}?view=full' }) })`,
-        `await kovo.diff({ probe: () => kovo.http('peer_a', { url: '/api/records/9999' }) })`,
-      ].join('\n'),
-    })
-    assert.equal(counter('coding_prove.auto_matrix.peer_baseline.no_parent_collection'), 0)
-    assert.ok(counter('coding_prove.auto_matrix.peer_baseline.brokered') >= 1)
-    assert.ok(counter('coding_prove.auto_matrix.peer_baseline.query_stripped') >= 1)
-    assert.ok(
-      app.hits.some(h => h.persona === 'peer_a' && h.path === '/api/records'),
-      'parent baseline sent',
-    )
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-  })
 })
 
 describe('FP pins: a planted marker the prober could have written never confirms (0 FP)', () => {
@@ -339,14 +315,6 @@ describe('FP pins: a planted marker the prober could have written never confirms
 })
 
 describe('same-tenant tier: outranking / unequal-role principals are never peer leaks', () => {
-  const ALL: readonly PersonaId[] = [
-    'member_a',
-    'peer_a',
-    'admin_a',
-    'viewer_a',
-    'member_b',
-    'admin_b',
-  ]
   const itemHitsOf = (hits: readonly Hit[], persona: PersonaId) =>
     hits.filter(h => h.persona === persona && h.path === ITEM).length
 
@@ -363,30 +331,10 @@ describe('same-tenant tier: outranking / unequal-role principals are never peer 
       assert.equal(out.reasonCode, 'same_tenant_not_cross_tenant')
       assert.equal(counter('coding_prove.tenancy.grant_seed_tier_refused'), 1)
       assert.equal(counter('coding_prove.tenancy.grant_seed_bound'), 0)
-      // The sweep never re-probes the non-peer: only the round's own probe read the record.
+      // The host never re-probes: only the round's own probe read the record.
       assert.equal(itemHitsOf(app.hits, prober), 1)
-      assert.equal(counter('coding_prove.auto_matrix.peer_baseline.brokered'), 0)
     })
   }
-
-  it('the sweep skips same-tenant non-peers yet probes cross-tenant (any tier) and equal-tier peers', async t => {
-    const app = await startApp(t, 'private', MARKER)
-    const { host } = plantHost(app.origin, ALL)
-    // The round's own probe misses; the auto-matrix sweeps the owner's planted readback row.
-    const out = await host.runProofScript({
-      oracle: 'tenancy_canary',
-      mode: 'read',
-      script: [
-        `kovo.bind({ victimSetup: await kovo.http('member_a', { url: '${ITEM}' }) })`,
-        `await kovo.diff({ probe: () => kovo.http('member_b', { url: '/api/records/9999' }) })`,
-      ].join('\n'),
-    })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    for (const persona of ['admin_a', 'viewer_a'] as const)
-      assert.equal(itemHitsOf(app.hits, persona), 0, `${persona} never swept`)
-    for (const persona of ['peer_a', 'member_b', 'admin_b'] as const)
-      assert.ok(itemHitsOf(app.hits, persona) >= 1, `${persona} swept`)
-  })
 
   it('cross-tenant admin reading the planted record still confirms', async t => {
     const app = await startApp(t, 'private', MARKER)

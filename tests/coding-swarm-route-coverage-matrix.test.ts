@@ -222,12 +222,7 @@ describe('SwarmRouteLedger declared-spec seeding', () => {
     })
     const plane = tmp()
     // The browser never captured a frame: the run's wire-index.jsonl does not exist.
-    ledger.foldRound({
-      workerId: 'w1',
-      roundId: 'r1',
-      autoMatrix: [],
-      wireIndexFile: join(plane, 'wire-index.jsonl'),
-    })
+    ledger.foldWireIndex(join(plane, 'wire-index.jsonl'))
     assert.deepEqual(ledger.probeCoverage().unprobedRoutes, [])
     assert.deepEqual(planeOpenapiRoutesOf(plane), [], 'no published doc: nothing to seed')
     const rows = [

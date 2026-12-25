@@ -12,7 +12,6 @@
  * attests the transcript complete once broker origin quiescence holds over the window (no bound run log, or a sibling
  * write, fails closed before the kernel).
  */
-import type { AutoRefusedThenDoneWitness } from '../../core/ports/kovo-scan-runtime.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isAuthDenied } from '../../kernel/fact-graph/predicates.ts'
@@ -20,7 +19,6 @@ import type { FactExchange } from '../../kernel/fact-graph/types.ts'
 import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import type { BoundKernel, RefusedThenDoneEffect } from '../../kernel/index.ts'
-import { resends } from './prove-auto-refused-then-done.ts'
 import { roundFactOf, toRbacExchange, withAttestedCredential } from './prove-exchange-views.ts'
 import { afterPreRound, preRoundShift, type HostOrderFields } from './prove-host-order.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
@@ -39,6 +37,17 @@ export interface RbacRefusedThenDoneDeps {
   readonly hostOrder: (exchangeId: string) => HostOrderFields
 }
 
+/**
+ * The host exchanges a rejected attempt was judged over: `kernel_verdict` = the untouched kernel rejected it,
+ * `origin_quiesce` = the run fact log could not attest the window complete (never filed with the kernel).
+ */
+interface RefusedThenDoneWitness {
+  readonly kind: 'kernel_verdict' | 'origin_quiesce'
+  readonly deniedId: string
+  readonly replayId: string
+  readonly readbackId: string
+}
+
 /** One refused-then-done attempt: no choreography in the round, a host / kernel reject code, or the kernel's confirm. */
 export type RbacRefusedThenDone =
   | { readonly kind: 'no_choreography' }
@@ -46,7 +55,7 @@ export type RbacRefusedThenDone =
       readonly kind: 'rejected'
       readonly code: string
       /** The refusal, replay and readback the attempt was judged over (the reroute hint cites them). */
-      readonly witness: AutoRefusedThenDoneWitness
+      readonly witness: RefusedThenDoneWitness
     }
   | {
       readonly kind: 'confirmed'
@@ -83,6 +92,16 @@ export const refusedRerouteNote = (r: RbacRefusedThenDone): string =>
     ? `${refusedThenDoneNote(r)} refused_then_done_arms=${r.witness.deniedId},${r.witness.replayId},${r.witness.readbackId}`
     : ''
 
+/** Host shortlist of an identical re-send of `d` by its own persona (the kernel re-judges full identity). */
+const resends = (d: RecordedProveExchange, e: RecordedProveExchange): boolean =>
+  e.exchangeId !== d.exchangeId &&
+  e.seq > d.seq &&
+  e.actorPersona === d.actorPersona &&
+  e.origin === d.origin &&
+  e.method.toUpperCase() === d.method.toUpperCase() &&
+  e.pathAndQuery === d.pathAndQuery &&
+  e.requestBody === d.requestBody
+
 /**
  * Settle refusal `d` (an authenticated persona's refused write carrying the round's host-minted canary) through the
  * kernel: its first later identical re-send is the replay, the round's tagged `afterRead` the readback.
@@ -102,10 +121,7 @@ export function settleRefusedThenDone(
     canary: mutationMarker,
     readbackId: end.exchangeId,
   }
-  const rejected = (
-    kind: AutoRefusedThenDoneWitness['kind'],
-    code: string,
-  ): RbacRefusedThenDone => {
+  const rejected = (kind: RefusedThenDoneWitness['kind'], code: string): RbacRefusedThenDone => {
     deps.onCounter(`${COUNTER}.${code}`)
     const ids = { deniedId: d.exchangeId, replayId: replay.exchangeId, readbackId: end.exchangeId }
     return { kind: 'rejected', code, witness: { kind, ...ids } }
@@ -116,7 +132,7 @@ export function settleRefusedThenDone(
   if (unquiesced) return rejected('origin_quiesce', unquiesced)
   const seqs = exchanges.map(e => e.seq)
   const verdict = deps.kernel.evaluateSameTenantRefusedThenDone({
-    // The shared round fact view over the broker credential projection (the auto refused-then-done transcript): the
+    // The shared round fact view over the broker credential projection: the
     // round records the script's headers while the broker injects the persona credential, so without the attested
     // stamp an authenticated refusal reads credential-free and the kernel rejects it `principal_unbound`.
     transcript: exchanges.map(ex =>

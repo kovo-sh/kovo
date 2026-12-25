@@ -36,7 +36,6 @@ import {
   type SeedReadLead,
   seedReadPlanOf,
 } from './host-signin-seed-read.ts'
-import { floorAutoMatrixConfirmationsOf } from './host-confirmation-boarding.ts'
 import { foldPersonaSend, type PersonaStatusCount } from './persona-auth-401-rate.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import { exploreReconPersonasOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
@@ -55,11 +54,9 @@ export const FLOOR_DIFFERENTIAL_ORACLE = 'bola'
 /**
  * Who asked the host to settle a verdict, tagged as `source` on every `v9.option7.verify_result` event: `floor` = this
  * floor's single-hop `rt.kernel.prove` differential (the engine's only single-hop caller), `agent_prove` = an agent's
- * `kovo-run --prove` proof script (`kernel.runProofScript`), `explore_auto_matrix` = a host-authored owner-readback
- * proof of an explore round's planted row (`settleExploreAutoMatrix`). Floor and explore auto-matrix rejections never
- * count as agent settlements.
+ * `kovo-run --prove` proof script (`kernel.runProofScript`). Floor rejections never count as agent settlements.
  */
-export const VERIFY_SETTLEMENT_SOURCES = ['floor', 'agent_prove', 'explore_auto_matrix'] as const
+export const VERIFY_SETTLEMENT_SOURCES = ['floor', 'agent_prove'] as const
 export type VerifySettlementSource = (typeof VERIFY_SETTLEMENT_SOURCES)[number]
 
 /** A verify-result event's `source` tag; `untagged` for a row written before the tag (never inferred from `mode`). */
@@ -669,7 +666,6 @@ export async function runDepthZeroBrowserBootstrap(
         script: LANDING_VISIT_SCRIPT,
         archive: archive.bind(i + 1),
         args: { persona: p.id, url: url.href, path },
-        autoMatrix: { kind: 'gated', admit: () => gate.open() }, // each auto-matrix proof row: deadline + USD
       })
     } catch (err) {
       if (absorb('visit', err)) break
@@ -678,10 +674,6 @@ export async function runDepthZeroBrowserBootstrap(
     visits += 1
     counter('browser_bootstrap_visits')
     archive.share(round.exchanges)
-    // The round's host-settled receipts board before its stop reason ends the bootstrap (a stopped round's
-    // auto-matrix / refused-then-done receipts are already kernel-confirmed; only NEW sends need the origin).
-    const bootstrapCounter = (n: string) => counter(`browser_bootstrap.${n}`)
-    confirmations.push(...floorAutoMatrixConfirmationsOf(round, bootstrapCounter))
     const ended = exploreStopReasonOf(round.error?.reasonCode)
     if (ended !== null && stop(ended)) break
     if (!round.ok)

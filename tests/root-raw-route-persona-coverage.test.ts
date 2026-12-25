@@ -106,7 +106,7 @@ describe('SwarmRouteLedger.probeCoverage: unprobed and 404-only (route x persona
         ex('owner', 'GET', '/api/eps', 200),
       ],
     })
-    ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: [], wireIndexFile })
+    ledger.foldWireIndex(wireIndexFile)
     ledger.settleProve(gap('POST /api/gamma'))
     assert.deepEqual(
       ledger.probeCoverage().unprobedRoutes,
