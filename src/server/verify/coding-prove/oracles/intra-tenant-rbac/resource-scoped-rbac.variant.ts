@@ -15,7 +15,6 @@ import { isRoleDenialWitness } from '../../../inline/live-dynamic-role-premises-
 import { epochFilteredRoleWitnesses } from '../../prove-authz-peer-retarget.ts'
 import { withAttestedCredential } from '../../prove-exchange-views.ts'
 import { personaInfoOf, type ProveHostCore } from '../../prove-host-core.ts'
-import { roundHostOrder } from '../../prove-host-order.ts'
 import { priorRunGrantEpochFacts } from '../../prove-origin-state-epoch.ts'
 import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
 import { boundPrivilegedControlOf } from '../../prove-rbac-settlement.ts'
@@ -23,6 +22,7 @@ import { withRejectFacts } from '../../prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { settleResourceScopedRbac } from '../../prove-resource-rbac-settlement.ts'
 import { roundRoleSlotGap } from '../../prove-role-arity.ts'
+import { sealRoundEnvelope } from '../../prove-round-envelope.ts'
 import {
   inferPathTemplate,
   type RoundExecutionResult,
@@ -108,11 +108,12 @@ export async function settleResourceScopedRound(
     quiesce: (window: readonly RecordedProveExchange[]) =>
       (held ??= roundQuiesceWindowOf(core, state, window, 'write', 'rbac', [])),
     priorRunGrantEpochs: priorRunGrantEpochFacts(core, probe.origin),
-    hostOrder: (id: string) => roundHostOrder(state, id),
   }
+  // Each judgment seals the round in its own turn, on its own counters.
   const judge = (port: JudgePort) =>
     settleResourceScopedRbac({
       ...round,
+      envelope: sealRoundEnvelope({ ...core, onCounter: port.onCounter }, state),
       kernel: port.kernel,
       onCounter: (name, delta) => port.onCounter?.(name, delta),
     })

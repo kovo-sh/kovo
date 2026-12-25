@@ -6,6 +6,7 @@
  *   - a confirmed verdict and every other reason code classify exactly as before.
  */
 import assert from 'node:assert/strict'
+import { stubRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { describe, test } from 'node:test'
 import {
   classifyProveOutcome,
@@ -199,7 +200,7 @@ function settle(xs: RecordedProveExchange[]) {
       },
     }),
     priorRunGrantEpochs: [],
-    hostOrder: () => ({ sentOrder: null, doneOrder: null }),
+    envelope: stubRoundEnvelope(xs),
     onCounter: n => void counters.push(n),
   })
   return { out, counters }

@@ -80,6 +80,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
+import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import { completeTenancyCausalArms } from './tactics/causal-refuters.ts'
 import { settleBracketedDbRowRead, settleOpenDbRowRead } from './prove-db-read-bracket.ts'
 import {
@@ -544,7 +545,7 @@ async function settleSecondaryFk(
   )
   // The plan's bound owner seed / readback hops (their kernel exchanges, resolved back to the round's records).
   const hop = (id: string | undefined) => state.exchanges.find(e => e.exchangeId === id)
-  const bindingLedger = tenancyBindingLedgerOf(core, state, {
+  const bindingLedger = tenancyBindingLedgerOf(core, state, sealRoundEnvelope(core, state), {
     victimCanary: kernelInput.victimCanary,
     probe,
     victimSetup: hop(kernelInput.victimSetupExchange?.exchangeId),

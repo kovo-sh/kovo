@@ -100,6 +100,17 @@ export function proveWireBodyHandleCarrier(body: ProveWireBody): string {
     .join('\n')
 }
 
+/**
+ * Every text and byte leaf of a sealed wire body as one scannable string (file and binary bytes as Latin-1), for host
+ * value-presence scans only: the recorded transcript shows a binary leaf as a digest, so a value inside it is invisible
+ * there. Never recorded, rendered or handed to a script.
+ */
+export const proveWireBodyScanText = (body: ProveWireBody): string =>
+  [
+    ...(body.multipartParts ?? []).flatMap(p => [p.name, p.filename ?? '', p.value ?? '']),
+    proveWireBodyHandleCarrier(body),
+  ].join('\n')
+
 /** Host-visible request text for UTF-8 byte bodies; opaque binary remains digest-only. */
 export function proveWireBodyRequestText(body: ProveWireBody): string {
   const utf8OrDigest = (base64: string): RecordedBody => {

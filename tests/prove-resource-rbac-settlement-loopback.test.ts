@@ -13,6 +13,7 @@
  *       retired `verify/inline/persona-role-order.ts`.
  */
 import assert from 'node:assert/strict'
+import { stubRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
@@ -207,7 +208,7 @@ function settleDirect(
       grantExchangeId: `g_prior_${n}`,
       openOrdinal: n + 1,
     })),
-    hostOrder: () => ({ sentOrder: null, doneOrder: null }),
+    envelope: stubRoundEnvelope(xs),
     onCounter: n => void counters.push(n),
   })
   return { out, counters }
