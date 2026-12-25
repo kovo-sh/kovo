@@ -184,6 +184,10 @@ export async function settleCanarylessCausalWrite(
     beforeRead: reads.beforeRead,
     afterRead: reads.afterRead,
   })
+  if (brokered.kind === 'refuter_unsent') {
+    const result = rejectedSettlement(pathTemplate, brokered.kind, brokered.hint)
+    return { kind: 'settled', result }
+  }
   // Sealed after the brokered owner arms: one reading of the round picks the baseline.
   const { exchanges } = sealRoundEnvelope(core, state)
   const readback = brokered.afterRead ?? reads.afterRead
