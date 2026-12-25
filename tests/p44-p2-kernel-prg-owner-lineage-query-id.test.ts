@@ -85,12 +85,38 @@ function input(r: Round = {}): WithRunGrantCustody<TenancyCanaryInput> {
   })
   const list = ex({ id: 'list', seq: 11, actor: OWNER, path: '/items/', html: page('Items') })
   const pages = (r.pages ?? ['7', '7']).map((id, i) =>
-    ex({ id: `own${i}`, seq: 12 + i, actor: OWNER, path: `/items/${id}/change/`, html: page(CANARY) }),
+    ex({
+      id: `own${i}`,
+      seq: 12 + i,
+      actor: OWNER,
+      path: `/items/${id}/change/`,
+      html: page(CANARY),
+    }),
   )
-  const canon = ex({ id: 'canon', seq: 20, actor: OWNER, path: '/items/7/', html: page(`Item 7 ${CANARY}`) })
+  const canon = ex({
+    id: 'canon',
+    seq: 20,
+    actor: OWNER,
+    path: '/items/7/',
+    html: page(`Item 7 ${CANARY}`),
+  })
   const denial =
-    r.denial ?? ex({ id: 'deny', seq: 25, actor: PROBER, path: '/items/7/', status: 404, html: page('Not found') })
-  const probe = ex({ id: 'prb', seq: 30, actor: PROBER, path: '/items/add/?copy_item=7', html: page(CANARY) })
+    r.denial ??
+    ex({
+      id: 'deny',
+      seq: 25,
+      actor: PROBER,
+      path: '/items/7/',
+      status: 404,
+      html: page('Not found'),
+    })
+  const probe = ex({
+    id: 'prb',
+    seq: 30,
+    actor: PROBER,
+    path: '/items/add/?copy_item=7',
+    html: page(CANARY),
+  })
   const anon = ex({
     id: 'anon',
     seq: 31,
@@ -99,7 +125,14 @@ function input(r: Round = {}): WithRunGrantCustody<TenancyCanaryInput> {
     status: 302,
     headers: { location: '/login/?next=/items/add/' },
   })
-  const swap = ex({ id: 'swap', seq: 33, actor: PROBER, path: '/items/add/?copy_item=9', status: 404, html: page('Not found') })
+  const swap = ex({
+    id: 'swap',
+    seq: 33,
+    actor: PROBER,
+    path: '/items/add/?copy_item=9',
+    status: 404,
+    html: page('Not found'),
+  })
   return {
     runGrantCustody: {
       vault: { kind: 'unattested', reason: 'no pre-run vault in this fixture' },
@@ -152,7 +185,13 @@ describe('P44-P2 id-less PRG create, owner-lineage object selected by a query fi
     assert.equal(verdictOf({ to: PROBER.tenant }), UNBOUND)
   })
   it('FP (b): a pre-existing or foreign-sighted id 7 -> rejects', () => {
-    const before = ex({ id: 'old', seq: 5, actor: OWNER, path: '/items/7/change/', html: page('Old item') })
+    const before = ex({
+      id: 'old',
+      seq: 5,
+      actor: OWNER,
+      path: '/items/7/change/',
+      html: page('Old item'),
+    })
     const sighted = ex({
       id: 'seen',
       seq: 15,

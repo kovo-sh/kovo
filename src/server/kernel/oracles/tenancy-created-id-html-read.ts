@@ -280,7 +280,8 @@ export function mintNamesProber(
 function attestedProberIds(w: object, pf: FactExchange): ReadonlySet<string> {
   const custody = 'runGrantCustody' in w ? (w as WithRunGrantCustody<object>).runGrantCustody : null
   const id = custody?.identity
-  const own = id?.kind === 'attested' && !!pf.actorPersona && normStr(id.persona) === normStr(pf.actorPersona)
+  const own =
+    id?.kind === 'attested' && !!pf.actorPersona && normStr(id.persona) === normStr(pf.actorPersona)
   return own ? id.identities : new Set()
 }
 /**
