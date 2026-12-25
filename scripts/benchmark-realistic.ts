@@ -47,7 +47,6 @@ import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { redactJsonValue } from '../src/server/redact.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
 import type { VerifierBackendKind, WorkerImageIdentity } from './benchmark-backend.ts'
-import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import {
   fail, parseRealisticArgs, realisticExecutionRunOptions, resolveOobCallbackPorts, usage,
@@ -553,7 +552,7 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
     if (engine) {
       try { engineBusy = await stopEngine(engine) } catch { engineBusy = -1 }
     }
-    if (backend instanceof LinuxWorkerBackend) {
+    if (backend) {
       try { await backend.reclaimInactive() } catch { /* best-effort */ }
     }
     try { await canary.stopListener(); canaryStopped = true } catch { canaryStopped = false }

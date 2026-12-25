@@ -16,7 +16,7 @@ import {
   disposePtcHostDir,
   formatWorkerFailure,
 } from './worker-backend-docker.ts'
-import { SessionExecFaultError, WorkerBackendCore } from './worker-backend-exec.ts'
+import { SessionExecFaultError, type WorkerContainerCore } from './worker-backend-exec.ts'
 import {
   classifyWorkerCreateFailure,
   WORKER_CREATE_PROBE_TIMEOUT_MS,
@@ -33,79 +33,72 @@ import {
   type WorkerHost,
 } from './worker-backend-types.ts'
 
-/** Interactive session layer over the container core; `LinuxWorkerBackend` adds the host reaping policy. */
-export abstract class WorkerSessionBackend extends WorkerBackendCore {
-  private firstOpenSweep: Promise<void> | undefined
-
-  async openSession(
-    assignmentId: string,
-    signal: AbortSignal,
-    options?: WorkerSessionOptions,
-  ): Promise<WorkerSession> {
-    signal.throwIfAborted()
-    await this.host.ensureWorkerImageAvailable(this.image, this.docker, signal)
-    signal.throwIfAborted()
-    // One background sweep per backend covers standalone CLI runs (no 30s scheduler) without delaying the open.
-    this.firstOpenSweep ??= this.reclaimInactive().catch((error: unknown) => {
-      console.warn('[worker-docker] first-open sweep failed:', error)
-    })
-    const name = 'kovo-' + randomUUID()
-    this.sessionCreates += 1
-    this.activeContainers.add(name)
-    this.host.trackLiveContainer(name)
-    let repoAcquisition: { mountDir: string; release: () => void } | null = null
-    let ipcDir: string | undefined
-    const releaseHostDirs = () => {
-      const current = repoAcquisition
-      repoAcquisition = null
-      current?.release()
-      disposePtcHostDir(this.host, ipcDir)
-      ipcDir = undefined
-    }
-    const discard = async () => {
-      await this.removeContainer(name)
-      releaseHostDirs()
-      this.activeContainers.delete(name)
-      this.host.liveContainers.delete(name)
-    }
-    try {
-      repoAcquisition = this.acquireReposForCall(options, `sess-${randomUUID()}`)
-      const effectiveOptions = repoAcquisition
-        ? { ...options, reposDir: repoAcquisition.mountDir }
-        : options
-      ipcDir = allocateSessionIpcDir(this.host, 'sess-ipc')
-      await this.docker(
-        this.containerCreateArgs(name, assignmentId, ['--session'], effectiveOptions, ipcDir),
-        AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-      )
-    } catch (error) {
-      await discard()
-      throw await classifyWorkerCreateFailure(
-        error,
-        this.image,
-        this.docker,
-        signal,
-        WORKER_CREATE_PROBE_TIMEOUT_MS,
-      )
-    }
-    let cli: ChildProcess
-    try {
-      cli = this.spawnSession(name)
-    } catch (error) {
-      await discard()
-      throw error
-    }
-    return new WorkerSessionChannel({
-      cli,
-      name,
-      signal,
-      ipcDir: () => ipcDir,
-      releaseHostDirs,
-      host: this.host,
-      activeContainers: this.activeContainers,
-      removeContainer: containerName => this.removeContainer(containerName),
-    }).session()
+/** Open one interactive `--session` container over the backend's container core. */
+export async function openWorkerSession(
+  core: WorkerContainerCore,
+  assignmentId: string,
+  signal: AbortSignal,
+  options?: WorkerSessionOptions,
+): Promise<WorkerSession> {
+  signal.throwIfAborted()
+  await core.host.ensureWorkerImageAvailable(core.image, core.docker, signal)
+  signal.throwIfAborted()
+  core.sweepOnFirstOpen()
+  const name = 'kovo-' + randomUUID()
+  core.activeContainers.add(name)
+  core.host.trackLiveContainer(name)
+  let repoAcquisition: { mountDir: string; release: () => void } | null = null
+  let ipcDir: string | undefined
+  const releaseHostDirs = () => {
+    const current = repoAcquisition
+    repoAcquisition = null
+    current?.release()
+    disposePtcHostDir(core.host, ipcDir)
+    ipcDir = undefined
   }
+  const discard = async () => {
+    await core.removeContainer(name)
+    releaseHostDirs()
+    core.activeContainers.delete(name)
+    core.host.liveContainers.delete(name)
+  }
+  try {
+    repoAcquisition = core.acquireReposForCall(options, `sess-${randomUUID()}`)
+    const effectiveOptions = repoAcquisition
+      ? { ...options, reposDir: repoAcquisition.mountDir }
+      : options
+    ipcDir = allocateSessionIpcDir(core.host, 'sess-ipc')
+    await core.docker(
+      core.containerCreateArgs(name, assignmentId, ['--session'], effectiveOptions, ipcDir),
+      AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+    )
+  } catch (error) {
+    await discard()
+    throw await classifyWorkerCreateFailure(
+      error,
+      core.image,
+      core.docker,
+      signal,
+      WORKER_CREATE_PROBE_TIMEOUT_MS,
+    )
+  }
+  let cli: ChildProcess
+  try {
+    cli = core.spawnSession(name)
+  } catch (error) {
+    await discard()
+    throw error
+  }
+  return new WorkerSessionChannel({
+    cli,
+    name,
+    signal,
+    ipcDir: () => ipcDir,
+    releaseHostDirs,
+    host: core.host,
+    activeContainers: core.activeContainers,
+    removeContainer: containerName => core.removeContainer(containerName),
+  }).session()
 }
 
 type SessionWaiter = {

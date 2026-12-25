@@ -30,6 +30,7 @@ import type { WorkerBackend, WorkerSessionOptions } from '../src/server/runtime/
 import { startScriptedPatchLab } from './helpers/scripted-patch-lab.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
+import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 function makeTempDir(prefix: string, t: { after: (fn: () => void) => void }): string {
   const dir = mkdtempSync(join(tmpdir(), `kovo-r4-g6-${prefix}-`))
@@ -96,13 +97,12 @@ function makeStoreWithRun(t: { after: (fn: () => void) => void }, origin: string
 }
 
 function makeStubBackend(onRun?: (options?: WorkerSessionOptions) => void): WorkerBackend {
-  return {
+  return stubWorkerBackend({
     async run(_job, _signal, options) {
       onRun?.(options)
       return { exitCode: 0, stdout: 'syntax-ok\n', stderr: '', outputs: {}, durationMs: 1, timedOut: false }
     },
-    async openSession() { throw new Error('unused') },
-  }
+  })
 }
 
 /** Source repo for the patch author + a real scripted lab serving the same vulnerable tree on a loopback origin. */

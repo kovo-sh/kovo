@@ -51,6 +51,7 @@ import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 const ROUTE = 'GET /api/orders/{id}'
 const OPERATION = 'GET /api/orders/:id'
@@ -312,10 +313,7 @@ test('the live run stores every actor scope of one operation when the untagged c
     {
       storage,
       broker,
-      backend: {
-        run: async () => assert.fail('no verifier job'),
-        openSession: async () => assert.fail('no sandbox'),
-      },
+      backend: stubWorkerBackend(),
       personaAuth: new PersonaAuthManager(),
       canaryBroker: new CanaryBroker({ storage }),
       profiles: [],

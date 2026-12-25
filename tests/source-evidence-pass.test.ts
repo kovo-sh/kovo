@@ -104,6 +104,7 @@ import {
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { kx, ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import {
   createMockResponsesServer,
   type MockReply,
@@ -243,8 +244,7 @@ const profileOf = (endpoint: string): ResolvedModelProfile => ({
 })
 
 /** The container exec boundary: the reviewer's own fixture-reading commands over the exported `/repos` tree. */
-const execBoundary = (mounts: string[]): WorkerBackend => ({
-  run: async () => assert.fail('a review never runs a verifier job'),
+const execBoundary = (mounts: string[]): WorkerBackend => stubWorkerBackend({
   openSession: async (_id, _signal, options) => {
     const reposDir = options!.reposDir!
     mounts.push(reposDir)

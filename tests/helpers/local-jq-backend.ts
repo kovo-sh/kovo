@@ -26,6 +26,8 @@ export function execFileText(file: string, args: string[], timeoutMs: number): P
 }
 
 export class LocalJqBackend implements WorkerBackend {
+  readonly supportsVerifyScript = false
+
   run: RunFn = async (job, signal) => {
     signal.throwIfAborted()
     const match = jqCommandShape.exec(job.command)
@@ -50,4 +52,9 @@ export class LocalJqBackend implements WorkerBackend {
   async openSession(): Promise<WorkerSession> {
     throw new Error('LocalJqBackend does not support worker sessions.')
   }
+
+  // No containers and no staged `/repos` snapshots: nothing to reclaim or retire.
+  async reclaimInactive(): Promise<void> {}
+  async evictRunWarmPool(): Promise<void> {}
+  async closeWarmPool(): Promise<void> {}
 }

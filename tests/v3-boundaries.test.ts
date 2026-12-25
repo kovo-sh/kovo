@@ -152,7 +152,7 @@ test('A1 worker v3: --network none/read-only/cap-drop ALL/no-new-privileges/UID 
     'except Exception as e:',
     '    print("repos-readonly", type(e).__name__)',
   ].join('\n')
-  const shell = session.shellExec!.bind(session)
+  const shell = session.shellExec.bind(session)
   const decoded = (src: string) => `"$(printf %s ${Buffer.from(src).toString('base64')} | base64 -d)"`
   const py = await shell({ command: `python3 -c ${decoded(pyScript)}`, timeoutMs: 30_000 }, AbortSignal.timeout(60_000))
   assert.equal(py.truncated, false)

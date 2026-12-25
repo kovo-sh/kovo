@@ -6,7 +6,8 @@
  *  2. Facade env-default functions read the live host environment at call time; explicit `env` still wins.
  *  3. The auto-pull gate runs before image-reference validation (opt-out stays a zero-Docker no-op).
  *  4. A cold `LinuxWorkerBackend` session round-trips over the NDJSON stdio channel and is reaped on close.
- *  5. Both sweeps (owner-scoped + stale) apply the 3-way `OwnerLiveness` verdict: `alive`
+ *  5. One backend-wide first-open sweep and every one-shot `run` go through the backend's own `reclaimInactive`.
+ *  6. Both sweeps (owner-scoped + stale) apply the 3-way `OwnerLiveness` verdict: `alive`
  *     is spared, `dead` is reaped, `foreign_ns` waits for the foreign-owner TTL (never read as alive or dead).
  */
 import assert from 'node:assert/strict'
@@ -179,7 +180,7 @@ describe('worker-backend split facade', () => {
       '11111111-1111-4111-8111-111111111111',
       new AbortController().signal,
     )
-    const result = await session.shellExec!({ command: 'echo hi' }, new AbortController().signal)
+    const result = await session.shellExec({ command: 'echo hi' }, new AbortController().signal)
     assert.equal(result.stdout, 'ran:echo hi')
     assert.equal(docker.started.length, 1)
     const name = docker.started[0]!
@@ -189,11 +190,37 @@ describe('worker-backend split facade', () => {
     )
     await session.close()
     assert.ok(docker.removed.includes(name), 'the cold session container is removed on close')
-    assert.deepEqual(backend.containerStats(), { created: 1 })
     await assert.rejects(
-      session.shellExec!({ command: 'true' }, new AbortController().signal),
+      session.shellExec({ command: 'true' }, new AbortController().signal),
       /closed/,
     )
+  })
+
+  it('a session open and a one-shot run both sweep through the composed backend itself', async t => {
+    using _env = withEnv({ KOVO_WORKER_AUTO_PULL: undefined })
+    let sweeps = 0
+    class CountingBackend extends LinuxWorkerBackend {
+      override reclaimInactive(): Promise<void> {
+        sweeps += 1
+        return super.reclaimInactive()
+      }
+    }
+    const docker = hermeticSessionDocker()
+    const backend = new CountingBackend({
+      dockerRunner: async (args, signal, input) =>
+        args[1] === 'start'
+          ? JSON.stringify({ exitCode: 0, stdout: 'ok', stderr: '', outputs: {} })
+          : docker.runner(args, signal, input),
+      sessionSpawner: docker.spawner,
+    })
+    t.after(() => backend.close())
+    const signal = new AbortController().signal
+    for (let i = 0; i < 2; i += 1) await (await backend.openSession(`a${i}`, signal)).close()
+    assert.equal(sweeps, 1, 'later opens never sweep again')
+    const job = { assignmentId: 'a2', files: [], command: 'true', outputs: [] }
+    assert.equal((await backend.run(job, signal)).stdout, 'ok')
+    assert.equal(sweeps, 2)
+    assert.equal(backend.supportsVerifyScript, true)
   })
 
   it('classifies owner liveness three ways and both reapers honour every verdict', async () => {

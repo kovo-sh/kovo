@@ -75,8 +75,13 @@ const USAGE =
 
 /** A replay retest never execs a sandbox worker: the Docker exec boundary fails loudly if anything reaches it. */
 const NO_EXEC_BACKEND: WorkerBackend = {
+  supportsVerifyScript: false,
   run: () => Promise.reject(new Error('kovo retest never reaches the worker exec boundary')),
   openSession: () => Promise.reject(new Error('kovo retest never opens a worker session')),
+  // It creates no container and stages no snapshot, so lifecycle calls have nothing to release.
+  reclaimInactive: () => Promise.resolve(),
+  evictRunWarmPool: () => Promise.resolve(),
+  closeWarmPool: () => Promise.resolve(),
 }
 
 /** The retest process boots, attaches and forks no lab: its run is statically bound to none. */
