@@ -1,4 +1,4 @@
-import { authDenialCodeKindOf, wireCodeOf } from './auth-denial-codes.ts'
+import { wireCodeOf } from './auth-denial-codes.ts'
 
 /**
  * Generic (non-auth) failure token, whole or as the trailing `._:-` segment (`error`, `subscribe_failed`, `req:denied`,
@@ -28,18 +28,14 @@ const BARE_FAILURE_CODES: ReadonlySet<string> = new Set([
 ])
 
 /**
- * True when `raw` is, as a whole wire code, a failure token of any kind: generic, bare-only, or an auth-denial table code.
- * These are ordinary lifecycle values of a domain record too (`{ id, status: "failed" }`), so a token decides an outcome
- * only on a row that is a bare envelope ({@link isBareEnvelope}).
+ * True when `raw` is, as a whole wire code, a non-auth failure token (generic or bare-only). These are ordinary lifecycle
+ * values of a domain record too (`{ id, status: "failed" }`), so such a token decides an outcome only on a row that is a
+ * bare envelope ({@link isBareEnvelope}). Auth-denial table codes are not read here: they refuse on any row.
  */
 export function isBareFailureToken(raw: unknown): boolean {
   if (typeof raw !== 'string') return false
   const code = wireCodeOf(raw)
-  return (
-    isGenericFailureToken(code) ||
-    BARE_FAILURE_CODES.has(code) ||
-    authDenialCodeKindOf(raw) !== null
-  )
+  return isGenericFailureToken(code) || BARE_FAILURE_CODES.has(code)
 }
 
 /** Absent / empty members carry no payload (`null`, `''`, `[]`, `{}`). */

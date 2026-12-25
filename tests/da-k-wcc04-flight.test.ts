@@ -27,7 +27,7 @@ test('@kernel wcc04 TP: a domain record keeps its failure-word lifecycle fields 
     { id: 7, status: 'failed' },
   ]
   for (const slot of TOKEN_SLOTS)
-    for (const token of [...TOKENS, ...AUTH_TOKENS]) rows.push({ ...RECORD, [slot]: token })
+    for (const token of TOKENS) rows.push({ ...RECORD, [slot]: token })
   for (const row of rows) {
     assert.equal(classify(row), 'success', JSON.stringify(row))
     assert.deepEqual(decodeNextFlightPayload(bodyOf(row), CT), row)
@@ -53,6 +53,22 @@ test('@kernel wcc04 FP: a bare failure envelope is a wire failure, whatever enve
     }
   assert.equal(classify({ error: 'not_found' }), 'rsc_error')
   assert.equal(classify({ status: 'failed', data: RECORD }), 'rsc_error')
+})
+
+test('@kernel wcc04 FP: an auth-denial code refuses even when the row names the resource it refuses', () => {
+  const reference = { id: RECORD.id, ownerId: RECORD.ownerId }
+  for (const slot of TOKEN_SLOTS)
+    for (const token of AUTH_TOKENS)
+      for (const beside of [reference, RECORD]) {
+        const row = { ...beside, [slot]: token }
+        assert.equal(classify(row), 'rsc_auth_denial', JSON.stringify(row))
+        assert.equal(decodeNextFlightPayload(bodyOf(row), CT), undefined)
+      }
+  // A denial code in a second slot is not hidden by an ordinary status, and a numeric status never hides it.
+  assert.equal(classify({ ...reference, status: 'ok', code: 'FORBIDDEN' }), 'rsc_auth_denial')
+  assert.equal(classify({ ...reference, status: 200, code: 'FORBIDDEN' }), 'rsc_auth_denial')
+  // A record member outside the wire slots that spells a denial word stays data.
+  assert.equal(classify({ ...RECORD, note: 'forbidden' }), 'success')
 })
 
 test('@kernel wcc04 FP: explicit failure members still reject a row that carries record fields', () => {

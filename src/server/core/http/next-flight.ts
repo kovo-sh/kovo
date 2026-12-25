@@ -7,7 +7,7 @@
 import { authWireGrammarSink } from './auth-sink-custody.ts'
 import {
   bareNavigationDirective,
-  isBareFailureRow,
+  isFailureRow,
   namesAuthDenial,
   navigationMembers,
   type RowDenialKind,
@@ -283,8 +283,7 @@ function classifyFlightObjectRow(
   const isHttpAuthStatus = isHttpAuthDeniedStatus(httpErrStatus)
 
   let hasAnyError =
-    explicitlyFailed || hasExplicitAuthFlag || httpErrStatus !== null || isBareFailureRow(obj)
-  // Read only once the row is a failure: a denial code on a domain record alone never makes it one.
+    explicitlyFailed || hasExplicitAuthFlag || httpErrStatus !== null || isFailureRow(obj)
   let hasExplicitAuthSignal =
     hasExplicitAuthFlag ||
     isHttpAuthStatus ||

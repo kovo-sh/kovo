@@ -46,17 +46,21 @@ const wireTokenSlots = (row: Readonly<Record<string, unknown>>): readonly unknow
   ...[row.code, row.errorCode, row.error_code],
 ]
 
-/**
- * A bare error envelope whose status / result / code slot is a failure token (`{"code":"invalid"}`). A domain record that
- * carries the same token (`{"id":"inv_1","ownerId":"u_1","status":"failed"}`) is served data, never a failure row.
- */
-export function isBareFailureRow(row: Readonly<Record<string, unknown>>): boolean {
-  return wireTokenSlots(row).some(isBareFailureToken) && isBareEnvelope(row)
-}
-
-/** True when a status / result / code slot names an auth denial. It types a row already read as a failure, never makes one. */
+/** True when a status / result / code slot is, as a whole, an auth-denial table code. */
 export function namesAuthDenial(row: Readonly<Record<string, unknown>>): boolean {
   return wireTokenSlots(row).some(v => authDenialCodeKindOf(v) !== null)
+}
+
+/**
+ * A row whose status / result / code slot makes it a failure. An auth-denial table code always does: a refusal may name
+ * the resource it refuses (`{"code":"FORBIDDEN","id":"inv_1","ownerId":"u_1"}`), so such a row is never served data. Any
+ * other failure token does only on a bare error envelope (`{"code":"invalid"}`): a domain record that carries one
+ * (`{"id":"inv_1","ownerId":"u_1","status":"failed"}`) is served data.
+ */
+export function isFailureRow(row: Readonly<Record<string, unknown>>): boolean {
+  return (
+    namesAuthDenial(row) || (wireTokenSlots(row).some(isBareFailureToken) && isBareEnvelope(row))
+  )
 }
 
 // @syntactic-regex: wire-grammar RFC 9110 §15.5.2 reason phrase of 401 (both spellings), not a semantic wordlist
