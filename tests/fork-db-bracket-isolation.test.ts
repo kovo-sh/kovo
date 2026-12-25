@@ -163,7 +163,8 @@ async function prove(t: TestContext, on: 'live' | 'auto' | 'fork', proof: Proof,
     connections: async () => [{ engine: 'sqlite', container: 'lab-db', file: live.file }],
   })
   const { host, counters } = loopbackProveHost(t, live.origin, PERSONAS, {
-    forkUniverse: on === 'live' ? { kind: 'unavailable', reason: 'test_no_lab_fork' } : forkUniverse,
+    forkUniverse:
+      on === 'live' ? { kind: 'unavailable', reason: 'test_no_lab_fork' } : forkUniverse,
     dbSnapshots,
   })
   const script = on !== 'fork' ? body : `await kovo.fork(async () => {${body}})`
@@ -229,19 +230,20 @@ describe('DB brackets read only the universe their round dials', () => {
       assert.equal(r.count('db_bracket.fork_unbracketed'), 0, r.dump)
     })
 
-    for (const on of ['auto', 'fork'] as const) it(`${name}: a forked round (${on}) never queries the live DB`, async t => {
-      const r = await prove(t, on, proof, body)
-      assert.equal(r.liveDbQueries, 0, r.dump)
-      for (const c of opened) assert.equal(r.count(c), 0, `${c}: ${r.dump}`)
-      assert.ok(r.count('db_bracket.fork_unbracketed') >= 1, r.dump)
-      // The whole round, probe included, ran on its fork.
-      assert.ok(
-        r.forkHops.length >= 1 &&
-          r.forkHops[0]!.some(h => h.startsWith('alice') || h === 'anonymous POST'),
-        r.dump,
-      )
-      assert.deepEqual(r.live.hops, [], r.dump)
-    })
+    for (const on of ['auto', 'fork'] as const)
+      it(`${name}: a forked round (${on}) never queries the live DB`, async t => {
+        const r = await prove(t, on, proof, body)
+        assert.equal(r.liveDbQueries, 0, r.dump)
+        for (const c of opened) assert.equal(r.count(c), 0, `${c}: ${r.dump}`)
+        assert.ok(r.count('db_bracket.fork_unbracketed') >= 1, r.dump)
+        // The whole round, probe included, ran on its fork.
+        assert.ok(
+          r.forkHops.length >= 1 &&
+            r.forkHops[0]!.some(h => h.startsWith('alice') || h === 'anonymous POST'),
+          r.dump,
+        )
+        assert.deepEqual(r.live.hops, [], r.dump)
+      })
   }
 
   it('a forked write round still sends its own pre-probe arms, on the fork', async t => {

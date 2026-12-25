@@ -7,7 +7,8 @@
  *   (2) `kovo.fork` is idempotent: it joins the round's one fork, nested or repeated;
  *   (3) `kovo.browser` / `kovo.ws` / `user.loginAs` keep the round on the live target: used first they pin it there, used
  *       after an HTTP hop they discard the fork and replay the round once live, unless the script forked by itself;
- *   (4) fail closed: a broken checkout is never a live hop; only an attested unforkable target runs live.
+ *   (4) fail closed: a broken checkout on a target proven forkable is never a live hop; a target never proven forkable
+ *       runs live, as it did before, but never inside an explicit `kovo.fork`.
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
@@ -41,7 +42,8 @@ import {
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 type Twin = 'vulnerable' | 'clean'
-type Checkout = 'forks' | 'pool_exhausted' | 'engine_unforkable'
+/** `pool_exhausted` breaks on a target attested forkable; the other two targets were never proven forkable. */
+type Checkout = 'forks' | 'pool_exhausted' | 'engine_unforkable' | 'template_retargeting'
 
 const PERSONAS: readonly LoopbackPersona[] = ['alice', 'bob'].map(handle => ({
   handle,
@@ -76,7 +78,10 @@ async function labOf(t: TestContext, twin: Twin = 'vulnerable', checkout: Checko
   const forkUniverse: ProveForkUniversePort = {
     kind: 'bound',
     port: {
-      forkability: checkout === 'forks' ? forkableAtS0 : refusedAtS0(checkout),
+      forkability:
+        checkout === 'forks' || checkout === 'pool_exhausted'
+          ? forkableAtS0
+          : refusedAtS0(checkout),
       fork: async () => {
         if (checkout !== 'forks') return { kind: 'unavailable', reason: checkout }
         await gate.boot
@@ -297,17 +302,19 @@ describe('fail closed', () => {
     assert.deepEqual(r.live.hops, [])
   })
 
-  it('an attested unforkable target runs the round live, but never an explicit kovo.fork', async t => {
-    const r = await roundOf(t, 'engine_unforkable')
-    await r.hop('/notes/1')
-    assert.equal(r.live.hops.length, 1)
-    assert.deepEqual(roundDbUniverseOf(r.state.fork), { kind: 'canonical' })
-    const asked = await roundOf(t, 'engine_unforkable')
-    const never = () => assert.fail('the callback never runs')
-    await assert.rejects(asked.fork(never), /fork_unavailable/)
-    await assert.rejects(asked.hop('/notes/1'), REFUSED)
-    assert.deepEqual(asked.live.hops, [])
-  })
+  for (const refusal of ['engine_unforkable', 'template_retargeting'] as const)
+    it(`${refusal}: a target never proven forkable runs live, but never an explicit kovo.fork`, async t => {
+      const r = await roundOf(t, refusal)
+      await Promise.all([r.hop('/notes/1'), r.hop('/notes/2')])
+      assert.equal(r.live.hops.length, 2)
+      assert.equal(r.counters.filter(c => c.endsWith('.prove_auto_live_fallback')).length, 1)
+      assert.deepEqual(roundDbUniverseOf(r.state.fork), { kind: 'canonical' })
+      const asked = await roundOf(t, refusal)
+      const never = () => assert.fail('the callback never runs')
+      await assert.rejects(asked.fork(never), /fork_unavailable/)
+      await assert.rejects(asked.hop('/notes/1'), REFUSED)
+      assert.deepEqual(asked.live.hops, [])
+    })
 
   it('an FS sentinel listing that already read the live drop dir keeps the round live', async t => {
     const r = await roundOf(t)

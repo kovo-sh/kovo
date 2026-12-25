@@ -311,7 +311,10 @@ async function exploreHopDialOf(
   if (universe.kind === 'uncommitted' || universe.kind === 'live') {
     core.onCounter?.(`${FORK_COUNTER}.explore_checked_out`)
     enterForkSentinels(ledger.sentinels, out.fork)
-    ledger.universe = { kind: 'explore_fork', dial: forkHopDialOf('explore', out.fork, core.targetOrigin) }
+    ledger.universe = {
+      kind: 'explore_fork',
+      dial: forkHopDialOf('explore', out.fork, core.targetOrigin),
+    }
   }
   return roundHopDialOf(state, origin)
 }

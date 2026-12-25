@@ -295,12 +295,12 @@ const SCOPED_PAGES = [
 
 async function runScopedPage(
   t: TestContext,
-  refusal: ProveForkRefusal | ProveForkUniversePort,
+  reason: ProveForkRefusal,
   write: string,
   [, oracle, script]: (typeof SCOPED_PAGES)[number],
 ) {
   const page = writingBrowser(write)
-  const lab = await labOf(t, refusal, page.browser)
+  const lab = await labOf(t, reason, page.browser)
   page.aimAt(lab.live.origin)
   const mode = oracle === 'header_contract' ? { mode: 'open_redirect' as const } : {}
   const host = createCodingProveHost(lab.opts)
@@ -354,7 +354,7 @@ describe('a fork checkout that broke never routes a write to the live target', (
         script,
         timeoutMs: 4_000,
       })
-      assert.match(JSON.stringify(out), new RegExp(`fork_unavailable — ${reason}`))
+      assert.match(JSON.stringify(out), /fork_scope_unsupported/)
       assert.deepEqual(lab.live.writes, [])
     })
   }
@@ -400,8 +400,8 @@ describe('only the attested witness puts a write on the live target', () => {
     it(`${name}: twins and the guarded write fail closed`, async t => {
       const lab = await labOf(t, universe)
       await assert.rejects(runTwins(lab), /fork_unavailable/)
-      // A bound lab whose checkout broke refuses the hop itself; with no fork universe the live-write seal does.
-      const refused = universe.kind === 'bound' ? /fork_unavailable/ : /fork_scope_unsupported/
+      // A target proven forkable refuses the hop itself; on any other the live-write seal refuses the write.
+      const refused = name.includes('attested forkable') ? /fork_unavailable/ : /fork_scope_unsupported/
       assert.match(await patchBob(lab), refused)
       assert.deepEqual(lab.live.writes, [])
     })
@@ -495,13 +495,8 @@ describe('a cross-site page passes the live-write guard at its proxy', () => {
 
 describe('every scoped page of a proof round opens behind the live-write seal', () => {
   for (const page of SCOPED_PAGES) {
-    // A page the settlement renders follows the script's own hops: only a run with no fork universe sends those live.
-    const refusal: ProveForkRefusal | ProveForkUniversePort =
-      page[0] === 'sealed arm render'
-        ? { kind: 'unavailable', reason: 'test_no_lab_fork' }
-        : 'fork_peers_unattested'
     it(`${page[0]}: a write to a shared principal is severed before the live target`, async t => {
-      const run = await runScopedPage(t, refusal, BOB, page)
+      const run = await runScopedPage(t, 'fork_peers_unattested', BOB, page)
       assert.ok(run.answers.every(a => a === null))
       assert.deepEqual(run.writes, [])
       assert.equal(run.out.confirmed, false)
@@ -509,7 +504,7 @@ describe('every scoped page of a proof round opens behind the live-write seal', 
     })
 
     it(`${page[0]}: any other write, and a target that cannot fork, stay live`, async t => {
-      const note = await runScopedPage(t, refusal, NOTE, page)
+      const note = await runScopedPage(t, 'fork_peers_unattested', NOTE, page)
       assert.ok(note.writes.includes(`PATCH ${NOTE}`) && note.answers.every(a => a === 200))
       const standing = await runScopedPage(t, 'engine_unforkable', BOB, page)
       assert.ok(standing.writes.includes(`PATCH ${BOB}`))

@@ -98,7 +98,10 @@ describe('fork-vs-live text matches the host fork custody', () => {
     assert.equal(dial.kind, 'canonical')
     assert.equal(hopCustodyOf({ onCounter: undefined }, false, dial), 'isolated_prove')
     assert.match(ROUND_TARGET_FACT, /a kovo\.prove round sends user\.fetch to its own fresh copy/)
-    assert.match(ROUND_TARGET_FACT, /or to the live target when it uses a page, kovo\.ws or user\.loginAs/)
+    assert.match(
+      ROUND_TARGET_FACT,
+      /or to the live target when it uses a page, kovo\.ws or user\.loginAs/,
+    )
     assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.prove writes persist on the live target/)
   })
 })
@@ -133,7 +136,10 @@ describe('one kovo-run form, newPage and the 2x-run rule', () => {
     assert.match(CORE, /Pages always load the live target, never a fork/)
     assert.match(dts, /newPage\(\): Promise<KovoPage>/)
     assert.match(dts, /always on the live target, closed at round end/)
-    assert.match(dts, /The script runs twice \(fresh mints; a fresh target copy each, or the live target with no reset\)/)
+    assert.match(
+      dts,
+      /The script runs twice \(fresh mints; a fresh target copy each, or the live target with no reset\)/,
+    )
     assert.doesNotMatch(dts, /Never call account-deletion/)
     assert.ok(Buffer.byteLength(renderSlimKovoSdkDts()) <= 6144)
   })

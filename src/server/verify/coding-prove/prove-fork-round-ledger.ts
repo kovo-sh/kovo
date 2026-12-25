@@ -61,8 +61,8 @@ export const forkHopDialOf = (
  * The round's auto-fork lifecycle (`RoundForkLedger.explore`), of explore and proof rounds alike. `shared_recon_readonly`:
  * the round rides the live target (no fork universe, or pinned there by a plane no fork serves).
  * `fork_on_first_hop`: the round's first canonical-origin `kovo.http` hop checks one fork out (an explore round may take
- * its worker's idle one), memoized, so concurrent hops share it (`null` until then). A failed checkout turns an explore
- * round `shared_recon_readonly` and fails a proof round's hop closed; `fork_released`: the round drained and gave its fork up, so a
+ * its worker's idle one), memoized, so concurrent hops share it (`null` until then). A failed checkout turns the round
+ * `shared_recon_readonly`, except that a proof round on a target proven forkable fails its hop closed; `fork_released`: the round drained and gave its fork up, so a
  * straggling hop fails closed instead of reaching the shared target as a reserved persona.
  */
 export type ExploreForkState =
