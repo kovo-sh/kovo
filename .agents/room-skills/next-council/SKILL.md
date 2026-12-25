@@ -105,8 +105,6 @@ A snoozed topic is excluded from the slate (and cannot fire its trigger alone) u
 
 ## Anti-spam, track overlap & lease hygiene
 
-- **Always-on 4-track overlap:** [Reflex #15](../room-manager/rules/proactive-reflexes.md).
-- No "wait-for-next-wave" deferrals ([Reflex #13](../room-manager/rules/proactive-reflexes.md)).
 - At most one open `NEXT-COUNCIL-<N>` card set (core + sign-off); a new set `supersedes` the old tags.
 - Never re-pitch or re-seat a snoozed topic before `snoozeUntilIso`; never emit a card on `YIELD` or
   `REFRESH_DATA_FIRST`.
