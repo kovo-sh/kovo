@@ -9,7 +9,6 @@ import {
   inferObservedLiveMountPrefixes,
   type MountPrefixEvidence,
 } from '../src/server/core/url/mount-prefix.ts'
-import { buildMountedSpecProbePlan } from '../src/server/discovery/providers/runtime-spec-discovery.ts'
 
 const live = (...paths: string[]): MountPrefixEvidence[] =>
   paths.map(path => ({ kind: 'live_shape', path }))

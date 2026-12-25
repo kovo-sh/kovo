@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, describe, it } from 'node:test'
-import { readBrokerRefusalCode } from '../src/server/engine/coding-swarm/broker-refusal.ts'
+import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refusal.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
@@ -49,7 +49,8 @@ describe('BH27 phantom-persona identity laundering', () => {
           round: { kind: 'no_round', reason: 'test' },
         }),
       (err: Error) =>
-        readBrokerRefusalCode(err) === 'UNKNOWN_PERSONA' &&
+        err instanceof SeamBrokerRefusal &&
+        err.error === 'UNKNOWN_PERSONA' &&
         /valid personas: alice, anonymous/.test(err.message),
     )
     assert.equal(app.hits.length, 0, 'no request may go on the wire for an unknown persona')

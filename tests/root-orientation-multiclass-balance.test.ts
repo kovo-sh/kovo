@@ -49,7 +49,7 @@ describe('Root orientation card class balance', () => {
         'entrypoint_rows',
       ])
         assert.equal(c.text.includes(retired), false, retired)
-      assert.ok(c.text.includes('Host deterministic floor (already ran): floor ok'), c.text)
+      assert.ok(!c.text.includes('deterministic floor'), c.text)
       assert.ok(c.bytes > 0 && c.bytes <= maxBytes, `${c.bytes} > ${maxBytes}`)
     }
   })

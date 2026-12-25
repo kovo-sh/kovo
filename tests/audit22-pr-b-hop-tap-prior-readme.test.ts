@@ -21,7 +21,6 @@ import { after, before, describe, test } from 'node:test'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import {
   type ExploreScriptOutcome,
-  HOST_PROBE_CALLER,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { foldExploreRound } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
@@ -142,20 +141,13 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
     // No stamp: a handshake / warm-up / decoy leg. No agent caller: a round the host itself started.
     assert.equal(tapHop({ ...base, req: { routeStamp: undefined } as never }), null)
     assert.equal(tapHop({ ...base, req: { caller: { kind: 'run_session' } } }), null)
-    assert.equal(tapHop({ ...base, req: { caller: HOST_PROBE_CALLER } }), null)
   })
 
-  test('live seam: a floor GET is tapped, a host probe on the same broker is not', async () => {
+  test('live seam: a direct GET is tapped until its subscriber leaves', async () => {
     const rt = await seamRuntime()
     try {
       const hops: RouteHop[] = []
       const stop = rt.hopTap.subscribe(h => hops.push(h))
-      await rt.broker.send('alice', {
-        round: { kind: 'no_round', reason: 'test' },
-        method: 'GET',
-        url: '/openapi.json',
-        caller: HOST_PROBE_CALLER,
-      })
       await rt.broker.send('alice', {
         method: 'GET',
         url: `/api/notes/${MARKER}`,

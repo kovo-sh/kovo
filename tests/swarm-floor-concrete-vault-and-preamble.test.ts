@@ -10,27 +10,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import type {
-  ExploreScriptInput,
-  ExploreScriptOutcome,
-  KovoScanRuntime,
-  ProofScriptInput,
-  ProofScriptOutcome,
-  RuntimeProveInput,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { RuntimeConcreteGet } from '../src/server/core/ports/runtime-concrete-get.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
-import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
-const TARGET = `${ORIGIN}/`
-const SEED = 'kovo_seed_7f3a9c2e41b84d06a5e1c3f29b7d8e40'
 
 const dirs: string[] = []
 after(() => {

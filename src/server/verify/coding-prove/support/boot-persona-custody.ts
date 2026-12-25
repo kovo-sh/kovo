@@ -1,12 +1,11 @@
 /**
- * Boot / floor persona custody (`PersonaCustodyPolicy`): which roster personas the pre-Root boot sends as (the
- * deterministic floor crawl, the depth-0 browser seed, the `--focus-report` auth preflight). Once the roster holds a
- * reserved account beside a recon-capable one, the boot is recon: it sends as the recon lane (`recon_only` and
+ * Recon-lane persona custody (`PersonaCustodyPolicy`): which roster personas interactive explore rounds send as. Once
+ * the roster holds a reserved account beside a recon-capable one, they send as the recon lane (`recon_only` and
  * `shared_any` accounts) while `prove_lane` accounts stay reserved for prove rounds and `round_disposable_pool` accounts
  * for the one round that draws them. A prove actor's own run-wide reads (an admin `GET /roles/1`) are the prober's own
- * prior hops, which the kernel always vetoes as `intervening_share_or_grant`; so a reserved account that booted would
+ * prior hops, which the kernel always vetoes as `intervening_share_or_grant`; so a reserved account that explored would
  * poison its own later prove windows. A differential needs two authenticated actors, so when the recon lane alone
- * holds fewer than two, the boot re-admits reserved accounts (prove lane first, pool last) only up to that pair.
+ * holds fewer than two, the lane re-admits reserved accounts (prove lane first, pool last) only up to that pair.
  * Pure host custody, zero I/O.
  */
 import { custodyPolicyOfLifecycle, type PersonaCustodyPolicy } from '../../../../domain/persona.ts'
@@ -101,9 +100,8 @@ function elevatedSharedAny<
 }
 
 /**
- * The one recon-lane custody rule: the personas the pre-Root boot (the floor crawl, `swarmFloorPersonasOf`) and every
- * interactive explore round send as. A roster with `>= 2` dedicated `recon_only` seats explores ONLY as
- * them (the boot's own lane, `dedicatedReconSeatsOf`): every `shared_any` principal stays reserved for prove rounds.
+ * The one recon-lane custody rule: the personas every interactive explore round sends as. A roster with `>= 2` dedicated `recon_only` seats explores ONLY as
+ * them (`dedicatedReconSeatsOf`): every `shared_any` principal stays reserved for prove rounds.
  * Otherwise: the custody recon lane (`reconLanePersonasOf`) minus every `shared_any`
  * account whose declared role ranks at the administrative tier or above (`admin` / `owner` on the host's declared-role
  * ladder, `declaredPersonaRank`), with or without a dedicated `recon_only` seat (a sidecar-less roster is all

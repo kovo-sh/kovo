@@ -1,8 +1,7 @@
 /**
  * Arena engine arms (C43 W0, extracted from `scripts/arena-race.ts`):
- *   - `default` arm: the `kovo-bench` subprocess argv. `--no-llm` races the TRUE deterministic baseline
- *     (`--mode no-llm`, never a literal `--mode agentic`) and every cell forwards its USD cap (`--budget-usd`), so
- *     `confirmed(1x) > confirmed(--no-llm)` compares like with like.
+ *   - `default` arm: the `kovo-bench` subprocess argv. `--no-llm` forwards `--mode no-llm` (never a
+ *     literal `--mode agentic`; the engine fails such a cell closed) and every cell forwards its USD cap (`--budget-usd`).
  *   - `default-runcell` arm: the unmodified production engine (`codingSwarmEngine`, default config) run in-process over
  *     the `runCell` spine, reported as `default-runcell`. Racing `--engines default,default-runcell` calibrates the
  *     in-process spine against the `kovo-bench` subprocess baseline before `defaultBenchCommand` is retired.

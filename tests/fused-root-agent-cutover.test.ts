@@ -239,9 +239,9 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok(
       appended(rootTurns, 1).includes(
         'active_children=0 idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
-          'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=0 source_modules=0/0 ' +
+          'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 tier0_open=0 source_modules=0/0 ' +
           'dirs_touched=0/0 route_ledger=0d/1s unprobed_route_families=1 untested_strata_ops=1 ' +
-          'redirected_writes=0 verbs_sent(GET=3 POST=0 PUT=0 PATCH=0 DELETE=0) no_write_sibling=1 route_coverage=',
+          'redirected_writes=0 verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) no_write_sibling=1 route_coverage=',
       ),
     )
     assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), 1)
@@ -370,15 +370,15 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     )
     const rootTurns = seen.filter(s => s.id === ROOT)
     const footer = (n: number) =>
-      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=3 source_modules=${n}/4` +
+      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 tier0_open=3 source_modules=${n}/4` +
       ' dirs_touched=0/0 route_ledger=0d/1s unprobed_route_families=1 untested_strata_ops=1 ' +
-      'redirected_writes=0 verbs_sent(GET=3 POST=0 PUT=0 PATCH=0 DELETE=0) no_write_sibling=1 route_coverage=' // alice-only GET /api/items/:id: bob's stratum and write siblings unsent
+      'redirected_writes=0 verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) no_write_sibling=1 route_coverage=' // alice-only GET /api/items/:id: bob's stratum and write siblings unsent
     assert.ok(appended(rootTurns, 1).includes(footer(1)))
     assert.ok(appended(rootTurns, 1).endsWith('/route-coverage.json'))
     // After a session's first footer only the runway, the standing segments and changed facts ride the line (DJ-BL5 delta footer).
     assert.match(
       appended(rootTurns, 2),
-      / · left=\S+ \(\d+%\) \/ \S+ idle_worker_slots=\d+ proves_run=0 \(authz=0 non_authz=0\) source_modules=3\/4 dirs_touched=0\/0 redirected_writes=0 verbs_sent\(GET=3 POST=0 PUT=0 PATCH=0 DELETE=0\) no_write_sibling=1$/,
+      / · left=\S+ \(\d+%\) \/ \S+ idle_worker_slots=\d+ proves_run=0 \(authz=0 non_authz=0\) source_modules=3\/4 dirs_touched=0\/0 redirected_writes=0 verbs_sent\(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0\) no_write_sibling=1$/,
     )
     assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), undefined)
     assertRootKvPrefix(seen)

@@ -3,8 +3,7 @@
  *
  *   (a) a busy Root sees the spec-less live-`2xx` id GETs still owed an update or a delete send; a covered shape is null;
  *   (b) `no_write_sibling` rides every footer delta while open and reads `none` once when it clears;
- *   (c) the depth-0 landing seed archives its exchanges on the Root's scratch, and in `--no-llm` on its own;
- *   (d) without workspaces every session of a run shares ONE plane, `route-coverage.json` carries the proves settled
+ *   (c) without workspaces every session of a run shares ONE plane, `route-coverage.json` carries the proves settled
  *       after the last explore round, and it alone outlives a run without a persistent scratch dir.
  */
 import assert from 'node:assert/strict'
@@ -198,8 +197,6 @@ const filesUnder = (dir: string): string[] =>
     .filter(e => e.isFile())
     .map(e => join(e.parentPath, e.name).slice(dir.length + 1))
     .sort()
-const seedMetas = (files: readonly string[], owner: string): string[] =>
-  files.filter(f => f.includes(`/${owner}/exchanges/seed`) && f.endsWith('.meta.json'))
 const lastTool = (req: SwarmLlmRequest): string =>
   req.messages.findLast(m => m.role === 'tool')?.content ?? ''
 
@@ -244,7 +241,7 @@ async function runToAbort(runScratchDir: string | null) {
 
 const coverageOf = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as RouteCoverageFacts
 
-describe('(c) + (d) no-workspace runs', () => {
+describe('(c) no-workspace runs', () => {
   test('no persistent scratch: only route-coverage.json survives, with the post-prove totals', async () => {
     const r = await runToAbort(null)
     assert.match(r.childRead, /"unprovedLive2xxOps"/, 'the child read the Root plane by host path')
@@ -259,22 +256,13 @@ describe('(c) + (d) no-workspace runs', () => {
     assert.equal(r.counters.get('coding_swarm.prove.projection_failed.route_coverage'), undefined)
   })
 
-  test('persistent scratch: one plane for Root and child, the seed archived on the Root scratch', async () => {
+  test('persistent scratch: one plane for Root and child', async () => {
     const runDir = tempDir()
     const r = await runToAbort(runDir)
     const files = filesUnder(runDir)
     assert.equal(files.filter(f => f.endsWith('/route-coverage.json')).length, 1, files.join('\n'))
     assert.ok(!files.some(f => f.includes('/w1/shared/') || f.includes('/coordinator/shared/')))
-    assert.equal(seedMetas(files, 'coordinator').length, PERSONAS.length, files.join('\n'))
     assert.equal(coverageOf(r.coverageFile).thrashRoutes[0]?.nonConfirming, 2)
   })
 
-  test('--no-llm: the awaited seed is archived the same way', async () => {
-    const runDir = tempDir()
-    const { rt, counters } = runtimeOf(null, runDir)
-    await codingSwarmEngine.run(rt, { target: `${ORIGIN}/`, budgetUsd: 5 })
-    assert.equal(counters.get('coding_swarm.no_llm_floor_only'), 1)
-    const files = filesUnder(runDir)
-    assert.equal(seedMetas(files, 'floor').length, PERSONAS.length, files.join('\n'))
-  })
 })

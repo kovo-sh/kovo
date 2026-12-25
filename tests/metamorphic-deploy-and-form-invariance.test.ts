@@ -68,8 +68,9 @@ describe('deployment and page layout', { concurrency: true }, () => {
       const DISCOVERED = {
         declared_spec: [`GET ${NOTES}/:id`, `GET ${NOTES}`, `POST ${NOTES}`],
         source_attested: [`GET ${NOTES}/:id/export`],
-        served_spec: [`GET ${NOTES}/:id/history`],
       }
+      /** What the served spec adds once a round read it. */
+      const SERVED = [`GET ${NOTES}/:id/history`]
 
       /**
        * One full round on `mount`. The twins differ in the export handler alone, which no discovery step sends, so the
@@ -170,7 +171,8 @@ await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url }) })`,
         })
 
       function assertSameDiscovery(root: Round, mounted: Round): void {
-        for (const { boot } of [root, mounted]) {
+        for (const { boot, explored } of [root, mounted]) {
+          assert.deepEqual(explored.unprobedRoutesByOrigin.served_spec, SERVED)
           assert.deepEqual(boot.unprobedRoutesByOrigin, DISCOVERED)
           assert.deepEqual([...boot.unprobedRoutes].sort(), Object.values(DISCOVERED).flat().sort())
         }
@@ -178,7 +180,7 @@ await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url }) })`,
         // At `/` a live answer retires its route; every other route stays listed.
         assert.deepEqual(root.explored.notFoundOnlyRoutes, [])
         const live = new Set(root.proved.liveRoutes.map(r => r.op))
-        const open = root.boot.unprobedRoutes.filter(op => !live.has(op))
+        const open = [...root.boot.unprobedRoutes, ...SERVED].filter(op => !live.has(op))
         assert.deepEqual(root.proved.unprobedRoutes, open)
         // Behind the mount the documented spelling only drew a 404: it is reported dead and still listed, never dropped,
         // rewritten or absorbed by the mounted route that answered.
@@ -186,7 +188,10 @@ await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url }) })`,
           mounted.explored.notFoundOnlyRoutes.map(r => r.op),
           [`GET ${NOTES}`],
         )
-        assert.deepEqual(mounted.proved.unprobedRoutes, mounted.boot.unprobedRoutes)
+        assert.deepEqual(mounted.proved.unprobedRoutes, [
+          ...mounted.boot.unprobedRoutes,
+          ...SERVED,
+        ])
         assert.deepEqual(liveBelow(mounted, MOUNTS[1]), liveBelow(root, MOUNTS[0]))
       }
 

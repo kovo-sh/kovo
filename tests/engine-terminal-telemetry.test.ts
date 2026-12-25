@@ -31,7 +31,7 @@ import {
   type CountersCheckpointDetail,
 } from '../src/server/engine/coding-swarm/seam-counters-checkpoint.ts'
 import { stopReasonOf } from '../src/server/engine/coding-swarm/types.ts'
-import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import type { MinimalSwarmRuntime, SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
@@ -252,8 +252,8 @@ describe('coordinator host summary survives every exit', () => {
       /flush failed/,
     )
     assert.equal(counters[HOST_SUMMARY_EMITTED_COUNTER], 1)
-    assert.equal(counters['host_summary.stop_reason.floor_complete'], 1)
-    assert.equal(counters['coding_swarm.stop.floor_complete'], 1)
+    assert.equal(counters['host_summary.stop_reason.engine_error'], 1)
+    assert.equal(counters['coding_swarm.stop.engine_error'], 1)
     assert.equal(counters['host_summary.spend_micro_usd'], 500_000)
     for (const name of [
       'proves.authz',
@@ -278,7 +278,12 @@ describe('coordinator host summary survives every exit', () => {
       async () => undefined,
       `telemetry-gate-${process.pid}`,
     )
-    await codingSwarmEngine.run(rt, { target: 'http://127.0.0.1:9', budgetUsd: 0 })
+    const llm: SwarmLlmPort = {
+      ...{ model: 'mock', calls: () => 0, spendUsd: () => 0 },
+      complete: async () => assert.fail('a spent budget admits no turn'),
+    }
+    const engineRt: MinimalSwarmRuntime = { ...rt, llm }
+    await codingSwarmEngine.run(engineRt, { target: 'http://127.0.0.1:9', budgetUsd: 0 })
     assert.equal(counters['coding_swarm.stop_gate.usd_budget'], 1)
     assert.equal(counters['coding_swarm.stop_gate.run_end'], undefined)
     assert.equal(counters['coding_swarm.stop.usd_budget'], 1)

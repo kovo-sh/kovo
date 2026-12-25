@@ -4,7 +4,7 @@
  *
  *   - the Root's Turn-0 opening inlines the byte-bounded orientation card (white-box: on-disk repo topology pointers,
  *     `coding_swarm.opening.repo_topology_bytes > 0`) + the run-shared `/kovo-shared` plane (the wire-index line on BB
- *     and WB alike); no live-wire-scout prose (the host's depth-0 seed runs beside Turn 0);
+ *     and WB alike); no live-wire-scout prose;
  *   - every live session opens with the byte-identical `buildWorkerSystemPrompt()` prefix of its role, and nothing in
  *     `src/` imports the deleted advisory-surface-map / legacy board / surface-jsonl writer;
  *   - areas never exclude: a spawn overlapping a running child's area launches in the live run;

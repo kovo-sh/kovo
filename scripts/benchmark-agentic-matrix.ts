@@ -997,7 +997,7 @@ Flags:
   --data-dir <path>       Kovo data dir with an enabled model profile
                           (default: $KOVO_DATA_DIR); each cell gets an isolated copy
   --verifier <kind>       auto | docker | local-jq (default: docker; auto with --no-llm)
-  --no-llm                deterministic cells (no model profile)
+  --no-llm                retired: each cell fails closed (NO_LLM_RETIRED)
   --keep-data-dirs        keep per-cell isolated data dirs
   --smoke                 CI preset: ${SMOKE_MAX_DURATION_MS / 1000}s per cell, $${SMOKE_BUDGET_USD} budget
   --timeout-ms <n>        hard child kill (default: max-duration + 5 min)
@@ -1162,7 +1162,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     return 0
   }
   if (!args.noLlm && !args.dataDir) {
-    process.stderr.write('error: agentic matrix needs --data-dir (or KOVO_DATA_DIR) with an enabled model profile; use --no-llm for deterministic cells\n')
+    process.stderr.write('error: agentic matrix needs --data-dir (or KOVO_DATA_DIR) with an enabled model profile\n')
     return 2
   }
   // Worker sessions need the Docker backend; a model profile + local-jq is inert, so fail fast.

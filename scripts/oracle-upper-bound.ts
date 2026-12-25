@@ -508,7 +508,6 @@ export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBo
   ): Promise<UpperBoundCaseResult> => {
     if (prepared.kind === 'settled') return prepared.result
     const { target } = prepared
-    const ext = external[i]
     secrets[i] = target.personas.flatMap(personaSecrets)
     let canary: oobRelay.CaseCanaryLease | undefined
     try {

@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { V9BrokerPolicyRejection } from '../src/server/engine/broker-policy.ts'
-import { readBrokerRefusalCode } from '../src/server/engine/coding-swarm/broker-refusal.ts'
+import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refusal.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import { createSeamLlmPort } from '../src/server/engine/coding-swarm/seam-llm-port.ts'
 import type { EngineHttpRequest } from '../src/server/engine/engine-contracts.ts'
@@ -96,10 +96,11 @@ describe('coding swarm multi-origin persona scope', () => {
         round: { kind: 'no_round', reason: 'test' },
       }),
     )
-    assert.equal(readBrokerRefusalCode(scoped), 'PRINCIPAL_SCOPE_DENIED')
-    assert.equal((scoped as { reasonCode: unknown }).reasonCode, 'origin_not_in_persona_allowlist')
+    assert.ok(scoped instanceof SeamBrokerRefusal)
+    assert.equal(scoped.error, 'PRINCIPAL_SCOPE_DENIED')
+    assert.equal(scoped.reasonCode, 'origin_not_in_persona_allowlist')
     assert.ok(
-      (scoped as Error).cause instanceof V9BrokerPolicyRejection,
+      scoped.cause instanceof V9BrokerPolicyRejection,
       'the policy rejection stays on the cause chain',
     )
     const header = await refusalOf(
@@ -110,7 +111,8 @@ describe('coding swarm multi-origin persona scope', () => {
         headers: { Cookie: 'a=b' },
       }),
     )
-    assert.equal(readBrokerRefusalCode(header), 'BROKER_DENIED')
+    assert.ok(header instanceof SeamBrokerRefusal)
+    assert.equal(header.error, 'BROKER_DENIED')
     assert.equal(wire.length, 0, 'refused sends never reach the wire')
     const snap = await bridge.close()
     assert.equal(snap.brokerRefusals['PRINCIPAL_SCOPE_DENIED'], 1)

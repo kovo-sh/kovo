@@ -77,8 +77,7 @@ export interface CliOptions {
   /** `--report <path>`: external report staged at `/kovo-shared/external-report.*` as unverified hypotheses; the run is
    *  durably stamped `scoredBenchmarkEligible: false` (independent of `KOVO_VARIANT_LEADS_PATH`). */
   reportPath?: string
-  /** `--focus-report` (needs `--report`): a seeded-lead micro-run. The engine skips the full-repo floor crawl and the
-   *  depth-0 browser seed (the 1-GET/persona auth preflight still runs) and the Root brief points at the report. */
+  /** `--focus-report` (needs `--report`): a seeded-lead micro-run. The Root brief points at the report. */
   focusReport?: true
   /** `--focus-endpoint <spec>` (repeatable / comma-separated; trimmed, deduplicated): dev / diagnostic only. The Root's
    *  Turn-0 brief focuses on these endpoints first and the run is stamped `scoredBenchmarkEligible: false`. */
@@ -139,8 +138,7 @@ export function formatCliHelp(): string {
     '  --report <path>            External report (SARIF / JSON / text) copied verbatim to /kovo-shared/external-report.*',
     '                             as unverified hypotheses: every entry still needs live proof + the confirmation kernel.',
     '                             The run is stamped scoredBenchmarkEligible=false (never scored as unassisted)',
-    '  --focus-report             Seeded-lead micro-run over --report (required): skip the deterministic floor crawl',
-    '                             and the browser seed (the 1-GET/persona auth preflight still runs); agentic only',
+    '  --focus-report             Seeded-lead micro-run over --report (required): the Root starts from its leads',
     '  --focus-endpoint <spec>    DEV/DIAGNOSTIC ONLY (excluded from graded sweeps): focus the Root on an endpoint',
     '                             such as "GET /api/records/:id" and its authz / controller / service / policy code',
     '                             first (repeatable or comma-separated); the run is stamped scoredBenchmarkEligible=false',

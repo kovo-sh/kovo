@@ -4,9 +4,7 @@
  *     process; `--budget-usd` admits the 0.02 micro floor;
  *   - intake: the stamp carries `focusReport: true` beside `scoredBenchmarkEligible: false` and round-trips; a
  *     non-`true` focus flag is a malformed stamp; a full `--report` run keeps its exact pre-focus shape;
- *   - engine (REAL `codingSwarmEngine`, scripted LLM): the floor crawl and the depth-0 browser seed are skipped, one
- *     GET per persona feeds the `$0` auth preflight (custody-degraded personas fail before any LLM call, all-401 sends
- *     alone do not), the Root brief gains the 2 report lines after a byte-identical prefix, and the worker system prompt is byte-identical to a full run's.
+ *   - engine (REAL `codingSwarmEngine`, scripted LLM): the host sends nothing before Turn 0, the Root brief gains the 2 report lines after a byte-identical prefix, and the worker system prompt is byte-identical to a full run's.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

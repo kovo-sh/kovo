@@ -689,7 +689,7 @@ describe('micro cell capability tier', () => {
   })
 })
 
-/** A data dir whose ONE enabled profile is an unreachable loopback endpoint: the `--no-llm` floor never calls it. */
+/** A data dir whose ONE enabled profile is an unreachable loopback endpoint: a `--no-llm` cell never calls it. */
 async function inertDataDir(): Promise<string> {
   const dataDir = tempDir('micro-runner-data-')
   const storage = new Store(dataDir)
@@ -721,7 +721,7 @@ async function inertDataDir(): Promise<string> {
 }
 
 describe('scripts/run-micro-exercises.ts (real process)', { concurrency: true }, () => {
-  it('--local streams [MICRO_DONE] + a JSONL record per exercise over isolated per-cell stores', async () => {
+  it('--local streams [MICRO_DONE] + a JSONL record per exercise over isolated per-cell stores, failing closed without a model', async () => {
     const dataDir = await inertDataDir()
     const cells = tempDir('micro-runner-cells-')
     const jsonl = join(dataDir, 'stream.jsonl')
@@ -734,26 +734,16 @@ describe('scripts/run-micro-exercises.ts (real process)', { concurrency: true },
       ],
       { KOVO_DATA_DIR: dataDir },
     )
-    assert.equal(r.code, 0, r.err)
+    assert.equal(r.code, 1, r.err)
     const card = JSON.parse(readFileSync(join(dataDir, 'card.json'), 'utf8')) as MicroScorecard
-    assert.deepEqual(card.cleanTwins, { fp: 0, completed: 1, scheduled: 1 })
+    assert.deepEqual(card.cleanTwins, { fp: 0, completed: 0, scheduled: 1 })
     assert.equal(card.attempts.cells, 2)
     assert.equal(card.attempts.cacheCoverageCells, 0, '--no-llm cells report no provider usage')
     assert.equal(card.attempts.cachedInputShare, null, 'never disguised as a 0% cache hit')
-    const { attempts } = card.exercises[0]!.vuln
-    assert.ok(
-      attempts.totalProveAttempts >= attempts.rejectedProveAttempts,
-      JSON.stringify(attempts),
-    )
-    assert.equal(
-      attempts.totalProveAttempts - attempts.rejectedProveAttempts > 0,
-      card.exercises[0]!.truePositive,
-      'confirmations come out of the same ordered prove ledger',
-    )
-    assert.match(r.out, /^proves \d+ \(rejected \d+\) .* sandbox_api_misuse \d+ /m)
+    assert.equal(card.exercises[0]!.vuln.attempts.totalProveAttempts, 0)
     assert.match(
       r.out,
-      /^\[MICRO_DONE\] ex=ex5-unauth-upload-and-rbac-twin vuln=(TP|FN) clean=TN /m,
+      /^\[MICRO_DONE\] ex=ex5-unauth-upload-and-rbac-twin vuln=FN clean=incomplete /m,
     )
     const [rec, ...rest] = readFileSync(jsonl, 'utf8').trim().split('\n')
     assert.equal(rest.length, 0)
@@ -762,22 +752,13 @@ describe('scripts/run-micro-exercises.ts (real process)', { concurrency: true },
       cleanVerdict: string
       vulnDbPath: string
       cleanDbPath: string
-      vulnVerdict: string
-      onTarget: boolean | null
       engineErrors: string[]
     }
     assert.equal(record.exercise, 'ex5-unauth-upload-and-rbac-twin')
-    assert.equal(record.cleanVerdict, 'TN')
-    assert.deepEqual(record.engineErrors, [])
-    const entries = grad.readLedger(ledger).entries
-    if (record.vulnVerdict === 'TP' && record.onTarget !== false) {
-      assert.equal(
-        entries[record.exercise]?.graduatedSha,
-        grad.headSha(),
-        'green run graduated at HEAD',
-      )
-      assert.match(r.err, /ex5-unauth-upload-and-rbac-twin graduated/)
-    } else assert.deepEqual(entries, {}, 'an FN or off-target TP never graduates')
+    assert.equal(record.cleanVerdict, 'incomplete')
+    assert.equal(record.engineErrors.length, 2)
+    for (const e of record.engineErrors) assert.match(e, /NO_LLM_RETIRED/)
+    assert.deepEqual(grad.readLedger(ledger).entries, {}, 'a failed cell never graduates')
     assert.notEqual(record.vulnDbPath, record.cleanDbPath, 'each twin owns its own sqlite DB')
     for (const db of [record.vulnDbPath, record.cleanDbPath]) {
       assert.ok(db.startsWith(cells), db)

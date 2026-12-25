@@ -132,7 +132,6 @@ describe('Root untouched-surface raw facts', () => {
         unprobedWriteRoutes: { total: 0, added: [], file: null },
         observedLivePaths: { total: 0, added: [] },
         unprobedLivePrefixOps: { total: 0, added: [] },
-        unsentHtmlAffordances: { total: 0, added: [] },
         noWriteSiblingOps: [],
         observedReadOnlyIdRoutes: [],
         unprobedRouteFamilies: ['/api/orders'],
