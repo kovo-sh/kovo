@@ -7,7 +7,6 @@
     "src/server/core/ports/kovo-scan-runtime.ts:KovoEngineConfig.signal",
     "src/server/core/ports/kovo-scan-runtime-browser.ts:RuntimeBrowserScratch.onCounter",
     "src/server/core/ports/kovo-scan-runtime-browser.ts:RuntimeBrowserVisitOptions.signal",
-    "src/server/core/ports/kovo-scan-runtime.ts:RuntimeSandboxExecResult.signal",
     "src/server/core/ports/llm-judge.ts:LlmJudgeStreamOptions.runId",
     "src/server/core/ports/llm-judge.ts:LlmJudgeStreamOptions.signal",
     "src/server/core/ports/runtime-discovery.ts:UntrustedTaskOptions.signal",

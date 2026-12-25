@@ -45,6 +45,7 @@ import {
   type MockRequestContext,
 } from './sim/mock-provider.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
 
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'replay-phase2-on-run.mts')
 const FLASH = 'deepseek/deepseek-v4.1-flash-1017'
@@ -248,13 +249,7 @@ function reviewer(ctx: MockRequestContext): MockReply | undefined {
 /** The container exec boundary: no scripted reviewer runs a shell command. */
 const NO_CONTAINERS: Phase2ReplayEdges = {
   openBackend: () => ({
-    backend: {
-      run: async () => assert.fail('a review runs no verifier job'),
-      openSession: async () => ({
-        shellExec: async () => assert.fail('no shell command is scripted'),
-        close: async () => undefined,
-      }),
-    },
+    backend: stubWorkerBackend({ openSession: async () => stubWorkerSession() }),
     close: async () => undefined,
   }),
 }

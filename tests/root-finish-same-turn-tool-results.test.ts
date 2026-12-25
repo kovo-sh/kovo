@@ -8,6 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 import type { KovoEngineConfig } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
@@ -184,7 +185,7 @@ async function runEngine(cfg: KovoEngineConfig, script: (n: number) => SwarmLlmR
     surface: { read: () => null },
     repo: null,
     sandbox: {
-      execBash: async ({ command }) => ({ exitCode: 0, stdout: `body of ${command}`, stderr: '' }),
+      execBash: async ({ command }) => inlineSandboxExecResult({ stdout: `body of ${command}` }),
     },
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {

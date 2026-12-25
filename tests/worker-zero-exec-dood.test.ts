@@ -130,7 +130,7 @@ describe('worker backend under an EXEC=0 docker socket proxy (zero docker exec)'
     // 30 000 inline bytes of \x01 JSON-escape to `\u0001` (6 bytes each): a ~180 KB NDJSON reply must spill.
     const big = '\x01'.repeat(30_000)
     assert.ok(Buffer.byteLength(JSON.stringify(big)) > 64 * 1024)
-    const result = await session.shellExec!(
+    const result = await session.shellExec(
       { command: "head -c 30000 /dev/zero | tr '\\0' '\\1'", maxInlineBytes: 32_768 },
       AbortSignal.timeout(20_000),
     )
@@ -170,12 +170,12 @@ describe('worker backend under an EXEC=0 docker socket proxy (zero docker exec)'
     t.after(() => backend.closeWarmPool())
 
     const s1 = await backend.openSession('asgn-tamper', AbortSignal.timeout(5_000))
-    await assert.rejects(s1.shellExec!({ command: 'true' }, AbortSignal.timeout(5_000)), /checksum mismatch/)
+    await assert.rejects(s1.shellExec({ command: 'true' }, AbortSignal.timeout(5_000)), /checksum mismatch/)
     await s1.close()
 
     mode = 'symlink'
     const s2 = await backend.openSession('asgn-symlink', AbortSignal.timeout(5_000))
-    await assert.rejects(s2.shellExec!({ command: 'true' }, AbortSignal.timeout(5_000)), /ELOOP|not a regular file/)
+    await assert.rejects(s2.shellExec({ command: 'true' }, AbortSignal.timeout(5_000)), /ELOOP|not a regular file/)
     await s2.close()
     assert.equal(existsSync(secretFile), true, 'a symlinked pointer never touches the host target')
     assert.deepEqual(docker.execCalls(), [], 'zero docker exec calls')

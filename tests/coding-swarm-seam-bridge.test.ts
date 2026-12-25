@@ -736,8 +736,7 @@ describe('coding swarm seam bridge: transcript and sandbox ports', () => {
     let slot = 0
     const pool: WorkerShellPool = {
       acquire: async () => {
-        // The real pool refuses a backend session without `shell_exec` at open (never a no-shell lease).
-        if (!shell) throw new Error('Worker session cannot shell_exec.')
+        if (!shell) throw new Error('worker container failed to open')
         const label = `assign-1-shell-${slot++}`
         return {
           session: {
@@ -769,7 +768,7 @@ describe('coding swarm seam bridge: transcript and sandbox ports', () => {
     assert.equal(res.stdout, 'ok')
     assert.deepEqual(calls, [{ label: 'assign-1-shell-0', command: 'ls /repos' }])
     shell = false
-    await assert.rejects(sandbox.execBash({ command: 'true' }), /cannot shell_exec/)
+    await assert.rejects(sandbox.execBash({ command: 'true' }), /failed to open/)
     assert.deepEqual(releases, [false], 'every acquired lease is released')
     assert.equal(calls.length, 1, 'a failed session open never reaches a shell')
     await bridge.close()

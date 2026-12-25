@@ -413,7 +413,7 @@ test(
     assert.equal(repoMount.RW, false, '/repos mount MUST be read-only.')
 
     // Explore full cloned tree using standard bash tools (find, grep, cat, jq) over native shell_exec
-    const shell = session.shellExec!.bind(session)
+    const shell = session.shellExec.bind(session)
     const text = (res: Awaited<ReturnType<typeof shell>>) => (res.truncated ? res.head : res.stdout)
     const countRes = await shell(
       { command: 'find /repos/acme/demo-app -type f | wc -l' },

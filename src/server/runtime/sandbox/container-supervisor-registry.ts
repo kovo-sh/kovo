@@ -323,7 +323,7 @@ export abstract class ContainerSupervisorRegistry {
     runId: string,
     residual: LabRunResidual,
     base: Pick<LabRunRecord, 'sanitizedRepoDir' | 'proxyDir' | 'startedAt'> | null,
-  ): LabResidualCounts | undefined {
+  ): LabResidualCounts | null {
     const containers = [...new Set(residual.containerNames)]
     const volumes = [...new Set(residual.volumes)]
     const images = [...new Set(residual.images)]
@@ -347,7 +347,7 @@ export abstract class ContainerSupervisorRegistry {
     const booting = this.inFlightBootIds.has(runId)
     if (complete && !booting) {
       removeLabRunRecord(this.stateDir, runId)
-      return undefined
+      return null
     }
     try {
       if (booting) this.writeOwnedRecord(runId, complete ? emptyResources() : resources)
@@ -366,7 +366,7 @@ export abstract class ContainerSupervisorRegistry {
         `[container-supervisor] could not persist residual record for lab run ${runId}: ${errorText(err)}`,
       )
     }
-    if (complete) return undefined
+    if (complete) return null
     const counts: LabResidualCounts = {
       status: 'cleanup_pending',
       containers: containers.length,

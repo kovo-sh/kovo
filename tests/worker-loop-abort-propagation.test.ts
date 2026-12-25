@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.ts'
@@ -71,7 +72,7 @@ function workerRuntime(executed: string[], onExec: (command: string) => void): M
       execBash: async ({ command }) => {
         executed.push(command)
         onExec(command)
-        return { exitCode: 0, stdout: `out:${command}`, stderr: '' }
+        return inlineSandboxExecResult({ stdout: `out:${command}` })
       },
     },
     transcript: { recordTurn: () => {}, flush: async () => {} },

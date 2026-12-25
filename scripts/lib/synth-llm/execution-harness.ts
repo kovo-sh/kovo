@@ -517,8 +517,7 @@ export async function runSynthExecution(input: SynthExecutionInput): Promise<Syn
     }
   } finally {
     if (execution) await stopExecution(execution as never).catch(() => undefined)
-    if (backend instanceof LinuxWorkerBackend)
-      await backend.reclaimInactive().catch(() => undefined)
+    if (backend) await backend.reclaimInactive().catch(() => undefined)
     if (runtime) await runtime.dispose({ timeoutMs: 2_000 }).catch(() => undefined)
     if (storage) {
       try {

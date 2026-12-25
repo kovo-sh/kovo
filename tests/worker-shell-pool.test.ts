@@ -2,7 +2,7 @@
  * Rung 1: the run's pure worker shell pool (`createWorkerShellPool`) over a fake `WorkerShellBackendPort` that records
  * every `openSession` option set — warm shared leases within capacity, waiter hand-off, broken-release disposal,
  * dedicated (sticky) leases with private `/kovo-scratch` + `/kovo-shared` mounts and NO `/kovo-rpc` mount, fail-closed
- * opens (pre-aborted acquire, a session that cannot `shell_exec`), and run-scoped `close()`. Also pins the worker
+ * opens (pre-aborted acquire), and run-scoped `close()`. Also pins the worker
  * container contract (`--network none --read-only`). Hermetic, < 5s.
  */
 import assert from 'node:assert/strict'
@@ -35,8 +35,8 @@ interface Opened {
   closed: number
 }
 
-/** A fake backend: every opened session is recorded; `noShell` / `closeFails` shape the next sessions. */
-function fakeBackend(shape: { noShell?: boolean; closeFails?: boolean } = {}) {
+/** A fake backend: every opened session is recorded; `closeFails` shapes the next sessions. */
+function fakeBackend(shape: { closeFails?: boolean } = {}) {
   const opened: Opened[] = []
   const backend: WorkerShellBackendPort = {
     async openSession(id, _signal, options) {
@@ -46,7 +46,7 @@ function fakeBackend(shape: { noShell?: boolean; closeFails?: boolean } = {}) {
         rec.closed += 1
         if (shape.closeFails) throw new Error(`close failed: ${id}`)
       }
-      return shape.noShell ? { close } : { shellExec: async () => OK, close }
+      return { shellExec: async () => OK, close }
     },
   }
   return { backend, opened }
@@ -259,19 +259,6 @@ describe('worker shell pool', () => {
     await assert.rejects(p.acquire(ac.signal), /acquire aborted/)
     await assert.rejects(p.acquire(ac.signal, mounts), /acquire aborted/)
     assert.equal(opened.length, 0)
-    await p.close()
-  })
-
-  it('a session without shellExec fails the open and is closed (shared and dedicated)', async () => {
-    const { backend, opened } = fakeBackend({ noShell: true })
-    const p = pool(backend)
-    await assert.rejects(p.acquire(signal()), /cannot shell_exec/)
-    await assert.rejects(p.acquire(signal(), mounts), /cannot shell_exec/)
-    assert.deepEqual(
-      opened.map(o => o.closed),
-      [1, 1],
-    )
-    assert.deepEqual(p.stats(), { live: 0, idle: 0, waiting: 0, created: 2, dedicated: 0 })
     await p.close()
   })
 

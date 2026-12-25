@@ -32,8 +32,6 @@ import type {
   KovoScanRuntime,
   ProofScriptOutcome,
   RuntimeCoveragePort,
-  RuntimeSandboxExecRequest,
-  RuntimeSandboxExecResult,
   RuntimeSandboxPort,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
@@ -76,11 +74,6 @@ export interface CoverageWireSeed extends RuntimeWireTemplate {
   readonly origin: string
 }
 
-/** A sandbox port producing `R` (the run port's legacy result, or a swarm shell's `RuntimeSandboxExecOutcome`). */
-export interface SandboxPortOf<R extends RuntimeSandboxExecResult> extends RuntimeSandboxPort {
-  execBash(req: RuntimeSandboxExecRequest): Promise<R>
-}
-
 export interface RuntimeCoverageBinding {
   readonly port: HostedRuntimeCoveragePort
   /**
@@ -104,12 +97,9 @@ export interface RuntimeCoverageBinding {
   /** C39-E5: a repo-relative (or workspace-absolute) file the worker read. */
   observeSourceRead(path: string): void
   /**
-   * C39-E5: wrap the sandbox port with a passive workspace read-path observer. The producer's result type passes
-   * through untouched (a workspace shell's `RuntimeSandboxExecOutcome` stays the lossless ADT).
+   * C39-E5: wrap the sandbox port with a passive workspace read-path observer. Every result passes through untouched.
    */
-  observeSandbox<R extends RuntimeSandboxExecResult>(fields: {
-    readonly sandbox?: SandboxPortOf<R>
-  }): { readonly sandbox?: SandboxPortOf<R> }
+  observeSandbox(sandbox: RuntimeSandboxPort): RuntimeSandboxPort
   dispose(): void
 }
 
@@ -324,18 +314,14 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
       settle(fact, canonicalFamily(outcome.oracle), outcome)
     },
     observeSourceRead: inspect,
-    observeSandbox(fields) {
-      const inner = fields.sandbox
-      if (inner === undefined) return fields
+    observeSandbox(inner) {
       return {
-        sandbox: {
-          async execBash(req) {
-            const res = await inner.execBash(req)
-            if (res.exitCode === 0 && res.timedOut !== true) {
-              for (const path of shellReadPaths(req.command, req.cwd)) inspect(path)
-            }
-            return res
-          },
+        async execBash(req) {
+          const res = await inner.execBash(req)
+          if (res.exitCode === 0 && !res.timedOut) {
+            for (const path of shellReadPaths(req.command, req.cwd)) inspect(path)
+          }
+          return res
         },
       }
     },

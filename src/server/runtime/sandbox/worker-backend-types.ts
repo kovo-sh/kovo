@@ -165,12 +165,6 @@ export interface WorkerSessionOptions {
   tmpfsMb?: number
 }
 
-/** Container counters for one backend (diagnostic seam; no secrets). */
-export interface WorkerContainerStats {
-  /** Session containers launched: every session is one cold `container create`. */
-  created: number
-}
-
 export type DoodScratchConfig =
   | {
       mode: 'host_bind'
