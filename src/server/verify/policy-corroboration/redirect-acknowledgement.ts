@@ -42,9 +42,5 @@ function entersNestedCollection(probe: KisFact): boolean {
 function namesMember(probe: KisFact, parent: string, member: string): boolean {
   if (canonicalLeadOperationKey(probe.method, parent).endsWith('/:id')) return true
   const sent = Object.values(decodedRequestOf(probe).args ?? {})
-  return sent.some(
-    value =>
-      (typeof value === 'string' || typeof value === 'number') &&
-      encodeURIComponent(String(value)) === member,
-  )
+  return sent.some(value => typeof value === 'string' && encodeURIComponent(value) === member)
 }
