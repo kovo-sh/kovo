@@ -18,8 +18,10 @@
 import type { OracleExchangeLike as Ex } from '../fact-graph/oracle-fact-adapter.ts'
 import { isEffectiveGrant } from '../oracles/tenancy-visibility.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
+import { stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
 import { isRefusedExchange } from './canonical-refusal.ts'
+import { sealedResponseJsonReadings } from './principal-planes.ts'
 import { boundedContains } from './tenancy-grant-provenance.ts'
 import {
   addLeaves,
@@ -84,11 +86,20 @@ function cleanWrite(x: Ex, ctx: ScopeCtx): CleanWrite | null {
   // A cut / unobservable response, or a non-empty body that is not JSON (a page may mint anything), is opaque.
   const text = ctx.cv.response(x)
   if (text === null) return null
-  if (text.trim() !== '' && (x.responseJson === null || typeof x.responseJson !== 'object'))
-    return null
-  const served: Leaves = { vals: new Set(), truncated: false }
-  addLeaves(x.responseJson, served)
-  return served.truncated ? null : { segs, sent, served: served.vals }
+  const sealed = sealedResponseJsonReadings(f)
+  if (sealed.kind === 'cut') return null
+  // A repeated JSON key (two readings) leaves what the create minted ambiguous: fail closed.
+  const [json, ...more] = sealed.readings
+  if (more.some(r => stableJson(r) !== stableJson(json))) return null
+  if (text.trim() !== '' && (json === null || typeof json !== 'object')) return null
+  const served = servedLeaves([json])
+  return served === null ? null : { segs, sent, served }
+}
+/** Scalars of every reading (`null` when too deep to enumerate). */
+function servedLeaves(readings: readonly unknown[]): ReadonlySet<string> | null {
+  const out: Leaves = { vals: new Set(), truncated: false }
+  for (const r of readings) addLeaves(r, out)
+  return out.truncated ? null : out.vals
 }
 /** `v` appears anywhere on `xs` (path, query, body, raw text, served JSON or either header map). */
 const carried = (xs: readonly Ex[], side: ReturnType<typeof sideOf>, v: string): boolean =>
@@ -157,11 +168,12 @@ export function ownTenantContainerGrant(ex: Ex, ctx: ScopeCtx, redeemed: Redeeme
   )
   const otherSide = sideOf(other, cv)
   if (values.some(v => carried(other, otherSide, v))) return false
-  const probeServed: Leaves = { vals: new Set(), truncated: false }
-  addLeaves(ctx.probe.responseJson, probeServed)
-  if (probeServed.truncated) return false
+  // The probe's ids and every value any reading of its response served (a cut or too-deep probe fails closed).
+  const probeJson = sealedResponseJsonReadings(cv.fact(ctx.probe)),
+    probeServed = probeJson.kind === 'cut' ? null : servedLeaves(probeJson.readings)
+  if (probeServed === null) return false
   const anchors = [
-    ...new Set([...ctx.probeSegs.filter(idSeg), ...[...probeServed.vals].filter(idValue)]),
+    ...new Set([...ctx.probeSegs.filter(idSeg), ...[...probeServed].filter(idValue)]),
   ]
   const coLinked = all.some(y => {
     if (y === ctx.probe) return false
