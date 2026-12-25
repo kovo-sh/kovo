@@ -18,19 +18,13 @@ test('GQL-04: every top-level ( opens variable definitions across multi-definiti
     'fragment F on T { a } query Q($s: String = "a)b") { user(id: 1) { ...F } }',
     null,
   )
-  assert.deepEqual(
-    fragFirst,
-    [['id', 1]],
-  )
+  assert.deepEqual(fragFirst, [['id', 1]])
   const multiOpDoc = 'query A { a(x: 1) } query B($lim: Int = 5, $on: Boolean = true) { b(y: "z") }'
   // Literal spans cover the whole document once `operationName` resolves the selection unambiguously.
-  assert.deepEqual(
-    literalArgs(multiOpDoc, 'B'),
-    [
-      ['x', 1],
-      ['y', 'z'],
-    ],
-  )
+  assert.deepEqual(literalArgs(multiOpDoc, 'B'), [
+    ['x', 1],
+    ['y', 'z'],
+  ])
   // Ambiguous (no / unknown `operationName`): nothing would execute, so no inline slot is exposed (fail closed).
   assert.deepEqual(literalArgs(multiOpDoc, null), [])
   assert.deepEqual(literalArgs(multiOpDoc, 'C'), [])
@@ -47,9 +41,7 @@ test('GQL-09: string escapes, block strings, and unsafe integers decode lossless
     '    big: 9007199254740993, neg: -9007199254740993, huge: 1e400, safe: 42, flt: 1.5)',
     '}',
   ].join('\n')
-  const values = Object.fromEntries(
-    literalArgs(doc, null),
-  )
+  const values = Object.fromEntries(literalArgs(doc, null))
   assert.deepEqual(values, {
     tab: 'a\tb',
     uni: 'é😀',
@@ -69,14 +61,11 @@ test('GQL-13: deep argument values within the parser nesting budget stay slots; 
   const deep = `${'{k: '.repeat(20)}"}]{ ignored"${' }'.repeat(20)}`
   const doc = `query { a(deep: ${deep}, after: 7) { id } b(x: 9) { id } }`
   const spans = literalArgs(doc, null)
-  assert.deepEqual(
-    spans,
-    [
-      [['deep', ...Array.from({ length: 20 }, () => 'k')].join('.'), '}]{ ignored'],
-      ['after', 7],
-      ['x', 9],
-    ],
-  )
+  assert.deepEqual(spans, [
+    [['deep', ...Array.from({ length: 20 }, () => 'k')].join('.'), '}]{ ignored'],
+    ['after', 7],
+    ['x', 9],
+  ])
   const overBudget = `query { a(deep: ${'{k: '.repeat(30)}1${' }'.repeat(30)}, after: 7) { id } }`
   assert.deepEqual(literalArgs(overBudget, null), [])
 })

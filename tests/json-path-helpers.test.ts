@@ -26,6 +26,12 @@ test('path reads follow own properties and in-range array indices only', () => {
   const root = { items: [{ id: 'a' }, { id: 'b' }] }
   assert.equal(getJsonAtPath(root, ['items', 1, 'id']), 'b')
   assert.equal(getJsonAtPath(root, ['items', '0', 'id']), 'a')
-  for (const path of [['items', 2], ['items', -1], ['items', 'length'], ['constructor'], ['items', 0, 'id', 'x']])
+  for (const path of [
+    ['items', 2],
+    ['items', -1],
+    ['items', 'length'],
+    ['constructor'],
+    ['items', 0, 'id', 'x'],
+  ])
     assert.equal(getJsonAtPath(root, path), undefined, path.join('.'))
 })
