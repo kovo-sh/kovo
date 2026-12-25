@@ -138,7 +138,8 @@ function intervalExclusive(params: ProjectAntiAbuseWireParityInput): boolean {
   const dispatches = originDispatchLedgerOf(factLog)
   const universes = dispatches.universesOf([...own].map(exchangeId => ({ exchangeId })))
   return !factLog.orderedExchanges().some(f => {
-    if (own.has(f.exchangeId) || f.origin !== origin || !dispatches.mayReach(f, universes)) return false
+    if (own.has(f.exchangeId) || f.origin !== origin || !dispatches.mayReach(f, universes))
+      return false
     const w = factLog.getExchangeTiming(f.exchangeId)
     return (
       w?.kind !== 'windowed' || (w.startedAtMs <= hi.endedAtMs && w.endedAtMs >= lo.startedAtMs)

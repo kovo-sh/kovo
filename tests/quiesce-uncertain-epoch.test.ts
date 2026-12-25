@@ -97,7 +97,10 @@ async function leasedCore(opts: { readonly retireOwnWrite: boolean }) {
   const core: LeaseCore = {
     originQuiesce: port,
     roundLeases: new Map([
-      [SESSION, new Map([[ORIGIN, { pending: Promise.resolve(token), settled: token, forkId: null }]])],
+      [
+        SESSION,
+        new Map([[ORIGIN, { pending: Promise.resolve(token), settled: token, forkId: null }]]),
+      ],
     ]),
     onCounter: name => void counters.push(name),
     allowedOrigins: new Set([ORIGIN]),
@@ -150,12 +153,18 @@ describe('host: round lease uncertainEpoch threads into the minted proof', () =>
 
   it('a session without a lease on the origin reads as hop_lease', async () => {
     const { core, barrier, token } = await leasedCore({ retireOwnWrite: true })
-    assert.deepEqual(roundQuiesceScopeOf(core, 'other-round').leaseWindowOf([ORIGIN], ANY_UNIVERSE), {
-      kind: 'hop_lease',
-    })
-    assert.deepEqual(roundQuiesceScopeOf(core, SESSION).leaseWindowOf(['https://other.test'], ANY_UNIVERSE), {
-      kind: 'hop_lease',
-    })
+    assert.deepEqual(
+      roundQuiesceScopeOf(core, 'other-round').leaseWindowOf([ORIGIN], ANY_UNIVERSE),
+      {
+        kind: 'hop_lease',
+      },
+    )
+    assert.deepEqual(
+      roundQuiesceScopeOf(core, SESSION).leaseWindowOf(['https://other.test'], ANY_UNIVERSE),
+      {
+        kind: 'hop_lease',
+      },
+    )
     barrier.releaseLease(token)
   })
 
