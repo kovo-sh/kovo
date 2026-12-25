@@ -9,9 +9,10 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fingerprintLoginShell, PersonaAuthManager, reauthSucceeded } from '../src/server/boundary/auth/persona-auth.ts'
+import { fingerprintLoginShell, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { detectSessionExpiry, poolRefreshToReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
+import { expiredAt, reauthSucceeded } from './helpers/refresh-trigger.ts'
 
 const ORIGIN = 'https://gql.example.test'
 const GQL_PATH = '/graphql'
@@ -56,18 +57,18 @@ test('requestReauthOutcome returns typed outcomes instead of an erased false', a
   const allowlist = ['https://app.example.test']
   const session = (value: string) => ({ headerType: 'bearer', value, adapterUsed: 'json' }) as MintedPersonaSession
   try {
-    assert.deepEqual(await mgr.requestReauthOutcome('ghost'), { kind: 'skipped', reason: 'no_handler' })
+    assert.deepEqual(await mgr.requestReauthOutcome('ghost', expiredAt(1)), { kind: 'skipped', reason: 'no_handler' })
     const boom = Object.assign(new Error('secret-bearing message sk_live_abc'), { name: 'IdpTimeoutError' })
     mgr.registerSession('alice', { session: session('tok-a'), allowlist, refresh: async () => { throw boom } })
-    const failed = await mgr.requestReauthOutcome('alice')
+    const failed = await mgr.requestReauthOutcome('alice', expiredAt(1))
     assert.deepEqual(failed, { kind: 'failed', reason: 'refresh_failed' })
     assert.ok(!JSON.stringify(failed).includes('sk_live'), 'error messages never leak into the outcome')
-    assert.deepEqual(await mgr.requestReauthOutcome('alice'), { kind: 'skipped', reason: 'paced' })
-    assert.equal(await mgr.requestReauthOutcome('alice').then(reauthSucceeded), false, 'reauthSucceeded derives from the typed outcome')
+    assert.deepEqual(await mgr.requestReauthOutcome('alice', expiredAt(1)), { kind: 'skipped', reason: 'paced' })
+    assert.equal(await mgr.requestReauthOutcome('alice', expiredAt(1)).then(reauthSucceeded), false, 'reauthSucceeded derives from the typed outcome')
     mgr.registerSession('bob', { session: session('tok-b'), allowlist, refresh: async () => session('tok-b2') })
-    assert.deepEqual(await mgr.requestReauthOutcome('bob'), { kind: 'refreshed' })
+    assert.deepEqual(await mgr.requestReauthOutcome('bob', expiredAt(1)), { kind: 'refreshed' })
     const ac = new AbortController(); ac.abort()
-    assert.deepEqual(await mgr.requestReauthOutcome('bob', undefined, undefined, ac.signal), { kind: 'skipped', reason: 'aborted' })
+    assert.deepEqual(await mgr.requestReauthOutcome('bob', expiredAt(2), undefined, ac.signal), { kind: 'skipped', reason: 'aborted' })
     assert.equal(reauthSucceeded(poolRefreshToReauthOutcome('already-fresh')), true)
     assert.deepEqual(poolRefreshToReauthOutcome('circuit-open'), { kind: 'skipped', reason: 'circuit_open' })
     assert.deepEqual(poolRefreshToReauthOutcome('failed'), { kind: 'failed', reason: 'refresh_failed' })

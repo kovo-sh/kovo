@@ -1,6 +1,7 @@
 /**
- * Process-wide, per-persona refresh single-flight (`joinRunRefreshFlight`): the ONE refresh coordination primitive for
- * the session pool, the JSON bearer renewer and the browser-session renewer.
+ * Process-wide, per-persona refresh single-flight (`joinRunRefreshFlight`): the ONE credential flight of the JSON
+ * renewer and the browser-session renewer (per `secretPath`, isolation mints included), and the session keeper's
+ * per-login recovery flight. A credential re-login after a rejected grant runs outside the grant's flight.
  *
  * Each `authenticatePersona()` call builds its own refresh closure, so a closure-local in-flight guard cannot stop a
  * run's background refresher, a 401 reauth on another run, and a `control` isolation mint from replaying the same
@@ -103,7 +104,7 @@ function abortReason(signal: AbortSignal): Error {
     : new BrowserRefreshAbortedError('Persona refresh waiter detached.', { cause: signal.reason })
 }
 
-/** Stable single-flight key for one persona credential (or pool entry) and adapter family. */
+/** Stable single-flight key for one persona credential and adapter family. */
 export function personaRefreshFlightKey(adapter: string, persona: { id: string; secretPath?: string }): string {
   return `${adapter}:${persona.secretPath || `persona:${persona.id}`}`
 }

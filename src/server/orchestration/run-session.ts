@@ -255,24 +255,13 @@ function bootstrapSessionPersonas(
   const clones: PersonaSessionClone[] = []
   const personas = new Map<string, ResolvedPersona>()
   for (const [handle, persona] of resolved.entries()) {
-    let usedUnscoped = false
+    // The run's own pool entry, else the unscoped one; never another run's.
+    const scope = graph.personaAuth.sessions.has(handle, run.id) ? run.id : undefined
     const cloned = cloneWorkerPersona(
       persona,
       assignmentId,
-      (h, wid) => {
-        const scoped = graph.personaAuth.cloneSession(h, wid, run.id)
-        if (scoped) return scoped
-        const fallback = graph.personaAuth.cloneSession(h, wid)
-        if (fallback && !fallback.runId) {
-          usedUnscoped = true
-          return fallback
-        }
-        fallback?.dispose()
-        return null
-      },
-      h =>
-        graph.personaAuth.sessions.session(h, run.id) ??
-        (usedUnscoped ? graph.personaAuth.sessions.session(h) : null),
+      (h, wid) => graph.personaAuth.cloneSession(h, wid, scope),
+      h => graph.personaAuth.sessions.session(h, scope),
       run.id,
     )
     if (cloned) clones.push(cloned.clone)

@@ -39,6 +39,11 @@ export interface ResolvedJarKey {
 /** Assignment-key suffix of the run-scoped baseline persona jar. */
 export const RUN_SCOPED_PERSONA_JAR = 'persona_base'
 
+const FROZEN_FORK_ROLE = '@frozen-fork:'
+
+/** Whether a resolved jar role names a frozen fork (it replays one past session, whatever the live one becomes). */
+export const isFrozenForkRole = (role: string): boolean => role.includes(FROZEN_FORK_ROLE)
+
 /**
  * Optional structural isolation marker: `'isolated'` keeps a baseline persona request on its own
  * assignment-siloed jar (verification / ephemeral clones). Verification group roles
@@ -72,7 +77,7 @@ export function resolveJarKey(
   // A frozen fork is keyed by its source, so one frozen session never serves a clone of another source's jar.
   const role =
     req.frozenForkFromJarId !== undefined
-      ? `${groupRole}@frozen-fork:${req.frozenForkFromJarId}`
+      ? `${groupRole}${FROZEN_FORK_ROLE}${req.frozenForkFromJarId}`
       : req.forkFromRound === undefined
         ? groupRole
         : `${groupRole}@fork:${req.forkFromRound}`

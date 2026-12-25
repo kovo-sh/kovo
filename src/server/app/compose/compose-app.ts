@@ -8,7 +8,6 @@
  * this engine owns (so `Execution.stop()` closes only those).
  */
 import { PersonaAuthManager } from '../../boundary/auth/persona-auth.ts'
-import { reauthSucceeded } from '../../boundary/auth/session-liveness.ts'
 import { ScopedBrowser } from '../../boundary/browser/scoped-browser.ts'
 import type { RequestBroker } from '../../boundary/transport/broker.ts'
 import { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
@@ -81,20 +80,11 @@ function wireOwnedBroker(
   storage: Store,
   personaAuth: PersonaAuthManager,
 ): RequestBroker {
-  // The broker's caller signal bounds every re-auth; stale-generation dedup is the broker's persona custody generation.
+  // The caller's signal bounds only its wait; the trigger names the generation the rejected request carried.
   // Typed outcomes keep `no_handler` (no replayable refresh) distinct from a failed refresh for the persona custody.
-  broker.setReauth(async (personaHandle, runId, _origin, options) => {
-    const signal = options?.signal
-    const reauth = (scope: string | undefined) =>
-      personaAuth.requestReauthOutcome(personaHandle, undefined, scope, signal)
-    if (!runId || personaAuth.sessions.has(personaHandle, runId)) return reauth(runId)
-    const scoped = await reauth(runId)
-    if (reauthSucceeded(scoped)) return scoped
-    const probe = personaAuth.cloneSession(personaHandle)
-    if (!probe) return scoped
-    const isUnscoped = !probe.runId
-    probe.dispose()
-    return isUnscoped ? reauth(undefined) : scoped
+  broker.setReauth((personaHandle, runId, _origin, { trigger, signal }) => {
+    const scope = personaAuth.sessions.has(personaHandle, runId) ? runId : undefined
+    return personaAuth.requestReauthOutcome(personaHandle, trigger, scope, signal)
   })
   broker.setMintIsolatedSession(({ personaHandle, runId, origin, universe }) =>
     personaAuth.mintIsolatedPersonaSession(personaHandle, runId, { storage, origin, universe }),

@@ -3,7 +3,7 @@
  * (see `persona-auth-pool.ts` for its single-flight refresh coordination).
  */
 
-import { PersonaAuthError } from './persona-auth-types.ts'
+import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
   PersonaAuthStore,
@@ -15,7 +15,7 @@ import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import { resolveRunPersonas } from '../custody/vault.ts'
 import type { MintedPersonaSession } from '../custody/vault.ts'
-import { isPersonaRefreshCancellation } from './refresh-abort.ts'
+import { isPersonaRefreshCancellation, throwIfRefreshAborted } from './refresh-abort.ts'
 import {
   resolveStartupConcurrency,
   runBoundedParallel,
@@ -159,27 +159,25 @@ export async function startPersonaRunRefreshers(
                 // Storage may have closed during shutdown.
               }
             }
-            const runRefresh = async (
-              refreshSignal?: AbortSignal,
-            ): Promise<MintedPersonaSession | null> => {
+            // Bound to the run alone: a refresh caller that gives up waiting never cancels a renewal on the wire.
+            const runRefresh = async (): Promise<MintedPersonaSession | 'unchanged' | null> => {
               host.killSwitch.assertAllowed(tenantId)
-              const effectiveSignal =
-                refreshSignal && refreshSignal !== runController.signal
-                  ? AbortSignal.any([runController.signal, refreshSignal])
-                  : runController.signal
-              if (effectiveSignal.aborted) return null
+              const { signal: runSignal } = runController
+              throwIfRefreshAborted(runSignal, 'before it ran')
               const relogin = () =>
-                host.authenticatePersona(storage, projectId, persona.id, effectiveSignal, runId)
+                host.authenticatePersona(storage, projectId, persona.id, runSignal, runId)
               if (!reauthRefresh) await relogin()
               else {
                 try {
-                  await reauthRefresh(effectiveSignal)
+                  if ((await reauthRefresh(runSignal)) === 'unchanged') return 'unchanged'
                 } catch (err) {
                   // Kill-switch trips, cancellations and renewers that already ARE the login (`recovery: 'none'`)
-                  // propagate: the pool emits their single persona.refresh_failed without a duplicate attempt.
+                  // propagate: the pool emits their single persona.refresh_failed without a duplicate attempt. So does a
+                  // throttled grant: the pool waits as long as it asked, and the password never reaches that server.
                   if (
                     err instanceof KillSwitchTrippedError ||
-                    isPersonaRefreshCancellation(err, effectiveSignal) ||
+                    err instanceof PersonaRateLimitedError ||
+                    isPersonaRefreshCancellation(err, runSignal) ||
                     reauthRefresh.recovery === 'none'
                   )
                     throw err
@@ -209,10 +207,11 @@ export async function startPersonaRunRefreshers(
               )
               // A warm / imported snapshot already past its `expiresAt` refreshes NOW, not as a mid-scan expiry.
               if (host.sessionPool.isExpired(persona.handle, runId)) {
-                const outcome = await host.sessionPool.refresh(persona.handle, undefined, runId, {
-                  force: true,
-                  signal: runController.signal,
-                })
+                const outcome = await host.sessionPool.refresh(
+                  persona.handle,
+                  { kind: 'forced_remint', reason: 'preflight_expired' },
+                  runId,
+                )
                 storage.event(
                   runId,
                   'persona.session_expired_preflight',
@@ -245,10 +244,11 @@ export async function startPersonaRunRefreshers(
                 // Route periodic refresh through PersonaSessionPool single-flight so a concurrent
                 // 401 reauth and timer tick NEVER replay the same rotating refresh token.
                 void host.sessionPool
-                  .refresh(persona.handle, undefined, runId, {
-                    force: true,
-                    signal: runController.signal,
-                  })
+                  .refresh(
+                    persona.handle,
+                    { kind: 'forced_remint', reason: 'periodic_cadence' },
+                    runId,
+                  )
                   .catch(err => {
                     if (err instanceof KillSwitchTrippedError) {
                       stopOwn()

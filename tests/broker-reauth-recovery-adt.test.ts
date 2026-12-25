@@ -16,6 +16,8 @@ import {
   type PersonaReauthSurface,
   refreshBrokerPersonaHeadersForRetry,
 } from '../src/server/boundary/transport/broker-reauth-recovery.ts'
+import { UNATTRIBUTED_GENERATION } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { expiredAt } from './helpers/refresh-trigger.ts'
 
 const ORIGIN = 'https://app.reauth-recovery.example'
 const SURFACED = 'broker.persona_reauth.failed_surfaced'
@@ -46,6 +48,7 @@ function invoke(handler: BrokerReauthHandler, surface: PersonaReauthSurface) {
     personaHandle: 'alice',
     runId: 'run-adt',
     origin: ORIGIN,
+    trigger: expiredAt(1),
     signal: undefined,
     surface,
   })
@@ -65,6 +68,7 @@ function retry(
       personaHandle: 'alice',
       isolatedKey: null,
       servedIsolated: null,
+      servedGeneration: UNATTRIBUTED_GENERATION,
     },
     ...{
       isolatedSessions: new IsolatedSessionCache(),
@@ -82,8 +86,9 @@ function retry(
 test('every typed ReauthOutcome maps onto exactly one PersonaRecoveryOutcome', async () => {
   const { surface, events } = recordingSurface()
   const cases: Array<[ReauthOutcome, unknown]> = [
-    [{ kind: 'refreshed' }, { kind: 'recovered', rebuilt: null }],
-    [{ kind: 'already_fresh' }, { kind: 'recovered', rebuilt: null }],
+    [{ kind: 'refreshed' }, { kind: 'recovered', rebuilt: null, credential: 'rotated' }],
+    [{ kind: 'already_fresh' }, { kind: 'recovered', rebuilt: null, credential: 'current' }],
+    [{ kind: 'unchanged' }, { kind: 'failed', errorClass: null }],
     [{ kind: 'skipped', reason: 'no_handler' }, { kind: 'unconfigured' }],
     [{ kind: 'skipped', reason: 'aborted' }, { kind: 'aborted' }],
     [
@@ -142,6 +147,7 @@ test('retry path: recovered rebuilds headers; throw, no handler, and abort fail 
   assert.deepEqual(await ok.pending, {
     kind: 'recovered',
     rebuilt: { Authorization: 'Bearer fresh' },
+    credential: 'rotated',
   })
   assert.deepEqual(ok.cleared, [{ Authorization: 'Bearer fresh' }])
 
@@ -161,6 +167,7 @@ test('retry path: recovered rebuilds headers; throw, no handler, and abort fail 
       personaHandle: 'alice',
       isolatedKey: null,
       servedIsolated: null,
+      servedGeneration: UNATTRIBUTED_GENERATION,
     },
     ...{ isolatedSessions: new IsolatedSessionCache(), universe: CANONICAL_LOGIN, surface },
     rebuildSharedHeaders: () => assert.fail('no rebuild without a handler'),

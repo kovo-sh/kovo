@@ -25,6 +25,7 @@ import {
   labTemplate,
   personaBrokerLab,
 } from './helpers/persona-broker-lab.ts'
+import { UNATTRIBUTED_GENERATION } from '../src/server/boundary/auth/persona-auth-types.ts'
 
 const RUN = 'run-wire-keeper-refresh'
 const CLEARS_SID = { 'set-cookie': 'sid=; Max-Age=0; Path=/', location: '/login' }
@@ -50,6 +51,7 @@ function exchange(path: string): CustodyExchange {
     ...{ origin: LAB_ORIGIN, pathAndQuery: path, template: labTemplate(path), method: 'GET' },
     ...{ mutating: false, status: 302, startedAt: 10, callerAuthHeaders: [] },
     wireCookies: { sent: new Map([['sid', 'a1']]), jarAdopts: false },
+    servedGeneration: UNATTRIBUTED_GENERATION,
   }
 }
 

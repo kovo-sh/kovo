@@ -4,8 +4,8 @@
  *
  * The credential's form is read structurally (cookie pairs vs JWT/bearer), never from a vendor or framework
  * table. A JWT's own `iat`/`exp` claims schedule the refresh (`resolveRefreshCadence`, emitting
- * `auth.exp_refresh.scheduled`); each refresh re-reads custody, so an operator re-import is picked up, and an
- * expired credential fails closed instead of being replayed.
+ * `auth.exp_refresh.scheduled`); each refresh re-reads custody, so an operator re-import is picked up, an expired
+ * credential fails closed instead of being replayed, and one whose bytes did not change is `unchanged`, never renewed.
  */
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { AuthenticateResult, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
@@ -68,6 +68,8 @@ export async function importedLoginStrategy(
   tenantId?: string | null,
   persist = true,
 ): Promise<AuthenticateResult> {
+  /** The credential this strategy last minted (`null` before the login). */
+  let served: string | null = null
   const mint = (mintSignal?: AbortSignal) => {
     deps.killSwitch.assertAllowed(tenantId ?? null)
     if (mintSignal?.aborted) {
@@ -86,6 +88,8 @@ export async function importedLoginStrategy(
         `Imported credential for "${persona.handle}" expired at ${new Date(expiresAt).toISOString()}; re-import a fresh cookie or token.`,
       )
     }
+    const bytes = credential.headerType === 'bearer' ? credential.token : credential.cookieHeader
+    if (bytes === served) return 'unchanged'
     let session: MintedPersonaSession
     if (credential.headerType === 'bearer') {
       session = {
@@ -113,10 +117,13 @@ export async function importedLoginStrategy(
       }
     }
     deps.finishSession(custody.sessionPath, session, persist)
+    served = bytes
     return { session, values, expiresAt }
   }
 
   const initial = mint(signal)
+  if (initial === 'unchanged')
+    throw new PersonaAuthError('AUTH_FAILED', 'Imported credential login minted no session.')
   const refreshIntervalSec = refreshIntervalSecOf(
     'imported',
     resolveRefreshCadence('imported', {
@@ -131,18 +138,14 @@ export async function importedLoginStrategy(
     adapterUsed: 'imported',
     headerType: initial.session.headerType,
     ...(initial.expiresAt !== null ? { expiresAt: initial.expiresAt } : {}),
-    ...(refreshIntervalSec !== undefined
-      ? {
-          refreshIntervalSec,
-          // Re-minting the imported credential is this adapter's login: no distinct re-login to fall back to.
-          refresh: Object.assign(
-            async (refreshSignal?: AbortSignal) => {
-              mint(refreshSignal)
-            },
-            { recovery: 'none' as const },
-          ),
-        }
-      : {}),
+    ...(refreshIntervalSec !== undefined ? { refreshIntervalSec } : {}),
+    // Re-reading the imported credential is this adapter's login: no distinct re-login to fall back to.
+    refresh: Object.assign(
+      async (refreshSignal?: AbortSignal) => {
+        if (mint(refreshSignal) === 'unchanged') return 'unchanged' as const
+      },
+      { recovery: 'none' as const },
+    ),
     pageGets: [],
     session: initial.session,
   }

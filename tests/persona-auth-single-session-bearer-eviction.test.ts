@@ -22,6 +22,7 @@ import {
 } from '../src/server/boundary/transport/persona-credential-carrier.ts'
 import { siblingMintedCredential } from '../src/server/boundary/transport/persona-sibling-escrow.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { UNATTRIBUTED_GENERATION } from '../src/server/boundary/auth/persona-auth-types.ts'
 
 const RUN = 'run-iso-evict'
 const SHARED = `${RUN}\0m\0shared`
@@ -123,6 +124,7 @@ function exchange(
     mutating: method !== 'GET',
     status: opts.status,
     startedAt: opts.startedAt,
+    servedGeneration: UNATTRIBUTED_GENERATION,
     wireCookies: { sent: new Map(), jarAdopts: false },
     callerAuthHeaders: [],
   }
@@ -191,7 +193,9 @@ test('isolated bearer mint 6s after the last shared 2xx: single_session, header 
   w.set(16_200)
   const raced = exchange(p, app.origin, { template: '/api/feed', status: 401, startedAt: 15_900 })
   const recovered = await custody.recover(raced, 'http_401', sharedBefore, reauth, false, w.host)
-  assert.deepEqual(recovered, { kind: 'recovered', rebuilt: { Authorization: `Bearer ${minted}` } })
+  assert.deepEqual(recovered, {
+    ...{ kind: 'recovered', rebuilt: { Authorization: `Bearer ${minted}` }, credential: 'current' },
+  })
   assert.equal(relogins, 0, 'no shared re-login (no ping-pong eviction / 429 storm)')
   assert.equal(app.logins(), 2, 'exactly the shared + the one isolated login')
   assert.ok(!w.kinds().includes('broker.session_self_brick_quarantined'), 'zero quarantine')

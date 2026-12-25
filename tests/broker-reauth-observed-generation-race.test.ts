@@ -1,9 +1,8 @@
 /**
- * Broker re-auth stale-generation dedup is the persona auth custody generation (the pool-generation
- * `observedGeneration` baseline is deleted). Two requests depart under credential generation N; A's 401 refreshes
+ * Broker re-auth stale-generation dedup: the custody's heal clock, then the pool generation the request carried. Two requests depart under credential generation N; A's 401 refreshes
  * N -> N+1 (the custody records the heal). B's slower 401 was SENT before that heal: it is stale-generation evidence
  * and retries once on N+1 without a second upstream re-login (custody `stale_generation_retry`, or — when B's send
- * and the heal share a clock tick — the pool's `'already-fresh'` inside `minRefreshIntervalMs`).
+ * and the heal share a clock tick — the pool's `'already-fresh'` for the older generation B carried).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -14,6 +13,7 @@ import type { MintedPersonaSession, ResolvedPersona } from '../src/server/bounda
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import type { PersonaSessionRefreshOutcome } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { poolRefreshToReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
+import { expiredAt } from './helpers/refresh-trigger.ts'
 
 const APP_ORIGIN = 'https://app.observed-gen-race.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -87,9 +87,7 @@ test(
     const broker = new RequestBroker({
       resolve: async () => [PUBLIC_ADDR],
       reauth: async (handle, runId, _origin, options) => {
-        const outcome = await pool.refresh(handle, undefined, runId, {
-          ...(options?.signal ? { signal: options.signal } : {}),
-        })
+        const outcome = await pool.refresh(handle, options.trigger, runId, options)
         outcomes.push(outcome)
         return poolRefreshToReauthOutcome(outcome)
       },
@@ -159,12 +157,12 @@ test(
   { timeout: 2_000 },
   async t => {
     const { pool, grant } = setup()
-    assert.equal(await pool.refresh(HANDLE, 1), 'refreshed')
+    assert.equal(await pool.refresh(HANDLE, expiredAt(1)), 'refreshed')
     const outcomes: PersonaSessionRefreshOutcome[] = []
     const broker = new RequestBroker({
       resolve: async () => [PUBLIC_ADDR],
-      reauth: async (handle, runId) => {
-        const outcome = await pool.refresh(handle, undefined, runId)
+      reauth: async (handle, runId, _origin, { trigger }) => {
+        const outcome = await pool.refresh(handle, trigger, runId)
         outcomes.push(outcome)
         return poolRefreshToReauthOutcome(outcome)
       },
@@ -190,8 +188,8 @@ test(
     assert.equal(res.status, 401)
     assert.deepEqual(
       outcomes,
-      ['already-fresh'],
-      'inside minRefreshIntervalMs the pool answers already-fresh: one retry, no re-refresh',
+      ['paced'],
+      'the refreshed credential itself was rejected: paced, never reported fresh',
     )
     assert.equal(pool.refreshCount(HANDLE), 1)
   },
@@ -219,7 +217,7 @@ function deferredRefreshPool() {
 
 test('an in-flight refresh settling after rotate() never overwrites the rotated credential', async () => {
   const { pool, release } = deferredRefreshPool()
-  const pending = pool.refresh(HANDLE, 1, 'run-r')
+  const pending = pool.refresh(HANDLE, expiredAt(1), 'run-r')
   const rotatedGen = pool.rotate(HANDLE, tokenSession('tok_adopted_cccccccc'), 'run-r')
   release(tokenSession('tok_stale_refresh_dddd'))
   assert.equal(await pending, 'already-fresh', 'caller retries on the rotated credential')
@@ -230,11 +228,11 @@ test('an in-flight refresh settling after rotate() never overwrites the rotated 
 
 test('a superseded in-flight refresh failure is not charged to the rotated credential', async () => {
   const { pool, release, calls } = deferredRefreshPool()
-  const pending = pool.refresh(HANDLE, 1, 'run-r')
+  const pending = pool.refresh(HANDLE, expiredAt(1), 'run-r')
   const gen = pool.rotate(HANDLE, tokenSession('tok_adopted_cccccccc'), 'run-r')!
   release(null)
   assert.equal(await pending, 'already-fresh')
-  const next = pool.refresh(HANDLE, gen, 'run-r')
+  const next = pool.refresh(HANDLE, expiredAt(gen), 'run-r')
   assert.equal(calls(), 2, 'no backoff charged: the rotated credential refreshes immediately')
   release(tokenSession('tok_gen3_eeeeeeee'))
   assert.equal(await next, 'refreshed')

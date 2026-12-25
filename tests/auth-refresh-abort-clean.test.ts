@@ -28,7 +28,7 @@ import {
   type PlaywrightPageLike,
   type PlaywrightStorageState,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
-import { PersonaAuthManager, PersonaSessionPool, reauthSucceeded } from '../src/server/boundary/auth/persona-auth.ts'
+import { PersonaAuthManager, PersonaSessionPool } from '../src/server/boundary/auth/persona-auth.ts'
 import {
   BrowserRefreshAbortedError,
   isBrowserRefreshAbortedError,
@@ -39,6 +39,7 @@ import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { Store } from '../src/server/store.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
+import { PERIODIC, reauthSucceeded } from './helpers/refresh-trigger.ts'
 
 const APP_ORIGIN = 'https://app.refresh-abort.example'
 const PUBLIC_ADDR = '93.184.216.34'
@@ -308,13 +309,13 @@ test('PersonaSessionPool: aborted refresh emits no onRefreshError and no backoff
     onRefreshError: err => { errors.push(err) },
   }, 'run-1')
 
-  assert.equal(await pool.refresh('user-a', undefined, 'run-1', { force: true }), 'failed')
+  assert.equal(await pool.refresh('user-a', PERIODIC, 'run-1'), 'aborted')
   assert.equal(errors.length, 0, 'cancellation must not invoke onRefreshError')
   // No backoff/circuit penalty: the next refresh is attempted immediately (not paced).
   behavior = 'fail'
-  assert.equal(await pool.refresh('user-a', undefined, 'run-1', { force: true }), 'failed')
+  assert.equal(await pool.refresh('user-a', PERIODIC, 'run-1'), 'failed')
   assert.equal(errors.length, 1, 'genuine failure must still invoke onRefreshError')
-  assert.equal(await pool.refresh('user-a', undefined, 'run-1', { force: true }), 'paced', 'genuine failure still backs off')
+  assert.equal(await pool.refresh('user-a', PERIODIC, 'run-1'), 'paced', 'genuine failure still backs off')
 })
 
 // ---------------------------------------------------------------------------
@@ -383,7 +384,7 @@ test('stopRunRefreshers mid-refresh is an idempotent clean cancellation: zero pe
   mode = 'hang-until-closed'
   fake.resetGotoWaiter()
   fake.log.length = 0
-  const reauth = mgr.requestReauthOutcome('user-a', undefined, runId).then(reauthSucceeded)
+  const reauth = mgr.requestReauthOutcome('user-a', PERIODIC, runId).then(reauthSucceeded)
   await fake.waitForGoto()
 
   mgr.stopRunRefreshers(runId, 'run')
@@ -415,7 +416,7 @@ test('genuine non-aborted refresh failure still emits exactly one persona.refres
 
   await mgr.startRunRefreshers(storage, runId, projectId, [personaId])
   mode = 'timeout'
-  assert.equal(await mgr.requestReauthOutcome('user-a', undefined, runId).then(reauthSucceeded), false)
+  assert.equal(await mgr.requestReauthOutcome('user-a', PERIODIC, runId).then(reauthSucceeded), false)
 
   const events = refreshFailedEvents(storage, runId)
   assert.equal(events.length, 1, 'real refresh failures must keep warning the operator')
@@ -439,7 +440,7 @@ test('browser_session refresh rejection is surfaced once without a duplicate re-
   assert.equal(result!.refresh?.recovery, 'none')
   const launchesBefore = fake.launchCalls
   mode = 'timeout'
-  assert.equal(await mgr.requestReauthOutcome('user-a', undefined, runId).then(reauthSucceeded), false)
+  assert.equal(await mgr.requestReauthOutcome('user-a', PERIODIC, runId).then(reauthSucceeded), false)
 
   assert.equal(fake.launchCalls - launchesBefore, 1, 'a failed refresh must not be re-run as a relogin fallback')
   const events = refreshFailedEvents(storage, runId)
@@ -449,7 +450,7 @@ test('browser_session refresh rejection is surfaced once without a duplicate re-
   // Clean twin: a working refresh still re-mints exactly once with no warning.
   mode = 'ok'
   const okBefore = fake.launchCalls
-  assert.equal(await mgr.requestReauthOutcome('user-a', undefined, runId).then(reauthSucceeded), true)
+  assert.equal(await mgr.requestReauthOutcome('user-a', PERIODIC, runId).then(reauthSucceeded), true)
   assert.equal(fake.launchCalls - okBefore, 1)
   assert.equal(refreshFailedEvents(storage, runId).length, 1)
 })

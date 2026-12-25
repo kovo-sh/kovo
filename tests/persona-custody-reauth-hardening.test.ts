@@ -50,6 +50,7 @@ import { loopbackLoginProject } from './helpers/persona-loopback-login-lab.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { UNATTRIBUTED_GENERATION } from '../src/server/boundary/auth/persona-auth-types.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -306,6 +307,7 @@ test('3. one shared re-auth flight heals the custody once; a joiner of another o
       ...{ pathAndQuery: '/api/orders', template: `${exchangeOrigin}/api/orders`, method: 'GET' },
       ...{ mutating: false, status: 401, startedAt: 40_000, callerAuthHeaders: [] },
       wireCookies: { sent: new Map(), jarAdopts: false },
+      servedGeneration: UNATTRIBUTED_GENERATION,
     }
     return runPersonaSessionSentinel({
       ...{ keeper, custody, exchange, signal: { expired: true, reason: 'http_401' }, lease: null },
@@ -315,7 +317,7 @@ test('3. one shared re-auth flight heals the custody once; a joiner of another o
       refresh: async () => {
         refreshes += 1
         await held
-        return recoveredWith({ Authorization: 'Bearer leader-origin-token' })
+        return recoveredWith({ Authorization: 'Bearer leader-origin-token' }, 'rotated')
       },
       callerSignal: undefined,
       initialOrigin: exchangeOrigin,
@@ -330,8 +332,8 @@ test('3. one shared re-auth flight heals the custody once; a joiner of another o
   release()
   const [l, same, other] = await Promise.all([leader, sameOrigin, otherOrigin])
   assert.equal(refreshes, 1, 'single-flighted')
-  assert.deepEqual(l, recoveredWith({ Authorization: 'Bearer leader-origin-token' }))
-  assert.deepEqual(same, recoveredWith({ Authorization: 'Bearer leader-origin-token' }))
+  assert.deepEqual(l, recoveredWith({ Authorization: 'Bearer leader-origin-token' }, 'rotated'))
+  assert.deepEqual(same, recoveredWith({ Authorization: 'Bearer leader-origin-token' }, 'rotated'))
   assert.deepEqual(
     other,
     recoveredWith(null),
@@ -364,6 +366,7 @@ test('3b. a run-bound recover caller joining a broker-wide flight on the same ke
     ...{ pathAndQuery: '/api/orders', template: 'http://app-a.test/api/orders', method: 'GET' },
     ...{ mutating: false, status: 401, startedAt: 40_000, callerAuthHeaders: [] },
     wireCookies: { sent: new Map(), jarAdopts: false },
+    servedGeneration: UNATTRIBUTED_GENERATION,
   }
   const sentinel = () =>
     runPersonaSessionSentinel({
@@ -373,7 +376,7 @@ test('3b. a run-bound recover caller joining a broker-wide flight on the same ke
       personaHeaders: { Authorization: 'Bearer stale' },
       refresh: async () => {
         await held
-        return recoveredWith({ Authorization: 'Bearer healed' })
+        return recoveredWith({ Authorization: 'Bearer healed' }, 'rotated')
       },
       callerSignal: undefined,
       initialOrigin: 'http://app-a.test',
@@ -386,16 +389,16 @@ test('3b. a run-bound recover caller joining a broker-wide flight on the same ke
   const reauth: PersonaReauth = { kind: 'static_unrecoverable', reason: 'no_refresh_handler' }
   custody.bindings.set(runKey, {
     reauth: new Map([['member', reauth]]),
-    pool: {} as never,
+    pool: new PersonaSessionPool(),
   })
   const recoverJoiner = sentinel()
   await new Promise(r => setTimeout(r, 5))
   release()
   const [b, a] = await Promise.all([broker, recoverJoiner])
-  assert.deepEqual(b, recoveredWith({ Authorization: 'Bearer healed' }))
+  assert.deepEqual(b, recoveredWith({ Authorization: 'Bearer healed' }, 'rotated'))
   assert.deepEqual(
     a,
-    recoveredWith({ Authorization: 'Bearer healed' }),
+    recoveredWith({ Authorization: 'Bearer healed' }, 'rotated'),
     'the recover-path joiner reads the shared flight result, never drops the heal',
   )
 })

@@ -19,6 +19,7 @@ import {
   token,
   unproven,
 } from './helpers/issued-session-header-proof-fixtures.ts'
+import { PERIODIC } from './helpers/refresh-trigger.ts'
 
 const JUNK = [{ name: 'locale', value: 'en' }]
 
@@ -336,14 +337,14 @@ test('G5-K1 a throttled replay stops at once, and is retried after the wait the 
     },
   })
   const errors: unknown[] = []
-  assert.equal(await pool.refresh('ada', undefined, undefined, { force: true }), 'failed')
+  assert.equal(await pool.refresh('ada', PERIODIC), 'failed')
   await lab.signIn().catch((err: unknown) => errors.push(err))
   assert.ok(errors[0] instanceof PersonaRateLimitedError)
   throttled = false
   now += 6_999
-  assert.equal(await pool.refresh('ada', undefined, undefined, { force: true }), 'paced')
+  assert.equal(await pool.refresh('ada', PERIODIC), 'paced')
   now += 1
-  assert.equal(await pool.refresh('ada', undefined, undefined, { force: true }), 'refreshed')
+  assert.equal(await pool.refresh('ada', PERIODIC), 'refreshed')
   assert.ok(callerOf({ 'x-session': lab.header()!['x-session'] }))
 })
 

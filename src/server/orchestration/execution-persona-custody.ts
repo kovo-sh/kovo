@@ -1,8 +1,9 @@
 /**
  * Production `Execution` run persona custody (parity with the in-process engine cell seam): ONE
  * `RunPersonaCustodyBinding` per run binds the run's shared persona custody to the persona session pool, so an adopted
- * credential (rotation escrow / re-mint) rotates the pool entry every worker clone reads, and a persona `2xx` proves
- * the pool's current generation (`noteSuccess` resets the refresh-failure streak a re-auth charged).
+ * credential (rotation escrow / re-mint) rotates the pool entry every worker clone reads, a persona `2xx` proves the
+ * generation it carried (`noteSuccess` resets the refresh-failure streak a re-auth charged), and every pool renewal
+ * (periodic timer included) heals the custody and clears the run's stale session jars.
  *
  * The binding carries NO run-bound `PersonaReauth`: a production persona re-authenticates through the ONE broker-wide
  * re-auth handler (`compose-app.ts` `wireOwnedBroker` -> `PersonaAuthManager.requestReauthOutcome`); a persona the
