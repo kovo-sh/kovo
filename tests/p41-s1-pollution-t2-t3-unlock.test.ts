@@ -7,19 +7,16 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
-import { leadSnapshotSource } from '../src/server/orchestration/judged-lead-snapshots.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { projectSourceCase } from '../src/server/verify/policy-corroboration/source-only-case.ts'
-import {
-  authorityFlipReader,
+import { NO_RUN_AUTHORITY, type RunAuthority, authorityFlipReader,
   authorityFlipsOf,
   flipReaching,
   PERSONA_AUTHORITY_CHANGED,
   SEALED_GRANT_BEFORE_PROBE,
   statePollutionOf,
-  type AuthorityRow,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+  type AuthorityRow, } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   selectUnifiedReviewCandidates,
@@ -31,6 +28,7 @@ import type {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { bodylessExchange, wireSummariesOf } from './helpers/run-wire-summaries.ts'
+import { reviewedWitness, leadWitness } from './helpers/lead-witness.ts'
 
 const ORIGIN = 'http://app-a.test'
 const DOC = '/api/docs/7'
@@ -112,7 +110,7 @@ describe('1. a grant before the probe', () => {
     ]
     for (const f of unrelated) {
       const name = `${f.method} ${f.path}`
-      assert.equal(statePollutionOf(capsule([f])), null, name)
+      assert.equal(statePollutionOf(capsule([f]), NO_RUN_AUTHORITY), null, name)
       assert.equal(settle(capsule([f])), 'live_effect', name)
     }
   })
@@ -124,7 +122,7 @@ describe('1. a grant before the probe', () => {
       fact('g', 'member_a', 'GET', '/api/invitations/zq81', 200, { doc: 7 }),
     ])
       assert.equal(
-        statePollutionOf(capsule([f])),
+        statePollutionOf(capsule([f]), NO_RUN_AUTHORITY)?.code,
         SEALED_GRANT_BEFORE_PROBE,
         `${f.method} ${f.path}`,
       )
@@ -150,7 +148,7 @@ const flipOn = (path: string, who = 'member_a'): readonly AuthorityRow[] => [
 
 describe('2. a persona authority flip', () => {
   const reaches = (path: string, read: KisFact): boolean =>
-    flipReaching(authorityFlipsOf(flipOn(path)), [read]) !== undefined
+    flipReaching(authorityFlipsOf(flipOn(path)), [read], () => undefined) !== undefined
   const read = (path: string, who = 'member_a', extra: Partial<KisFact> = {}): KisFact =>
     fact('r', who, 'GET', path, 200, { id: 1 }, extra)
 
@@ -206,27 +204,18 @@ describe('2. a persona authority flip', () => {
     const judge = (
       rows: readonly AuthorityRow[],
       sealed: KernelInputSnapshotV1 = capsule(),
-    ): KernelInputSnapshotV1 => {
-      const lead = { kisSnapshotId: 'kis-1', admitClass: 'premise_gap', evidence: {} }
-      const source = leadSnapshotSource({
-        runId: 'run-1',
-        leads: [lead],
-        personas: new Map(),
-        storage: {
-          findingsRepo: { listRunBrokerOriginRows: () => rows },
-          getExchange: bodylessExchange,
-          listKernelInputSnapshots: () => [{ id: 'kis-1', snapshotJson: JSON.stringify(sealed) }],
-          createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
-        },
-      } as unknown as Parameters<typeof leadSnapshotSource>[0])
-      const snapshot = source.snapshotOf(lead as unknown as StoredVerificationLead)
-      source.dispose()
-      assert.ok(snapshot)
-      return snapshot
+    ) => {
+      const storage = {
+        findingsRepo: { listRunBrokerOriginRows: () => rows },
+        getExchange: bodylessExchange,
+        listKernelInputSnapshots: () => [{ id: 'kis-1', snapshotJson: JSON.stringify(sealed) }],
+        createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
+      }
+      return reviewedWitness(storage, 'run-1', { kisSnapshotId: 'kis-1', admitClass: 'premise_gap' })
     }
-    assert.equal(statePollutionOf(judge(flipOn(DOC))), PERSONA_AUTHORITY_CHANGED)
-    assert.equal(statePollutionOf(judge(flipOn('/api/billing/2'))), null)
-    assert.equal(statePollutionOf(judge(flipOn(DOC, 'member_b'))), null)
+    assert.equal(judge(flipOn(DOC)).pollution?.code, PERSONA_AUTHORITY_CHANGED)
+    assert.equal(judge(flipOn('/api/billing/2')).pollution, null)
+    assert.equal(judge(flipOn(DOC, 'member_b')).pollution, null)
     // A lead on one sub-collection keeps its live effect when only a sibling flipped, and loses it when its own did.
     const invoices = '/api/orgs/1/invoices'
     const onInvoices = capsule(
@@ -237,12 +226,13 @@ describe('2. a persona authority flip', () => {
       ],
     )
     const sibling = judge(flipOn('/api/orgs/1/projects'), onInvoices)
-    assert.equal(statePollutionOf(sibling), null)
-    assert.equal(settle(sibling), 'live_effect')
+    assert.equal(sibling.pollution, null)
+    assert.equal(sibling.wire.kind, 'live_effect')
     const own = judge(flipOn(invoices), onInvoices)
-    assert.equal(statePollutionOf(own), PERSONA_AUTHORITY_CHANGED)
-    assert.notEqual(settle(own), 'live_effect')
-    const [entry] = intakeOf([judge(flipOn(DOC))])
+    assert.equal(own.pollution?.code, PERSONA_AUTHORITY_CHANGED)
+    assert.notEqual(own.wire.kind, 'live_effect')
+    const flips = authorityFlipReader(flipOn(DOC).map((r, i) => ({ ...r, id: `x${i}` })))
+    const [entry] = intakeOf([capsule()], {}, { flips, sealedTaints: [] })
     const { unproved, brief } = sourceReviewOf(entry)
     const event = `GET ${DOC} answered one persona 403, then 200, across a served write`
     for (const text of [unproved, brief]) assert.ok(text.includes(event), text)
@@ -313,6 +303,7 @@ describe('2b. each fork has its own authority timeline', () => {
 function intakeOf(
   readable: readonly KernelInputSnapshotV1[],
   over: Partial<StoredVerificationLead> = {},
+  authority: RunAuthority = NO_RUN_AUTHORITY,
 ): readonly ReviewIntake[] {
   const lead = {
     id: 'lead-1',
@@ -330,13 +321,13 @@ function intakeOf(
     {
       leads: [lead],
       witnessesOf: () => ({
-        readable: readable.map((snapshot, i) => ({
-          kisSnapshotId: i === 0 ? lead.kisSnapshotId : `kis-${i + 1}`,
-          snapshot,
-        })),
+        readable: readable.map((snapshot, i) =>
+          leadWitness(lead, snapshot, i === 0 ? lead.kisSnapshotId : `kis-${i + 1}`),
+        ),
         complete: true,
       }),
       observedDenialsOf: () => [],
+      authority,
       effects: WIRE_ONLY,
       secrets: SECRETS,
       personaLabelOf: () => null,
@@ -399,7 +390,10 @@ describe('3. a polluted lead is demoted to source_only', () => {
     assert.equal(refusalOf(capsule([grant], [PROBE, anonymous])), 'anonymous_public_object')
     assert.equal(refusalOf(capsule([grant], [{ ...PROBE, status: 403 }])), 'probe_not_served')
     // An explore read has no sealed capsule for a Tier 3 row to name: it stays an internal lead.
-    const explore = { kisSnapshotId: null, admitClass: 'explore_unproved', rejectCode: null }
+    const explore = {
+      ...{ kisSnapshotId: null, admitClass: 'explore_unproved', rejectCode: null },
+      exchangeIds: [PROBE.exchangeId],
+    }
     assert.equal(refusalOf(polluted, explore), 'intervening_state_pollution')
   })
 })

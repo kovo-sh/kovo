@@ -63,6 +63,7 @@ import {
   startDecoyZooFixture,
   type DecoyPattern,
 } from './helpers/universal-prove-loopback.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -325,12 +326,13 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
         const summary = await runTier2JudgedPass({
           onAbstain: () => undefined,
           source: NO_SOURCE_FACTS,
+          authority: NO_RUN_AUTHORITY,
           effects: WIRE_ONLY,
           lanes: 4,
           repo,
           leads,
-          snapshotOf: l =>
-            l.kisSnapshotId === null ? null : (snapshots.get(l.kisSnapshotId) ?? null),
+          snapshotOf: (_, w) =>
+            w.kind === 'sealed' ? (snapshots.get(w.kisSnapshotId) ?? null) : null,
           observedDenialsOf: denialsOf,
           personaLabelOf: () => null,
           record: l => void recorded.push(l.id),

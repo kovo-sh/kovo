@@ -111,6 +111,8 @@ import {
   type MockRequestContext,
 } from './sim/mock-provider.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { leadWitness } from './helpers/lead-witness.ts'
 
 const FLASH = 'deepseek/deepseek-v4.1-flash-1017'
 const VERDICT = 'submit_verdict'
@@ -851,6 +853,7 @@ describe('intake exclusions and limits', () => {
         leads,
         witnessesOf: () => ({ readable, complete }),
         observedDenialsOf: () => [],
+        authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,
         secrets: [],
         personaLabelOf: () => null,
@@ -866,7 +869,7 @@ describe('intake exclusions and limits', () => {
   ) =>
     entriesOf(
       leads,
-      snapshots.map((s, i) => ({ kisSnapshotId: `kis-${i + 1}`, snapshot: s })),
+      snapshots.map((s, i) => leadWitness(leads[0]!, s, `kis-${i + 1}`)),
       source,
       complete,
     ).map(e => {
@@ -990,7 +993,7 @@ describe('intake exclusions and limits', () => {
     const boardOf = (snapshot: KernelInputSnapshotV1, oracles: readonly (string | null)[]) => {
       const [sealed, ...board] = entriesOf(
         [leadOf('safety_blocked_destructive')],
-        [{ kisSnapshotId: 'kis-1', snapshot }],
+        [leadWitness(leadOf('safety_blocked_destructive'), snapshot, 'kis-1')],
         {
           boardLeads: oracles.map(oracle => ({
             id: `post-${oracle}`,
@@ -1042,24 +1045,25 @@ describe('intake exclusions and limits', () => {
         f.exchangeId === snapshot.claims.probe ? { ...f, status } : f,
       ),
     })
-    const refused: LeadWitness = { kisSnapshotId: 'kis-7', snapshot: withProbeStatus(409) }
-    const served: LeadWitness = { kisSnapshotId: 'kis-9', snapshot }
-    const anonymous: LeadWitness = {
-      kisSnapshotId: 'kis-11',
-      snapshot: {
-        ...snapshot,
-        facts: [
-          ...snapshot.facts,
-          { ...kx('anon', 9, 'POST', ROTATE, null, 200, { ok: true }), seq: 9 },
-        ],
-      },
-    }
+    const own = leadOf('premise_gap')
+    const witnessOf = (id: string, s: KernelInputSnapshotV1): LeadWitness => leadWitness(own, s, id)
+    const refused: LeadWitness = witnessOf('kis-7', withProbeStatus(409))
+    const served: LeadWitness = witnessOf('kis-9', snapshot)
+    const anonymous = witnessOf('kis-11', {
+      ...snapshot,
+      facts: [
+        ...snapshot.facts,
+        { ...kx('anon', 9, 'POST', ROTATE, null, 200, { ok: true }), seq: 9 },
+      ],
+    })
+    const idOf = ({ ref }: LeadWitness): string | null =>
+      ref.kind === 'sealed' ? ref.kisSnapshotId : null
     for (const admitClass of ['premise_gap', 'structural_block', 'safety_blocked_destructive'])
       for (const pair of [
         [refused, served],
         [served, refused],
       ]) {
-        const lead = leadOf(admitClass, pair[0]!.kisSnapshotId)
+        const lead = leadOf(admitClass, idOf(pair[0]!))
         const [entry] = entriesOf([lead], pair)
         assert.ok(entry?.kind === 'source_review' && entry.case.origin.kind === 'kernel_reject')
         assert.equal(entry.case.origin.witness.kisSnapshotId, 'kis-9')
@@ -1067,7 +1071,7 @@ describe('intake exclusions and limits', () => {
       }
     // Clean twin: no served witness is no review, and one public object vetoes the lead in any order.
     const reasonOf = (...witnesses: LeadWitness[]) => {
-      const [entry] = entriesOf([leadOf('premise_gap', witnesses[0]!.kisSnapshotId)], witnesses)
+      const [entry] = entriesOf([leadOf('premise_gap', idOf(witnesses[0]!))], witnesses)
       assert.ok(entry?.kind === 'refused', entry?.kind)
       return entry.refusal.reason
     }
@@ -1294,6 +1298,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
           },
           spanClaims: { verify: async () => ({ kind: 'consistent' }) },
         },
+        authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,
         personaLabelOf: () => null,
         record: () => assert.fail('no live effect exists'),
@@ -1343,6 +1348,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
           },
         },
       },
+      authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       personaLabelOf: () => null,
       record: () => assert.fail('no live effect exists'),
@@ -1395,7 +1401,8 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         repo: await stageAppRepo(item.app, mkdtempSync(join(dir, 'app-'))),
         // The sibling comes first: queue order, not lead order, decides who waits.
         leads: [sibling, sealed],
-        snapshotOf: l => (l.kisSnapshotId === 'served-only' ? servedOnlyCapsule(live) : live),
+        snapshotOf: (_, w) =>
+          w.kind === 'sealed' && w.kisSnapshotId === 'served-only' ? servedOnlyCapsule(live) : live,
         observedDenialsOf: () => [],
         source: { ...NO_SOURCE_FACTS, approvedOrigins: [g4OriginOf(item.app)] },
         attorney: {
@@ -1407,6 +1414,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
           },
           spanClaims: { verify: async () => ({ kind: 'consistent' }) },
         },
+        authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,
         personaLabelOf: () => null,
         record: () => undefined,

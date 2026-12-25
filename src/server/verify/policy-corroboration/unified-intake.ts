@@ -30,7 +30,7 @@
  * `tsc` error, not a convention. Sealed cases take their host draws before any source-only
  * case, so no co-resident lead or post moves a byte of their brief.
  */
-import { isLeadAdmitClass, type LeadAdmitClass } from '../../../lead.ts'
+import { isLeadAdmitClass, type LeadAdmitClass, type StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { DbEffectBearing } from '../../core/ports/sealed-effect-witness.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
@@ -50,17 +50,20 @@ import type { WithholdsPriorJudgment } from './blindness.ts'
 import {
   defenseCaseDocOf,
   probeObjectSiblingDenied,
+  routedCaseLeadOf,
+  type CaseLead,
   type DefenseCaseDoc,
   type ObservedDenialFact,
 } from './case-file.ts'
 import type { HostDraw } from './host-draw.ts'
-import { statePollutionEventsOf, statePollutionOf } from './state-pollution.ts'
+import type { RunAuthority } from './state-pollution.ts'
 import {
-  thinWireEffectOf,
+  settleWitnessEffect,
   type LiveEffectWitness,
   type SealedEffectSource,
   type ThinWireRefusalReason,
   type ThinWireSettlement,
+  type WitnessSettlement,
 } from './thin-wire-effect.ts'
 import type { SourceEvidenceWireWitness } from './tier3-verdict-mint.ts'
 import {
@@ -104,7 +107,7 @@ export interface SourceReviewSubject extends ReviewedOperationRef {
 
 /**
  * Whether the run itself changed a grant, a role or the state under test around the recorded probe. `events` are raw
- * redacted wire facts (`statePollutionEventsOf`), safe to show the reviewer: no reject code, no persona handle.
+ * redacted wire facts (`PollutionFact.events`), safe to show the reviewer: no reject code, no persona handle.
  */
 export type RunInterference =
   | { readonly kind: 'none' }
@@ -204,9 +207,9 @@ export interface SourceReviewFactsOfRun {
   readonly approvedOrigins: readonly string[]
 }
 
-/** One sealed witness and the id it is stored under (`null`: an `explore_unproved` read, which seals no capsule). */
+/** One witness as its lead names it (with the provenance of its own attempt) and its capsule, read back. */
 export interface LeadWitness {
-  readonly kisSnapshotId: string | null
+  readonly ref: StoredWitnessRef
   readonly snapshot: KernelInputSnapshotV1
 }
 
@@ -222,14 +225,17 @@ export interface UnifiedIntakeInput {
   readonly witnessesOf: (lead: StoredVerificationLead) => LeadWitnesses
   readonly observedDenialsOf: (lead: StoredVerificationLead) => readonly ObservedDenialFact[]
   readonly effects: SealedEffectSource
+  /** What the run did to its principals' authority; every witness is settled under it, once. */
+  readonly authority: RunAuthority
   readonly secrets: readonly NamedSecret[]
   readonly personaLabelOf: (handle: string) => string | null
   readonly source: SourceReviewFactsOfRun
 }
 
-/** A witness, what its wire settled (once), and whether the actor was refused its probed object elsewhere. */
-interface SettledWitness extends LeadWitness {
-  readonly wire: ThinWireSettlement
+/** A witness, what it settled (once), and whether the actor was refused its probed object elsewhere. */
+interface SettledWitness extends LeadWitness, WitnessSettlement {
+  /** The lead under the declared route this witness's probe names. */
+  readonly caseLead: CaseLead
   readonly denied: boolean
 }
 
@@ -336,11 +342,15 @@ function decideLead(
   const [own, ...alternates] = readable
   if (own === undefined) return { kind: 'snapshot_unresolved', lead }
   const observedDenials = input.observedDenialsOf(lead)
-  const settle = (w: LeadWitness): SettledWitness => ({
-    ...w,
-    wire: thinWireEffectOf(w.snapshot, input.effects),
-    denied: probeObjectSiblingDenied(observedDenials, w.snapshot, lead),
-  })
+  const settle = (w: LeadWitness): SettledWitness => {
+    const caseLead = routedCaseLeadOf(lead, w.snapshot, input.source.routes)
+    return {
+      ...w,
+      ...settleWitnessEffect(w.snapshot, input.effects, input.authority),
+      caseLead,
+      denied: probeObjectSiblingDenied(observedDenials, w.snapshot, caseLead),
+    }
+  }
   const settled = [settle(own), ...alternates.map(settle)] as const
   const witness = argumentWitnessOf(settled)
   // One vetoed witness vetoes the lead: a cleaner attempt on the same operation never argues around it.
@@ -354,21 +364,21 @@ function decideLead(
       ? { kind: 'unproved', lead, witness, complete, unproved: why, interference }
       : { kind: 'refused', lead, refusal: veto }
   // One polluted witness keeps the lead out of Tier 2: a cleaner attempt on the same operation never argues around it.
-  const polluted = readable.find(w => statePollutionOf(w.snapshot) !== null)?.snapshot
-  if (polluted !== undefined && lead.kisSnapshotId !== null) {
+  const [pollution] = settled.flatMap(w => w.pollution ?? [])
+  if (pollution !== undefined && lead.kisSnapshotId !== null) {
     const obtained = settled.some(
       ({ wire }) => wire.kind !== 'refused' || wire.reason === 'intervening_state_pollution',
     )
     if (obtained || unsettleable) {
-      const events = statePollutionEventsOf(polluted).map(e => redact(e, input.secrets))
+      const events = pollution.events.map(e => redact(e, input.secrets))
       return unproved(
-        `The run changed a grant, role or the state under test (${statePollutionOf(polluted)}), so the recorded ` +
+        `The run changed a grant, role or the state under test (${pollution.code}), so the recorded ` +
           `exchanges prove no policy violation: ${events.join('; ') || 'the verdict names no exchange'}.`,
         { kind: 'state_changed', events },
       )
     }
   }
-  const { snapshot, wire: thinWire } = witness
+  const { snapshot, wire: thinWire, caseLead } = witness
   switch (thinWire.kind) {
     case 'refused':
       return unsettleable
@@ -386,7 +396,7 @@ function decideLead(
         case: {
           kind: 'sealed_effect',
           doc: defenseCaseDocOf({
-            lead,
+            lead: caseLead,
             snapshot,
             secrets: input.secrets,
             draw,
@@ -428,7 +438,7 @@ const excluded = (sourceLeadRef: string, reason: SourceReviewExclusion): SourceD
 })
 
 /** `a` names exactly the operation `b` does (a source-only review settles no operation its key merely covers). */
-const isExactlyOperation = (a: ReviewedOperationRef, b: ReviewedOperationRef): boolean =>
+export const isExactlyOperation = (a: ReviewedOperationRef, b: ReviewedOperationRef): boolean =>
   normalizeOrigin(a.origin) === normalizeOrigin(b.origin) && a.operationKey === b.operationKey
 
 /** The exclusion a question settled on the operation outside this pass earns, or `null`. */
@@ -449,12 +459,13 @@ function settledExclusionOf(
 }
 
 function sourceCaseOfLead(source: SourceReviewFactsOfRun, u: UnprovedLead): SourceDecision {
-  const { id, rejectCode, vulnClass } = u.lead
-  const { kisSnapshotId, snapshot } = u.witness
-  const admitClass = admitClassOf(u.lead)
+  const { id, vulnClass } = u.lead
+  const { ref, snapshot } = u.witness
   if (!u.complete) return excluded(id, 'snapshot_unresolved')
-  if (kisSnapshotId === null || admitClass === null || rejectCode === null)
+  // The argued capsule's own provenance: an alternate never borrows the reject code of the lead's first attempt.
+  if (ref.kind !== 'sealed' || ref.admitClass === null || ref.rejectCode === null)
     return excluded(id, 'class_not_in_scope')
+  const { kisSnapshotId, admitClass, rejectCode } = ref
   const { origin, method, pathTemplate, operationKey } = u.lead
   const subject = { sourceLeadRef: id, origin, method, pathTemplate, operationKey }
   const settled = settledExclusionOf(source, subject, vulnClass)

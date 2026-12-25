@@ -42,11 +42,17 @@ import {
   renderProveTimelineLines,
   type ProveTimelineRow,
 } from '../../core/text/prove-timeline-text.ts'
-import { splitOperationSuffix } from '../../protocol/operation-key.ts'
+import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
+import { routeOf } from '../../core/url/lead-operation-key.ts'
+import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import { foldStatus, outcomeIsAuthDenial } from '../../protocol/wire-outcome.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
-import type { KernelInputSnapshotV1, KisPersona } from '../replay/kernel-input-snapshot.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisFact,
+  KisPersona,
+} from '../replay/kernel-input-snapshot.ts'
 import { kisLosslessPathOf, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { redactKeepingCanaries } from '../replay/kis-wire-fidelity.ts'
 import {
@@ -63,6 +69,7 @@ import {
   namesSameObject,
   requestObjectOf,
   sharedBindings,
+  type RequestObject,
   type WithheldOutcome,
 } from './denial-object-binding.ts'
 import {
@@ -274,6 +281,47 @@ export interface CaseLead {
   readonly pathTemplate: string
 }
 
+/**
+ * A lead whose probe names exactly one declared route: its object binds under that route's own placeholders, so a
+ * slug (`/files/{slug}`), which no id shape folds in the lead's recorded template, is an object id too.
+ */
+export interface RoutedCaseLead extends CaseLead {
+  readonly declaredTemplate: string
+}
+
+/** `lead` with the declared route its probe names, else as it is (no route, or a tie between two). */
+export function routedCaseLeadOf<L extends CaseLead & { readonly origin: string }>(
+  lead: L,
+  { facts, claims }: Pick<KernelInputSnapshotV1, 'facts' | 'claims'>,
+  routes: readonly (CaseLead & { readonly origin: string })[],
+): L | (L & RoutedCaseLead) {
+  const probe = facts.find(f => f.exchangeId === claims.probe)
+  if (probe === undefined) return lead
+  const method = lead.method.toUpperCase()
+  const origin = normalizeOrigin(lead.origin)
+  const { opId } = splitOperationSuffix(lead.pathTemplate)
+  const route = routeOf(
+    routes
+      .filter(r => r.method.toUpperCase() === method && normalizeOrigin(r.origin) === origin)
+      .map(r => r.pathTemplate),
+    probe.path,
+    opId,
+  )
+  return route.kind === 'unique'
+    ? { ...lead, declaredTemplate: withOperationSuffix(route.template, opId) }
+    : lead
+}
+
+const probedObjectOfLead = (
+  lead: CaseLead | RoutedCaseLead,
+  probe: KisFact | ReviewerFact,
+): RequestObject =>
+  requestObjectOf(
+    'declaredTemplate' in lead ? lead.declaredTemplate : lead.pathTemplate,
+    kisLosslessPathOf(probe),
+    probe.query,
+  )
+
 /** `<canonicalName>/<mode>`: the registry spec whose name or alias is the capsule's oracle identity, else it as is. */
 function contractOf({ oracle, mode }: ReviewerFacts): string {
   const spec = ORACLE_SPEC_REGISTRY.find(
@@ -319,7 +367,7 @@ function tokensFor(values: readonly string[], prefix: string, draw: HostDraw): M
 }
 
 export interface DefenseCaseInput {
-  readonly lead: CaseLead
+  readonly lead: CaseLead | RoutedCaseLead
   readonly snapshot: KernelInputSnapshotV1
   readonly secrets: readonly NamedSecret[]
   readonly draw: HostDraw
@@ -340,11 +388,11 @@ export interface DefenseCaseInput {
 export function probeObjectSiblingDenied(
   observedDenials: readonly ObservedDenialFact[],
   snapshot: KernelInputSnapshotV1,
-  lead: CaseLead,
+  lead: CaseLead | RoutedCaseLead,
 ): boolean {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (probe === undefined || isAnonymousKisFact(snapshot, probe)) return false
-  const probed = requestObjectOf(lead.pathTemplate, kisLosslessPathOf(probe), probe.query)
+  const probed = probedObjectOfLead(lead, probe)
   return observedDenials.some(
     d =>
       d.refused.persona.handle === probe.actorPersona &&
@@ -372,7 +420,7 @@ interface SelectedDenial {
 function selectDenials(
   observedDenials: readonly ObservedDenialFact[],
   probe: ReviewerFact,
-  lead: CaseLead,
+  lead: CaseLead | RoutedCaseLead,
   personas: ReadonlyMap<string, KisPersona>,
 ): SelectedDenial[] {
   const actor = probe.actorPersona!
@@ -383,7 +431,7 @@ function selectDenials(
     const tenant = p.tenantRef ?? personas.get(p.handle)?.tenantRef ?? null
     return actorTenant !== null && tenant === actorTenant
   }
-  const probed = requestObjectOf(lead.pathTemplate, kisLosslessPathOf(probe), probe.query)
+  const probed = probedObjectOfLead(lead, probe)
   const best = new Map<string, { readonly pick: SelectedDenial; readonly shared: number }>()
   for (const d of observedDenials) {
     const { persona, status } = d.refused

@@ -16,11 +16,11 @@ import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
 import {
   selectUnprovedExploreLeads,
-  type ExploreExchangeRow,
 } from '../src/server/verify/leads/explore-lead-admission.ts'
-import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { evidenceOf } from './helpers/lead-witness.ts'
+import { wireSummariesOf, type RecordedRow } from './helpers/run-wire-summaries.ts'
 
 const ORIGIN = 'http://127.0.0.1:4431'
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -42,8 +42,8 @@ const post = (
   status: number,
   body: string | undefined,
   responseBody: string | undefined,
-  over: Partial<ExploreExchangeRow> = {},
-): ExploreExchangeRow => ({
+  over: Partial<RecordedRow> = {},
+): RecordedRow => ({
   id,
   origin: ORIGIN,
   finalOrigin: ORIGIN,
@@ -61,17 +61,17 @@ const anon = (body: string | undefined, response: string | undefined, over = {})
   post('anon', null, 200, body, response, over)
 
 /** `member_a` reads an invoice `member_b` is refused, and is itself refused the audit log `admin` reads. */
-const WITNESSED: readonly ExploreExchangeRow[] = [
+const WITNESSED: readonly RecordedRow[] = [
   post('adm_ok', 'admin', 200, doc(AUDIT), AUDIT_DATA),
   post('ma_sib', 'member_a', 403, doc(AUDIT), FORBIDDEN),
   post('ma_inv', 'member_a', 200, doc(INVOICE), INVOICE_DATA),
   post('mb_inv', 'member_b', 403, doc(INVOICE), FORBIDDEN),
 ]
 const run = (
-  rows: readonly ExploreExchangeRow[],
+  rows: readonly RecordedRow[],
   settled: Partial<Parameters<typeof selectUnprovedExploreLeads>[0]> = {},
-) => selectUnprovedExploreLeads({ rows, attempted: [], confirmed: [], ...settled })
-const keysOf = (rows: readonly ExploreExchangeRow[]) => run(rows).leads.map(l => l.operationKey)
+) => selectUnprovedExploreLeads({ rows: wireSummariesOf(rows), attempted: [], confirmed: [], ...settled })
+const keysOf = (rows: readonly RecordedRow[]) => run(rows).leads.map(l => l.operationKey)
 
 describe('TP: distinct operations on one endpoint stay distinct', () => {
   test('sibling operations witness each other with no anonymous exchange at all', () => {
@@ -83,7 +83,7 @@ describe('TP: distinct operations on one endpoint stay distinct', () => {
     assert.deepEqual(leads[0]!.witnesses[0]!.exchangeIds, ['ma_inv', 'mb_inv'])
   })
 
-  const harmless: Record<string, ExploreExchangeRow> = {
+  const harmless: Record<string, RecordedRow> = {
     'an in-band refusal': anon(doc(INVOICE), IN_BAND_REFUSAL),
     __typename: anon(doc('{ __typename }'), '{"data":{"__typename":"Query"}}'),
     'a public login mutation': anon(
@@ -136,7 +136,7 @@ describe('TP: distinct operations on one endpoint stay distinct', () => {
 describe('CLEAN twin: an anonymous serve of the object vetoes', () => {
   const byVariable = 'query I($x: ID!) { invoice(id: $x) { total } }'
   const batch = `[${doc('{ news { id } }')},${doc(INVOICE)}]`
-  const open: Record<string, ExploreExchangeRow> = {
+  const open: Record<string, RecordedRow> = {
     'the same request': anon(doc(INVOICE), INVOICE_DATA),
     'the id as a variable': anon(doc(byVariable, { x: '7' }), INVOICE_DATA),
     'an aliased field': anon(doc('{ a: invoice(id: 7) { total } }'), '{"data":{"a":{"total":1}}}'),
@@ -176,7 +176,7 @@ describe('CLEAN twin: an anonymous serve of the object vetoes', () => {
 })
 
 describe('real store: settlement hydrates the recorded request and response bodies', () => {
-  async function settled(t: TestContext, rows: readonly ExploreExchangeRow[], breakBlobs = false) {
+  async function settled(t: TestContext, rows: readonly RecordedRow[], breakBlobs = false) {
     const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     const dir = mkdtempSync(join(tmpdir(), 'kovo-gql-explore-'))
     const storage = new Store(dir)
@@ -219,7 +219,7 @@ describe('real store: settlement hydrates the recorded request and response bodi
         "UPDATE broker_exchanges SET req_body_artifact_id = 'gone' WHERE persona_handle IS NULL",
       )
     const trace = createSeamTrace()
-    settleRunSessionLeads({ storage, trace }, approved, createConfirmedOperationLedger())
+    settleRunSessionLeads({ storage, trace }, approved, evidenceOf({ storage, trace }, approved.id))
     return {
       keys: storage.listVerificationLeadsForRun(approved.id).map(l => l.operationKey),
       unreadable: trace.get('seam.lead.explore_request_unreadable'),

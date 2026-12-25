@@ -35,15 +35,13 @@ import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-li
 import { bootstrapV9Routes } from '../engine/live-bootstrap.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
 import { resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
-import { streamRunWireRows } from '../verify/leads/run-wire-rows.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
 import { LEAD_ACQUITTED_EVENT } from '../engine/coding-swarm/source-leads.ts'
 import { personaLabelOf } from '../engine/coding-swarm/seam-surface.ts'
 import { observedDenialIndexOf } from './judged-observed-denials.ts'
 import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
-import { leadSnapshotSource } from './judged-lead-snapshots.ts'
-import { sealedWireVetoesOf } from './run-session-leads.ts'
+import type { RunEvidence } from './run-evidence.ts'
 import {
   runTier2JudgedPass,
   type AbstainedOutcome,
@@ -236,6 +234,7 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.effect.db_row', db_row)
   trace.count('policy.review.source_only', summary.sourceOnly.length)
   trace.count('policy.review.candidates_argued', summary.argued)
+  trace.count('policy.review.witnesses_settled', summary.witnessesSettled)
   for (const reason of ['refuted_on_wire', 'already_acquitted'] as const)
     trace.count(
       `policy.review.excluded.${reason}`,
@@ -275,9 +274,14 @@ const passEndOf = (summary: PassSummary): PassEnd =>
       ? { kind: 'lead_faulted', summary }
       : { kind: 'settled', summary }
 
-/** Everything one review pass decides on: the run's open leads and the board leads no Verifier acquitted. */
-export interface Tier2JudgedPlan {
+/** What a close hands its review: the leads it reconciled, and the recorded evidence it reconciled them from. */
+export interface ReviewedRun {
   readonly leads: readonly StoredVerificationLead[]
+  readonly evidence: RunEvidence
+}
+
+/** Everything one review pass decides on: the run's open leads and the board leads no Verifier acquitted. */
+export interface Tier2JudgedPlan extends ReviewedRun {
   readonly boardLeads: readonly BoardLeadPost[]
   /** The pass's one registered wall (`resolveTier2JudgedWallMs` over the run wall and every case; opened after the seal). */
   readonly maxWallMs: number
@@ -300,14 +304,14 @@ const skipJudged = (
  */
 export function planTier2JudgedPass(
   session: Tier2JudgedSession,
-  reconciled: readonly StoredVerificationLead[],
+  { leads: reconciled, evidence }: ReviewedRun,
 ): Tier2JudgedPlan | null {
   if (session.repoDir === null) {
     skipJudged(session, 'no_mounted_repo')
     return null
   }
   // Sealed-capsule leads first; an `explore_unproved` lead (no capsule) is argued over its cited raw wire rows
-  // (`judged-lead-snapshots.ts`), under the run's own state pollution, and must still pass the `$0` thin wire
+  // (`run-evidence.ts`), under the run's own state pollution, and must still pass the `$0` thin wire
   // before any attorney call.
   const leads = [
     ...reconciled.filter(l => l.kisSnapshotId !== null),
@@ -322,11 +326,15 @@ export function planTier2JudgedPass(
     session.maxDurationMs,
     leads.length + boardLeads.length,
   )
-  return { leads, boardLeads, maxWallMs }
+  return { leads, evidence, boardLeads, maxWallMs }
 }
 
 /** The run facts a source-only case is decided on, read at pass time. */
-function sourceFactsOf(session: Tier2JudgedSession, { boardLeads }: Tier2JudgedPlan) {
+function sourceFactsOf(
+  session: Tier2JudgedSession,
+  { boardLeads, evidence }: Tier2JudgedPlan,
+  routes: readonly GridRoute[],
+) {
   const { storage } = session.graph
   const runId = session.run.id
   const everyLead = storage.listVerificationLeadsForRun(runId, { includeSuperseded: true })
@@ -351,12 +359,9 @@ function sourceFactsOf(session: Tier2JudgedSession, { boardLeads }: Tier2JudgedP
       })),
     reviewed: storage.listSourceEvidencedFindingsForRun(runId),
     // Only a board lead is ever excluded on a veto.
-    wireVetoes:
-      boardLeads.length === 0
-        ? []
-        : sealedWireVetoesOf(storage, runId, session.confirmedOperations),
+    wireVetoes: boardLeads.length === 0 ? [] : evidence.sealed().selection.wireVetoes,
     acquitted: acquittedKeysOf(session),
-    routes: judgedRoutesOf(session),
+    routes,
     approvedOrigins: session.approvedCandidateOrigins,
   }
 }
@@ -373,7 +378,7 @@ export async function startTier2JudgedPass(
   wall: ReviewWall,
   binder: Tier2AttorneyBinder,
 ): Promise<void> {
-  const { leads, maxWallMs } = plan
+  const { leads, evidence, maxWallMs } = plan
   const caseCount = leads.length + plan.boardLeads.length
   const { signal, deadlineMs } = wall
   if (intake.kind !== 'pinned') {
@@ -428,24 +433,18 @@ export async function startTier2JudgedPass(
     })
     session.graph.trace.count('policy.blind_judge.offline_only')
     let recording = true
-    const snapshots = leadSnapshotSource({
-      storage: session.graph.storage,
-      runId: session.run.id,
-      leads,
-      personas: session.personas,
-    })
-    // Built once, on first use inside the pass (a store fault settles the pass `failed`), released at its end.
+    // Built once, on first use inside the pass (a store fault settles the pass `failed`), released with the evidence.
     let denialsOf: ((lead: StoredVerificationLead) => readonly ObservedDenialFact[]) | null = null
     const denialCounts = new Map<string, number>()
-    const observedDenialsOf = (lead: StoredVerificationLead): readonly ObservedDenialFact[] => {
-      const facts = (denialsOf ??= observedDenialIndexOf({
-        rows: streamRunWireRows(session.graph.storage, session.run.id, () => undefined),
-        routes: judgedRoutesOf(session),
-        personas: session.personas,
-      }))(lead)
-      denialCounts.set(lead.id, facts.length)
-      return facts
-    }
+    const observedDenialsIn =
+      (routes: readonly GridRoute[]) =>
+      (lead: StoredVerificationLead): readonly ObservedDenialFact[] => {
+        const { personas } = session
+        const rows = evidence.wire()
+        const facts = (denialsOf ??= observedDenialIndexOf({ rows, routes, personas }))(lead)
+        denialCounts.set(lead.id, facts.length)
+        return facts
+      }
     const record = (lead: StoredVerificationLead, verdict: JudgedAssessment): void => {
       // A verdict arriving after the wall budget closed the pass is dropped (the lead stays internal), never persisted late.
       if (!recording) return
@@ -490,14 +489,15 @@ export async function startTier2JudgedPass(
         existing => asksSameQuestion(existing, verdict.vulnClass),
       )
     }
-    const reviewAll = async (): Promise<PassEnd> =>
-      passEndOf(
-        await runTier2JudgedPass({
+    const reviewAll = async (): Promise<PassEnd> => {
+      const routes = judgedRoutesOf(session)
+      const settling = runTier2JudgedPass({
           repo,
           leads,
-          source: { ...sourceFactsOf(session, plan), record: recordSource },
-          snapshotOf: snapshots.snapshotOf,
-          observedDenialsOf,
+          source: { ...sourceFactsOf(session, plan, routes), record: recordSource },
+          snapshotOf: (lead, witness) => evidence.snapshotOf(lead, witness, session.personas),
+          authority: evidence.authority,
+          observedDenialsOf: observedDenialsIn(routes),
           personaLabelOf: handle => {
             const persona = session.personas.get(handle)
             return persona === undefined
@@ -519,14 +519,20 @@ export async function startTier2JudgedPass(
           },
           lanes: session.run.workerConcurrency,
           signal,
-        }),
-      )
+        })
+      // The pass built every brief before it returned: no recorded body is held through the conversations.
+      releaseEvidence()
+      return passEndOf(await settling)
+    }
+    const releaseEvidence = (): void => {
+      denialsOf = null
+      evidence.release()
+    }
     const end = await reviewAll().catch((error: unknown): PassEnd => ({ kind: 'faulted', error }))
     // The pass resolves at the wall abort itself (every lead races the signal): completed verdicts are already persisted.
     recording = false
-    session.graph.trace.count('policy.review.pollution_fork_scoped', snapshots.forkScoped())
-    snapshots.dispose()
-    denialsOf = null
+    session.graph.trace.count('policy.review.pollution_fork_scoped', evidence.forkScoped())
+    releaseEvidence()
     wall.end()
     if (end.kind !== 'faulted') countReview(session, end.summary)
     // Torn down before the end event: a poller reads `settled` / `failed` as "the close tail is next".
@@ -534,12 +540,14 @@ export async function startTier2JudgedPass(
       () => null,
       (error: unknown) => ({ error }),
     )
+    const observedDenialCount = [...denialCounts.values()].reduce((a, b) => a + b, 0)
+    session.graph.trace.count('policy.review.observed_denials', observedDenialCount)
     const common = {
       maxWallMs,
       intakeHeadSha: repo.intakeHeadSha,
       intakeStore: repo.store,
       spendUsd: binding.spendUsd(),
-      observedDenialCount: [...denialCounts.values()].reduce((a, b) => a + b, 0),
+      observedDenialCount,
       ciExitPolicy: 0,
     }
     switch (end.kind) {

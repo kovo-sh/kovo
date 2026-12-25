@@ -17,7 +17,6 @@ import {
 } from '../src/server/verify/leads/reject-lattice.ts'
 import {
   selectUnprovedExploreLeads,
-  type ExploreExchangeRow,
 } from '../src/server/verify/leads/explore-lead-admission.ts'
 import {
   createWireLeadAccumulator,
@@ -28,6 +27,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { wireSummariesOf, type RecordedRow } from './helpers/run-wire-summaries.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const PATH = '/api/orgs/42/settings'
@@ -159,8 +159,8 @@ const ex = (
   persona: string | null,
   status: number,
   path: string,
-  extra: Partial<ExploreExchangeRow> = {},
-): ExploreExchangeRow => ({
+  extra: Partial<RecordedRow> = {},
+): RecordedRow => ({
   id: `bx-${++seq}`,
   origin: ORIGIN,
   finalOrigin: ORIGIN,
@@ -172,7 +172,7 @@ const ex = (
 })
 
 /** The member is refused where the admin is served: a restricted principal (its sibling denial). */
-const restricted = (persona: string): ExploreExchangeRow[] => [
+const restricted = (persona: string): RecordedRow[] => [
   ex('admin_a', 200, '/api/admin/users'),
   ex(persona, 403, '/api/admin/users'),
 ]
@@ -185,7 +185,7 @@ test('TP: explore-only low-priv 2xx where another persona is refused admits as e
     ex('member_b', 403, '/api/orgs/7/billing'),
   ]
   const { leads, drops } = selectUnprovedExploreLeads({
-    rows,
+    rows: wireSummariesOf(rows),
     attempted: [],
     confirmed: [],
   })
@@ -215,7 +215,7 @@ test('TRAP (clean twin): an auth-gated self route and an owner-only tenant read 
     ex('member_b', 403, '/api/tenants/a/records'),
   ]
   const { leads, drops } = selectUnprovedExploreLeads({
-    rows,
+    rows: wireSummariesOf(rows),
     attempted: [],
     confirmed: [],
   })
@@ -242,7 +242,7 @@ test('TRAP: explore hits that are public, cross-origin, attempted, or confirmed 
   ])
   const attempted = [{ origin: ORIGIN, operationKey: 'GET /api/orgs/:id/members' }]
   const { leads, drops } = selectUnprovedExploreLeads({
-    rows,
+    rows: wireSummariesOf(rows),
     attempted,
     confirmed: [
       { origin: ORIGIN, operationKey: 'GET /api/orgs/:id/keys', scope: { kind: 'any_oracle' } },
@@ -266,7 +266,7 @@ test('explore intake persists every qualifying operation (no pre-persistence lea
     ]),
   ]
   const { leads, drops } = selectUnprovedExploreLeads({
-    rows,
+    rows: wireSummariesOf(rows),
     attempted: [],
     confirmed: [],
   })

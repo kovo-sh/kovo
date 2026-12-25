@@ -15,6 +15,8 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
+import { leadWitness } from './helpers/lead-witness.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const CANARY = 'cnry-owner-5be1c2'
 const REJECT_CODE = 'victim_object_binding_missing'
@@ -119,8 +121,9 @@ function settle(round: Round): string {
   const reviews = selectUnifiedReviewCandidates(
     {
       leads: leads.map(l => storedLeadOf('run', l)),
-      witnessesOf: () => ({ readable: [{ kisSnapshotId: 'kis', snapshot }], complete: true }),
+      witnessesOf: lead => ({ readable: [leadWitness(lead, snapshot)], complete: true }),
       observedDenialsOf: () => [],
+      authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       secrets: [],
       personaLabelOf: () => null,

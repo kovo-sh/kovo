@@ -74,6 +74,8 @@ import {
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
 import { withPeerRefusal } from './helpers/witnessed-read.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { leadWitness } from './helpers/lead-witness.ts'
 
 const LABELS: LabelPermutation = [...DEFENSE_ATTORNEY_LABELS]
 const OWNER = 'owner-token-7c1e90ab42'
@@ -384,10 +386,11 @@ function caseOf(lead: StoredVerificationLead, snapshot: KernelInputSnapshotV1): 
     {
       leads: [lead],
       witnessesOf: () => ({
-        readable: [{ kisSnapshotId: lead.kisSnapshotId, snapshot }],
+        readable: [leadWitness(lead, snapshot)],
         complete: true,
       }),
       observedDenialsOf: () => [],
+      authority: NO_RUN_AUTHORITY,
       effects: SENSOR_SAW_MUTATION,
       secrets: [],
       personaLabelOf: () => null,
@@ -591,6 +594,7 @@ function passOver(
     liveness: LEXICAL_SPAN_LIVENESS,
     random: { kind: 'seeded', seed: 11 },
     secrets: [],
+    authority: NO_RUN_AUTHORITY,
     effects: over.effects ?? WIRE_ONLY,
     lanes: over.lanes ?? 4,
     signal: over.signal ?? new AbortController().signal,

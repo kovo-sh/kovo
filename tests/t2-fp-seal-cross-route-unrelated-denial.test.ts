@@ -40,6 +40,7 @@ import type {
   KisCanary,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const ORIGIN = 'http://app-a.test'
 const SEARCH = '/api/v1/search/advance'
@@ -167,11 +168,12 @@ async function passOf(
   const summary = await runTier2JudgedPass({
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
+    authority: NO_RUN_AUTHORITY,
     effects,
     lanes: 4,
     repo: {} as PinnedRepo,
     leads: [storedLead],
-    snapshotOf: l => (l.kisSnapshotId === null ? null : (snapshots.get(l.kisSnapshotId) ?? null)),
+    snapshotOf: (_, w) => (w.kind === 'sealed' ? (snapshots.get(w.kisSnapshotId) ?? null) : null),
     observedDenialsOf: () => denials,
     personaLabelOf: () => null,
     record: l => void recorded.push(l.id),

@@ -38,12 +38,10 @@ import { RunContext } from '../src/server/run-context.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import {
-  authorityTaintReaches,
+import { NO_RUN_AUTHORITY, authorityTaintReaches,
   SEALED_GRANT_BEFORE_PROBE,
   sealedAuthorityTaintOf,
-  statePollutionOf,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+  statePollutionOf, } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   saveKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -356,7 +354,7 @@ describe('(b) sealed_grant_before_probe stays scoped to what a grant touches', (
       null,
     )
     // The attempt's own capsule still abstains on its own window grant.
-    assert.equal(statePollutionOf(unrelated), SEALED_GRANT_BEFORE_PROBE)
+    assert.equal(statePollutionOf(unrelated, NO_RUN_AUTHORITY)?.code, SEALED_GRANT_BEFORE_PROBE)
     assert.equal(sealedAuthorityTaintOf(unrelated)?.code, SEALED_GRANT_BEFORE_PROBE)
     assert.equal(reaches(unrelated), false)
   })

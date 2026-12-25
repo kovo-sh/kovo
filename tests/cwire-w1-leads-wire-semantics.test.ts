@@ -11,21 +11,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
-import { leadSnapshotSource } from '../src/server/orchestration/judged-lead-snapshots.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
 import {
   selectUnprovedExploreLeads,
-  type ExploreExchangeRow,
 } from '../src/server/verify/leads/explore-lead-admission.ts'
 import {
-  createConfirmedOperationLedger,
+  
   selectWireLeads,
   type SealedKisRow,
 } from '../src/server/verify/leads/lead-admission.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { reviewedWitness, evidenceOf } from './helpers/lead-witness.ts'
+import { wireSummariesOf, type RecordedRow } from './helpers/run-wire-summaries.ts'
 
 const ORIGIN = 'http://127.0.0.1:4432'
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -35,8 +35,8 @@ const hit = (
   personaHandle: string | null,
   status: number,
   pathAndQuery: string,
-  over: Partial<ExploreExchangeRow> = {},
-): ExploreExchangeRow => ({
+  over: Partial<RecordedRow> = {},
+): RecordedRow => ({
   id,
   origin: ORIGIN,
   finalOrigin: ORIGIN,
@@ -52,13 +52,13 @@ const hit = (
 })
 const bounce = (id: string, persona: string | null, path: string, location = '/login') =>
   hit(id, persona, 302, path, { responseHeaders: { location } })
-const run = (rows: readonly ExploreExchangeRow[]) =>
-  selectUnprovedExploreLeads({ rows, attempted: [], confirmed: [] })
-const keysOf = (rows: readonly ExploreExchangeRow[]) => run(rows).leads.map(l => l.operationKey)
+const run = (rows: readonly RecordedRow[]) =>
+  selectUnprovedExploreLeads({ rows: wireSummariesOf(rows), attempted: [], confirmed: [] })
+const keysOf = (rows: readonly RecordedRow[]) => run(rows).leads.map(l => l.operationKey)
 
 /** `member_a` reads a billing record `member_b` is bounced from, and is itself refused the admin list. */
 const BILLING = '/api/orgs/7/billing'
-const refusedByLogin = (location?: string): readonly ExploreExchangeRow[] => [
+const refusedByLogin = (location?: string): readonly RecordedRow[] => [
   hit('adm', 'admin', 200, '/api/admin/users'),
   hit('ma_sib', 'member_a', 403, '/api/admin/users'),
   hit('ma_bill', 'member_a', 200, BILLING),
@@ -76,7 +76,7 @@ describe('login redirects', () => {
     )
     assert.deepEqual(leads[0]!.witnesses[0]!.exchangeIds, ['ma_bill', 'mb_bill'])
   })
-  const clean: Record<string, readonly ExploreExchangeRow[]> = {
+  const clean: Record<string, readonly RecordedRow[]> = {
     'an expired session': refusedByLogin(),
     'a session last served before the bounce': [ANON_ME, LIVE_B, ...refusedByLogin()],
     'a later serve of an object nobody was refused (the login page)': [
@@ -105,7 +105,7 @@ const gql = (id: string, persona: string | null, query: string, responseBody: st
   })
 const INVOICE = '{ invoice(id: 7) { total } }'
 const AUDIT = '{ adminAuditLog { id } }'
-const inBand = (peerQuery: string, refusal = FORBIDDEN): readonly ExploreExchangeRow[] => [
+const inBand = (peerQuery: string, refusal = FORBIDDEN): readonly RecordedRow[] => [
   gql('adm', 'admin', AUDIT, '{"data":{"adminAuditLog":[{"id":"1"}]}}'),
   gql('ma_sib', 'member_a', AUDIT, FORBIDDEN),
   gql('ma_inv', 'member_a', INVOICE, '{"data":{"invoice":{"total":100}}}'),
@@ -141,7 +141,7 @@ describe('typed in-band refusals', () => {
 })
 
 describe('real store: settlement and the judged capsule', () => {
-  async function settled(t: TestContext, rows: readonly ExploreExchangeRow[]) {
+  async function settled(t: TestContext, rows: readonly RecordedRow[]) {
     const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     const dir = mkdtempSync(join(tmpdir(), 'kovo-cwire-leads-'))
     const storage = new Store(dir)
@@ -180,11 +180,9 @@ describe('real store: settlement and the judged capsule', () => {
       })
     }
     const trace = createSeamTrace()
-    settleRunSessionLeads({ storage, trace }, approved, createConfirmedOperationLedger())
+    settleRunSessionLeads({ storage, trace }, approved, evidenceOf({ storage, trace }, approved.id))
     const leads = storage.listVerificationLeadsForRun(approved.id)
-    const source = leadSnapshotSource({ storage, runId: approved.id, leads, personas: new Map() })
-    const opIds = leads.map(l => source.snapshotOf(l)?.opId)
-    source.dispose()
+    const opIds = leads.map(l => reviewedWitness(storage, approved.id, l).snapshot.opId)
     return { leads, opIds, admitted: trace.get('seam.lead.explore_admitted') }
   }
 

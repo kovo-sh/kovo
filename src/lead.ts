@@ -91,7 +91,7 @@ export interface KernelRejectLead extends VerificationLeadCore {
 /**
  * A live authenticated 2xx explore hit no prove round ever sealed (`selectUnprovedExploreLeads`): no kernel attempt,
  * so no reject code and no persisted snapshot. The Judged pass argues it over an in-memory capsule of its cited raw
- * broker rows (`judged-lead-snapshots.ts`), admitted only through the `$0` thin wire; otherwise it stays an internal lead.
+ * broker rows (`run-evidence.ts`), admitted only through the `$0` thin wire; otherwise it stays an internal lead.
  */
 export interface UnprovedExploreLead extends VerificationLeadCore {
   readonly admitClass: 'explore_unproved'
@@ -168,6 +168,63 @@ export function storedWitnessSnapshotIds(
   }
   if (!Array.isArray(refs) || !refs.every(isWitnessRef)) return null
   return refs.flatMap(r => (r.kind === 'sealed' ? [r.kisSnapshotId] : []))
+}
+
+/** One witness of a STORED lead; its provenance is `null` when the row that names it recorded none. */
+export type StoredWitnessRef =
+  | {
+      readonly kind: 'sealed'
+      readonly kisSnapshotId: string
+      readonly admitClass: LeadAdmitClass | null
+      readonly rejectCode: string | null
+    }
+  | ExploreWitnessRef
+
+/** The columns of a stored lead that name its witnesses. */
+export interface StoredLeadWitnesses {
+  readonly kisSnapshotId: string | null
+  readonly admitClass: string | null
+  readonly rejectCode: string | null
+  readonly exchangeIds: readonly string[]
+  readonly evidence: Readonly<Record<string, unknown>>
+}
+
+/** A stored lead's own witness, by its row's columns. */
+export function ownWitnessRefOf(lead: StoredLeadWitnesses): StoredWitnessRef {
+  const { kisSnapshotId, admitClass, rejectCode } = lead
+  if (kisSnapshotId === null) {
+    const [probeExchangeId = '', ...denialExchangeIds] = lead.exchangeIds
+    return { kind: 'explore', probeExchangeId, denialExchangeIds }
+  }
+  return {
+    kind: 'sealed',
+    kisSnapshotId,
+    admitClass: admitClass !== null && isLeadAdmitClass(admitClass) ? admitClass : null,
+    rejectCode,
+  }
+}
+
+/**
+ * Every further sealed witness of a stored lead, each with the provenance of its own attempt (a row recorded before
+ * `WitnessRef[]` names bare capsules, so those carry the row's). `null`: malformed evidence, as
+ * {@link storedWitnessSnapshotIds}.
+ */
+export function alternateWitnessRefsOf(
+  lead: StoredLeadWitnesses,
+): readonly StoredWitnessRef[] | null {
+  const ids = storedWitnessSnapshotIds(lead.evidence)
+  if (ids === null) return null
+  const recorded = (lead.evidence[WITNESS_REFS_EVIDENCE_KEY] ?? []) as readonly WitnessRef[]
+  const own = ownWitnessRefOf(lead)
+  return ids
+    .filter(id => id !== lead.kisSnapshotId)
+    .map(kisSnapshotId => {
+      const ref = recorded.find(r => r.kind === 'sealed' && r.kisSnapshotId === kisSnapshotId)
+      if (ref !== undefined) return ref
+      return own.kind === 'sealed'
+        ? { ...own, kisSnapshotId }
+        : { kind: 'sealed', kisSnapshotId, admitClass: null, rejectCode: null }
+    })
 }
 
 /**

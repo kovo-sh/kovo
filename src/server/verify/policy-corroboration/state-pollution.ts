@@ -2,21 +2,23 @@
  * Host-attested mid-run state pollution: the reject codes with which the kernel (or the prove host) attests that another
  * exchange may have changed who may do what, or the state under test, between a round's own exchanges. A served probe
  * then proves nothing about the app's policy, so it never settles Tier 2 (`thin-wire-effect.ts`,
- * `intervening_state_pollution`): a sealed lead is reviewed from source alone, beside the raw event
- * (`statePollutionEventsOf`).
+ * `intervening_state_pollution`): a sealed lead is reviewed from source alone, beside the raw events
+ * (`PollutionFact`).
  *
  * The table is keyed on exact registered codes (never a substring of one); tests/tier2-wire-corroboration-gate pins that
  * every registered `intervening` code is in it. A causal capsule carries its grant veto only inside the kernel's own
  * `verdict.reason` (`causal <code> (premise:causal_intervening_grant:<kind>)`), so that text is read token by token.
  *
  * A kernel evaluation that exits before its own grant scan names no code, so `statePollutionOf` also scans the sealed
- * exchanges themselves (`grantWindowPollutionOf`), whatever stage rejected the capsule.
+ * exchanges themselves (`windowGrantsOf`), whatever stage rejected the capsule, and then the run's authority flips
+ * (`RunAuthority`). The capsule is read, never marked.
  *
  * An `explore_unproved` capsule has no kernel verdict of its own, so it inherits the run's, scoped to what can have
  * reached its cited reads: `sealedAuthorityTaintOf` (once per sealed attempt), then `authorityTaintReaches` (per lead).
  */
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import {
   canonicalLeadOperationKey,
@@ -24,7 +26,7 @@ import {
   splitLeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import { bareKernelRejectCode } from '../leads/reject-lattice.ts'
-import type { RunWireSummary } from '../leads/run-wire-rows.ts'
+import type { RunWireSummary, WireTarget } from '../leads/run-wire-rows.ts'
 import { mutationMayHaveCommitted } from '../../kernel/fact-graph/builder.ts'
 import { buildOracleFactGraph, isEffectiveGrant } from '../../kernel/oracles/tenancy-visibility.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
@@ -33,8 +35,10 @@ import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import {
   claimReferencedIds,
+  mayNameSameObject,
   probeReachOf,
   responseLeavesOf,
+  restrictingPeerDenials,
   statusMayHaveLanded,
 } from './wire-facts.ts'
 
@@ -145,12 +149,92 @@ function windowGrantsOf(snapshot: KernelInputSnapshotV1): KisFact[] {
   return facts.filter(pollutes)
 }
 
-const grantWindowPollutionOf = (snapshot: KernelInputSnapshotV1): string | null =>
-  windowGrantsOf(snapshot).length > 0 ? SEALED_GRANT_BEFORE_PROBE : null
+/**
+ * What polluted a witness. `events`: the raw recorded events behind it, never a reject code or a persona handle (`[]`: the
+ * verdict names none).
+ */
+export interface PollutionFact {
+  readonly code: string
+  readonly events: readonly string[]
+}
 
-/** The pollution code of a sealed capsule: the one its verdict carries, else its own grant-window scan's; or `null`. */
-export const statePollutionOf = (snapshot: KernelInputSnapshotV1): string | null =>
-  pollutionCodesOf(snapshot)[0] ?? grantWindowPollutionOf(snapshot)
+const rawEventOf = (f: KisFact): string => `${f.method.toUpperCase()} ${f.path} -> ${f.status}`
+
+/** The capsule's own pollution: the code its verdict carries, else its own grant-window scan's; or `null`. */
+function capsulePollutionOf(snapshot: KernelInputSnapshotV1): PollutionFact | null {
+  const [code] = pollutionCodesOf(snapshot)
+  const cited =
+    code === undefined
+      ? []
+      : citedFactsOf(snapshot).filter(f => f.exchangeId !== snapshot.claims.probe)
+  const behind = cited.length > 0 ? cited : windowGrantsOf(snapshot)
+  if (code === undefined && behind.length === 0) return null
+  return { code: code ?? SEALED_GRANT_BEFORE_PROBE, events: behind.map(rawEventOf) }
+}
+
+/** What the run itself did to its principals' authority: every witness is settled under it. */
+export interface RunAuthority {
+  readonly flips: AuthorityFlipReader
+  /** The authority taints of the run's sealed attempts, for the explore reads no kernel judged. */
+  readonly sealedTaints: readonly SealedAuthorityTaint[]
+}
+
+/** The authority of a capsule read on its own, with no run recorded around it. */
+export const NO_RUN_AUTHORITY: RunAuthority = { flips: () => ({ kind: 'none' }), sealedTaints: [] }
+
+function flipPollutionOf({ flips }: RunAuthority, facts: readonly KisFact[]): PollutionFact | null {
+  const reach = flips(facts)
+  return reach.kind === 'flipped'
+    ? { code: PERSONA_AUTHORITY_CHANGED, events: [reach.flip.event] }
+    : null
+}
+
+function taintEventsOf(taint: SealedAuthorityTaint): readonly string[] {
+  switch (taint.kind) {
+    case 'run_wide':
+      return []
+    case 'window_grants':
+      return taint.grants.map(rawEventOf)
+    case 'exchanges':
+      return [...taint.writes, ...taint.handleIssuers].map(rawEventOf)
+    default:
+      return assertNever(taint, 'SealedAuthorityTaint')
+  }
+}
+
+/**
+ * The run's pollution of an `explore_unproved` capsule, over the reads it cites alone: the earlier writes it carries as
+ * `claims.priorRunGrants` are what may have changed them, never reads of their own.
+ */
+function explorePollutionOf(
+  explore: KernelInputSnapshotV1,
+  run: RunAuthority,
+): PollutionFact | null {
+  const prior = new Set(explore.claims.priorRunGrants)
+  const reads = { ...explore, facts: explore.facts.filter(f => !prior.has(f.exchangeId)) }
+  const taint = run.sealedTaints.find(t => authorityTaintReaches(t, reads))
+  return taint === undefined
+    ? flipPollutionOf(run, reads.facts)
+    : { code: taint.code, events: taintEventsOf(taint) }
+}
+
+/**
+ * THE pollution of one witness, or `null`. A sealed capsule answers for itself first, then to the run flip that reaches its
+ * probe or a credited peer denial; an `explore_unproved` one, which no kernel judged, answers to the run first.
+ */
+export function statePollutionOf(
+  snapshot: KernelInputSnapshotV1,
+  run: RunAuthority,
+): PollutionFact | null {
+  if (snapshot.oracle === 'explore_unproved')
+    return explorePollutionOf(snapshot, run) ?? capsulePollutionOf(snapshot)
+  const own = capsulePollutionOf(snapshot)
+  if (own !== null) return own
+  const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
+  return probe === undefined
+    ? null
+    : flipPollutionOf(run, [probe, ...restrictingPeerDenials(snapshot, probe)])
+}
 
 /** One recorded broker row, in broker record order. */
 export type AuthorityRow = Pick<
@@ -173,6 +257,8 @@ export interface AuthorityFlip {
   /** The one universe whose timeline flipped. */
   readonly forkId: string
   readonly path: string
+  /** What the flipped request named (an `exact_target` flip speaks for it alone). */
+  readonly target: WireTarget
   /** `resource_family`: a `403` / `2xx` flip, a policy line that moved; `exact_target`: a `404 -> 2xx`. */
   readonly reach: 'resource_family' | 'exact_target'
   /** The raw recorded answers, naming no persona. */
@@ -308,26 +394,36 @@ class AuthorityTimeline {
       `${method.toUpperCase()} ${path} answered one persona ${moved.shown}, then ${shown}, ` +
       'across a served write'
     const reach = lineMoved ? 'resource_family' : 'exact_target'
-    this.flips.push({ persona: personaHandle, origin, forkId: this.forkId, path, reach, event })
+    const { forkId } = this
+    const { target } = row
+    this.flips.push({ persona: personaHandle, origin, forkId, path, target, reach, event })
   }
 }
 
 /**
  * The first run flip that reaches one of the capsule's `facts`: the same persona on the same origin, on the flipped
- * resource family or the exact target. Another persona, or an unrelated route of the same one, is out of reach.
+ * resource family or the exact target (on a multiplexed endpoint, the same call on what may be the same object:
+ * `targetOf`, `undefined` for an exchange the run never recorded, whose path alone speaks). Another persona, or an
+ * unrelated route of the same one, is out of reach.
  */
 export const flipReaching = (
   flips: readonly AuthorityFlip[],
   facts: readonly KisFact[],
-): AuthorityFlip | undefined =>
-  flips.find(flip =>
+  targetOf: (fact: KisFact) => WireTarget | undefined,
+): AuthorityFlip | undefined => {
+  const onTarget = (flip: AuthorityFlip, f: KisFact): boolean => {
+    const target = targetOf(f)
+    return f.path === flip.path && (target === undefined || mayNameSameObject(flip.target, target))
+  }
+  return flips.find(flip =>
     facts.some(
       f =>
         f.actorPersona === flip.persona &&
         f.origin === flip.origin &&
-        (flip.reach === 'exact_target' ? f.path === flip.path : inFlippedFamily(flip.path, f.path)),
+        (flip.reach === 'exact_target' ? onTarget(flip, f) : inFlippedFamily(flip.path, f.path)),
     ),
   )
+}
 
 /** What the run's authority flips say about one capsule. */
 export type AuthorityFlipReach =
@@ -336,6 +432,8 @@ export type AuthorityFlipReach =
   | { readonly kind: 'other_universe' }
   | { readonly kind: 'none' }
 
+export type AuthorityFlipReader = (facts: readonly KisFact[]) => AuthorityFlipReach
+
 /**
  * Reads the run's flips for the `facts` a capsule rests on. When they all ran against ONE attested universe, only that
  * universe's flips count. Facts of several universes compare answers of different states, and an unattested one may be of
@@ -343,32 +441,23 @@ export type AuthorityFlipReach =
  */
 export function authorityFlipReader(
   rows: readonly (AuthorityRow & { readonly id: string })[],
-): (facts: readonly KisFact[]) => AuthorityFlipReach {
-  const forkIdOf = new Map(rows.map(r => [r.id, r.forkId]))
+): AuthorityFlipReader {
+  const rowOf = new Map(rows.map(r => [r.id, r]))
+  const targetOf = (f: KisFact): WireTarget | undefined => rowOf.get(f.exchangeId)?.target
   const flips = authorityFlipsOf(rows)
   const pooled = [...authorityFlipsOf(rows.map(r => ({ ...r, forkId: null }))), ...flips]
   return facts => {
-    const universes = new Set(facts.map(f => forkIdOf.get(f.exchangeId) ?? null))
+    const universes = new Set(facts.map(f => rowOf.get(f.exchangeId)?.forkId ?? null))
     const [universe = null] = universes
     const isolated = universes.size === 1 && universe !== null
     const own = isolated ? flips.filter(flip => flip.forkId === universe) : pooled
-    const flip = flipReaching(own, facts)
+    const flip = flipReaching(own, facts, targetOf)
     if (flip !== undefined) return { kind: 'flipped', flip }
-    return isolated && flipReaching(pooled, facts) !== undefined
+    return isolated && flipReaching(pooled, facts, targetOf) !== undefined
       ? { kind: 'other_universe' }
       : { kind: 'none' }
   }
 }
-
-/** The capsule marked with the run flip that reaches it; the verdict text carries the flip's raw answers. */
-export const withAuthorityFlip = (
-  snapshot: KernelInputSnapshotV1,
-  { event }: AuthorityFlip,
-): KernelInputSnapshotV1 => ({
-  ...snapshot,
-  reasonCode: PERSONA_AUTHORITY_CHANGED,
-  verdict: { ...snapshot.verdict, reason: event },
-})
 
 /**
  * The `principal_authority` pollution one sealed attempt carries into the run's unproved explore reads.
@@ -413,18 +502,6 @@ function citedFactsOf({ facts, verdict }: KernelInputSnapshotV1): KisFact[] {
   return facts.filter(
     f => tokens.has(f.exchangeId) || tokens.has(oracleFactId(toOracleExchange(f))),
   )
-}
-
-/**
- * The raw recorded events behind a polluted capsule (`METHOD path -> status`), never a reject code or a persona handle:
- * the run flip that reached it, else the exchanges its verdict cites, else its own grant-window scan. `[]`: the verdict
- * names none.
- */
-export function statePollutionEventsOf(snapshot: KernelInputSnapshotV1): readonly string[] {
-  if (snapshot.reasonCode === PERSONA_AUTHORITY_CHANGED) return [snapshot.verdict.reason]
-  const cited = citedFactsOf(snapshot).filter(f => f.exchangeId !== snapshot.claims.probe)
-  const behind = cited.length > 0 ? cited : windowGrantsOf(snapshot)
-  return behind.map(f => `${f.method.toUpperCase()} ${f.path} -> ${f.status}`)
 }
 
 /** The authority taint of a sealed attempt, or `null`. A veto that cites no sealed exchange is `run_wide` (fail closed). */

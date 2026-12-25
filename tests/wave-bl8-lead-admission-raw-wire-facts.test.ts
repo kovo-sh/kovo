@@ -11,7 +11,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   selectUnprovedExploreLeads,
-  type ExploreExchangeRow,
 } from '../src/server/verify/leads/explore-lead-admission.ts'
 import {
   selectWireLeads,
@@ -22,6 +21,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { wireSummariesOf, type RecordedRow } from './helpers/run-wire-summaries.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const PATH = '/api/orgs/42/invoices'
@@ -161,7 +161,7 @@ test('an anonymous 2xx on X recorded in a capsule probing Y (outside its anon ar
 })
 
 let seq = 0
-const ex = (persona: string | null, status: number, pathAndQuery: string): ExploreExchangeRow => ({
+const ex = (persona: string | null, status: number, pathAndQuery: string): RecordedRow => ({
   id: `bx-${++seq}`,
   origin: ORIGIN,
   finalOrigin: ORIGIN,
@@ -170,16 +170,16 @@ const ex = (persona: string | null, status: number, pathAndQuery: string): Explo
   personaHandle: persona,
   status,
 })
-const explore = (rows: readonly ExploreExchangeRow[]) => {
+const explore = (rows: readonly RecordedRow[]) => {
   const { leads, drops } = selectUnprovedExploreLeads({
-    rows,
+    rows: wireSummariesOf(rows),
     attempted: [],
     confirmed: [],
   })
   return { leads, drops: Object.fromEntries(drops) }
 }
 /** A live 2xx authz hit: member_a served `path`, member_b refused it, member_a refused a sibling admin route. */
-const witnessedHit = (path: string): ExploreExchangeRow[] => [
+const witnessedHit = (path: string): RecordedRow[] => [
   ex('admin_a', 200, '/api/admin/users'),
   ex('member_a', 403, '/api/admin/users'),
   ex('member_a', 200, path),

@@ -46,6 +46,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { captureScenarioSnapshot } from '../src/server/verify/replay/kis-extended-capsules.ts'
 import { kisInsertExchangeResolver } from '../src/server/verify/replay/kis-v3-store-codec.ts'
+import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'https://app.example.test'
@@ -448,7 +449,7 @@ describe('uncapped Tier 2 lead admission', () => {
         ex(`b${n}`, 'member_b', 403, `/api/r${n}`),
       ]).flat(),
     ]
-    const { leads, drops } = selectUnprovedExploreLeads({ rows, attempted: [], confirmed: [] })
+    const { leads, drops } = selectUnprovedExploreLeads({ rows: wireSummariesOf(rows), attempted: [], confirmed: [] })
     assert.equal(leads.length, 21)
     assert.equal(drops.size, 0)
   })

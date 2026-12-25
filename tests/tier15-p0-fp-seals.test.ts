@@ -14,7 +14,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { bothRoles, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
-import { leadSnapshotSource } from '../src/server/orchestration/judged-lead-snapshots.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
@@ -57,6 +56,8 @@ import {
   type KisFact,
   type KisPersona,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
+import { reviewedWitness } from './helpers/lead-witness.ts'
 
 const ORIGIN = 'http://app-a.test'
 const MINT = 'cnry-91f2c4d7'
@@ -70,6 +71,9 @@ const PERSONAS: readonly KisPersona[] = [
   { handle: 'custom_a', role: null, tenantRef: 't-a' },
   { handle: 'member_b', role: 'member', tenantRef: 't-b' },
 ]
+const EVIDENCE_PERSONAS = new Map(
+  PERSONAS.map(p => [p.handle, { privilege: p.role, tenantRef: p.tenantRef }]),
+)
 
 /** One recorded exchange; `who: 'anonymous'` is the reserved handle a prove round seals with no flag. */
 function fact(
@@ -281,13 +285,13 @@ const ROUTES = [
 /** The run's denial index over `[persona, path, status]` GET rows, read for the archive lead. */
 const denialsOf = (rows: readonly (readonly [string, string, number])[]) =>
   observedDenialIndexOf({
-    rows: rows.map(([personaHandle, pathAndQuery, status]) => ({
+    rows: wireSummariesOf(rows.map(([personaHandle, pathAndQuery, status]) => ({
       origin: ORIGIN,
       method: 'GET',
       pathAndQuery,
       personaHandle,
       status,
-    })),
+    }))),
     routes: ROUTES,
     personas: new Map(
       PERSONAS.map(p => [
@@ -384,19 +388,13 @@ test('F5: a sibling-route refusal is never a control of an explore lead', () => 
     exchangeIds: rows.map(r => r.id),
     evidence: {},
   } as unknown as StoredVerificationLead
-  const source = leadSnapshotSource({
-    runId: 'run-1',
-    leads: [lead],
-    personas: new Map(PERSONAS.map(p => [p.handle, { privilege: p.role, tenantRef: p.tenantRef }])),
-    storage: {
-      findingsRepo: { listRunBrokerOriginRows: () => rows },
-      getExchange: (_run: string, id: string) => rows.find(r => r.id === id),
-      listKernelInputSnapshots: () => [],
-    },
-  } as unknown as Parameters<typeof leadSnapshotSource>[0])
-  const snapshot = source.snapshotOf(lead)
-  source.dispose()
-  assert.ok(snapshot)
+  const storage = {
+    findingsRepo: { listRunBrokerOriginRows: () => rows },
+    getExchange: (_run: string, id: string) => rows.find(r => r.id === id),
+    listKernelInputSnapshots: () => [],
+    createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
+  }
+  const { snapshot } = reviewedWitness(storage, 'run-1', lead, EVIDENCE_PERSONAS)
   assert.deepEqual(snapshot.claims.controls, ['x-peer'])
   const readLead: CaseLead = { method: 'GET', pathTemplate: '/api/projects/{id}' }
   const sibling = denialsOf([
@@ -526,24 +524,15 @@ test('F8b: an explore read is never argued past a mid-run grant or role change',
       exchangeIds: ['x-probe', 'x-peer'],
       evidence: {},
     } as unknown as StoredVerificationLead
-    const source = leadSnapshotSource({
-      runId: 'run-1',
-      leads: [lead],
-      personas: new Map(
-        PERSONAS.map(p => [p.handle, { privilege: p.role, tenantRef: p.tenantRef }]),
-      ),
-      storage: {
-        findingsRepo: { listRunBrokerOriginRows: () => rows },
-        getExchange: (_run: string, id: string) => rows.find(r => r.id === id),
-        listKernelInputSnapshots: () =>
-          sealed.map((s, i) => ({ id: `kis-${i}`, snapshotJson: jsonOf(s) })),
-        createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
-      },
-    } as unknown as Parameters<typeof leadSnapshotSource>[0])
-    const snapshot = source.snapshotOf(lead)
-    source.dispose()
-    assert.ok(snapshot)
-    return gate(snapshot)
+    const storage = {
+      findingsRepo: { listRunBrokerOriginRows: () => rows },
+      getExchange: (_run: string, id: string) => rows.find(r => r.id === id),
+      listKernelInputSnapshots: () =>
+        sealed.map((s, i) => ({ id: `kis-${i}`, snapshotJson: jsonOf(s) })),
+      createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
+    }
+    const { wire } = reviewedWitness(storage, 'run-1', lead, EVIDENCE_PERSONAS)
+    return wire.kind === 'refused' ? wire.reason : 'ok'
   }
   const sealedWith = (reasonCode: string): KernelInputSnapshotV1 =>
     capsule([fact('probe', 'member_b', 'GET', '/api/notes/1', 200, { id: 1 })], { reasonCode })

@@ -78,6 +78,7 @@ import {
 } from './lib/cli-exit-code.ts'
 import { partitionG4Apps, runG4Shards } from './lib/g4-audit-shards.mts'
 import { servedOnlyCapsule } from './lib/g4-source-only.mts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const TIER3_REPLAY_SCHEMA = 'kovo.tier3-source-evidence-replay/v1'
 
@@ -400,8 +401,9 @@ async function runScenario(
       onAbstain: () => undefined,
       repo,
       leads,
-      snapshotOf: lead => {
-        const capsule = run.capsules.get(lead.kisSnapshotId ?? '')
+      snapshotOf: (_lead, witness) => {
+        const capsule =
+          witness.kind === 'sealed' ? run.capsules.get(witness.kisSnapshotId) : undefined
         return capsule === undefined ? null : capsuleOf(capsule)
       },
       observedDenialsOf: () => [],
@@ -431,6 +433,7 @@ async function runScenario(
           persisted += 1
         },
       },
+      authority: NO_RUN_AUTHORITY,
       effects: intake.kind === 'board_lead_beside_live_effect' ? SENSOR_SAW_MUTATION : WIRE_ONLY,
       personaLabelOf: () => null,
       record: lead => void failures.push(`${scenario.name}: ${itemOf(lead.id).id} judged Tier 2`),

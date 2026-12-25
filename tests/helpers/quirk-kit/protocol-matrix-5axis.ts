@@ -65,6 +65,7 @@ import {
   type RoutePart,
 } from './proof-plan.ts'
 import { classifyReachability, type PoolApp, type SeamPool } from './seam-pool.ts'
+import { evidenceOf } from '../lead-witness.ts'
 
 // ---- axes and plan ----------------------------------------------------------------------------------------------------
 
@@ -1019,11 +1020,8 @@ export async function reviewProtocolRow(
     const out = await rt.kernel.runProofScript(reviewProof(row, seededId))
     const servedByProof = served()
     const trace = createSeamTrace()
-    const { leads } = settleRunSessionLeads(
-      { storage, trace },
-      run,
-      createConfirmedOperationLedger(),
-    )
+    const evidence = evidenceOf({ storage, trace }, run.id)
+    const { leads } = settleRunSessionLeads({ storage, trace }, run, evidence)
     const session: Tier2JudgedSession = {
       run: storage.run(run.id),
       assignment: { id: 'protocol-matrix-review' } as Tier2JudgedSession['assignment'],
@@ -1060,7 +1058,7 @@ export async function reviewProtocolRow(
         close: async () => undefined,
         spendUsd: () => 0,
       }))
-    await startPostLoopReview(session, leads, pass, livePhase2Signal())
+    await startPostLoopReview(session, { leads, evidence }, pass, livePhase2Signal())
     return {
       ...ledger(),
       label: `review ${twin} ${labelOf(row)}`,

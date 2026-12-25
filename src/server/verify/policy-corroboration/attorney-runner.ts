@@ -23,15 +23,19 @@
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2) and a source-only case only through
  * `tier3-verdict-mint.ts` (`source_evidenced`, Tier 3); the two record sinks take different brands. Sealed effects are
  * queued first, and a source-only case waits for the sealed ones on its own operation AND question (contract and
- * actors): once one of them settled `judged` or was acquitted (`label_intentionally_open`), that question is not argued
- * again there, while a case of another contract (an injection beside an access-control review) or other actors (a
+ * actors), then for the source-only cases queued before it on the identical one: once one of them settled a verdict or was
+ * acquitted (`label_intentionally_open`), that question is not argued again there, while a case of another contract (an injection beside an access-control review) or other actors (a
  * same-tenant role claim beside a cross-tenant review) keeps its own review. Every abstain is returned with its full detail (advisory telemetry);
  * nothing here writes `findings`, reaches the kernel, or changes a confirmed count or CI exit code.
  */
 import { createHash } from 'node:crypto'
 import type { NamedSecret } from '../../redact.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
-import { storedWitnessSnapshotIds } from '../../../lead.ts'
+import {
+  alternateWitnessRefsOf,
+  ownWitnessRefOf,
+  type StoredWitnessRef,
+} from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { runBoundedParallel } from '../../core/budgets/run-safety-budgets-parallel.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
@@ -72,7 +76,6 @@ import {
   sealedAcquittalKeyOf,
   sourceAcquittalKeyOf,
   withoutAcquitted,
-  type AcquittalScope,
 } from './acquittal-cache.ts'
 import {
   settleTier2Assessment,
@@ -81,9 +84,11 @@ import {
   type JudgedAssessment,
 } from './verdict.ts'
 import { projectSourceCase, sourceReviewerSystemPromptOf } from './source-only-case.ts'
+import type { RunAuthority } from './state-pollution.ts'
 import type { SealedEffectSource, ThinWireSettlement } from './thin-wire-effect.ts'
 import {
   answersQuestion,
+  asksSameQuestion,
   reviewedQuestionOf,
   type FactScope,
   type ReviewedQuestion,
@@ -96,6 +101,7 @@ import {
 } from './tier3-verdict-mint.ts'
 import {
   coversOperation,
+  isExactlyOperation,
   selectUnifiedReviewCandidates,
   type LeadWitness,
   type LeadWitnesses,
@@ -174,10 +180,13 @@ export interface Tier2JudgedPass {
   readonly repo: PinnedRepo
   readonly leads: readonly StoredVerificationLead[]
   /**
-   * The sealed Kernel-Input Snapshot `lead.kisSnapshotId` names, or `null` when it cannot be read back (fail closed). The
-   * pass asks once per witness: the lead itself, then the lead with each alternate witness id as its `kisSnapshotId`.
+   * The capsule of one of the lead's witnesses, or `null` when it cannot be read back (fail closed). Asked once per
+   * witness, the lead's own first, and never after the first conversation opens.
    */
-  readonly snapshotOf: (lead: StoredVerificationLead) => KernelInputSnapshotV1 | null
+  readonly snapshotOf: (
+    lead: StoredVerificationLead,
+    witness: StoredWitnessRef,
+  ) => KernelInputSnapshotV1 | null
   /**
    * Host-recorded denials on the lead's origin (sibling routes only, never the lead's own operation): a persona
    * refused 401/403 an object another persona was served 2xx on the same route template. `[]` when none.
@@ -189,6 +198,8 @@ export interface Tier2JudgedPass {
   }
   /** The run's DB / OS sensor facts (`wire_only`: none bound). */
   readonly effects: SealedEffectSource
+  /** The run's own authority changes, which every witness is settled under (`NO_RUN_AUTHORITY`: no run is recorded). */
+  readonly authority: RunAuthority
   /** The host-sanitized operator `roleLabel` of a persona handle (`personaLabelOf`); `null` = none / withheld. */
   readonly personaLabelOf: (handle: string) => string | null
   readonly record: (lead: StoredVerificationLead, verdict: JudgedAssessment) => void
@@ -252,6 +263,8 @@ export interface Tier2JudgedSummary {
   readonly sourceOnly: readonly string[]
   /** Conversations opened, and the most open at once (never above `lanes`). */
   readonly argued: number
+  /** Lead witnesses read back and settled on their recorded wire. */
+  readonly witnessesSettled: number
   readonly peakSandboxes: number
   /** What the fresh-context span-claim check reported on would-be convictions. */
   readonly spanClaims: Readonly<Record<SpanClaimFinding['kind'], number>>
@@ -268,20 +281,18 @@ const labelsOf = (draw: HostDraw): LabelPermutation => {
   return [a!, b!, c!]
 }
 
-/** A stored lead's alternate witness ids, or `null` when its evidence is malformed (no witness set can be trusted). */
-export function alternateWitnessIdsOf(lead: StoredVerificationLead): readonly string[] | null {
-  const ids = storedWitnessSnapshotIds(lead.evidence)
-  return ids === null ? null : ids.filter(id => id !== lead.kisSnapshotId)
+/** Every witness of a lead, read back; malformed evidence names no witness set that can be trusted. */
+function witnessesOf({ snapshotOf }: Tier2JudgedPass, lead: StoredVerificationLead): LeadWitnesses {
+  const read = (ref: StoredWitnessRef): LeadWitness[] => {
+    const snapshot = snapshotOf(lead, ref)
+    return snapshot === null ? [] : [{ ref, snapshot }]
+  }
+  const own = read(ownWitnessRefOf(lead))
+  const refs = alternateWitnessRefsOf(lead)
+  if (own.length === 0 || refs === null) return { readable: [], complete: false }
+  const alternates = refs.flatMap(read)
+  return { readable: [...own, ...alternates], complete: alternates.length === refs.length }
 }
-
-/** What this pass's acquittals are keyed on besides the case (an explore lead seals no capsule: its exchanges are). */
-const acquittalScopeOf = ({ repo }: Tier2JudgedPass): AcquittalScope => ({
-  intakeHeadSha: repo.intakeHeadSha,
-  witnessIdsOf: lead =>
-    lead.kisSnapshotId === null
-      ? lead.exchangeIds
-      : [lead.kisSnapshotId, ...(alternateWitnessIdsOf(lead) ?? [])],
-})
 
 /** The brief of one sealed case: a function of the case and the draw alone, so nothing withheld can reach it. */
 export function briefOfCase(
@@ -324,6 +335,7 @@ interface PreparedPass {
   readonly decided: readonly LeadJudgedOutcome[]
   /** Sealed effects first: a source-only case may wait for one, never the reverse. */
   readonly briefed: readonly BriefedCase[]
+  readonly witnessesSettled: number
 }
 
 /** The `$0` abstain of a vetoed lead (no brief exists, so the packet hash covers the refusal itself). */
@@ -351,31 +363,25 @@ const sha256Of = (value: unknown): string =>
 /** Build every brief BEFORE any call (one draw sequence, sealed effects first: a seeded replay is exact). */
 function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
   const { secrets, personaLabelOf } = pass
+  let witnessesSettled = 0
   const candidates = selectUnifiedReviewCandidates(
     {
       leads: pass.leads,
-      witnessesOf: (lead): LeadWitnesses => {
-        const own = pass.snapshotOf(lead)
-        const ids = alternateWitnessIdsOf(lead)
-        if (own === null || ids === null) return { readable: [], complete: false }
-        const alternates = ids.flatMap((kisSnapshotId): LeadWitness[] => {
-          const snapshot = pass.snapshotOf({ ...lead, kisSnapshotId })
-          return snapshot === null ? [] : [{ kisSnapshotId, snapshot }]
-        })
-        return {
-          readable: [{ kisSnapshotId: lead.kisSnapshotId, snapshot: own }, ...alternates],
-          complete: alternates.length === ids.length,
-        }
+      witnessesOf: lead => {
+        const witnesses = witnessesOf(pass, lead)
+        witnessesSettled += witnesses.readable.length
+        return witnesses
       },
       observedDenialsOf: pass.observedDenialsOf,
       effects: pass.effects,
+      authority: pass.authority,
       secrets,
       personaLabelOf,
       source: pass.source,
     },
     draw,
   )
-  const intake = withoutAcquitted(candidates, acquittalScopeOf(pass), pass.source.acquitted)
+  const intake = withoutAcquitted(candidates, pass.repo.intakeHeadSha, pass.source.acquitted)
   const decided: LeadJudgedOutcome[] = []
   const sealed: SealedBrief[] = []
   const sourceCases: SourceOnlyCase[] = []
@@ -423,7 +429,7 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
       probe,
     }
   })
-  return { decided, briefed: [...sealed, ...sources] }
+  return { decided, briefed: [...sealed, ...sources], witnessesSettled }
 }
 
 /** One attorney conversation, decoded fail closed, with every citation resolved at the pinned intake commit. */
@@ -540,7 +546,7 @@ async function judge(
       const reply = outcome.kind === 'replied' ? outcome.reply : null
       const acquittalKey =
         verdict.reason === 'label_intentionally_open'
-          ? sealedAcquittalKeyOf(acquittalScopeOf(pass), lead, question)
+          ? sealedAcquittalKeyOf(pass.repo.intakeHeadSha, lead, question)
           : null
       return abstain(pass, {
         kind: 'abstain',
@@ -599,7 +605,7 @@ async function reviewSource(
       const reply = outcome.kind === 'replied' ? outcome.reply : null
       const acquittalKey =
         settlement.reason === 'label_intentionally_open'
-          ? sourceAcquittalKeyOf(acquittalScopeOf(pass), sourceCase)
+          ? sourceAcquittalKeyOf(pass.repo.intakeHeadSha, sourceCase)
           : null
       return abstain(pass, {
         kind: 'source_abstain',
@@ -611,6 +617,7 @@ async function reviewSource(
   }
 }
 
+type SourceOutcome = Promise<LeadJudgedOutcome>
 const WALL_EXHAUSTED: LeadJudgedOutcome = { kind: 'unsettled', reason: 'wall_exhausted' }
 
 const outcomeKey = (o: LeadJudgedOutcome): string => {
@@ -643,9 +650,20 @@ function sealedExclusionOf(settled: readonly LeadJudgedOutcome[]): SourceReviewE
     : null
 }
 
+/** What the settled source-only reviews of one operation and identical question leave a later one (`null`: its own). */
+const sourceExclusionOf = (settled: readonly LeadJudgedOutcome[]): SourceReviewExclusion | null =>
+  settled.some(
+    o =>
+      o.kind === 'source_evidenced' ||
+      (o.kind === 'source_abstain' &&
+        o.abstention.settlement.reason === 'label_intentionally_open'),
+  )
+    ? 'already_source_reviewed'
+    : null
+
 /** Argue every case, at most `lanes` at once (one fresh conversation per case, each settling on its own). */
 export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2JudgedSummary> {
-  const { decided, briefed } = prepare(pass, hostDrawOf(pass.random))
+  const { decided, briefed, witnessesSettled } = prepare(pass, hostDrawOf(pass.random))
   for (const o of decided) if (o.kind === 'abstain') abstain(pass, o)
   let onAbort = (): void => undefined
   const aborted = new Promise<LeadJudgedOutcome>(resolve => {
@@ -672,6 +690,22 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
   }
   // Sealed conversations. They are queued first, so every one is under way before a source-only case waits on it.
   const settling: { sealed: SealedBrief; outcome: Promise<LeadJudgedOutcome> }[] = []
+  // Source-only cases under way: two of one operation and question are argued one after the other, in queue order.
+  const reviewing: { subject: SourceReviewSubject; vulnClass: string; outcome: SourceOutcome }[] = []
+  const argueSource = async (c: SourceBrief, earlier: readonly SourceOutcome[]) => {
+    const question = reviewedQuestionOf(c.case.vulnClass)
+    const sameReview = await Promise.all(
+      settling.flatMap(({ sealed, outcome }) =>
+        answersQuestion(sealed.question, question) && coversOperation(sealed.lead, c.case.subject)
+          ? [outcome]
+          : [],
+      ),
+    )
+    const reason = sealedExclusionOf(sameReview) ?? sourceExclusionOf(await Promise.all(earlier))
+    if (pass.signal.aborted) return WALL_EXHAUSTED
+    if (reason !== null) return { kind: 'source_excluded', reason } as const
+    return inSandbox(() => reviewSource(pass, c, count))
+  }
   const argueOne = async (c: BriefedCase): Promise<LeadJudgedOutcome> => {
     switch (c.kind) {
       case 'sealed_effect': {
@@ -680,19 +714,15 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
         return outcome
       }
       case 'source_only': {
-        const question = reviewedQuestionOf(c.case.vulnClass)
-        const sameReview = await Promise.all(
-          settling.flatMap(({ sealed, outcome }) =>
-            answersQuestion(sealed.question, question) &&
-            coversOperation(sealed.lead, c.case.subject)
-              ? [outcome]
-              : [],
-          ),
+        const { subject, vulnClass } = c.case
+        const earlier = reviewing.flatMap(r =>
+          isExactlyOperation(r.subject, subject) && asksSameQuestion(r.vulnClass, vulnClass)
+            ? [r.outcome]
+            : [],
         )
-        if (pass.signal.aborted) return WALL_EXHAUSTED
-        const reason = sealedExclusionOf(sameReview)
-        if (reason !== null) return { kind: 'source_excluded', reason }
-        return inSandbox(() => reviewSource(pass, c, count))
+        const outcome = argueSource(c, earlier)
+        reviewing.push({ subject, vulnClass, outcome })
+        return outcome
       }
       default:
         return assertNever(c, 'BriefedCase')
@@ -729,6 +759,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
       c.kind === 'source_only' ? [c.case.subject.sourceLeadRef] : [],
     ),
     argued,
+    witnessesSettled,
     peakSandboxes,
     spanClaims: {
       consistent: claimsOf('consistent'),

@@ -52,6 +52,8 @@ import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
+import { leadWitness, evidenceOf } from './helpers/lead-witness.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const ROUTE = 'GET /api/orders/{id}'
 const OPERATION = 'GET /api/orders/:id'
@@ -85,10 +87,11 @@ function decide(
     {
       leads: over.sealedClass === undefined ? [] : [sealed],
       witnessesOf: () => ({
-        readable: [{ kisSnapshotId: 'kis', snapshot: servedOnlyCapsule(live) }],
+        readable: [leadWitness(sealed, servedOnlyCapsule(live), 'kis')],
         complete: true,
       }),
       observedDenialsOf: () => [],
+      authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       secrets: [],
       personaLabelOf: () => null,
@@ -334,7 +337,7 @@ test('the live run stores every actor scope of one operation when the untagged c
   const cite = { path: 'src/orders.js', startLine: 1, endLine: 1 }
   const review = startPostLoopReview(
     session,
-    storage.listVerificationLeadsForRun(runId),
+    { leads: storage.listVerificationLeadsForRun(runId), evidence: evidenceOf(session.graph, runId) },
     (s, plan, intake, wall) =>
       startTier2JudgedPass(s, plan, intake, wall, () => ({
         kind: 'bound',

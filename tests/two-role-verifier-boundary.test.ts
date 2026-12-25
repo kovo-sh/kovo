@@ -22,10 +22,8 @@ import {
 } from '../src/server/verify/policy-corroboration/intake-pin.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { verifyCitedSpans } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import {
-  authorityFlipReader,
-  authorityFlipsOf,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { NO_RUN_AUTHORITY, authorityFlipReader,
+  authorityFlipsOf, } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   thinWireEffectOf,
   type SealedEffectSource,
@@ -60,6 +58,7 @@ import {
 } from './helpers/two-role-verifier-fixture.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
+import { leadWitness } from './helpers/lead-witness.ts'
 
 const INVOICE = `/api/invoices/${SEEDED.invoice}`
 const ARCHIVE = `${INVOICE}/archive`
@@ -165,10 +164,11 @@ function intakeOf(
     {
       leads: sealed === null ? [] : [lead],
       witnessesOf: () => ({
-        readable: sealed === null ? [] : [{ kisSnapshotId: sealed.id, snapshot: sealed.snapshot }],
+        readable: sealed === null ? [] : [leadWitness(lead, sealed.snapshot)],
         complete: true,
       }),
       observedDenialsOf: () => [],
+      authority: NO_RUN_AUTHORITY,
       effects,
       secrets: [],
       personaLabelOf: () => null,

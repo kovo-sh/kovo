@@ -57,6 +57,7 @@ import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-i
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const GUARD = "if (req.user.role !== 'owner') return res.status(403).end()"
 const KEYS_JS = `export function rotate(req, res) {\n  ${GUARD}\n  return res.json(1)\n}\n`
@@ -167,6 +168,7 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
   const summary = await runTier2JudgedPass({
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
+    authority: NO_RUN_AUTHORITY,
     effects: SENSOR_SAW_MUTATION,
     lanes: 4,
     repo,

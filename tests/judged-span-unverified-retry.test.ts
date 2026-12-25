@@ -24,7 +24,6 @@ import { type Tier2AttorneyBinder } from '../src/server/orchestration/run-sessio
 import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { Store } from '../src/server/store.ts'
-import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
@@ -36,6 +35,7 @@ import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-inpu
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { evidenceOf } from './helpers/lead-witness.ts'
 
 const KEYS_JS = [
   'export function rotateKeys(req, res) {',
@@ -74,11 +74,7 @@ async function fixture(t: TestContext) {
       runId: run.id,
     }).saved,
   )
-  settleRunSessionLeads(
-    { storage, trace: createSeamTrace() },
-    { id: run.id },
-    createConfirmedOperationLedger(),
-  )
+  settleRunSessionLeads({ storage, trace: createSeamTrace() }, { id: run.id }, evidenceOf({ storage, trace: createSeamTrace() }, run.id))
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const recording = new Proxy(storage, {
     get(target, prop) {

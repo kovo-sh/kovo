@@ -56,7 +56,13 @@ import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { anchorNamesProber } from './prober-recipient.ts'
-import { statePollutionOf, surelyBefore } from './state-pollution.ts'
+import {
+  NO_RUN_AUTHORITY,
+  statePollutionOf,
+  surelyBefore,
+  type PollutionFact,
+  type RunAuthority,
+} from './state-pollution.ts'
 import {
   anonVetoScopeOf,
   claimReferencedIds,
@@ -301,10 +307,33 @@ function exploreFloorHolds(snapshot: KernelInputSnapshotV1, probe: KisFact): boo
   return restrictingPeerDenials(snapshot, probe).some(f => controls.has(f.exchangeId))
 }
 
-/** Settle one sealed snapshot: refused, reviewable on its live effect, or reviewable from source alone. */
-export function thinWireEffectOf(
+/** What one witness settled, and what polluted it: a refusal of its own never hides that the run changed its state. */
+export interface WitnessSettlement {
+  readonly wire: ThinWireSettlement
+  readonly pollution: PollutionFact | null
+}
+
+/** THE settlement of one witness under the run it was recorded in; its pollution is read once, here. */
+export function settleWitnessEffect(
   snapshot: KernelInputSnapshotV1,
   effects: SealedEffectSource,
+  run: RunAuthority,
+): WitnessSettlement {
+  const pollution = statePollutionOf(snapshot, run)
+  return { wire: settledWireOf(snapshot, effects, pollution), pollution }
+}
+
+/** The wire settlement of a capsule read on its own, with no run recorded around it (offline replays). */
+export const thinWireEffectOf = (
+  snapshot: KernelInputSnapshotV1,
+  effects: SealedEffectSource,
+): ThinWireSettlement => settleWitnessEffect(snapshot, effects, NO_RUN_AUTHORITY).wire
+
+/** Refused, reviewable on the live effect, or reviewable from source alone. */
+function settledWireOf(
+  snapshot: KernelInputSnapshotV1,
+  effects: SealedEffectSource,
+  pollution: PollutionFact | null,
 ): ThinWireSettlement {
   const settled = obtainedEffectOf(snapshot, effects)
   if (settled.kind === 'refused') return settled
@@ -313,11 +342,10 @@ export function thinWireEffectOf(
       'own_object_disclosed',
       "the owner's anchor write names the actor by a host-attested identifier: the object was addressed to it",
     )
-  const pollution = statePollutionOf(snapshot)
   if (pollution !== null)
     return refuse(
       'intervening_state_pollution',
-      `${pollution}: the run changed a grant, role or the state under test`,
+      `${pollution.code}: the run changed a grant, role or the state under test`,
     )
   return isUnwitnessedRead(snapshot, settled)
     ? refuse(
