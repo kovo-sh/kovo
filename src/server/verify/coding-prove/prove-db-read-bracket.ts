@@ -505,24 +505,26 @@ async function settleOnce(
     dbRowDiff,
   }
   const exchangeIds = [...dbRowDiff.controlsInPreWindow, probe.exchangeId]
-  const held = buffer.hold((port): { readonly miss: string | null; readonly result: RoundExecutionResult } => {
-    const verdict = evaluateCausalProofWithKis(port, request)
-    if (!verdict.ok) {
-      const miss = vetoCodeOf(verdict)
-      port.onCounter?.(`coding_prove.db_row_read.vetoed.${miss}`)
-      return { miss, result: causalMissRejection(pathTemplate, verdict) }
-    }
-    port.onCounter?.('coding_prove.db_row_read.confirmed')
-    const { verdict: witness, family } = verdict
-    const receipt = {
-      ...{ oracle: 'tenancy_canary', mode: 'read', causalFamily: family, plane: 'db_row_read' },
-      exchangeIds,
-    }
-    return {
-      miss: null,
-      result: confirmedSettlement(witness, pathTemplate, witness.reason, receipt),
-    }
-  })
+  const held = buffer.hold(
+    (port): { readonly miss: string | null; readonly result: RoundExecutionResult } => {
+      const verdict = evaluateCausalProofWithKis(port, request)
+      if (!verdict.ok) {
+        const miss = vetoCodeOf(verdict)
+        port.onCounter?.(`coding_prove.db_row_read.vetoed.${miss}`)
+        return { miss, result: causalMissRejection(pathTemplate, verdict) }
+      }
+      port.onCounter?.('coding_prove.db_row_read.confirmed')
+      const { verdict: witness, family } = verdict
+      const receipt = {
+        ...{ oracle: 'tenancy_canary', mode: 'read', causalFamily: family, plane: 'db_row_read' },
+        exchangeIds,
+      }
+      return {
+        miss: null,
+        result: confirmedSettlement(witness, pathTemplate, witness.reason, receipt),
+      }
+    },
+  )
   const { miss, result } = held.value
   // E10: a seq span a foreign writer (or a yielded hold) raced marks the round for its quiet-window replay.
   if (miss !== null) noteQuietWindowRace(core, state.session, sealed.raced ? miss : null)

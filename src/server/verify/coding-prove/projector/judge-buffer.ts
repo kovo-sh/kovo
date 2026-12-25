@@ -13,7 +13,11 @@
  */
 import type { ProveKernelSnapshotPort } from '../prove-host-port-seams.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
-import { commitSettlementTap, openSettlementTap, tapSettlement } from '../prove-settlement-tenancy-tap.ts'
+import {
+  commitSettlementTap,
+  openSettlementTap,
+  tapSettlement,
+} from '../prove-settlement-tenancy-tap.ts'
 import type { JudgePort } from './kernel-kis-judge.ts'
 
 /** One finished kernel evaluation: its value, and its effects until a commit releases them (at most once). */
@@ -32,7 +36,10 @@ export interface JudgeBuffer {
   /** Evaluate now, its effects held outside the pass: a preparation adopts it, or drops it with every effect. */
   readonly hold: <T>(evaluate: (port: JudgePort) => T) => HeldJudgment<T>
   /** Join a held evaluation to the pass; `result`, the reading of it the round may stand on, is backed from here on. */
-  readonly adopt: (held: HeldJudgment<unknown>, result: RoundExecutionResult) => RoundExecutionResult
+  readonly adopt: (
+    held: HeldJudgment<unknown>,
+    result: RoundExecutionResult,
+  ) => RoundExecutionResult
   /** Evaluate now as part of the pass, for a reading that settles nothing by itself. */
   readonly judge: <T>(evaluate: (port: JudgePort) => T) => T
   /** Evaluate one settlement now as part of the pass. */

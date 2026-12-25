@@ -109,9 +109,7 @@ async function replayWindows(
   const first = await sixArmWindow(replayCtx, baselineEx, abba)
   if (first.kind === 'refused') return { ...first, path }
   const judgeWindow = (window: HostSixArmWindow) =>
-    buffer.judge(port =>
-      judgeQueryDiffRound(port, sealSixArmRound(core, state, vulnClass, window)),
-    )
+    buffer.judge(port => judgeQueryDiffRound(port, sealSixArmRound(core, state, vulnClass, window)))
   const fallbacks: QueryDiffFallback[] = []
   const firstJudged = judgeWindow(first.window)
   let confirmed: boolean = firstJudged.verdict.confirmed

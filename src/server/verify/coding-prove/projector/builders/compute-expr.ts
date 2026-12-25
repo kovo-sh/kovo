@@ -9,10 +9,7 @@
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import { settleAlgebraicEvalRound } from '../../../../kernel/index.ts'
 import { algebraicEvalOutcomeOf } from '../../../inline/non-authz-dispatch.ts'
-import type {
-  ProjectorSettle,
-  ProjectorSettlementContext,
-} from '../../oracle-module-contract.ts'
+import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
 import {
   produceAlgebraicEvalRound,
   type AlgebraicEvalProducerInput,

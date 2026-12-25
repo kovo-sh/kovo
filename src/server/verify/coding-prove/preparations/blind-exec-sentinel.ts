@@ -92,7 +92,8 @@ async function closedWatchOf(
   ctx: RouteSettlementContext,
   { ledger, pairs, custody }: Extract<BlindExecRound, { readonly kind: 'bound' }>,
 ): Promise<DropWatch> {
-  if (custody.kind === 'host_exec_observer') return closeExecWatch(ctx.core, ctx.state, custody.watch)
+  if (custody.kind === 'host_exec_observer')
+    return closeExecWatch(ctx.core, ctx.state, custody.watch)
   const { rec } = custody
   return closeHostWatch(ctx.state, rec, () => {
     const due = pairs.map(p => blindExecWatchDueMs(ledger, p, rec.snapshots))

@@ -52,9 +52,7 @@ async function judgedCanaryless(
 ): Promise<CanarylessWriteSettlement> {
   const buffer = openJudgeBuffer(port)
   const out = await seal(buffer)
-  return out.kind === 'settled'
-    ? { ...out, result: buffer.seal(out.result).commit() }
-    : out
+  return out.kind === 'settled' ? { ...out, result: buffer.seal(out.result).commit() } : out
 }
 
 export const settleCanarylessCausalWrite = (...args: AfterBuffer<typeof sealCanarylessWrite>) =>
