@@ -32,7 +32,7 @@ import { attestedPersonas } from './helpers/prove-host-test-ports.ts'
 import { loopbackBrokerSend } from './helpers/universal-prove-loopback.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
-import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
+import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
 const RUN_ID = 'message-receipt-persist'
 
@@ -117,6 +117,7 @@ async function proveAndPersist(t: TestContext, receiver: Receiver) {
       runId: RUN_ID,
       seam: {
         frontierStore: NO_FRONTIER_STORE,
+        getMetrics: ZERO_SEAM_METRICS,
         hostRuntime: liveHostRuntime,
         browser: bindLiveSeamBrowser(browser, grant, [origin], () => {
           throw new Error('unused: the script opens no same-origin page')

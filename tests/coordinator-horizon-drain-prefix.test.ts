@@ -51,7 +51,7 @@ import type {
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
-import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
+import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = COORDINATOR_BOARD_ID
@@ -73,6 +73,7 @@ function horizonSeam(horizon: ReturnType<typeof createStallCreditedRunTimeHorizo
     hostRuntime: liveHostRuntime,
     v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
     frontierStore: NO_FRONTIER_STORE,
+    getMetrics: ZERO_SEAM_METRICS,
     storage: {
       event: () => undefined,
       listEndpoints: () => [],

@@ -23,7 +23,7 @@ import {
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createV9DurableTranscriptWriter } from '../src/server/engine/live-transcript-writer.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
-import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
+import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -96,6 +96,7 @@ describe('durable transcript commit acknowledgments', () => {
         run: (id: string) => ({ id, approvedPersonaIds: [], budgetUsd: 1, spentUsd: 0 }),
       },
       frontierStore: NO_FRONTIER_STORE,
+      getMetrics: ZERO_SEAM_METRICS,
       v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
       allowedOrigins: ['http://app.test:8080'],
       principals: [],

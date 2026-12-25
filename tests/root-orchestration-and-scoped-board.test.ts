@@ -49,6 +49,7 @@ import {
 } from '../src/server/run-safety-budgets.ts'
 import { noHostSummary } from './helpers/host-summary.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
 
 const FORKABLE = { kind: 'fork_available' } as const
 
@@ -337,6 +338,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
         runProofScript: async (input: unknown) => void sent.push(input),
         runExploreScript: async (input: unknown) => void sent.push(input),
       },
+      workspaces: HOST_ONLY_TEST_WORKSPACES,
     } as unknown as MinimalSwarmRuntime
     const rootRt = withRootIdentity(base, 'root', sink)
     await rootRt.broker.send('alice', {
@@ -399,6 +401,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       rt: {
         hostRuntime: liveHostRuntime,
         telemetry: { recordCounter: () => {} },
+        workspaces: HOST_ONLY_TEST_WORKSPACES,
       } as unknown as MinimalSwarmRuntime,
       llm: {
         model: 'm',

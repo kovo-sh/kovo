@@ -370,17 +370,17 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
   private readonly unsubscribe: () => void
 
   constructor(deps: {
-    /** Run whose seam publishes host proofs; `null` = this runtime has no run id (no host proof feed). */
-    readonly runId: string | null
+    /** Run whose seam publishes host proofs. */
+    readonly runId: string
     readonly secrets: () => readonly NamedSecret[]
     readonly count: (name: string, delta?: number) => void
   }) {
     this.secrets = deps.secrets
     this.count = deps.count
-    this.unsubscribe =
-      deps.runId === null
-        ? () => undefined
-        : hostConfirmedProofFeed.subscribe(deps.runId, p => void this.proofs.set(p.receiptId, p))
+    this.unsubscribe = hostConfirmedProofFeed.subscribe(
+      deps.runId,
+      p => void this.proofs.set(p.receiptId, p),
+    )
   }
 
   takeHostProof(receiptId: string): HostConfirmedProof | null {

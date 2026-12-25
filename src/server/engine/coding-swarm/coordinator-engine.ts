@@ -58,7 +58,12 @@ import { bindOriginLiveness, type OriginLivenessMonitor } from './origin-livenes
 import { authenticatedPersonaSends } from './persona-auth-401-rate.ts'
 import { personaExchangeCounts } from './persona-exchange-coverage.ts'
 import { bindPersonaAuthNotes, type PersonaAuthNotesBinding } from './persona-auth-notes.ts'
-import { sharedWireIndexFile, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
+import {
+  openSwarmWorkspace,
+  sharedWireIndexFile,
+  WorkerScratch,
+  type SwarmWorkspace,
+} from './run-artifacts.ts'
 import { classifySwarmRunFailure, SwarmRunFailedError } from './run-failure-settlement.ts'
 import { deadShellAtRunEnd } from './shell-health.ts'
 import {
@@ -249,7 +254,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       refusedWrites,
       ledger: ctx.ledger,
       target: cfg.target,
-      sessionPrefix: srt.runId ?? CODING_SWARM_COORDINATOR_ID,
+      sessionPrefix: srt.runId,
       signal: gate.signal,
       admitTurn,
       budgetUsd: cfg.budgetUsd,
@@ -304,7 +309,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     counter(`root.topology.${source}`)
     counter('root.max_children', maxChildren)
     try {
-      workspace = srt.openWorkspace ? await srt.openWorkspace(ROOT_ID, gate.signal) : undefined
+      workspace = await openSwarmWorkspace(srt.workspaces, ROOT_ID, gate.signal)
     } catch (err) {
       // A run stopped mid-provisioning (upstream abort / budget / deadline) is a clean stop, not an engine failure.
       if (!gate.signal.aborted) throw err
@@ -353,7 +358,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         area: ROOT_AREA,
         target: cfg.target,
         role: { kind: 'root', orchestrator, brief: waveBrief },
-        sessionId: `${srt.runId ?? CODING_SWARM_COORDINATOR_ID}:${workerId}`,
+        sessionId: `${srt.runId}:${workerId}`,
         scratchDir: dir,
         executionPlane: ws
           ? { kind: 'workspace', workspace: ws }
@@ -453,11 +458,11 @@ function bindBoardFactPlane(
 /** Bind the board's receipt plane over the same vault values (the seam publishes host proofs by run id). */
 function bindBoardReceiptPlane(
   board: SwarmBoard,
-  runId: string | undefined,
+  runId: string,
   secrets: SwarmHostFacts['vaultSecrets'],
   counter: Counter,
 ) {
-  const capsules = new SharedReceiptCapsules({ runId: runId ?? null, secrets, count: counter })
+  const capsules = new SharedReceiptCapsules({ runId, secrets, count: counter })
   board.bindReceiptPlane(capsules)
   return capsules
 }

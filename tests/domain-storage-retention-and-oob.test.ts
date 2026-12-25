@@ -1003,15 +1003,15 @@ describe('async public OOB relay (formerly v6-oob)', () => {
         assert.ok(incomplete.problems.some(problem => problem.includes('DNS')))
         assert.throws(() => assertPublicProfileStartable(incomplete), OobProfileError)
 
-        // Complete operator config (ACME hook + authoritative DNS hook) becomes startable.
+        // Complete operator config (cert files + authoritative DNS hook) becomes startable.
         const complete = resolveOobRelayProfile({
           enabled: true,
           publicBaseUrl: 'https://oob.example',
-          https: { acme: { loadCertificate: async () => ({ cert: 'cert', key: 'key' }) } },
+          https: { certPath: '/etc/oob/tls.crt', keyPath: '/etc/oob/tls.key' },
           dns: { domain: 'oob.example', provider: { resolve: () => null } },
         }, {})
         assert.equal(complete.publicEnabled, true)
-        assert.equal(complete.https.certificate, 'acme-hook')
+        assert.equal(complete.https.certificate, 'files')
         assert.equal(complete.dns.authoritative, true)
         assert.doesNotThrow(() => assertPublicProfileStartable(complete))
       } finally {

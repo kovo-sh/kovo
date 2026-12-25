@@ -219,7 +219,7 @@ export class OriginLivenessMonitor {
 
 /** What `bindOriginLiveness` publishes into on loss (the engine's board, stop gate, failures and counter). */
 export interface OriginLivenessSinks {
-  readonly runId: string | undefined
+  readonly runId: string
   readonly target: OriginLivenessTargets
   readonly board: SwarmBoard
   readonly hostId: string
@@ -240,8 +240,7 @@ export interface OriginLivenessBinding {
  * Subscribe the run's approved-origin monitor to its broker load-event feed and register its recovery gate (a suspect
  * origin is probed on its declared health path for the cold-boot-scaled restart grace before it counts as lost). When
  * every approved origin is lost: publish `origin.liveness_lost` (counter + one host system alert every worker reads),
- * record the infra failure, and stop the run. A runtime without
- * a run id has no feed (`origin.liveness_unbound`): the monitor never trips.
+ * record the infra failure, and stop the run.
  */
 export function bindOriginLiveness(s: OriginLivenessSinks): OriginLivenessBinding {
   // Each approved origin is probed on its own declared health path for its own cold-boot-scaled restart grace.
@@ -276,10 +275,6 @@ export function bindOriginLiveness(s: OriginLivenessSinks): OriginLivenessBindin
     awaitRecovery,
     counter: (n, d) => s.counter(n, d),
   })
-  if (s.runId === undefined) {
-    s.counter('origin.liveness_unbound')
-    return { monitor, unbind: () => monitor.dispose() }
-  }
   const unsubscribe = brokerLoadEventFeed.subscribe(s.runId, e => monitor.observe(e))
   const unregister = originRecoveryGates.register(s.runId, monitor.gate)
   return {

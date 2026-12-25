@@ -3,26 +3,20 @@
   "generator": "node scripts/check-port-optionality.mts --write-baseline",
   "description": "Optional callables / runtime controls on exported port & seam types. Shrink-only ratchet: entries may only be removed; new seams use required members or a discriminated-union ADT.",
   "entries": [
-    "src/server/core/ports/kovo-scan-runtime.ts:KovoEngineConfig.deadlineMs",
-    "src/server/core/ports/kovo-scan-runtime.ts:KovoEngineConfig.signal",
     "src/server/core/ports/kovo-scan-runtime-browser.ts:RuntimeBrowserScratch.onCounter",
     "src/server/core/ports/kovo-scan-runtime-browser.ts:RuntimeBrowserVisitOptions.signal",
+    "src/server/core/ports/kovo-scan-runtime.ts:KovoEngineConfig.deadlineMs",
+    "src/server/core/ports/kovo-scan-runtime.ts:KovoEngineConfig.signal",
     "src/server/core/ports/llm-judge.ts:LlmJudgeStreamOptions.runId",
     "src/server/core/ports/llm-judge.ts:LlmJudgeStreamOptions.signal",
     "src/server/core/ports/runtime-discovery.ts:UntrustedTaskOptions.signal",
-    "src/server/engine/coding-swarm/seam-runtime-bridge.ts:SeamCodingSwarmRuntime.openWorkspace",
-    "src/server/engine/coding-swarm/worker-loop.ts:MinimalSwarmRuntime.openWorkspace",
-    "src/server/engine/coding-swarm/worker-loop.ts:MinimalSwarmRuntime.runId",
     "src/server/engine/index.ts:V9Option7ExecutionSeam.budgetUsd",
     "src/server/engine/index.ts:V9Option7ExecutionSeam.deadlineMs",
-    "src/server/engine/index.ts:V9Option7ExecutionSeam.getMetrics",
     "src/server/engine/index.ts:V9Option7ExecutionSeam.onComplete",
     "src/server/engine/index.ts:V9Option7ExecutionSeam.onError",
     "src/server/engine/index.ts:V9Option7ExecutionSeam.onEvent",
     "src/server/engine/index.ts:V9Option7ExecutionSeam.onTurn",
     "src/server/engine/index.ts:V9Option7ExecutionSeam.signal",
-    "src/server/storage/oob-relay-types.ts:OobAcmeHooks.answerHttpChallenge",
-    "src/server/storage/oob-relay-types.ts:OobAcmeHooks.renew",
     "src/server/verify/adjudicator/v11-claim-adjudicator.ts:V11KisSink.onResult"
   ]
 }

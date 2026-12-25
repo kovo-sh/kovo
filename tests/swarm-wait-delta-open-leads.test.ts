@@ -16,6 +16,7 @@ import {
   createSwarmRunLedger,
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
 
 /** An idle pool (no running child: every `wait()` returns at once) over a fresh board. */
 function idlePool() {
@@ -31,6 +32,7 @@ function idlePool() {
   const rt = {
     hostRuntime: liveRuntimeAtWall(() => 0),
     telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
+    workspaces: HOST_ONLY_TEST_WORKSPACES,
   } as unknown as MinimalSwarmRuntime
   const pool = new SwarmWorkerPool({
     rt,

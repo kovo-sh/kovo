@@ -33,7 +33,7 @@ import {
 } from '../src/server/runtime/llm/token-telemetry.ts'
 import { Store } from '../src/server/store.ts'
 import { measuredRunTelemetry } from './helpers/run-telemetry.ts'
-import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
+import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
 const TARGET = 'http://app.test'
 const FLUSH_EVENT = 'v9.option7.llm_telemetry'
@@ -82,6 +82,7 @@ function bridgeSeam(
       run: (id: string) => ({ id, budgetUsd: 5, spentUsd: 0 }),
     },
     frontierStore: NO_FRONTIER_STORE,
+    getMetrics: ZERO_SEAM_METRICS,
     v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
     v9Llm: null,
     browser: null,

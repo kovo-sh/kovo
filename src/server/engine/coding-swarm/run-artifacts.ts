@@ -64,7 +64,7 @@ export interface RunSharedPlane {
   readonly mountedAt: string
 }
 
-/** A worker's dedicated sandbox with its private scratch mounted (`rt.openWorkspace`). */
+/** A worker's dedicated sandbox with its private scratch mounted (`SwarmWorkspaceProvider`). */
 export interface SwarmWorkspace {
   /** Host path of the worker's private scratch dir (the host writes spills / archives here). */
   readonly scratchDir: string
@@ -82,6 +82,31 @@ export interface SwarmWorkspace {
   bindBuiltinRelayDispatcher(handlers: CodingSwarmToolHandlers): () => void
   /** Dispose the container and remove the scratch dir (idempotent). */
   release(): Promise<void>
+}
+
+/** Whether the run provisions per-worker workspaces, or names why every worker runs on host-only scratch. */
+export type SwarmWorkspaceProvider =
+  | {
+      readonly kind: 'provisioned'
+      /** Open one worker's dedicated container + `/kovo-scratch` mount. */
+      readonly open: (workerId: string, signal: AbortSignal) => Promise<SwarmWorkspace>
+    }
+  | { readonly kind: 'host_only'; readonly reason: string }
+
+/** One worker's workspace from the run's provider (`undefined`: the run is host-only, nothing is opened). */
+export async function openSwarmWorkspace(
+  provider: SwarmWorkspaceProvider,
+  workerId: string,
+  signal: AbortSignal,
+): Promise<SwarmWorkspace | undefined> {
+  switch (provider.kind) {
+    case 'provisioned':
+      return await provider.open(workerId, signal)
+    case 'host_only':
+      return undefined
+    default:
+      return assertNever(provider, 'SwarmWorkspaceProvider')
+  }
 }
 
 /** The mount facts a `WorkerScratch` renders paths against (the shell / relay / lifecycle members are not read). */

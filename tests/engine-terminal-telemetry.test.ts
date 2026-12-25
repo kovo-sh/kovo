@@ -38,7 +38,7 @@ import type {
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
-import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
+import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -131,6 +131,7 @@ describe('seam bridge: checkpoints + structured stop reason', () => {
       hostRuntime: liveHostRuntime,
       v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
       frontierStore: NO_FRONTIER_STORE,
+      getMetrics: ZERO_SEAM_METRICS,
       storage: {
         event: (
           _r: string | null,

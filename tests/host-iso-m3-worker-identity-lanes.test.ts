@@ -34,6 +34,7 @@ import {
   createSwarmRunLedger,
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -83,6 +84,7 @@ describe('withWorkerIdentity: one caller rides Round 0 and Rounds 1-2', () => {
           return { confirmed: false }
         },
       },
+      workspaces: HOST_ONLY_TEST_WORKSPACES,
     } as unknown as MinimalSwarmRuntime
     const w = withWorkerIdentity(
       rt,
@@ -151,6 +153,7 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
       surface: { read: () => null },
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
+      workspaces: HOST_ONLY_TEST_WORKSPACES,
     } as unknown as MinimalSwarmRuntime
     const board = new SwarmBoard(() => {})
     const counters: string[] = []
@@ -218,6 +221,7 @@ describe('WorkerSession: the Root brief survives a checkpoint reset', () => {
       surface: { read: () => null },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       repo: null,
+      workspaces: HOST_ONLY_TEST_WORKSPACES,
     } as unknown as MinimalSwarmRuntime
     const s = new WorkerSession({
       o: {

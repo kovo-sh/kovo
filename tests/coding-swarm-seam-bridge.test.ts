@@ -36,7 +36,6 @@ import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop
 import {
   EMPTY_SWARM_ROLE_BREAKDOWN,
   swarmRoleCostOf,
-  UNKNOWN_TERMINATION_REASON,
 } from '../src/server/engine/coding-swarm/types.ts'
 import type { V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
@@ -52,6 +51,7 @@ import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 import type { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import { ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
 /** A persona hop carries the broker's credential attestation, exactly as live egress forwards it. */
 const withBrokerAttestation = (
@@ -735,9 +735,9 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
     assert.ok(existsSync(h.sessionPath))
   })
 
-  it('meters per-role LLM cost on the seam and never defaults a missing termination reason to completed', async () => {
+  it('meters per-role LLM cost on the seam and reports the seam termination reason verbatim', async () => {
     const h = harness()
-    const seam = h.seam as { v9Llm?: V9SeamLlm; getMetrics?: unknown }
+    const seam = h.seam as { v9Llm?: V9SeamLlm; getMetrics: V9Option7ExecutionSeam['getMetrics'] }
     seam.v9Llm = cast<V9SeamLlm>({
       model: 'm',
       contextWindow: 8000,
@@ -749,7 +749,7 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
           { actualInputTokens: 100, cachedInputTokens: 80, costUsd: 0.5 },
         ),
     })
-    delete seam.getMetrics
+    seam.getMetrics = () => ({ ...ZERO_SEAM_METRICS(), terminationReason: 'aborted' })
     const ok = await runCodingSwarmOnSeam(
       h.seam,
       { id: 'run-1' },
@@ -764,7 +764,7 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
     )
     assert.equal(ok, true)
     const detail = h.events.find(e => e.kind === 'v9.option7.completed')!.detail
-    assert.equal(detail['terminationReason'], UNKNOWN_TERMINATION_REASON)
+    assert.equal(detail['terminationReason'], 'aborted')
     assert.deepEqual(
       detail['roleCost'],
       swarmRoleCostOf({

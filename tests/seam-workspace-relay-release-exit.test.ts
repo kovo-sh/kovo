@@ -5,6 +5,7 @@
  *   (b) real process: `node --test tests/engine-progress-and-fairness.test.ts` (whose shutdown hangs on purpose)
  *       exits on its own shortly after its tests finish.
  */
+import { openProvisioned } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -16,7 +17,7 @@ import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
+import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
 const TARGET = 'http://app.test'
 const transcriptDir = mkdtempSync(join(tmpdir(), 'relay-release-exit-'))
@@ -43,6 +44,7 @@ function hangingShutdownSeam(isClosing: () => boolean): V9Option7ExecutionSeam {
       run: (id: string) => ({ id, budgetUsd: 5, spentUsd: 0 }),
     },
     frontierStore: NO_FRONTIER_STORE,
+    getMetrics: ZERO_SEAM_METRICS,
     v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '{}' }),
     allowedOrigins: [TARGET],
     principals: [],
@@ -68,7 +70,7 @@ test('a hanging container stop never keeps the workspace relay socket open', asy
     hangingShutdownSeam(() => closing),
     { id: 'run-relay-exit' },
   )
-  const ws = await bridge.runtime.openWorkspace!('w1', new AbortController().signal)
+  const ws = await openProvisioned(bridge.runtime, 'w1', new AbortController().signal)
   await ws.sandbox.execBash({ command: 'true' }) // opens the sticky lease + its relay listener
   const socket = join(ws.scratchDir, '.kovo-relay.sock')
   assert.ok(existsSync(socket), 'the relay listens while the workspace is leased')

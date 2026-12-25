@@ -26,7 +26,7 @@ import {
   type FixtureRequest,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
-import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
+import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -152,6 +152,7 @@ async function harness(t: TestContext, opts: HarnessOpts = {}) {
       runId: 'run-1',
       seam: {
         frontierStore: NO_FRONTIER_STORE,
+        getMetrics: ZERO_SEAM_METRICS,
         hostRuntime: liveHostRuntime,
         browser: null,
         v9CrossOriginRead: null,

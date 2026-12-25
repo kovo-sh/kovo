@@ -586,24 +586,27 @@ export function bindSeamWorkspace(
   }
 }
 
-/** Engine-facing sandbox fields of a workspace binding (`openWorkspace` absent = workers use host scratch). */
+/** Engine-facing sandbox fields of a workspace binding (`host_only` = workers use host scratch). */
 export interface SeamWorkspaceFields {
   readonly sandbox?: KovoScanRuntime['sandbox']
-  readonly openWorkspace?: MinimalSwarmRuntime['openWorkspace']
+  readonly workspaces: MinimalSwarmRuntime['workspaces']
 }
 
-/** The run sandbox + per-worker `openWorkspace`. */
+/** The run sandbox + per-worker workspace provider. */
 export function seamWorkspaceFields(binding: SeamWorkspaceBinding): SeamWorkspaceFields {
   switch (binding.kind) {
     case 'docker_pool': {
       const { sandbox } = binding
       return {
         sandbox: sandbox.port,
-        openWorkspace: (workerId, signal) => sandbox.openWorkspace(workerId, signal),
+        workspaces: {
+          kind: 'provisioned',
+          open: (workerId, signal) => sandbox.openWorkspace(workerId, signal),
+        },
       }
     }
     case 'unavailable':
-      return {}
+      return { workspaces: { kind: 'host_only', reason: binding.reason } }
     default:
       return assertNever(binding, 'SeamWorkspaceBinding')
   }

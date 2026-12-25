@@ -42,29 +42,6 @@ export interface OobDnsProvider {
   resolve(query: OobDnsQuery): OobDnsAnswer | null | Promise<OobDnsAnswer | null>
 }
 
-export interface OobAcmeHttpChallenge {
-  status?: number
-  body: string
-  contentType?: string
-}
-
-/**
- * ACME hook points. Kovo deliberately does not embed a CA: operators plug in
- * certbot/acme.sh/Caddy/their existing ACME client and provide a loader (plus an optional
- * renewal hook). Without one, the public HTTPS profile refuses to start.
- */
-export interface OobAcmeHooks {
-  loadCertificate(): Promise<{ cert: string; key: string }> | { cert: string; key: string }
-  renew?(current: {
-    cert: string
-    key: string
-  }): Promise<{ cert: string; key: string }> | { cert: string; key: string }
-  /** Path prefix the public HTTP listener answers ACME HTTP-01 challenges on. */
-  httpChallengePath?: string
-  /** Optional HTTP-01 responder; return null/undefined to fall through to the callback handler. */
-  answerHttpChallenge?(pathAndQuery: string): OobAcmeHttpChallenge | null
-}
-
 export interface OobSmtpCallbackInput {
   token: string
   sourceIp?: string
@@ -88,7 +65,6 @@ export interface OobPublicRelayConfig {
     port?: number
     certPath?: string
     keyPath?: string
-    acme?: OobAcmeHooks
   }
   dns?: {
     domain?: string
@@ -110,8 +86,7 @@ export interface OobRelayProfile {
     host: string
     port: number
     enabled: boolean
-    certificate: 'acme-hook' | 'files' | 'missing'
-    acme: OobAcmeHooks | null
+    certificate: 'files' | 'missing'
     certPath: string | null
     keyPath: string | null
   }

@@ -5,6 +5,7 @@
  * prove-host explore round and exchange archive, `kovo-run | <filter>` piping, and the
  * engine config without a synthetic wall-clock turn ceiling.
  */
+import { openProvisioned } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
@@ -43,7 +44,7 @@ import {
   type WorkerShellSession,
 } from '../src/server/engine/worker-shell-pool.ts'
 import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
-import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
+import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'http://app.test:8080'
 const BIG_BODY = `HEAD-MARK\n${'y'.repeat(150_000)}\nTAIL-MARK`
@@ -128,6 +129,7 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
     hostRuntime: liveHostRuntime,
     v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
     frontierStore: NO_FRONTIER_STORE,
+    getMetrics: ZERO_SEAM_METRICS,
     storage: {
       event: (_runId: string | null, kind: string) => void events.push(kind),
       listEndpoints: () => [],
@@ -208,7 +210,7 @@ describe('wired workspace over the production seam bridge', () => {
     const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-c41' })
     const rt = bridge.runtime as MinimalSwarmRuntime
     const controller = new AbortController()
-    const ws = await rt.openWorkspace!('w1', controller.signal)
+    const ws = await openProvisioned(rt, 'w1', controller.signal)
     assert.equal(ws.mountedAt, '/kovo-scratch')
     assert.equal(ws.shared.mountedAt, '/kovo-shared')
     const explore = "kovo-run <<'EOF'\nawait kovo.http('victim', 'GET /big')\nEOF"
@@ -271,7 +273,7 @@ describe('wired workspace over the production seam bridge', () => {
     assert.deepEqual(mounts, [{ scratchDir: ws.scratchDir, sharedDir: ws.shared.hostDir }])
 
     // (4) Every workspace of the run mounts the SAME run-shared plane, never nested in any private scratch.
-    const ws2 = await rt.openWorkspace!('w2', controller.signal)
+    const ws2 = await openProvisioned(rt, 'w2', controller.signal)
     await ws2.sandbox.execBash({ command: 'ls /kovo-scratch' })
     assert.deepEqual(ws2.shared, ws.shared)
     assert.deepEqual(mounts[1], { scratchDir: ws2.scratchDir, sharedDir: ws.shared.hostDir })
@@ -302,7 +304,7 @@ describe('wired workspace over the production seam bridge', () => {
   it('surfaces a failed workspace container start and retries it on the next command', async () => {
     const { seam, mounts } = seamFixture({ failMountedStarts: 1 })
     const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-c41' })
-    const ws = await bridge.runtime.openWorkspace!('w3', new AbortController().signal)
+    const ws = await openProvisioned(bridge.runtime, 'w3', new AbortController().signal)
     await assert.rejects(
       ws.sandbox.execBash({ command: 'ls /kovo-scratch' }),
       /simulated container start failure/,
@@ -322,7 +324,7 @@ describe('wired workspace over the production seam bridge', () => {
   it('bridge.close releases workspaces a worker never released', async () => {
     const { seam, pool } = seamFixture()
     const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-c41' })
-    const ws = await bridge.runtime.openWorkspace!('w2', new AbortController().signal)
+    const ws = await openProvisioned(bridge.runtime, 'w2', new AbortController().signal)
     await ws.sandbox.execBash({ command: 'echo hi > /kovo-scratch/note' })
     assert.equal(readFileSync(join(ws.scratchDir, 'note'), 'utf8'), 'hi\n')
     await bridge.close()

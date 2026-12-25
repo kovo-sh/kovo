@@ -194,7 +194,7 @@ export async function createRefProofHarness(): Promise<RefProofHarness> {
     const execMode = (mode: ExerciseMode) =>
       runOnTwin(ex, mode, async ctx => {
         const outcome = await ctx.runtime.kernel.runProofScript(buildInput(ctx))
-        const confirmedPersisted = ctx.cell.seam.getMetrics?.().confirmedPersisted ?? 0
+        const confirmedPersisted = ctx.cell.seam.getMetrics().confirmedPersisted
         return { outcome, confirmedPersisted }
       })
     const [v, c] = await Promise.all([execMode('vuln'), execMode('clean')])

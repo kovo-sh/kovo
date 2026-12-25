@@ -187,7 +187,7 @@ function runEngine(t: TestContext) {
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     vaultSecrets: () => secrets,
     hostMemory: () => ({ memAvailableBytes: 11 * AGENT, standbyReserveBytes: 4 * AGENT }),
-    openWorkspace: (workerId, signal) => sandbox.openWorkspace(workerId, signal),
+    workspaces: { kind: 'provisioned', open: sandbox.openWorkspace },
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
       drainProofs: noOpenRounds,

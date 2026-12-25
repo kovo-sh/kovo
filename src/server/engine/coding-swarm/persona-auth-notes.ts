@@ -43,17 +43,13 @@ export interface PersonaAuthNotesBinding {
  * run-keyed persona auth health feed (`broker.persona_auth.degraded` / `.healed`) and track each persona's latest
  * health state. A transition is a newer generation or a kind flip at the same generation (an isolated heal keeps the
  * generation, so degrade -> heal -> degrade repeats one generation); a re-published duplicate or an older generation
- * never posts. A runtime without a run id has no feed.
+ * never posts.
  */
 export function bindPersonaAuthNotes(
   srt: MinimalSwarmRuntime,
   board: SwarmBoard,
   counter: (name: string, delta?: number) => void,
 ): PersonaAuthNotesBinding {
-  if (srt.runId === undefined) {
-    counter('persona_auth.feed_unbound')
-    return { unbind: () => undefined, degradedActive: () => 0 }
-  }
   const latest = new Map<string, { generation: number; kind: PersonaAuthHealthEvent['kind'] }>()
   const unbind = personaAuthHealthFeed.subscribe(srt.runId, event => {
     const prior = latest.get(event.persona)

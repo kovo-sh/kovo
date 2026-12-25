@@ -12,7 +12,7 @@ import {
   noOpenRounds,
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
-import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { inertScanRuntimePorts, openProvisioned } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -42,7 +42,7 @@ import { WorkerSandboxStartupError } from '../src/server/runtime/sandbox/worker-
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
-import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
+import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -320,6 +320,7 @@ function bridgeSeam(pool: unknown, turns: number[]) {
     hostRuntime: liveHostRuntime,
     v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
     frontierStore: NO_FRONTIER_STORE,
+    getMetrics: ZERO_SEAM_METRICS,
     storage: {
       event: () => undefined,
       listEndpoints: () => [],
@@ -368,7 +369,7 @@ describe('seam bridge deadline + shutdown order', () => {
     const turns: number[] = []
     const bridge = buildCodingSwarmRuntimeFromSeam(bridgeSeam(pool, turns), { id: 'run-close' })
     assert.equal(bridge.config.deadlineMs, 1_700_000_000_000)
-    const ws = await bridge.runtime.openWorkspace!('w1', new AbortController().signal)
+    const ws = await openProvisioned(bridge.runtime, 'w1', new AbortController().signal)
     await ws.sandbox.execBash({ command: 'true' }) // the worker's workspace lease is held until shutdown
     const t = bridge.runtime.transcript
     await t.recordTurn({ sessionId: 'w1', turnIndex: 0, role: 'assistant', content: 'pending' })
