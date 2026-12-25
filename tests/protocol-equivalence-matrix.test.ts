@@ -355,8 +355,7 @@ describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurre
           if (cls === SSRF) assert.equal(oobEvents, 0, 'the clean twin never calls back')
         }
         const { out } = flagged
-        if (gap?.clean === 'same_gap')
-          assert.equal(out.reasonCode, gap.reason, JSON.stringify(out))
+        if (gap?.clean === 'same_gap') assert.equal(out.reasonCode, gap.reason, JSON.stringify(out))
         else
           assert.match(`${out.reasonCode} ${out.hint ?? ''}`, cls.cleanReject, JSON.stringify(out))
         const want = flaglessGap ?? out.reasonCode

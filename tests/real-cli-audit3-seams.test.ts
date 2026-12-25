@@ -118,7 +118,8 @@ const ATTACH_SEAMS: Family = {
 CREATE TABLE tasks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, org TEXT NOT NULL, title TEXT NOT NULL);
 CREATE TABLE teams (id TEXT PRIMARY KEY, org TEXT NOT NULL, name TEXT NOT NULL);
 CREATE TABLE members (team TEXT NOT NULL, member TEXT NOT NULL);`,
-  // A signed-out browser form is sent to `/login`; the JSON API answers 401. No user of the cast is an auditor: `/` and `/api/audit` answer every live session 401.
+  // A signed-out browser form is sent to `/login`; the JSON API answers 401.
+  // No user of the cast is an auditor: `/` and `/api/audit` answer every live session 401.
   routes: `
 const signIn = { location: '/login', 'set-cookie': 'session=guest; Path=/; HttpOnly' }
 signedOut = path => {
