@@ -133,7 +133,7 @@ export function seamCredentialVaultPort(
       const record = vault.get(persona)
       return record === undefined ? new Set() : personaVaultOrigins(record, allowedOrigins)
     },
-    loginPersona: async (persona, sessionKey, caller, liveness) => {
+    loginPersona: async (persona, sessionKey, caller, liveness, forkDial) => {
       const record = vault.get(persona)
       if (record === undefined) {
         bump('kernel.credential_vault.login.persona_absent')
@@ -146,6 +146,7 @@ export function seamCredentialVaultPort(
         session: roundSessionBrokerHandle(sessionKey),
         assignmentId: workerAssignmentIdOf(roundBroker.workerId, caller),
         origin: targetOrigin,
+        forkDial,
       })
       bump(`kernel.credential_vault.login.${outcome.kind}`)
       if (outcome.kind === 'mint_failed') {

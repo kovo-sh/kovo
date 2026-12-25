@@ -39,6 +39,7 @@ import type {
   RuntimeHttpResponse,
   RuntimeRoundCaller,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { decodeJwtClaims } from '../../boundary/auth/auth-credential-codec.ts'
 import type { JarCookieEntry } from '../../boundary/transport/broker-jar.ts'
 import { parseSetCookieHeaderEntries } from '../../boundary/transport/broker-jar-cookies.ts'
@@ -169,6 +170,8 @@ export type ProveCredentialVaultPort =
         sessionKey: string,
         caller: RuntimeRoundCaller,
         liveness: PersonaLivenessRead,
+        /** The lab fork the login signs in to (`null`: the live target): the universe its generation's hops dial. */
+        forkDial: RuntimeForkDial | null,
       ) => Promise<PersonaLoginOutcome>
       readonly personaLoginOrigins: AuthHandshakePort['personaLoginOrigins']
       readonly vaultSecret: AuthHandshakePort['vaultSecret']
