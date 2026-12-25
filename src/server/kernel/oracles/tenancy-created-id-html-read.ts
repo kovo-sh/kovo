@@ -41,6 +41,13 @@ import { PUBLIC_TENANTS, isNamedTenant, normStr } from '../support/tenant-identi
 import { ambiguousTarget, requestContainsLiteral } from '../support/tenancy-visibility-helpers.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import {
+  exchangeAuthorities,
+  htmlTargets,
+  locationValues,
+  mentions,
+  type Contains,
+} from '../support/tenancy-wire-primitives.ts'
+import {
   idTokens,
   isHtmlDocument,
   isShortDecimalId,
@@ -298,7 +305,10 @@ const inPlaceWrite = (mf: FactExchange, c: string): boolean =>
   !mf.isReadOperation &&
   (isHttp2xx(mf.status) || exchangeIsPostRedirectGet(mf)) &&
   requestContainsLiteral(mf, c)
-/** A non-owner sent canary `c`, or an anonymous exchange was served a 2xx on an anchor path or naming the id. */
+/**
+ * A non-owner sent canary `c`, or an anonymous exchange was served a 2xx on an anchor path, carrying `c`, or whose
+ * response names the id ({@link anonServedId}). Veto reading throughout: an unobservable response counts.
+ */
 const anchorLeaked = (
   mf: FactExchange,
   c: string,
@@ -311,8 +321,45 @@ const anchorLeaked = (
       (e.isAnonymous &&
         isHttp2xx(e.status) &&
         (anchorPaths.some(p => sameSegments(pathSegments(e.pathAndQuery), p)) ||
-          exchangeMentions(e, id, 'response', boundedContains))),
+          exchangeMentions(e, c, 'response') ||
+          anonServedId(e, id))),
   )
+/**
+ * R5B-04: anonymous `e`'s RESPONSE names `id` (the request is the client's own: a followed `/login/?next=/s/42/`). A long
+ * id: any whole token. A short decimal id ({@link isShortDecimalId}) only where it addresses an object: a `Location` /
+ * HTML `href` / `action` target (whole token), a path segment or id-key value anywhere ({@link pathOrIdKey}; a header
+ * read as `name: value`), or any whole token of a JSON response (parsed, or a JSON `Content-Type` the parser skipped).
+ * `maxlength="42"`, `Date: ... 09:42:17` or `Content-Length: 42` never name it.
+ */
+function anonServedId(e: FactExchange, id: string): boolean {
+  if (!isShortDecimalId(id)) return exchangeMentions(e, id, 'response', boundedContains)
+  const body = responseText(e),
+    hdrs = Object.entries(e.responseHeaders),
+    auths = exchangeAuthorities(e)
+  const json =
+    e.responseJson != null ||
+    hdrs.some(([k, v]) => k.trim().toLowerCase() === 'content-type' && /json/i.test(v))
+  const targets = [...locationValues(e), ...(body === null ? [null] : htmlTargets(body))]
+  return (
+    mentions(targets, id, boundedContains, auths) ||
+    exchangeMentions(e, id, 'response', pathOrIdKey) ||
+    mentions(hdrs.map(([k, v]) => `${k}: ${v}`), id, pathOrIdKey, auths) ||
+    (json && exchangeMentions(e, id, 'response', boundedContains))
+  )
+}
+/**
+ * A whole-token `needle` as a URL path segment (`/42`), an id-key value (`"submissionId":42`, `data-id="42"`), or a form
+ * control `value` (`<option value="42">`: an object the page offers the visitor).
+ */
+const pathOrIdKey: Contains = (hay, needle) => {
+  for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) {
+    const at = hay.slice(Math.max(0, i - 12), i)
+    if (/[a-z0-9_-]/.test(hay[i + needle.length] ?? ' ') || /[a-z0-9_-]/.test(hay[i - 1] ?? ' '))
+      continue
+    if (hay[i - 1] === '/' || /(?:ids?|pk)\W{1,6}$|\bvalue\s*=\s*["']?$/.test(at)) return true
+  }
+  return false
+}
 const setsCookie = (f: FactExchange): boolean =>
   Object.keys(f.responseHeaders).some(k => k.trim().toLowerCase() === 'set-cookie')
 /**

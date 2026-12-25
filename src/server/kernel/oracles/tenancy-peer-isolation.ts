@@ -238,13 +238,14 @@ function unreachablePlane(x: never): never {
 /** DJ6-G9: the anonymous login-bounce reading `isRefusedControl` credits (an anonymous arm only, never a named one). */
 const LOGIN_BOUNCE_REFUSAL = Object.freeze({ kind: 'denied_or_not_found' as const })
 /**
- * The peer's same-object anonymous control is refused: a `401` / `403` auth denial, or (DJ6-G9, cookie-auth apps) a
- * login / IdP bounce, both through the one anonymous-replay refusal primitive (credential-free identity, no method
- * override, canary-free).
+ * An anonymous control is refused: a `401` / `403` auth denial, or (DJ6-G9, cookie-auth apps) a login / IdP bounce, both
+ * through the one anonymous-replay refusal primitive (credential-free identity, no method override, canary-free). The
+ * ONE rule for the peer's same-object control here and (R5B-05) the CWE-306 setup-write guard
+ * (`missing-authentication-unauth-read.ts`): a PRG `302 /posts/7` or a `404` setup write is no bounce.
  */
-const peerAnonRefused = (
+export const peerAnonRefused = (
   graph: EvidenceFactGraph,
-  a: Ex,
+  a: TenancyCanaryExchange,
   f: FactExchange,
   leaks: boolean,
 ): boolean => {
