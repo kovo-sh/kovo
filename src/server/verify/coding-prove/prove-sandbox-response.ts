@@ -128,7 +128,12 @@ const REALM_RESPONSE_SOURCE = String.raw`'use strict';
   return { Response }
 }`
 
-/** Compile the realm `Response` global over the realm binary classes; every bridge value crosses the membrane. */
+/** Compiled once per process: a `Script` holds no realm state, each round realm evaluates it afresh. */
+const REALM_RESPONSE = new Script(REALM_RESPONSE_SOURCE, {
+  filename: 'kovo-sandbox-response.js',
+})
+
+/** Evaluate the realm `Response` global over the realm binary classes; every bridge value crosses the membrane. */
 export function installProveResponseRealm(
   sandbox: Context,
   membrane: ProveRealmMembrane,
@@ -137,9 +142,10 @@ export function installProveResponseRealm(
 ): Record<string, unknown> {
   const guard = realmGuard(membrane)
   const bridge: Record<string, unknown> = {}
-  const factory = new Script(REALM_RESPONSE_SOURCE, {
-    filename: 'kovo-sandbox-response.js',
-  }).runInContext(sandbox) as (b: object, ...classes: unknown[]) => Record<string, unknown>
+  const factory = REALM_RESPONSE.runInContext(sandbox) as (
+    b: object,
+    ...classes: unknown[]
+  ) => Record<string, unknown>
   const globals = factory(bridge, classes['Blob'], classes['URLSearchParams'], classes['FormData'])
   bridge['snapshotResponse'] = guard(
     (shim: object, status: unknown, contentType: unknown, others: unknown, body: unknown) => {

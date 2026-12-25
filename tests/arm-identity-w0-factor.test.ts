@@ -260,6 +260,7 @@ function proofRound(runId: string, seed: string, throttle: (attempt: number) => 
     ...{ runId, targetOrigin: 'http://127.0.0.1:9' },
     credentialVault: {
       kind: 'bound',
+      personaLoginUniverse: () => 'round_universe',
       loginPersona: async () => ({ kind: 'mint_fault', fault: 'persona_absent' }),
       personaLoginOrigins: () => origins,
       vaultSecret: () => null,

@@ -253,6 +253,8 @@ function effectiveDeadline(s: ArmedPhase, now: number): number {
 }
 
 const DRAIN = new Script('', { filename: 'kovo-realm-microtasks.js' })
+/** Reads a realm's own `Promise` constructor (evaluate it before any script runs there). */
+export const REALM_PROMISE = new Script('Promise', { filename: 'kovo-realm-promise.js' })
 
 interface RealmPump {
   readonly clock: ProveRoundClock

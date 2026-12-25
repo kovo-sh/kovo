@@ -187,6 +187,7 @@ describe('WebSocket handshake wire observer: server answer', () => {
 })
 
 describe('recorder join (fail closed)', () => {
+  const mainDocument = { origin: 'https://kovo-xs-1.invalid' }
   /** A recorder that saw Chromium create one socket and send its handshake (`lookup`: the proxy's wire record). */
   const sentHandshake = (lookup: () => ObservedWsHandshake | null) => {
     const recorder = createCrossSiteWsRecorder({
@@ -194,24 +195,35 @@ describe('recorder join (fail closed)', () => {
       hmac,
       headerLines: () => [],
       hostNow: () => 1,
-      initiatorOrigin: () => 'https://kovo-xs-1.invalid',
       lookupWsHandshake: lookup,
     })
     const headers = { 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==' }
-    recorder.ingest('Network.webSocketCreated', { requestId: 'w', url: 'ws://127.0.0.1:4000/live' })
-    recorder.ingest('Network.webSocketWillSendHandshakeRequest', {
-      requestId: 'w',
-      request: { headers },
-    })
+    recorder.ingest(
+      'Network.webSocketCreated',
+      { requestId: 'w', url: 'ws://127.0.0.1:4000/live' },
+      mainDocument,
+    )
+    recorder.ingest(
+      'Network.webSocketWillSendHandshakeRequest',
+      {
+        requestId: 'w',
+        request: { headers },
+      },
+      mainDocument,
+    )
     return recorder
   }
   /** The cookies sealed for one `101` whose `Sec-WebSocket-Accept` does or does not match its key. */
   const attachedWith = (accept: string, lookup: () => ObservedWsHandshake | null) => {
     const recorder = sentHandshake(lookup)
-    recorder.ingest('Network.webSocketHandshakeResponseReceived', {
-      requestId: 'w',
-      response: { status: 101, headers: { 'Sec-WebSocket-Accept': accept } },
-    })
+    recorder.ingest(
+      'Network.webSocketHandshakeResponseReceived',
+      {
+        requestId: 'w',
+        response: { status: 101, headers: { 'Sec-WebSocket-Accept': accept } },
+      },
+      mainDocument,
+    )
     const [only] = recorder.webSockets()
     assert.equal(only?.kind, 'settled')
     return only?.kind === 'settled' ? only.capture.attachedCookies : null
@@ -242,13 +254,17 @@ describe('recorder join (fail closed)', () => {
       [null, { kind: 'blocked_by_browser' }],
     ] as const) {
       const recorder = sentHandshake(() => wire)
-      recorder.ingest('Network.webSocketFrameError', {
-        requestId: 'w',
-        errorMessage: 'WebSocket is closed before the connection is established.',
-      })
+      recorder.ingest(
+        'Network.webSocketFrameError',
+        {
+          requestId: 'w',
+          errorMessage: 'WebSocket is closed before the connection is established.',
+        },
+        mainDocument,
+      )
       assert.equal(recorder.pendingCount(), 1, 'an open socket still awaits its outcome')
       assert.equal(recorder.webSockets()[0]?.kind, 'unsettled')
-      recorder.ingest('Network.webSocketClosed', { requestId: 'w' })
+      recorder.ingest('Network.webSocketClosed', { requestId: 'w' }, mainDocument)
       assert.equal(recorder.pendingCount(), 0)
       const [only] = recorder.webSockets()
       assert.equal(only?.kind, 'settled')
@@ -260,10 +276,14 @@ describe('recorder join (fail closed)', () => {
 
   test('an open 101 socket seals as upgraded without waiting for its close', () => {
     const recorder = sentHandshake(() => wireOf({ kind: 'answered', status: 101 }))
-    recorder.ingest('Network.webSocketHandshakeResponseReceived', {
-      requestId: 'w',
-      response: { status: 101, headers: { 'Sec-WebSocket-Accept': RFC_ACCEPT } },
-    })
+    recorder.ingest(
+      'Network.webSocketHandshakeResponseReceived',
+      {
+        requestId: 'w',
+        response: { status: 101, headers: { 'Sec-WebSocket-Accept': RFC_ACCEPT } },
+      },
+      mainDocument,
+    )
     assert.equal(recorder.pendingCount(), 0)
     const [only] = recorder.webSockets()
     assert.deepEqual(only?.kind === 'settled' && only.capture.handshake, {

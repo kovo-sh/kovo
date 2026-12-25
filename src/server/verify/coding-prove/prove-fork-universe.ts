@@ -440,7 +440,7 @@ const exploreForkHeld = (ledger: RoundForkLedger): boolean =>
 
 /**
  * Pin the round to the live target for a plane its fork cannot carry (a page of a target {@link openPageDialOf} keeps
- * live). Used first, it pins the round in the same tick, so a later `kovo.http` hop reaches the state the page produced
+ * live, a persona login only the live target serves). Used first, it pins the round in the same tick, so a later `kovo.http` hop reaches the state the page produced
  * (an explore round's under shared recon custody). In a round that entered a fork, or whose auto-fork is active or being
  * checked out, it refuses: the round would observe two universes. A proof round the host forked notes the refusal, and
  * its runner replays it once on the live target (`prove-auto-fork.ts`).
@@ -455,7 +455,7 @@ export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: 
     return
   }
   const problem =
-    'fork_scope_unsupported — no fork of this target carries it (a page may read every approved origin)'
+    'fork_scope_unsupported — no fork of this target carries it (a fork serves the target origin alone)'
   throw forkMisuse(entry, problem, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
 
