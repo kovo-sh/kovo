@@ -1,0 +1,262 @@
+/**
+ * The merge-train consumer keeps answering its gates while an R3-05 review or a tip composition waits: both run in an
+ * awaited child process. Real processes and real git; the stub range CLIs stand in for the checker's wait only.
+ */
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { test, type TestContext } from 'node:test'
+import { createTipChecks } from '../scripts/lib/merge-batch-spec-checks.mts'
+import { buildTipInChild } from '../scripts/lib/merge-train-compose-child.mts'
+import type { TrainKernelReview } from '../scripts/lib/merge-train-kernel-review.mts'
+import {
+  reviewRangeInChild,
+  TRAIN_KERNEL_REVIEW_CLI,
+} from '../scripts/lib/merge-train-kernel-review-child.mts'
+import { gitFaultRepo } from './helpers/git-fault-shim.ts'
+
+const lib = (name: string) => new URL(`../scripts/lib/${name}`, import.meta.url).href
+const mb = (await import(new URL('../scripts/merge-batch.mjs', import.meta.url).href)) as {
+  defaultKernelReview: (
+    o: { worktree: string; base: string },
+    cli?: string,
+  ) => Promise<TrainKernelReview>
+  runMergeBatch: (
+    o: object,
+    deps: object,
+  ) => Promise<{ results: { branch: string; status: string; note: string }[] }>
+}
+
+const PASS = { kind: 'pass', ok: true, note: '' }
+const VIOLATION = { kind: 'violation', ok: false, note: 'needs an independent review' }
+const FAULT = { kind: 'infra_fault', ok: false, note: 'not offloaded (pick: pool_saturated)' }
+const print = (v: object) => `console.log(${JSON.stringify(JSON.stringify(v))})\n`
+/** Blocks the child's own thread, as the capacity wait does. */
+const block = (ms: number) => `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms})\n`
+
+function tempDir(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-review-child-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+function stubCli(t: TestContext, body: string) {
+  const cli = join(tempDir(t), 'cli.mjs')
+  writeFileSync(cli, body)
+  return cli
+}
+const review = (cli: string) => reviewRangeInChild({ worktree: '/wt', base: 'base', cli })
+
+function captureStderr(t: TestContext) {
+  const lines: string[] = []
+  const write = process.stderr.write
+  process.stderr.write = ((s: string) => (lines.push(String(s)), true)) as typeof write
+  t.after(() => {
+    process.stderr.write = write
+  })
+  return lines
+}
+
+const alive = (pid: number) => {
+  // A zombie awaiting its reaper is dead: signal 0 alone would call it alive.
+  const stat = `/proc/${pid}/stat`
+  return existsSync(stat) && !/\) Z /.test(readFileSync(stat, 'utf8'))
+}
+async function until(what: string, ok: () => boolean) {
+  for (let i = 0; i < 200; i++) {
+    if (ok()) return
+    await delay(25)
+  }
+  assert.fail(`never happened: ${what}`)
+}
+
+test('timers and a batch-dispatch poll keep running while the review child waits; its lines are relayed live', async t => {
+  const lines = captureStderr(t)
+  const wait = 'POST_JOB_OFFLOAD_WAIT label=check-kernel-review reason="pick: pool_saturated"'
+  const cli = stubCli(t, `console.error(${JSON.stringify(wait)})\n${block(1000)}${print(PASS)}`)
+  let relayedAtPoll = 0
+  let polls = 0
+  const poll = setInterval(() => {
+    polls++
+    if (!relayedAtPoll && lines.some(l => l.includes(wait))) relayedAtPoll = polls
+  }, 20)
+  const verdict = await review(cli)
+  clearInterval(poll)
+  assert.deepEqual(verdict, PASS)
+  assert.ok(polls >= 10, `the dispatch poll ran ${polls} times`)
+  assert.ok(relayedAtPoll > 0 && relayedAtPoll < polls, 'the wait line is visible during the wait')
+})
+
+test('pass, violation and infra fault map unchanged', async t => {
+  for (const [v, code] of [
+    [PASS, 0],
+    [VIOLATION, 1],
+    [FAULT, 75],
+  ] as const)
+    assert.deepEqual(await review(stubCli(t, `${print(v)}process.exitCode = ${code}`)), v)
+})
+
+test('a killed child, no verdict, or a verdict its exit code disagrees with is an infra fault', async t => {
+  captureStderr(t)
+  const cases: [string, RegExp][] = [
+    [`${print(PASS)}process.kill(process.pid, 'SIGKILL')`, /killed by SIGKILL/],
+    [`console.error('checker blew up')`, /exited 0 without a verdict: checker blew up/],
+    [`console.log('null')`, /without a verdict/],
+    [`${print(PASS)}process.exitCode = 1`, /exited 1 without a verdict: .*"pass"/],
+    [`${print(PASS)}process.exitCode = 75`, /exited 75/],
+    [`${print(VIOLATION)}process.exitCode = 0`, /exited 0 without a verdict/],
+    [print({ kind: 'pass', ok: false, note: '' }), /without a verdict/],
+    [print({ kind: 'violation', ok: true, note: 'x' }), /without a verdict/],
+  ]
+  for (const [body, note] of cases) {
+    const r = await review(stubCli(t, body))
+    assert.equal(r.kind, 'infra_fault', body)
+    assert.match(r.note, note)
+  }
+})
+
+test('the existing checker timeout ends the review as an infra fault and kills the whole process group', async t => {
+  captureStderr(t)
+  const f = gitFaultRepo(t, { conflict: false })
+  const pidFile = join(f.dir, 'pids')
+  // The checker hangs with a grandchild of its own: SIGKILL of the checker alone would orphan it.
+  const checker = join(f.dir, 'checker.mjs')
+  writeFileSync(
+    checker,
+    `import { spawn } from 'node:child_process'\nimport { writeFileSync } from 'node:fs'\n` +
+      `const c = spawn('sleep', ['60'], { stdio: 'ignore' })\n` +
+      `writeFileSync(${JSON.stringify(pidFile)}, process.pid + ' ' + c.pid)\n${block(60_000)}`,
+  )
+  // The real range review over that checker, printed as the range CLI prints it.
+  const cli = stubCli(
+    t,
+    `import { reviewCandidateRange } from ${JSON.stringify(lib('merge-train-kernel-review.mts'))}\n` +
+      `const v = reviewCandidateRange({ worktree: ${JSON.stringify(f.repo)}, base: 'HEAD', ` +
+      `isSpecial: () => false, script: ${JSON.stringify(checker)} })\n` +
+      `console.log(JSON.stringify(v))\nprocess.exitCode = 75\n`,
+  )
+  process.env.KOVO_MERGE_KERNEL_REVIEW_TIMEOUT_MS = '1500'
+  t.after(() => delete process.env.KOVO_MERGE_KERNEL_REVIEW_TIMEOUT_MS)
+  const r = await review(cli)
+  assert.equal(r.kind, 'infra_fault')
+  assert.match(r.note, /timed out after 1500ms/)
+  const pids = readFileSync(pidFile, 'utf8').split(' ').map(Number)
+  await until('checker and grandchild dead', () => pids.every(p => !alive(p)))
+})
+
+test('a stopped consumer leaves no review child, even when it is SIGKILLed', async t => {
+  const pidFile = join(tempDir(t), 'pid')
+  const cli = stubCli(
+    t,
+    `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(pidFile)}, String(process.pid))\n${block(60_000)}`,
+  )
+  const src =
+    `import { reviewRangeInChild } from ${JSON.stringify(lib('merge-train-kernel-review-child.mts'))}\n` +
+    `await reviewRangeInChild({ worktree: '/wt', base: 'b', cli: ${JSON.stringify(cli)} })`
+  for (const sig of ['SIGTERM', 'SIGKILL'] as const) {
+    rmSync(pidFile, { force: true })
+    const owner = spawn(process.execPath, ['--input-type=module', '-e', src], { stdio: 'ignore' })
+    await until('review child started', () => existsSync(pidFile) && !!readFileSync(pidFile, 'utf8'))
+    const pid = Number(readFileSync(pidFile, 'utf8'))
+    assert.ok(alive(pid))
+    owner.kill(sig)
+    await until(`review child gone after ${sig}`, () => !alive(pid))
+  }
+})
+
+test('the default review runs the real range CLI', async t => {
+  captureStderr(t)
+  const f = gitFaultRepo(t, { conflict: false })
+  // An unreadable range is the CLI's own infra fault (exit 75): its note crosses the child boundary intact.
+  const r = await mb.defaultKernelReview({ worktree: f.repo, base: 'no-such-rev' })
+  assert.equal(r.kind, 'infra_fault')
+  assert.match(r.note, /^could not read the candidate diff for R3-05/)
+  const cli = spawnSync(
+    process.execPath,
+    [TRAIN_KERNEL_REVIEW_CLI, '--root', f.repo, '--base', 'no-such-rev', '--json'],
+    { encoding: 'utf8' },
+  )
+  assert.equal(cli.status, 75)
+  assert.deepEqual(JSON.parse(cli.stdout), r)
+})
+
+test('a landing-tip review awaits the child on its own worktree, never one shared with a concurrent review', async t => {
+  captureStderr(t)
+  const f = gitFaultRepo(t, { conflict: false })
+  const seen = join(f.dir, 'seen')
+  mkdirSync(seen)
+  const cli = stubCli(
+    t,
+    `import { writeFileSync } from 'node:fs'\nimport { basename } from 'node:path'\n` +
+      `writeFileSync(${JSON.stringify(`${seen}/`)} + basename(process.argv[3]), '', { flag: 'wx' })\n` +
+      `${block(300)}${print(PASS)}`,
+  )
+  const run = createTipChecks({
+    repo: f.repo,
+    integration: false,
+    stateDir: f.dir,
+    landingChecks: async () => ({ ok: true, reason: '' }) as never,
+    kernelReview: r => mb.defaultKernelReview(r, cli),
+  })
+  const tip = f.sha('main')
+  const [a, b] = await Promise.all(
+    ['x', 'y'].map(ref => run(tip, tip, [ref], (_phase, go) => go())),
+  )
+  assert.deepEqual([a!.kr, b!.kr], [PASS, PASS])
+  assert.equal(spawnSync('ls', [seen], { encoding: 'utf8' }).stdout.trim().split('\n').length, 2)
+})
+
+/** A landing batch of `feature`; `kernelReview` undefined leaves merge-batch's own default in place. */
+async function batch(t: TestContext, kernelReview?: () => object) {
+  const lines = captureStderr(t)
+  const f = gitFaultRepo(t, { conflict: false })
+  const s = await mb.runMergeBatch(
+    { repo: f.repo, branches: ['feature'], base: 'main', remoteGate: 'off', stateDir: f.dir, opusReview: false },
+    {
+      gate: async () => ({ ok: true }),
+      landingChecks: async () => ({ ok: true, reason: '' }),
+      skipSync: true,
+      ...(kernelReview ? { kernelReview } : {}),
+    },
+  )
+  return { row: s.results[0]!, lines }
+}
+
+test('an injected deps.kernelReview still overrides the child at preflight and at landing', async t => {
+  let calls = 0
+  const { row, lines } = await batch(t, () => (calls++, PASS))
+  assert.equal(row.status, 'MERGED', lines.join(''))
+  assert.equal(calls, 2)
+  const refused = await batch(t, () => VIOLATION)
+  assert.equal(refused.row.status, 'BLOCKED_KERNEL_REVIEW')
+  assert.equal(refused.row.note, VIOLATION.note)
+})
+
+test('without an injected review the preflight verdict comes from the child', async t => {
+  // An invalid operator timeout fails the real CLI's review closed before any checker runs.
+  process.env.KOVO_MERGE_KERNEL_REVIEW_TIMEOUT_MS = 'nope'
+  t.after(() => delete process.env.KOVO_MERGE_KERNEL_REVIEW_TIMEOUT_MS)
+  const { row } = await batch(t)
+  assert.equal(row.status, 'GATE_UNAVAILABLE')
+  assert.match(row.note, /preflight R3-05 review faulted: .*must be a positive integer/)
+})
+
+test('a tip composes in a child while this event loop runs; a child without a result faults every member', async t => {
+  captureStderr(t)
+  const f = gitFaultRepo(t, { conflict: false })
+  const members = [{ name: 'feature', sha: f.sha('feature'), carry: true }]
+  let ticks = 0
+  const timer = setInterval(() => ticks++, 10)
+  const built = await buildTipInChild(f.repo, f.sha('main'), members)
+  clearInterval(timer)
+  assert.ok(ticks > 3, `the timer ran ${ticks} times`)
+  assert.equal(built.included[0], members[0], 'the caller keeps its own member object')
+  assert.equal(f.git('rev-parse', `${built.tip}^1`), f.sha('main'))
+  // An unreadable base throws in the child: no result, so nobody is composed and nobody is blamed.
+  const broken = await buildTipInChild(f.repo, 'no-such-rev', members)
+  assert.deepEqual(broken.included, [])
+  assert.equal(broken.faults[0]?.fault, 'no_verdict')
+  assert.match(broken.faults[0]?.detail ?? '', /tip commit dates unreadable/)
+})

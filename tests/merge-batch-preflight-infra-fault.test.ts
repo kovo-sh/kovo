@@ -27,44 +27,44 @@ function step(t: Parameters<typeof gitFaultRepo>[0], conflict: boolean, resolve 
   return { f, base, run }
 }
 
-test('a killed git merge is a crash fault and the worktree is reset to base', t => {
+test('a killed git merge is a crash fault and the worktree is reset to base', async t => {
   const { f, base, run } = step(t, false)
   f.shim('merge', 'kill')
-  const pm = run()
+  const pm = await run()
   assert.equal(pm.kind, 'fault')
   assert.equal(pm.kind === 'fault' && pm.fault, 'crash')
   assert.equal(f.sha('HEAD'), base)
 })
 
-test('a git merge exiting outside {0, 1} is a no_verdict fault, never CONFLICT_DEFERRED', t => {
+test('a git merge exiting outside {0, 1} is a no_verdict fault, never CONFLICT_DEFERRED', async t => {
   const { f, run } = step(t, false)
   f.shim('merge', 128)
-  const pm = run()
+  const pm = await run()
   assert.equal(pm.kind === 'fault' && pm.fault, 'no_verdict')
 })
 
-test('a conflict whose resolution faulted stays an infra fault (rr.outcome is read)', t => {
+test('a conflict whose resolution faulted stays an infra fault (rr.outcome is read)', async t => {
   const faulted: ManifestRegenOutcome = {
     ok: false,
     reason: 'regen timed out',
     outcome: { kind: 'infra_fault', fault: 'timeout', detail: 'regen timed out' },
   }
   const { f, base, run } = step(t, true, () => faulted)
-  assert.deepEqual(run(), { kind: 'fault', fault: 'timeout', detail: 'regen timed out' })
+  assert.deepEqual(await run(), { kind: 'fault', fault: 'timeout', detail: 'regen timed out' })
   assert.equal(f.sha('HEAD'), base)
 })
 
-test('a conflict the resolution rejects is the conflict verdict', t => {
+test('a conflict the resolution rejects is the conflict verdict', async t => {
   const rejected: ManifestRegenOutcome = {
     ok: false,
     reason: 'conflicts beyond the generated-JSON registry: a.txt',
     outcome: { kind: 'violation', note: 'conflicts beyond the generated-JSON registry: a.txt' },
   }
   const { run } = step(t, true, () => rejected)
-  assert.deepEqual(run(), { kind: 'conflict', reason: rejected.reason })
+  assert.deepEqual(await run(), { kind: 'conflict', reason: rejected.reason })
 })
 
-test('a clean merge is merged without resolving', t => {
+test('a clean merge is merged without resolving', async t => {
   const { run } = step(t, false)
-  assert.deepEqual(run(), { kind: 'merged' })
+  assert.deepEqual(await run(), { kind: 'merged' })
 })
