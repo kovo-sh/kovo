@@ -43,11 +43,7 @@ import {
   verifyPrivilegedControl,
 } from '../support/rbac-priv-control.ts'
 import { sealedRequestBody } from './tenancy-location-id.ts'
-import {
-  anonArmOf,
-  anonIdentityOf,
-  isAnonReplayRefused,
-} from '../support/anon-replay-refusal.ts'
+import { anonArmOf, anonIdentityOf, isAnonReplayRefused } from '../support/anon-replay-refusal.ts'
 import { followedLoginBounce } from '../support/followed-login-bounce.ts'
 import {
   isAnonExchange,
