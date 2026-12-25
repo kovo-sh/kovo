@@ -24,6 +24,7 @@ import {
   type TenantHierarchyAttestation,
 } from '../../support/tenant-boundary-relation.ts'
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
+import { textCarriesPercentDecoded } from '../../support/percent-decode-run.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
 import { documentOf, requestCarries, responseShows } from './read-disclosure-effect.ts'
 
@@ -214,13 +215,6 @@ function planeHeaderValues(
   return out
 }
 
-/** `text` spells `run` raw or percent-decoded (`null`: an undecodable escape may hide it). */
-function spells(text: string, run: string): boolean | null {
-  if (text.includes(run)) return true
-  if (!text.includes('%')) return false
-  return decodeComponentOrNull(text)?.includes(run) ?? null
-}
-
 /** The runs a request sends outside its target: every header's, those of headers it chose, and its credential atoms. */
 interface SentRuns {
   readonly all: readonly string[]
@@ -355,21 +349,21 @@ function handsOutCredential(
   { forms, custody }: SenderAtom,
 ): boolean {
   const values = planeHeaderValues(p, issuer, 'response')
-  if (values === null || values.some(v => forms.some(f => spells(v, f) !== false))) return true
+  if (values === null || values.some(v => forms.some(f => textCarriesPercentDecoded(v, f) !== false))) return true
   if (forms.some(f => responseShows(p, issuer, f))) return true
   if (mintedAtom(issuer, custody)) return true
   if (credentialAtomContrast(credentialAtomsOf(issuer), sender) === 'same') return false
   return credentialHeaderEntries(issuer.fact).some(([, v]) =>
-    forms.some(f => spells(v, f) !== false),
+    forms.some(f => textCarriesPercentDecoded(v, f) !== false),
   )
 }
 
 /** `arm` handed `run` out: a response header or body shows it, or its credential sent it (unobserved: shown). */
 function handedOut(p: FactEvidenceProjection, arm: CustodyArm, run: string): boolean {
   const values = planeHeaderValues(p, arm, 'response')
-  if (values === null || values.some(v => spells(v, run) !== false)) return true
+  if (values === null || values.some(v => textCarriesPercentDecoded(v, run) !== false)) return true
   if (responseShows(p, arm, run)) return true
-  return credentialHeaderEntries(arm.fact).some(([, v]) => spells(v, run) !== false)
+  return credentialHeaderEntries(arm.fact).some(([, v]) => textCarriesPercentDecoded(v, run) !== false)
 }
 
 /** A refused credential-free control was shown `run` (header or body, positively) and never sent it: it is public. */
@@ -381,7 +375,7 @@ function publicRun(
   return controls.some(c => {
     if (requestCarries(p, c, run) !== false) return false
     const values = planeHeaderValues(p, c, 'response')
-    const shown = values?.some(v => spells(v, run) === true) === true
+    const shown = values?.some(v => textCarriesPercentDecoded(v, run) === true) === true
     return shown || bodyText(p, c)?.includes(run) === true
   })
 }
@@ -462,7 +456,7 @@ export function exportBindsJob(
   )
   return [...ids].some(
     id =>
-      [...headerValues, body].some(text => spells(text, id) === true) &&
+      [...headerValues, body].some(text => textCarriesPercentDecoded(text, id) === true) &&
       requestCarries(p, trigger, id) === false &&
       prior.every(arm => !responseShows(p, arm, id)),
   )
