@@ -57,9 +57,7 @@ export type CsrfTokenState = 'valid' | 'missing' | 'mismatched'
 export const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
-const isObjectNode = (
-  v: WireJsonNode,
-): v is Extract<WireJsonNode, { readonly members: unknown }> =>
+const isObjectNode = (v: WireJsonNode): v is Extract<WireJsonNode, { readonly members: unknown }> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** Every member occurrence of a JSON payload; a bare number / boolean / `null` document is not JSON to the host. */
