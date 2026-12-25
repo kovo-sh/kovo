@@ -94,8 +94,10 @@ const snapshot = (): KernelInputSnapshotV1 =>
 const lead = (id: string): StoredVerificationLead =>
   ({
     id,
+    origin: ORIGIN,
     method: 'post',
     pathTemplate: '/api/orgs/{id}/api-keys/rotate',
+    operationKey: 'POST /api/orgs/:id/api-keys/rotate',
     kisSnapshotId: `kis-${id}`,
     evidence: {},
   }) as StoredVerificationLead
@@ -245,6 +247,7 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
       void events.push({ kind, detail }),
     listVerificationLeadsForRun: () => [lead('done'), lead('hang')],
     listKernelInputSnapshots: () => [],
+    client: { prepare: () => ({ all: () => [] }) }, // no earlier close recorded an event
     listBoardLeads: () => [],
     listPolicyCorroboratedAssessmentsForRun: () => [],
     listSourceEvidencedFindingsForRun: () => [],

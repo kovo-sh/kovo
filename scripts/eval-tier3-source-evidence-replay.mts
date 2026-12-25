@@ -408,6 +408,8 @@ async function runScenario(
         proved: [],
         corroborated: [],
         reviewed: [],
+        wireVetoes: [],
+        acquitted: new Set(),
         routes: items.map(c => ({
           origin: g4OriginOf(c.app),
           method: c.method,

@@ -160,6 +160,8 @@ const SEAM_COUNTERS = [
   'policy.tier2_live_verified.persisted',
   'policy.tier3_source_evidenced.persisted',
   'policy.review.candidates_argued',
+  'policy.review.excluded.already_acquitted',
+  'policy.review.excluded.refuted_on_wire',
   'policy.review.peak_sandboxes',
   'finding.cvss_v31.calibrated',
   ...C22_LLM_SEAM_COUNTERS,
