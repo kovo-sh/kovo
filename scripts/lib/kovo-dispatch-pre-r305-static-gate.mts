@@ -14,7 +14,8 @@
  * typed pre-enqueue merge-failed row that auto-repair routes, and no review runs. `fault` (crash, timeout, unreadable
  * registry, a suite that ran no test) and `not-applicable` (no gate registry or checks in the tree, or no clean
  * worktree at the head) are logged and the overlap continues unchanged: this gate can only stop a review early,
- * never stand in for one.
+ * never stand in for one. A host whose registry parks `local` runs none of it (`fault`: pre-enqueue-static-ratchets
+ * `localHeavyDeferral`).
  *
  * CLI (real-process tests and operators): `node scripts/lib/kovo-dispatch-pre-r305-static-gate.mts --root <wt>
  * --base <ref>` prints the verdict as one JSON line.
@@ -38,7 +39,7 @@ import { CONTRACT_CHANGE_EXITS } from '../check-contract-change.ts'
 import { LAYER_BOUNDARIES_EXITS } from '../check-layer-boundaries.ts'
 import { VERDICT_FLIP_EXITS } from '../check-verdict-flip.ts'
 import { kernelLaneOf } from './kernel-lane.mts'
-import { gateStaticSpecs } from './pre-enqueue-static-ratchets.mts'
+import { gateStaticSpecs, localHeavyDeferral } from './pre-enqueue-static-ratchets.mts'
 
 type Env = Record<string, string | undefined>
 type Say = (line: string) => void
@@ -139,6 +140,9 @@ export async function runPreR305StaticGate(
   spawn: AsyncSpawn = nodeSpawn,
 ): Promise<PreR305StaticVerdict> {
   if (!existsSync(join(wt, GATE_SCRIPT))) return { kind: 'not-applicable', why: 'no gate registry' }
+  // A host whose registry parks `local` runs no check (logged inconclusive; R3-05 and the merge gate still run).
+  const parked = localHeavyDeferral('pre-R3-05 static gate', env)
+  if (parked) return { kind: 'fault', detail: parked }
   // A parent `node --test` context would make the suites report into it (exit 0) instead of failing.
   const { NODE_TEST_CONTEXT: _parent, ...childEnv } = env
   const stepEnv = { ...childEnv, KOVO_GATE_BASE_REF: base }

@@ -64,7 +64,7 @@ const run = (shard: Shard, seams: Seams) =>
     '/wt',
     { main: MAIN, changedFiles: [] },
     stats,
-    { git: () => ({ code: 0, stdout: '' }), env: {}, tests: [], shard },
+    { git: () => ({ code: 0, stdout: '' }), env: { KOVO_POOL_REMOTE: '1' }, tests: [], shard },
     seams,
   )
 
