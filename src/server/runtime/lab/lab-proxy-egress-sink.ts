@@ -32,7 +32,8 @@ import { readCanaryRelayConfig } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import { listenDisposable } from '../disposable-handles.ts'
-import { isMissingNetworkError, parseNetworkInspectContainers } from './lab-network-inspect.ts'
+import { isMissingDockerObjectError } from '../sandbox/container-supervisor-proxy-denial.ts'
+import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 
@@ -167,7 +168,7 @@ export function createLabNetworkPeerAttestor(
         AbortSignal.timeout(LAB_EGRESS_ATTEST_TIMEOUT_MS),
       )
     } catch (err) {
-      if (input.networks.kind !== 'proxy_attached' || !isMissingNetworkError(err)) throw err
+      if (input.networks.kind !== 'proxy_attached' || !isMissingDockerObjectError(err)) throw err
       const now = await labProxyNetworks(docker, input.networks.proxyContainer)
       if (now.kind === 'failed' || now.networks.includes(network)) throw err
       return null
