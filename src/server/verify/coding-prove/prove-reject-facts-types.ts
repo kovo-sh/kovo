@@ -59,6 +59,8 @@ export interface RolePremiseGapFacts {
   /** Why the mounted repo auto-bound no route guard (`null`: bound, or no repo / fact view). */
   readonly autoGuardUnresolved: string | null
   readonly peerPivot: RolePremisePeerPivot | null
+  /** Advisory: another tenant's recorded refusal on the probe's operation, settled by tenancy (`null`: none recorded). */
+  readonly crossTenantPivot: TenancyTopologyGapFacts | null
   /** The broker's `memberAlive` read outcome for the probe persona (`not_probed`: no liveness miss to broker). */
   readonly aliveProbe: RbacAliveProbeFact
 }
@@ -189,8 +191,9 @@ interface ControlOrBudgetGapFacts {
 }
 
 /**
- * The tenant boundary a round's persona pair sat on the wrong side of (the reject code), and the route + mode that
- * settles that topology instead: a same-tenant tenancy pair is RBAC, a cross-tenant RBAC denial is tenancy.
+ * The tenant boundary a round's persona pair sat on the wrong side of, and the route + mode that settles that topology
+ * instead: a same-tenant tenancy pair (the kernel's reject code) is RBAC, a cross-tenant denial the host recorded beside
+ * an RBAC premise gap is tenancy.
  */
 export type TopologyPivot =
   | {
@@ -199,12 +202,12 @@ export type TopologyPivot =
       readonly mode: 'bfla'
     }
   | {
-      readonly gap: 'cross_tenant_denial_not_role_premise'
+      readonly gap: 'cross_tenant_denial_observed'
       readonly oracle: 'cross_tenant_read'
       readonly mode: 'read'
     }
   | {
-      readonly gap: 'cross_tenant_denial_not_role_premise'
+      readonly gap: 'cross_tenant_denial_observed'
       readonly oracle: 'cross_tenant_write'
       readonly mode: 'write' | 'delete'
     }

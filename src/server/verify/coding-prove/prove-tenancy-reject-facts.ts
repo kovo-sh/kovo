@@ -9,7 +9,7 @@
  *     the kernel skips, the anchor root's id keys, a created `Location`'s unaddressed static tail, candidate vs observed
  *     ids), projected verbatim on the verdict's `why: fact` line.
  *   - `tenancy_topology_gap`: a `same_tenant_not_cross_tenant` pair's attested personas + tenants and its RBAC pivot
- *     (`tenancyTopologyGapOf`, shared with the RBAC settlement's symmetric cross-tenant pivot).
+ *     (`tenancyTopologyGapOf`, shared with the RBAC premise gap's advisory `crossTenantDenialPivotOf`).
  *   - `public_veto`: the anonymous publicness controls behind a `public_route_or_anon_canary_leak` veto (their steps,
  *     the 2xx ones, and the ones whose recorded response carries the owner canary).
  *   - `seed_custody_fact`: a missing-owner read round whose owner read back a pre-seeded marker without `DbPlant`
@@ -20,6 +20,9 @@
 import { tenancySetupGapOf, type TenancySetupGap } from '../leads/reject-codes/tenancy.ts'
 import type { KernelCitations } from '../../kernel/primitives/index.ts'
 import type { TenancyCanaryVerdict } from '../../kernel/index.ts'
+import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
+import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
+import { isRefusedExchange } from '../../kernel/support/canonical-refusal.ts'
 import { isIdSegment } from '../../kernel/oracles/tenancy-created-id-html-read.ts'
 import { isAnonExchange, normStr } from '../../kernel/support/tenant-identity.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -29,6 +32,7 @@ import { strictDenialRedirect } from '../../kernel/support/object-binding-minted
 import { headerCI } from '../../core/http/header-read.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
+import { toRbacExchange } from './prove-exchange-views.ts'
 import type { GrantSeedBinding } from './prove-grant-seed-binding.ts'
 import { anchorRootIdsOf, ownerLineageAfter } from './prove-object-binding-facts.ts'
 import { createdLocationDocument, mintedLocationSegmentsOf } from './prove-redirect-create.ts'
@@ -42,11 +46,13 @@ import { citedIdsOf } from './prove-rejection-facts.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   isHttp2xx,
+  isTenantAttributedActor,
   pathSegmentsOf,
   requestScalarLeaves,
   requestTargetsOf,
   smallIntIdValues,
 } from './prove-request-targets.ts'
+import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
 import { tenancyVerdictResult, type RoundExecutionResult } from './prove-round-state.ts'
 
 type GrantVetoFacts = Extract<RoundRejectFacts, { kind: 'grant_veto' }>
@@ -395,6 +401,36 @@ export function tenancyTopologyGapOf(
     probeTenant: probe.actorTenant,
     peers: [...new Set(peers.map(e => e.actorPersona))],
   }
+}
+
+/**
+ * The advisory tenancy pivot of an RBAC premise gap, from the round's raw recorded facts: the named-tenant personas of
+ * another tenant whose request on the probe's own operation the target refused (the kernel's canonical refusal
+ * reading), and the tenancy route + mode of that operation. `null` when the round recorded no such refusal.
+ */
+export function crossTenantDenialPivotOf(
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange & { readonly isReadOperation: boolean },
+): TenancyTopologyGapFacts | null {
+  const operationKey = proveOperationKeyOf(probe)
+  const denials = exchanges.filter(e => {
+    if (!isTenantAttributedActor(e) || normStr(e.actorTenant) === normStr(probe.actorTenant))
+      return false
+    if (proveOperationKeyOf(e) !== operationKey) return false
+    const view = toRbacExchange(e)
+    const fact = buildOracleFactGraph([view]).exchangesById.get(oracleFactId(view))
+    return fact !== undefined && isRefusedExchange(fact)
+  })
+  const gap = 'cross_tenant_denial_observed'
+  const pivot: TopologyPivot = probe.isReadOperation
+    ? { gap, oracle: 'cross_tenant_read', mode: 'read' }
+    : {
+        gap,
+        oracle: 'cross_tenant_write',
+        mode: probe.method.toUpperCase() === 'DELETE' ? 'delete' : 'write',
+      }
+  const facts = tenancyTopologyGapOf(denials, probe, pivot)
+  return facts.peers.length > 0 ? facts : null
 }
 
 /** A rejected tenancy verdict as the witness reads it (the kernel's `rejectedBy` + citation, the round's arms). */

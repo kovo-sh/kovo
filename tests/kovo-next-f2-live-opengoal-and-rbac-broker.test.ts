@@ -526,6 +526,7 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
         writeDenialRoutes: [],
         autoGuardUnresolved: null,
         peerPivot: null,
+        crossTenantPivot: null,
         aliveProbe: { kind: 'not_probed' },
       },
     }) as RoundExecutionResult
@@ -1104,6 +1105,7 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
       writeDenialRoutes: [],
       autoGuardUnresolved: null,
       peerPivot: null,
+      crossTenantPivot: null,
       aliveProbe: { kind: 'not_probed' },
     },
   } as RoundExecutionResult

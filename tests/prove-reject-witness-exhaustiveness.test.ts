@@ -156,6 +156,7 @@ const roleGap: RolePremiseGapFacts = {
   writeDenialRoutes: ['DELETE T/keys/{id}'],
   autoGuardUnresolved: null,
   peerPivot: { route: 'T/keys', mode: 'write', peers: ['carol'] },
+  crossTenantPivot: null,
   aliveProbe: { kind: 'not_probed' },
 }
 
