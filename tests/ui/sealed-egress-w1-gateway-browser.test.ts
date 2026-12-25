@@ -27,10 +27,8 @@ import {
   type BrowserWireGuardEvent,
 } from '../../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { WsConnectPermits } from '../../src/server/boundary/browser/ws-connect-permits.ts'
-import {
-  createCrossSiteLoopbackProxy,
-  createExactOriginLoopbackProxy,
-} from '../../src/server/boundary/egress/exact-origin-proxy.ts'
+import { createCrossSiteLoopbackProxy } from '../../src/server/boundary/browser/cross-site-proxy.ts'
+import { openExactOriginProxy } from '../helpers/exact-origin-proxy.ts'
 import { defaultEgressBoundary } from '../../src/server/boundary/egress/spi.ts'
 import type { EgressLoopbackProxy } from '../../src/server/boundary/egress/gateway-types.ts'
 import type { BrowserContext } from 'playwright-core'
@@ -169,7 +167,7 @@ async function rawTunnel(t: TestContext, proxy: EgressLoopbackProxy, authority: 
 async function gatedLiveApp(t: TestContext) {
   const app = await startLiveApp(t, HTTP)
   const { guard, refused } = forkableSeal()
-  const proxy = await createExactOriginLoopbackProxy(new URL(app.origin), seal(guard).admit)
+  const proxy = await openExactOriginProxy(new URL(app.origin), seal(guard).admit)
   t.after(() => proxy.close())
   const authority = new URL(app.origin).host
   const openAt = async (path: string, ...lines: string[]) => {
@@ -418,7 +416,7 @@ describe('plaintext tunnel gate', () => {
     t.after(() => (target.closeAllConnections(), target.close()))
     const authority = `127.0.0.1:${(target.address() as AddressInfo).port}`
     const { guard } = forkableSeal()
-    const proxy = await createExactOriginLoopbackProxy(
+    const proxy = await openExactOriginProxy(
       new URL(`http://${authority}`),
       seal(guard).admit,
     )
@@ -460,7 +458,7 @@ describe('plaintext tunnel gate', () => {
     t.after(() => target.close())
     const authority = `127.0.0.1:${(target.address() as AddressInfo).port}`
     const { guard } = forkableSeal()
-    const proxy = await createExactOriginLoopbackProxy(
+    const proxy = await openExactOriginProxy(
       new URL(`http://${authority}`),
       seal(guard).admit,
     )
@@ -610,7 +608,7 @@ describe('unreadable tunnel', () => {
     const sweep: BrowserRequestGuard = { kind: 'guarded', consult: () => 'proceed' }
     for (const guard of [forkableSeal().guard, sweep]) {
       const { admit, permits } = seal(guard)
-      const proxy = await createExactOriginLoopbackProxy(url, admit)
+      const proxy = await openExactOriginProxy(url, admit)
       t.after(() => proxy.close())
       const status = async (): Promise<string> => {
         const tunnel = await rawTunnel(t, proxy, url.host)

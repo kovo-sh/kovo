@@ -20,13 +20,16 @@ export interface VirtualUpstream {
 export type VirtualUpstreamMap = ReadonlyMap<string, VirtualUpstream>
 
 /**
- * The routes of a proxy bound to ONE lab fork: a destination outside `upstreams` is refused, never dialed by the normal
- * path, so a fork's browser reaches neither the live target nor another fork.
+ * The routes of a proxy bound to ONE lab fork: a destination outside `upstreams` and `hostOwned` is refused, never dialed
+ * by the normal path, so a fork's browser reaches neither the live target nor another fork.
  */
 export interface ForkConfinedUpstreams {
   readonly kind: 'fork_confined'
   readonly forkId: string
+  /** The fork's copy of the target: its hops are admitted as the live target's are (`admitForward`). */
   readonly upstreams: VirtualUpstreamMap
+  /** The host's own servers beside it (a cross-site document server). */
+  readonly hostOwned: VirtualUpstreamMap
 }
 
 /** What a proxy policy routes by name: a plain table beside the normal path, or a fork's table and nothing else. */
@@ -41,7 +44,13 @@ export function forkConfinementOf(
 
 export type VirtualUpstreamDecision =
   | { readonly kind: 'not_virtual' }
-  | { readonly kind: 'dial'; readonly key: string; readonly upstream: VirtualUpstream }
+  | {
+      readonly kind: 'dial'
+      readonly key: string
+      readonly upstream: VirtualUpstream
+      /** A `fork_target` hop reaches a copy of the target, so the policy still judges it; a `host` one never leaves us. */
+      readonly serves: 'host' | 'fork_target'
+    }
   | {
       readonly kind: 'refused'
       readonly status: 403 | 421
@@ -123,19 +132,22 @@ function decide(
     return refused(421, 'virtual_upstream_misdirected', `Host header does not name ${key}.`)
   if (tunnel !== upstream.allowConnect)
     return refused(403, 'virtual_upstream_connect_denied', `${key} does not admit this transport.`)
-  return { kind: 'dial', key, upstream }
+  return { kind: 'dial', key, upstream, serves: 'host' }
 }
 
-/** `decideIn` over the table of `routes`; under a fork confinement, what the table does not name is refused. */
+/** `decideIn` over the table of `routes`; under a fork confinement, what its tables do not name is refused. */
 function decideRoutes(
   routes: VirtualUpstreamRoutes | undefined,
   destination: string,
   decideIn: (map: VirtualUpstreamMap) => VirtualUpstreamDecision,
 ): VirtualUpstreamDecision {
   if (routes === undefined) return { kind: 'not_virtual' }
-  const fork = forkConfinementOf(routes)
-  const decision = decideIn('kind' in routes ? routes.upstreams : routes)
-  if (fork === null || decision.kind !== 'not_virtual') return decision
+  if (!('kind' in routes)) return decideIn(routes)
+  const fork = routes
+  const target = decideIn(fork.upstreams)
+  if (target.kind === 'dial') return { ...target, serves: 'fork_target' }
+  const decision = target.kind === 'not_virtual' ? decideIn(fork.hostOwned) : target
+  if (decision.kind !== 'not_virtual') return decision
   const reason = `${destination} is not served by lab fork ${fork.forkId}; no request was sent.`
   return refused(403, 'fork_origin_not_served', reason)
 }

@@ -18,14 +18,21 @@ import type { IncomingMessage, RequestListener, Server, ServerResponse } from 'n
 import { createServer as createHttpsServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
-import { createCrossSiteLoopbackProxy } from '../egress/exact-origin-proxy.ts'
-import type {
-  CrossSiteTargetCustody,
-  WsHandshakeCookieCustody,
-} from '../egress/exact-origin-proxy.ts'
-import type { CrossSiteLoopbackProxy } from '../egress/gateway-types.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import type { LoginUniverse } from '../../broker-session-isolation.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { isProvenReadOnlyClientMessage } from '../../protocol/ws-client-message-proof.ts'
+import type { LoopbackProxyPolicy } from '../egress/gateway.ts'
+import { urlDialPort } from '../egress/gateway-http1.ts'
+import type { CrossSiteLoopbackProxy, LoopbackForwardHop } from '../egress/gateway-types.ts'
 import { CROSS_SITE_VIRTUAL_HOST, virtualUpstreamKey } from '../egress/gateway-virtual-upstream.ts'
-import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
+import type {
+  VirtualUpstreamMap,
+  VirtualUpstreamRoutes,
+} from '../egress/gateway-virtual-upstream.ts'
+import { defaultEgressBoundary } from '../egress/spi.ts'
+import { browserRoutesIn, exactOriginProxyPolicy } from '../egress/wire-target.ts'
+import { createWsHandshakeWireObserver } from '../egress/ws-handshake-wire-observer.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
 
 /** Chromium trust pin for the HTTPS virtual origin: base64 SHA-256 of the ephemeral CA's SubjectPublicKeyInfo. */
@@ -268,6 +275,66 @@ async function closeBoth(proxy: CrossSiteLoopbackProxy, server: Server): Promise
   if (serverClosed.status === 'rejected') throw serverClosed.reason
 }
 
+/**
+ * Whether the session records WebSocket handshake cookies: `sealed` HMACs each value under the session's own key as it
+ * is observed; `unobserved` (a session with no cookie recording) taps nothing, so every lookup is `null`.
+ */
+export type WsHandshakeCookieCustody =
+  | { readonly kind: 'sealed'; readonly hmac: (value: string) => string }
+  | { readonly kind: 'unobserved' }
+
+/**
+ * Who judges a cross-site session's hops to the target before they leave. `guarded`: `admit` rejects a hop the host
+ * refuses. `read_only`: the host's own fixed read script is the only traffic, so any other method is refused.
+ */
+export type CrossSiteTargetCustody =
+  | { readonly kind: 'guarded'; readonly admit: (hop: LoopbackForwardHop) => Promise<void> }
+  | { readonly kind: 'read_only' }
+
+/** The proxy hook of `custody`: `guarded` judges every hop, a plaintext socket's upgrade and client messages included. */
+function targetAdmissionOf(custody: CrossSiteTargetCustody): LoopbackProxyPolicy['admitForward'] {
+  switch (custody.kind) {
+    case 'read_only':
+      return async hop => {
+        // An `https:` target's tunnel carries the same fixed script's reads.
+        if (hop.kind === 'request' && !isReplaySafeReadMethod(hop.method))
+          throw new Error(`read-only session refused a ${hop.method} request`)
+        if (hop.kind === 'ws_c2s_frame' && !isProvenReadOnlyClientMessage(hop))
+          throw new Error('read-only session refused a WebSocket message')
+      }
+    case 'guarded':
+      return custody.admit
+    default:
+      return assertNever(custody, 'CrossSiteTargetCustody')
+  }
+}
+
+/**
+ * The session's proxy: `target` alone (or one lab fork's copy of it, by `virtualUpstreams`) plus the host-owned virtual
+ * upstreams, each dialed only at its registered loopback port. It passively observes the target's own plaintext
+ * WebSocket upgrades (`ws-handshake-wire-observer.ts`).
+ */
+export async function createCrossSiteLoopbackProxy(
+  target: URL,
+  virtualUpstreams: VirtualUpstreamRoutes,
+  wsCookies: WsHandshakeCookieCustody,
+  custody: CrossSiteTargetCustody,
+): Promise<CrossSiteLoopbackProxy> {
+  const policy = { ...exactOriginProxyPolicy(target, targetAdmissionOf(custody)), virtualUpstreams }
+  if (wsCookies.kind === 'unobserved') {
+    const proxy = await defaultEgressBoundary.createLoopbackProxy(policy)
+    return { ...proxy, lookupWsHandshake: () => null }
+  }
+  const observer = createWsHandshakeWireObserver(wsCookies.hmac)
+  const targetAuthority = `${target.hostname}:${urlDialPort(target)}`
+  const proxy = await defaultEgressBoundary.createLoopbackProxy({
+    ...policy,
+    // Only the target's own tunnels (the gateway never offers a virtual upstream's).
+    tapConnectTunnel: authority => (authority === targetAuthority ? observer.openTunnel() : null),
+  })
+  return { ...proxy, lookupWsHandshake: observer.lookupByKey }
+}
+
 /** How a session reaches its virtual origin: the canary page's scheme and any extra host-registered upstreams. */
 export interface CrossSiteOriginOptions {
   /**
@@ -275,6 +342,8 @@ export interface CrossSiteOriginOptions {
    * navigation, so the browser's `Origin` serialization is never nulled by an HTTPS -> HTTP downgrade.
    */
   readonly scheme: 'https:' | 'http:'
+  /** Which copy of the target the session's pages reach: the live one, or ONE lab fork (never both). */
+  readonly universe: LoginUniverse
   /** Extra loopback virtual upstreams (lab aliases such as `http://mock-idp:8080`); empty when the run has none. */
   readonly extraUpstreams: VirtualUpstreamMap
   /** Whether the proxy attests the cookies on the target's plaintext WebSocket upgrades, and under which key. */
@@ -333,9 +402,10 @@ export async function openCrossSiteOrigin(
   ])
   let proxy: CrossSiteLoopbackProxy
   try {
+    const routes = browserRoutesIn(opts.universe, upstreams)
     // Handed to the returned origin's `close()`; an abort mid-open disposes the late proxy (the server closes below).
     proxy = await acquireUnderSignal(signal, {
-      acquire: () => createCrossSiteLoopbackProxy(target, upstreams, opts.wsCookies, opts.custody),
+      acquire: () => createCrossSiteLoopbackProxy(target, routes, opts.wsCookies, opts.custody),
       adopt: () => undefined,
       dispose: opened => opened.close(),
     })
