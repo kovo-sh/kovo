@@ -25,13 +25,13 @@ import {
   rejectTuplesFromSnapshots,
   type CounterfactualStats,
 } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
 import {
   saveKernelInputSnapshot,
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { PREMISE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+import { evidenceOf } from './helpers/lead-witness.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..')
 
@@ -117,7 +117,7 @@ test('wire selector settlement (real Store): leads persist the KIS row id + miss
     const saved = saveKernelInputSnapshot(store, snap, { runId: runA })
     assert.ok(saved.saved)
     const graph = { storage: store, trace: createSeamTrace() }
-    const res = settleRunSessionLeads(graph, { id: runA }, createConfirmedOperationLedger())
+    const res = settleRunSessionLeads(graph, { id: runA }, evidenceOf(graph, runA))
     assert.deepEqual(
       [res.evaluated, res.admitted, res.persisted, res.unreadableSnapshots],
       [1, 1, 1, 0],
@@ -132,7 +132,7 @@ test('wire selector settlement (real Store): leads persist the KIS row id + miss
       'the probe exchange id leads the truth table',
     )
     // Repeat close: idempotent upsert, still one row.
-    settleRunSessionLeads(graph, { id: runA }, createConfirmedOperationLedger())
+    settleRunSessionLeads(graph, { id: runA }, evidenceOf(graph, runA))
     assert.equal(store.listVerificationLeadsForRun(runA, { disposition: 'open' }).length, 1)
     // An undecodable capsule could hide a refutation: the whole selection fails closed (G4).
     assert.ok(saveKernelInputSnapshot(store, snap, { runId: runB }).saved)
@@ -144,7 +144,7 @@ test('wire selector settlement (real Store): leads persist the KIS row id + miss
       )
       .run('kis-garbled', runB, snap.oracle, 'rejected', '{not json', new Date().toISOString())
     raw.close()
-    const closed = settleRunSessionLeads(graph, { id: runB }, createConfirmedOperationLedger())
+    const closed = settleRunSessionLeads(graph, { id: runB }, evidenceOf(graph, runB))
     assert.deepEqual([closed.unreadableSnapshots, closed.admitted], [1, 0])
     assert.equal(store.listVerificationLeadsForRun(runB, { disposition: 'open' }).length, 0)
   } finally {

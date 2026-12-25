@@ -56,6 +56,8 @@ import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { evidenceOf } from './helpers/lead-witness.ts'
 
 const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
 const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
@@ -114,7 +116,8 @@ async function siblingRun(
     onAbstain: () => undefined,
     repo: await stageAppRepo(item.app, dir),
     leads: [sibling, sealed],
-    snapshotOf: l => (l.kisSnapshotId === 'served-only' ? servedOnlyCapsule(live) : live),
+    snapshotOf: (_, w) =>
+      w.kind === 'sealed' && w.kisSnapshotId === 'served-only' ? servedOnlyCapsule(live) : live,
     observedDenialsOf: () => [],
     source: {
       ...NO_SOURCE_FACTS,
@@ -130,6 +133,7 @@ async function siblingRun(
       },
       spanClaims: CONSISTENT,
     },
+    authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
     personaLabelOf: () => null,
     record: () => undefined,
@@ -223,7 +227,7 @@ test('the attorney pass reviews and stores the served alternate of a refused own
           evidence: { [LEGACY_ALTERNATE_WITNESSES_KEY]: alternates },
         },
       ],
-      snapshotOf: l => snapshots[l.kisSnapshotId ?? ''] ?? null,
+      snapshotOf: (_, w) => (w.kind === 'sealed' ? (snapshots[w.kisSnapshotId] ?? null) : null),
       observedDenialsOf: () => [],
       source: {
         ...NO_SOURCE_FACTS,
@@ -238,6 +242,7 @@ test('the attorney pass reviews and stores the served alternate of a refused own
         }),
         spanClaims: CONSISTENT,
       },
+      authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       personaLabelOf: () => null,
       record: () => assert.fail('no live effect exists'),
@@ -285,6 +290,7 @@ const boardIntake = (
       leads: [],
       witnessesOf: () => ({ readable: [], complete: false }),
       observedDenialsOf: () => [],
+      authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       secrets: [],
       personaLabelOf: () => null,
@@ -415,7 +421,10 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
   const cite = { path: 'src/docs.js', startLine: 1, endLine: 1 }
   const review = startPostLoopReview(
     session,
-    storage.listVerificationLeadsForRun(runId),
+    {
+      leads: storage.listVerificationLeadsForRun(runId),
+      evidence: evidenceOf(session.graph, session.run.id),
+    },
     (s, plan, intake, wall) =>
       startTier2JudgedPass(s, plan, intake, wall, () => ({
         kind: 'bound',

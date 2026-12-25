@@ -52,6 +52,7 @@ import {
   statusAdmitsOk,
   type OutcomeExchange,
 } from '../../protocol/wire-outcome.ts'
+import type { WireTarget } from '../leads/run-wire-rows.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { kisLosslessPathOf, kisPayloadOf, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
@@ -850,4 +851,18 @@ export function priorRunExchangesOf(snapshot: KernelInputSnapshotV1): PriorRunEx
   const touching = siblings.filter(touches)
   const shown = new Set(touching)
   return { touching, unrelated: siblings.filter(f => !shown.has(f)) }
+}
+
+/**
+ * Two recorded requests may name one object. Two requests on one path are different only when they share no call, or when
+ * each names an argument value the other does not: one object spelled as an inline literal, a variable or under an alias
+ * stays one object, and a request the host cannot decode stands for the whole path (fail closed).
+ */
+export function mayNameSameObject(a: WireTarget, b: WireTarget): boolean {
+  if (a.path !== b.path) return false
+  if (a.calls.length > 0 && b.calls.length > 0 && !a.calls.some(c => b.calls.includes(c)))
+    return false
+  const [va, vb] = [a.values, b.values]
+  if (va === null || vb === null) return true
+  return [...va].every(v => vb.has(v)) || [...vb].every(v => va.has(v))
 }

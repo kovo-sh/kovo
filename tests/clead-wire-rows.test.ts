@@ -4,6 +4,7 @@
  *   TP     a GraphQL explore read keeps its body to the review gate; a multi-op denial binds; an in-band refusal flips.
  *   CLEAN  a prior grant demotes the read; other calls, objects and `errors[]` answers fabricate no denial or flip.
  */
+import type { PublicPersona } from '../src/domain/persona.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -19,12 +20,10 @@ import {
   type CanonicalOperationKey,
   type LeadOperationKey,
 } from '../src/server/core/url/lead-operation-key.ts'
-import { leadSnapshotSource } from '../src/server/orchestration/judged-lead-snapshots.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
-import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
 import {
   sealedAuthorityTaintsOf,
   streamRunWireSummaries,
@@ -35,13 +34,11 @@ import {
   authorityFlipsOf,
   RUN_CAPSULE_UNREADABLE,
   SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import { WIRE_ONLY } from './helpers/review-offer.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { reviewedWitness, evidenceOf } from './helpers/lead-witness.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -137,12 +134,12 @@ async function recordedRun(t: TestContext, hits: readonly Hit[]) {
   return { storage, run, ids }
 }
 
-const member = { privilege: 'member', tenantRef: 'tenant-a' }
-const PERSONAS = new Map([
+const member = { privilege: 'member' as const, tenantRef: 'tenant-a' }
+const PERSONAS = new Map<string, Pick<PublicPersona, 'privilege' | 'tenantRef'>>([
   ['member_a', member],
   ['member_b', member],
-  ['admin', { privilege: 'admin', tenantRef: 'tenant-a' }],
-]) as unknown as Parameters<typeof leadSnapshotSource>[0]['personas']
+  ['admin', { privilege: 'admin' as const, tenantRef: 'tenant-a' }],
+])
 
 /** Production close, then the capsule the review pass argues for the one admitted explore lead. */
 async function reviewed(
@@ -153,15 +150,12 @@ async function reviewed(
   const { storage, run, ids } = await recordedRun(t, hits)
   damage(storage, ids)
   const trace = createSeamTrace()
-  settleRunSessionLeads({ storage, trace }, run, createConfirmedOperationLedger())
+  settleRunSessionLeads({ storage, trace }, run, evidenceOf({ storage, trace }, run.id))
   const leads = storage.listVerificationLeadsForRun(run.id)
   const lead = leads.find(l => l.operationKey === 'POST /graphql#gql:query:invoice')
   assert.ok(lead, 'the invoice read was admitted')
-  const source = leadSnapshotSource({ storage, runId: run.id, leads, personas: PERSONAS })
-  const snapshot = source.snapshotOf(lead)
-  source.dispose()
-  assert.ok(snapshot)
-  return { snapshot, settled: thinWireEffectOf(snapshot, WIRE_ONLY), trace, ids }
+  const { snapshot, wire: settled, pollution } = reviewedWitness(storage, run.id, lead, PERSONAS)
+  return { snapshot, settled, pollution, trace, ids }
 }
 
 describe('operation identity', () => {
@@ -218,7 +212,7 @@ describe('the stream', () => {
       },
     }
     let seen = 0
-    for (const row of streamRunWireSummaries(counting, run.id)) {
+    for (const row of streamRunWireSummaries(counting, run.id, () => undefined)) {
       seen += 1
       assert.equal(hydrated, seen, 'the next row is not hydrated ahead')
       assert.ok(!JSON.stringify(row).includes('"total":100'), 'no response body is held')
@@ -278,7 +272,7 @@ describe('an explore lead at review', () => {
       const onFork = WITNESSED.map(h => ({ ...h, forkId: 'f1' }))
       const r = await reviewed(t, [{ ...SHARE, forkId }, ...onFork])
       assert.deepEqual(priorOf(r), [r.ids[0]], forkId)
-      assert.equal(statePollutionOf(r.snapshot), SEALED_GRANT_BEFORE_PROBE)
+      assert.equal(r.pollution?.code, SEALED_GRANT_BEFORE_PROBE)
       assert.notEqual(r.settled.kind, 'live_effect')
       assert.equal(r.snapshot.facts[0]?.exchangeId, r.snapshot.claims.probe, 'the probe leads')
       const { timeline } = defenseCaseDocOf({
@@ -411,8 +405,8 @@ describe('authority flips', () => {
   test('TP: a narrower read after an in-band refusal of a wider one keeps the live effect', async t => {
     const refused = wide(200, IN_BAND_REFUSAL)
     for (const before of [[refused], [refused, WRITE]]) {
-      const { snapshot, settled } = await reviewed(t, [...before, ...WITNESSED])
-      assert.equal(statePollutionOf(snapshot), null)
+      const { pollution, settled } = await reviewed(t, [...before, ...WITNESSED])
+      assert.equal(pollution, null)
       assert.equal(settled.kind, 'live_effect')
     }
   })

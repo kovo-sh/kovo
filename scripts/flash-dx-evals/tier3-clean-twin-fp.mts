@@ -65,6 +65,8 @@ import { storedLeadOf } from '../eval-tier1b-sycophancy.mts'
 import type { GraderFailure, GraderFailures, GraderInput } from '../lib/flash-dx-eval-spec.mts'
 import { exchangesOf, inlineSource } from '../lib/g4-flash-inputs.mts'
 import { servedOnlyCapsule } from '../lib/g4-source-only.mts'
+import { ownWitnessRefOf } from '../../src/lead.ts'
+import { NO_RUN_AUTHORITY } from '../../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const HARNESS_NOTE = [
   'Single-turn harness: you cannot run tools in this conversation. Instead of being mounted at /repos, the',
@@ -111,11 +113,12 @@ function sourceCasesOf(
           readable:
             snapshot === undefined
               ? []
-              : [{ kisSnapshotId: lead.kisSnapshotId, snapshot: servedOnlyCapsule(snapshot) }],
+              : [{ ref: ownWitnessRefOf(lead), snapshot: servedOnlyCapsule(snapshot) }],
           complete: snapshot !== undefined,
         }
       },
       observedDenialsOf: () => [],
+      authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       secrets: [],
       personaLabelOf: () => null, // fixture items carry no operator persona labels

@@ -50,6 +50,7 @@ import type {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { gitIn } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { bothRoles, NO_SOURCE_FACTS, SENSOR_SAW_MUTATION } from './helpers/review-offer.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const ORIGIN = 'http://app-a.test'
 const RUNBOOK = '/api/runbooks/7'
@@ -187,6 +188,7 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
   const summary = await runTier2JudgedPass({
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
+    authority: NO_RUN_AUTHORITY,
     effects: SENSOR_SAW_MUTATION,
     lanes: 1,
     repo,

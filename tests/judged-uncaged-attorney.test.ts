@@ -34,7 +34,6 @@ import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { resolveTier2JudgedWallMs } from '../src/server/run-safety-budgets.ts'
 import { Store } from '../src/server/store.ts'
-import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
   defenseCaseDocOf,
@@ -54,6 +53,7 @@ import {
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { evidenceOf } from './helpers/lead-witness.ts'
 
 const ROTATE_TEMPLATE = '/api/orgs/{id}/api-keys/rotate'
 const KEYS_JS = [
@@ -148,7 +148,7 @@ async function storeWithLead(t: TestContext) {
   settleRunSessionLeads(
     { storage, trace: createSeamTrace() },
     { id: run.id },
-    createConfirmedOperationLedger(),
+    evidenceOf({ storage, trace: createSeamTrace() }, run.id),
   )
   assert.equal(storage.listVerificationLeadsForRun(run.id, { disposition: 'open' }).length, 1)
   return { storage, runId: run.id }

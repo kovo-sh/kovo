@@ -34,7 +34,6 @@ import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
 import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 import { ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
@@ -46,6 +45,7 @@ import {
 } from './sim/mock-provider.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
+import { evidenceOf } from './helpers/lead-witness.ts'
 
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'replay-phase2-on-run.mts')
 const FLASH = 'deepseek/deepseek-v4.1-flash-1017'
@@ -166,7 +166,7 @@ async function recordRun(
   settleRunSessionLeads(
     { storage, trace: createSeamTrace() },
     { id: runId },
-    createConfirmedOperationLedger(),
+    evidenceOf({ storage, trace: createSeamTrace() }, runId),
   )
   const post = bindSwarmLeadPersistence(storage, storage.run(runId), [])
   for (const [route, oracle, text] of BOARD)

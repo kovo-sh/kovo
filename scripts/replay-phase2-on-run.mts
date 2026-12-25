@@ -69,6 +69,7 @@ import { Store, type Run } from '../src/server/store.ts'
 import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
 import type { ThinWireRefusalReason } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
+import { readRunEvidence } from '../src/server/orchestration/run-evidence.ts'
 
 const USAGE = `Usage: node scripts/replay-phase2-on-run.mts (--run-dir <dir> | --db <kovo.sqlite>) [options]
 
@@ -504,7 +505,12 @@ export async function runPhase2Replay(
   const cursor = lastEventId(storage)
   await startPostLoopReview(
     session,
-    storage.listVerificationLeadsForRun(run.id).filter(l => l.operatorDisposition !== 'dismissed'),
+    {
+      leads: storage
+        .listVerificationLeadsForRun(run.id)
+        .filter(l => l.operatorDisposition !== 'dismissed'),
+      evidence: readRunEvidence(session.graph, run.id, session.confirmedOperations),
+    },
     (s, plan, intake, wall) => startTier2JudgedPass(s, plan, intake, wall, binder),
     brandPhase2AbortSignal(signal),
   )

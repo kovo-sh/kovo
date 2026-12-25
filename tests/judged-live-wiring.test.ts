@@ -29,7 +29,6 @@ import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
-import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
 import {
   checkSubmitVerdictCall,
   type AttorneyInvocation,
@@ -44,6 +43,7 @@ import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-inpu
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { evidenceOf } from './helpers/lead-witness.ts'
 
 /** The fixture's committed repo pinned in its own object store (a `repo_git` pin owns nothing to release). */
 const pinnedRepoOf = async (session: JudgedPassSession) => {
@@ -97,7 +97,7 @@ async function fixture(t: TestContext) {
   settleRunSessionLeads(
     { storage, trace: createSeamTrace() },
     { id: run.id },
-    createConfirmedOperationLedger(),
+    evidenceOf({ storage, trace: createSeamTrace() }, run.id),
   )
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const recording = new Proxy(storage, {

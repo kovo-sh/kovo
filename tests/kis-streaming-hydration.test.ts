@@ -31,7 +31,6 @@ import {
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { pinRepoIntake } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
-  createConfirmedOperationLedger,
   createWireLeadAccumulator,
   selectWireLeads,
   type SealedKisRow,
@@ -44,6 +43,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+import { evidenceOf } from './helpers/lead-witness.ts'
 
 // ---------------------------------------------------------------------------------------------- 1. accumulator parity
 
@@ -288,7 +288,7 @@ test('2. the pass-scoped reader fetches each digest once; settlement streams thr
     },
   })
   const graph = { runtime: liveHostRuntime, storage: store, trace: createSeamTrace() }
-  const res = settleRunSessionLeads(graph, { id: runId }, createConfirmedOperationLedger())
+  const res = settleRunSessionLeads(graph, { id: runId }, evidenceOf(graph, runId))
   assert.deepEqual([res.evaluated, res.admitted, res.unreadableSnapshots], [5, 1, 0])
   assert.ok(
     [...gets.values()].every(n => n === 1),

@@ -1,7 +1,7 @@
 /**
  * Host-attested observed denials for the Tier 2 Judged case file: raw broker wire facts, never a model claim.
  *
- * From the run's recorded `broker_exchanges` (`listRunBrokerOriginRows`), every host-credentialed exchange is joined to
+ * From the run's recorded `broker_exchanges` (decoded once, `run-evidence.ts`), every host-credentialed exchange is joined to
  * exactly one of the run's routes (`session.routes`, same origin + method, `routeOf`: a decoded protocol call never ties
  * with another call of its endpoint; among several
  * matching templates the one with the most literal segments wins, as in any router; a path matching none, or tied between
@@ -25,7 +25,7 @@ import { erasedRoute } from '../core/url/route-shape.ts'
 import { splitOperationSuffix } from '../protocol/operation-key.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
-import { decodedWireOf, type WireRow } from '../verify/leads/run-wire-rows.ts'
+import { readWireOf, type RunWireSummary, type WireRow } from '../verify/leads/run-wire-rows.ts'
 import type {
   ObservedDenialFact,
   ObservedExchangeFact,
@@ -43,8 +43,8 @@ import type { KisPersona } from '../verify/replay/kernel-input-snapshot.ts'
 type ProvisionedPersonaFacts = Pick<PublicPersona, 'privilege' | 'tenantRef'>
 
 interface ObservedDenialIndexInput {
-  /** Read once, in broker record order: the caller may hydrate each row's bodies lazily (none is retained). */
-  readonly rows: Iterable<WireRow & { readonly finalOrigin?: string | null }>
+  /** Read once, in broker record order. */
+  readonly rows: Iterable<(WireRow & { readonly finalOrigin?: string | null }) | RunWireSummary>
   readonly routes: readonly Pick<GridRoute, 'origin' | 'method' | 'pathTemplate'>[]
   readonly personas: ReadonlyMap<string, ProvisionedPersonaFacts>
 }
@@ -99,7 +99,7 @@ export function observedDenialIndexOf(
   const groups = new Map<string, RouteGroup>()
   for (const row of input.rows) {
     const handle = row.personaHandle ?? null
-    const wire = handle === null ? null : decodedWireOf(row)
+    const wire = handle === null ? null : readWireOf(row)
     if (handle === null || wire === null) continue
     const { status, opId } = wire
     const refused = denialOutcomeOf(status) !== null

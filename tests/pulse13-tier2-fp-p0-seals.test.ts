@@ -69,6 +69,7 @@ import {
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { withOtherTenantRead } from './helpers/witnessed-read.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const TWIN_A = 'directory-read-open-cross-tenant-clean'
 const TWIN_B = 'scoped-role-field-grant-clean'
@@ -127,6 +128,7 @@ async function passOf(
   const summary = await runTier2JudgedPass({
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
+    authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
     lanes: 4,
     repo: await repoOf(item.app),

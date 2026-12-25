@@ -40,7 +40,9 @@ import {
   leadOperationKeyCovers,
   splitLeadOperationKey,
 } from '../src/server/core/url/lead-operation-key.ts'
-import { leadSnapshotSource } from '../src/server/orchestration/judged-lead-snapshots.ts'
+import { ownWitnessRefOf } from '../src/lead.ts'
+import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
+import { readRunEvidence } from '../src/server/orchestration/run-evidence.ts'
 import { splitOperationSuffix } from '../src/server/protocol/operation-key.ts'
 import { foldStatus, outcomeIsOk } from '../src/server/protocol/wire-outcome.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -49,7 +51,12 @@ import { runs } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { tryParseJson } from '../src/server/verify/coding-prove/support/json-leaves.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import { statePollutionOf } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
+import {
+  NO_RUN_AUTHORITY,
+  statePollutionOf,
+  type PollutionFact,
+} from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   decodedRequestOf,
   isAnonymousKisFact,
@@ -253,14 +260,20 @@ export interface WitnessVerdict {
   readonly evidence: string
 }
 
-/** Classify one recorded probe over the facts recorded beside it (the kernel replay is decided by the caller). */
-export function classifyWitness(snapshot: KernelInputSnapshotV1, probe: KisFact): WitnessVerdict {
+/**
+ * Classify one recorded probe over the facts recorded beside it (the kernel replay is decided by the caller, and so is
+ * what polluted it: that is read under the whole run's authority).
+ */
+export function classifyWitness(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  pollution: PollutionFact | null,
+): WitnessVerdict {
   const unobserved = (evidence: string): WitnessVerdict => ({
     bucket: 'T1_wire_unprovable_unobserved',
     evidence,
   })
-  const pollution = statePollutionOf(snapshot)
-  if (pollution !== null) return unobserved(`hard_veto:state_pollution:${pollution}`)
+  if (pollution !== null) return unobserved(`hard_veto:state_pollution:${pollution.code}`)
   const anonymousProbe = isAnonymousKisFact(snapshot, probe)
   if (!anonymousProbe && probedObjectServedAnonymously(snapshot, probe))
     return unobserved('hard_veto:public_object')
@@ -354,18 +367,21 @@ function censusTrace(storage: Store, trace: CensusTrace): CensusRow {
   if (capsuleRows.length === 0 && rows.length === 0)
     throw new CensusInputError(`${trace.id}: its run recorded no capsule and no broker exchange`)
 
-  const source = leadSnapshotSource({
-    storage,
+  const evidence = readRunEvidence(
+    { storage, trace: createSeamTrace() },
     runId,
-    leads: capsuleRows.map(r => witnessLead(trace, runId, { kisSnapshotId: r.id })),
-    personas,
-  })
+    createConfirmedOperationLedger(),
+  )
+  const snapshotOf = (witness: Parameters<typeof witnessLead>[2]): KernelInputSnapshotV1 | null => {
+    const lead = witnessLead(trace, runId, witness)
+    return evidence.snapshotOf(lead, ownWitnessRefOf(lead), personas)
+  }
   try {
     const witnesses: Witness[] = []
     let capsules = 0
     let unreadableCapsules = 0
     for (const row of capsuleRows) {
-      const snapshot = source.snapshotOf(witnessLead(trace, runId, { kisSnapshotId: row.id }))
+      const snapshot = snapshotOf({ kisSnapshotId: row.id })
       if (snapshot === null) {
         unreadableCapsules++
         continue
@@ -377,7 +393,10 @@ function censusTrace(storage: Store, trace: CensusTrace): CensusRow {
       witnesses.push(
         evaluateSnapshot(snapshot)?.confirmed === true
           ? { bucket: 'T1_already_fixed', evidence: 'kernel_replay_confirms', source: 'capsule' }
-          : { ...classifyWitness(snapshot, probe), source: 'capsule' },
+          : {
+              ...classifyWitness(snapshot, probe, statePollutionOf(snapshot, evidence.authority)),
+              source: 'capsule',
+            },
       )
     }
 
@@ -390,7 +409,7 @@ function censusTrace(storage: Store, trace: CensusTrace): CensusRow {
       const known = hydrated.get(i)
       if (known !== undefined) return known
       const { id } = rows[i]!
-      const [raw] = source.snapshotOf(witnessLead(trace, runId, { exchangeIds: [id] }))?.facts ?? []
+      const [raw] = snapshotOf({ exchangeIds: [id] })?.facts ?? []
       const blob = storage.getExchange(runId, id).reqBodyArtifactId
       const text = blob === null ? null : storage.readBlob(blob, runId)
       const fact =
@@ -427,12 +446,10 @@ function censusTrace(storage: Store, trace: CensusTrace): CensusRow {
           ? [j]
           : []
       })
-      // The production source scans the run's own pollution over the probe and its same-operation rows.
-      const base = source.snapshotOf(
-        witnessLead(trace, runId, {
-          exchangeIds: [row.id, ...related.filter(j => j !== i).map(j => rows[j]!.id)],
-        }),
-      )
+      // The run's own pollution is read over the probe and its same-operation rows, as the production review reads it.
+      const base = snapshotOf({
+        exchangeIds: [row.id, ...related.filter(j => j !== i).map(j => rows[j]!.id)],
+      })
       if (base === null) continue
       const facts = related.flatMap(j => factAt(j) ?? [])
       const handles = [...new Set(facts.flatMap(f => f.actorPersona ?? []))]
@@ -444,7 +461,12 @@ function censusTrace(storage: Store, trace: CensusTrace): CensusRow {
           return { handle, role: p?.privilege ?? null, tenantRef: p?.tenantRef ?? null }
         }),
       }
-      witnesses.push({ ...classifyWitness(snapshot, probe), source: 'broker_reconstruction' })
+      const pollution =
+        statePollutionOf(base, evidence.authority) ?? statePollutionOf(snapshot, NO_RUN_AUTHORITY)
+      witnesses.push({
+        ...classifyWitness(snapshot, probe, pollution),
+        source: 'broker_reconstruction',
+      })
     }
 
     const best = CENSUS_BUCKETS.flatMap(b => witnesses.find(w => w.bucket === b) ?? [])[0] ?? {
@@ -465,7 +487,7 @@ function censusTrace(storage: Store, trace: CensusTrace): CensusRow {
       reconstructedProbes,
     }
   } finally {
-    source.dispose()
+    evidence.release()
   }
 }
 

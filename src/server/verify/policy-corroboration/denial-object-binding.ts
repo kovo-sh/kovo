@@ -6,9 +6,11 @@
  * both carry `page=1`):
  *   - a path placeholder is keyed by its collection, the nearest literal segment before it (`/items/{id}` -> `items`);
  *   - a query / RPC input leaf is keyed by its leaf path within its resource: the route's literal path, where a dotted
- *     final segment (`doc.get`, `doc.history`: an RPC procedure) keeps only its namespace.
+ *     final segment (`doc.get`, `doc.history`: an RPC procedure) keeps only its namespace. A route naming one call of a
+ *     multiplexed endpoint keys them by that call too: `id` of one `/graphql` operation is no `id` of another.
  */
 import { erasedRoute } from '../../core/url/route-shape.ts'
+import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import {
   foldStatus,
   outcomeIsAuthDenial,
@@ -81,7 +83,10 @@ export function requestObjectOf(
     bindings.set(key, values)
   }
   const tpl = erasedRoute(template).split('/')
-  const scope = resourceScopeOf(tpl)
+  const { path, opId } = splitOperationSuffix(template)
+  // A call its path already names (tRPC) adds nothing to it.
+  const call = splitOperationSuffix(withOperationSuffix(path, opId)).opId
+  const scope = `${resourceScopeOf(tpl)}${call === '' ? '' : `#${call}`}`
   const putQuery = (name: string, value: string): void =>
     eachLeaf(name, value, (leaf, v) => put(`${scope}?${leaf}`, v))
   for (const [k, v] of Object.entries(query ?? {})) putQuery(k, v)

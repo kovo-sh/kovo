@@ -15,7 +15,6 @@ import test, { type TestContext } from 'node:test'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { Store } from '../src/server/store.ts'
-import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
 import {
   saveKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -23,6 +22,7 @@ import {
 import { ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { evidenceOf } from './helpers/lead-witness.ts'
 
 type Graph = { storage: Store; trace: ReturnType<typeof createSeamTrace> }
 
@@ -61,7 +61,7 @@ const onPath = (s: KernelInputSnapshotV1, path: string): KernelInputSnapshotV1 =
 })
 
 const settle = (g: Graph, runId: string) =>
-  settleRunSessionLeads(g, { id: runId }, createConfirmedOperationLedger())
+  settleRunSessionLeads(g, { id: runId }, evidenceOf(g, runId))
 
 test('a sealed rejection survives a crash before close; the next settlement persists it once', async t => {
   const { storage, run, reopen } = await approvedRun(t)
