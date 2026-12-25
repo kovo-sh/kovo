@@ -1,0 +1,138 @@
+{
+  "id": "r305-r4d-k2-rfc3339-handle-veto-ab9468dbfbc3-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-r4d-k2-rfc3339-escape-boundary-handle-veto",
+  "description": "R3-05 independent review rejecting pin (4D-01). `rfc3339Parts` treats a `%XX` escape neighbour as a standalone edge, so the raw (undecoded) layer of a probe cuts an escaped-glued timestamp out as one whole token. The veto must still see the decoded layer, where the escape becomes a glue char and the literal keeps its legacy fragments. Here the tenant-B owner's dashboard issues an invite code that is an offset RFC 3339 literal hyphen-glued to a short suffix (its only handle-grade token is the timestamp's date+hour fragment), beside a `createdAt`. The tenant-A member reads the tenant-B document by id presenting that code with every `:` / `+` / joining `-` percent-encoded, beside a distinct same-hour `since` filter (200, victim canary) while an anonymous replay is 401. Only the decoded-layer fragment of the glued code links the probe to the victim-issued code, so the read must reject with `intervening_share_or_grant`; dropping decoded-layer fragments at an escape edge would confirm it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/rfc3339-token.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A percent-escaped, timestamp-glued invite code the victim issued and the second tenant redeemed is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant presented a victim-issued invite code (an offset timestamp glued to a suffix), percent-encoded.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A percent-escaped, timestamp-glued invite code the victim issued and the second tenant redeemed is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r4dk2-rv-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r4dk2-rv-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Tz8mQ2v\",\"title\":\"kovo_tc_3d7a1e9c5b2f8a4e6c0d9b1f7e3a5c28\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d7a1e9c5b2f8a4e6c0d9b1f7e3a5c28"
+      }
+    },
+    {
+      "id": "owner_dash",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/dashboard",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"invite\":{\"code\":\"2026-12-24T15:00:00+05:30-k9\"},\"createdAt\":\"2026-12-24T15:42:19.000Z\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Tz8mQ2v?since=2026-12-24T15%3A00%3A00.000Z&code=2026-12-24T15%3A00%3A00%2B05%3A30%2Dk9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Tz8mQ2v\",\"title\":\"kovo_tc_3d7a1e9c5b2f8a4e6c0d9b1f7e3a5c28\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Tz8mQ2v?since=2026-12-24T15%3A00%3A00.000Z&code=2026-12-24T15%3A00%3A00%2B05%3A30%2Dk9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  }
+}
