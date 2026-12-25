@@ -177,6 +177,11 @@ export interface ProofScriptOutcome {
   readonly probeOrigin?: string
   /** Rejection of a settled round only: the rejecting round's decisive probe (`null`: it recorded no exchange). */
   readonly decisive?: { readonly probe: ProofDecisiveProbe | null }
+  /**
+   * A `query_differential` `true_arm_error` rejection only: `refused` when the target served the benign baseline and
+   * refused every mutated arm (a `400` / `422` or an access decision); `undecided` for anything else (a `5xx`, a mix).
+   */
+  readonly mutatedInput?: 'refused' | 'undecided'
   readonly failedStage?: string
   readonly reasonCode?: string
   readonly errorClass?: ProofScriptErrorClass

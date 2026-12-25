@@ -43,6 +43,7 @@ import {
 } from '../../prove-query-diff-replays.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 import { inferPathTemplate, type RoundState } from '../../prove-round-state.ts'
+import { mutatedInputOf, TRUE_ARM_ERROR } from '../../prove-mutated-input-refusal.ts'
 import { rejectedSettlement, relayCustodyOutcome } from '../../prove-terminal-evidence.ts'
 import { kernelClassUnresolved } from '../../support/kernel-class-unresolved.ts'
 import type { JudgeBuffer } from '../judge-buffer.ts'
@@ -58,6 +59,8 @@ type Refusal = Extract<HostSixArmReplay, { readonly kind: 'refused' }>
 /** One window's kernel verdict and the exchanges it cites. */
 export interface JudgedQueryDiffRound {
   readonly exchangeIds: readonly string[]
+  /** The cited exchanges that carried a mutated operand (never a baseline or a trigger read). */
+  readonly mutatedIds: readonly string[]
   readonly verdict: ReturnType<typeof settleQueryDifferentialRound>
 }
 
@@ -310,6 +313,13 @@ const citedIdsOf = (round: QueryDiffRound): readonly string[] =>
           x.trigger.exchangeId,
         ])
 
+const mutatedIdsOf = (round: QueryDiffRound): readonly string[] =>
+  'arms' in round
+    ? ARM_NAMES.filter(n => n !== 'base_1' && n !== 'base_2').map(n => round.arms[n].exchangeId)
+    : 'kind' in round
+      ? [round.probe.exchangeId]
+      : round.injected.map(x => x.store.exchangeId)
+
 /** One sealed window on the untouched kernel, captured through the family's KIS codec. */
 export function judgeQueryDiffRound(port: JudgePort, round: QueryDiffRound): JudgedQueryDiffRound {
   const { verdict } = judgeKernelWithKis(port, {
@@ -322,7 +332,7 @@ export function judgeQueryDiffRound(port: JudgePort, round: QueryDiffRound): Jud
         snapshots.onProjectorSettled(captureQueryDifferentialSnapshot(round, judged.verdict)),
     }),
   })
-  return { exchangeIds: citedIdsOf(round), verdict }
+  return { exchangeIds: citedIdsOf(round), mutatedIds: mutatedIdsOf(round), verdict }
 }
 
 export const settle: ProjectorSettle<QueryDiffEvidence> = ({
@@ -371,5 +381,15 @@ export const settle: ProjectorSettle<QueryDiffEvidence> = ({
   core.onCounter?.(`coding_prove.query_differential.observational_quotient.${reasonCode}`)
   const replayNote =
     notes.length > 0 ? `; host replayed untried boolean styles: ${notes.join(', ')}` : ''
-  return relayed(settled, 'wire_windows', replayNote)
+  const relay = relayed(settled, 'wire_windows', replayNote)
+  if (relay.confirmed || reasonCode !== TRUE_ARM_ERROR) return relay
+  // A retest reads this: the kernel's code says the true arms failed, only the recorded answers say how.
+  const windows = [
+    replay.first,
+    ...replay.fallbacks.flatMap(f => (f.kind === 'judged' ? [f.judged] : [])),
+  ].map(({ verdict, ...ids }) => ({
+    ...ids,
+    reasonCode: queryDifferentialOutcomeOf(verdict).reasonCode,
+  }))
+  return { ...relay, mutatedInput: mutatedInputOf(windows, state.exchanges) }
 }

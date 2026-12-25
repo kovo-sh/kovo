@@ -53,6 +53,7 @@ import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
 import type { ProveSessionEnd } from './prove-host-ports.ts'
 import { DISPOSABLE_VAULT_EMPTY_COUNTER } from './prove-disposable-pool.ts'
+import { TRUE_ARM_ERROR } from './prove-mutated-input-refusal.ts'
 import { STATEMENT_PROBE_UNJOURNALED_COUNTER } from './prove-statement-probe.ts'
 import { ProveWsRequestError, type CodingProveWsSend } from './prove-ws-external.ts'
 import { sendRecordedWsConversation } from './prove-ws-fact.ts'
@@ -409,7 +410,13 @@ function classifySettled(outcome: ProofScriptOutcome): {
       : 'unclassified'
     return { verdict: 'inconclusive', reasonCode: `retest_rejected_${rejectClass}` }
   }
-  // Either must rest on a decisive probe the target answered with an access decision: a missing / ambiguous probe
+  // A query differential's failed true arms are a fix only when the target served the benign baseline and refused every
+  // mutated arm: an input-validation patch answers `400` / `422`, which is no access decision but is the fixed control.
+  if (code === TRUE_ARM_ERROR)
+    return outcome.mutatedInput === 'refused'
+      ? { verdict: 'fixed', reasonCode: `kernel_refuted:${code}` }
+      : { verdict: 'inconclusive', reasonCode: 'retest_mutated_input_undecided' }
+  // Any other must rest on a decisive probe the target answered with an access decision: a missing / ambiguous probe
   // or an undecided answer (a 5xx, a 429, a dead session) observed no fixed control (NEON-01c).
   if (outcome.decisive?.probe?.accessDecision !== 'observed')
     return { verdict: 'inconclusive', reasonCode: 'retest_probe_access_unobserved' }

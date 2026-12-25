@@ -572,6 +572,8 @@ export interface RoundExecutionResult {
   /** The kernel's typed causal primitive miss a reject rests on when no obligation leaf reports it. */
   readonly primitiveMiss?: CausalPrimitiveMiss | undefined
   readonly receipt?: Readonly<Record<string, unknown>> | undefined
+  /** A `query_differential` `true_arm_error` only: how the target answered the mutated input (`mutatedInputOf`). */
+  readonly mutatedInput?: 'refused' | 'undecided' | undefined
   readonly errorLine?: number | undefined
   /** C93 M4: set only by `retargetPeerTenancy` on a rejected RBAC round (the driver launches a fresh tenancy proof). */
   readonly peerRetarget?: PeerTenancyRetarget | undefined
