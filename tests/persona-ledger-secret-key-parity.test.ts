@@ -40,9 +40,7 @@ const PROBE_KEYS: readonly string[] = [
 ]
 
 const ledgerHarvests = (key: string): boolean =>
-  extractDeepEntityIds({ data: { [key]: ID } }, { path: '/api/things' }).some(
-    e => e.resourceId === ID,
-  )
+  extractDeepEntityIds({ data: { [key]: ID } }).includes(ID)
 
 const vaultRedacts = (key: string): boolean => {
   const scrubbed = scrubWireJsonValue({ [key]: ID }).value as Record<string, unknown>
@@ -65,5 +63,5 @@ test('secret-keyed subtrees are skipped wholesale at any nesting depth', () => {
       data: { json: { credentials: { projectId: ID }, items: [{ authorizationId: ID }] } },
     },
   }
-  assert.deepEqual(extractDeepEntityIds(payload, { path: '/api/trpc/project.get' }), [])
+  assert.deepEqual(extractDeepEntityIds(payload), [])
 })

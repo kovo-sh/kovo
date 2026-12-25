@@ -7,11 +7,6 @@
  */
 import { extractRouteFamily, normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import {
-  type DeclaredTemplateIndex,
-  matchDeclaredWriteSiblings,
-  sentAsOf,
-} from './declared-template-index.ts'
 
 /** The method of one `METHOD /template[ oracle]` op. */
 const methodOf = (op: string): string => op.slice(0, Math.max(0, op.indexOf(' ')))
@@ -57,34 +52,16 @@ export interface WriteFootholdJoin {
   /** The first concrete, scrubbed canonical-target path of the read that answered `2xx` (`null`: none recorded). */
   readonly liveExemplar: string | null
   readonly unsentWriteSiblings: readonly string[]
-  /** Concrete writes already sent that a template-joined sibling matches: the template stays unprobed all the same. */
-  readonly sentAs: readonly string[]
 }
 
-/**
- * Join one live read with its unsent write siblings, ledger order: the exact-shape ones and those whose declared
- * template its concrete path instantiates (`templateJoined`, `matchDeclaredWriteSiblings`).
- */
-export function writeFootholdJoinOf(
+/** Join one live read with its exact-shape unsent write siblings, ledger order. */
+export const writeFootholdJoinOf = (
   read: { readonly pathTemplate: string; readonly liveExemplar: string | null },
   unprobedRoutes: readonly string[],
-  index: DeclaredTemplateIndex,
-  sentOps: readonly string[],
-): { readonly join: WriteFootholdJoin; readonly templateJoined: readonly string[] } {
-  const exact = new Set(unsentWriteSiblingsOf(read.pathTemplate, unprobedRoutes))
-  const templateJoined = matchDeclaredWriteSiblings(read.pathTemplate, index).filter(
-    op => !exact.has(op),
-  )
-  const all = new Set([...exact, ...templateJoined])
-  return {
-    join: {
-      liveExemplar: read.liveExemplar,
-      unsentWriteSiblings: unprobedRoutes.filter(op => all.has(op)),
-      sentAs: sentAsOf(templateJoined, sentOps, index),
-    },
-    templateJoined,
-  }
-}
+): WriteFootholdJoin => ({
+  liveExemplar: read.liveExemplar,
+  unsentWriteSiblings: unsentWriteSiblingsOf(read.pathTemplate, unprobedRoutes),
+})
 
 /**
  * The concrete path a tapped hop proves live (`null`: not a `2xx`, answered by a lab fork, or a host-owned value was

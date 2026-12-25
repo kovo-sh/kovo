@@ -36,7 +36,7 @@ import {
   decodeWireResponsePayload,
   templateKeyOf,
 } from './captured-wire-vault.ts'
-import { extractDeepEntityIds, type DeepExtractedEntityId } from './deep-entity-ids.ts'
+import { extractDeepEntityIds } from './deep-entity-ids.ts'
 
 export interface WireExemplar {
   readonly origin: string
@@ -48,7 +48,7 @@ export interface WireExemplar {
   /** True when the captured request carried a non-empty body (the body itself stays in the Plane-1 vault). */
   readonly hasRequestBody: boolean
   readonly responseStatus: number
-  readonly extractedEntityIds: readonly DeepExtractedEntityId[]
+  readonly extractedEntityIds: readonly string[]
   readonly personaLabel: string
   /** Canonical protocol `OperationKey` (`POST /graphql#gql:mutation:createInvoice`): the multiplexed-endpoint identity. */
   readonly operationKey?: string
@@ -135,9 +135,7 @@ export function projectWireExemplar(
 ): WireExemplar {
   const { path, pathTemplate } = sanitizePath(frame.pathAndQuery, secrets)
   const extractedEntityIds = unwrapOr(
-    mapResult(decodeExemplarResponse(frame), payload =>
-      extractDeepEntityIds(payload, { path: pathTemplate, secrets }),
-    ),
+    mapResult(decodeExemplarResponse(frame), payload => extractDeepEntityIds(payload, { secrets })),
     [],
   )
   return {
@@ -415,7 +413,7 @@ export class WireTemplateCatalog {
   snapshot(): WireExemplar[] {
     return this.liveExemplars().map(ex => ({
       ...ex,
-      extractedEntityIds: ex.extractedEntityIds.map(id => ({ ...id })),
+      extractedEntityIds: [...ex.extractedEntityIds],
     }))
   }
 }
