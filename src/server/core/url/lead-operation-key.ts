@@ -33,7 +33,7 @@ import { canonicalParamsOf } from './exact-operation.ts'
 import { foldHostMarkers } from './host-marker-path.ts'
 import { normalizePathTemplate } from './path-shape.ts'
 import { resolveUniqueRouteTemplate, type RouteTemplateResolution } from './route-shape.ts'
-import { normalizeRouteTemplate } from './route-template.ts'
+import { normalizeRouteTemplate, type CanonicalRouteTemplate } from './route-template.ts'
 
 export type { CanonicalOperationKey }
 
@@ -248,4 +248,23 @@ export function operationPartsOf(key: CanonicalOperationKey): OperationParts {
   const { path, opId } = splitOperationSuffix(route)
   const [template = '', dispatch = ''] = path.split('?', 2)
   return { method, template, dispatch, opId }
+}
+
+/** One operation keyed for joining its source, spec and wire spellings: every parameter and concrete id reads `:id`. */
+export interface SurfaceOperation extends OperationParts {
+  readonly template: CanonicalRouteTemplate
+  readonly key: CanonicalOperationKey
+}
+
+/**
+ * {@link parseCanonicalOperationKey} with parameter names erased, so `/orgs/{orgId}`, `/orgs/:org` and `/orgs/42` are one
+ * operation; dispatch query and protocol op stay part of it. `null`: `method path` names no operation (fail closed).
+ */
+export function surfaceOperationOf(method: string, path: string): SurfaceOperation | null {
+  const parsed = parseCanonicalOperationKey(`${method} ${path}`)
+  if (parsed === null) return null
+  const parts = operationPartsOf(parsed)
+  const template = normalizeRouteTemplate(parts.template, { literalDigitBearingWords: true })
+  const route = parts.dispatch === '' ? template : `${template}?${parts.dispatch}`
+  return { ...parts, template, key: serializeOperationKey(parts.method, route, parts.opId, false) }
 }

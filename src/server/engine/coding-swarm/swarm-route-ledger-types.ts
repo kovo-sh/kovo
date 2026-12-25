@@ -3,17 +3,14 @@
  * persona roster facts, wire anomalies, fold inputs / deltas and the raw route-coverage queries.
  */
 import type { ExplorePriorRow, ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
+import type { SurfaceDiscoverySource } from '../../core/coverage/surface-ledger-types.ts'
 import type { RouteUniverse } from './swarm-hop-tap.ts'
 
 /**
  * How the run learned of a discovered operation: the repo's declared spec, a spec document served live, a browser frame,
  * or a worker's reading of the source (precedence order, `route-provenance.ts`).
  */
-export type DiscoveredRouteOrigin =
-  | 'declared_spec'
-  | 'served_spec'
-  | 'wire_index'
-  | 'source_attested'
+export type DiscoveredRouteOrigin = SurfaceDiscoverySource
 
 /** One route named by its method and path template (a declared-spec row or a source-read route). */
 export interface NamedRoute {

@@ -57,6 +57,7 @@
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_ENV",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_NAME",
     "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
+    "src/server/core/url/lead-operation-key.ts::surfaceOperationOf",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
@@ -67,49 +68,8 @@
     "src/server/runtime/sandbox/worker-backend.ts::WORKER_SESSION_LABEL",
     "src/server/runtime/sandbox/worker-backend.ts::dockerCliRunner",
     "src/server/runtime/sandbox/worker-backend.ts::workerProcessSessionId",
-    "src/server/storage/repos/findings.ts::floorEnvelopeTrustForFinding",
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-    "src/server/verify/coding-prove/oracles/anti_abuse_parity.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/auth_state_machine.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/blind_exec.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/browser_exec.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/compute_expr.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/egress_exfil.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/exported_artifact_read.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/field_scope_rls.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/file_boundary.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/generated-oracle-projectors.ts::GENERATED_ORACLE_PROJECTORS",
-    "src/server/verify/coding-prove/oracles/header_contract.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/identity_binding.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/intra_tenant_rbac.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/missing_authentication.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/protocol_state.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/query_differential.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/sensitive_disclosure.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/signed_url_upload_policy.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/tenancy_canary.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/tenancy_handle_squat.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/terminal.projector.ts::projector",
-    "src/server/verify/coding-prove/oracles/timing_dose.projector.ts::projector",
-    "src/server/verify/coding-prove/projector/causal-kis-settlement.ts::settleCausalProofKis",
-    "src/server/verify/coding-prove/projector/exchange-id-projector.ts::defineGraphProjector",
-    "src/server/verify/coding-prove/projector/exchange-id-projector.ts::defineIdSlotProjector",
-    "src/server/verify/coding-prove/projector/live-settlement.ts::evaluateIdSlotRequest",
-    "src/server/verify/coding-prove/projector/live-settlement.ts::settleThroughProjector",
-    "src/server/verify/coding-prove/projector/live-slot-facts.ts::citedLedgerFactsOf",
-    "src/server/verify/coding-prove/projector/live-slot-facts.ts::liveInputOf",
-    "src/server/verify/coding-prove/projector/live-slot-facts.ts::slotFactsOf",
-    "src/server/verify/coding-prove/projector/pure-fact-sealer.ts::sealCanaryCustody",
-    "src/server/verify/coding-prove/projector/pure-fact-sealer.ts::sealPremiseCustody",
-    "src/server/verify/coding-prove/projector/pure-fact-sealer.ts::sealRequiredCustody",
-    "src/server/verify/coding-prove/projector/universal-control-synthesizer.ts::synthesizeAnonControls",
-    "src/server/verify/coding-prove/projector/universal-fact-projector.ts::HOST_CUSTODY_ARM",
-    "src/server/verify/coding-prove/projector/universal-fact-projector.ts::defineSlotProjector",
-    "src/server/verify/coding-prove/projector/universal-fact-projector.ts::pickSingle",
-    "src/server/verify/coding-prove/projector/universal-fact-projector.ts::presenceOf",
-    "src/server/verify/coding-prove/projector/universal-fact-projector.ts::projected",
-    "src/server/verify/coding-prove/projector/universal-fact-projector.ts::tagFacts",
     "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential"
   ],
   "ticketedAdditions": [
@@ -168,6 +128,12 @@
       "expires": "2027-01-17"
     },
     {
+      "key": "src/server/core/url/lead-operation-key.ts::surfaceOperationOf",
+      "owner": "cfront-w0a-core-surface-ledger",
+      "ticket": "CFRONT-W1-SURFACE-LEDGER-WIRING",
+      "expires": "2027-01-31"
+    },
+    {
       "key": "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
       "owner": "fix-p0-pmr-366a51801979-w",
       "ticket": "C80-SF-EGRESS-EXFIL-SIGNED-RECEIPT",
@@ -190,246 +156,6 @@
       "owner": "del-legacy-w2a2",
       "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/anti_abuse_parity.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/auth_state_machine.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/blind_exec.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/browser_exec.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/compute_expr.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/egress_exfil.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/exported_artifact_read.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/field_scope_rls.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/file_boundary.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/generated-oracle-projectors.ts::GENERATED_ORACLE_PROJECTORS",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/header_contract.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/identity_binding.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/intra_tenant_rbac.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/missing_authentication.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/protocol_state.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/query_differential.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/sensitive_disclosure.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/signed_url_upload_policy.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/tenancy_canary.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/tenancy_handle_squat.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/terminal.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/oracles/timing_dose.projector.ts::projector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/causal-kis-settlement.ts::settleCausalProofKis",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/exchange-id-projector.ts::defineGraphProjector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/exchange-id-projector.ts::defineIdSlotProjector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/live-settlement.ts::evaluateIdSlotRequest",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/live-settlement.ts::settleThroughProjector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/live-slot-facts.ts::citedLedgerFactsOf",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/live-slot-facts.ts::liveInputOf",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/live-slot-facts.ts::slotFactsOf",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/pure-fact-sealer.ts::sealCanaryCustody",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/pure-fact-sealer.ts::sealPremiseCustody",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/pure-fact-sealer.ts::sealRequiredCustody",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/universal-control-synthesizer.ts::synthesizeAnonControls",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/universal-fact-projector.ts::defineSlotProjector",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/universal-fact-projector.ts::HOST_CUSTODY_ARM",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/universal-fact-projector.ts::pickSingle",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/universal-fact-projector.ts::presenceOf",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/universal-fact-projector.ts::projected",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/verify/coding-prove/projector/universal-fact-projector.ts::tagFacts",
-      "owner": "cpproj-w1-kis-leased",
-      "ticket": "cpproj-w2-delete-projectors",
-      "expires": "2027-01-08"
     },
     {
       "key": "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
