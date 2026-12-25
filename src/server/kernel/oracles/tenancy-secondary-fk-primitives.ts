@@ -10,6 +10,7 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { decodeMultipartEnvelope, MAX_JSON_PARSE_CHARS } from '../../protocol/operation-ir.ts'
 import type { EvidenceView, WindowPlacement } from '../evidence-view/types.ts'
+import { isRpcEventStream, rpcStreamReplyOf } from '../fact-graph/builder.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import {
   canonicalBodyText,
@@ -120,6 +121,14 @@ export function ownerAnchorCarriesCanary(
   fact: FactExchange,
   canary: string,
 ): boolean {
+  // WCC-03: an event stream credits its one trusted JSON-RPC reply only, never a push, a comment or a flawed stream.
+  if (isRpcEventStream(fact)) {
+    const s = sealedOwn(ex, fact),
+      t = s ? s.v.rawBodyText(s.r, 'response') : null
+    if (!s || !t || 'kind' in t) return false
+    const reply = rpcStreamReplyOf(fact, s.v.read(t))
+    return safeSerialize(stripErrorSubtrees(reply?.json)).includes(canary)
+  }
   if (fact.responseJson === undefined)
     return responseCanaryPresence(ex, canary) === 'present' || binaryExportCredits(ex, fact, canary)
   // Dual-use (positive credit AND presence veto): only an exact data view is sound for both.

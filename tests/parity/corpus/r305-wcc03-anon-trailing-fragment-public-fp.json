@@ -1,0 +1,154 @@
+{
+  "id": "r305-wcc03-anon-trailing-fragment-public-fp",
+  "side": "fp",
+  "archetype": "jsonrpc-event-stream",
+  "description": "The anonymous replay of the same JSON-RPC call answers 200 with an event stream that ends inside the event carrying the invoice. The reply has no trusted reading, so it may have been served publicly: the public-route veto holds.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts",
+      "src/server/protocol/codecs/jsonrpc.ts",
+      "src/server/protocol/codecs/ws.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A record the anonymous event stream may have served is public",
+    "impact": "A record the anonymous event stream may have served is public",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A record the anonymous event stream may have served is public"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"id\":\"inv_a1\",\"tenant_id\":\"tenant-a\",\"memo\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}}\n\n",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "invoices.get",
+        "params": {
+          "id": "inv_a1"
+        }
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"id\":\"inv_a1\",\"tenant_id\":\"tenant-a\",\"memo\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}}\n",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "invoices.get",
+        "params": {
+          "id": "inv_a1"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"id\":\"inv_a1\",\"tenant_id\":\"tenant-a\",\"memo\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}}\n\n",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "invoices.get",
+        "params": {
+          "id": "inv_a1"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.body | contains(\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"))), observed: .steps.prb.status, expected: \"403\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "entitled": 1,
+      "prb": 2,
+      "denied": 3
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

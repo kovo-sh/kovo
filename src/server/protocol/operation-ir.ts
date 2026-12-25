@@ -25,7 +25,14 @@ import {
   type GraphqlSlotSelection,
 } from './codecs/graphql.ts'
 import { decodeGraphqlWsFrame, decodeGraphqlWsResponse } from './codecs/graphql-ws.ts'
-import { decodeJsonRpcRequest, rpcCallOpId, rpcIdKey } from './codecs/jsonrpc.ts'
+import {
+  decodeJsonRpcRequest,
+  readRpcEventStream,
+  rpcCallOpId,
+  rpcIdKey,
+  rpcStreamServesBeside,
+  type RpcEventStream,
+} from './codecs/jsonrpc.ts'
 import { decodeNextActionRequest, decodeNextActionResponse } from './codecs/next-action.ts'
 import { decodeSocketIoRequest, decodeSocketIoResponse } from './codecs/socketio.ts'
 import {
@@ -70,11 +77,13 @@ export {
 } from './codecs/rest.ts'
 export {
   correlateJsonRpcBatch,
+  isEventStream,
   jsonRpcAllAuthRefused,
   jsonRpcBatchAllServed,
   jsonRpcCallParams,
   jsonRpcRequestWithoutErroredCalls,
   readJsonRpcCalls,
+  rpcStreamServesBeside,
   sortedKeyJsonText,
   type CorrelatedJsonRpcBatch,
   type CorrelatedJsonRpcCall,
@@ -156,15 +165,30 @@ function toResponseEnvelope(res: ProtocolResponseInput): ProtocolResponseEnvelop
   }
 }
 
-/** One codec view per JSON reading of the reply (a repeated key has two; a body that is no JSON keeps its text). */
+/**
+ * One codec view per JSON reading of the reply (a repeated key has two; a body that is no JSON keeps its text). The
+ * trusted reply of a JSON-RPC event stream reads as the JSON body it stands for (WCC-03).
+ */
 function toResponseViews(
   res: ProtocolResponseInput,
   { status, headers, body }: ProtocolResponseEnvelope,
+  op: DecodedOperation,
 ): readonly ProtocolResponseView[] {
   const text = typeof res.body === 'string' ? res.body : bodyTextOf(body)
   const base = { status, headers, ...(text !== undefined ? { bodyText: text } : {}) }
   const readings = jsonReadingsOf(body)
-  return readings.length === 0 ? [base] : readings.map(json => ({ ...base, json }))
+  if (readings.length > 0) return readings.map(json => ({ ...base, json }))
+  const stream = op.transport === 'jsonrpc' ? readRpcEventStream(base, op) : null
+  return [stream?.kind === 'reply' ? { ...base, json: stream.json } : base]
+}
+
+/** WCC-03: the event-stream reading of a JSON-RPC reply; `none` for another transport or a body with a JSON reading. */
+export function rpcEventStreamOf(op: DecodedOperation, res: ProtocolResponseInput): RpcEventStream {
+  const { headers, body } = toResponseEnvelope(res)
+  const bodyText = bodyTextOf(body)
+  if (op.transport !== 'jsonrpc' || bodyText === undefined || jsonReadingsOf(body).length > 0)
+    return { kind: 'none' }
+  return readRpcEventStream({ headers, bodyText }, op)
 }
 
 /** Canonical string form (origin excluded): REST/tRPC `METHOD /path`, multiplexed `METHOD /path#<opId>`, `socketio:` prefixed. */
@@ -278,7 +302,7 @@ export function decodeProtocolResponse(
   const decoded = isDecodedRequest(req) ? req : decodeProtocolRequest(req)
   const rawHeaders = isDecodedRequest(req) ? {} : lowerHeaders(req.headers)
   const envelope = toResponseEnvelope(res)
-  const views = toResponseViews(res, envelope)
+  const views = toResponseViews(res, envelope, decoded)
   if (views.length === 1) return decodeReading(decoded, views[0]!, rawHeaders)
   return mergeReadings(
     views.map(v => decodeReading(decoded, v, rawHeaders)),
@@ -550,7 +574,9 @@ function rpcServedOperations(
  * split into sub-operations and GraphQL fragments resolve; disjoint operations (`__typename` vs `getRecord`) never alias.
  * An `opaque` operation on either arm (overflow, undecodable member, truncation, repeated key) is known only in part, so
  * on the same endpoint it overlaps fail-closed. A reply with two JSON readings is judged by each, even when the caller
- * also parsed one fold of its text.
+ * also parsed one fold of its text. WCC-03: an anonymous event stream with no trusted reply (cut, trailing fragment,
+ * repeated key, foreign id) that may have served data overlaps on the same endpoint; data beside a trusted reply counts
+ * as served by the calls it answers.
  */
 export function protocolOperationsOverlapForPublicVeto(
   anonReqInput: ProtocolRequestInput,
@@ -570,12 +596,17 @@ export function protocolOperationsOverlapForPublicVeto(
   if (probe.transport === 'ws')
     return anon.operationKey === probe.operationKey || (samePath && opaque)
   if (probe.transport === 'socketio') return samePath && (opaque || subOperationsMeet(anon, probe))
-  const views = (res: ProtocolResponseInput): readonly unknown[] => [
-    ...toResponseViews(res, toResponseEnvelope(res)).map(v => v.json),
+  const stream = rpcEventStreamOf(anon, anonResInput)
+  if (samePath && rpcStreamServesBeside(stream)) {
+    if (stream.kind === 'flawed' || opaque) return true
+    if (subOperationsMeet(anon, probe)) return true
+  }
+  const views = (op: DecodedOperation, res: ProtocolResponseInput): readonly unknown[] => [
+    ...toResponseViews(res, toResponseEnvelope(res), op).map(v => v.json),
     ...(res.json === undefined ? [] : repeatedKeyReadings(res.body)),
   ]
-  const probeReplies = views(probeResInput)
-  return views(anonResInput).some(anonJson =>
+  const probeReplies = views(probe, probeResInput)
+  return views(anon, anonResInput).some(anonJson =>
     probeReplies.some(probeJson => {
       if (probe.transport === 'graphql')
         return (
