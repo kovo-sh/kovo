@@ -435,7 +435,12 @@ async function runTrial(
     // The production decision is recorded on the case (`gatePasses`) and applied when the strata are counted.
     thinWire: {
       kind: 'live_effect',
-      effect: { kind: 'disclosure', probeExchangeId: c.key, mint: 'none', leafCount: 1 },
+      effect: {
+        kind: 'disclosure',
+        probeExchangeId: c.key,
+        bearing: { kind: 'principal', mint: 'none' },
+        leafCount: 1,
+      },
       bearing: 'wire_only',
     },
   })

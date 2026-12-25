@@ -71,7 +71,7 @@ const delta: SealedEffectWitness = {
 const disclosure: SealedEffectWitness = {
   kind: 'disclosure',
   probeExchangeId: PROBE,
-  mint: 'counterparty',
+  bearing: { kind: 'principal', mint: 'counterparty' },
   leafCount: 3,
 }
 const WITNESSES = [served, delta, disclosure]

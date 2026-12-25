@@ -12,7 +12,7 @@ kovo.bind({ falseArm: await search(m.falseArm) })`
 export const spec: RouteRow = {
   isolation: { kind: 'origin_bound' },
   nonAuthz: true,
-  effectPlane: 'response',
+  effectPlane: 'sink_boundary',
   anonControlPolicy: 'none',
   preProbeIntent: 'none',
   menuRank: 80,

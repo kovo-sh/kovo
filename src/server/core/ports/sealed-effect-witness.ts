@@ -29,11 +29,20 @@ export type SealedDbEffectFact =
     })
   | (SealedDbEffectCustody & { readonly kind: 'db_row_noop' })
 
+/**
+ * What a disclosed body bears on:
+ *   - `principal`: whose data it is, the question of an access-control / tenancy claim. `mint`: whose host mint it carries;
+ *   - `answer`: nothing by itself. The claim is a defect of the code, and a safe implementation answers just the same.
+ */
+export type DisclosureBearing =
+  | { readonly kind: 'principal'; readonly mint: 'counterparty' | 'own' | 'none' }
+  | { readonly kind: 'answer' }
+
 export type SealedEffectWitness =
   | {
       readonly kind: 'disclosure'
       readonly probeExchangeId: string
-      readonly mint: 'counterparty' | 'own' | 'none'
+      readonly bearing: DisclosureBearing
       readonly leafCount: number
     }
   | {
@@ -59,7 +68,7 @@ export type DbEffectBearing =
   | 'no_fact'
   /** The fact is intruded, truncated or of another probe: it neither upgrades nor vetoes. */
   | 'fact_unattested'
-  /** A clean fact that does not change this witness (a mutation beside a read, or beside a proven delta). */
+  /** No fact could change this witness (a mutation beside a read or a proven delta, any row fact beside a sink claim). */
   | 'fact_not_decisive'
   | 'upgraded'
 

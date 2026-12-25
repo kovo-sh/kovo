@@ -1,8 +1,8 @@
 /**
  * Thin wire, non-authz claims (rung 1, `<5s`, `$0`, unmocked): real host-gap capsules through the real `$0` check.
  *   - a non-authz claim is never refused for carrying the actor's own host mint;
- *   - a route whose effect shows in the probe's own answer (`effectPlane: 'response'`) is settled on that answer, so a
- *     sensor that saw no row change does not refute its `POST`; the answer alone proves nothing (`source_only`);
+ *   - a claim on a sink (`effectPlane: 'sink_boundary'`) is reviewed from source alone: neither its answer nor a changed
+ *     row proves it, and a sensor that saw no row change does not refute it;
  *   - clean twins: every authz claim and every state-plane claim keeps both vetoes on the same wire facts.
  */
 import assert from 'node:assert/strict'
@@ -14,11 +14,13 @@ import {
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
   thinWireEffectOf,
+  type LiveEffectWitness,
   type SealedEffectSource,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type { KisCanary, KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
-import { WIRE_ONLY } from './helpers/review-offer.ts'
+import { reviewedContractOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const OWN_MINT = 'kovo-own-5b1e77c0d924'
 
@@ -53,6 +55,69 @@ interface Probe {
   readonly body?: unknown
   readonly headers?: Record<string, string>
 }
+
+/** SYNTHETIC: the prober reads the object around its own write, and the sent title shows only afterwards. */
+const readOf = (exchangeId: string, seq: number, title: string): KisFact => ({
+  exchangeId,
+  seq,
+  origin: 'http://127.0.0.1:4000',
+  method: 'GET',
+  path: '/fixture-b/items/41',
+  requestHeaders: {},
+  status: 200,
+  responseHeaders: { 'content-type': 'application/json' },
+  responseBody: JSON.stringify({ id: 41, title }),
+  actorPersona: 'member-a',
+  actorTenant: 'tenant-a',
+})
+
+/** A CRUD write of the title between those two reads. */
+const crudWrite = (oracle: string, effects: SealedEffectSource, answer: Partial<KisFact> = {}) =>
+  thinWireEffectOf(
+    captureHostGapSnapshot(
+      {
+        oracle,
+        reasonCode: 'host_gap',
+        reason: 'host rejected the round',
+        missingFact: null,
+        facts: [
+          readOf('before', 1, 'draft one'),
+          {
+            ...readOf('probe', 2, 'draft two'),
+            method: 'PUT',
+            requestHeaders: { 'content-type': 'application/json' },
+            requestBody: { title: 'draft two' },
+            ...answer,
+          },
+          readOf('after', 3, 'draft two'),
+        ],
+        claims: {
+          probe: 'probe',
+          before: 'before',
+          after: 'after',
+          anonControls: [],
+          controls: [],
+          transcript: ['before', 'probe', 'after'],
+        },
+        canaries: [],
+      },
+      { personas: [{ handle: 'member-a', tenantRef: 'tenant-a', role: 'member' }] },
+    ),
+    effects,
+  )
+
+const SINK_ROUTES = [
+  'query_differential',
+  'compute_expr',
+  'oob_custody',
+  'file_boundary',
+  'header_contract',
+  'timing_dose',
+  'blind_exec_sentinel',
+  'xss_stored',
+]
+/** Every name a sink capsule is sealed under: the route's own, and the label of the browser kernel's capsules. */
+const SINK_LABELS = [...SINK_ROUTES, 'browser_exec']
 
 const settle = (oracle: string, p: Probe, effects: SealedEffectSource): string => {
   const body = p.body ?? { rendered: '7006652', note: OWN_MINT }
@@ -89,11 +154,11 @@ const settle = (oracle: string, p: Probe, effects: SealedEffectSource): string =
     case 'source_only':
       return s.kind
     case 'live_effect':
-      return s.effect.kind === 'disclosure' ? `disclosure:${s.effect.mint}` : s.effect.kind
+      return s.effect.kind === 'disclosure' ? `disclosure:${s.effect.bearing.mint}` : s.effect.kind
   }
 }
 
-describe('response-plane non-authz claims', () => {
+describe('sink-boundary non-authz claims', () => {
   for (const method of ['GET', 'POST'] as const)
     for (const [name, effects] of [
       ['no sensor', WIRE_ONLY],
@@ -103,11 +168,38 @@ describe('response-plane non-authz claims', () => {
         assert.equal(settle('compute_expr', { method }, effects), 'source_only')
       })
 
+  for (const oracle of SINK_LABELS) {
+    test(`CE-1 ${oracle}: a write that changed a row is no proof of the sink`, () => {
+      for (const effects of [WIRE_ONLY, SENSOR_SAW_MUTATION, SENSOR_SAW_NOOP])
+        assert.deepEqual(crudWrite(oracle, effects), {
+          kind: 'source_only',
+          witness: { kind: 'served_only', probeExchangeId: 'probe', status: 200 },
+          bearing: 'fact_not_decisive',
+        })
+    })
+
+    test(`CE-2 ${oracle}: a no-op never refutes a stateless POST, a refusal does`, () => {
+      assert.equal(settle(oracle, { method: 'POST' }, SENSOR_SAW_NOOP), 'source_only')
+      for (const method of ['GET', 'POST'] as const)
+        for (const effects of [WIRE_ONLY, SENSOR_SAW_NOOP])
+          assert.equal(settle(oracle, { method, status: 403 }, effects), 'probe_not_served')
+    })
+  }
+
+  test('a redirect that acknowledges nothing stands only where the write provably landed', () => {
+    const elsewhere = { status: 302, responseHeaders: { location: 'https://app-b.test/done' } }
+    assert.equal(crudWrite('compute_expr', WIRE_ONLY, elsewhere).kind, 'source_only')
+    const lone = { method: 'POST', status: 302, headers: elsewhere.responseHeaders } as const
+    assert.equal(settle('compute_expr', lone, SENSOR_SAW_MUTATION), 'source_only')
+    assert.equal(settle('compute_expr', lone, WIRE_ONLY), 'probe_not_served')
+    assert.equal(settle('compute_expr', lone, SENSOR_SAW_NOOP), 'probe_not_served')
+  })
+
   test('an answer that shows nothing is no disclosure', () => {
     const post = (p: Omit<Probe, 'method'>, effects = WIRE_ONLY): string =>
       settle('compute_expr', { method: 'POST', ...p }, effects)
     assert.equal(post({ body: {} }), 'source_only', 'no leaf')
-    assert.equal(post({ body: {} }, SENSOR_SAW_NOOP), 'db_sensor_confirmed_noop')
+    assert.equal(post({ body: {} }, SENSOR_SAW_NOOP), 'source_only', 'a sink need write no row')
     assert.equal(post({ headers: { 'x-kovo-truncated': '1' } }), 'source_only', 'a cut body')
     const redirect = (location: string) => post({ status: 302, headers: { location } })
     assert.equal(redirect('/fixture-b/9'), 'source_only', 'a Post-Redirect-Get serves no answer')
@@ -117,6 +209,13 @@ describe('response-plane non-authz claims', () => {
 })
 
 describe('clean twins keep their vetoes', () => {
+  test('TP twin: the same CRUD write stays a live effect under a state-plane claim', () => {
+    for (const oracle of ['tenancy_canary', 'protocol_state']) {
+      const s = crudWrite(oracle, WIRE_ONLY)
+      assert.ok(s.kind === 'live_effect' && s.effect.kind === 'state_delta', oracle)
+    }
+  })
+
   test('tenancy_canary: own mint and a no-op POST are refused', () => {
     assert.equal(settle('tenancy_canary', { method: 'GET' }, WIRE_ONLY), 'own_object_disclosed')
     assert.equal(
@@ -138,11 +237,36 @@ describe('clean twins keep their vetoes', () => {
 })
 
 describe('the declared effect plane', () => {
-  test('every authz route claims state, and so does an unroutable name', () => {
-    const response = describeOracles().filter(r => r.spec.effectPlane === 'response')
-    assert.ok(response.some(r => r.canonical === 'compute_expr'))
-    assert.ok(response.every(routeSettlesNonAuthz))
-    assert.equal(routeEffectPlaneOf('no_such_route'), 'state')
-    assert.equal(routeEffectPlaneOf('ssti'), 'response', 'an alias follows its route')
+  test('exactly the eight sink routes claim sink_boundary, and each is non-authz', () => {
+    const sinks = describeOracles().filter(r => r.spec.effectPlane === 'sink_boundary')
+    assert.deepEqual(sinks.map(r => r.canonical).sort(), [...SINK_ROUTES].sort())
+    assert.ok(sinks.every(routeSettlesNonAuthz))
   })
+
+  test('CE-7: an exported artifact download stays an authz claim on state', () => {
+    const route = describeOracles().find(r => r.canonical === 'exported_artifact_download')
+    assert.equal(route?.spec.nonAuthz, false)
+    assert.equal(route?.spec.effectPlane, 'state')
+  })
+
+  test('an alias and a sealed label follow their route; an unroutable name claims state', () => {
+    assert.equal(routeEffectPlaneOf('ssti'), 'sink_boundary')
+    assert.equal(routeEffectPlaneOf('browser_exec'), 'sink_boundary')
+    assert.equal(routeEffectPlaneOf('access_control'), 'state')
+    assert.equal(routeEffectPlaneOf('no_such_route'), 'state')
+  })
+
+  test('a browser capsule and an xss_stored claim ask one question', () => {
+    assert.equal(reviewedContractOf('browser_exec'), reviewedContractOf('xss_stored'))
+  })
+})
+
+test('CE-7: a bare answer is no live effect, at compile time', () => {
+  const read = { kind: 'disclosure', probeExchangeId: 'p', leafCount: 1 } as const
+  const live: LiveEffectWitness = { ...read, bearing: { kind: 'principal', mint: 'none' } }
+  // @ts-expect-error a defect claim's answer never carries a Tier 2 review
+  const answer: LiveEffectWitness = { ...read, bearing: { kind: 'answer' } }
+  // @ts-expect-error nor does a read of the actor's own mint
+  const own: LiveEffectWitness = { ...read, bearing: { kind: 'principal', mint: 'own' } }
+  assert.equal(new Set([live, answer, own]).size, 3)
 })

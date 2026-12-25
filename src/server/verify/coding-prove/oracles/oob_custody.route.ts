@@ -6,7 +6,7 @@ import { witnessedOnly, minted } from '../prove-sealed-round-facts.ts'
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
   nonAuthz: true,
-  effectPlane: 'state',
+  effectPlane: 'sink_boundary',
   anonControlPolicy: 'none',
   preProbeIntent: 'none',
   menuRank: 100,

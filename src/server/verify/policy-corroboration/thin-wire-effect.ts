@@ -22,14 +22,15 @@
  *     (`state-pollution.ts`). Reported only when no other refusal holds but a missing counterparty witness, so the intake
  *     (`unified-intake.ts`) can argue the sealed lead from source alone without arguing past a veto.
  * Otherwise the probe carries one `SealedEffectWitness`:
- *   - `disclosure` (a whole served body with non-empty leaves: a read's, any probe's when its non-authz route claims
- *     an effect in the answer itself, `effectPlane: 'response'`, or a non-read's whose answer carries another principal's
- *     host mint the request never sent) or `state_delta` (below): reviewed as Tier 2, except the mint-less
- *     disclosure of a claim that is no access-control question (`isDefectClaim`). That is a `bare_answer`: a parameterized query and a concatenated one both answer an ordinary `2xx`
- *     body, so it settles nothing and is reviewed from source alone (Tier 3);
+ *   - `disclosure` (a whole served body with non-empty leaves: a read's, or a non-read's whose answer carries another
+ *     principal's host mint the request never sent) or `state_delta` (below): reviewed as Tier 2, except a disclosure
+ *     that bears on no principal (`bearing: 'answer'`, a claim that is no access-control question, `isDefectClaim`). That
+ *     is a `bare_answer`: a safe implementation serves the same ordinary `2xx` body, so it settles nothing and is reviewed
+ *     from source alone (Tier 3);
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
  *     write, whatever its own body echoes, so it is reviewed from source alone (Tier 3), never as Tier 2. Only a sensor's
- *     `db_row_mutation` upgrades it.
+ *     `db_row_mutation` upgrades it. A claim on a sink (`effectPlane: 'sink_boundary'`) is never more than this: neither
+ *     its answer nor a changed row shows that the input reached the sink, and an unchanged row refutes nothing.
  *
  * How a `state_delta` is read off HTTP alone: `readback-delta.ts`.
  */
@@ -38,6 +39,7 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
   settleDbEffect,
   type DbEffectBearing,
+  type DisclosureBearing,
   type SealedDbEffectPort,
   type SealedEffectWitness,
 } from '../../core/ports/sealed-effect-witness.ts'
@@ -82,10 +84,12 @@ export type ThinWireRefusalReason =
   | 'wire_read_lacks_counterparty_data'
   | 'db_sensor_confirmed_noop'
 
-/** The witnesses that carry a Tier 2 review: `served_only` and an own-mint read are not assignable. */
+type DisclosureWitness = Extract<SealedEffectWitness, { kind: 'disclosure' }>
+
+/** The witnesses that carry a Tier 2 review: `served_only`, a bare `answer` and an own-mint read are not assignable. */
 export type LiveEffectWitness =
-  | (Extract<SealedEffectWitness, { kind: 'disclosure' }> & {
-      readonly mint: 'counterparty' | 'none'
+  | (Omit<DisclosureWitness, 'bearing'> & {
+      readonly bearing: { readonly kind: 'principal'; readonly mint: 'counterparty' | 'none' }
     })
   | Extract<SealedEffectWitness, { kind: 'state_delta' }>
 export type ServedOnlyWitness = Extract<SealedEffectWitness, { kind: 'served_only' }>
@@ -102,7 +106,7 @@ export type SourceOnlyWitness = ServedOnlyWitness | BareAnswerWitness
 export function unprovedWireOf(witness: SourceOnlyWitness): string {
   switch (witness.kind) {
     case 'served_only':
-      return `${witness.status} with no disclosed data and no observed state change`
+      return `${witness.status}, and nothing recorded shows the claimed effect`
     case 'bare_answer':
       return `${witness.status} with an ordinary body, which a safe implementation serves as well`
     default:
@@ -139,10 +143,7 @@ const probeOf = (snapshot: KernelInputSnapshotV1): KisFact | undefined =>
   snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
 
 /** The whole served body of a `2xx` as a disclosure; `null`: cut, undecodable or without a leaf. */
-function disclosureOf(
-  snapshot: KernelInputSnapshotV1,
-  probe: KisFact,
-): Extract<SealedEffectWitness, { kind: 'disclosure' }> | null {
+function disclosureOf(snapshot: KernelInputSnapshotV1, probe: KisFact): DisclosureWitness | null {
   if (!outcomeIsOk(foldStatus(probe.status)) || carriesBrokerCutMark(probe.responseHeaders))
     return null
   const projected = responseLeavesOf(probe)
@@ -152,18 +153,34 @@ function disclosureOf(
   return {
     kind: 'disclosure',
     probeExchangeId: probe.exchangeId,
-    mint: disclosedMintOf(snapshot, probe, leaves),
+    bearing: disclosureBearingOf(snapshot, probe, leaves),
     leafCount: leaves.size,
   }
 }
 
-/** Whose host mint the body carries: a question only an access-control / tenancy claim rests on. */
+/**
+ * What the body bears on. A claim outside the anonymous veto never rests on whose object was served, so its mints are not
+ * classified: a defect claim's body is a bare `answer`, and a missing-authentication or sensitive-disclosure claim's is
+ * itself the access-control effect.
+ */
+function disclosureBearingOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  leaves: ReadonlyMap<string, string>,
+): DisclosureBearing {
+  const mint =
+    anonVetoScopeOf(snapshot) === 'non_authz' ? 'none' : disclosedMintOf(snapshot, probe, leaves)
+  return mint === 'none' && isDefectClaim(snapshot)
+    ? { kind: 'answer' }
+    : { kind: 'principal', mint }
+}
+
+/** Whose host mint the body carries. */
 function disclosedMintOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
   leaves: ReadonlyMap<string, string>,
-): Extract<SealedEffectWitness, { kind: 'disclosure' }>['mint'] {
-  if (anonVetoScopeOf(snapshot) === 'non_authz') return 'none'
+): Extract<DisclosureBearing, { kind: 'principal' }>['mint'] {
   const request = requestTextOf(probe)
   const mints = [...mintsOf(snapshot, probe)].filter(([value]) => leafCarries(leaves, value))
   if (mints.some(([v, c]) => c === 'counterparty' && !request.includes(v.toLowerCase())))
@@ -176,17 +193,14 @@ function disclosedMintOf(
  * mint the request never sent. An answer addressed to the prober stays a bare acknowledgement: being named never vetoes
  * a write (`isAddressedToProber`).
  */
-function leakedMintOf(
-  snapshot: KernelInputSnapshotV1,
-  probe: KisFact,
-): Extract<SealedEffectWitness, { kind: 'disclosure' }> | null {
+function leakedMintOf(snapshot: KernelInputSnapshotV1, probe: KisFact): DisclosureWitness | null {
   const answered = disclosureOf(snapshot, probe)
-  return answered?.mint === 'counterparty' && !anchorNamesProber(snapshot, probe) ? answered : null
+  return answered?.bearing.kind === 'principal' &&
+    answered.bearing.mint === 'counterparty' &&
+    !anchorNamesProber(snapshot, probe)
+    ? answered
+    : null
 }
-
-/** A non-authz claim whose effect is the probe's own answer: no row change is needed, and none refutes it. */
-const claimsResponseEffect = (snapshot: KernelInputSnapshotV1): boolean =>
-  anonVetoScopeOf(snapshot) === 'non_authz' && routeEffectPlaneOf(snapshot.oracle) === 'response'
 
 /**
  * A claim reviewed as a defect of the code, not as a question of who may call it (`factScopeOf`, the scope its reviewer is
@@ -210,8 +224,6 @@ export function wireEffectOf(
   if (!decodedRequestOf(probe).isReadOperation) {
     // Whether a redirect acknowledges the write is asked only once no delta or sensor proved it (`acknowledgesProbe`).
     if (!isOk && !mayHaveLandedWrite(outcomeExchangeOf(probe))) return null
-    const answered = claimsResponseEffect(snapshot) ? disclosureOf(snapshot, probe) : null
-    if (answered !== null) return answered
     const changed = readbackDeltaOf(snapshot, probe)
     if (changed !== null)
       return { kind: 'state_delta', probeExchangeId, plane: 'http_readback', changed }
@@ -312,7 +324,7 @@ function isUnwitnessedRead(
   if (anonVetoScopeOf(snapshot) === 'non_authz') return false
   const probe = probeOf(snapshot)
   return (
-    settled.effect.mint === 'none' &&
+    settled.effect.bearing.mint === 'none' &&
     (probe === undefined || counterpartyWitnessOf(snapshot, probe) === null)
   )
 }
@@ -343,6 +355,38 @@ function obtainedEffectOf(
       'explore_unproved: not a whole served read, or without a policy refusal, on the probed object, of a same-tenant ' +
         'peer the recorded wire ranks above the actor, or of an equal of an actor proven restricted',
     )
+  const plane = routeEffectPlaneOf(kisOracleIdentityOf(snapshot))
+  switch (plane) {
+    case 'sink_boundary': {
+      const { exchangeId: probeExchangeId, status } = probe
+      return acknowledgesProbe(probe) || provesLanding(witness, effects)
+        ? {
+            kind: 'source_only',
+            witness: { kind: 'served_only', probeExchangeId, status },
+            bearing: 'fact_not_decisive',
+          }
+        : notServed()
+    }
+    case 'state':
+      return stateEffectOf(probe, witness, effects, notServed)
+    default:
+      return assertNever(plane, 'RouteEffectPlane')
+  }
+}
+
+/** Whether a probe its status alone does not acknowledge landed all the same: a readback delta or a sensor's mutation. */
+function provesLanding(witness: SealedEffectWitness, effects: SealedEffectSource): boolean {
+  const settled = settleDbEffect(effects.port, effects.runId, witness)
+  return settled.kind === 'stands' && settled.witness.kind === 'state_delta'
+}
+
+/** The effect of a claim on state or served data, settled against the sensor plane. */
+function stateEffectOf(
+  probe: KisFact,
+  witness: SealedEffectWitness,
+  effects: SealedEffectSource,
+  notServed: () => ThinWireSettlement,
+): ThinWireSettlement {
   const settled = settleDbEffect(effects.port, effects.runId, witness)
   if (settled.kind === 'veto')
     // A no-op of a redirect that never reached the write says nothing about the operation: no lead-wide veto.
@@ -361,7 +405,8 @@ function obtainedEffectOf(
     case 'state_delta':
       return { kind: 'live_effect', effect, bearing }
     case 'disclosure': {
-      if (effect.mint === 'none' && isDefectClaim(snapshot)) {
+      const { bearing: disclosed, ...read } = effect
+      if (disclosed.kind === 'answer') {
         const { probeExchangeId } = effect
         return {
           kind: 'source_only',
@@ -369,10 +414,10 @@ function obtainedEffectOf(
           bearing,
         }
       }
-      const { mint, ...read } = effect
+      const { kind, mint } = disclosed
       if (mint === 'own')
         return refuse('own_object_disclosed', "the served body carries the actor's own host mint")
-      return { kind: 'live_effect', effect: { ...read, mint }, bearing }
+      return { kind: 'live_effect', effect: { ...read, bearing: { kind, mint } }, bearing }
     }
     default:
       return assertNever(effect, 'SealedEffectWitness')

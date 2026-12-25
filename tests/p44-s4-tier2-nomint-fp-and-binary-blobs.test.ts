@@ -190,7 +190,7 @@ describe('timestamped export twins over the wire', { concurrency: true }, () => 
         assert.ok(
           settled.kind === 'live_effect' &&
             settled.effect.kind === 'disclosure' &&
-            settled.effect.mint === 'counterparty',
+            settled.effect.bearing.mint === 'counterparty',
         )
 
       for (const [i, id] of [baseline, probe].entries()) {

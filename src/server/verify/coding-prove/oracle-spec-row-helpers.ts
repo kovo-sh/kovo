@@ -61,12 +61,13 @@ export type IsolationClaim =
 
 /**
  * Where the effect a route claims shows:
- * - `response`: in the probe's own answer (an evaluated expression, a flipped result set, a granted header, a delay),
- *   whatever the method. Whether a row changed says nothing about it. Only a non-AuthZ route may declare it.
- * - `state`: in what the probe left behind or let through (a write, a session, a file, a callback, a stored sink), and
- *   for every AuthZ route.
+ * - `sink_boundary`: at the sink the input reaches (an interpreter, a file, a callback, a browser, a header), which only
+ *   the route's own custody observes. Neither an ordinary answer nor a changed row shows it. Only a non-AuthZ route may
+ *   declare it.
+ * - `state`: in what the probe left behind or let through (a write, a session, a served object), and for every AuthZ
+ *   route.
  */
-export type RouteEffectPlane = 'response' | 'state'
+export type RouteEffectPlane = 'state' | 'sink_boundary'
 
 /**
  * Who sends the anonymous denied control a route's `+anon` mode contracts read:

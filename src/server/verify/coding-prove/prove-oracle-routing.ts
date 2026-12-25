@@ -47,7 +47,7 @@ export interface ProveOracleRoute extends RoutePolicy {
  * Load-time invariant over a route row's own declarations: an OOB-class route (canonical taxonomy, `isOobLabel`) settles
  * only on a host-minted OOB canary callback, so it is round-unique (`token_unique`) and non-AuthZ. A row that declares
  * otherwise throws at module load (never a silently mis-leased or mis-tallied route). So does an AuthZ row on the
- * `response` effect plane: a write it claims must leave a state change, whatever its answer echoes. So does a non-AuthZ
+ * `sink_boundary` effect plane: its claim rests on served data or changed state, never on a sink. So does a non-AuthZ
  * row that declares pre-probe arms: only the tenancy / RBAC kernels judge them.
  */
 function checkedRoutePolicy(spec: RouteOracleSpec): RoutePolicy {
@@ -62,7 +62,7 @@ function checkedRoutePolicy(spec: RouteOracleSpec): RoutePolicy {
     throw new TypeError(
       `oracle routing: OOB-class route "${spec.canonicalName}" must declare isolation token_unique and nonAuthz true`,
     )
-  if (spec.effectPlane === 'response' && !spec.nonAuthz)
+  if (spec.effectPlane === 'sink_boundary' && !spec.nonAuthz)
     throw new TypeError(
       `oracle routing: AuthZ route "${spec.canonicalName}" must declare effectPlane state`,
     )
@@ -350,9 +350,25 @@ export function routeSettlesNonAuthz(route: Pick<ProveOracleRoute, 'spec'>): boo
   return route.spec.nonAuthz
 }
 
-/** Where the effect a routable oracle claims shows (its row's `effectPlane`); an unroutable name claims `state`. */
+/**
+ * The routes a label speaks for: the route it names (canonical, alias or near miss), else every route whose capsules are
+ * sealed under it (`sealedAs`: `browser_exec` -> `xss_stored`).
+ */
+export function routesOfLabel(label: string): readonly ProveOracleDescriptor[] {
+  const route = resolveOracleRoute(label)
+  if (route !== null) return [route]
+  const sealed = normalizeOracleName(label)
+  return ORACLE_MANIFEST.filter(r => normalizeOracleName(r.spec.sealedAs) === sealed)
+}
+
+/**
+ * Where the effect an oracle or sealed label claims shows (its routes' `effectPlane`). A label no route speaks for, or
+ * whose routes disagree, claims `state`.
+ */
 export function routeEffectPlaneOf(oracle: string): RouteEffectPlane {
-  return resolveOracleRoute(oracle)?.spec.effectPlane ?? 'state'
+  const planes = new Set(routesOfLabel(oracle).map(r => r.spec.effectPlane))
+  const [only] = planes
+  return planes.size === 1 && only !== undefined ? only : 'state'
 }
 
 /**

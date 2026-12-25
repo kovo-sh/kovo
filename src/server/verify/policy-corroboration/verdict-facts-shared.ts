@@ -12,9 +12,9 @@ import {
 import { isAuthBoundaryTerminalLabel, resolveTerminalContractKind } from '../../oracle-spec.ts'
 import type { SpanCitation } from './span-attestor.ts'
 import {
-  describeOracles,
   resolveOracleRoute,
   routeSettlesNonAuthz,
+  routesOfLabel,
   type ProveOracleDescriptor,
 } from '../coding-prove/prove-oracle-routing.ts'
 
@@ -418,7 +418,7 @@ const ACCESS_CONTROL_REVIEW: ReviewClass = Object.freeze({
 /**
  * The one resolution behind {@link factScopeOf} and {@link reviewedContractOf}, first match wins:
  *   1. a class {@link splitClassOf} names, by its own name or as the kernel class of its route;
- *   2. the oracle route's own `nonAuthz` declaration;
+ *   2. the `nonAuthz` declaration of the one oracle route the label names or is sealed by (`routesOfLabel`);
  *   3. the registered terminal contract of the class;
  *   4. the `reviewScope` its taxonomy entry declares;
  *   5. `access_control` for a class no registry knows (fail closed: it answers the full fact set).
@@ -427,7 +427,8 @@ function reviewClassOf(vulnClass: string): ReviewClass {
   // A registered class resolves alike however it is spelled (`mass-assignment`).
   const label = vulnTaxonomyKey(vulnClass) ?? vulnClass.trim().toLowerCase()
   const entry = lookupVulnTaxonomy(label)
-  const route = resolveOracleRoute(label)
+  const routes = routesOfLabel(label)
+  const route = routes.length === 1 ? routes[0]! : null
   const split = splitClassOf(label) ?? splitClassOf(route?.kernelVulnClass)
   if (split !== null) return { scope: 'not_access_control', contract: split }
   const ownReview = (scope: FactScope, contract: string): ReviewClass =>
@@ -459,14 +460,6 @@ export const reviewedContractOf = (vulnClass: string): string => reviewClassOf(v
  * seals under, routes that disagree on their actors, or a route pairing any or distinct principals.
  */
 export type ReviewActorScope = 'cross_tenant' | 'same_tenant' | 'unscoped'
-
-/** The routes a label speaks for: the route it names (canonical, alias or near miss), else every route sealing under it. */
-const routesOfLabel = (vulnClass: string): readonly ProveOracleDescriptor[] => {
-  const route = resolveOracleRoute(vulnClass)
-  if (route !== null) return [route]
-  const label = vulnClass.trim().toLowerCase()
-  return describeOracles().filter(r => r.spec.sealedAs.toLowerCase() === label)
-}
 
 export function reviewActorScopeOf(vulnClass: string): ReviewActorScope {
   if (factScopeOf(vulnClass) !== 'access_control') return 'unscoped'

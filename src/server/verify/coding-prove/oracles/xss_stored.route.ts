@@ -6,9 +6,10 @@ import { unwitnessed, witnessedOnly, minted } from '../prove-sealed-round-facts.
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
   nonAuthz: true,
-  effectPlane: 'state',
+  effectPlane: 'sink_boundary',
   anonControlPolicy: 'none',
   preProbeIntent: 'none',
+  sealedAs: 'browser_exec',
   menuRank: 260,
   personas: 'distinct_principals',
   route: ['xss_stored', 'browser_exec', 'browser_exec'],

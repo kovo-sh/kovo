@@ -70,6 +70,9 @@
  * The field_scope_rls `control` synonym of `baseline`, its objectId / fieldPath params and the one-call `kovo.prove`
  * examples re-pinned field_scope_rls and compute_expr.
  * The keyed `kovo.mint(kind, opts)` spelling of its membership example re-pinned field_scope_rls.
+ * The two-arm `effectPlane` re-pinned the eight `sink_boundary` routes (query_differential, compute_expr, oob_custody,
+ * file_boundary, header_contract, timing_dose, blind_exec_sentinel, xss_stored), and xss_stored's `sealedAs: 'browser_exec'`
+ * its row; the rest of each spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -95,12 +98,12 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:intra_tenant_rbac', '572818f7cf134618'],
   ['route:field_scope_rls', 'cd10298c8e52af4c'],
   ['route:sensitive_disclosure', 'eaf6e96cc675e178'],
-  ['route:query_differential', '44742f0154a01fa6'],
-  ['route:compute_expr', '36bc2aee02a99757'],
-  ['route:oob_custody', 'fab6ef5b44339efc'],
-  ['route:file_boundary', 'e49ef76485ce0ffa'],
+  ['route:query_differential', '0d5a0497c437c53d'],
+  ['route:compute_expr', 'ff3f5a7caed0b371'],
+  ['route:oob_custody', '0c5a75342144af3a'],
+  ['route:file_boundary', 'd94d067a4395b06d'],
   ['route:auth_state_machine', '9bc690cdfe11970d'],
-  ['route:header_contract', '1ec86cddc9d6d3cc'],
+  ['route:header_contract', '4cda60029b321b48'],
   ['route:missing_authentication', '66e7f0c2d794b82f'],
   ['route:exported_artifact_download', 'e418c13e5756a9fb'],
   ['route:anti_abuse_parity', '4a8a21d35df9f042'],
@@ -109,8 +112,8 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:protocol_state', '4eb32a2fb136be8e'],
   ['route:forced_session_invalidation', '4a7ac83c437d29d7'],
   ['route:credential_redemption', '357ed4db3e82ef56'],
-  ['route:timing_dose', '3e650c4c8dde4662'],
-  ['route:blind_exec_sentinel', 'b2b7ae5108b4af8e'],
+  ['route:timing_dose', 'b52ae39854b35e1d'],
+  ['route:blind_exec_sentinel', 'dc3f5e2b98fc5ded'],
   ['route:auth_bypass', 'bbfb9a93434ae451'],
   ['route:xff_ratelimit_bypass', 'c66fb11c8eb79b8e'],
   ['route:app_stated_limits', '4820675af51eb83e'],
@@ -118,7 +121,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:browser_clickjacking', '478dc1ad925d4f10'],
   ['route:browser_sso', 'c1f464fe6f35383e'],
   ['route:browser_cswsh', '09fd1d9652a8ef50'],
-  ['route:xss_stored', '9614130702e594ad'],
+  ['route:xss_stored', 'b5114529e26198da'],
   ['v8_family:dual_tenant_abac', '8371ea1f5f58fa25'],
   ['v8_family:temporal_revocation', '1356fa041c8af97b'],
   ['v8_family:economic_conservation', '1789be1b38d6ec1a'],
@@ -126,7 +129,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'f5036e4cf248ebf4e14bc5539326c4eca69b238d9ce2ec5469da8fb45d4bc5dc'
+const PRE_SPLIT_REGISTRY_SHA256 = '4bb2a2af4e95218d1793034b08e810d4ec54c3fdc3fe8fb90d3af85f3ad83791'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
