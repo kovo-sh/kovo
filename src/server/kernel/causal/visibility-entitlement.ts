@@ -27,6 +27,7 @@ import {
   type FactEvidenceProjection,
   foldSealedOutcome,
   outcomeAdmits,
+  responseMediaType,
 } from '../support/typed-outcome.ts'
 import { isCreditedForbidden } from './policy-toggle.ts'
 import type {
@@ -37,7 +38,6 @@ import type {
 import {
   assessVisibilityDenial,
   PRINCIPAL_CONTRAST,
-  responseContentType,
   type VisibilityDenial,
   type VisibilityVerdict,
 } from './visibility-denial.ts'
@@ -186,8 +186,8 @@ function scopeTwinMiss(
   // nor is a refused WRITE (a read-only ACL or a moderator-only delete): only a refused read of the object it writes.
   if (!readTwinOfWrite(p, probe, twin) || !isCreditedForbidden(p, twin))
     return miss({ kind: 'actor_scope_twin_not_denied' })
-  const media = responseContentType(p, twin)
-  return media !== null && media === responseContentType(p, probe)
+  const media = responseMediaType(p, twin)
+  return media !== null && media === responseMediaType(p, probe)
     ? null
     : miss({ kind: 'actor_scope_twin_not_denied' })
 }
