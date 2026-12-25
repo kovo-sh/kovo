@@ -302,10 +302,12 @@ export function freezeWireCsrfBinding(
 
 /**
  * DJ-RCP S0: why a hop carries no attested session-jar lineage. `legacy_absent`: a record from before lineage was
- * stamped; `malformed`: a recorded lineage `freezeJarLineage` rejected. Every other gap is a broker-stated reason.
+ * stamped; `malformed`: a recorded lineage `freezeJarLineage` rejected; `fact_log_unbound`: a rebuilt fact log whose source
+ * entry carried no verified host signature. Every other gap is a broker-stated reason.
  */
 export type JarLineageGap =
   | 'legacy_absent'
+  | 'fact_log_unbound'
   | 'no_persona'
   | 'no_jar'
   | 'cross_origin_hop'
@@ -321,6 +323,7 @@ export type JarLineageGap =
 /** Every `JarLineageGap` (a `Record` so a new gap is a compile error until it is admitted here). */
 const JAR_LINEAGE_GAPS: Readonly<Record<JarLineageGap, true>> = Object.freeze({
   legacy_absent: true,
+  fact_log_unbound: true,
   no_persona: true,
   no_jar: true,
   cross_origin_hop: true,

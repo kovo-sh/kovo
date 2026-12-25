@@ -303,8 +303,11 @@ export function allSetCookiesToleratedForJar(params: {
 /** Run-scoped broker HMAC of one domain-separated value (`BrokerWireAuthCustody.bind` under the hop's run). */
 export type LineageHmac = (value: string) => WireBindingHmac
 
-/** A broker-stated lineage gap (never the seal's own `legacy_absent` / `malformed`). */
-export type BrokerJarLineageGap = Exclude<JarLineageGap, 'legacy_absent' | 'malformed'>
+/** A broker-stated lineage gap (never the seal's own `legacy_absent` / `malformed` / `fact_log_unbound`). */
+export type BrokerJarLineageGap = Exclude<
+  JarLineageGap,
+  'legacy_absent' | 'malformed' | 'fact_log_unbound'
+>
 
 export type SentCookieSourcesOutcome =
   | { readonly kind: 'sources'; readonly sources: readonly AttestedSentCookieSource[] }

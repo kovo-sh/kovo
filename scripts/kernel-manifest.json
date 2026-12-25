@@ -37,11 +37,13 @@
     "src/server/core/json/wire-json.ts",
     "src/server/core/ports/arm-identity-port.ts",
     "src/server/core/ports/kernel-host-ports.ts",
+    "src/server/core/ports/session-custody-port.ts",
     "src/server/core/text/sql-tokens.ts",
     "src/server/core/text/unicode-tokens.ts",
     "src/server/core/url/path-shape.ts",
     "src/server/evidence-provenance.ts",
     "src/server/host-db-snapshot-log.ts",
+    "src/server/host-fact-custody-seal.ts",
     "src/server/host-fact-evidence-view.ts",
     "src/server/host-fact-log.ts",
     "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
@@ -441,6 +443,7 @@
     "src/server/kernel/support/secondary-fk-leaf.ts",
     "src/server/kernel/support/secondary-fk-own-witness.ts",
     "src/server/kernel/support/session-boundary.ts",
+    "src/server/kernel/support/session-custody.ts",
     "src/server/kernel/support/signed-url-exchange.ts",
     "src/server/kernel/support/signed-url-mint.ts",
     "src/server/kernel/support/signed-url-parse.ts",
@@ -1530,6 +1533,17 @@
       ]
     },
     {
+      "file": "src/server/core/ports/session-custody-port.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
       "file": "src/server/core/text/sql-tokens.ts",
       "reasons": [
         "call_graph_reachable"
@@ -1611,6 +1625,17 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/host-fact-custody-seal.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -6661,6 +6686,14 @@
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/session-custody.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/signed-url-exchange.ts",
