@@ -360,14 +360,15 @@ export function principalOf(snapshot: KernelInputSnapshotV1, f: KisFact): Princi
 }
 
 /** Host-minted values of the capsule: two requests differing only by their mint name the same object. */
-function mintedValuesOf(snapshot: KernelInputSnapshotV1): string[] {
+export function mintedValuesOf(snapshot: KernelInputSnapshotV1): string[] {
   const { victimCanary, mutationCanary, readbackMarker } = snapshot.claims
   return [...snapshot.canaries.map(c => c.value), victimCanary, mutationCanary, readbackMarker]
     .filter((v): v is string => typeof v === 'string' && v !== '')
     .sort((a, b) => b.length - a.length)
 }
 
-function maskMinted(value: unknown, minted: readonly string[]): unknown {
+/** `value` with every host mint in its strings spelled `\0`. */
+export function maskMinted(value: unknown, minted: readonly string[]): unknown {
   if (typeof value === 'string') return minted.reduce((v, m) => v.replaceAll(m, '\0'), value)
   if (Array.isArray(value)) return value.map(v => maskMinted(v, minted))
   if (value === null || typeof value !== 'object') return value
@@ -404,17 +405,6 @@ export function probedObjectOf(snapshot: KernelInputSnapshotV1, f: KisFact): Pro
   const key = stableCanonicalJson(maskMinted(args, mintedValuesOf(snapshot)))
   return key === null ? { kind: 'path' } : { kind: 'args', key }
 }
-
-/** The exact object one recorded request reached: its concrete path, and what it names beyond that path. */
-export interface ExactTarget {
-  readonly path: string
-  readonly object: ProbedObject
-}
-
-export const exactTargetOf = (snapshot: KernelInputSnapshotV1, f: KisFact): ExactTarget => ({
-  path: f.path,
-  object: probedObjectOf(snapshot, f),
-})
 
 /**
  * `f` names the probe's concrete object: the same request path, and every decoded argument `f` carries equal to the
