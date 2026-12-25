@@ -17,12 +17,10 @@ import { describe, test } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import '../src/server/storage/oob-relay.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  assembleOobCustodyFromTrace,
-  hostOobCollectorFromBroker,
-} from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import { hostOobCollectorFromBroker } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 

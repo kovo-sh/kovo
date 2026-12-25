@@ -8,9 +8,9 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   drainOobRound,
-  OOB_DIRECT_TARGET,
   oobRejectCodeOf,
-} from '../src/server/verify/coding-prove/oob-round-drain.ts'
+} from '../src/server/verify/coding-prove/oob/custody-session.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import type {
   ProveOobCallback,
   ProveOobCustodyPort,
@@ -19,7 +19,7 @@ import type {
 import {
   openOobDrainWindow,
   PROVE_OOB_DRAIN_WINDOW,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+} from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import {
   classifyKernelRejectCode,
   isClassifiedRejectCode,
@@ -33,7 +33,7 @@ const port = {
   internalSentinel: () => ({ kind: 'unavailable', reason: 'not_bound' }),
   mintOobCallback: () => assert.fail('no mint in a drain test'),
   drainOobEvents: async (): Promise<ProveOobCallback[]> => [],
-  collector: () => assert.fail('the drain never reads the collector itself'),
+  snapshot: () => assert.fail('the drain never takes the snapshot itself'),
   targetScope: OOB_DIRECT_TARGET,
 } as unknown as BoundPort
 
@@ -46,10 +46,10 @@ async function drainWithPending(pending: (settles: number) => number | null) {
   using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(400)
   let settles = 0
   const out = await drainOobRound({
-    ...{ port, armMints: arms, roundTokens: arms.map(m => m.token) },
+    ...{ port, armMints: arms },
     probeOrigin: 'https://app-a.example',
     drain: openOobDrainWindow(AbortSignal.timeout(5_000)),
-    closeWatch: () => ({ observedUntilMs: 1 }),
+    capture: () => ({ callbacks: [] }),
     settle: { run: () => ++settles, pendingMs: s => pending(s) },
   })
   assert.equal(out.kind, 'drained')

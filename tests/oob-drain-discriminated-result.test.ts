@@ -10,7 +10,9 @@ import {
   drainPendingOob,
   type FinalizeHost,
   type OobDrainResult,
-} from '../src/server/orchestration/assignments/oob-drain.ts'
+  scheduleFinalReport,
+} from '../src/server/orchestration/assignments/report-finalizer.ts'
+import { OobDrainCoordinator } from '../src/server/core/ports/oob-drain.ts'
 import type { Run } from '../src/server/store.ts'
 
 describe('DA2-L08 P0-2 discriminated OobDrainResult', () => {
@@ -24,12 +26,15 @@ describe('DA2-L08 P0-2 discriminated OobDrainResult', () => {
     const result = await drainPendingOob(
       relay(() => 2),
       'run-da2-timeout',
+      new AbortController().signal,
       {
         graceMs: 30,
         pollMs: 10,
-        now: () => clock,
-        sleep: async ms => {
-          clock += ms
+        clock: {
+          now: () => clock,
+          sleep: async ms => {
+            clock += ms
+          },
         },
       },
     )
@@ -43,19 +48,22 @@ describe('DA2-L08 P0-2 discriminated OobDrainResult', () => {
     const result = await drainPendingOob(
       relay(() => pending),
       'run-da2-drained',
+      new AbortController().signal,
       {
         graceMs: 30,
         pollMs: 10,
-        now: () => 0,
-        sleep: async () => {
-          pending = 0
+        clock: {
+          now: () => 0,
+          sleep: async () => {
+            pending = 0
+          },
         },
       },
     )
     assert.deepEqual(result, { kind: 'drained', oobDrainMs: 0, promotedLate: 0, remaining: 0 })
   })
 
-  function finalizeHarness(drain: OobDrainResult) {
+  function finalizeHost(drain?: OobDrainResult) {
     const run = {
       id: 'run-da2-final',
       status: 'running',
@@ -94,9 +102,16 @@ describe('DA2-L08 P0-2 discriminated OobDrainResult', () => {
         } as unknown as FinalizeHost['storage']['db'],
       },
       relay: { promoteLate: () => [], pending: () => [] },
-      draining: new Set(),
-      lastDrain: new Map([[run.id, drain]]),
+      coordinator: new OobDrainCoordinator(),
+      drain: () => assert.fail('commitFinalReport never drains'),
+      spawn: () => assert.fail('commitFinalReport never spawns'),
+      onFinalized: () => undefined,
+      lastDrain: new Map(drain ? [[run.id, drain]] : []),
     }
+    return { run, host, written }
+  }
+  function finalizeHarness(drain: OobDrainResult) {
+    const { run, host, written } = finalizeHost(drain)
     commitFinalReport(host, run)
     return written
   }
@@ -125,5 +140,46 @@ describe('DA2-L08 P0-2 discriminated OobDrainResult', () => {
     assert.equal(written.partial, false)
     assert.deepEqual(written.gaps, [])
     assert.match(written.message, /complete report is ready/)
+  })
+
+  /** A finalize whose drain ends only when its signal aborts, as a real wait on a silent subscription does. */
+  function waitingFinalize() {
+    const { run, host, written } = finalizeHost()
+    const tasks: Promise<void>[] = []
+    let finalized = 0
+    const waiting: FinalizeHost = {
+      ...host,
+      relay: { promoteLate: () => [], pending: () => [{ id: 's0' }] },
+      drain: (runId, signal) =>
+        drainPendingOob(waiting.relay, runId, signal, { graceMs: 60_000, pollMs: 60_000 }),
+      spawn: (_label, fn) => {
+        tasks.push(fn(new AbortController().signal))
+        return { started: true }
+      },
+      onFinalized: () => finalized++,
+    }
+    return { run, host: waiting, written, tasks, finalized: () => finalized }
+  }
+
+  test('a waiting finalize is single-flight, and cancel ends it without writing a report', async () => {
+    const f = waitingFinalize()
+    const { coordinator } = f.host
+    scheduleFinalReport(f.host, f.run)
+    scheduleFinalReport(f.host, f.run)
+    assert.equal(f.tasks.length, 1, 'the second schedule joins the one in flight')
+    assert.equal(coordinator.isFinalizing(f.run.id), true)
+    coordinator.cancel('another-run')
+    assert.equal(coordinator.isFinalizing(f.run.id), true, 'a cancel is scoped to its own run')
+    coordinator.cancel(f.run.id)
+    await Promise.all(f.tasks)
+    assert.equal(coordinator.isFinalizing(f.run.id), false)
+    assert.equal(f.finalized(), 0)
+    assert.equal(f.written.message, '')
+  })
+
+  test('a refused spawn releases the run, so the next wake can finalize it', () => {
+    const f = waitingFinalize()
+    scheduleFinalReport({ ...f.host, spawn: () => ({ started: false }) }, f.run)
+    assert.equal(f.host.coordinator.isFinalizing(f.run.id), false)
   })
 })

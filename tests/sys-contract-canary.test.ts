@@ -143,7 +143,7 @@ import { autoSettleOfExploreRound } from '../src/server/verify/coding-prove/prov
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import { kovoDiffApi, type DiffCallRecord } from '../src/server/verify/coding-prove/prove-diff.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { oobMintCarrierOf } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { oobMintCarrierOf } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import { SDK_MINT_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'

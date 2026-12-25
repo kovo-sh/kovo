@@ -4,10 +4,11 @@
  * synchronous BPF ringbuf-drain fence: every exec the kernel committed before it is journaled (or a gap) when the host
  * stamps the watch end, so a late-delivered literal-control exec can never be missed (it vetoes; never a silent pass).
  */
+import { abortableDelay } from '../../../core/async/poll-until.ts'
 import type { HostExecSensor } from '../../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import { processHostOrderClock } from '../../../runtime/lab/physical-sensor-envelope.ts'
+import { openOobDrainWindow } from '../oob/custody-session.ts'
 import type { ArmPrepare, RouteSettlementContext } from '../oracle-module-contract.ts'
-import { waitWithinDrain } from '../oob-round-drain.ts'
 import {
   blindExecRoundOf,
   type BlindExecEvidence,
@@ -21,7 +22,6 @@ import {
 } from '../prove-causal-blind-exec-producer.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { snapshotFsSentinel, type FsSentinelRecord } from '../prove-host-mints-nonauthz.ts'
-import { openOobDrainWindow } from '../prove-oob-custody.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
@@ -41,7 +41,7 @@ async function closeHostWatch(
     const due = dueMs()
     if (due === null || Date.now() >= due) return { kind: 'closed' }
     const { controlWatch } = openOobDrainWindow(effectiveRoundSignal(state.signal))
-    await waitWithinDrain(
+    await abortableDelay(
       Math.min(due - Date.now(), controlWatch.remainingMs()),
       controlWatch.signal,
     )

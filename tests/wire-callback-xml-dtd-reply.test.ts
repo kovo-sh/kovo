@@ -31,9 +31,9 @@ import {
   createProveHostKernel,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
-import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 
 type ParserMode = 'two_stage' | 'no_external' | 'readback_echo'

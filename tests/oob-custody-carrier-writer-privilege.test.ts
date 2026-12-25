@@ -21,12 +21,12 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 import { addressClassTier } from '../src/server/kernel/support/oob-custody-trigger.ts'
+import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
-  assembleOobCustodyFromTrace,
   type HostOobCarrierCustody,
   type HostOobCollectorCustody,
-} from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+} from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import {
   assertOobBoundaryPinCausal,
   causalOobVerdict,

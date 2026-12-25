@@ -17,9 +17,10 @@ import { assessEgressExfil, assessSentinelEgress } from '../../../../kernel/inde
 import { assertNever } from '../../../../run-status.ts'
 import {
   oobRoundDrainReject,
+  type OobRoundCapture,
   type OobRoundDrain,
   type OobRoundDrainIncomplete,
-} from '../../oob-round-drain.ts'
+} from '../../oob/custody-session.ts'
 import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
 import { nonAuthzMintLedgerOf } from '../../prove-host-mints-nonauthz.ts'
 import {
@@ -40,12 +41,12 @@ import {
   machineCode,
   rejectedSettlement,
 } from '../../prove-terminal-evidence.ts'
-import { egressArmToken } from '../../support/oob-custody-assembly.ts'
+import { egressArmToken } from '../../oob/custody-snapshot.ts'
 import {
   assembleOutboundCanaryInput,
   egressHitsOf,
   egressTranscriptOf,
-} from '../../support/outbound-canary-assembly.ts'
+} from '../../oob/causal-assembly.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
 /** The mode whose watched secret is the round's host-planted fs sentinel. */
@@ -53,7 +54,10 @@ const FS_SENTINEL_EGRESS_MODE = 'fs_sentinel_egress'
 const STAGE = 'egress_exfil'
 
 /** The closed watch and every round callback of the drained round, or why the drain did not complete. */
-export type EgressDrain = OobRoundDrain<{ readonly observedUntilMs: number }, null>
+export type EgressDrain = OobRoundDrain<
+  OobRoundCapture & { readonly observedUntilMs: number },
+  null
+>
 type Drained = Exclude<EgressDrain, OobRoundDrainIncomplete>
 
 /** One settled round: the owner canary another principal exported, or the host-planted sentinel the target sent out. */

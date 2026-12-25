@@ -3,7 +3,6 @@
  * subscriptions, per-IP rate limiting, and validated + quota-bounded callback recording.
  */
 import { randomUUID } from 'node:crypto'
-import { cancelOobDrainForRun } from '../core/ports/oob-drain.ts'
 import { assertValidRunId } from '../run-context.ts'
 import { assertNever } from '../run-status.ts'
 import { RUN_SAFETY_BUDGET_HARD_CEILINGS } from '../run-safety-budgets.ts'
@@ -108,12 +107,11 @@ export abstract class OobRelayIngest extends OobRelayState {
   }
 
   /**
-   * Unsubscribe and clean up all active OOB subscriptions, bindings, and in-flight drains
+   * Unsubscribe and clean up all active OOB subscriptions and bindings
    * owned by `runId` (called deterministically from `RunContext.dispose()`).
    */
   unsubscribeRun(runId: string): OobUnsubscribeRunResult {
     const validRunId = assertValidRunId(runId, 'OobRelay.unsubscribeRun')
-    cancelOobDrainForRun(validRunId)
     if (this.closed) {
       return { runId: validRunId, expiredSubscriptions: 0, removedBindings: 0 }
     }

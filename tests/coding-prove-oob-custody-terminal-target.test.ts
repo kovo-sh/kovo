@@ -40,8 +40,8 @@ import {
 import {
   bindBrokerOobCustody,
   OOB_MINT_USAGE,
-  PROVE_OOB_DRAIN_MS,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+} from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
+import { PROVE_OOB_DRAIN_MS } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import {
   settleTerminalOracle,
   type TerminalEvidenceExchange,
@@ -52,7 +52,7 @@ import {
   proveHostTestPorts,
   boundRoleWitnessTestPort,
 } from './helpers/prove-host-test-ports.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 

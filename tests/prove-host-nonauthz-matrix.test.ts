@@ -31,7 +31,7 @@ import {
   CANONICAL_PROVE_ORACLES,
   resolveOracleRoute,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 
 type Variant = 'vuln' | 'clean'
 type Handler = (

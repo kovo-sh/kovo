@@ -18,17 +18,15 @@ import {
   createProveHostFactLog,
   createProveHostKernel,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import {
-  bindBrokerOobCustody,
-  PROVE_OOB_DRAIN_WINDOW,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import {
   rejectedProofOutcome,
   type RecordedProveExchange,
   type RejectedRoundResult,
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 
 const SECRET = '5be0f1c2d3a4b5c6d7e8f9a0b1c2d3e4'
 const CANARY = 'kovo-test-canary-2f1e'

@@ -41,7 +41,7 @@ export type ExecutionContext = Pick<
   | 'runAuthInFlight'
   | 'stateChangeApprovals'
   | 'burstApprovalInstances'
-  | 'verificationDraining'
+  | 'oobDrain'
   | 'lastOobDrain'
   | 'workerSessionClones'
   | 'actors'

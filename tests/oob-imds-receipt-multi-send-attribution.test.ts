@@ -9,13 +9,13 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
-  assembleOobCustodyFromTrace,
   type HostOobCarrierCustody,
   type HostOobCollectorCustody,
-} from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
-import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+} from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { causalOobVerdict, settleOobBoundaryPin } from './helpers/oob-boundary-causal-replay.ts'
 
 const TARGET = 'http://127.0.0.1:4999'

@@ -23,15 +23,15 @@ import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { redactWithCrossPersonaWitness } from '../src/server/boundary/transport/broker-cross-persona-witness.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { redact } from '../src/server/redact.ts'
+import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
-  assembleOobCustodyFromTrace,
   type HostOobCarrierCustody,
   type HostOobCollectorCustody,
-} from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
-import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
+} from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 
 const ALICE_KEY = 'alice-vault-api-key-3f9a7c21e8b4'
 const BOB_KEY = 'bob-vault-api-key-5d2e8f61a0c7'

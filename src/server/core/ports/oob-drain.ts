@@ -1,47 +1,45 @@
 /**
- * OOB drain registry port (storage -> orchestration inversion).
+ * Per-store coordination of final reports that are still waiting on out-of-band callbacks.
  *
- * The storage layer (`Store`, `storage/oob-relay.ts`) must abort in-flight OOB drain polls when a
- * run is stopped or deleted and must report whether a run is still finalizing, but the drain loop
- * and its per-run registry live in `orchestration/assignments/oob-drain.ts`. That module registers
- * itself here at load time, so storage reaches it without an upward import.
- *
- * The inert default is exact, not a fallback: drains and async finalizations can only exist after
- * `oob-drain.ts` has been loaded (which registers the real registry), so with nothing registered
- * there is provably nothing active to report or cancel.
+ * The `Store` owns one {@link OobDrainCoordinator}; the report finalizer (`orchestration/assignments/report-finalizer.ts`)
+ * holds a lease on it while a run's report waits, and the delete paths read and cancel through the same instance
+ * (`DeleteExecutionControl.oobDrain`, `Store.deleteRun`). Nothing registers itself at load time, so there is no
+ * unregistered state in which a live drain could read as inactive.
  */
 import { brandAcrossModuleCopies } from '../js/module-copy-brand.ts'
 
-export interface OobDrainRegistryPort {
-  /** True while a run has an active OOB drain poll or async finalization in flight. */
-  isActive(runId: string): boolean
-  /** Abort any in-flight OOB drain poll for `runId`. */
-  cancel(runId: string): void
+/** One in-flight finalization: `signal` aborts when the run is stopped or deleted; dispose it when it settles. */
+export interface OobDrainLease extends Disposable {
+  readonly signal: AbortSignal
 }
 
-const INERT_REGISTRY: OobDrainRegistryPort = Object.freeze({
-  isActive: () => false,
-  cancel: () => {},
-})
+export class OobDrainCoordinator {
+  readonly #leases = new Map<string, Set<AbortController>>()
 
-let registry: OobDrainRegistryPort = INERT_REGISTRY
-
-/** Install the process-wide drain registry; returns an idempotent unregister handle. */
-export function registerOobDrainRegistry(port: OobDrainRegistryPort): () => void {
-  registry = port
-  return () => {
-    if (registry === port) registry = INERT_REGISTRY
+  /** Hold `runId` as finalizing until the lease is disposed. */
+  begin(runId: string): OobDrainLease {
+    const controller = new AbortController()
+    const held = this.#leases.get(runId) ?? new Set<AbortController>()
+    this.#leases.set(runId, held.add(controller))
+    return {
+      signal: controller.signal,
+      [Symbol.dispose]: () => {
+        held.delete(controller)
+        if (held.size === 0 && this.#leases.get(runId) === held) this.#leases.delete(runId)
+      },
+    }
   }
-}
 
-/** True while a run has an active OOB drain poll or async finalization in flight. */
-export function isOobDrainActive(runId: string): boolean {
-  return registry.isActive(runId)
-}
+  /** True while `runId`'s report waits on late callbacks. */
+  isFinalizing(runId: string): boolean {
+    return this.#leases.has(runId)
+  }
 
-/** Abort any in-flight OOB drain poll for `runId` (called when stopping/deleting a run). */
-export function cancelOobDrainForRun(runId: string): void {
-  registry.cancel(runId)
+  /** Abort `runId`'s in-flight finalization (run stopped or deleted): it settles without writing a report. */
+  cancel(runId: string): void {
+    for (const controller of [...(this.#leases.get(runId) ?? [])])
+      controller.abort(new Error('Run stopped or deleted during OOB drain.'))
+  }
 }
 
 /** Thrown by storage when a run row is gone (deleted concurrently); classified by type, never by message text. */

@@ -288,9 +288,9 @@
       "protocol/codecs/socketio.ts": 3, "protocol/operation-args.ts": 2,
       "protocol/wire-error.ts": 2, "safe-regex.ts": 1,
       "terminal-oracle-registry.ts": 3, "verify/coding-prove/graphql-read-wire-attestation.ts": 1,
-      "verify/coding-prove/oracle-spec-registry.ts": 1, "verify/coding-prove/prove-byte-parity.ts": 1,
-      "verify/coding-prove/prove-host-mints.ts": 1, "verify/coding-prove/prove-sealed-round-facts.ts": 1,
-      "verify/coding-prove/support/oob-custody-assembly.ts": 1
+      "verify/coding-prove/oob/custody-snapshot.ts": 1, "verify/coding-prove/oracle-spec-registry.ts": 1,
+      "verify/coding-prove/prove-byte-parity.ts": 1, "verify/coding-prove/prove-host-mints.ts": 1,
+      "verify/coding-prove/prove-sealed-round-facts.ts": 1
     }
   }
 }

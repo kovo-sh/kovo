@@ -13,10 +13,8 @@ import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { LabTapStatementLog } from '../src/server/runtime/lab/lab-tap-statement-log.ts'
 import '../src/server/storage/oob-relay.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import {
-  bindBrokerOobCustody,
-  PROVE_OOB_DRAIN_WINDOW,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'

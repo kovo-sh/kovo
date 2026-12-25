@@ -40,7 +40,7 @@ import {
 } from '../src/server/kernel/oracles/protocol-state-readback.ts'
 import { nonCredHeadersMatch } from '../src/server/kernel/support/request-credentials.ts'
 import type { ImpactStep } from '../src/server/proof-receipt.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import {
   buildOobCustodyCausalRequest,
   settleOobCustodyCausal,

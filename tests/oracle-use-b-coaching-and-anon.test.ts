@@ -19,7 +19,7 @@ import {
   ORACLE_SPEC_REGISTRY,
   ROUTE_ORACLE_SPECS,
 } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
-import { oobMintCarrierOf } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { oobMintCarrierOf } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 
 const routeOf = (name: string) => {
   const spec = ROUTE_ORACLE_SPECS.find(s => s.canonicalName === name)

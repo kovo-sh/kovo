@@ -39,10 +39,8 @@ import {
   createProveHostKernel,
   NO_ROLE_DENIAL_WITNESSES,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import {
-  bindBrokerOobCustody,
-  PROVE_OOB_DRAIN_WINDOW,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import {
   resolveOracleRoute,
   routeSettlesNonAuthz,
@@ -57,7 +55,7 @@ import {
 import {
   OOB_DIRECT_TARGET,
   type OobTargetScope,
-} from '../src/server/verify/coding-prove/oob-round-drain.ts'
+} from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 
 type TargetMode = 'vulnerable' | 'owner_checked' | 'no_preamble'

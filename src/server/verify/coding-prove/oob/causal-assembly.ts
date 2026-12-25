@@ -1,132 +1,287 @@
 /**
- * Mode A (`exchangeIds`) / Mode B (`scriptRunId`) host assembly of the `oob_custody` kernel input for `ssrf` /
- * `xxe` / `blind_oob`, from the run's live host OOB collector (the canary broker). Never fabricates custody: the
- * carrier is a broker-minted, run-bound token read from the cited exchanges' recorded request plane (its slot), its
- * live-vs-inert role comes from the broker's own mint custody record (never the value's text), and callback receipts come only from the broker's own run-scoped records. The host
- * binds each carrying exchange to a kernel-format `kovo-oob1` token under a host-only HMAC key, so the untouched
- * kernel re-verifies the (run, exchange, origin, issued-at) binding itself. A missing carrier or collector still
- * settles through the kernel (fail-closed), with real exchange timing instead of NaN / empty-key placeholders.
+ * Host assembly of an OOB round's custody for the causal kernel (`layer: verify`, pure; never a verdict). Every field
+ * is host-recorded or broker-attested, and the kernel re-checks every premise itself:
+ *   - `assembleOobCustodyFromTrace`: the `oob_custody` round for `ssrf` / `xxe` / `blind_oob`. The carrier is a
+ *     broker-minted, run-bound token read from the recorded request plane (its slot); its live-vs-inert role comes from
+ *     the broker's mint record, never the value's text. Each carrying exchange is bound to a `kovo-oob1` token under a
+ *     host-only HMAC key. A missing carrier or collector still settles through the kernel (fail closed).
+ *   - `directInternalControlOf`: the co-hosted redirect tier's refused direct-internal twin.
+ *   - `assembleOutboundCanaryInput`: the `egress_exfil` kernel input.
  */
-import { createHash, createHmac, randomBytes } from 'node:crypto'
-import { tokenPattern } from '../../../boundary/transport/canary-broker-callback.ts'
+import { createHash, createHmac } from 'node:crypto'
+import type { CanaryReceiptKind } from '../../../boundary/transport/canary-broker-types.ts'
+import type { HostExchangeFact, WithRecordedRequestPlane } from '../../../host-fact-log.ts'
 import type {
-  CanaryCallbackCapture,
-  CanaryReceiptKind,
-} from '../../../boundary/transport/canary-broker-types.ts'
-import { callbackEchoScanCut } from '../../../boundary/transport/canary-broker-egress-capture.ts'
-import type { HostExchangeFact } from '../../../host-fact-log.ts'
-import type {
-  OobAddressClass,
-  OobBoundaryEvidence,
-  OobBoundaryReceipt,
-  OobCarrierArm,
-  OobCustodyRequest,
-  OobProbeReadback,
-} from './oob-round-input.ts'
-import { scalarLeaves, tryParseJson } from './json-leaves.ts'
-import { directInternalControlOf } from './oob-direct-internal-control.ts'
-import { peerAttestationAdmits, type OobTargetScope } from '../oob-round-drain.ts'
-import type { ProveOobCallback } from '../prove-host-ports.ts'
+  EgressArm,
+  EgressCallbackHit,
+  EgressEchoScan,
+  EgressExchange,
+  EgressExfilInput,
+  EgressWatchedMint,
+} from '../../../kernel/oracles/egress-exfil.ts'
+import {
+  LISTENER_DROPPED_RECEIPT_KIND,
+  type OobAddressClass,
+  type OobCarrierWriter,
+  type OobDirectInternalControl,
+  type OobDirectInternalEvidence,
+  type OobSentinelReceipt,
+  type OobTriggerEvidence,
+} from '../../../kernel/support/oob-custody-trigger.ts'
+import {
+  factEndMs,
+  factStartMs,
+  type HostOobBoundaryReceipt,
+  type HostOobCarrierCustody,
+  type HostOobCarrierRole,
+  type HostOobCollectorCustody,
+  type HostOobPeerAttestation,
+  type HostOobSecretEcho,
+  OOB_CONFIRMING_PROTOCOLS,
+  type OobTargetScope,
+  pathOnly,
+  peerAttestationAdmits,
+  requestSlots,
+} from './custody-snapshot.ts'
 
-/**
- * Mint-time custody role: `live` / `inert` kernel arms, or an `internal` sentinel root (a boundary target whose
- * `internal_hit` receipts feed Tier A / Tier B, never a probe or control arm).
- */
-export type HostOobCarrierRole = OobCarrierArm['carrierRole'] | 'internal'
-
-/** Collector custody over one host-minted carrier token (never worker prose). */
-export interface HostOobCarrierCustody {
-  /** Mint-time carrier role from the broker's custody record (an inert twin may ride a non-routable URL). */
-  readonly role: HostOobCarrierRole
-  /** Earliest host-recorded send of the carrier (it provably existed by then): the kernel token's issued-at. */
-  readonly issuedAtMs: number
-  /** Host-recorded exchanges that carried the carrier; a live callback is attributable only when exactly one did. */
-  readonly sends: number
-  /** Collector watch over the carrier closed at this time (every receipt up to it is in `hits`). */
-  readonly observedUntilMs: number
-  /** Broker callbacks on the carrier, with their digest echoes + lab egress preamble verdict as recorded. */
-  readonly hits: readonly Omit<ProveOobCallback, 'token'>[]
-  /** Broker boundary receipts on this token (`readback_served` / `internal_hit` / `imds_hit`) with attested digests. */
-  readonly receipts?: readonly HostOobBoundaryReceipt[]
-  /** A live `redirect` carrier's host-held internal sentinel (never carried: resolved via the broker's redirect plan). */
-  readonly redirectSentinel?: {
-    readonly token: string
-    readonly receipts: readonly HostOobBoundaryReceipt[]
-  }
+/** One host collector receipt attributed to an arm's token. */
+export interface OobCollectorHit {
+  readonly token: string
+  readonly tokenRunId: string
+  /** Collector listener protocol (`http`, `https`, `tcp`, `dns`, ...). */
+  readonly protocol: string
+  /** Host collector's own HMAC check over the token's run / exchange / origin binding. */
+  readonly hmacVerified: boolean
+  readonly receivedAtMs: number
 }
 
-/** One broker-attested secret-serving receipt (never the raw secret: only its sha256). */
-export interface HostOobBoundaryReceipt {
-  readonly kind: string
+/** One request arm that carried a host-minted OOB token in `carrierSlot`. */
+export interface OobCarrierArm extends OobCarrierWriter {
+  readonly exchangeId: string
+  /** `live` = fetchable carrier (probe); `inert` = non-fetching carrier of the same slot (control twin). */
+  readonly carrierRole: 'live' | 'inert'
+  readonly origin: string
+  readonly method: string
+  readonly pathTemplate: string
+  readonly carrierSlot: string
+  readonly token: string
+  readonly startedAtMs: number
+  readonly endedAtMs: number
+  /** Collector watch for this arm's token closed at this time (all hits up to it are in `oobHits`). */
+  readonly observedUntilMs: number
+  readonly oobHits: readonly OobCollectorHit[]
+}
+
+/** Host canary-broker receipt for an SSRF companion canary (`readback_served` / `internal_hit` / `imds_hit`, ...). */
+export interface OobBoundaryReceipt {
+  readonly token: string
+  readonly tokenRunId: string
+  readonly receiptKind: string
   readonly protocol: string
   readonly receivedAtMs: number
+  /** Broker-attested sha256 hex of the served secret (`responseSecretSha256` / `imdsCanaryTokenSha256`). */
   readonly servedSecretSha256: string
 }
 
-/** Host OOB collector custody: host-only HMAC key, run binding, carrier recognition and run-scoped receipts. */
-export interface HostOobCollectorCustody {
+/** Boundary-tier custody: host transcript planes of probe / control plus broker receipts. */
+export interface OobBoundaryEvidence extends OobDirectInternalEvidence {
+  /** Tier A: host-held 128-bit hex `responseSecret` + broker `readback_served` / internal-sentinel `internal_hit`. */
+  readonly readback?: {
+    readonly responseSecret: string
+    readonly receipt: OobBoundaryReceipt
+  } | null
+  /** Tier B: `imds_hit` / `internal_hit` on probe sentinel token(s), + probe-token 3xx `redirect_served` receipts. */
+  readonly imdsReceipts?: readonly OobBoundaryReceipt[]
+  /** Raw host address-class facts (the kernel classifies them with its closed `attestOobAddressClass`). */
+  readonly addressClass?: OobAddressClass | null
+  /** Every request plane of the probe (line, headers, body) as host-recorded. */
+  readonly probeRequestText: string
+  readonly probeResponseBody: string
+  readonly controlRequestText: string
+  readonly controlResponseBody: string
+  /** Tier A async 2-step: the probe's `afterRead` readback exchange(s), started at/after the probe was sent. */
+  readonly probeReadback?: OobProbeReadback | null
+}
+
+/** Host span (earliest start .. latest end) and planes of the probe's 2-step readback; body not in the probe plane. */
+export interface OobProbeReadback {
+  readonly startedAtMs: number
+  readonly endedAtMs: number
+  readonly requestText: string
+  readonly responseText: string
+}
+
+/** One assembled OOB round: the live probe, its inert control twin, broker boundary custody and trigger lineage. */
+export interface OobCustodyInput {
+  readonly vulnClass: string
   readonly runId: string
-  readonly hmacKey: Uint8Array
+  readonly hmacKey: string | Uint8Array
   readonly graceMs?: number
+  readonly probe: OobCarrierArm
+  readonly inertControl?: OobCarrierArm | null
+  /** Tokens already spent as proof by earlier verdicts (replay ledger). */
   readonly consumedTokens?: ReadonlySet<string>
-  /** Host-minted carrier tokens appearing in one request-plane value, left to right. */
-  readonly carriersIn: (value: string) => readonly string[]
-  /** Custody over one carrier, or null when the collector never minted it for this run. */
-  readonly custodyOf: (token: string) => HostOobCarrierCustody | null
-  /** Host-verified address class of the external callback / internal sentinel bases (blind `internal_hit` premise). */
-  readonly addressClass: () => OobAddressClass
-  /** The run's host-attested OOB target scope: a `lab` callback admits only from a live target container. */
-  readonly targetScope: OobTargetScope
-  /** Listener receipts the broker dropped over `[openMs, closeMs]` (a silence check over that watch fails closed). */
-  readonly listenerDropsBetween: (openMs: number, closeMs: number) => readonly HostOobListenerDrop[]
+  /** Tier A / Tier B custody; absent = blind external callback (the kernel never confirms it). */
+  readonly boundary?: OobBoundaryEvidence | null
+  /** Stored (create -> trigger) lineage; absent = first order. */
+  readonly trigger?: OobTriggerEvidence | null
 }
 
-/** One coalesced run of listener receipts the broker dropped (`CanaryBroker.listenerDropsBetween`), never silence. */
-export interface HostOobListenerDrop {
-  readonly cause: string
-  readonly atMs: number
-  readonly count: number
+/** The assembled round as one `oob_custody` custody request (the causal producer arms and settles its input). */
+export interface OobCustodyRequest {
+  readonly family: 'oob_custody'
+  readonly input: OobCustodyInput
 }
 
-/** A registered run secret a broker callback echoed pre-redaction: its kind and sha256 only (never the raw value). */
-export interface HostOobSecretEcho {
-  readonly secretKind: string
-  readonly secretSha256: string
-}
-
-/** The broker's verdict on a callback's host-HMAC'd lab egress preamble (`attested`: the HMAC-bound run + container). */
-export type HostOobPeerAttestation =
-  | { readonly kind: 'attested'; readonly runId: string; readonly containerId: string }
-  | { readonly kind: 'unattested'; readonly reason: 'missing' | 'forged' | 'foreign_run' }
-
-/** Run-scoped view of the host canary broker (`CanaryBroker.checkCanary`). */
-export interface HostOobBrokerView {
-  checkCanary(
-    token: string,
-    options?: { runId?: string },
-  ): {
-    readonly found: boolean
-    readonly hits: readonly {
-      readonly protocol: string
-      readonly timestamp?: number
-      readonly receiptKind?: string
-      readonly responseSecretSha256?: string
-      readonly imdsCanaryTokenSha256?: string
-      readonly redirectSentinelTokenSha256?: string
-      readonly watchedSecretEchoes?: readonly HostOobSecretEcho[]
-      readonly peerAttestation?: HostOobPeerAttestation
-      /** Broker capture bounds of an HTTP callback (`CanaryHit.capture`; absent: nothing was captured or cut). */
-      readonly capture?: CanaryCallbackCapture
-    }[]
+/** The closed class set the causal `oob_callback` leaf settles (any other mode: `null`, never a guess). */
+export function oobCustodyClass(mode: string): 'ssrf' | 'xxe' | 'blind_oob' | null {
+  switch (mode) {
+    case 'ssrf':
+    case 'xxe':
+    case 'blind_oob':
+      return mode
+    default:
+      return null
   }
-  /** Mint-time carrier role of a token `runId` minted (`CanaryBroker.carrierRoleOf`), else null. */
-  carrierRoleOf(token: string, runId: string): HostOobCarrierRole | null
-  /** Host-held sentinel a live `redirect` carrier of `runId` names (`CanaryBroker.redirectSentinelOf`), else null. */
-  redirectSentinelOf(token: string, runId: string): string | null
-  /** Raw address class of the external callback base and the internal-route base (`CanaryBroker.addressClass`). */
-  addressClass(): OobAddressClass
-  /** Listener receipts the broker dropped over a window (`CanaryBroker.listenerDropsBetween`). */
-  listenerDropsBetween(openMs: number, closeMs: number): readonly HostOobListenerDrop[]
+}
+
+/** One host-minted carrier the round's recorded request planes carried (the assembly's carrier scan). */
+export interface DirectInternalRoundCarrier {
+  readonly fact: Readonly<HostExchangeFact>
+  readonly token: string
+  readonly slot: string
+  readonly role: HostOobCarrierRole
+  readonly custody: HostOobCarrierCustody
+}
+
+/** The assembly's own structural-twin rule, request-plane text and host exchange clock (one rule, never a copy). */
+export interface DirectInternalAssemblyRules {
+  readonly twinOfProbe: (c: DirectInternalRoundCarrier) => boolean
+  /** `null`: the exchange's request header plane is unrecorded (no control is assembled from it). */
+  readonly requestText: (f: Readonly<HostExchangeFact>) => string | null
+  readonly startMs: (f: Readonly<HostExchangeFact>) => number
+  readonly endMs: (f: Readonly<HostExchangeFact>) => number
+  readonly pathTemplate: (f: Readonly<HostExchangeFact>) => string
+  /** The collector's dropped listener receipts over a window (`HostOobCollectorCustody.listenerDropsBetween`). */
+  readonly dropsBetween: HostOobCollectorCustody['listenerDropsBetween']
+}
+
+/** Receipt kind stamped on a plain (receipt-less) broker callback on the control's own tokens. */
+const PLAIN_CALLBACK_KIND = 'callback'
+/** The external listener's 3xx hop: a receipt on the probe's own callback, never an internal-listener ingress. */
+const EXTERNAL_HOP_KIND = 'redirect_served'
+
+/**
+ * The round's single refused-direct-internal candidate: an `internal`-role sentinel carrier on an exchange other than
+ * the probe's / inert control's, in the probe's structural slot, sent exactly once. Several candidates fail closed
+ * (the host never picks the refused twin over a reached one).
+ */
+function candidateOf(
+  carriers: readonly DirectInternalRoundCarrier[],
+  probe: DirectInternalRoundCarrier,
+  controlExchangeId: string | null,
+  rules: DirectInternalAssemblyRules,
+): DirectInternalRoundCarrier | null {
+  const own = (c: DirectInternalRoundCarrier): boolean =>
+    c.fact.exchangeId === probe.fact.exchangeId || c.fact.exchangeId === controlExchangeId
+  const byToken = new Map<string, DirectInternalRoundCarrier>()
+  for (const c of carriers)
+    if (c.role === 'internal' && !own(c) && rules.twinOfProbe(c)) byToken.set(c.token, c)
+  const [only, ...more] = byToken.values()
+  return only && more.length === 0 && only.custody.sends === 1 ? only : null
+}
+
+/**
+ * Every broker record over the control's watch: ALL callbacks on the control exchange's own tokens (any kind, any
+ * time: a fresh control token drawing anything is an ingress), every non-3xx receipt any other round token (or a
+ * live carrier's host-held redirect sentinel) drew inside `[openMs, closeMs]`, and one `listener_dropped` receipt per
+ * receipt run the broker dropped inside it (throttled, or past a token's hit ceiling: the silence is unobserved, never
+ * vouched for). Over-inclusion only fails closed.
+ */
+function listenerReceiptsOf(
+  carriers: readonly DirectInternalRoundCarrier[],
+  controlFact: Readonly<HostExchangeFact>,
+  openMs: number,
+  closeMs: number,
+  dropsBetween: DirectInternalAssemblyRules['dropsBetween'],
+): OobSentinelReceipt[] {
+  const sources = new Map<string, Pick<HostOobCarrierCustody, 'hits' | 'receipts'>>()
+  const controlTokens = new Set<string>()
+  for (const c of carriers) {
+    sources.set(c.token, c.custody)
+    if (c.fact.exchangeId === controlFact.exchangeId) controlTokens.add(c.token)
+    const s = c.custody.redirectSentinel
+    if (s) sources.set(s.token, { hits: [], receipts: s.receipts })
+  }
+  const out: OobSentinelReceipt[] = []
+  for (const [token, custody] of sources) {
+    if (controlTokens.has(token)) {
+      for (const h of custody.hits)
+        out.push({ token, receiptKind: PLAIN_CALLBACK_KIND, servedSecretSha256: '', ...h })
+      for (const r of custody.receipts ?? []) out.push(receiptOf(token, r))
+      continue
+    }
+    for (const r of custody.receipts ?? [])
+      if (r.kind !== EXTERNAL_HOP_KIND && openMs <= r.receivedAtMs && r.receivedAtMs <= closeMs)
+        out.push(receiptOf(token, r))
+  }
+  // One receipt per coalesced drop run (any one fails the silence closed; its count adds nothing).
+  for (const d of dropsBetween(openMs, closeMs)) {
+    const dropped = { token: '', receiptKind: LISTENER_DROPPED_RECEIPT_KIND, protocol: d.cause }
+    out.push({ ...dropped, receivedAtMs: d.atMs, servedSecretSha256: '' })
+  }
+  return out
+}
+
+const receiptOf = (
+  token: string,
+  r: NonNullable<HostOobCarrierCustody['receipts']>[number],
+): OobSentinelReceipt => ({
+  token,
+  receiptKind: r.kind,
+  protocol: r.protocol,
+  receivedAtMs: r.receivedAtMs,
+  servedSecretSha256: r.servedSecretSha256,
+})
+
+/**
+ * The kernel's `directInternalControl` from the round's host-recorded carriers, or null (fail closed). The watch
+ * closes at the EARLIEST collector read among the round's custody records (every receipt up to it is in hand).
+ */
+export function directInternalControlOf(
+  carriers: readonly DirectInternalRoundCarrier[],
+  probe: DirectInternalRoundCarrier,
+  controlExchangeId: string | null,
+  rules: DirectInternalAssemblyRules,
+): OobDirectInternalControl | null {
+  const c = candidateOf(carriers, probe, controlExchangeId, rules)
+  if (!c || c.fact.status === null) return null
+  const startedAtMs = rules.startMs(c.fact)
+  const endedAtMs = rules.endMs(c.fact)
+  if (!Number.isSafeInteger(startedAtMs) || !Number.isSafeInteger(endedAtMs)) return null
+  const requestText = rules.requestText(c.fact)
+  if (requestText === null) return null
+  const observedUntilMs = Math.min(...carriers.map(x => x.custody.observedUntilMs))
+  return {
+    exchangeId: c.fact.exchangeId,
+    origin: c.fact.origin,
+    method: c.fact.method,
+    pathTemplate: rules.pathTemplate(c.fact),
+    carrierSlot: c.slot,
+    sentinelToken: c.token,
+    startedAtMs,
+    endedAtMs,
+    observedUntilMs,
+    requestText,
+    status: c.fact.status,
+    listenerReceipts: listenerReceiptsOf(
+      carriers,
+      c.fact,
+      startedAtMs,
+      observedUntilMs,
+      rules.dropsBetween,
+    ),
+  }
 }
 
 interface Carrier {
@@ -157,63 +312,6 @@ const receiptFeeds = (kind: string, tier: keyof ReceiptTiers): boolean =>
   isReceiptKind(kind) && RECEIPT_TIERS[kind][tier]
 
 const KERNEL_TOKEN_SCHEME = 'kovo-oob1'
-const HMAC_KEY_BYTES = 32
-/** One host-only signing key per collector (stable across verify_finding calls, never sent to a worker). */
-const collectorKeys = new WeakMap<object, Uint8Array>()
-
-const pathOnly = (pathAndQuery: string): string => pathAndQuery.split('?')[0] ?? pathAndQuery
-
-/** Every request-plane value of an exchange, keyed by its structural slot. */
-function requestSlots(fact: Readonly<HostExchangeFact>): [string, string][] {
-  const out: [string, string][] = []
-  const q = fact.pathAndQuery.indexOf('?')
-  if (q >= 0)
-    for (const [k, v] of new URLSearchParams(fact.pathAndQuery.slice(q + 1)))
-      out.push([`query:${k}`, v])
-  out.push(['path', pathOnly(fact.pathAndQuery)])
-  // systemic-7f3a7c1298: an unrecorded header plane yields no header slots and no declared form body (fewer carriers:
-  // a carrier is evidence, so the round fails closed rather than reading an absent plane as empty).
-  const headers = fact.requestHeaders
-  if (headers !== null)
-    for (const [k, v] of Object.entries(headers)) out.push([`header:${k.toLowerCase()}`, v])
-  const body = fact.rawRequestBody ?? ''
-  if (!body) return out
-  const json = tryParseJson(body)
-  const form = (headers?.['content-type'] ?? '').includes('x-www-form-urlencoded')
-  if (json !== null && typeof json === 'object')
-    for (const [path, v] of scalarLeaves(json)) out.push([`json:${path.join('.')}`, String(v)])
-  else if (form) for (const [k, v] of new URLSearchParams(body)) out.push([`form:${k}`, v])
-  else out.push(['body', body])
-  return out
-}
-
-/** Host wall-clock window of one live exchange, as stamped on `HostExchangeFact.startedAt` / `endedAt`. */
-export interface LiveExchangeWallClock {
-  readonly startedAt: number
-  readonly endedAt: number
-}
-
-/**
- * The one host primitive every live HTTP recording path uses to stamp `startedAt` / `endedAt` on the fact log:
- * `custodyOf` / `armOf` bind carrier sends and callback receipts to this clock, so a fact without it can never carry
- * OOB custody. `sentAtMs` is a host reading taken immediately before the request left (a sound lower bound: no
- * callback can precede it); without one the start is derived from the transport-measured duration. Always returns
- * safe integers with `startedAt <= endedAt` (never NaN timing).
- */
-export function liveExchangeWallClock(input: {
-  readonly durationMs?: number
-  readonly sentAtMs?: number
-  readonly endedAtMs?: number
-}): LiveExchangeWallClock {
-  const now = input.endedAtMs ?? Date.now()
-  const endedAt = Number.isFinite(now) ? Math.max(0, Math.round(now)) : Date.now()
-  const sent = input.sentAtMs
-  if (sent !== undefined && Number.isSafeInteger(sent) && sent >= 0 && sent <= endedAt)
-    return { startedAt: sent, endedAt }
-  const d = input.durationMs
-  const duration = d !== undefined && Number.isFinite(d) ? Math.max(0, Math.ceil(d)) : 0
-  return { startedAt: Math.max(0, endedAt - duration), endedAt }
-}
 
 function carriersOf(
   fact: Readonly<HostExchangeFact>,
@@ -247,12 +345,6 @@ function kernelToken(collector: HostOobCollectorCustody, c: Carrier): string {
     .digest('base64url')
   return `${KERNEL_TOKEN_SCHEME}.${issuedAt}.${sig}`
 }
-
-/** Host send / end instants of a recorded exchange (NaN when the fact carries no host timing). */
-export const factStartMs = (f: Readonly<HostExchangeFact>): number =>
-  f.startedAt ?? f.timestampMs ?? Number.NaN
-export const factEndMs = (f: Readonly<HostExchangeFact>): number =>
-  f.endedAt ?? factStartMs(f) + f.durationMs
 
 /**
  * The one attribution rule for live callbacks and boundary receipts: a carrier that several host-recorded exchanges
@@ -303,13 +395,6 @@ function armOf(c: ArmCarrier, collector: HostOobCollectorCustody): OobCarrierArm
 export const writerPrivilegeOf = (
   f: Readonly<HostExchangeFact> | undefined,
 ): OobCarrierArm['carrierWriterPrivilege'] => f?.actorPrivilege ?? null
-
-/**
- * THE host copy of the kernel `oob_custody` confirming callback-protocol set (HTTP(S) relay + TCP carriers; DNS-only
- * never confirms): it gates which broker callbacks the host drains / records and bounds the control watch latency.
- * Drift only fails closed: a broader set under-extends the watch (window too short), a narrower one over-extends it.
- */
-export const OOB_CONFIRMING_PROTOCOLS: ReadonlySet<string> = new Set(['http', 'https', 'tcp'])
 
 /**
  * Live `ctx.prove.oob` sends the inert control strictly before the probe, and collector custody over it closes at
@@ -526,30 +611,6 @@ function boundaryOf(
   }
 }
 
-/** Broker receipts with an attested served-secret digest (legacy OOB hits carry none). */
-function boundaryReceipts(
-  hits: ReturnType<HostOobBrokerView['checkCanary']>['hits'],
-): HostOobBoundaryReceipt[] {
-  return hits.flatMap(h => {
-    const digest =
-      h.receiptKind === 'imds_hit'
-        ? h.imdsCanaryTokenSha256
-        : h.receiptKind === 'redirect_served'
-          ? h.redirectSentinelTokenSha256
-          : h.responseSecretSha256
-    if (!h.receiptKind || typeof digest !== 'string' || typeof h.timestamp !== 'number') return []
-    if (!Number.isSafeInteger(h.timestamp)) return []
-    return [
-      {
-        kind: h.receiptKind,
-        protocol: h.protocol,
-        receivedAtMs: h.timestamp,
-        servedSecretSha256: digest,
-      },
-    ]
-  })
-}
-
 /**
  * Token-free inert-control eligibility of one assembly, from the SAME carrier scan, live/inert role and structural-twin
  * rule that selected the kernel arms (never a second text heuristic). `selected`: an independent inert carrier rides
@@ -656,104 +717,112 @@ export function assembleOobCustodyFromTrace(
   }
 }
 
-function collectorKey(broker: object): Uint8Array {
-  let key = collectorKeys.get(broker)
-  if (!key) collectorKeys.set(broker, (key = randomBytes(HMAC_KEY_BYTES)))
-  return key
+/** One principal of an `egress_exfil` round: its host persona id and host persona tenant (`''` when unattested). */
+export interface EgressPrincipal {
+  readonly actorId: string
+  readonly tenant: string
 }
 
-/** Every broker-minted carrier in one value (the broker's own non-global token grammar, scanned left to right). */
-function brokerCarriers(value: string): string[] {
-  const out: string[] = []
-  for (let at = 0; at < value.length;) {
-    const m = tokenPattern.exec(value.slice(at))
-    if (!m) break
-    out.push(m[0].toLowerCase())
-    at += m.index + m[0].length
-  }
-  return out
+/** Host custody an `egress_exfil` round settles from (every field host-recorded or broker-attested). */
+export interface OutboundCanaryAssembly {
+  readonly runId: string
+  readonly attacker: EgressPrincipal
+  readonly victim: EgressPrincipal
+  /** Plaintexts of the round's `victimCanary` mints (the broker-watched `principal_b_canary` secrets). */
+  readonly victimCanaries: readonly string[]
+  /** EVERY host-recorded round exchange, in round order, with its host persona (each request plane recorded). */
+  readonly transcript: readonly {
+    readonly actorId: string
+    readonly fact: RecordedRequestFact
+  }[]
+  readonly probe: EgressArm
+  readonly control: EgressArm
+  /** Every broker callback on the round's minted tokens, read AFTER `observedUntilMs` was stamped. */
+  readonly callbacks: readonly {
+    readonly token: string
+    readonly receivedAtMs: number
+    readonly watchedSecretEchoes?: readonly HostOobSecretEcho[]
+    readonly peerAttestation?: HostOobPeerAttestation
+    /** Whether a broker capture bound cut the callback's echo scan (a cut control may hide its echo). */
+    readonly echoScan: EgressEchoScan
+  }[]
+  readonly observedUntilMs: number
+  /** The run's host-attested OOB target scope: a lab admits only its live target containers' callbacks. */
+  readonly targetScope: OobTargetScope
 }
 
-/** Whether `f`'s request carried `token`; `null` when its header plane is unrecorded (unknowable). */
-const carries = (f: Readonly<HostExchangeFact>, token: string): boolean | null =>
-  f.requestHeaders === null
-    ? null
-    : [f.pathAndQuery, ...Object.values(f.requestHeaders), f.rawRequestBody ?? ''].some(v =>
-        v.toLowerCase().includes(token),
-      )
+/** A host fact whose request header plane was recorded: an egress row's wire text is never read off an absent plane. */
+type RecordedRequestFact = WithRecordedRequestPlane<Readonly<HostExchangeFact>>
+const headerLines = (headers: Readonly<Record<string, string>>): string =>
+  Object.entries(headers)
+    .map(([k, v]) => `${k}: ${v}\r\n`)
+    .join('')
+/** The host-recorded request as HTTP/1.1 wire text (request line, headers, blank line, body). */
+const egressWire = (f: RecordedRequestFact): string =>
+  `${f.method} ${f.pathAndQuery} HTTP/1.1\r\n${headerLines(f.requestHeaders)}\r\n${f.rawRequestBody ?? ''}`
+const egressReply = (f: Readonly<HostExchangeFact>): string =>
+  `HTTP/1.1 ${f.status ?? 0}\r\n${headerLines(f.responseHeaders)}\r\n${f.rawResponseBody ?? ''}`
+const safeMs = (ms: number): number | null => (Number.isSafeInteger(ms) ? ms : null)
+
+/** EVERY host-recorded round exchange as a kernel egress row (request binding, host spans, wire and reply planes). */
+export function egressTranscriptOf(
+  transcript: OutboundCanaryAssembly['transcript'],
+): EgressExchange[] {
+  return transcript.map(({ actorId, fact: f }): EgressExchange => {
+    const { origin, method, pathAndQuery, requestHeaders, rawRequestBody } = f
+    return {
+      ...{ exchangeId: f.exchangeId, actorId, startedAt: safeMs(factStartMs(f)) },
+      request: {
+        origin,
+        method,
+        pathAndQuery,
+        requestHeaders,
+        ...(rawRequestBody ? { requestBody: rawRequestBody } : {}),
+      },
+      ...{ endedAt: safeMs(factEndMs(f)), wire: egressWire(f), reply: egressReply(f) },
+    }
+  })
+}
 
 /**
- * Live host OOB collector custody over the run's canary broker: carriers are broker-minted tokens the broker
- * attributes to `runId`; receipts are its run-scoped callbacks; issued-at / attribution come from the session's
- * host-recorded exchange log. `nowMs` is the broker's receipt clock: each carrier watch closes on it.
+ * Every drained broker callback as a kernel hit. A callback is `hmacVerified` only when its lab egress preamble HMAC
+ * attests THIS run AND the shared `peerAttestationAdmits` admits it under the run's target scope (a lab: only its live
+ * target containers, never the runner, browser or lab proxy). The echo is an attested-preamble claim, so a
+ * preamble-less callback never admits, even on a `direct` target.
  */
-export function hostOobCollectorFromBroker(
-  broker: HostOobBrokerView,
-  runId: string,
-  sessionExchanges: () => readonly Readonly<HostExchangeFact>[],
-  targetScope: OobTargetScope,
-  nowMs: () => number = Date.now,
-): HostOobCollectorCustody {
+export function egressHitsOf(
+  a: Pick<OutboundCanaryAssembly, 'runId' | 'targetScope' | 'callbacks'>,
+): EgressCallbackHit[] {
+  return a.callbacks.map((c): EgressCallbackHit => ({
+    ...{ token: c.token, tokenRunId: a.runId, receivedAtMs: c.receivedAtMs },
+    hmacVerified:
+      c.peerAttestation?.kind === 'attested' &&
+      peerAttestationAdmits(c.peerAttestation, a.runId, a.targetScope),
+    echoes: c.watchedSecretEchoes ?? [],
+    echoScan: c.echoScan,
+  }))
+}
+
+/**
+ * The kernel `egress_exfil` input from host custody only. An owner canary's owner is the persona of the FIRST recorded
+ * exchange that carried it (principal_b = the owner, principal_a = the caller's own: a self-secret); an unsent one is
+ * no mint. Hits are `egressHitsOf`; every callback is drained from the broker's run-scoped records (`tokenRunId`); the
+ * kernel re-checks every causal premise itself.
+ */
+export function assembleOutboundCanaryInput(a: OutboundCanaryAssembly): EgressExfilInput {
+  const firstCarrier = (plaintext: string): string | undefined =>
+    a.transcript.find(e => egressWire(e.fact).toLowerCase().includes(plaintext.toLowerCase()))
+      ?.actorId
+  const mints = a.victimCanaries.flatMap((plaintext): EgressWatchedMint[] => {
+    const carrier = firstCarrier(plaintext)
+    if (carrier === a.victim.actorId) return [{ owner: 'principal_b', plaintext }]
+    return carrier === a.attacker.actorId ? [{ owner: 'principal_a', plaintext }] : []
+  })
+  const transcript = egressTranscriptOf(a.transcript)
+  const hits = egressHitsOf(a)
   return {
-    runId,
-    targetScope,
-    hmacKey: collectorKey(broker),
-    carriersIn: brokerCarriers,
-    addressClass: () => broker.addressClass(),
-    listenerDropsBetween: (openMs, closeMs) => broker.listenerDropsBetween(openMs, closeMs),
-    custodyOf: token => {
-      const role = broker.carrierRoleOf(token, runId)
-      const check = broker.checkCanary(token, { runId })
-      if (role === null || !check.found) return null
-      const session = sessionExchanges()
-      // An unrecorded request plane may have sent the token at any time: its send window is unattested.
-      if (session.some(f => carries(f, token) === null)) return null
-      const sent = session
-        .filter(f => carries(f, token) === true)
-        .map(factStartMs)
-        .filter(Number.isSafeInteger)
-      if (sent.length === 0) return null
-      const sentinel = broker.redirectSentinelOf(token, runId)
-      return {
-        role,
-        issuedAtMs: Math.min(...sent),
-        sends: sent.length,
-        observedUntilMs: nowMs(),
-        hits: check.hits.flatMap(h =>
-          typeof h.timestamp === 'number' && Number.isSafeInteger(h.timestamp)
-            ? [{ protocol: h.protocol, receivedAtMs: h.timestamp, ...oobEchoFields(h) }]
-            : [],
-        ),
-        receipts: boundaryReceipts(check.hits),
-        ...(sentinel
-          ? {
-              redirectSentinel: {
-                token: sentinel,
-                receipts: boundaryReceipts(broker.checkCanary(sentinel, { runId }).hits),
-              },
-            }
-          : {}),
-      }
-    },
+    ...{ runId: a.runId, attackerActorId: a.attacker.actorId, victimActorId: a.victim.actorId },
+    ...{ attackerTenant: a.attacker.tenant, victimTenant: a.victim.tenant, mints, transcript },
+    ...{ probe: a.probe, control: a.control, hits, observedUntilMs: a.observedUntilMs },
   }
-}
-
-/**
- * A broker hit's digest-only echo + egress preamble verdict, carried as recorded (absent stays absent), and whether a
- * capture bound cut its echo scan (`echoScan`).
- */
-export const oobEchoFields = (h: ReturnType<HostOobBrokerView['checkCanary']>['hits'][number]) => ({
-  ...(h.watchedSecretEchoes ? { watchedSecretEchoes: h.watchedSecretEchoes } : {}),
-  ...(h.peerAttestation ? { peerAttestation: h.peerAttestation } : {}),
-  echoScan: callbackEchoScanCut(h.capture) ? ('cut' as const) : ('whole' as const),
-})
-
-/** The one minted token an `egress_exfil` arm carries (`null`: none or several, never a guess). */
-export function egressArmToken(
-  f: Readonly<HostExchangeFact> | undefined,
-  tokens: readonly string[],
-) {
-  if (!f || f.requestHeaders === null) return null
-  const carried = tokens.filter(t => carries(f, t) === true)
-  return carried.length === 1 ? carried[0]! : null
 }

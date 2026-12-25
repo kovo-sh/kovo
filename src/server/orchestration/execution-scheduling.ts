@@ -11,7 +11,7 @@ import {
   scheduleFinalReport as scheduleOobFinalReport,
   type OobDrainOptions,
   type OobDrainResult,
-} from './assignments/oob-drain.ts'
+} from './assignments/report-finalizer.ts'
 import { claimAssignment, reapOrphanedRunningAssignments } from '../assignment-claim.ts'
 import { settleOrReport } from '../run-disposers.ts'
 import { defaultWorkerConcurrency, maxWorkerConcurrency } from '../../domain.ts'
@@ -26,9 +26,12 @@ export async function drainPendingOob(
   ctx: ExecutionContext,
   runOrId: Pick<Run, 'id'> | string,
   options: OobDrainOptions = {},
+  signal?: AbortSignal,
 ): Promise<OobDrainResult> {
   const runId = typeof runOrId === 'string' ? runOrId : runOrId.id
-  const result = await drainRelayOob(ctx.canaryBroker, runId, options)
+  using lease = ctx.oobDrain.begin(runId)
+  const bound = signal ? AbortSignal.any([signal, lease.signal]) : lease.signal
+  const result = await drainRelayOob(ctx.canaryBroker, runId, bound, options)
   ctx.lastOobDrain.set(runId, result)
   ctx.safeEvent(
     runId,
@@ -45,9 +48,9 @@ export function scheduleFinalReport(ctx: ExecutionContext, run: Run): void {
     {
       storage: ctx.storage,
       relay: ctx.canaryBroker,
-      draining: ctx.verificationDraining,
+      coordinator: ctx.oobDrain,
       lastDrain: ctx.lastOobDrain,
-      drain: (runId, signal) => ctx.drainPendingOob(runId, signal ? { signal } : {}),
+      drain: (runId, signal) => ctx.drainPendingOob(runId, {}, signal),
       spawn: (label, fn) => ctx.spawnRunTask(run.id, label, fn),
       onFinalized: finalizedRunId => {
         try {

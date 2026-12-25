@@ -5,7 +5,7 @@
 import type { Grant } from '../../boundary/transport/broker.ts'
 import type { DerivedCapabilityVault } from '../../boundary/custody/derived.ts'
 import type { ExecCoordinatorTask } from '../exec-exchange.ts'
-import type { OobDrainResult } from './oob-drain.ts'
+import type { OobDrainResult } from './report-finalizer.ts'
 
 // ============================================================================
 // Unified per-run orchestration state (Move O5: replaces 40+ parallel Maps/Sets)
@@ -26,7 +26,6 @@ export interface RunOrchestrationState {
   // Auth / vault (lab targets are owned by LabRunner, keyed by run id)
   runAuthStarted?: string
   runAuthInFlight?: AbortController
-  verificationDraining: boolean
   capabilityVault?: DerivedCapabilityVault
   // Staging isolation
   stagingTaggedMutations?: number
@@ -41,16 +40,9 @@ export interface RunOrchestrationState {
 export function createRunOrchestrationState(runId: string): RunOrchestrationState {
   return {
     runId,
-    verificationDraining: false,
     circuitNotified: new Set(),
   }
 }
-
-export type RunBooleanField = NonNullable<
-  {
-    [K in keyof RunOrchestrationState]-?: RunOrchestrationState[K] extends boolean ? K : never
-  }[keyof RunOrchestrationState]
->
 
 export type RunOptionalField = NonNullable<
   {

@@ -10,7 +10,7 @@
 import type { ProjectorSettle } from '../../oracle-module-contract.ts'
 import { assertNever } from '../../../../run-status.ts'
 import { settleEconomicConservation } from '../../prove-conservation-producer.ts'
-import type { ProveOobRoundAttestation } from '../../prove-oob-custody.ts'
+import type { ProveOobRoundAttestation } from '../../oob/custody-session.ts'
 import { settleCrossSiteRound } from '../../prove-cross-site-settlement.ts'
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'

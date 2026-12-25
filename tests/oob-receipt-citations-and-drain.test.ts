@@ -24,16 +24,18 @@ import { signHostRecord, type HostTranscriptEntry } from '../src/server/composit
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import { attestRoundOobCustody } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { attestRoundOobCustody } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { proofReceiptSchema } from '../src/server/proof-receipt.ts'
 import type { TerminalOraclePointerRef } from '../src/server/terminal-oracle-registry.ts'
 import {
   drainOobRound,
-  OOB_DIRECT_TARGET,
   oobRoundDrainReject,
+} from '../src/server/verify/coding-prove/oob/custody-session.ts'
+import {
+  OOB_DIRECT_TARGET,
   peerAttestationAdmits,
   type OobTargetScope,
-} from '../src/server/verify/coding-prove/oob-round-drain.ts'
+} from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import type {
   ProveOobCallback,
   ProveOobCustodyPort,
@@ -42,19 +44,19 @@ import type {
 import {
   openOobDrainWindow,
   PROVE_OOB_DRAIN_WINDOW,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+} from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import {
   settleTerminalOracle,
   type TerminalEvidenceExchange,
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
+import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
-  assembleOobCustodyFromTrace,
   hostOobCollectorFromBroker,
   type HostOobBrokerView,
   type HostOobCarrierCustody,
   type HostOobCollectorCustody,
   type HostOobPeerAttestation,
-} from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+} from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -376,6 +378,9 @@ function fakePort(
   targetScope: OobTargetScope = OOB_DIRECT_TARGET,
 ) {
   const drains: { tokens: readonly string[]; deadlineMs: number }[] = []
+  /** What the broker holds on `tokens` at a snapshot (a read past every deadline). */
+  const callbacksOn = (tokens: readonly string[]) =>
+    answer(tokens, { deadlineMs: 0, signal: AbortSignal.abort() })
   const port = {
     kind: 'bound',
     internalSentinel: () => ({ kind: 'unavailable', reason: 'not_bound' }),
@@ -384,10 +389,13 @@ function fakePort(
       drains.push({ tokens, deadlineMs: bound.deadlineMs })
       return answer(tokens, bound)
     },
-    collector: () => collector ?? assert.fail('the drain never reads the collector itself'),
+    snapshot: () =>
+      collector
+        ? { ...collector, capturedAtMs: Date.now(), callbacksOn }
+        : assert.fail('the drain never takes the snapshot itself'),
     targetScope,
   } as unknown as BoundPort
-  return { port, drains }
+  return { port, drains, callbacksOn }
 }
 
 const mint = (token: string, base: string): ProveOobMint => ({
@@ -407,27 +415,26 @@ const cb = (token: string, receivedAtMs: number): ProveOobCallback => ({
 })
 
 async function drainWith(
-  port: BoundPort,
+  { port, callbacksOn }: Pick<ReturnType<typeof fakePort>, 'port' | 'callbacksOn'>,
   armMints: readonly ProveOobMint[],
   probeOrigin: string,
-  watch: { observedUntilMs: number } | null = { observedUntilMs: 1 },
+  custody: 'held' | 'missing' = 'held',
 ) {
   using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(2_000)
-  let watchClosed = 0
+  let captures = 0
   const t0 = Date.now()
   const out = await drainOobRound({
     port,
     armMints,
-    roundTokens: armMints.map(m => m.token),
     probeOrigin,
     drain: openOobDrainWindow(AbortSignal.timeout(5_000)),
-    closeWatch: () => {
-      watchClosed++
-      return watch
+    capture: () => {
+      captures++
+      return custody === 'held' ? { callbacks: callbacksOn(armMints.map(m => m.token)) } : null
     },
     settle: { run: () => 'settled', pendingMs: () => null },
   })
-  return { out, watchClosed, elapsedMs: Date.now() - t0 }
+  return { out, captures, elapsedMs: Date.now() - t0 }
 }
 
 /** A booted lab's scope: forwarder `http://127.0.0.1:3000`, app + worker sidecar containers (never the proxy). */
@@ -443,8 +450,8 @@ const labScope = (
 
 describe('round-close OOB drain', () => {
   it('a host-loopback base and a non-loopback target with no callback over the whole window settle unroutable', async () => {
-    const { port, drains } = fakePort(() => [])
-    const { out, watchClosed } = await drainWith(port, LOOPBACK_ARMS, 'http://app-a.lab.test:3000')
+    const fake = fakePort(() => [])
+    const { out, captures } = await drainWith(fake, LOOPBACK_ARMS, 'http://app-a.lab.test:3000')
     assert.deepEqual(out, {
       kind: 'unroutable',
       loopbackBases: ['http://127.0.0.1:7001'],
@@ -454,22 +461,28 @@ describe('round-close OOB drain', () => {
     const [code, hint] = oobRoundDrainReject(out)
     assert.equal(code, 'oob_callback_base_unroutable')
     assert.match(hint, /127\.0\.0\.1:7001.*app-a\.lab\.test:3000.*KOVO_CANARY_PUBLIC_URL/)
-    assert.equal(drains.length, 2, 'the bounded arm drain, then the post-watch re-read')
-    assert.notEqual(drains[0]?.deadlineMs, 0, 'the whole registered window is waited out first')
-    assert.equal(watchClosed, 1)
+    assert.equal(fake.drains.length, 1, 'one bounded arm drain; the verdict reads the snapshot')
+    assert.notEqual(
+      fake.drains[0]?.deadlineMs,
+      0,
+      'the whole registered window is waited out first',
+    )
+    assert.equal(captures, 1)
   })
 
-  it('a host-local target by LAN IP or *.localhost with an async callback drains it (no zero-wait verdict)', async () => {
+  it('a host-local target by LAN IP or *.localhost with an async callback fake.drains it (no zero-wait verdict)', async () => {
     for (const origin of ['http://192.168.1.20:3000', 'http://app.localhost:3000']) {
       // The callback lands only once the bounded drain waits: a zero-wait read would see nothing.
-      const { port, drains } = fakePort((tokens, bound) =>
-        bound.deadlineMs === 0 && drains.length === 1 ? [] : tokens.map(t => cb(t, 9)),
-      )
-      const { out, watchClosed } = await drainWith(port, LOOPBACK_ARMS, origin)
+      const fake = fakePort(tokens => (fake.drains.length === 0 ? [] : tokens.map(t => cb(t, 9))))
+      const { out, captures } = await drainWith(fake, LOOPBACK_ARMS, origin)
       assert.equal(out.kind, 'drained', origin)
       assert.ok(out.kind === 'drained' && out.callbacks.length >= 1, origin)
-      assert.notEqual(drains[0]?.deadlineMs, 0, `${origin}: the first read is the bounded drain`)
-      assert.equal(watchClosed, 1)
+      assert.notEqual(
+        fake.drains[0]?.deadlineMs,
+        0,
+        `${origin}: the first read is the bounded drain`,
+      )
+      assert.equal(captures, 1)
     }
   })
 
@@ -485,23 +498,23 @@ describe('round-close OOB drain', () => {
         'http://app-a.lab.test',
       ],
     ] as const) {
-      const { port, drains } = fakePort((tokens, bound) =>
+      const fake = fakePort((tokens, bound) =>
         bound.deadlineMs === 0 ? [] : tokens.map(t => cb(t, 9)),
       )
-      const { out } = await drainWith(port, arms, origin)
+      const { out } = await drainWith(fake, arms, origin)
       assert.equal(out.kind, 'drained', origin)
-      assert.equal(drains[0]?.deadlineMs !== 0, true, 'first read is the bounded drain')
+      assert.equal(fake.drains[0]?.deadlineMs !== 0, true, 'first read is the bounded drain')
     }
   })
 
   it('drained callbacks come back in host receipt order, independent of broker poll order', async () => {
-    const { port } = fakePort(() => [
+    const fake = fakePort(() => [
       cb('tok-p', 30),
       cb('tok-c', 10),
       cb('tok-b', 30),
       cb('tok-a', 20),
     ])
-    const { out } = await drainWith(port, LOOPBACK_ARMS, 'http://127.0.0.1:3000')
+    const { out } = await drainWith(fake, LOOPBACK_ARMS, 'http://127.0.0.1:3000')
     assert.ok(out.kind === 'drained')
     assert.deepEqual(
       out.callbacks.map(c => `${c.receivedAtMs}:${c.token}`),
@@ -510,21 +523,21 @@ describe('round-close OOB drain', () => {
   })
 
   it('no broker custody over the probe token rejects oob_probe_custody_missing after the drain', async () => {
-    const { port, drains } = fakePort(tokens => tokens.map(t => cb(t, 1)))
-    const { out } = await drainWith(port, LOOPBACK_ARMS, 'http://127.0.0.1:3000', null)
+    const fake = fakePort(tokens => tokens.map(t => cb(t, 1)))
+    const { out } = await drainWith(fake, LOOPBACK_ARMS, 'http://127.0.0.1:3000', 'missing')
     assert.deepEqual(out, { kind: 'custody_missing' })
     assert.equal(
       out.kind === 'custody_missing' && oobRoundDrainReject(out)[0],
       'oob_probe_custody_missing',
     )
-    assert.equal(drains.length, 1, 'no post-watch re-read without a watch')
+    assert.equal(fake.drains.length, 1)
   })
 })
 
 describe('round-close OOB drain: lab scope and the one re-settle loop', () => {
   it('a lab target with no egress relay fails fast oob_callback_base_unroutable (no broker read, no wait)', async () => {
-    const { port, drains } = fakePort(() => [cb('tok-p', 5)], null, labScope('absent'))
-    const { out, watchClosed } = await drainWith(port, LOOPBACK_ARMS, 'http://127.0.0.1:3000')
+    const fake = fakePort(() => [cb('tok-p', 5)], null, labScope('absent'))
+    const { out, captures } = await drainWith(fake, LOOPBACK_ARMS, 'http://127.0.0.1:3000')
     assert.deepEqual(out, {
       kind: 'lab_unrelayed',
       bases: ['http://127.0.0.1:7001'],
@@ -534,29 +547,32 @@ describe('round-close OOB drain: lab scope and the one re-settle loop', () => {
     const [code, hint] = oobRoundDrainReject(out)
     assert.equal(code, 'oob_callback_base_unroutable')
     assert.match(hint, /127\.0\.0\.1:3000 is a lab container.*KOVO_CANARY_RELAY_SOCKET/)
-    assert.equal(drains.length, 0, 'no drain-window wait')
-    assert.equal(watchClosed, 0)
+    assert.equal(fake.drains.length, 0, 'no drain-window wait')
+    assert.equal(captures, 0)
   })
 
-  it('a relayed lab target, or an origin outside the lab, drains normally', async () => {
+  it('a relayed lab target, or an origin outside the lab, fake.drains normally', async () => {
     for (const [scope, origin] of [
       [labScope('bound'), 'http://127.0.0.1:3000'],
       [labScope('absent'), 'http://127.0.0.1:4999'],
     ] as const) {
-      const { port } = fakePort(tokens => tokens.map(t => cb(t, 9)), null, scope)
-      const { out } = await drainWith(port, LOOPBACK_ARMS, origin)
+      const fake = fakePort(tokens => tokens.map(t => cb(t, 9)), null, scope)
+      const { out } = await drainWith(fake, LOOPBACK_ARMS, origin)
       assert.equal(out.kind, 'drained', origin)
     }
   })
 
   it('the drain re-settles while the settlement still needs control-watch time inside its window', async () => {
-    const { port } = fakePort(tokens => tokens.map(t => cb(t, 9)))
+    const { port, callbacksOn } = fakePort(tokens => tokens.map(t => cb(t, 9)))
     using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(2_000)
     const run = async (pendingMs: (n: number) => number | null) => {
       let runs = 0
       const out = await drainOobRound({
-        ...{ port, armMints: LOOPBACK_ARMS, roundTokens: ['tok-p', 'tok-c'] },
-        ...{ probeOrigin: 'http://127.0.0.1:3000', closeWatch: () => ({ observedUntilMs: 1 }) },
+        ...{ port, armMints: LOOPBACK_ARMS },
+        ...{
+          probeOrigin: 'http://127.0.0.1:3000',
+          capture: () => ({ callbacks: callbacksOn(['tok-p', 'tok-c']) }),
+        },
         drain: openOobDrainWindow(AbortSignal.timeout(5_000)),
         settle: { run: () => ++runs, pendingMs },
       })
@@ -581,12 +597,13 @@ function attestArmsRound(
   port: BoundPort,
   round: ReturnType<typeof oobArmsRound>,
   drain: ReturnType<typeof openOobDrainWindow>,
+  rung: Parameters<typeof attestRoundOobCustody>[0]['rung'] = { kind: 'script' },
 ) {
   const recordedRefs = round.log.orderedExchanges().map(f => f.exchangeId)
   return attestRoundOobCustody({
     ...{ port, runId: RUN, oracle: 'oob_custody', mode: undefined, mints: round.mints },
     evidence: { kind: 'recorded', factLog: round.log, recordedIds: new Set(recordedRefs) },
-    ...{ recordedRefs, readbackRefs: [], drain },
+    ...{ recordedRefs, readbackRefs: [], drain, rung },
     // The round's monotonic host order: one send / done tick pair per recorded exchange.
     hostOrder: id => {
       const i = recordedRefs.indexOf(id)
@@ -618,8 +635,22 @@ describe('attestRoundOobCustody: one round drain', () => {
       probeOrigin: 'http://app-a.lab.test:3000',
     })
     assert.equal(oobRoundDrainReject(out.witness)[0], 'oob_callback_base_unroutable')
-    assert.equal(drains.length, 2, 'the bounded arm drain, then the post-watch re-read')
+    assert.equal(drains.length, 1, 'one bounded arm drain; the verdict reads the snapshot')
     assert.notEqual(drains[0]?.deadlineMs, 0, 'the whole registered window is waited out first')
+  })
+
+  it('a minted rung awaits only its own carrier, never an earlier one that stayed silent', async () => {
+    const round = oobArmsRound(ATTESTED)
+    const { port, drains } = fakePort(() => [], round.collector)
+    using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(50)
+    const drain = openOobDrainWindow(AbortSignal.timeout(5_000))
+    const minted: ProveOobMint = { token: 'tok-rung', carrier: 'json', value: 'http://b/tok-rung' }
+    await attestArmsRound(port, round, drain)
+    await attestArmsRound(port, round, drain, { kind: 'minted', mint: minted })
+    assert.deepEqual(
+      drains.map(d => d.tokens),
+      [[LIVE], ['tok-rung']],
+    )
   })
 
   it('every attest of a round drains inside its ONE window (never a fresh window per attest)', async () => {

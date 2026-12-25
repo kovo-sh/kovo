@@ -20,7 +20,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-c60-oob-custody-window-fp'
 const ORACLE_FILE = 'src/server/kernel/oracles/oob-custody.ts'
 const TIER_FILE = 'src/server/kernel/causal/adapters/oob-boundary-tier.ts'
-const ASSEMBLY_FILE = 'src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+const ASSEMBLY_FILE = 'src/server/verify/coding-prove/oob/causal-assembly.ts'
 interface Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'

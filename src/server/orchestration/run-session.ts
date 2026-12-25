@@ -87,7 +87,10 @@ import {
 } from '../runtime/lab/lab-db-scope-kovo.ts'
 import { bindLabDbSnapshotPort } from '../runtime/lab/lab-db-snapshot-binding.ts'
 import { isAttachableOrigin } from '../runtime/lab/target-log-reader.ts'
-import { OOB_DIRECT_TARGET, type OobTargetScope } from '../verify/coding-prove/oob-round-drain.ts'
+import {
+  OOB_DIRECT_TARGET,
+  type OobTargetScope,
+} from '../verify/coding-prove/oob/custody-snapshot.ts'
 import { backfillRoleDenialLedgerFromPhase0 } from '../verify/coding-prove/live-role-denial-backfill.ts'
 import {
   classifyPreflightTargetHealth,

@@ -1,9 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import {
-  cancelOobDrainForRun,
-  isDeletedRunRaceError,
-  isOobDrainActive,
-} from '../core/ports/oob-drain.ts'
+import { isDeletedRunRaceError, type OobDrainCoordinator } from '../core/ports/oob-drain.ts'
 import {
   deriveRunActivity,
   isActivelyExecutingRunStatus,
@@ -43,6 +39,8 @@ export interface DeleteExecutionControl {
     },
   ) => Promise<{ tasksTimedOut?: number } | null>
   isRunTrackedActive: (runId: string) => boolean
+  /** Which runs' reports still wait on late callbacks, and the abort a stop / delete sends them. */
+  oobDrain: Pick<OobDrainCoordinator, 'isFinalizing' | 'cancel'>
   /** R7: drop per-run state retained past `disposeRun` (OOB carriers/custody/drain summary) once the rows are deleted. */
   forgetDeletedRun: (runId: string) => void
 }
@@ -70,7 +68,7 @@ function getRunDeleteActivity(
       countOf('running_lab_container'),
       exec.getLabTargetHandle(runId) || labRunner.getTarget(runId) ? 1 : 0,
     ),
-    oobDrainActive: isOobDrainActive(runId),
+    oobDrainActive: exec.oobDrain.isFinalizing(runId),
     trackedActiveTasks: exec.isRunTrackedActive(runId),
   })
 }
@@ -104,7 +102,7 @@ async function stopRunsBeforeDelete(
 ): Promise<void> {
   const timedOutRuns = new Set<string>()
   for (const runId of runIds) {
-    cancelOobDrainForRun(runId)
+    exec.oobDrain.cancel(runId)
     try {
       const current = db.run(runId)
       if (!isTerminalRunStatus(current.status)) {
@@ -162,7 +160,7 @@ export async function deleteRunWithActiveGuard(
   if (needsStop && input.stopActive) {
     await stopRunsBeforeDelete(db, exec, labRunner, [input.runId], input.waitTimeoutMs)
   } else {
-    cancelOobDrainForRun(input.runId)
+    exec.oobDrain.cancel(input.runId)
     const report = await exec.disposeRun(input.runId, {
       terminalState: 'canceled',
       reason: 'run deleted',
@@ -221,7 +219,7 @@ export async function deleteProjectWithActiveGuard(
       ? allRunIds.filter(id => !blockedRunIds.includes(id))
       : allRunIds
   for (const runId of remainingRunIds) {
-    cancelOobDrainForRun(runId)
+    exec.oobDrain.cancel(runId)
     const report = await exec.disposeRun(runId, {
       terminalState: 'canceled',
       reason: 'project deleted',

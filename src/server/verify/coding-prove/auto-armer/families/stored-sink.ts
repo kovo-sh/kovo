@@ -300,7 +300,7 @@ async function armStep(
       return port.seal(sub)
     }
     case 'retrigger_as':
-      // An outbound-callback trigger: the OOB host arms own it (`prove-oob-escalation.ts`), never a browser round.
+      // An outbound-callback trigger: the OOB host arms own it (`oob/custody-session.ts`), never a browser round.
       return null
     default:
       return assertNever(step, 'StoredSinkStep')

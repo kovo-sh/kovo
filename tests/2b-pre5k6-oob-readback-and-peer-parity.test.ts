@@ -26,7 +26,7 @@ import { createKernel } from '../src/server/kernel/index.ts'
 import {
   OOB_DIRECT_TARGET,
   type OobTargetScope,
-} from '../src/server/verify/coding-prove/oob-round-drain.ts'
+} from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import {
   brokerCanaryOf,
   buildOobCustodyCausalRequest,

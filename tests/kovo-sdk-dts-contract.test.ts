@@ -27,7 +27,7 @@ import {
 import { personaPreamble } from '../src/server/verify/coding-prove/oracle-spec-persona-preamble.ts'
 import { MINT_CONTRACT } from '../src/server/verify/coding-prove/prove-mint-contract.ts'
 import { canaryMintFormatOf } from '../src/server/verify/coding-prove/prove-mint-formats.ts'
-import { oobMintCarrierOf } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { oobMintCarrierOf } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import {
   CANONICAL_PROVE_ORACLES,
   describeOracles,

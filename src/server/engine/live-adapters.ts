@@ -51,7 +51,7 @@ import {
 import { LIVE_DENIAL_LEDGER_BROWSER_UNATTESTED_DROPPED } from './live-role-denial-alive.ts'
 import { createBrowserVisitRecorder } from './live-browser-visit-recorder.ts'
 import { llmConcurrencyGovernorTotals } from '../runtime/llm/llm-concurrency-governor.ts'
-import { bindBrokerOobCustody } from '../verify/coding-prove/prove-oob-custody.ts'
+import { bindBrokerOobCustody } from '../verify/coding-prove/oob/carrier-mint.ts'
 import type { HostExchangeCustodyMeta } from './exchange-custody-helpers.ts'
 import type { V9Option7ExecutionSeam, V9SeamLlm } from './index.ts'
 import {

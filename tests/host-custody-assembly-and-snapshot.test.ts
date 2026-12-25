@@ -2,7 +2,7 @@
  * Rung-1 loopback (< 5s): unified host OOB custody assembly over one drain window, anchored on the broker clock.
  *
  *   - `openOobDrainWindow` is the one drain window every OOB settlement opens: a single deadline anchor, one signal
- *     raced with the round's effective signal, and a post-watch re-read under that same signal.
+ *     raced with the round's effective signal.
  *   - A real loopback canary broker bound through `bindBrokerOobCustody`: the drain returns as soon as the carried
  *     token calls back, a cancelled round never waits out the drain, and the collector closes each carrier watch on
  *     the broker's own receipt clock (the clock that stamps its hits).
@@ -16,19 +16,19 @@ import { after, before, describe, it } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import '../src/server/storage/oob-relay.ts'
-import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import {
-  bindBrokerOobCustody,
   openOobDrainWindow,
   PROVE_OOB_DRAIN_MS,
   PROVE_OOB_DRAIN_WINDOW,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+} from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
 import {
   recordKernelCall,
   replayKernelRecord,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 
 const TARGET = 'http://127.0.0.1:4999'
 const DRAIN_MS = 1_500
@@ -85,9 +85,6 @@ describe('one OOB drain window per settling round', () => {
     // The control watch keeps the registered window: the narrowed callback await never cuts it.
     const controlRemainingMs = drain.controlWatch.remainingMs()
     assert.ok(controlRemainingMs <= PROVE_OOB_DRAIN_MS && controlRemainingMs > DRAIN_MS)
-    // The post-watch re-read is a single read under the SAME signal, never a fresh window.
-    assert.equal(drain.reread.deadlineMs, 0)
-    assert.equal(drain.reread.signal, drain.bound.signal)
     assert.equal(drain.bound.signal.aborted, false)
     round.abort(new Error('round cancelled'))
     assert.equal(drain.bound.signal.aborted, true)
@@ -127,7 +124,30 @@ describe('bound broker custody: drain, abort and broker-clock watch close', () =
     assert.deepEqual(await port.drainOobEvents([silent.token], drain.bound), [])
     // kovo-cap: timer-contract:OOB_DRAIN_CANCELLED_ROUND (never waits out the window under test)
     assert.ok(Date.now() - started < DRAIN_MS / 2)
-    assert.deepEqual(await port.drainOobEvents([silent.token], drain.reread), [])
+  })
+
+  it('one snapshot reads every round token at one instant; a later callback only shows in the next one', async () => {
+    const runId = 'custody-atomic-snapshot'
+    const port = bindBrokerOobCustody(broker, runId, TARGET, OOB_DIRECT_TARGET, brokerNow)
+    if (port.kind !== 'bound') assert.fail('expected a bound port')
+    const inert = port.mintOobCallback('inert', SECRET_READBACK_REPLY)
+    const live = port.mintOobCallback('live', SECRET_READBACK_REPLY)
+    const unsent = port.mintOobCallback('live', SECRET_READBACK_REPLY)
+    const facts = trace(runId, inert.value, live.value).orderedExchanges()
+    const tokens = [inert.token, live.token, unsent.token]
+    const before = port.snapshot(tokens, facts)
+    assert.equal((await fetch(live.value)).status, 200)
+    for (const t of [inert.token, live.token])
+      assert.equal(before.custodyOf(t)?.observedUntilMs, before.capturedAtMs)
+    assert.deepEqual(before.callbacksOn(tokens), [], 'a snapshot never changes')
+    assert.deepEqual(before.custodyOf(live.token)?.hits, [])
+    const after = port.snapshot(tokens, facts)
+    assert.deepEqual(
+      after.callbacksOn(tokens).map(c => c.token),
+      [live.token],
+    )
+    assert.equal(after.custodyOf(unsent.token), null, 'an unsent mint has no carrier custody')
+    assert.throws(() => after.callbacksOn(['never-in-the-round']), /outside its round/)
   })
 
   it('closes every carrier watch on the broker receipt clock, never the host clock', () => {
@@ -137,7 +157,7 @@ describe('bound broker custody: drain, abort and broker-clock watch close', () =
     const inert = port.mintOobCallback('inert', SECRET_READBACK_REPLY)
     const live = port.mintOobCallback('live', SECRET_READBACK_REPLY)
     const log = trace(runId, inert.value, live.value)
-    const watch = port.collector(() => log.orderedExchanges()).custodyOf(live.token)
+    const watch = port.snapshot([], log.orderedExchanges()).custodyOf(live.token)
     assert.ok(watch !== null)
     assert.ok(watch.observedUntilMs >= Date.now() + BROKER_SKEW_MS - 1_000)
   })
@@ -152,7 +172,7 @@ describe('assembled oob_custody kernel input replays losslessly through the KIS 
     const live = port.mintOobCallback('json', SECRET_READBACK_REPLY)
     const log = trace(runId, inert.value, live.value)
     assert.equal((await fetch(live.value)).status, 200)
-    const collector = port.collector(() => log.orderedExchanges())
+    const collector = port.snapshot([], log.orderedExchanges())
     const { request } = assembleOobCustodyFromTrace(
       'ssrf',
       log.orderedExchanges(),

@@ -19,7 +19,7 @@ import {
   type OobAddressClassAttestation,
   directInternalRefused,
 } from '../src/server/kernel/support/oob-custody-trigger.ts'
-import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
   assertOobBoundaryPinCausal,
   causalOobVerdict,

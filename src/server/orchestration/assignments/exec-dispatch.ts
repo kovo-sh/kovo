@@ -10,7 +10,6 @@ import {
   extractPrefixedRunId,
   makeBackedMap,
   makeBackedSet,
-  type RunBooleanField,
   type RunOptionalField,
   type RunOrchestrationState,
   type RunSubSetField,
@@ -134,28 +133,6 @@ export class RunOrchestrationStateStore {
       clear: () => {
         for (const state of byRun.values()) (state as unknown as Record<string, unknown>)[field] = undefined
       },
-    })
-  }
-
-  /** Live `Set<runId>` projection over a boolean flag of `RunOrchestrationState`. */
-  setView(field: RunBooleanField): Set<string> {
-    const byRun = this.byRun
-    return makeBackedSet({
-      *values() { for (const [runId, state] of byRun.entries()) if (state[field]) yield runId },
-      size() {
-        let n = 0
-        for (const state of byRun.values()) if (state[field]) n += 1
-        return n
-      },
-      has: runId => Boolean(byRun.get(runId)?.[field]),
-      add: runId => { this.ensure(runId)[field] = true },
-      delete: runId => {
-        const state = byRun.get(runId)
-        if (!state || !state[field]) return false
-        state[field] = false
-        return true
-      },
-      clear: () => { for (const state of byRun.values()) state[field] = false },
     })
   }
 

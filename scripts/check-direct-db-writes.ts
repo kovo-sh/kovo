@@ -60,7 +60,7 @@ export const BASELINE_DIRECT_DB_WRITES: Readonly<Record<string, number>> = Objec
   'src/server/boundary/auth/browser-session-auth.ts': 1,
   'src/server/boundary/custody/vault.ts': 3,
   'src/server/boundary/transport/canary-broker.ts': 3,
-  'src/server/orchestration/assignments/oob-drain.ts': 1,
+  'src/server/orchestration/assignments/report-finalizer.ts': 1,
   'src/server/run-actor.ts': 3,
   'src/server/runtime/llm/model-settings.ts': 7,
 })

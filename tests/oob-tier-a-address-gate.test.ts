@@ -14,7 +14,7 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { evaluateTerminalOracle } from '../src/server/terminal-oracle-registry.ts'
-import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
   assertOobBoundaryPinCausal,
   causalOobVerdict,

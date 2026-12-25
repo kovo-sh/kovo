@@ -24,7 +24,7 @@ import '../src/server/storage/oob-relay.ts'
 import {
   PROVE_OOB_DRAIN_MS,
   PROVE_OOB_DRAIN_WINDOW,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+} from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 type TargetMode = 'vulnerable' | 'clean' | 'blind'

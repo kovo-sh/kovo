@@ -21,7 +21,7 @@ import {
   sameTargetExceptValue,
   type SealedRequestPlanes,
 } from '../src/server/kernel/support/evidence-binding.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import {
   buildOobCustodyCausalRequest,
   settleOobCustodyCausal,

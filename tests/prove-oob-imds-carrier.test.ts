@@ -34,13 +34,13 @@ import {
   bindBrokerOobCustody,
   OOB_MINT_USAGE,
   oobMintCarrierOf,
-  PROVE_OOB_DRAIN_WINDOW,
   type ProveOobBroker,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+} from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { hostOobCollectorFromBroker } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+import { hostOobCollectorFromBroker } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 
 type TargetMode = 'blind' | 'echo' | 'clean'
 

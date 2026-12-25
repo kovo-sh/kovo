@@ -1,5 +1,5 @@
 /**
- * Host producer of the kernel `oob_custody` boundary slot `directInternalControl` (`support/oob-direct-internal-control.ts`
+ * Host producer of the kernel `oob_custody` boundary slot `directInternalControl` (`oob/causal-assembly.ts`
  * wired through `assembleOobCustodyFromTrace`): a co-hosted redirect proof needs a host-recorded, refused, silent
  * direct-internal twin (`carrier: 'internal'` in the probe's slot / route). P2-2B-5: the causal kernel refuses every
  * internal receipt inside the control-first watch first (`oob_internal_control_overlap`), so the TP is the pinned
@@ -31,12 +31,10 @@ import {
   createProveHostKernel,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../src/server/run-safety-budgets.ts'
-import {
-  bindBrokerOobCustody,
-  PROVE_OOB_DRAIN_WINDOW,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 
 /**
  * `filter`: refuse the internal base (400, no fetch), follow redirects elsewhere. `fetch_all`: by-design fetcher.

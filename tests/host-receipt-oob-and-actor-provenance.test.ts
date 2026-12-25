@@ -25,7 +25,7 @@ import {
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import '../src/server/storage/oob-relay.ts'
 import { Store } from '../src/server/store.ts'
-import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { confirmedCvssOf } from '../src/server/verify/confirmed-finding-copy.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'

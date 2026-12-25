@@ -8,10 +8,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  drainOobRound,
-  OOB_DIRECT_TARGET,
-} from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { drainOobRound } from '../src/server/verify/coding-prove/oob/custody-session.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import type {
   ProveOobCallback,
   ProveOobCustodyPort,
@@ -21,12 +19,12 @@ import {
   openOobDrainWindow,
   PROVE_OOB_DRAIN_MS,
   PROVE_OOB_DRAIN_WINDOW,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
-import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
+} from '../src/server/verify/coding-prove/oob/custody-session.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
   pendingControlWatchMs,
   type OobTriggerLineage,
-} from '../src/server/verify/coding-prove/support/oob-trigger-lineage.ts'
+} from '../src/server/verify/coding-prove/oob/trigger-lineage.ts'
 
 type BoundPort = Extract<ProveOobCustodyPort, { kind: 'bound' }>
 
@@ -49,12 +47,12 @@ function heldLegPort(callback: ProveOobCallback): BoundPort {
     mintOobCallback: () => assert.fail('no mint in a drain test'),
     drainOobEvents: async (tokens: readonly string[]) =>
       tokens.includes(callback.token) ? [callback] : [],
-    collector: () => assert.fail('the drain never reads the collector itself'),
+    snapshot: () => assert.fail('the drain never takes the snapshot itself'),
     targetScope: OOB_DIRECT_TARGET,
   } as unknown as BoundPort
 }
 
-/** The round as assembled at each settle: the broker watch over the probe token closes NOW (a fresh collector read). */
+/** The round as assembled at each settle: the broker watch over the probe token closes NOW (a fresh snapshot). */
 function settledProbe(startedAtMs: number, hitMs: number) {
   const lineage: OobTriggerLineage = { kind: 'first_order' }
   const input = {
@@ -75,8 +73,8 @@ async function drainHeldLeg(roundSignal: AbortSignal) {
   let settles = 0
   const out = await drainOobRound({
     ...{ port: heldLegPort(callback as ProveOobCallback), armMints: [probeMint] },
-    ...{ roundTokens: [probeMint.token], probeOrigin: 'https://app-a.example', drain },
-    closeWatch: () => ({ observedUntilMs: Date.now() }),
+    ...{ probeOrigin: 'https://app-a.example', drain },
+    capture: () => ({ callbacks: [callback as ProveOobCallback] }),
     settle: {
       run: () => (settles++, settledProbe(startedAtMs, hitMs)),
       pendingMs: pendingControlWatchMs,

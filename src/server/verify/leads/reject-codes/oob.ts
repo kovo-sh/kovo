@@ -1,7 +1,7 @@
 import type { OracleRejectCodes } from './types.ts'
 
 /**
- * `oob_custody` causal reasons the OOB settlement (`prove-oob-custody.ts`) relays as its machine code: the adapter's
+ * `oob_custody` causal reasons the OOB settlement (`oob/custody-session.ts`) relays as its machine code: the adapter's
  * sealed-arm / control-twin / stored-window gates (`kernel/causal/adapters/non-authz-causal-adapter.ts`), the
  * `oob_callback` leaf (`kernel/causal/effects/oob-blind-exec-effect.ts`) and its K4 boundary tier
  * (`kernel/causal/adapters/oob-boundary-tier.ts`), plus the host OOB settlement codes.

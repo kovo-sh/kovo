@@ -32,7 +32,7 @@ export type PlantingWriteViewerBinding =
 
 /**
  * Commit shape of a non-read exchange; `null` = refused, or a non-PRG redirect (an auth bounce stored nothing). Shared
- * with the OOB stored-flow create (`prove-oob-escalation.ts`).
+ * with the OOB stored-flow create (`oob/custody-session.ts`).
  */
 export function plantingWriteCommitOf(e: RecordedProveExchange): PlantingWriteCommit | null {
   if (isHttp2xx(e.status)) return 'accepted_2xx'
