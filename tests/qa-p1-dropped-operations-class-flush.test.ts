@@ -108,7 +108,7 @@ describe('dropped-operations: world-graph-openapi declared operations', () => {
 })
 
 describe('dropped-operations: declared id-shaped literal paths', () => {
-  const ORIGIN = 'http://app-a.test'
+  const ORIGIN = 'https://app-a.example.com'
   const LITERALS = [
     '/auth/disable-2fa',
     '/auth/enable-2fa',
@@ -119,7 +119,7 @@ describe('dropped-operations: declared id-shaped literal paths', () => {
     openapi: '3.0.0',
     paths: Object.fromEntries([...LITERALS, '/files/{fileId}'].map(p => [p, { post: {} }])),
   })
-  const grant = { canRead: (origin: string) => origin === ORIGIN } as Grant
+  const grant = { canRead: (origin: string) => origin === ORIGIN } as unknown as Grant
   const signal = new AbortController().signal
 
   const withRun = async (
