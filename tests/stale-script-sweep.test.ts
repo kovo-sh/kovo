@@ -85,8 +85,9 @@ interface Verdict {
   path: string
   beacon?: string
   reason?: string
+  dueAt?: string
   reasons?: string[]
-  tests?: string[]
+  also?: string[]
 }
 interface Report {
   repo: string
@@ -147,6 +148,10 @@ describe('static callers', () => {
       'scripts/jobs/two.sh': 'echo two\n',
       'scripts/kept.sh': '#!/bin/sh\n# @keep-rare: yearly key rotation\necho\n',
       'scripts/kept-empty.sh': '#!/bin/sh\n# @keep-rare:\necho\n',
+      'archive/plans/old.md': 'Run `scripts/archived-doc.mts`.\n',
+      'docs/archive/ops.md': 'Run `scripts/live-doc.mts`.\n',
+      'scripts/archived-doc.mts': TOOL,
+      'scripts/live-doc.mts': TOOL,
       'scripts/shared.mts': TOOL,
       'scripts/tested.mts': TOOL,
       'scripts/fast-test-timings.json': '{"files":{"scripts/idle.mts":1}}\n',
@@ -176,6 +181,10 @@ describe('static callers', () => {
     alive('scripts/kept.sh')
     assert.equal(sweep.state('scripts/kept-empty.sh'), 'watch')
   })
+  it('a doc under the top-level archive/ does not hold; any other doc does', () => {
+    assert.equal(sweep.state('scripts/archived-doc.mts'), 'watch')
+    sweep.held('scripts/live-doc.mts', /^doc-reference: app-a:docs\/archive\/ops\.md$/)
+  })
   it('a test that also covers a live module is a caller; a dedicated one is not', () => {
     alive('scripts/shared.mts')
     assert.equal(sweep.state('scripts/tested.mts'), 'watch')
@@ -203,8 +212,35 @@ describe('beacon lifecycle', () => {
         'assert __doc__ == "Doc."\nsys.exit(7)\n',
     },
   }
+  // Hand-formatted on purpose: only the entries may change.
+  const BASELINE = `{
+  "files": {
+    "scripts/solo.mjs": { "n": [1, 2] },
+    "scripts/live.mts":   1,
+    "tests/solo.test.ts": 2
+  },
+  "deep": [{ "only": ["scripts/solo.d.mts"] }],
+  "list": ["scripts/a.mts", "scripts/solo.mjs", "scripts/solo.mjs.map/x", "scripts/used-long-ago.mts"]
+}
+`
+  const PRUNED = `{
+  "files": {
+    "scripts/live.mts":   1
+  },
+  "deep": [{ "only": [] }],
+  "list": ["scripts/a.mts", "scripts/solo.mjs.map/x"]
+}
+`
+  const OTHER_BASELINE = '{"b":1,   "a":["other/scripts/solo.mjs"]}'
   let sweep: Sweep
   let mainBefore: string
+
+  const date = (daysAgo: number): string => new Date(NOW - daysAgo * DAY).toISOString().slice(0, 10)
+  const archived = (path: string): string => {
+    const { branch } = sweep.repos.find(r => r.repo === 'land-15d')!.applied!
+    const table = git('land-15d', NOW, 'show', `${branch}:scripts/archived-scripts.md`)
+    return table.split('\n').find(line => line.startsWith(`${path} |`))!
+  }
 
   before(() => {
     repo('land-6d', { 'scripts/six.mts': TOOL })
@@ -221,8 +257,14 @@ describe('beacon lifecycle', () => {
       'tests/solo.test.ts': "import '../scripts/solo.mjs'\n",
       'scripts/used-here.mts': TOOL,
       'scripts/used-there.mts': TOOL,
+      'scripts/used-long-ago.mts': TOOL,
+      'scripts/odd-entry.mts': TOOL,
       'scripts/leased.mts': TOOL,
       'scripts/edited.sh': 'echo\n',
+      'scripts/edited-long-ago.sh': '# Edited.\necho\n',
+      'scripts/one-baseline.json': BASELINE,
+      'scripts/other-baseline.json': OTHER_BASELINE,
+      'scripts/odd-baseline.json': '{ "keys": ["scripts/odd-entry.mts::main"] }\n',
       'scripts/gains-caller.mts': TOOL,
     })
     repo('by-import', { 'scripts/imported.mts': TOOL })
@@ -242,9 +284,9 @@ describe('beacon lifecycle', () => {
       git(name, at, 'branch', '-q', '-D', applied!.branch)
     }
 
-    const row = (path: string) =>
-      `${JSON.stringify({ path, repo: 'land-15d', ts: new Date(NOW - DAY).toISOString(), host: 'qa' })}\n`
-    writeFileSync(ledger, row('scripts/used-here.mts'))
+    const row = (path: string, days = 1) =>
+      `${JSON.stringify({ path, repo: 'land-15d', ts: new Date(NOW - days * DAY).toISOString(), host: 'qa' })}\n`
+    writeFileSync(ledger, row('scripts/used-here.mts') + row('scripts/used-long-ago.mts', 8))
     put(root, { 'hosts/node-a/.config/kovo/script-usage.jsonl': row('scripts/used-there.mts') })
     const imported = spawnSync(process.execPath, ['-e', "import('./scripts/imported.mts')"], {
       cwd: join(root, 'by-import'),
@@ -252,9 +294,12 @@ describe('beacon lifecycle', () => {
     })
     assert.equal(imported.status, 0)
 
-    const edited = readFileSync(join(root, 'land-15d/scripts/edited.sh'), 'utf8')
+    const append = (path: string) => ({
+      [path]: `${readFileSync(join(root, 'land-15d', path), 'utf8')}echo more\n`,
+    })
+    commit('land-15d', NOW - 9 * DAY, append('scripts/edited-long-ago.sh'))
     commit('land-15d', NOW - DAY, {
-      'scripts/edited.sh': `${edited}echo more\n`,
+      ...append('scripts/edited.sh'),
       'package.json': '{"scripts":{"x":"node scripts/gains-caller.mts"}}\n',
     })
     git('land-15d', NOW, 'worktree', 'add', '-q', '-b', 'agents/x', join(root, 'worker'))
@@ -271,20 +316,35 @@ describe('beacon lifecycle', () => {
   })
   it('a doc mention holds the script', () =>
     sweep.held('scripts/in-doc.mts', /^doc-reference: land-15d:docs\/ops\.md$/))
-  it('a ledger row on this host or a pool host blocks deletion and removes the beacon', () => {
-    for (const path of ['scripts/used-here.mts', 'scripts/used-there.mts']) {
-      assert.equal(sweep.state(path), 'unwatch')
-      assert.match(sweep.of(path)!.reason!, /^needs-caller-or-keep-rare/)
-    }
+  it('a recent use on this host or a pool host holds the script and keeps the beacon', () => {
     const { branch } = sweep.repos.find(r => r.repo === 'land-15d')!.applied!
-    assert.equal(git('land-15d', NOW, 'show', `${branch}:scripts/used-here.mts`), TOOL.trim())
+    for (const path of ['scripts/used-here.mts', 'scripts/used-there.mts']) {
+      assert.deepEqual(sweep.of(path), {
+        state: 'held',
+        path,
+        beacon: 'none',
+        reasons: [`used ${date(1)}`],
+      })
+      assert.match(git('land-15d', NOW, 'show', `${branch}:${path}`), /\[stale-watch\]/)
+    }
+  })
+  it('a use older than the window no longer holds', () => {
+    assert.equal(sweep.state('scripts/used-long-ago.mts'), 'due')
+    assert.match(archived('scripts/used-long-ago.mts'), new RegExp(`\\| ${date(8)} \\|`))
   })
   it('a script that gained a caller loses its beacon', () =>
     assert.equal(sweep.state('scripts/gains-caller.mts'), 'unwatch'))
-  it('an active lease or a later edit holds the script', () => {
-    sweep.held('scripts/leased.mts', /^active-lease: scripts\/leased\.mts$/)
-    sweep.held('scripts/edited.sh', /^changed-after-beacon$/)
+  it('an active lease holds the script', () =>
+    sweep.held('scripts/leased.mts', /^active-lease: scripts\/leased\.mts$/))
+  it('an edit restarts the clock; the script is due one window later', () => {
+    assert.equal(sweep.state('scripts/edited.sh'), 'watch')
+    const dueAt = Date.parse(sweep.of('scripts/edited.sh')!.dueAt!)
+    assert.equal(dueAt, Math.floor((NOW + 6 * DAY) / 1000) * 1000)
+    assert.equal(sweep.state('scripts/edited-long-ago.sh'), 'due')
+    assert.match(archived('scripts/edited-long-ago.sh'), new RegExp(`none since ${date(9)}`))
   })
+  it('a baseline mention that is not an entry of the path holds the script', () =>
+    sweep.held('scripts/odd-entry.mts', /^baseline-entry: scripts\/odd-baseline\.json$/))
   it('a beaconed module run through another entry point holds the script', () =>
     sweep.held('scripts/imported.mts', /^unattributed-use$/))
 
@@ -303,7 +363,7 @@ describe('beacon lifecycle', () => {
     )
   })
 
-  it('--apply deletes the script with its test and declaration; the archive row restores it', () => {
+  it('--apply deletes the script, its test, declaration and baseline entries; the archive row restores it', () => {
     const { applied } = sweep.repos.find(r => r.repo === 'land-15d')!
     const [, deletion, archive] = applied!.commits.map(c => c.sha)
     assert.equal(applied!.commits.length, 3)
@@ -311,21 +371,33 @@ describe('beacon lifecycle', () => {
     assert.equal(git('land-15d', NOW, 'status', '--porcelain'), '')
     assert.deepEqual(
       git('land-15d', NOW, 'show', '--name-only', '--format=', deletion!).split('\n'),
-      ['scripts/solo.d.mts', 'scripts/solo.mjs', 'tests/solo.test.ts'],
+      [
+        'scripts/edited-long-ago.sh',
+        'scripts/one-baseline.json',
+        'scripts/solo.d.mts',
+        'scripts/solo.mjs',
+        'scripts/used-long-ago.mts',
+        'tests/solo.test.ts',
+      ],
     )
-    const row = git('land-15d', NOW, 'show', `${archive}:scripts/archived-scripts.md`)
-      .split('\n')
-      .at(-1)!
-    const since = new Date(NOW - 15 * DAY).toISOString().slice(0, 10)
-    assert.equal(row, `scripts/solo.mjs | none since ${since} | ${deletion} | Solo / tool.`)
+    assert.equal(git('land-15d', NOW, 'rev-parse', applied!.branch), archive)
+    const also = ['scripts/solo.d.mts', 'tests/solo.test.ts']
+    const row = archived('scripts/solo.mjs')
+    assert.equal(
+      row,
+      `scripts/solo.mjs | none since ${date(15)} | ${deletion} | Solo / tool. (also: ${also.join(', ')})`,
+    )
 
     git('land-15d', NOW, 'checkout', '-q', applied!.branch)
     assert.ok(!existsSync(join(root, 'land-15d/scripts/solo.mjs')))
-    git('land-15d', NOW, 'checkout', `${deletion}^`, '--', 'scripts/solo.mjs')
-    assert.match(
-      readFileSync(join(root, 'land-15d/scripts/solo.mjs'), 'utf8'),
-      /export const solo = 1/,
-    )
+    const text = (path: string) => readFileSync(join(root, 'land-15d', path), 'utf8')
+    assert.equal(text('scripts/one-baseline.json'), PRUNED)
+    assert.equal(text('scripts/other-baseline.json'), OTHER_BASELINE)
+
+    const listed = /\(also: (.*)\)$/.exec(row)![1]!.split(', ')
+    git('land-15d', NOW, 'checkout', `${deletion}^`, '--', 'scripts/solo.mjs', ...listed)
+    for (const path of ['scripts/solo.mjs', ...also])
+      assert.equal(text(path).trim(), git('land-15d', NOW, 'show', `main:${path}`), path)
   })
 
   for (const [path, { cmd, mark }] of Object.entries(runs))

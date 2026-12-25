@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // @keep-rare: weekly sweep started by the operator or a routine outside this repo
 /**
- * stale-script-sweep: retires scripts nobody calls. It first plants a one-line usage beacon; when the beacon has been
- * on `main` for the whole window and no host logged a run, it deletes the script and archives how to restore it.
+ * stale-script-sweep: retires scripts nobody calls. It first plants a one-line usage beacon; when the script
+ * then sits on `main` unedited for a whole window and no host logged a run in it, it is deleted and archived.
  *
  *   node scripts/stale-script-sweep.mts [--repo <path>]... [--system-dir <dir>]... [--json] [--apply]
  *
@@ -13,7 +13,7 @@
  *                 touches main. Needs an explicit --repo.
  *
  * States: `watch` (beacon planned or running), `due` (deleted by --apply), `held` (kept, with the reason), `unwatch`
- * (gained a caller or was used: its beacon is removed). Everything is read from the committed `main` of each repo.
+ * (gained a caller or `@keep-rare`: its beacon is removed). Everything is read from the committed `main` of each repo.
  * Policy: lib/stale-sweep-plan.mts. Caller rules: lib/stale-sweep-callers.mts.
  * Exit: 0 ok | 1 a repo, registry or git step failed | 2 bad usage.
  */
@@ -24,10 +24,10 @@ import { hasBeacon } from './lib/stale-sweep-beacon.mts'
 import { findCallers } from './lib/stale-sweep-callers.mts'
 import { planRepo, type Verdict } from './lib/stale-sweep-plan.mts'
 import {
-  beaconLandings,
   readLedgers,
   readRepo,
   readSystem,
+  watchStarts,
   type HostLedger,
 } from './lib/stale-sweep-sources.mts'
 
@@ -58,7 +58,7 @@ function describe(verdict: Verdict): string {
     case 'watch':
       return `${verdict.path}  (${verdict.dueAt === null ? 'beacon to plant' : `due ${verdict.dueAt}`})`
     case 'due':
-      return [verdict.path, ...verdict.tests.map(t => `+ ${t}`)].join('  ')
+      return [verdict.path, ...verdict.also.map(t => `+ ${t}`)].join('  ')
     case 'held':
       return `${verdict.path}  held:${verdict.reasons.join('; ')}`
     case 'unwatch':
@@ -121,9 +121,10 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
       const verdicts = planRepo({
         repo: repo.name,
         sweptRepos: names,
+        files: repo.files,
         callers: facts,
         beaconed: new Set(beaconed),
-        landings: beaconLandings(repo, beaconed),
+        watchStarts: watchStarts(repo, beaconed),
         ledgers,
         systemProblems: system.problems,
         leases: leases.activeLeaseFilesTruncated ? null : new Set(leases.activeLeaseFiles),
