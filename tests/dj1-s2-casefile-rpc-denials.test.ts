@@ -3,7 +3,7 @@
  *
  *   TP-1: an RPC-over-GET 403 for the probed object arriving AFTER an unrelated-id 403 on the same route is retained
  *         (full query kept) and chosen for the case file; a same-principal second credential's 403 on a third RPC of
- *         the same object reaches the case file with its own party; the operator `roleLabel` is rendered as `label=`.
+ *         the same object reaches the case file with its own party; the operator `roleLabel` is rendered as `unverified_config_label=`.
  *   Clean twin: a public resource where every sibling read is served (2xx) to every persona yields zero denials, and
  *         an other-tenant persona's refusal never reaches the actor's case file (0 fabricated), while every same-tenant
  *         peer's refusal (lower-ranked included, with its own role and rank) does as a raw host fact.
@@ -121,7 +121,7 @@ test('TP-1: the probed-object RPC 403 after an unrelated 403 is kept; cross-cred
   const doc = docOf(facts)
   assert.equal(doc.observedDenials.length, 2, 'one refusal per route and refused persona')
   const actor = doc.actor === 'none' ? assert.fail('persona actor') : doc.actor
-  assert.equal(actor.roleLabel, 'Project Maintainer')
+  assert.equal(actor.unverifiedConfigLabel, 'Project Maintainer')
   const rpc = doc.observedDenials.find(d => d.operation === 'GET /api/rpc/doc.history')!
   assert.deepEqual(rpc.refused.party, actor)
   assert.equal(
@@ -132,14 +132,14 @@ test('TP-1: the probed-object RPC 403 after an unrelated 403 is kept; cross-cred
   const token = doc.observedDenials.find(d => d.operation === 'GET /api/rpc/doc.comments')!
   assert.notEqual(token.refused.party.persona, actor.persona)
   assert.equal(token.refused.party.tenant, actor.tenant)
-  assert.equal(token.refused.party.role, 'member')
-  assert.equal(token.refused.party.roleLabel, 'Project Maintainer (API token)')
+  assert.equal(token.refused.party.unverifiedConfigRole, 'member')
+  assert.equal(token.refused.party.unverifiedConfigLabel, 'Project Maintainer (API token)')
   assert.equal(token.refused.status, 403)
 
   const text = projectDefenseCaseFile(doc)
   assert.match(
     text,
-    /^actor: persona=P\d+ tenant=T\d+ role=member rank=\d+ label="Project Maintainer"$/m,
+    /^actor: persona=P\d+ tenant=T\d+ unverified_config_role=member unverified_config_rank=\d+ unverified_config_label="Project Maintainer"$/m,
   )
   assert.ok(
     text.includes(encodeURIComponent('"target-1"')),
@@ -151,7 +151,7 @@ test('TP-1: the probed-object RPC 403 after an unrelated 403 is kept; cross-cred
   )
   assert.match(
     text,
-    /refused: persona=P\d+ [^\n]*label="Project Maintainer \(API token\)" path="\/api\/rpc\/doc\.comments[^"]*" status=403/,
+    /refused: persona=P\d+ [^\n]* unverified_config_label="Project Maintainer \(API token\)" path="\/api\/rpc\/doc\.comments[^"]*" status=403/,
   )
   for (const handle of [...PERSONAS.keys()])
     assert.ok(!text.includes(handle), `case file leaks ${handle}`)
@@ -175,7 +175,7 @@ test('clean twin: a public resource served to everyone yields zero denials; othe
   const facts = observedDenialIndexOf({ rows: nonPeer, routes: ROUTES, personas: PERSONAS })(lead)
   assert.equal(facts.length, 2, 'both refusals are indexed run-wide')
   assert.deepEqual(
-    docOf(facts).observedDenials.map(d => d.refused.party.role),
+    docOf(facts).observedDenials.map(d => d.refused.party.unverifiedConfigRole),
     ['viewer'],
     'only the same-tenant refusal reaches the actor case file (rank never suppresses it)',
   )
@@ -187,7 +187,7 @@ test('clean twin: a public resource served to everyone yields zero denials; othe
   ]
   const up = observedDenialIndexOf({ rows: superior, routes: ROUTES, personas: PERSONAS })(lead)
   assert.deepEqual(
-    docOf(up).observedDenials.map(d => d.refused.party.role),
+    docOf(up).observedDenials.map(d => d.refused.party.unverifiedConfigRole),
     ['owner'],
   )
 })

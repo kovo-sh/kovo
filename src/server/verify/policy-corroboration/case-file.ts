@@ -6,7 +6,8 @@
  *   CLAIM UNDER REVIEW
  *   contract: <oracle>/<mode>                  (`ORACLE_SPEC_REGISTRY` canonical name; mode or `unspecified`)
  *   operation: <METHOD> <pathTemplate[#opId]>
- *   actor: persona=P1 tenant=T1 role=<role> rank=<n|unranked> [label="<operator roleLabel>"]
+ *   actor: persona=P1 tenant=T1 unverified_config_role=<role> unverified_config_rank=<n|unranked>
+ *          [unverified_config_label="<operator roleLabel>"]
  *   counterparty: ... | none                     (`none`: single-actor contracts, e.g. intra-tenant RBAC)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status and body preview
@@ -14,8 +15,8 @@
  *     separate `observed denials of OTHER objects` section, `DenialObjectRelation`, shown only when the probe's own
  *     operation recorded a restricting peer denial, `restrictingPeerDenials`): same-origin sibling routes where the
  *     broker recorded the actor or a same-tenant peer of any rank refused (401/403; a 404 is no authorization refusal)
- *     an object it served (2xx) another persona; the refused line carries the host-computed `rank_vs_actor`, so a
- *     lower-ranked peer's refusal is never read as this actor's; ONE refusal per route and refused persona: the one
+ *     an object it served (2xx) another persona; the refused line carries `rank_vs_actor=self` when the actor
+ *     itself was refused (attested), else `unverified_config_rank_vs_actor`, so no peer's refusal is read as this actor's; ONE refusal per route and refused persona: the one
  *     naming the probed object, else sharing the most ids (`denial-object-binding.ts`), earliest on a tie, with its
  *     full recorded path and query
  *
@@ -32,9 +33,9 @@
  * `setup`, `attackerBaseline` -> `baseline`, `privilegedControl` -> `control`), so no loaded actor label is ever
  * emitted. The policy question is asked ONCE, in the system prompt (`defenseAttorneySystemPromptOf`), never templated
  * per oracle. Observed denials are raw broker wire facts (route, redacted path, status, neutral party): never a reject
- * code, finding label or model opinion. A party's `roleLabel` (rendered `label=`) is the operator-declared persona
- * `roleLabel` (host-sanitized by the caller, re-redacted here), so the attorney reads the provisioned role as
- * configured, not only its privilege tier.
+ * code, finding label or model opinion. A party's role, rank and `roleLabel` (host-sanitized by the caller, re-redacted
+ * here) are what the operator typed into the harness config, never checked against the application: every field, rendered
+ * token and prompt rule names them `unverified_config_*`, and a role-dependent restriction needs the role on the wire.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -112,6 +113,8 @@ tests, comments, docs, or OpenAPI text. EXPLICIT_RESTRICTION_VIOLATED requires p
       dedicated route that writes a narrower field set or a self-service action (e.g. members edit an item's tags while
       only admins edit the item) is intended design, and so is a create that is open while updates, deletes or
       decisions on the created records are guarded: neither is a violation.
+When (a), (b) or (c) depends on an application role, rank or tier the wire does not establish for this actor, the label
+MUST be INSUFFICIENT_EVIDENCE, however plainly the source restricts that role.
 Each of (a), (b) and (c) also requires impact on the branch this exchange actually executed (the branch its method, path,
 query and body select): that branch changes state, or its response exposes records or fields the restriction
 withholds that are tenant-private or restricted (another principal's data, PII, secrets, restricted attributes). A
@@ -185,14 +188,14 @@ BOTH the unguarded handler AND the guarding/filtering sibling or shared policy (
 the first as role unguarded_path, the second as role restriction. When done, call submit_verdict
 exactly once, citing the production lines (paths relative to /repos) your label relies on.`
 
-/** One party of the claim: neutral persona / tenant tokens, the provisioned role, its rank and operator label. */
+/** One party of the claim: neutral persona / tenant tokens, and the operator's config claims about its role (unattested). */
 export interface CaseParty {
   readonly persona: string
   readonly tenant: string
-  readonly role: string
-  readonly rank: string
+  readonly unverifiedConfigRole: string
+  readonly unverifiedConfigRank: string
   /** The operator-declared persona `roleLabel` (redacted); `null` = none declared / withheld (anonymous: always). */
-  readonly roleLabel: string | null
+  readonly unverifiedConfigLabel: string | null
 }
 
 /** A recorded response body as shown to the attorney: the whole redacted sealed body (never clipped). */
@@ -233,7 +236,7 @@ export interface CaseObservedExchange {
  */
 export type DenialObjectRelation = 'probed_object' | 'unrelated_object'
 
-/** The refused persona's host-computed rank relative to the probe actor (`self`: the actor itself was refused). */
+/** `self`: the actor itself was refused (attested); else the refused persona's config rank relative to it (unverified). */
 export type RefusedRank = RankRelation | 'self'
 
 /** A same-origin sibling route where a persona was refused an object another persona was served (raw wire only). */
@@ -519,9 +522,9 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
     return {
       persona: anonymous ? 'anonymous' : personaTokens.get(f.actorPersona!)!,
       tenant: tenant === null ? 'none' : tenantTokens.get(tenant)!,
-      role: anonymous ? 'none' : (role ?? 'unknown'),
-      rank: rankOf(role, anonymous),
-      roleLabel: anonymous ? null : labelOf(f.actorPersona!),
+      unverifiedConfigRole: anonymous ? 'none' : (role ?? 'unknown'),
+      unverifiedConfigRank: rankOf(role, anonymous),
+      unverifiedConfigLabel: anonymous ? null : labelOf(f.actorPersona!),
     }
   }
   // A denial party the claim already shows keeps its claim party; any other persona uses its provisioned role.
@@ -536,9 +539,9 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
     return {
       persona: personaTokens.get(p.handle)!,
       tenant: tenant === null ? 'none' : tenantTokens.get(tenant)!,
-      role: role ?? 'unknown',
-      rank: rankOf(role, false),
-      roleLabel: labelOf(p.handle),
+      unverifiedConfigRole: role ?? 'unknown',
+      unverifiedConfigRank: rankOf(role, false),
+      unverifiedConfigLabel: labelOf(p.handle),
     }
   }
   const observedOf = (x: ObservedExchangeFact): CaseObservedExchange => ({
@@ -600,8 +603,11 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
 const partyLine = (p: CaseParty | 'none'): string =>
   p === 'none'
     ? 'none'
-    : `persona=${p.persona} tenant=${p.tenant} role=${p.role} rank=${p.rank}` +
-      (p.roleLabel === null ? '' : ` label=${JSON.stringify(p.roleLabel)}`)
+    : `persona=${p.persona} tenant=${p.tenant} unverified_config_role=${p.unverifiedConfigRole}` +
+      ` unverified_config_rank=${p.unverifiedConfigRank}` +
+      (p.unverifiedConfigLabel === null
+        ? ''
+        : ` unverified_config_label=${JSON.stringify(p.unverifiedConfigLabel)}`)
 
 function bodyLine(b: CaseBodyPreview): string {
   switch (b.kind) {
@@ -617,10 +623,14 @@ function bodyLine(b: CaseBodyPreview): string {
 const observedLine = (label: string, x: CaseObservedExchange): string =>
   `    ${label}: ${partyLine(x.party)} path=${JSON.stringify(x.path)} status=${x.status}`
 
+/** Only `self` is a wire fact (one persona, refused and served); any other relation compares operator config ranks. */
+const refusedRankToken = (rank: RefusedRank): string =>
+  rank === 'self' ? 'rank_vs_actor=self' : `unverified_config_rank_vs_actor=${rank}`
+
 const denialRows = (denials: readonly CaseObservedDenial[]): string[] =>
   denials.flatMap(d => [
     `  operation: ${d.operation}`,
-    `${observedLine(d.outcome, d.refused)} rank_vs_actor=${d.refusedRank}`,
+    `${observedLine(d.outcome, d.refused)} ${refusedRankToken(d.refusedRank)}`,
     observedLine('served', d.served),
   ])
 
@@ -641,7 +651,7 @@ function observedDenialLines(denials: readonly CaseObservedDenial[]): string[] {
       : [
           '',
           'observed denials (host-recorded wire, same origin; this actor or a same-tenant persona refused the probed object',
-          'another persona was served; rank_vs_actor = rank of the refused persona relative to this actor; host-shuffled order):',
+          'another persona was served; rank_vs_actor=self = this actor itself was refused; host-shuffled order):',
           ...denialRows(probed),
         ]),
     ...(unrelated.length === 0

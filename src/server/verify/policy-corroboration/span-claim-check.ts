@@ -199,8 +199,10 @@ You check a code reviewer's factual claims against the evidence they rest on. Yo
   each step's slot, party, method, path, status and body, the probe included), refusals naming the probed object
   (probedObjectDenials: each refused request names the probed object), refusals of OTHER objects
   (unrelatedObjectDenials: each refused request names a different object) and 404 responses for the probed object
-  (probedObjectNotFound: deleted, absent or hidden, no authorization denial). refusedRank is the refused persona's rank
-  relative to the probe's party (self, lower, equal, higher, unknown).
+  (probedObjectNotFound: deleted, absent or hidden, no authorization denial). refusedRank is self when the
+  probe's own party was refused, else the refused persona's rank relative to it (lower, equal, higher, unknown) by
+  harness configuration. unverifiedConfigRole, unverifiedConfigRank and unverifiedConfigLabel are harness configuration
+  too: they never show the role the application gives a party.
 ${UNTRUSTED_DATA_RULE}
 Report contradicted when a factual assertion in CLAIMS is literally contradicted by the CITED SPANS or the PROBE:
 it says cited lines contain a guard, filter, scope, role check or denial they do not contain, or omit one they
