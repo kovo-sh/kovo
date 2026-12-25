@@ -40,10 +40,7 @@ const DISPATCH_HUBS: ReadonlySet<string> = new Set([
  * (`wire-role-dominance-premise.ts` is NOT here: `oracles/intra_tenant_rbac.projector.ts` reaches it through
  * `kernel/oracles/intra-tenant-rbac-primitives.ts` -> `rbac-dynamic-premise-eval.ts`.)
  */
-const UNWIRED_ALLOWLIST: ReadonlySet<string> = new Set([
-  `${CAUSAL}/effects/retained-read-effect.ts`,
-  `${CAUSAL}/effects/tenancy-canary-effect.ts`,
-])
+const UNWIRED_ALLOWLIST: ReadonlySet<string> = new Set<string>([])
 
 type ImportEdge = { readonly spec: string; readonly names: 'all' | readonly string[] }
 type ReExport = { readonly spec: string; readonly names: 'all' | ReadonlyMap<string, string> }

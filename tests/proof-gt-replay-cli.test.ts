@@ -6,7 +6,7 @@
  * closed-vocabulary TP scenarios: `scripts/proof-gt-distill.mts`); `--jobs N` forked replay is byte-identical to
  * `--jobs 1`; `--write-live-md` defaults to one streamed, heap-bounded replay process (and, when the real bundle is synced, stays under its memory cap); and
  * `scripts/sync-proof-gt-cassettes.sh` rsyncs the bundle to every non-local pool node (ssh/rsync PATH shims).
- * `--compare-tenancy-causal` replays recorded v1 tenancy cassettes through legacy AND the causal effect side by side.
+ * The retired `--compare-tenancy-causal` flag (its causal effect was deleted unwired) is refused as a usage error.
  */
 import assert from 'node:assert/strict'
 import {
@@ -27,14 +27,6 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 import { cassette, MEMBER_FP, OWNER_FP, rbacInput } from './helpers/proof-gt-rbac-cassette.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { evaluateIntraTenantRbac } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import {
-  anonAllowedTwin,
-  corpusTenancyV1Input,
-  missingControlTwin,
-  TENANCY_READ_TP,
-  TENANCY_WRITE_TP,
-  tenancyV1Cassette,
-} from './helpers/legacy-tenancy-v1-cassette.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLI = join(REPO_ROOT, 'scripts', 'proof-gt-replay.mts')
@@ -356,67 +348,13 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     assert.equal(rep.fpP0, 1)
   })
 
-  test('--compare-tenancy-causal: legacy vs causal parity summary over v1 tenancy cassettes', async t => {
+  test('the retired --compare-tenancy-causal flag is refused (usage exit 64)', async t => {
     const dir = scratch(t)
-    const read = corpusTenancyV1Input(TENANCY_READ_TP)
-    const rows = [
-      tenancyV1Cassette('app-b-vuln-read', false, read),
-      tenancyV1Cassette('app-b-vuln-write', false, corpusTenancyV1Input(TENANCY_WRITE_TP)),
-      // Legacy-confirmed finding with no recorded anonymous control: a legacy TP the causal effect cannot reach.
-      tenancyV1Cassette('app-b-vuln-nocontrol', false, missingControlTwin(read)),
-      tenancyV1Cassette('app-b-decoy-public', true, anonAllowedTwin(read)),
-      TP,
-    ]
     const path = join(dir, 'cassettes.jsonl')
-    writeFileSync(path, jsonl(rows))
-    const out = join(dir, 'compare.json')
-    const r = await run(t, [
-      '--cassettes',
-      path,
-      '--compare-tenancy-causal',
-      '--json',
-      out,
-      '--fail-on-fp',
-    ])
-    assert.equal(r.status, 0, r.stderr)
-    const rep = readJson(out)
-    assert.equal(rep.schema, 'proof_gt_tenancy_causal_compare_v1')
-    assert.equal(rep.cassettesLoaded, 5)
-    assert.equal(rep.tenancyCases, 4, 'the RBAC cassette is not a tenancy case')
-    assert.deepEqual([rep.findings, rep.decoys], [3, 1])
-    assert.deepEqual(rep.causal, { confirmedTp: 2, confirmedDecoys: 0 })
-    assert.equal(rep.legacy.confirmedDecoys, 0)
-    assert.equal(rep.gatePassed, true)
-    assert.deepEqual(
-      rep.cases.find((c: { caseId: string }) => c.caseId === 'app-b-vuln-nocontrol'),
-      {
-        caseId: 'app-b-vuln-nocontrol',
-        app: 'app-b',
-        isDecoy: false,
-        legacyConfirmed: true,
-        causalConfirmed: false,
-        causal: 'unmapped:no_anon_control',
-      },
-    )
-    assert.equal(rep.legacy.confirmedTp, 3)
-    assert.deepEqual(rep.legacyTpNotCausal, { 'unmapped:no_anon_control': 1 })
-    assert.match(r.stdout, /legacy-tp-not-causal unmapped:no_anon_control: 1/)
-    assert.match(r.stdout, /tenancyCases=4 findings=3 decoys=1 .*causalTp=2 .*causalFp=0 gate=pass/)
-    assert.doesNotMatch(r.stdout, /FP_DECOY/)
-    // A confirming decoy (the read TP replayed as a decoy) fails --fail-on-fp and is listed.
-    const fpPath = join(dir, 'fp.jsonl')
-    writeFileSync(fpPath, jsonl([...rows, tenancyV1Cassette('app-b-decoy-fp', true, read)]))
-    const fp = await run(t, ['--cassettes', fpPath, '--compare-tenancy-causal', '--fail-on-fp'])
-    assert.equal(fp.status, 1, fp.stdout)
-    assert.match(fp.stdout, /FP_DECOY app-b-decoy-fp legacy=true causal=true/)
-    assert.match(fp.stderr, /0\.0% FP gate failed: 1 tenancy decoy/)
-    // --apps selection applies; the compare mode refuses report-only flags (usage exit 64).
-    const none = await run(t, ['--cassettes', path, '--compare-tenancy-causal', '--apps', 'app-z'])
-    assert.equal(none.status, 0, none.stderr)
-    assert.match(none.stdout, /tenancyCases=0 /)
-    const bad = await run(t, ['--cassettes', path, '--compare-tenancy-causal', '--baseline', out])
-    assert.equal(bad.status, 64, bad.stderr)
-    assert.match(bad.stderr, /does not take --baseline/)
+    writeFileSync(path, jsonl([TP]))
+    const r = await run(t, ['--cassettes', path, '--compare-tenancy-causal'])
+    assert.equal(r.status, 64, r.stderr)
+    assert.match(r.stderr, /compare-tenancy-causal/)
   })
 
   test('fails closed (64 usage, 75 host fault): bad --jobs, replay-process snapshot error, duplicate caseId, truncated gzip', async t => {

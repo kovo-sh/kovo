@@ -11,10 +11,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../../src/server/kernel/support/tenancy-types.ts'
-import {
-  mapTenancyExchanges,
-  stampHostOrderBySeq,
-} from '../../scripts/lib/legacy-tenancy-canary-causal.ts'
+import { mapTenancyExchanges, stampHostOrderBySeq } from './tenancy-exchange-map.ts'
 import {
   ownFkWitnessOf,
   pinRunGrantCustody,
@@ -322,7 +319,6 @@ export function spreadHostOrder(input: TenancyCanaryInput): TenancyCanaryInput {
   return mapTenancyExchanges(input, spreadExchange)
 }
 
-/** Shared with the offline Proof-GT legacy replay (`scripts/lib/legacy-tenancy-canary-causal.ts`). */
 export { stampHostOrderBySeq }
 
 /**

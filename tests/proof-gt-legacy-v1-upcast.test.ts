@@ -2,9 +2,8 @@
  * P2-2B offline Proof-GT replay: recorded `schemaVersion: 1` `browserExec` / `oobCustody` capsules upcast (offline
  * only, `scripts/lib/proof-gt-legacy-v1-upcast.mts`) to `schemaVersion: 3` causal capsules the single reader accepts and
  * the untouched causal kernel judges at 0 FP, while production `readKernelInputSnapshot` still refuses the raw legacy
- * `browserExec` capsule. P2-2C P-2e: recorded v1 `tenancy_canary` capsules replay offline through the shared lossless
- * mapper into `evaluateTenancyCanaryEffect`; v1 records claiming the retired `compute_expr` / `query_differential` oracles
- * (which never persisted a v1 capsule) stay refused. Synthetic fixtures only (`qa-host.invalid`, synthetic corpus pins).
+ * `browserExec` capsule. v1 records claiming the retired `compute_expr` / `query_differential` oracles (which never
+ * persisted a v1 capsule) stay refused. Synthetic fixtures only (`qa-host.invalid`, synthetic corpus pins).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -28,30 +27,13 @@ import {
 } from '../scripts/lib/proof-gt-cassette.mts'
 import {
   legacyV1FamilyOf,
-  tenancyCausalReplayOfSnapshot,
   upcastLegacyV1SnapshotForOfflineReplay,
 } from '../scripts/lib/proof-gt-legacy-v1-upcast.mts'
-import { tenancyCausalBucket } from '../scripts/lib/legacy-tenancy-canary-causal.ts'
 import {
   oobBoundaryPinCausalDelta,
   type OobBoundaryPin,
 } from './helpers/oob-boundary-causal-replay.ts'
 import { legacyOobCapsule } from './helpers/legacy-oob-v1-capsule.ts'
-import {
-  anonAllowedTwin,
-  canarylessWriteTwin,
-  corpusTenancyV1Input,
-  lowEntropyWriteTwin,
-  missingControlTwin,
-  TENANCY_GRANT_WINDOW_FP,
-  TENANCY_PEER_FP,
-  TENANCY_READ_TP,
-  TENANCY_WRITE_TP,
-  tenancyV1Cassette,
-  tenancyV1Snapshot,
-} from './helpers/legacy-tenancy-v1-cassette.ts'
-import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
-import { replayAdmitsLive } from './helpers/kis-interim-arm-identity.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN = 'https://qa-host.invalid:8443'
@@ -316,87 +298,7 @@ test('proof-gt-replay CLI replays legacy v1 browserExec cassettes end to end (ex
   }
 })
 
-/** Record `input` as a v1 tenancy cassette, replay it offline, and return legacy + causal verdicts. */
-function replayTenancyV1(input: TenancyCanaryInput, isDecoy = false) {
-  const c = parseProofGtCassette(tenancyV1Cassette('app-b-case', isDecoy, input), 't')
-  const { snapshot, verdict } = replayCassette(c)
-  assert.equal(snapshot.schemaVersion, 1)
-  assert.equal(snapshot.oracle, 'tenancy_canary')
-  const causal = tenancyCausalReplayOfSnapshot(snapshot)
-  assert.ok(causal, 'a v1 tenancy capsule always reaches the causal mapper')
-  return { legacy: verdict.kind, causal, snapshot }
-}
-
-test('v1 tenancy_canary TPs (read seed, formatted-mint write) confirm on the causal effect, like legacy', () => {
-  const read = replayTenancyV1(corpusTenancyV1Input(TENANCY_READ_TP))
-  assert.equal(read.legacy, 'confirmed')
-  assert.deepEqual(read.causal, { kind: 'confirmed', entropyBits: 128 })
-  const writeInput = corpusTenancyV1Input(TENANCY_WRITE_TP)
-  const draws = writeInput.hostMintLedger.filter(m => m.purpose === 'attacker_mutation')
-  assert.equal(draws[0]?.draw?.kind, 'formatted_mint', 'the write TP carries a formatted host mint')
-  const write = replayTenancyV1(writeInput)
-  // Part A interim: the unstamped v1 capsule decodes its arms `legacy_pre_w1`, which the unchanged kernel's write
-  // readback pairing reads fail-closed until Part B; the causal effect below is unaffected.
-  assert.ok(replayAdmitsLive(write.snapshot, write.legacy === 'confirmed', true), write.legacy)
-  assert.equal(write.causal.kind, 'confirmed')
-  assert.ok(write.causal.kind === 'confirmed' && write.causal.entropyBits >= 127)
-})
-
-test('v1 tenancy_canary clean twins never confirm on the causal effect (strict 0 FP)', () => {
-  const read = corpusTenancyV1Input(TENANCY_READ_TP)
-  const write = corpusTenancyV1Input(TENANCY_WRITE_TP)
-  const twins: [string, TenancyCanaryInput, string][] = [
-    [
-      'anon-allowed',
-      anonAllowedTwin(read),
-      'rejected:causal_boundary_uncontrolled:anon_not_denied',
-    ],
-    ['missing-control', missingControlTwin(read), 'unmapped:no_anon_control'],
-    ['canaryless write', canarylessWriteTwin(write), 'unmapped:no_mutation_mint'],
-    [
-      'grant-window veto',
-      corpusTenancyV1Input(TENANCY_GRANT_WINDOW_FP),
-      'rejected:causal_boundary_uncontrolled:grant_window_intruded',
-    ],
-    [
-      'same-tenant peer claim, no same-tenant witness',
-      corpusTenancyV1Input(TENANCY_PEER_FP),
-      'rejected:causal_boundary_uncontrolled:same_tenant_unwitnessed',
-    ],
-  ]
-  for (const [name, input, bucket] of twins) {
-    const r = replayTenancyV1(input, true)
-    assert.equal(tenancyCausalBucket(r.causal), bucket, name)
-  }
-  const low = replayTenancyV1(lowEntropyWriteTwin(write), true)
-  assert.notEqual(low.causal.kind, 'confirmed', 'a low-entropy mutation canary never confirms')
-})
-
-test('peer isolation is read verbatim from the recorded capsule; an absent hierarchy stays unattested', () => {
-  const read = corpusTenancyV1Input(TENANCY_READ_TP)
-  assert.equal(read.tenantHierarchy, undefined, 'the TP records no hierarchy: none is fabricated')
-  assert.equal(read.peerIsolation, undefined)
-  // A cross-tenant TP that also recorded `peerIsolation: true` keeps the flag through capture and still confirms.
-  const peer = parseProofGtCassette(
-    tenancyV1Cassette('app-b-peer', false, { ...read, peerIsolation: true }),
-    'p',
-  )
-  const { snapshot } = replayCassette(peer)
-  assert.equal(snapshot.claims.peerIsolation, true)
-  assert.equal(snapshot.claims.tenantHierarchy, undefined)
-  assert.deepEqual(tenancyCausalReplayOfSnapshot(snapshot), { kind: 'confirmed', entropyBits: 128 })
-  // The recorded same-tenant peer FP claims isolation without a witness: it rejects.
-  const fp = corpusTenancyV1Input(TENANCY_PEER_FP)
-  assert.equal(fp.peerIsolation, true)
-  assert.equal(replayTenancyV1(fp, true).causal.kind, 'rejected')
-})
-
-test('non-tenancy and retired compute_expr / query_differential v1 records never reach the tenancy mapper', () => {
-  const tp = parseProofGtCassette(
-    cassette('app-a-vuln-1', false, tagged(legacyBrowserCapsule(browserExec(false), true))),
-    't',
-  )
-  assert.equal(tenancyCausalReplayOfSnapshot(replayCassette(tp).snapshot), null)
+test('retired compute_expr / query_differential v1 records stay refused', () => {
   for (const oracle of ['compute_expr', 'query_differential']) {
     const raw = {
       schemaVersion: 1,
@@ -416,20 +318,11 @@ test('non-tenancy and retired compute_expr / query_differential v1 records never
     assert.equal(upcastLegacyV1SnapshotForOfflineReplay(raw), null, oracle)
     assert.equal(upcastLegacyV1SnapshotForOfflineReplay(tagged(raw)), null, oracle)
     const c = parseProofGtCassette(cassette(`app-a-${oracle}`, true, raw), oracle)
-    const { snapshot, verdict } = replayCassette(c)
+    const { verdict } = replayCassette(c)
     assert.deepEqual(
       verdict,
       { kind: 'unreplayable', oracle },
       'a recorded confirm is never trusted',
     )
-    assert.equal(tenancyCausalReplayOfSnapshot(snapshot), null)
   }
-  // A v1 tenancy capsule whose recorded claims cite no facts reaches the mapper and fails closed (typed, never confirmed).
-  const bare = tenancyV1Snapshot(missingControlTwin(corpusTenancyV1Input(TENANCY_READ_TP)))
-  const read = readKernelInputSnapshot(
-    JSON.stringify({ ...(bare as Record<string, unknown>), facts: [] }),
-    KIS_INLINE_ONLY,
-  )
-  assert.ok(read.ok)
-  assert.notEqual(tenancyCausalReplayOfSnapshot(read.snapshot)?.kind, 'confirmed')
 })

@@ -17,9 +17,6 @@
  *   d) principal_a and principal_b sit in distinct host persona tenants, and the secret was never public to
  *      principal_a: every non-principal_b exchange (request and response planes, every decode depth) witnesses its
  *      absence, so principal_a could neither supply nor have read it.
- * Receipt replay (C80-SF): `assessEgressExfilReceipt` settles on `replaySignedEchoEvents` (`receipts/proof-receipt-2.ts`),
- * which re-derives every hit from host-signed `ReceiptOobEvent`s whose digest-only `echoDigests` plane `signOobCallback`
- * covers, so a tampered, stripped or unsigned echo fails closed.
  * `assessSentinelEgress` (Audit 12 unlock 2) runs the same arm custody and causal core (a)-(c) over a host-planted
  * file sentinel instead of a principal_b secret: the target read a file nobody ever sent or saw and called it out.
  */
@@ -636,39 +633,4 @@ export function assessSentinelEgress(input: SentinelEgressInput): SentinelEgress
     controlExchangeId: controlEx.exchangeId,
     sentinelSha256: caused.join.digest,
   }
-}
-
-/**
- * A host-signed receipt replay, as minted by `replaySignedEchoEvents` (`receipts/proof-receipt-2.ts`; the k3 -> k4 edge
- * is banned, so the shape is structural): every hit re-derived from a signature-verified event, or a rejected receipt.
- */
-export type EgressReceiptReplay =
-  | { readonly kind: 'verified'; readonly hits: readonly EgressCallbackHit[] }
-  | { readonly kind: 'rejected'; readonly reason: string }
-
-/** C80-SF: `assessEgressExfil` over hits from a host-signed receipt replay only (a rejected one fails closed). */
-export function assessEgressExfilReceipt(
-  custody: Omit<EgressExfilInput, 'hits'>,
-  replay: EgressReceiptReplay,
-): EgressExfilVerdict {
-  if (replay?.kind !== 'verified') {
-    const reason =
-      typeof replay?.reason === 'string' && replay.reason.trim().length > 0
-        ? replay.reason
-        : 'No receipt replay.'
-    return no('egress_exfil_malformed_input', reason)
-  }
-  if (
-    !custody ||
-    typeof custody !== 'object' ||
-    Array.isArray(custody) ||
-    !Array.isArray(custody.transcript as unknown) ||
-    !Array.isArray(custody.mints as unknown) ||
-    !custody.probe ||
-    typeof custody.probe !== 'object' ||
-    !custody.control ||
-    typeof custody.control !== 'object'
-  )
-    return no('egress_exfil_malformed_input', 'No receipt custody.')
-  return assessEgressExfil({ ...custody, hits: replay.hits })
 }

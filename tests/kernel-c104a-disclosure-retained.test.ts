@@ -1,25 +1,17 @@
 /**
  * @kernel
- * C104a W0-E: the `read_disclosure` serialized-substring admission and the `retained_private_read` effect leaf, each on
- * ONE real sealed fact projection. A `>= 128`-bit host secret served inside an audit-log string confirms only when the
- * four Step 4b invariants hold; the owner-visible clean twin (the viewer already reads the secret elsewhere) and a
- * low-entropy secret reject. A revoked credential's byte-identical replay of a private read confirms retention only
- * against a wire-denied anonymous control, an identical document and a same-principal served revocation.
+ * C104a W0-E: the `read_disclosure` serialized-substring admission on ONE real sealed fact projection. A `>= 128`-bit
+ * host secret served inside an audit-log string confirms only when the four Step 4b invariants hold; the owner-visible
+ * clean twin (the viewer already reads the secret elsewhere) and a low-entropy secret reject.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import { CAUSAL_EFFECT_REGISTRY } from '../src/server/kernel/causal/effects/generated-effects-index.ts'
 import {
   evaluateReadDisclosureEffect,
   type HostSecretMint,
   type ReadDisclosureEffect,
 } from '../src/server/kernel/causal/effects/read-disclosure-effect.ts'
-import {
-  evaluateRetainedReadEffect,
-  type RetainedPrivateReadEffect,
-  type RetainedReadEffectResult,
-} from '../src/server/kernel/causal/effects/retained-read-effect.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
@@ -329,155 +321,5 @@ describe(`C104a W0-E R3-05 review: ${REVIEW_CASE} corpus pin`, () => {
       entropyBits: 128,
       disclosures: 1,
     })
-  })
-})
-
-// ---------------------------------------------------------------------- retained_private_read
-const DOC = '/api/documents/d-7'
-const PRIVATE_DOC = { id: 'd-7', title: 'Q3 board memo', body: 'payroll adjustments 3fa1' }
-const BODY: CodecPath = [{ kind: 'key', key: 'body' }]
-const logout = (who: string, status = 204): Raw => ({
-  method: 'POST',
-  pathAndQuery: '/api/session/logout',
-  requestHeaders: { ...plane(who), 'content-type': 'application/json' },
-  requestBody: '{}',
-  ...res(status, status === 204 ? '' : { ok: true }),
-})
-
-interface RetainedFixture {
-  readonly served?: Raw
-  readonly revocation?: Raw
-  readonly between?: readonly Raw[]
-  readonly replay?: Raw
-  readonly anon?: Raw
-  readonly fieldPath?: CodecPath
-  readonly probe?: 'replay' | 'served'
-}
-/** Viewer read, viewer logout, [between], the viewer's replay, an anonymous read of the target. */
-function retainedCase(f: RetainedFixture = {}): RetainedReadEffectResult {
-  const between = f.between ?? []
-  const s = seal([
-    f.served ?? read('viewer', DOC, 200, PRIVATE_DOC),
-    f.revocation ?? logout('viewer', 200),
-    ...between,
-    f.replay ?? read('viewer', DOC, 200, PRIVATE_DOC),
-    f.anon ?? read(null, DOC, 401, { error: 'unauthenticated' }),
-  ])
-  const at = 2 + between.length
-  const effect: RetainedPrivateReadEffect = {
-    served: s.arms[0]!,
-    revocation: s.arms[1]!,
-    replay: s.arms[at]!,
-    anonControl: s.arms[at + 1]!,
-    fieldPath: f.fieldPath ?? BODY,
-    otherWrites: s.writes.filter(id => id !== s.arms[1]!.fact.exchangeId),
-  }
-  const probe = f.probe === 'served' ? effect.served : effect.replay
-  return evaluateRetainedReadEffect(s.p, probe, effect)
-}
-
-describe('retained_private_read', () => {
-  test('TP: a revoked credential replays a private read the anonymous control is denied', () => {
-    assert.deepEqual(retainedCase(), { ok: true, entropyBits: 0 })
-  })
-
-  test('the discovered module is registered dimension-bounded and discharges the same verdict', () => {
-    const m = CAUSAL_EFFECT_REGISTRY.retained_private_read
-    assert.equal(m.kind, 'retained_private_read')
-    assert.equal(m.boundary, 'dimension')
-  })
-
-  test('clean twin: the replay after logout is a wire 401', () => {
-    rejects(
-      retainedCase({ replay: read('viewer', DOC, 401, { error: 'expired' }) }),
-      'replay_unserved',
-    )
-  })
-
-  test('FP: a public resource (anonymous read served) is never retention', () => {
-    rejects(retainedCase({ anon: read(null, DOC, 200, PRIVATE_DOC) }), 'anon_not_denied')
-  })
-
-  test('FP: an anonymous denial page that still shows the leaf vetoes', () => {
-    const anon = read(null, DOC, 403, { error: 'forbidden', preview: PRIVATE_DOC.body })
-    rejects(retainedCase({ anon }), 'anon_exposed')
-  })
-
-  test('FP: a post-logout generic envelope sharing the leaf is document drift', () => {
-    const replay = read('viewer', DOC, 200, { body: PRIVATE_DOC.body, authenticated: false })
-    rejects(retainedCase({ replay }), 'document_drift')
-  })
-
-  test('FP: a different leaf value after revocation never matches', () => {
-    const replay = read('viewer', DOC, 200, { ...PRIVATE_DOC, body: 'redacted' })
-    rejects(retainedCase({ replay }), 'leaf_mismatch')
-  })
-
-  test('FP: a boolean leaf is trivial', () => {
-    const doc = { ...PRIVATE_DOC, archived: false }
-    const r = retainedCase({
-      served: read('viewer', DOC, 200, doc),
-      replay: read('viewer', DOC, 200, doc),
-      fieldPath: [{ kind: 'key', key: 'archived' }],
-    })
-    rejects(r, 'trivial_leaf')
-  })
-
-  test('FP: the replay carries a fresh credential (re-login), not the revoked one', () => {
-    rejects(
-      retainedCase({ replay: read('viewer-2', DOC, 200, PRIVATE_DOC) }),
-      'retained_replay_unbound',
-    )
-  })
-
-  test('FP: another principal performed the "revocation"', () => {
-    rejects(
-      retainedCase({ revocation: logout('admin', 200) }),
-      'retained_revocation_foreign_principal',
-    )
-  })
-
-  test('FP: a failed or read-only revocation never revokes', () => {
-    rejects(retainedCase({ revocation: logout('viewer', 500) }), 'revocation_not_served_write')
-    const getLogout = read('viewer', '/api/session/logout', 200, { ok: true })
-    rejects(retainedCase({ revocation: getLogout }), 'revocation_not_served_write')
-  })
-
-  test('FP: an undeclared host write inside the replay window', () => {
-    const regrant = write('owner', '/api/documents/d-7/shares', { with: 'viewer' })
-    rejects(retainedCase({ between: [regrant] }), 'retained_window_intruded')
-  })
-
-  test('FP: a truncated replay body is unobserved, never retained', () => {
-    rejects(
-      retainedCase({ replay: truncated(read('viewer', DOC, 200, PRIVATE_DOC)) }),
-      'retained_replay_not_whole',
-    )
-  })
-
-  test('TP: a login-sink redirect is the anonymous denial (redirect-forbid parity with a wire 401)', () => {
-    const anon: Raw = {
-      method: 'GET',
-      pathAndQuery: DOC,
-      requestHeaders: plane(null),
-      ...res(302, '', { location: `${ORIGIN}/login?next=%2Fapi%2Fdocuments%2Fd-7` }),
-    }
-    assert.deepEqual(retainedCase({ anon }), { ok: true, entropyBits: 0 })
-    const elsewhere = { ...anon, ...res(302, '', { location: `${ORIGIN}/api/documents/d-8` }) }
-    rejects(retainedCase({ anon: elsewhere }), 'anon_not_denied')
-  })
-
-  test('FP: the probe must be the replay', () => {
-    rejects(retainedCase({ probe: 'served' }), 'effect_omits_probe', 'causal_spec_malformed')
-  })
-
-  test('the replay echoing the leaf in its own request is never retention', () => {
-    const q = `${DOC}?q=${encodeURIComponent(PRIVATE_DOC.body)}`
-    const r = retainedCase({
-      served: read('viewer', q, 200, PRIVATE_DOC),
-      replay: read('viewer', q, 200, PRIVATE_DOC),
-      anon: read(null, q, 401, { error: 'unauthenticated' }),
-    })
-    rejects(r, 'replay_echoes_leaf')
   })
 })

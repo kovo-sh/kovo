@@ -4,13 +4,13 @@
  * fixture that predates W1 records no identity on ANY arm: its authentic capsule is unstamped, and the KIS reader mints
  * the `legacy_pre_w1` marker for it (the reading the live kernel gives the same in-memory arms).
  */
-import { mapTenancyExchanges } from '../../scripts/lib/legacy-tenancy-canary-causal.ts'
 import type { TenancyCanaryInput } from '../../src/server/kernel/support/tenancy-types.ts'
 import {
   captureTenancyCanarySnapshot,
   type KernelInputSnapshotV1,
   type KisCaptureMeta,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { mapTenancyExchanges } from './tenancy-exchange-map.ts'
 
 /** True when any arm of `input` recorded an identity (attested, unattested or `null`): a post-W1 fixture. */
 function recordsArmIdentity(input: TenancyCanaryInput): boolean {
