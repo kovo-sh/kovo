@@ -199,7 +199,7 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     file: 'scripts/static-invariants/no-round-side-channel-weakmap.mts',
     kind: 'array_literal_elements',
     anchor: 'ROUND_MEMOS',
-    ceiling: 21,
+    ceiling: 20,
     remediation:
       'put the fact on the round / exchange record itself instead of pinning a new identity-keyed WeakMap',
   },
