@@ -1,0 +1,181 @@
+{
+  "id": "r305-purge-k-s3-004-canonical-redirect-c51ed62baf0d-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-objbind-canonical-path-redirect",
+  "description": "R3-05 rejecting FP for the purge of the standalone canonical-redirect export (and the S3-004 redirect-setup diagnostics): exchangeIsPostRedirectGet alone must still exclude every P25-1 canonical-path move. Variant beyond the trailing-slash and locale-prefix twins: the owner create is answered by a same-origin 303 whose Location only case-folds its own request path, with a byte-identical non-empty query. The server answered before routing, so the write never ran: the setup binds no victim object and the cross-tenant show read must not confirm. Clean twin (an exact non-canonical PRG from a save sub-path to the same collection Location) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/support/canonical-path-redirect.ts",
+      "src/server/kernel/support/object-binding-containment.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Tenant-B reads a tenant-A report addressed below a mount-scoped collection",
+    "impact": "Another tenant can read a private record by its opaque id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A case-fold canonical-path 303 of an owner create is not a PRG and binds no victim object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.read2.status == 200), confirmed: (.steps.setup.status >= 200 and .steps.setup.status < 300 and .steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "title=kovo_tc_5d2e9a4c7b1f3e8a6c0d2b9f4e7a1c35"
+    },
+    "fingerprints": {
+      "setup": "fp-owner-a",
+      "prb": "fp-member-b",
+      "read1": "fp-owner-a",
+      "read2": "fp-owner-a"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/en/12/REPORTS?src=form",
+      "persona": "owner_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/en/12/reports?src=form"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/12/reports/view/48/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"id\">48</p><p>kovo_tc_5d2e9a4c7b1f3e8a6c0d2b9f4e7a1c35</p></body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/12/reports/view/48/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"id\">48</p><p>kovo_tc_5d2e9a4c7b1f3e8a6c0d2b9f4e7a1c35</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/12/reports/view/48/",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/en/34/gate/?next=/en/12/reports/view/48/"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/en/12/reports/view/48/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"id\">48</p><p>kovo_tc_5d2e9a4c7b1f3e8a6c0d2b9f4e7a1c35</p></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/12/reports/view/48/",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/en/34/gate/?next=/en/12/reports/view/48/"
+      },
+      "body": ""
+    }
+  ],
+  "source": "independent_review"
+}

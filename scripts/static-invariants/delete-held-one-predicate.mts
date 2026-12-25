@@ -17,7 +17,6 @@ const ENTRIES: ReadonlySet<string> = new Set(['deleteHeld', 'transcriptDeleteHel
 /** The kernel delete-effect credit sites (a vanished one fails closed: `ctx.read` throws). */
 const DELETE_PATHS = [
   'src/server/kernel/causal/anon-mutation-entitlement.ts',
-  'src/server/kernel/causal/effects/tenancy-canary-effect.ts',
   'src/server/kernel/oracles/intra-tenant-rbac-settlement.ts',
   'src/server/kernel/oracles/tenancy-canary-settlement.ts',
 ] as const
@@ -110,9 +109,8 @@ const routed = (spec: string, call: string): string =>
 const CLEAN: Record<string, string> = {
   [PREDICATE]: PREDICATE_SRC,
   [DELETE_PATHS[0]]: routed('../support/delete-held.ts', 'deleteHeld'),
-  [DELETE_PATHS[1]]: routed('../../support/delete-held.ts', 'deleteHeld'),
+  [DELETE_PATHS[1]]: routed('../support/delete-held.ts', 'transcriptDeleteHeld'),
   [DELETE_PATHS[2]]: routed('../support/delete-held.ts', 'transcriptDeleteHeld'),
-  [DELETE_PATHS[3]]: routed('../support/delete-held.ts', 'transcriptDeleteHeld'),
 }
 
 export const invariant: RepoInvariant = {
@@ -127,9 +125,9 @@ export const invariant: RepoInvariant = {
       // An ad-hoc single-readback status check, never the shared predicate.
       [DELETE_PATHS[0]]: 'export const judge = (after) => after.fact.status === 404\n',
       // Imported but never called (a hollow route).
-      [DELETE_PATHS[2]]: "import { transcriptDeleteHeld } from '../support/delete-held.ts'\n",
+      [DELETE_PATHS[1]]: "import { transcriptDeleteHeld } from '../support/delete-held.ts'\n",
       // Routed, but a hand-rolled gone status beside it.
-      [DELETE_PATHS[3]]:
+      [DELETE_PATHS[2]]:
         routed('../support/delete-held.ts', 'transcriptDeleteHeld') +
         'export const gone = (f) => f.status === 410\n',
     },

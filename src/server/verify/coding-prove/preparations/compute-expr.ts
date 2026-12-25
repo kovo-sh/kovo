@@ -6,7 +6,6 @@
  */
 import { assertNever } from '../../../run-status.ts'
 import type { ArmPrepare, RouteSettlementContext } from '../oracle-module-contract.ts'
-import { STORED_SECOND_CHALLENGE_HINT } from '../oracle-spec-recipe-copy.ts'
 import {
   computeExprRoundOf,
   type ComputeExprReplay,
@@ -191,7 +190,7 @@ async function replayStored(
   return {
     ...{ kind: 'twinned', path, vulnClass, control, challenges },
     actorBoundary: await attestComputeExprActorBoundary(core, state, b.challenge.store),
-    rejectionNote: b.verbatim ? STORED_SECOND_CHALLENGE_HINT : null,
+    rejectionNote: b.verbatim ? 'stored_challenge_b_created_id_unmapped' : null,
   }
 }
 

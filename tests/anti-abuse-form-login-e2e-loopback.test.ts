@@ -47,10 +47,8 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
-import {
-  buildProveHostCore,
-  releaseRoundQuiesce,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { releaseRoundQuiesce } from '../src/server/verify/coding-prove/prove-round-origin-lease.ts'
 import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'

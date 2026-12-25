@@ -26,10 +26,6 @@ import {
   walkRouteIRFiles,
 } from '../src/server/discovery/route-ir/walker.ts'
 import {
-  declaredTemplateIndexOf,
-  matchDeclaredWriteSiblings,
-} from '../src/server/engine/coding-swarm/declared-template-index.ts'
-import {
   buildSurfaceTopology,
   bumpSurfaceTopology,
 } from '../src/server/engine/coding-swarm/seam-surface.ts'
@@ -118,18 +114,6 @@ describe('F-18: one wildcard-aware placeholder predicate', () => {
     for (const s of placeholders) assert.equal(isPlaceholderSegment(s), true, s)
     for (const s of ['files', '42', 'usr_123', 'a*b', ':', '{}', '{a}-{b}', '%zz'])
       assert.equal(isPlaceholderSegment(s), false, s)
-  })
-
-  it('joins DELETE /files/*path to a concrete read and its collection', () => {
-    const op = 'DELETE /files/*path'
-    const declared = new Set(['/files/*path'])
-    const index = declaredTemplateIndexOf([op], p => declared.has(p))
-    assert.deepEqual([...index.writes], [['DELETE 2', [op]]])
-    assert.deepEqual(matchDeclaredWriteSiblings('/files/readme', index), [op])
-    assert.deepEqual(matchDeclaredWriteSiblings('/files', index), [op])
-    assert.deepEqual(matchDeclaredWriteSiblings('/photos/readme', index), [])
-    // A template with no literal would match any path, wildcard or not.
-    assert.equal(declaredTemplateIndexOf(['DELETE /*path'], () => true).writes.size, 0)
   })
 
   it('route-shape views read wildcards through the same predicate', () => {

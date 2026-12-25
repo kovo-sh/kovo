@@ -34,11 +34,9 @@ import {
   type ShapeOutcome,
 } from '../../prove-protocol-state-contracts.ts'
 import {
-  armGapLines,
   armSubGapsOf,
   armTargetMismatchOf,
   citedArmsOf,
-  custodyGapFacts,
   protocolCustodyFactsOf,
   subOracleUnresolvedFacts,
 } from '../../prove-protocol-state-witness.ts'
@@ -98,16 +96,6 @@ function armHintOf(oracle: ProtocolSubOracle): string {
     `${params ? `; params via --args: ${params}` : ''}.`
   )
 }
-
-/** The round's concrete choreography gap lines, rendered FIRST in the rejection hint (empty when arms are present). */
-const armGaps = (oracle: ProtocolSubOracle, state: RoundState): string[] =>
-  armGapLines(oracle, armSubGapsOf(oracle, contractOf(oracle), state))
-
-/** The `Fix first (<sub-oracle>): ...` hint lead for `gaps` (empty when there is none). */
-const fixFirst = (oracle: ProtocolSubOracle, gaps: readonly string[]): string =>
-  gaps.length > 0 ? `Fix first (${oracle}): ${gaps.join('; ')}. ` : ''
-const armGapHint = (oracle: ProtocolSubOracle, state: RoundState): string =>
-  fixFirst(oracle, armGaps(oracle, state))
 
 const named = (v: unknown): ProtocolSubOracle | null =>
   protocolStateSubOracleNamed(
@@ -199,14 +187,13 @@ export function settleProtocolState(
     return reject('protocol_state_param_malformed', hint, custody(err.subGap))
   }
   if (shaped === null) {
-    const hint = `${armGapHint(oracle, state)}${custodyGapFacts(oracle, state)}${armHintOf(oracle)}`
+    const hint = `${citedArmsOf(state.exchanges)}${armHintOf(oracle)}`
     return reject('missing_protocol_state_custody', hint, custody(armGap()))
   }
   if ('gap' in shaped) {
-    const gaps = [...armGaps(oracle, state), shaped.gap]
     const facts =
-      shaped.reasonCode === 'missing_protocol_state_custody' ? custodyGapFacts(oracle, state) : ''
-    const hint = `${fixFirst(oracle, gaps)}${facts}${armHintOf(oracle)}`
+      shaped.reasonCode === 'missing_protocol_state_custody' ? citedArmsOf(state.exchanges) : ''
+    const hint = `${shaped.gap}. ${facts}${armHintOf(oracle)}`
     // The shaper's own typed refusal is the round's cause; a contract arm gap stays the fallback.
     return reject(shaped.reasonCode, hint, custody(shaped.subGap ?? armGap()))
   }
@@ -236,7 +223,7 @@ export function settleProtocolState(
       : ''
   const rejectionHint = out.confirmed
     ? out.reason
-    : `${armGapHint(oracle, state)}${out.reason}${mismatch}${premiseHint}${armHintOf(oracle)}`
+    : `${out.reason}${mismatch}${premiseHint}${armHintOf(oracle)}`
   // The kernel's obligation diff stays its own; the control-vs-probe operation (or the hint's arm gap) rides beside it.
   const targetFacts = targetMismatch
     ? armTargetMismatchOf(contractOf(oracle), cited, 'control')

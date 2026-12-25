@@ -48,18 +48,10 @@ export type RbacPremiseQueryDeps = Pick<
 /** Why no source guard anchor binds: the static source guard (AST) verifier is retired. */
 const GUARD_VERIFIER_RETIRED = 'static_guard_verifier_retired'
 
-/**
- * The one premise route a named guard anchor points the worker at: the run's live wire-attested role-denial ledger (a
- * recorded same-tenant denial of the lower persona beside the privileged 2xx), inspected with the zero-send query.
- */
-const LIVE_PREMISE_ADVICE =
-  'prove the role premise on the wire instead: record the lower persona denied on the same operation beside the ' +
-  "privileged persona's 2xx, then check it with kovo-run --premise '<METHOD> <path>' --as <persona>"
-
 /** A worker-named `--guard-anchor` / `kovo.bind({ guardAnchor })` never binds: its advisory fallthrough stage + hint. */
 export const RETIRED_GUARD_ANCHOR = {
   failedStage: 'guard_anchor_unavailable',
-  hint: `static source guard anchors are not verified here (${GUARD_VERIFIER_RETIRED}); ${LIVE_PREMISE_ADVICE}`,
+  hint: `static source guard anchors are not verified here (${GUARD_VERIFIER_RETIRED})`,
 } as const
 
 /** The host's in-scope origins a query target resolves against (a relative path binds to `targetOrigin`). */

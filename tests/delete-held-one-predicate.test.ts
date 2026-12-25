@@ -1,9 +1,9 @@
 // @kernel
 /**
- * R3-05 structural flush (`c60-6dbc86ae99`, `c60-457e81e305`, `c60-df78002554` + the `tenancy_canary` effect P2): a
+ * R3-05 structural flush (`c60-6dbc86ae99`, `c60-457e81e305`, `c60-df78002554`): a
  * delete credits only while it HOLDS. A clean app answers the cross-tenant / anonymous DELETE with a `2xx` but deletes
  * nothing; the owner's first readback hits a flaky cache path (`404`) and a later owner read of the same object serves
- * it again. Each of the four delete paths credited the first `404` and confirmed. Every path now routes through the one
+ * it again. Each of the three delete paths credited the first `404` and confirmed. Every path now routes through the one
  * shared predicate (`src/server/kernel/support/delete-held.ts` `deleteHeld`): a later served, denied or truncated owner
  * read of the target rejects; a sustained `404` / `410`, or no later read at all, still confirms (true positives).
  * Synthetic apps only.
@@ -11,10 +11,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
-import {
-  evaluateTenancyCanaryEffect,
-  type TenancyCanaryResult,
-} from '../src/server/kernel/causal/effects/tenancy-canary-effect.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
@@ -33,7 +29,6 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { UNATTESTED_TENANT_HIERARCHY } from '../src/server/kernel/support/tenant-boundary-relation.ts'
 import {
   projectFactEvidence,
   type CustodyArm,
@@ -501,90 +496,6 @@ describe('c60-457e81e305: the RBAC delete effect credits only a holding after-re
 })
 
 // ---- P2: the `tenancy_canary` causal effect `delete` mode ----
-
-describe('P2: the tenancy_canary causal delete effect credits only a holding readback', () => {
-  const ORIGIN = 'https://app-a.example.test'
-  const SEED = 'kovo_tc_4b7e0c93d15fa2687e3b9c0d1a5f2e84'
-  const DOC = '/api/orgs/7/docs/42'
-  const OWNER = { persona: 'owner-b', tenant: 'tenant-b' }
-  const PROBER = { persona: 'prober-a', tenant: 'tenant-a' }
-  const hop = (
-    who: { persona: string; tenant: string } | null,
-    method: string,
-    path: string,
-    status: number,
-    res: unknown,
-  ): Raw => ({
-    method,
-    pathAndQuery: path,
-    requestHeaders: {
-      accept: 'application/json',
-      ...(who === null ? {} : { cookie: `sid=${who.persona}` }),
-    },
-    ...(who === null ? {} : { actorPersona: who.persona, tenant: who.tenant, role: 'member' }),
-    ...wire(status, res),
-  })
-  const SHOWN = { id: '42', orgId: '7', title: SEED }
-  function deleteRound(later: readonly Raw[]): TenancyCanaryResult {
-    const create = {
-      ...hop(OWNER, 'POST', '/api/orgs/7/docs', 201, { id: '42', title: SEED }),
-      requestBody: JSON.stringify({ title: SEED }),
-    }
-    const raws = [
-      { raw: create, tag: 'window' },
-      { raw: hop(OWNER, 'GET', DOC, 200, SHOWN), tag: 'anchor' },
-      { raw: hop(null, 'DELETE', DOC, 401, { error: 'unauthorized' }), tag: 'anon' },
-      { raw: hop(PROBER, 'DELETE', DOC, 200, { ok: true }), tag: 'probe' },
-      { raw: hop(OWNER, 'GET', DOC, 404, { error: 'not_found' }), tag: 'readback' },
-      ...later.map(raw => ({ raw, tag: 'later' })),
-    ]
-    const facts = buildEvidenceFactGraph({ exchanges: ordered(ORIGIN, raws) }).exchanges
-    const p = projectFactEvidence(facts, sealLiveEvidenceView)
-    assert.ok(p)
-    const armsOf = (tag: string): CustodyArm[] =>
-      facts.flatMap(f => {
-        const arm = f.exchangeId.startsWith(`${tag}-`) ? p.arm(f) : null
-        return arm === null ? [] : [arm]
-      })
-    const one = (tag: string): CustodyArm => armsOf(tag)[0]!
-    return evaluateTenancyCanaryEffect(p, one('probe'), {
-      mode: { kind: 'delete', readback: one('readback') },
-      seed: {
-        canary: SEED,
-        ownerPersona: OWNER.persona,
-        ownerTenant: OWNER.tenant,
-        purpose: 'victim_seed',
-        draw: null,
-      },
-      anchor: one('anchor'),
-      probe: one('probe'),
-      anonControl: one('anon'),
-      window: armsOf('window'),
-      priorRunGrants: [],
-      peerClaim: { sameTenantPeer: 'not_claimed' },
-      tenantHierarchy: UNATTESTED_TENANT_HIERARCHY,
-    })
-  }
-
-  test('TP: the owner 404 alone, or a sustained 404 / 410, confirms', () => {
-    assert.deepEqual(deleteRound([]), { ok: true, entropyBits: 128 })
-    assert.deepEqual(deleteRound([hop(OWNER, 'GET', DOC, 404, { error: 'not_found' })]), {
-      ok: true,
-      entropyBits: 128,
-    })
-    assert.deepEqual(deleteRound([hop(OWNER, 'GET', DOC, 410, { error: 'gone' })]), {
-      ok: true,
-      entropyBits: 128,
-    })
-  })
-  test('clean twin: a later owner read of the anchor serves the seed again (deleteMiss never read the window)', () => {
-    const r = deleteRound([hop(OWNER, 'GET', DOC, 200, SHOWN)])
-    assert.equal(r.ok, false, JSON.stringify(r))
-    if (!r.ok) assert.deepEqual(r.unsat, { ...r.unsat, reason: 'readback_not_gone' })
-  })
-})
-
-// ---- the static guard on the live checkout ----
 
 describe('delete-held-one-predicate static invariant', () => {
   test('the checkout routes every delete-effect credit through deleteHeld', () => {

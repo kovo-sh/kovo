@@ -6,7 +6,6 @@ export {
   isDynamicResourceIdSegment,
   normalizeCompositeTerminalEndpoint,
   deriveHostDualTenantRawInput,
-  inferV8OracleFamilyFromInput,
   isHighEntropyBindingToken,
   collectCitedReceiptExchanges,
   parsePersonaPrivilegeProfile,

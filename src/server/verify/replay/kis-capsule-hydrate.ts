@@ -12,22 +12,12 @@ import type {
   KisOracle,
 } from './kernel-input-snapshot.ts'
 
-export type KisKernelFamily =
-  | 'flow_canary'
-  | 'tenancy_canary'
-  | 'access_control'
-  | 'header_contract'
-/** Closed oracle-registry names (prove oracle / its vuln classes) of the capsule families that carry their kernel input. */
-const CAPSULE_FAMILY_OF: Readonly<Record<string, 'header_contract'>> = {
-  header_contract: 'header_contract',
-  open_redirect: 'header_contract',
-  cors_credentialed_read: 'header_contract',
-}
+export type KisKernelFamily = 'flow_canary' | 'tenancy_canary' | 'access_control'
 export function kernelFamilyOf(oracle: KisOracle): KisKernelFamily | null {
   if (oracle === 'flow_canary') return 'flow_canary'
   if (oracle === 'tenancy_canary' || oracle === 'matrix_sweep') return 'tenancy_canary'
   if (oracle === 'access_control' || oracle === 'intra_tenant_rbac_bfla') return 'access_control'
-  return Object.hasOwn(CAPSULE_FAMILY_OF, oracle) ? CAPSULE_FAMILY_OF[oracle]! : null
+  return null
 }
 
 /** The captured `causal_authz` kernel request, verbatim (the kernel re-seals its ledger on every evaluation). */

@@ -22,7 +22,6 @@ import {
 } from '../../src/server/engine/live-turn-driver.ts'
 import { runProviderCircuit } from '../../src/server/engine/run-provider-circuit.ts'
 import { disposeRunScope } from '../../src/server/run-disposers.ts'
-import { collectMutatingReplayLog } from '../../src/server/run-snapshot.ts'
 import { OobRelayRepo } from '../../src/server/storage/repos/oob-relay-repo.ts'
 import type { Store } from '../../src/server/store.ts'
 import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
@@ -312,7 +311,7 @@ describe('CT-6: equal-millisecond rows read back in insertion order', () => {
       )
   })
 
-  test('runs-state, store-projects-core and run-snapshot', async t => {
+  test('runs-state and store-projects-core', async t => {
     const store = scratchStore(t)
     const setups = [
       await setupApprovedRun(store),
@@ -330,27 +329,6 @@ describe('CT-6: equal-millisecond rows read back in insertion order', () => {
     assert.deepEqual(
       store.listProjectsForTenant('default').map(p => p.id),
       newestFirst.map(r => r.projectId),
-    )
-
-    const run = runs[0]!
-    const worker = store.makeWorker(run, 'investigation', run.candidates[0], 'Inspect', 'Verify')
-    const insert = store.client.prepare(`
-      INSERT INTO broker_exchanges (
-        id, run_id, assignment_id, scope_revision, origin, final_origin, redirect_origins, method, path_and_query,
-        status, media_type, req_headers, resp_headers, body_preview, body_sha256, duration_ms, created_at, wire_seq
-      ) VALUES (?, ?, ?, 1, 'http://127.0.0.1:9', 'http://127.0.0.1:9', '[]', 'POST', ?, 200, '', '{}', '{}', '', '', 1, ?, ?)
-    `)
-    // Writes flush out of wire order: the wire sequence decides, then insertion.
-    for (const [path, wireSeq] of [
-      ['/third', 3],
-      ['/first', 1],
-      ['/second-a', 2],
-      ['/second-b', 2],
-    ] as const)
-      insert.run(`x${path}`, run.id, worker.id, path, AT, wireSeq)
-    assert.deepEqual(
-      collectMutatingReplayLog(store, run.id, AT).map(e => e.pathAndQuery),
-      ['/first', '/second-a', '/second-b', '/third'],
     )
   })
 })

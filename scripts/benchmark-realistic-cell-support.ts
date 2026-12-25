@@ -22,7 +22,6 @@ import type { VerifierBackendKind } from './benchmark-backend.ts'
 import { fail } from './benchmark-realistic-args.ts'
 import { nowMs } from './benchmark-realistic-data-dir.ts'
 import { createTier2PollDeadline, POLLER_REVIEW_EXTENDED_EVENT } from './lib/tier2-poll-deadline.ts'
-import type { SnapshotRunMeta } from './benchmark-realistic-data-dir.ts'
 import type {
   AssignmentDiagnostics,
   LeadFunnelMetrics,
@@ -231,11 +230,6 @@ export interface CellMeta {
   /** Split Phase-A/Phase-B request budgets and their measured consumption. */
   requestBudgets: RequestBudgetMeta
   reconCache: ReconCacheMeta
-  snapshot: SnapshotRunMeta
-  /** Checkpoint directory this run resumed from (null for a cold run). */
-  resumedFrom: string | null
-  /** Wall-clock of cold work the checkpoint skipped. */
-  snapshotSkippedMs: number
   startedAt: number
   endedAt: number
   durationMs: number

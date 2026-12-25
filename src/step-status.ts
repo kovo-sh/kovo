@@ -6,7 +6,6 @@
  * - Dispatch funnel & deferral gating (`exec-dispatch.ts` `permanentlyBlockedStepIds`, `dispatchableReadySteps`)
  * - Planner retry & continuation handling (`exec-recon-planner.ts`)
  * - Orphaned-worker reconciliation (`run-actor.ts`)
- * - Snapshot dry-streak accounting (`run-snapshot.ts`)
  * - Browser/report UI badges & glyphs (zero Node/server imports)
  */
 

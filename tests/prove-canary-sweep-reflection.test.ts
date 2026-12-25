@@ -112,7 +112,7 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
     assert.match(line, /canary_seen_in=list-a #run-seq:\d+ GET \/api\/feed -> 200/)
     assert.doesNotMatch(line, /echo-a|own-b/)
     assert.match(line, /\(1 reflection exchange\(s\) excluded\)/)
-    assert.match(line, /probe alice denied 404, yet bob's canary <base64url:40>/)
+    assert.match(line, /probe alice denied 404, yet bob's canary <opaque:40>/)
     assert.ok(!line.includes(CANARY), 'the canary plaintext never renders')
   })
 

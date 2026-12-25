@@ -11,7 +11,7 @@ import { isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona
 import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budgets-witness.ts'
 import { isStrictSafeMethod } from '../core/http/crud-methods.ts'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
-import { parseJsonSafe } from '../protocol/slot-codec-framings.ts'
+import { parseJsonSafe } from '../protocol/json-path-helpers.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import {
   attestedAuthHeaderNames,

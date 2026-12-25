@@ -15,19 +15,10 @@
  * the caller keeps its `invalid_capsule` refusal. Nothing missing is invented: no seal, nonce, binding, peer
  * attestation, or control is supplied that the recorded legacy input did not carry. The capsule keeps the recorded
  * live verdict; replay re-judges the translated request on the untouched causal kernel.
- *
- * P2-2C P-2e adds the offline `tenancy_canary` causal evaluation (`tenancyCausalReplayOfSnapshot`): a recorded v1
- * tenancy capsule's hydrated input runs through the ONE lossless mapper (`legacy-tenancy-canary-causal.ts`) into
- * `evaluateTenancyCanaryEffect`. No causal capsule family carries that effect, so it is evaluated directly rather than
- * upcast into a `schemaVersion: 3` capsule. `compute_expr` / `query_differential` never persisted a `schemaVersion: 1`
- * capsule (their settlements capture `causal_authz` capsules only), so a v1 record claiming either oracle has no
- * recorded shape to translate and stays refused (`null`) rather than being given an invented one.
  */
 import {
   captureCausalProofSnapshot,
-  hydrateTenancyCanaryInput,
   inlineKernelInputSnapshot,
-  kernelFamilyOf,
   KIS_RECORD_CODEC,
   type KernelInputSnapshotV1,
   type KisKernelResult,
@@ -38,10 +29,6 @@ import type { KisCausalProofInput } from '../../src/server/verify/replay/kis-cau
 import { createHash, createHmac } from 'node:crypto'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import { legacyBrowserPinRequest } from './legacy-browser-exec-causal.ts'
-import {
-  replayTenancyCanaryInput,
-  type TenancyCausalReplay,
-} from './legacy-tenancy-canary-causal.ts'
 import {
   oobBoundaryPinCausalRequest,
   type OobBoundaryPinInput,
@@ -226,18 +213,4 @@ export function upcastLegacyV1SnapshotForOfflineReplay(raw: unknown): unknown | 
     verdict,
   }
   return inlineKernelInputSnapshot(snapshot)
-}
-
-/**
- * The `tenancy_canary` causal-effect verdict of one hydrated `schemaVersion: 1` tenancy-family exchange capsule (the
- * legacy `evaluateTenancyCanary` family: `tenancy_canary` / `matrix_sweep`), or `null` for any other capsule family
- * (causal, scenario, `header_contract`, flow, RBAC). Pure and offline: the effect judges the same hydrated input the
- * legacy replay judges, through the shared lossless mapper (typed `unmapped` whenever an arm is missing).
- */
-export function tenancyCausalReplayOfSnapshot(
-  s: KernelInputSnapshotV1,
-): TenancyCausalReplay | null {
-  if (s.schemaVersion !== 1 || s.causal !== undefined || s.scenario !== undefined) return null
-  if (s.headerContract !== undefined || kernelFamilyOf(s.oracle) !== 'tenancy_canary') return null
-  return replayTenancyCanaryInput(hydrateTenancyCanaryInput(s))
 }

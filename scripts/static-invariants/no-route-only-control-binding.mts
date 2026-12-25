@@ -64,7 +64,6 @@ const ROUTE_PAIRING_MEMBERS: Readonly<Record<string, ReadonlySet<string>>> = {
  * (one is an intervening-write veto, where a family match only widens the veto).
  */
 const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
-  'src/server/kernel/causal/adapters/query-swap-denial-redirect.ts': 1,
   'src/server/kernel/causal/anon-create-entitlement.ts': 2,
   'src/server/kernel/causal/anon-read-entitlement.ts': 1,
   'src/server/kernel/causal/effects/browser-sink-effect.ts': 1,

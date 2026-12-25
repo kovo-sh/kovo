@@ -34,7 +34,6 @@ const LEGACY_RESPONSE_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
   'src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts',
   'src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts',
   'src/server/kernel/causal/adapters/authz-wire-helpers.ts',
-  'src/server/kernel/causal/adapters/tenancy-visibility-gates.ts',
   'src/server/kernel/causal/count-dose.ts',
   'src/server/kernel/causal/effects/read-disclosure-effect.ts',
   'src/server/kernel/causal/rbac-dynamic-premise-eval.ts',

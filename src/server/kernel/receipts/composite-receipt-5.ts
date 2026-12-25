@@ -421,7 +421,6 @@ export function dispatchDefaultV8Oracle(
   if (family === 'dual_tenant_abac' && !terminalCtrl) {
     const received =
       c.preIds
-        .slice(0, 3)
         .map(id => {
           const ex = c.exOf(id)
           return ex

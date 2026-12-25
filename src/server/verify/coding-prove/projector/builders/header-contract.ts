@@ -17,10 +17,7 @@ import type {
 } from '../../../../kernel/oracles/header-contract.ts'
 import { assertNever } from '../../../../run-status.ts'
 import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
-import {
-  openRedirectScriptPageRound,
-  submitNavCueOf,
-} from '../../prove-header-contract-settlement.ts'
+import { openRedirectScriptPageRound } from '../../prove-header-contract-settlement.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { nonAuthzMintLedgerOf } from '../../prove-host-mints.ts'
 import { roundScriptPagesNavigated } from '../../prove-live-nav-arms.ts'
@@ -159,19 +156,8 @@ export const settle: ProjectorSettle = ctx => {
   }
   const browserNavWitness = witness.kind === 'live_nav' ? witness.witness : null
   const verdict = judge(core, { ...arms.sealed, mode: arms.mode, browserNavWitness })
-  const cue = submitNavCueOf({
-    rejectedBy: verdict.rejectedBy,
-    variant,
-    canaryOrigin: arms.sealed.canaryOrigin,
-  })
-  const diagnostics = [witnessGap, cue === null ? '' : `submit_nav_cue: ${cue}`]
-  return relayHeaderContract(
-    verdict,
-    variant.path,
-    arms.mode,
-    [control.exchangeId, variant.exchangeId],
-    diagnostics.filter(Boolean).join('; '),
-  )
+  const ids = [control.exchangeId, variant.exchangeId]
+  return relayHeaderContract(verdict, variant.path, arms.mode, ids, witnessGap)
 }
 
 /** The kernel's verdict on `input` through the `header_contract` projector (its KIS tap is `projectLive`'s). */

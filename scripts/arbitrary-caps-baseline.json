@@ -136,7 +136,6 @@
     "src/server/remediation/github-repo-sync.ts": { "ARBITRARY-SLICE": 3 },
     "src/server/replay-feedback.ts": { "ARBITRARY-SLICE": 1, "ALIASED-CAP-CONST": 2 },
     "src/server/run-actor.ts": { "COUNT-CAP-CONST": 2 },
-    "src/server/run-snapshot.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/runtime/agent/agent-session.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/runtime/llm/model-pool.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/runtime/llm/provider-core-options.ts": { "ALIASED-CAP-CONST": 2 },

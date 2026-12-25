@@ -34,11 +34,8 @@ import { settlementTransportRejection } from './prove-transport-error.ts'
 import { PROOF_ROUND_IO } from './prove-explore.ts'
 import { type VmRejectionScope } from './vm-rejection-scope.ts'
 import { recordProveNote, type ProveScriptNote } from './prove-sandbox-api.ts'
-import {
-  releaseRoundQuiesce,
-  roundSettlementHoldsOf,
-  type ProveHostCore,
-} from './prove-host-core.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import { releaseRoundQuiesce, roundSettlementHoldsOf } from './prove-round-origin-lease.ts'
 import {
   inferPathTemplate,
   scrubMintedSecretsFromBody,

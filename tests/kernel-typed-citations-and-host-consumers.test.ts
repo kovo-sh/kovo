@@ -19,12 +19,8 @@ import type {
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { citationOf } from '../src/server/kernel/support/kernel-citations.ts'
-import {
-  citedIdsOf,
-  runWideGrantIdsOf,
-} from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
+import { citedIdsOf } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
 import { interveningExchangeNote } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
-import { kernelSubReasonNote } from '../src/server/verify/coding-prove/prove-rbac-subreason-hints.ts'
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
 import type {
   RecordedProveExchange,
@@ -271,11 +267,10 @@ const recorded = (
 describe('host consumers read only the typed fields (prose alone is inert)', () => {
   const runWide = { exchangeIds: ['gx-seat#4'], scope: 'run_wide', role: 'grant' } as const
 
-  it('run-wide / in-window grant citations resolve by scope and role; uncited reasons cite nothing', () => {
-    assert.deepEqual(runWideGrantIdsOf(runWide), ['gx-seat'])
+  it('run-wide / in-window grant citations resolve by role; uncited reasons cite nothing', () => {
+    assert.deepEqual(citedIdsOf(runWide, 'grant'), ['gx-seat'])
     assert.deepEqual(citedIdsOf(runWide, 'entitlement_witness'), [])
     const inWindow = { exchangeIds: ['gx-share'], scope: 'in_window', role: 'grant' } as const
-    assert.deepEqual(runWideGrantIdsOf(inWindow), [])
     assert.deepEqual(citedIdsOf(inWindow, 'grant'), ['gx-share'])
     assert.deepEqual(citedIdsOf(undefined, 'grant'), [])
   })
@@ -290,10 +285,7 @@ describe('host consumers read only the typed fields (prose alone is inert)', () 
       })
     const hint = `${GRANT}: run-wide grant gx-seat`
     const typed = detail({ reasonCode: GRANT, hint, citations: runWide })
-    assert.ok(
-      typed.some(l => l.includes('grant scope: run-wide grant gx-seat')),
-      typed.join('\n'),
-    )
+    assert.ok(!typed.some(l => l.includes('grant scope:')), typed.join('\n'))
     const prose = detail({ reasonCode: GRANT, hint: `${hint}; share/grant gx-share` })
     assert.ok(!prose.some(l => l.includes('grant scope:') || l.startsWith('grant hop: #1')))
     const inRound = detail({
@@ -320,18 +312,20 @@ describe('host consumers read only the typed fields (prose alone is inert)', () 
     const ctl = recorded('priv', 1, 'owner', 'POST', 'privilegedControl')
     const code = 'intervening_role_mutation'
     const named = { citations: { exchangeIds: ['zz9'], role: 'intervening' } } as const
-    assert.equal(interveningExchangeNote(code, named, [probe], probe), ' intervening_exchange=zz9')
-    assert.match(
-      interveningExchangeNote(code, { windowMutation: true }, [probe], probe),
-      /^ rewitness_denial_window: /,
+    assert.equal(interveningExchangeNote(code, named, [probe]), ' intervening_exchange=zz9')
+    assert.equal(
+      interveningExchangeNote(code, { windowMutation: true }, [probe]),
+      ' window_mutation=true',
     )
-    assert.equal(interveningExchangeNote(code, {}, [probe], probe), '')
-    const viaControl = kernelSubReasonNote(
+    assert.equal(interveningExchangeNote(code, {}, [probe]), '')
+    const viaControl = interveningExchangeNote(
       code,
       { citations: { exchangeIds: ['priv#1'], role: 'intervening' } },
       [ctl],
     )
-    assert.match(viaControl, /interveningExchangeId=priv#1 \(the privilegedControl itself\)/)
-    assert.match(kernelSubReasonNote(code, {}, []), /interveningExchangeId=unnamed/)
+    assert.match(
+      viaControl,
+      /^ intervening_exchange=priv POST \S+ persona=owner role=privilegedControl$/,
+    )
   })
 })

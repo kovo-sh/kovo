@@ -34,7 +34,6 @@ import {
 } from './prove-causal-browser-exec-producer.ts'
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
 import type { BrowserWriterPrivilege } from '../../kernel/causal/adapters/browser-exec-parity.ts'
-import { KOVO_SHORT_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser-isolated-visit.ts'
 import type { ProveBrowserCustody, ProveBrowserNavigation } from './prove-browser.ts'
 import { projectBrowserTrace } from './prove-browser-composite-bridge.ts'
 import { mintHandle } from './prove-host-mints-nonauthz.ts'
@@ -99,73 +98,6 @@ import {
 /** Role tag of the judged navigation, beside `CLEAN_TWIN_TAG` (the documented `kovo.http` role vocabulary). */
 const PROBE_TAG = 'probe'
 
-/** The planted variant input's executing call: the only thing the host attestor counts as a sink witness. */
-const ATTEST_CALL = `${KOVO_EXECUTION_ATTESTATION_BINDING}(<handle>)`
-
-/**
- * The host-minted 2-char alias of the same attestor (same nonce): an exact 1-element ES6 tagged template, counted only
- * when the visit's post-navigation check finds no page global shadowing the alias. Its callbacks reach the kernel on
- * the channel admitting the sink nonce (`isolated_binding` for this full-entropy mint; `witnessChannelOf`).
- */
-const SHORT_ATTEST_CALL = `${KOVO_SHORT_EXECUTION_ATTESTATION_BINDING}\`<handle>\``
-
-const SHORT_BINDING_HINT =
-  `For a length-limited field, ${SHORT_ATTEST_CALL} (a tagged template whose only text is the handle; no parentheses, ` +
-  'no interpolation) calls the same attestor; a page defining its own global of that name voids it, so fall back to ' +
-  `${ATTEST_CALL} there.`
-
-const BROWSER_EXEC_HINT =
-  `Plant a payload that EXECUTES ${ATTEST_CALL} (the browserExecNonce handle) when the page renders; ` +
-  'reflected text never attests. Write it with kovo.http as writer a (stored XSS: viewer b must be a ' +
-  'DIFFERENT persona), then kovo.browser.visit the rendering page with ' +
-  "attestationNonce = that handle and role 'probe', plus a role 'control' visit (same persona, same URL) rendered " +
-  'BEFORE the planting write, armed with the same handle. vulnClass: kovo.bind({ params: { vulnClass } }) or ' +
-  'the oracle name (xss_stored | xss_reflected | xss_dom); the host judges the round as xss_stored (writer and viewer ' +
-  'must differ) whenever an accepted write carried the handle before the probe or the probe navigation itself did not ' +
-  'carry it. ' +
-  SHORT_BINDING_HINT
-
-const EXECUTING_PAGE_HINT =
-  'The armed session drove several pages (start URL + navigate steps), so the page executing at attestation ' +
-  'time is unattributable. Arm a kovo.browser.visit of the rendering page itself, or keep every navigate step of ' +
-  `the armed session on that one page. ${BROWSER_EXEC_HINT}`
-
-const REDIRECTED_VISIT_HINT =
-  'The armed visit redirected (start URL -> final URL) and the attesting frame named neither page, so the page ' +
-  'executing at attestation time is unattributable. Arm a kovo.browser.visit of the final rendering page itself. ' +
-  BROWSER_EXEC_HINT
-
-const HYDRATION_UNSETTLED_HINT =
-  'The host never observed the page settle (the visit budget closed with requests still in flight, or the page ' +
-  'settle cycle was unreadable), so a silent binding was never observed: re-run the visit earlier in the round or ' +
-  'with a larger timeoutMs. '
-
-/**
- * Host guidance appended to the kernel's relayed `binding_not_invoked` reason: nothing on the probe page called the
- * binding, so either the variant input never contained the executing call or the target neutralised it.
- */
-const SINK_WITNESS_HINT =
-  `The probe page never called ${ATTEST_CALL} (nor its alias ${SHORT_ATTEST_CALL}). If the planted payload did not ` +
-  'contain that executing call ' +
-  '(armed with the same handle), this round never tested execution: plant it and re-run. If it did, inspect the ' +
-  "probe visit result's rendered domHtml (domHtmlTruncated when clipped) for the parse context it landed in, and " +
-  'check the other views that render the field.'
-
-/**
- * `binding_not_invoked` on a probe page whose own global shadowed the short alias: the host voided every alias call,
- * so "never called" would be false whenever `voidedCalls > 0` (the variant input DID execute). Steer to the long binding.
- */
-function shadowedAliasHint(voidedCalls: number): string {
-  const ran =
-    voidedCalls > 0
-      ? `The probe page DID call the alias ${SHORT_ATTEST_CALL} with the armed handle (${voidedCalls} call(s)), but `
-      : `The probe page never attested, and `
-  return (
-    `${ran}the page defines its own global named ${KOVO_SHORT_EXECUTION_ATTESTATION_BINDING}, so the host voided ` +
-    `every alias call. Re-plant the payload with ${ATTEST_CALL} (the alias cannot attest on this page) and re-run.`
-  )
-}
-
 /**
  * Passive subresource gate facts of each recorded navigation (keyed by its frozen round record, so they live and die
  * with the round's `browserAttestations`).
@@ -189,26 +121,23 @@ function subresourceFacts(probe: BrowserAttestationRecord): string {
         .join(', ')}]`
     : ''
   return (
-    ` Probe page host facts: probeDocumentBytes=${facts.documentBytes ?? 'none'} ` +
-    `subresourceDenied=[${denied}]${initiators} subresourcePinned=[${pinned}]. Only the exact <script src> / stylesheet ` +
-    '<link href> URLs an in-scope document itself references load from a third-party origin (credential-free GET, ' +
-    'SRI-checked, SHA-256 pinned across probe and control); every other third-party subrequest is refused.'
+    `probeDocumentBytes=${facts.documentBytes ?? 'none'} ` +
+    `subresourceDenied=[${denied}]${initiators} subresourcePinned=[${pinned}]`
   )
 }
 
-/** Registered host next step for a relayed kernel reason, judged against the probe's host-recorded alias outcome. */
-function kernelReasonHint(reason: string, probe: BrowserAttestationRecord): string | null {
+/** Raw host facts of a `binding_not_invoked` probe page: raw reflection, voided alias calls, subresource metrics. */
+function kernelReasonFacts(reason: string, probe: BrowserAttestationRecord): string | null {
   if (reason !== 'binding_not_invoked') return null
-  const alias = probe.shortAlias
-  const next =
-    alias.status === 'collided' ? shadowedAliasHint(alias.voidedCalls) : SINK_WITNESS_HINT
-  // Host-computed raw reflection: the nonce reached the probe page's live markup, yet nothing executed it.
-  const raw = probe.renderedMarkupCarriesNonce ? `${RAW_REFLECTION_FACT} ` : ''
-  return `${raw}${next}${subresourceFacts(probe)}`
+  const { shortAlias } = probe
+  const facts = [
+    // Host-computed: the armed nonce reached the probe page's live markup.
+    probe.renderedMarkupCarriesNonce ? 'rawReflection=true' : '',
+    shortAlias.status === 'collided' ? `voidedCalls=${shortAlias.voidedCalls}` : '',
+    subresourceFacts(probe),
+  ].filter(Boolean)
+  return facts.length > 0 ? facts.join(' ') : null
 }
-
-const RAW_REFLECTION_FACT =
-  'rawReflection: the armed nonce rendered in the probe page live markup, but no executing context called the binding.'
 
 /** Mint the round's `browser_exec` sink nonce: 32 base64url chars (192 bits) under a substitution handle. */
 export function mintBrowserExecNonce(
@@ -373,12 +302,12 @@ export type StoredWriterPrivilegeOf = (writer: string, exchangeId: string) => Br
 /** No writer custody: every writer is `undeclared`, so the kernel rejects stored XSS fail-closed. */
 const UNDECLARED_WRITERS: StoredWriterPrivilegeOf = () => 'undeclared'
 
-/** The round settled before any kernel call: its host reject code beside the coaching hint. */
+/** The round settled before any kernel call: its host reject code (`hint`: raw host facts, empty when it has none). */
 const settledReject = (
   path: string | undefined,
   // Closed union: a pre-kernel reject code not registered in `reject-codes/browser.ts` is a compile error.
   code: BrowserExecSettlementRejectCode,
-  hint: string,
+  hint = '',
 ): SealedBrowserExecRound => ({ kind: 'settled', result: rejectedSettlement(path, code, hint) })
 
 /** `browser_exec` -> host custody -> the causal `browser_exec` request of the recorded navigations alone. */
@@ -389,7 +318,7 @@ export function sealBrowserExecRound(
   writerPrivilegeOf: StoredWriterPrivilegeOf = UNDECLARED_WRITERS,
 ): SealedBrowserExecRound {
   const reject = (code: BrowserExecSettlementRejectCode) =>
-    settledReject(inferPathTemplate(input, state.exchanges), code, BROWSER_EXEC_HINT)
+    settledReject(inferPathTemplate(input, state.exchanges), code)
   const probe = navigationTagged(state, PROBE_TAG)
   const twin = navigationTagged(state, CLEAN_TWIN_TAG)
   if (probe === 'ambiguous' || twin === 'ambiguous') return reject('browser_exec_ambiguous_role')
@@ -435,11 +364,8 @@ function sealBrowserExecNavigations(
   writerPrivilegeOf: StoredWriterPrivilegeOf,
 ): SealedBrowserExecRound {
   const fallbackPath = inferPathTemplate(input, state.exchanges)
-  const reject = (
-    code: BrowserExecSettlementRejectCode,
-    path = fallbackPath,
-    hint = BROWSER_EXEC_HINT,
-  ) => settledReject(path, code, hint)
+  const reject = (code: BrowserExecSettlementRejectCode, path = fallbackPath, hint = '') =>
+    settledReject(path, code, hint)
   if (state.browserExecNonces.length === 0) return reject('browser_exec_nonce_not_minted')
   const mint = state.browserExecNonces.find(m => m.nonce === probe.attestationNonce)
   if (mint === undefined) return reject('browser_exec_nonce_not_host_minted')
@@ -452,20 +378,14 @@ function sealBrowserExecNavigations(
   }
   // Never refute (probe) or confirm (clean twin) on a silence the host never observed settle: fail closed.
   if (silentUnsettled(probe)) {
-    return reject('browser_exec_probe_hydration_unsettled', fallbackPath, HYDRATION_UNSETTLED_HINT)
+    return reject('browser_exec_probe_hydration_unsettled')
   }
   if (twin !== null && silentUnsettled(twin)) {
-    return reject('browser_exec_twin_hydration_unsettled', fallbackPath, HYDRATION_UNSETTLED_HINT)
+    return reject('browser_exec_twin_hydration_unsettled')
   }
   const probePage = executingPageOf(probe)
-  const unattributed = (rec: BrowserAttestationRecord) =>
-    reject(
-      'browser_exec_executing_page_unattributed',
-      fallbackPath,
-      rec.entry === 'visit' ? REDIRECTED_VISIT_HINT : EXECUTING_PAGE_HINT,
-    )
-  if (probePage === null) return unattributed(probe)
-  if (twin !== null && executingPageOf(twin) === null) return unattributed(twin)
+  if (probePage === null || (twin !== null && executingPageOf(twin) === null))
+    return reject('browser_exec_executing_page_unattributed')
   const twinNav = twin === null ? null : attestedNavigationOf(twin, mint)
   // A concurrent (unsettled) armed nonce fired during the clean twin: its silence is not attributable, fail closed.
   if (twinNav !== null && quiesceBreached(twinNav))
@@ -507,9 +427,9 @@ function sealBrowserExecNavigations(
     executingPage: executingPageReceiptOf(probe, probePage),
     exchangeIds: write ? [write.exchangeId] : [],
   }
-  // The kernel verdict is relayed verbatim; a registered host next step rides after a rejection's kernel reason.
-  const nextStep = (reason: string) => kernelReasonHint(reason, probe)
-  return { kind: 'armed', request: arming.request, path, receipt, nextStep }
+  // The kernel verdict is relayed verbatim; raw host facts ride after a rejection's kernel reason.
+  const reasonFacts = (reason: string) => kernelReasonFacts(reason, probe)
+  return { kind: 'armed', request: arming.request, path, receipt, reasonFacts }
 }
 
 /**

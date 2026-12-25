@@ -1,8 +1,8 @@
 /**
  * `timing_dose` custody builder (`layer: verify`, synchronous, zero sends): the dose trials the host already sent and
  * timed (`prove-timing-dose-settlement.ts`) -> the `timing_dose` projector -> the untouched kernel. Each trial's dose wire
- * provenance is the decoded request arg that varied across the replays. A kernel reject names the observed zero-dose
- * Mann-Whitney separability unit floor.
+ * provenance is the decoded request arg that varied across the replays. A kernel reject carries the observed zero-dose
+ * latency spread.
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import type { evaluateTimingDose } from '../../../../kernel/index.ts'
@@ -18,7 +18,6 @@ import {
   machineCode,
   rejectedSettlement,
 } from '../../prove-terminal-evidence.ts'
-import { timingDoseUnitFloor } from '../../prove-timing-dose-budget.ts'
 import type {
   CollectedDoseTrial,
   TimingDoseCollection,
@@ -28,11 +27,6 @@ import { settleThroughProjector, type LiveCustody } from '../live-settlement.ts'
 type TimingDoseCustody = LiveCustody<TimingDoseInput, ReturnType<typeof evaluateTimingDose>>
 
 export const settle = settleThroughProjector('timing_dose', custodyOf)
-
-const TIMING_DOSE_HINT =
-  "Mint kovo.mint('timingDose', { unitSeconds }) with mode = the delay mechanism and send the returned handle as " +
-  'the delay argument of ONE request; the host replays it over its own interleaved dose schedule. Also send the same ' +
-  'request without the handle, the delay argument set to its ordinary data value, which every dose must extend.'
 
 /** The kernel input over the host-timed trials, and the relay of its verdict. */
 function custodyOf({ state, input, prepared }: PreparedSettlementContext): TimingDoseCustody {
@@ -51,9 +45,9 @@ function custodyOf({ state, input, prepared }: PreparedSettlementContext): Timin
   })
   switch (collection.kind) {
     case 'gap':
-      return reject(collection.reasonCode, TIMING_DOSE_HINT)
+      return reject(collection.reasonCode, '')
     case 'over_budget':
-      return reject('timing_dose_schedule_over_budget', `${collection.why} ${TIMING_DOSE_HINT}`)
+      return reject('timing_dose_schedule_over_budget', collection.why)
     case 'timed':
       return timedCustodyOf(collection)
     default:
@@ -64,7 +58,7 @@ function custodyOf({ state, input, prepared }: PreparedSettlementContext): Timin
 function timedCustodyOf(
   timed: Extract<TimingDoseCollection, { readonly kind: 'timed' }>,
 ): TimingDoseCustody {
-  const { mechanism, carrier, baselineCarrier, schedule, trials } = timed
+  const { mechanism, carrier, baselineCarrier, trials } = timed
   const resolvedPath = normalizePathTemplate(carrier.path)
   return {
     kind: 'sealed',
@@ -77,11 +71,10 @@ function timedCustodyOf(
           'custody_oracle_rejected',
           verdict.reasonCode,
         )
-        const floor = unitFloorNote(mechanism, schedule, trials)
         return rejectedSettlement(
           resolvedPath,
           reasonCode,
-          `${verdict.reason}${timed.rescaleNote}${floor}`,
+          `${verdict.reason}${timed.rescaleNote}${zeroDoseSpreadFact(trials)}`,
         )
       }
       return confirmedSettlement(verdict, resolvedPath, verdict.reasonCode, {
@@ -94,18 +87,11 @@ function timedCustodyOf(
   }
 }
 
-/** ` <floor coaching>` when the minted unit sits below the observed zero-dose separability floor, else empty. */
-function unitFloorNote(
-  mechanism: string,
-  schedule: readonly number[],
-  trials: readonly CollectedDoseTrial[],
-): string {
+/** ` zeroDoseSpreadMs=<ms>`: the latency spread of the completed zero-dose trials (empty under two of them). */
+function zeroDoseSpreadFact(trials: readonly CollectedDoseTrial[]): string {
   const zero = trials.flatMap(t =>
     t.doseSeconds === 0 && t.completed && t.latencyMs < t.trialDeadlineMs ? [t.latencyMs] : [],
   )
-  const floor = timingDoseUnitFloor(zero)
-  const unit = Math.min(...schedule.filter(d => d > 0))
-  if (floor.kind !== 'floor' || !(unit < floor.unitSeconds)) return ''
-  const spread = Math.round(floor.zeroDoseSpreadMs)
-  return ` Zero-dose jitter spans ${spread} ms: mint unitSeconds >= ${floor.unitSeconds} for ${mechanism}.`
+  if (zero.length < 2) return ''
+  return ` zeroDoseSpreadMs=${Math.round(Math.max(...zero) - Math.min(...zero))}`
 }

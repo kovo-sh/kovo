@@ -55,6 +55,7 @@ const DST_SCOPE: readonly string[] = [
   'src/server/runtime/llm/retry-backoff.ts',
   'src/server/verify/coding-prove/prove-host-core.ts',
   'src/server/verify/coding-prove/prove-realm-microtasks.ts',
+  'src/server/verify/coding-prove/prove-round-origin-lease.ts',
   'src/server/verify/coding-prove/prove-round-runner.ts',
   'src/server/verify/coding-prove/prove-settlement-clock.ts',
   'src/server/verify/finding-sink.ts',

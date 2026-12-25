@@ -19,7 +19,7 @@ import {
   settleIdentityBindingCall,
 } from '../../prove-identity-binding-settlement.ts'
 import { firstRoleArm, oracleModeContractsOf } from '../../prove-oracle-routing.ts'
-import { readbackShapeRejectFactsOf, revocationPivotHint } from '../../prove-readback-shape-diff.ts'
+import { readbackShapeRejectFactsOf } from '../../prove-readback-shape-diff.ts'
 import { withRejectFacts } from '../../prove-reject-facts-types.ts'
 import { roundRoleSlotGap } from '../../prove-role-arity.ts'
 import { inferPathTemplate, type RoundExecutionResult } from '../../prove-round-state.ts'
@@ -136,11 +136,8 @@ function custodyOf({ core, state, input }: ProjectorSettlementContext): AuthStat
     relay: verdict => {
       if (!verdict.confirmed) {
         const code = machineCode('auth_state_machine_rejected', verdict.rejectedBy)
-        const hint =
-          verdict.reason +
-          revocationPivotHint(verdict.rejectedBy, state.exchanges, baseline, readback)
         return withRejectFacts(
-          rejectedSettlement(resolvedPath, code, hint, 'auth_state_machine'),
+          rejectedSettlement(resolvedPath, code, verdict.reason, 'auth_state_machine'),
           readbackShapeRejectFactsOf(code, state.exchanges, baseline, readback),
         )
       }

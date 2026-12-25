@@ -16,7 +16,7 @@ import { personaPrivileges } from '../../../domain/persona.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { readOwnPrimaryId } from '../../kernel/support/rbac-wire-premise-kit.ts'
 import { jsonPathLeaves, selfIdNorm } from '../../kernel/support/response-leaves.ts'
-import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
+import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import {
   decodedRequestOf,

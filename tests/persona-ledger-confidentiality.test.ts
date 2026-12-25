@@ -29,25 +29,17 @@ const NON_ENTITY_KEYS: readonly string[] = [
 
 test('sessionId / nonceId and correlation ids are never harvested as entity ids', () => {
   for (const key of NON_ENTITY_KEYS) {
-    assert.deepEqual(
-      extractDeepEntityIds({ data: { [key]: SESSION } }, { path: '/api/projects' }),
-      [],
-      key,
-    )
+    assert.deepEqual(extractDeepEntityIds({ data: { [key]: SESSION } }), [], key)
   }
-  const mixed = extractDeepEntityIds(
-    { data: { sessionId: SESSION, nonceId: NONCE, project: { id: PROJECT } } },
-    { path: '/api/projects' },
-  )
-  assert.deepEqual(
-    mixed.map(e => e.resourceId),
-    [PROJECT],
-  )
+  const mixed = extractDeepEntityIds({
+    data: { sessionId: SESSION, nonceId: NONCE, project: { id: PROJECT } },
+  })
+  assert.deepEqual(mixed, [PROJECT])
 })
 
 test('registered secret values are refused even under an entity-shaped key', () => {
   const payload = { project: { id: PROJECT } }
   const secrets = [{ placeholder: '[persona:cookie]', value: PROJECT }]
-  assert.deepEqual(extractDeepEntityIds(payload, { path: '/api/projects', secrets }), [])
-  assert.equal(extractDeepEntityIds(payload, { path: '/api/projects' }).length, 1)
+  assert.deepEqual(extractDeepEntityIds(payload, { secrets }), [])
+  assert.equal(extractDeepEntityIds(payload).length, 1)
 })

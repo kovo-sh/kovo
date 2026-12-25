@@ -139,9 +139,9 @@ describe('browser_sso 3A inconclusive anonymous baseline', () => {
     for (const headers of cases) {
       const v = judge([[302, '', headers]])
       assert.deepEqual(
-        [v?.confirmed, v?.reasonCode],
-        [false, 'sso_baseline_invalid'],
-        JSON.stringify(headers),
+        [v?.confirmed, /kernelRejectCodes=\[.*\bsso_baseline_invalid\b.*\]/.test(v?.reason ?? '')],
+        [false, true],
+        `${JSON.stringify(headers)}: ${v?.reason}`,
       )
     }
   })

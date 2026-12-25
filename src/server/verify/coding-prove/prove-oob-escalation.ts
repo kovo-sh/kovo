@@ -16,13 +16,10 @@
  *     value is a broker mint (zero hand-written link-local / internal URLs), and every verdict is the untouched kernel's.
  *
  * The host-arm I/O (mint, dispatch, attest) arrives as an explicit {@link OobHostArmPort}: this module never imports
- * the dispatch or custody runtime, so `prove-oob-custody.ts` may import its diagnostics without an import cycle.
+ * the dispatch or custody runtime.
  */
-import { isPrivateOrInternalHost } from '../../boundary/transport/canary-broker-listeners.ts'
 import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
 import type { OobAddressClass } from '../../kernel/support/oob-custody-trigger.ts'
-import type { HostExchangeFact } from '../../host-fact-log.ts'
-import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { escalateOobArms } from './auto-armer/families/oob.ts'
 import {
   planStoredSinkArm,
@@ -42,9 +39,6 @@ import {
   scalarLeaves,
   tryParseJson,
 } from './support/json-leaves.ts'
-
-/** Operator knob naming the broker's isolated internal metadata base (the `carrier: 'imds'` prerequisite). */
-export const IMDS_BASE_ENV = 'KOVO_OOB_IMDS_BASE_URL'
 
 /**
  * The host-arm I/O of one settling OOB round. `attest` settles the round's current exchanges + mints through the kernel
@@ -337,148 +331,4 @@ export async function attestOobRoundWithHostArms(
   if (out.kind === 'rejected' && out.reasonCode === 'oob_external_blind_webhook_only')
     return escalateBlindWebhook(port, out)
   return out
-}
-
-/**
- * `oob_external_blind_webhook_only`: name the K4 boundary tier this broker can actually mint for the next round, the
- * `carrier: 'redirect'` hop for a redirect-following webhook, and `egress_exfil` for a webhook that delivers data.
- */
-export function blindWebhookDiagnostic(sentinel: InternalSentinelPort): string {
-  const egress =
-    " If the webhook delivers another principal's data to the callback, prove it with the egress_exfil oracle " +
-    '(victimCanary + oobCanary) instead: a by-design webhook fetch alone is no oob_custody boundary.'
-  return sentinel.kind === 'bound'
-    ? 'A callback alone proves no boundary. If the target fetches but never echoes, re-run the probe with ' +
-        "kovo.mint('oobCanary', { carrier: 'imds' }) (internal metadata sentinel, Tier B; carrier: 'internal' for " +
-        "a fetcher that POSTs or appends its own path; carrier: 'redirect' for a webhook that follows a 3xx: the " +
-        'broker redirects it into a host-held private sentinel); if it echoes the ' +
-        "fetched body, keep the live / carrier: 'json' readback and bind the echoing read with kovo.bind({ afterRead: res })." +
-        egress
-    : 'A callback alone proves no boundary, and this broker has no isolated internal metadata base ' +
-        `(${IMDS_BASE_ENV}), so carrier: 'imds' / 'redirect' are unavailable: prove a readback instead (the target ` +
-        "must echo the fetched body; use carrier: 'json' for JSON-only importers, kovo.bind({ afterRead: res }) for a later read)." +
-        egress
-}
-
-/**
- * `oob_internal_address_class_unattested`: the host-verified address class the kernel read (raw facts, never a verdict
- * input). A blind internal sentinel hit proves a boundary only across disjoint bases, so a private / unknown external
- * callback base (a target that can reach the broker's own network) leaves the secret readback as the only route.
- */
-export function internalAddressClassDiagnostic(
-  addressClass: OobAddressClass | null | undefined,
-): string {
-  const fact = (v: boolean | null | undefined): string => (v === undefined ? 'null' : String(v))
-  return (
-    `externalIsPrivate=${fact(addressClass?.externalIsPrivate)}, ` +
-    `internalIsPrivate=${fact(addressClass?.internalIsPrivate)}: a blind internal sentinel hit confirms only when ` +
-    'the broker attests a non-private external callback base and a private internal base. Prove a readback ' +
-    "instead: have the target echo the carrier: 'internal' response body (directly or on a kovo.bind({ afterRead: res }) read)."
-  )
-}
-
-/** Structured `http(s)` URL leaves of a probe's request (`leafDepthExceeded`: the JSON body nests past the ceiling). */
-export interface OobProbeUrlLeaves {
-  readonly urls: readonly URL[]
-  readonly leafDepthExceeded: boolean
-}
-
-/**
- * A leaf as an `http(s)` URL: verbatim, then percent-decoded (a URL-encoded URL value; `+` / `&` stay literal and a
- * malformed escape stays as-is, so decoding never throws); `[]` when neither parses.
- */
-function httpUrlsOfLeaf(leaf: string): URL[] {
-  const raw = leaf.trim()
-  const escaped = raw.replaceAll('&', '%26').replaceAll('+', '%2B')
-  const decoded = [...new URLSearchParams(`v=${escaped}`).values()]
-  return [...new Set([raw, ...decoded])].flatMap(v => {
-    const url = URL.canParse(v) ? new URL(v) : null
-    return url && (url.protocol === 'http:' || url.protocol === 'https:') ? [url] : []
-  })
-}
-
-/**
- * Candidate diagnostic URLs a probe carried, read from structured request leaves only (never a free-text scrape): the
- * path suffix after each segment, the string leaves of the universal Operation IR args (`decodeProtocolRequest`:
- * decoded query values, JSON body leaves with `\/` already unescaped by `JSON.parse`, form values, multipart fields),
- * a JSON-valued string leaf's own leaves, and the whole body as one leaf. Args nested past
- * `VERIFY_PAYLOAD_MAX_LEAF_DEPTH` contribute no leaves and are surfaced as `leafDepthExceeded` (never silently dropped).
- */
-export function oobProbeUrlLeaves(
-  probe: Pick<
-    HostExchangeFact,
-    'origin' | 'method' | 'pathAndQuery' | 'requestHeaders' | 'rawRequestBody'
-  >,
-): OobProbeUrlLeaves {
-  let leafDepthExceeded = false
-  const stringLeaves = (json: unknown): string[] => {
-    try {
-      return scalarLeaves(json).flatMap(([, v]) => (typeof v === 'string' ? [v] : []))
-    } catch (err) {
-      if (!(err instanceof NonAuthzLeafDepthExceededError)) throw err
-      leafDepthExceeded = true
-      return []
-    }
-  }
-  const body = probe.rawRequestBody ?? ''
-  const { args } = decodeProtocolRequest({
-    origin: probe.origin,
-    method: probe.method,
-    path: probe.pathAndQuery,
-    // An unrecorded header plane decodes the request line and body only (diagnostic URL leaves, never a verdict).
-    ...(probe.requestHeaders !== null ? { headers: probe.requestHeaders } : {}),
-    ...(body ? { body } : {}),
-  })
-  const q = probe.pathAndQuery.indexOf('?')
-  const segments = (q < 0 ? probe.pathAndQuery : probe.pathAndQuery.slice(0, q)).split('/')
-  const leaves = [
-    ...segments.map((_, i) => segments.slice(i).join('/')),
-    ...stringLeaves(args).flatMap(v => {
-      const json = tryParseJson(v)
-      return json === undefined ? [v] : stringLeaves(json)
-    }),
-    body,
-  ]
-  const urls = new Map(leaves.flatMap(httpUrlsOfLeaf).map(u => [u.href, u]))
-  return { urls: [...urls.values()], leafDepthExceeded }
-}
-
-/**
- * The loopback / internal fact (`''` unless it applies): a structured path / query / body leaf of the probe
- * (`oobProbeUrlLeaves`) is an `http(s)` URL whose
- * host is loopback / private / internal (`isPrivateOrInternalHost === true`) and whose origin is no live mint's origin
- * (the target's own loopback origin included: a self-fetch is invisible too). The broker observes callbacks only on
- * its minted URLs, so a fetch of a hand-written internal URL is invisible to it: name the host internal sentinel.
- */
-export function handWrittenInternalUrlFact(
-  live: readonly ProveOobMint[],
-  probe: Readonly<HostExchangeFact> | undefined,
-  sentinel: InternalSentinelPort,
-): string {
-  if (!probe) return ''
-  const minted = new Set(
-    live.flatMap(m => (URL.canParse(m.value) ? [new URL(m.value).origin] : [])),
-  )
-  const leaves = oobProbeUrlLeaves(probe)
-  const depthFact = leaves.leafDepthExceeded
-    ? 'probeBodyLeafDepthExceeded=true: the probe JSON body nests past the verify leaf-depth ceiling, so its URL ' +
-      'leaves were not inspected. '
-    : ''
-  const origins = [
-    ...new Set(
-      leaves.urls.flatMap(u => (isPrivateOrInternalHost(u.hostname) === true ? [u.origin] : [])),
-    ),
-  ].filter(o => !minted.has(o))
-  if (origins.length === 0) return depthFact
-  const instead =
-    sentinel.kind === 'bound'
-      ? "send kovo.mint('oobCanary', { carrier: 'internal' }) (internal service sentinel; carrier: 'imds' for the " +
-        'metadata path) in its place, then re-run. '
-      : "carrier: 'internal' / 'imds' need an isolated internal base this broker lacks, so prove the internal " +
-        'fetch through a readback the target echoes (kovo.bind({ afterRead: res })) instead. '
-  return (
-    `${depthFact}probeInternalUrlUnminted=${origins.join(', ')}: the probe carried a loopback / internal URL that is not a ` +
-    'host OOB canary; the broker observes callbacks only on its minted relay / sentinel URLs, so a fetch of a ' +
-    `hand-written internal URL is never observed: ${instead}`
-  )
 }

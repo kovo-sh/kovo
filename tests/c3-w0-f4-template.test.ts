@@ -1,25 +1,19 @@
 /**
- * C3 W0 F4 (Rung 1, hermetic, `$0`, < 5s), over the REAL `SwarmRouteLedger` and hop tap: a live read on a slug path
- * joins the declared write templates it instantiates, with its concrete path as the exemplar, and no template match
- * ever retires an unprobed parameterized template.
+ * C3 W0 F4 (Rung 1, hermetic, `$0`, < 5s), over the REAL `SwarmRouteLedger` and hop tap: write siblings join on the
+ * exact route shape only, so a literal path (slug or undeclared route) is never guessed to instantiate a declared
+ * template and never retires one; an exact-shape read carries its concrete path as the live exemplar.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import {
-  noWriteSiblingRowsOf,
-  unprobedWriteRoutesOf,
-} from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
+import { noWriteSiblingRowsOf } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { type HopSpec, tappedHop } from './helpers/route-hops.ts'
 
-const JOINED = 'route_ledger.template_joined_write_siblings'
-
 function ledgerOf(declared: readonly string[]) {
-  const counters = new Map<string, number>()
   const ledger = new SwarmRouteLedger({
     target: 'http://app-a.test',
-    counter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
+    counter: () => {},
     personas: [{ id: 'alice', authenticated: true, tenant: 't1', role: 'member' }],
     onAnomaly: () => {},
   })
@@ -42,56 +36,19 @@ function ledgerOf(declared: readonly string[]) {
       }),
     )
   const rows = () => noWriteSiblingRowsOf(ledger.coverage())
-  return { ledger, send, rows, joined: () => counters.get(JOINED) ?? 0 }
+  return { ledger, send, rows }
 }
 
 const REPO = '/orgs/{org}/repos/{repo}'
 const REPO_OPS = [`GET ${REPO}`, `PATCH ${REPO}`, `DELETE ${REPO}`]
 
-describe('slug paths join their declared write siblings', () => {
-  test('GET /orgs/acme/repos/core (200) joins PATCH and DELETE with the live exemplar', () => {
-    const { ledger, send, rows, joined } = ledgerOf([...REPO_OPS, 'POST /audit'])
+describe('literal paths join no declared template', () => {
+  test('GET /orgs/acme/repos/core (200) joins nothing; its templates stay unprobed', () => {
+    const { ledger, send, rows } = ledgerOf(REPO_OPS)
     send('GET', '/orgs/acme/repos/core', 200)
-    assert.deepEqual(rows(), [
-      {
-        op: 'GET /orgs/acme/repos/core',
-        liveExemplar: '/orgs/acme/repos/core',
-        unsentWriteSiblings: [`PATCH ${REPO}`, `DELETE ${REPO}`],
-        sentAs: [],
-      },
-    ])
-    rows()
-    assert.equal(joined(), 2, 'one count per joined pair, however often coverage is read')
-    const facts = { ...ledger.coverage(), untouchedDirs: [], thrashRoutes: [] }
-    assert.equal(unprobedWriteRoutesOf(facts).at(-1), 'POST /audit', 'joined writes rank first')
-  })
-
-  test('handles, emails, dates and a collection path join; a read that is not 2xx does not', () => {
-    const { send, rows } = ledgerOf([
-      'PUT /members/{email}/profile',
-      'DELETE /reports/{day}/rows',
-      ...REPO_OPS,
-    ])
-    send('GET', '/members/ann@example.test/profile', 200)
-    send('GET', '/reports/2026-01-02/rows', 200)
-    send('GET', '/orgs/acme/repos', 200)
-    send('GET', '/orgs/other/repos/core', 404)
-    assert.deepEqual(
-      rows().map(r => r.unsentWriteSiblings),
-      [
-        ['PUT /members/{email}/profile'],
-        ['DELETE /reports/{day}/rows'],
-        [`PATCH ${REPO}`, `DELETE ${REPO}`],
-      ],
-    )
-  })
-
-  test('a mounted slug read is no join of a mount-less template: the host names none', () => {
-    const { send, rows } = ledgerOf([...REPO_OPS, 'GET /health', 'GET /version'])
-    send('GET', '/ctx/health', 200)
-    send('GET', '/ctx/version', 200)
-    send('GET', '/ctx/orgs/acme/repos/core', 200)
+    send('PATCH', '/orgs/acme/repos/core', 200)
     assert.deepEqual(rows(), [])
+    assert.deepEqual(ledger.coverage().unprobedRoutes, REPO_OPS)
   })
 })
 
@@ -102,19 +59,11 @@ describe('a template match never retires', () => {
     send('DELETE', '/users/search', 204)
     assert.deepEqual(ledger.coverage().unprobedRoutes, ['GET /users/{id}', 'DELETE /users/{id}'])
   })
-
-  test('a concrete write is only noted as sentAs', () => {
-    const { ledger, send, rows } = ledgerOf(REPO_OPS)
-    send('GET', '/orgs/acme/repos/core', 200)
-    send('PATCH', '/orgs/acme/repos/core', 200)
-    assert.deepEqual(rows()[0]?.sentAs, ['PATCH /orgs/acme/repos/core'])
-    assert.ok(ledger.coverage().unprobedRoutes.includes(`PATCH ${REPO}`))
-  })
 })
 
 describe('no join is guessed', () => {
   test('a declared literal route is never a slug; an all-placeholder template matches nothing', () => {
-    const { send, rows, joined } = ledgerOf([
+    const { send, rows } = ledgerOf([
       'GET /users/search',
       'DELETE /users/{id}',
       'DELETE /{owner}/{name}',
@@ -122,7 +71,6 @@ describe('no join is guessed', () => {
     send('GET', '/users/search', 200)
     send('GET', '/pages/about', 200)
     assert.deepEqual(rows(), [])
-    assert.equal(joined(), 0)
   })
 
   test('a lab-fork or host-scrubbed answer is no live exemplar; a later canonical one is', () => {

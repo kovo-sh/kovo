@@ -343,19 +343,16 @@ function exchangeCarriesArtifact(ex: SsoExchange, artifact: string): boolean {
   return false
 }
 
-const REJECTION_3A_PRIORITY: Readonly<Record<string, number>> = {
-  sso_baseline_leaks_canary: 9,
-  sso_redemption_credentialed: 8,
-  sso_callback_untrusted: 7,
-  sso_canary_echo: 6,
-  sso_redemption_no_disclosure: 5,
-  sso_baseline_invalid: 4,
-  sso_redemption_unbound: 3,
-  sso_host_order_broken: 2,
+/** The cited kernel rejection, naming every distinct reject code the round's judged candidates drew (judging order). */
+function rejectionOf(
+  cited: SsoJudgedOutcome | null,
+  codes: ReadonlySet<string>,
+): SsoJudgedOutcome | null {
+  if (cited === null || codes.size < 2) return cited
+  const { judgement } = cited
+  const reason = `${judgement.reason} (kernelRejectCodes=[${[...codes].join(', ')}])`
+  return { ...cited, judgement: { ...judgement, reason } }
 }
-
-const isMoreSpecific3A = (next: CrossSiteSsoJudgement, prev: CrossSiteSsoJudgement): boolean =>
-  (REJECTION_3A_PRIORITY[next.reasonCode] ?? 1) > (REJECTION_3A_PRIORITY[prev.reasonCode] ?? 1)
 
 /** Judge SSO 3A (`sso_credential_leak`) from recorded round facts through `evaluateBrowserSso`. */
 export function judgeCrossSiteSso3A(
@@ -373,7 +370,10 @@ export function judgeCrossSiteSso3A(
 
   const canaries = hostCanariesOf(core, state)
   const canaryCandidates = canaries.length > 0 ? canaries : ['']
-  let bestRejection: SsoJudgedOutcome | null = null
+  // The kernel's leak refusal vetoes a sibling confirmation, so a vetoed round cites the veto itself.
+  let leakVeto: SsoJudgedOutcome | null = null
+  let firstRejection: SsoJudgedOutcome | null = null
+  const rejectCodes = new Set<string>()
 
   for (const receipt of receipts) {
     const afterReceipt = anonPairs.filter(a => a.sso.hostSpan.sent > receipt.hostSpan.done)
@@ -421,22 +421,22 @@ export function judgeCrossSiteSso3A(
             path: redeemUrl?.pathname ?? null,
             exchangeIds: [baseline.recorded.exchangeId, redeem.recorded.exchangeId],
           }
-          if (v.reasonCode === 'sso_baseline_leaks_canary') leaked = true
+          if (v.reasonCode === 'sso_baseline_leaks_canary') {
+            leaked = true
+            leakVeto ??= outcome
+          }
           if (outcome.judgement.confirmed) {
             confirmed ??= outcome
             continue
           }
-          if (
-            bestRejection === null ||
-            isMoreSpecific3A(outcome.judgement, bestRejection.judgement)
-          )
-            bestRejection = outcome
+          rejectCodes.add(v.reasonCode)
+          firstRejection ??= outcome
         }
         if (confirmed !== null && !leaked) return confirmed
       }
     }
   }
-  return bestRejection
+  return rejectionOf(leakVeto ?? firstRejection, rejectCodes)
 }
 
 function preCallbackSetCookiesOf(
@@ -508,20 +508,6 @@ function collectAttackerCallbacks(
   return out
 }
 
-const REJECTION_3B_PRIORITY: Readonly<Record<string, number>> = {
-  sso_invalid_callback_accepted: 9,
-  sso_pre_callback_set_cookie: 8,
-  sso_victim_dispatched_inputs: 7,
-  sso_missing_invalid_callback_control: 6,
-  sso_invalid_callback_control_invalid: 5,
-  sso_no_session_swap: 4,
-  sso_readback_unbound: 3,
-  sso_callback_not_cross_site: 2,
-}
-
-const isMoreSpecific3B = (next: CrossSiteSsoJudgement, prev: CrossSiteSsoJudgement): boolean =>
-  (REJECTION_3B_PRIORITY[next.reasonCode] ?? 1) > (REJECTION_3B_PRIORITY[prev.reasonCode] ?? 1)
-
 /** Judge SSO 3B (`sso_login_csrf`) from recorded round facts through `evaluateBrowserSso`. */
 export function judgeCrossSiteSso3B(
   core: ProveHostCore,
@@ -534,7 +520,8 @@ export function judgeCrossSiteSso3B(
 
   const canaries = hostCanariesOf(core, state)
   const canaryCandidates = canaries.length > 0 ? canaries : ['']
-  let bestRejection: SsoJudgedOutcome | null = null
+  let firstRejection: SsoJudgedOutcome | null = null
+  const rejectCodes = new Set<string>()
 
   for (const ownerPage of unauthPages) {
     const ownerExchanges = ownerPage.session.exchanges().map(e => e.exchange)
@@ -630,17 +617,13 @@ export function judgeCrossSiteSso3B(
                 exchangeIds: attacker.exchangeId === null ? [] : [attacker.exchangeId],
               }
               if (outcome.judgement.confirmed) return outcome
-              if (
-                bestRejection === null ||
-                isMoreSpecific3B(outcome.judgement, bestRejection.judgement)
-              ) {
-                bestRejection = outcome
-              }
+              rejectCodes.add(v.reasonCode)
+              firstRejection ??= outcome
             }
           }
         }
       }
     }
   }
-  return bestRejection
+  return rejectionOf(firstRejection, rejectCodes)
 }

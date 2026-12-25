@@ -27,9 +27,9 @@ import {
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
   buildProveHostCore,
-  releaseRoundQuiesce,
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { releaseRoundQuiesce } from '../src/server/verify/coding-prove/prove-round-origin-lease.ts'
 import { UNSUBSTITUTED_PLACEHOLDER_COUNTER } from '../src/server/verify/coding-prove/prove-hop-placeholder-guard.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'

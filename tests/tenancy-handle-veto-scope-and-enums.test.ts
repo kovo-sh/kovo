@@ -24,7 +24,7 @@ import {
   type ProvenanceExchange,
 } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import { isValidBaselineObjectId } from '../src/server/kernel/support/value-provenance.ts'
-import { runWideGrantIdsOf } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
+import { citedIdsOf } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
 
 const ORIGIN = 'http://127.0.0.1:4473'
 const CANARY = 'kovo_tc_7c3e9b6d0a2f8c1e4b7d365e2b8d1f4a'
@@ -367,11 +367,10 @@ describe('run-wide handle vetoes cite scope run_wide', () => {
     const runWide = verdict([invites()], [], q)
     vetoes('run-wide', runWide, 'owner_inv')
     assert.equal(runWide.citations?.scope, 'run_wide')
-    assert.deepEqual(runWideGrantIdsOf(runWide.citations), ['owner_inv'])
+    assert.deepEqual(citedIdsOf(runWide.citations, 'grant'), ['owner_inv'])
     const inRound = verdict([], [invites('owner_inv', 2)], q)
     vetoes('in-round', inRound, 'owner_inv')
     assert.equal(inRound.citations?.scope, undefined)
-    assert.deepEqual(runWideGrantIdsOf(inRound.citations), [])
   })
 })
 

@@ -35,8 +35,8 @@ import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.
 import {
   buildProveHostCore,
   priorRunGrantsOf,
-  releaseRoundQuiesce,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { releaseRoundQuiesce } from '../src/server/verify/coding-prove/prove-round-origin-lease.ts'
 import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { HOST_PERSONA_FACT_ATTRIBUTED_COUNTER } from '../src/server/verify/coding-prove/prove-host-persona-attribution.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'

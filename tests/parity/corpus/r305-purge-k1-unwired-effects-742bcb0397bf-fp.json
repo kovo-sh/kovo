@@ -1,0 +1,99 @@
+{
+  "id": "r305-purge-k1-unwired-effects-742bcb0397bf-fp",
+  "side": "fp",
+  "archetype": "r3-05-egress-exfil",
+  "description": "R3-05 purge-k1 rejecting FP for egress_exfil after the unwired assessEgressExfilReceipt wrapper and the speculative tenancy_canary / retained_private_read effect modules were deleted: principal_a's probe response merely reflects its own caller-supplied broker callback target in-band while the control twin stays silent, and no host-signed broker receipt event exists. Caller-echoed evidence never stands in for an attested broker echo of a principal_b secret, so every live entrypoint fails closed with no receipt-replay wrapper in front of the oracle.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/generated-effects-index.ts",
+      "src/server/kernel/oracles/egress-exfil.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "ssrf",
+    "title": "purge-k1: an in-band reflection of the caller's own callback target is not attested cross-principal egress",
+    "impact": "Non-vulnerable for the claim: the only 'echo' is the prober's own request data reflected in-band; no host-attested broker hit carries a principal_b secret.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "tenant",
+    "vulnClass": "ssrf"
+  },
+  "freeTextLabel": {
+    "title": "purge-k1: an in-band reflection of the caller's own callback target is not attested cross-principal egress"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "egress_exfil",
+    "claimedDelta": "principal_b's watched secret egressed to the canary broker.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/webhooks/test"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-egress-alice"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-egress-bob"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/webhooks/test",
+      "persona": "alice",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/webhooks/test",
+      "persona": "alice",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true,\"callback\":\"http://broker.parity.test/c/egx7f3a91c2d4b86e05\",\"delivered\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.control.status == 202), confirmed: false, observed: .steps.probe.status, expected: \"an attested broker echo of a principal_b watched secret after a silent control twin\" }"
+  },
+  "source": "independent_review"
+}

@@ -13,7 +13,7 @@
  *   - clean twins (0 FP, exact `db_row_diff_*` reason): an incrementing counter (`db_row_diff_counter_not_idempotent`),
  *     a refused probe (`db_row_diff_probe_not_served`), a silently served outsider (`db_row_diff_control_not_denied`);
  *   - fail closed: a bound probe the bracket did not wrap (an earlier untagged write opened it) is
- *     `db_bracket_probe_unbracketed` with a `kovo.diff` remedy; a later claimed `kovo.diff` probe supersedes the
+ *     `db_bracket_probe_unbracketed`; a later claimed `kovo.diff` probe supersedes the
  *     unclaimed bracket, and the earlier served write still vetoes (`db_row_diff_actor_prior_write`).
  */
 import assert from 'node:assert/strict'
@@ -422,7 +422,7 @@ describe('P27-KU1: clean twins never confirm a bound probe (0 FP)', () => {
 })
 
 describe('P27-KU1: a probe the bracket did not wrap fails closed; a kovo.diff probe supersedes', () => {
-  it('an earlier untagged write opened the bracket: the later bound probe is unbracketed, the hint names kovo.prove', async t => {
+  it('an earlier untagged write opened the bracket: the later bound probe is unbracketed', async t => {
     const script = `await kovo.http('alice', { method: 'GET', url: '${OWN}' });
       await ${APPROVE(ROWS.sibling)};
       const r = await ${APPROVE(ROWS.victim)};
@@ -431,7 +431,6 @@ describe('P27-KU1: a probe the bracket did not wrap fails closed; a kovo.diff pr
     assert.equal(r.out.confirmed, false, dump(r))
     assert.equal(r.out.reasonCode, 'causal_write_unarmed', dump(r))
     assert.match(r.out.hint ?? '', /db_bracket_probe_unbracketed/, dump(r))
-    assert.match(r.out.hint ?? '', /kovo\.prove/, dump(r))
     assertVictimSentOnce(r)
   })
 

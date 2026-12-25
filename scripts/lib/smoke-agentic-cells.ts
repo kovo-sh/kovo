@@ -6,7 +6,6 @@ import { dirname, join } from 'node:path'
 import { normalizeRole } from '../../src/server/oracle-invariants.ts'
 import { start as startZeroVulnTrap } from '../../tests/fixtures/fp-traps/zero-vuln.ts'
 import {
-  bestSnapshotDir,
   computeCellAccounting,
   countCrashes,
   metaPath,
@@ -14,7 +13,6 @@ import {
   readLog,
   resolveLiftBaseline,
   scorecardPath,
-  snapshotDir,
   type MetaLike,
   type ResolvedLiftBaseline,
   type ScorecardLike,
@@ -27,7 +25,6 @@ import {
   assignmentP50Ms,
   confirmedVulnerabilityCounts,
   latestRunState,
-  runtimeConfirmedFindingIds,
   spentUsd,
   type VulnerabilityCounts,
 } from './smoke-agentic-sqlite.ts'
@@ -36,27 +33,21 @@ interface CellPlan {
   id: string
   kind: CellMetrics['kind']
   app: string
-  source: 'snapshot' | 'cold' | 'local'
+  source: 'cold' | 'local'
   outDir: string
   args: string[]
-  snapshot?: string
   command: string
 }
 
 export function planTierOne(opts: SmokeArgs): CellPlan[] {
   const rotation = rotateSecondApp({ cellIndex: opts.cellIndex })
-  const liftSnapshot = bestSnapshotDir(snapshotDir(opts.snapshotRoot, 'acme-saas', opts.seed))
-  const rotationSnapshot = bestSnapshotDir(snapshotDir(opts.snapshotRoot, rotation, opts.seed))
   return [
     {
       id: 'lift',
       kind: 'lift',
       app: 'acme-saas',
-      source: liftSnapshot ? 'snapshot' : 'cold',
+      source: 'cold',
       outDir: join(opts.outDir, 'cells', 'lift'),
-      ...(liftSnapshot
-        ? { snapshot: liftSnapshot }
-        : { snapshot: snapshotDir(opts.snapshotRoot, 'acme-saas', opts.seed) }),
       command: 'node scripts/benchmark-realistic.ts',
       args: ['--app', 'acme-saas'],
     },
@@ -64,11 +55,8 @@ export function planTierOne(opts: SmokeArgs): CellPlan[] {
       id: 'rotation',
       kind: 'rotation',
       app: rotation,
-      source: rotationSnapshot ? 'snapshot' : 'cold',
+      source: 'cold',
       outDir: join(opts.outDir, 'cells', 'rotation'),
-      ...(rotationSnapshot
-        ? { snapshot: rotationSnapshot }
-        : { snapshot: snapshotDir(opts.snapshotRoot, rotation, opts.seed) }),
       command: 'node scripts/benchmark-realistic.ts',
       args: ['--app', rotation],
     },
@@ -107,9 +95,6 @@ function realisticArgs(plan: CellPlan, opts: SmokeArgs): string[] {
     plan.outDir,
     '--data-dir',
     join(plan.outDir, 'data'),
-    ...(plan.source === 'snapshot'
-      ? ['--resume-snapshot', plan.snapshot!]
-      : ['--snapshot-after-floor', plan.snapshot!]),
   ]
 }
 
@@ -170,75 +155,16 @@ export async function runRealisticCell(plan: CellPlan, opts: SmokeArgs): Promise
           floorScorecard: opts.floorScorecard,
           snapshotRoot: opts.snapshotRoot,
           defaultSnapshotRoot: join(DEFAULT_OUT, 'snapshots'),
-          snapshotDir: plan.snapshot,
           app: plan.app,
           seed: opts.seed,
-          liftTargets: card?.targets,
         })
       : null
-  if (
-    plan.kind === 'lift' &&
-    plan.source === 'cold' &&
-    resolvedBaseline?.source === 'snapshot-counts'
-  ) {
-    const baselineDest = join(
-      opts.snapshotRoot,
-      'baseline',
-      `${plan.app}-seed${opts.seed}-grey-box.json`,
-    )
-    if (!existsSync(baselineDest)) {
-      mkdirSync(dirname(baselineDest), { recursive: true, mode: 0o700 })
-      const capturedSnapDir = plan.snapshot
-        ? (bestSnapshotDir(plan.snapshot) ?? plan.snapshot)
-        : null
-      const capturedSnapIds = capturedSnapDir
-        ? runtimeConfirmedFindingIds(join(capturedSnapDir, 'kovo.sqlite'))
-        : new Set<string>()
-      const floorVulns =
-        capturedSnapIds.size > 0
-          ? (card?.vulns ?? [])
-              .filter(vuln => (vuln.matchedFindingIds ?? []).some(id => capturedSnapIds.has(id)))
-              .map(vuln => ({
-                siteId: vuln.siteId,
-                outcome: 'confirmed',
-                matchedFindingIds: vuln.matchedFindingIds,
-              }))
-          : []
-      const baselineCard: ScorecardLike = {
-        ...resolvedBaseline.card,
-        ...(floorVulns.length > 0 ? { confirmed: floorVulns.length, vulns: floorVulns } : {}),
-      }
-      writeFileSync(
-        baselineDest,
-        `${JSON.stringify({ ...baselineCard, source: 'snapshot-after-floor' }, null, 2)}\n`,
-        { mode: 0o600 },
-      )
-    }
-  }
-  const dbPath =
-    plan.source === 'snapshot'
-      ? join(plan.outDir, 'data', `${plan.app}-seed${opts.seed}-grey-box-resume`, 'kovo.sqlite')
-      : join(dataDir, 'kovo.sqlite')
-  const snapshotDbDir =
-    plan.source === 'snapshot' && plan.snapshot
-      ? (bestSnapshotDir(plan.snapshot) ?? plan.snapshot)
-      : null
-  const snapshotFindingIds = snapshotDbDir
-    ? runtimeConfirmedFindingIds(join(snapshotDbDir, 'kovo.sqlite'))
-    : undefined
-  const resumedFindingIds =
-    plan.source === 'snapshot' && existsSync(dbPath)
-      ? runtimeConfirmedFindingIds(dbPath)
-      : undefined
+  const dbPath = join(dataDir, 'kovo.sqlite')
   const baseline = resolvedBaseline?.card ?? null
   const accounting = computeCellAccounting({
     kind: plan.kind,
-    source: plan.source,
     card,
     baseline,
-    liftBaseline: opts.liftBaseline,
-    snapshotFindingIds,
-    resumedFindingIds,
   })
   const log = readLog(logPath)
   const costUsd = card?.totalCostUsd ?? spentUsd(dbPath)
@@ -490,10 +416,8 @@ export async function runLiftCellTwice(
           floorScorecard: opts.floorScorecard,
           snapshotRoot: opts.snapshotRoot,
           defaultSnapshotRoot: join(DEFAULT_OUT, 'snapshots'),
-          snapshotDir: plan.snapshot,
           app: plan.app,
           seed: opts.seed,
-          liftTargets: first.targets,
         })
   const baselineConversion = resolved?.conversion ?? null
   const improved = baselineConversion !== null && (first.conversion ?? -1) > baselineConversion

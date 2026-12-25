@@ -153,7 +153,6 @@ function assertReplayParity(input: HeaderContractInput) {
   assert.equal(row.outcome, verdict.confirmed ? 'confirmed' : 'rejected')
   const parsed = parseKernelInputSnapshot(row.snapshotJson)
   assert.ok(parsed?.headerContract, 'header_contract capsule must round-trip its kernel input')
-  assert.equal(kernelFamilyOf(parsed.oracle), 'header_contract')
   assert.deepEqual(evaluateSnapshot(parsed), {
     confirmed: verdict.confirmed,
     reasonCode: verdict.rejectedBy,
@@ -211,9 +210,9 @@ test('a header_contract oracle without its kernel input (or with a foreign mode)
   assert.equal(parseKernelInputSnapshot(JSON.stringify(unbranded)), null)
 })
 
-test('kernelFamilyOf routes every header_contract oracle name', () => {
+test('kernelFamilyOf maps no header_contract oracle name (the capsule carries its own kernel input)', () => {
   for (const oracle of ['header_contract', 'open_redirect', 'cors_credentialed_read']) {
-    assert.equal(kernelFamilyOf(oracle), 'header_contract')
+    assert.equal(kernelFamilyOf(oracle), null)
   }
 })
 

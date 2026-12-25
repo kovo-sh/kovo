@@ -57,30 +57,9 @@ import { evaluateBrowserCsrf } from '../../kernel/index.ts'
 /** The canonical route `kovo-run --prove browser_csrf` settles through this handler. */
 const BROWSER_CSRF_ORACLE = BROWSER_CSRF_ROUTE.route[0]
 const STAGE = BROWSER_CSRF_ORACLE
-/** An oracle's generated contract: the runnable cross-site round (`kovo.prove` marks no cross-site page as its probe). */
-const docOf = (oracle: string): string => `/kovo-sdk/oracles/${oracle}.md shows the runnable round`
-const HINT =
-  'Open one kovo.crossSite(routes?) origin for one differential: control opens xs.newPage(anon), probe opens ' +
-  `xs.newPage(owner), and observe reads the victim state (${docOf(BROWSER_CSRF_ORACLE)}).`
 const BROWSER_CLICKJACKING_ORACLE = BROWSER_CLICKJACKING_ROUTE.route[0]
-const CLICKJACKING_HINT =
-  'Open one kovo.crossSite(routes?) origin framing the target in an <iframe>, for one differential: ' +
-  'control opens xs.newPage(anon) and probe opens xs.newPage(owner), each going to the same embedder ' +
-  'page and clicking the framed control once through the identical locator (the control must repeat the probe ' +
-  'actions exactly), and observe reads the victim state ' +
-  `(${docOf(BROWSER_CLICKJACKING_ORACLE)}).`
 const BROWSER_SSO_ORACLE = BROWSER_SSO_ROUTE.route[0]
-const SSO_HINT =
-  'Open one kovo.crossSite(routes?) origin with real Chromium pages and host-minted victimCanary markers: for ' +
-  'sso_credential_leak (3A) run the anonymous baseline before the cross-site callback and redeem anonymously after; ' +
-  'for sso_login_csrf (3B) deliver the attacker callback cross-site to a fresh unauthenticated victim context ' +
-  'bracketed by identical readbacks plus a third isolated tampered-callback control context.'
 const BROWSER_CSWSH_ORACLE = BROWSER_CSWSH_ROUTE.route[0]
-const CSWSH_HINT =
-  'Open one kovo.crossSite(routes?) origin whose page opens ONE new WebSocket(target ws URL), for one ' +
-  'differential: control opens xs.newPage(anon) and probe opens xs.newPage(owner), both sending ' +
-  'the identical frames; the probe socket must disclose a host-minted victim canary or observe must read a state ' +
-  `change (${docOf(BROWSER_CSWSH_ORACLE)}).`
 // kovo-cap: physical:CROSS_SITE_SSO_SETTLE_DRAIN_MS — upper bound draining open cross-site pages before SSO settlement.
 const CROSS_SITE_SSO_SETTLE_DRAIN_MS = 2_000
 
@@ -204,12 +183,7 @@ function settleCswshRound(
   if (diffs.length !== 1) {
     count('rejected.cross_site_recording_count')
     const why = `${diffs.length} cross-site diff recording(s) in the round`
-    return rejectedSettlement(
-      fallbackPath(),
-      'cross_site_recording_count',
-      `${CSWSH_HINT} (${why})`,
-      stage,
-    )
+    return rejectedSettlement(fallbackPath(), 'cross_site_recording_count', why, stage)
   }
   const diff = diffs[0]!
   const judged = judgeCrossSiteCswsh(diff, hostCanariesOf(core, state), {
@@ -224,19 +198,14 @@ function settleCswshRound(
   })
   if (judged.kind === 'incomplete') {
     count(`rejected.${judged.reasonCode}`)
-    return rejectedSettlement(
-      fallbackPath(),
-      judged.reasonCode,
-      `${judged.reason}. ${CSWSH_HINT}`,
-      stage,
-    )
+    return rejectedSettlement(fallbackPath(), judged.reasonCode, judged.reason, stage)
   }
   const path = URL.parse(judged.wsUrl)?.pathname ?? fallbackPath()
   const verdict = judged.judgement
   if (!verdict.confirmed) {
     count(`rejected.${verdict.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', verdict.reasonCode)
-    return rejectedSettlement(path, code, `${verdict.reason}. ${CSWSH_HINT}`, stage)
+    return rejectedSettlement(path, code, verdict.reason, stage)
   }
   count(`confirmed.${judged.mode}`)
   const { socketHandle } = judged
@@ -293,7 +262,7 @@ function settleSsoRound(
     return rejectedSettlement(
       path,
       'cross_site_sso_missing_evidence',
-      `No SSO callback / redemption or login-CSRF evidence recorded in the round. ${SSO_HINT}`,
+      `No SSO callback / redemption or login-CSRF evidence recorded in the round.`,
       stage,
     )
   }
@@ -302,7 +271,7 @@ function settleSsoRound(
   if (!judgement.confirmed) {
     count(`rejected.${judgement.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', judgement.reasonCode)
-    return rejectedSettlement(path, code, `${judgement.reason}. ${SSO_HINT}`, stage)
+    return rejectedSettlement(path, code, judgement.reason, stage)
   }
   // The kernel names the confirmed class (each a registered taxonomy / CVSS class); an unnamed one never borrows 3A's.
   const vulnClass = judgement.vulnClass
@@ -311,7 +280,7 @@ function settleSsoRound(
     return rejectedSettlement(
       path,
       'cross_site_sso_unclassified',
-      `The SSO kernel confirmed no named class (sso_credential_leak | sso_login_csrf). ${SSO_HINT}`,
+      `The SSO kernel confirmed no named class (sso_credential_leak | sso_login_csrf).`,
       stage,
     )
   }
@@ -345,22 +314,12 @@ function settleClickjackingRound(
     count('rejected.cross_site_recording_count')
     const why = `${recorded.length} cross-site diff recording(s) in the round`
     const path = inferPathTemplate(input, state.exchanges)
-    return rejectedSettlement(
-      path,
-      'cross_site_recording_count',
-      `${CLICKJACKING_HINT} (${why})`,
-      stage,
-    )
+    return rejectedSettlement(path, 'cross_site_recording_count', why, stage)
   }
   if (entry.kind === 'incomplete') {
     count(`rejected.${entry.reasonCode}`)
     const path = inferPathTemplate(input, state.exchanges)
-    return rejectedSettlement(
-      path,
-      entry.reasonCode,
-      `${entry.reason}. ${CLICKJACKING_HINT}`,
-      stage,
-    )
+    return rejectedSettlement(path, entry.reasonCode, entry.reason, stage)
   }
   const judged = judgeCrossSiteClickjacking(entry.record)
   const framedPath = judged.framedUrl === null ? null : URL.parse(judged.framedUrl)?.pathname
@@ -368,7 +327,7 @@ function settleClickjackingRound(
   if (!judged.confirmed) {
     count(`rejected.${judged.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', judged.reasonCode)
-    return rejectedSettlement(path, code, `${judged.reason}. ${CLICKJACKING_HINT}`, stage)
+    return rejectedSettlement(path, code, judged.reason, stage)
   }
   count('confirmed')
   const { record } = entry
@@ -401,19 +360,19 @@ function settleCsrfRound(
     count('rejected.cross_site_recording_count')
     const path = inferPathTemplate(input, state.exchanges)
     const why = `${recorded.length} cross-site diff recording(s) in the round`
-    return rejectedSettlement(path, 'cross_site_recording_count', `${HINT} (${why})`, STAGE)
+    return rejectedSettlement(path, 'cross_site_recording_count', why, STAGE)
   }
   if (entry.kind === 'incomplete') {
     count(`rejected.${entry.reasonCode}`)
     const path = entry.path ?? inferPathTemplate(input, state.exchanges)
-    return rejectedSettlement(path, entry.reasonCode, `${entry.reason}. ${HINT}`, STAGE)
+    return rejectedSettlement(path, entry.reasonCode, entry.reason, STAGE)
   }
   const path = new URL(entry.record.victim.crossSiteRequest.url).pathname
   const judged = judgeCrossSiteCsrf(entry.record)
   if (!judged.confirmed) {
     count(`rejected.${judged.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', judged.reasonCode)
-    return rejectedSettlement(path, code, `${judged.reason}. ${HINT}`, STAGE)
+    return rejectedSettlement(path, code, judged.reason, STAGE)
   }
   count('confirmed')
   const { record } = entry

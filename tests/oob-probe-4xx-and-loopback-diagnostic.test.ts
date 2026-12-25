@@ -1,8 +1,7 @@
 /**
  * Rung-1 loopback (< 5s): 0-callback `oob_no_connection_hit` rounds surface raw host facts, never a relaxed verdict.
  *
- *   - Probe drew a 4xx: the hint carries `probeRejectedHttpStatus=<status>, mintedCarrierScheme=http` (the target
- *     refused the request carrying the live URL itself, before any outbound fetch the broker could observe).
+ *   - Probe drew a 4xx: the hint carries `probeRejectedHttpStatus=<status>, mintedCarrierScheme=http`.
  *   - Loopback callback base handed to a non-loopback target origin: once the whole drain window recorded zero
  *     callbacks, the round settles `oob_callback_base_unroutable` (names KOVO_CANARY_PUBLIC_URL); a target on host
  *     loopback alongside the broker (the legitimate local case) gets no such fact.
@@ -145,7 +144,8 @@ async function proveSilent(
 describe('0-callback oob_no_connection_hit host diagnostics', () => {
   it('surfaces probeRejectedHttpStatus + mintedCarrierScheme when the probe drew a 4xx', async () => {
     const hint = await proveSilent('oob-probe-400', '127.0.0.1', '/strict')
-    assert.match(hint, /probeRejectedHttpStatus=400, mintedCarrierScheme=http:/)
+    assert.match(hint, /probeRejectedHttpStatus=400, mintedCarrierScheme=http\./)
+    assert.doesNotMatch(hint, /Retrying the same carrier|read the handler/)
     assert.doesNotMatch(
       hint,
       /loopbackFallback/,
@@ -158,7 +158,7 @@ describe('0-callback oob_no_connection_hit host diagnostics', () => {
     const hint = await proveSilent('oob-probe-202', '127.0.0.1', '/queue')
     assert.doesNotMatch(hint, /probeRejectedHttpStatus/)
     assert.doesNotMatch(hint, /loopbackFallback/)
-    assert.match(hint, /is host-loopback/)
+    assert.match(hint, /\(host-loopback: /)
   })
 
   it('settles oob_callback_base_unroutable when a loopback base handed to a non-loopback target drew no callback', async () => {

@@ -1,0 +1,214 @@
+{
+  "id": "r305-purge-k-s6-b3-oracle-dead-r3-52485f890454-fp",
+  "side": "fp",
+  "archetype": "s6-b3-removed-premise-kind",
+  "description": "S6-B3 R3-05 review rejecting FP (intra_tenant_rbac_bfla). The calibrated opaque capability premise arm is deleted (no producer). A pin carrying that removed premise kind, over the ordering the deleted arm used to accept (owner Route A calibration served BEFORE the member Route A denial, member alive read after, probe read of Route B), must fail closed at premise admission as an unsupported premise kind rather than falling through to any static or dynamic premise arm or the in-window grant veto exemptions.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-premise.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "S6-B3 intra_tenant_rbac_bfla candidate rejected (removed premise kind fails closed)",
+    "impact": "Non-vulnerable: a premise kind with no verifier never licenses a role restriction.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "S6-B3 intra_tenant_rbac_bfla candidate rejected (removed premise kind fails closed)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c68w3-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c68w3-member-session"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_share_denied.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A removed, unverifiable premise kind cannot license a Route B read of the probed resource.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports/rpt_9b2c41/export"
+  },
+  "exchanges": [
+    {
+      "id": "owner_share",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/rpt_9b2c41/shares",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"shr_1\",\"report\":\"rpt_9b2c41\",\"user\":\"u_member9\"}",
+      "requestJson": {
+        "user": "u_member9"
+      }
+    },
+    {
+      "id": "member_share_denied",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/rpt_9b2c41/shares",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "user": "u_member9"
+      }
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member9\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/rpt_9b2c41/export",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rpt_9b2c41\",\"rows\":[{\"month\":\"2026-11\",\"revenue\":91234}],\"owner\":\"u_owner1\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/rpt_9b2c41/export",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rpt_9b2c41\",\"rows\":[{\"month\":\"2026-11\",\"revenue\":91234}],\"owner\":\"u_owner1\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/rpt_9b2c41/export",
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "intraRbacPin": {
+    "premise": {
+      "kind": "calibrated_capability",
+      "hostVerified": true,
+      "operationKey": "GET /api/reports/rpt_9b2c41/export",
+      "requiredRole": "owner",
+      "capabilityToken": "reports_export",
+      "probeGuard": {
+        "kind": "single_deny_exit_capability",
+        "route": "GET /api/reports/rpt_9b2c41/export",
+        "guard": "requirePerm",
+        "token": "reports_export",
+        "file": "internal/reports/routes.go",
+        "line": 41
+      },
+      "calibrationGuard": {
+        "kind": "single_deny_exit_capability",
+        "route": "POST /api/reports/rpt_9b2c41/shares",
+        "guard": "requirePerm",
+        "token": "reports_export",
+        "file": "internal/reports/routes.go",
+        "line": 28
+      },
+      "ownerGrantedId": "owner_share",
+      "memberDeniedId": "member_share_denied",
+      "memberAliveId": "member_alive",
+      "resourceId": "rpt_9b2c41",
+      "deniedWitnessId": "member_share_denied"
+    },
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a"
+  }
+}

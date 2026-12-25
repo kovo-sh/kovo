@@ -16,7 +16,6 @@ import type { OracleModeSpec } from './oracle-spec-registry.ts'
 import type { RoundRejectFacts } from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
-import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 
 type ReadbackShapeDiffFacts = Extract<RoundRejectFacts, { kind: 'readback_shape_diff' }>
 type BaselineReadbackUnboundFacts = Extract<RoundRejectFacts, { kind: 'baseline_readback_unbound' }>
@@ -184,28 +183,3 @@ export const baselineReadbackRejectFactsOf = (
   modes: readonly OracleModeSpec[],
 ): RoundRejectFacts | null =>
   reasonCode === MISSING_BASELINE_READBACK ? baselineReadbackUnboundOf(exchanges, modes) : null
-
-/**
- * Hint only (verdict unchanged): a 2xx baseline, a 2xx state-changing arm, then a 2xx readback is the shape of a
- * credential that kept working after a revocation, which `temporal_revocation` `same_surface_reuse` settles.
- */
-export function revocationPivotHint(
-  rejectedBy: string | null,
-  exchanges: readonly RecordedProveExchange[],
-  baseline: RecordedProveExchange,
-  readback: RecordedProveExchange,
-): string {
-  if (rejectedBy !== 'baseline_already_authorized') return ''
-  if (!isHttp2xx(baseline.status) || !isHttp2xx(readback.status)) return ''
-  const mutated = exchanges.some(
-    e =>
-      e.seq > baseline.seq &&
-      e.seq < readback.seq &&
-      isStateChangingMethod(e.method) &&
-      isHttp2xx(e.status),
-  )
-  return mutated
-    ? " Pivot: a credential still read 2xx after a 2xx state-changing step (e.g. logout) is oracle: 'temporal_revocation'," +
-        " mode: 'same_surface_reuse'."
-    : ''
-}

@@ -375,7 +375,7 @@ export function diagnoseRejectedTerminalControls<T extends DagEntry>(
     )
   }
   for (const id of cands) {
-    if (out.length >= 3 || seen.has(id) || (termEx && id === termEx.exchangeId)) continue
+    if (seen.has(id) || (termEx && id === termEx.exchangeId)) continue
     seen.add(id)
     const c = entriesById.get(id)
     if (!c) continue

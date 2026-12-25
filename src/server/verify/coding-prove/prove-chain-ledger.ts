@@ -35,7 +35,7 @@ import {
   type HostSpanStamp,
 } from '../../kernel/support/host-order.ts'
 import { isBindingLeafToken } from '../../kernel/receipts/composite-receipt-1.ts'
-import { getJsonAtPath } from '../../protocol/slot-codec-framings.ts'
+import { getJsonAtPath } from '../../protocol/json-path-helpers.ts'
 import { carriesNonceOf } from './prove-browser-exec-judged-class.ts'
 import {
   executingPageOf,

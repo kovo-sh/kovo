@@ -264,7 +264,7 @@ describe('(b) spawned lead seqs and once-per-conversation rows', () => {
     const h = harness()
     const sibling = (...unsentWriteSiblings: string[]) =>
       h.gaps.splice(0, h.gaps.length, {
-        ...{ kind: 'no_write_sibling', op: 'GET /items/:id', sentAs: [] },
+        ...{ kind: 'no_write_sibling', op: 'GET /items/:id' },
         ...{ liveExemplar: '/items/7', unsentWriteSiblings },
       })
     const row = (list: string) => [

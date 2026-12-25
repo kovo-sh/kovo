@@ -41,8 +41,14 @@ export function orphanDispatchManifest(o: {
   lease: LeaseSource | null
   mergePriority: TicketPriority
 }) {
-  const model = o.bounded ? BOUNDED_REPAIR_MODEL : o.kernel ? 'opus' : 'sol'
-  const route = o.kernel ? { model, allowKernel: true } : { model }
+  // A plain non-kernel repair omits `model`: the dispatcher's own non-kernel implement default applies.
+  const route = o.bounded
+    ? o.kernel
+      ? { model: BOUNDED_REPAIR_MODEL, allowKernel: true }
+      : { model: BOUNDED_REPAIR_MODEL }
+    : o.kernel
+      ? { model: 'opus', allowKernel: true }
+      : {}
   const lease = o.lease
     ? {
         lease: [...o.lease.globs],

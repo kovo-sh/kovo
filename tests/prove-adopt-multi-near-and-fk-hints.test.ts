@@ -8,7 +8,6 @@ import { describe, it } from 'node:test'
 import {
   citedIdsOf,
   exchangeIdOfFactKey,
-  runWideGrantIdsOf,
 } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -46,8 +45,7 @@ describe('FactGraph `#seq` keys name the in-round hop', () => {
     assert.equal(exchangeIdOfFactKey('gx-3f1c#x1'), 'gx-3f1c#x1')
     assert.equal(exchangeIdOfFactKey('#5'), '#5')
     const runWide = { exchangeIds: ['gx-9a#4'], scope: 'run_wide', role: 'grant' } as const
-    assert.deepEqual(runWideGrantIdsOf(runWide), ['gx-9a'])
-    assert.deepEqual(runWideGrantIdsOf({ ...runWide, scope: 'in_window' }), [])
+    assert.deepEqual(citedIdsOf(runWide, 'grant'), ['gx-9a'])
   })
 
   it('grant contamination detail attributes the victim-issued handle hop in the round', () => {
