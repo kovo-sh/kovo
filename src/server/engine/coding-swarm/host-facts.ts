@@ -46,7 +46,8 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   active_provers: 'running provers',
   unassigned_leads: 'unclaimed, unsettled leads (untagged: names no oracle)',
   unproved_source_routes: 'kovo-board route operations with no kernel prove yet',
-  unproved_cross_persona_2xx: 'operations with no kernel prove yet that answered two or more personas 2xx',
+  unproved_cross_persona_2xx:
+    'operations with no kernel prove yet that answered two or more personas 2xx',
   unproved_delete_beside_collection_403:
     'item DELETE operations with no kernel prove yet whose parent collection answered a persona 403',
   idle_worker_slots: 'free sub-worker slots',

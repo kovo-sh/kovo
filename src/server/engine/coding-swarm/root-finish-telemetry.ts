@@ -196,7 +196,7 @@ export interface RootFooterFacts {
   readonly refusedWrites: number
   /** Source directories a verified anchor names, of the checkout's live ones (`anchored_dirs`). */
   readonly anchoredDirs: AnchoredDirShare
-  /** Raw surface-ledger counts, `unproved_*` and `route_ledger` through `unvisited_graph_files` (see `rootFooterSegments` for what is elided). */
+  /** Raw surface-ledger counts: `unproved_*`, and `route_ledger` through `unvisited_graph_files`. */
   readonly surface: RouteLedgerTally
   /** Path commands read the latest `route-coverage.json` spill at (`null`: none written yet). */
   readonly routeCoverageFile: string | null
@@ -338,16 +338,19 @@ export interface RootFooterDeltaState {
 }
 
 /** Open work the Root can act on now, repeated on every delta until zero (all but `idle_worker_slots` elide at zero). */
-const STANDING_WORK: ReadonlySet<RootFooterKey> = new Set([
-  'unassigned_leads',
-  'unproved_source_routes',
-  'unproved_cross_persona_2xx',
-  'unproved_delete_beside_collection_403',
-  'idle_worker_slots',
-])
-
-const standsOpen = ({ key, text }: RootFooterSegment): boolean =>
-  STANDING_WORK.has(key) && text !== 'idle_worker_slots=0'
+function standsOpen({ key, text }: RootFooterSegment): boolean {
+  switch (key) {
+    case 'unassigned_leads':
+    case 'unproved_source_routes':
+    case 'unproved_cross_persona_2xx':
+    case 'unproved_delete_beside_collection_403':
+      return true
+    case 'idle_worker_slots':
+      return text !== 'idle_worker_slots=0'
+    default:
+      return false
+  }
+}
 
 /** A fresh session's baseline: its first `[host progress]` footer carries every segment. */
 export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }

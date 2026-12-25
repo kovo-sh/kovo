@@ -162,7 +162,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unproved_source_routes: [{op, origin}], unproved_cross_persona_2xx: [{op, origin, access, personas}], ' +
       'unproved_delete_beside_collection_403: [{op, origin, collection, refusedPersonas}], anchoredDirs, declared_spec_ops, ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null} ' +
-      '(unproved: no prove of this run reached the kernel on it; unvisited: indexed by the code graph, named by no verified file:line; null: no code graph)',
+      '(unproved: no prove of this run reached the kernel on it; ' +
+      'unvisited: indexed by the code graph, named by no verified file:line; null: no code graph)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,
   },
   {
