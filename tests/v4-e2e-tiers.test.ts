@@ -1031,19 +1031,28 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
 
     mode = 'pass'
     const okRes = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      verifyReplaySpec({ spec: baseSpec as unknown as Parameters<typeof verifyReplaySpec>[0]['spec'], broker, grant, signal: AbortSignal.timeout(45_000) }),
+      verifyReplaySpec({
+        spec: baseSpec as unknown as Parameters<typeof verifyReplaySpec>[0]['spec'],
+        broker, grant, signal: AbortSignal.timeout(45_000),
+      }),
     )
     assert.equal(okRes.verdict, 'confirmed')
 
     mode = 'jitter'
     const jitterRes = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      verifyReplaySpec({ spec: baseSpec as unknown as Parameters<typeof verifyReplaySpec>[0]['spec'], broker, grant, signal: AbortSignal.timeout(45_000) }),
+      verifyReplaySpec({
+        spec: baseSpec as unknown as Parameters<typeof verifyReplaySpec>[0]['spec'],
+        broker, grant, signal: AbortSignal.timeout(45_000),
+      }),
     )
     assert.notEqual(jitterRes.verdict, 'confirmed')
 
     mode = 'short'
     const shortRes = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      verifyReplaySpec({ spec: baseSpec as unknown as Parameters<typeof verifyReplaySpec>[0]['spec'], broker, grant, signal: AbortSignal.timeout(45_000) }),
+      verifyReplaySpec({
+        spec: baseSpec as unknown as Parameters<typeof verifyReplaySpec>[0]['spec'],
+        broker, grant, signal: AbortSignal.timeout(45_000),
+      }),
     )
     assert.notEqual(shortRes.verdict, 'confirmed')
   })

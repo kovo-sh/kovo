@@ -101,7 +101,6 @@ function grantFor(origin: string): Grant {
   }
 }
 
-
 /** Run the replay retest over the target with the artifact persisted in a real primed `Store`. */
 async function retestOver(t: test.TestContext, size: number) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })

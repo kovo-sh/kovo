@@ -164,7 +164,6 @@ interface Retest {
 }
 type Run = (origin: string, grant: Grant, artifact: PersistedProveArtifact) => Promise<Retest>
 
-
 /** Verify-Fix over the artifact persisted in a real primed `Store`. */
 const replayRetest: Run = async (origin, grant, artifact) => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-retest-upload-bytes-'))
