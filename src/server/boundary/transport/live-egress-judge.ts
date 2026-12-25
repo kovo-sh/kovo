@@ -75,6 +75,9 @@ export const egressRefusalReasonCode = (
 ): 'fork_scope_unsupported' | 'fork_unavailable' =>
   refusal.code === 'forkability_unsettled' ? 'fork_unavailable' : 'fork_scope_unsupported'
 
+/** A dial that is not a lab fork's. */
+type LiveDial = Exclude<EgressDialTarget, { kind: 'fork' | 'fork_escape' }>
+
 const portOf = (url: URL): string =>
   url.port || (url.protocol === 'https:' || url.protocol === 'wss:' ? '443' : '80')
 
@@ -85,14 +88,14 @@ const hostOf = (url: URL): string => normalizeHostname(url.hostname)
 const isLoopbackHost = (host: string): boolean => classifyHostLiteral(host) === 'loopback'
 
 /** Whether the hop lands on this machine's loopback, by name or by address; the host's own cross-site page is no target. */
-function dialsLoopback(dial: Exclude<EgressDialTarget, { kind: 'fork' }>): boolean {
+function dialsLoopback(dial: LiveDial): boolean {
   const host = hostOf(new URL(dial.origin))
   if (isCrossSiteVirtualHost(host)) return false
   return isLoopbackHost(host) || (dial.kind === 'pinned' && isLoopbackHost(dial.address))
 }
 
 /** Whether the hop really reaches the sealed origin `target`; every loopback spelling of its host is the same machine. */
-function reachesTarget(dial: Exclude<EgressDialTarget, { kind: 'fork' }>, target: URL): boolean {
+function reachesTarget(dial: LiveDial, target: URL): boolean {
   if (String(dial.port) !== portOf(target)) return false
   const [host, sealed] = [hostOf(new URL(dial.origin)), hostOf(target)]
   if (host === sealed) return true
@@ -100,18 +103,16 @@ function reachesTarget(dial: Exclude<EgressDialTarget, { kind: 'fork' }>, target
 }
 
 /** The live origin the hop reaches (`null`: none of the target's): a sealed one, else any loopback service. */
-function liveOriginOf(
-  dial: Exclude<EgressDialTarget, { kind: 'fork' }>,
-  seal: RunEgressSeal,
-): string | null {
+function liveOriginOf(dial: LiveDial, seal: RunEgressSeal): string | null {
   const sealed = seal.approvedOrigins.find(origin => reachesTarget(dial, new URL(origin)))
   if (sealed !== undefined) return sealed
   return dialsLoopback(dial) ? dial.origin : null
 }
 
 /**
- * Where a broker hop is dialed. A fork dial covers its own canonical origin alone: a redirect that leaves it (another
- * spelling of the loopback host included) is dialed live, as `broker-fork-dial.ts` leaves it.
+ * Where a broker hop is dialed. A fork dial covers its own canonical origin alone (`broker-fork-dial.ts`): a redirect to
+ * another spelling of that origin's loopback host would land on the live target, so it is a `fork_escape`; one to any
+ * other origin is dialed there.
  */
 export function brokerDialOf(hop: {
   readonly url: URL
@@ -121,12 +122,20 @@ export function brokerDialOf(hop: {
   const { url, address, forkDial } = hop
   if (forkDial !== null && url.origin === forkDial.canonicalOrigin)
     return { kind: 'fork', forkId: forkDial.forkId }
-  return {
+  const { origin } = url
+  const dial = {
     kind: 'pinned',
-    origin: url.origin,
+    origin,
     address: address.address,
     port: Number(portOf(url)),
-  }
+  } as const
+  const target = forkDial === null ? null : new URL(forkDial.canonicalOrigin)
+  return forkDial !== null &&
+    target !== null &&
+    url.host !== target.host &&
+    reachesTarget(dial, target)
+    ? { kind: 'fork_escape', forkId: forkDial.forkId, origin }
+    : dial
 }
 
 const ADMITTED = (hop: EgressHop): EgressVerdict =>
@@ -200,6 +209,12 @@ function mintJudge(
     const state = stateOf()
     const refused = shut(hop, state)
     if (refused !== null) return refused
+    if (hop.dial.kind === 'fork_escape')
+      return refuse(
+        hop,
+        'fork_escape',
+        `this hop left its lab fork for ${hop.dial.origin}, the live target under another name. It was not sent.`,
+      )
     if (state.kind !== 'bound' || hop.dial.kind === 'fork') return ADMITTED(hop)
     const { seal } = state
     const reached = liveOriginOf(hop.dial, seal)

@@ -96,7 +96,6 @@ function assetBroker(): RequestBroker {
 }
 
 const tapContext: WireTapContext = {
-  addInitScript: async () => undefined,
   route: async () => undefined,
 }
 

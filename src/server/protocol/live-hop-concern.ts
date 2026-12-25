@@ -16,7 +16,7 @@ import { isProvenReadOnlyClientMessage } from './ws-client-message-proof.ts'
 /** What a hop does that a forkable live target may not take. */
 export type LiveHopConcern = Exclude<
   EgressRefusalCode,
-  'forkability_unsettled' | 'read_only_write_refused'
+  'forkability_unsettled' | 'read_only_write_refused' | 'fork_escape'
 >
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never

@@ -1,5 +1,8 @@
 /**
- * The CDP witness bus of one Mode 2 page (`layer: boundary`): ONE host-held DevTools session per page, every
+ * The host's DevTools custody of browser pages (`layer: boundary`). {@link hostCdpSessionOf} holds the ONE session of a
+ * page, which every reader of that page shares: a Mode 1 page's readers subscribe to it directly.
+ *
+ * {@link attachCdpWitnessBus} is the witness bus of one Mode 2 page over that session, with every
  * out-of-process iframe (OOPIF) auto-attached under it, and one ledger of what Chromium itself put on the wire.
  *
  * - Targets: `Target.setAutoAttach` with `waitForDebuggerOnStart`, so an OOPIF is instrumented BEFORE it runs, then
@@ -79,6 +82,42 @@ export interface CdpWitnessBus {
   drain(signal: AbortSignal, also: () => boolean): Promise<void>
 }
 
+/** The host-held CDP session of a page; page scripts (any world) can never reach or answer it. */
+export interface HostCdpSession {
+  send(method: string, params?: Readonly<Record<string, unknown>>): Promise<unknown>
+  on(event: string, listener: (params: unknown) => void): void
+}
+
+/** The open (or opening) session of each page; dropped with the page. */
+const pageSessions = new WeakMap<object, Promise<HostCdpSession | null>>()
+
+async function openHostCdpSession(context: unknown, page: object): Promise<HostCdpSession | null> {
+  const { newCDPSession } = cdpObj(context)
+  if (typeof newCDPSession !== 'function') return null
+  const session: unknown = await Reflect.apply(newCDPSession, context, [page])
+  const { send, on } = cdpObj(session)
+  if (typeof send !== 'function' || typeof on !== 'function') return null
+  return {
+    send: async (method, params) =>
+      Reflect.apply(send, session, params === undefined ? [method] : [method, params]),
+    on: (event, listener) => void Reflect.apply(on, session, [event, listener]),
+  }
+}
+
+/**
+ * The page's one host CDP session, opened by its first reader. `null`: its context exposes no CDP channel; a failed open
+ * rejects. Only an open session is kept, so a later reader may still open one.
+ */
+export function hostCdpSessionOf(context: unknown, page: object): Promise<HostCdpSession | null> {
+  const held = pageSessions.get(page)
+  if (held !== undefined) return held
+  const opening = openHostCdpSession(context, page)
+  pageSessions.set(page, opening)
+  const forget = (): void => void pageSessions.delete(page)
+  opening.then(session => session ?? forget(), forget)
+  return opening
+}
+
 interface MutableSession extends CdpWitnessSession {
   frameId: string | null
 }
@@ -111,13 +150,11 @@ export async function attachCdpWitnessBus(
     for (const w of [...waiters]) w()
   }
   const ledger = new CdpWireLedger(browserContextId, hmac, wake)
-  const cdp = await context.newCDPSession(page)
-  // Untyped CDP passthrough over Playwright's generically typed session: every result / payload is narrowed here.
-  const send: CdpSend = async (method, params) =>
-    cdpObj(await Reflect.apply(cdp.send, cdp, [method, params]))
-  const on = (event: string, listener: (params: CdpJson) => void): void => {
-    Reflect.apply(cdp.on, cdp, [event, (payload: unknown) => listener(cdpObj(payload))])
-  }
+  const cdp = await hostCdpSessionOf(context, page)
+  if (cdp === null) throw new Error('cross_site_page_exposes_no_cdp_session')
+  const send: CdpSend = async (method, params) => cdpObj(await cdp.send(method, params))
+  const on = (event: string, listener: (params: CdpJson) => void): void =>
+    cdp.on(event, payload => listener(cdpObj(payload)))
   const root: MutableSession = {
     target: 'page',
     key: 'page',

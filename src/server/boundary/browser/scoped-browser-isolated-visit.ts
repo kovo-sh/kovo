@@ -4,7 +4,13 @@
  * facade-owned pinned helpers (destructive-payload screen, secret collection, C-8 attestation) and the
  * loopback-proxy factory reach this module through {@link IsolatedBrowserHost}.
  */
-import { pageSeedOf, scopedContextOptions, seededContextOptions } from './session-seed.ts'
+import {
+  bindRecordedExchangeId,
+  bindRootDocumentPage,
+  pageSeedOf,
+  scopedContextOptions,
+  seededContextOptions,
+} from './browser-session-hydration.ts'
 import { createHash, randomInt } from 'node:crypto'
 import { BrokerDenied } from '../transport/broker.ts'
 import { normalizeRunKey } from '../transport/broker-types.ts'
@@ -19,12 +25,11 @@ import type { NamedSecret } from '../../redact.ts'
 import {
   attachHydrationCspProbe,
   awaitHydrationQuiesceAndCsp,
+  withDeniedInitiators,
 } from './scoped-browser-hydration-csp.ts'
 import { HOP_LEASE_ONLY, installWireTap, isXhrRecord } from './wire-tap.ts'
-import { bindRecordedExchangeId, bindRootDocumentPage } from './wire-tap-document-load.ts'
 import { deniesOrigin } from './wire-tap-nav-ledger.ts'
 import { pageResponseOf } from './wire-tap-page-response.ts'
-import { SubresourceInitiatorTally } from './subresource-initiator-tally.ts'
 import type { WireTapContext, WireTapRoute } from './wire-tap.ts'
 import { bindLabVendorSession } from './wire-tap-lab-vendor.ts'
 import type { LabVendorCustody } from './lab-vendor-relay.ts'
@@ -296,7 +301,6 @@ class PassiveSubresourceGate {
     const { addCookies, clearCookies } = context as PlaywrightContext &
       Pick<WireTapContext, 'clearCookies'>
     return {
-      addInitScript: script => context.addInitScript(script),
       route: (url, handler) => context.route(url, route => this.intercept(route, handler)),
       ...(addCookies ? { addCookies: addCookies.bind(context) } : {}),
       ...(clearCookies ? { clearCookies: clearCookies.bind(context) } : {}),
@@ -506,7 +510,6 @@ export async function runIsolatedVisit(
     subresources.recordDenied(origin)
   }
   const subresources = new PassiveSubresourceLedger()
-  const initiators = new SubresourceInitiatorTally()
   // Only an attestation-armed (C-8) visit admits document-referenced third-party code; unarmed visits keep every
   // unscoped origin refused by the WireTap exactly as before.
   const attested = req.attestationNonce !== undefined
@@ -540,9 +543,7 @@ export async function runIsolatedVisit(
       if (openProxy) await disposeBounded('isolated visit loopback proxy', () => openProxy.close())
     })())
 
-  const onAbort = () => {
-    void forceClose()
-  }
+  const onAbort = (): void => void forceClose()
   deadline.addEventListener('abort', onAbort, { once: true })
 
   try {
@@ -682,8 +683,7 @@ export async function runIsolatedVisit(
     })
     // Only this page's main frame is the visit's top-level document (never a popup's or an iframe's).
     bindRootDocumentPage(page)
-    await initiators.attach(context, page)
-    // Before navigation: in-flight request tracking for quiescence + node-bound CSP issues (armed visits only).
+    // Before navigation: requests in flight and their initiators + node-bound CSP issues (armed visits only).
     const hydrationProbe = await attachHydrationCspProbe(
       context,
       page,
@@ -765,7 +765,7 @@ export async function runIsolatedVisit(
       actions: actionOutcome,
       startedAt: started,
     })
-    const report = initiators.withDeniedInitiators(subresources.report())
+    const report = withDeniedInitiators(hydrationProbe, subresources.report())
     return visitOutcomeOf({ ...assembled, subresources: report }, hydration)
   } finally {
     deadline.removeEventListener('abort', onAbort)

@@ -36,7 +36,7 @@ import {
   bindDocumentNavigation,
   bindRecordedExchangeId,
   documentLoadOf,
-} from '../src/server/boundary/browser/wire-tap-document-load.ts'
+} from '../src/server/boundary/browser/browser-session-hydration.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 

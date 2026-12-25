@@ -42,7 +42,7 @@ import {
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
 import { maxBrowserTimeoutMs } from '../../boundary/browser/scoped-browser-visit-validation.ts'
 import type { LivePageWriteSeal } from './prove-live-page-write-seal.ts'
-import { documentHopOf } from '../../boundary/browser/wire-tap-document-load.ts'
+import { documentHopOf } from '../../boundary/browser/browser-session-hydration.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
 import { BrokerDenied } from '../../boundary/transport/broker-types.ts'
 import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'

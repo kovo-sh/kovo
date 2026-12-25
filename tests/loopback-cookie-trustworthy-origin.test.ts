@@ -27,7 +27,7 @@ import {
 import {
   filterCookiesForOrigin,
   pageCookieOf,
-} from '../src/server/boundary/browser/session-seed.ts'
+} from '../src/server/boundary/browser/browser-session-hydration.ts'
 import { isTrustworthyCookieOrigin } from '../src/server/boundary/custody/vault-bundle.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'

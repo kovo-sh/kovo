@@ -14,7 +14,7 @@ import {
   bindDocumentNavigation,
   bindRecordedExchangeId,
   documentLoadOf,
-} from '../../src/server/boundary/browser/wire-tap-document-load.ts'
+} from '../../src/server/boundary/browser/browser-session-hydration.ts'
 import type { BrokerExchangeResult, Grant } from '../../src/server/boundary/transport/broker.ts'
 import type { CodingProveHostOptions } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { QUIESCED_VISIT_OUTCOME } from './browser-visit-outcome.ts'

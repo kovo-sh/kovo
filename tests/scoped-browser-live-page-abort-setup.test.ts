@@ -3,6 +3,7 @@
  * hardened context, the context guards) never opens a page, never leaks the proxy / context / arm jar, and rejects with
  * the caller's abort reason. Hermetic fakes (no Chromium, no network), well under 5s.
  */
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
 import { describe, test } from 'node:test'
@@ -79,6 +80,7 @@ function abortingHost(
 const REQ: LivePageRequest = {
   persona: null,
   runId: 'run-abort',
+  universe: CANONICAL_LOGIN,
   quiesceOf: HOP_LEASE_ONLY,
   requestGuard: UNGUARDED_REQUESTS,
   dialogNonces: [],

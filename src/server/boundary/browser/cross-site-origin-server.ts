@@ -42,16 +42,16 @@ import {
   type PlaywrightLivePage as Page,
 } from './launch.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
+import { hostCdpSessionOf } from './browser-witness-cdp.ts'
 import {
   attachPassiveDialogObserver,
   createHostExecutionAttestor,
   NO_PRIOR_NONCES,
-  type HostCdpSession,
   type PassiveDialogObserver,
 } from './scoped-browser-attestor.ts'
 import type { BrowserAttestTarget, HostExecutionAttestor } from './scoped-browser-types.ts'
 import { screenedInputFilePayloads } from './scoped-browser-file-inputs.ts'
-import { scopedContextOptions } from './session-seed.ts'
+import { scopedContextOptions } from './browser-session-hydration.ts'
 import {
   LiveFailureLatch,
   livePageLocators,
@@ -533,15 +533,14 @@ export async function openCrossSiteOriginPage(deps: {
       : { kind: 'unarmed' }
   const execution: CrossSiteWitnessExecution = attestation
   const popupWitnesses: CrossSiteCdpWitness[] = []
-  /** Install the armed attestor on `p`'s own host CDP session (a failed install is a warned gap: never attests). */
+  /**
+   * Install the armed attestor on `p`'s one host CDP session, before the witness joins it: its listeners must precede the
+   * session's first `Runtime.enable` (a failed install is a warned gap: never attests).
+   */
   const armPage = async (p: Page, target: BrowserAttestTarget): Promise<void> => {
     if (attestation.kind === 'unarmed') return
-    const cdp = await context.newCDPSession(p)
-    // Untyped CDP passthrough over Playwright's generically typed session (the attestor narrows every payload).
-    const session: HostCdpSession = {
-      send: (method, params) => Reflect.apply(cdp.send, cdp, [method, params]),
-      on: (event, listener) => void Reflect.apply(cdp.on, cdp, [event, listener]),
-    }
+    const session = await hostCdpSessionOf(context, p)
+    if (session === null) throw new Error('cross_site_page_exposes_no_cdp_session')
     // Fails the attach: an unarmed popup is never witnessed (its receipts could only make a twin vacuous).
     if (!(await attestation.attestor.attachToCdp(session, target)))
       throw new Error(`cross_site_execution_attestor_install_failed: ${target}`)

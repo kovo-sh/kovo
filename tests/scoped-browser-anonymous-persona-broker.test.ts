@@ -86,7 +86,7 @@ function ownerPersona(app: string): ResolvedPersona {
 /** A BrowserPort whose visit drives the REAL WireTap interceptor with the site the isolated visit builds. */
 function runtimeOf(trace: Trace, broker: RequestBroker) {
   const APP = trace.app
-  const ctx: WireTapContext = { addInitScript: async () => undefined, route: async () => undefined }
+  const ctx: WireTapContext = { route: async () => undefined }
   const port = createBrowserPort({
     openBrowser: async () => ({
       browser: {

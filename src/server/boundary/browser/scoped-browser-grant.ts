@@ -21,6 +21,7 @@ import { redact, redactExactValues } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import type { VisitExchangeSink } from './wire-tap-page-response.ts'
 import type { Grant } from '../transport/broker.ts'
+import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import { createBoundedBrowserPort, isCanonicalHttpOrigin, type BrowserPort } from './port.ts'
 import { mintExecutionAttestationNonce } from './scoped-browser.ts'
 import { emitHydrationTelemetry } from './scoped-browser-hydration-csp.ts'
@@ -40,7 +41,7 @@ import type {
   LivePageEntry,
   LivePageSession,
 } from './scoped-browser-live-page-types.ts'
-import { scrubDocumentLoad } from './wire-tap-document-load.ts'
+import { scrubDocumentLoad } from './browser-session-hydration.ts'
 
 /** Visit options of the bound grant: the runtime options plus an optional caller-minted C-8 attestation nonce. */
 export interface ScopedBrowserVisitOptions extends RuntimeBrowserVisitOptions {
@@ -60,6 +61,8 @@ export interface ScopedBrowserVisitOptions extends RuntimeBrowserVisitOptions {
 export interface ScopedBrowserLivePageOptions {
   /** Owning round / lease signal: its abort tears the page (and its Chromium) down. */
   readonly signal: AbortSignal
+  /** The live target, or the one lab fork the whole page lives in. */
+  readonly universe: LoginUniverse
   /** Subrequest origin admission ({@link HOP_LEASE_ONLY} outside a proof round; set by {@link withBrowserQuiesce}). */
   readonly quiesceOf: BrowserQuiesceOf
   /** Pre-send per-request WireTap guard (kind `unguarded` when no fence applies). */
@@ -477,6 +480,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           persona: credentialed,
           // The run the page's hops, forked jar, operation ledger rows and nav-ledger events are scoped to.
           runId: base.scopePolicy?.runId ?? null,
+          universe: opts.universe,
           quiesceOf: opts.quiesceOf,
           requestGuard: opts.requestGuard,
           dialogNonces: [...opts.dialogNonces],

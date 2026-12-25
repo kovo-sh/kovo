@@ -19,7 +19,7 @@ import {
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import type { PlaywrightFormPage } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { crossSiteSeedCookies } from '../src/server/boundary/browser/cross-site-browser-session.ts'
-import { pageCookieOf } from '../src/server/boundary/browser/session-seed.ts'
+import { pageCookieOf } from '../src/server/boundary/browser/browser-session-hydration.ts'
 import { epochMs } from '../src/server/boundary/custody/persona-session-snapshot.ts'
 import { decodeCapture } from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import { scopeToPersona } from '../src/server/boundary/custody/session-snapshot-scope.ts'

@@ -15,12 +15,100 @@
  * - Lease clock: every ledger event (a host intervention, a refused request, a script input verb, a delivered submit
  *   response) takes the next lease sequence number, so a root attempt's `navAtSeq` orders it against each
  *   {@link SubmitResponseFact}'s `deliveredAtSeq` and every later input (`inputsAfterDelivery`) on ONE host clock.
- * - `requested`: Chromium's own classification of how a root navigation began (`cdp-nav-request-listener.ts`).
+ * - `requested`: Chromium's own classification of how a root navigation began ({@link CdpNavRequestListener}).
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import type { NavRequested } from './cdp-nav-request-listener.ts'
-import type { TappedNavigation } from './wire-tap-document-load.ts'
+import type { TappedNavigation } from './browser-session-hydration.ts'
+import { hostCdpSessionOf } from './browser-witness-cdp.ts'
+import { cdpObj, cdpStr, type CdpJson } from './browser-witness-wire-ledger.ts'
+
+/** How Chromium says a root-page navigation began (closed union; `unattested` = no CDP fact for it). */
+export type NavRequested =
+  | 'script_initiated'
+  | 'anchor_click'
+  | 'form_submission'
+  | 'refresh'
+  | 'interstitial'
+  | 'other'
+  | 'unattested'
+
+/** Attach outcome of one lease's listener (`unavailable` leaves every lookup `unattested`). */
+export type CdpNavAttach =
+  | { readonly kind: 'attached' }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/** `Page.frameRequestedNavigation` `reason` -> {@link NavRequested} (CDP `ClientNavigationReason`, closed). */
+function requestedOfReason(reason: unknown): NavRequested {
+  switch (reason) {
+    case 'scriptInitiated':
+      return 'script_initiated'
+    case 'anchorClick':
+      return 'anchor_click'
+    case 'formSubmissionGet':
+    case 'formSubmissionPost':
+      return 'form_submission'
+    case 'httpHeaderRefresh':
+    case 'metaTagRefresh':
+      return 'refresh'
+    case 'pageBlockInterstitial':
+      return 'interstitial'
+    default:
+      return 'other'
+  }
+}
+
+/** A navigation URL without its fragment (Chromium never puts the fragment on the wire). */
+export function wireHref(raw: string): string | null {
+  const u = URL.parse(raw)
+  if (u === null) return null
+  u.hash = ''
+  return u.href
+}
+
+interface RequestedNavigation {
+  readonly href: string
+  readonly requested: NavRequested
+}
+
+/**
+ * Host custody of WHO started a root-page navigation: every `Page.frameRequestedNavigation` of the root page's main frame
+ * (Chromium's own `reason` + `disposition`), so a refused attempt carries Chromium's classification, never a host guess.
+ * Without a CDP fact {@link requestedOf} answers `unattested`, never `script_initiated`. One listener per lease.
+ */
+export class CdpNavRequestListener {
+  private readonly log: RequestedNavigation[] = []
+  private mainFrameId: string | null = null
+
+  /** Subscribe to the root page's CDP session and record its main frame's navigation requests from now on. */
+  async attach(context: unknown, page: object): Promise<CdpNavAttach> {
+    const session = await hostCdpSessionOf(context, page)
+    if (session === null) return { kind: 'unavailable', reason: 'page_exposes_no_cdp_session' }
+    session.on('Page.frameRequestedNavigation', params => this.observe(cdpObj(params)))
+    await session.send('Page.enable')
+    const tree = cdpObj(cdpObj(await session.send('Page.getFrameTree')).frameTree)
+    const id = cdpStr(cdpObj(tree.frame).id)
+    if (id === null || id === '') return { kind: 'unavailable', reason: 'main_frame_id_unreadable' }
+    this.mainFrameId = id
+    return { kind: 'attached' }
+  }
+
+  private observe({ frameId, url, disposition, reason }: CdpJson): void {
+    if (this.mainFrameId === null || frameId !== this.mainFrameId || typeof url !== 'string') return
+    const href = wireHref(url)
+    if (href === null) return
+    // A navigation into another tab / window / download is never the root page's own document navigation.
+    const requested = disposition === 'currentTab' ? requestedOfReason(reason) : 'other'
+    this.log.push({ href, requested })
+  }
+
+  /** Chromium's classification of the LATEST main-frame navigation request to `rawUrl`; `unattested` when none. */
+  requestedOf(rawUrl: string): NavRequested {
+    const href = wireHref(rawUrl)
+    if (href === null) return 'unattested'
+    return this.log.findLast(r => r.href === href)?.requested ?? 'unattested'
+  }
+}
 
 /** Scheme of a request the WireTap answers with an empty local body (never forwarded). */
 export type SyntheticScheme = 'about' | 'data' | 'blob'

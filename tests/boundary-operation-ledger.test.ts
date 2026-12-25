@@ -5,7 +5,7 @@ import { decodeOperationIntent, OperationLedger, operationLedgerForRun } from '.
 import type { OperationIntent } from '../src/server/boundary/ledger/operation-ledger.ts'
 import { classifyBrowserHttpRequest, resolvePersonaForBrowserRequest, ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
-import { HOP_LEASE_ONLY, affordanceFingerprint, installWireTap, interceptBrowserRequest, routerTrailInitScript } from '../src/server/boundary/browser/wire-tap.ts'
+import { HOP_LEASE_ONLY, affordanceFingerprint, installWireTap, interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
 import type { WireTapContext, WireTapDeps, WireTapRecord, WireTapRoute, WireTapSite } from '../src/server/boundary/browser/wire-tap.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
@@ -106,7 +106,7 @@ function makeSite(opts: {
   return { site, denied, records, audits }
 }
 
-const noopContext: WireTapContext = { addInitScript: async () => undefined, route: async () => undefined }
+const noopContext: WireTapContext = { route: async () => undefined }
 
 async function tap(site: WireTapSite, init: Parameters<typeof fakeRoute>[0]) {
   const { route, out } = fakeRoute(init)
@@ -316,13 +316,10 @@ describe('boundary WireTap -> Operation Ledger', () => {
     assert.equal(operationLedgerForRun(runId).snapshot().rows.length, 0)
   })
 
-  test('installWireTap installs the router-history capture script and exactly one route handler', async () => {
-    const scripts: string[] = []
+  test('installWireTap installs exactly one route handler', async () => {
     const patterns: string[] = []
-    await installWireTap({ addInitScript: async s => { scripts.push(s) }, route: async p => { patterns.push(p) } }, deps, () => null)
+    await installWireTap({ route: async p => { patterns.push(p) } }, deps, () => null)
     assert.deepEqual(patterns, ['**/*'])
-    assert.deepEqual(scripts, [routerTrailInitScript])
-    for (const hook of ['pushState', 'replaceState', 'hashchange', 'popstate']) assert.ok(routerTrailInitScript.includes(hook))
     assert.match(affordanceFingerprint(['admin', APP, '/x', '#/tab']), /^[0-9a-f]{16}$/)
   })
 
@@ -355,7 +352,7 @@ describe('boundary WireTap -> Operation Ledger', () => {
     assert.equal(contexts.length, 1)
     for (const ctx of contexts) {
       assert.deepEqual(ctx.patterns, ['**/*'], 'exactly one route handler per context')
-      assert.equal(ctx.scripts.filter(s => s === routerTrailInitScript).length, 1, 'the route handler is the WireTap (router capture installed with it)')
+      assert.ok(ctx.scripts.every(s => !/pushState|replaceState/.test(s)), 'no host script patches the page history API')
     }
     // The inspect context's handler is live WireTap: a cross-origin XHR is brokered and attributed to its TRUE origin.
     const { route, out } = fakeRoute({ url: `${API}/v2/orders`, headers: { referer: `${APP}/inspect` }, resourceType: 'xhr' })

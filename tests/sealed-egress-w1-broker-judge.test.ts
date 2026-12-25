@@ -263,6 +263,24 @@ describe('live egress judge', () => {
     assert.equal(run.fork.seen.length, 1, 'only the first hop reached the fork')
   })
 
+  test("G1: a fork's redirect to the target's other loopback name never reads the live target", async t => {
+    const run = await openRun(t, forkableAtS0)
+    await run.attest()
+    const bounce = (to: string) => `/bounce?to=${encodeURIComponent(to)}`
+    const escape = bounce(`${run.alias}/api/me`)
+    await assert.rejects(run.http('r1', 'GET', escape, { forkDial: run.dial }), SEALED)
+    assert.equal(run.broker.openRoundEgressJudge(RUN, 'r1')?.firstRefusal()?.code, 'fork_escape')
+    assert.deepEqual(run.live.seen, [])
+    // TP twins: a redirect inside the fork is followed there, and the same escape on the live target is a plain read.
+    const inside = await run.http('r2', 'GET', bounce(`${run.live.origin}/api/me`), {
+      forkDial: run.dial,
+    })
+    assert.equal(inside.status, 200)
+    assert.deepEqual(run.live.seen, [])
+    assert.equal((await run.http('r3', 'GET', escape)).status, 200)
+    assert.equal(run.live.seen.at(-1), 'GET /api/me')
+  })
+
   test('G1: an unsettled or unreadable forkability keeps the live target closed', async t => {
     const readings: ForkabilityResolver[] = [
       refusedAtS0('fork_mounts_unattested'),

@@ -194,7 +194,7 @@ async function harness(t: TestContext) {
         abort: async code => assert.fail(`page hop aborted: ${code ?? 'aborted'}`),
         fulfill: async () => undefined,
       },
-      { addInitScript: async () => undefined, route: async () => undefined },
+      { route: async () => undefined },
       { classify: classifyBrowserHttpRequest, resolvePersona: resolvePersonaForBrowserRequest },
       {
         ...{ broker, grant, tier: 3, allowLocalLab: true, assetScope: undefined },

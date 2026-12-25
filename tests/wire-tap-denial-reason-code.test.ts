@@ -33,7 +33,6 @@ const deps: WireTapDeps = {
   resolvePersona: resolvePersonaForBrowserRequest,
 }
 const noopContext: WireTapContext = {
-  addInitScript: async () => undefined,
   route: async () => undefined,
 }
 

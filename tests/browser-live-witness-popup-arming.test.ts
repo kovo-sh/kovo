@@ -7,6 +7,7 @@
  *   - a popup armed by the lease never confirms a nonce the script itself delivered: a nonce-carrying `fill`,
  *     `setInputFiles` or `route.continue` header (on the root or the popup) taints the whole lease.
  */
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -100,6 +101,7 @@ describe('live lease arms every window with the host C-8 binding (real Chromium,
     if (runtime === null) throw new Error('runtime unbound')
     return runtime.openLivePage('viewer', {
       signal: new AbortController().signal,
+      universe: CANONICAL_LOGIN,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: UNGUARDED_REQUESTS,
       dialogNonces: [NONCE],

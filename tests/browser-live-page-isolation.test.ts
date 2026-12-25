@@ -21,6 +21,7 @@
  *        entry into the lease and the lease's host-only `navCustody` back out. End to end over real Chromium (forked
  *        jars, zero outbound non-loopback packets): `tests/header-contract-js-redirect.test.ts`.
  */
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, test } from 'node:test'
@@ -52,7 +53,7 @@ import {
 import {
   bindRootDocumentPage,
   tappedNavigationOf,
-} from '../src/server/boundary/browser/wire-tap-document-load.ts'
+} from '../src/server/boundary/browser/browser-session-hydration.ts'
 import {
   deniesOrigin,
   WireTapNavLedger,
@@ -181,7 +182,6 @@ function fakeRoute(r: FakeReq): { route: WireTapRoute; out: string[] } {
 }
 
 const noopContext: WireTapContext = {
-  addInitScript: async () => undefined,
   route: async () => undefined,
 }
 
@@ -393,6 +393,7 @@ describe('W0-B WireTap live-page isolation foundations', () => {
     const entry = { kind: 'sealed', document: SEALED } as const
     const live = await runtime.openLivePage('anonymous', {
       signal: new AbortController().signal,
+      universe: CANONICAL_LOGIN,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: UNGUARDED_REQUESTS,
       dialogNonces: [],
