@@ -8,6 +8,7 @@
  * read the whole run shows cannot have handed the prober anything (`unreaching_safe_read`): an exploratory
  * `GET /roles/<id>/permissions` by an unrelated tenant reads, it grants nothing.
  */
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import {
   parseWireJsonText,
@@ -840,16 +841,17 @@ function heldBefore(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<string> {
 
 /**
  * R3-05 P0 6d7b788f41: `y` may have redeemed a value it carried, however early the prober held it: anything but a plain
- * non-grant REST safe read with no share / grant signal whose response sets no session or credential.
+ * non-grant REST safe read with no body and no share / grant signal, whose response sets no session, credential or redirect
+ * (as `inertSuccess`: a followed magic link answers `302` + `Location` and may set no cookie).
  */
 function mayRedeem(y: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean {
   const res = wireHeaderValues(f.responseHeaders)
   return (
     !nonGrantRead(y, ctx) ||
+    ctx.cv.request(y).kind !== 'none' ||
     detectShareOrGrantSignals(f).length > 0 ||
     res.malformed ||
-    res.values.has('set-cookie') ||
-    res.values.has('authorization')
+    ['set-cookie', 'location', 'refresh', ...CREDENTIAL_HEADERS].some(h => res.values.has(h))
   )
 }
 

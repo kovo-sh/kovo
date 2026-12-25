@@ -17,6 +17,7 @@ import {
 } from './helpers/pinned-case-variant.ts'
 
 const FP = 'r305-p46-pre-held-join-code-redeemed-7f7812cf0540-fp'
+const LINK = 'r305-review-pre-held-code-magic-link-redirect-6d7b788f41-fp'
 const TP = 'r305-p46-inert-catalog-pre-held-tokens-tp'
 const CANARY = 'kovo_tc_7b2d9f4e1a6c8035d2e7f9b1c4a6083e'
 const DOC = '/api/v1/docs/doc_Rk4TwNpQe'
@@ -113,6 +114,12 @@ describe('P0 6d7b788f41 corpus pin', () => {
       assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(FP).signature)
     }
   })
+  it('a redirecting magic link rejects with its signature and confirms without the link hop', () => {
+    const v = pinnedVerdict(pinnedCase(LINK))
+    assert.equal(v.confirmed, false)
+    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(LINK).signature)
+    confirms('no link', pinnedVerdict(variantOf(pinnedCase(LINK), ['redeem'])))
+  })
   it('confirms once the redemption is gone, as does the noisy-TP pin beside it', () => {
     confirms('no redemption', pinnedVerdict(variantOf(pinnedCase(FP), ['redeem'])))
     confirms('noisy TP', pinnedVerdict(pinnedCase(TP)))
@@ -134,6 +141,15 @@ describe('P0 6d7b788f41: prior possession never clears a value a hop may have re
     const prior = [inbox('owner_b', WORD), role('admin_a', WORD)]
     const headers = { 'content-type': 'application/json', 'set-cookie': 'sid=s1; Path=/' }
     vetoes('session', verdict([...prior, get(WORD, { responseHeaders: headers })]))
+    const json = { 'content-type': 'application/json' }
+    for (const [name, value] of [
+      ['location', '/home'],
+      ['refresh', '0;url=/home'],
+      ['x-auth-token', 't'],
+    ] as const)
+      vetoes(name, verdict([...prior, get(WORD, { responseHeaders: { ...json, [name]: value } })]))
+    const withBody = hop(12, 'owner_b', '/api/v1/reports', [], { requestBody: { ref: WORD } })
+    vetoes('GET body', verdict([...prior, withBody]))
     vetoes('probe query', verdict(prior, { path: `${DOC}?ref=${WORD}` }))
     const auth = { authorization: 'kovo-credential:persona:owner_b', 'x-ref': WORD }
     vetoes('probe header', verdict(prior, { requestHeaders: auth }))
