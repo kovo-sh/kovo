@@ -6,7 +6,7 @@
  * the request's `disableAutoReauth: true` reaches the broker (`dispatchPreparedExchange`), so a 401 stands as evidence and
  * a silently refreshed session can never answer it. The live premise resolver still binds the read as a ROUND alive
  * source of unknown session generation (`aliveSameGeneration: false`): it never bridges a 401 denial witness. The budget
- * is the round's remaining operator deadline; an unarmed round clock yields `NaN` (`invalid_budget`, nothing sent).
+ * is what the running phase has left (`phaseRemainingMs`: the script's, or host settlement's own); an unarmed round clock yields `NaN` (`invalid_budget`, nothing sent).
  * An alive read whose probe signal already aborted is never sent (`ensureMemberAlive` settles it `budget_exhausted`).
  *
  * C88 read-only witness completion: after a 2xx self read, and only when the round's probe is a replayable read by the
@@ -32,7 +32,9 @@ import {
   type AliveProbeRequest,
   type ReplayHop,
 } from './prove-rbac-witness-plumbing.ts'
+import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { phaseRemainingMs } from './prove-settlement-clock.ts'
 
 const WITNESS_BROKER = 'coding_prove.rbac.witness_broker'
 
@@ -128,7 +130,7 @@ export function memberAliveProbeOf(core: ProveHostCore, state: RoundState): Rbac
 function roundAlivePort(core: ProveHostCore, state: RoundState): RbacMemberAlivePort {
   return {
     kind: 'bound',
-    budgetMs: () => state.clock.drainTimeoutMs() ?? Number.NaN,
+    budgetMs: () => phaseRemainingMs(state.clock, effectiveRoundSignal(state.signal)) ?? Number.NaN,
     send: async (req, signal) => {
       // The brokered hop rides the round's own signal; a probe already cancelled (budget lapsed) never reaches the wire.
       signal.throwIfAborted()

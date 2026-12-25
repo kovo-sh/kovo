@@ -230,7 +230,12 @@ describe('P8A universal terminal class', () => {
     assert.notEqual(chain.receipt.terminalVulnClass, 'universal')
     assert.equal(chain.receipt.terminalVulnClass, 'bfla')
     assert.equal(chain.verification.terminalVulnClass, 'bfla')
-    assert.deepEqual(out.witness, { kind: 'settled', oracle: 'bfla', candidates: ['bfla'] })
+    assert.deepEqual(out.witness, {
+      kind: 'settled',
+      oracle: 'bfla',
+      candidates: ['bfla'],
+      unsettled: [],
+    })
   })
 
   it('a universal round naming no candidate oracle refuses before the kernel', async () => {

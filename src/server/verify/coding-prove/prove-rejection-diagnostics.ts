@@ -461,17 +461,28 @@ const NO_CONTRACT_SLOTS = {
   chronology: null,
 } as const
 
+/** The candidates a universal witness reports beside its verdict (an unconfirmed set's first one IS the verdict). */
+function reportedCandidatesOf(witness: RoundExecutionResult['witness']) {
+  switch (witness?.kind) {
+    case 'unconfirmed':
+      return witness.rejects.slice(1)
+    case 'settled':
+      return witness.unsettled
+    default:
+      return []
+  }
+}
+
 /**
  * Every NON-first candidate of an unconfirmed universal set (the first one's facts are the verdict's own
- * `rejectionFacts`), projected through the same scrub / `redact()` / clip boundary as those facts (`rejectionFactsOf`).
+ * `rejectionFacts`), or every unjudged sibling of a confirmed one, projected through the same scrub / `redact()` / clip boundary as those facts (`rejectionFactsOf`).
  */
-function candidateRejectsOf(
-  r: RejectedRoundResult,
+export function candidateRejectsOf(
+  r: Pick<RejectedRoundResult, 'witness'>,
   rejecting: RejectedRoundRecord,
   onCounter: ((name: string) => void) | undefined,
 ): ProveCandidateRejectWire[] {
-  if (r.witness?.kind !== 'unconfirmed') return []
-  return r.witness.rejects.slice(1).map(c => {
+  return reportedCandidatesOf(r.witness).map(c => {
     const facts = rejectionFactsOf({
       result: c,
       rejecting,

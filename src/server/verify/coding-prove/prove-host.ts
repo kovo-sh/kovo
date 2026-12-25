@@ -25,6 +25,7 @@ import { preflightScriptFactsOf } from './prove-ts-typecheck.ts'
 import { freshPeerTenancyProofOf, queryRbacPremiseOnHost } from './prove-authz-peer-retarget.ts'
 import {
   probeExchangeOf as probeExchange,
+  candidateRejectsOf,
   rejectedProofOutcome,
   renderPreflightDiagnostic,
   roundRejection,
@@ -734,6 +735,11 @@ export class CodingProveHost {
     const resolvedPath = r2.pathTemplate ?? r1.pathTemplate
     // The hop tap's identity of the same sent request: the route ledger settles the operation it sighted.
     const identity = receiptProbe === undefined ? null : dispatchIdentityOf(receiptProbe)
+    const { onCounter } = this.core
+    const candidateRejects = [
+      ...candidateRejectsOf(r1, round1, onCounter),
+      ...candidateRejectsOf(r2, round2, onCounter),
+    ]
     const receiptExchangeIds = [r1.receipt, r2.receipt].flatMap(r => [...receiptExchangeIdsOf(r)])
     const confirmed: ProofScriptOutcome = {
       confirmed: r1.confirmed && r2.confirmed,
@@ -750,6 +756,7 @@ export class CodingProveHost {
         round1: r1.receipt ?? null,
         round2: r2.receipt ?? null,
       },
+      ...(candidateRejects.length > 0 ? { candidateRejects } : {}),
     }
     return withCleanupWarnings(confirmed, cleanupRows(attempt1, attempt2))
   }
