@@ -315,11 +315,25 @@ function awaitOf(e: ts.Expression): ts.AwaitExpression | null {
   return ts.isAwaitExpression(p) ? p : null
 }
 
+/** The unconditional call of an SDK-declared function taking `arg` directly or as an object-literal argument property. */
+function sdkCallTaking(checker: ts.TypeChecker, arg: ts.Node): ts.CallExpression | null {
+  let a = arg
+  if (ts.isPropertyAssignment(a.parent) && a.parent.initializer === a) a = outerOf(a.parent.parent)
+  const call = a.parent
+  if (!ts.isCallExpression(call) || call.questionDotToken !== undefined) return null
+  if (!call.arguments.some(x => x === a)) return null
+  const callee = ts.isPropertyAccessExpression(call.expression)
+    ? call.expression.name
+    : call.expression
+  return declaredInSdk(checker.getSymbolAtLocation(callee)) ? call : null
+}
+
 /**
  * Where a throw in the body of nested function `f` surfaces in its caller: the call of a sync IIFE, or the `await` of
  * an async IIFE / of a `new Promise(executor)` (the standard constructor runs its executor synchronously and turns a
- * throw into a rejection). `null`: nothing proves `f` runs or its throw escapes (a callback, a declared function, a
- * promise left to `.then` / `.catch`).
+ * throw into a rejection), or the `await` of a `kovo.*` call handed `f` as an argument or an object-literal argument's
+ * property (`kovo.prove({ probe: () => ... })`: the host runs it and the call rejects with its throw). `null`: nothing
+ * proves `f` runs or its throw escapes (a non-SDK callback, a declared function, a promise left to `.then` / `.catch`).
  */
 function surfaceOf(checker: ts.TypeChecker, f: ts.SignatureDeclaration): ts.Expression | null {
   if (!ts.isArrowFunction(f) && !ts.isFunctionExpression(f)) return null
@@ -329,6 +343,8 @@ function surfaceOf(checker: ts.TypeChecker, f: ts.SignatureDeclaration): ts.Expr
   const p = outer.parent
   if (ts.isCallExpression(p) && p.expression === outer && p.questionDotToken === undefined)
     return isAsync ? awaitOf(p) : p
+  const sdkCall = sdkCallTaking(checker, outer)
+  if (sdkCall !== null) return awaitOf(sdkCall)
   if (!ts.isNewExpression(p) || p.arguments?.[0] !== outer || isAsync) return null
   const ctor = checker.getSymbolAtLocation(p.expression)
   const standard =
