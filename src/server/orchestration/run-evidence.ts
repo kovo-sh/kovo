@@ -19,7 +19,11 @@
  *                  one round rarely records them.
  * `release` drops it all, the pass-scoped body reader included: the review calls it once every brief is built.
  */
-import type { ExploreWitnessRef, StoredWitnessRef } from '../../lead.ts'
+import {
+  EXPLORE_UNPROVED_ORACLE,
+  type ExploreWitnessRef,
+  type StoredWitnessRef,
+} from '../../lead.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
 import { splitOperationSuffix } from '../protocol/operation-key.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
@@ -102,8 +106,6 @@ export interface RunEvidence {
   readonly forkScoped: () => number
   readonly release: () => void
 }
-
-const EXPLORE_UNPROVED = 'explore_unproved'
 
 const WIRE_ROW_COUNTER = {
   hydrated: 'seam.lead.wire_rows_decoded',
@@ -235,7 +237,7 @@ export function readRunEvidence(
       reasonCode: string | null,
     ): KernelInputSnapshotV1 => ({
       schemaVersion: 1,
-      oracle: EXPLORE_UNPROVED,
+      oracle: EXPLORE_UNPROVED_ORACLE,
       opId,
       outcome: 'rejected',
       reasonCode,
@@ -257,7 +259,7 @@ export function readRunEvidence(
         confirmed: false,
         reasonCode,
         rejectedBy: null,
-        reason: 'explore_unproved: no prove round sealed this operation',
+        reason: 'no prove round sealed this operation',
       },
     })
     const grants = priorRunGrantsOf(storage, runId, wire.get(), capsuleOf([], null))
@@ -281,7 +283,7 @@ export function readRunEvidence(
       const snapshot =
         witness.kind === 'sealed'
           ? sealedSnapshotOf(witness.kisSnapshotId)
-          : lead.admitClass === EXPLORE_UNPROVED
+          : lead.admitClass === EXPLORE_UNPROVED_ORACLE
             ? exploreSnapshotOf(lead.operationKey, witness, personas)
             : null
       return snapshot === null ? null : ranked(snapshot)

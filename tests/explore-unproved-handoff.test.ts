@@ -354,9 +354,10 @@ describe('Judged pass: explore_unproved handoff', () => {
     )
     assert.equal(events.find(e => e.kind === 'policy.tier2_judged.started')?.detail.leads, 1)
     assert.equal(cases.length, 1, 'the gate admitted the capsule to one attorney call')
-    assert.ok(
-      !cases[0]!.includes('explore_unproved: no prove round'),
-      'the host verdict text stays blind',
+    assert.doesNotMatch(
+      cases[0]!,
+      /explore_unproved|no prove round/,
+      'the host history stays blind',
     )
   })
 

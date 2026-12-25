@@ -18,6 +18,7 @@ import {
   type KisFact,
   type KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
+import { EXPLORE_UNPROVED_ORACLE } from '../../../lead.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { shortCredentialSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
@@ -159,6 +160,15 @@ function responseBodyOf(f: KisFact, seal: BodySeal): CaseBody {
   return text === '' ? { kind: 'none' } : { kind: 'full', text }
 }
 
+/**
+ * The contract the reviewer is told. An explore capsule's own label says no prove round judged it, which is host history,
+ * not a fact of the case: it is named by the access-control question it asks.
+ */
+function reviewedOracleOf(snapshot: KernelInputSnapshotV1): string {
+  const oracle = kisOracleIdentityOf(snapshot)
+  return oracle === EXPLORE_UNPROVED_ORACLE ? 'access_control' : oracle
+}
+
 /** Project a sealed capsule onto what a reviewer may be shown (every field is named: nothing is spread). */
 export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts {
   const { claims } = snapshot
@@ -186,7 +196,7 @@ export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts 
     personas: snapshot.personas.map(({ handle, tenantRef }) => ({ handle, tenantRef })),
     canaries,
     slots: { probe: claims.probe, anchor: claims.anchor ?? null, nameOf: slotNamesOf(claims) },
-    oracle: kisOracleIdentityOf(snapshot),
+    oracle: reviewedOracleOf(snapshot),
     opId: snapshot.opId,
     mode: claims.mode ?? null,
     priorRunGrants: touching.map(f => f.exchangeId),

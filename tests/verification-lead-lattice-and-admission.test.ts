@@ -386,14 +386,16 @@ test('object-binding emitters are in the totality scan; PRG refusals stay leg ta
 
 test('victim_anchor_public_or_shared is refuted unless a same-object anon 401/403 witness is bound', () => {
   assert.equal(classifyKernelRejectCode('victim_anchor_public_or_shared'), 'refuted')
-  assert.equal(
-    classifyKernelRejectCode('victim_anchor_public_or_shared', { anonDeniedOnSameObject: false }),
-    'refuted',
-  )
-  assert.equal(
-    classifyKernelRejectCode('victim_anchor_public_or_shared', { anonDeniedOnSameObject: true }),
-    'unseedable_custody',
-  )
+  const classUnder = (anonDeniedOnSameObject: boolean) =>
+    classifyKernelRejectCode('victim_anchor_public_or_shared', {
+      kind: 'sealed_capsule',
+      oracle: 'tenancy_canary',
+      anonDeniedOnSameObject,
+      bodyless204WriteNoReadback: false,
+      policyPremiseVerified: false,
+    })
+  assert.equal(classUnder(false), 'refuted')
+  assert.equal(classUnder(true), 'unseedable_custody')
 })
 
 // ------------------------------------------------------------------------------------------------

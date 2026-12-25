@@ -1,8 +1,8 @@
 /**
  * Rung-1 (<5s, `$0`, pure) pins: an OOB reject where the broker OBSERVED outbound reachability is never a target
  * refutation. `oob_external_blind_webhook_only` (callback, no K4 boundary tier) and the causal `oob_no_connection_hit`
- * with >= 1 host-observed callback (host code `oob_callback_unattributed`) classify as `integrity` (hard drop, never
- * poisons the lead escrow, never a retest `fixed`), never a refutation. A clean twin with zero callbacks keeps
+ * with >= 1 host-observed callback (host code `oob_callback_unattributed`) is never a retest `fixed`: the first is a Tier 1
+ * ceiling a source review may argue (`structural_block`), the second `inconclusive` (hard drop). A clean twin with zero callbacks keeps
  * `oob_no_connection_hit` as the refutation (0 FP).
  */
 import assert from 'node:assert/strict'
@@ -19,12 +19,12 @@ import {
 } from '../src/server/verify/leads/reject-lattice.ts'
 
 describe('OOB reachability rejects are never refutations', () => {
-  it('oob_external_blind_webhook_only is classified integrity, never a refutation', () => {
+  it('oob_external_blind_webhook_only is a structural block, never a refutation', () => {
     const code = 'oob_external_blind_webhook_only'
     assert.equal(isClassifiedRejectCode(code), true)
-    assert.equal(classifyKernelRejectCode(code), 'integrity')
+    assert.equal(classifyKernelRejectCode(code), 'structural_block')
     assert.equal(isKernelRefutation(code), false)
-    assert.equal(isHardDropRejectClass(classifyKernelRejectCode(code)), true, 'never a lead either')
+    assert.equal(isHardDropRejectClass(classifyKernelRejectCode(code)), false)
   })
 
   it('oob_no_connection_hit with >= 1 host-observed callback becomes a non-refuting unattributed-callback code', () => {
@@ -32,7 +32,7 @@ describe('OOB reachability rejects are never refutations', () => {
       const code = oobRejectCodeOf('oob_no_connection_hit', callbacks, null)
       assert.equal(code, OOB_CALLBACK_UNATTRIBUTED)
       assert.equal(isClassifiedRejectCode(code), true)
-      assert.equal(classifyKernelRejectCode(code), 'integrity')
+      assert.equal(classifyKernelRejectCode(code), 'inconclusive')
       assert.equal(isKernelRefutation(code), false)
     }
   })

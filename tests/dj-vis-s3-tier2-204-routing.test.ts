@@ -18,7 +18,10 @@ import type {
 } from '../src/server/verify/inline/live-dynamic-role-premises-helpers.ts'
 import { provenSoftDenial } from '../src/server/verify/inline/live-dynamic-soft-denial-proof.ts'
 import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
-import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
+import {
+  classifyKernelRejectCode,
+  type RejectCodeWitness,
+} from '../src/server/verify/leads/reject-lattice.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
@@ -127,6 +130,7 @@ test('TP: premise-verified bodyless 204 RBAC write -> structural_block, admitted
     assert.equal(out.leads[0]!.operationKey, 'DELETE /api/project/:id/cache')
     assert.equal(
       classifyKernelRejectCode(code, {
+        kind: 'sealed_capsule',
         anonDeniedOnSameObject: true,
         oracle: 'intra_tenant_rbac_bfla',
         bodyless204WriteNoReadback: true,
@@ -199,7 +203,8 @@ test('clean twin CE-9: login-gated self-scoped 204 with no verified premise stay
 
 test('clean twin CE-10: another oracle readback code on a bodyless 204 keeps its default hard-drop class', () => {
   const code = 'mixed_op_race_missing_state_readback'
-  const witness = {
+  const witness: RejectCodeWitness = {
+    kind: 'sealed_capsule',
     anonDeniedOnSameObject: true,
     oracle: 'mixed_op_race',
     bodyless204WriteNoReadback: true,

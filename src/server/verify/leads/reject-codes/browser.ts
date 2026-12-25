@@ -63,15 +63,15 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     stored_write_unsealed: 'integrity',
     execution_write_mismatch: 'integrity',
     stored_nonce_not_host_minted: 'integrity',
-    // C55-K5: host custody gaps (callback tuples / declared writer privilege / viewer persona never attested).
-    executing_context_unattested: 'integrity',
-    // The host attestor binding was never installed: an unobserved reading, never an application refutation.
-    probe_binding_absent: 'integrity',
-    clean_twin_binding_absent: 'integrity',
+    // C55-K5: host custody gaps (callback tuples / declared writer privilege / viewer persona never attested): a Tier 1 ceiling.
+    executing_context_unattested: 'structural_block',
+    // The host attestor binding was never installed: a Tier 1 ceiling, never an application refutation.
+    probe_binding_absent: 'structural_block',
+    clean_twin_binding_absent: 'structural_block',
     // A sealed write / twin load the wire never credits as served (e.g. a PRG `303` write folds to a redirect): the
-    // round is unproven, never a refutation of the sink.
-    stored_write_unserved: 'inconclusive',
-    clean_twin_unserved: 'inconclusive',
+    // round is unproven: a Tier 1 ceiling, never a refutation of the sink.
+    stored_write_unserved: 'structural_block',
+    clean_twin_unserved: 'structural_block',
     xss_stored_writer_undeclared: 'flash_suppliable',
     viewer_not_attested_persona: 'flash_suppliable',
     // A callback from another origin than the frame load's (e.g. a Mode-2 canary page invoking the binding itself):

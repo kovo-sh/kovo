@@ -26,14 +26,14 @@ export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
     slot_variance: 'flash_suppliable',
     // A repeated query / JSON key or a second `?` has two readings: re-send one unambiguous request.
     request_contradicted: 'flash_suppliable',
-    // QA-B5CBADA71 n3: a response that repeats a JSON key has two readings: missing evidence, never a refutation.
-    response_duplicate_key: 'inconclusive',
+    // QA-B5CBADA71 n3: a response that repeats a JSON key has two readings: a Tier 1 ceiling, never a refutation.
+    response_duplicate_key: 'structural_block',
     request_truncated: 'inconclusive',
     response_truncated: 'inconclusive',
-    response_over_ceiling: 'inconclusive',
-    // Every true / false difference lies inside repeat-drift Noise: ambiguous, never evidence either way.
-    ambiguous_baseline_volatile: 'inconclusive',
-    ambiguous_repeat_volatile: 'inconclusive',
+    response_over_ceiling: 'structural_block',
+    // Every true / false difference lies inside repeat-drift Noise: a Tier 1 ceiling, never evidence either way.
+    ambiguous_baseline_volatile: 'structural_block',
+    ambiguous_repeat_volatile: 'structural_block',
     // A2 / A5#4 two-step `store -> trigger` round: the six trigger reads must be one identical request (no slot or
     // operand rides a trigger): re-send one fixed read after every store.
     trigger_variance: 'flash_suppliable',

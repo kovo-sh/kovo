@@ -221,7 +221,7 @@ describe('Tier 2 facts on causal / header_contract / scenario capsules', () => {
       confirmed: [],
     })
     assert.equal(leads.length, 0)
-    assert.deepEqual(Object.fromEntries(drops), { probe_not_live_authenticated_2xx: 1 })
+    assert.deepEqual(Object.fromEntries(drops), { probe_anonymous_on_access_control: 1 })
   })
 
   test('a header_contract capsule reads back its wire arms (path / query split, principal, Location)', () => {

@@ -57,7 +57,8 @@ test('registries are disjoint, codes are snake_case, and no class value is refut
     for (const table of ['kernel', 'host', 'refuted'] as const) {
       for (const [code, value] of Object.entries(r[table])) {
         assert.ok(CODE_RE.test(code), `${r.registry}.${table}: ${code}`)
-        if (table === 'refuted') assert.equal(value, true, `${r.registry}.refuted: ${code}`)
+        if (table === 'refuted')
+          assert.ok(value === true || value === 'attempt_defect', `${r.registry}.refuted: ${code}`)
         else assert.notEqual(value, 'refuted', `${r.registry}.${table}: ${code} belongs in refuted`)
       }
     }

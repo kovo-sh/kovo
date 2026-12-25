@@ -8,6 +8,7 @@
  *     lead cites, and for the earlier writes of the same universe that touch its probe;
  *   - `sealedAuthorityTaintsOf` streams the run's sealed attempts over its own reader, released on every path.
  */
+import { EXPLORE_UNPROVED_ORACLE } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { SealedStoredBody } from '../../core/http/sealed-stored-body.ts'
 import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
@@ -130,7 +131,7 @@ export interface RunWireSummary extends DecodedWire, WirePosition {
 /** Broker rows belong to no capsule: the shared wire facts read them beside no claim and no host mint. */
 const NO_CAPSULE: KernelInputSnapshotV1 = {
   schemaVersion: 1,
-  oracle: 'explore_unproved',
+  oracle: EXPLORE_UNPROVED_ORACLE,
   opId: null,
   outcome: 'rejected',
   reasonCode: null,
@@ -140,7 +141,12 @@ const NO_CAPSULE: KernelInputSnapshotV1 = {
   claims: { probe: '', anonControls: [], controls: [], transcript: null },
   canaries: [],
   policyPremise: null,
-  verdict: { confirmed: false, reasonCode: null, rejectedBy: null, reason: 'explore_unproved' },
+  verdict: {
+    confirmed: false,
+    reasonCode: null,
+    rejectedBy: null,
+    reason: EXPLORE_UNPROVED_ORACLE,
+  },
 }
 
 function factOf(row: WireRow, status: number): KisFact {

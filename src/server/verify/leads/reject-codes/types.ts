@@ -4,6 +4,13 @@ import type { LeadRejectClass } from '../../../../lead.ts'
 export type NonRefutedRejectClass = Exclude<LeadRejectClass, 'refuted'>
 
 /**
+ * What a refuted literal speaks about: `true` the target (it behaved safely, or its answer contradicts the claim),
+ * `attempt_defect` only the attempt (who sent the probe, or a read sent as the write). Another attempt on the same
+ * object may still prove a claim an `attempt_defect` refuted.
+ */
+export type RefutedReading = true | 'attempt_defect'
+
+/**
  * One oracle family's slice of the closed reject lattice. Each family owns its module under `reject-codes/`, so an
  * oracle stream adds its codes there and never edits `reject-lattice.ts` / `refuted-reject-codes.ts`. A code is
  * registered exactly once across every table of every registry (`assertRejectCodeRegistriesDisjoint`).
@@ -16,7 +23,7 @@ export interface OracleRejectCodes {
   /** Host (non-kernel) stage codes -> class; never prefix-stripped. */
   readonly host: Readonly<Record<string, NonRefutedRejectClass>>
   /** Kernel literals meaning the kernel REFUTED the claim (contradicting evidence / safe target behaviour). */
-  readonly refuted: Readonly<Record<string, true>>
+  readonly refuted: Readonly<Record<string, RefutedReading>>
 }
 
 /** The three lattice tables every registry contributes to. */

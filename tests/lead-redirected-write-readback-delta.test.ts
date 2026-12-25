@@ -109,7 +109,7 @@ describe('a redirected write is judged by its sealed readback', { concurrency: t
       const { selection, wire } = await sealedRound(t, { location, commits: false })
       assert.equal(wire.kind === 'refused' && wire.reason, 'probe_not_served')
       assert.deepEqual(selection.leads, [])
-      assert.ok(selection.drops.has('probe_not_live_authenticated_2xx'))
+      assert.ok(selection.drops.has('probe_not_live_2xx'))
     })
   }
 
@@ -120,7 +120,7 @@ describe('a redirected write is judged by its sealed readback', { concurrency: t
     ]) {
       const { selection } = await sealedRound(t, app)
       assert.deepEqual(selection.leads, [], app.location)
-      assert.ok(selection.drops.has('probe_not_live_authenticated_2xx'), app.location)
+      assert.ok(selection.drops.has('probe_not_live_2xx'), app.location)
     }
   })
 })

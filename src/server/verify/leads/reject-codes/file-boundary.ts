@@ -37,9 +37,10 @@ export const FILE_BOUNDARY_REJECT_CODES: OracleRejectCodes = {
   },
   host: {
     // archive_entry_traversal settlement: no host-minted archiveEntryCanary before the arms (a resuppliable mint), or the
-    // variant download has no complete broker byte capture (UTF-8 / secret-bearing / truncated body): a host gap.
+    // variant download has no complete broker byte capture (UTF-8 / secret-bearing / truncated body): a host
+    // ceiling, never a refutation.
     missing_archive_entry_canary: 'flash_suppliable',
-    archive_entry_custody_unavailable: 'inconclusive',
+    archive_entry_custody_unavailable: 'structural_block',
     // file_boundary settlement (`projector/builders/file-boundary.ts`, `oracles/file-boundary/relay.obligation.ts`): missing arms,
     // fs sentinel or snapshots, an unknown mode, or a kernel relay without a machine code; never judged, never refuted.
     missing_file_boundary_arms: 'inconclusive',

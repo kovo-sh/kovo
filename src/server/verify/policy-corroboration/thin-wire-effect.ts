@@ -34,6 +34,7 @@
  *
  * How a `state_delta` is read off HTTP alone: `readback-delta.ts`.
  */
+import { EXPLORE_UNPROVED_ORACLE } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
@@ -347,12 +348,12 @@ function obtainedEffectOf(
   const witness = wireEffectOf(snapshot, probe)
   if (witness === null) return notServed()
   if (
-    snapshot.oracle === 'explore_unproved' &&
+    snapshot.oracle === EXPLORE_UNPROVED_ORACLE &&
     (witness.kind !== 'disclosure' || !exploreFloorHolds(snapshot, probe))
   )
     return refuse(
       'wire_read_lacks_counterparty_data',
-      'explore_unproved: not a whole served read, or without a policy refusal, on the probed object, of a same-tenant ' +
+      'not a whole served read, or without a policy refusal, on the probed object, of a same-tenant ' +
         'peer the recorded wire ranks above the actor, or of an equal of an actor proven restricted',
     )
   const plane = routeEffectPlaneOf(kisOracleIdentityOf(snapshot))
