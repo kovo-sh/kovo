@@ -411,7 +411,10 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     )
     // The session's first footer is full; the next carries only changed facts (DJ-BL5 delta footer).
     const first = appended(seen, 1)
-    assert.match(first, / active_children=0 active_provers=0 idle_worker_slots=0 max_children=0 proves_run=1 /)
+    assert.match(
+      first,
+      / active_children=0 active_provers=0 idle_worker_slots=0 max_children=0 proves_run=1 /,
+    )
     assert.match(first, / tier0_open=13 source_modules=2\/2/)
     const footer = appended(seen, 2)
     assert.match(footer, / proves_run=2 \(authz=1 non_authz=1\)/)
