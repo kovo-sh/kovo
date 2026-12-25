@@ -2,12 +2,16 @@
  * Shared causal-arm sandwich executor (`layer: verify`), usable by every settlement family that brokers host arms
  * around a probe (tenancy now; RBAC next). Two structural invariants, no numeric cap:
  *
- * - **One recorded dispatch per demand per round:** an arm is keyed on `(ArmDemandCode, decoded operation)`; a repeated
- *   demand in the same round adopts the first dispatch's recorded exchange instead of sending again. A failed send
+ * - **One recorded dispatch per demand per probe bracket:** an arm is keyed on `(ArmDemandCode, decoded operation)`; a
+ *   repeated demand of the bracket adopts the first dispatch's recorded exchange instead of sending again. A failed send
  *   recorded nothing, so it holds no demand: a later demand of the round (a re-judged settlement) sends the arm anew.
  * - **Strict R1 -> R2 round-local isolation:** the ledger is keyed on the round's own transcript array (a fresh array
  *   per proof round, `RoundState.exchanges`), so R2 re-derives and re-dispatches its own arms and never cites an R1 arm
  *   exchange. An adopted exchange that is not on the round's own transcript fails closed (`foreign_round_exchange`).
+ *
+ * A round may re-send its probe (`opengoal-settlement-brokers.ts` `rebracket`), which starts a new bracket: every demand
+ * of the earlier one is dropped ({@link resetSandwichLedger}), and a `post_probe` arm adopts only an exchange the host
+ * sequenced after the round's current `probe` (an earlier one is refused and the arm is sent anew).
  */
 import type { AnyCausalArm, ArmPlan } from './prove-arm-plan.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -43,6 +47,20 @@ function ledgerOf(round: ArmRoundTranscript): Map<string, Promise<RecordedRoundE
   return fresh
 }
 
+/** Drop every demand `round` holds: the bracket a re-sent probe opens sends its own controls and readbacks. */
+export function resetSandwichLedger(round: ArmRoundTranscript): void {
+  LEDGER_BY_ROUND.delete(round)
+}
+
+/** `exchange` cannot fill a `post_probe` slot: the host sequenced it at or before the round's latest tagged probe. */
+const precedesCurrentProbe = (
+  round: ArmRoundTranscript,
+  arm: AnyCausalArm,
+  exchange: RecordedRoundExchange,
+): boolean =>
+  arm.placement === 'post_probe' &&
+  round.some(e => e.roleTag === 'probe' && exchange.seq <= e.seq)
+
 const demandIdOf = (arm: AnyCausalArm): string => `${arm.code}\0${arm.demandKey}`
 
 /**
@@ -60,8 +78,11 @@ export async function runArmSandwich<A extends AnyCausalArm>(
     const id = demandIdOf(arm)
     const prior = ledger.get(id)
     if (prior !== undefined) {
-      outcomes.push(await adoptedOutcome(round, plan, arm, prior))
-      continue
+      const adopted = await adoptedOutcome(round, plan, arm, prior)
+      if (adopted !== 'stale_pre_probe') {
+        outcomes.push(adopted)
+        continue
+      }
     }
     const sent = dispatch(arm)
     ledger.set(id, sent)
@@ -84,7 +105,7 @@ async function adoptedOutcome<A extends AnyCausalArm>(
   plan: ArmPlan<A>,
   arm: A,
   prior: Promise<RecordedRoundExchange>,
-): Promise<SandwichArmOutcome<A>> {
+): Promise<SandwichArmOutcome<A> | 'stale_pre_probe'> {
   let exchange: RecordedRoundExchange
   try {
     exchange = await prior
@@ -94,6 +115,10 @@ async function adoptedOutcome<A extends AnyCausalArm>(
   if (!round.includes(exchange)) {
     plan.onCounter('coding_prove.causal_arm.foreign_round_exchange')
     return { kind: 'failed', arm, reason: 'foreign_round_exchange', error: null }
+  }
+  if (precedesCurrentProbe(round, arm, exchange)) {
+    plan.onCounter(`coding_prove.causal_arm.${arm.code}.stale_pre_probe`)
+    return 'stale_pre_probe'
   }
   plan.onCounter(`coding_prove.causal_arm.${arm.code}.adopted`)
   return { kind: 'adopted', arm, exchange }
