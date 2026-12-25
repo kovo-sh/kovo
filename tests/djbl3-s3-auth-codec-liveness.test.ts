@@ -29,8 +29,8 @@ import { collectRunModifiedPaths } from '../src/server/boundary/auth/run-modifie
 import {
   detectSessionExpiry,
   PersonaSessionKeeper,
-  stableAuthDocument,
 } from '../src/server/boundary/auth/session-liveness.ts'
+import { stableAuthDocument } from '../src/server/boundary/auth/stable-auth-document.ts'
 import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'

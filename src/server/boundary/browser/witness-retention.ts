@@ -22,9 +22,12 @@ export class WitnessRetention {
       return true
     }
     if (!this.warned)
-      process.emitWarning(`${this.recorder}: ${maxRetainedBytes} retained bytes reached; surplus omitted`, {
-        code: 'KOVO_CROSS_SITE_WITNESS_RETENTION',
-      })
+      process.emitWarning(
+        `${this.recorder}: ${maxRetainedBytes} retained bytes reached; surplus omitted`,
+        {
+          code: 'KOVO_CROSS_SITE_WITNESS_RETENTION',
+        },
+      )
     this.warned = true
     return false
   }

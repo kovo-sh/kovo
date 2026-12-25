@@ -10,7 +10,7 @@ import { PERSONA_TOKEN_DISCOVERY_BUDGET } from '../../core/budgets/run-safety-bu
 import { isJwtShaped } from './auth-credential-codec.ts'
 import { classifyStorageToken, KIND_RANK, OPAQUE_TOKEN_RE } from './session-wire-truth.ts'
 import type { StorageTokenKind } from './session-wire-truth.ts'
-import { stableAuthDocument } from './session-liveness.ts'
+import { stableAuthDocument } from './stable-auth-document.ts'
 
 export interface LoginTokenCandidate {
   /** Dot path accepted by `getJsonPath` (array indexes as numeric segments). */

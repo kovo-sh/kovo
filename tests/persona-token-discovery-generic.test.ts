@@ -384,6 +384,6 @@ test('a status that drifts across the candidate replay window never confirms a c
     // The target recovers right as the candidate is replayed: baseline and first decoy 503, then 200 for anyone.
     probe: async () => ({ status: call++ < 2 ? 503 : 200, body: 'public' }),
   })
-  assert.equal(verdict.token, null)
-  assert.match(verdict.verdict === 'confirmed' ? '' : verdict.reason, /drifted/)
+  assert.equal(verdict.verdict, 'ambiguous')
+  assert.match(verdict.reason, /drifted/)
 })

@@ -560,9 +560,7 @@ describe('what the ledger retains', () => {
     const log = recorder.wireLog()
     assert.deepEqual([log.kind, log.exchanges.length], ['lossless', 701])
     assert.ok(
-      log.exchanges.every(
-        e => e.exchange.sealed && e.exchange.responseEntity.kind === 'lossless',
-      ),
+      log.exchanges.every(e => e.exchange.sealed && e.exchange.responseEntity.kind === 'lossless'),
     )
   })
 

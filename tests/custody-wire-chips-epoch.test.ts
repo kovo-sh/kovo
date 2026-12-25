@@ -125,7 +125,13 @@ describe('CHIPS Partitioned', () => {
 
   test('a refresh seeds an own-site cookie first-party, and leaves an embedded or plain one as it was', async () => {
     const cookie = (name: string, partitionKey?: string) => ({
-      ...{ name, value: `${name}-session-0123456789`, domain: APP.hostname, path: '/', expires: -1 },
+      ...{
+        name,
+        value: `${name}-session-0123456789`,
+        domain: APP.hostname,
+        path: '/',
+        expires: -1,
+      },
       ...{ httpOnly: true, secure: true, sameSite: 'None' as const },
       ...(partitionKey !== undefined && { partitionKey }),
     })

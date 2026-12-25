@@ -14,6 +14,7 @@ import {
   scopeToPersona,
 } from '../custody/vault.ts'
 import type { PlaywrightStorageState } from '../custody/vault.ts'
+import { custodyScopeOf } from '../custody/session-snapshot-codec.ts'
 import { schemefulSite } from '../../public-suffix.ts'
 import { readContextStorageState, seedContextSessionStorage } from './context-storage-state.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
@@ -172,10 +173,9 @@ type RefreshSeedCookie = PlaywrightStorageState['cookies'][number] & {
 function refreshSeedCookie(cookie: PlaywrightStorageState['cookies'][number]): RefreshSeedCookie {
   const site = cookie.partitionKey === undefined ? null : URL.parse(cookie.partitionKey)
   if (site === null) return cookie
-  const own = schemefulSite({
-    protocol: site.protocol,
-    hostname: cookie.domain.replace(/^\./, '').toLowerCase(),
-  })
+  const scope = custodyScopeOf(cookie.domain)
+  const hostname = scope.kind === 'domain' ? scope.domain : scope.host
+  const own = schemefulSite({ protocol: site.protocol, hostname })
   return own === cookie.partitionKey ? { ...cookie, _crHasCrossSiteAncestor: false } : cookie
 }
 
