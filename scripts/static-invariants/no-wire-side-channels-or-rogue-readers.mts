@@ -62,7 +62,7 @@ const PINS: Readonly<Record<string, Partial<Record<Rule, number>>>> = {
   [`${TRANSPORT}/canary-broker-listeners.ts`]: { 'rogue-reader': 1, 'raw-header-getter': 5 },
   // Debt: facts still bound to an exchange by identity.
   [`${BROWSER}/wire-tap-dispatch-span.ts`]: { 'side-channel': 1 },
-  [`${BROWSER}/wire-tap-document-load.ts`]: { 'side-channel': 2 },
+  [`${BROWSER}/browser-session-hydration.ts`]: { 'side-channel': 2 },
   [`${SERVER}/engine/engine-contracts.ts`]: { 'side-channel': 1 },
   // Debt: injected transports may still omit the flag.
   [`${TRANSPORT}/broker-types.ts`]: { 'optional-truncation': 1 },
@@ -219,9 +219,9 @@ function sitesOf(rel: string, sf: ts.SourceFile): Site[] {
   return out
 }
 
-/** Text a file needs before it is worth parsing. */
+/** Text a file needs before it is worth parsing; a pinned file always is, so a pin whose sites left it reads stale. */
 const mayHoldSite = (rel: string, text: string): boolean =>
-  text.includes('WeakMap') || text.includes('bodyTruncated?') || inTransport(rel)
+  rel in PINS || text.includes('WeakMap') || text.includes('bodyTruncated?') || inTransport(rel)
 
 function checkSites(rel: string, sites: readonly Site[]): string[] {
   const out: string[] = []
