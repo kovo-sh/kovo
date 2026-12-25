@@ -214,6 +214,11 @@ export class LabForkPool<
     }
   }
 
+  /** Whether the run is starting, started or ending (a fork an ended run left retained does not count). */
+  isLive(runId: string): boolean {
+    return this.#phases.has(runId)
+  }
+
   async disposeAll(): Promise<void> {
     const runs = new Set([...this.#phases.keys(), ...this.#retained.keys()])
     const settled = await Promise.allSettled([...runs].map(id => this.disposeRun(id)))

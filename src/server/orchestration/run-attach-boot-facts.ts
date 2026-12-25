@@ -15,7 +15,7 @@ import {
 } from '../boundary/transport/origin-recovery-probe.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS } from '../run-safety-budgets.ts'
 import type { DbPlantExecutor } from '../runtime/lab/db-plant.ts'
-import { labRunAttachScope } from '../runtime/lab/lab-attach-fork.ts'
+import { labRunAttachScope } from '../runtime/lab/lab-fork-adapter-attach.ts'
 import { deriveHealthPathFromHealthcheck } from '../runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../runtime/lab/sandbox-rule.ts'
 import { resolveAttachContainersByOrigin } from '../runtime/lab/target-log-reader.ts'

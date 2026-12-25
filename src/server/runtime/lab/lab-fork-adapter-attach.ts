@@ -1,0 +1,379 @@
+/**
+ * The fork target of a stack Kovo attached to (`--local-lab --origin <url>`, `layer: runtime`, the attach side of
+ * `lab-fork-coordinator.ts`): the run never booted it, so the template is read from the running stack itself, through the
+ * same attach discovery the DB snapshot and the target log reader use.
+ *
+ *   - Template: one `inspect` of the container publishing the origin's port (`lab-attach-fork-template.ts`). A root
+ *     primary forks as the unprivileged lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
+ *   - Databases: the stack's live databases, each server expanded to its siblings; a discovery gap is unsettled, and so is
+ *     a stack no database is found in (a label the target's own files stamp never lists an attached stack whole).
+ *   - Data: a SQLite file on a writable named volume of the primary forks into a clone of that volume; one on a tmpfs, a
+ *     bind or the rootfs is streamed out into a private host dir the fork mounts (`lab-attach-sqlite-stage.ts`); one of
+ *     another container stays `sqlite_tmpfs_unshareable`. Server engines keep the env verbatim.
+ *   - Container: ONLY the fork's own `--internal` bridge, never the stack's network; no live alias, no compose label, no
+ *     published port. The run's attach proxy (`lab-fork-ingress-proxy.ts`) carries its ingress.
+ *   - A run is attached to one origin while its universe lives; another one is refused.
+ */
+import { assertNever } from '../../../shared/run-status.ts'
+import { originBootFactsOf } from '../../boundary/transport/origin-recovery-probe.ts'
+import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
+import type { DbPlantExecutor } from './db-plant.ts'
+import {
+  attachForkResourceLimits,
+  attachPrimaryData,
+  buildAttachForkRunArgs,
+  liveDirOf,
+} from './lab-attach-fork-launch.ts'
+import type { AttachForkTemplate } from './lab-attach-fork-launch.ts'
+import { resolveAttachForkNetwork } from './lab-attach-fork-network.ts'
+import { readAttachForkTemplate } from './lab-attach-fork-template.ts'
+import {
+  ATTACH_SQLITE_FORK_MOUNT,
+  attachDbPlacement,
+  attachSqliteForkFile,
+  removeAttachSqliteFork,
+  stageAttachSqliteFork,
+} from './lab-attach-sqlite-stage.ts'
+import { attachUnresolvedFinding } from './lab-attach-unresolved.ts'
+import { LabForkCoordinator } from './lab-fork-coordinator.ts'
+import type {
+  AttestedForkUniverse,
+  ForkDbPlan,
+  ForkDbStaging,
+  ForkTarget,
+  LabForkCoordinatorDeps,
+  LabForkPort,
+} from './lab-fork-coordinator.ts'
+import { rewriteForkDbEnv, selectForkDbConnections } from './lab-fork-db-env.ts'
+import { AttachRunIngress } from './lab-fork-ingress-proxy.ts'
+import { discoverLabForkLiveDbs } from './lab-fork-universe-discovery.ts'
+import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
+import type { LabPrimaryData } from './lab-runner-base.ts'
+import {
+  ambiguousDbFinding,
+  canonicalOrigin,
+  standingOnPrimary,
+  unsettled,
+} from './lab-s0-forkability.ts'
+import type { RefusedFinding, StandingRefusal } from './lab-s0-forkability.ts'
+import { isAttachableOrigin, resolveAttachContainersByOrigin } from './target-log-reader.ts'
+
+/**
+ * Which stack a run's fork / physical-sensor bindings target: the lab this runner booted or adopted for it (`lab`),
+ * a running loopback target attached by `--origin` (`attach_origin`), or none (`no_lab`: a remote target, a fact of the
+ * run's own binding). A booted lab always wins over an origin.
+ */
+export type LabRunAttachScope =
+  | { readonly kind: 'lab' }
+  | { readonly kind: 'attach_origin'; readonly origin: string }
+  | { readonly kind: 'no_lab' }
+
+/** `attach_origin` iff the run booted no lab and `origin` is an attachable loopback origin (the DB snapshot's rule). */
+export function labRunAttachScope(booted: boolean, origin: string): LabRunAttachScope {
+  if (booted) return { kind: 'lab' }
+  return isAttachableOrigin(origin) ? { kind: 'attach_origin', origin } : { kind: 'no_lab' }
+}
+
+/**
+ * The run's physical-sensor target containers: the booted lab's live ids, else (attach mode, none booted) the ONE
+ * container publishing the attached origin's port. An unresolvable origin is `[]` (the eBPF sensor then reports
+ * `cgroup_unmapped`, never a partial watch); an engine failure rejects.
+ */
+export async function labSensorContainers(
+  exec: DbPlantExecutor,
+  scope: LabRunAttachScope,
+  booted: readonly string[],
+  signal: AbortSignal,
+): Promise<readonly string[]> {
+  if (booted.length > 0) return booted
+  switch (scope.kind) {
+    case 'lab':
+    case 'no_lab':
+      return booted
+    case 'attach_origin': {
+      const resolved = await resolveAttachContainersByOrigin(exec, scope.origin, signal)
+      return resolved.kind === 'resolved' ? [resolved.server] : []
+    }
+    default:
+      return assertNever(scope)
+  }
+}
+
+/**
+ * The attached stack's candidate live DBs (the DB snapshot's `attach_origin` discovery), each server expanded
+ * to its sibling databases; any discovery or listing gap makes the candidate set unattestable (refuse the fork).
+ */
+export function discoverAttachLiveDbs(
+  exec: DbPlantExecutor,
+  origin: string,
+  signal: AbortSignal,
+  bridgePeerIds: ReadonlySet<string>,
+): Promise<LabForkLiveDbDiscovery> {
+  return discoverLabForkLiveDbs(exec, { kind: 'attach_origin', origin }, signal, bridgePeerIds)
+}
+
+export interface AttachLabForkDeps extends LabForkCoordinatorDeps {
+  /** The attached stack's candidate live DBs, its attested sidecars excluded (live: {@link discoverAttachLiveDbs}). */
+  readonly discover: (
+    origin: string,
+    signal: AbortSignal,
+    bridgePeerIds: ReadonlySet<string>,
+  ) => Promise<LabForkLiveDbDiscovery>
+  /** Fork container health wait; the live binding is the cold-boot ceiling (`LAB_COLD_BOOT_DISCOVERY_MAX_MS`). */
+  readonly healthTimeoutMs: number
+  /** Operator env: the `KOVO_LAB_MAX_*` ceilings a fork's limits clamp to, and the lab container user. */
+  readonly env: NodeJS.ProcessEnv
+}
+
+/** What a run's start read of the attached stack. */
+interface AttachFacts {
+  readonly template: AttachForkTemplate
+  readonly network: string
+  readonly primaryData: LabPrimaryData
+  /**
+   * The path every fork of the run is health-probed on: the one the lab health check saw the origin answer on, or its
+   * root when no check recorded one. Read once, so a later eviction of the process-wide boot facts changes nothing.
+   */
+  readonly healthPath: string
+}
+
+/** An attach run's standby key: the origin its stack was attached by (one per run). */
+interface OriginKey {
+  readonly id: string
+}
+
+/** Forks of attached stacks over the shared coordinator, with each run's origin and attested sidecars. */
+export class AttachLabForks {
+  readonly #deps: AttachLabForkDeps
+  readonly #forks: LabForkCoordinator<AttachFacts, OriginKey>
+  /** Each live run's attached origin; dropped with the run. */
+  readonly #origins = new Map<string, string>()
+  /** Each run's host-attested external bridge sidecar ids (`KOVO_LAB_SENSORS_FILE`); dropped with the run. */
+  readonly #bridgePeers = new Map<string, ReadonlySet<string>>()
+
+  constructor(deps: AttachLabForkDeps) {
+    this.#deps = deps
+    const ingress = new AttachRunIngress(deps, deps.relayImage, deps.env)
+    const { memoryLimit } = attachForkResourceLimits(deps.env)
+    this.#forks = new LabForkCoordinator<AttachFacts, OriginKey>(
+      {
+        label: 'lab attach fork',
+        mode: 'attach',
+        attest: (runId, signal) => this.#attest(runId, signal),
+        originOf: runId => this.#origins.get(runId),
+        primaryIdOf: () => undefined, // Kovo launched no primary of an attached stack
+        keyOf: runId => {
+          const origin = this.#origins.get(runId)
+          return origin === undefined ? undefined : { id: origin }
+        },
+        targetOf: (runId, facts) => this.#target(runId, facts),
+        memoryLimitOf: () => memoryLimit,
+        ingress: (runId, _key, signal) => ingress.open(runId, signal),
+        drop: runId => ingress.drop(runId),
+      },
+      deps,
+    )
+  }
+
+  portFor(runId: string, origin: string): LabForkPort {
+    const port = this.#forks.portFor(runId)
+    const pinned = async (): Promise<LabForkPort> => {
+      this.#pin(runId, origin)
+      return port
+    }
+    return {
+      forkability: async signal => (await pinned()).forkability(signal),
+      fork: async signal => (await pinned()).fork(signal),
+      prewarm: async signal => (await pinned()).prewarm(signal),
+    }
+  }
+
+  /** Record the run's host-attested external bridge sidecars (the sensors descriptor's `bridgePeers`; once per run). */
+  attestBridgePeers(runId: string, ids: ReadonlySet<string>): void {
+    if (this.#bridgePeers.has(runId))
+      throw new Error(`lab attach fork: run ${runId} already has attested bridge peers`)
+    this.#bridgePeers.set(runId, new Set(ids))
+  }
+
+  disposeRun(runId: string): Promise<void> {
+    return this.#forks.disposeRun(runId).finally(() => this.#forget(runId))
+  }
+
+  disposeAll(): Promise<void> {
+    return this.#forks.disposeAll().finally(() => {
+      for (const runId of new Set([...this.#origins.keys(), ...this.#bridgePeers.keys()]))
+        this.#forget(runId)
+    })
+  }
+
+  /** Forget a run that has not started again meanwhile. */
+  #forget(runId: string): void {
+    if (this.#forks.isLive(runId)) return
+    this.#origins.delete(runId)
+    this.#bridgePeers.delete(runId)
+  }
+
+  /** Pin the run to `origin` (its first caller's): a live run attached to another origin throws. */
+  #pin(runId: string, origin: string): void {
+    const pinned = this.#origins.get(runId)
+    if (pinned === undefined || !this.#forks.isLive(runId)) this.#origins.set(runId, origin)
+    else if (canonicalOrigin(pinned) !== canonicalOrigin(origin))
+      throw new Error(`lab attach fork: run ${runId} is already attached to another origin`)
+  }
+
+  /** The run's attested sidecars; unattested, only its own relays are ever bridged. */
+  #peersOf(runId: string): ReadonlySet<string> {
+    return this.#bridgePeers.get(runId) ?? new Set<string>()
+  }
+
+  async #attest(
+    runId: string,
+    signal: AbortSignal,
+  ): Promise<AttestedForkUniverse<AttachFacts> | RefusedFinding> {
+    const { exec, discover } = this.#deps
+    const origin = this.#origins.get(runId)
+    if (origin === undefined)
+      throw new Error(`lab attach fork: run ${runId} has no attached origin`)
+    const resolved = await resolveAttachContainersByOrigin(exec, origin, signal)
+    if (resolved.kind === 'unresolved') return attachUnresolvedFinding(exec, origin, signal)
+    const template = await readAttachForkTemplate(exec, resolved.server, origin, signal)
+    const bridgePeerIds = this.#peersOf(runId)
+    const discovery = await discover(origin, signal, bridgePeerIds)
+    if (discovery.kind === 'gaps') return unsettled(discovery.reason, discovery.gaps.join('; '))
+    const { primaryContainer: primary } = template
+    const selected = selectForkDbConnections(discovery.conns)
+    if (selected.kind === 'unavailable') {
+      if (selected.reason === 'no_lab_db')
+        return unsettled(
+          'db_discovery_incomplete',
+          'attached stack has no attested forkable database',
+        )
+      const holders = discovery.conns.map(conn => conn.container)
+      return ambiguousDbFinding(exec, { runId, primary, holders, signal })
+    }
+    const { live } = selected
+    const standing = (
+      reason: Extract<StandingRefusal, { readonly proof: 'primary' }>['reason'],
+    ): Promise<RefusedFinding> =>
+      standingOnPrimary(exec, { runId, primary, refusal: { proof: 'primary', reason }, signal })
+    const joined = await resolveAttachForkNetwork(exec, {
+      ...{ runId, template, live, bridgePeerIds, signal },
+    })
+    if (joined.kind === 'unsettled') return joined
+    if (joined.kind === 'ambiguous') return standing('attach_network_ambiguous')
+    if (live.some(conn => conn.engine === 'sqlite') && template.user.kind === 'root')
+      return standing('sqlite_root_owned')
+    const network = joined.name
+    // Several selected DBs are all server engines (`selectForkDbConnections`): only a lone SQLite DB has primary data.
+    const primaryData = attachPrimaryData(template, live[0])
+    const healthPath = originBootFactsOf(origin)?.healthPath ?? '/'
+    // An attached stack runs no kovo-db-tap: its servers answer their own names.
+    return {
+      ...{ kind: 'attested', live, networkName: network, primary, fronts: () => [] },
+      facts: { template, network, primaryData, healthPath },
+    }
+  }
+
+  #target(runId: string, facts: AttachFacts): ForkTarget {
+    const { template, network, healthPath } = facts
+    const forkUser =
+      template.user.kind === 'non_root' ? template.user.user : DEFAULT_UNPRIVILEGED_LAB_USER
+    return {
+      kind: 'target',
+      primary: template.primaryContainer,
+      image: template.image,
+      env: template.env,
+      extraEnv: {},
+      forkUser,
+      mounts: template.mounts,
+      networkName: network,
+      otherNetworks: template.networks.filter(n => n !== network),
+      externalBridgePeerIds: this.#peersOf(runId),
+      resolver: { kind: 'engine_internal' }, // no run sinkhole: the fork resolves as its live primary does
+      originBase: template.originBase,
+      internalPort: template.internalPort,
+      healthPath,
+      healthTimeoutMs: this.#deps.healthTimeoutMs,
+      planDb: (pairs, forkId) => this.#planDb(facts, pairs, forkId),
+      runArgs: ({ isolation, ...input }) =>
+        buildAttachForkRunArgs({
+          ...input,
+          template,
+          forkUser,
+          forkNetwork: isolation.network,
+          env: this.#deps.env,
+        }),
+    }
+  }
+
+  /**
+   * How a fork reaches its own copy of the live SQLite DB: one decision for a checkout and for the `S_0` survey, which
+   * asks it about a fork file that does not exist yet, so a target attested forkable is one every checkout can rewrite.
+   */
+  #planDb(
+    facts: AttachFacts,
+    pairs: Parameters<ForkTarget['planDb']>[0],
+    forkId: string,
+  ): ForkDbPlan {
+    const { template, primaryData } = facts
+    const { env, primaryContainer } = template
+    const base = { env, extraEnv: {}, primaryContainer }
+    const [{ live, fork }] = pairs
+    const placement = attachDbPlacement(facts, pairs, this.#deps.supervisor.stateDir, forkId)
+    if (placement.kind === 'host_staged' && fork.engine === 'sqlite') {
+      const { hostDir, snapshotFile } = placement
+      const stagedFile = attachSqliteForkFile(fork.file)
+      const rewrite = rewriteForkDbEnv({
+        ...base,
+        pairs: [{ live, fork: { ...fork, file: stagedFile } }],
+        primaryData: {
+          kind: 'host_staged',
+          mountDir: ATTACH_SQLITE_FORK_MOUNT,
+          liveDir: liveDirOf(template, live),
+        },
+      })
+      if (rewrite.kind === 'refused') return rewrite
+      if (rewrite.kind === 'cloned_server') return UNREWRITABLE
+      // The staged file at the exact live path, or its dir at `/kovo-sqlite-fork` with the env rewritten to it.
+      const exact = rewrite.kind === 'exact_file_mount' ? rewrite.targetFile : null
+      const staging: ForkDbStaging = {
+        kind: 'host_staged',
+        stage: async (container, signal) => {
+          const { exec } = this.#deps
+          const primaryId = primaryContainer.id
+          const input = { exec, primaryId, snapshotFile, hostDir, signal }
+          const hostFile = await stageAttachSqliteFork(input)
+          return {
+            mount:
+              exact === null
+                ? { kind: 'dir', hostDir }
+                : { kind: 'file', hostFile, targetFile: exact },
+            connection: { engine: 'sqlite', container, file: exact ?? stagedFile },
+          }
+        },
+        remove: () => removeAttachSqliteFork(hostDir),
+      }
+      return { kind: 'launch', rewrite, staging }
+    }
+    const data =
+      primaryData.kind === 'volume'
+        ? ({ kind: 'volume_clone', volume: primaryData } as const)
+        : primaryData
+    const rewrite = rewriteForkDbEnv({ ...base, pairs, primaryData: data })
+    switch (rewrite.kind) {
+      case 'rewritten':
+      case 'exact_volume_clone':
+        return { kind: 'launch', rewrite, staging: { kind: 'in_place' } }
+      case 'refused':
+        return rewrite
+      // The pool never forks a server, and an unstaged file has nothing to mount: refuse both all the same.
+      case 'cloned_server':
+      case 'exact_file_mount':
+        return UNREWRITABLE
+      default:
+        return assertNever(rewrite)
+    }
+  }
+}
+
+const UNREWRITABLE = { kind: 'refused', reason: 'db_env_unrewritable' } as const

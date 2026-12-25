@@ -1,5 +1,5 @@
 /**
- * Attach-mode fork launch pieces (`layer: runtime`, `lab-attach-fork.ts` sibling): the template read from the running
+ * Attach-mode fork launch pieces (`layer: runtime`, `lab-fork-adapter-attach.ts` sibling): the template read from the running
  * primary, where its SQLite data lives, the fork's hardened `docker run` argv, and the fork's write-ahead ledger.
  *
  *   - Data placement: a SQLite file whose most specific covering primary mount (for the file and each of its
@@ -27,7 +27,7 @@ import { waitForHealthCheck } from '../../lab-proxy.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import type { DbConnection } from './db-plant.ts'
 import { ATTACH_SQLITE_FORK_MOUNT } from './lab-attach-sqlite-stage.ts'
-import type { LabForkDbEnvLaunch } from './lab-fork-router.ts'
+import type { LabForkDbEnvLaunch } from './lab-fork-db-env.ts'
 import { withLabContainerExitDiagnostics } from './lab-container-exit-diagnostics.ts'
 import {
   copyIntoLabVolumeClone,
@@ -101,7 +101,7 @@ export interface AttachForkTemplate {
   readonly tmpfs: readonly AttachTmpfsMount[]
   readonly networks: readonly string[]
   readonly internalPort: number
-  /** The attached origin's scheme and host: the ingress relay forwards bytes unchanged, so a fork answers as both. */
+  /** The attached origin's scheme and host: the run's proxy forwards bytes unchanged, so a fork answers as both. */
   readonly originBase: ForkOriginBase
 }
 
@@ -216,14 +216,6 @@ export type AttachForkVolumeMount =
   | { readonly kind: 'live_mounts' }
   | { readonly kind: 'clone'; readonly live: LabPrimaryVolume; readonly cloneName: string }
 
-/**
- * Where an attach fork joins: the stack's own network with its port published on host loopback, or (a Postgres fork)
- * only its own `--internal` bridge, reached through a one-way ingress relay that publishes the port instead.
- */
-export type AttachForkNetwork =
-  | { readonly kind: 'live_published'; readonly name: string }
-  | { readonly kind: 'isolated'; readonly name: string }
-
 /** Whether primary mount `m` is the live data volume the fork's clone replaces (the one mount the fork may write). */
 export function isClonedLiveVolume(m: AttachMount, volume: AttachForkVolumeMount): boolean {
   if (volume.kind === 'live_mounts' || m.kind !== 'volume') return false
@@ -247,7 +239,8 @@ export function buildAttachForkRunArgs(input: {
   readonly runId: string
   readonly containerName: string
   readonly template: AttachForkTemplate
-  readonly forkNetwork: AttachForkNetwork
+  /** The fork's own `--internal` bridge, the only network it joins. */
+  readonly forkNetwork: string
   readonly forkUser: string
   readonly rewrite: LabForkDbEnvLaunch
   /** The streamed SQLite fork snapshot's mount (its private host dir at `/kovo-sqlite-fork`, or its file). */
@@ -279,10 +272,7 @@ export function buildAttachForkRunArgs(input: {
     '--user',
     input.forkUser,
     '--network',
-    input.forkNetwork.name,
-    ...(input.forkNetwork.kind === 'live_published'
-      ? ['--publish', `127.0.0.1:0:${t.internalPort}`]
-      : []),
+    input.forkNetwork,
     '--pull',
     'never',
     ...['--memory', limits.memoryLimit, '--memory-swap', limits.memoryLimit],
@@ -337,31 +327,7 @@ export function buildAttachForkRunArgs(input: {
   return argv
 }
 
-/** One engine artifact a fork owns: a container, a cloned data volume or its bridge network. */
-export interface AttachForkArtifact {
-  readonly kind: 'container' | 'volume' | 'fork_network'
-  readonly name: string
-}
-
 type AttachLedger = Pick<ContainerSupervisor, 'claimArtifact' | 'releaseArtifact'>
-
-/** Claim a fork artifact in the supervisor's run ledger before it is created. */
-export function writeAheadAttachFork(
-  supervisor: AttachLedger,
-  runId: string,
-  artifact: AttachForkArtifact,
-): void {
-  supervisor.claimArtifact(runId, { ...artifact, scope: 'fork' })
-}
-
-/** Release a removed fork artifact; an attach-only record left with nothing to reap goes with it. */
-export function forgetAttachForkArtifact(
-  supervisor: AttachLedger,
-  runId: string,
-  artifact: AttachForkArtifact,
-): void {
-  supervisor.releaseArtifact(runId, { ...artifact, scope: 'fork' }, 'removed')
-}
 
 /** One per-fork clone volume, named write-ahead before `volume create`: teardown removes it whether or not that ended. */
 export interface AttachForkVolumeClone {
@@ -390,7 +356,7 @@ export async function createForkCloneVolume(
     [LAB_LABELS.role]: 'fork',
     ...supervisor.ownerExtraLabels(),
   })
-  writeAheadAttachFork(supervisor, runId, { kind: 'volume', name: into.volumeName })
+  supervisor.claimArtifact(runId, { kind: 'volume', name: into.volumeName, scope: 'fork' })
   clones.push({ volume: into })
   await createLabVolumeClone(docker, { volumeName: into.volumeName, labels }, signal)
   return labels

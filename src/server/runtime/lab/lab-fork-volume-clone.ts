@@ -1,5 +1,5 @@
 /**
- * Per-fork data volumes for a booted lab primary's volume-backed SQLite (`layer: runtime`, `lab-fork-router.ts`
+ * Per-fork data volumes for a booted lab primary's volume-backed SQLite (`layer: runtime`, `lab-fork-coordinator.ts`
  * sibling). The fork never mounts the live data volume: it mounts its own clone (`LabPrimaryVolumePort.clone`), in
  * which the fork's `S_0` snapshot file (a `VACUUM INTO` sibling of the live file, so it rode the clone) is moved over
  * the live file path and the live file's `-wal` / `-shm` / `-journal` are removed, so the primary opens `S_0` at its
@@ -8,7 +8,7 @@
  *   - The mount swap is exact: the live data-volume `--mount` must appear exactly once in the primary's mount argv and
  *     no other argument may name the live volume, else it throws (the fork must never reach the live volume).
  *   - The clone itself ({@link createLabVolumeClone} + {@link copyIntoLabVolumeClone}) is the one path both a booted
- *     lab's patch-swap / fork clone (`cloneLabPrimaryVolume`) and an attach-mode fork (`lab-attach-fork.ts`) use.
+ *     lab's patch-swap / fork clone (`cloneLabPrimaryVolume`) and an attach-mode fork (`lab-fork-coordinator.ts`) use.
  *   - An app's other mount, a volume or a host bind ({@link copyMountIntoLabVolumeClone}), is copied under one
  *     fixed subpath of a fresh volume, which the fork then mounts by `volume-subpath` ({@link mountCloneValue}). The
  *     fork user owns that copy whoever owns the source, and its helper image is the caller's (never the primary's, which

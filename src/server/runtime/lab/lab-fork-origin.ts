@@ -1,5 +1,5 @@
 /**
- * The loopback origin a fork answers on (`layer: runtime`, `lab-fork-router.ts` and `lab-attach-fork.ts`): the live
+ * The loopback origin a fork answers on (`layer: runtime`, `lab-fork-coordinator.ts`): the live
  * origin's own scheme and host name (a TLS certificate, a cookie or a CORS rule names them) on the fork's port.
  */
 

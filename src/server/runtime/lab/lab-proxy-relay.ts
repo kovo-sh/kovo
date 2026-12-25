@@ -79,6 +79,9 @@ function writeLabProxyTargetFile(dir: string, file: string, host: string, port: 
 /** The proxy container's two ingress listeners: the live target's, and the fork universes' preamble mux. */
 export type LabProxySocketFile = typeof LAB_PROXY_SOCKET_FILE | typeof LAB_FORK_SOCKET_FILE
 
+/** How long a started proxy container may take until its sockets accept. */
+export const LAB_PROXY_SOCKET_WAIT_MS = 15_000
+
 /** One real connect to a listener's socket: `null` once it accepts, else why it does not yet. */
 function dialLabProxySocket(socketPath: string): Promise<Error | null> {
   return new Promise(resolve => {

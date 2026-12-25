@@ -1,5 +1,5 @@
 /**
- * Per-fork cloned-server isolation glue (`layer: runtime`, shared by `lab-fork-router.ts` and `lab-attach-fork.ts`): a
+ * Per-fork cloned-server isolation glue (`layer: runtime`, read by `lab-fork-coordinator.ts`): a
  * server-backed fork (PostgreSQL, MySQL, MariaDB) keeps the primary's env verbatim and runs on its own `--internal`
  * bridge, where a clone of every live server's `S_0` answers that server's names (`lab-fork-pg-server.ts`,
  * `lab-fork-mysql-server.ts`). The env is never read to route: whatever
@@ -28,12 +28,11 @@
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { StandingUnforkableReason } from '../../core/ports/target-forkability.ts'
-import { LAB_PROXY_IMAGE_ENV } from './lab-proxy-spec.ts'
+import { LAB_PROXY_IMAGE_ENV, LAB_RELAY_ROLES } from './lab-proxy-spec.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
 import {
   clonedServerAdapterFor,
   dropServerS0,
-  FORK_RELAY_ROLE,
   freezeServerS0,
   inspectClonedServerSpec,
 } from './lab-fork-cloned-server.ts'
@@ -45,11 +44,7 @@ import type {
   ForkIsolation,
   LabForkRelayImage,
 } from './lab-fork-cloned-server.ts'
-import {
-  hasSharedServerMount,
-  otherContainerMounts,
-  primaryMountDrift,
-} from './lab-fork-pg-mounts.ts'
+import { hasSharedPgMount, otherContainerMounts, primaryMountDrift } from './lab-fork-pg-mounts.ts'
 import type { LiveMountShare } from './lab-fork-pg-mounts.ts'
 import { attestPgForkPeers, refusedOtherNetworkPeers } from './lab-fork-pg-peers.ts'
 import type { PgForkBridgePeer, PgForkPeerAttestation } from './lab-fork-pg-peers.ts'
@@ -287,12 +282,12 @@ const PACKAGED_SOCKET_DIRS: readonly string[] = [
 ]
 
 /**
- * Every role label this run's own forks and their helpers carry (the fork, its ingress relay, every registered engine's
+ * Every role label this run's own forks and their helpers carry (the fork, an attach run's proxy, every registered engine's
  * `S_0` init and cloned server): none of them ever counts as a live container.
  */
 export const OWN_FORK_ROLES: ReadonlySet<string> = new Set([
   'fork',
-  FORK_RELAY_ROLE,
+  LAB_RELAY_ROLES.attachProxy,
   ...CLONED_SERVER_ADAPTERS.flatMap(({ names }) => [names.s0Role, names.cloneRole]),
 ])
 
@@ -323,7 +318,7 @@ async function liveMountRefusal(
     unixSocketDirs: live.flatMap(spec => spec.socketDirs),
     signal,
   }
-  const reached = shareRefusal(await hasSharedServerMount(io.exec, shared, PACKAGED_SOCKET_DIRS))
+  const reached = shareRefusal(await hasSharedPgMount(io.exec, shared, PACKAGED_SOCKET_DIRS))
   if (reached !== null) return reached
   const held = [...primaryMounts, ...input.replacedMounts]
   const own = {
@@ -333,7 +328,7 @@ async function liveMountRefusal(
     unixSocketDirs: [],
     signal,
   }
-  const rewritten = await hasSharedServerMount(io.exec, own, [])
+  const rewritten = await hasSharedPgMount(io.exec, own, [])
   if (rewritten.kind === 'shared') {
     // Both sides are the primary's own mounts: it alone proves the share.
     const detail = 'the primary can write a mount it also holds read-only'
@@ -459,7 +454,7 @@ export function pgForkConnections(
   return [head, ...rest]
 }
 
-/** The relay sidecar's image: the run's lab proxy image override (`KOVO_LAB_PROXY_IMAGE`), else the default. */
+/** The attach proxy and mount copy image: the run's lab proxy image override (`KOVO_LAB_PROXY_IMAGE`), else the default. */
 export function labForkRelayImage(
   env: Readonly<Record<string, string | undefined>>,
 ): LabForkRelayImage {

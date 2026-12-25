@@ -1,6 +1,6 @@
 /**
- * Live-network peer attestation of an isolated PostgreSQL fork (`layer: runtime`, shared by `lab-fork-router.ts` and
- * `lab-attach-fork.ts`). A cloned-server fork joins its own `--internal` bridge, which carries a clone of every frozen
+ * Live-network peer attestation of an isolated PostgreSQL fork (`layer: runtime`, asked by
+ * `lab-fork-pg-route.ts`). A cloned-server fork joins its own `--internal` bridge, which carries a clone of every frozen
  * live server answering each name the server and its fronts answer. Every other peer the live primary can dial on the
  * live network is classified from engine facts alone (`docker network inspect` / `docker inspect`; no name list, only
  * the host's own `dev.kovo.*` launch labels):

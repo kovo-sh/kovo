@@ -1,5 +1,5 @@
 /**
- * A fork's DB env and live-DB selection (`layer: runtime`, shared by `lab-fork-router.ts` and `lab-attach-fork.ts`):
+ * A fork's DB env and live-DB selection (`layer: runtime`, read by `lab-fork-coordinator.ts` and its adapters):
  * {@link rewriteForkDbEnv} redirects the primary from every live DB to its fork, failing closed whenever any env value
  * could still reach a live DB; {@link selectForkDbConnections} picks the live DBs a fork redirects; and
  * {@link pgClonedServerLaunch} decides a cloned-server fork's env over its real (live -> clone) pairs.
@@ -9,7 +9,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { DbConnection } from './db-plant.ts'
 import { isClonedServerEngine } from './lab-fork-cloned-server.ts'
 import { pgForkConnections } from './lab-fork-pg-route.ts'
-import type { ForkPgIsolation } from './lab-fork-pg-server.ts'
+import type { ForkIsolation } from './lab-fork-cloned-server.ts'
 import { forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabPrimaryData, LabPrimaryVolume } from './lab-runner-base.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
@@ -284,7 +284,7 @@ export function pgClonedServerLaunch(input: {
   readonly extraEnv: Readonly<Record<string, string>>
   readonly primaryContainer: { readonly name: string; readonly id: string }
   readonly live: LabUniverseMembers
-  readonly isolation: ForkPgIsolation
+  readonly isolation: ForkIsolation
 }): {
   readonly rewrite: Extract<LabForkDbEnvLaunch, { kind: 'cloned_server' }>
   readonly connections: LabUniverseMembers

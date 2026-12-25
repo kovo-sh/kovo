@@ -396,30 +396,11 @@ const finishRun: Grammar['finish'] = (parsed, role, fail) => {
     fail('forbidden_value', '--volumes-from is never admitted on a detached run')
 }
 
-/**
- * `127.0.0.1:0:<port>[/tcp]` or its IPv6 twin `[::1]:0:<port>[/tcp]` only: an engine-chosen loopback host port
- * (attached-target forks); else refused.
- */
-const PUBLISH_LOOPBACK_EPHEMERAL = valueFlag(value => {
-  const [spec = '', proto = 'tcp', ...extra] = value.split('/')
-  const host = spec.startsWith('[::1]:') ? '[::1]' : '127.0.0.1'
-  const [hostPort, port = '', ...rest] = spec.slice(host.length + 1).split(':')
-  const n = Number(port)
-  const loopback =
-    spec.startsWith(`${host}:`) &&
-    hostPort === '0' &&
-    proto === 'tcp' &&
-    extra.length + rest.length === 0
-  const ok = loopback && String(n) === port && Number.isInteger(n) && n > 0 && n <= 65535
-  return ok ? null : `--publish "${value}" must be 127.0.0.1:0:<port> or [::1]:0:<port>`
-})
-
 const RUN = grammar(
   [
     ...CONTAINER_SPEC_ROWS,
     ['--detach', BOOL, 'd'],
     ['--volumes-from', VOLUMES_FROM],
-    ['--publish', PUBLISH_LOOPBACK_EPHEMERAL, 'p'],
   ],
   false,
   finishRun,
@@ -650,7 +631,7 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
         'disconnect',
         grammar([['--force', BOOL, 'f']], true, positionals(2, 2, 'a network and a container')),
       ],
-      // Joins a lab container to a lab bridge (a fork's ingress relay), under plain host aliases only.
+      // Joins a lab container to a lab bridge (a fork bridge's peer or its run's proxy), under plain host aliases only.
       ['connect', grammar([['--alias', valueFlag(checkNetworkAlias)]], true, finishNetworkConnect)],
       ['rm', FORCE_RM],
       ['inspect', FORMAT_ONLY_INSPECT],

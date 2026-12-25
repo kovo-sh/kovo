@@ -1,6 +1,6 @@
 /**
  * The PostgreSQL {@link ClonedServerAdapter} of per-fork cloned servers (`layer: runtime`; the engine-agnostic
- * choreography lives in `lab-fork-cloned-server.ts`, shared by `lab-fork-router.ts` and `lab-attach-fork.ts` through
+ * choreography lives in `lab-fork-cloned-server.ts`, driven by `lab-fork-coordinator.ts` through
  * `lab-fork-pg-route.ts`):
  *
  *   - `inspectEngine`: the live server's own `SHOW port`, `SHOW data_directory`,
@@ -35,37 +35,18 @@ import {
 } from './lab-fork-pg-flags.ts'
 import { assertNetworkIndependentHba } from './lab-fork-pg-hba.ts'
 import { PACKAGED_PG_SOCKET_DIRS } from './lab-fork-pg-mounts.ts'
-import {
-  assertPlainPath,
-  startForkIngressRelay,
-  startForkIsolation,
-  stopForkIsolation,
-} from './lab-fork-cloned-server.ts'
+import { assertPlainPath } from './lab-fork-cloned-server.ts'
 import type {
   ClonedServerAdapter,
   ClonedServerLive,
   ClonedServerS0,
   ClonedServerSpec,
   ForkIo,
-  ForkIsolation,
-  ForkLedger,
-  ForkSupervisor,
 } from './lab-fork-cloned-server.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
-export type { LabForkRelayImage, ForkIngressExposure } from './lab-fork-cloned-server.ts'
-export { startForkIngressRelay }
-
 /** A live PostgreSQL connection (the server's admitted client identity). */
 export type PgLiveConnection = ClonedServerLive & { readonly engine: 'postgres' }
-/** What the cloned-server choreography needs from the run's supervisor. */
-export type PgForkSupervisor = ForkSupervisor
-/** The engine and run handles every step runs through. */
-export type PgForkIo = ForkIo
-/** A fork's isolation ledger ({@link stopForkPgIsolation} reaps it). */
-export type ForkPgLedger = ForkLedger
-/** A started fork isolation (bridge, clones, resolver). */
-export type ForkPgIsolation = ForkIsolation
 
 /** The dump's own role password hashes (the live identity reads `pg_authid`), or each attested identity's password. */
 type PgRolePasswords = { readonly kind: 'dumped_hashes' } | { readonly kind: 'attested_identities' }
@@ -293,8 +274,3 @@ export const PG_ADAPTER: ClonedServerAdapter<PgLiveConnection, PgEngineFacts> = 
   // A replay needs a superuser session, and any superuser record leaves the clone's `csvlog` journal unattested.
   warmReset: { kind: 'unsupported', reason: 'csvlog_superuser_session' },
 }
-
-/** Start a fork's isolation over frozen servers (`startForkIsolation`). */
-export const startForkPgIsolation = startForkIsolation
-/** Reap a fork's isolation ledger (`stopForkIsolation`). */
-export const stopForkPgIsolation = stopForkIsolation
