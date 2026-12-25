@@ -21,7 +21,7 @@ import {
 import type {
   ProviderCircuitFailureKind,
   ProviderCircuitState,
-} from './provider-circuit-breaker.ts'
+} from '../runtime/llm/provider-circuit.ts'
 
 /**
  * Upstream status of a provider outage the priority pool could not route around (`0` = status-less transport-retryable

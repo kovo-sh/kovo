@@ -18,12 +18,13 @@ import {
 } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import { LLM_COUNTERS } from '../src/server/core/ports/llm-telemetry.ts'
 import {
+  hopCauseOf,
   hopFailoverCounter,
   preemptSilentSiblings,
   type InFlightAttempt,
 } from '../src/server/engine/live-turn-sibling-preempt.ts'
 import { resolveV9TurnTimeouts } from '../src/server/engine/live-turn-driver.ts'
-import { ProviderCircuitBreakerRouter } from '../src/server/engine/provider-circuit-breaker.ts'
+import { ProviderCircuitBreakerRouter } from '../src/server/runtime/llm/provider-circuit.ts'
 import {
   REASONING_NO_TOKEN_WATCHDOG_MS,
   resolveProviderRuntimePolicy,
@@ -400,14 +401,14 @@ test('preemption touches only siblings started before the stalling permit, and t
 
   // The stalling turn's hop counts the failover; every preempted sibling hop counts nothing.
   const counters = [
-    hopFailoverCounter(false, false),
-    hopFailoverCounter(false, true),
-    hopFailoverCounter(false, true),
+    hopFailoverCounter(hopCauseOf(false, false)),
+    hopFailoverCounter(hopCauseOf(false, true)),
+    hopFailoverCounter(hopCauseOf(false, true)),
   ]
   assert.equal(counters.filter(c => c === LLM_COUNTERS.profileFailovers).length, 1)
   assert.deepEqual(counters.slice(1), [null, null])
   assert.equal(
-    hopFailoverCounter(true, false),
+    hopFailoverCounter(hopCauseOf(true, false)),
     LLM_COUNTERS.retries,
     'a lone-profile re-send stays a retry',
   )

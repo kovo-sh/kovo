@@ -47,7 +47,7 @@ function admit(method: string) {
     mutationKind: cls.kind,
     isStructuralMutation: cls.isStructuralMutation,
   })
-  // Lease path without a pre-computed kind falls back to classifyJsonRpcForLease + the body-key scan.
+  // Lease path without a pre-computed kind reads the body through `readJsonRpcCarrier` + the body-key scan.
   const leaseBodyOnly = evaluateLeaseEligibility({
     scope: 'host_nondestructive',
     method: 'POST',

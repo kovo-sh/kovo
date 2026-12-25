@@ -1,25 +1,27 @@
 /**
- * V9-B2 Live Turn Driver — wraps `providerPool` + `ProviderCircuitBreakerRouter` for the Option 7
- * investigator loop with bounded per-turn stall timeouts (derived from `resolveProviderRuntimePolicy`
- * `noTokenWatchdogMs`, never the 180s worker ceiling) and full-turn failover across all candidate
- * profiles (including mid-stream SSE stalls after `start` / partial deltas).
+ * V9-B2 Live Turn Driver — runs one `openProfileStream` attempt per hop, routed by the run's
+ * `ProviderCircuitBreakerRouter`, for the Option 7 investigator loop with bounded per-turn stall timeouts
+ * (`resolveV9TurnTimeouts`) and full-turn failover across all candidate profiles (including mid-stream SSE stalls
+ * after `start` / partial deltas).
  *
  * Provider health is RUN-scoped (`runProviderCircuit`): every parallel hunter / planner / asset turn of a
  * run shares one circuit, so a sibling's stall / 429 / repeated 5xx cools that profile for everyone. Each
  * failover hop re-routes through the shared circuit (a profile cooled mid-turn is skipped in 0ms), and a
  * stall trip preempts sibling attempts still waiting on the same profile without any streamed content.
  */
-import type { Tool } from '@earendil-works/pi-ai'
+import { normalizeContext, type Tool } from '@earendil-works/pi-ai'
 import {
   DEFAULT_NO_TOKEN_WATCHDOG_MS, overflowHalveWindow, providerOptionsFor,
   resolveProviderRuntimePolicy, resolveTurnTimeouts,
 } from '../provider-runtime-policy.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import { recordProfileFailure, recordProfileSuccess, type ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
+import { BudgetExceededError, classifyProviderFailure, ProviderFailureError } from '../runtime/llm/provider.ts'
 import {
-  BudgetExceededError, classifyProviderFailure, ProviderFailureError, providerPool,
-} from '../runtime/llm/provider.ts'
-import { defaultTransportRetryBaseMs, noProviderTestSeams, type ProviderTestSeams } from '../runtime/llm/provider-core-options.ts'
+  createTelemetryEmitter, defaultTransportRetryBaseMs, noProviderTestSeams, type ProviderTestSeams,
+} from '../runtime/llm/provider-core-options.ts'
+import { buildProviderModel, openProfileStream, type OpenProfileStream } from '../runtime/llm/provider-core-stream.ts'
+import { recordAttemptFailure, settleFailedAttempt, settleServedAttempt } from '../runtime/llm/provider-attempt-settlement.ts'
 import { toolChoiceOptionOf } from '../runtime/llm/provider-wire-capabilities.ts'
 import { HardFailedProfiles } from '../runtime/llm/pool-hard-failures.ts'
 import type { Run, Store } from '../store.ts'
@@ -38,10 +40,10 @@ import {
 } from './coding-swarm/coordinator-tool-surface.ts'
 import type { ContextMessage, Option7TurnDriver, Option7TurnRequest } from './engine-contracts.ts'
 import type { InvestigatorAction } from './tools/index.ts'
-import type { ProviderCircuitFailureKind } from './provider-circuit-breaker.ts'
+import type { ProviderCircuitFailureKind } from '../runtime/llm/provider-circuit.ts'
 import { runProviderCircuit } from './run-provider-circuit.ts'
 import {
-  hopFailoverCounter, type InFlightAttempt, PREEMPTED_MESSAGE, PROVIDER_FAILOVER_SIBLING_PREEMPTED_COUNTER,
+  hopCauseOf, hopFailoverCounter, type InFlightAttempt, PREEMPTED_MESSAGE, PROVIDER_FAILOVER_SIBLING_PREEMPTED_COUNTER,
   preemptSilentSiblings,
 } from './live-turn-sibling-preempt.ts'
 import { awaitCoolingSibling } from './live-turn-cooldown-wait.ts'
@@ -236,7 +238,6 @@ interface CandidateAttemptOutcome {
   readonly status?: number | null
   readonly retryAfterMs?: number | null
   readonly hard?: boolean
-  readonly profileFailureRecorded?: boolean
   readonly preempted?: boolean
   /** The attempt's typed provider failure (status/kind), carried into the pool-exhausted throw. */
   readonly providerFailure?: ProviderFailureError | null
@@ -250,6 +251,9 @@ interface CandidatePrefill {
   /** The profile's rolling served-latency p99 from the run circuit (`null` before its first served turn). */
   readonly rollingLatencyP99Ms: number | null
 }
+
+/** Provider-telemetry scenario of every v9 turn. */
+const V9_SCENARIO = 'v9-option7'
 
 /** Prompt-cache prefixes are per provider profile: a failover hop to a cold backup re-prefills the whole prompt. */
 const servedPrefixKey = (sessionKey: string, profileId: string): string => `${sessionKey}\u0000${profileId}`
@@ -294,44 +298,58 @@ async function runCandidateAttempt(
     armHardGuard(attempt.permitAtMs, timeouts.totalTimeoutMs)
   }
   const attemptSignal = AbortSignal.any(req.signal ? [deps.signal, turnController.signal, req.signal] : [deps.signal, turnController.signal])
-  let profileFailureRecorded = false
+  let opened: OpenProfileStream | null = null
+  /** An attempt that failed with `error`, typed by the transport when a request was opened. */
+  const failedOutcome = (error: unknown, elapsedMs: number): CandidateAttemptOutcome => {
+    const context = { emitted: opened?.attempt.outputStarted === true, profileId: candidate.id }
+    const typed = opened ? settleFailedAttempt(opened, error, context) : classifyProviderFailure(error, context)
+    if (opened) recordAttemptFailure(createTelemetryEmitter(options), candidate, opened.attempt, typed, false, null)
+    return {
+      ok: false, terminated: false, failureKind: toCircuitFailureKind(typed),
+      failureMessage: typed?.message ?? (error instanceof Error ? error.message : String(error)),
+      retryable: typed ? (typed.retryable || typed.kind === 'stall' || typed.kind === 'stream_drop') : true,
+      status: typed?.status ?? null, retryAfterMs: typed?.retryAfterMs ?? null, hard: typed?.hard ?? false,
+      providerFailure: typed, elapsedMs,
+    }
+  }
+  const options = providerOptionsFor(deps.run.id, 'tactical', 'worker', {
+    runtime: deps.runtime, signal: attemptSignal, secrets: deps.secrets,
+    // An aborted / preempted attempt bills this profile's warm served prefix at the cached rate, not the full prompt.
+    ...(prefill.cachedPromptTokens > 0 ? { estimatedCachedInputTokens: prefill.cachedPromptTokens } : {}),
+    timeouts: {
+      kind: 'explicit', firstEventMs: timeouts.firstEventTimeoutMs, idleMs: timeouts.idleTimeoutMs, totalMs: timeouts.totalTimeoutMs,
+    },
+    beforeCall: deps.assertRunLimit,
+    onTelemetry: tally.observe,
+    // B2: the sanitized pi-ai stream buffers events until terminal, so liveness flips on the first upstream SSE
+    // frame instead; a healthy, actively streaming sibling is never preempted by another turn's stall trip.
+    onStreamActivity: () => {
+      attempt.live = true
+      if (guardExtended || attempt.permitAtMs === null) return
+      guardExtended = true
+      armHardGuard(attempt.permitAtMs, resolveActiveStreamTotalTimeoutMs(timeouts.totalTimeoutMs))
+    },
+    onPermitGranted,
+    onUsage: u => {
+      const tokens = u.inputTokens + u.outputTokens
+      deps.metrics.costUsd += u.costUsd; deps.metrics.tokens += tokens
+      // The served request's real prompt size calibrates the worker's ContextCompactor (closed loop).
+      // The turn's own cost (summed over its calls) meters per-worker USD shares without the whole-run meter.
+      const costUsd = (usage?.costUsd ?? 0) + u.costUsd
+      const cachedInputTokens = u.cachedInputTokens ?? 0
+      usage = { actualInputTokens: u.inputTokens, actualOutputTokens: u.outputTokens, cachedInputTokens, costUsd }
+      spend.record({ usd: u.costUsd, tokens, turns: 1 }) // a refused write stays in the fail-closed in-memory backlog
+    },
+    onProfileSuccess: id => { try { recordProfileSuccess(id, deps.storage) } catch { /* ignore */ } },
+    // Only a served attempt whose headers exhausted the burst reports here; `serveTurn` records every failed one.
+    onProfileFailure: (id, err, hard, meta) => {
+      if (oneShotPlanner) return
+      try { recordProfileFailure(id, err, hard, deps.storage, meta, deps.runtime.wallNow) } catch { /* ignore */ }
+    },
+  })
 
   try {
-    const { models, model } = providerPool([candidate], 'v9-option7', providerOptionsFor(deps.run.id, 'tactical', 'worker', {
-      runtime: deps.runtime, signal: attemptSignal, secrets: deps.secrets, maxCalls: 2, maxTransportRetries: 0,
-      // An aborted / preempted attempt bills this profile's warm served prefix at the cached rate, not the full prompt.
-      ...(prefill.cachedPromptTokens > 0 ? { estimatedCachedInputTokens: prefill.cachedPromptTokens } : {}),
-      timeouts: {
-        kind: 'explicit', firstEventMs: timeouts.firstEventTimeoutMs, idleMs: timeouts.idleTimeoutMs, totalMs: timeouts.totalTimeoutMs,
-      },
-      beforeCall: deps.assertRunLimit,
-      onTelemetry: tally.observe,
-      // B2: the sanitized pi-ai stream buffers events until terminal, so liveness flips on the first upstream SSE
-      // frame instead; a healthy, actively streaming sibling is never preempted by another turn's stall trip.
-      onStreamActivity: () => {
-        attempt.live = true
-        if (guardExtended || attempt.permitAtMs === null) return
-        guardExtended = true
-        armHardGuard(attempt.permitAtMs, resolveActiveStreamTotalTimeoutMs(timeouts.totalTimeoutMs))
-      },
-      onPermitGranted,
-      onUsage: u => {
-        const tokens = u.inputTokens + u.outputTokens
-        deps.metrics.costUsd += u.costUsd; deps.metrics.tokens += tokens
-        // The served request's real prompt size calibrates the worker's ContextCompactor (closed loop).
-        // The turn's own cost (summed over its calls) meters per-worker USD shares without the whole-run meter.
-        const costUsd = (usage?.costUsd ?? 0) + u.costUsd
-        const cachedInputTokens = u.cachedInputTokens ?? 0
-        usage = { actualInputTokens: u.inputTokens, actualOutputTokens: u.outputTokens, cachedInputTokens, costUsd }
-        spend.record({ usd: u.costUsd, tokens, turns: 1 }) // a refused write stays in the fail-closed in-memory backlog
-      },
-      onProfileSuccess: id => { try { recordProfileSuccess(id, deps.storage) } catch { /* ignore */ } },
-      onProfileFailure: (id, err, hard, meta) => {
-        if (oneShotPlanner && !hard) return
-        profileFailureRecorded = true
-        try { recordProfileFailure(id, err, hard, deps.storage, meta, deps.runtime.wallNow) } catch { /* ignore */ }
-      },
-    }), deps.providerSeams ?? noProviderTestSeams)
+    const model = buildProviderModel(candidate, V9_SCENARIO, options)
     const replay = toV9PiMessages(req.messages, model, callOrigins.of(sessionKey), deps.runtime.wallNow)
     const { systemPrompt, piMessages, assistantTextPreserved, failoverSanitized } = replay
     if (assistantTextPreserved > 0) bumpTraceCounter(deps, ASSISTANT_TEXT_PRESERVED_COUNTER)
@@ -339,15 +357,18 @@ async function runCandidateAttempt(
     tally.bump(LLM_REPLAY_PARTS_PRESERVED_COUNTER, replay.partsPreserved)
     tally.bump(LLM_REPLAY_ARGS_WIRE_COERCED_COUNTER, replay.argsWireCoerced)
     const activeTools = option7ActiveTools(req.toolNames, deps.tools)
-    const stream = models.stream(model, { systemPrompt, messages: piMessages, ...(activeTools.length > 0 ? { tools: activeTools } : {}) }, {
-      sessionId: sessionKey, signal: attemptSignal,
-      ...(activeTools.length > 0 ? toolChoiceOptionOf(candidate.protocol, req.toolChoice ?? 'auto') : {}),
+    opened = await openProfileStream(candidate, V9_SCENARIO, options, deps.providerSeams ?? noProviderTestSeams, {
+      method: 'stream',
+      transcript: normalizeContext({ systemPrompt, messages: piMessages, ...(activeTools.length > 0 ? { tools: activeTools } : {}) }),
+      streamOptions: {
+        sessionId: sessionKey, signal: attemptSignal,
+        ...(activeTools.length > 0 ? toolChoiceOptionOf(candidate.protocol, req.toolChoice ?? 'auto') : {}),
+      },
     })
-    for await (const ev of stream) {
-      const type = (ev as { type?: unknown }).type
-      if (!attempt.live && type !== 'start' && type !== 'error' && type !== 'done') attempt.live = true
+    for await (const { type } of opened.stream) {
+      if (type !== 'start' && type !== 'error' && type !== 'done') attempt.live = true
     }
-    const result = await stream.result()
+    const result = await opened.stream.result()
     const elapsedMs = Math.round(deps.runtime.monotonicNow() - attemptStartMs)
     const failed = result.stopReason === 'aborted' || result.stopReason === 'error'
     // Every provider window clamps to the run deadline, so at the deadline the provider's own timeout may report first.
@@ -359,19 +380,13 @@ async function runCandidateAttempt(
     if (result.stopReason === 'aborted') {
       if (req.signal?.aborted) return { ok: false, terminated: true, elapsedMs } // stage-scoped cap: never a provider failure, never a run stop
       if (attempt.preempted) return preemptedOutcome(elapsedMs)
-      return { ok: false, terminated: false, failureKind: 'stall_timeout', failureMessage: 'The v9 model turn timed out.', retryable: true, hard: false, profileFailureRecorded, elapsedMs }
-    }
-    if (result.stopReason === 'error') {
-      const rawMsg = result.errorMessage ?? 'v9 provider turn failed'
-      const attached = (result as { providerFailure?: ProviderFailureError }).providerFailure
-      const typed = attached ?? classifyProviderFailure(rawMsg, { profileId: candidate.id })
       return {
-        ok: false, terminated: false, failureKind: toCircuitFailureKind(typed), failureMessage: rawMsg,
-        retryable: typed ? (typed.retryable || typed.kind === 'stall' || typed.kind === 'stream_drop') : true,
-        status: typed?.status ?? null, retryAfterMs: typed?.retryAfterMs ?? null, hard: typed?.hard ?? false,
-        profileFailureRecorded, providerFailure: typed, elapsedMs,
+        ok: false, terminated: false, failureKind: 'stall_timeout', failureMessage: 'The v9 model turn timed out.',
+        retryable: true, hard: false, elapsedMs,
       }
     }
+    if (result.stopReason === 'error') return failedOutcome(result.errorMessage ?? 'v9 provider turn failed', elapsedMs)
+    settleServedAttempt(opened, candidate.id, options)
     const servedWire = turnWireOrigin(model)
     const actions = extractActionsFromContent(result.content as ReadonlyArray<AssistantContentPart>, servedWire, (field, droppedChars) => {
       bumpTraceCounter(deps, ASSISTANT_OUTPUT_TRUNCATED_COUNTER, { assetId: req.asset.assetId, turn: req.turn, field, droppedChars })
@@ -389,15 +404,9 @@ async function runCandidateAttempt(
     }
     if (req.signal?.aborted) return { ok: false, terminated: true, elapsedMs }
     if (attempt.preempted) return preemptedOutcome(elapsedMs)
-    const typed = err instanceof ProviderFailureError ? err : classifyProviderFailure(err, { profileId: candidate.id })
-    const rawMsg = err instanceof Error ? err.message : String(err)
-    return {
-      ok: false, terminated: false, failureKind: toCircuitFailureKind(typed), failureMessage: rawMsg,
-      retryable: typed ? (typed.retryable || typed.kind === 'stall' || typed.kind === 'stream_drop') : true,
-      status: typed?.status ?? null, retryAfterMs: typed?.retryAfterMs ?? null, hard: typed?.hard ?? false,
-      profileFailureRecorded, providerFailure: typed, elapsedMs,
-    }
+    return failedOutcome(err, elapsedMs)
   } finally {
+    opened?.release() // before any retry backoff or failover hop
     hardTimer?.dispose()
   }
 }
@@ -622,14 +631,12 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         if (kind === 'stall_timeout' && permitAtMs !== null && circuitRouter.getProviderState(candidate.id) === 'OPEN') {
           siblingsPreempted = preemptSilentSiblings(inFlight, candidate.id, permitAtMs, isRoutable)
         }
-        if (!outcome.profileFailureRecorded) {
-          // A driver-level stall abort carries no typed failure: hand `stall` over so the persisted circuit opens.
-          const typedKind = outcome.providerFailure?.kind ?? (kind === 'stall_timeout' ? 'stall' : null)
-          try {
-            const meta = { kind: typedKind, status: outcome.status ?? null, retryAfterMs: outcome.retryAfterMs ?? null }
-            recordProfileFailure(candidate.id, cleanMsg, outcome.hard ?? false, deps.storage, meta, deps.runtime.wallNow)
-          } catch { /* ignore */ }
-        }
+        // A driver-level stall abort carries no typed failure: hand `stall` over so the persisted circuit opens.
+        const typedKind = outcome.providerFailure?.kind ?? (kind === 'stall_timeout' ? 'stall' : null)
+        try {
+          const meta = { kind: typedKind, status: outcome.status ?? null, retryAfterMs: outcome.retryAfterMs ?? null }
+          recordProfileFailure(candidate.id, cleanMsg, outcome.hard ?? false, deps.storage, meta, deps.runtime.wallNow)
+        } catch { /* ignore */ }
       }
       if (single) failureSummaries.length = 0 // a re-sent profile reports its latest failure (+ the attempt count)
       failureSummaries.push(`${candidate.name} [${kind}, ${outcome.elapsedMs}ms]: ${cleanMsg}`)
@@ -641,7 +648,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       const nextCandidate = plan[i + 1]
       // A single-profile plan re-sends to the SAME profile (a retry); a multi-profile plan hops to the next one. A
       // preempted hop is one coordinated switch off the sibling's single fault (the cascade counts as ONE failover).
-      const hopCounter = hopFailoverCounter(single, outcome.preempted === true)
+      const hopCause = hopCauseOf(single, outcome.preempted === true)
+      const hopCounter = hopFailoverCounter(hopCause)
       if (nextCandidate && hopCounter !== null) tally.bump(hopCounter)
       if (nextCandidate && outcome.preempted) {
         const detail = { assetId: req.asset.assetId, turn: req.turn, profileId: candidate.id }
@@ -679,7 +687,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
             assetId: req.asset.assetId, turn: req.turn, fromProfileId: candidate.id, fromProfileName: candidate.name,
             toProfileId: nextCandidate.id, toProfileName: nextCandidate.name, failureKind: kind,
             attemptElapsedMs: outcome.elapsedMs, reason: cleanMsg,
-            failoverCause: outcome.preempted ? 'sibling_preemption' : 'provider_fault',
+            failoverCause: hopCause,
             ...(isolatePlannerFailure ? { oneShotPlannerIsolated: true } : {}),
             ...(outcome.preempted ? { preemptedBySiblingStall: true } : {}),
             ...(queuedAbort ? { abortedWhileQueued: true } : {}),

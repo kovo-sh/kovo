@@ -8,7 +8,7 @@
  */
 import type { Run, Store } from '../store.ts'
 import { assertNever } from './coding-swarm/seam-contracts.ts'
-import type { ProviderFailbackRelease } from './provider-circuit-breaker.ts'
+import type { ProviderFailbackRelease } from '../runtime/llm/provider-circuit.ts'
 import type {
   ProviderFailbackDemotedLead,
   ProviderFailbackEvent,

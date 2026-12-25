@@ -53,7 +53,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   tier0_open: 'tier-0 coverage obligations owed an attempt',
   source_modules: '<inspected>/<total>',
   dirs_touched:
-    '<touched>/<total> source directories with a module read (0/0: no source); while no finder runs, a closing ' +
+    '<touched>/<total> source directories with a module read (0/0: no source); a closing ' +
     'unread_dirs=<unread>/<total> names the unread ones, then only those read since',
   route_ledger: 'operations discovered / wire-sent (0d/0s: none known yet)',
   live_routes: 'distinct METHOD /template operations the wire answered 2xx or 3xx',

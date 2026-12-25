@@ -431,10 +431,8 @@ describe('no-body-only-protocol-readers rejects each body-only shape', () => {
 
   test('a deleted or renamed kept file fails instead of passing silently', () => {
     const { clean } = invariant.fixtures
-    const keptFiles = Object.keys(clean).filter(f =>
-      /kernel\/|host-fact-log|carriers|mutation/.test(f),
-    )
-    assert.equal(keptFiles.length, 9)
+    const keptFiles = Object.keys(clean).filter(f => /kernel\/|host-fact-log|carriers/.test(f))
+    assert.equal(keptFiles.length, 8)
     for (const gone of keptFiles) {
       const files = Object.fromEntries(Object.entries(clean).filter(([f]) => f !== gone))
       const found = violationsOf({ ...files, [`${gone.slice(0, -3)}-renamed.ts`]: 'export {}\n' })
@@ -443,7 +441,7 @@ describe('no-body-only-protocol-readers rejects each body-only shape', () => {
   })
 
   test('the JSON-RPC keep covers one call site, never the rest of its file', () => {
-    const rel = 'src/server/boundary/transport/request-admission-mutation.ts'
+    const rel = 'src/server/approval-lease-carriers.ts'
     const kept = invariant.fixtures.clean[rel]!
     assert.deepEqual(violations(rel, kept), [])
     const second = violations(
@@ -451,7 +449,7 @@ describe('no-body-only-protocol-readers rejects each body-only shape', () => {
       `${kept}export const other = body => decodeProtocolRequest({ path: '/', body })\n`,
     )
     assert.equal(second.length, 1, second.join('\n'))
-    assert.match(second[0]!, /:2 constant-url-plane/)
+    assert.match(second[0]!, /:3 constant-url-plane/)
     assert.match(violations(rel, 'export {}\n').join(), /vanished; delete its KEPT entry/)
   })
 })

@@ -8,7 +8,7 @@ import {
   type FailbackTelemetrySink,
   noteFailbackPinReleased,
 } from '../src/server/engine/live-turn-failback-telemetry.ts'
-import { ProviderCircuitBreakerRouter } from '../src/server/engine/provider-circuit-breaker.ts'
+import { ProviderCircuitBreakerRouter } from '../src/server/runtime/llm/provider-circuit.ts'
 
 const POOL = [{ id: 'lead' }, { id: 'fallback' }] as const
 const SESSION = { sessionId: 'run-1:asset-1:main' }

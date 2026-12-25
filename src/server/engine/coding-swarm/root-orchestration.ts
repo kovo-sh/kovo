@@ -402,10 +402,9 @@ export class RootOrchestrator {
     return rootFooterSegments(this.liveFooterFacts())
   }
 
-  /** The source directories the Root reads itself (`null` while a running finder's own turns carry them). */
-  unreadDirCoverage(): SourceDirCoverage | null {
+  /** The run-wide source directories no session has read a module in, finders running or not. */
+  unreadDirCoverage(): SourceDirCoverage {
     const { host } = this.o
-    if (host.activeModes().finder > 0) return null
     return {
       untouchedDirs: () => host.routeCoverage().untouchedDirs,
       sourceModulesProgress: () => host.sourceModulesProgress(),

@@ -13,7 +13,7 @@ import {
   preemptSilentSiblings,
   type InFlightAttempt,
 } from '../src/server/engine/live-turn-sibling-preempt.ts'
-import { ProviderCircuitBreakerRouter } from '../src/server/engine/provider-circuit-breaker.ts'
+import { ProviderCircuitBreakerRouter } from '../src/server/runtime/llm/provider-circuit.ts'
 
 const TRIP_AT_MS = 10_000
 
