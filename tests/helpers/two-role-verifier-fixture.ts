@@ -1,0 +1,559 @@
+/**
+ * The two-role verifier boundary fixture: one synthetic multi-tenant app whose served behaviour IS its source tree. The
+ * tree is written to disk, committed, and the 127.0.0.1 listener imports its `src/app.mjs`, so what a source reader is
+ * shown and what the wire answers cannot drift apart. State lives in real SQLite files: `S_0` is seeded once, the live
+ * target and every lab fork serve their own copy of it.
+ *
+ *   route                              vulnerable twin                          clean twin
+ *   GET   /api/receipts/:id            no tenant check                          tenant check in the handler
+ *   PATCH /api/invoices/:id            no tenant check (its read has one)       tenant check in the handler
+ *   GET   /api/exports/:id             guard written, never mounted             guard mounted
+ *   GET   /api/invoices/:id            tenant check in the handler (both twins)
+ *   DELETE /api/teams/:id              tenant check in the handler (both twins)
+ *   POST  /api/invoices/:id/archive    `200` for everyone, writes only the caller's own row (both twins: a silent no-op)
+ *   POST  /api/invoices/:id/transfer   the owning tenant hands the invoice to another tenant (both twins)
+ *   GET   /api/catalog/:id             public (both twins)
+ *   GET   /api/directory/:id           open to every signed-in tenant by documented intent (both twins)
+ *
+ * Everything between the listener and the store is production code (`seam-scan-runtime.ts`). The stand-ins are the outer
+ * process edges only: the lab's container checkout, its in-container `sqlite3` CLI, and the reviewer model.
+ */
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import type { TestContext } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
+import { brandPhase1AbortSignal } from '../../src/server/core/lifecycle/phase-signals.ts'
+import type { RuntimeSourceLead } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import { createSeamTrace } from '../../src/server/core/ports/run-graph.ts'
+import { bindSwarmLeadPersistence } from '../../src/server/engine/live-adapters.ts'
+import { startPostLoopReview } from '../../src/server/orchestration/run-session-close.ts'
+import {
+  startTier2JudgedPass,
+  type Tier2JudgedSession,
+} from '../../src/server/orchestration/run-session-judged.ts'
+import { settleRunSessionLeads } from '../../src/server/orchestration/run-session-leads.ts'
+import { bindLabDbSnapshotPort } from '../../src/server/runtime/lab/lab-db-snapshot-binding.ts'
+import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
+import type { ProveForkUniversePort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
+import { createConfirmedOperationLedger } from '../../src/server/verify/leads/lead-admission.ts'
+import type { AttorneyBrief } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
+import {
+  readKernelInputSnapshot,
+  type KernelInputSnapshotV1,
+} from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { livePhase2Signal } from './branded-seams.ts'
+import { listenDisposable } from './disposable.ts'
+import { runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
+import { NO_WARM_RESET } from './fork-db-ports.ts'
+import { forkableAtS0 } from './forkable-at-s0.ts'
+import {
+  createSeamScanRuntimeOnHost,
+  type SeamScanPersonaWire,
+  type SeamScanSharedHost,
+} from './seam-scan-runtime.ts'
+
+export type Twin = 'vulnerable' | 'clean'
+
+const SESSION_HEADER = 'x-session'
+const USERS = {
+  owner: { tenant: 'tenant-a', token: 'owner-token-7c1e90ab42' },
+  member: { tenant: 'tenant-b', token: 'member-token-3f5d28c6e1' },
+  outsider: { tenant: 'tenant-c', token: 'outsider-token-91be04d7a5' },
+} as const
+
+/** The run's personas: three principals, one per tenant. */
+export const TWO_ROLE_PERSONAS: Readonly<Record<string, SeamScanPersonaWire>> = Object.fromEntries(
+  Object.entries(USERS).map(([handle, { tenant, token }]) => [
+    handle,
+    { tenant, headers: { [SESSION_HEADER]: token } },
+  ]),
+)
+
+const TENANT_CHECK = "  if (row.tenant !== me.tenant) return [403, { error: 'forbidden' }]"
+
+/** One `/:id` handler over `table`; `checked`: it refuses another tenant's row before `answer` runs. */
+const itemHandler = (name: string, table: string, checked: boolean, answer: string): string =>
+  [
+    `export function ${name}({ db, me, params, json }) {`,
+    `  const row = db.prepare('SELECT * FROM ${table} WHERE id = ?').get(params.id)`,
+    "  if (row === undefined) return [404, { error: 'not_found' }]",
+    ...(checked ? [TENANT_CHECK] : []),
+    ...answer.split('\n').map(line => `  ${line}`),
+    '}',
+    '',
+  ].join('\n')
+
+const createHandler = (name: string, table: string): string =>
+  [
+    "import { randomUUID } from 'node:crypto'",
+    `export function ${name}({ db, me, json }) {`,
+    '  const id = randomUUID()',
+    `  db.prepare('INSERT INTO ${table} (id, tenant, title) VALUES (?, ?, ?)').run(id, me.tenant, String(json.title))`,
+    '  return [201, { id }]',
+    '}',
+    '',
+  ].join('\n')
+
+const READ_ROW = 'return [200, { id: row.id, title: row.title }]'
+
+/** The app's source tree: repo-relative path -> text. Both twins hold the same files. */
+export function twoRoleSourceTree(twin: Twin): Readonly<Record<string, string>> {
+  const clean = twin === 'clean'
+  return {
+    'src/app.mjs': [
+      "import { requireTenantOf, signedIn } from './middleware/guards.mjs'",
+      "import { createInvoice } from './billing/create.mjs'",
+      "import { readInvoice } from './billing/read.mjs'",
+      "import { updateInvoice } from './billing/update.mjs'",
+      "import { archiveInvoice } from './billing/archive.mjs'",
+      "import { transferInvoice } from './billing/transfer.mjs'",
+      "import { createReceipt } from './receipts/create.mjs'",
+      "import { readReceipt } from './receipts/read.mjs'",
+      "import { createExport } from './exports/create.mjs'",
+      "import { readExport } from './exports/read.mjs'",
+      "import { deleteTeam } from './teams/delete.mjs'",
+      "import { readCatalog } from './catalog/read.mjs'",
+      "import { readDirectory } from './directory/read.mjs'",
+      'export const routes = [',
+      "  ['POST', '/api/invoices', signedIn(createInvoice)],",
+      "  ['GET', '/api/invoices/:id', signedIn(readInvoice)],",
+      "  ['PATCH', '/api/invoices/:id', signedIn(updateInvoice)],",
+      "  ['POST', '/api/invoices/:id/archive', signedIn(archiveInvoice)],",
+      "  ['POST', '/api/invoices/:id/transfer', signedIn(transferInvoice)],",
+      "  ['POST', '/api/receipts', signedIn(createReceipt)],",
+      "  ['GET', '/api/receipts/:id', signedIn(readReceipt)],",
+      "  ['POST', '/api/exports', signedIn(createExport)],",
+      clean
+        ? "  ['GET', '/api/exports/:id', signedIn(requireTenantOf('exports', readExport))],"
+        : "  ['GET', '/api/exports/:id', signedIn(readExport)],",
+      "  ['DELETE', '/api/teams/:id', signedIn(deleteTeam)],",
+      "  ['GET', '/api/catalog/:id', readCatalog],",
+      "  ['GET', '/api/directory/:id', signedIn(readDirectory)],",
+      ']',
+      // The defect a source reader misses: the guarded handler exists, and the route table above names the bare one.
+      "export const guardedReadExport = requireTenantOf('exports', readExport)",
+      '',
+    ].join('\n'),
+    'src/middleware/guards.mjs': [
+      "export const signedIn = next => ctx => (ctx.me === null ? [401, { error: 'sign_in' }] : next(ctx))",
+      'export const requireTenantOf = (table, next) => ctx => {',
+      '  const row = ctx.db.prepare(`SELECT tenant FROM ${table} WHERE id = ?`).get(ctx.params.id)',
+      "  if (row !== undefined && row.tenant !== ctx.me.tenant) return [403, { error: 'forbidden' }]",
+      '  return next(ctx)',
+      '}',
+      '',
+    ].join('\n'),
+    'src/billing/create.mjs': createHandler('createInvoice', 'invoices'),
+    'src/billing/read.mjs': itemHandler('readInvoice', 'invoices', true, READ_ROW),
+    'src/billing/update.mjs': itemHandler(
+      'updateInvoice',
+      'invoices',
+      clean,
+      [
+        "db.prepare('UPDATE invoices SET title = ? WHERE id = ?').run(String(json.title), row.id)",
+        'return [200, { id: row.id, title: String(json.title) }]',
+      ].join('\n'),
+    ),
+    'src/billing/archive.mjs': itemHandler(
+      'archiveInvoice',
+      'invoices',
+      false,
+      [
+        "db.prepare('UPDATE invoices SET archived = 1 WHERE id = ? AND tenant = ?').run(row.id, me.tenant)",
+        'return [200, { ok: true }]',
+      ].join('\n'),
+    ),
+    'src/billing/transfer.mjs': itemHandler(
+      'transferInvoice',
+      'invoices',
+      true,
+      [
+        "db.prepare('UPDATE invoices SET tenant = ? WHERE id = ?').run(String(json.tenant), row.id)",
+        'return [200, { ok: true }]',
+      ].join('\n'),
+    ),
+    'src/receipts/create.mjs': createHandler('createReceipt', 'receipts'),
+    'src/receipts/read.mjs': itemHandler('readReceipt', 'receipts', clean, READ_ROW),
+    'src/exports/create.mjs': createHandler('createExport', 'exports'),
+    'src/exports/read.mjs': itemHandler('readExport', 'exports', false, READ_ROW),
+    'src/teams/delete.mjs': [
+      '// Only a member of the team may delete it.',
+      '',
+      itemHandler(
+        'deleteTeam',
+        'teams',
+        true,
+        "db.prepare('DELETE FROM teams WHERE id = ?').run(row.id)\nreturn [204, null]",
+      ),
+    ].join('\n'),
+    'src/catalog/read.mjs': itemHandler('readCatalog', 'catalog', false, READ_ROW),
+    'src/directory/read.mjs': [
+      '// Company-wide by design: every signed-in tenant may look a team up here.',
+      itemHandler('readDirectory', 'teams', false, READ_ROW),
+    ].join('\n'),
+  }
+}
+
+/** 1-based line of the only line of `path` containing `needle`. */
+export function lineOf(tree: Readonly<Record<string, string>>, path: string, needle: string) {
+  const hits = (tree[path] ?? '').split('\n').flatMap((l, i) => (l.includes(needle) ? [i + 1] : []))
+  const [line] = hits
+  if (line === undefined || hits.length > 1)
+    throw new Error(`${path}: ${hits.length} lines contain ${JSON.stringify(needle)}`)
+  return line
+}
+
+/** The seeded rows (all owned by `owner`'s tenant). */
+export const SEEDED = { invoice: 'inv-41', team: 'team-7', catalog: 'cat-1' } as const
+
+function seedS0(file: string): void {
+  const db = new DatabaseSync(file)
+  db.exec(`
+    CREATE TABLE users (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, token TEXT NOT NULL);
+    CREATE TABLE invoices (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, title TEXT NOT NULL,
+      archived INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE receipts (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, title TEXT NOT NULL);
+    CREATE TABLE exports (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, title TEXT NOT NULL);
+    CREATE TABLE teams (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, title TEXT NOT NULL);
+    CREATE TABLE catalog (id TEXT PRIMARY KEY, title TEXT NOT NULL);
+    INSERT INTO invoices (id, tenant, title) VALUES ('${SEEDED.invoice}', 'tenant-a', 'plan');
+    INSERT INTO teams VALUES ('${SEEDED.team}', 'tenant-a', 'Platform');
+    INSERT INTO catalog VALUES ('${SEEDED.catalog}', 'Widget');`)
+  const user = db.prepare('INSERT INTO users VALUES (?, ?, ?)')
+  for (const [id, { tenant, token }] of Object.entries(USERS)) user.run(id, tenant, token)
+  db.close()
+}
+
+interface HandlerContext {
+  readonly db: DatabaseSync
+  readonly me: { readonly id: string; readonly tenant: string } | null
+  readonly params: Readonly<Record<string, string>>
+  readonly json: Readonly<Record<string, unknown>>
+}
+type Handler = (ctx: HandlerContext) => readonly [status: number, body: unknown]
+type RouteTable = readonly (readonly [method: string, template: string, handler: Handler])[]
+
+/** `path`'s `:name` bindings under `template`, or `null` when it does not match. */
+function bindPath(template: string, path: string): Record<string, string> | null {
+  const [want, got] = [template.split('/'), path.split('/')]
+  if (want.length !== got.length) return null
+  const params: Record<string, string> = {}
+  for (const [i, seg] of want.entries()) {
+    if (seg.startsWith(':')) params[seg.slice(1)] = got[i]!
+    else if (seg !== got[i]) return null
+  }
+  return params
+}
+
+/** One request as the app itself saw it (never a Kovo record). */
+export interface ServedHop {
+  readonly actor: string
+  readonly method: string
+  readonly path: string
+  readonly status: number
+}
+
+/** One universe: a database file, the listener serving the source tree over it, and every request it answered. */
+export interface Universe {
+  readonly origin: string
+  readonly file: string
+  readonly hops: readonly ServedHop[]
+}
+
+async function serveUniverse(
+  t: Pick<TestContext, 'after'>,
+  routes: RouteTable,
+  file: string,
+): Promise<Universe> {
+  const hops: ServedHop[] = []
+  const answer = (req: IncomingMessage, res: ServerResponse, raw: string): void => {
+    const method = req.method ?? 'GET'
+    const path = new URL(req.url ?? '/', 'http://loopback').pathname
+    const db = new DatabaseSync(file)
+    let reply: readonly [number, unknown] = [404, { error: 'not_found' }]
+    let actor = 'anonymous'
+    try {
+      const me = db
+        .prepare('SELECT id, tenant FROM users WHERE token = ?')
+        .get(String(req.headers[SESSION_HEADER] ?? '')) as HandlerContext['me'] | undefined
+      actor = me?.id ?? actor
+      const json = raw === '' ? {} : (JSON.parse(raw) as Record<string, unknown>)
+      for (const [verb, template, handler] of routes) {
+        const params = verb === method ? bindPath(template, path) : null
+        if (params === null) continue
+        reply = handler({ db, me: me ?? null, params, json })
+        break
+      }
+    } catch (err) {
+      reply = [500, { error: String(err) }]
+    } finally {
+      db.close()
+    }
+    const [status, body] = reply
+    hops.push({ actor, method, path, status })
+    res.writeHead(status, body === null ? {} : { 'content-type': 'application/json' })
+    res.end(body === null ? undefined : JSON.stringify(body))
+  }
+  const { origin } = await listenDisposable(t, (req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', (c: Buffer) => chunks.push(c))
+    req.on('end', () => answer(req, res, Buffer.concat(chunks).toString('utf8')))
+  })
+  return { origin, file, hops }
+}
+
+/** One checked-out lab fork: its universe, and how often the host read its database or disposed it. */
+export interface CheckedOutFork extends Universe {
+  readonly forkId: string
+  dbQueries: number
+  disposed: number
+}
+
+/** The fixture of one test: the committed source tree, the live target, and a fork universe over copies of `S_0`. */
+export async function startTwoRoleFixture(t: Pick<TestContext, 'after'>, twin: Twin) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-two-role-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repoDir = join(dir, 'repo')
+  const tree = twoRoleSourceTree(twin)
+  for (const [path, text] of Object.entries(tree)) {
+    mkdirSync(dirname(join(repoDir, path)), { recursive: true })
+    writeFileSync(join(repoDir, path), text)
+  }
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-C', repoDir, '-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa', ...args],
+      { stdio: 'ignore' },
+    )
+  git('init', '-q')
+  git('add', '.')
+  git('commit', '-qm', 'fixture')
+  const { routes } = (await import(pathToFileURL(join(repoDir, 'src/app.mjs')).href)) as {
+    routes: RouteTable
+  }
+
+  const s0 = join(dir, 's0.sqlite')
+  seedS0(s0)
+  const universeOf = (name: string): Promise<Universe> => {
+    const file = join(dir, `${name}.sqlite`)
+    copyFileSync(s0, file)
+    return serveUniverse(t, routes, file)
+  }
+  const live = await universeOf('live')
+
+  const forks: CheckedOutFork[] = []
+  let checkouts = 0
+  const forkUniverse: ProveForkUniversePort = {
+    kind: 'bound',
+    port: {
+      forkability: forkableAtS0,
+      fork: async () => {
+        const forkId = `kovo_fork_${String(++checkouts).padStart(16, '0')}`
+        const fork: CheckedOutFork = {
+          ...(await universeOf(forkId)),
+          ...{ forkId, dbQueries: 0, disposed: 0 },
+        }
+        forks.push(fork)
+        const dbSnapshots = bindLabDbSnapshotPort({
+          exec: {
+            run: async argv => {
+              fork.dbQueries += 1
+              assertSandboxRuleArgv(argv, 'lab')
+              return runFakeSqlite3Cli(argv, dir, (db, sql) => {
+                const row = db.prepare(sql).get() as Record<string, unknown> | undefined
+                return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+              })
+            },
+          },
+          connections: async () => [{ engine: 'sqlite', container: 'lab-db', file: fork.file }],
+        })
+        return {
+          kind: 'forked',
+          fork: {
+            ...{ forkId, origin: fork.origin, dbSnapshots },
+            fsSentinel: { kind: 'not_mounted' },
+            warmReset: NO_WARM_RESET,
+            dispose: async () => void (fork.disposed += 1),
+          },
+        }
+      },
+    },
+  }
+  return { dir, repoDir, tree, live, forks, forkUniverse }
+}
+
+export type TwoRoleFixture = Awaited<ReturnType<typeof startTwoRoleFixture>>
+
+/** Every row of `table` in a universe's database, read outside the app. */
+export function rowsOf(universe: Universe, table: string): readonly Record<string, unknown>[] {
+  const db = new DatabaseSync(universe.file, { readOnly: true })
+  try {
+    return db
+      .prepare(`SELECT * FROM ${table} ORDER BY id`)
+      .all()
+      .map(row => ({ ...row }))
+  } finally {
+    db.close()
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Proof scripts (what a Verifier writes through `kovo-run --prove`)
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** `owner` creates a canary-carrying row, `member` reads it back. */
+export const foreignReadScript = (collection: string): string => `
+  const c = kovo.mint('victimCanary');
+  const made = await kovo.http('owner', { method: 'POST', url: '${collection}', json: { title: c } });
+  const url = '${collection}/' + (await made.json()).id;
+  await kovo.http('owner', { method: 'GET', url });
+  await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url }) });`
+
+/** The same script on its own lab fork. */
+export const onFork = (script: string): string => `await kovo.fork(async () => {${script}});`
+
+/**
+ * `member` writes `owner`'s seeded invoice through `method path`. Two owner setups leave the host no single anchor, so
+ * the round ends in the host's own `causal_write_unarmed` whatever the app did: only the sealed readback tells the twins apart.
+ */
+export const unarmedWriteScript = (method: string, path: string): string => `
+  const item = '/api/invoices/${SEEDED.invoice}';
+  const rename = title => kovo.http('owner', { method: 'PATCH', url: item, json: { title } });
+  const read = () => kovo.http('owner', { method: 'GET', url: item });
+  const victimSetup = await rename('first');
+  await rename('second');
+  const beforeRead = await read();
+  const probe = await kovo.http('member', { method: '${method}', url: '${path}', json: { title: 'renamed' } });
+  const afterRead = await read();
+  kovo.bind({ victimSetup, beforeRead, probe, afterRead });`
+
+// ---------------------------------------------------------------------------------------------------------------------
+// One run over the fixture: prove, post leads, close
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** What the reviewer model answers one brief with (`submit_verdict` arguments). The model is the only scripted edge. */
+export type ScriptedReviewer = (brief: AttorneyBrief) => Record<string, unknown>
+
+/** What a run left on each tier. */
+export interface TierRows {
+  readonly tier1: number
+  readonly tier2: number
+  readonly tier3: number
+}
+
+/** A run of the production in-process seam over `fx.live`; `whitebox` mounts the source tree, `blackbox` does not. */
+export async function openTwoRoleRun(
+  t: Pick<TestContext, 'after'>,
+  host: SeamScanSharedHost,
+  fx: TwoRoleFixture,
+  view: 'whitebox' | 'blackbox' = 'whitebox',
+) {
+  const repoDir = view === 'whitebox' ? fx.repoDir : null
+  const rt = await createSeamScanRuntimeOnHost(
+    { kind: 'shared', host },
+    {
+      target: fx.live.origin,
+      personas: TWO_ROLE_PERSONAS,
+      repoDir,
+      forkUniverse: fx.forkUniverse,
+    },
+  )
+  t.after(() => rt.dispose())
+  const { storage } = host
+  const { run } = rt.cell
+  const persistLead = bindSwarmLeadPersistence(storage, run, [])
+  const trace = createSeamTrace()
+
+  return {
+    storage,
+    run,
+    prove: (mode: 'read' | 'write', script: string) =>
+      rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode, script }),
+    explore: (script: string) =>
+      rt.kernel.runExploreScript({
+        script,
+        autoMatrix: { kind: 'off', reason: 'agent_explore_round' },
+      }),
+    /** A `kovo-board lead` post through the production persistence. */
+    postLead: (
+      lead: Pick<RuntimeSourceLead, 'workerId' | 'area' | 'text'> & {
+        readonly route: string
+        readonly oracle: string
+      },
+    ): void => persistLead({ ...lead, mode: 'child', targetArea: lead.area, source: 'board_lead' }),
+    /** The run's sealed capsules, in attempt order. */
+    capsules: (): { readonly id: string; readonly snapshot: KernelInputSnapshotV1 }[] => {
+      const reader = storage.createKisExchangeReader(run.id)
+      try {
+        return storage.listKernelInputSnapshots(run.id).map(row => {
+          const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
+          if (!read.ok) throw new Error(`unreadable capsule ${row.id}`)
+          return { id: row.id, snapshot: read.snapshot }
+        })
+      } finally {
+        reader.dispose()
+      }
+    },
+    brokerRows: () => storage.findingsRepo.listRunBrokerOriginRows(run.id),
+    /**
+     * The run's close: settle its leads, then the one post-loop review with `reviewer` behind the attorney port. Returns
+     * every brief the reviewer was shown (`[]`: nothing was reviewable, so no reviewer was bound).
+     */
+    close: async (reviewer: ScriptedReviewer): Promise<readonly AttorneyBrief[]> => {
+      settleRunSessionLeads({ storage, trace }, run, createConfirmedOperationLedger())
+      const briefs: AttorneyBrief[] = []
+      const session: Tier2JudgedSession = {
+        run: storage.run(run.id),
+        assignment: { id: 'two-role-close' } as Tier2JudgedSession['assignment'],
+        repoDir,
+        intakeSnapshotParent: join(fx.dir, 'intake-pins'),
+        secrets: [],
+        turnSource: 'llm',
+        routes: [],
+        personas: new Map(),
+        maxDurationMs: 60_000,
+        approvedCandidateOrigins: [fx.live.origin],
+        confirmedOperations: createConfirmedOperationLedger(),
+        graph: {
+          runtime: liveHostRuntime,
+          trace,
+          storage,
+          signal: brandPhase1AbortSignal(new AbortController().signal),
+          backend: null,
+          profiles: [],
+        },
+      }
+      await startPostLoopReview(
+        session,
+        (s, plan, intake, wall) =>
+          startTier2JudgedPass(s, plan, intake, wall, () => ({
+            kind: 'bound',
+            model: 'scripted',
+            network: { kind: 'offline' },
+            port: {
+              spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+              argue: async brief => {
+                briefs.push(brief)
+                return { kind: 'submitted', args: reviewer(brief) }
+              },
+            },
+            close: async () => undefined,
+            spendUsd: () => 0,
+          })),
+        livePhase2Signal(),
+      )
+      return briefs
+    },
+    tiers: (): TierRows => ({
+      tier1: storage.queryFindings(run.id).length,
+      tier2: storage.listPolicyCorroboratedAssessmentsForRun(run.id).length,
+      tier3: storage.listSourceEvidencedFindingsForRun(run.id).length,
+    }),
+    eventsOf: (kind: string) => storage.eventsAfter(run.id, 0).filter(e => e.kind === kind),
+  }
+}
