@@ -16,6 +16,8 @@
  * other report schema.
  * `armDemandCoverage` (`scripts/lib/proof-gt-arm-demand.mts`) is informational only: each case's declared oracle
  * resolved through the production auto-armer plan (settlement arm + anonymous-control gate); it never gates.
+ * `--autopsy-subbuckets` adds the informational `autopsySubbuckets` report block and its text lines: which recorded proof
+ * ingredients each uncredited finding has (`scripts/lib/proof-gt-autopsy.mts`). Without it the output is unchanged.
  *
  * Twin provenance (`TwinProvenance`): decoys join findings on every `(app, pairedFindingIds[i])` (legacy: own
  * `findingId`); self-twinned oracles (`browser_exec` / `header_contract` / `terminal`) with no linked decoy are
@@ -47,7 +49,12 @@ import { parseArgs } from 'node:util'
 import { redact } from '../src/server/redact.ts'
 import { atomicWriteJsonSync } from './lib/atomic-json.mts'
 import { PROOF_GT_CASSETTES_ENV, PROOF_GT_CASSETTES_REL } from './lib/kovo-paths.mts'
-import { auditSnapshotArmDemands, renderArmDemandLine } from './lib/proof-gt-arm-demand.mts'
+import {
+  auditSnapshotArmDemands,
+  auditSubbuckets,
+  renderArmDemandLine,
+  renderSubbucketLines,
+} from './lib/proof-gt-arm-demand.mts'
 import {
   bundleProvenance,
   type HeadInfo,
@@ -72,7 +79,7 @@ import { ProofGtKernelThrew, replayCassettesParallel } from './lib/proof-gt-repl
 const USAGE =
   'Usage: node scripts/proof-gt-replay.mts [--cassettes <path>] [--baseline <prev.json>] [--bucket <reason>] ' +
   '[--apps <a,b>] [--target <bucket-or-app>] [--summary] [--jobs <n>] [--fail-on-fp] [--json <out.json>] ' +
-  '[--write-live-md <path>] [--max-age-hours <h>]'
+  '[--write-live-md <path>] [--max-age-hours <h>] [--autopsy-subbuckets]'
 
 class UsageError extends Error {}
 
@@ -402,12 +409,14 @@ async function buildReport(opts: {
   readonly target: string | null
   readonly baseline: string | null
   readonly jobs: number
+  readonly autopsy: boolean
 }) {
   const started = performance.now()
   const run = await replayCassettesParallel(opts.cassettes, opts.jobs, {
     apps: opts.apps === null ? null : [...opts.apps],
     bucket: opts.bucket,
     target: opts.target,
+    autopsy: opts.autopsy,
   })
   const rows = run.rows.map(caseRow)
   const summary = summarize(rows)
@@ -428,6 +437,14 @@ async function buildReport(opts: {
     delta,
     elapsedMs: Math.round(performance.now() - started),
     cases: rows,
+    ...(opts.autopsy
+      ? {
+          autopsySubbuckets: auditSubbuckets(
+            rows.map((r, i) => ({ ...r, autopsy: run.rows[i]!.autopsy })),
+            pairAccounting(rows).credited,
+          ),
+        }
+      : {}),
   }
   return { report, replayProcessMaxRssBytes: run.replayProcessMaxRssBytes }
 }
@@ -447,6 +464,7 @@ function parseCliArgs() {
         'max-age-hours': { type: 'string' },
         json: { type: 'string' },
         'write-live-md': { type: 'string' },
+        'autopsy-subbuckets': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     })
@@ -480,6 +498,7 @@ async function main(): Promise<number> {
     target: values.target ?? null,
     baseline: values.baseline ? resolve(values.baseline) : null,
     jobs,
+    autopsy: values['autopsy-subbuckets'] === true,
   })
   if (values.json) {
     const path = resolve(values.json)
@@ -494,6 +513,8 @@ async function main(): Promise<number> {
     atomicWriteText(resolve(values['write-live-md']), renderMarkdown(report, live))
   }
   process.stdout.write(renderText(report, values.summary === true))
+  if (report.autopsySubbuckets !== undefined)
+    process.stdout.write(`${renderSubbucketLines(report.autopsySubbuckets).join('\n')}\n`)
   if (values.target !== undefined && report.replayed === 0) {
     process.stderr.write(
       `proof-gt-replay: WARNING: --target ${JSON.stringify(values.target)} matched 0 of ` +

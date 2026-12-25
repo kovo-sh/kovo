@@ -21,6 +21,7 @@ import {
   readKernelInputSnapshot,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { KIS_INLINE_ONLY } from '../../src/server/verify/replay/kis-v3-store-codec.ts'
+import { autopsySnapshot, type SubbucketAutopsy } from './proof-gt-autopsy.mts'
 import {
   legacyV1FamilyOf,
   upcastLegacyV1SnapshotForOfflineReplay,
@@ -60,6 +61,8 @@ export interface ProofGtReplayResult {
   readonly cassette: ProofGtCassetteV1
   readonly snapshot: KernelInputSnapshotV1
   readonly verdict: ProofGtReplayVerdict
+  /** The kernel's own reject text (`null`: confirmed or unreplayable). */
+  readonly kernelReason: string | null
 }
 
 export { ProofGtCassetteError }
@@ -226,7 +229,8 @@ export function replayCassette(cassette: ProofGtCassetteV1): ProofGtReplayResult
       : after.confirmed
         ? { kind: 'confirmed' }
         : { kind: 'rejected', rejectReason: after.rejectedBy ?? after.reasonCode ?? 'unknown' }
-  return { cassette, snapshot, verdict }
+  const kernelReason = after === null || after.confirmed ? null : after.reason
+  return { cassette, snapshot, verdict, kernelReason }
 }
 
 /** `--apps` / `--bucket` selection, applied where a record is decoded (structured-clone safe for replay-process hand-off). */
@@ -235,6 +239,8 @@ export interface ProofGtReplaySelection {
   readonly bucket: string | null
   /** `--target`: one app name OR one baseline reject bucket (a case matching either is selected). */
   readonly target: string | null
+  /** `--autopsy-subbuckets`: also census each selected finding's recorded proof ingredients. */
+  readonly autopsy: boolean
 }
 
 /** Compact per-case replay outcome: the cassette identity + verdict, never the (multi-MB) snapshot. */
@@ -251,6 +257,8 @@ export interface ProofGtReplayRow {
   readonly pairedFindingIds: readonly string[]
   readonly provenance: ProofGtRowProvenance
   readonly verdict: ProofGtReplayVerdict
+  /** `null`: a decoy, or `--autopsy-subbuckets` was not asked for. */
+  readonly autopsy: SubbucketAutopsy | null
 }
 
 /** When a cassette was recorded: its own stamp, else its snapshot's HTTP `Date` headers, else unknown. */
@@ -325,7 +333,7 @@ export function replayCassetteRecord(
 ): ProofGtRecordOutcome {
   const c = decodeCassetteRecord(record)
   if (!cassetteSelected(c, select)) return { caseId: c.caseId, row: null }
-  const { verdict, snapshot } = replayCassette(c)
+  const { verdict, snapshot, kernelReason } = replayCassette(c)
   const { caseId, app, findingId, isDecoy, vulnClass, oracleId } = c
   const row: ProofGtReplayRow = {
     caseId,
@@ -338,6 +346,7 @@ export function replayCassetteRecord(
     pairedFindingIds: [...(c.pairedFindingIds ?? [])],
     provenance: rowProvenance(c, snapshot),
     verdict,
+    autopsy: select.autopsy && !isDecoy ? autopsySnapshot(snapshot, kernelReason) : null,
   }
   return { caseId, row }
 }
