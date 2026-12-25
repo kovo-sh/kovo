@@ -60,7 +60,8 @@ function persistDeclaredDocument(
       ...op.params,
       ...op.bodyKeys.map(name => ({ name, location: op.bodyLocation })),
     ]
-    for (const { origin, routePath } of placeDeclaredRoute(op, scope.targets, scope.inScope).routes) {
+    for (const { origin, routePath } of placeDeclaredRoute(op, scope.targets, scope.inScope)
+      .routes) {
       const ep = storage.upsertEndpoint({
         runId,
         scopeRevision,
@@ -129,7 +130,10 @@ export interface DeclaredReferenceScope {
  * overrides every server origin in the document; an origin-less reference follows its servers within `inScope`, else
  * attaches to every target. Shared by Phase-0 persistence and the run plane's `openapi-routes.jsonl` seed.
  */
-export function declaredReferenceScope(declaredOrigin: string | null, scope: DeclaredReferenceScope): DeclaredReferenceScope | null {
+export function declaredReferenceScope(
+  declaredOrigin: string | null,
+  scope: DeclaredReferenceScope,
+): DeclaredReferenceScope | null {
   if (!declaredOrigin) return scope
   const specOrigin = originOf(declaredOrigin)
   return specOrigin ? { targets: [specOrigin], inScope: origin => origin === specOrigin } : null
@@ -158,7 +162,10 @@ export async function ingestDeclaredSurface(
   for (const spec of storage.listProjectSpecsFull(storage.run(runId).projectId)) {
     if (spec.kind !== 'openapi') continue
     summary.specs += 1
-    const scope = declaredReferenceScope(spec.origin, { targets: origins, inScope: origin => grant.canRead(origin) })
+    const scope = declaredReferenceScope(spec.origin, {
+      targets: origins,
+      inScope: origin => grant.canRead(origin),
+    })
     if (scope === null) {
       summary.unparsedSpecs += 1
       continue

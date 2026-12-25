@@ -63,7 +63,12 @@ test('specs of a credential service reach the session surface and Phase-0', t =>
   const root = repo(t, SPECS)
   assert.deepEqual(sessionRoutes(root), ['/api-keys', '/credentials/:id', '/items'])
   const signal = new AbortController().signal
-  const delta = extractCodeRoutesDelta({ root }, ['http://app.test'], { canRead: () => true }, signal)
+  const delta = extractCodeRoutesDelta(
+    { root },
+    ['http://app.test'],
+    { canRead: () => true },
+    signal,
+  )
   assert.equal(delta.endpoints.length, 3)
   assert.deepEqual(delta.truncations, [])
 })

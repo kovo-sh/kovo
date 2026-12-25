@@ -19,7 +19,10 @@ import {
   resolveOpenApiServerMounts,
 } from '../../discovery/graph/world-graph-openapi.ts'
 import { parseJsonOrYaml } from '../../discovery/providers/phase0/surface-parsers.ts'
-import { extractDeclaredRouteIR, routeTemplateOf } from '../../discovery/route-ir/declared-spec-routes.ts'
+import {
+  extractDeclaredRouteIR,
+  routeTemplateOf,
+} from '../../discovery/route-ir/declared-spec-routes.ts'
 import { declaredReferenceScope } from '../../discovery/providers/phase0/declared-surface.ts'
 import type { RouteGuardIRRecord, RouteIRTruncation } from '../../discovery/route-ir/types.ts'
 import type { ProjectSpec } from '../../storage/store-session-types.ts'
@@ -87,7 +90,9 @@ export function servedSpecRoutesOf(
   // The codec admitted a structural spec document: its document-level mount on the target feeds the mount evidence.
   const doc = parseJsonOrYaml(body)
   const mounts = isOpenApiDocument(doc) ? resolveOpenApiServerMounts(doc) : []
-  const onTarget = placeServerMounts(mounts, [served], inScope).placed.find(m => m.origin === target)
+  const onTarget = placeServerMounts(mounts, [served], inScope).placed.find(
+    m => m.origin === target,
+  )
   const mount = onTarget?.basePrefix ?? null
   return { rows, truncated, ...diagnostics, rebound, mount }
 }
@@ -228,7 +233,8 @@ export function projectSpecOpenapiRowsOf(
     parseFailures += ir.diagnostics.parseFailures
     unresolvedPathRefs += ir.diagnostics.unresolvedPathRefs
     for (const r of ir.records) {
-      for (const { origin, routePath } of placeDeclaredRoute(r, scope.targets, scope.inScope).routes) {
+      for (const { origin, routePath } of placeDeclaredRoute(r, scope.targets, scope.inScope)
+        .routes) {
         const where = origin.toLowerCase() === primary.toLowerCase() ? '' : origin.toLowerCase()
         rows.push(routeRowAt(r, `${where}${routeTemplateOf(routePath)}`))
       }

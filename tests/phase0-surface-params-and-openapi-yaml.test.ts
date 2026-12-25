@@ -7,13 +7,17 @@
  *      keep their declared `security` requirements and every sibling `paths` entry.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../src/server/core/budgets/run-safety-budgets-repo-topology.ts'
 import {
   declaredSpecDocumentOperations,
   isOpenApiDocument,
 } from '../src/server/discovery/graph/world-graph-openapi.ts'
-import type { ParamLocation } from '../src/domain.ts'
+import { newProject, newRun, type ParamLocation } from '../src/domain.ts'
 import { upsertSurfaceParam } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
 import { ingestDeclaredSurface } from '../src/server/discovery/providers/phase0/declared-surface.ts'
@@ -25,7 +29,7 @@ import {
   UntrustedComputePool,
   UntrustedComputeTimeoutError,
 } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
-import type { Store } from '../src/server/store.ts'
+import { Store } from '../src/server/store.ts'
 
 after(closeSharedUntrustedComputePool)
 
@@ -223,8 +227,12 @@ describe('declared document worker ceiling', () => {
   })
 })
 
-test('Phase-0 references: operation servers attach only to origins the grant can read', async () => {
-  const [APP, API, OUTSIDE] = ['http://app.test', 'http://api.test', 'http://outside.test']
+test('Phase-0 references: operation servers attach only to origins the grant can read', async t => {
+  const [APP, API, OUTSIDE] = [
+    'https://app.example.com',
+    'https://api.example.com',
+    'https://outside.example.net',
+  ]
   const content = JSON.stringify({
     openapi: '3.0.0',
     servers: [{ url: `${APP}/v1` }],
@@ -232,25 +240,46 @@ test('Phase-0 references: operation servers attach only to origins the grant can
       '/a': { get: {}, put: { servers: [{ url: `${API}/v2` }, { url: `${OUTSIDE}/v3` }] } },
     },
   })
-  const rows: string[] = []
-  const storage = {
-    run: () => ({ projectId: 'p' }),
-    listProjectSpecsFull: () => [{ kind: 'openapi', origin: null, content }],
-    upsertEndpoint: (e: { method: string; origin: string; pathTemplate: string }) => {
-      rows.push(`${e.method} ${e.origin}${e.pathTemplate}`)
-      return { id: 'e' }
-    },
-  } as unknown as Store
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-declared-surface-'))
+  const reposDir = join(dir, 'repos')
+  mkdirSync(join(reposDir, 'app-a'), { recursive: true })
+  writeFileSync(join(reposDir, 'app-a', 'schema.graphql'), 'type Query {\n  me: String\n}\n')
+  const storage = new Store(join(dir, 'data'))
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const seeds = [APP, API]
+  const project = storage.createProject(
+    newProject.parse({ requestId: randomUUID(), name: 'app-a', seeds }),
+  )
+  storage.importProjectSpec({
+    requestId: randomUUID(),
+    projectId: project.id,
+    kind: 'openapi',
+    name: 'api',
+    content,
+  })
+  const { id: runId } = storage.createRun(
+    newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'declared surface' }),
+  )
   const summary = await ingestDeclaredSurface({
     storage,
-    runId: 'r',
-    scopeRevision: 1,
-    origins: [APP, API],
-    grant: { canRead: o => o === APP || o === API },
-    reposDir: undefined,
+    runId,
+    scopeRevision: storage.run(runId).scopeRevision,
+    origins: seeds,
+    grant: { canRead: o => seeds.includes(o) },
+    reposDir,
     staticSnapshot: undefined,
     signal: new AbortController().signal,
   })
-  assert.deepEqual(rows, [`GET ${APP}/v1/a`, `PUT ${API}/v2/a`])
+  const rows = storage.listEndpoints(runId)
+  assert.deepEqual(
+    rows.filter(r => r.source === 'openapi').map(r => `${r.method} ${r.origin}${r.pathTemplate}`).sort(),
+    [`GET ${APP}/v1/a`, `PUT ${API}/v2/a`].sort(),
+  )
   assert.deepEqual(summary.endpointsByOrigin, { [APP]: 1, [API]: 1 })
+  // Repo GraphQL operations are kept on every target origin, not on the first one only.
+  const sdl = rows.filter(r => r.pathTemplate.endsWith('#gql:query:me')).map(r => r.origin)
+  assert.deepEqual([...new Set(sdl)].sort(), [...seeds].sort())
 })

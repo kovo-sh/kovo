@@ -63,9 +63,7 @@ describe('path, operation and secondary servers', () => {
         servers: [{ url: `${FILES}/v1` }],
         get: {},
         put: {
-          servers: [
-            { url: 'https://{h}.example.com/v2', variables: { h: { default: 'files' } } },
-          ],
+          servers: [{ url: 'https://{h}.example.com/v2', variables: { h: { default: 'files' } } }],
         },
       },
     },
@@ -89,8 +87,11 @@ describe('path, operation and secondary servers', () => {
 
   test('clean twin: an out-of-scope secondary server adds nothing beside an in-scope one', () => {
     const servers = [{ url: `${APP}/api` }, { url: 'https://outside.example.net/x' }]
-    assert.deepEqual(routesOf({ openapi: '3.0.3', servers, paths: { '/items': { get: {} } } }, [APP]), {
-      'GET /items': [`${APP}/api/items`],
-    })
+    assert.deepEqual(
+      routesOf({ openapi: '3.0.3', servers, paths: { '/items': { get: {} } } }, [APP]),
+      {
+        'GET /items': [`${APP}/api/items`],
+      },
+    )
   })
 })
