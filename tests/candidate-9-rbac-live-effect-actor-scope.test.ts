@@ -17,11 +17,23 @@ test('a native RBAC capsule label reads the same-tenant pairing of the route sea
     contract: 'access_control',
     actor: 'same_tenant',
   })
-  assert.equal(answersQuestion(reviewedQuestionOf('access_control'), reviewedQuestionOf('bola')), false)
-  assert.equal(answersQuestion(reviewedQuestionOf('access_control'), reviewedQuestionOf('cross_tenant_read')), false)
+  assert.equal(
+    answersQuestion(reviewedQuestionOf('access_control'), reviewedQuestionOf('bola')),
+    false,
+  )
+  assert.equal(
+    answersQuestion(reviewedQuestionOf('access_control'), reviewedQuestionOf('cross_tenant_read')),
+    false,
+  )
   // Control: the same role question, and an unscoped claim, are still answered.
-  assert.equal(answersQuestion(reviewedQuestionOf('access_control'), reviewedQuestionOf('intra_tenant_rbac')), true)
-  assert.equal(answersQuestion(reviewedQuestionOf('access_control'), reviewedQuestionOf('unspecified')), true)
+  assert.equal(
+    answersQuestion(reviewedQuestionOf('access_control'), reviewedQuestionOf('intra_tenant_rbac')),
+    true,
+  )
+  assert.equal(
+    answersQuestion(reviewedQuestionOf('access_control'), reviewedQuestionOf('unspecified')),
+    true,
+  )
 })
 
 test('every sealed label carries the actor scope of the routes sealing under it', () => {
