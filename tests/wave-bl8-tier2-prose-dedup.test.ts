@@ -150,7 +150,10 @@ test('the case file keeps a lower-ranked same-tenant refusal as a raw host fact;
   })
   const actor = doc.actor === 'none' ? assert.fail('persona actor') : doc.actor
   assert.deepEqual(
-    doc.observedDenials.map(d => [d.refused.party.unverifiedConfigRole, d.refused.party.tenant === actor.tenant]),
+    doc.observedDenials.map(d => [
+      d.refused.party.unverifiedConfigRole,
+      d.refused.party.tenant === actor.tenant,
+    ]),
     [['viewer', true]],
     'the lower-ranked same-tenant refusal is preserved; the other-tenant refusal never is',
   )

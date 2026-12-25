@@ -33,7 +33,10 @@ import {
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
-import { pinRepoIntake, type PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import {
+  pinRepoIntake,
+  type PinnedRepo,
+} from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   RESTRICTION_BASIS_GUIDE,
@@ -150,7 +153,9 @@ function wireEstablishes(caseFile: string): boolean {
     (l, i) => l.includes(` persona=${actor} `) && /"rank\\":\\"member/.test(lines[i + 1] ?? ''),
   )
   const ownRefusal = lines.some(l => l.includes('status=403 rank_vs_actor=self'))
-  const foreignObject = lines.some(l => / slot=control /.test(l) && !l.includes(`tenant=${tenant} `))
+  const foreignObject = lines.some(
+    l => / slot=control /.test(l) && !l.includes(`tenant=${tenant} `),
+  )
   return ownRole || ownRefusal || foreignObject
 }
 
@@ -161,7 +166,12 @@ before(async () => {
   const dir = join(SCRATCH, 'app')
   mkdirSync(join(dir, 'src'), { recursive: true })
   writeFileSync(join(dir, 'src/runbooks.js'), RUNBOOKS_JS)
-  for (const args of [['init', '-q'], ['add', '.'], ['commit', '-qm', 'intake']]) gitIn(dir, ...args)
+  for (const args of [
+    ['init', '-q'],
+    ['add', '.'],
+    ['commit', '-qm', 'intake'],
+  ])
+    gitIn(dir, ...args)
   const signal = brandPhase2AbortSignal(new AbortController().signal)
   const pin = await pinRepoIntake(dir, SCRATCH, signal)
   assert.ok(pin.kind === 'pinned')
