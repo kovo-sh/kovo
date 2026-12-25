@@ -60,7 +60,7 @@ test('the Root prompt carries progress facts (no solo probe workflow); a sub-wor
     area: 'area',
     brief: 'verify a concrete boundary',
   })
-  assert.match(WORKER_WORKFLOW_LINE, /read on the full call path/)
+  assert.match(WORKER_WORKFLOW_LINE, /a suspect check is ruled out only on the wire/)
   assert.equal(
     brief.includes(WORKER_WORKFLOW_LINE),
     false,

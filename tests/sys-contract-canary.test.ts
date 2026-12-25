@@ -443,7 +443,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
   }
   const expected = {
     root: '168f1af34f61330c0f054dac78f6db2fb9ca3a84777222e7aa7fd9655a5e5206',
-    child_verify: '85e14d6cce8d7ea76459134c549970918f4c10227b4f826f940623f5dc856ad5',
+    child_verify: '64c48b775aee79ef9f1111636f0970f75f4c0343f295f072c52d47283f07b2b0',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')

@@ -66,15 +66,14 @@ export const ROUND_TARGET_FACT =
 
 /**
  * Research workflow of both sub-worker modes (their own steps ride the `[finder]` / `[prover]` brief line, never this
- * shared head): how a shown differential is proved, and when reading source may settle a suspect check at all.
+ * shared head): how a shown differential is proved, and that only the wire rules a suspect check out.
  */
 export const WORKER_WORKFLOW_LINE =
   'Research workflow: your brief opens with your role, [finder] or [prover], and its steps. Prove a differential a ' +
   'round already shows by marking its probe with `kovo.prove({ ... })` and running it with plain `kovo-run` (no flag: ' +
   'the mark settles it); user.loginAs adds a principal. ' +
-  'Source settles a suspect check only when a direct guard, read on the full call path, plainly covers the exact ' +
-  'operation. An indirect or run-time guard, a live response that disagrees with the code, or a run without source ' +
-  'is settled on the wire: send a cheap control-vs-variant differential before ruling it out.'
+  'Source reading orders the work; a suspect check is ruled out only on the wire: send a cheap control-vs-variant ' +
+  'differential before ruling it out.'
 
 /**
  * The host facts a worker prompt renders. The port (`KovoScanRuntime`) still types origins / personas optional for
@@ -226,7 +225,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     CODING_SWARM_PROOF_API_PREAMBLE,
     BOARD_VISIBILITY_LINE,
     'When high-value leads are exhausted, reply without a tool call: a text-only summary of what you covered, ' +
-      'confirmed, ruled out (by a guard line you read, or by an observed live differential) and left open.',
+      'confirmed, ruled out (only by an observed live differential) and left open.',
   ].join('\n'),
 }
 
@@ -239,7 +238,7 @@ export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = 
     'If the target has multiple disjoint areas and idle_worker_slots > 0, make several spawn_worker calls in one turn ' +
     '(one disjoint area each, mode finder); then spawn provers to settle the kovo-board leads.',
   child_verify:
-    'Act on your brief now: a finder reads and posts leads; a prover triages in source, then proves survivors live.',
+    'Act on your brief now: a finder reads and posts leads; a prover triages in source, then proves them live.',
 }
 
 /** Session kinds with their own run-constant prompt head: the run's Root and a Root-spawned sub-worker. */
