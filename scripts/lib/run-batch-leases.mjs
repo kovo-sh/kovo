@@ -39,7 +39,7 @@ import { CAPACITY_WAIT_REASONS, resolveProfile, selectNode } from '../pool-sched
 /** `place` decision reason when the ledger was unavailable (pool-leases isLedgerUnavailable): a transient wait. */
 export const LEDGER_ERROR_REASON = 'ledger_error'
 /** `place` decision reason for a permanent ledger fault (an uncoded throw): not a wait, so the job fails unplaceable. */
-const LEDGER_FAULT_REASON = 'ledger_fault'
+export const LEDGER_FAULT_REASON = 'ledger_fault'
 
 /**
  * THE guarded write for run-batch's shared pool state (this ledger and the admission board beside it). A throw is

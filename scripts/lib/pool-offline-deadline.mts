@@ -13,6 +13,7 @@
  *  - Complete view only: the decision must have judged EVERY eligible node (`wait.eligible`). A node held back from
  *    the decision (reserved by an earlier blocked job, contested on the priority board) may be up and merely busy, so
  *    a partial all-offline view is ambiguous and ends the streak (fail closed: never refuse on a partial view).
+ *    `judgedEveryNode` owns that check; run-batch-admission `isUnplaceable` applies it to permanent refusals.
  *  - Deadline: `KOVO_POOL_NODES_OFFLINE_DEADLINE_MS` (operator / tests), default 10 minutes.
  */
 export const POOL_NODES_OFFLINE = 'POOL_NODES_OFFLINE'
@@ -29,6 +30,15 @@ export function poolNodesOfflineDeadlineMs(env: Env): number {
   const raw = env[POOL_NODES_OFFLINE_DEADLINE_ENV]?.trim()
   const ms = raw ? Number(raw) : NaN
   return Number.isFinite(ms) && ms >= 0 ? ms : POOL_NODES_OFFLINE_DEADLINE_MS
+}
+
+/** Whether a non-placing decision (its `rejected` list) judged EVERY node of `eligible`; a partial view never refuses a job. */
+export function judgedEveryNode(
+  rejected: readonly Rejection[] | undefined,
+  eligible: readonly string[],
+): boolean {
+  const judged = new Set((rejected ?? []).map(r => r.node))
+  return eligible.every(n => judged.has(n))
 }
 
 /**
@@ -55,8 +65,7 @@ export function nodesOfflineRefusal(
   nowMs: number,
   deadlineMs: number,
 ): { reason: typeof POOL_NODES_OFFLINE; rejected: readonly Rejection[]; line: string } | null {
-  const judged = new Set((wait.rejected ?? []).map(r => r.node))
-  const nodes = wait.offline && wait.eligible.every(n => judged.has(n)) ? wait.offline : null
+  const nodes = judgedEveryNode(wait.rejected, wait.eligible) ? wait.offline : null
   if (!nodes) {
     endOfflineStreak(job)
     return null
