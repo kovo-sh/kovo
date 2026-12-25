@@ -153,6 +153,12 @@ const fullFacts: RootFooterFacts = {
   refusedWrites: 3,
   anchoredDirs: { anchored: 1, total: 2 },
   surface: {
+    unproved: {
+      sourceRoutes: 4,
+      crossPersonaReads: 2,
+      crossPersonaWrites: 1,
+      deleteBesideCollection403: 1,
+    },
     discovered: 3,
     wireSent: 2,
     unsent: 1,
@@ -183,7 +189,9 @@ describe('typed Root footer legend + delta footer', () => {
     assert.equal(first.text, footer)
     assert.equal(first.state.prev.size, ROOT_FOOTER_KEYS.length - 1)
     // Spend moved (left only) and nothing else: the delta is the runway and the standing open work.
-    const openLead = 'unassigned_leads=1 (authz=1 non_authz=0 untagged=0)'
+    const openLead =
+      'unassigned_leads=1 (authz=1 non_authz=0 untagged=0) unproved_source_routes=4 ' +
+      'unproved_cross_persona_2xx=3 (reads=2 writes=1) unproved_delete_beside_collection_403=1'
     const spentFacts = { ...fullFacts, spendUsd: 4 }
     const spent = renderRootFooter(spentFacts)
     assert.equal(
