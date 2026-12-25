@@ -1,0 +1,209 @@
+{
+  "id": "r305-review-dc0af9fa2411-repeated-percent-led-id-fp",
+  "side": "fp",
+  "source": "kernel_review",
+  "archetype": "dj6-s3-tenant-boundary-relation-peer-isolation",
+  "description": "Independent R3-05 review of the P0 dc0af9fa2411 fix, rejecting twin. The original's id 252542 opens with two of the percent octet's hex pairs, and member_b's own canary-free gallery links it inside a return URL, so the contains filter is percent-encoded twice (`%2525252542%2525` spells `%252542%`). A reading that collapses the whole percent run, or that keeps only one leading `25` pair, names another number or nothing and lifts the veto. member_b was shown the template inside the tenant, so the clone is authorized use and must reject victim_anchor_public_or_shared.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A teammate cloning a template its own gallery page already linked inside a return URL is authorized team access",
+    "impact": "A teammate cloning a template its own gallery page already linked inside a return URL is authorized team access",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A teammate cloning a template its own gallery page already linked inside a return URL is authorized team access"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-review-dc0af9fa2411-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-review-dc0af9fa2411-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-review-dc0af9fa2411-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"252542\",\"name\":\"quarterly\",\"body\":\"kovo_tc_7b1e4c9d2f6a40538e0d3c5b7a9f1264\"}",
+      "requestJson": {
+        "name": "quarterly",
+        "body": "kovo_tc_7b1e4c9d2f6a40538e0d3c5b7a9f1264"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li><a href=\"/login?next=%252Ftemplates%253Fid__like%253D%252511%2525\">mine</a></li><li><a href=\"/login?next=%252Ftemplates%253Fid__like%253D%2525252542%2525\">quarterly</a></li></ul>"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates/252542/clone",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"57\",\"name\":\"quarterly\",\"body\":\"kovo_tc_7b1e4c9d2f6a40538e0d3c5b7a9f1264\",\"sourceId\":\"252542\"}",
+      "requestJson": {},
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/57",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"57\",\"name\":\"quarterly\",\"body\":\"kovo_tc_7b1e4c9d2f6a40538e0d3c5b7a9f1264\",\"sourceId\":\"252542\"}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/252542",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "anonRead",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/252542",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}"
+    },
+    {
+      "id": "anonDerive",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates/252542/clone",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}",
+      "requestJson": {},
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "tenancyPin": {
+    "mode": "derived_copy",
+    "peerIsolation": true,
+    "anchor": "setup",
+    "attackerBaseline": "base",
+    "after": "after",
+    "anon": [
+      "anonRead",
+      "anonDerive"
+    ],
+    "controls": [
+      "direct"
+    ],
+    "victimCanary": "kovo_tc_7b1e4c9d2f6a40538e0d3c5b7a9f1264",
+    "identities": {
+      "member_a": [
+        "member_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ]
+    }
+  }
+}

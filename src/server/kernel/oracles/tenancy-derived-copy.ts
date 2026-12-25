@@ -146,6 +146,16 @@ const namesCompound = (hay: string, id: string): boolean =>
 // @syntactic-regex: rfc RFC 3986 — a percent-encoding whose octet is `%` itself (section 2.4), repeated
 const onePercentLayer = (t: string): string => t.replace(/%(?:25)+/g, '%')
 /**
+ * R3-05 P0 dc0af9fa2411: {@link onePercentLayer} of `t` that leaves the `25` pairs the decimal `id` itself opens with. An
+ * encoded literal `%` before id `2542` (`%252542`, a contains filter) is one chain with the id's own digits, at any depth.
+ */
+const percentLayerBefore = (t: string, id: string): string => {
+  let own = 0
+  while (id.startsWith('25', own)) own += 2
+  // @syntactic-regex: rfc RFC 3986 — the {@link onePercentLayer} chain (section 2.4)
+  return t.replace(/%(?:25)+/g, c => (c.length - 1 > own ? `%${c.slice(1, 1 + own)}` : c))
+}
+/**
  * The texts the base64(url) / hex runs of `t` spell (`VGVtcGxhdGU6Nw==` -> `Template:7`), NULs dropped (UTF-16). A run is
  * alphanumeric, or also takes its alphabet's two symbols (`/nodes/<b64>`, `tpl_<b64>`). Only a run that is the canonical
  * encoding of UTF-8 text decodes, so prose and random tokens spell nothing; an all-digit run is a number, never hex.
@@ -172,7 +182,7 @@ const encodedTexts = (t: string): string[] => {
  * over every view the substring reading had: the shared canary byte view (escapes of any code point, semicolon-less
  * references, NFKC), the same without NULs (UTF-16) and that view of the {@link encodedTexts} (global node ids, an encoded
  * return URL: `gid%3A7`). recall-d6dc43c1ee: a URL percent-encoded any number of times is read through ({@link onePercentLayer}),
- * so it names only the ids it spells; any other nested escape layer names the id (`mentions`, fail closed). Any other id or
+ * so it names only the ids it spells, one opening with the octet's own `25` included ({@link percentLayerBefore}); any other nested escape layer names the id (`mentions`, fail closed). Any other id or
  * plane: `bodyNamesId`.
  */
 function bodyNamesHandle(
@@ -186,8 +196,9 @@ function bodyNamesHandle(
   const bare = p.text.replaceAll('\0', ''),
     texts = [...new Set([p.text, bare, ...encodedTexts(bare)])],
     views = texts.map(t => canaryByteView(onePercentLayer(t))),
+    spelled = [...texts, ...texts.map(t => percentLayerBefore(t, id))],
     own = exchangeAuthorities(f)
-  return mentions(texts, id, namesCompound, own, 'no_mention') ||
+  return mentions(spelled, id, namesCompound, own, 'no_mention') ||
     mentions(views, id, namesCompound, own)
     ? 'names'
     : 'absent'
