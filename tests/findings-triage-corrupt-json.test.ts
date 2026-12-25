@@ -4,11 +4,12 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { newProject, newRun } from '../src/domain.ts'
+import { OPERATOR_NOTE_MAX_CHARS } from '../src/server/core/budgets/run-safety-budgets-storage.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 
 const ORIGIN = 'https://triage.example.test'
@@ -171,4 +172,40 @@ test('triageFinding on a well-formed row preserves the body and evidenceIds', t 
   assert.deepEqual(stored.evidenceIds, ['ev-0'])
   assert.equal(stored.title, 'Triage Finding')
   assert.equal(stored.operatorTriage?.status, 'accepted_risk')
+})
+
+test('triage and patch-review notes are redacted, and an over-ceiling note is rejected, never truncated', t => {
+  const { store, findingId } = seedFinding(t)
+  const { run_id: runId } = store.session.client
+    .prepare('SELECT run_id FROM findings WHERE id = ?')
+    .get(findingId) as { run_id: string }
+  const patch = store.findingsRepo.savePatchProposal({
+    runId,
+    findingId,
+    repo: 'app-a',
+    status: 'draft',
+    callerCompatibility: 'attacker_only',
+    diff: '',
+    codeLocations: [],
+    reviewNotes: '',
+  })
+  const writers = [
+    (note: string) =>
+      store.findingsRepo.triageFinding(findingId, { notes: note }).operatorTriage?.notes,
+    (note: string) =>
+      store.findingsRepo.updatePatchProposalReview(patch.id, {
+        status: 'pending',
+        reviewNotes: note,
+      }).reviewNotes,
+  ]
+  const credential = randomBytes(24).toString('hex')
+  for (const write of writers) {
+    const stored = write(` seen with\nAuthorization: Bearer ${credential}`) ?? ''
+    assert.ok(!stored.includes(credential))
+    assert.match(stored, /^seen with/)
+    assert.throws(() => write('n'.repeat(OPERATOR_NOTE_MAX_CHARS + 1)), /the ceiling is 4000/)
+    const full = 'n'.repeat(OPERATOR_NOTE_MAX_CHARS)
+    assert.equal(write(full), full)
+    assert.equal(write('  '), '')
+  }
 })

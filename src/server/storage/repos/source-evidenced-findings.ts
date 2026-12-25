@@ -13,6 +13,7 @@ import { SOURCE_EVIDENCED_EXPORTED_TIER } from '../../../lead.ts'
 import type { SourceEvidencedVerdict } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
+import { storedOperatorNote } from '../operator-note.ts'
 import { sourceEvidencedFindings } from '../schema.ts'
 import {
   SOURCE_EVIDENCED_FINDINGS_TABLE,
@@ -328,7 +329,11 @@ export class SourceEvidencedFindingsRepository {
     const t = sourceEvidencedFindings
     const row = this.source.db
       .update(t)
-      .set({ operatorDisposition: 'dismissed', operatorNote: note, updatedAt: Date.now() })
+      .set({
+        operatorDisposition: 'dismissed',
+        operatorNote: storedOperatorNote(note, `Source-evidenced finding ${findingId}`),
+        updatedAt: Date.now(),
+      })
       .where(and(eq(t.runId, runId), eq(t.id, findingId)))
       .returning()
       .get()

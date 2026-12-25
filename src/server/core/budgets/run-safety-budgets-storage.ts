@@ -7,7 +7,7 @@
 export const FINDING_QUERY_PAGE_ROWS = 500
 
 /**
- * Character ceiling of an operator triage note (verification-lead disposition): a storage-bloat guard. An
+ * Character ceiling of an operator triage note (lead, Tier 3, finding-triage and patch-review notes): a storage-bloat guard. An
  * over-ceiling note is rejected (fail closed), never silently truncated.
  */
 // kovo-cap: physical:OPERATOR_NOTE_MAX_CHARS (stored operator note length; over-ceiling input rejected)

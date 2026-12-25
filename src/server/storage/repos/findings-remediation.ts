@@ -25,6 +25,7 @@ import {
 } from '../../core/dedup/finding-codec.ts'
 import { normalizeFindingSeverityOverride } from '../../../findings-view.ts'
 import { redact, redactExactValues, type NamedSecret } from '../../redact.ts'
+import { storedOperatorNote } from '../operator-note.ts'
 import * as tables from '../schema.ts'
 import type { PatchProposal, RetestRun, Run } from '../store-session.ts'
 import {
@@ -313,7 +314,7 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
               : 'draft'
         const nextNotes =
           input.reviewNotes !== undefined
-            ? redact(input.reviewNotes.trim().slice(0, 4000))
+            ? (storedOperatorNote(input.reviewNotes, `Patch proposal ${existing.id}`) ?? '')
             : existing.reviewNotes
         const now = Date.now()
 
@@ -391,7 +392,7 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
           ),
           notes:
             input.notes !== undefined
-              ? redact(input.notes.trim().slice(0, 4000))
+              ? (storedOperatorNote(input.notes, `Finding ${existingRaw.id}`) ?? '')
               : (prevTriage?.notes ?? ''),
           updatedAt: Date.now(),
         }

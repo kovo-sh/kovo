@@ -17,6 +17,7 @@ import type { AdjudicatedOutcome } from '../src/server/verify/policy-corroborati
 import { repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
@@ -553,6 +554,30 @@ describe('source_evidenced_findings store', () => {
           .get(runId) as { n: number }
       ).n
     assert.deepEqual([count('findings'), count('policy_corroborated_assessments')], [0, 0])
+  })
+
+  it('redacts a credential pasted into the dismissal note before storing it, keeping the prose', async t => {
+    const { storage, runId } = await tier3Store(t)
+    const row = storage.recordSourceEvidencedFinding(
+      runId,
+      subject,
+      minted(replied()),
+      'flash',
+      () => false,
+    )
+    const credential = randomBytes(24).toString('hex')
+    const dismissed = storage.dismissSourceEvidencedFinding(
+      runId,
+      row.id,
+      `guarded upstream, replayed with\nAuthorization: Bearer ${credential}`,
+    )
+    const stored = storage.client
+      .prepare('SELECT operator_note AS note FROM source_evidenced_findings WHERE id = ?')
+      .get(row.id) as { note: string }
+    assert.ok(!stored.note.includes(credential), 'the credential never reaches the run database')
+    assert.match(stored.note, /^guarded upstream, replayed with/)
+    assert.equal(dismissed.operatorNote, stored.note)
+    assert.equal(storage.dismissSourceEvidencedFinding(runId, row.id, '  ').operatorNote, null)
   })
 
   it('a kernel-reject row binds its witness lead; the intake CHECK refuses a board lead carrying wire context', async t => {
