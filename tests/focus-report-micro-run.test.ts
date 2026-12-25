@@ -34,7 +34,11 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { noForkBoot, noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import {
+  noForkBoot,
+  noOpenRounds,
+  unwiredPremiseQuery,
+} from './helpers/kernel-port-test-factory.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 

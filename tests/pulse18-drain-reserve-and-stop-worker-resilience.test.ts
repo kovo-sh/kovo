@@ -45,7 +45,11 @@ import { MAX_PROVIDER_STALL_CREDIT_MS } from '../src/server/run-safety-budgets.t
 import { determineExitCodeFromSarif } from '../scripts/lib/cli-exit-code.ts'
 import { createTier2PollDeadline } from '../scripts/lib/tier2-poll-deadline.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { noForkBoot, noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import {
+  noForkBoot,
+  noOpenRounds,
+  unwiredPremiseQuery,
+} from './helpers/kernel-port-test-factory.ts'
 import { noHostSummary } from './helpers/host-summary.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 

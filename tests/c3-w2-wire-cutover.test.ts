@@ -43,7 +43,11 @@ import {
 } from '../src/server/run-safety-budgets.ts'
 import { createShellExecRunner } from '../worker/shell-exec.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { noForkBoot, noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import {
+  noForkBoot,
+  noOpenRounds,
+  unwiredPremiseQuery,
+} from './helpers/kernel-port-test-factory.ts'
 
 const TARGET = 'http://app-a.test'
 const VIEW = 'app/views/preview.py'

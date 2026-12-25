@@ -12,7 +12,11 @@
  *   - `wait_for_workers` forwards `waitSec` to `pool.wait`; the production provider transport sends
  *     `parallel_tool_calls: true` on tool-bearing requests.
  */
-import { noForkBoot, noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import {
+  noForkBoot,
+  noOpenRounds,
+  unwiredPremiseQuery,
+} from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'

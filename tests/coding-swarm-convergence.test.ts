@@ -10,7 +10,11 @@
  *     Root `message_worker` note reaches its child through the scoped board view at the next turn boundary — never
  *     prepended or rewritten into the cached prefix.
  */
-import { noForkBoot, noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import {
+  noForkBoot,
+  noOpenRounds,
+  unwiredPremiseQuery,
+} from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'

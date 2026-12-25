@@ -242,8 +242,6 @@ export function createProveLogsApi(
       ...(opts.grep === undefined ? {} : { grep: opts.grep }),
     }
     const { reader } = port
-    return project(
-      await heldForDbSnapshot(ctx, ctx.clock, () => reader.read(query, ctx.signal)),
-    )
+    return project(await heldForDbSnapshot(ctx, ctx.clock, () => reader.read(query, ctx.signal)))
   }
 }

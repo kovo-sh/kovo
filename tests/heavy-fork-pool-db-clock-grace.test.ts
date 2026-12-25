@@ -164,6 +164,7 @@ describe('2. the round clock and host instrumentation', () => {
       targetLogs: {
         kind: 'bound',
         reader: {
+          dispose: async () => {},
           read: async query => {
             await new Promise(resolve => setTimeout(resolve, READ_MS))
             const { source = 'server' } = query

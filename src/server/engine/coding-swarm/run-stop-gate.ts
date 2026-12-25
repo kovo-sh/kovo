@@ -238,7 +238,10 @@ export class RunStopGate {
     const deadline = this.runDeadlineMs()
     if (deadline === null) return null
     const { windowMs } = this
-    return deadline - (runDeadlineReserveMs(windowMs, this.forkBootMs()) - runDeadlineReserveMs(windowMs))
+    return (
+      deadline -
+      (runDeadlineReserveMs(windowMs, this.forkBootMs()) - runDeadlineReserveMs(windowMs))
+    )
   }
   /** The run's live deadline (`cfg.deadlineMs` moves with every credited provider stall); `null` without one. */
   private runDeadlineMs(): number | null {

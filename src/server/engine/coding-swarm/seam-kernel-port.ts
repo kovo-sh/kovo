@@ -308,9 +308,7 @@ export function createSeamKernelPort(
     ),
     // Every checkout outcome is recorded against the universe: a refused explore write's lead reads it (`forkFactOf`).
     forkUniverse: recordingForkUniverse(
-      forkBoots.metered(
-        declaredSeamPort('fork_universe', st.seam.v9ForkUniverse, n => st.bump(n)),
-      ),
+      forkBoots.metered(declaredSeamPort('fork_universe', st.seam.v9ForkUniverse, n => st.bump(n))),
       reason =>
         recordSeamEvent(st, 'fork_checkout.unavailable', 'Fork universe checkout unavailable.', {
           reason,

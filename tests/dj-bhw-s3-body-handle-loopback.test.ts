@@ -53,6 +53,8 @@ import type {
   ProveHostCore,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { PreProbeHop } from '../src/server/verify/coding-prove/prove-pre-probe-arms.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
@@ -673,6 +675,7 @@ async function bracketTarget(hop: PreProbeHop): Promise<string | null> {
     ...newRoundExecLedgers(),
     exchanges: [],
     canaries: [],
+    clock: new ProveRoundClock(liveHostRuntime),
     explore: false,
     settlementIntent: { kind: 'tenancy', mode: 'write' },
   } as unknown as RoundState

@@ -9,7 +9,11 @@
  * 4. ex10 / ex11 repeat Round 1 -> Round 2 deterministically, and ex11 echoes a non-numeric divisor verbatim (200)
  *    where formulas are evaluated while the clean twin rejects it.
  */
-import { noForkBoot, noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import {
+  noForkBoot,
+  noOpenRounds,
+  unwiredPremiseQuery,
+} from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
