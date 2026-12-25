@@ -82,6 +82,13 @@ describe('P0 e313416282: an encoded decimal O_b id on the prober baseline proves
       `<a href="/open?next=%2Fnodes%2F${encodeURIComponent(b64('Template:7'))}">q</a>`,
       `<li id="tpl_${b64('010:Template7')}">q</li>`,
       `<li data-node="${b64(JSON.stringify({ type: 'template', id: 7 }))}">q</li>`,
+      // R3-05 review: an escape layer inside the encoded text, and a compound with a word after the id.
+      `<li data-node="${b64('Template%3A7')}">q</li>`,
+      `<li data-node="${Buffer.from('Template%3A7').toString('hex')}">q</li>`,
+      `<a href="/login?rt=${b64('/open?next=%2Ftemplates%2F7')}">q</a>`,
+      `<li data-node="${b64('Template:&#55;')}">q</li>`,
+      `<li data-node="${b64('Template:７')}">q</li>`,
+      '<li id="template7Row">q</li>',
       '<li data-id="&#x37">q</li>',
       '<li data-id="７">q</li>',
     ])
@@ -107,6 +114,10 @@ or ask an administrator for access to additional collections.</p><div style="wid
     const others = [
       b64('Template:17'),
       b64('Template:73'),
+      b64('Template%3A17'),
+      'template17Row',
+      'template71Row',
+      'a7cf',
       Buffer.from('Template:71').toString('hex'),
     ]
     const body = others.map(o => `<li data-node="${o}">q</li>`).join('')

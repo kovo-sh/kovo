@@ -129,14 +129,19 @@ const base64Runs = (t: string): readonly string[] => t.match(/[a-z0-9+/]+/gi) ??
 // @syntactic-regex: rfc RFC 4648 — base64url alphabet runs (section 5)
 const base64urlRuns = (t: string): readonly string[] => t.match(/[a-z0-9_-]+/gi) ?? []
 /**
- * {@link namesHandle}, or the id closing a digit-led compound (`2col7`, `3tpl07`). An all-hex run (`5dbd7`: a hash, the seed's
- * own tail) and a longer number stay unnamed.
+ * {@link namesHandle}, or the id closing a digit-led compound (`2col7`, `3tpl07`) or between the letters of a letter-led one
+ * (`template7Row`). An all-hex run (`5dbd7`, `a7cf`: a hash, the seed's own tail) and a longer number stay unnamed.
  */
 const namesCompound = (hay: string, id: string): boolean =>
   namesHandle(hay, id) ||
-  alnumRuns(hay).some(
-    r => r.endsWith(id) && hasNonHexLetter(r) && endsInLetter(r.slice(0, -id.length)),
-  )
+  alnumRuns(hay).some(r => {
+    const at = r.lastIndexOf(id),
+      end = at + id.length
+    if (at < 0 || !hasNonHexLetter(r)) return false
+    return end === r.length
+      ? endsInLetter(r.slice(0, at))
+      : isStaticSegment(r.slice(end)) && namesHandle(r.slice(0, end), id)
+  })
 /**
  * The texts the base64(url) / hex runs of `t` spell (`VGVtcGxhdGU6Nw==` -> `Template:7`), NULs dropped (UTF-16). A run is
  * alphanumeric, or also takes its alphabet's two symbols (`/nodes/<b64>`, `tpl_<b64>`). Only a run that is the canonical
@@ -162,8 +167,8 @@ const encodedTexts = (t: string): string[] => {
  * parse ceiling) is read as a handle ({@link namesCompound}: `/templates/9`, `data-id="9"`, `[1,2,9]`, never `© 2029` or
  * `19px`), `f`'s own host authority blanked (the origin plane names no object). R3-05 P0 e313416282: the handle is read
  * over every view the substring reading had: the shared canary byte view (escapes of any code point, semicolon-less
- * references, NFKC), the same without NULs (UTF-16) and the {@link encodedTexts} (global node ids). A nested escape layer
- * names it (`mentions`, fail closed). Any other id or plane: `bodyNamesId`.
+ * references, NFKC), the same without NULs (UTF-16) and that view of the {@link encodedTexts} (global node ids, an encoded
+ * return URL: `gid%3A7`). A nested escape layer names it (`mentions`, fail closed). Any other id or plane: `bodyNamesId`.
  */
 function bodyNamesHandle(
   v: FactCustodyView,
@@ -174,11 +179,8 @@ function bodyNamesHandle(
   const p = responseBodyPlane(v, f)
   if (p.kind !== 'text' || !isDecimalIntKey(id)) return bodyNamesId(v, f, id, jsonNames)
   const bare = p.text.replaceAll('\0', ''),
-    views = [...new Set([p.text, bare])].map(canaryByteView)
-  return mentions(views, id, namesCompound, exchangeAuthorities(f)) ||
-    encodedTexts(bare).some(t => namesCompound(t.toLowerCase(), id))
-    ? 'names'
-    : 'absent'
+    views = [...new Set([p.text, bare, ...encodedTexts(bare)])].map(canaryByteView)
+  return mentions(views, id, namesCompound, exchangeAuthorities(f)) ? 'names' : 'absent'
 }
 /** A static path word (`edit`: a letter, then letters, `_` or `-`; the `%`-free pathname is ASCII): never an id. */
 const isStaticSegment = (s: string): boolean =>
