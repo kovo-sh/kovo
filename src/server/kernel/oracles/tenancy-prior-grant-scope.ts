@@ -80,7 +80,7 @@ import {
   type Side,
   sideOf,
 } from '../support/tenancy-grant-scope-helpers.ts'
-import { inertOutsideHop } from '../support/tenancy-inert-role-shell.ts'
+import { inertOutsideHop, ownTenantContainerGrant } from '../support/tenancy-own-tenant-grant.ts'
 import { scopeBareGet } from '../support/bare-object-action-get.ts'
 import { isRefusedExchange } from '../support/canonical-refusal.ts'
 import * as TPR from '../support/tenancy-third-party-reach.ts'
@@ -404,7 +404,10 @@ function outsideGrantOf(
   ctx: () => ScopeCtx,
 ): OutsideGrant {
   if (!TV.isEffectiveGrant(f, ex.isShareOrGrantMutation)) return { kind: 'clear' }
-  if (sameObject || proberIssued(ex, probe)) return { kind: 'vetoes' }
+  if (sameObject) return { kind: 'vetoes' }
+  if (ownTenantContainerGrant(ex, ctx(), grantRedeemed, TV.isEffectiveGrant))
+    return { kind: 'clear' }
+  if (proberIssued(ex, probe)) return { kind: 'vetoes' }
   if (inertOutsideHop(ex, f, ctx())) return { kind: 'clear' }
   if (normStr(ex.actorTenant) !== normStr(owner)) {
     const reach = TPR.thirdPartyReachOf(ex, f, ctx())

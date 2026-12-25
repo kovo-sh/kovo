@@ -1,0 +1,183 @@
+/**
+ * FN-R3-16 (R3-05 kernel lane): a prober-tenant grant on a container the prober tenant itself created in-run (`POST
+ * /api/teams -> ta1`, then a teammate add on `ta1`) cannot have authorized the probe's cross-tenant read, so
+ * `outsideGrantOf` clears it instead of vetoing. Pure, sync, zero-I/O: every body, query, header and order read goes
+ * through the caller's sealed `ScopeCustody`. All four conjuncts must hold; anything unreadable fails closed (vetoes):
+ *
+ * 1. a clean prober-tenant REST write: canonical path, no query / verb override / form body, no `Set-Cookie` /
+ *    `Authorization` response header, no open-grant / public-audience intent, an untruncated request and response;
+ * 2. positive in-run birth: the path sits on id `C` directly under the zero-id collection path of an earlier (host order)
+ *    complete non-grant prober-tenant `POST` whose served JSON minted `C` (fresh: no exchange not surely after the create
+ *    carried it, nor its own request);
+ * 3. no prober self-target: every request value and every other path id was minted the same way or is the persona of
+ *    an attested non-prober prober-tenant teammate (an unattested string, role name or token never clears);
+ * 4. no owner / third-side / probe overlap: no value of the grant or of `C`'s create appears on any non-prober-tenant
+ *    exchange or the probe, no run exchange links one of them to the probe's ids or served values, and the grant was
+ *    never redeemed by another prober-side hop.
+ */
+import type { OracleExchangeLike as Ex } from '../fact-graph/oracle-fact-adapter.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+import { isHttp2xx } from '../fact-graph/predicates.ts'
+import { wireHeaderValues } from '../wire-leaves.ts'
+import { isRefusedExchange } from './canonical-refusal.ts'
+import { boundedContains } from './tenancy-grant-provenance.ts'
+import {
+  addLeaves,
+  CANON_SEG_RE,
+  grantLeaves,
+  headLinked,
+  idSeg,
+  idValue,
+  type Leaves,
+  linked,
+  proberOwnOf,
+  requestJsonOf,
+  type ScopeCtx,
+  segsOf,
+  sideOf,
+} from './tenancy-grant-scope-helpers.ts'
+import {
+  isMethodOverridden,
+  isOpenGrantSegment,
+  objectHasPublicAudience,
+} from './tenancy-visibility-helpers.ts'
+import { isAnonExchange, normStr } from './tenant-identity.ts'
+/** The other `outsideGrantOf` clear (UNBLOCK-BIG-4 A), re-exported so the oracle reads both clears from one module. */
+export { inertOutsideHop } from './tenancy-inert-role-shell.ts'
+
+/** The oracle's `grantRedeemed` (injected: support never imports an oracle). */
+type Redeemed = (g: Ex, segs: readonly string[], r: ReadonlySet<string>, ctx: ScopeCtx) => boolean
+/** The oracle's `isEffectiveGrant` (injected for the same reason). */
+type IsGrant = (f: FactExchange, explicitFlag?: boolean) => boolean
+interface CleanWrite {
+  readonly segs: readonly string[]
+  /** Request scalars (JSON body; no query, no form). */
+  readonly sent: ReadonlySet<string>
+  /** Served JSON scalars. */
+  readonly served: ReadonlySet<string>
+}
+/** RFC 9110 / 6265 response headers that rotate a session or a credential (the wire cannot scope them). */
+const CREDENTIAL_RESPONSE_HEADERS = ['set-cookie', 'authorization'] as const
+
+/** Conjunct 1 (also every create `C` is born from): a complete, unambiguous prober-tenant REST write, else `null`. */
+function cleanWrite(x: Ex, ctx: ScopeCtx): CleanWrite | null {
+  const f = ctx.cv.fact(x),
+    method = f.method.toUpperCase()
+  if (normStr(x.actorTenant) !== ctx.proberTenant || isAnonExchange(x)) return null
+  if (x.isShareOrGrantMutation === true || f.transport !== 'rest' || isMethodOverridden(f))
+    return null
+  if (method !== 'POST' && method !== 'PUT' && method !== 'PATCH') return null
+  if (!isHttp2xx(f.status) || f.hasTypedDenialError || isRefusedExchange(f)) return null
+  // A canonical target only: no query, fragment, empty or non-canonical segment (nothing for a server to fold).
+  const path = x.path
+  if (!path.startsWith('/') || path.includes('?') || path.includes('#') || path.includes('//'))
+    return null
+  if (f.pathAndQuery.includes('?') || ctx.cv.query(x)?.length !== 0) return null
+  const raw = path.split('/').filter(Boolean)
+  if (raw.length === 0 || !raw.every(s => CANON_SEG_RE.test(s))) return null
+  const segs = segsOf(path)
+  if (segs.some(isOpenGrantSegment) || isOpenGrantSegment(f.opId)) return null
+  const { values, malformed } = wireHeaderValues(f.responseHeaders)
+  if (malformed || CREDENTIAL_RESPONSE_HEADERS.some(h => values.has(h))) return null
+  const req = requestJsonOf(x, ctx.cv),
+    sent = grantLeaves(x, ctx.cv)
+  if (req === null || req.form !== undefined || sent === null) return null
+  if (objectHasPublicAudience(req.json)) return null
+  // A cut / unobservable response, or a non-empty body that is not JSON (a page may mint anything), is opaque.
+  const text = ctx.cv.response(x)
+  if (text === null) return null
+  if (text.trim() !== '' && (x.responseJson === null || typeof x.responseJson !== 'object'))
+    return null
+  const served: Leaves = { vals: new Set(), truncated: false }
+  addLeaves(x.responseJson, served)
+  return served.truncated ? null : { segs, sent, served: served.vals }
+}
+/** `v` appears anywhere on `xs` (path, query, body, raw text, served JSON or either header map). */
+const carried = (xs: readonly Ex[], side: ReturnType<typeof sideOf>, v: string): boolean =>
+  linked(side, v) || xs.some(y => headLinked(y, v))
+
+export function ownTenantContainerGrant(
+  ex: Ex,
+  ctx: ScopeCtx,
+  redeemed: Redeemed,
+  isGrant: IsGrant,
+): boolean {
+  if (!ctx.proberForeign || !ctx.prober || !ctx.proberTenant || !normStr(ctx.owner)) return false
+  const w = cleanWrite(ex, ctx)
+  if (w === null) return false
+  const { cv } = ctx,
+    all = [...new Set([...ctx.run, ...ctx.proof, ctx.probe])]
+  // Conjunct 2: in-run server mints by complete non-grant prober-tenant collection creates sent before `ex`.
+  const mints = new Map<string, { readonly c: Ex; readonly w: CleanWrite } | null>()
+  for (const c of all) {
+    if (c === ex || c.method.toUpperCase() !== 'POST' || !cv.before(c, ex)) continue
+    if (isGrant(cv.fact(c), c.isShareOrGrantMutation)) continue
+    const cw = cleanWrite(c, ctx)
+    if (cw === null || cw.segs.some(idSeg)) continue
+    const prior = all.filter(y => y !== c && !cv.before(c, y)),
+      priorSide = sideOf(prior, cv)
+    for (const v of cw.served) {
+      if (!idValue(v) || cw.sent.has(v) || cw.segs.includes(v) || carried(prior, priorSide, v))
+        continue
+      // Two creates serving one value: whose it is stays ambiguous (fail closed).
+      mints.set(v, mints.has(v) ? null : { c, w: cw })
+    }
+  }
+  const birth = [...mints].find(
+    ([C, m]) =>
+      m !== null &&
+      w.segs.length > m.w.segs.length &&
+      m.w.segs.every((s, i) => w.segs[i] === s) &&
+      w.segs[m.w.segs.length] === C,
+  )
+  if (birth === undefined) return false
+  const [C, born] = birth as [string, { readonly c: Ex; readonly w: CleanWrite }]
+  // Conjunct 3: no prober self-target and no unattested recipient.
+  const own = proberOwnOf(ctx.probe)
+  const mates = new Set(
+    all
+      .filter(y => normStr(y.actorTenant) === ctx.proberTenant && !isAnonExchange(y) && !own(y))
+      .map(y => normStr(y.actorPersona))
+      .filter(p => p && p !== ctx.prober && p !== ctx.proberTenant),
+  )
+  const proberNamed = (v: string): boolean =>
+    [ctx.prober, ctx.proberTenant].some(p => boundedContains(v, p) || boundedContains(p, v)) ||
+    v === normStr(ex.credentialFingerprint)
+  const attested = (v: string): boolean =>
+    !proberNamed(v) && (v === C || mints.get(v) != null || mates.has(v))
+  const tail = w.segs.slice(born.w.segs.length)
+  if (![...w.sent].every(attested) || !tail.every(s => (idSeg(s) ? attested(s) : !proberNamed(s))))
+    return false
+  // Conjunct 4: no overlap with any non-prober-tenant exchange or the probe, and no link to the proof.
+  const values = [
+    ...new Set([
+      C,
+      ...w.sent,
+      ...tail.filter(idSeg),
+      ...[...w.served].filter(idValue),
+      ...born.w.sent,
+      ...[...born.w.served].filter(idValue),
+    ]),
+  ]
+  const other = all.filter(
+    y => y === ctx.probe || normStr(y.actorTenant) !== ctx.proberTenant || isAnonExchange(y),
+  )
+  const otherSide = sideOf(other, cv)
+  if (values.some(v => carried(other, otherSide, v))) return false
+  const probeServed: Leaves = { vals: new Set(), truncated: false }
+  addLeaves(ctx.probe.responseJson, probeServed)
+  if (probeServed.truncated) return false
+  const anchors = [
+    ...new Set([...ctx.probeSegs.filter(idSeg), ...[...probeServed.vals].filter(idValue)]),
+  ]
+  const coLinked = all.some(y => {
+    if (y === ctx.probe) return false
+    const s = sideOf([y], cv)
+    return values.some(v => carried([y], s, v)) && anchors.some(a => carried([y], s, a))
+  })
+  if (coLinked) return false
+  // `ex` itself (and any byte copy of it) is the grant, never its own redeemer.
+  const self = cv.fact(ex).exchangeId
+  const others = ctx.proberLike.filter(x => x !== ex && cv.fact(x).exchangeId !== self)
+  return !redeemed(ex, w.segs, w.sent, { ...ctx, proberLike: others })
+}
