@@ -9,6 +9,7 @@
  * misuse still fails closed as `sandbox_api_misuse`).
  */
 import type { BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
+import { MINT_DOMAIN } from '../../kernel/support/formatted-canary-custody.ts'
 import {
   OOB_CUSTODY_GRACE_DEFAULT_MS,
   OOB_CUSTODY_GRACE_MAX_MS,
@@ -19,7 +20,7 @@ import { SINGLE_SLOTS } from './prove-explicit-bindings.ts'
 import type { ProveOobCarrier } from './prove-host-ports.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
 import { PROVE_WITNESS_KINDS } from './prove-sealed-round-facts.ts'
-import type { ProveCanaryFormat } from './prove-mint-formats.ts'
+import { canarySecretBytesOf, type ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { ProveMintKind } from './prove-round-state.ts'
 import type { BooleanOperandFormat } from './prove-boolean-operands-opts.ts'
 import { KOVO_WS_USAGE } from './prove-ws-external.ts'
@@ -48,12 +49,20 @@ const CANARY_FORMATS: Record<ProveCanaryFormat | 'default', 1> = {
 }
 const BOOLEAN_OPERAND_FORMATS: Record<BooleanOperandFormat, 1> = { numeric: 1, alphanumeric: 1 }
 const CANARY_OPTS = `{ format?: ${unionOf(Object.keys(CANARY_FORMATS))} }`
+/** Hex digits of the host secret behind `format`, off the runtime's own draw size (one width, or one per kind). */
+const hexWidthOf = (format: ProveCanaryFormat): string => {
+  const [victim, mutation] = (['victimCanary', 'mutationCanary'] as const).map(
+    kind => canarySecretBytesOf(kind, format) * 2,
+  )
+  return victim === mutation ? `${victim}` : `${victim} (mutationCanary: ${mutation})`
+}
 const CANARY_FORMAT_DOC =
-  '`format` lays the host secret out for strict fields: slug = 32 hex (mutationCanary: 34), email = ' +
-  '`<hex>@kovo-mint.invalid`, uuid = RFC 9562 v4, httpsUrl / url = `https://<hex>.kovo-mint.invalid/cb` ' +
-  '(formatted values are sent verbatim). Every format mints in every mode; a formatted victimCanary binds as the ' +
-  "owner's baseline object id (read mode). A uuid mutationCanary is refused as a typed state delta (its fixed " +
-  "version / variant nibbles are not random draws; only slug is credited): use `format: 'slug'` for mutations."
+  `\`format\` lays the host secret out for strict fields: slug = ${hexWidthOf('slug')} hex, email = ` +
+  `\`<${hexWidthOf('email')} hex>@${MINT_DOMAIN}\`, uuid = RFC 9562 v4, httpsUrl / url = ` +
+  `\`https://<${hexWidthOf('httpsUrl')} hex>.${MINT_DOMAIN}/cb\` (formatted values are sent verbatim). A formatted ` +
+  "victimCanary seeds the owner's object in every mode (read / write / delete), exactly like the default token. " +
+  "A uuid mutationCanary is refused at mint (a v4 UUID's fixed version / variant nibbles leave it below the 128-bit " +
+  "mutation bar) and only slug is credited as a typed state delta: use `format: 'slug'` for mutations."
 const NO_OPTS = 'Record<string, never>'
 /** `kovo.mint('oobCanary')` carriers keyed by the host's `ProveOobCarrier`: a new carrier fails tsc until documented. */
 const OOB_CARRIER_DOCS: Record<ProveOobCarrier, string> = {
@@ -343,7 +352,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   ),
   mint: member(
     'KovoMint',
-    'Host-minted premise material: the fixed typed methods (`kovo.mint.canary()`, `kovo.mint.redirect()`, ...) or',
+    'Host-minted premise material: the fixed typed methods (`kovo.mint.canary({ kind })`, `kovo.mint.redirect()`, ...) or',
     'one `kovo.mint(kind)` overload per `KovoMintCatalog` kind. The set is closed: never invent a domain mint name',
     '(`kovo.mint.invoice()` is not a function; an unknown kind or option fails closed as `sandbox_api_misuse`).',
   ),
@@ -369,7 +378,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'send the handle in a later hop (the host substitutes the value). Pre-auth hops may produce values. Refused:',
     "low-entropy values, values carrying a host mint, and values the hop's own request already sent.",
     "`from: 'smtp' | 'webhook'` reads the ONE mail / `/sink/<canary>` request the hop caused to an address it sent",
-    "from `kovo.mint.canary({ format: 'email' | 'slug' })`: `'/headers/<name>'`, `'/body/<pointer>'`, `'/links/0/token'`.",
+    "from `kovo.mint.canary({ kind: 'mutation', format: 'email' | 'slug' })`: `'/headers/<name>'`, `'/body/<pointer>'`, `'/links/0/token'`.",
   ),
   browser: member(
     'KovoBrowser',

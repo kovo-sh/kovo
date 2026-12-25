@@ -7,12 +7,15 @@
  *   - topology: a tenancy write / delete / secondary-FK / derived-copy mode on a run with no owner principal
  *     (< 2 tenants and no same-tenant peer pair); tenancy `read` always passes (anonymous probes);
  *   - compile: a script V8 cannot compile on the rounds' exact compile path;
- *   - SDK surface: `kovo.d.ts` misuse `tsc --strict` proves (an unknown `kovo` member or a missing required SDK argument,
- *     `prove-ts-preflight.ts`); every other strict diagnostic rides the refusal only as an advisory line.
- * Everything else (unknown non-SDK names, strictness, missing arms) is the round's own runtime error or the kernel's
+ *   - SDK surface: `kovo.d.ts` misuse `tsc --strict` proves (an unknown `kovo` member or a missing required SDK argument)
+ *     and an unguarded call of a name the sandbox realm does not define (`setTimeout`, `new AbortController()`),
+ *     `prove-ts-preflight.ts`; every other strict diagnostic is an advisory line of the refusal, or of the round's own
+ *     later `script_error` ({@link preflightAdvisoriesOf}).
+ * Everything else (strictness, missing arms) is the round's own runtime error or the kernel's
  * raw rejection facts. `proofRegistryContractOf` is the `dryRun` view: the (oracle, mode) registry contract verbatim.
  */
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { compileProveScript, scriptLineOf } from './prove-explore.ts'
@@ -27,6 +30,8 @@ import {
 import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
 import {
   preflightProofTypeScript,
+  type TsPreflightFinding,
+  type TsPreflightHardError,
   type TsPreflightResult,
   tsPreflightLineOf,
 } from './prove-ts-preflight.ts'
@@ -201,24 +206,70 @@ function syntaxDiagnostic(input: ProofScriptInput, err: SyntaxError): ProveDiagn
   }
 }
 
-/** The `kovo.d.ts` misuse refusal: every hard error, then each advisory warning (never refused on its own). */
+const advisoryLineOf = (w: TsPreflightFinding): string =>
+  `advisory (not refused): ${tsPreflightLineOf(w)}`
+
+/**
+ * The preflight's advisory warnings as rejection detail lines of a round whose script threw (`script_error`): the static
+ * check admitted the script, but its warnings often name the line that threw. `[]` for any other rejection.
+ */
+export function preflightAdvisoriesOf(script: string, reasonCode: string): readonly string[] {
+  return reasonCode === 'script_error'
+    ? preflightProofTypeScript(script).warnings.map(advisoryLineOf)
+    : []
+}
+
+/** Timer globals an author reaches for to wait: the realm has none, the host-run poll is `kovo.settle`. */
+const TIMER_GLOBALS: ReadonlySet<string> = new Set(['setTimeout', 'setInterval'])
+
+/** The headline, contract and repair of the first hard error. */
+function hardErrorTextOf(e: TsPreflightHardError): {
+  readonly lead: string
+  readonly expected: string
+  readonly repair: string
+} {
+  switch (e.kind) {
+    case 'sdk_misuse':
+      return {
+        lead: 'kovo.d.ts misuse',
+        expected: 'every kovo.* member and call arity exactly as /kovo-sdk/kovo.d.ts declares it',
+        repair: 'fix the kovo.* call against /kovo-sdk/kovo.d.ts',
+      }
+    case 'undefined_global':
+      return {
+        lead: 'ReferenceError',
+        expected:
+          'only globals the proof-script realm defines (kovo, afterEach, console and the Web classes of ' +
+          '/kovo-sdk/kovo.d.ts; no timers, no DOM window, no Node modules)',
+        repair: TIMER_GLOBALS.has(e.name)
+          ? `replace ${e.name} with \`await kovo.settle(() => kovo.http(persona, url))\`: the host re-runs the read ` +
+            'until it converges (no sleeps)'
+          : `remove the ${e.name} call (probe an optional global with \`typeof ${e.name}\`)`,
+      }
+    default:
+      return assertNever(e)
+  }
+}
+
+/** The static refusal: every hard error, then each advisory warning (never refused on its own). */
 function sdkMisuseDiagnostic(
   input: ProofScriptInput,
   checked: Extract<TsPreflightResult, { ok: false }>,
 ): ProveDiagnostic {
   const [first] = checked.hardErrors
+  const { lead, expected, repair } = hardErrorTextOf(first)
   const source = input.script.split('\n')[first.at.line - 1]?.trim()
   return {
     code: 'script_error',
     observed:
-      `preflight: kovo.d.ts misuse at line ${first.at.line}:${first.at.column}: ${first.message}; ` +
+      `preflight: ${lead} at line ${first.at.line}:${first.at.column}: ${first.message}; ` +
       'no round ran, no request sent',
-    expected: 'every kovo.* member and call arity exactly as /kovo-sdk/kovo.d.ts declares it',
+    expected,
     fix: [
       ...(source ? [`line ${first.at.line}: ${source}`] : []),
       ...checked.hardErrors.slice(1).map(tsPreflightLineOf),
-      ...checked.warnings.map(w => `advisory (not refused): ${tsPreflightLineOf(w)}`),
-      `fix the kovo.* call against /kovo-sdk/kovo.d.ts, then re-run ${proveCommandOf(input.oracle)}`,
+      ...checked.warnings.map(advisoryLineOf),
+      `${repair}, then re-run ${proveCommandOf(input.oracle)}`,
     ],
     errorLine: first.at.line,
     errorColumn: first.at.column,
@@ -226,7 +277,7 @@ function sdkMisuseDiagnostic(
 }
 
 /**
- * Static pre-flight of a `--prove` call; `null` when no call-shape, compile or `kovo.d.ts` misuse fact refuses it. Never touches the
+ * Static pre-flight of a `--prove` call; `null` when no call-shape, compile, `kovo.d.ts` misuse or undefined-global fact refuses it. Never touches the
  * target, the broker, the mint oracle or a route-family lease (the caller has validated `oracle` / `script` are
  * strings).
  */

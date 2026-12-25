@@ -1,5 +1,5 @@
 /**
- * Typed `kovo.mint.*` methods (`layer: verify`): `kovo.mint.canary()`, `.origin()`, `.redirect({ format })`,
+ * Typed `kovo.mint.*` methods (`layer: verify`): `kovo.mint.canary({ kind })`, `.origin()`, `.redirect({ format })`,
  * `.password(user)`, `.callback({ reply? })`, `.file({ webRoot })`, `.expr()`, `.boolean({ baseValue })`,
  * `.membershipDecoy({ permutes })`.
  *
@@ -27,7 +27,7 @@ type TypedCanaryKind = keyof typeof CANARY_KIND_ALIASES
 export const TYPED_CANARY_KINDS = Object.keys(CANARY_KIND_ALIASES) as readonly TypedCanaryKind[]
 
 /**
- * Typed method -> the keyed mint kind it plants (`canary` resolves through its `kind` option, default `mutation`).
+ * Typed method -> the keyed mint kind it plants (`canary` resolves through its required `kind` option).
  * A method added here without a runtime arm fails tsc via `TypedMintMethods`.
  */
 const TYPED_MINT_METHOD_KINDS = {
@@ -42,8 +42,6 @@ const TYPED_MINT_METHOD_KINDS = {
   membershipDecoy: 'membershipDecoy',
 } as const satisfies Record<string, ProveMintKind | 'canary'>
 export type TypedMintMethod = keyof typeof TYPED_MINT_METHOD_KINDS
-
-const DEFAULT_CANARY_KIND: TypedCanaryKind = 'mutation'
 
 /**
  * `kovo.mint.redirect({ format })` spellings of ONE host-minted `redirectCanary` origin (`https://<host>`): `url` is the
@@ -74,7 +72,7 @@ const isCanaryKind = (k: unknown): k is TypedCanaryKind =>
 
 const USAGE: Readonly<Record<TypedMintMethod, string>> = {
   canary:
-    "kovo.mint.canary(opts?: { kind?: 'owner' | 'mutation'; format?: 'slug' | 'email' | 'uuid' | 'httpsUrl' | 'url' })",
+    "kovo.mint.canary({ kind: 'owner' | 'mutation'; format?: 'slug' | 'email' | 'uuid' | 'httpsUrl' | 'url' })",
   origin: 'kovo.mint.origin()',
   redirect: "kovo.mint.redirect(opts?: { format?: 'url' | 'protocolRelative' | 'host' })",
   password: 'kovo.mint.password(persona: string)',
@@ -146,10 +144,12 @@ type TypedMintMethods = { readonly [M in TypedMintMethod]: (...args: unknown[]) 
 function typedMintMethods(mint: ProveKeyedMint): TypedMintMethods {
   return {
     canary: (raw?: unknown) => {
-      const { kind = DEFAULT_CANARY_KIND, ...rest } = optionsOf('canary', raw, false)
+      const { kind, ...rest } = optionsOf('canary', raw, true)
       if (!isCanaryKind(kind)) {
         throw new ProveSandboxApiMisuseError(
-          `kovo.mint.canary: unknown kind ${JSON.stringify(kind)}`,
+          kind === undefined
+            ? "kovo.mint.canary: pass kind: 'owner' (the owner's seed) or 'mutation' (the probe's write value)"
+            : `kovo.mint.canary: unknown kind ${JSON.stringify(kind)}`,
           USAGE.canary,
         )
       }

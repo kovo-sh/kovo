@@ -32,6 +32,7 @@ import {
   CANONICAL_PROVE_ORACLES,
   describeOracles,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { canarySecretBytesOf } from '../src/server/verify/coding-prove/prove-mint-formats.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
@@ -118,19 +119,20 @@ function compile(files: Readonly<Record<string, string>>): string[] {
 describe('kovo.d.ts proof-script SDK contract', () => {
   const dts = renderKovoSdkDts()
 
-  it('documents formatted canaries: every format, the mutation default kind, and the uuid delta refusal', () => {
+  it('documents formatted canaries: every format at its runtime width, the required kind, and the uuid mutation refusal', () => {
     const flat = dts.replace(/\s*\n\s*\*\s*/g, ' ')
+    for (const kind of ['victimCanary', 'mutationCanary'] as const) {
+      const width = (format: 'slug' | 'email' | 'httpsUrl') => canarySecretBytesOf(kind, format) * 2
+      assert.ok(flat.includes(`slug = ${width('slug')} hex`), kind)
+      assert.ok(flat.includes(`email = \`<${width('email')} hex>@`), kind)
+      assert.ok(flat.includes(`\`https://<${width('httpsUrl')} hex>.`), kind)
+    }
+    assert.match(flat, /formatted victimCanary seeds the owner's object in every mode/)
+    assert.doesNotMatch(flat, /baseline object id \(read mode\)/)
+    assert.match(flat, /A uuid mutationCanary is refused at mint .*use `format: 'slug'`/)
     assert.match(
       flat,
-      /Every format mints in every mode; a formatted victimCanary binds as the owner's baseline/,
-    )
-    assert.match(
-      flat,
-      /A uuid mutationCanary is refused as a typed state delta .*use `format: 'slug'`/,
-    )
-    assert.match(
-      flat,
-      /`kind: 'mutation'` \(default\).*the value an owner plants in `victimSetup` takes `\{ kind: 'owner' \}`/,
+      /`kind` is required: `'owner'` = .*the value an owner plants in `victimSetup`/,
     )
     const mintDoc =
       renderProveSdkDocs().find(d => d.file === '03-mint-and-handles.md')?.markdown ?? ''
@@ -197,6 +199,8 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         console.log('typed2', [kovo.mint.origin(), kovo.mint.redirect(), kovo.mint.expr({ template: '{a}*{b}' }).expr])
         // @ts-expect-error: the inert twin is always .inertUrl (never the probe carrier)
         kovo.mint.callback({ carrier: 'inert' })
+        // @ts-expect-error: a canary names its kind
+        kovo.mint.canary()
         // @ts-expect-error: canary kinds are owner / mutation (or their keyed aliases)
         kovo.mint.canary({ kind: 'admin' })
         // @ts-expect-error: the typed mint set is closed (no invented domain mint names)

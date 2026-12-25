@@ -11,8 +11,8 @@
  *   - `httpsUrl` / `url` — `https://<hex>.kovo-mint.invalid/cb` (a reserved, never-resolvable host).
  * Formatted mints are self-substituting (handle === plaintext), so the value the script sends is byte-identical to the
  * value a readback echoes (exact leaf equality holds). They carry no kernel seed prefix: a formatted mint's ledger
- * record carries its host draw ({@link formattedDrawOf}) instead, so a 128-bit slug / email / httpsUrl victimCanary
- * settles as a `victim_seed` in every mode ({@link isSeedVictimMint}); a v4 uuid stays a read-mode baseline id.
+ * record carries its host draw ({@link formattedDrawOf}) instead, so a slug / email / httpsUrl / uuid victimCanary
+ * settles as a `victim_seed` in every mode ({@link isSeedVictimMint}).
  */
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import {

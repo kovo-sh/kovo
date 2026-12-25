@@ -107,8 +107,7 @@ function probeDeniedNote(exchanges: readonly RecordedProveExchange[]): string {
  *   - the seed was sent only by an authenticated persona with no configured tenant
  *     (`victim_owner_not_tenant_attributed`);
  *   - the seed was sent, but only anonymously or under the `probe` tag (`victim_canary_not_owner_sent`);
- *   - no seed mint at all, or only a formatted mint below the seed bar (a read-mode baseline id only), with
- *     no bound `adoptRecordedValue` value (`missing_host_victim_canary`); the hint names `kovo.mint` /
+ *   - no seed mint at all, with no bound `adoptRecordedValue` value (`missing_host_victim_canary`); the hint names `kovo.mint` /
  *     `adoptRecordedValue`, never host id observation.
  * Every hint appends `probe_already_denied` when the round's `probe` already answered 401 / 403.
  */
@@ -126,8 +125,7 @@ function missingVictimHop(
   exchanges: readonly RecordedProveExchange[],
   mode: TenancyHintMode,
 ): { readonly reasonCode: MissingOwnerCanaryCode; readonly hint: string } {
-  const victims = canaries.filter(c => c.kind === 'victimCanary')
-  const seeds = victims.filter(isSeedVictimMint)
+  const seeds = canaries.filter(isSeedVictimMint)
   const carriesSeed = (e: RecordedProveExchange) =>
     seeds.some(c => e.usedHandles.includes(c.handle))
   const mangledSetups = exchanges.filter(
@@ -142,11 +140,9 @@ function missingVictimHop(
         `${strictFieldAdvice(mode)}.`,
     }
   }
-  const formatted = victims.filter(c => !isSeedVictimMint(c))
-  // Any one transmitted anchor mint moves the break past this hop: an unused extra mint is never the cause.
-  const anchors = seeds.length > 0 ? seeds : victims
+  // Any one transmitted seed mint moves the break past this hop: an unused extra mint is never the cause.
   const sent = (c: ProveCanaryMint) => exchanges.some(e => e.usedHandles.includes(c.handle))
-  if (anchors.length > 0 && !anchors.some(sent)) {
+  if (seeds.length > 0 && !seeds.some(sent)) {
     return {
       reasonCode: 'victim_canary_handle_not_transmitted',
       hint:
@@ -200,25 +196,18 @@ function missingVictimHop(
       (mode === 'write' ? '' : mutationSeedKindLine(canaries, exchanges)) +
       (mode === 'delete' ? deleteSeedPairLine(canaries, exchanges) : '') +
       ineligibleTargetedIdNote(exchanges) +
-      (formatted.length > 0 && mode !== 'read'
-        ? `A formatted victimCanary below the seed bar never binds in ${mode} mode: ${strictFieldAdvice(mode)}.`
-        : formatted.length > 0
-          ? 'A formatted victimCanary below the seed bar binds as a baseline object id (read mode only) once the ' +
-            'tenant-owner persona sends it outside the probe in an authenticated 2xx exchange (kovo.bind({ victimSetup: ' +
-            'res })) and reads the object back (kovo.bind({ beforeRead: res })); the cross-tenant kovo.diff probe arm ' +
-            'must then target it in its path, query, or JSON body.'
-          : mode === 'write'
-            ? `Recipe (no canary): ${WRITE_RECIPE}.`
-            : 'Recipe: mint a canary via kovo.mint("victimCanary"), have the victim-tenant owner persona write it into a ' +
-              'text field of an object it owns in a 2xx setup (kovo.bind({ victimSetup: res })), then probe that object ' +
-              'cross-tenant (the kovo.diff probe arm). Read mode without a mint: target, from the probe arm, the object ' +
-              "id the owner's authenticated 2xx response returned; the host binds it by firstSight (it never guesses ids)."),
+      (mode === 'write'
+        ? `Recipe (no canary): ${WRITE_RECIPE}.`
+        : 'Recipe: mint a canary via kovo.mint("victimCanary"), have the victim-tenant owner persona write it into a ' +
+          'text field of an object it owns in a 2xx setup (kovo.bind({ victimSetup: res })), then probe that object ' +
+          'cross-tenant (the kovo.diff probe arm). Read mode without a mint: target, from the probe arm, the object ' +
+          "id the owner's authenticated 2xx response returned; the host binds it by firstSight (it never guesses ids)."),
   }
 }
 
 /**
- * No victimCanary at all, but a minted `mutationCanary` rode a `victimSetup` send: the script most likely took the
- * `kovo.mint.canary()` default (`kind: 'mutation'`) for the owner's seed. Names the step and the `kind: 'owner'` fix.
+ * No victimCanary at all, but a minted `mutationCanary` rode a `victimSetup` send: the script planted the probe's
+ * write value as the owner's seed. Names the step and the `kind: 'owner'` fix.
  */
 function mutationSeedKindLine(
   cs: readonly ProveCanaryMint[],
@@ -232,7 +221,7 @@ function mutationSeedKindLine(
   if (setups.length === 0) return ''
   return (
     `victimSetup ${setups.map(e => stepOf(xs, e)).join(', ')} sent a mutationCanary, not an owner seed: ` +
-    "kovo.mint.canary() defaults to kind: 'mutation'. Mint the owner's value with kovo.mint.canary({ kind: 'owner' }) " +
+    "kind: 'mutation' is the probe's write value. Mint the owner's value with kovo.mint.canary({ kind: 'owner' }) " +
     "(= kovo.mint('victimCanary')).\n"
   )
 }

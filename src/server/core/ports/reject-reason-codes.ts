@@ -67,6 +67,18 @@ const REJECT_REASON_CODE_TABLE = Object.freeze({
   // Universal `kovo-run --prove` set settlement (no declared oracle): >= 2 oracle ids confirmed / no candidate oracle.
   ambiguous_multi_oracle: true,
   universal_no_candidate: true,
+  // Pre-kernel host glue (`verify/leads/reject-codes/host.ts`): the owner setup / canary plumbing, the settlement
+  // transport, the quiet window or a throttle broke the round before a kernel could judge its claim.
+  victim_canary_handle_not_transmitted: true,
+  setup_rejected_non2xx: true,
+  victim_owner_not_tenant_attributed: true,
+  victim_canary_not_owner_sent: true,
+  missing_host_victim_canary: true,
+  settlement_transport_error: true,
+  quiesce_lease_contested: true,
+  selector_undecodable: true,
+  throttled_429: true,
+  throttled_503: true,
 } as const)
 
 export type RejectReasonCode = keyof typeof REJECT_REASON_CODE_TABLE

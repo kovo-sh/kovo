@@ -29,7 +29,7 @@ const CANARY_KIND_MINTS = {
   mutationCanary: 'mutationCanary',
 } as const satisfies Record<(typeof TYPED_CANARY_KINDS)[number], ProveMintKind>
 
-/** The keyed kind a typed method plants given its literal canary `kind` (default `mutation`); `null`: unknown. */
+/** The keyed kind a typed method plants given its literal canary `kind`; `null`: unknown, or a canary without its required `kind`. */
 function typedMintKindOf(
   method: string,
   canaryKind: { readonly kind: 'absent' } | { readonly kind: 'literal'; readonly value: string },
@@ -37,7 +37,8 @@ function typedMintKindOf(
   if (!Object.hasOwn(TYPED_MINT_METHOD_KINDS, method)) return null
   const mapped = TYPED_MINT_METHOD_KINDS[method as TypedMintMethod]
   if (mapped !== 'canary') return mapped
-  const k = canaryKind.kind === 'absent' ? 'mutation' : canaryKind.value
+  if (canaryKind.kind === 'absent') return null
+  const k = canaryKind.value
   return Object.hasOwn(CANARY_KIND_MINTS, k)
     ? CANARY_KIND_MINTS[k as keyof typeof CANARY_KIND_MINTS]
     : null

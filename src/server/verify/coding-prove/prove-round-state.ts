@@ -539,7 +539,10 @@ export function blankSecretsExcept(
   return blankMintedSecrets(body, { ...state, mints })
 }
 
-export function scrubMintedSecretsFromBody(body: unknown, state: RoundState): string {
+export function scrubMintedSecretsFromBody(
+  body: unknown,
+  state: Pick<RoundState, 'mints' | 'mathChallenges'>,
+): string {
   if (typeof body !== 'string') return ''
   let out = body
   for (const entry of state.mints.values()) {

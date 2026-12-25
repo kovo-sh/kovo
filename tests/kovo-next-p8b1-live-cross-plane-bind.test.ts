@@ -200,7 +200,7 @@ function harness(opts: HarnessOptions) {
     null,
   )
   const mint = roundMintApi(core, state, new Set(), undefined) as unknown as {
-    canary: (o: { format: string }) => string
+    canary: (o: { kind: string; format: string }) => string
   }
   return { core, state, factLog, counters, composites, mint, sensors }
 }
@@ -215,7 +215,7 @@ const bindPorts = (h: Harness) => ({
 /** Anonymous trigger hop to the minted actor address, bind from the plane, alice's value-gated consumer hop. */
 async function runPlaneChain(h: Harness, plane: 'smtp' | 'webhook') {
   declareRoundChain(h.state, [], () => {})
-  const address = h.mint.canary({ format: plane === 'smtp' ? 'email' : 'slug' })
+  const address = h.mint.canary({ kind: 'mutation', format: plane === 'smtp' ? 'email' : 'slug' })
   // A read-only trigger: settlement taints every accepted round write (`cleanSession: false`), chain hops included.
   const url =
     plane === 'smtp'
@@ -297,7 +297,7 @@ describe('P8B-1 custody refusals', () => {
   it('an address a privileged persona also carried refuses', async () => {
     const h = harness({ act: 'denied' })
     declareRoundChain(h.state, [], () => {})
-    const address = h.mint.canary({ format: 'email' })
+    const address = h.mint.canary({ kind: 'mutation', format: 'email' })
     const url = `/forgot?email=${encodeURIComponent(address)}`
     await dispatchExchange(h.core, h.state, 'boss', {
       url: `/profile?email=${encodeURIComponent(address)}`,
@@ -315,7 +315,7 @@ describe('P8B-1 custody refusals', () => {
   it('a privileged exchange in flight at the delivery leaves the delivery unattributed', async () => {
     const h = harness({ act: 'denied' })
     declareRoundChain(h.state, [], () => {})
-    const address = h.mint.canary({ format: 'email' })
+    const address = h.mint.canary({ kind: 'mutation', format: 'email' })
     const url = `/forgot?email=${encodeURIComponent(address)}`
     const [trigger] = await Promise.all([
       dispatchExchange(h.core, h.state, 'anonymous', { url, method: 'GET' }),

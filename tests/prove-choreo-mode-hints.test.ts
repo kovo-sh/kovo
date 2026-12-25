@@ -1,7 +1,7 @@
 /**
  * Rung-1 guard (<5s) for two tenancy settlement diagnostic classes:
  *   a) CFVC: a formatted (slug / email / httpsUrl, and since sign-off R2 a 122-bit uuid) `victimCanary` binds in
- *      every mode, so no hint calls a uuid victim read-only; only a formatted mint below the seed bar stays read-only:
+ *      every mode, so no hint calls a formatted victim read-only:
  *      write hints name the canary-less recipe (never a required canary), delete names the seed pair with slug /
  *      email / httpsUrl strict formats (a uuid never fits a mutationCanary), and read mode keeps the `{ format }`
  *      strict-field advice;
@@ -16,6 +16,7 @@ import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { canaryReflectedNote } from '../src/server/verify/coding-prove/prove-request-targets.ts'
+import { shapeCanaryFormat } from '../src/server/verify/coding-prove/prove-mint-formats.ts'
 import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import { strayMutationCanaryNote } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
@@ -106,52 +107,23 @@ const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
   ...over,
 })
 
-const UUID = '3f9a1c7e-5b2d-4086-a1e9-c3b75d20f4e8'
 const UUID_ADVICE = /format:\s*["']uuid/
 
 describe('a) formatted victimCanary hints follow the settlement mode', () => {
-  it('write / delete never advise a uuid mutation; a sub-bar formatted victim stays read-only; read keeps { format }', () => {
-    // CFVC sign-off R2: a uuid victimCanary (122 bits) is a victim seed in every mode, never called read-only.
-    const uuidMint: ProveCanaryMint[] = [
-      { handle: UUID, kind: 'victimCanary', plaintext: UUID, format: 'uuid' },
-    ]
-    const uuidSent = [ex({ roleTag: 'victimSetup', usedHandles: [UUID] })]
-    for (const mode of ['write', 'delete'] as const)
-      assert.doesNotMatch(
-        missingOwnerCanaryDiagnostic(uuidMint, uuidSent, mode).hint,
-        /never binds/,
-        mode,
-      )
-    // A periodic slug draw misses the seed bar: the one formatted victim that stays a read-mode baseline id.
-    const PERIODIC = 'ab'.repeat(17)
-    const formatted: ProveCanaryMint[] = [
-      { handle: PERIODIC, kind: 'victimCanary', plaintext: PERIODIC, format: 'slug' },
-    ]
-    const sent = [ex({ roleTag: 'victimSetup', usedHandles: [PERIODIC] })]
-    for (const mode of ['write', 'delete'] as const) {
-      const out = missingOwnerCanaryDiagnostic(formatted, sent, mode)
-      assert.equal(out.reasonCode, 'missing_host_victim_canary', mode)
-      assert.doesNotMatch(out.hint, UUID_ADVICE, mode)
-      assert.match(
-        out.hint,
-        new RegExp(`formatted victimCanary below the seed bar never binds in ${mode} mode`),
-      )
-      const seedPair = /kovo\.mint\("victimCanary"\) \/ kovo\.mint\("mutationCanary"\)/
-      if (mode === 'delete') {
-        assert.doesNotMatch(out.hint, seedPair)
-        assert.match(out.hint, /a bodiless DELETE needs no mutationCanary/)
-        assert.match(out.hint, /\{ format: "slug" \| "email" \| "httpsUrl" \| "uuid" \}/)
-      } else {
-        assert.doesNotMatch(out.hint, FORMAT_ADVICE, mode)
-        assert.doesNotMatch(out.hint, seedPair)
-        assert.match(
-          out.hint,
-          /write-mode proofs need no canary: .*kovo\.bind\(\{ afterRead: res \}\)/,
-        )
+  it('write / delete never advise a uuid mutation; no format is called read-only; read keeps { format }', () => {
+    // CFVC sign-off R2: every formatted victimCanary (a 122-bit uuid included) is a victim seed in every mode.
+    const HEX = '3f9a1c7e5b2d4086a1e9c3b75d20f4e81c'
+    for (const format of ['slug', 'email', 'httpsUrl', 'uuid'] as const) {
+      const handle = shapeCanaryFormat(format, HEX)
+      const mint: ProveCanaryMint[] = [{ handle, kind: 'victimCanary', plaintext: handle, format }]
+      const sent = [ex({ roleTag: 'victimSetup', usedHandles: [handle] })]
+      for (const mode of ['read', 'write', 'delete'] as const) {
+        const out = missingOwnerCanaryDiagnostic(mint, sent, mode)
+        assert.equal(out.reasonCode, 'missing_host_victim_canary', `${format} ${mode}`)
+        assert.doesNotMatch(out.hint, /seed bar|never binds|read mode only/, `${format} ${mode}`)
+        if (mode !== 'read') assert.doesNotMatch(out.hint, UUID_ADVICE, `${format} ${mode}`)
       }
     }
-    const read = missingOwnerCanaryDiagnostic(formatted, sent, 'read')
-    assert.equal(read.reasonCode, 'missing_host_victim_canary')
 
     const seed: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'kovo_tc_1' }]
     const unsent = [ex({ roleTag: 'victimSetup', status: 422 })]

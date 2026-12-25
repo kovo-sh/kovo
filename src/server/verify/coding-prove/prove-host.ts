@@ -78,6 +78,7 @@ import {
 } from './prove-round-state.ts'
 import {
   lintProofScriptBeforeRun,
+  preflightAdvisoriesOf,
   ORACLE_CAPABILITY_UNAVAILABLE,
   proofRegistryContractOf,
   tenantCountOf,
@@ -709,11 +710,10 @@ export class CodingProveHost {
         notes,
         onCounter: this.core.onCounter,
         evidence: this.core.evidence,
-        detail: proveRejectionDetailOf({
-          result: r,
-          exchanges,
-          evidence: this.core.evidence,
-        }),
+        detail: [
+          ...preflightAdvisoriesOf(input.script, r.reasonCode),
+          ...proveRejectionDetailOf({ result: r, exchanges, evidence: this.core.evidence }),
+        ],
       })
     }
     const attempt1 = await runRoundInQuietWindow(

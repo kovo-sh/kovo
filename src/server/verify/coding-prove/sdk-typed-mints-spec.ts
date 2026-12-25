@@ -22,12 +22,11 @@ const kinds = literals(TYPED_CANARY_KINDS)
 export const TYPED_MINT_SPECS: Readonly<Record<TypedMintMethod, SdkTypedMintSpec>> = {
   canary: {
     signature:
-      `canary(opts?: { kind?: ${kinds}; format?: KovoMintCatalog['mutationCanary']['opts']['format'] }): ` +
+      `canary(opts: { kind: ${kinds}; format?: KovoMintCatalog['mutationCanary']['opts']['format'] }): ` +
       'KovoMintHandle',
     doc:
-      "128-bit host canary: `kind: 'mutation'` (default) = `kovo.mint('mutationCanary')`, `kind: 'owner'` = " +
-      "`kovo.mint('victimCanary')`; `format` as for those kinds. The default is NOT the owner's seed: the value an " +
-      "owner plants in `victimSetup` takes `{ kind: 'owner' }`.",
+      "128-bit host canary; `kind` is required: `'owner'` = `kovo.mint('victimCanary')`, the value an owner plants in " +
+      "`victimSetup`; `'mutation'` = `kovo.mint('mutationCanary')`, the value a probe writes. `format` as for those kinds.",
   },
   origin: {
     signature: "origin(): KovoMintCatalog['corsCanaryOrigin']['returns']",

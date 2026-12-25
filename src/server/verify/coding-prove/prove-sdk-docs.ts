@@ -127,8 +127,8 @@ const mintAndHandles = (): string =>
       "kovo.bind({ victimSetup: await owner.fetch('/api/notes', { method: 'POST', json: { body: canary } }) })",
     ),
     '',
-    'Strict fields (slug / email / uuid / httpsUrl) take a formatted mint. `kovo.mint.canary()` defaults to `kind:',
-    "'mutation'` (the probe's write value), so the owner's seed always passes `kind: 'owner'`:",
+    'Strict fields (slug / email / uuid / httpsUrl) take a formatted mint. `kovo.mint.canary` requires its `kind`:',
+    "`'owner'` for the owner's seed, `'mutation'` for the probe's write value:",
     '',
     ...fence(
       "const slug = kovo.mint.canary({ kind: 'owner', format: 'slug' })",
@@ -144,7 +144,7 @@ const mintAndHandles = (): string =>
       .map(k => `\`${k}\``)
       .join(', ')}.`,
     'Both sets are closed. Never invent a domain mint name (`kovo.mint.invoice()` is not a function): mint a',
-    '`kovo.mint.canary()` and put it in the field you need. Unknown kinds or options fail closed as',
+    '`kovo.mint.canary({ kind })` and put it in the field you need. Unknown kinds or options fail closed as',
     '`sandbox_api_misuse`. Never hard-code ids: read them from a response.',
   )
 
@@ -435,11 +435,11 @@ const verdictAndSettlement = (): string =>
     ),
     '',
     "A value the hop mailed (or posted to a `/sink/<canary>` webhook) binds with `{ from: 'smtp' | 'webhook' }` when",
-    "the hop sent your own `kovo.mint.canary({ format: 'email' })` address; pointers: `/headers/<name>`, `/body/<pointer>`,",
-    '`/links/<idx>[/<searchParam>]` (SMTP).',
+    "the hop sent your own `kovo.mint.canary({ kind: 'mutation', format: 'email' })` address; pointers: `/headers/<name>`,",
+    '`/body/<pointer>`, `/links/<idx>[/<searchParam>]` (SMTP).',
     '',
     ...fence(
-      "const inbox = kovo.mint.canary({ format: 'email' })",
+      "const inbox = kovo.mint.canary({ kind: 'mutation', format: 'email' })",
       "const sent = await outsider.fetch('/api/password/forgot', { method: 'POST', json: { email: inbox } })",
       'kovo.hop(sent)',
       "const token = kovo.bindFromHop(sent, '/links/0/token', { from: 'smtp' })",
