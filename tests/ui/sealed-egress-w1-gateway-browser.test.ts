@@ -416,10 +416,7 @@ describe('plaintext tunnel gate', () => {
     t.after(() => (target.closeAllConnections(), target.close()))
     const authority = `127.0.0.1:${(target.address() as AddressInfo).port}`
     const { guard } = forkableSeal()
-    const proxy = await openExactOriginProxy(
-      new URL(`http://${authority}`),
-      seal(guard).admit,
-    )
+    const proxy = await openExactOriginProxy(new URL(`http://${authority}`), seal(guard).admit)
     t.after(() => proxy.close())
     const good = upgradeRequest(authority, '/live')
     for (const bytes of [
@@ -458,10 +455,7 @@ describe('plaintext tunnel gate', () => {
     t.after(() => target.close())
     const authority = `127.0.0.1:${(target.address() as AddressInfo).port}`
     const { guard } = forkableSeal()
-    const proxy = await openExactOriginProxy(
-      new URL(`http://${authority}`),
-      seal(guard).admit,
-    )
+    const proxy = await openExactOriginProxy(new URL(`http://${authority}`), seal(guard).admit)
     t.after(() => proxy.close())
     for (const pipelined of ['POST /api/users/2 HTTP/1.1\r\n\r\n', clientFrame(1, 'ping')]) {
       const tunnel = await rawTunnel(t, proxy, authority)

@@ -312,9 +312,10 @@ function targetAdmissionOf(custody: CrossSiteTargetCustody): LoopbackProxyPolicy
 /**
  * The session's proxy: `target` alone (or one lab fork's copy of it, by `virtualUpstreams`) plus the host-owned virtual
  * upstreams, each dialed only at its registered loopback port. It passively observes the target's own plaintext
- * WebSocket upgrades (`ws-handshake-wire-observer.ts`).
+ * WebSocket upgrades (`ws-handshake-wire-observer.ts`). It holds nothing itself: the caller acquires what this resolves
+ * to (`acquireUnderSignal` in {@link openCrossSiteOrigin}).
  */
-export async function createCrossSiteLoopbackProxy(
+export function createCrossSiteLoopbackProxy(
   target: URL,
   virtualUpstreams: VirtualUpstreamRoutes,
   wsCookies: WsHandshakeCookieCustody,
@@ -322,17 +323,18 @@ export async function createCrossSiteLoopbackProxy(
 ): Promise<CrossSiteLoopbackProxy> {
   const policy = { ...exactOriginProxyPolicy(target, targetAdmissionOf(custody)), virtualUpstreams }
   if (wsCookies.kind === 'unobserved') {
-    const proxy = await defaultEgressBoundary.createLoopbackProxy(policy)
-    return { ...proxy, lookupWsHandshake: () => null }
+    return defaultEgressBoundary
+      .createLoopbackProxy(policy)
+      .then(proxy => ({ ...proxy, lookupWsHandshake: () => null }))
   }
   const observer = createWsHandshakeWireObserver(wsCookies.hmac)
   const targetAuthority = `${target.hostname}:${urlDialPort(target)}`
-  const proxy = await defaultEgressBoundary.createLoopbackProxy({
-    ...policy,
-    // Only the target's own tunnels (the gateway never offers a virtual upstream's).
-    tapConnectTunnel: authority => (authority === targetAuthority ? observer.openTunnel() : null),
-  })
-  return { ...proxy, lookupWsHandshake: observer.lookupByKey }
+  // Only the target's own tunnels (the gateway never offers a virtual upstream's).
+  const tapConnectTunnel = (authority: string) =>
+    authority === targetAuthority ? observer.openTunnel() : null
+  return defaultEgressBoundary
+    .createLoopbackProxy({ ...policy, tapConnectTunnel })
+    .then(proxy => ({ ...proxy, lookupWsHandshake: observer.lookupByKey }))
 }
 
 /** How a session reaches its virtual origin: the canary page's scheme and any extra host-registered upstreams. */

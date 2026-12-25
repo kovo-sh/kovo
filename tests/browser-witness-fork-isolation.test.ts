@@ -46,7 +46,10 @@ interface Seen {
 }
 
 /** What the page's script does once loaded: every result comes back as a `/report` request of the page itself. */
-const pageOf = (name: string, sibling: string): string => `<!doctype html><title>${name}</title><script>
+const pageOf = (
+  name: string,
+  sibling: string,
+): string => `<!doctype html><title>${name}</title><script>
 const report = (what, value) => fetch('/report?' + new URLSearchParams({ what, value }))
 const settle = p => p.then(() => 'reached', () => 'refused')
 const socket = () => new Promise(done => {
@@ -69,11 +72,15 @@ async function startCopy(t: TestContext, name: string, sibling = 'http://127.0.0
     seen.push({ line: `${req.method} ${req.url}`, host, cookie })
     const { pathname } = new URL(req.url ?? '/', origin)
     if (pathname === '/enter')
-      return void res.writeHead(302, { location: '/home', 'set-cookie': `at=${name}; Path=/` }).end()
+      return void res
+        .writeHead(302, { location: '/home', 'set-cookie': `at=${name}; Path=/` })
+        .end()
     if (pathname === '/asset.bin')
       return void res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(BINARY)
     if (pathname === '/latin1.txt')
-      return void res.writeHead(200, { 'content-type': 'text/plain; charset=iso-8859-1' }).end(LATIN1)
+      return void res
+        .writeHead(200, { 'content-type': 'text/plain; charset=iso-8859-1' })
+        .end(LATIN1)
     if (pathname === '/home')
       return void res.writeHead(200, { 'content-type': 'text/html' }).end(pageOf(name, sibling))
     res.writeHead(200, { 'content-type': 'text/plain' }).end(name)
@@ -156,7 +163,11 @@ describe('a scoped browser visit inside a lab fork (real Chromium)', () => {
     const visits = await Promise.all(dials.map(dial => visit('/enter', dial)))
     for (const [i, fork] of [one, two].entries()) {
       const name = `fork-${i + 1}`
-      assert.equal(visits[i]!.finalUrl, `${live.origin}/home`, 'the page stays on the canonical URL')
+      assert.equal(
+        visits[i]!.finalUrl,
+        `${live.origin}/home`,
+        'the page stays on the canonical URL',
+      )
       assert.deepEqual(fork.lines().slice(0, 2), ['GET /enter', 'GET /home'])
       assert.ok(fork.seen.every(s => s.host === new URL(live.origin).host))
       const later = fork.seen.filter(s => s.line.startsWith('GET /report'))
