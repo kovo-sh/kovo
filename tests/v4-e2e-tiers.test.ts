@@ -152,7 +152,8 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       }
       res.end(req.headers.cookie ?? '')
     })
-    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    // An explicit 32-cookie ceiling: the 40 cookies `/bake-many` mints must evict past it (the production default is larger).
+    const broker = new SealedRunBroker({ rejectUnauthorized: false, maxCookiesPerJar: 32 }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin)
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
