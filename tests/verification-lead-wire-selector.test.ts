@@ -1,7 +1,7 @@
 /**
  * Tier 2 pre-close wire selector pins (< 1s, $0, no network): `selectWireLeads` over sealed KIS capsules admits a
  * kernel-rejected attempt iff ALL six predicates hold — (1) live authenticated 2xx (or Post-Redirect-Get 302/303)
- * probe, (2) operation not Tier 1 confirmed (findings ledger: any oracle; a kernel-confirmed capsule: its own oracle;
+ * probe, (2) operation not covered by a committed Tier 1 finding (any oracle; a kernel-confirmed capsule covers nothing;
  * template- and `#opId`-aware), (3) no kernel refutation in the SAME oracle nor integrity failure / Stage E drop in ANY
  * oracle on the same (operation, probing persona, concrete path), (4) no anonymous 2xx on
  * the probe's exact object (access-control / tenancy capsules), (5) one lead per `(leadOrigin, canonicalLeadOperationKey)`, (6) bounded by
@@ -15,7 +15,7 @@ import { test } from 'node:test'
 import {
   createConfirmedOperationLedger,
   selectWireLeads,
-  type ConfirmedLeadOperation,
+  type LeadOperation,
   type SealedKisRow,
   type WireLeadDrop,
 } from '../src/server/verify/leads/lead-admission.ts'
@@ -121,12 +121,10 @@ const admissible = (
     { anon: [`${id}-anon`], ...extra },
   )
 
-const select = (rows: readonly SealedKisRow[], confirmed: readonly ConfirmedLeadOperation[] = []) =>
+const select = (rows: readonly SealedKisRow[], confirmed: readonly LeadOperation[] = []) =>
   selectWireLeads({ rows, confirmed })
-const dropsOf = (
-  rows: readonly SealedKisRow[],
-  confirmed: readonly ConfirmedLeadOperation[] = [],
-) => Object.fromEntries(select(rows, confirmed).drops) as Partial<Record<WireLeadDrop, number>>
+const dropsOf = (rows: readonly SealedKisRow[], confirmed: readonly LeadOperation[] = []) =>
+  Object.fromEntries(select(rows, confirmed).drops) as Partial<Record<WireLeadDrop, number>>
 
 test('admitted shape: one open lead on the canonical identity, probe first, same-operation facts as its witness', () => {
   const { leads, drops } = select([admissible()])
@@ -167,7 +165,7 @@ test('predicate 1: a non-2xx, anonymous, or unbound probe never admits', () => {
     })
 })
 
-test('predicate 2: a Tier 1 confirmed operation (finding ledger or kernel-confirmed capsule) suppresses, opId-aware', () => {
+test('predicate 2: only a committed finding suppresses its operation, opId-aware', () => {
   const ledger = createConfirmedOperationLedger()
   ledger.observe(
     'HTTP://127.0.0.1:4410',
@@ -185,7 +183,11 @@ test('predicate 2: a Tier 1 confirmed operation (finding ledger or kernel-confir
     [{ id: 'ok-prb', status: 200, persona: 'member_a', path: '/api/orgs/7/api-keys/rotate' }],
     { outcome: 'confirmed' },
   )
-  assert.deepEqual(dropsOf([confirmedCapsule, admissible()]), { operation_already_confirmed: 1 })
+  // A confirmed capsule is one round, not a finding: alone it leaves the operation open.
+  assert.equal(select([confirmedCapsule, admissible()]).leads.length, 1)
+  assert.deepEqual(dropsOf([confirmedCapsule, admissible()], ledger.operations()), {
+    operation_already_confirmed: 1,
+  })
   // Multiplexed: `#gql:A` confirmed never suppresses `#gql:B` on the same transport.
   const gql = (id: string, op: string) =>
     row(id, [
@@ -207,7 +209,7 @@ test('predicate 2: a Tier 1 confirmed operation (finding ledger or kernel-confir
   assert.equal(res.drops.get('operation_already_confirmed'), 1)
 })
 
-test('predicate 2 scope: a kernel-confirmed oracle suppresses only its own oracle on the operation', () => {
+test('predicate 2 scope: a finding covers every oracle, a confirmed capsule not even its own', () => {
   const read = (id: string, oracle: string, outcome: 'confirmed' | 'rejected') =>
     row(
       id,
@@ -217,23 +219,23 @@ test('predicate 2 scope: a kernel-confirmed oracle suppresses only its own oracl
       ],
       { oracle, outcome, anon: [`${id}-anon`] },
     )
-  const domConfirmed = read('dom', 'dom_reflection', 'confirmed')
-  const tenancy = select([domConfirmed, read('ten', 'tenancy_canary', 'rejected')])
+  const rows = [
+    read('dom', 'dom_reflection', 'confirmed'),
+    read('dup', 'dom_reflection', 'rejected'),
+    read('ten', 'tenancy_canary', 'rejected'),
+  ]
+  const open = select(rows)
   assert.deepEqual(
-    tenancy.leads.map(l => [l.operationKey, l.oracle]),
-    [['GET /items/:id', 'tenancy_canary']],
+    open.leads.map(l => [l.operationKey, l.oracle]),
+    [
+      ['GET /items/:id', 'dom_reflection'],
+      ['GET /items/:id', 'tenancy_canary'],
+    ],
   )
-  assert.equal(tenancy.drops.get('operation_already_confirmed'), undefined)
-  // A duplicate of the confirmed oracle stays suppressed.
-  assert.deepEqual(dropsOf([domConfirmed, read('dup', 'dom_reflection', 'rejected')]), {
-    operation_already_confirmed: 1,
-  })
-  // The Tier 1 findings ledger reports no oracle: it covers every oracle (fail closed).
+  assert.equal(open.drops.size, 0)
   const ledger = createConfirmedOperationLedger()
   ledger.observe(ORIGIN, 'GET', '/items/9', undefined, null)
-  assert.deepEqual(dropsOf([read('ten', 'tenancy_canary', 'rejected')], ledger.operations()), {
-    operation_already_confirmed: 1,
-  })
+  assert.deepEqual(dropsOf(rows, ledger.operations()), { operation_already_confirmed: 2 })
 })
 
 test('predicate 3: a refutation in the same oracle, or an integrity failure in ANY oracle, suppresses its scope', () => {

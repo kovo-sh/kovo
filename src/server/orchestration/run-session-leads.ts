@@ -109,7 +109,6 @@ export function priorConfirmedOperationsOf(
     .map(({ origin, operationKey }): LedgerOperation => ({
       origin: leadOrigin(origin),
       operationKey,
-      scope: { kind: 'any_oracle' },
       vulnClass: null,
     }))
   // Only `FindingSink.confirm` writes a replay spec, in the finding's own transaction: a confirmed receipt is committed.

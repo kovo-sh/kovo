@@ -7,7 +7,8 @@
  *   - Tier 2: every replayed capsule, re-stamped with the CURRENT kernel outcome / reject code, goes through the
  *     production pre-close wire selector (`selectWireLeads`, uncapped; the default `TIER2_JUDGED_BUDGET.maxCalls`
  *     bounds only the Judged pass):
- *     a kernel-confirmed capsule suppresses its operation exactly as a live Tier 1 finding does. The selector reads
+ *     recorded rows carry no finding receipts, so every kernel-confirmed capsule stands in for a committed finding on
+ *     its operation (a live close trusts only the finding ledger). The selector reads
  *     only sealed KIS capsule facts, so the report names `tier2WitnessSource: 'kis_facts'`.
  *   - Optional Tier 2 judge: admitted leads go through the production `runTier2JudgedPass` (case file from the
  *     replayed capsule, citations resolved at `--repo`'s pinned `HEAD`) with a `$0` in-process stub attorney that
@@ -39,7 +40,11 @@ import type {
 } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
 import { CITATION_ROLES } from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
-import { selectWireLeads, type SealedKisRow } from '../../src/server/verify/leads/lead-admission.ts'
+import {
+  confirmedProbeOfCapsule,
+  selectWireLeads,
+  type SealedKisRow,
+} from '../../src/server/verify/leads/lead-admission.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -543,7 +548,7 @@ async function replayRun(run: RecordedRun, judge: JudgeConfig, m: ReplayMetrics)
   // Every admitted lead persists and is reviewed: no count cap exists.
   const { leads, drops, refutingCapsules } = selectWireLeads({
     rows: sealed,
-    confirmed: [],
+    confirmed: sealed.flatMap(r => confirmedProbeOfCapsule(r.snapshot) ?? []),
   })
   m.tier2Evaluated += sealed.filter(r => r.snapshot.outcome === 'rejected').length
   for (const [reason, n] of drops) bump(m.tier2DropReasons, reason, n)

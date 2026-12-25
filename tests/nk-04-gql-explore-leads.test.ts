@@ -133,7 +133,7 @@ describe('TP: distinct operations on one endpoint stay distinct', () => {
     const same = run(WITNESSED, { attempted: [at(LEAD_KEY)] })
     assert.equal(same.drops.get('operation_prove_attempted'), 1)
     const confirmed = run(WITNESSED, {
-      confirmed: [{ ...at(LEAD_KEY), scope: { kind: 'any_oracle' } }],
+      confirmed: [at(LEAD_KEY)],
     })
     assert.equal(confirmed.drops.get('operation_already_confirmed'), 1)
   })
