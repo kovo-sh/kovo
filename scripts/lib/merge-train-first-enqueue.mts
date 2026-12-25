@@ -15,6 +15,9 @@
  * failed_wait (verdict -> next head). Old tickets without `firstEnqueuedAt` count from `enqueuedAt` and are counted
  * as `legacy`; a landed ticket with unparseable or out-of-order stamps is excluded and counted, never guessed.
  * The settle stamp is the ticket's `updatedAt` while it is `failed` / `superseded`.
+ *
+ * Claim order: `queueAgeStart` reads the same rows for the time a ticket's place and age boost count from, so a
+ * conflict repair or a train-side release keeps the branch's place in the queue and its own failure does not.
  */
 
 /** Why a not-landed ticket was enqueued again, read off the previous ticket and the new enqueue request. */
@@ -163,6 +166,52 @@ export function noteRefusedHead(
 ): void {
   if (!cur || cur.state === 'landed' || cur.refusedHead?.sha === sha) return
   cur.refusedHead = { sha, at }
+}
+
+/** The persisted ticket fields the queue age reads (queue JSON; a legacy ticket carries `enqueuedAt` only). */
+export interface QueueAged {
+  readonly enqueuedAt?: unknown
+  readonly firstEnqueuedAt?: unknown
+  readonly requeues?: unknown
+}
+
+function assertNever(x: never): never {
+  throw new Error(`merge-train requeue row has an unknown cause ${JSON.stringify(x)}`)
+}
+
+/** Does this re-queue keep the ticket's earlier age start (not the branch's own failure, new work or an operator)? */
+function carriesQueueAge(row: RequeueRow): boolean {
+  const { cause } = row
+  switch (cause.kind) {
+    case 'conflict':
+    case 'released':
+    case 'reclaimed':
+    case 'infra_retry':
+    case 'neutral':
+    case 'flake':
+      return true
+    case 'gate_failure':
+    case 'pre_enqueue_refusal':
+    case 'operator':
+    case 'new_head':
+      return false
+    case 'repair':
+    case 'retry':
+      return CONFLICT_STATUSES.includes(String(row.prevStatus)) // the verdict re-queued over decides
+    default:
+      return assertNever(cause)
+  }
+}
+
+/**
+ * When a ticket's queue age starts (ISO): the `at` of its newest re-queue that does not carry the age through
+ * (`carriesQueueAge`), else its first enqueue (legacy ticket: `enqueuedAt`). Claim order (merge-train-queue.mjs
+ * `dequeueReadyBatch`) and the age boost (merge-train-priority.mts `ticketLane`) both read it: one queue order.
+ */
+export function queueAgeStart(e: QueueAged): string {
+  const rows = Array.isArray(e.requeues) ? (e.requeues as readonly RequeueRow[]) : []
+  const stop = rows.findLast(r => !carriesQueueAge(r))
+  return String(stop ? stop.at : (e.firstEnqueuedAt ?? e.enqueuedAt))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
