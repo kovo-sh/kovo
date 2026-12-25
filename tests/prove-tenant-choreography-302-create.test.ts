@@ -302,7 +302,7 @@ describe('a 202 Accepted (deferred-commit) owner create binds only on a proving 
     assert.equal(mints[0]!.mintedInExchangeId, 'a')
   })
 
-  it('an unproven 202 never binds, even when its own response echoes the canary; the hint names the poll', () => {
+  it('an unproven 202 never binds, even when its own response echoes the canary', () => {
     const shapes: Record<string, RecordedProveExchange[]> = {
       'no readback': [accepted],
       'readback before materialization (canary absent)': [
@@ -316,7 +316,6 @@ describe('a 202 Accepted (deferred-commit) owner create binds only on a proving 
       assert.equal(bindOwnerCanary(mints, exchanges), undefined, name)
       const out = missingOwnerCanaryDiagnostic(mints, exchanges, 'read')
       assert.equal(out.reasonCode, 'missing_host_victim_canary', name)
-      assert.match(out.hint, /^org_a setup #1 \[victimSetup\] HTTP 202 answered 202 Accepted/, name)
     }
   })
 

@@ -30,10 +30,10 @@ function ports(
 
 function newLedger(
   actors: readonly CoverageActor[],
-  opts: { whiteBox?: boolean; dynamicDiscovery?: boolean } & Partial<HostCoverageLedgerPorts> = {},
+  opts: { whiteBox?: boolean } & Partial<HostCoverageLedgerPorts> = {},
 ): HostCoverageLedger {
-  const { whiteBox = true, dynamicDiscovery = false, ...rest } = opts
-  return new HostCoverageLedger({ ...ports(actors, rest), whiteBox, dynamicDiscovery })
+  const { whiteBox = true, ...rest } = opts
+  return new HostCoverageLedger({ ...ports(actors, rest), whiteBox })
 }
 
 const route = (
@@ -66,11 +66,10 @@ const sig = (
   paramOrBodyShapeHash,
 })
 
-/** Settle every claimable obligation until none is claimable; returns the ledger's yield decision. */
-function drain(ledger: HostCoverageLedger) {
-  for (let w = ledger.openWork()[0]; w?.kind === 'obligation'; w = ledger.openWork()[0])
-    ledger.settle(w.obligation.key, 'enforced_control', 'control_blocked_cleanly', null)
-  return ledger.yieldDecision()
+/** Settle every pending obligation. */
+function drain(ledger: HostCoverageLedger): void {
+  for (const o of ledger.frontier().pending)
+    ledger.settle(o.key, 'enforced_control', 'control_blocked_cleanly', null)
 }
 
 describe('impact tiers and frontier ordering', () => {
@@ -99,11 +98,11 @@ describe('impact tiers and frontier ordering', () => {
     assert.equal(tierOf('GET', '/items/:id', 'member'), 1)
     assert.equal(tierOf('POST', '/items', 'member'), 0)
 
-    const tiers = ledger.openWork().map(w => (w.kind === 'obligation' ? w.obligation.tier : -1))
+    const tiers = ledger.frontier().pending.map(o => o.tier)
     assert.deepEqual(
       tiers,
       [...tiers].sort((a, b) => a - b),
-      'open work is handed out best tier first',
+      'the frontier lists best tier first',
     )
     const summary = ledger.exportSummary()
     assert.equal(summary.seedsRejected, 0)
@@ -124,17 +123,15 @@ describe('framework-blind-spot falsifier: 0 AST routes on a white-box scan', () 
   ]
   const index = indexSourceModules('/repo', () => ({ files, truncated: false, oversizeSkipped: 0 }))
 
-  test('uninspected handler modules block a premature exit; passive inspection earns convergence', () => {
+  test('every module is listed by path until read; passive inspection marks it', () => {
     const ledger = newLedger([MEMBER])
     ledger.seedSourceModules(index.modules)
-
-    assert.deepEqual(
-      ledger.openWork().map(w => (w.kind === 'source_module' ? w.module.rel : w.kind)),
-      ['src/server/handlers/admin.ts', 'src/server/dispatch.ts'],
-      'handler modules are the claimable work, best tier first',
-    )
-    assert.equal(ledger.yieldDecision(), 'continue', 'unread handler modules never converge')
-
+    const unread = () => ledger.exportSummary().sourceModules.uninspected.map(m => m.rel)
+    assert.deepEqual(unread(), [
+      'docs/readme-gen.ts',
+      'src/server/dispatch.ts',
+      'src/server/handlers/admin.ts',
+    ])
     assert.equal(ledger.recordSourceInspection('/abs/checkout/src/server/handlers/admin.ts'), true)
     assert.equal(ledger.recordSourceInspection('./src/server/dispatch.ts'), true)
     assert.equal(
@@ -142,33 +139,21 @@ describe('framework-blind-spot falsifier: 0 AST routes on a white-box scan', () 
       false,
       'already inspected',
     )
-    const summary = ledger.exportSummary()
-    assert.equal(summary.yieldDecision, 'coverage_converged')
-    assert.equal(summary.sourceModules.gatesCompletion, true)
-    assert.deepEqual(
-      summary.sourceModules.uninspected.map(m => m.rel),
-      ['docs/readme-gen.ts'],
-      'non-handler modules are listed but never gate completion',
-    )
+    assert.deepEqual(unread(), ['docs/readme-gen.ts'])
+    const { total, inspected } = ledger.exportSummary().sourceModules
+    assert.deepEqual({ total, inspected }, { total: 3, inspected: 2 })
   })
 
-  test('known routes never stand in for unread handler modules; black-box scans are not gated', () => {
+  test('settled routes never stand in for unread modules; the summary states the scan mode', () => {
     const ledger = newLedger([MEMBER])
     discover(ledger, ['GET', '/health'])
     ledger.seedSourceModules(index.modules)
-    assert.equal(
-      drain(ledger),
-      'continue',
-      'route obligations settled, handler modules still unread',
-    )
-    assert.equal(ledger.openWork()[0]?.kind, 'source_module')
-    assert.equal(ledger.exportSummary().sourceModules.gatesCompletion, true)
-
-    const blackBox = newLedger([MEMBER], { whiteBox: false })
-    discover(blackBox, ['GET', '/health'])
-    blackBox.seedSourceModules(index.modules)
-    assert.equal(drain(blackBox), 'coverage_converged')
-    assert.equal(blackBox.exportSummary().sourceModules.gatesCompletion, false)
+    drain(ledger)
+    const summary = ledger.exportSummary()
+    assert.deepEqual(summary.frontier, { pending: [], blocked: [] })
+    assert.equal(summary.sourceModules.uninspected.length, 3)
+    assert.equal(summary.whiteBox, true)
+    assert.equal(newLedger([MEMBER], { whiteBox: false }).exportSummary().whiteBox, false)
   })
 
   test('no static route-table seeding API or route-count state survives (no hollow seed path)', () => {
@@ -290,21 +275,19 @@ describe('multi-step anti-over-closure falsifier: exact-signature $0 witness cac
   })
 })
 
-describe('post-confirm expansion and progress-driven yield decisions', () => {
-  test('a confirm spawns only same-route VARIANT_SWEEP rows and advances the epoch', () => {
+describe('post-confirm expansion and discovery seeding', () => {
+  test('a confirm spawns only same-route VARIANT_SWEEP rows', () => {
     const ledger = newLedger([MEMBER, OWNER], {
       oracleFamiliesFor: s => (s.pathTemplate === '/tokens' ? ['credential_exposure'] : ['authz']),
     })
     discover(ledger, ['GET', '/tokens'], ['GET', '/admin/settings'])
     for (const o of ledger.frontier().pending) ledger.settle(o.key, 'enforced_control', null, null)
     const bodyShape = paramShapeHash([{ name: 'scope', location: 'body' }])
-    const before = ledger.epoch
     const confirmed = ledger.recordProveAttempt(
       sig('PUT', '/tokens', 'member', bodyShape, 'credential_exposure'),
       { confirmed: true, receiptId: 'rcpt-tok' },
     )
     assert.equal(confirmed?.outcome, 'confirmed')
-    assert.ok(ledger.epoch > before, 'a confirmation expansion is progress')
 
     const summary = ledger.exportSummary()
     assert.ok(summary.expansions.variantSweep > 0, 'confirm spawns same-route variant sweeps')
@@ -315,69 +298,31 @@ describe('post-confirm expansion and progress-driven yield decisions', () => {
       ['variant_sweep PUT /tokens owner credential_exposure'],
       'variant sweeps stay on the confirmed route and family, across every actor; settled siblings are not re-opened',
     )
-    assert.equal(drain(ledger), 'coverage_converged')
     ledger.dispose()
   })
 
-  test('a newly discovered dynamic endpoint becomes claimable Tier-0 work', () => {
-    const ledger = newLedger([MEMBER], { whiteBox: false, dynamicDiscovery: true })
-    ledger.observeDiscoveryEdges([
-      { species: 'endpoint|/a', source: 'GET /', origin: ORIGIN, pathTemplate: '/a', method: null },
-    ])
-    const a = ledger.openWork()[0]
-    assert.equal(a?.kind === 'obligation' && a.obligation.kind, 'blackbox_frontier')
-    assert.equal(
-      ledger.openWork().at(-1)?.kind,
-      'discovery_frontier',
-      'unsaturated discovery is work',
+  test('a newly discovered dynamic endpoint is owed at its impact tier; replays add nothing', () => {
+    const ledger = newLedger([MEMBER], { whiteBox: false })
+    assert.equal(discover(ledger, [null, '/a'], ['post', '/b']), 2)
+    assert.equal(discover(ledger, [null, '/a'], ['post', '/b']), 0)
+    assert.deepEqual(
+      ledger.frontier().pending.map(o => `${o.kind} ${o.method} ${o.pathTemplate} ${o.tier}`),
+      ['blackbox_frontier POST /b 0', 'blackbox_frontier GET /a 2'],
     )
-    ledger.observeDiscoveryEdges([
-      {
-        species: 'endpoint|/b',
-        source: 'GET /a',
-        origin: ORIGIN,
-        pathTemplate: '/b',
-        method: 'post',
-      },
-    ])
-    const b = ledger
-      .openWork()
-      .find(w => w.kind === 'obligation' && w.obligation.pathTemplate === '/b')
-    assert.equal(b?.kind === 'obligation' && b.obligation.method, 'POST')
-    assert.equal(b?.kind === 'obligation' && b.obligation.tier, 0)
     ledger.dispose()
   })
 
-  test('black-box convergence requires saturation; replays never fake it', () => {
-    const ledger = newLedger([MEMBER], { whiteBox: false, dynamicDiscovery: true })
-    const edge = {
-      species: 'endpoint|/a',
-      source: 'GET /',
-      origin: ORIGIN,
-      pathTemplate: '/a',
-      method: null,
-    }
-    ledger.observeDiscoveryEdges([edge, edge, edge])
-    assert.equal(drain(ledger), 'continue')
-    assert.equal(ledger.openWork()[0]?.kind, 'discovery_frontier')
-    ledger.observeDiscoveryEdges([{ ...edge, source: 'GET /home' }])
-    assert.equal(drain(ledger), 'coverage_converged')
-  })
-
-  test('only blocked prerequisites with zero progress is a blocked fixed point; progress re-opens them', () => {
+  test('a blocked prerequisite is listed apart from pending work', () => {
     const ledger = newLedger([MEMBER])
     discover(ledger, ['GET', '/a'], ['GET', '/b'])
     const [a, b] = ledger.frontier().pending
     ledger.settle(b!.key, 'enforced_control', null, null)
     ledger.settle(a!.key, 'blocked_missing_prereq', 'no_attacker_tenant', null)
-    assert.equal(ledger.yieldDecision(), 'blocked_fixed_point')
-    assert.equal(ledger.exportSummary().frontier.blocked.length, 1)
-    ledger.observeDiscoveryEdges([
-      { species: 'endpoint|/c', source: 'GET /', origin: ORIGIN, pathTemplate: '/c', method: null },
-    ])
-    assert.ok(
-      ledger.openWork().some(w => w.kind === 'obligation' && w.obligation.key === a!.key),
-      'progress retries blocked',
+    const { pending, blocked } = ledger.frontier()
+    assert.deepEqual(pending, [])
+    assert.deepEqual(
+      blocked.map(o => o.key),
+      [a!.key],
     )
   })
 })
@@ -399,11 +344,11 @@ describe('a retired shapeless seed is not a witness', () => {
     const seedRow = settledRow(ledger, bare)
     assert.equal(seedRow?.outcome, 'not_applicable')
     assert.equal(seedRow?.attempts, 0)
-    assert.equal(ledger.yieldDecision(), 'coverage_converged')
+    assert.deepEqual(ledger.frontier(), { pending: [], blocked: [] })
     return ledger
   }
 
-  test('a real parameterless blocked attempt re-owes the row and parks it', () => {
+  test('a real parameterless blocked attempt re-owes the row as blocked', () => {
     const ledger = retired()
     const row = ledger.recordProveAttempt(bare, {
       confirmed: false,
@@ -411,13 +356,13 @@ describe('a retired shapeless seed is not a witness', () => {
     })
     assert.equal(row?.outcome, 'blocked_missing_prereq')
     assert.equal(row?.attempts, 1)
-    assert.deepEqual(ledger.openWork(), [], 'parked at the current epoch, not re-dispatched')
-    assert.equal(ledger.yieldDecision(), 'blocked_fixed_point')
+    const blockedKeys = () => ledger.frontier().blocked.map(o => o.key)
+    assert.deepEqual(blockedKeys(), [row!.key])
     ledger.recordProveAttempt(sig('GET', '/items', 'member', queryShape), {
       confirmed: false,
       reasonCode: 'control_blocked_cleanly',
     })
-    assert.equal(ledger.yieldDecision(), 'blocked_fixed_point', 'an attempted row never re-retires')
+    assert.deepEqual(blockedKeys(), [row!.key], 'an attempted row never re-retires')
   })
 
   test('a real parameterless enforced control replaces the retirement and is then sticky', () => {
@@ -428,7 +373,7 @@ describe('a retired shapeless seed is not a witness', () => {
     })
     assert.equal(row?.outcome, 'enforced_control')
     assert.equal(row?.attempts, 1)
-    assert.equal(ledger.yieldDecision(), 'coverage_converged')
+    assert.deepEqual(ledger.frontier(), { pending: [], blocked: [] })
     assert.equal(
       ledger.settle(row!.key, 'blocked_missing_prereq', 'no_attacker_tenant', null).outcome,
       'enforced_control',
@@ -440,7 +385,7 @@ describe('--resume-run snapshot falsifier', () => {
   const shape = paramShapeHash([{ name: 'id', location: 'path' }])
 
   function populated(): HostCoverageLedger {
-    const ledger = newLedger([MEMBER, OWNER], { dynamicDiscovery: true })
+    const ledger = newLedger([MEMBER, OWNER])
     seed(
       ledger,
       [MEMBER, OWNER],
@@ -452,19 +397,8 @@ describe('--resume-run snapshot falsifier', () => {
         route('DELETE', '/docs/:id', { paramSlots: [{ name: 'id', location: 'path' }] }),
       ],
     )
-    ledger.seedSourceModules([
-      {
-        rel: 'src/a.ts',
-        ext: '.ts',
-        score: 6,
-        routeRegistrations: 1,
-        pathLiteralCalls: 1,
-      },
-    ])
-    ledger.observeDiscoveryEdges([
-      { species: 'endpoint|/x', source: 'GET /', origin: ORIGIN, pathTemplate: '/x', method: null },
-      { species: 'endpoint|/x', source: 'GET /', origin: ORIGIN, pathTemplate: '/x', method: null },
-    ])
+    ledger.seedSourceModules([{ rel: 'src/a.ts', ext: '.ts' }])
+    discover(ledger, [null, '/x'])
     ledger.recordProveAttempt(sig('GET', '/docs/:id', 'member', shape), {
       confirmed: false,
       reasonCode: 'control_blocked_cleanly',
@@ -481,8 +415,7 @@ describe('--resume-run snapshot falsifier', () => {
     const wire = JSON.parse(JSON.stringify(original.exportSnapshot()))
     const resumed = HostCoverageLedger.hydrateFromSnapshot(wire, ports([MEMBER, OWNER]))
     assert.deepEqual(resumed.exportSnapshot(), original.exportSnapshot())
-    assert.deepEqual(resumed.exportSummary('continue'), original.exportSummary('continue'))
-    assert.equal(resumed.exportSummary().blackBox?.replaysIgnored, 1)
+    assert.deepEqual(resumed.exportSummary(), original.exportSummary())
 
     assert.equal(
       settledRow(resumed, sig('GET', '/docs/:id', 'member', shape))?.outcome,
@@ -490,19 +423,11 @@ describe('--resume-run snapshot falsifier', () => {
     )
     assert.equal(settledRow(resumed, sig('GET', '/docs/:id', 'owner', shape)), null)
 
-    const handed = new Set<string>()
-    // White-box: the uninspected handler module is claimable work too; hand out the obligations only.
-    const nextObligation = () => resumed.openWork().find(w => w.kind === 'obligation')
-    for (let w = nextObligation(); w?.kind === 'obligation'; w = nextObligation()) {
-      handed.add(`${w.obligation.method} ${w.obligation.actorRole} ${w.obligation.outcome}`)
-      resumed.settle(w.obligation.key, 'enforced_control', null, null)
-    }
-    assert.ok(
-      handed.has('DELETE owner blocked_missing_prereq'),
-      'blocked obligations get one retry after resume',
-    )
-    assert.ok(handed.has('GET owner open'))
-    assert.ok(!handed.has('GET member enforced_control'), 'terminal witnesses are never re-handed')
+    const { pending, blocked } = resumed.frontier()
+    const label = (o: (typeof pending)[number]) => `${o.method} ${o.pathTemplate} ${o.actorRole}`
+    assert.deepEqual(blocked.map(label), ['DELETE /docs/:id owner'])
+    assert.ok(pending.map(label).includes('GET /docs/:id owner'))
+    assert.ok(!pending.map(label).includes('GET /docs/:id member'), 'a witness is never re-owed')
     assert.equal(resumed.recordSourceInspection('src/a.ts'), true)
   })
 
@@ -523,8 +448,15 @@ describe('--resume-run snapshot falsifier', () => {
     const dup = structuredClone(wire)
     dup.obligations.push(dup.obligations[0])
     assert.throws(() => HostCoverageLedger.hydrateFromSnapshot(dup, p), /duplicate/)
-    const badSat = structuredClone(wire)
-    badSat.saturation.species = [['endpoint|/x', []]]
-    assert.throws(() => HostCoverageLedger.hydrateFromSnapshot(badSat, p), /saturation/)
+  })
+
+  test('a snapshot written before the rankers were removed still resumes', () => {
+    const original = populated()
+    const wire = JSON.parse(JSON.stringify(original.exportSnapshot()))
+    wire.dynamicDiscovery = true
+    wire.saturation = { version: 1, species: [['endpoint|/x', ['GET /']]], replaysIgnored: 1 }
+    for (const m of wire.sourceModules) m.tier = 0
+    const resumed = HostCoverageLedger.hydrateFromSnapshot(wire, ports([MEMBER, OWNER]))
+    assert.deepEqual(resumed.exportSnapshot(), original.exportSnapshot())
   })
 })

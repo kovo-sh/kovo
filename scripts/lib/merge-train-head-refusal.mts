@@ -47,6 +47,16 @@ function deterministicGateFailures(log: string): string[] {
   return [...failing].filter(deterministic).sort()
 }
 
+/**
+ * A failed gate log whose failure is timing evidence only: >= 1 failing test file and none failed deterministically
+ * (every failing file failed in a shard with `isGateTimingLine` evidence). Its speculative-train caller
+ * (merge-train-speculative.mts `SPECULATIVE_KEEP`) keeps a candidate stacked on such a head across its re-gate. Pure.
+ */
+export function timingOnlyGateLog(log: string): boolean {
+  const failing = shardRuns(log).some(lines => lines.some(l => gateFailFile(l) !== null))
+  return failing && deterministicGateFailures(log).length === 0
+}
+
 /** The pre-enqueue failure fields the timing classifier reads (pre-enqueue-check.mts `PreEnqueueFailure`). */
 export interface PreEnqueueFailureView {
   readonly reason: string

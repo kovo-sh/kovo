@@ -38,12 +38,10 @@ import {
 } from '../../src/server/composite-receipt.ts'
 import {
   bindsSignedDownloadEphemeralControl,
-  collectDeniedResourceControlTargets,
   evaluateCompositeChainCompletenessGuard,
   isCredentialIssuanceSegments,
   MULTI_HOP_CHAIN_INCOMPLETE_REASON,
   resolveRoleMutationAnchor,
-  withDeniedControlRetryHint,
 } from '../../src/server/kernel/support/conversion-guards.ts'
 import { evaluateStalePrivilegeUseGuard, type StalePrivilegeGuardParams } from '../../src/server/kernel/support/stale-privilege-guard.ts'
 import { hasOwnTenantTextBaselineDifferential, isCleanDeniedExactTextTerminalControl, toTextExportView } from '../../src/server/kernel/support/text-export-evidence.ts'
@@ -562,20 +560,11 @@ describe('Property Family 5: chain completeness & conversion guards', () => {
         isNonProtectedDownstream: (segs, rec) => isCredentialIssuanceSegments(segs) || segs.includes(rec.id) || segs.includes('me'),
       })
       assert.equal(anchor !== null, c.expectAnchor, `F5-anchor#${i} ${c.kind}`)
-      if (c.kind === 'upstream_role_then_mint') assert.equal(anchor?.includeTermInHint, true)
+      if (c.kind === 'upstream_role_then_mint') assert.equal(anchor?.mutEx.exchangeId, 'mut', 'the upstream role mutation anchors')
       // Credential issuance endpoints are recognised; protected business resources are not.
       const [, cp] = r.pick(CREDENTIAL_ENDPOINTS), [, pp] = r.pick(PROTECTED_NON_CREDENTIAL_ENDPOINTS)
       assert.equal(isCredentialIssuanceSegments(cp.replace('{id}', r.canaryId('k', 4)).split('/').filter(Boolean)), true, cp)
       assert.equal(isCredentialIssuanceSegments(pp.replace('{id}', r.canaryId('k', 4)).split('/').filter(Boolean)), false, pp)
-      // Control-aware hint names the clean denied non-credential control only when a credential readback was cited.
-      const vault = `/v1/audit/vault?tenant=${r.pick(['quanta', 'tenant-a'])}`
-      const vaultCtl = buildEntry({ id: 'vctl', arm: 'control', method: 'GET', status: 403, path: vault, json: { error: 'forbidden' }, ts: 1 })
-      const credRb = buildEntry({ id: 'crb', method: 'POST', status: 201, path: cp.replace('{id}', 'k1'), json: { id: 'tok_1' }, ts: 2 })
-      const targets = collectDeniedResourceControlTargets({ citedReadbacks: [credRb], controlPool: [vaultCtl], segsOf, isEligibleControl: () => true })
-      // DJ-BL4 S2: the hint names `METHOD /segs` only; the control's query is never echoed.
-      assert.deepEqual(targets, ['GET /v1/audit/vault'])
-      assert.ok(withDeniedControlRetryHint('BASE', targets).startsWith('BASE '))
-      assert.deepEqual(collectDeniedResourceControlTargets({ citedReadbacks: [vaultCtl], controlPool: [vaultCtl], segsOf, isEligibleControl: () => true }), [])
       count('F5')
     }
   })

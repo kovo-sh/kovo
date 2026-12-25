@@ -155,14 +155,13 @@ function pgLab(file: string, ownerOfOrg: boolean): PgLab {
       const sql = argv.at(-1)!.replace(/^--command=/, '')
       if (sql.includes('pg_index')) return '[]'
       for (const [what, needle] of [
-        ['rowPolicies', 'pg_policies'],
         ['foreignKeys', "contype = 'f'"],
         ['primaryKeys', "contype = 'p'"],
         ['columns', 'information_schema.columns'],
       ] as const) {
         if (!sql.includes(needle)) continue
         catalogSql.set(what, sql)
-        return what === 'rowPolicies' ? '[]' : JSON.stringify(catalog[what])
+        return JSON.stringify(catalog[what])
       }
       const db = new DatabaseSync(file)
       try {

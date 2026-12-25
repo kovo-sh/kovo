@@ -3,7 +3,7 @@
  *   - stored `compute_expr` with ONE script challenge on an id-allocating target: the host's challenge-B replay
  *     renders B's newly created object (JSON `id` or PRG `Location`), not A's, so the evaluating twin confirms while
  *     the literal-echo clean twin rejects (0 FP); an unremappable store id names the second-challenge recipe;
- *   - tenancy read: an unbound PRG seed setup plus a bare digit Location id gets the PRG readback recipe
+ *   - tenancy read: an unbound PRG seed setup plus a bare digit Location id settles `setup_rejected_non2xx`
  *     (`setup_rejected_non2xx`), never a certain `baseline_id_invalid`;
  *   - the registry cards teach the same stored order the settlement hint does, and the PRG two-read seed recipe.
  */
@@ -145,7 +145,7 @@ describe('tenancy read: unbound PRG seed + bare digit Location id', () => {
     res.writeHead(200, { 'content-type': 'text/plain' }).end('item 15')
   }
 
-  it('returns the PRG readback recipe instead of baseline_id_invalid', async t => {
+  it('settles setup_rejected_non2xx instead of baseline_id_invalid', async t => {
     const rt = await runtimeFor(t, prgItems, PERSONAS)
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
@@ -162,7 +162,6 @@ describe('tenancy read: unbound PRG seed + bare digit Location id', () => {
     assert.equal(out.confirmed, false, text)
     assert.doesNotMatch(text, /baseline_id_invalid/)
     assert.match(text, /setup_rejected_non2xx/)
-    assert.match(text, /complete the PRG as org_a/)
   })
 })
 

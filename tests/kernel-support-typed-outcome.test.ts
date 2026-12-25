@@ -11,10 +11,6 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { scanStatusLiterals } from '../scripts/check-status-literals.ts'
 import {
-  collectDeniedResourceControlTargets,
-  type ConversionEntryLike,
-} from '../src/server/kernel/support/conversion-guards.ts'
-import {
   assessSignedUrlMintDifferential,
   type SignedUrlMintExchange,
 } from '../src/server/kernel/support/signed-url-mint.ts'
@@ -24,37 +20,6 @@ import {
 } from '../src/server/kernel/support/text-export-evidence.ts'
 
 const ORIGIN = 'https://export-app.example.test'
-
-type ControlEntry = ConversionEntryLike & {
-  replayAttempt?: string | null
-  cleanSession?: boolean | null
-}
-
-function deniedTargets(status: number | null): string[] {
-  const control: ControlEntry = {
-    exchangeId: 'ctl',
-    origin: ORIGIN,
-    step: { method: 'GET', status, arm: 'control', pathAndQuery: '/api/projects/7' },
-  }
-  const readback: ControlEntry = {
-    exchangeId: 'rb',
-    origin: ORIGIN,
-    step: { method: 'GET', status: 200, pathAndQuery: '/api/tokens' },
-  }
-  return collectDeniedResourceControlTargets<ControlEntry>({
-    citedReadbacks: [readback],
-    controlPool: [control],
-    segsOf: e => (e.step.pathAndQuery ?? '').split('?', 1)[0]!.split('/').filter(Boolean),
-    isEligibleControl: () => true,
-  })
-}
-
-test('denied-resource control hint: only a wire 401 / 403 control names a denied target', () => {
-  assert.deepEqual(deniedTargets(401), ['GET /api/projects/7'])
-  assert.deepEqual(deniedTargets(403), ['GET /api/projects/7'])
-  for (const status of [200, 302, 404, 410, 422, 429, 500, 401.5, null])
-    assert.deepEqual(deniedTargets(status), [], String(status))
-})
 
 function textControl(status: number | null): boolean {
   const step = { method: 'GET', pathAndQuery: '/api/tenants/acme/export.csv' }

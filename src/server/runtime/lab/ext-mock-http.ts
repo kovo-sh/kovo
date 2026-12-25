@@ -1,5 +1,5 @@
 /**
- * c57 M2 host-side external-party services: bounded capture ring + programmable HTTP / webhook / OpenAI sink.
+ * c57 M2 host-side external-party services: bounded capture ring + HTTP / webhook capture sink.
  *
  * Every byte a lab target sends to an external-party mock is untrusted. Captures land in a FIFO {@link CaptureRing}
  * whose retained bytes (plus its eviction tombstones) never exceed the operator capture budget, itself clamped to the
@@ -7,10 +7,9 @@
  * that could only have been satisfied by an evicted capture raises the typed {@link SeedRecipeDriftError} instead of
  * returning an empty result.
  *
- * The sink is a pure request -> reply handler: `lab-external-host.ts` owns the listeners. Its control methods
- * (`programRoute`, `setChatCompletionContent`, journal queries) are host in-process only and have no HTTP route.
+ * The sink is a pure request -> reply handler: `lab-external-host.ts` owns the listeners. Its journal queries are host
+ * in-process only and have no HTTP route.
  */
-import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { LabPhysicalSensorJournal, LabSensorPeer } from './physical-sensor-envelope.ts'
@@ -251,15 +250,6 @@ export interface CapturedHttpExchange {
   receivedAtMs: number
 }
 
-/** Host-programmed canned response for an exact `method` + request-target pair. */
-export interface ProgrammedRoute {
-  method: string
-  path: string
-  status: number
-  headers: Array<[string, string]>
-  body: string
-}
-
 const headerPairsSchema = z.array(z.tuple([z.string(), z.string()]))
 const exchangeSchema = z.strictObject({
   seq: z.number().int().positive(),
@@ -269,30 +259,15 @@ const exchangeSchema = z.strictObject({
   bodyBase64: z.string(),
   receivedAtMs: z.number(),
 })
-const programmedRouteSchema = z.strictObject({
-  method: z.string(),
-  path: z.string(),
-  status: z.number().int().min(100).max(599),
-  headers: headerPairsSchema,
-  body: z.string(),
-})
-const httpSinkStateSchema = z.strictObject({
-  journal: z.unknown(),
-  routes: z.array(programmedRouteSchema),
-  chatCompletionContent: z.string(),
-})
+/** Strips unknown keys: state files written before the canned routes / chat fake were removed still carry theirs. */
+const httpSinkStateSchema = z.object({ journal: z.unknown() })
 
 const SINK_PREFIX = '/sink/'
-const CHAT_COMPLETIONS_PATH = '/v1/chat/completions'
 const JSON_HEADERS: Array<[string, string]> = [['content-type', 'application/json']]
 
 function pathnameOf(path: string): string {
   const q = path.indexOf('?')
   return q === -1 ? path : path.substring(0, q)
-}
-
-function routeKey(method: string, path: string): string {
-  return `${method.toUpperCase()} ${path}`
 }
 
 function exchangeBytes(req: ExtHttpRequest): number {
@@ -306,13 +281,11 @@ function jsonReply(status: number, value: unknown): ExtHttpReply {
   return { status, headers: JSON_HEADERS, body: JSON.stringify(value) }
 }
 
-/** Programmable target-facing HTTP sink: `/sink/*` capture, deterministic `/v1/chat/completions`, canned routes. */
+/** Target-facing HTTP sink: every request is captured; `/sink/*` answers 200, any other path 404. */
 export class MockHttpSink {
   readonly #journal: CaptureRing<CapturedHttpExchange>
-  readonly #routes = new Map<string, ProgrammedRoute>()
   readonly #nowMs: () => number
   readonly #sensors: LabPhysicalSensorJournal
-  #chatCompletionContent = 'lab deterministic completion'
 
   constructor(
     journal: CaptureRing<CapturedHttpExchange>,
@@ -343,28 +316,15 @@ export class MockHttpSink {
     sensors: LabPhysicalSensorJournal,
   ): MockHttpSink {
     const state = httpSinkStateSchema.parse(raw)
-    const sink = new MockHttpSink(
+    return new MockHttpSink(
       CaptureRing.restore('http_sink', state.journal, exchangeSchema, sinkBuckets),
       nowMs,
       sensors,
     )
-    for (const route of state.routes) sink.programRoute(route)
-    sink.setChatCompletionContent(state.chatCompletionContent)
-    return sink
   }
 
   get captureBudgetBytes(): number {
     return this.#journal.budgetBytes
-  }
-
-  /** Host-only: answer `method path` (exact request target) with a canned response; overrides built-in handlers. */
-  programRoute(route: ProgrammedRoute): void {
-    this.#routes.set(routeKey(route.method, route.path), programmedRouteSchema.parse(route))
-  }
-
-  /** Host-only: assistant content every `/v1/chat/completions` reply carries. */
-  setChatCompletionContent(content: string): void {
-    this.#chatCompletionContent = content
   }
 
   /** Host-only: captured exchanges, optionally for one exact pathname; evicted matches raise drift. */
@@ -389,16 +349,12 @@ export class MockHttpSink {
   }
 
   snapshot(): z.infer<typeof httpSinkStateSchema> {
-    return {
-      journal: this.#journal.snapshot(),
-      routes: [...this.#routes.values()],
-      chatCompletionContent: this.#chatCompletionContent,
-    }
+    return { journal: this.#journal.snapshot() }
   }
 
   /**
    * Target-facing request handler: every request is journaled (and sealed as a `webhook_delivery` physical sensor
-   * envelope from its kernel-attested `peer`); only data-plane routes answer.
+   * envelope from its kernel-attested `peer`); only `/sink/*` answers 200.
    */
   handle(req: ExtHttpRequest, peer: LabSensorPeer): ExtHttpReply {
     const receivedAtMs = this.#nowMs()
@@ -415,70 +371,11 @@ export class MockHttpSink {
       { kind: 'webhook_delivery', exchangeSeq: seq, method: req.method, path: req.path, peer },
       { kind: 'bytes', bytes: req.body },
     )
-    const programmed = this.#routes.get(routeKey(req.method, req.path))
-    if (programmed !== undefined)
-      return { status: programmed.status, headers: programmed.headers, body: programmed.body }
-    const pathname = pathnameOf(req.path)
-    if (pathname.startsWith(SINK_PREFIX)) return jsonReply(200, { ok: true, seq })
-    if (pathname === CHAT_COMPLETIONS_PATH) return this.#chatCompletion(req, receivedAtMs)
+    if (pathnameOf(req.path).startsWith(SINK_PREFIX)) return jsonReply(200, { ok: true, seq })
     return jsonReply(404, { error: 'not_found' })
-  }
-
-  #chatCompletion(req: ExtHttpRequest, receivedAtMs: number): ExtHttpReply {
-    if (req.method !== 'POST')
-      return jsonReply(405, {
-        error: { message: 'method not allowed', type: 'invalid_request_error' },
-      })
-    const json = parseJson(req.body)
-    if (!json.ok)
-      return jsonReply(400, {
-        error: { message: `invalid JSON body: ${json.reason}`, type: 'invalid_request_error' },
-      })
-    const parsed = z
-      .looseObject({ model: z.string().optional(), stream: z.boolean().optional() })
-      .safeParse(json.value)
-    if (!parsed.success)
-      return jsonReply(400, {
-        error: { message: 'body must be a JSON object', type: 'invalid_request_error' },
-      })
-    const id = `chatcmpl-${createHash('sha256').update(req.body).digest('hex')}`
-    const model = parsed.data.model ?? 'lab-mock'
-    const created = Math.floor(receivedAtMs / 1000)
-    const content = this.#chatCompletionContent
-    if (parsed.data.stream === true) {
-      const chunk = (delta: object, finish: string | null): string =>
-        `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
-      const body =
-        chunk({ role: 'assistant', content }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n'
-      return {
-        status: 200,
-        headers: [
-          ['content-type', 'text/event-stream'],
-          ['cache-control', 'no-cache'],
-        ],
-        body,
-      }
-    }
-    return jsonReply(200, {
-      id,
-      object: 'chat.completion',
-      created,
-      model,
-      choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
-      usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
-    })
   }
 }
 
 function sinkBuckets(entry: CapturedHttpExchange): readonly string[] {
   return [pathnameOf(entry.path)]
-}
-
-/** Parses an untrusted JSON body, surfacing the parser's reason to the target as a typed 400 (never a 500). */
-function parseJson(body: Buffer): { ok: true; value: unknown } | { ok: false; reason: string } {
-  try {
-    return { ok: true, value: JSON.parse(body.toString('utf8')) as unknown }
-  } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) }
-  }
 }

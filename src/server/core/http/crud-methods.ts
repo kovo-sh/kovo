@@ -6,7 +6,7 @@
 import { canonicalMethod, isReplaySafeReadMethod } from './method-semantics.ts'
 
 /** Standard CRUD write verbs (RFC 9110 §9.3). Extension / unknown methods are NOT members. */
-// @syntactic-regex: RFC 9110 method tokens (wire syntax), not a semantic wordlist
+// @syntactic-regex: rfc RFC 9110 §9.3 — standard CRUD write method tokens
 export const CRUD_MUTATION_METHODS: ReadonlySet<string> = new Set([
   'POST',
   'PUT',

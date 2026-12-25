@@ -304,7 +304,7 @@ describe('multi-database Postgres', () => {
         if (sql.includes('pg_database'))
           return JSON.stringify([{ n: 'app_default' }, { n: 'postgres' }])
         const empty = db !== 'app_default'
-        if (sql.includes('pg_policies') || sql.includes('pg_index')) return '[]'
+        if (sql.includes('pg_index')) return '[]'
         if (sql.includes("contype = 'f'")) return empty ? '[]' : JSON.stringify(catalog.foreignKeys)
         if (sql.includes("contype = 'p'")) return empty ? '[]' : JSON.stringify(catalog.primaryKeys)
         if (sql.includes('information_schema.columns'))

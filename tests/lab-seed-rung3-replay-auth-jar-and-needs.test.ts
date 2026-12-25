@@ -145,7 +145,7 @@ async function replay(origin: string, personas: unknown[], steps: unknown[]) {
     baseOrigin: origin,
     signal: AbortSignal.timeout(3000),
   })
-  return verifySeededState(state, { kind: 'skip', reason: 'rung-3 persona session regression' })
+  return verifySeededState(state)
 }
 
 const principalOf = (map: ReadonlyMap<string, string>, value: string) => map.get(value) ?? ''
@@ -165,8 +165,6 @@ describe('C57 rung-3 clean replay binds the persona session for whoami and later
       ],
     )
     assert.equal(report.counters['seed.verify.whoami_distinct_ok'], 2)
-    assert.equal(report.authProbe.get('alice'), 'ok')
-    assert.equal(report.authProbe.get('bob'), 'ok')
     const sidOf = (s: Seen) => /sid=([^;]+)/.exec(s.cookie)?.[1] ?? ''
     // Bob's anonymous sign-in starts a fresh session: alice's cookie moved to her jar, it never rides bob's login.
     const bobLogin = app.seen.find(s => s.url === '/session/cookie' && s.cookie !== '')
@@ -273,7 +271,6 @@ describe('C57 rung-3 synthesis exit classification', () => {
     arguments: {
       reason: 'signup verification needs a deliverable mail relay',
       fileLine: 'mailer.ts:2',
-      category: 'external_account',
       unblockAction: 'configure a mail relay in the lab boot env',
     },
   }
@@ -284,13 +281,16 @@ describe('C57 rung-3 synthesis exit classification', () => {
     assert.equal(result.stopReason, 'model_settled_without_tool_call')
     assert.equal(result.counters['seed.synthesize.needs_declared'], 1)
     assert.ok(result.seedingNeedsPath !== null)
-    assert.match(await readFile(result.seedingNeedsPath, 'utf8'), /## 1\. external_account/)
+    assert.match(
+      await readFile(result.seedingNeedsPath, 'utf8'),
+      /## 1\. signup verification needs a deliverable mail relay\n/,
+    )
   })
 
   it('clean twin: a settle with no declared need and no recipe still exits ended_without_recipe', async t => {
-    const result = await synthesize(t, [[], []])
+    const result = await synthesize(t, [[]])
     assert.deepEqual(result.outcome, { kind: 'ended_without_recipe' })
     assert.equal(result.seedingNeedsPath, null)
-    assert.equal(result.counters['seed.synthesize.settle_nudges'], 1)
+    assert.equal(result.counters['seed.synthesize.turns'], 1)
   })
 })

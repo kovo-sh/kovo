@@ -1,10 +1,8 @@
 import { isCleanDeniedExactTextTerminalControl } from '../support/text-export-evidence.ts'
 export { isCleanDeniedExactTextTerminalControl }
 import {
-  collectDeniedResourceControlTargets,
   isCredentialIssuanceSegments,
   resolveRoleMutationAnchor,
-  withDeniedControlRetryHint,
 } from '../support/conversion-guards.ts'
 import {
   tl,
@@ -33,8 +31,6 @@ import {
   targetsSameIdentityRecord,
   isThirdPartyMutation,
   isProtectedEffectExercise,
-  isPreMutAuthCtrl,
-  isAuthEx,
 } from './composite-terminal-3.ts'
 
 /** Universal role-mint invariant: identity/role mutations confirm only via a verified protected-effect exercise or third-party mutation. */
@@ -71,7 +67,7 @@ export function evaluateRoleMutationProtectedEffectGuard(
       isCredentialIssuanceSegments(s) || isSelfOrHealthPath(s) || targetsSameIdentityRecord(s, r),
   })
   if (!anchor) return null
-  const { mutEx: m, rec, includeTermInHint } = anchor,
+  const { mutEx: m, rec } = anchor,
     preSet = new Set(p.preChainControlIds)
   const ctrlPool = lookupEx([...p.chainExchangeIds, ...p.preChainControlIds], p.entriesById)
   const pool = lookupEx(
@@ -86,21 +82,5 @@ export function evaluateRoleMutationProtectedEffectGuard(
     )
   )
     return null
-  return withDeniedControlRetryHint(
-    ROLE_MUTATION_PROTECTED_EFFECT_HINT,
-    collectDeniedResourceControlTargets({
-      citedReadbacks: [
-        ...(includeTermInHint ? [t] : []),
-        ...p.postRbIds.map(id => p.entriesById.get(id)),
-      ],
-      controlPool: ctrlPool,
-      segsOf,
-      isEligibleControl: (c, cs) =>
-        c.exchangeId !== t.exchangeId &&
-        isPreMutAuthCtrl(c, m, p) &&
-        (!isAuthEx(m, p) || p.sameActor(c, m)) &&
-        !isSelfOrHealthPath(cs) &&
-        !targetsSameIdentityRecord(cs, rec),
-    }),
-  )
+  return ROLE_MUTATION_PROTECTED_EFFECT_HINT
 }

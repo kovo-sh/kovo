@@ -13,9 +13,8 @@
  *    the owner's canonical read in `./anon-mutation-entitlement.ts`.
  *  - `cross_tenant`: the controls of `./cross-tenant-control.ts` (canary-less custody W1b): `peer_denied` (another
  *    tenant's principal, wire-`403`/`404`-denied on the same request; an unsafe-method denial only on the peer's own
- *    `ForgeryPlaneCustody`, `./principal-echo.ts`), its capability-witnessed `canonical_op_denied`, and the 2-tenant
- *    `scope_partition` tiers, which never discharge: a complete wire-checked partition (even read-isolated with an
- *    item-internal owner slot) is the Bedrock `2t_shared_workspace_ambiguous` hold, an incomplete one rejects.
+ *    `ForgeryPlaneCustody`, `./principal-echo.ts`) and its capability-witnessed `canonical_op_denied`; a 2-tenant
+ *    control is unrepresentable (every 2-tenant asymmetry is also a legitimate grant's wire shape).
  *  - `intra_tenant_role` (CT5: a peer or anonymous denial never proves a role boundary): `role_denied` (a same-tenant
  *    principal denied the same request), `sibling_op_denied` (the probe's own principal wire-`403`-denied a sibling
  *    operation on the same origin and request plane), wire-witnessed `capability_dominance` (another same-tenant principal served an
@@ -60,7 +59,6 @@ import {
   type CrossTenantControl,
   type CrossTenantReject,
   type PersonaTenancy,
-  type TwoTenantTier,
 } from './cross-tenant-control.ts'
 import type { SameRequestWithheldControl } from './role-entitlement.ts'
 import type { AnonReadDeniedControl } from './anon-mutation-entitlement.ts'
@@ -179,7 +177,6 @@ export type NegControlReject =
   | { readonly reason: 'obligation_unsat'; readonly unsat: ObligationUnsat<NegControlCode> }
   | { readonly reason: 'policy_toggle'; readonly toggle: PolicyToggleReject }
   | CrossTenantReject
-  | { readonly reason: '2t_shared_workspace_ambiguous'; readonly tier: TwoTenantTier }
 
 export type NegControlResult<D extends BoundaryDimension> =
   | { readonly ok: true; readonly dimension: D; readonly control: NegControlKind }
@@ -200,7 +197,6 @@ function dimensionOf(kind: NegControlKind): BoundaryDimension {
       return 'authn'
     case 'peer_denied':
     case 'canonical_op_denied':
-    case 'scope_partition':
       return 'cross_tenant'
     case 'role_denied':
     case 'sibling_op_denied':
@@ -287,8 +283,6 @@ function crossTenant(
   switch (v.kind) {
     case 'discharged':
       return null
-    case 'held':
-      return no({ reason: v.hold, tier: v.tier })
     case 'rejected':
       return no(v.reject)
     default:
@@ -428,7 +422,6 @@ function contrast(
       return anonReadControl(p, control)
     case 'peer_denied':
     case 'canonical_op_denied':
-    case 'scope_partition':
       return crossTenant(p, control, probe, acceptance)
     case 'role_denied':
       return roleDenied(p, control.ctrl, probe, control.tenancy)

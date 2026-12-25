@@ -1,0 +1,238 @@
+/**
+ * SPECULATIVE_KEEP (merge-train-speculative.mts): a head that fails its gate on timing evidence alone (a shard
+ * CPU-budget overrun, merge-train-head-refusal.mts `timingOnlyGateLog`) is re-gated at once on the same main, and the
+ * PASSED candidate stacked on it keeps its claims (no `released` requeue) until the re-gated head lands:
+ *   - lands the same tip: the kept verdict is reused (`SPECULATIVE_REUSE`), the candidate never gates again;
+ *   - a non-timing (assertion) failure: the candidate is discarded and released as before (`head_not_landed`);
+ *   - the re-gate lands a different tip: the kept candidate is discarded (`base_mismatch`) and released.
+ * Hermetic: temp queue dir, the real queue lib, gate logs on disk; no git, pool or network.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
+import {
+  runSpeculativeBatches,
+  type BatchSummary,
+  type Gate,
+  type QueueClaim,
+  type SpeculativeIo,
+} from '../scripts/lib/merge-train-speculative.mts'
+import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+// The untyped queue module (its .d.mts declares the public surface only).
+const q = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)
+
+const NOW = Date.parse('2026-12-25T01:36:00Z')
+const sha = (i: number) => i.toString(16).padStart(40, 'd')
+const HEAD = 'agents/head'
+const CAND = 'agents/cand'
+const QUIRK = 'tests/quirk-matrix-shard-authz.test.ts'
+/** The 2026-12-25 head failure: a shard CPU-budget overrun, nothing else. */
+const TIMING_LOG =
+  `  FAIL ${QUIRK} (1 unlisted / 6 cases, 17938ms) — quirk matrix shard authz part 1/2 > finishes inside its ` +
+  'CPU budget — cpu 17152ms > 16187ms budget (wall 18100ms, not asserted)\n'
+const ASSERT_LOG = [
+  '  FAIL tests/some-other-suite.test.ts (1 unlisted / 4 cases, 210ms) — returns the row — Expected values equal',
+  '      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:',
+  '',
+].join('\n')
+
+type Entry = { branch: string; state: string; requeues?: { cause: { kind: string } }[] }
+
+interface Scenario {
+  readonly headLog: string
+  /** The re-gated head lands a different commit than the one its candidate stacked on. */
+  readonly regateMovesTip: boolean
+}
+
+async function pipeline(t: TestContext, sc: Scenario) {
+  const dir = seedThisHostTrainRecord(mkdtempSync(join(tmpdir(), 'kovo-spec-timing-keep-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'merge-train-queue.json')
+  const logPath = join(dir, 'head-gate.log')
+  writeFileSync(logPath, sc.headLog)
+  const entries = [HEAD, CAND].map((branch, i) => {
+    const enqueuedAt = new Date(NOW - (2 - i) * 60_000).toISOString()
+    return {
+      branch,
+      sha: sha(i + 1),
+      priority: 'normal',
+      nonKernel: true,
+      preEnqueue: { kind: 'verified' },
+      state: 'queued',
+      attempts: 0,
+      infraFaults: 0,
+      enqueuedAt,
+      updatedAt: enqueuedAt,
+    }
+  })
+  writeFileSync(
+    file,
+    JSON.stringify({ schema: q.readQueue(join(dir, 'absent.json')).schema, entries }),
+  )
+  const env = { ...process.env, KOVO_STATE_DIR: dir, KOVO_GATE_STATE_DIR: dir }
+  const heads: string[][] = []
+  const innerGates: string[][] = []
+  const specGates: string[][] = []
+  const logs: string[] = []
+  let main = 'm0'
+  const io: SpeculativeIo = {
+    runMergeBatch: async (opts, deps) => {
+      const branches = opts.branches as string[]
+      const pass = heads.push(branches)
+      const first = pass === 1
+      const inner: Gate = async () => {
+        innerGates.push(branches)
+        // The head's first gate stays in flight until the candidate stacked on it gated (and passed).
+        while (first && specGates.length === 0) await delay(1)
+        return first ? { ok: false, logPath } : { ok: true }
+      }
+      const gate = (deps.wrapGate as (g: Gate) => Gate)(inner)
+      const base = main
+      const tipSha = `${base}+${branches.join('+')}`
+      const r = await gate({
+        baseSha: base,
+        tipSha,
+        label: 'head',
+        hint: 'any',
+        branches,
+        priorityLane: 'landing',
+        shardRequest: DEFAULT_SHARD_REQUEST,
+      })
+      if (r.ok)
+        main = sc.regateMovesTip && pass === 2 ? `${tipSha}+recomposed` : (r.gatedTip ?? tipSha)
+      const claims = new Map(entries.map(e => [e.branch, e.sha]))
+      // A timing-only failure names no verdict (GATE_UNAVAILABLE infra fault: re-queued free); an assertion fails.
+      const rows = branches.map(branch =>
+        r.ok
+          ? { branch, status: 'MERGED', sha: main, outcome: 'pass' }
+          : sc.headLog === TIMING_LOG
+            ? {
+                branch,
+                status: 'GATE_UNAVAILABLE',
+                sha: claims.get(branch),
+                outcome: 'infra_fault',
+                fault: 'no_verdict',
+                logPath,
+              }
+            : {
+                branch,
+                status: 'GATE_FAILED',
+                sha: claims.get(branch),
+                outcome: 'violation',
+                logPath,
+              },
+      )
+      return {
+        base: 'main',
+        baseSha: main,
+        gateCalls: 1,
+        landings: r.ok ? 1 : 0,
+        elapsedMs: 0,
+        results: rows,
+        merged: r.ok ? branches : [],
+        failed: r.ok ? [] : branches,
+      } satisfies BatchSummary
+    },
+    gate: async req => {
+      specGates.push([...req.branches])
+      return { ok: true }
+    },
+    selectMember: async () => ({ kind: 'unavailable', reason: 'loopback rig' }),
+    buildTip: (_repo, onSha, branches) => ({
+      tip: `${onSha}+${branches.map(b => b.name).join('+')}`,
+      included: branches,
+    }),
+    revParse: () => main,
+    treeOf: (_repo, s) => `tree:${s}`,
+    queue: {
+      dequeueReadyBatch: o =>
+        q.dequeueReadyBatch({ ...o, file, env, soloSlots: 4, max: 1 }) as QueueClaim[],
+      claimableCount: () => q.claimableCount(file),
+      criticalClaimable: (_f, scope) => q.criticalClaimable(file, scope),
+      passRate: lane => ({ lane, p: 0.9, samples: 10 }),
+      releaseClaims: claims => q.releaseClaims(claims, { file }),
+      applyBatchResults: (claims, results, o) =>
+        q.applyBatchResults(claims, results, { ...o, file }),
+    },
+    redLockPath: join(dir, 'main-red.lock'),
+    recordCriticalLane: () => {},
+    pollMs: 1,
+    sleep: ms => delay(ms),
+    log: line => void logs.push(line),
+  }
+  await runSpeculativeBatches({ repo: dir, base: 'main' }, {}, { file }, io)
+  const entry = (b: string): Entry => q.readQueue(file).entries.find((e: Entry) => e.branch === b)
+  const released = (b: string) =>
+    (entry(b).requeues ?? []).filter(r => r.cause.kind === 'released').length
+  return { heads, innerGates, specGates, logs, entry, released }
+}
+
+test('timing-only head failure, re-gate lands the same tip: the kept candidate verdict is reused', async t => {
+  const r = await pipeline(t, { headLog: TIMING_LOG, regateMovesTip: false })
+  const text = r.logs.join('\n')
+  assert.ok(
+    r.logs.includes(
+      `SPECULATIVE_KEEP reason=head_timing_regate gate=2 on=m0+${HEAD} tip=m0+${HEAD}+${CAND}`,
+    ),
+    text,
+  )
+  assert.ok(!r.logs.some(l => l.startsWith('SPECULATIVE_DISCARD')), text)
+  assert.ok(
+    r.logs.some(l => l.startsWith(`SPECULATIVE_REUSE gate=2 on=m0+${HEAD} ok=true`)),
+    text,
+  )
+  assert.deepEqual(r.heads, [[HEAD], [HEAD], [CAND]], 'the head re-gates, then the candidate lands')
+  assert.deepEqual(r.specGates, [[CAND]], 'the candidate gated once')
+  assert.deepEqual(
+    r.innerGates,
+    [[HEAD], [HEAD]],
+    'the candidate pass reused its verdict: no fresh gate',
+  )
+  assert.equal(r.released(CAND), 0, 'no released requeue of the kept candidate')
+  assert.equal(r.entry(HEAD).state, 'landed')
+  assert.equal(r.entry(CAND).state, 'landed')
+})
+
+test('non-timing head failure: the candidate is discarded and released as before', async t => {
+  const r = await pipeline(t, { headLog: ASSERT_LOG, regateMovesTip: false })
+  const text = r.logs.join('\n')
+  assert.ok(!r.logs.some(l => l.startsWith('SPECULATIVE_KEEP')), text)
+  assert.ok(
+    r.logs.some(l =>
+      /^SPECULATIVE_DISCARD reason=head_not_landed gate=2 .*branches=agents\/cand$/.test(l),
+    ),
+    text,
+  )
+  assert.equal(r.released(CAND), 1)
+  assert.deepEqual(
+    r.innerGates.at(-1),
+    [CAND],
+    'the released candidate re-gates fresh as the next head',
+  )
+  assert.notEqual(r.entry(HEAD).state, 'landed')
+})
+
+test('timing-only head failure whose re-gate lands a different tip: the kept candidate is discarded', async t => {
+  const r = await pipeline(t, { headLog: TIMING_LOG, regateMovesTip: true })
+  const text = r.logs.join('\n')
+  assert.ok(
+    r.logs.some(l => l.startsWith('SPECULATIVE_KEEP reason=head_timing_regate gate=2')),
+    text,
+  )
+  assert.ok(
+    r.logs.some(l =>
+      /^SPECULATIVE_DISCARD reason=base_mismatch:main=\S+ gate=2 .*branches=agents\/cand$/.test(l),
+    ),
+    text,
+  )
+  assert.ok(!r.logs.some(l => l.startsWith('SPECULATIVE_REUSE')), text)
+  assert.equal(r.released(CAND), 1, 'released once the re-gate landed elsewhere')
+  assert.equal(r.entry(HEAD).state, 'landed')
+})

@@ -1,21 +1,20 @@
 /**
  * Persistent Warm Fork Pod core (`layer: runtime`; Seam Edge `E10` producer, read by `prove-explore-fork-warm.ts`).
- * A pod is one fork's bridge, cloned DB server(s) holding the immutable `S_0` template, cloned Redis
- * (`lab-fork-redis-server.ts`), sinkhole and relay, with ONE app container on top. The pod decides, per round, whether
- * a round may run on a warm app container and how a spent pod comes back to `S_0`:
+ * A pod is one fork's bridge, cloned DB server(s) holding the immutable `S_0` template, sinkhole and relay, with ONE app
+ * container on top. The pod decides, per round, whether a round may run on a warm app container and how a spent pod
+ * comes back to `S_0`:
  *
  *   - Proof rounds (the confirmation kernel judges them) ALWAYS run on a fresh, zero-traffic app container
  *     (`heapEpoch === 0`, `stateIsolation: 'clean_s0_heap'`): a host-external sensor can never attest an app's
  *     in-memory caches (an RBAC / LRU cache keeps serving a grant the DB no longer holds), so a DB-only reset is never
  *     enough for a proof. A pod a proof round dialed is spent ({@link resetOrReuseWarmPod} -> `cold_fork`).
  *   - Explore rounds (never confirming) may reuse a warm app container: zero attested writes -> `reuse`; otherwise a
- *     `<100ms` DB + Redis reset back to `S_0` -> `reset`. Either way the app's heap has served traffic, so the round is
+ *     `<100ms` DB reset back to `S_0` -> `reset`. Either way the app's heap has served traffic, so the round is
  *     stamped `stateIsolation: 'db_reset_dirty_heap'` and nothing it observes can promote a lead on its own.
  *   - Fail closed to a full cold fork: an unbound reset port, any un-resettable sidecar, a mutated persistent app
  *     mount, a reset answering anything but success, or a statement journal that no longer reads `complete`.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { REDIS_ADAPTER } from './lab-fork-redis-server.ts'
 import { readForkStatements } from './lab-fork-statement-journal.ts'
 import type { ForkStatementSource } from './lab-fork-statement-journal.ts'
 
@@ -35,7 +34,6 @@ export type WarmPodSidecar =
       readonly resetToTemplate: (signal: AbortSignal) => Promise<void>
       readonly journal: ForkStatementSource
     }
-  | { readonly kind: 'cloned_redis'; readonly container: string }
   | { readonly kind: 'unresettable'; readonly name: string; readonly reason: string }
 
 /** How a pod comes back to `S_0` without a new app container: bound by the lab, or why it cannot. */
@@ -135,12 +133,6 @@ export async function resetWarmPod(
           await sidecar.resetToTemplate(signal)
           const read = await readForkStatements(port.run, sidecar.journal, 0, signal)
           if (read.kind !== 'complete') return { kind: 'cold_fork', reason: `journal_${read.kind}` }
-          break
-        }
-        case 'cloned_redis': {
-          const answer = await port.run(REDIS_ADAPTER.resetArgv(sidecar.container), signal)
-          if (!REDIS_ADAPTER.resetDone(answer))
-            return { kind: 'cold_fork', reason: 'redis_reset_refused' }
           break
         }
         case 'unresettable':

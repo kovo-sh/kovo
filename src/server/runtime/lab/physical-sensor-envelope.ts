@@ -22,7 +22,6 @@ import type { Socket } from 'node:net'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import {
   sensorSilenceControl,
-  signSensorFactEnvelope,
   type HostOrderClock,
   type HostOrderStamp,
   type LabPhysicalSensorKind,
@@ -34,7 +33,6 @@ import {
   type SensorCaptureStatus,
   type SensorKindEnvelope,
   type SensorSilenceControl,
-  type SignedSensorFactEnvelope,
 } from '../../core/ports/kernel-host-ports.ts'
 import { CaptureRing } from './ext-mock-http.ts'
 import type { CaptureRingTelemetry } from './ext-mock-http.ts'
@@ -239,16 +237,6 @@ export class LabPhysicalSensorJournal {
     return sealed
   }
 
-  /** Host-only: retained records of one sensor kind in host order; a possibly evicted match raises drift. */
-  records<K extends LabPhysicalSensorKind>(
-    kind: K,
-  ): Array<Extract<LabPhysicalSensorRecord, { kind: K }>> {
-    const isKind = (
-      r: LabPhysicalSensorRecord,
-    ): r is Extract<LabPhysicalSensorRecord, { kind: K }> => r.kind === kind
-    return this.#rings[kind].query(isKind, kind).filter(isKind)
-  }
-
   /** Capture telemetry summed over every kind's ring. */
   telemetry(): CaptureRingTelemetry {
     const total: CaptureRingTelemetry = {
@@ -309,11 +297,6 @@ export class LabPhysicalSensorJournal {
     const lastLoss = this.#lastLossNs.get(kind)
     if (lastLoss === undefined || lastLoss >= fromNs) return env
     return Object.freeze({ ...env, status: 'complete' })
-  }
-
-  /** Host-only: one kind's digest-only envelope sealed with the host signing key. */
-  seal(kind: LabPhysicalSensorKind, signingKey: string): SignedSensorFactEnvelope {
-    return signSensorFactEnvelope(this.envelopeFor(kind), signingKey)
   }
 
   /** Host-only: silence control over one sensor kind's own capture; truncated or unread is never `silent`. */
