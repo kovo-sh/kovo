@@ -25,14 +25,14 @@ const RUN = { id: 'run-scoped-grants', scopeRevision: 3 }
 const scan = (body: string, contentType = 'application/json') =>
   scanLeaseBody(body, contentType, key => (key === 'flagged' ? 'flagged key' : null))
 
-function hostLease(body: string) {
+function hostLease(body: string, headers: Record<string, string> = JSON_CT) {
   return evaluateLeaseEligibility({
     scope: 'host_nondestructive',
     origin: ORIGIN,
     method: 'POST',
     pathAndQuery: '/api/v1/notes/42',
     body,
-    headers: JSON_CT,
+    headers,
   })
 }
 
@@ -72,6 +72,57 @@ describe('R2 L01 P0-1: lease body scan fails closed', () => {
     assert.equal(wide.eligible, false)
     assert.equal(wide.code, 'body_unscannable')
     assert.equal(hostLease('{"op":"purge"}').code, 'body_destructive_mutation')
+  })
+
+  const XML_DELETE = '<request><action>delete</action><role>admin</role></request>'
+  const SOAP =
+    '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body/></soap:Envelope>'
+
+  test('a body the scanner cannot read (XML, SOAP, opaque text) is unscannable, never safe', () => {
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      [XML_DELETE, 'text/xml'],
+      [XML_DELETE, ''],
+      [SOAP, 'application/soap+xml; charset=utf-8'],
+      [SOAP, 'text/xml'],
+      [SOAP, ''],
+      ['remove every account', 'text/plain'],
+      ['remove every account where id = 7', ''],
+      ['YWN0aW9uOmRlbGV0ZQ==', 'application/octet-stream'],
+      ['remove every account', 'application/json'],
+    ]
+    for (const [body, type] of cases)
+      assert.equal(scan(body, type).kind, 'unscannable', `${type}: ${body}`)
+    for (const body of [XML_DELETE, SOAP]) {
+      const refused = hostLease(body, { 'content-type': 'text/xml' })
+      assert.equal(refused.eligible, false, body)
+      assert.equal(refused.code, 'body_unscannable', body)
+    }
+  })
+
+  test('clean twins: empty, form, multipart and JSON bodies keep their reading', () => {
+    const multipart =
+      '--QaB\r\nContent-Disposition: form-data; name="title"\r\n\r\nhello\r\n--QaB--\r\n'
+    const form = 'application/x-www-form-urlencoded'
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      ['', 'text/xml'],
+      ['title=hello world&done', form],
+      ['title', form],
+      ['title=hello%20world&n=1+2', ''],
+      [multipart, 'multipart/form-data; boundary=QaB'],
+      [multipart, ''],
+      ['[{"title":"hello"}]', ''],
+      ['true', 'application/json'],
+      ['"hello"', 'application/json'],
+    ]
+    for (const [body, type] of cases)
+      assert.deepEqual(scan(body, type), { kind: 'safe' }, `${type}: ${body}`)
+    // A raw GraphQL document is read; its operations are judged by the carrier classifier, which refuses a mutation.
+    const graphql = 'application/graphql'
+    assert.deepEqual(scan('query V {viewer{id}}', graphql), { kind: 'safe' })
+    const mutation = hostLease('mutation M {archive{id}}', { 'content-type': graphql })
+    assert.equal(mutation.code, 'graphql_mutation')
+    assert.equal(scan('title=a&flagged=1', '').kind, 'destructive')
+    assert.deepEqual(hostLease('title=hello', { 'content-type': form }), { eligible: true })
   })
 })
 
