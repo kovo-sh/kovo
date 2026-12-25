@@ -8,6 +8,7 @@
  * (confirmed); a request-context gate that denies every principal without that header rejects on the entitled control.
  * Every hop is a raw 429 probe (no broker pacing).
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
@@ -200,7 +201,7 @@ async function sandwich(app: RequestListener, steps: readonly Step[]) {
       personaMap: new Map(),
       onCounter: () => {},
     } as unknown as ProveHostCore
-    const state = { exchanges, canaries } as unknown as RoundState
+    const state = { hostClock: newRoundOrderClock(), exchanges, canaries } as unknown as RoundState
     const input: ProofScriptInput = { oracle: 'app_stated_limits', script: '' }
     return { statuses, settled: settleAppStatedLimitsRound(core, state, input) }
   } finally {

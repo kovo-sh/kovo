@@ -12,7 +12,10 @@ import { decodeComponentOrNull } from '../src/server/kernel/wire-leaves.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { produceAlgebraicEvalRound } from '../src/server/verify/coding-prove/prove-algebraic-eval-producer.ts'
 import { substituteUrlHandles } from '../src/server/verify/coding-prove/prove-handle-subst.ts'
-import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import {
+  newRoundOrderClock,
+  recordHostOrder,
+} from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { digits, reasonOf } from './helpers/algebraic-eval-round-kit.ts'
@@ -59,7 +62,7 @@ describe('produceAlgebraicEvalRound: decoded path segments are slot leaves', () 
     bodyOf = evaluates,
   }: Shape) {
     const exchanges: RecordedProveExchange[] = []
-    const state = { round: 1, exchanges } as unknown as RoundState
+    const state = { hostClock: newRoundOrderClock(), round: 1, exchanges } as unknown as RoundState
     let tick = 0
     const send = (value: string, answer: string, arm: Arm) => {
       const path = pathOf(encodeURIComponent(value), arm)

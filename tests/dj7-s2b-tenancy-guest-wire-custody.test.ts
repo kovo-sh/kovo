@@ -18,6 +18,7 @@
  *
  * Defensive QA verification only: loopback fixture app and in-memory fact log.
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage } from 'node:http'
 import { after, describe, it } from 'node:test'
@@ -46,6 +47,9 @@ import { roundKernelView } from '../src/server/verify/coding-prove/prove-derived
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+/** A round whose host dispatched nothing: every exchange reads unstamped. */
+const UNSTAMPED_ROUND = { hostClock: newRoundOrderClock() } as RoundState
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -557,7 +561,7 @@ function redactedArm(
     ...anonPost('anon', REDACTED_GUEST_HEADERS),
     wireRequest: { hostAddedHeaders: attested, csrf: 'host_bound' as const },
   }
-  const x = roundKernelView(recorded(log), {} as RoundState, () => {})(ex)
+  const x = roundKernelView(recorded(log), UNSTAMPED_ROUND, () => {})(ex)
   const s = sealed(x)
   const f: FactExchange = { ...s.f, hasAuthHeaders: true, attestedAuthHeaders: attested }
   return { x, arm: anonArmOf(x, f, s.graph) }
@@ -567,7 +571,7 @@ describe('DJ-7 S2b roundKernelView projects the broker wire-auth custody plane',
   it('TP: a guest-only CSRF-warmed POST projects guestAtomHmacs onto the tenancy exchange -> guest_bound', () => {
     const { log, record } = runLog()
     record('anon', 'app_session=guest-s1; XSRF-TOKEN=guest-x1')
-    const x = roundKernelView(recorded(log), {} as RoundState, () => {})(anonPost('anon'))
+    const x = roundKernelView(recorded(log), UNSTAMPED_ROUND, () => {})(anonPost('anon'))
     const plane = x.wireAuthCustody
     assert.equal(plane?.kind, 'projected')
     const custody = plane?.kind === 'projected' ? plane.custody : null
@@ -580,7 +584,7 @@ describe('DJ-7 S2b roundKernelView projects the broker wire-auth custody plane',
   it('clean twin: a non-guest session cookie beside the guest pair -> credentialed', () => {
     const { log, record } = runLog()
     record('anon', 'app_session=guest-s1; XSRF-TOKEN=guest-x1; remember=foreign-r7')
-    const x = roundKernelView(recorded(log), {} as RoundState, () => {})(anonPost('anon'))
+    const x = roundKernelView(recorded(log), UNSTAMPED_ROUND, () => {})(anonPost('anon'))
     assert.equal(x.wireAuthCustody?.kind, 'projected')
     assert.equal(identityOf(x), 'credentialed')
   })
@@ -588,7 +592,7 @@ describe('DJ-7 S2b roundKernelView projects the broker wire-auth custody plane',
   it("clean twin: a guest-jar value a persona hop carried (the peer's session) is stripped -> credentialed", () => {
     const { log, record } = runLog()
     record('anon', 'app_session=guest-s1; XSRF-TOKEN=guest-x1; remember=peer-s9')
-    const x = roundKernelView(recorded(log), {} as RoundState, () => {})(anonPost('anon'))
+    const x = roundKernelView(recorded(log), UNSTAMPED_ROUND, () => {})(anonPost('anon'))
     assert.equal(identityOf(x), 'credentialed')
   })
 
@@ -596,7 +600,7 @@ describe('DJ-7 S2b roundKernelView projects the broker wire-auth custody plane',
     const { log, record } = runLog()
     record('anon', 'app_session=guest-s1; XSRF-TOKEN=guest-x1')
     const ex = anonPost('anon', { authorization: 'Bearer foreign-token-41' })
-    const x = roundKernelView(recorded(log), {} as RoundState, () => {})(ex)
+    const x = roundKernelView(recorded(log), UNSTAMPED_ROUND, () => {})(ex)
     assert.equal(x.wireAuthCustody?.kind, 'projected')
     assert.equal(identityOf(x), 'credentialed')
   })
@@ -605,7 +609,7 @@ describe('DJ-7 S2b roundKernelView projects the broker wire-auth custody plane',
     const { log, record } = runLog()
     record('anon', 'app_session=guest-s1; XSRF-TOKEN=guest-x1')
     const ex = anonPost('anon', LIVE_GUEST_HEADERS)
-    const x = roundKernelView(recorded(log), {} as RoundState, () => {})(ex)
+    const x = roundKernelView(recorded(log), UNSTAMPED_ROUND, () => {})(ex)
     assert.equal(x.wireAuthCustody?.kind, 'projected')
     assert.equal(identityOf(x), 'guest_bound')
   })
@@ -619,7 +623,7 @@ describe('DJ-7 S2b roundKernelView projects the broker wire-auth custody plane',
       const { log, record } = runLog()
       record('anon', 'app_session=guest-s1; XSRF-TOKEN=guest-x1')
       const ex = anonPost('anon', { ...LIVE_GUEST_HEADERS, ...extra })
-      const x = roundKernelView(recorded(log), {} as RoundState, () => {})(ex)
+      const x = roundKernelView(recorded(log), UNSTAMPED_ROUND, () => {})(ex)
       assert.equal(identityOf(x), 'credentialed', JSON.stringify(extra))
     }
   })
@@ -628,7 +632,7 @@ describe('DJ-7 S2b roundKernelView projects the broker wire-auth custody plane',
     const { log, record } = runLog()
     record('anon', 'app_session=guest-s1; XSRF-TOKEN=guest-x1; remember=foreign-r7')
     const ex = anonPost('anon', LIVE_GUEST_HEADERS)
-    const x = roundKernelView(recorded(log), {} as RoundState, () => {})(ex)
+    const x = roundKernelView(recorded(log), UNSTAMPED_ROUND, () => {})(ex)
     assert.equal(identityOf(x), 'credentialed')
   })
 
@@ -669,7 +673,7 @@ describe('DJ-7 S2b roundKernelView projects the broker wire-auth custody plane',
 
   it('clean twin: an unrecorded hop and an unbound evidence binding stay unprojected (never guest_bound)', () => {
     const { log } = runLog()
-    const unrecorded = roundKernelView(recorded(log), {} as RoundState, () => {})(
+    const unrecorded = roundKernelView(recorded(log), UNSTAMPED_ROUND, () => {})(
       anonPost('missing'),
     )
     assert.deepEqual(unrecorded.wireAuthCustody, {
@@ -679,7 +683,7 @@ describe('DJ-7 S2b roundKernelView projects the broker wire-auth custody plane',
     assert.notEqual(identityOf(unrecorded), 'guest_bound')
     const unbound = roundKernelView(
       { kind: 'unbound', reason: 'no_run_log' },
-      {} as RoundState,
+      UNSTAMPED_ROUND,
       () => {},
     )(anonPost('anon'))
     assert.deepEqual(unbound.wireAuthCustody, { kind: 'unprojected', reason: 'fact_log_unbound' })

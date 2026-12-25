@@ -9,6 +9,7 @@
  * cross-media-type edge 404, an alternate op that echoes `c`, a foreign-id attributed projection, a same-operation
  * projection, a delete between the privileged read and the 404 masks, a 410 mask and an undecoded JSON body.
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
@@ -418,6 +419,7 @@ function round(arms: readonly Arm[], params: Readonly<Record<string, unknown>>, 
     onCounter: undefined,
   } as unknown as ProveHostCore
   const state = {
+    hostClock: newRoundOrderClock(),
     round: 1,
     exchanges,
     seq: 100,
@@ -483,7 +485,10 @@ describe('field_scope_rls coding-prove wiring', () => {
       'missing_witness_role',
     )
     const noMint = round(tpArms(), PARAMS)
-    const unminted = { ...noMint.state, canaries: [] } as unknown as RoundState
+    const unminted = {
+      ...noMint.state,
+      canaries: [],
+    } as unknown as RoundState
     assert.equal(
       (await settleRound(noMint.core, unminted, INPUT, new Set())).reasonCode,
       'missing_victim_canary',

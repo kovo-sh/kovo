@@ -11,6 +11,7 @@
  *
  * Defensive QA verification only: in-memory fact log, synthetic personas.
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
@@ -27,6 +28,9 @@ import { roundKernelView } from '../src/server/verify/coding-prove/prove-derived
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { liveFactArmIdentityOf } from '../src/server/verify/replay/kis-arm-identity.ts'
+
+/** A round whose host dispatched nothing: every exchange reads unstamped. */
+const UNSTAMPED_ROUND = { hostClock: newRoundOrderClock() } as RoundState
 
 const ORIGIN = 'http://127.0.0.1:4310'
 const hex = (c: string): string => c.repeat(64)
@@ -110,7 +114,7 @@ function viewOf(
   record('probe', probe)
   const view = roundKernelView(
     { kind: 'recorded', factLog: log, recordedIds: new Set<string>() },
-    {} as RoundState,
+    UNSTAMPED_ROUND,
     () => {},
   )
   return {

@@ -65,13 +65,13 @@ test('membrane, brand, cache and round-member keys are accepted', () => {
 })
 
 test('a pin covers one declaration and must be dropped once its map is gone', () => {
-  const pinned = 'const ORDER_OF_ROUND = new WeakMap<RoundState, string>()\n'
-  assert.deepEqual(violations({ 'prove-host-order.ts': pinned }), [])
-  const twice = violations({ 'prove-host-order.ts': pinned + `{ ${pinned} }` })
+  const pinned = 'const LEDGER_BY_ROUND = new WeakMap<RoundState, string>()\n'
+  assert.deepEqual(violations({ 'prove-arm-sandwich.ts': pinned }), [])
+  const twice = violations({ 'prove-arm-sandwich.ts': pinned + `{ ${pinned} }` })
   assert.equal(twice.length, 1, twice.join('\n'))
-  assert.match(twice[0]!, /prove-host-order\.ts:2 /)
-  assert.deepEqual(violations({ 'prove-host-order.ts': 'export {}\n' }), [
-    `stale pin: ${SCOPE}/prove-host-order.ts:ORDER_OF_ROUND is no longer a WeakMap: ` +
+  assert.match(twice[0]!, /prove-arm-sandwich\.ts:2 /)
+  assert.deepEqual(violations({ 'prove-arm-sandwich.ts': 'export {}\n' }), [
+    `stale pin: ${SCOPE}/prove-arm-sandwich.ts:LEDGER_BY_ROUND is no longer a WeakMap: ` +
       'drop it from RETIRING / ROUND_MEMOS (shrink-only)',
   ])
 })
