@@ -218,7 +218,8 @@ test('refreshBrowserSession never returns refreshed for login redirect / login s
   }
   await assert.rejects(
     refresh(mockBrowser({ status: 200, finalUrl: `${APP}/account/mfa`, html: '{"ok":false,"code":"mfa_required"}' })),
-    (err: unknown) => err instanceof SessionLivenessError && err.code === 'SESSION_INCONCLUSIVE' && err.verdict.reason === 'unexpected_status',
+    (err: unknown) => err instanceof SessionLivenessError &&
+      err.code === 'SESSION_INCONCLUSIVE' && err.verdict.reason === 'unexpected_status',
   )
   await assert.rejects(refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: AUTHED_HTML }), { isRevoked: () => true }), (err: unknown) =>
     err instanceof SessionLivenessError && err.verdict.reason === 'revoked')

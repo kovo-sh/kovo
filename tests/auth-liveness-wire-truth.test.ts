@@ -43,7 +43,8 @@ interface Answer {
 /** Send one persona `GET /invites/accept` to an app that gives a stale session `stale` and a fresh one `200`. */
 async function acceptInvite(t: TestContext, stale: Answer) {
   const origin = await serve(t, (req, res) => {
-    const answer = req.headers.authorization === 'Bearer fresh_token_abcdef123456' ? { status: 200 } : stale
+    const answer =
+      req.headers.authorization === 'Bearer fresh_token_abcdef123456' ? { status: 200 } : stale
     res.writeHead(answer.status, { 'content-type': 'application/json', ...answer.headers })
     res.end(answer.body ?? '{}')
   })
@@ -66,7 +67,11 @@ async function acceptInvite(t: TestContext, stale: Answer) {
   t.after(() => broker.closeTransport())
   const grant: Grant = {
     ...{ origin, tier: 2, allowLocalLab: true, maxRpsPerOrigin: 50 },
-    ...{ canRead: o => o === origin, audit: () => {}, personas: new Map([[persona.handle, persona]]) },
+    ...{
+      canRead: o => o === origin,
+      audit: () => {},
+      personas: new Map([[persona.handle, persona]]),
+    },
   }
   const res = await broker.executeHttp(
     {
@@ -83,7 +88,14 @@ async function acceptInvite(t: TestContext, stale: Answer) {
 test('app answers about tokens never re-login a live persona', async t => {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
-  const codes = ['invalid_token', 'session_expired', 'token_expired', 'jwt_expired', 'token_revoked', 'session_revoked']
+  const codes = [
+    'invalid_token',
+    'session_expired',
+    'token_expired',
+    'jwt_expired',
+    'token_revoked',
+    'session_revoked',
+  ]
   const decoys: Answer[] = [
     ...codes.map(error => ({ status: 403, body: JSON.stringify({ error }) })),
     { status: 200, headers: { 'x-clerk-auth-status': 'signed-out' } },
@@ -126,7 +138,11 @@ test('the custody manifest governs IdP mutations of the unattended refresher', a
     ...{ v: 1, capturedAt: 1_000, loginEntryRoutes: [], sessionEndRoutes: [], truncated: false },
     refreshTuples: [{ origin: idp, method: 'POST', path: '/oauth/token' }],
   }
-  const send = async (manifest: ObservedCustodyManifest | undefined, method: string, path: string) => {
+  const send = async (
+    manifest: ObservedCustodyManifest | undefined,
+    method: string,
+    path: string,
+  ) => {
     const proxy = await refreshProxy({
       ...{ targetUrl: new URL(app), allowLocalLab: true, allowedOrigins: [app], idpOrigins: [idp] },
       ...(manifest ? { custodyManifest: manifest } : {}),
@@ -145,8 +161,20 @@ test('the custody manifest governs IdP mutations of the unattended refresher', a
   }
   assert.equal(await send(captured, 'POST', '/oauth/token'), 200, 'the captured minter')
   assert.equal(await send(captured, 'GET', '/authorize'), 200, 'IdP reads stay open')
-  assert.equal(await send(captured, 'POST', '/oauth/revoke'), 403, 'an approved origin is no write grant')
+  assert.equal(
+    await send(captured, 'POST', '/oauth/revoke'),
+    403,
+    'an approved origin is no write grant',
+  )
   assert.equal(await send(captured, 'POST', '/logout'), 403)
-  assert.equal(await send(undefined, 'POST', '/oauth/token'), 403, 'nothing captured, nothing written')
-  assert.deepEqual(reached, ['POST /oauth/token', 'GET /authorize'], 'a refused mutation never reaches the IdP')
+  assert.equal(
+    await send(undefined, 'POST', '/oauth/token'),
+    403,
+    'nothing captured, nothing written',
+  )
+  assert.deepEqual(
+    reached,
+    ['POST /oauth/token', 'GET /authorize'],
+    'a refused mutation never reaches the IdP',
+  )
 })

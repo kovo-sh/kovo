@@ -136,10 +136,7 @@ describe('variant_arm: every auth profile admits its in-scope origins and captur
       )
     }
     // An IdP POST: the operator-driven capture sends it; the unattended refresher needs a captured minter tuple.
-    assert.equal(
-      egress(policyFor('headless_refresh'), 'POST', `${IDP}/oauth/token`).allowed,
-      false,
-    )
+    assert.equal(egress(policyFor('headless_refresh'), 'POST', `${IDP}/oauth/token`).allowed, false)
     assert.deepEqual(egress(policyFor('interactive_capture'), 'POST', `${IDP}/oauth/token`), {
       allowed: true,
     })
