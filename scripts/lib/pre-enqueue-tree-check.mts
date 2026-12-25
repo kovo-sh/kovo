@@ -32,7 +32,11 @@ import type {
 } from './pre-enqueue-check.mts'
 import { startPreEnqueueStaticRatchets } from './pre-enqueue-static-ratchets.mts'
 import type { CheckedTsc } from './pre-enqueue-tree-result.mts'
-import { needsBuild, selectPreEnqueueTests } from './preflight-test-select.ts'
+import {
+  bundleMissingFor,
+  PRODUCTION_BUNDLE,
+  selectPreEnqueueTests,
+} from './preflight-test-select.ts'
 
 type Env = NodeJS.ProcessEnv
 export const PRE_ENQUEUE_TSC_TIMEOUT_MS = 120_000
@@ -48,7 +52,7 @@ const TSC_EXITS = verdictExits({
 /** `npm run build` (vite): 0 built, 1 build error; any other exit names no verdict. */
 const BUILD_EXITS = verdictExits({ 0: 'built', 1: 'failed' })
 /** run-fast-tests.sh: 0 pass, 1 FAIL, NODE_RUNTIME_MISMATCH_EXIT (78) off-pin node; 2 (usage) names no verdict. */
-const FAST_TEST_EXITS = verdictExits({
+export const FAST_TEST_EXITS = verdictExits({
   0: 'pass',
   1: 'fail',
   [NODE_RUNTIME_MISMATCH_EXIT]: 'node-runtime',
@@ -201,13 +205,12 @@ function checkMergedTreeTimed(
   const done = { ...stats(tests.length, 0, selection), sharded: 0 }
   const testsDone = clock.start('tests')
   // A selected build-artifact consumer runs, never defers: build the bundle once first (a consumer such as the bundle
-  // hash contract skips when it is missing, so it could not be attested otherwise). `needsBuild` decides only this.
-  const bundle = join(wt, 'build/server/server.js')
-  if (!existsSync(bundle) && tests.some(t => existsSync(join(wt, t)) && needsBuild(wt, t))) {
+  // hash contract skips when it is missing, so it could not be attested otherwise). `bundleMissingFor` decides only this.
+  if (bundleMissingFor(wt, tests)) {
     const build = run('npm', ['run', 'build'], {})
     const verdict = syncGateVerdict(build, 'production bundle build', BUILD_EXITS)
     if (verdict.kind === 'inconclusive') return verdict
-    if (verdict.value !== 'built' || !existsSync(bundle)) {
+    if (verdict.value !== 'built' || !existsSync(join(wt, PRODUCTION_BUNDLE))) {
       const output = [build.stderr, build.stdout].filter(Boolean).join('\n')
       const firstError = 'npm run build did not produce the production server bundle'
       return conclusive({
@@ -238,25 +241,32 @@ function checkMergedTreeTimed(
   testsDone()
   if (runnerFault) return runnerFault
   if (t.status === 0) return conclusive({ ok: true, tsc: tscState, ran: tests, ...done })
-  const { output } = t
+  return conclusive(suitesFailure(t, done))
+}
+
+/** A red suite run's branch failure: an off-pin node is `node-runtime`, anything else the failing suites. */
+export function suitesFailure(
+  { status, output }: { readonly status: number | null; readonly output: string },
+  stats: PreEnqueueStats,
+): Extract<PreEnqueueResult, { ok: false }> {
   const offPin = output.split('\n').find(l => l.startsWith(NODE_RUNTIME_MISMATCH))
-  if (t.status === NODE_RUNTIME_MISMATCH_EXIT && offPin) {
-    return conclusive({
+  if (status === NODE_RUNTIME_MISMATCH_EXIT && offPin) {
+    return {
       ok: false,
       reason: 'node-runtime',
       detail: offPin,
       failedFiles: [],
       firstError: offPin,
-      ...done,
-    })
+      ...stats,
+    }
   }
-  return conclusive({
+  return {
     ok: false,
     reason: 'fast-test',
     detail: preEnqueueOutputTail(output),
     ...fastTestFailure(output),
-    ...done,
-  })
+    ...stats,
+  }
 }
 
 /**

@@ -68,6 +68,8 @@
 #   bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json [--file h ...] --files-stream <token>
 #     # incremental file-list input (merge-gate shard): one pool runs the --file/--files-from head plus coordinator
 #     # batches pulled ahead of need until END (scripts/lib/fast-test-file-stream.mts; coordinator gate-batch-dispatch.mts)
+#     # with --json (pre-enqueue shard): markers go to stderr, stdout is the one report, and a real failure stops the
+#     # stream only after every delivered file ran, so the report names every failing file
 #   bash scripts/run-fast-tests.sh --suites-only --update-timings-seed   # refresh scripts/fast-test-timings.json
 set -uo pipefail
 
@@ -161,8 +163,8 @@ fi
 # Incremental file-list input: ONE pool runs the --file/--files-from head and every batch the coordinator streams in
 # (scripts/lib/fast-test-file-stream.mts `openGateBatchSource`).
 if [[ -n "$FILES_STREAM" ]]; then
-  (( SCOPED_MODE == 0 && POOL_MODE == 0 && JSON_OUT == 0 )) && [[ -z "$SHARD_SPEC" ]] \
-    || { echo "FAIL: --files-stream cannot be combined with --files, --pool, --shard or --json" >&2; exit 2; }
+  (( SCOPED_MODE == 0 && POOL_MODE == 0 )) && [[ -z "$SHARD_SPEC" ]] \
+    || { echo "FAIL: --files-stream cannot be combined with --files, --pool or --shard" >&2; exit 2; }
 fi
 
 # Scoped worker mode (--files): only the named files, 2 GB heap, --test-force-exit, <=4 jobs, per-file
@@ -1212,7 +1214,23 @@ function prebuildFor(files) {
     }
   }
 }
-prebuildFor(orderedRunFiles)
+// A --json stream (pre-enqueue shard) attests its files on a checkout nobody prebuilt: every build-artifact consumer
+// gets the bundle first (a consumer that skips without it would attest nothing). A failed build is the report.
+const streamBundle = jsonOut && filesStreamToken
+  ? await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/fast-test-stream-bundle.mts')).href)
+  : null
+async function buildFor(files) {
+  if (!streamBundle) return prebuildFor(files)
+  await streamBundle.buildBundleFor(repoRoot, files)
+}
+// A run that ends without its per-file report: exit 1, and only a failed bundle build is a (refused) report of its own.
+function failRun(err) {
+  if (streamBundle && err instanceof streamBundle.BundleBuildError) {
+    writeStdoutSync(JSON.stringify({ ok: false, errors: [err.message] }))
+  } else console.error(`FAIL: fast-test pool: ${err?.message ?? err}`)
+  process.exit(1)
+}
+await buildFor(orderedRunFiles).catch(failRun)
 
 const qBanner = quarantinePath
   ? `, ${totalQuarantinedCases}/${maxQuarantinedCases} quarantined cases in ${quarantinedFileCount} files`
@@ -1582,8 +1600,9 @@ async function runOne(file, attempt) {
 
 // ONE unit pool (scripts/lib/fast-test-file-stream.mts) over the selection or, with --files-stream, the head plus every
 // batch the merge-gate coordinator streams in. A warm file the warm run cannot settle re-queues as an isolated unit at
-// the FRONT of the queue. Streamed runs fail fast: the first failure pauses the pool, its isolated
-// flake retry runs with zero neighbours, and only a real failure stops the stream.
+// the FRONT of the queue. Streamed runs fail fast: the first failure pauses the pool (a --json stream first finishes
+// every delivered file: its report names every failure), its isolated flake retry runs with zero neighbours, and only a
+// real failure stops the stream.
 const poolMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/fast-test-file-stream.mts')).href)
 const isUiUnit = unit => unit.files.some(f => isUiTierFile(f))
 function noteAffectedFailure(r) {
@@ -1686,7 +1705,7 @@ async function retryContendedTimeouts(failed) {
 }
 // Streamed (fail-fast) flake retries, merged into the end-of-run retry report below.
 const streamRetries = []
-function admitStreamedFiles(files) {
+async function admitStreamedFiles(files) {
   const missing = files.filter(f => !existsSync(testFileAbs(f)))
   if (missing.length > 0) throw new Error(`streamed batch names missing test file(s): ${missing.join(', ')}`)
   const admitted = files.filter(f => !excludedMap.has(f) && !selectedRunFiles.includes(f))
@@ -1694,7 +1713,7 @@ function admitStreamedFiles(files) {
   selectedRunFiles.push(...admitted)
   if (admitted.length > 0) fileManifest.plan(admitted)
   admitted.forEach(classifyFile)
-  prebuildFor(admitted)
+  await buildFor(admitted)
   return planUnits(admitted)
 }
 const poolSource = filesStreamToken
@@ -1705,11 +1724,12 @@ const poolSource = filesStreamToken
       plan: admitStreamedFiles,
       root: repoRoot,
       env: process.env,
-      write: line => console.log(line),
+      write: jsonOut ? line => writeFdAllSync(2, `${line}\n`) : line => console.log(line),
       waitMs: null,
     })
   : poolMod.staticUnitSource(plannedUnits)
 let poolOutcome
+let poolError = null
 try {
   poolOutcome = await poolMod.runUnitPool({
     jobs: poolSchedule,
@@ -1720,8 +1740,8 @@ try {
       for (const r of out.results) fileManifest.settle(r.file, fileManifestMod.gateFileVerdictOf(r))
       return out
     },
-    settle: filesStreamToken
-      ? async failed => {
+    onFailure: filesStreamToken
+      ? { kind: 'settle', after: jsonOut ? 'delivered' : 'in-flight', settle: async failed => {
           const retry = flakeMod
             ? await flakeMod.runIsolatedFlakeRetries(failed, {
                 concurrency: effectiveJobs, enabled: flakeRetryEnabled, rerun: file => runOne(file, 'overlap_flake_retry'),
@@ -1731,16 +1751,16 @@ try {
           if (retry.failedAgain.length === 0 && retry.flaky.length === failed.length) return true
           for (const f of retry.failedAgain) f.first.isolatedRetry = 'failed'
           return retryContendedTimeouts(failed.filter(r => !retry.flaky.some(f => f.first === r)))
-        }
-      : null,
+        } }
+      : { kind: 'run-all' },
   })
 } catch (err) {
-  console.error(`FAIL: fast-test pool: ${err?.message ?? err}`)
-  process.exit(1)
+  poolError = { err }
 } finally {
   await warmPool?.close()
   testSlots?.releaseParked() // the pool drained: parked host slots go back to the host for other runners
 }
+if (poolError) failRun(poolError.err)
 const results = poolOutcome.results
 if (warmPool) console.error(`fast-test warm pool: ${JSON.stringify(warmPool.telemetry)}`)
 

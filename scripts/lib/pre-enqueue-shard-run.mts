@@ -20,9 +20,8 @@
  *     hands back everything it was given), so the coordinator can prove an exact cover of the selection.
  *
  * Shard side (`runPreEnqueueShardCli`, routed from the `pre-enqueue-check.mts tree` CLI entry):
- *   - `stream` (`--test-only --files <head> --files-stream <token>`): the head and every delivered batch come from the
- *     fast-test runner's own batch source (`openGateBatchSource`); each group is one receipt-producing test-only tree
- *     check (the runner refuses `--files-stream` with `--json`), then one receipt whose `ran` is head + every batch.
+ *   - `stream` (`--test-only --files <head> --files-stream <token>`): one `run-fast-tests.sh --files-stream --json` runs
+ *     the head and pulls every batch per file (`pre-enqueue-shard-stream.mts`); its receipt's `ran` is head + every batch.
  *   - `overlap` (shard 1: `--files` without `--test-only`): a `--checks-only` child (tsc + static ratchets) runs beside
  *     a `--test-only` child (its suites, streamed with `--files-stream`) instead of before it. Its CHECKS_PASSED line
  *     is relayed as soon as it prints; a checks failure cancels the suites; a suite failure still waits for the
@@ -31,7 +30,6 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { openGateBatchSource, type PoolResult, type PoolUnit } from './fast-test-file-stream.mts'
 import {
   BATCH_POLL_MS,
   createBatchDispatch,
@@ -65,6 +63,7 @@ import { holdLeaseForWork } from './pool-lease-hold.mts'
 import { releasePlacementLease } from './pool-leases.mjs'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import { drainsSiblings } from './pre-enqueue-shard-failures.mts'
+import { faultLine, INCONCLUSIVE_TAG, runStreamShard } from './pre-enqueue-shard-stream.mts'
 import { RESULT_MARKER, remoteTreeVerdict } from './pre-enqueue-tree-result.mts'
 import { countCleanHeldShards, logFloorStragglerChecks } from './sharded-gate-floor-straggler.mts'
 
@@ -100,8 +99,6 @@ interface PeerPick extends ShardNodeRef {
 }
 
 const JOB = 'pre-enqueue-check'
-const TREE_FAULT_EXIT = 75
-const INCONCLUSIVE_TAG = 'PRE_ENQUEUE_INCONCLUSIVE '
 
 export async function preEnqueuePoolLibs(): Promise<PreEnqueuePoolLibs> {
   const { poolLibs } = await import('./remote-sharded-gate.mts')
@@ -511,8 +508,6 @@ export async function runStreamedShards(run: StreamRun): Promise<{
 
 const SHA_RE = /^[0-9a-f]{40}$/
 type TreeIo = { cwd: string; env: Env; out: (line: string) => void }
-/** The tree CLI's in-process entry (`runPreEnqueueTreeCli`), injected to keep this module free of its cycle. */
-type TreeCli = (argv: readonly string[], io: TreeIo) => number
 
 type PreEnqueueShardCliMode =
   | {
@@ -542,7 +537,6 @@ export function preEnqueueShardCliMode(argv: readonly string[]): PreEnqueueShard
 export function runPreEnqueueShardCli(
   mode: PreEnqueueShardCliMode,
   io: TreeIo,
-  tree: TreeCli,
   script: string,
 ): Promise<number> {
   switch (mode.kind) {
@@ -552,7 +546,7 @@ export function runPreEnqueueShardCli(
       )
       return Promise.resolve(2)
     case 'stream':
-      return runStreamShard(mode, io, tree)
+      return runStreamShard(mode, io)
     case 'overlap':
       return runOverlap(mode.argv, io, script)
     default:
@@ -564,114 +558,6 @@ export function runPreEnqueueShardCli(
 type TreeLine = { readonly exit: ChildExit; readonly lines: readonly string[] }
 const resultOf = (r: TreeLine) =>
   remoteTreeVerdict(exitStatus(r.exit), r.lines.join('\n'), 'this shard')
-const faultEnd = (detail: string): TreeLine => ({
-  exit: { kind: 'exited', code: TREE_FAULT_EXIT },
-  lines: [`${INCONCLUSIVE_TAG}fault=no_verdict ${detail}`],
-})
-
-async function runStreamShard(
-  mode: Extract<PreEnqueueShardCliMode, { kind: 'stream' }>,
-  io: TreeIo,
-  tree: TreeCli,
-): Promise<number> {
-  const started = performance.now()
-  const unit = (files: readonly string[]): PoolUnit & object => ({
-    files,
-    expectedMs: 0,
-    affected: false,
-  })
-  const source = await openGateBatchSource<PoolResult>({
-    token: mode.token,
-    head: [unit(mode.head)],
-    headFiles: mode.head.length,
-    plan: files => [unit(files)],
-    root: io.cwd,
-    env: io.env,
-    write: io.out,
-    waitMs: null,
-  })
-  const ran: string[] = []
-  let busyMs = 0
-  let groups = 0
-  let final: TreeLine | null = null
-  try {
-    for (let group = await source.next(); group; group = await source.next()) {
-      const files = group.units.flatMap(u => [...u.files])
-      const t0 = performance.now()
-      const lines: string[] = []
-      const argv = [
-        'tree',
-        '--main',
-        mode.main,
-        '--tip',
-        mode.tip,
-        '--files',
-        JSON.stringify(files),
-        '--test-only',
-      ]
-      const end: TreeLine = {
-        exit: { kind: 'exited', code: tree(argv, { ...io, out: l => lines.push(l) }) },
-        lines,
-      }
-      busyMs += performance.now() - t0
-      groups++
-      const r = resultOf(end)
-      const ok = r.kind === 'conclusive' && r.value.ok
-      source.settled(
-        group.id,
-        files.map(file => ({ file, ok })),
-        ok,
-      )
-      if (!ok) {
-        final = end
-        break
-      }
-      ran.push(...files)
-    }
-  } catch (err) {
-    final = faultEnd(`batch stream: ${String(err)}`)
-  } finally {
-    const wallMs = Math.round(performance.now() - started)
-    const busy = Math.round(busyMs)
-    source.close(final !== null, {
-      slots: 1,
-      units: groups,
-      wallMs,
-      busyWorkerMs: busy,
-      idleWorkerMs: Math.max(0, wallMs - busy),
-      waitBatchMs: Math.max(0, wallMs - busy),
-      drainMs: 0,
-      settleMs: 0,
-      blockedMs: 0,
-      liveClampMs: 0,
-      limitedMs: 0,
-      emptyQueueMs: 0,
-    })
-  }
-  if (final) {
-    for (const line of final.lines) io.out(line)
-    return exitStatus(final.exit)
-  }
-  const receipt = {
-    ok: true,
-    tsc: 'skipped:shard',
-    ran,
-    elapsedMs: Math.round(performance.now() - started),
-    selected: ran.length,
-    deferredBuild: 0,
-    selection: `stream: ${groups} group(s)`,
-    sharded: 0,
-    phasesMs: {
-      plan: 0,
-      setup: 0,
-      tsc: 0,
-      static: 0,
-      tests: Math.round(performance.now() - started),
-    },
-  }
-  io.out(`${RESULT_MARKER}${JSON.stringify(receipt)}`)
-  return 0
-}
 
 /** One child tree run: exit code and its verdict lines (the RESULT / INCONCLUSIVE lines are never relayed). */
 function treeChild(
@@ -785,9 +671,4 @@ function emitOverlap(
     { fault: 'no_verdict', detail: 'overlapped shard 1: a half settled without a verdict' },
     io,
   )
-}
-
-function faultLine(r: { readonly fault: string; readonly detail: string }, io: TreeIo): number {
-  io.out(`${INCONCLUSIVE_TAG}fault=${r.fault} ${r.detail}`)
-  return TREE_FAULT_EXIT
 }

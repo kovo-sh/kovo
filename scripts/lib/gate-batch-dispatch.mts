@@ -309,6 +309,9 @@ interface RunnerReport {
   }[]
   staleEntries: { message: string }[]
   ledgerDrift: string[]
+  /** A streamed run: the head plus every delivered batch, and the handed files no tier of this runner executes. */
+  selectedFiles?: string[]
+  skippedExcludedSelected?: string[]
 }
 
 function json(text: string): unknown {
@@ -348,11 +351,7 @@ export function runPreEnqueueSuites(
   run: Run,
   requireReceipt = true,
 ): { status: number | null; output: string } {
-  mkdirSync(join(root, '.kovo'), { recursive: true })
-  writeFileSync(join(root, SELECTION_FILE), `${tests.join('\n')}\n`)
-  const r = run('bash', [...SUITE_ARGS, '--files-from', SELECTION_FILE, '--json'], {
-    KOVO_AFFECTED_BASE: base,
-  })
+  const r = run('bash', suiteRunnerArgs(root, tests), { KOVO_AFFECTED_BASE: base })
   const report = runnerReport(r.stdout)
   const native = {
     status: r.error ? null : r.status,
@@ -369,6 +368,74 @@ export function runPreEnqueueSuites(
       status: r.status || 1,
       output: `fast-test selection mismatch: ${JSON.stringify(cover)}\n${r.stderr}`,
     }
+  return judgeReport(report, native.status, r.stderr)
+}
+
+/** The suite runner's argv (after `bash`) over `tests`, handed to it as a file. */
+function suiteRunnerArgs(root: string, tests: readonly string[]): string[] {
+  mkdirSync(join(root, '.kovo'), { recursive: true })
+  writeFileSync(join(root, SELECTION_FILE), `${tests.join('\n')}\n`)
+  return [...SUITE_ARGS, '--files-from', SELECTION_FILE, '--json']
+}
+
+/** The streamed shard's one runner: its head from the selection file, then every batch delivered under `token`. */
+export const streamRunnerArgs = (
+  root: string,
+  head: readonly string[],
+  token: string,
+): string[] => [...suiteRunnerArgs(root, head), '--files-stream', token]
+
+/** What a streamed runner that exited 0 / 1 proved. `no-verdict`: a handed file has no result (never a pass). */
+export type StreamedSuites =
+  | {
+      readonly kind: 'ran'
+      readonly ok: boolean
+      readonly output: string
+      readonly files: string[]
+    }
+  | { readonly kind: 'refused'; readonly output: string }
+  | { readonly kind: 'no-verdict'; readonly detail: string }
+
+/**
+ * Judge a streamed run's report. The stream names its own selection (head + delivered batches), so exact cover is
+ * proven against that; a red report is conclusive whatever else is missing. A report of `errors` alone is the runner
+ * refusing the tree (quarantine manifest, bundle build).
+ */
+export function judgeStreamedSuites(
+  head: readonly string[],
+  status: number,
+  stdout: string,
+  diagnostics: string,
+): StreamedSuites {
+  const report = runnerReport(stdout)
+  if (!report) {
+    const { errors } = (json(stdout) ?? {}) as { errors?: unknown }
+    if (status !== 0 && Array.isArray(errors) && errors.length > 0)
+      return { kind: 'refused', output: [...errors.map(String), diagnostics].join('\n') }
+    return { kind: 'no-verdict', detail: `fast-test runner returned no receipt\n${diagnostics}` }
+  }
+  const files = report.files.map(f => f.file)
+  const verdict = judgeReport(report, status, diagnostics)
+  if (verdict.status !== 0) return { kind: 'ran', ok: false, output: verdict.output, files }
+  const handed = [
+    ...new Set([
+      ...head,
+      ...(report.selectedFiles ?? []),
+      ...(report.skippedExcludedSelected ?? []),
+    ]),
+  ]
+  const cover = verifyExactCover(handed, [files])
+  return cover.ok
+    ? { kind: 'ran', ok: true, output: verdict.output, files }
+    : { kind: 'no-verdict', detail: `fast-test selection mismatch: ${JSON.stringify(cover)}` }
+}
+
+/** A complete report's verdict: exit 0 stands only when the report is clean throughout. */
+function judgeReport(
+  report: RunnerReport,
+  status: number | null,
+  stderr: string,
+): { status: number | null; output: string } {
   const failures = (file: string, error: string) =>
     `  FAIL ${file} (unlisted)\n    - [unlisted] ${error}`
   const details = [
@@ -380,26 +447,21 @@ export function runPreEnqueueSuites(
     ),
     ...report.staleEntries.map(e => `STALE ${e.message}`),
     ...report.ledgerDrift,
-    r.stderr,
+    stderr,
   ]
     .filter(Boolean)
     .join('\n')
-  native.output = details
   const cleanLedger = report.staleEntries.length === 0 && report.ledgerDrift.length === 0
   if (
-    native.status === 0 &&
+    status === 0 &&
     (!report.ok ||
       !cleanLedger ||
       report.failedFiles.length ||
       report.files.some(f => f.ok !== true))
   ) {
-    return {
-      ...native,
-      status: 1,
-      output: details || 'fast-test runner reported an inconsistent pass',
-    }
+    return { status: 1, output: details || 'fast-test runner reported an inconsistent pass' }
   }
-  return native
+  return { status, output: details }
 }
 
 // The existing post-job lease covers this whole fanout (the leaf module owns the one registered value).

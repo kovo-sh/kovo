@@ -153,7 +153,7 @@ test('b: lookahead pulls stop at the live allowance, never the static ceiling', 
         close: () => {},
       },
       run: async u => (ran.push(u.files[0]), await gate, { results: [], requeue: [] }),
-      settle: null,
+      onFailure: { kind: 'run-all' },
     })
     await sleep(20)
     const pulled = given
@@ -188,7 +188,7 @@ async function timed(o: {
     limited: { test: () => true, max: o.limitedMax },
     source: { ...base, close: (_s, tm) => void (timing = tm) },
     run: o.run,
-    settle: null,
+    onFailure: { kind: 'run-all' },
   })
   assert.ok(timing)
   assertPartition(timing)
@@ -257,7 +257,7 @@ test('c: GATE_POOL_TIMING keeps every critpath field and adds the blocked split'
     limited: { test: () => false, max: 2 },
     source,
     run: async u => (await sleep(5), ok(u)),
-    settle: null,
+    onFailure: { kind: 'run-all' },
   })
   const line = lines.find(l => l.startsWith('GATE_POOL_TIMING '))
   assert.ok(line, lines.join('\n'))

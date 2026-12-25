@@ -67,7 +67,6 @@ async function overlap(name: string, checks: string, tests: string) {
       env: { ...process.env, FAKE_DIR: dir, FAKE_CHECKS: checks, FAKE_TESTS: tests },
       out: l => lines.push(l),
     },
-    () => assert.fail('overlap spawns its halves; the in-process tree is never called'),
     FAKE_TREE,
   )
   const receipt = lines.findLast(l => l.startsWith(RESULT_MARKER))
