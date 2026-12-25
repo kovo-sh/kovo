@@ -23,7 +23,10 @@ import {
   type ArmPlan,
   type CausalArm,
 } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
-import { type ArmRound, runArmSandwich } from '../src/server/verify/coding-prove/prove-arm-sandwich.ts'
+import {
+  type ArmRound,
+  runArmSandwich,
+} from '../src/server/verify/coding-prove/prove-arm-sandwich.ts'
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { anonReplayBodyOf } from '../src/server/verify/coding-prove/prove-pre-probe-arms.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'

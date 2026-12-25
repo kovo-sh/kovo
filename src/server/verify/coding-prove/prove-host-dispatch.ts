@@ -96,7 +96,10 @@ import {
   runIsolatedAnonControl,
 } from './tactics/anon-control.tactic.ts'
 import { withoutForeignAntiForgery } from './tactics/anon-control.tactic.ts'
-import { acquireSurfaceCsrfPreWindow, anonControlJarOf } from './choreography/csrf-surface-custody.ts'
+import {
+  acquireSurfaceCsrfPreWindow,
+  anonControlJarOf,
+} from './choreography/csrf-surface-custody.ts'
 import { ANY_ANON_CONTROL, type AnonControlPlan, type CausalArm } from './prove-arm-plan.ts'
 import { custodyMintsOf, type RoundState } from './prove-round-state.ts'
 import { retryAfterWireOf } from './prove-rate-limit-probe.ts'

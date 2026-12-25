@@ -232,11 +232,7 @@ async function readNonEchoingCreate(
     request: { method, url, headers },
     demandKey: `${owner}\0${method}\0${url}`,
   }
-  await runArmSandwich(
-    state,
-    { intent: state.settlementIntent, arms: [arm], onCounter },
-    dispatch,
-  )
+  await runArmSandwich(state, { intent: state.settlementIntent, arms: [arm], onCounter }, dispatch)
 }
 
 function armsOf(

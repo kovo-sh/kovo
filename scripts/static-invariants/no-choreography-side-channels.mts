@@ -14,6 +14,7 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const SCOPE = 'src/server/verify/coding-prove'
 const WRITER = `${SCOPE}/choreography/transcript-overlay.ts`
@@ -36,16 +37,9 @@ const MUTATORS: ReadonlySet<string> = new Set([
 const isChoreography = (rel: string): boolean =>
   rel.startsWith(`${SCOPE}/choreography/`) || CHOREOGRAPHY.includes(rel)
 
-/** `e` without the parentheses, `!` and casts around it. */
-function bare(e: ts.Expression): ts.Expression {
-  while (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e))
-    e = e.expression
-  return e
-}
-
 /** `<x>.exchanges`. */
 function isTranscript(e: ts.Expression): boolean {
-  const target = bare(e)
+  const target = unwrapExpression(e)
   return ts.isPropertyAccessExpression(target) && target.name.text === 'exchanges'
 }
 
@@ -54,11 +48,11 @@ function writesTranscript(n: ts.Node): boolean {
   if (ts.isBinaryExpression(n)) {
     const { kind } = n.operatorToken
     if (kind < ts.SyntaxKind.FirstAssignment || kind > ts.SyntaxKind.LastAssignment) return false
-    const target = bare(n.left)
+    const target = unwrapExpression(n.left)
     return isTranscript(ts.isElementAccessExpression(target) ? target.expression : target)
   }
   if (!ts.isCallExpression(n)) return false
-  const callee = bare(n.expression)
+  const callee = unwrapExpression(n.expression)
   return (
     ts.isPropertyAccessExpression(callee) &&
     MUTATORS.has(callee.name.text) &&
@@ -96,7 +90,8 @@ function check(ctx: RepoInvariantContext): string[] {
 }
 
 const CLEAN = {
-  [WRITER]: 'export const put = (round, e) => { round.exchanges.push(e); round.exchanges[0] = e }\n',
+  [WRITER]:
+    'export const put = (round, e) => { round.exchanges.push(e); round.exchanges[0] = e }\n',
   [`${SCOPE}/prove-arm-sandwich.ts`]:
     'export const reset = (round) => round.choreography.armDemands.clear()\n',
   // Reads, a copy that is sorted, and a memo outside the choreography modules (the round-memo rule owns those).

@@ -42,7 +42,11 @@ import {
   GENERATED_ROUTE_CAN_SETTLE,
 } from './oracles/generated-oracle-specs.ts'
 import { settlePreparedArm, settleTerminalArm } from './prepared-arm-settlement.ts'
-import { RECORDED_ROLES, type RoleOverlay, roleSlotOverlayOf } from './prove-candidate-role-slots.ts'
+import {
+  RECORDED_ROLES,
+  type RoleOverlay,
+  roleSlotOverlayOf,
+} from './prove-candidate-role-slots.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { ambiguousProbeTagOf, ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'

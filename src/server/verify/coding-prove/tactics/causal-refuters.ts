@@ -142,9 +142,7 @@ const presentOrHeld = <A extends CausalArm>(
   state: RoundState,
   decision: ArmDecision<A>,
 ): ArmDecision<A> =>
-  decision.kind === 'arm' && roundHoldsArm(state, decision.arm)
-    ? decision
-    : { kind: 'present' }
+  decision.kind === 'arm' && roundHoldsArm(state, decision.arm) ? decision : { kind: 'present' }
 
 export const isOwnerPersonaExchange = (
   e: RecordedRoundExchange,
