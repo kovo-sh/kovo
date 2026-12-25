@@ -183,6 +183,7 @@ function rootOf(routes: RouteCoverageFacts) {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     anchoredDirs: () => routes.anchoredDirs,
+    liveSourceDirs: () => ({ kind: 'listed', dirs: new Set(['lib/', 'src/admin/']) }),
     surfaceTally: () => ({ ...EMPTY_TALLY, wireSent: 1, live: 1 }),
     routeCoverage: () => routes,
     spendUsd: () => 0.25,
@@ -219,7 +220,7 @@ describe('Root route-coverage spill and footer', () => {
     const before = root.hostFacts()
     assert.match(
       before,
-      / anchored_dirs=2 route_ledger=0d\/1s unsent_operations=0 live_routes=1 verbs_sent\([^)]*\) declared_spec_ops=0$/,
+      / anchored_dirs=2\/2 route_ledger=0d\/1s unsent_operations=0 live_routes=1 verbs_sent\([^)]*\) declared_spec_ops=0$/,
       'no path cited before a spill',
     )
     const hostDir = tmp()

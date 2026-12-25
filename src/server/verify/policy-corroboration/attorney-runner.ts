@@ -22,7 +22,7 @@
  *      require its finding, so no conviction of either tier settles unchecked.
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2) and a source-only case only through
  * `tier3-verdict-mint.ts` (`source_evidenced`, Tier 3); the two record sinks take different brands. Sealed effects are
- * queued first, and a source-only case waits for the sealed ones on its own operation AND question (contract and
+ * queued first, then the source-only cases that wait for none of them (`attorney-lane-order.ts`), and a source-only case waits for the sealed ones on its own operation AND question (contract and
  * actors), then for the source-only cases queued before it on the identical one: once one of them settled a verdict or was
  * acquitted (`label_intentionally_open`), that question is not argued again there, while a case of another contract (an injection beside an access-control review) or other actors (a
  * same-tenant role claim beside a cross-tenant review) keeps its own review. Every abstain is returned with its full detail (advisory telemetry);
@@ -78,9 +78,7 @@ import { projectSourceCase, sourceReviewerSystemPromptOf } from './source-only-c
 import type { RunAuthority } from './state-pollution.ts'
 import type { SealedEffectSource, ThinWireSettlement } from './thin-wire-effect.ts'
 import {
-  answersQuestion,
   asksSameQuestion,
-  reviewedQuestionOf,
   type FactScope,
   type ReviewedQuestion,
 } from './verdict-facts-shared.ts'
@@ -90,8 +88,8 @@ import {
   type SourceEvidenceIntakeRef,
   type SourceEvidenceSettlement,
 } from './tier3-verdict-mint.ts'
+import { attorneyLaneOrder, waitsForSealed } from './attorney-lane-order.ts'
 import {
-  coversOperation,
   isExactlyOperation,
   selectUnifiedReviewCandidates,
   type LeadWitness,
@@ -323,7 +321,7 @@ type SourceBrief = Extract<BriefedCase, { kind: 'source_only' }>
 interface PreparedPass {
   /** Settled at `$0`, no conversation. */
   readonly decided: readonly LeadJudgedOutcome[]
-  /** Sealed effects first: a source-only case may wait for one, never the reverse. */
+  /** In `attorneyLaneOrder`: a source-only case may wait for a sealed effect, never the reverse. */
   readonly briefed: readonly BriefedCase[]
   readonly witnessesSettled: number
 }
@@ -419,7 +417,7 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
       probe,
     }
   })
-  return { decided, briefed: [...sealed, ...sources], witnessesSettled }
+  return { decided, briefed: attorneyLaneOrder(sealed, sources), witnessesSettled }
 }
 
 /** One attorney conversation, decoded fail closed, with every citation resolved at the pinned intake commit. */
@@ -682,13 +680,8 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
   const reviewing: { subject: SourceReviewSubject; vulnClass: string; outcome: SourceOutcome }[] =
     []
   const argueSource = async (c: SourceBrief, earlier: readonly SourceOutcome[]) => {
-    const question = reviewedQuestionOf(c.case.vulnClass)
     const sameReview = await Promise.all(
-      settling.flatMap(({ sealed, outcome }) =>
-        answersQuestion(sealed.question, question) && coversOperation(sealed.lead, c.case.subject)
-          ? [outcome]
-          : [],
-      ),
+      settling.flatMap(({ sealed, outcome }) => (waitsForSealed(c, sealed) ? [outcome] : [])),
     )
     const reason = sealedExclusionOf(sameReview) ?? sourceExclusionOf(await Promise.all(earlier))
     if (pass.signal.aborted) return WALL_EXHAUSTED

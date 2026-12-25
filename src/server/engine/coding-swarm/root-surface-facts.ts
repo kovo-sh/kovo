@@ -3,10 +3,12 @@
  * and its two projections, the per-turn `[host progress]` footer facts and the summary on every `wait_for_workers`
  * result. Pure reads of live host state: no counter is merged, no list is clipped and nothing here gates a tool call.
  */
+import { anchoredDirShareOf, type LiveSourceDirs } from './live-source-dirs.ts'
 import type { PersonaSendTally } from './persona-auth-401-rate.ts'
 import type { PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import {
   boardLeadRows,
+  openLeadSplitOf,
   type ForbiddenShare,
   type OracleClassSplit,
   type ProveRejectFacts,
@@ -61,6 +63,8 @@ export interface RootSurfaceHost {
   refusedWrites(): readonly RefusedWriteRow[]
   /** Source directories a verified `file:line` anchor of the run names, sorted (`[]` on a black-box run). */
   anchoredDirs(): readonly string[]
+  /** The checkout's git-tracked directories holding a live code line (`anchored_dirs` total). */
+  liveSourceDirs(): LiveSourceDirs
   /** Raw operation, send, spec and route-file counts of the run's surface ledger. */
   surfaceTally(): RouteLedgerTally
   /** Every raw operation row, mount sighting, anchored directory and spec / sibling-file fact (`route-coverage.json`). */
@@ -83,9 +87,6 @@ export interface RootSurface {
   readonly routeCoverageFile: string | null
 }
 
-/** Board leads neither claimed nor settled. */
-const unassignedLeadsOf = (board: SwarmBoard): number => board.leads.openRows().length
-
 /** The footer facts over the board's `events`. */
 export function rootFooterFactsOf(
   s: RootSurface,
@@ -98,7 +99,7 @@ export function rootFooterFactsOf(
     secondsLeft: s.secondsLeft,
     activeChildren: host.activeChildren(),
     activeModes: host.activeModes(),
-    unassignedLeads: unassignedLeadsOf(board),
+    unassignedLeads: openLeadSplitOf(board.leads.openRows().map(r => r.lead.oracle)),
     maxChildren: s.maxChildren,
     uncollectedReports: host.uncollectedReports(),
     provesRun: host.provesRun(),
@@ -111,7 +112,7 @@ export function rootFooterFactsOf(
     surfaceCollapse: targetSurfaceCollapseFact(board, n => host.counter(n)),
     boardLeads: boardLeadRows(events).length,
     refusedWrites: host.refusedWrites().length,
-    anchoredDirs: host.anchoredDirs().length,
+    anchoredDirs: anchoredDirShareOf(host.anchoredDirs(), host.liveSourceDirs()),
     surface: host.surfaceTally(),
     routeCoverageFile: s.routeCoverageFile,
   }
@@ -123,7 +124,7 @@ export function rootHostSummaryOf(s: RootSurface): RootHostSummary {
   return {
     activeChildren: host.activeChildren(),
     maxChildren: s.maxChildren,
-    unassignedLeads: unassignedLeadsOf(s.board),
+    unassignedLeads: s.board.leads.openRows().length,
     liveRoutes: host.surfaceTally().live,
     routeCoverageFile: s.routeCoverageFile,
     spendUsd: host.spendUsd(),

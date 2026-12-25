@@ -99,7 +99,7 @@ describe('coordinator engine cutover over the in-process seam (loopback)', () =>
       assert.ok(rootTurns.length >= 2, `root turns=${rootTurns.length}`)
       const turn1 = rootTurns[1]!.req.messages.slice(rootTurns[0]!.req.messages.length)
       const footer = turn1.map(m => m.content ?? '').join('\n')
-      assert.match(footer, / anchored_dirs=0 route_ledger=0d\/0s unsent_operations=0 /, footer)
+      assert.match(footer, / anchored_dirs=0\/unknown route_ledger=0d\/0s unsent_operations=0 /, footer)
     } finally {
       await rt.dispose()
       srv.closeAllConnections()

@@ -1,7 +1,7 @@
 /**
  * Phase-1 untouched-surface raw host facts and the zero-prove child notice (Rung 1, hermetic, `$0`):
  *
- *   - the Root footer carries `anchored_dirs=<N>`, `unsent_operations=<N>` and `live_routes=<N>` (raw facts, never a gate);
+ *   - the Root footer carries `anchored_dirs=<n>/<total>`, `unsent_operations=<N>` and `live_routes=<N>` (raw facts, never a gate);
  *   - `wait_for_workers` closes with the same raw host summary whatever slots are busy;
  *   - a child's prose-only reply gets no Root narration notice (its one warning: `WorkerTurnShape.endWarning`); the Turn-0 prompt head is byte-identical.
  */
@@ -53,6 +53,10 @@ function harness(o: { active: number }) {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     anchoredDirs: () => ['lib/', 'src/'],
+    liveSourceDirs: () => ({
+      kind: 'listed',
+      dirs: new Set(['./', 'app/', 'db/', 'lib/', 'src/']),
+    }),
     surfaceTally: () => ({ ...EMPTY_TALLY, discovered: 9, wireSent: 4, unsent: 6, live: 3 }),
     spendUsd: () => 0.25,
     elapsedSec: () => 30,
@@ -80,7 +84,7 @@ describe('Root untouched-surface raw facts', () => {
   it('the footer carries anchored_dirs, unsent_operations and live_routes', () => {
     const { root } = harness({ active: 0 })
     const footer = root.hostFacts()
-    assert.match(footer, / anchored_dirs=2 route_ledger=9d\/4s unsent_operations=6 live_routes=3 /)
+    assert.match(footer, / anchored_dirs=2\/5 route_ledger=9d\/4s unsent_operations=6 live_routes=3 /)
   })
 
   it('wait_for_workers carries the same raw summary whether a worker slot is idle or not', async () => {

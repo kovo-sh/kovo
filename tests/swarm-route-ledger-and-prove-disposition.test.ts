@@ -530,7 +530,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     secondsLeft: null,
     activeChildren: 0,
     activeModes: { finder: 0, prover: 0 },
-    unassignedLeads: 0,
+    unassignedLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
     maxChildren: 2,
     uncollectedReports: 0,
     provesRun: { authz: 3, nonAuthz: 0 },
@@ -543,7 +543,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     surfaceCollapse: '',
     boardLeads: 0,
     refusedWrites: 0,
-    anchoredDirs: 0,
+    anchoredDirs: { anchored: 0, total: 0 },
     surface: EMPTY_TALLY,
     routeCoverageFile: null,
   })
@@ -565,7 +565,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     })
     assert.match(
       renderRootFooter(footer(facts.split)),
-      / confirmed=0 \(authz=0 non_authz=0\) reject_split\(not_applicable=1 no_round=0 host_unarmed=1 kernel_open=0 transient=1\) anchored_dirs=0 /,
+      / confirmed=0 \(authz=0 non_authz=0\) reject_split\(not_applicable=1 no_round=0 host_unarmed=1 kernel_open=0 transient=1\) anchored_dirs=0\/0 /,
     )
     assert.doesNotMatch(
       renderRootFooter(

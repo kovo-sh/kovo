@@ -111,7 +111,7 @@ describe('Root [host progress] raw facts', () => {
       child: [() => finderHeld.promise.then(() => reply()), () => reply()],
     })
     const lines = rootText.split('\n').filter(l => l.startsWith('[host progress]'))
-    assert.match(lines[0] ?? '', / active_provers=0 .* anchored_dirs=0 .* unsent_operations=0 /)
+    assert.match(lines[0] ?? '', / active_provers=0 .* anchored_dirs=0\/\S+ .* unsent_operations=0 /)
     const withFinder = lines.findIndex(l => l.includes(' active_finders=1 '))
     const finderGone = lines.findIndex(l => l.includes('active_finders=none'))
     assert.ok(withFinder >= 0 && finderGone > withFinder, lines.join('\n'))

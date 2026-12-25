@@ -27,6 +27,7 @@ import { parseRepoRelativePath, type RepoRelativePath } from '../../core/path/re
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { redact } from '../../redact.ts'
 import { loadJailedSourceLines, type JailedSourceLines } from '../source-tools.ts'
+import { dirOf } from './live-source-dirs.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { SOURCE_ROUTES_FILE } from './shared-plane-readme.ts'
 import type { RunSurfaceAdapter } from './seam-surface-adapter.ts'
@@ -104,12 +105,6 @@ function shapeKeyOf(op: string, naming: 'exact' | 'transport'): string | null {
   const { method, template, dispatch, opId } = operationPartsOf(key)
   const shape = `${method} ${normalizeRouteShape(template)}`
   return naming === 'transport' ? shape : JSON.stringify([shape, dispatch, opId])
-}
-
-/** The repo-relative directory holding `path` (`./`: the repo root). */
-const dirOf = (path: string): string => {
-  const dir = posix.dirname(path)
-  return dir === '.' ? './' : `${dir}/`
 }
 
 /**
