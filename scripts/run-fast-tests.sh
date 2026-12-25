@@ -425,7 +425,7 @@ const profileMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/runtime
 const { suiteStateEnv } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/pool-registry.mts')).href)
 const { removeTestSandboxDir } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/fast-test-sandbox-cleanup.mts')).href)
 // GATE-CACHE unit cache (KOVO_GATE_UNIT_CACHE=shadow|enforce): every file runs as one traced unit (isolated child, or
-// one segment of its warm runner process: lib/fast-test-warm-units.mts); under `enforce` a first attempt that hits a
+// one segment of its warm runner process: lib/fast-test-warm-units.mts); under `enforce` an isolated first attempt that hits a
 // coordinator-seeded entry is skipped (`GATE_UNIT test:<file> outcome=hit`, mode `unit-cache-hit`, a PASS with 0 cases).
 const gateUnits = (await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/gate-unit-cache.mts')).href))
   .openGateUnitSession({ lane: 'test', root: repoRoot, jobs: Math.max(1, Number(process.env.FAST_TEST_JOBS) || 8) })
@@ -1637,17 +1637,15 @@ async function runWarmUnit(unit, slot) {
         pass: w => warmPasses(judgeWarm(file, warmMod.warmVerdict(w))) }
     : { kind: 'untraced' }
   const lease = testSlots ? await testSlots.acquire(testWeight(file)) : null
-  let ran
+  let warm
   try {
-    ran = await openWarmPool().run({
+    ;({ warm } = await openWarmPool().run({
       file: resolve(testFileAbs(file)), extraEnv, timeoutMs: FILE_TIMEOUT_MS, affinity: unit.affinity, gate,
-    })
+    }))
   } finally {
     lease?.release()
     removeTestSandboxDir(stateDir)
   }
-  if (ran.kind === 'unit_cache_hit') return { results: [unitCacheHitResult(file)], requeue: [] }
-  const { warm } = ran
   let v = warmMod.warmVerdict(warm)
   if (v.kind === 'attributed') {
     const r = judgeWarm(file, v)

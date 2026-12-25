@@ -12,8 +12,8 @@
  * then fails logs `GATE_UNIT_SHADOW_UNSOUND`; one whose fresh run reads anything its stored trace lacks logs
  * `GATE_UNIT_SHADOW_TRACE_DIVERGENCE` (the trace-diff falsifier).
  *
- * `enforce` (Slice 3) skips TEST units only (`startTestUnit`): a first attempt whose lookup hits a coordinator-seeded
- * replica entry (never this host's own unsigned PASS) is not run and logs `GATE_UNIT test:<file> outcome=hit …`
+ * `enforce` (Slice 3) skips isolated TEST units only (`startTestUnit`; a warm-pool unit always runs, `beginWarm`):
+ * a first attempt whose lookup hits a coordinator-seeded replica entry (never this host's own unsigned PASS) is not run and logs `GATE_UNIT test:<file> outcome=hit …`
  * (post-merge-full-sweep-mark.mts `enforcedHitLine`); the merge gate then marks its tip SCOPED_GATE and records the
  * skipped files, and a post-merge full sweep that fails one of them latches every consult off. Static lanes keep
  * calling `begin`, which never skips: they stay shadow under `enforce`.
@@ -92,6 +92,7 @@ import {
   UNIT_TRACE_DIR_ENV,
   UNIT_TRACER_HREF,
 } from './test-import-trace.mts'
+import { warmReportLine, type WarmSample } from './gate-unit-cache-warm-report.mts'
 
 export const GATE_UNIT_CACHE_ENV = 'KOVO_GATE_UNIT_CACHE'
 
@@ -324,11 +325,20 @@ export interface GateUnitSession {
   /** A unit that always runs (static lanes, and any lane under `shadow`). */
   begin(spec: GateUnitSpec): ShadowUnit
   /**
+   * A warm-pool test unit whose process already ran `prior` files. It always runs (the order-free warm key is measured in
+   * shadow only, `enforce` included), and its PASS is recorded only at `prior === 0`: a fresh process, so the verdict
+   * depends on nothing an earlier file left in memory (`fast-test-warm-units.mts`).
+   */
+  beginWarm(spec: GateUnitSpec, prior: number): ShadowUnit
+  /**
    * A test unit: under `enforce`, a `first` attempt whose lookup hits a coordinator-seeded replica entry is skipped
    * (one `GATE_UNIT … outcome=hit` line); every other start runs exactly like `begin`.
    */
   startTestUnit(spec: GateUnitSpec, attempt: UnitAttempt): GateUnitStart
-  /** The `GATE_UNIT_SHADOW_SUMMARY` line (appends this run to the local p50 history). */
+  /**
+   * The `GATE_UNIT_SHADOW_SUMMARY` line (appends this run to the local p50 history), then the `GATE_UNIT_SHADOW_WARM`
+   * line when warm units ran.
+   */
   summary(): string
 }
 
@@ -392,6 +402,7 @@ export function openGateUnitSession(o: {
   const latch = readConsultLatch(env)
   const role = producer.kind === 'dispatched' ? producer.role : 'local'
   const samples: Sample[] = []
+  const warmSamples: WarmSample[] = []
   let overheadMs = 0
   let unsound = 0
   let divergent = 0
@@ -449,7 +460,9 @@ export function openGateUnitSession(o: {
     return { spec, tempRoots, id, key, index, ctx, looked, pre }
   }
   type Prepared = ReturnType<typeof prepare>
-  const run = ({ spec, tempRoots, id, key, index, looked, pre }: Prepared): ShadowUnit => {
+  /** `prior`: the files a warm unit's process ran before it (null: the unit is its process's only one). */
+  const run = (p: Prepared, prior: number | null): ShadowUnit => {
+    const { spec, tempRoots, id, key, index, looked, pre } = p
     const traceDir = mkdtempSync(join(env.KOVO_TMPDIR || tmpdir(), 'kovo-unit-'))
     const rootToken = randomUUID()
     let finished = false
@@ -470,21 +483,28 @@ export function openGateUnitSession(o: {
         const trace = mergeTrace(h, traceDir, rootToken)
         rmSync(traceDir, { recursive: true, force: true })
         const traced = classify(h, pre, trace)
+        const disagreements: string[] = []
         if (traced.would === 'hit' && !pass) {
           unsound += 1
+          disagreements.push('failed')
           log(`GATE_UNIT_SHADOW_UNSOUND unit=${id} entry=${traced.entry}`)
         }
         if (traced.would === 'hit' && looked?.matched)
           for (const read of traceDivergence(looked.matched.reads, trace)) {
             divergent += 1
+            disagreements.push(`read:${read}`)
             log(`GATE_UNIT_SHADOW_TRACE_DIVERGENCE unit=${id} entry=${traced.entry} read=${read}`)
           }
         const l: Lookup =
           attempt === 'first'
             ? traced
             : { would: 'uncacheable', reason: `retry_attempt:${attempt}` }
-        if (pass && trace.kind === 'clean' && l.would !== 'uncacheable') {
-          const entry: UnitEntry = {
+        // A fresh unit (Bedrock: kernel test, uncommitted kernel read, ...) is never cached.
+        const recordable =
+          pass && trace.kind === 'clean' && l.would !== 'uncacheable' && l.would !== 'fresh'
+        const inherited = prior !== null && prior > 0
+        if (recordable && !inherited)
+          writeEntry({
             v: ENTRY_VERSION,
             verdict: 'PASS',
             unit: id,
@@ -497,18 +517,20 @@ export function openGateUnitSession(o: {
             reads: trace.reads,
             cpuMs: trace.cpuMs,
             recordedAt: new Date().toISOString(),
-          }
-          // A fresh unit (Bedrock: kernel test, uncommitted kernel read, ...) is never cached.
-          if (l.would !== 'fresh') writeEntry(entry)
-        }
+          })
         overheadMs += performance.now() - t0
         let extra = ''
+        if (prior !== null) {
+          extra = ` warm_prior=${prior}`
+          const recordRefused = recordable && inherited && l.would !== 'hit'
+          warmSamples.push({ unit: id, lookup: l, cpuMs: trace.cpuMs, recordRefused, disagreements })
+        }
         if (l.would === 'fresh' && l.reason.startsWith(KERNEL_READ_REASON)) kernelStats.fresh += 1
         const kernelHit =
           l.would === 'hit' && looked?.matched ? kernelReads(h.kernel, looked.matched.reads) : null
         if (kernelHit?.kind === 'blob_eq') {
           kernelStats.blobEqHit += 1
-          extra = ` kernel_blob_eq=${kernelHit.reads.length}`
+          extra += ` kernel_blob_eq=${kernelHit.reads.length}`
         }
         emit(id, l, trace.cpuMs, wallMs, extra)
         return l
@@ -516,7 +538,8 @@ export function openGateUnitSession(o: {
     }
   }
   return {
-    begin: spec => timed(() => run(prepare(spec))),
+    begin: spec => timed(() => run(prepare(spec), null)),
+    beginWarm: (spec, prior) => timed(() => run(prepare(spec), prior)),
     startTestUnit(spec, attempt) {
       return timed((): GateUnitStart => {
         const p = prepare(spec)
@@ -526,7 +549,7 @@ export function openGateUnitSession(o: {
         // unsigned (any local run could have written it), so it stays a shadow would-hit that still runs.
         const enforced = mode === 'enforce' && attempt === 'first' && p.looked?.seeded === true
         if (!enforced || p.pre.would !== 'hit' || !m || producer?.kind !== 'dispatched')
-          return { kind: 'run', unit: run(p) }
+          return { kind: 'run', unit: run(p, null) }
         skipped += 1
         samples.push({ would: 'hit', wallMs: 0 })
         const by = `${producer.role}/${producer.runId}`
@@ -545,6 +568,7 @@ export function openGateUnitSession(o: {
       )
       const cut = truncatedBytes > 0 ? ` history_truncated_bytes=${truncatedBytes}` : ''
       const hitMs = samples.filter(s => s.would === 'hit').reduce((a, s) => a + s.wallMs, 0)
+      const warm = warmReportLine(warmSamples)
       return (
         `GATE_UNIT_SHADOW_SUMMARY lane=${o.lane} role=${role} units=${samples.length} hit=${count('hit')} ` +
         `skipped=${skipped} mode=${mode} ` +
@@ -552,7 +576,7 @@ export function openGateUnitSession(o: {
         `divergent=${divergent} kernel_fresh=${kernelStats.fresh} ` +
         `kernel_blob_eq_hit=${kernelStats.blobEqHit} hit_wall_ms=${Math.round(hitMs)} ` +
         `overhead_ms=${Math.round(overheadMs)} delta_s=${deltaS} p50_delta_s=${median(runs.map(r => r.deltaS))} ` +
-        `runs=${runs.length}${cut}`
+        `runs=${runs.length}${cut}${warm === null ? '' : `\n${warm}`}`
       )
     },
   }
