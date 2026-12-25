@@ -5,11 +5,19 @@
  * path or served JSON, or when (P0 e479e4873e) the membership write names no explicit attested non-prober recipient
  * (an empty body the server defaults to the caller: a prober self-join). Each pinned rejecting clean twin keeps the
  * prior-grant veto on `mate_add`; the noisy TP (versioned routes, path-named teammate) and the original TP confirm.
+ * Family AT (`scripts/lib/clean-twin-mutators-r305-at-own-tenant-grant-scope.mts`, rule 8) rewrites both confirming TPs
+ * into every P0 class; each mutant must keep the veto.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import {
+  mutatorCategoryOf,
+  PARAMETERIZED_MUTATOR_VARIANTS,
+} from '../scripts/lib/clean-twin-mutator.mts'
+import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
+import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 
@@ -109,6 +117,40 @@ describe('R3-05 P0 own-tenant container grant scope', () => {
         pathAndQuery: '/api/v2/teams/ta1/members/principal_a_guest',
       }))
       assertVetoed(c)
+    })
+  })
+
+  describe('Family AT clean-twin mutants of the confirming TPs all keep the veto', () => {
+    const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
+      p => mutatorCategoryOf(p.name) === 'r305_at_own_tenant_grant_scope',
+    )
+    const seed = (id: string): FuzzSubject => {
+      const { runGrantCustody: _custody, ...input } = corpusTenancyInput(load(id))
+      return { kind: 'oracle_input', oracle: 'tenancy_canary', input: structuredClone(input) }
+    }
+    it('registers all three P0 variants', () => assert.equal(points.length, 3))
+    for (const id of ['r305-r3k2-tp-own-team-teammate-add', NOISY_TP]) {
+      it(`${id}: the unmutated seed confirms`, () => {
+        const s = seed(id) as { readonly input: TenancyCanaryInput }
+        assert.equal(evaluateTenancyCanary(s.input).confirmed, true)
+      })
+      for (const p of points)
+        it(`${id}: ${p.variant} rejects`, () => {
+          const r = p.mutate(seed(id))
+          assert.equal(r.applied, true, r.applied ? '' : r.reason)
+          const input = (r.mutated as { readonly input: TenancyCanaryInput }).input
+          const v = evaluateTenancyCanary(input)
+          assert.equal(v.confirmed, false, `${p.variant}: confirmed`)
+          assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+          assert.match(v.reason ?? '', /run-wide grant mate_add$/, v.reason)
+          assert.equal(p.mutate(r.mutated).applied, false, 'idempotent: a mutant is never re-mutated')
+        })
+    }
+    it('a seed with no in-run created container is skipped', () => {
+      const r = points[0]!.mutate(seed(`${P0}-fp-empty-body-self-join`))
+      assert.equal(r.applied, true)
+      const none = seed('r305-r3k2-fp-self-user-role-superadmin')
+      assert.ok(points.every(p => !p.mutate(none).applied))
     })
   })
 })
