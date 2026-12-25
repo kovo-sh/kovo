@@ -286,13 +286,16 @@ function brokerCarriers(value: string): string[] {
   return out
 }
 
+/** The recorded request text of `f`, one string per plane (an unrecorded header plane adds none). */
+const requestText = (f: Readonly<HostExchangeFact>): string[] => [
+  f.pathAndQuery,
+  ...Object.values(f.requestHeaders ?? {}),
+  f.rawRequestBody ?? '',
+]
+
 /** Whether `f`'s request carried `token`; `null` when its header plane is unrecorded (unknowable). */
 const carries = (f: Readonly<HostExchangeFact>, token: string): boolean | null =>
-  f.requestHeaders === null
-    ? null
-    : [f.pathAndQuery, ...Object.values(f.requestHeaders), f.rawRequestBody ?? ''].some(v =>
-        v.toLowerCase().includes(token),
-      )
+  f.requestHeaders === null ? null : requestText(f).some(v => v.toLowerCase().includes(token))
 
 /**
  * A broker hit's digest-only echo + egress preamble verdict, carried as recorded (absent stays absent), and whether a
@@ -362,7 +365,9 @@ export function hostOobCollectorFromBroker(
   roundTokens: readonly string[] = [],
 ): OobCustodySnapshot {
   const session = sessionExchanges()
-  const carried = session.flatMap(f => requestSlots(f).flatMap(([, v]) => brokerCarriers(v)))
+  // Read from the recorded text `carries` attributes sends on, never the slot projection: a session body nested past
+  // the leaf-depth ceiling has no slots, yet the kernel still judges its round.
+  const carried = session.flatMap(f => requestText(f).flatMap(brokerCarriers))
   const capturedAtMs = nowMs()
   const captured = new Map(
     [...new Set([...roundTokens, ...carried])].map((token): [string, CapturedToken] => {
