@@ -42,6 +42,7 @@ import {
   renderProveTimelineLines,
   type ProveTimelineRow,
 } from '../../core/text/prove-timeline-text.ts'
+import { foldStatus, outcomeIsAuthDenial } from '../../protocol/wire-outcome.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
 import {
@@ -56,11 +57,11 @@ import { shuffled, type HostDraw } from './host-draw.ts'
 import { RESTRICTION_BASIS_GUIDE, WIRE_READING_GUIDE } from './verdict-facts-shared.ts'
 import {
   denialOutcomeOf,
-  type DenialOutcome,
   isSameObjectDenial,
   namesSameObject,
   requestObjectOf,
   sharedBindings,
+  type WithheldOutcome,
 } from './denial-object-binding.ts'
 import {
   isAnonymousKisFact,
@@ -241,7 +242,7 @@ export type RefusedRank = RankRelation | 'self'
 
 /** A same-origin sibling route where a persona was refused an object another persona was served (raw wire only). */
 export interface CaseObservedDenial {
-  readonly outcome: DenialOutcome
+  readonly outcome: WithheldOutcome
   readonly objectRelation: DenialObjectRelation
   readonly refusedRank: RefusedRank
   readonly operation: string
@@ -387,7 +388,7 @@ export function probeObjectSiblingDenied(
   return observedDenials.some(
     d =>
       d.refused.persona.handle === probe.actorPersona &&
-      denialOutcomeOf(d.refused.status) === 'refused' &&
+      outcomeIsAuthDenial(foldStatus(d.refused.status)) &&
       isSameObjectDenial(d.routeTemplate, d.refused, d.served) &&
       namesSameObject(probed, requestObjectOf(d.routeTemplate, d.refused.path)),
   )
@@ -395,7 +396,7 @@ export function probeObjectSiblingDenied(
 
 interface SelectedDenial {
   readonly d: ObservedDenialFact
-  readonly outcome: DenialOutcome
+  readonly outcome: WithheldOutcome
   readonly relation: DenialObjectRelation
   readonly refusedRank: RefusedRank
 }

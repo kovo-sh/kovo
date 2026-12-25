@@ -34,13 +34,10 @@ import type {
   PersonaLoginOutcome,
   ProveCredentialVaultPort,
 } from '../../verify/coding-prove/prove-auth-handshake.ts'
+import { foldStatus, outcomeIsAuthDenial, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { ResolvedPersona } from '../../boundary/custody/vault-types.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import { workerAssignmentIdOf } from './seam-worker-identity.ts'
-
-/** Wire statuses that deny a principal outright (RFC 9110 401 / 403): the only anonymous-control denial admitted. */
-const isAuthDenialStatus = (status: number): boolean => status === 401 || status === 403
-const isSuccessStatus = (status: number): boolean => status >= 200 && status < 300
 
 /**
  * The persona's operator-declared liveness read inside the run scope: `verifyPath` on `verifyOrigin` (else the
@@ -64,18 +61,22 @@ function personaLivenessUrl(
   return calibrated === undefined ? null : inScope(calibrated)
 }
 
-/** Classify a minted login by its liveness read (C104a Move 1): `minted` needs anon denied AND minted success. */
+/**
+ * Classify a minted login by its liveness read (C104a Move 1): `minted` needs anon denied (a wire 401 / 403, the only
+ * anonymous-control denial admitted) AND minted success.
+ */
 function livenessOutcome(
   headers: Readonly<Record<string, string>>,
   read: PersonaLivenessPair,
 ): PersonaLoginOutcome {
-  if (!isAuthDenialStatus(read.anonControl.status)) {
+  if (!outcomeIsAuthDenial(foldStatus(read.anonControl.status))) {
     return { kind: 'mint_unconfirmed', headers, exchange: { kind: 'anon_not_denied', read } }
   }
-  if (isSuccessStatus(read.minted.status)) {
+  const minted = foldStatus(read.minted.status)
+  if (outcomeIsOk(minted)) {
     return { kind: 'minted', headers, livenessExchange: read }
   }
-  if (isAuthDenialStatus(read.minted.status)) {
+  if (outcomeIsAuthDenial(minted)) {
     return { kind: 'wire_auth_denied', status: read.minted.status, exchange: read }
   }
   return { kind: 'mint_unconfirmed', headers, exchange: { kind: 'minted_read_inconclusive', read } }

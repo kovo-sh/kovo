@@ -9,6 +9,12 @@
  *     final segment (`doc.get`, `doc.history`: an RPC procedure) keeps only its namespace.
  */
 import { erasedRoute } from '../../core/url/route-shape.ts'
+import {
+  foldStatus,
+  outcomeIsAuthDenial,
+  outcomeIsDeniedOrNotFound,
+  outcomeIsOk,
+} from '../../protocol/wire-outcome.ts'
 
 /** The ids one recorded request names. */
 export interface RequestObject {
@@ -132,10 +138,11 @@ interface RecordedRequest {
  * How a sibling route withheld an object: `refused` (`401` / `403`, an authorization refusal) or `not_found` (`404`, as
  * consistent with a deleted or absent record as with a hidden one: shown as a raw fact, never credited as a refusal).
  */
-export type DenialOutcome = 'refused' | 'not_found'
-export function denialOutcomeOf(status: number): DenialOutcome | null {
-  if (status === 401 || status === 403) return 'refused'
-  return status === 404 ? 'not_found' : null
+export type WithheldOutcome = 'refused' | 'not_found'
+export function denialOutcomeOf(status: number): WithheldOutcome | null {
+  const outcome = foldStatus(status)
+  if (outcomeIsAuthDenial(outcome)) return 'refused'
+  return outcomeIsDeniedOrNotFound(outcome) ? 'not_found' : null
 }
 
 /**
@@ -148,7 +155,7 @@ export function isSameObjectDenial(
   served: RecordedRequest,
 ): boolean {
   if (denialOutcomeOf(refused.status) === null) return false
-  if (served.status < 200 || served.status > 299) return false
+  if (!outcomeIsOk(foldStatus(served.status))) return false
   const [r, s] = [
     requestObjectOf(routeTemplate, refused.path),
     requestObjectOf(routeTemplate, served.path),
