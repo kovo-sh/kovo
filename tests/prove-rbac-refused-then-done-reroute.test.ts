@@ -13,7 +13,7 @@ import { describe, test } from 'node:test'
 import { normalizePathTemplate } from '../src/server/core/url/path-shape.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { ProveQuiesceWindow } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
-import { type ProveRbacPersona } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { type ProveRbacPersona } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   NO_ARM_IDENTITY,

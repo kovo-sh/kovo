@@ -16,9 +16,9 @@ import {
   LiveRoleDenialLedger,
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
-import { completeRbacCausalArms } from '../src/server/verify/coding-prove/tactics/role-dominance.tactic.ts'
+import { completeRbacCausalArms } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import { settlementPersonaOrder } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
-import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'

@@ -29,7 +29,7 @@ import {
 import { Store } from '../src/server/store.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
-import { peerWritePivotOf } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { peerWritePivotOf } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import {

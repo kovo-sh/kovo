@@ -16,7 +16,7 @@ import {
   brokerPreProbeRoleRestriction,
   completeRbacCausalArms,
   type RbacArmBrokerDeps,
-} from '../src/server/verify/coding-prove/tactics/role-dominance.tactic.ts'
+} from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { probeEffectRankOf } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -152,7 +152,7 @@ describe('settlement parent-collection pair: never for a rank-1 write', () => {
 
   test('the pre-probe role denial of a PATCH field mask is still brokered', async t => {
     const { deps, probe, hops, counters } = await startRound(t, 'PATCH')
-    await brokerPreProbeRoleRestriction(deps, probe)
+    await brokerPreProbeRoleRestriction(deps, probe, new Set())
     assert.deepEqual(hops.slice(0, 2), PAIR)
     assert.ok(counters.includes(`${PARENT}_brokered`))
   })

@@ -25,11 +25,11 @@ import {
   AMBIGUOUS_PROBE_SLOT_COUNTER,
   probeSlotOf,
 } from '../../src/server/verify/coding-prove/prove-probe-tag.ts'
-import { memberAliveProbeOf } from '../../src/server/verify/coding-prove/prove-rbac-alive-send.ts'
+import { memberAliveProbeOf } from '../../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import {
   brokeredReadRequest,
   type DenialReplay,
-} from '../../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+} from '../../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   roundSessionLifecycleOf,

@@ -123,6 +123,9 @@ export function settleRefusedThenDone(
   const replay = exchanges.find(e => resends(d, e))
   const end = exchanges.find(e => e.roleTag === 'afterRead')
   if (!replay || !end) return NO_CHOREOGRAPHY
+  // Sealed before the run log is asked anything else: custody as it attests it now, over exactly this judgment's hops. A
+  // persona label the broker bound to another vault principal is that principal, never a tenant peer of it.
+  const round = deps.sealEnvelope(deps.onCounter, [])
   const effect: RefusedThenDoneEffect = {
     kind: 'canary_readback',
     canary: mutationMarker,
@@ -139,9 +142,7 @@ export function settleRefusedThenDone(
   if (unquiesced) return rejected('origin_quiesce', unquiesced)
   const seqs = exchanges.map(e => e.seq)
   const verdict = deps.kernel.evaluateSameTenantRefusedThenDone({
-    // Custody as the run log attests it now, over exactly the hops this judgment was sealed on: a persona label the
-    // broker bound to another vault principal is that principal, never a tenant peer of it.
-    transcript: authzRoundFacts(deps.sealEnvelope(deps.onCounter, []), exchanges),
+    transcript: authzRoundFacts(round, exchanges),
     deniedId: d.exchangeId,
     replayId: replay.exchangeId,
     effect,

@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { BoundKernel } from '../src/server/kernel/index.ts'
-import { writeDenialFactsOf } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { writeDenialFactsOf } from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RolePremiseGapFacts } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {

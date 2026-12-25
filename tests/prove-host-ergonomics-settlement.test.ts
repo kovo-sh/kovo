@@ -20,7 +20,7 @@ import {
   applyProveBindCall,
   newProveRoundBindings,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import { type ProveRbacSettlementDeps } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { type ProveRbacSettlementDeps } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 import {

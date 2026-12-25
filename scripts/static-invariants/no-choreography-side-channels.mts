@@ -3,7 +3,7 @@
  * (`RoundState.choreography`), and a round's transcript has one writer.
  *
  * Under `src/server/verify/coding-prove`:
- *   - a choreography module (`choreography/**`, `prove-rbac-alive-send.ts`) constructs no
+ *   - a choreography module (`choreography/**`) constructs no
  *     `WeakMap` / `WeakSet`, whatever its key: `no-round-side-channel-weakmap.mts` can only see keys typed as a round;
  *   - `<round>.exchanges` is filled, appended to or edited in `choreography/transcript-overlay.ts` alone. A row written
  *     past it reaches the settling candidate's view but not the round's transcript (or the reverse), so a control one
@@ -18,7 +18,6 @@ import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const SCOPE = 'src/server/verify/coding-prove'
 const WRITER = `${SCOPE}/choreography/transcript-overlay.ts`
-const CHOREOGRAPHY: readonly string[] = [`${SCOPE}/prove-rbac-alive-send.ts`]
 const MUTATORS: ReadonlySet<string> = new Set([
   'push',
   'pop',
@@ -31,8 +30,7 @@ const MUTATORS: ReadonlySet<string> = new Set([
   'copyWithin',
 ])
 
-const isChoreography = (rel: string): boolean =>
-  rel.startsWith(`${SCOPE}/choreography/`) || CHOREOGRAPHY.includes(rel)
+const isChoreography = (rel: string): boolean => rel.startsWith(`${SCOPE}/choreography/`)
 
 /** `<x>.exchanges`. */
 function isTranscript(e: ts.Expression): boolean {

@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { describe, it } from 'node:test'
+import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
@@ -17,8 +18,8 @@ import {
 import {
   ensureMemberAlive,
   mergeTranscriptByFactLogSeq,
-  type AliveProbeRequest,
-} from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+} from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import { type AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
@@ -235,6 +236,7 @@ describe('ensureMemberAlive', () => {
     witnesses: () => [],
     aliveProbeTarget: () => target,
     dispatchOrderOf: () => null,
+    attempts: newRoleWitnessAttempts(),
     sameOriginExchanges: () => ({ kind: 'truncated' }),
   })
 

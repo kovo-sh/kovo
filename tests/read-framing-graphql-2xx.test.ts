@@ -14,6 +14,7 @@
  *    `planRoleOrderMirrors` mints that superior's `RoleOrderWitness` arms; a mutation, a served 2xx, an
  *    unauthenticated envelope, a lossy (JSON-only) body or a batch is never replayed.
  */
+import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import { framingHeadersOf, NO_FRAMING_HEADERS } from '../src/server/core/http/framing-headers.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -27,12 +28,12 @@ import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { resolveLiveReadFramingPremise } from '../src/server/verify/inline/live-dynamic-read-premises.ts'
 import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { ensureMemberAlive } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import {
-  ensureMemberAlive,
   planRoleOrderMirrors,
   type AliveProbeRequest,
   type DenialReplay,
-} from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+} from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
@@ -356,6 +357,7 @@ const ledger = (all: readonly LiveDynamicDenialWitness[]): ProveRoleWitnessPort 
   witnesses: () => all,
   aliveProbeTarget: () => '/api/me',
   dispatchOrderOf: () => null,
+  attempts: newRoleWitnessAttempts(),
   sameOriginExchanges: () => ({ kind: 'truncated' }),
 })
 

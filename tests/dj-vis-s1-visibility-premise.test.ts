@@ -31,7 +31,7 @@ import {
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { resolveLiveVisibilityItemCollectionPremise } from '../src/server/verify/inline/live-dynamic-read-premises.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import { controlExchangesFor } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
+import { controlExchangesFor } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const O = 'http://127.0.0.1'

@@ -20,7 +20,7 @@ import type {
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { citationOf } from '../src/server/kernel/support/kernel-citations.ts'
 import { citedIdsOf } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
-import { interveningExchangeNote } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { interveningExchangeNote } from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
 import type {
   RecordedProveExchange,

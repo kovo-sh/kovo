@@ -8,25 +8,22 @@
  * (`oracles/intra-tenant-rbac/tenant-wide.variant.ts`, H2 scoped auto-route first). Each kernel evaluation is
  * made here, once, on the pass's judge buffer (`projector/judge-buffer.ts`), which the builder commits.
  */
-import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../../run-status.ts'
-import type { ArmPrepare } from '../oracle-module-contract.ts'
+import type { ArmPrepare, RouteSettlementContext } from '../oracle-module-contract.ts'
+import { GENERATED_CHOREOGRAPHIES } from '../oracles/generated-oracle-choreographies.ts'
 import { settleResourceScopedRound } from '../oracles/intra-tenant-rbac/resource-scoped-rbac.variant.ts'
 import { settleSelfGrantRound } from '../oracles/intra-tenant-rbac/self-role-grant.variant.ts'
 import { settleTenantWideRound } from '../oracles/intra-tenant-rbac/tenant-wide.variant.ts'
 import { openJudgeBuffer, type JudgeBuffer, type SealedRound } from '../projector/judge-buffer.ts'
-import { settleTenantWideRbac } from '../prove-authz-peer-retarget.ts'
 import { authzSubOracleOf } from '../prove-authz-sub-oracle.ts'
-import type { ProveHostCore } from '../prove-host-core.ts'
-import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
+import type { RoundExecutionResult } from '../prove-round-state.ts'
 
 /** The `intra_tenant_rbac` round's own verdict: the named (or slot-shaped) C59 sub-oracle first, else tenant-wide. */
 async function settleAuthzRound(
   buffer: JudgeBuffer,
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
+  ctx: RouteSettlementContext,
 ): Promise<RoundExecutionResult> {
+  const { core, state, input } = ctx
   const choice = authzSubOracleOf(input, new Set(state.exchanges.flatMap(e => e.roleTag ?? [])))
   if (choice.kind === 'slot_shape')
     core.onCounter?.(`coding_prove.authz.sub_oracle_from_slots.${choice.sub}`)
@@ -37,17 +34,17 @@ async function settleAuthzRound(
     case 'resource_scoped_rbac':
       return (
         (await settleResourceScopedRound(buffer, core, state, input)) ??
-        settleTenantWideRbac(buffer, core, state, input)
+        GENERATED_CHOREOGRAPHIES.rbac.settle(buffer, ctx)
       )
     case null:
-      return settleTenantWideRound(buffer, core, state, input)
+      return settleTenantWideRound(buffer, ctx)
     default:
       return assertNever(sub, 'AuthzSubOracle')
   }
 }
 
-export const prepare: ArmPrepare<SealedRound> = async ({ core, state, input }) => {
-  const buffer = openJudgeBuffer(core)
-  const standing = await settleAuthzRound(buffer, core, state, input)
+export const prepare: ArmPrepare<SealedRound> = async ctx => {
+  const buffer = openJudgeBuffer(ctx.core)
+  const standing = await settleAuthzRound(buffer, ctx)
   return { kind: 'ready', evidence: buffer.seal(standing) }
 }

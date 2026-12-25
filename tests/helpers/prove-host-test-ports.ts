@@ -4,6 +4,7 @@
  * `unavailable` role-denial ledger / rendered browser / WebSocket ports (a test binds one by overriding the field), and
  * a fresh in-memory origin quiesce barrier (proof rounds hold real exclusive leases on it).
  */
+import { newRoleWitnessAttempts } from '../../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { createHash } from 'node:crypto'
 import { BrokerWireAuthCustody } from '../../src/server/boundary/transport/wire-auth-atoms.ts'
@@ -240,7 +241,15 @@ export function boundRoleWitnessTestPort(
   ) => WitnessDispatchOrder | null = sequentialTestDispatchOrder(),
   sameOriginExchanges: (origin: string) => SameOriginTranscript = () => ({ kind: 'truncated' }),
 ): ProveRoleWitnessPort {
-  return { kind: 'bound', witnesses, aliveProbeTarget, dispatchOrderOf, sameOriginExchanges }
+  const attempts = newRoleWitnessAttempts()
+  return {
+    kind: 'bound',
+    witnesses,
+    aliveProbeTarget,
+    dispatchOrderOf,
+    sameOriginExchanges,
+    attempts,
+  }
 }
 
 /**

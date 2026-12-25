@@ -27,7 +27,7 @@ import {
   type ProveRbacSettlementDeps,
   type ProveRbacSettlementResult,
   settleProveIntraTenantRbac as sealProveIntraTenantRbac,
-} from '../../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+} from '../../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import { sealRoundEnvelope } from '../../src/server/verify/coding-prove/prove-round-envelope.ts'
 import type {
   RoundExecutionResult,

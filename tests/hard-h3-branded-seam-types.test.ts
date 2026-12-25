@@ -29,7 +29,7 @@ import type { LeadAnchor } from '../src/server/engine/coding-swarm/swarm-board.t
 import type { SourceAnchorPacket } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import type { V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import type { openReviewWall } from '../src/server/orchestration/pinned-repo-reviewer.ts'
-import type { ReplayHop } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+import type { ReplayHop } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { pinRepoIntake } from '../src/server/verify/policy-corroboration/intake-pin.ts'
 import { operationKey, repoPath } from './helpers/branded-seams.ts'
 

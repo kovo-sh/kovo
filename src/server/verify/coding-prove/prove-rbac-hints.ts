@@ -5,7 +5,10 @@
  * `403` / `404` is never buried behind a premise veto.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
+import type { IntraTenantRbacVerdict } from '../../kernel/oracles/intra-tenant-rbac.ts'
 import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
 import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
@@ -111,4 +114,52 @@ export function rbacRejectHintHead(
   if (gap === null) return reason
   const settled = { method: probe.method, template, status: probe.status }
   return missingPremiseHint(reason, settled, gap.denialWitnessCount, gap.unresolved, gap.aliveProbe)
+}
+
+/** Host-ledger denial witnesses as the write-side facts: the state-changing count and their `METHOD <template>` routes. */
+export function writeDenialFactsOf(
+  witnesses: readonly { readonly method: string; readonly pathAndQuery: string }[],
+): Pick<RolePremiseGapFacts, 'writeDenialWitnesses' | 'writeDenialRoutes'> {
+  const writes = witnesses.filter(w => isStateChangingMethod(w.method))
+  const routes = new Set(
+    writes.map(w => `${w.method.toUpperCase()} ${normalizePathTemplate(w.pathAndQuery)}`),
+  )
+  return { writeDenialWitnesses: writes.length, writeDenialRoutes: [...routes] }
+}
+
+/** ` writeDenialWitnesses=<n>[ writeDenialRoutes=[METHOD /template; ...]]`: the write-side denial witness fact. */
+export function writeDenialFactsNote(
+  f: Pick<RolePremiseGapFacts, 'writeDenialWitnesses' | 'writeDenialRoutes'>,
+): string {
+  const routes = f.writeDenialRoutes
+  return (
+    ` writeDenialWitnesses=${f.writeDenialWitnesses}` +
+    (routes.length > 0 ? ` writeDenialRoutes=[${routes.join('; ')}]` : '')
+  )
+}
+
+/** The rejected RBAC verdict's additive typed fields (C74 M2): its citation and window-mutation marker. */
+type RbacTypedReject = Pick<IntraTenantRbacVerdict, 'citations' | 'windowMutation'>
+
+/**
+ * The kernel's typed intervening citation (`<exchangeId>[#seq]`) as its recorded METHOD / path / persona, else its
+ * unnamed witness -> probe window marker (raw facts only); `''` for any other code.
+ */
+export function interveningExchangeNote(
+  code: string,
+  kernel: RbacTypedReject,
+  exchanges: readonly RecordedProveExchange[],
+): string {
+  if (code !== 'intervening_role_mutation') return ''
+  const cited = kernel.citations
+  const id = cited?.role === 'intervening' ? cited.exchangeIds[0] : undefined
+  if (!id) return kernel.windowMutation === true ? ' window_mutation=true' : ''
+  const mid =
+    exchanges.find(e => e.exchangeId === id) ??
+    exchanges.find(e => id.startsWith(`${e.exchangeId}#`))
+  if (!mid) return ` intervening_exchange=${id}`
+  return (
+    ` intervening_exchange=${mid.exchangeId} ${mid.method.toUpperCase()} ${mid.path} persona=${mid.actorPersona}` +
+    (mid.roleTag ? ` role=${mid.roleTag}` : '')
+  )
 }
