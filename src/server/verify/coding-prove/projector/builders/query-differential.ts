@@ -82,17 +82,22 @@ export type QueryDiffReplay =
   /** The statement probe's containment round confirmed: no six-arm window was sent. */
   | { readonly kind: 'contained'; readonly path: string; readonly record: StatementProbeRecord }
 
-/** The kernel class domain of the query-differential settlement (exhaustive over the kernel type). */
+/** The kernel classes a boolean window can prove: the kernel never confirms `sqli_error` from a boolean quotient. */
+type SettledQueryDiffClass = Exclude<QueryDiffVulnClass, 'sqli_error'>
+
+/**
+ * The kernel class domain of the query-differential settlement (exhaustive over {@link SettledQueryDiffClass}). The
+ * `sqli_error` alias / mode carries the same boolean arms, so it settles as the route's first registry mode.
+ */
 const QUERY_DIFF_CLASSES = {
   sqli_boolean: true,
-  sqli_error: true,
   nosqli: true,
-} as const satisfies Record<QueryDiffVulnClass, true>
+} as const satisfies Record<SettledQueryDiffClass, true>
 
 /** The kernel class the call names (`null`: none of this settlement's). */
 export const queryDiffClassOf = (
   input: Parameters<typeof inferPathTemplate>[0],
-): QueryDiffVulnClass | null => settledKernelClass(input.oracle, input.mode, QUERY_DIFF_CLASSES)
+): SettledQueryDiffClass | null => settledKernelClass(input.oracle, input.mode, QUERY_DIFF_CLASSES)
 
 /**
  * Entropy of one host `booleanPair` draw (`buildBooleanPairChallengeBase`: operands `lead x tail` / `lead y tail` over
