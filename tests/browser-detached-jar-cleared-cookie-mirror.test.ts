@@ -24,7 +24,7 @@ const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 const RUN = 'run-detached-clear'
 const SID_SLOT = { name: 'sid', domain: HOST, path: '/' }
 
-/** `/set/<name>/<value>` issues a cookie, `/clear/<name>` ends one; a `?hold` answer waits for `release()`. */
+/** `/set/<name>/<value>` issues a cookie, `/clear/<name>` ends one; a `?hold` answer waits for `release()` (oldest first). */
 function harness() {
   const cookies: string[] = []
   const held: Array<() => void> = []
@@ -109,7 +109,7 @@ function harness() {
   }
   return {
     ...{ broker, cookies, send, tapped, untilHeld },
-    release: () => held.splice(0).forEach(resolve => resolve()),
+    release: (n = held.length) => held.splice(0, n).forEach(resolve => resolve()),
     delta: (session: string) => broker.jarRotationDeltaForBrowser(scopeOf(session), ORIGIN),
     jars: () => brokerRunStateCounts(broker, RUN).sessionJars,
   }
@@ -148,6 +148,27 @@ describe('a detached jar whose response only clears cookies', () => {
     await h.send('/plain', 's')
     assert.equal(h.cookies.at(-1), 'theme=dark')
     assert.deepEqual(h.delta('s').cleared, [SID_SLOT])
+  })
+
+  test('shared by two exchanges, its clear is merged once and never ends a later login', async t => {
+    const h = harness()
+    t.after(() => h.broker.closeTransport())
+    const clearing = h.send('/clear/sid?hold', 's', true)
+    await h.untilHeld(1)
+    const plain = h.send('/plain?hold', 's')
+    await h.untilHeld(2)
+    // Idle jars push the shared jar out of the table while both exchanges still hold it; a sibling then joins.
+    for (let i = 0; i < MAX_JARS_PER_ASSIGNMENT; i += 1) await h.send('/plain', `idle${i}`, true)
+    await h.send('/set/sid/OLD_SID', 's')
+    h.release(1)
+    await clearing
+    await h.send('/plain', 's')
+    assert.equal(h.cookies.at(-1), '')
+    await h.send('/set/sid/FRESH_SID', 's')
+    h.release()
+    await plain
+    await h.send('/plain', 's')
+    assert.equal(h.cookies.at(-1), 'sid=FRESH_SID')
   })
 
   test('torn down mid-flight, it never joins the table', async t => {
