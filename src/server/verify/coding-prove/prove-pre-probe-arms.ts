@@ -7,7 +7,8 @@
  * - `owner_prg_readback`: a tenancy `read` probe whose bound owner setup is a PRG `302` / `303` create: the owner's
  *   readback of its `Location` (`prove-prg-owner-readback.ts`);
  * - `owner_baseline_read`: a tenancy `write` / `delete` probe whose owner created the entity in-round but never read it:
- *   the owner's untagged read of it, ahead of every control (`prove-owner-baseline-read.ts`);
+ *   the owner's untagged read of it, ahead of every control (`prove-owner-baseline-read.ts`); a tenancy `read` probe
+ *   whose owner create answered `2xx` without the canary: the owner's untagged read of the probe's exact target;
  * - `delete_anon_control`: a tenancy `delete` probe's same-object anonymous control (afterwards the object is gone),
  *   for an owner object held as a `victimCanary` mint, an adopted-value binding or an operator `grant_seed`
  *   (RBAC: an HTTP `DELETE` probe, or a disposable-twin form `POST` probe with its `twin_disposal_read`);
@@ -25,8 +26,14 @@
  * The probe hop is a `kovo.diff` probe phase's first hop (`claimDiffProbeHop`) or a host arm tagged `probe`.
  */
 import { roundRoleWitnessesOf } from './prove-fork-round-ledger.ts'
-import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { withRecordedNegotiation } from '../../boundary/transport/broker-request-send.ts'
+import {
+  canonicalMethod,
+  isBodilessReadMethod,
+  isReplaySafeReadMethod,
+} from '../../core/http/method-semantics.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import { isProactiveNegotiationHeader } from '../../kernel/support/negotiation-binding.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { assertNever } from '../../run-status.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -49,10 +56,10 @@ import {
   lacksRoleDenial,
   probeMutationMarkerOf,
 } from './prove-rbac-field-mask-arms.ts'
-import { readMissingBaseline } from './prove-owner-baseline-read.ts'
+import { dbBracketWindowOpen, readMissingBaseline } from './prove-owner-baseline-read.ts'
 import { readPrgCreatedLocation } from './prove-prg-owner-readback.ts'
 import { rbacTwinProbeArms } from './prove-rbac-twin-arms.ts'
-import { isHttp2xx } from './prove-request-targets.ts'
+import { isHttp2xx, isTenantAttributedActor } from './prove-request-targets.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
 import { hopSettlementIntentOf } from './prove-universal-intent.ts'
 import type { ProveWireBody } from './prove-http-body.ts'
@@ -111,8 +118,10 @@ export async function brokerPreProbeArms(
       await readMissingBaseline(core, state, hop, anchor, dispatch, onCounter)
   }
   // FL-ANCHOR-ID: a read round's PRG create names its object only in `Location`; the owner's readback binds it.
-  if (intent.kind === 'tenancy' && intent.mode === 'read')
+  if (intent.kind === 'tenancy' && intent.mode === 'read') {
     await readPrgCreatedLocation(core, state, dispatch, onCounter)
+    await readNonEchoingCreate(core, state, hop, dispatch, onCounter)
+  }
   const arms = armsOf(core, state, hop, decoded, intent, onCounter)
   const plan: ArmPlan = { intent, arms, onCounter }
   if (arms.length > 0) await runArmSandwich(state.exchanges, plan, dispatch)
@@ -150,6 +159,52 @@ function ownerReadTarget(state: RoundState, hop: PreProbeHop, owner: string): bo
   return mine
     .slice(mine.findLastIndex(e => !isReplaySafeReadMethod(e.method)) + 1)
     .some(e => isHttp2xx(e.status) && `${e.origin}${e.pathAndQuery}` === hop.resolvedHref)
+}
+
+/**
+ * The owner's own read of a tenancy `read` probe's exact target, sent before the probe: a create that sent the canary
+ * and answered `2xx` without it proves nothing about the object it made until its owner reads it back, and a readback
+ * after the probe cannot anchor it. The owner persona's credentials come from the broker; of the probe's headers only
+ * its content negotiation is copied. Nothing is sent without exactly one owner create, when the owner already read the
+ * target, or while the DB bracket is open. The kernel alone decides whether the read binds.
+ */
+async function readNonEchoingCreate(
+  core: ProveHostCore,
+  state: RoundState,
+  hop: PreProbeHop,
+  dispatch: ArmDispatch<CausalArm>,
+  onCounter: CounterSink,
+): Promise<void> {
+  if (!isBodilessReadMethod(hop.method)) return
+  const creates = state.exchanges.filter(
+    e => e.roleTag === 'victimSetup' && !isReplaySafeReadMethod(e.method),
+  )
+  const [create] = creates
+  if (create === undefined || creates.length > 1) return
+  const owner = create.actorPersona
+  if (owner === hop.persona || !isTenantAttributedActor(create) || !isHttp2xx(create.status)) return
+  const sent = state.canaries.filter(
+    c => c.kind === 'victimCanary' && create.usedHandles.includes(c.handle),
+  )
+  if (sent.length === 0 || sent.some(c => create.responseBody.includes(c.plaintext))) return
+  if (ownerReadTarget(state, hop, owner)) return
+  if (core.dbSnapshots.kind === 'bound' && dbBracketWindowOpen(state)) return
+  const method = canonicalMethod(hop.method)
+  const url = hop.resolvedHref
+  const headers = withRecordedNegotiation({}, hop.resolvedHeaders, isProactiveNegotiationHeader)
+  const arm: CausalArm = {
+    code: 'owner_baseline_read',
+    placement: 'pre_probe',
+    persona: owner,
+    role: null,
+    request: { method, url, headers },
+    demandKey: `${owner}\0${method}\0${url}`,
+  }
+  await runArmSandwich(
+    state.exchanges,
+    { intent: state.settlementIntent, arms: [arm], onCounter },
+    dispatch,
+  )
 }
 
 function armsOf(
