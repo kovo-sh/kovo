@@ -7,32 +7,37 @@
  *    database whose own read fails is dropped, never fatal while another one resolves;
  *  - post-create (`captureCreatePostSnapshot`): the canary's ONE row `(T, K)` across all of them under the
  *    `any_in_one_row` cell policy (one fresh row may carry it in several cells; an all-owned set no FK dominance settles
- *    narrows only to the ONE row whose key the create's own response minted, `created_wire_key`), then, on that row's
- *    database only,
- *    `T`'s keys plus a keyed point lookup of `K` in every other single-key table (`scanCreatedRowKeys`). A refused
- *    location returns at once (`unlocated`) and scans no key, so an ambiguous / in-place / absent create never pays a
- *    whole-database key scan.
+ *    narrows only to the ONE row whose key the create's own response minted, `created_wire_key`), plus `T`'s keys and a
+ *    keyed point lookup of `K` in every other single-key table (`scanCreatedRowKeys`). A database naming no row of its
+ *    own scans no key, so an ambiguous / in-place / absent create never pays a whole-database key scan; rows in two
+ *    databases are refused (`unlocated`) and their key reads dropped.
+ * Everything either read asks of one database rides ONE snapshot transaction (`DbPlant.readSnapshot`), so the canary's
+ * row, the owner plane and the keys are one instant of it. No database's transaction ever waits on another's: two
+ * concurrent spans holding each other's database would never settle.
  * The span diffs the two key maps on the rows the targeted post read names (`T`'s fresh keys, `K` in another table), so
  * the targeted read names exactly the targets a whole-database post scan would. Every read error fails closed to a
  * typed `refused` / `truncated` read (an aborted read: `read_aborted`); keys only, so no row ceiling applies. Never
  * branches on a route, database, table or column name.
  */
+import { channel } from 'node:diagnostics_channel'
 import type { DbPlant, DbSchemaGraph } from './db-plant.ts'
 import { singlePkOf, unreadableTablesOf } from './db-plant-reads.ts'
 import { resolveLiveRowOwnership } from './lab-db-row-ownership.ts'
-import {
-  locateDbCanaries,
-  locateDbCanariesOnPlants,
-  type CanaryLocation,
-  type DbCanary,
-  type DbCreatePostCanary,
-  type DbCreatePostRead,
-  type DbCreatePreRead,
-  type DbKeyScan,
-  type DbKeyScanFailure,
-  type DbSnapshotOwnershipContext,
-  type PrePlantRead,
+import { canaryHitsIn, settleCanaryLocations } from './db-row-canary-locate.ts'
+import type {
+  CanaryLocation,
+  DbCanary,
+  DbCreatePostCanary,
+  DbCreatePostRead,
+  DbCreatePreRead,
+  DbKeyScan,
+  DbKeyScanFailure,
+  DbSnapshotOwnershipContext,
+  PrePlantRead,
 } from './db-row-snapshot.ts'
+
+/** One message per database transaction an owner-create read opened, naming its side of the create. */
+const createScanTx = channel('lab.db_read_session.create_scan_tx')
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -138,16 +143,29 @@ export interface CreatePlant {
   readonly graph: DbSchemaGraph
 }
 
-/** One database's pre read (its owner plane and its keys, read concurrently), or its own failure. Never throws. */
-async function readPrePlant(
+/** `body` over ONE snapshot transaction of `p`'s database (module doc). */
+const inCreateTx = <T>(
   p: CreatePlant,
+  side: 'pre' | 'post',
+  signal: AbortSignal,
+  body: (view: DbPlant) => Promise<T>,
+): Promise<T> =>
+  p.plant.readSnapshot(signal, view => {
+    createScanTx.publish({ side, plantIndex: p.plantIndex })
+    return body(view)
+  })
+
+/** One database's pre read through `view` (its owner plane and its keys), or its own failure. Never throws. */
+async function readPrePlant(
+  view: DbPlant,
+  graph: DbSchemaGraph,
   ownershipContext: DbSnapshotOwnershipContext,
   signal: AbortSignal,
 ): Promise<{ readonly kind: 'complete'; readonly read: PrePlantRead } | DbKeyScanFailure> {
   try {
     const [resolution, scan] = await Promise.all([
-      resolveLiveRowOwnership(p.plant, ownershipContext.personas, signal, p.graph),
-      scanSinglePkKeys(p.plant, p.graph, signal),
+      resolveLiveRowOwnership(view, ownershipContext.personas, signal, graph),
+      scanSinglePkKeys(view, graph, signal),
     ])
     if (scan.kind !== 'complete') return scan
     const { ownershipDigest, partyIdentityRows, unresolvedParties } = resolution
@@ -169,17 +187,21 @@ export async function captureCreatePreSnapshot(
   signal: AbortSignal,
 ): Promise<DbCreatePreRead> {
   try {
-    const [[where], reads] = await Promise.all([
-      locateDbCanaries(
-        plants.map(p => p.plant),
-        [canary],
-        ownershipContext,
-        signal,
-        'one',
-        plants.map(p => p.graph),
+    const reads = await Promise.all(
+      plants.map(p =>
+        inCreateTx(p, 'pre', signal, async view => {
+          // The locate first: a failed later read ends the transaction, and drops only this database's own pre read.
+          const hits = await canaryHitsIn(view, [canary], ownershipContext, signal, p.graph)
+          return { hits, own: await readPrePlant(view, p.graph, ownershipContext, signal) }
+        }),
       ),
-      Promise.all(plants.map(p => readPrePlant(p, ownershipContext, signal))),
-    ])
+    )
+    const [where] = await settleCanaryLocations(
+      [canary],
+      reads.map(r => r.hits),
+      'one',
+      { kind: 'fk_dominance_only' },
+    )
     if (where?.kind !== 'refused' || where.reason !== 'row_absent')
       return {
         kind: 'refused',
@@ -187,9 +209,9 @@ export async function captureCreatePreSnapshot(
       }
     const byPlant = new Map<number, PrePlantRead>()
     const dropped: DbKeyScanFailure[] = []
-    for (const [i, r] of reads.entries()) {
-      if (r.kind === 'complete') byPlant.set(plants[i]!.plantIndex, r.read)
-      else dropped.push(r)
+    for (const [i, { own }] of reads.entries()) {
+      if (own.kind === 'complete') byPlant.set(plants[i]!.plantIndex, own.read)
+      else dropped.push(own)
     }
     const [failure] = dropped
     if (byPlant.size === 0) return failure ?? { kind: 'refused', reason: 'lab_db_tables_unmatched' }
@@ -208,19 +230,29 @@ export async function captureCreatePostSnapshot(
   signal: AbortSignal,
 ): Promise<DbCreatePostRead> {
   try {
-    const [location] = await locateDbCanariesOnPlants(
-      plants.map(p => p.plant),
-      [canary],
-      ownershipContext,
-      signal,
-      'any_in_one_row',
-      { kind: 'created_wire_key', keys: new Set(canary.createdWireKeys) },
-      plants.map(p => p.graph),
+    const settle = (byPlant: readonly Awaited<ReturnType<typeof canaryHitsIn>>[]) =>
+      settleCanaryLocations([canary], byPlant, 'any_in_one_row', {
+        kind: 'created_wire_key',
+        keys: new Set(canary.createdWireKeys),
+      })
+    const reads = await Promise.all(
+      plants.map(p =>
+        inCreateTx(p, 'post', signal, async view => {
+          const hits = await canaryHitsIn(view, [canary], ownershipContext, signal, p.graph)
+          const [own] = await settle([hits])
+          const scan =
+            own?.kind === 'row' ? await scanCreatedRowKeys(view, p.graph, own, signal) : null
+          return { hits, scan }
+        }),
+      ),
     )
+    const [location] = await settle(reads.map(r => r.hits))
     if (location === undefined) return { kind: 'truncated', cause: 'count_mismatch' }
     if (location.kind !== 'row') return { kind: 'unlocated', location }
-    const { plantIndex, plant, graph } = plants[location.plantIndex]!
-    const scan = await scanCreatedRowKeys(plant, graph, location, signal)
+    // The one database holding the canary settled the same row alone, so its key read is there.
+    const scan = reads[location.plantIndex]!.scan
+    if (scan === null) return { kind: 'truncated', cause: 'count_mismatch' }
+    const { plantIndex } = plants[location.plantIndex]!
     return scan.kind === 'complete'
       ? { kind: 'complete', plantIndex, location, keys: scan.keys }
       : scan

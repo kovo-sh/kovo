@@ -16,6 +16,7 @@ import {
 } from '../src/server/runtime/lab/lab-proxy-egress-sink.ts'
 import { listenDisposable as listenOnHost } from '../src/server/runtime/disposable-handles.ts'
 import { fromTest, listenDisposable, spawnDisposable } from './helpers/disposable.ts'
+import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
 const RUN_ID = 'run-egress-a'
 const NETWORK = 'kovo-lab-runegrss-0011aabb'
@@ -279,6 +280,7 @@ describe('lab proxy egress sink', () => {
     assert.ok(calls.some(args => args[0] === 'network' && args.includes(NETWORK)))
 
     const args = buildLabProxyRunArgs({
+      portability: ROOTFUL_DOCKER_PLAN,
       containerName: 'kovo-lab-proxy-0011aabb',
       networkName: NETWORK,
       runId: RUN_ID,

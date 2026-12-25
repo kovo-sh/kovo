@@ -39,6 +39,7 @@ import { LabRunWireSensors } from '../src/server/runtime/lab/lab-run-wire-sensor
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { parseLabBridgeIpv4 } from '../src/server/runtime/lab/sandbox-rule-dns.ts'
 import type { LabBridgeIpv4 } from '../src/server/runtime/lab/sandbox-rule-dns.ts'
+import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'kovo-p6bc-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -553,6 +554,7 @@ async function withTap(
   const engine = fakeEngine({ t, peerLabels, sensorDir, teeRoute: { listenPort, upstreamPort } })
   const witnesses: DbWireWitness[] = []
   const tap = await startLabDbTap(engine.docker, {
+    portability: ROOTFUL_DOCKER_PLAN,
     runId: RUN_ID,
     networkName: NETWORK,
     service: 'db',
@@ -768,6 +770,7 @@ async function withSinkhole(
   const engine = fakeEngine({ t, peerLabels: RUN_LABELS, sensorDir })
   const witnesses: NetSinkholeWitness[] = []
   const sinkhole = await startLabNetSinkhole(engine.docker, {
+    portability: ROOTFUL_DOCKER_PLAN,
     runId: RUN_ID,
     networkName: NETWORK,
     subnet: '10.220.4.0/28',

@@ -101,8 +101,14 @@ const forkDbPortOf = (files: readonly string[]) =>
           return row === undefined ? '' : String(Object.values(row)[0] ?? '')
         }),
     },
-    connections: async () =>
-      files.map((file, i) => ({ engine: 'sqlite' as const, container: `fork-db-${i}`, file })),
+    connections: async () => ({
+      conns: files.map((file, i) => ({
+        engine: 'sqlite' as const,
+        container: `fork-db-${i}`,
+        file,
+      })),
+      gaps: [],
+    }),
   })
 
 /** The fork's bound snapshot port (the binding always binds one). */

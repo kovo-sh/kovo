@@ -1,15 +1,16 @@
 /**
  * Run-level wire dominance: a capsule records one round, so the exchanges that rank its principals (`dominatesOnWire`)
  * usually sit elsewhere in the run. This attaches the one pair of recorded reads that ranks each same-operation principal
- * above the probe actor; for a configured equal that no pair ranks, the actor's own refusal (`isRestrictedOnWire`) and
- * whatever withholds that peer (a shared-out route, a wire rank of the actor above it). All of it rides as uncited
- * run-wide exchanges (`claims.priorRunGrants`): it is no control of the round, and a reviewer's case file never lists it.
+ * above the probe actor; beside a read probe, for a configured equal that no pair ranks, the actor's own refusal
+ * (`isRestrictedOnWire`) and whatever withholds that peer (a shared-out route, a wire rank of the actor above it). All of
+ * it rides as uncited run-wide exchanges (`claims.priorRunGrants`): it is no control of the round, and a reviewer's case file never lists it.
  * Pure over the decoded run rows; the caller reads whole exchanges.
  */
 import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
 import { foldStatus } from '../../protocol/wire-outcome.ts'
 import { NO_RUN_AUTHORITY, statePollutionOf } from '../policy-corroboration/state-pollution.ts'
 import {
+  decodedRequestOf,
   dominatesOnWire,
   isConfiguredEqual,
   isAnonymousKisFact,
@@ -152,11 +153,14 @@ export function withRunDominance(
     }
     return base
   }
+  // Only a disclosure rests on an equal's denial. Beside a write probe the equal's own writes of the route would stand as
+  // grants or as rival causes of the readback delta, and prove nothing.
+  const isRead = decodedRequestOf(probe).isReadOperation
   let ranked = snapshot
   for (const peer of peers) {
     const outranks = (s: KernelInputSnapshotV1): boolean => dominatesOnWire(s, peer, probe)
     ranked = withFirst(ranked, rankingPairsOf(rows, origin, peer, actor), outranks)
-    if (outranks(ranked) || !equals.has(peer)) continue
+    if (!isRead || outranks(ranked) || !equals.has(peer)) continue
     // What withholds the peer is attached whatever the run did since: it never opens a review.
     const withheld = [
       ...partitionPairOf(rows, probe, peer),

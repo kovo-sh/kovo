@@ -34,7 +34,7 @@ import {
 } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { sealedCapture } from '../src/server/verify/coding-prove/prove-db-bracket-scope.ts'
+import { sealedCapture } from '../src/server/verify/coding-prove/prove-db-bracket-seal.ts'
 import {
   KEY,
   OWNER,

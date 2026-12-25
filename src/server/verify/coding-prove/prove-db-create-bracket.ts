@@ -55,13 +55,13 @@ import {
   originQuiesceOf,
   requestCarriesCanary,
   roundLabPersonasOf,
-  signRoundDbFact,
   signRoundDbRead,
   timedRoundDbRead,
   type DbBracketQuiesceCursor,
   type RoundDbRead,
   type TimedRoundDbRead,
 } from './prove-db-bracket-scope.ts'
+import { signRoundDbFact } from './prove-db-bracket-seal.ts'
 import { boundSnapshotPort, snapshotPortOn } from './prove-db-universe-port.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
@@ -377,19 +377,26 @@ async function landCreate(
   if (post.fact.capture.kind !== 'complete')
     return voidSpan(core, state, failedReadReason('post', post.fact.capture, bound))
   const taken = new Set(targets.map(keyOf))
-  const sCreatePre = signRoundDbFact(state, { kind: 'phase', phase: 'sCreatePre' }, b.pre.span, {
-    catalogDigest: post.plane.catalogDigest,
-    tables: post.plane.tables,
-    ownershipDigest: prePlant.ownershipDigest,
-    capture: {
-      kind: 'complete',
-      rows: preRowsOf(prePlant, targets),
-      links: prePlant.partyIdentityRows.filter(r => !taken.has(keyOf(r))),
-      // AUDIT20 PR3: the pre read spans the post read's targets, so it leaves the same tables uncovered (and a span
-      // naming any uncovered table is never cited: `createSpanCoversTables`).
-      omittedTables: post.fact.capture.omittedTables ?? [],
+  const sCreatePre = signRoundDbFact(
+    core,
+    state,
+    { kind: 'phase', phase: 'sCreatePre' },
+    b.pre.span,
+    {
+      catalogDigest: post.plane.catalogDigest,
+      tables: post.plane.tables,
+      ownershipDigest: prePlant.ownershipDigest,
+      capture: {
+        kind: 'complete',
+        rows: preRowsOf(prePlant, targets),
+        links: prePlant.partyIdentityRows.filter(r => !taken.has(keyOf(r))),
+        // AUDIT20 PR3: the pre read spans the post read's targets, so it leaves the same tables uncovered (and a span
+        // naming any uncovered table is never cited: `createSpanCoversTables`).
+        omittedTables: post.fact.capture.omittedTables ?? [],
+        fkEdges: post.fact.capture.fkEdges ?? [],
+      },
     },
-  })
+  )
   core.onCounter?.(`${COUNTER}.created`)
   state.dbRowSnapshots.createBracket = {
     ...b,

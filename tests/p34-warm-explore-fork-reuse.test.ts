@@ -89,7 +89,10 @@ const forkDbPortOf = (file: string) =>
           return row === undefined ? '' : String(Object.values(row)[0] ?? '')
         }),
     },
-    connections: async () => [{ engine: 'sqlite', container: 'fork-db', file }],
+    connections: async () => ({
+      conns: [{ engine: 'sqlite', container: 'fork-db', file }],
+      gaps: [],
+    }),
   })
 
 function lab(t: TestContext) {

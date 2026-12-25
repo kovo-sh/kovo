@@ -523,10 +523,12 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       ? { kind: 'unavailable', reason: 'test_no_lab_db' }
       : bindLabDbSnapshotPort({
           exec: sqliteExecutor(s.dbLatencyMs ?? 0),
-          connections: async () =>
-            [...siblings, file].map(
+          connections: async () => ({
+            conns: [...siblings, file].map(
               f => ({ engine: 'sqlite', container: 'lab-db', file: f }) as const,
             ),
+            gaps: [],
+          }),
         })
   const tap = tenancyTap(s.mode)
   let seq = 0

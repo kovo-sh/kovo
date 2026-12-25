@@ -7,10 +7,12 @@
  *   of the persona, plain reads included: a header-credential persona holds no vault cookie, so the server session and
  *   anti-forgery cookies its first read is issued are what its later bound write must present). A session-labelled
  *   dispatch with none of those is stateless: it binds a detached jar built from its (empty) dispatch-time snapshot
- *   and only joins the table when its response writes cookie / CSRF custody (`broker.session_jar.lazy_skipped`).
+ *   and only joins the table when its response writes cookie / CSRF custody or clears a cookie
+ *   (`broker.session_jar.lazy_skipped`).
  * - Past `MAX_JARS_PER_ASSIGNMENT`, only stateless jars are evicted (`broker.session_jar.evicted`); a jar holding
  *   custody — and every run-scoped `persona_base` jar — is pinned, and an all-pinned table fails closed with
- *   `jar_budget_exhausted` (never a silent LRU eviction of a live session).
+ *   `jar_budget_exhausted` (never a silent LRU eviction of a live session). A jar holding only cleared-cookie records is
+ *   no live session: it stays evictable (after the empty jars) and never exhausts the table.
  */
 import type { SecondOrderStore } from './canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -79,6 +81,11 @@ export function jarHoldsCustody(jar: SessionJar): boolean {
   return jar.cookies.size > 0 || csrfMapsOf(jar).some(([, tokens]) => tokens.size > 0)
 }
 
+/** True when a detached `jar` learned something the table must keep: custody, or slots its response cleared. */
+export function jarLearnedState(jar: SessionJar): boolean {
+  return jarHoldsCustody(jar) || jar.cleared.size > 0
+}
+
 /** Pinned jars are never evicted: custody holders and every run-scoped (`persona_base`) baseline jar. */
 function jarPinned(jar: SessionJar): boolean {
   return jar.csrfWorkers !== null || jarHoldsCustody(jar)
@@ -88,11 +95,14 @@ export type JarAdmission =
   | { readonly kind: 'admit'; readonly evict: readonly SessionJar[] }
   | { readonly kind: 'exhausted'; readonly ceiling: number; readonly pinned: number }
 
-/** Admission of one more jar into an assignment's jar table: evict the least-recently-used stateless jars only. */
+/** Admission of one more jar into an assignment's jar table: evict stateless jars only, empty ones first, then by LRU. */
 export function admitSessionJar(assignmentJars: readonly SessionJar[]): JarAdmission {
   const overflow = assignmentJars.length - MAX_JARS_PER_ASSIGNMENT + 1
   if (overflow <= 0) return { kind: 'admit', evict: [] }
-  const idle = assignmentJars.filter(j => !jarPinned(j)).sort((a, b) => a.lastUsedAt - b.lastUsedAt)
+  const clears = (j: SessionJar) => Number(j.cleared.size > 0)
+  const idle = assignmentJars
+    .filter(j => !jarPinned(j))
+    .sort((a, b) => clears(a) - clears(b) || a.lastUsedAt - b.lastUsedAt)
   if (idle.length < overflow) {
     const pinned = assignmentJars.length - idle.length
     return { kind: 'exhausted', ceiling: MAX_JARS_PER_ASSIGNMENT, pinned }
@@ -158,7 +168,8 @@ export type JarSlotRelease = (jar: SessionJar, slotId: string, retired: NamedSec
 
 /**
  * A detached (lazily-skipped / idle-evicted) jar learned custody while a sibling dispatch of the same key already joined
- * the table: its writes land in that jar as if they had been written there (newest wins), moving each secret-slot ref.
+ * the table: its writes and clears land in that jar as if they had been written there (newest wins), moving each
+ * secret-slot ref. `from.cleared` holds only what its own in-flight response cleared (eviction empties it).
  */
 export function mergeDetachedJar(
   registry: PrincipalLineageRegistry,
@@ -185,6 +196,10 @@ export function mergeDetachedJar(
   for (const [key] of from.cookies) moveSlot(`cookie:${key}`)
   const moved = [...from.cookies].map(([key, entry]) => ({ kind: 'set' as const, key, entry }))
   writeJarCookies(registry, into, moved, 'bump')
+  const dropped = [...from.cleared.keys()].filter(key => !from.cookies.has(key))
+  for (const key of dropped) release(into, `cookie:${key}`, retired)
+  const deletes = dropped.map(key => ({ kind: 'delete' as const, key }))
+  writeJarCookies(registry, into, deletes, 'bump')
   for (const [key, slot] of from.cleared) into.cleared.set(key, slot)
   for (const [key, token] of from.csrfTokens) {
     moveSlot(`csrf:${key}`)

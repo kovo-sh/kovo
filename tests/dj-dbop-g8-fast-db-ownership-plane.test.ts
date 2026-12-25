@@ -38,8 +38,10 @@ import {
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
 import { dialectOf } from '../src/server/runtime/lab/db-plant-dialects.ts'
-import { locateDbCanaries, type CanaryLocation } from '../src/server/runtime/lab/db-row-snapshot.ts'
+import { locateDbCanaries } from '../src/server/runtime/lab/db-row-canary-locate.ts'
+import type { CanaryLocation } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { resolveIdentities } from '../src/server/runtime/lab/lab-db-plant-identity.ts'
+import type { KovoLabDbDiscovery } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
@@ -93,17 +95,23 @@ function spiedPlant(file: string): Spied {
   const inner = createDbPlant({ engine: 'sqlite', container: 'lab-db', file }, sqliteExecutor())
   const calls = new Map<string, number>()
   const lookups: (readonly DbKeyLookup[])[] = []
-  const plant = new Proxy(inner, {
-    get(target, prop, receiver) {
-      const v: unknown = Reflect.get(target, prop, receiver)
-      if (typeof v !== 'function') return v
-      return (...args: unknown[]) => {
-        calls.set(String(prop), (calls.get(String(prop)) ?? 0) + 1)
-        if (prop === 'lookupKeys') lookups.push(args[0] as readonly DbKeyLookup[])
-        return (v as (...a: unknown[]) => unknown).apply(target, args)
-      }
-    },
-  })
+  const spied = (port: DbPlant): DbPlant =>
+    new Proxy(port, {
+      get(target, prop, receiver) {
+        const v: unknown = Reflect.get(target, prop, receiver)
+        if (typeof v !== 'function') return v
+        return (...args: unknown[]) => {
+          calls.set(String(prop), (calls.get(String(prop)) ?? 0) + 1)
+          if (prop === 'lookupKeys') lookups.push(args[0] as readonly DbKeyLookup[])
+          if (prop === 'readSnapshot') {
+            const [signal, body] = args as Parameters<DbPlant['readSnapshot']>
+            return target.readSnapshot(signal, view => body(spied(view)))
+          }
+          return (v as (...a: unknown[]) => unknown).apply(target, args)
+        }
+      },
+    })
+  const plant = spied(inner)
   return { plant, calls, lookups }
 }
 
@@ -304,7 +312,10 @@ describe('G8: locateDbCanaries resolves the owner plane only for a multi-hit tok
     const log: string[] = []
     const port = boundPort({
       exec: sqliteExecutor(log),
-      connections: async () => [{ engine: 'sqlite', container: 'lab-db', file: notesDb(canaries) }],
+      connections: async () => ({
+        conns: [{ engine: 'sqlite', container: 'lab-db', file: notesDb(canaries) }],
+        gaps: [],
+      }),
     })
     const first = await port.locate(bobCanaries(canaries.slice(0, 1)), OWNERSHIP, signal())
     assert.deepEqual(first, [{ kind: 'row', table: 'notes', pk: '1' }])
@@ -331,10 +342,10 @@ describe('G8: bindLabDbSnapshotPort prewarm', () => {
     const prewarm = new AbortController()
     const port = boundPort({
       exec: sqliteExecutor(),
-      connections: async (): Promise<readonly DbConnection[]> => {
+      connections: async (): Promise<KovoLabDbDiscovery> => {
         discoveries += 1
         await ready.promise
-        return [{ engine: 'sqlite', container: 'lab-db', file }]
+        return { conns: [{ engine: 'sqlite', container: 'lab-db', file }], gaps: [] }
       },
       prewarmSignal: prewarm.signal,
     })
@@ -364,10 +375,10 @@ describe('G8: bindLabDbSnapshotPort prewarm', () => {
     let discoveries = 0
     const port = boundPort({
       exec: sqliteExecutor(),
-      connections: async (): Promise<readonly DbConnection[]> => {
+      connections: async (): Promise<KovoLabDbDiscovery> => {
         discoveries += 1
         if (discoveries === 1) throw new Error('lab db not up yet')
-        return [{ engine: 'sqlite', container: 'lab-db', file }]
+        return { conns: [{ engine: 'sqlite', container: 'lab-db', file }], gaps: [] }
       },
       prewarmSignal: new AbortController().signal,
     })
@@ -532,7 +543,10 @@ async function proveAccountRead(
   const counters = new Map<string, number>()
   const dbSnapshots = bindLabDbSnapshotPort({
     exec: sqliteExecutor(),
-    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+    connections: async () => ({
+      conns: [{ engine: 'sqlite', container: 'lab-db', file }],
+      gaps: [],
+    }),
   })
   // bob's seed row IS his account row (the identity table).
   const seedRows: Record<PersonaId, readonly PersonaPlantedRow[]> = {

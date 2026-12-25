@@ -48,15 +48,19 @@ export const SAFE_TEST_PATH_RE = /^tests\/[\w./-]+\.test\.ts$/
 const SHARD_SPEC_RE = /(?:^|\s)--shard\s+(\d+)\/(\d+)(?=\s|$)/g
 /** worker-gate.sh `--shard-role tests` (a test-only shard: worker-gate-roles.sh). */
 const SHARD_ROLE_TESTS_RE = /(?:^|\s)--shard-role\s+tests(?=\s|$)/
+/** `pre-enqueue-check.mts tree … --test-only` (a pre-enqueue test shard: pre-enqueue-sharded.mts `spawnTree`). */
+const PRE_ENQUEUE_TEST_ONLY_RE = /(?:^|[\s/])pre-enqueue-check\.mts\s+tree\s.*\s--test-only(?=\s|$)/
 
 /**
  * Whether a gate command typechecks, so its remote node needs the host's incremental tsc seeds (pool-scheduler
  * runRemoteGate): `worker-gate.sh --shard k/K` runs tsc on shard 1 only, so exactly one well-formed spec with
  * 1 < k <= K is a test-only shard, and so is any `--shard k/K --shard-role tests` shard (the gate's 0/K check shard
- * owns tsc; worker-gate-roles.sh). No spec, shard 0 / 1 without the tests role, or several / malformed specs ship the
- * seeds (a seed only warms a typecheck; it never decides a verdict).
+ * owns tsc; worker-gate-roles.sh). A pre-enqueue `tree --test-only` shard runs only its suites too. Any other command
+ * (no spec, shard 0 / 1 without the tests role, several / malformed specs) ships the seeds (a seed only warms a
+ * typecheck; it never decides a verdict).
  */
 export function gateCmdTypechecks(gateCmd: string): boolean {
+  if (PRE_ENQUEUE_TEST_ONLY_RE.test(gateCmd)) return false
   const specs = [...gateCmd.matchAll(SHARD_SPEC_RE)]
   if (specs.length === 1 && SHARD_ROLE_TESTS_RE.test(gateCmd)) return false
   if (specs.length !== 1) return true

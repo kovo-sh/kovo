@@ -63,6 +63,7 @@ import {
   type JarTeardownCause,
   jarBudgetExhausted,
   jarHoldsCustody,
+  jarLearnedState,
   type JarSlotRelease,
   mergeDetachedJar,
   newSessionJar,
@@ -347,6 +348,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     }
     for (const victim of admission.evict) {
       this.deleteSessionJar(victim.jarKey)
+      victim.cleared.clear() // an in-flight exchange re-admits only what its own response clears
       emitSessionJarEvent(storage, { kind: 'evicted', jar: victim })
     }
     this.sessionJars.set(jar.jarKey, jar)
@@ -357,8 +359,9 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
    * Post-capture settle of the exchange's jar. A jar torn down while the exchange was in flight drains: the custody its
    * response wrote is released into `retired` (still redacted in this exchange's record) and never rejoins the table,
    * merges into a sibling's fresh jar, or rides a later hop. Otherwise a detached jar (lazily skipped at dispatch, or
-   * evicted while stateless and in flight) that learned cookie / CSRF custody joins the jar table — merged into a
-   * sibling dispatch's jar of the same key when one joined first — or fails closed with `jar_budget_exhausted`.
+   * evicted while stateless and in flight) that learned cookie / CSRF custody or a cleared cookie joins the jar table —
+   * merged into a sibling dispatch's jar of the same key when one joined first — or fails closed with
+   * `jar_budget_exhausted` (cleared records alone hold no live session to lose, so they never fail the exchange).
    * Returns the jar the exchange keeps.
    */
   protected settleDetachedSessionJar(
@@ -379,7 +382,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       return jar
     }
     const live = this.sessionJars.get(jar.jarKey)
-    if (live === jar || jar.csrfWorker !== null || !jarHoldsCustody(jar)) return jar
+    if (live === jar || jar.csrfWorker !== null || !jarLearnedState(jar)) return jar
     if (live) {
       const release: JarSlotRelease = (j, slot, out) => this.releaseJarSecretSlot(j, slot, out)
       mergeDetachedJar(this.lineageRegistry, live, jar, release, retired)
@@ -387,7 +390,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     }
     jar.lastUsedAt = Date.now()
     const admission = this.insertSessionJar(jar, storage, 'late_custody')
-    if (admission.kind === 'admit') return jar
+    if (admission.kind === 'admit' || !jarHoldsCustody(jar)) return jar
     for (const slot of [...jar.secretSlots.keys()]) this.releaseJarSecretSlot(jar, slot, retired)
     throw jarBudgetExhausted(jar, admission, 'late_custody')
   }

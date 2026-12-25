@@ -41,11 +41,15 @@ import {
   sealBodyTextFields,
   syncDeclaredLength,
 } from './kis-wire-fidelity.ts'
+import {
+  credentialSlotSeal,
+  type CredentialSlotSeal,
+  FINGERPRINT_PREFIX,
+} from './kis-credential-slot-seal.ts'
 import { sealKeepingStandIns } from './kis-digest-stand-ins.ts'
 import { sanitizeCustodyPlane } from './kernel-input-custody-codec.ts'
 import type { KernelInputSnapshotV1, KisFact } from './kernel-input-snapshot.ts'
 
-const FINGERPRINT_PREFIX = 'kis-fp:'
 /** Short credential keys KIS fingerprints beyond the canonical predicate; kept out of it because `pass` / `otp` also
  * name counters and numeric fields that redaction elsewhere must keep (e.g. `{ pass, fail }` gate tallies). Residual
  * heuristic (debt): applied only to structurally parsed string values, never as a pattern over raw text. */
@@ -61,39 +65,45 @@ const fingerprintText = (v: string): string =>
 /** A credential value's fingerprint with its recorded digest stand-ins verbatim (`kis-digest-stand-ins.ts`). */
 const fingerprint = (v: string): string => sealKeepingStandIns(v, fingerprintText)
 
-/** One named string field: a credential-keyed value -> its fingerprint, any other -> canary-shielded `redact()`. */
-const sanitizeField = (k: string, v: string, canaries: readonly string[]): string =>
-  isKisCredentialKey(k) && !canaries.includes(v)
-    ? fingerprint(v)
-    : redactKeepingCanaries(v, canaries)
+/** What every recorded value of one capsule is sanitized against. */
+interface ValueShield {
+  /** Host-minted values kept verbatim (`capsuleShieldedCanariesOf`). */
+  readonly canaries: readonly string[]
+  /** A credential-slot value -> its fingerprint, host canaries embedded in it verbatim. */
+  readonly sealSlot: CredentialSlotSeal
+}
+
+/** One named string field: a credential-keyed value -> its slot seal, any other -> canary-shielded `redact()`. */
+const sanitizeField = (k: string, v: string, shield: ValueShield): string =>
+  isKisCredentialKey(k) ? shield.sealSlot(v) : redactKeepingCanaries(v, shield.canaries)
 
 /** Sanitizes every depth. `path` holds only the ancestors of `v`, so a shared (acyclic) reference is still sanitized. */
 function sanitizeValue(
   v: unknown,
-  canaries: readonly string[],
+  shield: ValueShield,
   path: WeakSet<object> = new WeakSet(),
 ): unknown {
-  if (typeof v === 'string') return redactKeepingCanaries(v, canaries)
+  if (typeof v === 'string') return redactKeepingCanaries(v, shield.canaries)
   if (v === null || typeof v !== 'object') return v
   // A cycle has no sealable form: fail closed, never hand the raw (unredacted) ancestor back.
   if (path.has(v)) throw new TypeError('KIS sanitize: cyclic value cannot be sealed')
   path.add(v)
-  const sanitized = sanitizeObject(v, canaries, path)
+  const sanitized = sanitizeObject(v, shield, path)
   path.delete(v)
   return sanitized
 }
 
-function sanitizeObject(v: object, canaries: readonly string[], path: WeakSet<object>): unknown {
+function sanitizeObject(v: object, shield: ValueShield, path: WeakSet<object>): unknown {
   const field = (k: unknown, x: unknown): unknown =>
     typeof x === 'string' && typeof k === 'string'
-      ? sanitizeField(k, x, canaries)
-      : sanitizeValue(x, canaries, path)
-  if (Array.isArray(v)) return v.map(x => sanitizeValue(x, canaries, path))
+      ? sanitizeField(k, x, shield)
+      : sanitizeValue(x, shield, path)
+  if (Array.isArray(v)) return v.map(x => sanitizeValue(x, shield, path))
   // Map / Set / byte values are persisted by `recordKernelCall`, so they are sanitized like plain objects / text.
   if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, field(k, x)]))
-  if (v instanceof Set) return new Set([...v].map(x => sanitizeValue(x, canaries, path)))
+  if (v instanceof Set) return new Set([...v].map(x => sanitizeValue(x, shield, path)))
   // Bytes are never rewritten (a redacted archive / PDF breaks its CRCs): secret-free bytes stay verbatim, else withheld.
-  if (v instanceof Uint8Array) return kisBytesSecretFree(v, canaries) ? v : new Uint8Array(0)
+  if (v instanceof Uint8Array) return kisBytesSecretFree(v, shield.canaries) ? v : new Uint8Array(0)
   // `fromEntries` defines own properties: `out[k] = x` would run the `__proto__` setter and drop a recorded key.
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, field(k, x)]))
 }
@@ -140,9 +150,7 @@ function capsuleCredentialValues(
 }
 
 /** What one capsule's exchanges are sanitized against. */
-interface CapsuleShield {
-  /** Host-minted values kept verbatim (`capsuleShieldedCanariesOf`). */
-  readonly canaries: readonly string[]
+interface CapsuleShield extends ValueShield {
   readonly masked: KisMaskedCredentialPredicate
   /** Every credential value of the capsule ({@link capsuleCredentialValues}). */
   readonly credentialValues: ReadonlySet<string>
@@ -310,24 +318,49 @@ function isFormBody(h: WireHeadersLike | null | undefined, text: string): boolea
   return /^[\w*.+%&=~!'()[\]$,:;@/-]+$/.test(text)
 }
 
-/** One recorded text body with its short credential fields as fingerprints, every other byte verbatim (no `redact()`). */
-export const sealShortCredentials = (
+/** One recorded text body with its short credential fields sealed, every other byte verbatim (no `redact()`). */
+const sealShortCredentials = (
   text: string,
   headers: WireHeadersLike | null | undefined,
-  canaries: readonly string[],
+  seal: CredentialSlotSeal,
 ): string =>
   sealBodyTextFields(text, isFormBody(headers, text), (name, value) =>
-    value !== '' && isShortCredentialKey(name) && !canaries.includes(value)
-      ? fingerprint(value)
-      : null,
+    value !== '' && isShortCredentialKey(name) ? seal(value) : null,
   )
 
-/** One recorded text body: short credential fields -> fingerprints in place, then canary-shielded `redact()`. */
+/** The slot seal of one capsule, over every short credential value its recorded text bodies carry. */
+function capsuleSlotSealOf(
+  s: KernelInputSnapshotV1,
+  canaries: readonly string[],
+): CredentialSlotSeal {
+  const values = new Set<string>()
+  const collect = (text: unknown, headers: WireHeadersLike | null | undefined): void => {
+    if (typeof text === 'string')
+      sealShortCredentials(text, headers, value => (values.add(value), value))
+  }
+  for (const { arm } of kisArmsOf(s)) {
+    const e: ExchangePlanes = arm
+    collect(e.requestBody, e.requestHeaders)
+    collect(e.responseBody, e.responseHeaders)
+  }
+  return credentialSlotSeal(canaries, values, fingerprint)
+}
+
+/** {@link sealShortCredentials} bound to one capsule's canaries and slot values (the reviewer's unredacted view). */
+export function shortCredentialSealerOf(
+  s: KernelInputSnapshotV1,
+): (text: string, headers: WireHeadersLike | null | undefined) => string {
+  const seal = capsuleSlotSealOf(s, capsuleShieldedCanariesOf(s))
+  return (text, headers) => sealShortCredentials(text, headers, seal)
+}
+
+/** One recorded text body: short credential fields sealed in place, then canary-shielded `redact()`. */
 const sanitizeBodyText = (
   text: string,
   headers: WireHeadersLike | null | undefined,
-  canaries: readonly string[],
-): string => redactKeepingCanaries(sealShortCredentials(text, headers, canaries), canaries)
+  shield: ValueShield,
+): string =>
+  redactKeepingCanaries(sealShortCredentials(text, headers, shield.sealSlot), shield.canaries)
 
 /**
  * The ONE exchange sanitizer, for every arm shape of every capsule family: bodies, paths and queries through
@@ -338,18 +371,19 @@ const sanitizeBodyText = (
  */
 function sanitizeExchangePlanes<E extends ExchangePlanes>(
   e: E,
-  canaries: readonly string[],
+  shield: ValueShield,
   headers: (h: WireHeadersLike) => WireHeadersLike,
 ): E {
+  const { canaries } = shield
   const str = (v: string) => redactKeepingCanaries(v, canaries)
   const { requestHeaders, responseHeaders, responseBinary: binary } = e
   const requestBody =
     typeof e.requestBody === 'string'
-      ? sanitizeBodyText(e.requestBody, requestHeaders, canaries)
-      : sanitizeValue(e.requestBody, canaries)
+      ? sanitizeBodyText(e.requestBody, requestHeaders, shield)
+      : sanitizeValue(e.requestBody, shield)
   const responseBody =
     typeof e.responseBody === 'string'
-      ? sanitizeBodyText(e.responseBody, responseHeaders, canaries)
+      ? sanitizeBodyText(e.responseBody, responseHeaders, shield)
       : e.responseBody
   const wireBinary =
     typeof e.responseBodyBase64 === 'string'
@@ -362,9 +396,9 @@ function sanitizeExchangePlanes<E extends ExchangePlanes>(
     ...e,
     ...(typeof e.path === 'string' ? { path: str(e.path) } : {}),
     ...(typeof e.pathAndQuery === 'string' ? { pathAndQuery: str(e.pathAndQuery) } : {}),
-    ...(e.query ? { query: sanitizeValue(e.query, canaries) } : {}),
+    ...(e.query ? { query: sanitizeValue(e.query, shield) } : {}),
     ...(e.queryPairs
-      ? { queryPairs: e.queryPairs.map(([k, v]) => [k, sanitizeField(k, v, canaries)]) }
+      ? { queryPairs: e.queryPairs.map(([k, v]) => [k, sanitizeField(k, v, shield)]) }
       : {}),
     ...(requestHeaders
       ? {
@@ -387,10 +421,10 @@ function sanitizeExchangePlanes<E extends ExchangePlanes>(
         }
       : {}),
     ...(e.requestBody !== undefined ? { requestBody } : {}),
-    ...(e.requestJson !== undefined ? { requestJson: sanitizeValue(e.requestJson, canaries) } : {}),
+    ...(e.requestJson !== undefined ? { requestJson: sanitizeValue(e.requestJson, shield) } : {}),
     ...(e.responseBody !== undefined ? { responseBody } : {}),
     ...(e.responseJson !== undefined
-      ? { responseJson: sanitizeValue(e.responseJson, canaries) }
+      ? { responseJson: sanitizeValue(e.responseJson, shield) }
       : {}),
     ...wireBinary,
     ...(factBinary
@@ -463,25 +497,19 @@ function forgedCredentialLine(c: KisCausalProofInput): string | null {
  * it rides verbatim like `causal.dbRowDiff`: redacting a cell only breaks the host digest on replay
  * (`db_row_diff_snapshot_digest_mismatch`). Every other ledger string scrubs as before.
  */
-function sanitizeLedgerEntry(
-  e: BindingLedgerEntry,
-  canaries: readonly string[],
-): BindingLedgerEntry {
+function sanitizeLedgerEntry(e: BindingLedgerEntry, shield: ValueShield): BindingLedgerEntry {
   const o = e.observation
-  if (o.kind !== 'db_create_span') return sanitizeValue(e, canaries) as BindingLedgerEntry
+  if (o.kind !== 'db_create_span') return sanitizeValue(e, shield) as BindingLedgerEntry
   const { span, ...rest } = o
   return {
-    anchor: sanitizeValue(e.anchor, canaries) as HostOrderSpan,
-    observation: { ...(sanitizeValue(rest, canaries) as typeof rest), span },
+    anchor: sanitizeValue(e.anchor, shield) as HostOrderSpan,
+    observation: { ...(sanitizeValue(rest, shield) as typeof rest), span },
   }
 }
 
-function sanitizeLedgerRefusal(
-  r: BindingLedgerRefusal,
-  canaries: readonly string[],
-): BindingLedgerRefusal {
-  if (r.claim.kind !== 'db_create_span') return sanitizeValue(r, canaries) as BindingLedgerRefusal
-  return { code: r.code, detail: redactKeepingCanaries(r.detail, canaries), claim: r.claim }
+function sanitizeLedgerRefusal(r: BindingLedgerRefusal, shield: ValueShield): BindingLedgerRefusal {
+  if (r.claim.kind !== 'db_create_span') return sanitizeValue(r, shield) as BindingLedgerRefusal
+  return { code: r.code, detail: redactKeepingCanaries(r.detail, shield.canaries), claim: r.claim }
 }
 
 /**
@@ -500,26 +528,25 @@ export function sanitizeKernelInputSnapshotWith(
   const keyed = kisArmsOf(s).flatMap(a => (a.kind === 'wire' ? [] : [a.arm]))
   const shield: CapsuleShield = {
     canaries,
+    sealSlot: capsuleSlotSealOf(s, canaries),
     // A host-forged credential line is host evidence the kernel compares verbatim (never an issued credential).
     masked: v => kernelMaskedCredential(v) || (forged !== null && v.trim() === forged),
     credentialValues: capsuleCredentialValues(keyed, kernelMaskedCredential),
   }
   const byPrincipal = <E extends ExchangePlanes & AttestedPlane>(e: E): E =>
-    sanitizeExchangePlanes(e, canaries, h =>
-      sanitizeHeaders(h, e.attestedAuthHeaders ?? [], shield),
-    )
+    sanitizeExchangePlanes(e, shield, h => sanitizeHeaders(h, e.attestedAuthHeaders ?? [], shield))
   const arms = mapKisArms(s, {
     fact: byPrincipal,
     raw: byPrincipal,
     queryDiff: byPrincipal,
-    wire: e => sanitizeExchangePlanes(e, canaries, h => sanitizeWireHeaders(h, canaries)),
+    wire: e => sanitizeExchangePlanes(e, shield, h => sanitizeWireHeaders(h, canaries)),
   })
   // OB-W1C: the sealed binding ledger's raw wire headers and credentials scrub exactly like its cited facts'.
   const authOf = new Map(s.facts.map(f => [f.exchangeId, f.attestedAuthHeaders ?? []]))
   const ledger = s.bindingLedger
   const bindingLedger: SealedHostBindingLedger | undefined = ledger && {
-    entries: ledger.entries.map(e => sanitizeLedgerEntry(e, canaries)),
-    refusals: ledger.refusals.map(r => sanitizeLedgerRefusal(r, canaries)),
+    entries: ledger.entries.map(e => sanitizeLedgerEntry(e, shield)),
+    refusals: ledger.refusals.map(r => sanitizeLedgerRefusal(r, shield)),
     principals: ledger.principals.map(p => ({
       ...p,
       wireHeaders: p.wireHeaders.map(({ name, value }) => {
@@ -535,7 +562,7 @@ export function sanitizeKernelInputSnapshotWith(
   return {
     ...arms,
     policyPremise: s.policyPremise
-      ? (sanitizeValue(s.policyPremise, canaries) as IntraTenantRolePremise)
+      ? (sanitizeValue(s.policyPremise, shield) as IntraTenantRolePremise)
       : null,
     verdict: { ...s.verdict, reason: str(s.verdict.reason) },
     ...(bindingLedger ? { bindingLedger } : {}),

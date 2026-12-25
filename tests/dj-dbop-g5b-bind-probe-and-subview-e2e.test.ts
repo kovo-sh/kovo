@@ -242,7 +242,10 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin, script: string) 
   const counters = new Map<string, number>()
   const lab = bindLabDbSnapshotPort({
     exec: sqliteExecutor(),
-    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+    connections: async () => ({
+      conns: [{ engine: 'sqlite', container: 'lab-db', file }],
+      gaps: [],
+    }),
   })
   assert.equal(lab.kind, 'bound')
   // G7: every `port.locate` call counted (a replayed round locates once: the replay's pre-window reuses it).

@@ -78,6 +78,7 @@ import type {
 } from './seed-cli.ts'
 import { type SeedComposeTarget, SeedCliUsageError } from './seed-cli-args.ts'
 import { resolveSeedBrowserPort, SEED_BROWSER_HOST } from './seed-browser-port.ts'
+import { cachedWorkerPortabilityPlan } from '../../runtime/sandbox/worker-backend-portability.ts'
 import { startSeedLabExt, type SeedLabExtSupervisor } from './seed-lab-ext.ts'
 
 /** The Docker CLI the seed lab port drives (production: the lab supervisor's runner + an exit-status spawn). */
@@ -484,6 +485,7 @@ export function createSeedLabPort(input: {
               network: target.composeNetwork,
               ext,
               runId: boot.bootGenerationId,
+              portability: cachedWorkerPortabilityPlan(input.env),
               signal,
             })
       return {

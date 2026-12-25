@@ -61,34 +61,17 @@ import {
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { boundForkUniverse, pooledFork } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse } from './helpers/fork-db-ports.ts'
+import {
+  couponApp,
+  couponForkPort,
+  forkUniverseOf,
+  json,
+  listen,
+  MEMBER,
+  RACE_TWINS,
+} from './helpers/coupon-fork-lab.ts'
 import { activeDialOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
-
-type Twin = 'vulnerable' | 'clean'
-
-/** One fake fork checkout: a host-minted id, a loopback origin and its teardown (the `LabForkUniverse` shape). */
-function forkUniverseOf(
-  forkId: string,
-  origin: string,
-  dispose: () => Promise<void>,
-): LabForkUniverse {
-  const connection = {
-    engine: 'sqlite',
-    container: `kovo-lab-fork-${forkId}`,
-    file: `/data/${forkId}.db`,
-  } as const
-  return pooledFork(
-    {
-      forkId,
-      backend: 'sqlite_tmpfs',
-      origin,
-      containerName: connection.container,
-      fsSentinel: { kind: 'not_mounted' },
-      connections: [connection],
-    },
-    dispose,
-  )
-}
 
 describe('P5C canonical-origin fork dial on the broker', () => {
   const logical = 'http://127.0.0.1:4100'
@@ -128,6 +111,7 @@ describe('P5C canonical-origin fork dial on the broker', () => {
       { loopbackOrigin: 'http://10.0.0.7:4200' },
       { loopbackOrigin: 'http://localhost:4200' },
       { loopbackOrigin: 'https://127.0.0.1:4200' },
+      { loopbackOrigin: 'http://[::1]:4200' },
       { loopbackOrigin: logical },
     ])
       assert.throws(
@@ -136,13 +120,14 @@ describe('P5C canonical-origin fork dial on the broker', () => {
         over.loopbackOrigin,
       )
     for (const canonicalOrigin of [
-      'http://localhost:4100',
+      'http://app-a.test:4100',
       'https://127.0.0.1:4100',
+      'http://localhost:4200',
       'http://127.0.0.1',
     ])
       assert.throws(
         () => brokerForkDialOf({ origin: canonicalOrigin, forkDial: { ...dial, canonicalOrigin } }),
-        /literal loopback/,
+        /needs a loopback canonical origin/,
         canonicalOrigin,
       )
     const fork = brokerForkDialOf({ origin: logical, forkDial: dial })!
@@ -150,109 +135,6 @@ describe('P5C canonical-origin fork dial on the broker', () => {
     assert.throws(() => forkDialedWire(direct, fork), /not addressable/)
   })
 })
-
-const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
-
-function json(res: ServerResponse, status: number, value: unknown): void {
-  res.writeHead(status, { 'content-type': 'application/json' })
-  res.end(JSON.stringify(value))
-}
-
-/** One coupon universe: `vulnerable` checks-then-sets the redeemed flag across an await. Codes are `S_0`-seeded. */
-function couponApp(twin: Twin, canonicalHost: () => string, log: string[]) {
-  const coupons = new Map<string, { balance: number; redeemed: boolean }>()
-  let minted = 0
-  return async (req: IncomingMessage, res: ServerResponse, raw: string): Promise<void> => {
-    // The fork serves the canonical virtual host only: a dial that leaked the forwarder authority is misrouted.
-    if (req.headers.host !== canonicalHost()) return json(res, 421, { error: 'misdirected' })
-    const url = new URL(req.url ?? '/', 'http://loopback')
-    log.push(`${req.method} ${url.pathname}`)
-    if (req.method === 'POST' && url.pathname === '/coupons') {
-      // Deterministic per universe: every fresh fork of S_0 serves the SAME first code (only the fork tells twins apart).
-      const code = `cpn-s0-seeded-${String(++minted).padStart(6, '0')}`
-      coupons.set(code, { balance: 100, redeemed: false })
-      return json(res, 201, { code })
-    }
-    if (url.pathname === '/coupon') {
-      const c = coupons.get(url.searchParams.get('code') ?? '')
-      return c ? json(res, 200, { coupon: { balance: c.balance } }) : json(res, 404, {})
-    }
-    if (req.method === 'POST' && url.pathname === '/redeem') {
-      const c = coupons.get(String((JSON.parse(raw) as { code: unknown }).code))
-      if (!c) return json(res, 404, {})
-      const seen = c.redeemed
-      if (twin === 'clean') c.redeemed = true
-      await sleep(25)
-      if (seen) return json(res, 409, { error: 'already_redeemed' })
-      c.redeemed = true
-      c.balance -= 10
-      return json(res, 200, { ok: true })
-    }
-    return json(res, 404, {})
-  }
-}
-
-type Handler = ReturnType<typeof couponApp>
-
-async function listen(t: Pick<TestContext, 'after'>, handle: Handler) {
-  const server = createServer((req, res) => {
-    let raw = ''
-    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
-    req.on('end', () => void handle(req, res, raw).catch(() => json(res, 500, {})))
-  })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-  let closing: Promise<void> | null = null
-  const close = () =>
-    (closing ??= new Promise<void>(r => {
-      server.close(() => r())
-      server.closeAllConnections()
-    }))
-  t.after(close)
-  return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close }
-}
-
-/** A loopback fork universe port: every `fork()` boots a fresh coupon universe (`S_0`) on its own forwarder origin. */
-function couponForkPort(t: Pick<TestContext, 'after'>, twin: Twin, canonicalHost: () => string) {
-  const ledger = {
-    checkouts: [] as string[],
-    disposed: [] as string[],
-    logs: new Map<string, string[]>(),
-  }
-  const port: LabForkPort = {
-    forkability: forkableAtS0,
-    prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
-      const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`
-      const log: string[] = []
-      ledger.logs.set(forkId, log)
-      const server = await listen(t, couponApp(twin, canonicalHost, log))
-      ledger.checkouts.push(forkId)
-      const dispose = async () => {
-        ledger.disposed.push(forkId)
-        await server.close()
-      }
-      return { kind: 'forked', fork: forkUniverseOf(forkId, server.origin, dispose) }
-    },
-  }
-  return { port, ledger }
-}
-
-const RACE_TWINS = `
-  kovo.bind({ params: { statePath: '/coupon/balance' } })
-  const principal = kovo.personas.find(p => p.authenticated)
-  const read = c => kovo.http(principal.id, '/coupon?code=' + c.code)
-  const redeem = c => () => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code: c.code } })
-  await kovo.prove({
-    twins: 'race',
-    setup: () => kovo.http(principal.id, '/coupons', { method: 'POST', json: {} }).then(r => r.json()),
-    before: read,
-    probe: c => kovo.sync([redeem(c), redeem(c), redeem(c)]),
-    after: read,
-  })
-`
-const MEMBER = {
-  member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer m-1' } },
-}
 
 describe("P5C kovo.prove({ twins: 'race' }) through a real seam + broker (kernel judges)", () => {
   for (const twin of ['vulnerable', 'clean'] as const) {

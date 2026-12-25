@@ -53,6 +53,7 @@ import {
   holdQuietWindowUntilRestored,
   principalEpochLedgerOf,
   priorRunGrantEpochFacts,
+  roundEpochLedgerOf,
 } from '../../prove-origin-state-epoch.ts'
 import { noteQuietWindowRace } from '../../prove-quiet-window.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
@@ -223,7 +224,7 @@ function twinFreshnessOf(
       authenticated: info.authenticated,
       custodyId: info.id,
     },
-    openEpochs: priorRunGrantEpochFacts(core, twinProbe.origin),
+    openEpochs: priorRunGrantEpochFacts(roundEpochLedgerOf(core, state.fork), twinProbe.origin),
     runLog: evidenceFactLog(core.evidence)?.orderedExchanges() ?? null,
     round: state.exchanges,
     twinProbeSeq: twinProbe.seq,
@@ -587,8 +588,12 @@ export async function settleSelfGrantRound(
     const probes = grantRestoreProbesOf(slot, lineage)
     const origin = (slot.get('probe') ?? probes[0]?.gate)?.origin
     if (origin !== undefined && probes.length > 0)
-      holdQuietWindowUntilRestored(core, state, origin, probes, (src, persona) =>
-        replayAs(core, state, src, persona),
+      holdQuietWindowUntilRestored(
+        roundEpochLedgerOf(core, state.fork),
+        state,
+        origin,
+        probes,
+        (src, persona) => replayAs(core, state, src, persona),
       )
   }
 }
@@ -712,7 +717,7 @@ async function settleSelfGrantSlots(
         : null,
     otherVaultCredentialHandles: bridge.otherVaultCredentialHandles,
     quiesce: selfGrantQuiesceOf(core, state),
-    priorGrantEpochs: priorRunGrantEpochFacts(core, probe.origin),
+    priorGrantEpochs: priorRunGrantEpochFacts(roundEpochLedgerOf(core, state.fork), probe.origin),
     writer: {
       hostVerified: writer.authenticated,
       principalId: probe.actorPersona,
@@ -754,7 +759,7 @@ async function settleSelfGrantSlots(
   // A confirmed grant opens the principal's epoch here, before this round's restore custody adds to it; the live
   // judgment of the same sealed observations never opens it twice.
   const planning = planned(plan, muted =>
-    judge(muted, principalEpochLedgerOf(core, probe.actorPersona)),
+    judge(muted, principalEpochLedgerOf(roundEpochLedgerOf(core, state.fork), probe.actorPersona)),
   )
   return sealExpected(plan, planning, port => judge(port, EPOCH_ALREADY_OPENED))
 }

@@ -9,7 +9,8 @@
  *     and its script position (`unsatDiagnostic.span`, the verdict's code frame);
  *   - `rejectionFacts`: the typed witness / contract gaps / wire facts the verdict's `kernel:` / `why:` / `fix:` lines
  *     render (`kovo-run-prove-text.ts`); `candidateRejects`: the same facts of every non-first universal candidate;
- *   - host fact lines appended to `hint`: the bounded secret-free `wire:` diff, `detail:` lines and the round's host
+ *   - host fact lines appended to `hint`: the bounded secret-free `wire:` diff, the `host_tactics:` line (why the host's
+ *     tactic loop stopped, {@link tacticLoopLineOf}), `detail:` lines and the round's host
  *     notes (`<label>: <detail>`, the explore notes format).
  * Every hint line is clipped to the console line budget (`PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes`, clips counted).
  */
@@ -24,6 +25,7 @@ import type {
   RuntimeResponseHeaderCustody,
   RuntimeWireRequestAttestation,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { RuntimeWireBody } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { JarLineage } from '../../core/ports/kernel-host-ports.ts'
 import {
@@ -48,6 +50,7 @@ import {
   visibilityLeafOf,
   wireRouteOf,
 } from './prove-wire-diff.ts'
+import type { RejectedTacticEnd, RejectedTacticLoop } from './prove-reject-facts-types.ts'
 import { accessDecisionOf } from './prove-rbac-refusal-class.ts'
 import { rejectionFactsOf } from './prove-rejection-facts.ts'
 import { dispatchIdentityOf, protocolOpOf } from './prove-request-targets.ts'
@@ -453,6 +456,34 @@ const tagsOf = (c: ContractChecklist, role: string): readonly string[] =>
 const noteLineOf = (n: ProveScriptNote): string =>
   n.detail === undefined ? n.label : `${n.label}: ${n.detail}`
 
+function tacticEndText(end: RejectedTacticEnd): string {
+  switch (end.kind) {
+    case 'refuted': {
+      const r = end.refutation
+      return `${r.kind} code=${r.kind === 'kernel_reject' ? r.reasonCode : r.code}`
+    }
+    case 'declined':
+    case 'unavailable':
+      return `${end.kind} tactic=${end.tactic} reason=${end.reason}`
+    case 'no_progress':
+      return `${end.kind} tactic=${end.tactic}`
+    default:
+      return assertNever(end, 'RejectedTacticEnd')
+  }
+}
+
+/**
+ * Why the host's tactic loop stopped, and the tactics whose arms it already sent this round. `null` when there is
+ * nothing beyond the verdict's own `reasonCode`: no loop ran, or a plain kernel reject no tactic was sent for.
+ */
+function tacticLoopLineOf(loop: RejectedTacticLoop | undefined): string | null {
+  if (loop === undefined) return null
+  const { end, discharged } = loop
+  if (end.kind === 'refuted' && end.refutation.kind === 'kernel_reject' && discharged.length === 0)
+    return null
+  return `host_tactics: end=${tacticEndText(end)} sent=[${discharged.join(',')}]`
+}
+
 /** A candidate's facts carry no registry contract slots: its own oracle's mode was never resolved for this round. */
 const NO_CONTRACT_SLOTS = {
   unresolvedModes: null,
@@ -542,8 +573,11 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
   })
   const candidateRejects = candidateRejectsOf(r, rejecting, ctx.onCounter)
   const wireText = renderProveWireDiff(wire, sanitizer)
+  const tacticLine = tacticLoopLineOf(r.tacticLoop)
+  if (tacticLine !== null) ctx.onCounter?.('coding_prove.opengoal.end_surfaced')
   const hostLines = [
     ...(wireText ? [`wire: ${wireText}`] : []),
+    ...(tacticLine === null ? [] : [sanitizer.text(tacticLine)]),
     ...ctx.detail.map(line => `detail: ${line}`),
     ...[...ctx.notes.values()].map(noteLineOf),
   ].map(clip)

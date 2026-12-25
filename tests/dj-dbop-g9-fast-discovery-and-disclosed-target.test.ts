@@ -415,7 +415,10 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin) {
   const counters = new Map<string, number>()
   const dbSnapshots = bindLabDbSnapshotPort({
     exec: sqliteExecutor(),
-    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+    connections: async () => ({
+      conns: [{ engine: 'sqlite', container: 'lab-db', file }],
+      gaps: [],
+    }),
   })
   assert.equal(dbSnapshots.kind, 'bound')
   const seedRows: Record<PersonaId, readonly PersonaPlantedRow[]> = {

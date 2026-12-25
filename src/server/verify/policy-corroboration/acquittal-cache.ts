@@ -3,9 +3,10 @@
  * unchanged evidence when the run is resumed (each further draw could only fish for a conviction).
  *
  * The key is a pure function of the pinned intake commit, the operation, the reviewed question and the case's own
- * evidence: the ids of its sealed witnesses, or the claim texts of its board posts. It never covers the packet hash,
- * whose label order and neutral tokens are fresh host draws. A new commit, witness or claim, or a live effect sealed for
- * a case that had none, is a new key and earns its own review. No other abstain (insufficient evidence, an unverified
+ * evidence: the ids of its sealed witnesses and the sibling denials its case file shows, or the claim texts of its board
+ * posts. It never covers the packet hash, whose label order and neutral tokens are fresh host draws. A new commit,
+ * witness, claim or shown denial, or a live effect sealed for a case that had none, is a new key and earns its own
+ * review; a denial the case file leaves out (another object, a repeat of a shown one) changes nothing. No other abstain (insufficient evidence, an unverified
  * span, a failed conversation) carries a key, and a lead the operator asked to re-verify is always argued again.
  */
 import { createHash } from 'node:crypto'
@@ -13,6 +14,7 @@ import { alternateWitnessRefsOf } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
+import { shownDenialKeysOf } from './case-file.ts'
 import {
   coversOperation,
   type ReviewedOperationRef,
@@ -56,12 +58,17 @@ const keyOf = (
     )
     .digest('hex')
 
+type SealedReviewRef = Pick<
+  Extract<ReviewIntake, { kind: 'review' }>,
+  'lead' | 'question' | 'shownDenials'
+>
+
 /** The key of a sealed live effect argued for `question`. */
 export const sealedAcquittalKeyOf = (
   intakeHeadSha: string,
-  lead: StoredVerificationLead,
-  question: ReviewedQuestion,
-): string => keyOf(intakeHeadSha, lead, question, 'sealed_effect', witnessIdsOf(lead))
+  { lead, question, shownDenials }: SealedReviewRef,
+): string =>
+  keyOf(intakeHeadSha, lead, question, 'sealed_effect', [...witnessIdsOf(lead), ...shownDenials])
 
 /** The key of a source-only case. */
 export function sourceAcquittalKeyOf(
@@ -73,7 +80,10 @@ export function sourceAcquittalKeyOf(
     case 'board_lead':
       return keyOf(intakeHeadSha, subject, question, origin.kind, origin.claims)
     case 'kernel_reject':
-      return keyOf(intakeHeadSha, subject, question, origin.kind, witnessIdsOf(origin.lead))
+      return keyOf(intakeHeadSha, subject, question, origin.kind, [
+        ...witnessIdsOf(origin.lead),
+        ...shownDenialKeysOf({ ...origin, lead: origin.caseLead }),
+      ])
     default:
       return assertNever(origin, 'SourceOnlyOrigin')
   }
@@ -97,7 +107,7 @@ export function withoutAcquitted(
     if (
       entry.kind !== 'review' ||
       reverifyRequested(entry.lead) ||
-      !acquitted.has(sealedAcquittalKeyOf(intakeHeadSha, entry.lead, entry.question))
+      !acquitted.has(sealedAcquittalKeyOf(intakeHeadSha, entry))
     )
       return entry
     answered.push(entry)

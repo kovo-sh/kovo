@@ -80,7 +80,7 @@ describe('per-database database_unverified scoping', () => {
     file,
   })
   const port = (conns: readonly DbConnection[]) => {
-    const p = bindLabDbSnapshotPort({ exec, connections: async () => conns })
+    const p = bindLabDbSnapshotPort({ exec, connections: async () => ({ conns: conns, gaps: [] }) })
     assert.equal(p.kind, 'bound')
     return p
   }

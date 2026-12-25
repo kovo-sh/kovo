@@ -26,7 +26,7 @@ import type { CustodyVault } from '../custody/spi.ts'
 import { createEgressBoundary, defaultEgressBoundary } from '../egress/spi.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import type { EgressPolicy } from '../egress/gateway.ts'
-import { createLoopbackTargetDial } from '../../core/ports/universe-dial.ts'
+import { createLoopbackTargetDial, type LoopbackBind } from '../../core/ports/universe-dial.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS } from '../egress/gateway-headers.ts'
 import { globalKillSwitch } from '../../kill-switch.ts'
@@ -457,18 +457,18 @@ export function forkLoginEgress(base: EgressBoundary, dial: RuntimeForkDial): Eg
   const fork = createLoopbackTargetDial(dial)
   if (fork === null)
     throw new PersonaAuthError('ORIGIN_REFUSED', 'The lab fork has no loopback forwarder to dial.')
+  const forwarder = new URL(fork.forwarderOrigin)
   return createEgressBoundary({
     fetch: async (urlInput, init = {}, policy = {}) => {
       const url = new URL(urlInput)
       if (url.origin !== fork.canonicalOrigin)
         throw new PersonaAuthError('ORIGIN_REFUSED', notServed(url.origin))
       const physical = new URL(url.href)
-      physical.protocol = 'http:'
-      physical.host = `${fork.physicalHost}:${fork.physicalPort}`
+      physical.host = forwarder.host
       const headers = new Headers(init.headers)
       headers.set('host', url.host)
       const sent = { ...init, headers, redirect: 'manual' } as const
-      return base.fetch(physical.href, sent, forwarderPolicy(policy, fork.physicalHost))
+      return base.fetch(physical.href, sent, forwarderPolicy(policy, forwarder.hostname, fork.physicalHost))
     },
     // The sign-in browser's proxy: the gateway serves the fork's canonical origin and refuses all else.
     createLoopbackProxy: policy =>
@@ -477,7 +477,11 @@ export function forkLoginEgress(base: EgressBoundary, dial: RuntimeForkDial): Eg
 }
 
 /** The login's own limits and audit hooks on the ONE forwarder address (its scope was judged on the canonical URL). */
-function forwarderPolicy(policy: EgressPolicy, forwarderHost: string): EgressPolicy {
+function forwarderPolicy(
+  policy: EgressPolicy,
+  forwarderHost: string,
+  bind: LoopbackBind,
+): EgressPolicy {
   const { timeoutMs, maxResponseBytes, tenantId, killSwitch, onDenied, onAllow } = policy
   return {
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
@@ -486,7 +490,7 @@ function forwarderPolicy(policy: EgressPolicy, forwarderHost: string): EgressPol
     ...(killSwitch !== undefined ? { killSwitch } : {}),
     ...(onDenied !== undefined ? { onDenied } : {}),
     ...(onAllow !== undefined ? { onAllow } : {}),
-    pinnedAddresses: [forwarderHost],
+    pinnedAddresses: [bind],
     allowedLoopbackOnlyHosts: [forwarderHost],
     allowHttp: true,
     followRedirects: false,

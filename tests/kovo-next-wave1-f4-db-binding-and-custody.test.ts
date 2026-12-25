@@ -76,7 +76,10 @@ describe('lab DB locate: per-database isolation and named failures', () => {
     file,
   })
   const port = (connections: () => Promise<readonly DbConnection[]>, broken = { now: false }) => {
-    const p = bindLabDbSnapshotPort({ exec: execOf(broken), connections })
+    const p = bindLabDbSnapshotPort({
+      exec: execOf(broken),
+      connections: async () => ({ conns: await connections(), gaps: [] }),
+    })
     assert.equal(p.kind, 'bound')
     return p
   }

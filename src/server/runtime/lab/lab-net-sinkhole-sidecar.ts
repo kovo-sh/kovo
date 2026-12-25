@@ -27,6 +27,8 @@ import { RunScope } from '../../core/fx/run-scope.ts'
 import type { HostOrderStamp } from '../../core/ports/kernel-host-ports.ts'
 import { listenDisposableStream } from '../disposable-handles.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
+import type { WorkerPortabilityPlan } from '../sandbox/container-runtime-profile.ts'
+import { relayHostArgs } from '../sandbox/worker-backend-portability.ts'
 import {
   SMTP_MAX_COMMAND_LINE_OCTETS,
   SmtpDataBody,
@@ -434,7 +436,8 @@ async function startNetSinkholeHost(input: {
   return { close: () => scope.dispose() }
 }
 
-function buildLabNetSinkholeRunArgs(input: {
+/** Pure builder for the sinkhole container argv (role `relay`). */
+export function buildLabNetSinkholeRunArgs(input: {
   containerName: string
   runId: string
   networkName: string
@@ -442,26 +445,22 @@ function buildLabNetSinkholeRunArgs(input: {
   sensorDir: string
   image: string
   user: string
+  portability: WorkerPortabilityPlan
   ownerLabels: Readonly<Record<string, string>>
 }): string[] {
   const user = assertValidNonRootNumericUser(input.user, 'kovo-net-sinkhole user')
   return [
     ...['run', '-d', '--pull=never', '--name', input.containerName, '--network', input.networkName],
-    ...[
-      '--ip',
-      input.ip,
-      '--user',
+    ...relayHostArgs(input.portability, {
       user,
-      '--cap-drop',
-      'ALL',
-      '--security-opt',
-      'no-new-privileges:true',
-    ],
+      bind: `type=bind,source=${input.sensorDir},target=${SINKHOLE_SENSOR_MOUNT},readonly`,
+      access: 'owner_only',
+    }),
+    ...['--ip', input.ip, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
     ...['--read-only', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,size=16m'],
     ...['--memory', '128m', '--memory-swap', '128m', '--cpus', '0.5', '--pids-limit', '64'],
     ...['--label', `${LAB_LABELS.lab}=1`, '--label', `${LAB_LABELS.run}=${input.runId}`],
     ...['--label', `${LAB_LABELS.role}=net-sinkhole`, ...labOwnerLabelArgs(input.ownerLabels)],
-    ...['--mount', `type=bind,source=${input.sensorDir},target=${SINKHOLE_SENSOR_MOUNT},readonly`],
     ...['--', input.image, 'node', '-e', LAB_NET_SINKHOLE_SCRIPT],
     `${SINKHOLE_SENSOR_MOUNT}/${SINKHOLE_SOCKET_FILE}`,
     JSON.stringify([...SINKHOLE_TCP_PORTS.keys()]),
@@ -489,6 +488,7 @@ export async function startLabNetSinkhole(
     readonly sensorDir: string
     readonly image: string
     readonly user: string
+    readonly portability: WorkerPortabilityPlan
     readonly ownerLabels: Readonly<Record<string, string>>
     readonly signal: AbortSignal | undefined
     readonly onContainerNamed: (containerName: string) => void

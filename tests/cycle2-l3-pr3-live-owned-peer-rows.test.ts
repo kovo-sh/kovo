@@ -221,7 +221,10 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
   const counters = new Map<string, number>()
   const lab = bindLabDbSnapshotPort({
     exec: sqliteExecutor(),
-    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+    connections: async () => ({
+      conns: [{ engine: 'sqlite', container: 'lab-db', file }],
+      gaps: [],
+    }),
   })
   assert.equal(lab.kind, 'bound')
   let bracket: unknown = null

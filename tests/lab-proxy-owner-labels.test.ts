@@ -18,6 +18,7 @@ import {
   LAB_OWNER_SESSION_LABEL,
   LAB_OWNER_START_TIME_LABEL,
 } from '../src/server/runtime/sandbox/container-supervisor-contract.ts'
+import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
 const LOCAL_NS = 'pid:[4026531836]'
 const LIVE_OWNER_PID = 4242
@@ -44,6 +45,7 @@ function ownerSupervisor(t: TestContext, ownerPid: number): ContainerSupervisor 
 
 function proxyInput(runId: string, ownerLabels: Record<string, string>): LabProxyRunArgsInput {
   return {
+    portability: ROOTFUL_DOCKER_PLAN,
     containerName: `kovo-lab-proxy-${runId}`,
     networkName: `kovo-lab-net-${runId}`,
     runId,

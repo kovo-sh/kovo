@@ -102,7 +102,7 @@ test('ownership 404s never form a tenant-global counter-cell', () => {
   const ledger = ledgerWith([...ROLE_403, ...REVERSE_404])
   const core = { roleWitnesses: createRoleWitnessPort(ledger) } as unknown as ProveHostCore
   const probe = { origin: O, actorTenant: TENANT } as unknown as RecordedProveExchange
-  const witnesses = liveWitnessesOf(core, probe, core.roleWitnesses)
+  const witnesses = liveWitnessesOf(core, probe, { universe: { kind: 'live' } })
   assert.deepEqual(
     witnesses.map(w => w.kind),
     ['operation_denial'],
