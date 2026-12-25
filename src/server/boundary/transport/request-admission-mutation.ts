@@ -1,106 +1,45 @@
 /**
  * Method / GraphQL / JSON-RPC mutation classification for request admission (H-3 parity, never regex-only).
- * The strict JSON validator is injected via `RequestMutationHost`; `classifyRequestMutation` binds the canonical
- * host and is the sole mutation-kind source for admission AND the Tier-3 approval judge (leaf module: no cycle).
+ * JSON-RPC framing is read by the one carrier reader approval leases use (`readJsonRpcCarrier`). `classifyRequestMutation`
+ * is the sole mutation-kind source for admission AND the Tier-3 approval judge (leaf module: no cycle).
  */
 import {
   detectMethodOverride,
   isReadOnlyEgressRequest,
   isVerifiedReadOnlyGraphqlQuery,
 } from '../../core/scope/policy.ts'
-import { validateStrictJson } from '../../core/scope/policy-strict-json.ts'
 import type {
   JsonRpcInspection,
   RequestMutationClassification,
-  RequestMutationHost,
   RequestMutationKind,
 } from './request-admission-types.ts'
 import type { MultipartBodyPart } from './approval-judge.ts'
 import { MAX_KEYWORD_SCAN_CHARS } from './approval-judge-request-shape.ts'
-import { hasDestructiveActionToken } from '../../approval-pattern.ts'
+import { readJsonRpcCarrier } from '../../approval-lease-carriers.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import { jsonRpcCallMethods } from '../../protocol/codecs/jsonrpc-ws.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { requestRepresentationFacts } from '../../core/http/representation-facts.ts'
 
 /**
- * Strictly parses a JSON-RPC 2.0 single or batch payload without regex-only body sniffing.
+ * Admission view of the shared JSON-RPC carrier reading. A compressed body is opaque here (its own mutation kind).
  * Duplicate keys, escaped envelope keys, mixed batches, or malformed frames fail closed.
  */
-export function inspectJsonRpcPayloadWith(
-  host: RequestMutationHost,
+export function inspectJsonRpcPayload(
   body: string | null | undefined,
   headers?: HeaderBag,
 ): JsonRpcInspection {
-  const empty: JsonRpcInspection = {
-    isJsonRpc: false,
-    malformed: false,
-    methods: [],
-    hasDestructiveMethod: false,
-    hasMutationMethod: false,
-  }
-  const trimmed = (body ?? '').trim()
-  if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) return empty
-
-  const representation = requestRepresentationFacts(headers)
-  if (representation.isCompressed) return empty
-  const contentType = representation.contentType.toLowerCase()
-  if (contentType && !contentType.includes('json')) return empty
-
-  const looksJsonRpcHint = /"jsonrpc"|"\\u006a/i.test(trimmed)
-  if (!host.validateStrictJsonValue(trimmed)) {
-    return looksJsonRpcHint
-      ? { ...empty, isJsonRpc: true, malformed: true, hasMutationMethod: true }
-      : empty
-  }
-
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(trimmed)
-  } catch {
-    return looksJsonRpcHint
-      ? { ...empty, isJsonRpc: true, malformed: true, hasMutationMethod: true }
-      : empty
-  }
-
-  const items = Array.isArray(parsed) ? parsed : [parsed]
-  if (items.length === 0) return empty
-
-  const hasAnyJsonRpcField = items.some(
-    item => item !== null && typeof item === 'object' && !Array.isArray(item) && 'jsonrpc' in item,
-  )
-  if (!hasAnyJsonRpcField) return empty
-
-  const malformedRpc: JsonRpcInspection = {
-    ...empty,
-    isJsonRpc: true,
-    malformed: true,
-    hasMutationMethod: true,
-  }
-  // One authoritative decode: the shared protocol codec owns JSON-RPC framing. A JSON-RPC-marked envelope the codec
-  // does not decode as JSON-RPC (mixed batch, non-call item, invalid method, another transport claiming it) or whose
-  // batch overflows the codec's decoded calls is undecodable: fail closed as malformed (mutating).
-  const decoded = decodeProtocolRequest({
-    method: 'POST',
-    path: '/',
-    headers: headers ?? undefined,
-    body: parsed,
-  })
-  if (decoded.transport !== 'jsonrpc') return malformedRpc
-  const operations = decoded.subOperations ?? [decoded.opId]
-  if (operations.length !== items.length) return malformedRpc
-  // The codec reads its own op-id grammar: an undecodable batch member (`+invalid`) is no call.
-  const methods = jsonRpcCallMethods(operations)
-  if (methods === null) return malformedRpc
+  const carrier = requestRepresentationFacts(headers).isCompressed
+    ? ({ kind: 'none' } as const)
+    : readJsonRpcCarrier(body, headers)
+  const isJsonRpc = carrier.kind !== 'none'
   return {
-    isJsonRpc: true,
-    malformed: false,
-    methods,
-    // Shared verb predicate is the only destructive judge (no admission-local scan); it owns segmentation policy.
-    hasDestructiveMethod: methods.some(hasDestructiveActionToken),
-    // Fail-closed: the codec never decodes a body-carried procedure as a read.
-    hasMutationMethod: !decoded.isReadOperation,
+    isJsonRpc,
+    malformed: carrier.kind === 'malformed',
+    methods: carrier.kind === 'calls' ? carrier.methods : [],
+    hasDestructiveMethod: carrier.kind === 'calls' && carrier.hasDestructiveMethod,
+    // Fail-closed: a body-carried procedure is never a read.
+    hasMutationMethod: isJsonRpc,
   }
 }
 
@@ -124,18 +63,15 @@ function carriesGraphqlOperation(input: {
   return transport === 'graphql'
 }
 
-export function classifyRequestMutationWith(
-  host: RequestMutationHost,
-  input: {
-    origin?: string | undefined
-    method: string
-    pathAndQuery: string
-    body?: string | null | undefined
-    headers?: HeaderBag
-    multipartParts?: readonly MultipartBodyPart[] | undefined
-    confirmedGraphqlEndpoints?: readonly string[] | undefined
-  },
-): RequestMutationClassification {
+export function classifyRequestMutation(input: {
+  origin?: string | undefined
+  method: string
+  pathAndQuery: string
+  body?: string | null | undefined
+  headers?: HeaderBag
+  multipartParts?: readonly MultipartBodyPart[] | undefined
+  confirmedGraphqlEndpoints?: readonly string[] | undefined
+}): RequestMutationClassification {
   const method = (input.method || 'GET').toUpperCase()
   const override = detectMethodOverride({
     method,
@@ -263,7 +199,7 @@ export function classifyRequestMutationWith(
     }
   }
 
-  const jsonRpc = host.inspectJsonRpcPayload(input.body ?? null, input.headers ?? undefined)
+  const jsonRpc = inspectJsonRpcPayload(input.body ?? null, input.headers ?? undefined)
   if (jsonRpc.isJsonRpc) {
     // Fail-closed: JSON-RPC POSTs remain state-changing at the HTTP/approval boundary so they
     // never bypass prod_readonly or Tier-3 approval hooks, while preserving strict sub-classification.
@@ -297,31 +233,4 @@ export function classifyRequestMutationWith(
     hasCompressedBody: false,
     isJsonRpc: false,
   }
-}
-
-/** Strict object/array JSON validation bounded by the admission keyword-scan window (fails closed above it). */
-function validateStrictJsonValue(raw: string): boolean {
-  return raw.trim().length <= MAX_KEYWORD_SCAN_CHARS && validateStrictJson(raw)
-}
-
-const REQUEST_MUTATION_HOST: RequestMutationHost = Object.freeze({
-  validateStrictJsonValue,
-  inspectJsonRpcPayload,
-})
-
-/**
- * Strictly parses a JSON-RPC 2.0 single or batch payload without regex-only body sniffing.
- * Duplicate keys, escaped envelope keys, mixed batches, or malformed frames fail closed.
- */
-export function inspectJsonRpcPayload(
-  body: string | null | undefined,
-  headers?: HeaderBag,
-): JsonRpcInspection {
-  return inspectJsonRpcPayloadWith(REQUEST_MUTATION_HOST, body, headers)
-}
-
-export function classifyRequestMutation(
-  input: Parameters<typeof classifyRequestMutationWith>[1],
-): RequestMutationClassification {
-  return classifyRequestMutationWith(REQUEST_MUTATION_HOST, input)
 }
