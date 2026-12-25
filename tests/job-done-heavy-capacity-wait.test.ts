@@ -2,7 +2,7 @@
  * The deliverable check (host-deliverable-gate.mts, job-done heavy kind `deliverableExitCmd`) waits out a saturated
  * pool through the ONE job-done heavy placer (job-done-offload.mts + post-job-capacity-wait.mts) instead of folding a
  * `pick: pool_saturated` miss straight into DELIVERABLE_CHECK_FAILED:
- *  (a) pool_saturated, then a place: the check runs remotely and its exit is the verdict (pass and fail twins);
+ *  (a) pool_saturated or priority_yield, then a place: the check runs remotely and its exit is the verdict (pass and fail twins);
  *  (b) a non-capacity unplaced reason fails closed at once (one pick, no wait);
  *  (c) a capacity wait that spends the deliverable budget fails closed (never a pass, never a local run).
  *
@@ -152,6 +152,18 @@ test('(a) pool_saturated, then placed: the deliverable check runs remotely and i
   assert.equal(fail.verdict.ok, false, JSON.stringify(fail))
   assert.match(fail.verdict.why, /^exit=1 .*remote-check exit=1/)
   assert.equal(fail.execs, 1)
+})
+
+test('(a) priority_yield (a critical job is waiting for the nodes) is waited out like a full pool', () => {
+  const r = gate(['priority_yield', 'pool_saturated', 'priority_yield', 'place'], 0)
+  assert.equal(r.verdict.ok, true, JSON.stringify(r))
+  assert.equal(r.picks, 4)
+  assert.equal(r.execs, 1)
+  assert.match(
+    r.log,
+    /POST_JOB_OFFLOAD_WAIT label=deliverable-exit-cmd reason="pick: priority_yield"/,
+  )
+  assert.doesNotMatch(r.log, /JOB_DONE_OFFLOAD_UNPLACED|DELIVERABLE_CHECK_INFRA_FAULT/)
 })
 
 test('(b) a non-capacity unplaced reason fails closed at once (no wait)', () => {

@@ -34,6 +34,7 @@ import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
 import { underTestRunner } from './pool-leases.mjs'
 import { envLayoutPath, loadPoolConfig } from './pool-registry.mts'
+import { PRIORITY_YIELD_REASON } from './pool-scheduler-priority.mts'
 
 type Env = Record<string, string | undefined>
 const { poolOffByEnv } = (await import(new URL('../run-batch.mjs', import.meta.url).href)) as {
@@ -72,8 +73,9 @@ export type SchedulerSpawn = (
 export type LocalRoute = 'pool_off' | 'local_enabled' | 'test_context'
 /**
  * Why nothing ran: `capacity` = the pick's transient capacity wait (pool-headroom CAPACITY_WAIT_REASONS, e.g.
- * `pool_saturated`): a later pick may place it. `routing` = anything else (no eligible node, an unreachable remote,
- * the test runner, a routing error): re-picking at once would not change the answer.
+ * `pool_saturated`, or `priority_yield`: every node is held for a waiting critical job): a later pick may place it.
+ * `routing` = anything else (no eligible node, an unreachable remote, the test runner, a routing error): re-picking at
+ * once would not change the answer.
  */
 export type UnplacedCause = 'capacity' | 'routing'
 export type OffloadOutcome =
@@ -253,7 +255,8 @@ function pickRemote(o: PoolCommandAtRef): PoolPlacement {
   if (d?.action !== 'place' || typeof d.node !== 'string' || d.node === 'local') {
     const why =
       typeof d?.reason === 'string' ? d.reason : `no decision exit=${r.status ?? 'signal'}`
-    const capacity = d?.action === 'wait' && CAPACITY_WAIT_REASONS.includes(why)
+    const capacity =
+      d?.action === 'wait' && (CAPACITY_WAIT_REASONS.includes(why) || why === PRIORITY_YIELD_REASON)
     return { unplaced: `pick: ${why}`, cause: capacity ? 'capacity' : 'routing' }
   }
   return {
