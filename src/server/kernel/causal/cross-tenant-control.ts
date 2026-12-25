@@ -39,7 +39,11 @@ import {
   type ReArmedCarrier,
 } from '../support/typed-outcome.ts'
 import { isCleanWireRefusal } from '../support/clean-wire-refusal.ts'
-import { credentialValueAtoms, nonCredHeadersMatch } from '../support/request-credentials.ts'
+import {
+  credentialHeaderEntries,
+  credentialValueAtoms,
+  nonCredHeadersMatch,
+} from '../support/request-credentials.ts'
 import {
   assessForgeryPlaneCustody,
   bodySwapCapability,
@@ -288,10 +292,11 @@ export function crossTenantWitnessArms(control: CrossTenantControl): readonly Cu
 const AUTH_SINK_TAINTS = ['set-cookie', 'authorization', 'refresh', BROKER_CUT_MARK_HEADER] as const
 
 /**
- * Whether request `to` may carry a cookie `from`'s response minted: the same name and value, compared on the ONE plane
- * that reads both sides. Broker custody (`wireAuthCustody`, run-scoped HMACs) decides when it sealed the mint; the
- * recorded headers decide otherwise. A cut, malformed or masked plane, or a mint and a sender on different planes, may
- * carry it (fail closed). An empty value hands nothing over.
+ * Whether request `to` may carry a cookie `from`'s response minted: the same value under any credential carrier or name
+ * (one shared credential value is one credential, `credentialAtomContrast`: a client may unquote, rename or re-send it as
+ * a bearer), compared on the ONE plane that reads both sides. Broker custody (`wireAuthCustody`, run-scoped HMACs of
+ * whole values) decides when it sealed the mint; the recorded credential headers decide otherwise. A cut, malformed or
+ * masked plane, or a mint and a sender on different planes, may carry it (fail closed). An empty value hands nothing over.
  */
 function mayCarryMintedCookie(
   p: FactEvidenceProjection,
@@ -308,12 +313,7 @@ function mayCarryMintedCookie(
     if (mint.setCookieTransitions.length < lines.length) return true
     const minted = mint.setCookieTransitions.flatMap(t => (t.kind === 'minted' ? [t] : []))
     if (minted.length === 0) return false
-    if (sent === null) return !to.isAnonymous
-    return sent.some(a =>
-      minted.some(
-        m => m.valueHmac === a.valueHmac && (a.carrier !== 'cookie' || a.name === m.name),
-      ),
-    )
+    return sent === null || sent.some(a => minted.some(m => m.valueHmac === a.valueHmac))
   }
   const minted: string[] = []
   for (const line of lines) {
@@ -322,15 +322,17 @@ function mayCarryMintedCookie(
     if (cookie.value === '') continue
     const atoms = credentialValueAtoms([['cookie', `${cookie.name}=${cookie.value}`]])
     if (atoms === null) return true
-    minted.push(...atoms.map(a => a.key))
+    minted.push(...atoms.flatMap(a => a.values))
   }
   if (minted.length === 0) return false
-  const cookies = Object.entries(to.requestHeaders).filter(
-    ([name]) => name.trim().toLowerCase() === 'cookie',
-  )
-  if (cookies.length === 0) return sent?.some(a => a.carrier === 'cookie') ?? false
-  const carried = credentialValueAtoms(cookies)
-  return carried === null || carried.some(a => a.opaque || minted.includes(a.key))
+  const recorded = credentialHeaderEntries(to).map(([n, v]) => [n.trim().toLowerCase(), v] as const)
+  // A credential only broker custody saw is on another plane than this recorded mint.
+  const hidden = (carrier: string): boolean => recorded.every(([name]) => name !== carrier)
+  if (sent?.some(a => a.carrier !== 'query' && hidden(a.carrier === 'cookie' ? 'cookie' : a.name)))
+    return true
+  if (recorded.length === 0) return false
+  const carried = credentialValueAtoms(recorded)
+  return carried === null || carried.some(a => a.opaque || a.values.some(v => minted.includes(v)))
 }
 
 /**
