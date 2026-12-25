@@ -34,7 +34,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { before, describe, test } from 'node:test'
+import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../../src/server/verify/coding-prove/kovo-run-grammar.ts'
@@ -363,10 +363,12 @@ const candidateConfirmed = (r: RoundRow): boolean =>
   )
 
 /**
- * Register shard `shardFileUrl`'s pins: one test per variant over the shard's FP fixtures, replayed once in-process and
- * in sequence (rounds are CPU-bound; interleaving them on one thread only stretches each round against its round clock).
- * The replay walks fixture by fixture, every variant of one in a row: they share its script, so the host's static
- * preflight checks each script once instead of once per variant.
+ * Register shard `shardFileUrl`'s pins: one replay test per FP fixture, then one test per variant over the replayed
+ * rows, all in-process and in sequence (rounds are CPU-bound; interleaving them on one thread only stretches each round
+ * against its round clock). A replay test runs every variant of its fixture in a row: they share its script, so the
+ * host's static preflight checks each script once instead of once per variant. The replay is never one hook or test: the
+ * runner's per-test timeout then bounds one fixture (and names it), not the whole shard. A fixture whose replay fails or
+ * times out fails its own test and adds no partial rows.
  */
 export function defineCrossOracleParityShard(shardFileUrl: string): void {
   const file = basename(fileURLToPath(shardFileUrl))
@@ -379,9 +381,12 @@ export function defineCrossOracleParityShard(shardFileUrl: string): void {
       assert.ok(own.length > 0, `${file}: owns no FP corpus fixture`)
     })
     const rowsOf = new Map<Variant, RoundRow[]>(VARIANTS.map(v => [v, []]))
-    before(async () => {
-      for (const fx of own) for (const [v, rows] of rowsOf) rows.push(await replayRound(fx, v))
-    })
+    for (const fx of own)
+      test(`replay ${fx.id}: every variant`, async () => {
+        const replayed: RoundRow[] = []
+        for (const v of VARIANTS) replayed.push(await replayRound(fx, v))
+        VARIANTS.forEach((v, i) => rowsOf.get(v)!.push(replayed[i]!))
+      })
     for (const [v, rows] of rowsOf)
       test(`${variantName(v)}: 0 confirmed rounds, 0 confirming candidates`, t => {
         assert.equal(rows.length, own.length)
