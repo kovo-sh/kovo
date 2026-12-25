@@ -63,7 +63,7 @@ ${KOVO_WEB_PLATFORM_DECLARATIONS}
 /** \`user.fetch\` for a persona named by argument: \`kovo.http(owner, '/x', { method: 'POST', json })\`. The url may carry
  *  the method (\`'POST /x'\`); \`(persona, { url, ... })\` and \`({ persona, url, ... })\` are the same call. */
 interface KovoHttp {
-  (persona: KovoPersonaRef, url: string, init?: KovoFetchInit): Promise<KovoResponse>
+  (persona: KovoPersonaRef, url: string | URL, init?: KovoFetchInit): Promise<KovoResponse>
   (persona: KovoPersonaRef, req: KovoFetchInit & { url: string }): Promise<KovoResponse>
   (req: KovoFetchInit & { url: string; persona: KovoPersonaRef }): Promise<KovoResponse>
 }
@@ -73,7 +73,7 @@ type KovoSync = (thunks: ReadonlyArray<() => Promise<KovoResponse>>) => Promise<
 /** One host-custodied cookie jar. */
 interface KovoJar {
   /** \`kovo.diff\` attributes by jar. \`csrf\` defaults to \`'auto'\` (\`anon\` too: its own jar's token). */
-  fetch(url: string, init?: KovoFetchInit): Promise<KovoResponse>
+  fetch(url: string | URL, init?: KovoFetchInit): Promise<KovoResponse>
 }
 /** One \`kovo.users\` entry: its persona view (the only keys JSON sees) plus brokered capabilities bound to it. */
 interface KovoUser extends KovoPersona, KovoJar {

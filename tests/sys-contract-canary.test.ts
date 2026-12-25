@@ -2134,7 +2134,7 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
     ),
   )
   // Neither user.fetch nor kovo.http takes a `role`: kovo.diff arms / kovo.bind attribute every slot.
-  assert.ok(dts.includes('fetch(url: string | KovoPageRequest, init?: KovoFetchInit)'))
+  assert.ok(dts.includes('fetch(url: string | URL | KovoPageRequest, init?: KovoFetchInit)'))
   assert.ok(dts.includes("type KovoFetchInit = Omit<KovoHttpOptions, 'body' | 'headers'>"))
   const httpOptions = /interface KovoHttpOptions \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
   assert.match(httpOptions, /csrf\?: 'auto' \| 'omit'/)
