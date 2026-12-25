@@ -409,7 +409,6 @@
     "src/server/run-context.ts": "core",
     "src/server/run-disposers.ts": "core",
     "src/server/run-safety-budgets.ts": "core",
-    "src/server/run-snapshot.ts": "storage",
     "src/server/run-status.ts": "shared",
     "src/server/safe-regex.ts": "core",
     "src/server/safety-primitives.ts": "core",

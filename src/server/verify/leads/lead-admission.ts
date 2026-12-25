@@ -67,12 +67,6 @@ import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
-/**
- * The merge gate's base-pinned recall grader (`scripts/lib/base-pinned-grader.mts`) runs the base commit's
- * `eval-tier2-judged-replay.mts`, which still imports the selector from here. Drop once `main` imports the new module.
- */
-export { selectUnprovedExploreLeads } from './explore-lead-admission.ts'
-
 /** One decoded `kernel_input_snapshots` row (`id` = the persisted row identity, `verification_leads.kis_snapshot_id`). */
 export interface SealedKisRow {
   readonly id: string

@@ -28,7 +28,6 @@ import type { RealisticArgs } from './benchmark-realistic-args.ts'
 import { synthRunTurnOutcome, waitForTerminal } from './benchmark-realistic-cell-support.ts'
 import type { CellMeta, CellResult, SynthBenchSession } from './benchmark-realistic-cell-support.ts'
 import { cellSlug } from './benchmark-realistic-data-dir.ts'
-import type { SnapshotRunMeta } from './benchmark-realistic-data-dir.ts'
 import { collectRunEvents, runWorkerConcurrency } from './benchmark-realistic-diagnostics.ts'
 import type { ModelInfo, RequestBudgetMeta } from './benchmark-realistic-diagnostics.ts'
 import {
@@ -208,7 +207,6 @@ export function recordCellBenchmarkRun(input: {
   requestBudgets: RequestBudgetMeta
   wait: Awaited<ReturnType<typeof waitForTerminal>>
   recon: ReconCacheMeta
-  snapshotMeta: SnapshotRunMeta
   card: ReturnType<typeof gradeRun>
   startedAt: number
   endedAt: number
@@ -225,7 +223,6 @@ export function recordCellBenchmarkRun(input: {
     requestBudgets,
     wait,
     recon,
-    snapshotMeta,
     card,
     startedAt,
     endedAt,
@@ -255,26 +252,6 @@ export function recordCellBenchmarkRun(input: {
             phase0Skipped: recon.phase0Skipped,
           }
         : null,
-      snapshot: {
-        capture: snapshotMeta.capture.requested
-          ? {
-              directory: snapshotMeta.capture.directory,
-              captured: snapshotMeta.capture.captured,
-              checkpoints: snapshotMeta.capture.checkpoints,
-            }
-          : null,
-        resume: snapshotMeta.resume.requested
-          ? {
-              loaded: snapshotMeta.resume.loaded,
-              directory: snapshotMeta.resume.directory,
-              capturedAt: snapshotMeta.resume.capturedAt,
-              ageMs: snapshotMeta.resume.ageMs,
-              skippedMs: snapshotMeta.resume.skippedMs,
-              phase0Skipped: snapshotMeta.resume.phase0Skipped,
-              heldOut: snapshotMeta.resume.seedSet === 'held-out',
-            }
-          : null,
-      },
     },
     targetsTotal: card.targets,
     confirmedCount: card.confirmed,

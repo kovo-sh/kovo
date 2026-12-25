@@ -18,7 +18,6 @@ import { afterEach, describe, test } from 'node:test'
 import type { Candidate } from '../src/domain.ts'
 import { sealedBodyCompleteText } from '../src/server/core/http/sealed-stored-body.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import { captureRunSnapshot } from '../src/server/run-snapshot.ts'
 import {
   assertPublicProfileStartable,
   ipInAllowlist,
@@ -344,32 +343,6 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
     assert.equal(sealedBodyCompleteText(store.getExchange(runId, saved.id).sealedBody), '{"body":"sharded"}')
     const blobBuckets = readdirSync(join(runDir, 'blobs'))
     assert.ok(blobBuckets.length > 0)
-  })
-
-  test('v6 captureRunSnapshot flushes batched exchanges before VACUUM INTO under WAL', t => {
-    const { store, runId, projectId, snapshotDir } = makeStore(t, 'snapshot')
-    store.recordExchange(exchangeInput(runId, store.makeWorker(store.run(runId), 'investigation', store.run(runId).candidates[0], 'Snap', 'Snap.').id, 1))
-    const result = captureRunSnapshot({
-      storage: store,
-      snapshotDir,
-      checkpoint: 'manual',
-      target: {
-        app: 'v6-scale', seed: 42, seedSet: 'dev', mode: 'scan', origin: ORIGIN,
-        loginPath: '/login', canaryBaseUrls: [], projectId, runId,
-      },
-      gitSha: 'test-sha',
-    })
-    assert.ok(existsSync(result.databasePath))
-    assert.equal(result.counts.brokerExchanges, 1, 'pending exchanges are flushed before VACUUM INTO')
-    const copy = new DatabaseSync(result.databasePath, { readOnly: true })
-    try {
-      const count = copy.prepare('SELECT count(*) AS c FROM broker_exchanges WHERE run_id = ?').get(runId) as { c: number }
-      assert.equal(Number(count.c), 1)
-      const version = copy.prepare('PRAGMA user_version').get() as { user_version: number }
-      assert.equal(Number(version.user_version), STORE_SCHEMA_VERSION)
-    } finally {
-      copy.close()
-    }
   })
 })
 
@@ -747,38 +720,6 @@ describe('bounded FTS and exchange retention (formerly v6-fts-retention)', () =>
     assert.equal(result.blobs, 5)
     assert.deepEqual(blobFiles(dir, runId), [])
     assert.equal(existsSync(join(dir, 'artifacts')), true, 'the artifacts root survives')
-  })
-
-  test('v6 captureRunSnapshot after pruning is consistent and keeps FTS rows', t => {
-    const { dir, store, runId, workerId } = makeStore(t, 'snapshot-after-prune')
-    const old = store.recordExchange(exchangeInput(runId, workerId, '{"marker":"snapshotold"}'))
-    const keep = store.recordExchange(exchangeInput(runId, workerId, '{"marker":"snapshotkeep"}'))
-    backdate(store, [old.id], Date.now() - 3 * 24 * HOUR_MS)
-    store.pruneExchanges({ runId, olderThanMs: 24 * HOUR_MS })
-
-    const snapshotDir = join(dir, 'snap')
-    const result = captureRunSnapshot({
-      storage: store,
-      snapshotDir,
-      checkpoint: 'manual',
-      target: {
-        app: 'v6-fts', seed: 42, seedSet: 'dev', mode: 'scan', origin: ORIGIN, loginPath: '/login',
-        canaryBaseUrls: [], projectId: store.run(runId).projectId, runId,
-      },
-      gitSha: 'test-sha',
-    })
-    assert.equal(result.counts.brokerExchanges, 1)
-    const copy = new DatabaseSync(result.databasePath, { readOnly: true })
-    try {
-      const exchanges = copy.prepare('SELECT id FROM broker_exchanges WHERE run_id = ?').all(runId) as Array<{ id: string }>
-      assert.deepEqual(exchanges.map(row => row.id), [keep.id])
-      const fts = copy.prepare('SELECT exchange_id FROM broker_exchanges_fts WHERE run_id = ?').all(runId) as Array<{ exchange_id: string }>
-      assert.deepEqual(fts.map(row => row.exchange_id), [keep.id])
-      const integrity = copy.prepare('PRAGMA integrity_check').get() as { integrity_check: string }
-      assert.equal(integrity.integrity_check, 'ok')
-    } finally {
-      copy.close()
-    }
   })
 })
 
