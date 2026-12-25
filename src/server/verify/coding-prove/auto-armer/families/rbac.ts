@@ -39,8 +39,7 @@ import type {
   DynamicPremiseUnresolvedReason,
   LiveDynamicDenialWitness,
 } from '../../../inline/live-dynamic-role-premises.ts'
-import { isConcreteIdValue } from '../../../inline/role-premise-coverage.ts'
-import { withParentCollectionQuery } from '../../parent-collection-query.ts'
+import { idScopedParentCollectionOf } from '../../choreography/path-parent.ts'
 import type { RbacMemberAlivePort } from '../../prove-rbac-cutover-wiring.ts'
 import { dominancePairScopeOf } from '../../prove-rbac-dominance-pair.ts'
 import { brokeredReadRequest, sendWithinBudget } from '../../prove-rbac-witness-plumbing.ts'
@@ -295,33 +294,6 @@ type ParentWitnessOutcome =
   | { readonly kind: 'owner_cookie_mutating'; readonly ownerExchangeId: string }
   | { readonly kind: 'budget_exhausted'; readonly timeoutMs: number }
 
-/** One path segment decodes to a concrete id (a malformed escape is none). */
-function isIdSegment(segment: string | undefined): boolean {
-  if (segment === undefined) return false
-  try {
-    return isConcreteIdValue(decodeURIComponent(segment))
-  } catch {
-    return false
-  }
-}
-
-/**
- * The probe's parent collection: the path above its concrete id, where that id is the leaf (`/api/items/it_7` ->
- * `/api/items`) or sits right before one trailing non-id segment (`/api/items/it_7/<tail>` -> `/api/items`, whatever
- * the tail spells), with the probe's scoping query kept (`withParentCollectionQuery`); else `null` (no such id, or no segment left above it). Structural only: the
- * resolver re-checks what the pair proves about the probe.
- */
-function parentCollectionOf(pathAndQuery: string): string | null {
-  const wire = pathAndQuery.split('#', 1)[0] ?? ''
-  const at = wire.indexOf('?')
-  const path = (at < 0 ? wire : wire.slice(0, at)).split('/').filter(seg => seg !== '')
-  const idAt = isIdSegment(path.at(-1)) ? path.length - 1 : path.length - 2
-  const item = path[idAt]
-  if (idAt <= 0 || item === undefined || !isIdSegment(item)) return null
-  const query = at < 0 ? '' : wire.slice(at + 1)
-  return withParentCollectionQuery(`/${path.slice(0, idAt).join('/')}`, query, item)
-}
-
 function parentOutcomeCounter(o: ParentWitnessOutcome): string {
   switch (o.kind) {
     case 'brokered':
@@ -355,7 +327,7 @@ async function armParent(
   if (input.unresolved === null) return notArmed('premise_resolved')
   if (!isParentCollectionGap(input.unresolved)) return notArmed('not_parent_collection_gap')
   if (mutatesSession(probe)) return notArmed('cookie_mutating_read')
-  const target = parentCollectionOf(probe.pathAndQuery)
+  const target = idScopedParentCollectionOf(probe.pathAndQuery)
   if (target === null) return notArmed('no_concrete_id_leaf')
   const member = probe.actorPersona
   const origin = normOrigin(probe.origin)
@@ -379,7 +351,7 @@ async function armParent(
 export async function brokerPreProbeParentWitness(
   input: Omit<ParentPairInput, 'ownerCredKey'> & { readonly ownerCredKeyOf: () => string | null },
 ): Promise<ParentWitnessOutcome> {
-  const target = parentCollectionOf(input.probe.pathAndQuery)
+  const target = idScopedParentCollectionOf(input.probe.pathAndQuery)
   const out: ParentWitnessOutcome =
     target === null
       ? { kind: 'not_armed', reason: 'no_concrete_id_leaf' }

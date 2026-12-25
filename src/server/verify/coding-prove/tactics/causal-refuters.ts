@@ -9,7 +9,8 @@
  * `afterRead` (its recorded bodiless `beforeRead` replayed verbatim, never a mutating replay or a guessed path) and one
  * more read of it, the persistence witness. An exchange already filling a slot is reused, an owner `afterRead` only when
  * the host sequenced it after the probe. A failed readback is counted and the kernel judges the missing arm fail closed;
- * a failed refuter is a veto the kernel cannot miss, so it ends the settlement unjudged (`refuter_unsent`).
+ * a failed refuter is a veto the kernel cannot miss, so it ends the settlement unjudged (`refuter_unsent`). A gateway
+ * flap or a throttle answer is a failed refuter too ({@link refuterGapOf}): it says nothing about who may read the object.
  */
 import type {
   ArmDemandCode,
@@ -29,12 +30,15 @@ import { isBodilessReadMethod } from '../../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../../core/json/wire-json.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import type { TenancyCanaryMode } from '../../../kernel/index.ts'
+import { classifyTargetLoadStatus } from '../../../target-load-policy.ts'
+import { sendWithOriginDownResend } from '../auto-armer/engine.ts'
+import { slugSafeParentCollectionOf } from '../choreography/path-parent.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import { probeAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
 import {
-  parentCollectionOf,
+  isHttp2xx,
   pathSegmentsOf,
   requestStringLeaves,
   requestTargetsOf,
@@ -73,12 +77,44 @@ export async function runEagerRefuters(
     readonly arms: readonly RefuterArm[]
     readonly onCounter: CounterSink
   },
-  dispatch: ArmDispatch<CausalArm>,
+  dispatch: ArmDispatch<RefuterArm>,
 ): Promise<readonly SandwichArmOutcome<RefuterArm>[]> {
   const outcomes = await runArmSandwich(round, plan, dispatch)
   const sent = outcomes.filter(o => o.kind === 'dispatched').length
   if (sent > 0) plan.onCounter('coding_prove.refuters.eager_sent', sent)
   return outcomes
+}
+
+/** The target never answered the read: a gateway flap (502-504, edge 52x) or its rate limiter (429). */
+const isUnavailable = (e: RecordedRoundExchange): boolean => {
+  const load = classifyTargetLoadStatus(e.status)
+  return load === 'origin_down' || load === 'throttled'
+}
+
+/**
+ * Why `answer` leaves refuter `code` unasked (`<load class>_http_<status>`), or null when it answers it. The owner's view
+ * of the probe's own served read is a known route, so any `5xx` of it is a gap; a `500` on a derived parent / source path
+ * may be the route's fixed answer and stands (it serves no listing).
+ */
+function refuterGapOf(code: RefuterArmCode, answer: RecordedRoundExchange): string | null {
+  const gap = isUnavailable(answer) || (code === 'owner_probe_readback' && answer.status >= 500)
+  return gap ? `${classifyTargetLoadStatus(answer.status)}_http_${answer.status}` : null
+}
+
+/** One refuter's send: an unavailable answer earns the registered resend; one still a gap fails the arm. */
+async function sendRefuter(
+  core: ProveHostCore,
+  state: RoundState,
+  arm: RefuterArm,
+): Promise<RecordedRoundExchange> {
+  const answer = await sendWithOriginDownResend(
+    () => dispatchExchange(core, state, arm.persona, armRequestOf(arm)),
+    isUnavailable,
+    () => core.onCounter?.('coding_prove.refuters.origin_down_resend'),
+  )
+  const gap = refuterGapOf(arm.code, answer)
+  if (gap === null) return answer
+  throw new ProveHttpTransportError(`${arm.code} was answered HTTP ${answer.status}`, gap)
 }
 
 /** The settlement facts the post-probe arms are planned from (the owner readbacks are the settlement's own picks). */
@@ -164,6 +200,21 @@ const sameProbeRequest = (e: RecordedRoundExchange, probe: RecordedRoundExchange
 const isProberExchange = (e: RecordedRoundExchange, probe: RecordedRoundExchange): boolean =>
   e.actorPersona === probe.actorPersona && e.actorTenant === probe.actorTenant
 
+/** The prober's own `GET` of `path` that could show the object: served, and sequenced after the owner's anchor. */
+const isServedProberRead = (
+  e: RecordedRoundExchange,
+  probe: RecordedRoundExchange,
+  owner: RecordedRoundExchange,
+  read: { readonly origin: string; readonly path: string },
+): boolean =>
+  e.exchangeId !== probe.exchangeId &&
+  isProberExchange(e, probe) &&
+  e.method.toUpperCase() === 'GET' &&
+  e.origin === read.origin &&
+  e.pathAndQuery === read.path &&
+  isHttp2xx(e.status) &&
+  e.seq > owner.seq
+
 /** The probe's headers minus credentials (static auth / circumvention names, broker-attested injected names and values). */
 export const credentialFreeHeaders = (core: ProveHostCore, ex: RecordedRoundExchange) =>
   probeAnonReplayHeaders(core, ex).headers
@@ -187,7 +238,8 @@ function ownerProbeReadbackOf(
     e =>
       e.exchangeId !== probe.exchangeId &&
       isOwnerPersonaExchange(e, owner) &&
-      sameProbeRequest(e, probe),
+      sameProbeRequest(e, probe) &&
+      refuterGapOf('owner_probe_readback', e) === null,
   )
   // The owner persona's own credentials are injected by the broker, never the caller's.
   const url = `${probe.origin}${probe.pathAndQuery}`
@@ -255,7 +307,7 @@ function proberListingOf(
   probe: RecordedRoundExchange,
   { mode, owner }: TenancyArmPlanInput,
 ): ArmDecision<RefuterArm> {
-  const parent = parentCollectionOf(probe.pathAndQuery)
+  const parent = slugSafeParentCollectionOf(probe.pathAndQuery)
   if (
     mode !== 'read' ||
     parent === null ||
@@ -265,13 +317,9 @@ function proberListingOf(
     probe.method.toUpperCase() !== 'GET'
   )
     return { kind: 'not_applicable' }
-  const existing = state.exchanges.some(
-    e =>
-      e.exchangeId !== probe.exchangeId &&
-      isProberExchange(e, probe) &&
-      e.method.toUpperCase() === 'GET' &&
-      e.origin === probe.origin &&
-      e.pathAndQuery === parent,
+  // A listing the script read before the create, or that was refused, shows nothing: the host sends its own.
+  const existing = state.exchanges.some(e =>
+    isServedProberRead(e, probe, owner, { origin: probe.origin, path: parent }),
   )
   if (!existing && isVictimScopedCollection(parent, state.exchanges, probe))
     return { kind: 'skipped.victim_scope' }
@@ -347,12 +395,8 @@ function proberSourceReadOf(
   const path = sourceItemPathOf(probe, owner)
   if (path === null) return { kind: 'not_applicable' }
   if (path === 'ambiguous') return { kind: 'skipped.ambiguous_source' }
-  const existing = state.exchanges.some(
-    e =>
-      isProberExchange(e, probe) &&
-      e.method.toUpperCase() === 'GET' &&
-      e.origin === owner.origin &&
-      e.pathAndQuery === path,
+  const existing = state.exchanges.some(e =>
+    isServedProberRead(e, probe, owner, { origin: owner.origin, path }),
   )
   // The prober's own credentials are injected by the broker for the prober persona.
   const request = {
@@ -414,7 +458,9 @@ export async function completeTenancyCausalArms(
   const dispatch = (arm: CausalArm) => dispatchExchange(core, state, arm.persona, armRequestOf(arm))
   const base = { intent: intentOf(plan.mode), onCounter }
   const [refuterArms, readbackArms] = [armsOf(refuters), armsOf(readbacks)]
-  const vetoes = await runEagerRefuters(state.exchanges, { ...base, arms: refuterArms }, dispatch)
+  const vetoes = await runEagerRefuters(state.exchanges, { ...base, arms: refuterArms }, arm =>
+    sendRefuter(core, state, arm),
+  )
   const reads = await runArmSandwich(state.exchanges, { ...base, arms: readbackArms }, dispatch)
   const outcomes: readonly SandwichArmOutcome<RefuterArm | ReadbackArm>[] = [...vetoes, ...reads]
   let afterRead: RecordedRoundExchange | null = null
@@ -426,7 +472,7 @@ export async function completeTenancyCausalArms(
   const kind = unsent.length > 0 ? 'refuter_unsent' : 'completed'
   onCounter(`coding_prove.causal_arm.tenancy.${kind}`)
   if (kind === 'completed') return { kind, afterRead }
-  const hint = `the host could not send a read that may disprove this claim, so nothing was judged: ${unsent.join('; ')}. Re-run the same proof.`
+  const hint = `the host got no answer to a read that may disprove this claim, so nothing was judged: ${unsent.join('; ')}. Re-run the same proof.`
   return { kind, hint }
 }
 

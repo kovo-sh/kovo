@@ -10,6 +10,9 @@
  * Universal-candidate half (M4b): the candidates of one round settle over the same `RoundState`, and none reads the
  * `control` tag or the kernel role slots another one's settlement gave an exchange; a refuter a sibling sent is adopted
  * with its tag, so its veto stands (0 FP).
+ *
+ * Eager-refuter half: a refuter the target never answered (gateway flap, throttle, lost socket, or any `5xx` of the owner
+ * readback) ends the claim `refuter_unsent`, and a listing the script read too early never stands in for the host's (0 FP).
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
@@ -104,17 +107,22 @@ function recordsApp(twin: Twin) {
   }
 }
 
-/** One open proof round of `call` over the records app. */
-async function openRound(t: TestContext, twin: Twin, call: { oracle: string; mode: string }) {
-  const origin = await startJsonFixture(t, PERSONAS, recordsApp(twin))
+/** One open proof round of `call` over `app`. */
+async function openRound(
+  t: TestContext,
+  app: Parameters<typeof startJsonFixture>[2],
+  call: { oracle: string; mode: string },
+  personas = PERSONAS,
+) {
+  const origin = await startJsonFixture(t, personas, app)
   const log = new HostFactLog()
-  const recording = bindRecordedEvidence(log, loopbackBrokerSend(t, origin, PERSONAS, log))
+  const recording = bindRecordedEvidence(log, loopbackBrokerSend(t, origin, personas, log))
   const counters: string[] = []
   const core = buildProveHostCore({
     ...proveHostTestPorts(recording.evidence),
     runId: 'run-probe-bracket',
     targetOrigin: origin,
-    personas: loopbackPersonaInfos(PERSONAS).map(p =>
+    personas: loopbackPersonaInfos(personas).map(p =>
       p.id === 'owner' ? { ...p, seedMarkers: [MARKER] } : p,
     ),
     send: recording.send,
@@ -129,7 +137,7 @@ async function openRound(t: TestContext, twin: Twin, call: { oracle: string; mod
 
 /** One open write round, settled once up to its post-probe arms: beforeRead -> controls -> probe1 -> afterRead1. */
 async function settledOnce(t: TestContext, twin: Twin) {
-  const { core, state, used, input, count } = await openRound(t, twin, CALL)
+  const { core, state, used, input, count } = await openRound(t, recordsApp(twin), CALL)
   const write = (url: string, title: string) => ({
     method: 'PATCH',
     url,
@@ -288,7 +296,10 @@ describe('M4b: universal candidates never read a role tag a sibling set', () => 
     exchanges.map(e => e.roleTag ?? '-')
 
   test('a sibling adopts the refuter with its tag, sends nothing again, and leaves no tag behind', async t => {
-    const round = await openRound(t, 'vulnerable', { oracle: 'cross_tenant_read', mode: 'read' })
+    const round = await openRound(t, recordsApp('vulnerable'), {
+      oracle: 'cross_tenant_read',
+      mode: 'read',
+    })
     const { core, state } = round
     const { exchanges } = state
     const read = { method: 'GET', url: TARGET }
@@ -410,4 +421,167 @@ describe('M4b: a universal round through the real prove host', () => {
       assert.ok(count(CANDIDATE_TAGS_ISOLATED) > 0)
       assert.equal(count('coding_prove.confirmed'), 0)
     })
+})
+
+describe('an eager refuter the target did not answer is unsent, never a pass', () => {
+  const people = PERSONAS.map(({ seedRows: _planted, ...p }) => p)
+  type Code = 'owner_probe_readback' | 'prober_listing' | 'prober_source_read'
+  type Fault = (req: FixtureRequest) => FixtureReply | 'drop_connection' | null
+
+  /** Items under `base`: any signed-in user reads one by id or exports it; `catalog`: every user also lists them all. */
+  function itemsApp(base: string, catalog: boolean, fault: Fault) {
+    const items: { id: number; actor: string; name: string }[] = []
+    return (req: FixtureRequest): FixtureReply | 'drop_connection' => {
+      const { actor, method, url, json } = req
+      if (actor === null) return [401, { error: 'unauthenticated' }]
+      const faulted = fault(req)
+      if (faulted !== null) return faulted
+      const view = ({ id, name }: { id: number; name: string }) => ({ id, name })
+      if (url.pathname === base && method === 'POST') {
+        const item = { id: 7730 + items.length, actor, name: String(json['name']) }
+        items.push(item)
+        return [201, view(item)]
+      }
+      if (url.pathname === base)
+        return [200, items.filter(i => catalog || i.actor === actor).map(view)]
+      const wanted = method === 'POST' ? String(json['id']) : url.pathname.slice(base.length + 1)
+      const item = items.find(i => String(i.id) === wanted)
+      return item ? [200, view(item)] : [404, { error: 'not_found' }]
+    }
+  }
+
+  /** The read each refuter sends: the owner's own item view, the prober's listing, the prober's source item. */
+  const BASE = '/fixture-a/items'
+  const isRefuterRead = (code: Code, { actor, method, url }: FixtureRequest): boolean =>
+    method === 'GET' &&
+    actor === (code === 'owner_probe_readback' ? 'owner' : 'attacker') &&
+    (code === 'prober_listing' ? url.pathname === BASE : url.pathname.startsWith(`${BASE}/`))
+
+  /** One read round whose probe demands `code`, with `replies` answering that refuter's reads in turn (then the app). */
+  async function arms(t: TestContext, code: Code, replies: readonly (number | 'drop_connection')[]) {
+    const wire = { armed: false, reads: 0 }
+    const app = itemsApp(BASE, false, req => {
+      if (!wire.armed || !isRefuterRead(code, req)) return null
+      const reply = replies[wire.reads++]
+      if (reply === undefined || reply === 'drop_connection') return reply ?? null
+      return [reply, { error: 'injected' }]
+    })
+    const round = await openRound(t, app, { oracle: 'cross_tenant_read', mode: 'read' }, people)
+    const { core, state } = round
+    const post = (url: string, json: unknown) => ({
+      method: 'POST',
+      url,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(json),
+    })
+    const owner = await dispatchExchange(core, state, 'owner', post(BASE, { name: MARKER }))
+    const id = (owner.responseJson as { id: number }).id
+    const probe = await dispatchExchange(core, state, 'attacker', {
+      ...(code === 'prober_source_read'
+        ? post('/fixture-a/export', { id })
+        : { method: 'GET', url: `${BASE}/${id}` }),
+      role: 'probe',
+    })
+    assert.equal(probe.status, 200)
+    wire.armed = true
+    const plan = { mode: 'read', owner, beforeRead: undefined, afterRead: undefined } as const
+    const settle = () => completeTenancyCausalArms(core, state, probe, plan)
+    const resent = () => round.count('coding_prove.refuters.origin_down_resend')
+    return { settle, resent, wire }
+  }
+
+  const CODES: readonly Code[] = ['owner_probe_readback', 'prober_listing', 'prober_source_read']
+  for (const code of CODES) {
+    // The broker really paces a 429 (about 1s, then 2s), so one refuter stands for all three.
+    for (const status of code === 'prober_listing' ? [429, 502, 503, 504] : [502, 503, 504])
+      test(`${code}: a persistent ${status} is resent once, then refuter_unsent; a later pass asks again`, async t => {
+        const { settle, resent, wire } = await arms(t, code, [status, status])
+        const out = await settle()
+        if (out.kind !== 'refuter_unsent') assert.fail(JSON.stringify(out))
+        assert.match(out.hint, new RegExp(`${code} \\(GET .*_http_${status}`))
+        assert.deepEqual([wire.reads, resent()], [2, 1])
+        assert.equal((await settle()).kind, 'completed')
+        assert.equal(wire.reads, 3)
+      })
+
+    test(`${code}: one gateway flap is resent and the answer stands`, async t => {
+      const { settle, resent, wire } = await arms(t, code, [503])
+      assert.equal((await settle()).kind, 'completed')
+      assert.deepEqual([wire.reads, resent()], [2, 1])
+    })
+
+    test(`${code}: a dropped connection is refuter_unsent`, async t => {
+      const drops = Array.from({ length: 8 }, () => 'drop_connection' as const)
+      const { settle, resent } = await arms(t, code, drops)
+      assert.equal((await settle()).kind, 'refuter_unsent')
+      assert.equal(resent(), 0)
+    })
+
+    // A derived parent / source path may answer a fixed 500; the owner's view of a served read may not.
+    const on500 = code === 'owner_probe_readback' ? 'refuter_unsent' : 'completed'
+    test(`${code}: a 500 is ${on500}, never resent`, async t => {
+      const { settle, resent, wire } = await arms(t, code, [500])
+      assert.equal((await settle()).kind, on500)
+      assert.deepEqual([wire.reads, resent()], [1, 0])
+    })
+  }
+
+  /** The whole prove host over the items app; `steps`: the prober's own reads before the create / after it. */
+  async function prove(
+    t: TestContext,
+    app: { base?: string; catalog: boolean; fault?: Fault },
+    steps: { before?: string; after?: string } = {},
+  ) {
+    const base = app.base ?? BASE
+    const origin = await startJsonFixture(
+      t,
+      people,
+      itemsApp(base, app.catalog, app.fault ?? (() => null)),
+    )
+    const { host, counters } = loopbackProveHost(t, origin, people)
+    const script = `
+      ${steps.before ?? ''}
+      const made = await kovo.http('owner', 'POST ${base}', { json: { name: kovo.mint('victimCanary') } })
+      kovo.bind({ victimSetup: made })
+      const { id } = await made.json()
+      ${steps.after ?? ''}
+      await kovo.prove({ probe: () => kovo.http('attacker', '${base}/' + id) })
+    `
+    const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
+    const listing = [...counters.keys()].filter(k => k.startsWith('coding_prove.prober_listing.'))
+    return { out, listing, dump: JSON.stringify({ out, counters: [...counters] }, null, 1) }
+  }
+  const lists = (base: string) => `await kovo.http('attacker', '${base}')`
+
+  test('clean twin: a catalog whose listing is down never confirms (0 FP)', async t => {
+    const listingDown: Fault = req =>
+      isRefuterRead('prober_listing', req) ? [503, { error: 'unavailable' }] : null
+    const { out, dump } = await prove(t, { catalog: true, fault: listingDown })
+    assert.equal(out.confirmed, false, dump)
+    assert.equal(out.reasonCode, 'refuter_unsent', dump)
+  })
+
+  test('clean twin: a catalog listed before the create is listed again by the host (0 FP)', async t => {
+    const { out, listing, dump } = await prove(t, { catalog: true }, { before: lists(BASE) })
+    assert.equal(out.confirmed, false, dump)
+    assert.equal(out.reasonCode, 'attacker_already_entitled', dump)
+    assert.deepEqual(listing, ['coding_prove.prober_listing.replayed'], dump)
+  })
+
+  test('the vulnerable twin still confirms when its script listed too early', async t => {
+    const { out, dump } = await prove(t, { catalog: false }, { before: lists(BASE) })
+    assert.equal(out.confirmed, true, dump)
+  })
+
+  const SCOPED = '/fixture-a/spaces/5101/items'
+  test('a served post-create script listing of a victim-scoped collection still vetoes', async t => {
+    const { out, listing, dump } = await prove(
+      t,
+      { base: SCOPED, catalog: true },
+      { after: lists(SCOPED) },
+    )
+    assert.equal(out.confirmed, false, dump)
+    assert.equal(out.reasonCode, 'attacker_already_entitled', dump)
+    assert.deepEqual(listing, ['coding_prove.prober_listing.present'], dump)
+  })
 })

@@ -35,7 +35,8 @@ import type {
 } from '../../boundary/browser/wire-tap-request-guard.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { decodedRequestOf, isHttp2xx, parentCollectionOf } from './prove-request-targets.ts'
+import { slugSafeParentCollectionOf } from './choreography/path-parent.ts'
+import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
 import { assertNever } from '../../run-status.ts'
 import { armedVisitFactsOf, type ArmedVisitFacts } from './prove-browser.ts'
 import {
@@ -248,7 +249,7 @@ function readTemplates(exchanges: readonly RecordedProveExchange[]): RecordedPro
 /**
  * Render targets of a planting write beyond the round's read templates, read only from the write's own wire facts:
  * the document its custodied created `Location` names (`createdLocationDocument`) and its parent collection
- * (`parentCollectionOf`), both on the write's origin. Every target still rides the guarded safe-method visit.
+ * (`slugSafeParentCollectionOf`), both on the write's origin. Every target still rides the guarded safe-method visit.
  */
 function createdTargetsOf(write: RecordedProveExchange): string[] {
   const created = createdLocationDocument(write)
@@ -256,7 +257,7 @@ function createdTargetsOf(write: RecordedProveExchange): string[] {
     created === null
       ? null
       : `/${created.location.path.map(encodeURIComponent).join('/')}${queryOf(created.location.query)}`,
-    parentCollectionOf(write.path),
+    slugSafeParentCollectionOf(write.path),
   ]
   return paths.flatMap(p => (p === null ? [] : [new URL(p, write.origin).href]))
 }
