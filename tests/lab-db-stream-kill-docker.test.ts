@@ -20,6 +20,7 @@ import {
 } from '../src/server/runtime/lab/db-plant-read-session.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { DB_IMAGES, engineRun, probeEngines } from './helpers/container-engines.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
 const docker = probeEngines()[0]!
@@ -89,7 +90,7 @@ async function killedMidStream(t: TestContext, flavor: Flavor): Promise<void> {
   const lifetime = new AbortController()
   const live = createLabDbExecutor(process.env, lifetime.signal)
   const session = sqlRunner(conn, live)
-  const oneShot = sqlRunner(conn, { run: live.run })
+  const oneShot = sqlRunner(conn, { run: live.run, readSession: HERMETIC_READS })
   const statement = (seconds: number): string =>
     DRIVERS[flavor.engine].sql.streamRows(
       ['r.n', `CONCAT('${MARK}', REPEAT('x', 2000))`, flavor.stall(seconds)],

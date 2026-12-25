@@ -12,7 +12,6 @@ import { describe, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
 import { decodeStreamQuery } from '../src/server/runtime/lab/db-engine/stream.ts'
-import { dialectOf } from '../src/server/runtime/lab/db-plant-dialects.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 
 const MARKER = 'kovo_tc_7c1e9a4b2d6f8e0a3c5b7d9f1e2a4c6b'
@@ -48,11 +47,12 @@ describe('sqlite declared-type value class', () => {
 })
 
 describe('postgres comparisons pin the column side to COLLATE "C"', () => {
-  const pg = dialectOf('postgres')
+  const pg = DRIVERS.postgres.sql
   // A `text` and a `jsonb` column render identically: the cast to text, then the explicit binary collation.
-  for (const col of ['"body"', '"data"'])
-    test(`${col}: equals and contains`, () => {
-      const binary = `CAST(${col} AS text) COLLATE "C"`
+  for (const name of ['body', 'data'])
+    test(`${name}: equals and contains`, () => {
+      const col = pg.column(name, 'text')
+      const binary = `CAST("${name}" AS text) COLLATE "C"`
       assert.equal(pg.equals(col, MARKER), `${binary} = ${PG_MARKER}`)
       assert.equal(pg.contains(col, MARKER), `strpos(${binary}, ${PG_MARKER}) > 0`)
       for (const sql of [pg.equals(col, MARKER), pg.contains(col, MARKER)])

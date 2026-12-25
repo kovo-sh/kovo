@@ -37,6 +37,7 @@ import {
 } from './helpers/planted-seed-custody.ts'
 import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const signal = new AbortController().signal
 const CANARY_SHAPE = /^kovo_tc_[0-9a-f]{32}$/
@@ -79,6 +80,7 @@ function sqliteExecutor(argvLog: string[][]): DbPlantExecutor {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 
@@ -277,6 +279,7 @@ function scriptedServerExecutor(
       if (/CAST\(("|`)org_id\1 AS/.test(sql)) return rowLines([{ q: 0, c0: '1' }])
       return rowLines([{ q: 0, c0: title }])
     },
+    readSession: HERMETIC_READS,
   }
 }
 

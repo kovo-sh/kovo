@@ -26,6 +26,7 @@ import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prov
 import { parentCollectionOf } from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import { dump, prove, type Proved } from './helpers/db-create-binding-harness.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'kovo-p37-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -59,6 +60,7 @@ describe('(1) SQLite discovery ignores the fork pool scratch copies', () => {
         if (argv[2] === 'sqlite3') return '' // the client probe and an empty catalog
         throw new Error(`unexpected ${argv.join(' ')}`)
       },
+      readSession: HERMETIC_READS,
     }
   }
   const scratch = [S0, FORK].flatMap(f => [f, `${f}-wal`, `${f}-shm`, `${f}-journal`])
@@ -252,7 +254,7 @@ describe('(3) the owner-create span reads under the round clock', () => {
     const core = {
       onCounter: (name: string) => void counters.push(name),
       dbSnapshots: bindLabDbSnapshotPort({
-        exec: { run: () => Promise.reject(new Error('the live DB was read')) },
+        exec: { run: () => Promise.reject(new Error('the live DB was read')), readSession: HERMETIC_READS },
         connections: async () => ({ conns: [], gaps: [] }),
       }),
     }

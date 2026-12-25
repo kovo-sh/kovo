@@ -147,6 +147,7 @@ const sequences: DbSequenceCatalog = {
         raiseTo: target => `ALTER TABLE ${backQuoted(name)} AUTO_INCREMENT = ${target}`,
       }
     }),
+  untrackedTables: () => [],
 }
 
 const reads: DbCatalogReads = {

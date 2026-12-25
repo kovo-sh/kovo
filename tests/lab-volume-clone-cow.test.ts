@@ -43,6 +43,7 @@ import {
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const execFileAsync = promisify(execFile)
 const signal = (): AbortSignal => AbortSignal.timeout(4_000)
@@ -214,7 +215,7 @@ function harness(t: TestContext, onClone: (argv: readonly string[]) => Promise<v
     stateDir: scratch(t),
     ownerPid: process.pid,
   })
-  const io = { docker, exec: { run: (argv: readonly string[]) => docker([...argv]) }, supervisor }
+  const io = { docker, exec: { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS }, supervisor }
   return { io, calls, engine, servers }
 }
 
@@ -367,7 +368,7 @@ test('a MySQL-family reset replays the staged S_0 dump, and refuses an empty one
     return sh(argv.slice(argv.indexOf('sh') + 1), env)
   }
   const replay = () =>
-    warmReset.replay({ exec: { run }, spec, container: 'clone-1', signal: signal() })
+    warmReset.replay({ exec: { run, readSession: HERMETIC_READS }, spec, container: 'clone-1', signal: signal() })
   const staged = join(dataDirectory, 'kovo-s0-reset.sql')
   writeFileSync(staged, 'CREATE TABLE note (n INT);\n')
   await replay()

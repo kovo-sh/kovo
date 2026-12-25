@@ -221,6 +221,7 @@ const sequences: DbSequenceCatalog = {
           `WHERE last_value < ${target} - CASE WHEN is_called THEN ${inc} ELSE 0 END`,
       }
     }),
+  untrackedTables: () => [],
 }
 
 const reads: DbCatalogReads = {

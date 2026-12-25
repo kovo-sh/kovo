@@ -44,6 +44,7 @@ import {
 import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { attestedShare } from './helpers/live-mount-share.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -221,7 +222,7 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
 
   const stateDir = scratchDir(t, 'kfmi-state-')
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  const exec = { run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s) }
+  const exec = { run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s), readSession: HERMETIC_READS }
   const io: ForkIo = { docker, exec, supervisor }
   const adapter = flavor.engine === 'mysql' ? MYSQL_ADAPTER : MARIADB_ADAPTER
   const live: MysqlLiveConnection = {

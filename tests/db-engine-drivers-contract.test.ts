@@ -21,6 +21,7 @@ import {
 } from '../src/server/runtime/lab/db-engine/stream.ts'
 import type { DbConnection, DbEngine } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const ENGINES: readonly DbEngine[] = ['postgres', 'mysql', 'mariadb', 'sqlite']
 const { postgres, mysql, sqlite } = DRIVERS
@@ -445,7 +446,7 @@ describe('client wire', () => {
       probed.push(bin)
       return bins.includes(bin) ? Promise.resolve('') : Promise.reject(new Error(`no ${bin}`))
     }
-    return { probed, run }
+    return { probed, run, readSession: HERMETIC_READS }
   }
 
   test('resolveMysqlFamilyBin takes the engine’s own spelling first, for each tool', async t => {

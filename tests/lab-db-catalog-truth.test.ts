@@ -15,7 +15,6 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, test } from 'node:test'
 import { type DbCatalogReads, DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
-import { dialectOf } from '../src/server/runtime/lab/db-plant-dialects.ts'
 import {
   insertInto,
   readFrom,
@@ -37,6 +36,7 @@ import { resolveLiveRowOwnership } from '../src/server/runtime/lab/lab-db-row-ow
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer, catalogRows, rowLines } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'lab-db-catalog-truth-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -66,6 +66,7 @@ function sqliteLab(
           return ''
         })
       },
+      readSession: HERMETIC_READS,
     },
   )
   return { plant, file }
@@ -148,7 +149,7 @@ describe('G1: a digest tells every storage class apart', () => {
       const t = buildSchemaGraph(engine, catalogRows(engine, { columns })).tables.get('t')!
       assert.equal(t.columns.get('raw')!.form, 'bytes_hex')
       assert.equal(t.columns.get('plain')!.form, 'text')
-      assert.throws(() => dialectOf(engine).operand('c', 'by_storage_class'), /no per-cell/)
+      assert.throws(() => DRIVERS[engine].sql.column('c', 'by_storage_class'), /no per-cell/)
     }
   })
 })
@@ -247,7 +248,7 @@ describe('G2: the Postgres catalog', () => {
   test('a plain table is read ONLY for its own rows; a partitioned one and an INSERT never are', () => {
     const columns = [pgColumn('billing.items', 'id'), pgColumn('events', 'id', { part: 1 })]
     const graph = buildSchemaGraph('postgres', catalogRows('postgres', { columns }))
-    const d = dialectOf('postgres')
+    const d = DRIVERS.postgres.sql
     assert.equal(readFrom(d, graph, 'billing.items'), 'ONLY "billing"."items"')
     assert.equal(insertInto(d, graph, 'billing.items'), '"billing"."items"')
     assert.equal(readFrom(d, graph, 'events'), '"public"."events"')
@@ -278,6 +279,7 @@ describe('G2: the Postgres catalog', () => {
         memo = Buffer.from(/decode\('([0-9a-f]+)'/.exec(sql)![1]!, 'hex').toString('utf8')
         return ''
       },
+      readSession: HERMETIC_READS,
     })
     const cell = { table: 'items', pk: '1', column: 'memo' }
     const out = await plant.plant({ cell, scope: { kind: 'intra_tenant' } }, signal)

@@ -32,6 +32,7 @@ import {
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
 import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -159,6 +160,7 @@ async function prove(t: TestContext, on: 'live' | 'auto' | 'fork', proof: Proof,
           return printedRows(db, sql)
         })
       },
+      readSession: HERMETIC_READS,
     },
     connections: async () => ({
       conns: [{ engine: 'sqlite', container: 'lab-db', file: live.file }],

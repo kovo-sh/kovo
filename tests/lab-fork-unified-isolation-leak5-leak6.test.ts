@@ -61,6 +61,7 @@ import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const RUN = 'run-leak56'
 const NETWORK = 'kovo-lab-runleak-0011aabb'
@@ -176,7 +177,7 @@ async function booted(
     },
   })
   await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
-  const exec = { run: (argv: readonly string[]) => docker([...argv]) }
+  const exec = { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS }
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
   const template: LabForkTemplate = {
@@ -343,7 +344,7 @@ async function attached(t: TestContext, opts: AttachedOptions) {
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run },
+    exec: { run, readSession: HERMETIC_READS },
     discover: async () => ({ kind: 'discovered', conns: [conn] }),
     supervisor,
     universe,

@@ -10,9 +10,10 @@ import { describe, it } from 'node:test'
 import { DB_PLANT_READ_SQL_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-lab.ts'
 import { DbPlantProtocolError } from '../src/server/runtime/lab/db-engine/stream.ts'
 import { createDbPlant, type DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-server-siblings.ts'
+import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const MIB = 1024 * 1024
 const signal = new AbortController().signal
@@ -53,7 +54,7 @@ function mariadb(columns: readonly Row[], rows: (sql: string) => string) {
     if (sql.includes('information_schema.')) return ''
     return rows(sql)
   }
-  return { statements, exec: { run } }
+  return { statements, exec: { run, readSession: HERMETIC_READS } }
 }
 
 const SCAN = { table: 'notes', columns: ['id', 'body'] } as const

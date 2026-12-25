@@ -33,9 +33,8 @@ import { chmodSync, writeFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { passwordEnv } from './db-engine/stream.ts'
-import { resolveAdminDbConnection } from './lab-db-anchor.ts'
+import { expandServerSiblingDatabases, resolveAdminDbConnection } from './lab-db-anchor.ts'
 import { resolveMysqlFamilyBin } from './db-engine/mysql-mariadb.ts'
-import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
 import { snapshotLivePrimary, type LivePrimarySnapshot } from './lab-fork-live-primary.ts'
 import { assertPlainPath } from './lab-fork-cloned-server.ts'
 import type {
@@ -440,7 +439,7 @@ async function inspectMysqlEngine(input: {
 
 /**
  * Every user database of the server (sorted): the live members' own (the image env's database) and the siblings the
- * engine catalog lists beside them (system schemas excluded there, `lab-db-server-siblings.ts`).
+ * engine catalog lists beside them (system schemas excluded there, `lab-db-anchor.ts`).
  */
 async function userDatabases(
   exec: DbPlantExecutor,

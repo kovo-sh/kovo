@@ -24,6 +24,7 @@ import {
 import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adoption-run.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -64,6 +65,7 @@ function lab(dbFile: string): DbPlantExecutor {
       assert.equal(argv[2], 'sqlite3')
       return runSql(dbFile, argv.at(-1)!)
     },
+    readSession: HERMETIC_READS,
   }
 }
 

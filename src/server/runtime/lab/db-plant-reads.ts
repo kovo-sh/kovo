@@ -5,13 +5,13 @@
  * tagged branches (at most `DB_PLANT_READ_MAX_COMPOUND_TERMS` branches and `DB_PLANT_READ_SQL_MAX_BYTES` of SQL, the
  * one argv string the client receives), so a large schema costs a handful of container spawns instead of one per query. FK-closure walks advance level by level across every start
  * row at once (one batch per level) with the exact first-refusal order of a FIFO walk; the scope verdict over a walked
- * closure is pure. Identifiers are catalog names quoted per engine and every value is hex-encoded by the dialect.
+ * closure is pure. Identifiers are catalog names quoted per engine and every value is hex-encoded by the driver.
  */
 import {
   DB_PLANT_READ_MAX_COMPOUND_TERMS,
   DB_PLANT_READ_SQL_MAX_BYTES,
 } from '../../core/budgets/run-safety-budgets-lab.ts'
-import { DRIVERS } from './db-engine/driver.ts'
+import { type DbEngineSql, DRIVERS, type SqlOperand } from './db-engine/driver.ts'
 import {
   DbPlantProtocolError,
   integerOf,
@@ -19,7 +19,6 @@ import {
   streamQuery,
   type StreamRecord,
 } from './db-engine/stream.ts'
-import type { dialectOf } from './db-plant-dialects.ts'
 import type {
   DbCompositeForeignKey,
   DbForeignKey,
@@ -31,8 +30,6 @@ import type {
   DbTableScan,
   DbTableSchema,
 } from './db-plant.ts'
-
-type Dialect = ReturnType<typeof dialectOf>
 
 /**
  * Text values of `columns` on every row of `table` where any of `keyColumns` matches any of `keys` (`exact`: binary
@@ -50,11 +47,11 @@ export type SelectedRows = (string | null)[][]
 
 /**
  * How a batch renders its selected cells: `text` (the form keys and readbacks carry), or `digest`, whose cells are only
- * ever hashed and tell every storage class apart (`Dialect.digestCell`). Keys match on their text form in both.
+ * ever hashed and tell every storage class apart (`DbEngineSql.digestCell`). Keys match on their text form in both.
  */
 export type CellMode = 'text' | 'digest'
 
-function cellRendererOf(d: Dialect, mode: CellMode): (operand: string) => string {
+function cellRendererOf(d: DbEngineSql, mode: CellMode): (op: SqlOperand) => string {
   switch (mode) {
     case 'text':
       return d.asText
@@ -85,7 +82,7 @@ export type QueryRows = <K extends string>(
  * whose select alone is over the byte ceiling cannot be split and fails fast before any exec.
  */
 export async function readSelectMany(
-  d: Dialect,
+  d: DbEngineSql,
   graph: DbSchemaGraph,
   specs: readonly SelectSpec[],
   query: QueryRows,
@@ -100,7 +97,7 @@ export async function readSelectMany(
     const values = cells.map((alias, i) => {
       const column = s.columns[i]
       const cell =
-        column === undefined ? d.asText('NULL') : cellSql(columnSql(d, graph, s.table, column))
+        column === undefined ? d.asText(d.nullOperand()) : cellSql(columnSql(d, graph, s.table, column))
       return `${cell} AS ${alias}`
     })
     const keyCells = s.keyColumns.map(k => columnSql(d, graph, s.table, k))
@@ -108,7 +105,7 @@ export async function readSelectMany(
     // A multi-key exact match is one binary `IN (...)` per key column (same semantics as `equals` OR-ed per key).
     const where = (
       s.match === 'exact' && more.length > 0
-        ? keyCells.map(k => d.inValues(k, [only, ...more]))
+        ? keyCells.map(k => d.inTuples([k], [[only], ...more.map((key): [string] => [key])]))
         : keyCells.flatMap(k => s.keys.map(key => matches(k, key)))
     ).join(' OR ')
     return `SELECT ${q} AS ${d.ident('q')}, ${values.join(', ')} FROM ${readFrom(d, graph, s.table)} WHERE ${where}`
@@ -154,11 +151,11 @@ function keyParts(
   return parts
 }
 
-/** The dialect predicate of one select match mode. */
+/** The driver's predicate of one select match mode. */
 function matcherOf(
-  d: Dialect,
+  d: DbEngineSql,
   match: SelectSpec['match'],
-): (column: string, value: string) => string {
+): (op: SqlOperand, value: string) => string {
   switch (match) {
     case 'exact':
       return d.equals
@@ -204,7 +201,7 @@ export type KeyBoundsRead = (
 
 /** `MIN` / `MAX` over every row of each table, packed like `readSelectMany` under both engine ceilings. */
 export const keyBoundsReader =
-  (d: Dialect, graph: DbSchemaGraph, query: QueryRows): KeyBoundsRead =>
+  (d: DbEngineSql, graph: DbSchemaGraph, query: QueryRows): KeyBoundsRead =>
   async (specs, signal) => {
     const out: KeyBounds[] = []
     const shape = selectShape(d, graph, 2)
@@ -234,7 +231,7 @@ interface SelectShape {
   readonly wrap: (branches: readonly string[]) => StreamQuery<string>
 }
 
-function selectShape(d: Dialect, graph: DbSchemaGraph, width: number): SelectShape {
+function selectShape(d: DbEngineSql, graph: DbSchemaGraph, width: number): SelectShape {
   const { streamRows } = DRIVERS[graph.engine].sql
   const cellKeys = Array.from({ length: width }, (_, i) => `c${i}`)
   const row = Object.fromEntries(['q', ...cellKeys].map(key => [key, `b.${d.ident(key)}`]))
@@ -430,12 +427,12 @@ function tableSchemaOf(graph: DbSchemaGraph, table: string): DbTableSchema {
   return schema
 }
 
-/** The graph's table `table` as SQL reads, updates or deletes from it (`Dialect.readFrom`). */
-export const readFrom = (d: Dialect, graph: DbSchemaGraph, table: string): string =>
+/** The graph's table `table` as SQL reads, updates or deletes from it (`DbEngineSql.readFrom`). */
+export const readFrom = (d: DbEngineSql, graph: DbSchemaGraph, table: string): string =>
   d.readFrom(tableSchemaOf(graph, table).relation)
 
-/** The graph's table `table` as SQL inserts into it (`Dialect.insertInto`). */
-export const insertInto = (d: Dialect, graph: DbSchemaGraph, table: string): string =>
+/** The graph's table `table` as SQL inserts into it (`DbEngineSql.insertInto`). */
+export const insertInto = (d: DbEngineSql, graph: DbSchemaGraph, table: string): string =>
   d.insertInto(tableSchemaOf(graph, table).relation)
 
 /** Why a read claiming EVERY row of the database covers less (tables the session may not read), or null. */
@@ -444,12 +441,17 @@ export const unreadableTablesOf = (graph: DbSchemaGraph): string | null =>
     ? null
     : `unreadable_tables:${[...graph.unreadableTables].sort().join(',')}`
 
-/** `column` of `table` as the operand the dialect's text forms and comparisons take (`DbColumnSchema.form`). */
-export function columnSql(d: Dialect, graph: DbSchemaGraph, table: string, column: string): string {
+/** `column` of `table` as the operand the driver's text forms and comparisons take (`DbColumnSchema.form`). */
+export function columnSql(
+  d: DbEngineSql,
+  graph: DbSchemaGraph,
+  table: string,
+  column: string,
+): SqlOperand {
   const schema = tableSchemaOf(graph, table).columns.get(column)
   if (schema === undefined)
     throw new Error(`lab db plant: ${JSON.stringify([table, column])} is no column of the graph`)
-  return d.operand(d.ident(column), schema.form)
+  return d.column(column, schema.form)
 }
 
 export const rowKey = (row: DbRowRef): string => JSON.stringify([row.table, row.pk])

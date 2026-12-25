@@ -13,7 +13,6 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
-import { dialectOf } from '../src/server/runtime/lab/db-plant-dialects.ts'
 import {
   createDbPlant,
   type DbConnection,
@@ -24,6 +23,7 @@ import { digestDbScope } from '../src/server/runtime/lab/db-row-digest-stream.ts
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer, rowLines, sqliteOfPostgres } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'r5-lab-db-core-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -59,6 +59,7 @@ function sqlitePlant(
           return ''
         })
       },
+      readSession: HERMETIC_READS,
     },
   )
 }
@@ -133,17 +134,17 @@ describe('R5C-01: binary primary keys', () => {
   test('server catalogs attest the binary types; only a binary column reads as hex', () => {
     const types = "('binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob')"
     for (const engine of ['mysql', 'mariadb'] as const) {
-      const d = dialectOf(engine)
+      const d = DRIVERS[engine].sql
       const { reads } = DRIVERS[engine].catalog
       assert.ok(reads.kind === 'any_release')
       assert.ok(reads.reads.columns.sql.includes(`WHEN c.DATA_TYPE IN ${types} THEN 'bytes_hex'`))
-      assert.equal(d.operand('`id`', 'bytes_hex'), 'LOWER(HEX(`id`))')
-      assert.equal(d.operand('`id`', 'text'), '`id`')
+      assert.equal(d.column('id', 'bytes_hex').sql, 'LOWER(HEX(`id`))')
+      assert.equal(d.column('id', 'text').sql, '`id`')
     }
-    const pg = dialectOf('postgres')
+    const pg = DRIVERS.postgres.sql
     assert.ok(pgReads.columns.sql.includes("CASE WHEN ty.typname = 'bytea' THEN 'bytes_hex'"))
-    assert.equal(pg.operand('"id"', 'bytes_hex'), `encode("id", 'hex')`)
-    assert.equal(pg.operand('"id"', 'text'), '"id"')
+    assert.equal(pg.column('id', 'bytes_hex').sql, `encode("id", 'hex')`)
+    assert.equal(pg.column('id', 'text').sql, '"id"')
   })
 
   test('a mysql read of a BINARY(16) key selects and matches its hex', async () => {
@@ -169,6 +170,7 @@ describe('R5C-01: binary primary keys', () => {
         log.push(sql)
         return rowLines([{ q: 0, c0: 'one' }])
       },
+      readSession: HERMETIC_READS,
     })
     await plant.readback({ table: 'docs', pk: KEY_A, column: 'body' }, signal)
     await plant.lookupKeys([{ table: 'docs', columns: ['body'], values: ['one'] }], signal)
@@ -272,6 +274,7 @@ describe('R5C-02 / R5C-06: the Postgres catalog', () => {
           db.close()
         }
       },
+      readSession: HERMETIC_READS,
     }
     return { plant: createDbPlant(server('postgres'), executor), billing }
   }

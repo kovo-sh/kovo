@@ -25,6 +25,7 @@ import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { FORK_ALIVE, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const ORIGIN = 'http://127.0.0.1:4021'
 const PERSONAS = attestedPersonas([
@@ -99,6 +100,7 @@ const forkDbPortOf = (files: readonly string[]) =>
         runFakeSqlite3Cli(argv, dir, (db, sql) => {
           return printedRows(db, sql)
         }),
+      readSession: HERMETIC_READS,
     },
     connections: async () => ({
       conns: files.map((file, i) => ({

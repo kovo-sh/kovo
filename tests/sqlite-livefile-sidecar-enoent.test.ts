@@ -55,6 +55,7 @@ import {
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const RUN = 'run-p34'
 const NETWORK = 'app-a_default'
@@ -183,7 +184,7 @@ async function attached(t: TestContext, gone: readonly string[]) {
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run: (argv, s) => docker([...argv], s) },
+    exec: { run: (argv, s) => docker([...argv], s), readSession: HERMETIC_READS },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
     supervisor: new ContainerSupervisor({ docker, stateDir: b.dir, ownerPid: process.pid }),
     universe,
@@ -255,7 +256,7 @@ async function booted(t: TestContext, gone: readonly string[]) {
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run: (argv, s) => docker([...argv], s) },
+    exec: { run: (argv, s) => docker([...argv], s), readSession: HERMETIC_READS },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
     supervisor,
     universe,
@@ -331,7 +332,7 @@ test('a PostgreSQL server clone tolerates no vanished journal', async t => {
       servers: [{ container: LIVE_PG.container, aliases: ['db'] }],
     })
     const docker = b.edge(argv => engine.answer(argv) ?? '')
-    const exec = { run: async (argv: readonly string[]) => engine.answer(argv) ?? '' }
+    const exec = { run: async (argv: readonly string[]) => engine.answer(argv) ?? '', readSession: HERMETIC_READS }
     const supervisor = new ContainerSupervisor({ docker, stateDir: b.dir, ownerPid: process.pid })
     const live = { live: LIVE_PG, networkName: NETWORK, fronts: () => [], signal: signal() }
     const spec = await inspectClonedServerSpec(PG_ADAPTER, exec, live)

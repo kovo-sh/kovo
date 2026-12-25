@@ -20,6 +20,7 @@ import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import type { ProveEvidenceBinding } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'pmr-85445-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -47,6 +48,7 @@ const exec: DbPlantExecutor = {
       db.close()
     }
   },
+  readSession: HERMETIC_READS,
 }
 
 /** The two fields `roundLabPersonasOf` reads off the core (personas + the run's fact-log custody). */

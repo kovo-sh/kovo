@@ -26,6 +26,7 @@ import { createCodingProveHost } from '../../src/server/verify/coding-prove/prov
 import { listenDisposable } from './disposable.ts'
 import { printedRows, runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
+import { HERMETIC_READS } from './hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -159,6 +160,7 @@ function sqliteExecutor(): DbPlantExecutor {
       assertSandboxRuleArgv(argv, 'lab')
       return runFakeSqlite3Cli(argv, dir, printedRows)
     },
+    readSession: HERMETIC_READS,
   }
 }
 

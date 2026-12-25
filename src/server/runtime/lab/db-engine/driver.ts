@@ -13,6 +13,7 @@ import type {
   DbEngine,
   DbPlantExecutor,
   DbRelation,
+  DbSchemaGraph,
 } from '../db-plant.ts'
 import type { SqliteAccess, SqliteClient } from '../db-plant-sqlite-client.ts'
 import { MYSQL_MARIADB_DRIVER } from './mysql-mariadb.ts'
@@ -110,6 +111,8 @@ export interface DbSequenceCatalog {
   readonly sql: string
   /** The counters of `sql`'s whole stdout. */
   countersOf(stdout: string): DbSequenceCounter[]
+  /** The tables of `graph` whose integer keys the engine allocates with no counter to raise, given those `tracked` name. */
+  untrackedTables(graph: DbSchemaGraph, tracked: ReadonlySet<string>): string[]
 }
 
 /** The catalog reads of one engine release. `seq` orders the components of a multi-column key. */

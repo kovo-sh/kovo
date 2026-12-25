@@ -47,11 +47,6 @@ import {
   type DbPlantRefusal,
   type DbSchemaGraph,
 } from './db-plant.ts'
-import {
-  catalogDatabaseConnections,
-  connKey,
-  expandServerSiblingDatabases,
-} from './lab-db-server-siblings.ts'
 import { randomSequenceFloorBase, type SequenceFloorReport } from './db-plant-sequence-floor.ts'
 import {
   discoverSqliteFiles,
@@ -61,9 +56,12 @@ import {
 } from './lab-db-discovery.ts'
 import { sealPlantedRow, type PersonaPlantedRow } from '../../../domain/persona.ts'
 import {
+  catalogDatabaseConnections,
+  connKey,
   declaredServerEngine,
   type ContainerMeta,
   dsnAliasAnchors,
+  expandServerSiblingDatabases,
   inspectContainerMeta,
   type LabDbGap,
   type LabDbGapReason,

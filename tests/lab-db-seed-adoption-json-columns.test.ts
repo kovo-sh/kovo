@@ -19,6 +19,7 @@ import { createDbPlant, type DbConnection } from '../src/server/runtime/lab/db-p
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { runSqliteAdopt } from './helpers/db-plant-adopt-sqlite-harness.ts'
 import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -132,6 +133,7 @@ function scriptedJsonPlant(conn: DbConnection, log: string[]) {
       if (scripted !== null) return scripted
       return rowLines([{ q: 0, c0: '8101' }])
     },
+    readSession: HERMETIC_READS,
   })
 }
 

@@ -37,6 +37,7 @@ import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-ide
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -97,6 +98,7 @@ function sqliteExecutor(): DbPlantExecutor {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 

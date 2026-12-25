@@ -19,6 +19,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { rowLines } from './helpers/db-row-stream.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const signal = new AbortController().signal
@@ -46,6 +47,7 @@ function sqliteExec(file: string, writes: string[]): DbPlantExecutor {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 
@@ -182,6 +184,7 @@ function scripted(
       writes.push(sql)
       return ''
     },
+    readSession: HERMETIC_READS,
   }
   return { exec, writes, reads }
 }

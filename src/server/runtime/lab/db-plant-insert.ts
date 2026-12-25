@@ -22,8 +22,8 @@
  * key of a table already holding the owner's row refuses the table as `unique_fk_1to1` (a 1:1 table never gets a second row).
  */
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
+import type { DbEngineSql } from './db-engine/driver.ts'
 import { DbPlantProtocolError } from './db-engine/stream.ts'
-import type { dialectOf } from './db-plant-dialects.ts'
 import {
   type Closure,
   columnSql,
@@ -55,8 +55,6 @@ import type {
   DbPlantScope,
   DbSchemaGraph,
 } from './db-plant.ts'
-
-type Dialect = ReturnType<typeof dialectOf>
 
 const CANARY_PREFIX = 'kovo_tc_'
 /** Reserved never-deliverable domain of an `email` canary: the kernel mint grammar's own (`formatted-canary-custody`). */
@@ -146,13 +144,13 @@ export function canaryFormatOf(column: DbColumnSchema): ColumnCanaryFormat | nul
 }
 
 /** The SQL literal writing `plaintext` (minted in `format`) into its column: engine-typed for a uuid / json column. */
-export function canaryCellSql(d: Dialect, format: ColumnCanaryFormat, plaintext: string): string {
+export function canaryCellSql(d: DbEngineSql, format: ColumnCanaryFormat, plaintext: string): string {
   switch (format) {
     case 'raw_token':
     case 'bounded_text':
     case 'slug':
     case 'email':
-      return d.text(plaintext)
+      return d.literal(plaintext)
     case 'uuid_v4':
       return d.typed('UUID', plaintext)
     case 'json_string':
@@ -214,7 +212,7 @@ type NonKeyRole = 'unique' | 'plain'
  * text guess).
  */
 function fillOf(
-  d: Dialect,
+  d: DbEngineSql,
   c: DbColumnSchema,
   key:
     | { readonly kind: 'key'; readonly textShape: TextKeyShape | null }
@@ -231,14 +229,14 @@ function fillOf(
       case 'text': {
         if (key.textShape === null) throw new Error('lab db plant: a text key was never shaped')
         const textKey = mintTextKey(key.textShape)
-        return fits(textKey.length) ? value(d.text(textKey)) : UNSATISFIABLE
+        return fits(textKey.length) ? value(d.literal(textKey)) : UNSATISFIABLE
       }
       default:
         return UNSATISFIABLE
     }
   switch (c.valueClass) {
     case 'text': {
-      const canary = fits(plaintext.length) ? d.text(plaintext) : null
+      const canary = fits(plaintext.length) ? d.literal(plaintext) : null
       switch (key.role) {
         case 'unique':
           return canary === null ? template(null) : value(canary)
@@ -266,9 +264,9 @@ function fillOf(
   }
 }
 
-/** What the batched insert needs from the port: its dialect, batched reads, one write exec, and the ledger. */
+/** What the batched insert needs from the port: its engine's SQL, batched reads, one write exec, and the ledger. */
 export interface InsertOwnedHost {
-  readonly d: Dialect
+  readonly d: DbEngineSql
   readonly graph: DbSchemaGraph
   readonly read: ReadMany
   /** Batched smallest / largest existing keys (the grammar a fresh text primary key takes). */
@@ -445,7 +443,7 @@ interface InsertPlan {
 
 /** The INSERT's plan (with its minted canary), or why the table refuses. */
 function planOf(
-  d: Dialect,
+  d: DbEngineSql,
   graph: DbSchemaGraph,
   req: DbInsertRequest,
   owners: ReadonlyMap<string, Closure>,
@@ -521,7 +519,7 @@ function planOf(
 
 /** The plan's full cell map: templated columns copy `sibling`'s value verbatim, else their orphan fill (null: refuse). */
 function cellsOf(
-  d: Dialect,
+  d: DbEngineSql,
   graph: DbSchemaGraph,
   req: DbInsertRequest,
   plan: InsertPlan,
@@ -553,7 +551,7 @@ function cellsOf(
  * Such a copy takes this row's canary (a text column it fits; else NULL), so no canary ever lands in two rows.
  */
 function siblingCopy(
-  d: Dialect,
+  d: DbEngineSql,
   name: string,
   c: DbColumnSchema,
   plaintext: string,
@@ -561,11 +559,11 @@ function siblingCopy(
 ): string {
   const cell = d.ident(name)
   if (c.valueClass !== 'text' && c.valueClass !== 'uuid' && c.valueClass !== 'json') return cell
-  const text = d.asText(cell)
-  const hits = [`${CANARY_PREFIX}%`, `@${MINT_DOMAIN}%`].map(t => `${text} LIKE ${d.text(`%${t}`)}`)
-  if (ledger.length > 0) hits.push(`${text} IN (${ledger.map(v => d.text(v)).join(', ')})`)
+  const text = d.asText(d.column(name, c.form))
+  const hits = [`${CANARY_PREFIX}%`, `@${MINT_DOMAIN}%`].map(t => `${text} LIKE ${d.literal(`%${t}`)}`)
+  if (ledger.length > 0) hits.push(`${text} IN (${ledger.map(v => d.literal(v)).join(', ')})`)
   const fits = c.valueClass === 'text' && (c.maxLength === null || c.maxLength >= plaintext.length)
-  return `CASE WHEN ${hits.join(' OR ')} THEN ${fits ? d.text(plaintext) : 'NULL'} ELSE ${cell} END`
+  return `CASE WHEN ${hits.join(' OR ')} THEN ${fits ? d.literal(plaintext) : 'NULL'} ELSE ${cell} END`
 }
 
 /** Rows of `planned` located by their canary (exactly one key each); every other request gets its refusal. */

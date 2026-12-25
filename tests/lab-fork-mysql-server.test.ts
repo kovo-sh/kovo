@@ -54,6 +54,7 @@ import type {
   MysqlForkWriteRefusals,
 } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues } from './helpers/pg-fork-server-engine.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const NET = 'app-a_default'
 const DB = 'app-a-db-1'
@@ -80,7 +81,7 @@ function harness(t: TestContext, engine: ReturnType<typeof mysqlForkEngine>) {
       throw new Error(`engine: exec failed: ${args.join(' ')}`)
     return out ?? ''
   }
-  const exec = { run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s) }
+  const exec = { run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s), readSession: HERMETIC_READS }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const io: ForkIo = { docker, exec, supervisor }
   return { io, exec, calls, stateDir }

@@ -40,6 +40,7 @@ import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/pr
 import { FORK_ALIVE } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-wire-pin-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -272,7 +273,7 @@ describe('every SQLite client rung holds a real snapshot transaction', () => {
       const client = createSqlClient(conn, startup)
       assert.equal(await client.run('SELECT 1', 'read', live()), 'x\n')
       await assert.rejects(client.readSnapshot(live(), body), /startup_one_shot/)
-      assert.equal(await createSqlClient(conn, { run }).readSnapshot(live(), body), 'x\n')
+      assert.equal(await createSqlClient(conn, { run, readSession: HERMETIC_READS }).readSnapshot(live(), body), 'x\n')
     }
   })
 })
@@ -280,7 +281,7 @@ describe('every SQLite client rung holds a real snapshot transaction', () => {
 it("a caller waiting on another caller's client probe aborts at once", async () => {
   const gate = Promise.withResolvers<string>()
   const conn = { engine: 'sqlite', container: 'app-a', file: '/data/a.db' } as const
-  const run = sqlRunner(conn, { run: () => gate.promise })
+  const run = sqlRunner(conn, { run: () => gate.promise, readSession: HERMETIC_READS })
   const probing = run('SELECT 1', 'read', live())
   const waiter = new AbortController()
   const waiting = run('SELECT 2', 'read', waiter.signal)

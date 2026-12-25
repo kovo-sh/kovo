@@ -65,6 +65,7 @@ import {
   unsettled,
 } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { boundForkUniverse, pooledLaunch } from './helpers/fork-db-ports.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 // One opt-in for the whole file: its tests run concurrently.
 const optIn = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -149,7 +150,7 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
   })
   const io = {
     docker: dockerOf(t, shim),
-    exec: { run: shim.run },
+    exec: { run: shim.run, readSession: HERMETIC_READS },
     supervisor: supervisorOf(t, shim),
   }
   const template = { present: true, origin: ORIGIN }
@@ -287,7 +288,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     }
     const outcomes = ['unsettled', 'failed', 'ready'] as const
     let starts = 0
-    const exec = { run: () => assert.fail('no engine command') }
+    const exec = { run: () => assert.fail('no engine command'), readSession: HERMETIC_READS }
     const state = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
       ...{ s0: new S0Ledger(), originOf: () => ORIGIN, label: 'lab fork', now: () => 0, exec },
       primaryIdOf: () => undefined,
@@ -688,7 +689,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       watchForkSensors: async () => async () => undefined,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
-      exec: { run: shim.run },
+      exec: { run: shim.run, readSession: HERMETIC_READS },
       discover: () => assert.fail('no discovery without a template'),
       supervisor: supervisorOf(t, shim),
       universe: NO_UNIVERSE,
@@ -720,7 +721,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       watchForkSensors: async () => async () => undefined,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
-      exec: { run: shim.run },
+      exec: { run: shim.run, readSession: HERMETIC_READS },
       discover: async () => {
         if (conns === null) return assert.fail('no discovery without a primary')
         return { kind: 'discovered', conns }
@@ -957,7 +958,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       watchForkSensors: async () => async () => undefined,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
-      exec: { run: shim.run },
+      exec: { run: shim.run, readSession: HERMETIC_READS },
       discover: async () => discover(++discoveries, shim),
       supervisor: supervisorOf(t, shim),
       universe: NO_UNIVERSE,
@@ -1212,7 +1213,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     const [web, cache] = [serviceOf(full, 'web'), serviceOf(full, 'cache')]
     for (const query of ['host=db', 'socket=/run/mysqld/mysqld.sock']) {
       const env = [`DATABASE_URL=mysql://app:s3cret@cache/app?${query}`]
-      const exec = { run: dockerShim(t, { ...full, containers: [{ ...web, env }, cache] }).run }
+      const exec = { run: dockerShim(t, { ...full, containers: [{ ...web, env }, cache] }).run, readSession: HERMETIC_READS }
       const meta = await inspectContainerMeta(exec, web.id, t.signal)
       const { anchored, gaps } = await dsnAliasAnchors(exec, [meta ?? assert.fail()], t.signal)
       assert.deepEqual([anchored, gaps.map(g => g.reason)], [[], ['dsn_unread']], query)
@@ -1230,7 +1231,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       ['/usr/local/bin:/usr/bin', []],
     ] as const) {
       const env = [`DB_DSN=${value}`]
-      const exec = { run: dockerShim(t, { ...full, containers: [{ ...web, env }, cache] }).run }
+      const exec = { run: dockerShim(t, { ...full, containers: [{ ...web, env }, cache] }).run, readSession: HERMETIC_READS }
       const meta = await inspectContainerMeta(exec, web.id, t.signal)
       const { anchored, gaps } = await dsnAliasAnchors(exec, [meta ?? assert.fail()], t.signal)
       assert.deepEqual([anchored, gaps.map(g => g.reason)], [[], reasons], value)
@@ -1344,7 +1345,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
   test('SQLite discovery walks every tmpfs target, and /dev/shm unless the engine mounts none', async t => {
     const web = bootedContainer('web', { tmpfs: { '/tmp': 'rw,size=64m', '/run/app/': '' } })
     const shim = dockerShim(t, bootedTopology(web))
-    const meta = await inspectContainerMeta({ run: shim.run }, web.id, t.signal)
+    const meta = await inspectContainerMeta({ run: shim.run, readSession: HERMETIC_READS }, web.id, t.signal)
     assert.ok(meta !== null)
     const roots: string[][] = []
     const exec = {
@@ -1352,6 +1353,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
         roots.push(argv.slice(3, argv.indexOf('-xdev')))
         return '/tmp/app.db\n'
       },
+      readSession: HERMETIC_READS,
     }
     const found = { kind: 'files', files: ['/tmp/app.db'], unsearchable: [] }
     assert.deepEqual(await discoverSqliteFiles(meta, exec, t.signal), found)

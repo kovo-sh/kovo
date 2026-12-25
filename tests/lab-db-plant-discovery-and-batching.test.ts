@@ -34,6 +34,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer, rowLines, sqliteOfPostgres } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -93,6 +94,7 @@ describe('batched SQL execution', () => {
         assert.equal(argv[2], 'sqlite3', JSON.stringify(argv))
         return runSqlite(dbFile, argv.at(-1)!)
       },
+      readSession: HERMETIC_READS,
     }
     const outcome = await runLabDbPlantStartup({
       exec,
@@ -205,6 +207,7 @@ describe('SQLite volume and placeholder discovery', () => {
         if (file === undefined) throw new Error(`unable to open database "${argv.at(-2)}"`)
         return runSqlite(file, argv.at(-1)!)
       },
+      readSession: HERMETIC_READS,
     }
     const outcome = await runLabDbPlantStartup({
       exec,
@@ -243,6 +246,7 @@ describe('SQLite volume and placeholder discovery', () => {
         if (argv[2] === 'find') return ''
         throw new Error(`unexpected ${argv.join(' ')}`)
       },
+      readSession: HERMETIC_READS,
     }
     const outcome = await runLabDbPlantStartup({
       exec,
@@ -302,6 +306,7 @@ describe('multi-database Postgres', () => {
         )
         return runSqlite(appDb, sqliteOfPostgres(sql))
       },
+      readSession: HERMETIC_READS,
     }
     const outcome = await runLabDbPlantStartup({
       exec,

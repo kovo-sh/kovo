@@ -18,6 +18,7 @@ import {
 } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { catalogAnswer } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -100,6 +101,7 @@ function engine(ctrs: Readonly<Record<string, FakeCtr>>, log: string[][]): DbPla
       }
       throw new Error(`Docker command failed (exec): ${cmd} not found`)
     },
+    readSession: HERMETIC_READS,
   }
 }
 

@@ -13,6 +13,7 @@ import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-unive
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { resolveLiveLabLogContext } from '../src/server/runtime/lab/target-log-discovery.ts'
 import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const signal = AbortSignal.timeout(10_000)
 const CTR = 'kovo-lab-db-0011aabbcc'
@@ -55,6 +56,7 @@ function server(
           .map(n => ({ n })),
       )
     },
+    readSession: HERMETIC_READS,
   }
   return { exec, sqlArgvs }
 }

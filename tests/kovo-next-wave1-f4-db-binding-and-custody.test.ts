@@ -28,6 +28,7 @@ import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/p
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -68,6 +69,7 @@ describe('lab DB locate: per-database isolation and named failures', () => {
         return printedRows(db, sql)
       })
     },
+    readSession: HERMETIC_READS,
   })
   const conn = (file: string, container: string): DbConnection => ({
     engine: 'sqlite',

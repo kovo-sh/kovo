@@ -30,6 +30,7 @@ import {
   selectForkDbConnections,
 } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const LIVE: DbConnection = {
   engine: 'postgres',
@@ -247,6 +248,7 @@ function bootedLab(docs: Readonly<Record<string, readonly unknown[] | null>>) {
       if (argv[0] === 'inspect') return JSON.stringify(docs[argv.at(-1)!] ?? null)
       return assert.fail(`unexpected engine argv ${argv.join(' ')}`)
     },
+    readSession: HERMETIC_READS,
   }
   return { exec, calls }
 }

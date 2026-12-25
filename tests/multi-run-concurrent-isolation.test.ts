@@ -51,6 +51,7 @@ import { resolveRunScratchRoot } from '../src/server/runtime/sandbox/worker-back
 import { Store } from '../src/server/store.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -388,6 +389,7 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
   const docker: DockerRunner = async args => engine.answer(args) ?? ''
   const exec = {
     run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')),
+    readSession: HERMETIC_READS,
   }
   const io = {
     docker,

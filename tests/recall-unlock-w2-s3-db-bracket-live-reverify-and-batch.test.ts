@@ -45,6 +45,7 @@ import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'w2-s3-db-bracket-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -59,6 +60,7 @@ const exec: DbPlantExecutor = {
       db.close()
     }
   },
+  readSession: HERMETIC_READS,
 }
 
 const PERSONAS: readonly LabPlantPersona[] = [

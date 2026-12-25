@@ -1,5 +1,5 @@
 /** SQLite's driver (`driver.ts`), over the table-valued pragmas and the client ladder of `db-plant-sqlite-client.ts`. */
-import type { DbConnection, DbPlantExecutor } from '../db-plant.ts'
+import type { DbConnection, DbPlantExecutor, DbSchemaGraph } from '../db-plant.ts'
 import {
   sqliteClientArgv,
   sqliteScriptFrame,
@@ -156,6 +156,20 @@ const SQLITE_TABLES_PRE_3_37: TableList = {
   counters: "m.type = 'table' AND m.name = 'sqlite_sequence'",
 }
 
+/** The rowid-alias tables (a single-column key declared exactly `INTEGER`) no `sqlite_sequence` row tracks. */
+function untrackedRowids(graph: DbSchemaGraph, tracked: ReadonlySet<string>): string[] {
+  const untracked: string[] = []
+  for (const [table, schema] of graph.tables) {
+    const [pk, ...rest] = schema.primaryKey
+    const rowidAlias =
+      pk !== undefined &&
+      rest.length === 0 &&
+      schema.columns.get(pk)?.declaredType.toUpperCase() === 'INTEGER'
+    if (rowidAlias && !tracked.has(table)) untracked.push(table)
+  }
+  return untracked
+}
+
 /** The `sqlite_sequence` row of every app table: the largest key an `AUTOINCREMENT` table ever allocated. */
 function sequencesOver(tables: TableList): DbSequenceCatalog {
   const rows = streamQuery(
@@ -182,6 +196,7 @@ function sequencesOver(tables: TableList): DbSequenceCatalog {
             `WHERE name = ${literal(table)} AND seq < ${target - 1n}`,
         }
       }),
+    untrackedTables: untrackedRowids,
   }
 }
 

@@ -32,6 +32,7 @@ import type { LabSeedAdoptionRow } from '../src/server/runtime/lab/lab-db-seed-a
 import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adoption-run.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -78,6 +79,7 @@ function lab(dbFile: string, sidecar: Sidecar = 'none'): DbPlantExecutor {
       assert.equal(argv[2], 'sqlite3')
       return runSql(dbFile, argv.at(-1)!)
     },
+    readSession: HERMETIC_READS,
   }
 }
 
@@ -260,6 +262,7 @@ describe('4. an unsearchable sidecar directory', () => {
         assertSandboxRuleArgv(argv, 'lab')
         return sidecarExec(argv.slice(2), 'eacces_attested')
       },
+      readSession: HERMETIC_READS,
     }
     assert.deepEqual(await discoverSqliteFiles(meta, exec, signal), {
       kind: 'files',

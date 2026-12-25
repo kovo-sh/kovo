@@ -30,6 +30,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { FORWARDER_CLOSE_GRACE_MS } from '../src/server/runtime/sandbox/container-supervisor-reaper.ts'
 import { loopbackSensorDaemon } from './helpers/kovo-sensor-bpf-loopback.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const RUN = 'run-pool-a'
 const never = (): AbortSignal => new AbortController().signal
@@ -205,7 +206,7 @@ function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
     /** Keep one DB call open on the fork, as a snapshot port does mid-round. */
     query(fork: Fork): Promise<string> {
       const exec = forkBoundExecutor(
-        { run: (_argv, signal) => abortable(signal, reading(fork.forkId)) },
+        { run: (_argv, signal) => abortable(signal, reading(fork.forkId)), readSession: HERMETIC_READS },
         fork.lifetime,
       )
       return exec.run(['exec', fork.forkId, 'psql'], never())
@@ -316,7 +317,7 @@ test('a lifetime runs each hook once, late ones at once, and reports a failed on
 
 test('a DB client that outlives its kill holds the removal for the grace only, and is reported', async () => {
   const scope = openForkLifetime('f', async () => ({ kind: 'gone', faults: [] }))
-  const exec = forkBoundExecutor({ run: () => new Promise<string>(() => {}) }, scope)
+  const exec = forkBoundExecutor({ run: () => new Promise<string>(() => {}), readSession: HERMETIC_READS }, scope)
   void exec.run(['exec', 'kovo-lab-pg-a', 'psql'], never())
   const outcome = await scope.close()
   assert.ok(outcome.kind === 'gone')

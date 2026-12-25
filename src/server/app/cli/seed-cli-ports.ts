@@ -500,7 +500,10 @@ export function createSeedLabPort(input: {
         ),
         browser: SEED_BROWSER_UNAVAILABLE,
         dbPlant: composeLabDbPlantPort(
-          { run: (argv, s) => docker.output([...argv], s) },
+          {
+            run: (argv, s) => docker.output([...argv], s),
+            readSession: { kind: 'startup_one_shot' },
+          },
           boot.composeProject,
           'docker',
           bridgePeers,

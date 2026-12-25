@@ -101,34 +101,23 @@ const bigMin = (a: bigint, b: bigint): bigint => (a < b ? a : b)
 
 // ------------------------------------------------------------------------------------------------ catalogs
 
-/** The rowid-alias tables no `sqlite_sequence` row tracks (reported, never raised). */
-function untrackedRowids(graph: DbSchemaGraph, tracked: ReadonlySet<string>): SequenceSkip[] {
-  const untracked: SequenceSkip[] = []
-  for (const [table, schema] of [...graph.tables].sort(([a], [b]) => a.localeCompare(b))) {
-    const [pk, ...rest] = schema.primaryKey
-    // The SQLite rowid alias: a single-column key declared exactly `INTEGER`.
-    const rowidAlias =
-      pk !== undefined &&
-      rest.length === 0 &&
-      schema.columns.get(pk)?.declaredType.toUpperCase() === 'INTEGER'
-    if (rowidAlias && !tracked.has(table))
-      untracked.push({ sequence: table, reason: 'sqlite_rowid_untracked', detail: null })
-  }
-  return untracked
-}
-
 /** The database's counters, and the integer keys no counter tracks. */
 async function countersOf(
   io: SequenceFloorIo,
   signal: AbortSignal,
 ): Promise<{ counters: DbSequenceCounter[]; untracked: SequenceSkip[] }> {
-  const { present, sql, countersOf: decode } = await io.catalog(signal)
+  const catalog = await io.catalog(signal)
+  const { present, sql } = catalog
   const stored =
     present === null ||
     decodeStreamQuery(present, await io.read(present.sql, signal), 'sequences_present').length > 0
-  const counters = stored ? decode(await io.read(sql, signal)) : []
+  const counters = stored ? catalog.countersOf(await io.read(sql, signal)) : []
   const tracked = new Set(counters.map(c => c.sequence))
-  return { counters, untracked: io.engine === 'sqlite' ? untrackedRowids(io.graph, tracked) : [] }
+  const untracked = catalog
+    .untrackedTables(io.graph, tracked)
+    .sort((a, b) => a.localeCompare(b))
+    .map((sequence): SequenceSkip => ({ sequence, reason: 'sqlite_rowid_untracked', detail: null }))
+  return { counters, untracked }
 }
 
 function keyColumnOf({ engine, graph }: SequenceFloorIo, counter: DbSequenceCounter): KeyColumn {

@@ -37,6 +37,7 @@ import { openPrimedStore } from './helpers/store-template.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 const LIVE_ROUND = { fork: newSharedRoundForkLedger() }
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -89,6 +90,7 @@ function sqliteExecutor(): DbPlantExecutor {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 

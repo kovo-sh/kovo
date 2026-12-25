@@ -470,6 +470,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       if (out.truncated) throw new Error(`engine output past ${TARGET_LOG_READ_MAX_BYTES} bytes`)
       return out.bytes.toString('utf8')
     },
+    readSession: { kind: 'startup_one_shot' },
   }
   const arms = createSqlLogArms(exec, input.stateDir)
   /** The target's facts, shared by concurrent reads (a failed discovery is retried by the next one). */

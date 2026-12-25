@@ -37,7 +37,7 @@ import {
   type DbPlant,
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
-import { dialectOf } from '../src/server/runtime/lab/db-plant-dialects.ts'
+import { type DbEngineSql, DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
 import { locateDbCanaries } from '../src/server/runtime/lab/db-row-canary-locate.ts'
 import type { CanaryLocation } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { resolveIdentities } from '../src/server/runtime/lab/lab-db-plant-identity.ts'
@@ -49,6 +49,7 @@ import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-ide
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -72,6 +73,7 @@ function sqliteExecutor(log: string[] = []): DbPlantExecutor {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 
@@ -190,19 +192,20 @@ describe('G8: resolveExact reads one key lookup per table over every value', () 
     assert.ok(requests < 12 * 2 * 15, `${requests} lookup requests`)
   })
 
-  it('inValues is one binary-exact IN (...) on every engine, matching equals', () => {
-    const vs = ['a@x.test', "o'b"] as const
-    const pg = dialectOf('postgres').inValues('"email"', vs)
+  it('a one-column inTuples is one binary-exact IN (...) on every engine, matching equals', () => {
+    const inEmails = (d: DbEngineSql): string =>
+      d.inTuples([d.column('email', 'text')], [['a@x.test'], ["o'b"]])
+    const pg = inEmails(DRIVERS.postgres.sql)
     assert.match(
       pg,
       /^CAST\("email" AS text\) COLLATE "C" IN \(convert_from\(decode\('[0-9a-f]+', 'hex'\), 'UTF8'\), /,
     )
-    const my = dialectOf('mysql').inValues('`email`', vs)
+    const my = inEmails(DRIVERS.mysql.sql)
     assert.match(
       my,
       /^CAST\(CAST\(`email` AS CHAR\) AS BINARY\) IN \(CAST\(X'[0-9a-f]+' AS BINARY\), /,
     )
-    const lite = dialectOf('sqlite').inValues('"email"', vs)
+    const lite = inEmails(DRIVERS.sqlite.sql)
     assert.match(
       lite,
       /^\(CASE .* ELSE CAST\("email" AS TEXT\) END\) COLLATE BINARY IN \(CAST\(X'[0-9a-f]+' AS TEXT\), /,

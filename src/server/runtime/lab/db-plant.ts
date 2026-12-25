@@ -31,7 +31,6 @@
  */
 import { type DbCatalogReads, DRIVERS } from './db-engine/driver.ts'
 import { DbPlantProtocolError, decodeStreamQuery, textOf } from './db-engine/stream.ts'
-import { dialectOf } from './db-plant-dialects.ts'
 import {
   createSqlClient,
   type DbReadSessionSpawner,
@@ -87,8 +86,8 @@ export type DbConnection =
  */
 export interface DbPlantExecutor {
   run(argv: readonly string[], signal: AbortSignal): Promise<string>
-  /** Persistent read sessions (`db-plant-read-session.ts`); absent -> every read is a one-shot `run`. */
-  readonly readSession?: DbReadSessionSpawner
+  /** How its reads travel (`db-plant-read-session.ts`): every executor says so, none falls back in silence. */
+  readonly readSession: DbReadSessionSpawner
 }
 
 /**
@@ -319,7 +318,7 @@ export interface DbPlant {
   scanRows(reqs: readonly DbTableScan[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
   /**
    * `scanRows` for hashing alone (`db-row-digest-stream.ts`): each cell tells its storage class and exact bytes apart
-   * (`Dialect.digestCell`), so it is no key, canary or value any other read would match.
+   * (`DbEngineSql.digestCell`), so it is no key, canary or value any other read would match.
    */
   scanDigestRows(reqs: readonly DbTableScan[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
   /**
@@ -366,7 +365,7 @@ interface PlantState {
 }
 
 function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): DbPlant {
-  const d = dialectOf(conn.engine)
+  const d = DRIVERS[conn.engine].sql
   const { planted } = state
   const runSql = client.run
   const query: QueryRows = async (q, what, signal) =>
@@ -612,7 +611,7 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
       })
       await write(
         rows.map((r, at) => {
-          const cell = (column: string): string => columnSql(d, graph, r.table, column)
+          const cell = (column: string) => columnSql(d, graph, r.table, column)
           const where = `${d.equals(cell(specs[at]!.keyColumns[0]!), r.pk)} AND ${d.equals(cell(r.column), r.plaintext)}`
           return `DELETE FROM ${readFrom(d, graph, r.table)} WHERE ${where}`
         }),

@@ -24,6 +24,7 @@ import { fromTest } from './helpers/disposable.ts'
 import { withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 /** Each attached origin, the only name its certificate holds, and the address its fork listens on. */
 const ATTACHED = [
@@ -110,7 +111,7 @@ async function forksOverTls(
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run: (argv, signal) => docker([...argv], signal) },
+    exec: { run: (argv, signal) => docker([...argv], signal), readSession: HERMETIC_READS },
     discover: async () => ({
       kind: 'discovered',
       conns: [

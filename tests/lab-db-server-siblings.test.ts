@@ -3,7 +3,7 @@
  *   - the client binary ladder (`db-engine/mysql-mariadb.ts`): a stock MariaDB 11.x image configured through `MYSQL_*`
  *     ships only `mariadb`, so one-shot SQL (`db-plant.ts`), persistent read sessions (`db-plant-read-session.ts`) and
  *     sibling listing all resolve `mariadb` by ONE cached `--version` probe, and no rung answering throws;
- *   - sibling databases (`lab-db-server-siblings.ts`): `information_schema.SCHEMATA` listed through the admin login,
+ *   - sibling databases (`lab-db-anchor.ts`): `information_schema.SCHEMATA` listed through the admin login,
  *     system schemas excluded in the catalog query, sorted host-side, each sibling keeping the app login, and a
  *     failed query or refused admin `_FILE` secret is a gap (never silently fewer candidates);
  *   - startup plant (`lab-db-plant-startup.ts`): a MySQL / MariaDB server whose `*_DATABASE` holds no table is planted
@@ -23,10 +23,11 @@ import { type DbConnection, type DbPlantExecutor } from '../src/server/runtime/l
 import { resolveMysqlFamilyBin } from '../src/server/runtime/lab/db-engine/mysql-mariadb.ts'
 import { runLabDbPlantStartup } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
-import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-server-siblings.ts'
+import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const signal = AbortSignal.timeout(10_000)
 const CTR = 'kovo-lab-db-0011aabbcc'
@@ -69,6 +70,7 @@ function lab(c: Container): { exec: DbPlantExecutor; calls: string[][] } {
       if (rest.length === 1 && rest[0] === '--version') return `${bin} from 11.4.4-MariaDB\n`
       return c.sql(argv.at(-1)!.replace(/^--execute=/, ''), argv)
     },
+    readSession: HERMETIC_READS,
   }
   return { exec, calls }
 }

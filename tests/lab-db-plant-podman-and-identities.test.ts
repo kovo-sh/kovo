@@ -24,6 +24,7 @@ import { loadPersonaBundleFile } from '../src/server/runtime/lab/persona-bundle.
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -77,6 +78,7 @@ function engine(
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 
@@ -189,7 +191,7 @@ describe('non-login persona handles never name an identity row (no handle-text f
         database: 'app',
         auth: { kind: 'password_env', password: 'lab-only' },
       },
-      { run: async () => '' },
+      { run: async () => '', readSession: HERMETIC_READS },
     )
     assert.equal('lookupHandleFormKeys' in plant, false)
   })

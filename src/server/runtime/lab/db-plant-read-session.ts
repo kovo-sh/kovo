@@ -27,8 +27,8 @@
  *
  * Writes never ride a session (`plant`, `insertOwned`, sequence floors and deletes stay one-shot `exec`). A one-shot
  * client exits after each statement, so it can hold no transaction: a production executor without sessions says so
- * ({@link StartupOneShot}) and its `readSnapshot` is refused; only a hermetic `{ run }` stub (no `readSession` at all)
- * runs the body over its one-shot reads. Every read still runs live SQL: nothing here caches an answer.
+ * ({@link StartupOneShot}) and its `readSnapshot` is refused; only a {@link HermeticOneShot} test executor runs the
+ * body over its one-shot reads. Every read still runs live SQL: nothing here caches an answer.
  */
 import { randomBytes } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
@@ -55,8 +55,18 @@ interface StartupOneShot {
   readonly kind: 'startup_one_shot'
 }
 
-/** How an executor's reads travel: over persistent sessions, or declared one-shot (which refuses snapshots). */
-export type DbReadSessionSpawner = PersistentSpawner | StartupOneShot
+/**
+ * A test executor whose database nothing else writes, so its one-shot reads already are one snapshot. No production
+ * module may declare it (`scripts/static-invariants/db-catalog-boundaries.mts`).
+ */
+interface HermeticOneShot {
+  readonly kind: 'hermetic_one_shot'
+}
+
+type OneShotReads = StartupOneShot | HermeticOneShot
+
+/** How an executor's reads travel: over persistent sessions, or one-shot, saying what a snapshot of them is. */
+export type DbReadSessionSpawner = PersistentSpawner | OneShotReads
 
 type ServerConnection = Exclude<DbConnection, { readonly engine: 'sqlite' }>
 
@@ -421,7 +431,7 @@ function sessionFor(
  */
 export async function drainReadSessions(executor: DbPlantExecutor): Promise<void> {
   const spawner = executor.readSession
-  if (spawner === undefined || 'kind' in spawner) return
+  if ('kind' in spawner) return
   const owned = sessionsBySpawner.get(spawner)
   if (owned === undefined) return
   const reason = new Error('DB read session: drained before its database is reset or removed')
@@ -444,6 +454,20 @@ function runOnce(
   return executor.run(argv, signal)
 }
 
+/** What a snapshot over one-shot reads is: refused, unless nothing else writes the database. */
+function oneShotSnapshot(reads: OneShotReads, oneShot: SqlRun): SqlClient['readSnapshot'] {
+  switch (reads.kind) {
+    case 'startup_one_shot': {
+      const refusal = `DB read snapshot: ${reads.kind} executor holds no transaction`
+      return () => Promise.reject(new Error(refusal))
+    }
+    case 'hermetic_one_shot':
+      return (_signal, body) => body(oneShot)
+    default:
+      return assertNever(reads)
+  }
+}
+
 /**
  * `conn`'s client with every `read` routed through a persistent session when `executor` can spawn one (module doc);
  * `write`s, and every call on an executor without sessions, are one-shot. A failed session read rejects like a failed
@@ -457,11 +481,7 @@ function clientOver(
   const oneShot: SqlRun = async (sql, access, signal) =>
     runOnce(conn, await clientOf(signal), { kind: 'one_shot', access, sql }, executor, signal)
   const spawner = executor.readSession
-  if (spawner === undefined) return { run: oneShot, readSnapshot: (_signal, body) => body(oneShot) }
-  if ('kind' in spawner) {
-    const refusal = `DB read snapshot: ${spawner.kind} executor holds no transaction`
-    return { run: oneShot, readSnapshot: () => Promise.reject(new Error(refusal)) }
-  }
+  if ('kind' in spawner) return { run: oneShot, readSnapshot: oneShotSnapshot(spawner, oneShot) }
   const session = async (use: 'reads' | 'snapshots', signal: AbortSignal): Promise<ReadSession> => {
     const { wire } = DRIVERS[conn.engine]
     const client = await clientOf(signal)

@@ -255,7 +255,10 @@ export async function waitForContainerPort(
   const probeJs = `const net=require('net');const s=net.connect(${port},'127.0.0.1',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),1000);`
   const probe = readinessProbeOf(options.kind ?? null, port)
   // One executor for the whole wait: a resolved admin binary is cached on it, a failed resolution retried.
-  const exec: DbPlantExecutor = { run: (argv, signal) => docker([...argv], signal) }
+  const exec: DbPlantExecutor = {
+    run: (argv, signal) => docker([...argv], signal),
+    readSession: { kind: 'startup_one_shot' },
+  }
   const probeArgv = async (signal: AbortSignal): Promise<readonly string[]> => {
     switch (probe.kind) {
       case 'argv':

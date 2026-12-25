@@ -45,6 +45,7 @@ import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 // One opt-in for the whole file (the booted-lab case runs a real LabRunner boot over a scripted engine).
 const optIn = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -204,7 +205,7 @@ async function cloneCommand(
     if (out === undefined && args[0] === 'exec') throw new Error(`exec failed: ${args.join(' ')}`)
     return out ?? ''
   }
-  const exec = { run: (argv: readonly string[]) => docker([...argv]) }
+  const exec = { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS }
   const live = adapter.liveOf({
     ...{ engine: adapter.engine, container: 'app-a-db-1', user: 'app', database: 'app' },
     auth: { kind: 'password_env', password: 'pw' },

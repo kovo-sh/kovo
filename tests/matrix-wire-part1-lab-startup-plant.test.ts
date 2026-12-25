@@ -38,6 +38,7 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -127,6 +128,7 @@ function stubEngine(dbFile: string, argvLog: string[][]): DbPlantExecutor {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 
@@ -432,6 +434,7 @@ function containerEngine(
       }
       throw new Error(`Docker command failed (exec): ${cmd} not found`)
     },
+    readSession: HERMETIC_READS,
   }
 }
 

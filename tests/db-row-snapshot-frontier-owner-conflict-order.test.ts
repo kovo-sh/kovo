@@ -20,6 +20,7 @@ import {
 import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const PERSONAS: readonly LabPlantPersona[] = [
   { handle: 'alice', tenant: 'tenant_a', identities: ['alice'] },
@@ -61,6 +62,7 @@ function sqliteExecutor(): DbPlantExecutor {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 

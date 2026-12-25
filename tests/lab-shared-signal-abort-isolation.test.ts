@@ -13,6 +13,7 @@ import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { createTargetLogReader } from '../src/server/runtime/lab/target-log-reader.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -38,6 +39,7 @@ const exec: DbPlantExecutor = {
     runFakeSqlite3Cli(argv, root, (db, sql) => {
       return printedRows(db, sql)
     }),
+  readSession: HERMETIC_READS,
 }
 
 function sqlite(name: string, schema: string): DbConnection {

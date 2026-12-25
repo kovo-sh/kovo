@@ -131,7 +131,7 @@ export interface ForkPoolEngine<
   survey(
     runId: string,
     started: S,
-    exec: Pick<DbPlantExecutor, 'run'>,
+    exec: DbPlantExecutor,
     signal: AbortSignal,
   ): Promise<S0Finding>
   /** The run's current launch template key, or `undefined` while it has no target. */

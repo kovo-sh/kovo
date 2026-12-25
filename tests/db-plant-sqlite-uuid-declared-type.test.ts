@@ -23,6 +23,7 @@ import { loadPersonaBundleFile } from '../src/server/runtime/lab/persona-bundle.
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -73,6 +74,7 @@ const sqliteExecutor = (file: string): DbPlantExecutor => ({
       db.close()
     }
   },
+  readSession: HERMETIC_READS,
 })
 
 describe('SQLite declared ORM types classify by their declared type name', () => {

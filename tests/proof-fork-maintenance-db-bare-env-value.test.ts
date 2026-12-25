@@ -23,7 +23,7 @@ import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-server-siblings.ts'
+import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import { selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
@@ -34,6 +34,7 @@ import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingr
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { rowLines } from './helpers/db-row-stream.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const SERVER = 'kovo-lab-db-0011aabbcc'
 const LIVE_NET = 'kovo-lab-runfork-0011aabb'
@@ -98,6 +99,7 @@ async function bootedRun(
       calls.push([...argv])
       return engine.answer(argv) ?? siblings(argv) ?? assert.fail(argv.join(' '))
     },
+    readSession: HERMETIC_READS,
   }
   const { docker } = withForkIngress(fromTest(t), engineCli, CANNED_OK)
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })

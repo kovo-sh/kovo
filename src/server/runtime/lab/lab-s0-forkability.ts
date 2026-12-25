@@ -417,12 +417,14 @@ export class ContainerSpawnMeter {
     if (startsContainer(argv)) this.#spawns += 1
   }
 
-  exec(exec: Pick<DbPlantExecutor, 'run'>): Pick<DbPlantExecutor, 'run'> {
+  /** A freeze reads one-shot, whatever `exec` holds. */
+  exec(exec: Pick<DbPlantExecutor, 'run'>): DbPlantExecutor {
     return {
       run: (argv, signal) => {
         this.#count(argv)
         return exec.run(argv, signal)
       },
+      readSession: { kind: 'startup_one_shot' },
     }
   }
 
@@ -448,7 +450,7 @@ export async function attestS0Forkability(input: {
   readonly exec: Pick<DbPlantExecutor, 'run'>
   /** The meter the target's universe was started through (a fresh one when nothing was started). */
   readonly meter: ContainerSpawnMeter
-  readonly survey: (exec: Pick<DbPlantExecutor, 'run'>) => Promise<S0Finding>
+  readonly survey: (exec: DbPlantExecutor) => Promise<S0Finding>
   readonly signal: AbortSignal
 }): Promise<S0Reading> {
   const { meter, signal } = input

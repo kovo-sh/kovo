@@ -25,6 +25,7 @@ import {
 } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const signal = new AbortController().signal
 const dir = mkdtempSync(join(tmpdir(), 'kovo-db-plant-insert-'))
@@ -45,6 +46,7 @@ const sqliteExecutor: DbPlantExecutor = {
       db.close()
     }
   },
+  readSession: HERMETIC_READS,
 }
 
 function seed(file: string, projectDefault: string): void {

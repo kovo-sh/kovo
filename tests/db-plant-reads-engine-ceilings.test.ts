@@ -21,6 +21,7 @@ import {
 } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const MAX_ARG_STRLEN = 128 * 1024
 const signal = new AbortController().signal
@@ -46,6 +47,7 @@ function sqliteExecutor(reads: string[]): DbPlantExecutor {
         db.close()
       }
     },
+    readSession: HERMETIC_READS,
   }
 }
 
