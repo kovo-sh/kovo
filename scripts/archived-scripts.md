@@ -1,2 +1,2 @@
-path | last-used | sha | purpose
---- | --- | --- | ---
+| path | last-used | sha | purpose |
+| ---- | --------- | --- | ------- |
