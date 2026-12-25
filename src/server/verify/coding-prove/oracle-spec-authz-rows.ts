@@ -328,7 +328,7 @@ await kovo.prove({
             "[id1, id2]: the objects holding c1 / c2 (b's masked reads name them).",
           ),
         ],
-        ex: `const c = [kovo.mint.canary({ kind: 'owner' }), kovo.mint.canary({ kind: 'owner' })]
+        ex: `const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
 const ids = []
 for (const notes of c) {
   const r = await kovo.http(a.id, 'POST /fixture-a/docs', { json: { notes } })
@@ -337,7 +337,7 @@ for (const notes of c) {
 }
 kovo.bind({ params: { objectIds: ids } })
 for (const p of [a, b]) await kovo.http(p.id, '/fixture-a/docs')
-const d = c.map(permutes => kovo.mint.membershipDecoy({ permutes }))
+const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
 const list = notes => kovo.http(b.id, '/fixture-a/docs', { query: { notes } })
 kovo.bind({ b0: await list('none') })
 kovo.bind({ t1: await list(c[0]) })

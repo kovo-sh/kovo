@@ -27,6 +27,7 @@ import { roundHopQuiesceOf, type ProveHopQuiesce } from './prove-round-quiesce.t
 import { roundPlaneLanesOf } from './prove-state-plane-domain.ts'
 import { UNPLANTED_HOP, type HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RoundState } from './prove-round-state.ts'
+import type { FetchRedirectMode } from './prove-fetch-init.ts'
 import { ProveSandboxApiMisuseError, type ProveHttpRequest } from './prove-sandbox-api.ts'
 import { proveSendFailureOf } from './prove-transport-error.ts'
 
@@ -43,7 +44,7 @@ export const BURST_ARM_CEILING = TARGET_LOAD_POLICY_HARD_CEILINGS.loopbackOrigin
 export interface ProveBurstArm {
   readonly persona: string
   readonly req: ProveHttpRequest
-  readonly followRedirects: boolean
+  readonly redirect: FetchRedirectMode
 }
 
 const syncFailure = (problem: string, code: string) =>

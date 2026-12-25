@@ -25,7 +25,6 @@ import type { ProveMintKind } from './prove-round-state.ts'
 import type { BooleanOperandFormat } from './prove-boolean-operands-opts.ts'
 import { KOVO_WS_USAGE } from './prove-ws-external.ts'
 import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
-import { TYPED_MINT_SPECS } from './sdk-typed-mints-spec.ts'
 import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import { TARGET_LOGS_MEMBER } from './sdk-logs-spec.ts'
 import { FORK_MEMBER } from './sdk-fork-spec.ts'
@@ -98,7 +97,8 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     opts: '{ openDelim?: string; closeDelim?: string; template?: string; mode?: KovoProveMode }',
     optsRequired: false,
     returns:
-      '{ readonly id: string; readonly expr: KovoMintHandle; readonly benign: KovoMintHandle }',
+      '{ readonly id: string; readonly challengeId: string; readonly expr: KovoMintHandle; ' +
+      'readonly benign: KovoMintHandle }',
     doc:
       'Arithmetic expression whose evaluated product appearing in the response proves server-side evaluation.\n' +
       '`template` (replaces the delimiters): the whole expression in the target syntax with exactly one `{a}` and ' +
@@ -129,14 +129,17 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       'rejected `missing_minted_operand_handle`).',
   },
   oobCanary: {
-    opts: `{ carrier?: ${OOB_CARRIERS} }`,
+    opts: `{ carrier?: ${OOB_CARRIERS}; reply?: Response }`,
     optsRequired: false,
     returns: 'KovoMintHandle',
     doc:
       `Out-of-band callback carrier: ${Object.entries(OOB_CARRIER_DOCS)
         .map(([c, d]) => `\`${c}\` = ${d}`)
         .join('; ')}. ` +
-      'The internal / TLS / redirect carriers mint only when the broker has that base; any other carrier fails fast.',
+      'The internal / TLS / redirect carriers mint only when the broker has that base; any other carrier fails fast.\n' +
+      'Pair a live mint (the probe) with an `inert` one (the control). `reply`: a 200 `new Response(body, ' +
+      "{ headers: { 'content-type': type } })` the live URL serves instead (its body may embed oobCanary handles), " +
+      'e.g. an external DTD.',
   },
   fsSentinel: {
     opts: '{ webRoot: string }',
@@ -177,7 +180,8 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     opts: NO_OPTS,
     optsRequired: false,
     returns: 'string',
-    doc: 'Canary absolute URL an open redirect must send the client to (3xx, refresh, or post-submit script navigation).',
+    doc: 'Canary absolute URL an open redirect must send the client to (3xx, refresh, or post-submit script navigation).\n' +
+      'Other spellings carry its host: `new URL(canary).host`, `//${new URL(canary).host}`.',
   },
   archiveEntryCanary: {
     opts: NO_OPTS,
@@ -352,9 +356,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   ),
   mint: member(
     'KovoMint',
-    'Host-minted premise material: the fixed typed methods (`kovo.mint.canary({ kind })`, `kovo.mint.redirect()`, ...) or',
-    'one `kovo.mint(kind)` overload per `KovoMintCatalog` kind. The set is closed: never invent a domain mint name',
-    '(`kovo.mint.invoice()` is not a function; an unknown kind or option fails closed as `sandbox_api_misuse`).',
+    "Host-minted premise material, one call per value: `kovo.mint(kind, opts?)`, e.g. `kovo.mint('victimCanary')`.",
+    'Kinds are the `KovoMintCatalog` keys; an unknown kind or option key fails closed as `sandbox_api_misuse`.',
   ),
   ws: member('KovoWs', 'Host-brokered WebSocket conversation.', ...KOVO_WS_RECIPE),
   bind: member(
@@ -378,7 +381,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'send the handle in a later hop (the host substitutes the value). Pre-auth hops may produce values. Refused:',
     "low-entropy values, values carrying a host mint, and values the hop's own request already sent.",
     "`from: 'smtp' | 'webhook'` reads the ONE mail / `/sink/<canary>` request the hop caused to an address it sent",
-    "from `kovo.mint.canary({ kind: 'mutation', format: 'email' | 'slug' })`: `'/headers/<name>'`, `'/body/<pointer>'`, `'/links/0/token'`.",
+    "from `kovo.mint('mutationCanary', { format: 'email' | 'slug' })`: `'/headers/<name>'`, `'/body/<pointer>'`, `'/links/0/token'`.",
   ),
   browser: member(
     'KovoBrowser',
@@ -396,7 +399,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "Each arm binds one jar's last-sent write, else one request (`control`/`beforeRead`/`probe`/`afterRead`); two",
     'jars, two writes or a request after the write fail closed (re-read in `observe`); `probe` sends ONE request',
     '(no preparation: it goes in `setup`), after host controls.',
-    "Owner `observe` reads bracket a write probe. Setup with `kovo.mint.canary({ kind: 'owner' })` binds `victimSetup`.",
+    "Owner `observe` reads bracket a write probe. Setup with `kovo.mint('victimCanary')` binds `victimSetup`.",
     'Explore reads one diff: a cross-principal 2xx prints its copy-paste proof command; 401/403/404 bails.',
   ),
   prove: PROVE_MEMBER,
@@ -423,7 +426,6 @@ const NON_SLOT_ROLES = Object.keys(EXCHANGE_ROLE_CATALOG).filter(r => !SINGLE_SL
 /** The authoritative `kovo.*` proof-script surface (rendered by `renderKovoSdkDts`). */
 export const SDK_SURFACE_SPEC: KovoSdkSurfaceSpec = {
   mints: MINTS,
-  typedMints: TYPED_MINT_SPECS,
   members: MEMBERS,
   exchangeRoles: EXCHANGE_ROLE_CATALOG,
   prove: { witnessKinds: PROVE_WITNESS_KINDS },

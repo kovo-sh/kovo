@@ -53,7 +53,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { RealmEventSourceSpec } from './prove-realm-event-source.ts'
-import { isRealmBodyStream } from './prove-realm-fetch-web.ts'
+import { normalizeFetchInit, refuseRedirectResponse } from './prove-fetch-init.ts'
 import { BURST_ARM_CEILING, type ProveBurstArm } from './prove-burst.ts'
 import type { KovoPage, UserPagesPort } from './prove-playwright-page.ts'
 import { enrolDiffArmPage } from './prove-diff.ts'
@@ -106,7 +106,7 @@ export interface KovoUsers {
 }
 
 export interface KovoUsersDeps {
-  /** The round's frozen `kovo.personas` views. */
+  /** The round's persona views, in `kovo.personas` order. */
   readonly personas: readonly SandboxPersonaView[]
   /** The round's own `kovo.http`. */
   readonly http: (...args: unknown[]) => Promise<unknown>
@@ -172,96 +172,9 @@ const userFetchMisuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`user.fetch: ${problem}`, USER_FETCH_USAGE)
 
 /**
- * Fetch `HeadersInit` `[name, value]` pairs as the one header record `kovo.http` takes: a repeated name (any case) joins
- * its values with `, ` exactly as `Headers.append`; a record or a realm `Headers` passes through (`kovo.http` resolves
- * a realm `Headers` itself, `normalizeHttpArgs`).
- */
-function headersInitOf(raw: unknown): unknown {
-  if (!Array.isArray(raw)) return raw
-  const joined = new Map<string, readonly [string, string]>()
-  for (const pair of raw) {
-    const ok = Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string'
-    const value: unknown = ok ? pair[1] : undefined
-    if (
-      !ok ||
-      (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
-    )
-      throw userFetchMisuse('headers pairs must each be [name, string | number | boolean]')
-    const prior = joined.get(pair[0].toLowerCase())
-    joined.set(
-      pair[0].toLowerCase(),
-      prior ? [prior[0], `${prior[1]}, ${String(value)}`] : [pair[0], String(value)],
-    )
-  }
-  return Object.fromEntries(joined.values())
-}
-
-/**
- * `user.fetch` init: the Fetch `RequestInit` spelling of the brokered `kovo.http` options. `headers` takes a record,
- * `[name, value]` pairs or a realm `Headers`; `redirect: 'manual'` (the default: a 3xx is the response), `'error'`
- * (sent as `'manual'`; `userFetch` rejects a redirect response) or `'follow'` (the explore-only `followRedirects`,
- * refused by the host in a proof round); `role` fails closed: slot attribution of a user request is `kovo.diff` (or
- * `kovo.bind`), never a silent settlement tag.
- */
-function userFetchInit(init: unknown): unknown {
-  if (init === null || typeof init !== 'object' || Array.isArray(init)) return init
-  const { redirect, headers, ...rest } = init as Record<string, unknown>
-  if (Object.hasOwn(rest, 'role')) {
-    throw new ProveSandboxApiMisuseError(
-      'user.fetch takes no role option; attribute control / probe arms with kovo.diff (or kovo.bind)',
-      'const { control, probe } = await kovo.diff({ control: () => owner.fetch(url, init), ' +
-        'probe: () => outsider.fetch(url, init) })',
-    )
-  }
-  if (isRealmBodyStream(rest['body']))
-    throw new TypeError(
-      "user.fetch: a ReadableStream body needs duplex: 'half', which proof requests do not stream; " +
-        'send the bytes (body: await res.bytes())',
-    )
-  if (Object.hasOwn(rest, 'followRedirects'))
-    throw userFetchMisuse("followRedirects is a kovo.http option; pass redirect: 'follow'")
-  if (
-    redirect !== undefined &&
-    redirect !== 'manual' &&
-    redirect !== 'error' &&
-    redirect !== 'follow'
-  )
-    throw userFetchMisuse(
-      `redirect must be 'manual', 'error' or 'follow' (got ${JSON.stringify(redirect)})`,
-    )
-  return {
-    ...rest,
-    ...(headers !== undefined ? { headers: headersInitOf(headers) } : {}),
-    ...(redirect === 'follow' ? { followRedirects: true } : {}),
-  }
-}
-
-/** Fetch redirect statuses (a `redirect: 'error'` fetch rejects on one). */
-const REDIRECT_STATUSES: ReadonlySet<unknown> = new Set([301, 302, 303, 307, 308])
-
-/**
- * `user.fetch(request, init?)` over a request a live page captured (`prove-page-request-replay.ts`): the host-sanitized
- * replay request as one brokered `kovo.http` request object (`redirect: 'follow'` = the explore-only `followRedirects`).
- */
-function pageRequestReplayOf(pages: UserPagesPort, input: unknown, init: unknown): unknown {
-  const req = pages.replayRequest(input, init)
-  const redirect = (init as { readonly redirect?: unknown } | undefined)?.redirect
-  if (
-    redirect !== undefined &&
-    redirect !== 'manual' &&
-    redirect !== 'error' &&
-    redirect !== 'follow'
-  )
-    throw userFetchMisuse(
-      `redirect must be 'manual', 'error' or 'follow' (got ${JSON.stringify(redirect)})`,
-    )
-  return redirect === 'follow' ? { ...req, followRedirects: true } : req
-}
-
-/**
- * `user.fetch` as `persona`: the init is normalized synchronously (a misuse throws at the call, so `kovo.sync` captures
- * stay one request per thunk); `redirect: 'error'` rejects a redirect response with the Fetch `TypeError`. A captured
- * page request (`page.waitForRequest`) replays its host custody as `persona`.
+ * `user.fetch` as `persona`: one `kovo.http` send. The init is normalized at the call (a misuse throws synchronously,
+ * so `kovo.sync` captures stay one request per thunk). A request a live page captured (`page.waitForRequest`) replays
+ * its host custody as `persona` (`prove-page-request-replay.ts`).
  */
 function userFetch(
   deps: Pick<KovoUsersDeps, 'http' | 'pages'>,
@@ -269,22 +182,30 @@ function userFetch(
   url: unknown,
   init: unknown,
 ): Promise<unknown> {
-  const { http } = deps
-  const replay = isPageRequestReplayInput(url)
-  if (init === undefined && !replay) return http(persona, url)
-  const sent = replay
-    ? http(persona, pageRequestReplayOf(deps.pages, url, init))
-    : http(persona, url, userFetchInit(init))
-  if ((init as { readonly redirect?: unknown } | null | undefined)?.redirect !== 'error')
-    return sent
-  // A host async frame awaits the round's (realm) promise and returns a HOST promise, which the membrane settles
-  // inside a realm drain (a host `.then` on the realm promise would settle on the host queue, undrained).
-  return (async () => {
-    const res = await sent
-    if (REDIRECT_STATUSES.has((res as { readonly status?: unknown }).status))
-      throw new TypeError(`fetch failed: redirect mode is 'error' and the response is a redirect`)
-    return res
-  })()
+  if (isPageRequestReplayInput(url)) {
+    const redirect = (init as { readonly redirect?: unknown } | undefined)?.redirect
+    const replay = { ...deps.pages.replayRequest(url, init), redirect }
+    return deps.http(persona, normalizeFetchInit(replay, userFetchMisuse))
+  }
+  if (init === undefined) return deps.http(persona, url)
+  const plain = init !== null && typeof init === 'object' && !Array.isArray(init)
+  return deps.http(
+    persona,
+    url,
+    plain ? normalizeFetchInit(init as Record<string, unknown>, userFetchMisuse) : init,
+  )
+}
+
+/** What a `KovoUser` adds to its persona view. */
+type UserCapabilities = Omit<SandboxUser, keyof SandboxPersonaView>
+
+/**
+ * `data` with `members` as non-enumerable properties (class-instance shape): keys, spread and JSON see the persona view
+ * alone, so `JSON.stringify(kovo.personas)` stays the `/kovo-shared/personas.json` projection.
+ */
+function withHiddenMembers<D extends object, M extends object>(data: D, members: M): D & M {
+  const hidden = Object.entries(members).map(([k, value]) => [k, { value }] as const)
+  return Object.defineProperties(data, Object.fromEntries(hidden)) as D & M
 }
 
 /** `kovo.users` over the round's persona views (every entry a frozen view + bound capabilities). */
@@ -304,7 +225,7 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
     )
   }
   const userOf = (view: SandboxPersonaView): SandboxUser => {
-    const user: SandboxUser = Object.freeze({
+    const data: SandboxPersonaView = {
       id: view.id,
       tenant: view.tenant,
       role: view.role,
@@ -314,6 +235,8 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
       custody: view.custody,
       exploreSendable: view.exploreSendable,
       plantedRowCount: view.plantedRowCount,
+    }
+    const capabilities: UserCapabilities = {
       fetch: (url: unknown, init?: unknown) => userFetch(deps, view.id, url, init),
       secret: (slot: unknown) => deps.secret(view.id, slot),
       newPage: async (options?: unknown) =>
@@ -333,7 +256,8 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
         (url, init) => deps.http(view.id, url, init),
         deps.origin,
       ),
-    })
+    }
+    const user = Object.freeze(withHiddenMembers(data, capabilities))
     userIds.add(view.id)
     return user
   }
@@ -361,14 +285,26 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
   )
 }
 
+/** The closed slot names `kovo.user(slot)` resolves (`disposableUser` is no slot: reading it claims a pool user). */
+const USER_SLOTS = {
+  owner: true,
+  outsider: true,
+  peer: true,
+  admin: true,
+  anon: true,
+} as const satisfies Record<UserSlot, true>
+const isUserSlot = (id: unknown): id is UserSlot =>
+  typeof id === 'string' && Object.hasOwn(USER_SLOTS, id)
+
 const USER_USAGE =
-  "const user = kovo.user(kovo.personas[i].id) (a kovo.personas id, 'anonymous' included)"
+  "const user = kovo.user(kovo.personas[i].id) | kovo.user('owner' | 'outsider' | 'peer' | 'admin' | 'anon')"
 
 /** The counter both reserved-persona refusals record (`kovo.user` here, the dispatch gate in `prove-host-core.ts`). */
 const RESERVED_PERSONA_REFUSED_COUNTER = 'coding_prove.explore.reserved_persona_refused'
 
 /**
- * `kovo.user(id)`: the `kovo.users` entry of a `kovo.personas` id. A `reserved` id (a configured roster persona this
+ * `kovo.user(ref)`: the `kovo.users` entry of a `kovo.personas` id or of a closed slot name (an id wins over a slot of
+ * the same spelling; a slot the topology left unfilled fails fast). A `reserved` id (a configured roster persona this
  * explore round withholds for prove rounds; empty in a proof round) fails fast as `persona_reserved_for_prove` naming
  * the sendable ids (counted as `RESERVED_PERSONA_REFUSED_COUNTER`, exactly like the dispatch gate's refusal); any other
  * unknown id fails fast with the known ids.
@@ -392,17 +328,19 @@ export function kovoUserApi(
         'persona_reserved_for_prove',
       )
     }
-    // `kovo.user('anon')`: a slot name, not a persona id; name the slot's persona id.
-    const slotUser: unknown =
-      typeof id === 'string' && Object.hasOwn(users, id) ? Reflect.get(users, id) : undefined
-    const slot =
-      slotUser !== undefined && byId.has((slotUser as { readonly id?: unknown }).id as string)
-        ? ` (kovo.users.${String(id)} is persona ${JSON.stringify((slotUser as SandboxUser).id)})`
-        : ''
+    if (isUserSlot(id)) {
+      const slotUser = users[id]
+      if (slotUser !== undefined) return slotUser
+      const filled = Object.keys(USER_SLOTS).filter(s => isUserSlot(s) && users[s] !== undefined)
+      throw new ProveSandboxApiMisuseError(
+        `kovo.user: no persona of this run fills slot ${id} (filled: ${filled.join(', ')}; ids: ` +
+          `${[...byId.keys()].join(', ')})`,
+        USER_USAGE,
+      )
+    }
     throw new ProveSandboxApiMisuseError(
       `kovo.user: unknown persona id ${typeof id === 'string' ? JSON.stringify(id) : typeof id}; known ids: ` +
-        [...byId.keys()].join(', ') +
-        slot,
+        [...byId.keys()].join(', '),
       USER_USAGE,
     )
   }
@@ -433,13 +371,16 @@ export function captureSyncArm(arm: () => ProveBurstArm): Promise<unknown> | nul
     throw syncMisuse(`thunk ${slot.index} issued a second request before the release`)
   }
   const captured = arm()
-  if (captured.followRedirects) {
-    throw syncMisuse(`thunk ${slot.index}: followRedirects is not allowed in a barrier arm`)
-  }
+  if (captured.redirect === 'follow')
+    throw syncMisuse(`thunk ${slot.index}: redirect: 'follow' is not allowed in a barrier arm`)
   slot.arm = captured
   slot.phase = 'captured'
   slot.captured.resolve()
-  return slot.response.promise
+  if (captured.redirect !== 'error') return slot.response.promise
+  return slot.response.promise.then(res => {
+    refuseRedirectResponse('error', (res as { readonly status: number }).status)
+    return res
+  })
 }
 
 /** Any other host capability inside a capturing thunk fails closed (an arm is exactly one request). */

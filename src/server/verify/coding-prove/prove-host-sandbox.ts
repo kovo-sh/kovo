@@ -41,7 +41,6 @@ import { roundBrowserOf } from './prove-round-browser.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
 import {
-  sandboxScopeMetadataOf,
   roundBrowserApi,
   roundStateApi,
   type ExploreRoundIo,
@@ -58,6 +57,7 @@ import {
   ProveSandboxApiMisuseError,
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
+import { refuseRedirectResponse } from './prove-fetch-init.ts'
 import { frameProveHttpResponse } from './prove-web-response.ts'
 import {
   dispatchPersonaOf,
@@ -349,11 +349,13 @@ export function openRoundSandbox(
         on,
         call.persona,
         call.req,
-        call.followRedirects,
+        call.redirect === 'follow',
       )
       recordExchangeHostSpan(recorded, { sent: sentAt, done: crossSiteHostNow() })
       if (cleanup) warnCleanupNon2xx(recorded)
-      return framed(recorded)
+      const res = framed(recorded)
+      refuseRedirectResponse(call.redirect, recorded.status)
+      return res
     })
   }
   const mint = roundMintApi(core, state, usedPlaintexts, input.mode)
@@ -407,11 +409,6 @@ export function openRoundSandbox(
       })
     })
   }
-  const scopeMetadata = sandboxScopeMetadataOf(
-    core.targetOrigin,
-    core.allowedOrigins,
-    sandboxPersonasOf(core, state),
-  )
   // The `kovo.diff` choreography primitive: every hop rides this round's own `kovo.http`.
   const choreography: ChoreographyDeps = {
     gate: op => callGate(op),
@@ -480,7 +477,7 @@ export function openRoundSandbox(
     await Promise.allSettled(closes.map(fn => fn()))
   })
   const users = kovoUsersApi({
-    personas: scopeMetadata.personas,
+    personas: sandboxPersonasOf(core, state),
     http,
     origin: core.targetOrigin,
     secret: (persona, slot) => handshake.secret(persona, slot),
@@ -570,7 +567,10 @@ export function openRoundSandbox(
   const kovoApi = Object.freeze({
     round,
     args: Object.freeze({ ...(input.args ?? {}) }),
-    ...scopeMetadata,
+    origin: core.targetOrigin,
+    origins: Object.freeze([...core.allowedOrigins]),
+    // One roster: `kovo.personas === kovo.users.all` (an entry's methods stay out of its keys and JSON).
+    personas: users.all,
     http,
     jar,
     // Live page + same-origin script assets over the round's brokered `kovo.http` GET: the method is pinned, so a

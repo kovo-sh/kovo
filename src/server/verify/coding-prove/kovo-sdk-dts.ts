@@ -136,16 +136,12 @@ export function renderKovoSdkDts(): string {
     '/** Kinds the host rejects without `opts`. */',
     `type KovoMintOptsRequired = ${unionOf(optsRequired)}`,
     '/**',
-    ' * `kovo.mint(kind, opts)` (types from `KovoMintCatalog[kind]`; `opts` required for `KovoMintOptsRequired`) + the',
-    ' * typed `kovo.mint.*` methods below. The set is closed: never invent a domain mint (`kovo.mint.invoice()` is not a',
-    ' * function).',
+    ' * `kovo.mint(kind, opts)` (types from `KovoMintCatalog[kind]`; `opts` required for `KovoMintOptsRequired`).',
+    ' * The set is closed: an unknown kind or option key is refused.',
     ' */',
     'interface KovoMint {',
     "  <K extends KovoMintOptsRequired>(kind: K, opts: KovoMintCatalog[K]['opts']): KovoMintCatalog[K]['returns']",
     "  <K extends Exclude<KovoMintKind, KovoMintOptsRequired>>(kind: K, opts?: KovoMintCatalog[K]['opts']): KovoMintCatalog[K]['returns']",
-    Object.values(SDK_SURFACE_SPEC.typedMints)
-      .map(t => `${docComment([t.doc], '  ')}\n  ${t.signature}`)
-      .join('\n'),
     '}',
     '',
     docComment([
@@ -209,9 +205,6 @@ export function renderSlimKovoSdkDts(): string {
         .map(r => r.canonical)
         .join(' | ')}.`,
       `\`kovo.mint(kind, opts?)\` kinds: ${Object.keys(SDK_SURFACE_SPEC.mints).join(', ')}.`,
-      `Typed mints: ${Object.keys(SDK_SURFACE_SPEC.typedMints)
-        .map(t => `kovo.mint.${t}()`)
-        .join(', ')}.`,
     ]),
     'export {}',
     '',

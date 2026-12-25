@@ -77,7 +77,6 @@ import {
   type ProveBrowserApi,
 } from './prove-browser.ts'
 import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
-import { type PersonaMetadata, personaMetadataView } from './prove-persona-metadata-view.ts'
 import {
   createProveSnapshotState,
   openExploreState,
@@ -786,17 +785,4 @@ export function roundStateApi(
 ): { readonly state?: KovoExploreState } {
   if (round !== 0) return { state: createProveSnapshotState(proof.snapshot, proof) }
   return io.state ? { state: io.state } : {}
-}
-
-/** Read-only, secret-free scope metadata exposed as `kovo.origin` / `kovo.origins` / `kovo.personas`. */
-export function sandboxScopeMetadataOf(
-  origin: string,
-  origins: Iterable<string>,
-  personas: Iterable<PersonaMetadata>,
-) {
-  return {
-    origin,
-    origins: Object.freeze([...origins]),
-    personas: Object.freeze([...personas].map(personaMetadataView)),
-  }
 }

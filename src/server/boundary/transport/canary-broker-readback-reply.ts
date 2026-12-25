@@ -1,7 +1,7 @@
 /**
  * Canary-broker readback reply: the per-token secret a `/r/<token>` readback serves, as a minimal HTML document or a
  * `{"kovo_readback":"<secret>"}` JSON body, with its `readback_served` receipt (sha256 of the secret only); or, for a
- * token minted with `kovo.mint.callback({ reply })`, the exact declared bytes (`declared_reply`: Stage-1 provenance
+ * token minted with `kovo.mint('oobCanary', { reply })`, the exact declared bytes (`declared_reply`: Stage-1 provenance
  * only, the receipt attests no secret digest, so it never feeds the kernel's Tier A readback).
  */
 import { DECLARED_READBACK_REPLY_BUDGETS } from '../../run-safety-budgets.ts'
@@ -61,7 +61,7 @@ export function readbackReply(
   return { status: 200, contentType: HTML_CONTENT_TYPE, body: readbackHtml(secret), token, receipt }
 }
 
-/** A host-validated declared reply (`kovo.mint.callback({ reply })`). */
+/** A host-validated declared reply (`kovo.mint('oobCanary', { reply })`). */
 export type DeclaredReadbackReply = Extract<ReadbackReplyBody, { kind: 'declared' }>
 /** A readback token's default body: its per-token secret document. */
 export const SECRET_READBACK_REPLY: ReadbackReplyBody = Object.freeze({ kind: 'secret' })
